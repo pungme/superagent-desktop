@@ -1,0 +1,21 @@
+# The keyboard stays where the person put it (2026-12-22)
+
+"sometimes superagent is hijacking textfield from me while typing!!!" One rule, in `main/pane-key-guard.ts`
+(pure) and `main/keyboard-owner.ts` (wired): the keyboard belongs to the place the PERSON last clicked or typed in
+(the app's page, the floating chat, or one browser pane). Nothing else moves it.
+
+- The thief was the previous guard (73ddd84f): it asked "a key in the app in the last 2 s?". Clicking a page field right
+  after typing got the keyboard pulled back to the message box; a longer pause left the box unprotected; an agent's click
+  counted as the person's. There is no clock now.
+- Clicks come from `before-mouse-event`. `input-event` never fires for a click in a frame from another site.
+- macOS gives a page the keyboard just BEFORE it hears of the click, so a hand-back waits 40 ms; keys meanwhile are replayed.
+- An agent's or the phone's input is wrapped in `playingInput(paneId)`. New synthetic input must be too.
+- **Never call `webContents.focus()` in main for a page or the app's window**: on a Mac it also raises the window over
+  the app in front. Use `giveKeyboard` (a shortcut or command) or `restoreKeyboard` (only in a focused window).
+- A new view that can hold the keyboard needs `watchPlace` (offscreen panes were missed before).
+- Agent tools that click, type, load or switch tabs wait up to 15 s while the person types in that same chat's browser,
+  then fail with `PERSON_TYPING`. `browser_ask_user` no longer raises Brave / Chrome; its card has the Open button.
+- Page side: after an `await`, use `refocus(el)` (lib/composer-autofocus.ts), never a bare `focus()`.
+
+Tests: `pane-key-guard.test.ts`, e2e `pane-key-guard.spec.ts`, `keyboard-owner-real.spec.ts` (COVE_PERF_DATA, KEYS_SHOTS).
+`COVE_E2E_OUT=<folder>` runs them against another build.

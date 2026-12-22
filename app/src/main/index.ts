@@ -1,4 +1,5 @@
 // Before everything: what the released app will not be started with.
+import { restoreKeyboard } from './keyboard-owner'
 import { registerTerminalIpc } from './terminal'
 import { setSelfWindow } from './self-guard'
 import { registerContactsIpc } from './contacts'
@@ -404,6 +405,8 @@ function createWindow(): BrowserWindow {
     // this is separately guarded to fire at most once per guard cycle, so it's
     // safe to run on every focus event rather than only the settled one.
     returnFocusToUser()
+    // A page taken out of the window while they were away lost the keyboard: put it back.
+    setTimeout(() => restoreKeyboard(mainWindow), 0)
     if (focusSettleTimer) clearTimeout(focusSettleTimer)
     focusSettleTimer = setTimeout(() => {
       focusSettleTimer = null

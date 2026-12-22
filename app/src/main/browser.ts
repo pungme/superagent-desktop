@@ -1,5 +1,14 @@
 import { raiseOverlays } from './overlay-stack'
-import { createPaneKeyGuard, replayKey, type PaneKeyGuard } from './pane-key-guard'
+import { APP_PLACE } from './pane-key-guard'
+import {
+  giveKeyboard,
+  hasKeyboard,
+  logKeyboardWith,
+  personActedIn,
+  restoreKeyboard,
+  waitForPersonToPause,
+  watchPlace
+} from './keyboard-owner'
 import { detachWhenCaptured } from './capture-guard'
 import { clampToContent, paneIsStale, parkedBounds } from './pane-guard'
 import {
@@ -58,6 +67,7 @@ export function paneLog(event: string, id: string, detail = ''): void {
     /* logging must never break browsing */
   }
 }
+logKeyboardWith(paneLog)
 
 // A browser must tell one story about who it is. Its identity shows up in three
 // places — the UA string, the Sec-CH-UA request headers, and
@@ -921,12 +931,11 @@ export function releaseFocusGuard(): void {
     clearTimeout(guardTimer)
     guardTimer = null
   }
-  // Hand focus to the app's own renderer before lifting the policy: the queued
-  // activation belongs to the pane view's focus request, and giving focus
-  // elsewhere inside the window discards it (otherwise it fires the instant the
-  // policy allows, and we can only bounce it back — a visible flash).
-  const w = BrowserWindow.getAllWindows()[0]
-  if (w && !w.isDestroyed()) w.webContents.focus()
+  // Never `webContents.focus()` here. It used to focus the app's own page to swallow a queued
+  // activation, but on a Mac that also brings the window forward over the app the person is typing
+  // in (2.5 s after every burst of an agent's browser work), and took the keyboard from a page
+  // field they had just clicked. restoreKeyboard only acts in a window that already has focus.
+  for (const w of paneWindows()) restoreKeyboard(w)
   guardEndedAt = Date.now()
   paneLog('focus-guard', 'window', 'released')
   // A release triggered by the guarded work finishing — not by the user
@@ -940,8 +949,14 @@ export function releaseFocusGuard(): void {
   attachPanesOnReturn()
 }
 
-export async function withoutStealingFocus<T>(fn: () => Promise<T>): Promise<T> {
-  const win = BrowserWindow.getAllWindows()[0]
+/** The windows that show browser pages: never the dot, whichever window was made first. */
+function paneWindows(): BrowserWindow[] {
+  return [...new Set([...panes.values()].map((p) => p.window))].filter((w) => !w.isDestroyed())
+}
+
+export async function withoutStealingFocus<T>(fn: () => Promise<T>, paneId?: string): Promise<T> {
+  if (paneId) await waitForPersonToPause(paneId)
+  const win = paneWindows()[0] ?? BrowserWindow.getAllWindows()[0]
   // The user is looking right at the app — let it behave normally.
   const engage = !!win && !win.isDestroyed() && !win.isFocused()
   // The generation this call belongs to. If a hard release bumps it before our
@@ -1020,52 +1035,6 @@ function agentLoadedRecently(paneId: string): boolean {
   return !!at && Date.now() - at < 3000
 }
 
-/**
- * One guard per app window: keys typed in its own page say the person is typing there (see
- * pane-key-guard.ts).
- */
-const keyGuards = new WeakMap<BrowserWindow, PaneKeyGuard>()
-function keyGuardFor(window: BrowserWindow): PaneKeyGuard {
-  let g = keyGuards.get(window)
-  if (!g) {
-    const guard = createPaneKeyGuard()
-    g = guard
-    keyGuards.set(window, guard)
-    window.webContents.on('before-input-event', (_e, input) => {
-      if (input.type === 'keyDown' || input.type === 'rawKeyDown') guard.shellKey()
-    })
-  }
-  return g
-}
-
-/**
- * A page taking the keyboard while the person types in a message box gives it straight back, and
- * any key that reached the page meanwhile is replayed in the app instead of being lost.
- */
-function guardPaneKeys(wc: Electron.WebContents, window: BrowserWindow): void {
-  const guard = keyGuardFor(window)
-  const giveBack = (): void => {
-    if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.focus()
-  }
-  wc.on('focus', () => {
-    if (guard.paneFocused()) {
-      paneLog('key-guard', 'window', 'focus handed back')
-      giveBack()
-    }
-  })
-  wc.on('input-event', (_e, ev) => {
-    if (ev.type === 'mouseDown') guard.paneMouseDown()
-  })
-  wc.on('before-input-event', (e, input) => {
-    if (!guard.paneKey()) return
-    const out = replayKey(input)
-    e.preventDefault()
-    giveBack()
-    if (window.isDestroyed() || window.webContents.isDestroyed()) return
-    for (const ev of out) window.webContents.sendInputEvent(ev)
-  })
-}
-
 function attachPaneView(pane: BrowserPane): void {
   if (pane.window.isDestroyed()) return
   pane.window.contentView.addChildView(pane.view)
@@ -1075,6 +1044,8 @@ function attachPaneView(pane: BrowserPane): void {
   pane.visible = true
   paneHiddenAt.delete(pane.id)
   touchPane(pane.id)
+  // The person was typing in this page when it was taken off screen.
+  if (hasKeyboard(pane.window, pane.id)) restoreKeyboard(pane.window)
 }
 
 export function createBrowserPane(window: BrowserWindow, id: string, partition: string): void {
@@ -1111,7 +1082,7 @@ export function createBrowserPane(window: BrowserWindow, id: string, partition: 
     if (window.isDestroyed()) return
     emitPaneState(id, wc, window)
   }
-  guardPaneKeys(wc, window)
+  watchPlace(window, id, wc)
   wc.on('did-navigate', sendState)
   wc.on('did-navigate-in-page', sendState)
   // Google turned the sign-in away because the agent's debugger is attached:
@@ -1189,7 +1160,8 @@ export function createBrowserPane(window: BrowserWindow, id: string, partition: 
           parent: window,
           // A quiet test run (see quiet.ts) shows no windows; read here, not imported,
           // because quiet.ts touches Electron the moment it is loaded.
-          show: process.env.COVE_E2E_QUIET !== '1',
+          // Opened by an agent's click, it appears without taking the keyboard (below).
+          show: process.env.COVE_E2E_QUIET !== '1' && personActedIn(window, id),
           autoHideMenuBar: true,
           title: 'Sign in',
           webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true }
@@ -1204,6 +1176,7 @@ export function createBrowserPane(window: BrowserWindow, id: string, partition: 
     applyBrowserIdentity(child.webContents)
     child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     popups.add(child)
+    if (!child.isVisible() && process.env.COVE_E2E_QUIET !== '1') child.showInactive()
     child.once('closed', () => popups.delete(child))
   })
   wc.once('destroyed', () => {
@@ -1329,6 +1302,8 @@ export function ensureOffscreenPane(window: BrowserWindow, id: string, partition
   touchPane(id)
   watchPaneState(id, view.webContents)
   wireBigEsc(id, view.webContents)
+  // The window shows this page too (the mini browser, the chat opened later): same rule.
+  watchPlace(window, id, view.webContents)
 }
 
 /**
@@ -1949,7 +1924,7 @@ export function registerBrowserIpc(): void {
   // shell so the overlay's own keys work.
   ipcMain.on('browser:focus-shell', (e) => {
     const w = BrowserWindow.fromWebContents(e.sender)
-    if (w && !w.isDestroyed()) w.webContents.focus()
+    if (w && !w.isDestroyed()) giveKeyboard(w, APP_PLACE)
   })
   // A visible pane's renderer says so about once a second (BrowserPane's
   // reconciler). Silence means the renderer lost track of it (a hide that never

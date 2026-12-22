@@ -50,3 +50,15 @@ export function mayTakeFocus(own: HTMLElement | null, doc: Document = document):
   if (active.closest(BUSY_INSIDE)) return false
   return true
 }
+
+/**
+ * Put the keyboard back in `el` after something finished (a message sent, a dictation cleaned up):
+ * only when the person has not started typing in another field meanwhile.
+ */
+export function refocus(el: HTMLElement | null | undefined, doc: Document = document): boolean {
+  if (!el || !el.isConnected) return false
+  const active = doc.activeElement
+  if (active && active !== el && editable(active)) return false
+  el.focus()
+  return true
+}

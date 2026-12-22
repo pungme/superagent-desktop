@@ -1,3 +1,4 @@
+import { playingInput } from './keyboard-owner'
 import { sealedPanes } from './sign-in-seal'
 import { detachPending, detachWhenCaptured, trackCapture } from './capture-guard'
 import {
@@ -687,7 +688,7 @@ function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
 export async function navigate(paneId: string, url: string, opts: Quiet = {}): Promise<string> {
   // The whole call runs behind the focus guard: pane creation, attachment and
   // the load itself are all points where the page can ask macOS to raise us.
-  return withoutStealingFocus(() => navigateInner(paneId, url, opts))
+  return withoutStealingFocus(() => navigateInner(paneId, url, opts), paneId)
 }
 
 async function navigateInner(paneId: string, url: string, opts: Quiet = {}): Promise<string> {
@@ -1063,7 +1064,17 @@ async function pointTo(
 
 export async function click(paneId: string, target: PointTarget): Promise<string> {
   // A click usually navigates — same activation risk as navigate().
-  return withoutStealingFocus(() => clickInner(paneId, target))
+  return withoutStealingFocus(() => clickInner(paneId, target), paneId)
+}
+
+/** The agent's own press: the page must not take it for the person's (keyboard-owner.ts). */
+async function asAgent<T>(paneId: string, press: () => Promise<T>): Promise<T> {
+  const done = playingInput(paneId)
+  try {
+    return await press()
+  } finally {
+    done()
+  }
 }
 
 async function clickInner(paneId: string, target: PointTarget): Promise<string> {
@@ -1083,7 +1094,9 @@ async function press(
   // press/release land on the element the framework expects.
   const pos = await pointTo(paneId, page, target)
   const base = { x: pos.x, y: pos.y, button: 'left', buttons: 1, clickCount: 1 }
-  await page.sendCommand('Input.dispatchMouseEvent', { ...base, type: 'mousePressed' })
+  await asAgent(paneId, () =>
+    page.sendCommand('Input.dispatchMouseEvent', { ...base, type: 'mousePressed' })
+  )
   await page.sendCommand('Input.dispatchMouseEvent', { ...base, type: 'mouseReleased' })
   return pos
 }
@@ -1148,7 +1161,7 @@ export async function drag(paneId: string, from: PointTarget, to: PointTarget): 
           buttons,
           clickCount: type === 'mouseMoved' ? 0 : 1
         })
-      await mouse('mousePressed', start, 1)
+      await asAgent(paneId, () => mouse('mousePressed', start, 1))
       const steps = 12
       for (let i = 1; i <= steps; i++) {
         await mouse(
@@ -1164,7 +1177,7 @@ export async function drag(paneId: string, from: PointTarget, to: PointTarget): 
       await mouse('mouseReleased', b, 0)
     }
     return withDialogs(paneId, `dragged from ${start.x},${start.y} to ${b.x},${b.y}`)
-  })
+  }, paneId)
 }
 
 /** Choose in a native <select>, whose own list is an OS popup no tool can press. */
@@ -1366,7 +1379,7 @@ export async function uploadFiles(
     } finally {
       uploading.delete(paneId)
     }
-  })
+  }, paneId)
 }
 
 async function uploadInner(paneId: string, paths: string[], pick: UploadPick): Promise<string> {
@@ -1589,7 +1602,7 @@ export async function history(
       paneId,
       stayed ? `Still at ${after} — there is nothing to go ${action} to.` : `Now at ${after}`
     )
-  })
+  }, paneId)
 }
 
 export async function typeText(paneId: string, text: string): Promise<string> {
@@ -1599,11 +1612,11 @@ export async function typeText(paneId: string, text: string): Promise<string> {
       await page.sendCommand('Input.dispatchKeyEvent', { type: 'char', text: char })
     }
     return withDialogs(paneId, `typed ${text.length} characters`, 0)
-  })
+  }, paneId)
 }
 
 export async function pressKey(paneId: string, key: string): Promise<string> {
-  return withoutStealingFocus(() => pressKeyInner(paneId, key))
+  return withoutStealingFocus(() => pressKeyInner(paneId, key), paneId)
 }
 
 async function pressKeyInner(paneId: string, key: string): Promise<string> {

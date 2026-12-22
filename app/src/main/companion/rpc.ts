@@ -99,6 +99,7 @@ import {
   paneViewSize,
   skipNativeMenuFor
 } from '../browser'
+import { playingInput } from '../keyboard-owner'
 import { browserInputParams, deliverBrowserInput } from './browser-input'
 import { openSimulators, simStill, deviceLabel, sendSimInput } from '../simulator'
 import { listWorktrees } from '../files'
@@ -1215,7 +1216,13 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
           return fail('unavailable', 'the browser is not laid out yet')
         if (p.data.action.type === 'click' && p.data.action.button === 'right')
           skipNativeMenuFor(wc)
-        await deliverBrowserInput(pane, wc, size, p.data.action)
+        // The phone's taps are not someone at this Mac's keyboard (keyboard-owner.ts).
+        const played = playingInput(pane)
+        try {
+          await deliverBrowserInput(pane, wc, size, p.data.action)
+        } finally {
+          played()
+        }
         return { ok: true, result: {} }
       }
       case 'files.list': {

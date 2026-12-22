@@ -1,0 +1,171 @@
+import type { BrowserWindow, WebContents } from 'electron'
+import {
+  APP_PLACE,
+  FLOAT_PLACE,
+  createKeyboardOwner,
+  replayKey,
+  type KeyboardOwner,
+  type Place
+} from './pane-key-guard'
+
+/**
+ * The rule of pane-key-guard.ts, wired to the window: every page that can hold the keyboard is
+ * watched here (`watchPlace`), and nothing else in main decides where typing goes.
+ *
+ * `webContents.focus()` on a Mac also brings its window forward over whatever app the person is
+ * in, so the keyboard is only ever moved here, and only in a window that already has it.
+ */
+interface Desk {
+  window: BrowserWindow
+  guard: KeyboardOwner
+  places: Map<Place, WebContents>
+}
+const desks = new Map<BrowserWindow, Desk>()
+
+/** Input played into a page by an agent or the phone: never taken for the person's. */
+const played = new Map<Place, number>()
+export function playingInput(place: Place): () => void {
+  played.set(place, (played.get(place) ?? 0) + 1)
+  let over = false
+  return () => {
+    if (over) return
+    over = true
+    const n = (played.get(place) ?? 1) - 1
+    if (n > 0) played.set(place, n)
+    else played.delete(place)
+  }
+}
+
+let log: (what: string, id: string, detail?: string) => void = () => {}
+export function logKeyboardWith(fn: typeof log): void {
+  log = fn
+}
+
+function deskOf(window: BrowserWindow): Desk {
+  let d = desks.get(window)
+  if (!d) {
+    d = { window, guard: createKeyboardOwner(), places: new Map() }
+    desks.set(window, d)
+    window.once('closed', () => desks.delete(window))
+    watchPlace(window, APP_PLACE, window.webContents)
+  }
+  return d
+}
+
+const live = (wc: WebContents | undefined): WebContents | null =>
+  wc && !wc.isDestroyed() ? wc : null
+
+/** The page the keyboard belongs to now: the app's own when the one that had it is gone. */
+function holder(d: Desk): WebContents | null {
+  return live(d.places.get(d.guard.owner())) ?? live(d.places.get(APP_PLACE))
+}
+
+function giveBack(d: Desk): void {
+  if (d.window.isDestroyed() || !d.window.isFocused()) return
+  holder(d)?.focus()
+}
+
+/** How long a page that took the keyboard is given to show it was the person's click. */
+const CLICK_WAIT_MS = 40
+
+/** Watch a page that can hold the keyboard: the app's own, the floating chat, a browser pane. */
+export function watchPlace(window: BrowserWindow, place: Place, wc: WebContents): void {
+  const d = deskOf(window)
+  if (d.places.get(place) === wc) return
+  d.places.set(place, wc)
+  let wait: ReturnType<typeof setTimeout> | undefined
+  wc.once('destroyed', () => {
+    clearTimeout(wait)
+    if (d.places.get(place) !== wc) return
+    d.places.delete(place)
+    if (d.guard.owner() === place) d.guard.give(APP_PLACE)
+  })
+  // Not 'input-event': that one never fires for a click inside a frame from another site, which is
+  // what half the fields of a console page are.
+  wc.on('before-mouse-event', (_e, ev) => {
+    if (ev.type !== 'mouseDown' || played.has(place)) return
+    clearTimeout(wait)
+    d.guard.mouseDown(place)
+    if (place !== APP_PLACE && window.isFocused() && !wc.isFocused()) wc.focus()
+  })
+  wc.on('focus', () => {
+    if (!d.guard.paneFocused(place)) return
+    // A click gives the page the keyboard a moment BEFORE it says it was a click: look again
+    // then. Keys that reach the page meanwhile are passed on below.
+    clearTimeout(wait)
+    wait = setTimeout(() => {
+      if (wc.isDestroyed() || !d.guard.paneFocused(place)) return
+      log('key-guard', place, 'focus handed back')
+      giveBack(d)
+    }, CLICK_WAIT_MS)
+  })
+  wc.on('before-input-event', (e, input) => {
+    if (played.has(place)) return
+    const down = input.type === 'keyDown' || input.type === 'rawKeyDown'
+    if (!down && d.guard.owner() === place) return
+    if (!down && place === APP_PLACE) return
+    if (!d.guard.key(place, input.key)) return
+    const out = replayKey(input)
+    e.preventDefault()
+    giveBack(d)
+    const to = holder(d)
+    if (to) for (const ev of out) to.sendInputEvent(ev)
+  })
+}
+
+/** Put the keyboard somewhere because the person asked (a shortcut, a command). */
+export function giveKeyboard(window: BrowserWindow, place: Place): void {
+  const d = deskOf(window)
+  d.guard.give(place)
+  if (!window.isDestroyed()) holder(d)?.focus()
+}
+
+/**
+ * The person is back in the window, or a page is on screen again: whoever had the keyboard has it.
+ * A page taken out of the window while they were away lost it, and nothing else would return it.
+ */
+export function restoreKeyboard(window: BrowserWindow): void {
+  const d = desks.get(window)
+  if (!d || window.isDestroyed() || !window.isFocused()) return
+  const to = holder(d)
+  if (to && !to.isFocused()) to.focus()
+}
+
+export function hasKeyboard(window: BrowserWindow, place: Place): boolean {
+  return desks.get(window)?.guard.owner() === place
+}
+
+/** The person clicked or typed in this page just now: a window it opens is theirs. */
+export function personActedIn(window: BrowserWindow, place: Place): boolean {
+  return !!desks.get(window)?.guard.actedIn(place)
+}
+
+/** The tabs of one chat's browser are one place to an agent: `<workspace>::<chat>[::t<n>]`. */
+const chatOf = (id: string): string => id.split('::').slice(0, 2).join('::')
+
+function typingWith(paneId: string): boolean {
+  const mine = chatOf(paneId)
+  for (const d of desks.values())
+    if (
+      !d.window.isDestroyed() &&
+      d.window.isFocused() &&
+      d.guard.typingIn((p) => p !== APP_PLACE && p !== FLOAT_PLACE && chatOf(p) === mine)
+    )
+      return true
+  return false
+}
+
+export const PERSON_TYPING =
+  'The person is typing in this browser right now, so nothing was done: acting would move their cursor. Do something else first, or try again in a little while.'
+
+/**
+ * An agent is about to click, type or load in a page. If the person is typing in that very page
+ * (or another tab of the same browser), wait for a pause; still typing after that, say so.
+ */
+export async function waitForPersonToPause(paneId: string, maxMs = 15_000): Promise<void> {
+  const until = Date.now() + maxMs
+  while (typingWith(paneId)) {
+    if (Date.now() >= until) throw new Error(PERSON_TYPING)
+    await new Promise((r) => setTimeout(r, 200))
+  }
+}

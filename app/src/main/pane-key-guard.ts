@@ -1,62 +1,86 @@
 /**
- * A page in a browser pane takes the keyboard by itself: an agent opening a URL, a redirect, a
- * reload, a page that focuses its own field. Someone typing in a message box at that moment kept
- * the blinking cursor but their keys went to the page ("the text box steals my focus").
+ * Who the keyboard belongs to in the app's window: the place the PERSON last put it, by a click or
+ * by typing there. The app's own page, the floating chat, or one page in a browser pane.
  *
- * The guard decides, from what the person last did, whether the pane may keep the keyboard:
- * - the pane took the keyboard while the person was typing in the app and had not clicked the
- *   page: give it back at once (`paneFocused` → true);
- * - a key reaches the pane in the short time after such a steal: it was typed for the message
- *   box, so it is passed on to it, never dropped (`paneKey` → true).
- * A click in the page makes it the person's: nothing is taken from it after that.
+ * A page takes the keyboard by itself all the time (an agent opening a URL, a reload, a page that
+ * focuses its own field), and that must never move it. The first version of this guard asked "did
+ * they type in the app in the last 2 seconds?" instead, and was itself the thief (2026-12-22,
+ * "superagent is hijacking textfield from me while typing"):
+ * - someone who typed in the app and then clicked a field on the page had the keyboard pulled back
+ *   to the message box, and what they typed for the page landed there, which armed it again;
+ * - a pause of more than 2 seconds mid-sentence left the message box unprotected;
+ * - an agent's click in the page counted as the person's and switched the protection off.
+ * So there is no clock here: only the person's own click or key moves the keyboard.
  */
 
-/** A key typed in the app this recently means the person is typing there. */
-export const TYPING_MS = 2000
-/** Keys reaching the page this soon after it took the keyboard by itself go to the app instead. */
-export const STOLEN_MS = 1500
+/** The app's own page; the floating chat; anything else is a pane's id. */
+export const APP_PLACE = 'app'
+export const FLOAT_PLACE = 'float'
+export type Place = string
 
-export interface PaneKeyGuard {
-  /** A key typed in the app's own page (its message boxes). */
-  shellKey: () => void
-  /** The person pressed the mouse in the page. */
-  paneMouseDown: () => void
-  /** The pane took the keyboard. True: hand it straight back to the app. */
-  paneFocused: () => boolean
-  /** A key arrived in the pane. True: it belongs to the app; pass it on there. */
-  paneKey: () => boolean
+/** Someone who typed a key this recently is typing: an agent waits rather than act in that page. */
+export const TYPING_MS = 2500
+/** Tab at the end of the app's own controls walks into the page: that is the person moving. */
+export const TAB_MS = 300
+/** A click or key in a page this recently is why it is opening a window. */
+export const ACTED_MS = 3000
+
+const ours = (p: Place): boolean => p === APP_PLACE || p === FLOAT_PLACE
+
+export interface KeyboardOwner {
+  owner: () => Place
+  /** Put there on purpose: a shortcut, a command. */
+  give: (place: Place) => void
+  /** The person pressed the mouse there. */
+  mouseDown: (place: Place) => void
+  /** A key arrived there. Null: it is where it belongs. Otherwise the place it was typed for. */
+  key: (place: Place, key?: string) => Place | null
+  /** A page took the keyboard. Null: it may. Otherwise the place to hand it back to. */
+  paneFocused: (place: Place) => Place | null
+  /** The person is in the middle of typing in one of the places `match` names. */
+  typingIn: (match: (place: Place) => boolean) => boolean
+  /** The person clicked or typed there a moment ago. */
+  actedIn: (place: Place) => boolean
 }
 
-export function createPaneKeyGuard(now: () => number = Date.now): PaneKeyGuard {
-  let shellKeyAt = -Infinity
-  let paneMouseAt = -Infinity
-  let stolenAt = -Infinity
+export function createKeyboardOwner(now: () => number = Date.now): KeyboardOwner {
+  let owner: Place = APP_PLACE
+  let keyAt = -Infinity
+  let tabAt = -Infinity
+  let actedAt = -Infinity
+  const move = (place: Place): void => {
+    if (place !== owner) keyAt = tabAt = -Infinity
+    owner = place
+  }
   return {
-    shellKey(): void {
-      shellKeyAt = now()
+    owner: () => owner,
+    give: move,
+    mouseDown(place): void {
+      move(place)
+      tabAt = -Infinity
+      actedAt = now()
     },
-    paneMouseDown(): void {
-      paneMouseAt = now()
-      stolenAt = -Infinity
-    },
-    paneFocused(): boolean {
-      const t = now()
-      if (t - shellKeyAt <= TYPING_MS && shellKeyAt > paneMouseAt) {
-        stolenAt = t
-        return true
+    key(place, key): Place | null {
+      // Only a page can hold the keyboard without the person: our own pages take it when asked to.
+      if (place !== owner && !ours(place)) {
+        keyAt = now()
+        return owner
       }
-      return false
+      move(place)
+      keyAt = actedAt = now()
+      tabAt = key === 'Tab' ? keyAt : -Infinity
+      return null
     },
-    paneKey(): boolean {
-      const t = now()
-      if (t - stolenAt <= STOLEN_MS && stolenAt > paneMouseAt) {
-        // Still typing: keep the window open for the next key of the same burst.
-        stolenAt = t
-        shellKeyAt = t
-        return true
+    paneFocused(place): Place | null {
+      if (place === owner) return null
+      if (ours(owner) && now() - tabAt <= TAB_MS) {
+        move(place)
+        return null
       }
-      return false
-    }
+      return owner
+    },
+    typingIn: (match) => match(owner) && now() - keyAt <= TYPING_MS,
+    actedIn: (place) => place === owner && now() - actedAt <= ACTED_MS
   }
 }
 

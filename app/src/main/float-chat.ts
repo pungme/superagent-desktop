@@ -1,3 +1,5 @@
+import { APP_PLACE, FLOAT_PLACE } from './pane-key-guard'
+import { giveKeyboard, watchPlace } from './keyboard-owner'
 import { BrowserWindow, ipcMain, WebContentsView } from 'electron'
 import { join } from 'path'
 import { is } from '@electron-toolkit/utils'
@@ -66,6 +68,7 @@ function ensure(win: BrowserWindow): Float {
   floats.set(win.id, f)
   win.contentView.addChildView(view)
   keepOnTop(win, view)
+  watchPlace(win, FLOAT_PLACE, view.webContents)
   // It shows our own page and nothing else: no popups, no navigating away.
   view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   view.webContents.on('will-navigate', (e) => e.preventDefault())
@@ -109,7 +112,7 @@ export function sendFloatCommand(win: BrowserWindow, cmd: FloatCommand): boolean
   const f = floats.get(win.id)
   if (!f?.place || win.isDestroyed()) return false
   f.view.webContents.send('float:command', cmd)
-  if (cmd !== 'close') f.view.webContents.focus()
+  if (cmd !== 'close') giveKeyboard(win, FLOAT_PLACE)
   return true
 }
 
@@ -158,6 +161,6 @@ export function registerFloatChatIpc(): void {
     const win = windowOfFloat(e.sender)
     if (!win || win.isDestroyed()) return
     win.webContents.send('float:action', action)
-    if (action.type === 'side' || action.type === 'focus-app') win.webContents.focus()
+    if (action.type === 'side' || action.type === 'focus-app') giveKeyboard(win, APP_PLACE)
   })
 }

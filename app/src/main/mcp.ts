@@ -43,6 +43,7 @@ import {
   postureAngle
 } from './simulator'
 import { withoutStealingFocus } from './browser'
+import { waitForPersonToPause } from './keyboard-owner'
 import { shutDownAllSimulators, deleteSimulatorsWithConsent, makeRoomForBoot } from './sim-cleanup'
 import { waitForSimulator } from './sim-handoff'
 import { deviceWord } from '../shared/sim-handoff'
@@ -84,7 +85,6 @@ import {
   externalTabs,
   openExternalTab,
   switchExternalTab,
-  showBrowserWindow,
   switchBrowser,
   scopeOfPane,
   yourBrowser
@@ -1205,8 +1205,8 @@ function buildServer(
     async ({ what }) => {
       const pane = browserPane()
       const external = externalBrowserForPane(pane)
-      // Their real browser: bring it forward so the thing to solve is right there.
-      if (external) void showBrowserWindow(external, pane)
+      // Their real browser is not brought forward: that took the keyboard from whatever they were
+      // typing in. The card in the chat has "Open window".
       const done = await requestApprovalOutcome(
         workspaceIdFromPane(PANE_ID),
         CHAT_ID ?? PANE_ID,
@@ -2164,6 +2164,7 @@ function buildServer(
             `Opened a new tab${url ? ` at ${await page.getURL()}` : ''}. It is yours now.`
           )
         }
+        await waitForPersonToPause(PANE_ID)
         const beforeTabs = chatTabs(PANE_ID)
         const before = beforeTabs.length
         tabOp('open', { url })
@@ -2205,6 +2206,7 @@ function buildServer(
             ]
           }
         }
+        await waitForPersonToPause(PANE_ID)
         setAgentChatTab(PANE_ID, tabs[index].id)
         tabOp('switch', { index })
         await new Promise((r) => setTimeout(r, 200))
@@ -2255,6 +2257,7 @@ function buildServer(
             ]
           }
         }
+        await waitForPersonToPause(PANE_ID)
         tabOp('close', { index: target })
         await new Promise((r) => setTimeout(r, 200))
         return { content: [{ type: 'text', text: `Closed tab ${target}.` }] }

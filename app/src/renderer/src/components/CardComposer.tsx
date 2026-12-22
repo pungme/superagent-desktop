@@ -1,3 +1,4 @@
+import { refocus } from '../lib/composer-autofocus'
 import { FieldMic } from './FieldMic'
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { composerKey, type CardImage } from '../lib/card-composer'
@@ -98,7 +99,7 @@ export const CardComposer = memo(function CardComposer({
     history.record(t)
     setDraft('')
     setPics([])
-    ref.current?.focus()
+    refocus(ref.current)
   }
 
   const stop = (e: React.SyntheticEvent): void => e.stopPropagation()

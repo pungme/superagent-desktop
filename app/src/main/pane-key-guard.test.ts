@@ -1,63 +1,80 @@
 import { describe, expect, it } from 'vitest'
-import { STOLEN_MS, TYPING_MS, createPaneKeyGuard, replayKey } from './pane-key-guard'
+import {
+  ACTED_MS,
+  APP_PLACE,
+  TAB_MS,
+  TYPING_MS,
+  createKeyboardOwner,
+  replayKey
+} from './pane-key-guard'
+
+const PAGE = 'ws::chat'
+const OTHER = 'ws::chat::t1'
 
 function clock() {
   const c = { t: 1000 }
-  return { c, g: createPaneKeyGuard(() => c.t) }
+  return { c, g: createKeyboardOwner(() => c.t) }
 }
 
-describe('pane key guard', () => {
-  it('hands the keyboard back when a page takes it mid-typing', () => {
+describe('who the keyboard belongs to', () => {
+  it('a page that takes it mid-typing hands it back, and every key it got is passed on', () => {
     const { c, g } = clock()
-    g.shellKey()
-    c.t += 50
-    expect(g.paneFocused()).toBe(true)
-  })
-  it('passes on every key that reached the page after the steal, none dropped', () => {
-    const { c, g } = clock()
-    g.shellKey()
-    c.t += 10
-    g.paneFocused()
-    // A burst of keys landing in the page before focus is back: each one is for the app.
+    g.key(APP_PLACE, 'a')
+    expect(g.paneFocused(PAGE)).toBe(APP_PLACE)
     for (let i = 0; i < 20; i++) {
-      c.t += 30
-      expect(g.paneKey()).toBe(true)
+      c.t += 300
+      expect(g.key(PAGE, 'b')).toBe(APP_PLACE)
     }
   })
-  it('keys typed before any steal stay with the page', () => {
+  it('a pause, however long, does not give it to the page', () => {
+    const { c, g } = clock()
+    g.key(APP_PLACE, 'a')
+    c.t += 10 * 60_000
+    expect(g.paneFocused(PAGE)).toBe(APP_PLACE)
+    expect(g.key(PAGE, 'b')).toBe(APP_PLACE)
+  })
+  it('clicking into the message box is enough, before any key', () => {
     const { g } = clock()
-    g.shellKey()
-    expect(g.paneKey()).toBe(false)
+    g.mouseDown(PAGE)
+    g.mouseDown(APP_PLACE)
+    expect(g.paneFocused(PAGE)).toBe(APP_PLACE)
   })
-  it('leaves the page alone once the person clicked in it', () => {
-    const { c, g } = clock()
-    g.shellKey()
-    c.t += 10
-    g.paneMouseDown()
-    expect(g.paneFocused()).toBe(false)
-    expect(g.paneKey()).toBe(false)
+  it('a click in the page makes it theirs at once, however fresh the last key in the app', () => {
+    const { g } = clock()
+    g.key(APP_PLACE, 'a')
+    g.mouseDown(PAGE)
+    expect(g.paneFocused(PAGE)).toBeNull()
+    expect(g.key(PAGE, 'b')).toBeNull()
+    expect(g.owner()).toBe(PAGE)
   })
-  it('a click after a steal makes the page theirs again', () => {
-    const { c, g } = clock()
-    g.shellKey()
-    g.paneFocused()
-    c.t += 5
-    g.paneMouseDown()
-    expect(g.paneKey()).toBe(false)
+  it('another tab loading does not take it from the page they type in', () => {
+    const { g } = clock()
+    g.mouseDown(PAGE)
+    g.key(PAGE, 'a')
+    expect(g.paneFocused(OTHER)).toBe(PAGE)
+    expect(g.key(OTHER, 'b')).toBe(PAGE)
   })
-  it('does not take the keyboard from a page when nobody was typing in the app', () => {
+  it('Tab out of the app into the page is the person moving', () => {
     const { c, g } = clock()
-    expect(g.paneFocused()).toBe(false)
-    g.shellKey()
+    g.key(APP_PLACE, 'Tab')
+    c.t += TAB_MS
+    expect(g.paneFocused(PAGE)).toBeNull()
+    expect(g.owner()).toBe(PAGE)
+  })
+  it('knows when they are typing in a page, and what they just touched', () => {
+    const { c, g } = clock()
+    g.mouseDown(PAGE)
+    const inPage = (p: string): boolean => p === PAGE
+    expect(g.typingIn(inPage)).toBe(false)
+    expect(g.actedIn(PAGE)).toBe(true)
+    g.key(PAGE, 'a')
+    expect(g.typingIn(inPage)).toBe(true)
     c.t += TYPING_MS + 1
-    expect(g.paneFocused()).toBe(false)
-  })
-  it('stops passing keys on after a pause in the typing', () => {
-    const { c, g } = clock()
-    g.shellKey()
-    g.paneFocused()
-    c.t += STOLEN_MS + 1
-    expect(g.paneKey()).toBe(false)
+    expect(g.typingIn(inPage)).toBe(false)
+    c.t += ACTED_MS
+    expect(g.actedIn(PAGE)).toBe(false)
+    g.key(APP_PLACE, 'a')
+    expect(g.typingIn(inPage)).toBe(false)
   })
 })
 

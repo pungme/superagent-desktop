@@ -13,7 +13,7 @@ import { AccountKeyForm } from './AccountKeyForm'
 import { spendLine } from '../../../shared/key-spend'
 import type { AuthWaitView } from '../../../shared/auth-expired'
 import { visiblePoll } from '../lib/sight'
-import { mayTakeFocus } from '../lib/composer-autofocus'
+import { mayTakeFocus, refocus } from '../lib/composer-autofocus'
 import { useSavedPrompts, type SavedPrompt } from '../lib/saved-prompts'
 import { describeApproval } from '../../../shared/approval-words'
 import { isTodosTool, parseTodosCall } from '../../../shared/agent-todos'
@@ -7214,7 +7214,7 @@ export const EasyChat = memo(function EasyChat({
       const last = dictation.lastResult()
       if (last && last.text === text) setDictationUndo({ ...last, at: start })
       requestAnimationFrame(() => {
-        el?.focus()
+        if (!refocus(el)) return
         const end = start + text.length
         el?.setSelectionRange(end, end)
       })
