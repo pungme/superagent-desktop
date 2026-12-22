@@ -75,8 +75,8 @@ export function isOfflineBubble(text: string | null | undefined): boolean {
  * Fold the offline bubbles of a transcript into one line (older chats kept one per retry, and an
  * append-only log keeps both our waiting line and the back-online line):
  * - a run followed by the back-online line goes: that line already says what happened;
- * - a run of 2+, or our waiting line with more after it, becomes one line with the count;
- * - a lone CLI error line stays as it is.
+ * - a run of 2+, or any offline line with more after it, becomes one line with the count;
+ * - a lone line still at the end (it may still be waiting) stays as it is.
  * Generic over the item shape so the renderer and the phone share it.
  */
 export function foldOfflineRuns<T>(
@@ -100,11 +100,11 @@ export function foldOfflineRuns<T>(
       j++
     }
     const run = items.slice(i, j).map((it) => (textOf(it) ?? '').trim())
-    const waiting = run.some((r) => r.startsWith(OFFLINE_PREFIX))
     const after = j < items.length ? (textOf(items[j]) ?? '').trim() : null
     if (after !== null && after.startsWith('Was offline') && after.includes('Back online')) {
       out ??= items.slice(0, i)
-    } else if (run.length >= 2 || (waiting && j < items.length)) {
+    } else if (run.length >= 2 || (j < items.length && !run[0].startsWith(OFFLINE_PREFIX))) {
+      // (Our own waiting line alone stays: it is rewritten live and may still be waiting.)
       out ??= items.slice(0, i)
       const n = Math.max(1, run.filter((r) => isNetworkFailure(r)).length)
       // A run with more after it is over: say what happened, not that it still waits.

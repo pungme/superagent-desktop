@@ -96,7 +96,8 @@ test('real data: an outage is one line, and the agent carries on when the networ
     await page.waitForTimeout(6000)
     const ws = await page.evaluate(async (name) => {
       const find = async (): Promise<string | null> =>
-        (await window.cove.storeTree()).flatMap((g) => g.workspaces).find((x) => x.name === name)?.id ?? null
+        (await window.cove.storeTree()).flatMap((g) => g.workspaces).find((x) => x.name === name)
+          ?.id ?? null
       let id = await find()
       if (id) return id
       const st = (await window.cove.spacesList()) as { spaces: { id: string }[] }
@@ -119,17 +120,29 @@ test('real data: an outage is one line, and the agent carries on when the networ
 
     // 1. Main's old run of ~30 bubbles: one line now.
     await expect(page.getByText(SAID)).toHaveCount(0, { timeout: 20_000 })
-    await expect(page.getByText(/Was offline: \d+ tries|Offline: waiting for the network/).first()).toBeVisible({
+    await expect(
+      page.getByText(/Was offline: \d+ tries|Offline: waiting for the network/).first()
+    ).toBeVisible({
       timeout: 20_000
     })
-    await shots(page, 'main-history')
+    await shots(page, 'main-latest')
+    // The folded old run itself, scrolled into view (the chat opens at its newest message).
+    const folded = page.getByText(/Was offline: \d+ tries/).last()
+    if (await folded.count()) {
+      await page.mouse.wheel(0, -200)
+      await folded.scrollIntoViewIfNeeded()
+      await shots(page, 'main-history')
+    }
 
     // 2. The agent: its old run folded too.
     const state = await page.evaluate((w) => window.cove.conductorGet(w), ws!)
     const target =
       state!.sessions.find((s) => s.ticketNumber === TICKET) ??
       state!.sessions.find((s) => s.status !== 'closed')!
-    await page.locator(`[data-testid="conductor-session"][data-chat="${target.chatId}"] .cr-open`).first().click()
+    await page
+      .locator(`[data-testid="conductor-session"][data-chat="${target.chatId}"] .cr-open`)
+      .first()
+      .click()
     const chat = page.getByTestId('agent-docked-chat')
     await page.waitForTimeout(2500)
     await expect(chat.getByText(SAID)).toHaveCount(0)
@@ -157,7 +170,9 @@ test('real data: an outage is one line, and the agent carries on when the networ
     // 4. Back online: the same line says so, the agent carries on once by itself.
     rmSync(flag)
     await expect(chat.getByText(/Back online, carrying on/)).toHaveCount(1, { timeout: 60_000 })
-    await expect(chat.getByText('Back to work: picking up where I stopped.')).toHaveCount(1, { timeout: 30_000 })
+    await expect(chat.getByText('Back to work: picking up where I stopped.')).toHaveCount(1, {
+      timeout: 30_000
+    })
     await expect(chat.getByText(/^Offline: waiting for the network/)).toHaveCount(0)
     await page.waitForTimeout(20_000)
     await expect(chat.getByText('Back to work: picking up where I stopped.')).toHaveCount(1)

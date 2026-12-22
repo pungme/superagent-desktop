@@ -53,7 +53,7 @@ describe('foldOfflineRuns (older chats kept one bubble per retry)', () => {
     expect(out).toHaveLength(2)
     expect(out[1]).toEqual({ id: 'e0', text: offlineLine(28) })
   })
-  it('a run that ended says what happened; a lone line and other text stay as they are', () => {
+  it('a run that ended says what happened, a lone one too; other text stays as it is', () => {
     const items: M[] = [
       { id: 'e0', text: ERR },
       { id: 'e1', text: ERR },
@@ -64,7 +64,12 @@ describe('foldOfflineRuns (older chats kept one bubble per retry)', () => {
     const out = fold(items)
     expect(out.map((m) => m.id)).toEqual(['e0', 'u', 'e2', 'r'])
     expect(out[0].text).toBe('Was offline: 2 tries could not reach the API server.')
-    expect(out[2].text).toBe(ERR)
+    expect(out[2].text).toBe('Was offline: 1 try could not reach the API server.')
+    const last: M[] = [
+      { id: 'q', text: 'status' },
+      { id: 'e', text: ERR }
+    ]
+    expect(fold(last)).toBe(last)
     const same: M[] = [{ id: 'x', text: 'hello' }]
     expect(fold(same)).toBe(same)
   })
@@ -83,5 +88,7 @@ describe('foldOfflineRuns (older chats kept one bubble per retry)', () => {
       { id: 'w', text: offlineLine(3) }
     ]
     expect(fold(items)).toBe(items)
+    const typed: M[] = [...items, { id: 'u', text: null }]
+    expect(fold(typed)).toBe(typed)
   })
 })
