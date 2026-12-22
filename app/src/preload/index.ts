@@ -28,6 +28,7 @@ import type {
   TranscriptAck,
   TranscriptTail
 } from '../shared/transcript'
+import type { LogMark, SentMessage } from '../shared/lost-sends'
 import type { MailConnectionStatus } from '../shared/mail'
 import type { CloudChoice, CloudInstallRoute, CloudProvider, CloudState } from '../shared/cloud-cli'
 import type {
@@ -1251,6 +1252,11 @@ export interface CoveApi {
   /** The last few items, for a chat that is opening to draw at once (JSON, or null). */
   chatLoadTail: (chatId: string) => Promise<string | null>
   chatSavePatch: (chatId: string, patch: TranscriptPatch) => Promise<TranscriptAck>
+  /** Items made while the saved conversation was still loading, stored at its end at once. */
+  chatAppendEarly: (chatId: string, items: unknown[]) => void
+  /** The person's own messages in main's log, and what the log has beside one (shared/lost-sends.ts). */
+  chatSentLog: (chatId: string) => Promise<SentMessage[]>
+  chatLogAround: (chatId: string, seq: number) => Promise<{ before: LogMark[]; after: LogMark[] }>
   chatLoad: (chatId: string) => Promise<string | null>
   /** The model THIS conversation runs on; null/'' means the app's default. */
   chatSetModel: (chatId: string, model: string | null) => Promise<void>
@@ -2687,6 +2693,9 @@ const cove: CoveApi = {
       transcriptFlushers.delete(flush)
     }
   },
+  chatAppendEarly: (chatId, items) => ipcRenderer.send('chat:append-early', chatId, items),
+  chatSentLog: (chatId) => ipcRenderer.invoke('chat:sent-log', chatId),
+  chatLogAround: (chatId, seq) => ipcRenderer.invoke('chat:log-around', chatId, seq),
   chatLoadSnapshot: (chatId) => ipcRenderer.invoke('chat:load-snapshot', chatId),
   chatLoadFrom: (chatId, from) => ipcRenderer.invoke('chat:load-from', chatId, from),
   chatLoadTail: (chatId) => ipcRenderer.invoke('chat:load-tail', chatId),

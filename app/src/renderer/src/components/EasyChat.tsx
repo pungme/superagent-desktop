@@ -51,6 +51,7 @@ import { isSystemNotice } from '../../../shared/system-notice'
 import { applyQuiet, type QuietRow } from '../../../shared/quiet-turns'
 import { alignBaseline, itemKeys, mergeTranscripts, storedFromTail, type Keyed } from '../../../shared/transcript-merge'
 import { TranscriptWriter } from '../../../shared/transcript-writer'
+import { lostSends, putBack, withEarly } from '../../../shared/lost-sends'
 import { answerNeedsQuestion } from '../../../shared/answer-context'
 import { createPortal } from 'react-dom'
 import { resetLabel } from '../../../shared/usage-reset'
@@ -3547,6 +3548,36 @@ export const EasyChat = memo(function EasyChat({
   // several hundred ms away). Only drawn: `items`, what saves and what reports, stays empty
   // until the whole one lands, as before.
   const [tail, setTail] = useState<Item[] | null>(null)
+  /** Once per chat: a message lost that way before this was fixed goes back where it was sent. */
+  const restoreLost = async (saved: Item[]): Promise<void> => {
+    const flag = `cove.lostSends:${chatId}`
+    if (!saved.length || localStorage.getItem(flag)) return
+    try {
+      const sent = await window.cove.chatSentLog(chatId)
+      for (const lost of lostSends(saved as unknown as Keyed[], sent)) {
+        const { before, after } = await window.cove.chatLogAround(chatId, lost.seq)
+        setItems(
+          (prev) =>
+            (putBack(prev as unknown as Keyed[], lost, before, after) as unknown as Item[] | null) ?? prev
+        )
+      }
+      localStorage.setItem(flag, '1')
+    } catch {
+      // Looked for again the next time the chat opens.
+    }
+  }
+  // Messages made before the saved conversation landed are stored at once: a reload, a switch or a
+  // quit in those seconds must not lose them either. The load, or the next save, sees them by key.
+  const earlySavedRef = useRef(new Set<string>())
+  useEffect(() => {
+    if (!chatId || hydratedRef.current) return
+    const fresh = items.filter(
+      (it) => it.kind === 'msg' && !it.msg.streaming && !earlySavedRef.current.has(it.msg.id)
+    )
+    if (!fresh.length) return
+    for (const it of fresh) if (it.kind === 'msg') earlySavedRef.current.add(it.msg.id)
+    window.cove.chatAppendEarly(chatId, fresh)
+  }, [items, chatId])
   useEffect(() => {
     let alive = true
     // Saving stays blocked until this chat's own transcript has landed, so an
@@ -3570,7 +3601,9 @@ export const EasyChat = memo(function EasyChat({
           throw new Error('Saved transcript is unreadable; original retained.')
         transcriptWriter.current = makeWriter(saved, revision)
         setTail(null)
-        setItems(saved)
+        // What was sent while this loaded stays, after what was saved. Replacing it here wiped the
+        // person's message from the chat and from what is saved (2026-12-22, shared/lost-sends.ts).
+        setItems((prev) => withEarly(saved as unknown as Keyed[], prev as unknown as Keyed[]) as unknown as Item[])
         // This chat wanted its own checkout but git refused (no commits yet, or
         // an index it won't branch from). Say so once, inline — a small system
         // line beats an alert() the user has to dismiss.
@@ -3592,6 +3625,7 @@ export const EasyChat = memo(function EasyChat({
         }
         hydratedRef.current = true
         setPersistenceError('')
+        void restoreLost(saved)
       })
       .catch((error) => {
         if (!alive) return
@@ -3627,19 +3661,22 @@ export const EasyChat = memo(function EasyChat({
       revision = snap.revision
     }
     if (!Array.isArray(stored)) throw new Error('Saved transcript is unreadable')
-    const merged = mergeTranscripts(
-      stored as unknown as Keyed[],
-      itemsRef.current as unknown as Keyed[],
-      baseKeysRef.current
-    ) as unknown as Item[]
+    const base = baseKeysRef.current
+    const merge = (local: Item[]): Item[] =>
+      mergeTranscripts(
+        stored as unknown as Keyed[],
+        local as unknown as Keyed[],
+        base
+      ) as unknown as Item[]
     // Items it already saved keep their identity, so the next save writes only what is new.
     const prev = (transcriptWriter.current?.saved() ?? []) as unknown as Keyed[]
     transcriptWriter.current = makeWriter(
       alignBaseline(prev, stored as unknown as Keyed[]) as unknown as Item[],
       revision
     )
-    itemsRef.current = merged
-    setItems(merged)
+    itemsRef.current = merge(itemsRef.current)
+    // From the state itself, not itemsRef: a message sent a moment ago may not be drawn yet.
+    setItems(merge)
   }, [chatId])
 
   /** Save; when the Mac changed under this copy, merge and save again, once. Throws if it cannot. */
@@ -6945,7 +6982,10 @@ export const EasyChat = memo(function EasyChat({
   )
   // The transcript rows, recomputed only when the items actually change — not on
   // every keystroke/timer render of the surrounding component.
-  const shownItems = tail && items.length === 0 ? tail : items
+  const shownItems = useMemo(
+    () => (tail ? withEarly(tail as unknown as Keyed[], items as unknown as Keyed[]) as unknown as Item[] : items),
+    [tail, items]
+  )
   // Superagent's notices read as one human line; quiet check-ins fold into it.
   const rows = useMemo(() => toRows(quietItems(offlineItems(protocolItems(shownItems)))), [shownItems])
 

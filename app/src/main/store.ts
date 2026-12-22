@@ -26,6 +26,7 @@ import {
 import { foldStatusRows } from '../shared/agent-status'
 import { swapSessions, type AgentSessions } from '../shared/agent-sessions'
 import type { TranscriptPatch } from '../shared/transcript'
+import type { LogMark, SentMessage } from '../shared/lost-sends'
 import { isMainOwnedKey } from '../shared/kv-owned'
 import { NOW_MAX } from '../shared/chat-now'
 import { app, ipcMain } from 'electron'
@@ -1081,6 +1082,37 @@ export function appendChatItems(chatId: string, items: unknown[]): Promise<void>
       console.error('Transcript append failed', error)
       throw error
     })
+}
+
+/** What the person sent from this Mac, as the log kept it (shared/lost-sends.ts). */
+function sentLog(chatId: string): SentMessage[] {
+  const rows = db
+    .prepare("SELECT seq, ts, data FROM chat_events WHERE chatId=? AND kind='user' ORDER BY seq")
+    .all(chatId) as { seq: number; ts: number; data: string }[]
+  return rows.flatMap(({ seq, ts, data }) => {
+    const e = JSON.parse(data)
+    if (e.from !== 'desktop' || e.source || e.via) return []
+    return [{ seq, ts, id: e.id, text: e.text ?? '', imageCount: e.images?.length, replyTo: e.replyTo }]
+  })
+}
+
+/** The tool calls and replies the log has just before and after an event, nearest first. */
+function logAround(chatId: string, seq: number): { before: LogMark[]; after: LogMark[] } {
+  const marks = (rows: unknown[]): LogMark[] =>
+    (rows as { kind: string; data: string }[]).map(({ kind, data }) => {
+      const e = JSON.parse(data)
+      return kind === 'tool' ? { tool: e.id } : { said: e.text ?? '' }
+    })
+  const near = (cmp: '<' | '>', dir: 'DESC' | 'ASC'): LogMark[] =>
+    marks(
+      db
+        .prepare(
+          `SELECT kind, data FROM chat_events WHERE chatId=? AND seq ${cmp} ? AND kind IN ('tool','assistant')
+           ORDER BY seq ${dir} LIMIT 4`
+        )
+        .all(chatId, seq)
+    )
+  return { before: near('<', 'DESC'), after: near('>', 'ASC') }
 }
 
 export interface ChatRow {
@@ -3286,6 +3318,11 @@ function registerStoreIpcTail(): void {
   ipcMain.handle('chat:load-from', (_e, chatId: string, from: number) =>
     loadTranscriptTail(chatId, from)
   )
+  ipcMain.on('chat:append-early', (_e, chatId: string, items: unknown[]) => {
+    if (chatId && Array.isArray(items)) void appendChatItems(chatId, items).catch(() => undefined)
+  })
+  ipcMain.handle('chat:sent-log', (_e, chatId: string) => sentLog(chatId))
+  ipcMain.handle('chat:log-around', (_e, chatId: string, seq: number) => logAround(chatId, seq))
   ipcMain.handle('chat:load-tail', (_e, chatId: string) => readTranscriptTail(chatId))
   ipcMain.handle('chat:save-patch', async (_e, chatId: string, patch: TranscriptPatch) => {
     const ack = await saveTranscriptPatch(chatId, patch)
