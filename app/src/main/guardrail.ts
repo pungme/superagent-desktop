@@ -120,7 +120,9 @@ export function toolPreview(toolName: string, input: unknown): string {
   }
   if (toolName === 'mcp__cove-browser__browser_upload_file') {
     const files = Array.isArray(o.paths) ? o.paths.map(String) : []
-    return `Upload to the page in the browser:\n${files.join('\n') || '(files)'}`.slice(0, 600)
+    // A frame from another site is somewhere else than the page the person sees.
+    const where = s(o.frame) ? `a frame from ${s(o.frame).slice(0, 120)} in the page` : 'the page'
+    return `Upload to ${where} in the browser:\n${files.join('\n') || '(files)'}`.slice(0, 600)
   }
   if (toolName === 'mcp__cove-browser__mail_draft')
     return `Save unsent draft${o.from ? ` from ${s(o.from)}` : ''} to ${Array.isArray(o.to) ? o.to.join(', ') : '(recipients)'}: ${s(o.subject)}`.slice(

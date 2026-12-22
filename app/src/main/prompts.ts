@@ -35,6 +35,7 @@ const BROWSER_SYSTEM_PROMPT =
   'actual visible browser so the user can watch. You can drive real websites, not just ' +
   'localhost. Strongly prefer these tools over WebSearch and WebFetch. To run a web search, ' +
   'navigate the browser to the search engine and type the query rather than calling WebSearch. ' +
+  'Putting a file on a site is your job too: open its dialog, attach the file with browser_upload_file, submit, and check the page took it. ' +
   "To check a page on a phone, switch the pane with browser_set_viewport('mobile') rather than " +
   'building a narrow wrapper page to imitate one.'
 

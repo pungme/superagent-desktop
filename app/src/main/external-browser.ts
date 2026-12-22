@@ -916,6 +916,14 @@ export class CdpSession {
       if (sessionId === this.sessionId) listener(method, params)
     })
   }
+
+  /** The session of a frame attached from this one (`Target.setAutoAttach`). */
+  child(sessionId: string): CdpSession {
+    let c = this.children.get(sessionId)
+    if (!c) this.children.set(sessionId, (c = new CdpSession(this.conn, sessionId)))
+    return c
+  }
+  private children = new Map<string, CdpSession>()
 }
 
 /** One tab in the external browser, driven for one chat. */

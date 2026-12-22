@@ -31,6 +31,10 @@ describe('classifyTool', () => {
     markTainted(S)
     expect(gateDecision(S, upload)).toBe('ask')
     expect(toolPreview(upload, { paths: ['/Users/me/notes.txt'] })).toContain('/Users/me/notes.txt')
+    // Going to another site's frame is said on the card.
+    expect(
+      toolPreview(upload, { paths: ['/Users/me/notes.txt'], frame: 'up.example.com' })
+    ).toMatch(/a frame from up\.example\.com[\s\S]*notes\.txt/)
     // The rest of the new browser tools act on the page, not on the machine.
     for (const t of ['select_option', 'scroll', 'hover', 'drag', 'dialog', 'back', 'reload'])
       expect(classifyTool(`mcp__cove-browser__browser_${t}`)).toBe('allow')

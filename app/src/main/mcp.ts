@@ -1393,7 +1393,7 @@ function buildServer(
     'browser_type',
     {
       description:
-        'Type text into the focused element (click an input first). For a native dropdown use browser_select_option; for a file input, browser_upload_file.',
+        'Type text into the focused element (click an input first). For a native dropdown use browser_select_option; for a file, browser_upload_file.',
       inputSchema: { text: z.string() }
     },
     async ({ text }) => ({
@@ -1496,18 +1496,29 @@ function buildServer(
     'browser_upload_file',
     {
       description:
-        "Attach files to the page's file input, as choosing them in the picker would. Do not click the input or its button first — that opens a system picker these tools cannot use. " +
-        'Leave index and input out when the page has one file input; otherwise pass the element index, or input: its number in fileInputs from browser_read_page (most file inputs are hidden behind a styled button and only appear there). Paths are absolute.',
+        'Give the page files, as choosing them in its file window would. Asked to put a file on a site, do it yourself with this: open the dialog, attach, submit, read the page to check. Do not hand picking a file to the person. ' +
+        'With one file input on the page (often hidden behind a styled button; see fileInputs in browser_read_page) paths is enough; with several add input, its number there. ' +
+        'No input yet: pass the Upload button, or the area files are dropped on, as index, text or x,y. It is pressed for you and no file window opens. If a browser_click already made the page ask for a file, just pass paths. Paths are absolute.',
       inputSchema: {
         paths: z.array(z.string()).describe('Absolute paths of the files to attach'),
-        index: z.number().optional(),
-        input: z.number().optional()
+        index: z
+          .number()
+          .optional()
+          .describe('The file input, its button or the drop area, from browser_read_page'),
+        text: z.string().optional().describe("The button's visible text, when not using index"),
+        x: z.number().optional().describe('With y: a point read off a browser_screenshot'),
+        y: z.number().optional(),
+        input: z.number().optional().describe('Its number in fileInputs from browser_read_page'),
+        frame: z
+          .string()
+          .optional()
+          .describe(
+            "Only when told: the host of a frame from another site the file goes to instead of the page's own"
+          )
       }
     },
-    async ({ paths, index, input }) => ({
-      content: [
-        { type: 'text', text: await auto.uploadFiles(browserPane(), paths, { index, input }) }
-      ]
+    async ({ paths, ...pick }) => ({
+      content: [{ type: 'text', text: await auto.uploadFiles(browserPane(), paths, pick) }]
     })
   )
 

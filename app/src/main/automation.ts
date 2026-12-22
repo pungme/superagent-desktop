@@ -16,11 +16,17 @@ import {
 } from 'electron'
 import { statSync } from 'fs'
 import { isAbsolute } from 'path'
+import { ARMED_MS, ChooserWatch, foreignHost, type PendingChooser } from './file-chooser'
 import {
   UPLOAD_TARGET_JS,
+  dropTakenJs,
+  dropWatchJs,
   fileInputJs,
   frameCornerJs,
   locateJs,
+  markFilesJs,
+  newFileJs,
+  pickersJs,
   readFrameJs,
   scrollJs,
   selectJs
@@ -491,6 +497,7 @@ async function withDialogs(paneId: string, result: string, settleMs = 60): Promi
       noteDialog(paneId, 'prompt', d.message, d.accept, d.text, d.planned)
     }
   }
+  await choosers.get(paneId)?.watch.settled()
   const notes = takeDialogNotes(paneId)
   return notes.length ? `${result}\n${notes.join('\n')}` : result
 }
@@ -792,6 +799,8 @@ export async function screenshot(paneId: string, opts: Quiet = {}): Promise<stri
 interface Root {
   /** '' for the page; for a frame, what the agent is told it is. */
   label: string
+  /** The host of a frame from another site; '' for the page. */
+  host: string
   exec(js: string): Promise<unknown>
   /** Where this document starts on the page (0,0 for the page itself), scrolling
    *  its frame into view first when asked. Null when the frame is not showing. */
@@ -817,6 +826,7 @@ function frameOrigin(f: WebFrameMain): string {
 function rootsOf(paneId: string, page: PageDriver): Root[] {
   const top: Root = {
     label: '',
+    host: '',
     exec: (js) => page.executeJavaScript(js),
     corner: async () => ({ x: 0, y: 0, w: Infinity, h: Infinity })
   }
@@ -842,6 +852,7 @@ function rootsOf(paneId: string, page: PageDriver): Root[] {
       }
       return {
         label: `iframe ${host}`.slice(0, 80),
+        host: foreignHost({ url: '' }, { url: frame.url, securityOrigin: frameOrigin(frame) }),
         exec: (js) => frame.executeJavaScript(js),
         corner: async (reveal) => {
           // From the outermost frame in: each parent says where its child sits.
@@ -1057,6 +1068,16 @@ export async function click(paneId: string, target: PointTarget): Promise<string
 
 async function clickInner(paneId: string, target: PointTarget): Promise<string> {
   const page = await driver(paneId)
+  await holdFileWindows(paneId, page)
+  const pos = await press(paneId, page, target)
+  return withDialogs(paneId, `clicked at ${pos.x},${pos.y}`)
+}
+
+async function press(
+  paneId: string,
+  page: PageDriver,
+  target: PointTarget
+): Promise<{ x: number; y: number }> {
   // Hover first: some SPA buttons (React/pointer-event handlers) only react to a
   // click after a pointer-enter, and it moves the cursor onto the target so the
   // press/release land on the element the framework expects.
@@ -1064,7 +1085,7 @@ async function clickInner(paneId: string, target: PointTarget): Promise<string> 
   const base = { x: pos.x, y: pos.y, button: 'left', buttons: 1, clickCount: 1 }
   await page.sendCommand('Input.dispatchMouseEvent', { ...base, type: 'mousePressed' })
   await page.sendCommand('Input.dispatchMouseEvent', { ...base, type: 'mouseReleased' })
-  return withDialogs(paneId, `clicked at ${pos.x},${pos.y}`)
+  return pos
 }
 
 /** Put the pointer on something without pressing: a menu that opens on hover, a tooltip. */
@@ -1187,15 +1208,145 @@ export async function selectOption(
 }
 
 /**
- * Put files into a file input — the thing a native picker would have done.
- * The input is named by its element number, by its place in read_page's
- * `fileInputs` (most are hidden behind a styled button and have no number),
- * or not at all when the page has just the one.
+ * The file windows held back per pane (file-chooser.ts), and the debugger session
+ * or tab they are held on: a new one starts over.
+ */
+const choosers = new Map<string, { on: object; watch: ChooserWatch }>()
+/** Panes whose upload is answering the file window itself: nothing to tell the agent. */
+const uploading = new Set<string>()
+
+function noteChooser(paneId: string, p: PendingChooser): void {
+  if (uploading.has(paneId)) return
+  const notes = dialogNotes.get(paneId) ?? []
+  notes.push(
+    `The page asked for ${p.multiple ? 'files' : 'a file'}. No file window was opened: call browser_upload_file with the paths${
+      p.foreign ? ` and frame: "${p.foreign}" (the request came from a frame of that site)` : ''
+    } and it gets ${p.multiple ? 'them' : 'it'}.`
+  )
+  dialogNotes.set(paneId, notes.slice(-5))
+}
+
+async function chooserWatch(paneId: string): Promise<ChooserWatch> {
+  const external = externalBrowserForPane(paneId)
+  const page = external ? await externalPage(paneId, external) : undefined
+  const contents = page ? undefined : ensureDebugger(paneId)
+  const on: object = page ?? contents!
+  const have = choosers.get(paneId)
+  if (have && have.on === on) return have.watch
+  const watch = new ChooserWatch(
+    page
+      ? {
+          send: (m, p, sid) => (sid ? page.session.child(sid) : page.session).send(m, p),
+          on: (fn) => {
+            page.session.on(fn)
+            const kids = new Set<string>()
+            const follow = (method: string, params: Record<string, unknown>): void => {
+              const sid = String(params.sessionId ?? '')
+              if (method !== 'Target.attachedToTarget' || !sid || kids.has(sid)) return
+              kids.add(sid)
+              const off = page.session.child(sid).on((m, p) => {
+                fn(m, p, sid)
+                follow(m, p)
+              })
+              const gone = page.session.on((m, p) => {
+                if (m !== 'Target.detachedFromTarget' || p.sessionId !== sid) return
+                kids.delete(sid)
+                off()
+                gone()
+              })
+            }
+            page.session.on(follow)
+          }
+        }
+      : {
+          // Never attaches by itself: a pane that was let go stays let go.
+          send: async (m, p, sid) => contents!.debugger.sendCommand(m, p ?? {}, sid),
+          on: (fn) =>
+            void contents!.debugger.on('message', (_e, m, p, sid) => fn(m, p, sid || undefined))
+        },
+    (p) => noteChooser(paneId, p)
+  )
+  choosers.set(paneId, { on, watch })
+  if (contents) {
+    // Holding ends with the debugger; what is attached next starts afresh.
+    const drop = (): void => {
+      if (choosers.get(paneId)?.watch === watch) choosers.delete(paneId)
+      void watch.disarm()
+    }
+    contents.debugger.once('detach', drop)
+    contents.once('destroyed', drop)
+  }
+  return watch
+}
+
+/** Before a press: a file window it asks for is held for browser_upload_file. */
+async function holdFileWindows(paneId: string, page: PageDriver): Promise<ChooserWatch | null> {
+  try {
+    const watch = await chooserWatch(paneId)
+    watch.pending = null
+    await watch.arm()
+    const roots = rootsOf(paneId, page)
+    const set = (on: boolean): Promise<unknown> =>
+      Promise.all(
+        roots.map((r) => withTimeout(r.exec(pickersJs(on)), 1000, 'pickers').catch(() => {}))
+      )
+    await set(true)
+    const old = pickerTimers.get(paneId)
+    if (old) clearTimeout(old)
+    const t = setTimeout(() => {
+      pickerTimers.delete(paneId)
+      if (!isSealed(paneId)) void set(false)
+    }, ARMED_MS)
+    t.unref?.()
+    pickerTimers.set(paneId, t)
+    return watch
+  } catch (err) {
+    // The press itself still goes ahead, and says what is wrong if anything is.
+    paneLog('hold-file-window-failed', paneId, String(err).slice(0, 160))
+    return null
+  }
+}
+const pickerTimers = new Map<string, ReturnType<typeof setTimeout>>()
+
+export interface UploadPick extends PointTarget {
+  /** Its number in read_page's `fileInputs`. */
+  input?: number
+  /** Said by the agent when the files are to go to a frame from this other site. */
+  frame?: string
+}
+
+interface FileInputAnswer {
+  ok?: boolean
+  multiple?: boolean
+  error?: string
+  count?: number
+  names?: string[]
+}
+
+const ONE_FILE = 'That input takes one file. Give it one, or upload them one at a time.'
+/** How long a press may take to bring up a file window or a new file input. */
+const PRESS_SETTLE_MS = 2500
+
+/** The file would leave for a site that is not the one the page is on: only when named. */
+function checkFrame(host: string, said: string | undefined): void {
+  if (!host || (host !== 'unknown' && host === said)) return
+  throw new Error(
+    host === 'unknown'
+      ? 'That is a sandboxed frame whose site cannot be told, so no file was sent. Open the upload page itself with browser_navigate and upload there.'
+      : `Not sent: the file would go to a frame from another site, ${host}, not to the page's own. If that is the site's upload service or where the person wants the file, call this again with frame: "${host}". If not, leave it.`
+  )
+}
+
+/**
+ * Give a page files, the way a person would in its file window. In order: the
+ * file window the last press asked for; a file input on the page; and, for a
+ * button or a drop area, a press on it (answering the file window it asks for,
+ * or using the input it brings up) and then a drop on it.
  */
 export async function uploadFiles(
   paneId: string,
   paths: string[],
-  pick: { index?: number; input?: number }
+  pick: UploadPick
 ): Promise<string> {
   if (!paths.length) throw new Error('No files given.')
   for (const p of paths) {
@@ -1208,48 +1359,179 @@ export async function uploadFiles(
     }
     if (!st.isFile()) throw new Error(`Not a file: ${p}`)
   }
-  const page = await driver(paneId)
-  let local = pick.index
-  if (pick.index !== undefined) {
-    const seg = segmentFor(paneId, page, pick.index)
-    if (seg.root.label)
-      throw new Error(
-        `That input is inside ${seg.root.label}, a frame from another site, which files cannot be put into from here.`
-      )
-    local = seg.local
-  }
-  const res = (await withTimeout(
-    page.executeJavaScript(fileInputJs({ index: local, input: pick.input })),
-    8000,
-    'find file input'
-  )) as { ok?: boolean; multiple?: boolean; error?: string; count?: number }
-  if (!res.ok) {
-    throw new Error(
-      res.error === 'several'
-        ? `This page has ${res.count} file inputs: say which with input (0-${res.count! - 1}, see fileInputs in browser_read_page).`
-        : res.error === 'none'
-          ? 'There is no file input on this page. If one appears after a click (an "Attach" button), click that first, then call this again.'
-          : res.error === 'no such input'
-            ? `There is no file input ${pick.input}: this page has ${res.count}.`
-            : res.error === 'not a file input'
-              ? "That element is not a file input and has none inside it. Leave index out to use the page's own file input, or pass input from fileInputs in browser_read_page."
-              : describeTarget({ index: pick.index })
-    )
-  }
-  if (paths.length > 1 && !res.multiple)
-    throw new Error('That input takes one file. Give it one, or upload them one at a time.')
-  const ref = await page.sendCommand<{ result?: { objectId?: string } }>('Runtime.evaluate', {
-    expression: UPLOAD_TARGET_JS
+  return withoutStealingFocus(async () => {
+    uploading.add(paneId)
+    try {
+      return await uploadInner(paneId, paths, pick)
+    } finally {
+      uploading.delete(paneId)
+    }
   })
-  const objectId = ref.result?.objectId
-  if (!objectId) throw new Error('Lost the file input before the files could be set — try again.')
-  await page.sendCommand('DOM.setFileInputFiles', { files: paths, objectId })
-  return withDialogs(
-    paneId,
-    `attached ${paths.map((p) => p.split('/').pop()).join(', ')} — the page has the file${
-      paths.length > 1 ? 's' : ''
-    } now; submit the form if it needs submitting`
+}
+
+async function uploadInner(paneId: string, paths: string[], pick: UploadPick): Promise<string> {
+  const page = await driver(paneId)
+  const names = paths.map((p) => p.split('/').pop()).join(', ')
+  const done = (where = ''): Promise<string> =>
+    withDialogs(
+      paneId,
+      `attached ${names}${where} — the page has the file${paths.length > 1 ? 's' : ''} now. Press the page's own Upload or Save button if there is one, then read the page to check it was taken.`
+    )
+
+  const answer = async (watch: ChooserWatch, p: PendingChooser): Promise<string> => {
+    checkFrame(p.foreign, pick.frame)
+    if (paths.length > 1 && !p.multiple) throw new Error(ONE_FILE)
+    assertNotStopped(paneId)
+    assertNotSealed(paneId, {})
+    await watch.give(p, paths)
+    return done(p.foreign ? ` in the frame from ${p.foreign}` : '')
+  }
+  /** Into the input the page script settled on. */
+  const attach = async (res: FileInputAnswer): Promise<string> => {
+    if (paths.length > 1 && !res.multiple) throw new Error(ONE_FILE)
+    const ref = await page.sendCommand<{ result?: { objectId?: string } }>('Runtime.evaluate', {
+      expression: UPLOAD_TARGET_JS
+    })
+    const objectId = ref.result?.objectId
+    if (!objectId) throw new Error('Lost the file input before the files could be set — try again.')
+    await page.sendCommand('DOM.setFileInputFiles', { files: paths, objectId })
+    return done()
+  }
+  const severalError = (res: FileInputAnswer): Error =>
+    new Error(
+      `This page has ${res.count} file inputs: say which with input (0-${res.count! - 1}, see fileInputs in browser_read_page). They are ${res.names?.join('; ')}.`
+    )
+
+  const aimed = pick.index !== undefined || !!pick.text || pick.x !== undefined
+  if (!aimed && pick.input === undefined) {
+    const watch = choosers.get(paneId)?.watch
+    await watch?.settled()
+    if (watch?.pending) {
+      const alive = await isAlive(paneId, watch.pending)
+      if (alive) return answer(watch, watch.pending)
+      watch.pending = null
+    }
+  }
+
+  // An element in a frame from another site: the press below reaches it, no script does.
+  const seg = pick.index !== undefined ? segmentFor(paneId, page, pick.index) : undefined
+  const root = seg?.root ?? rootsOf(paneId, page)[0]
+  if (root.label) checkFrame(root.host, pick.frame)
+  else if (pick.x === undefined) {
+    const res = (await withTimeout(
+      page.executeJavaScript(
+        fileInputJs({
+          index: seg?.local,
+          text: pick.index === undefined ? pick.text : undefined,
+          input: pick.input
+        })
+      ),
+      8000,
+      'find file input'
+    )) as FileInputAnswer
+    if (res.ok) return attach(res)
+    if (res.error === 'several') throw severalError(res)
+    if (res.error === 'none')
+      throw new Error(
+        'There is no file input on this page yet; most sites make one when their Upload button is pressed. ' +
+          'Call this again with that button (index or text), or with the drop area (index, text, or x,y from a browser_screenshot): it is pressed for you and the file attached, with no file window. ' +
+          'If the button is in a dialog, open the dialog with browser_click first.'
+      )
+    if (res.error === 'no such input')
+      throw new Error(`There is no file input ${pick.input}: this page has ${res.count}.`)
+    if (res.error !== 'not a file input') throw new Error(describeTarget(pick))
+  }
+
+  // A button, or an area files are dropped on.
+  const inPage = (js: string): Promise<unknown> =>
+    withTimeout(page.executeJavaScript(js), 5000, 'upload')
+  await inPage(markFilesJs)
+  const watch = await holdFileWindows(paneId, page)
+  if (!watch) throw new Error('Could not hold back the file window on this page — try again.')
+  const pos = await press(paneId, page, pick)
+  const until = Date.now() + PRESS_SETTLE_MS
+  let fresh: FileInputAnswer | null = null
+  while (Date.now() < until) {
+    await new Promise((r) => setTimeout(r, 100))
+    await watch.settled()
+    if (watch.pending) return answer(watch, watch.pending)
+    // One more turn after an input shows up: a page often makes one and presses it at once.
+    if (fresh?.ok) return attach(fresh)
+    fresh = (await inPage(newFileJs).catch(() => null)) as FileInputAnswer | null
+    if (fresh?.error === 'several') throw severalError(fresh)
+  }
+
+  if (await dropFiles(page, root, paths, pick, pos, paneId))
+    return withDialogs(
+      paneId,
+      `dropped ${names} at ${pos.x},${pos.y}${root.label ? ` in the ${root.label}` : ''} — read the page to check it took the file${paths.length > 1 ? 's' : ''}`
+    )
+  throw new Error(
+    'Pressed it, but the page asked for no file, showed no file input, and takes no files dropped there. ' +
+      'It may have opened a dialog or a menu: call browser_read_page (or browser_screenshot) and call this again with the button or drop area that is showing now.'
   )
+}
+
+/** Whether the input a page asked with is still there: gone with the page it was on. */
+async function isAlive(paneId: string, p: PendingChooser): Promise<boolean> {
+  const external = externalBrowserForPane(paneId)
+  const params = { objectId: p.objectId, functionDeclaration: 'function () { return true }' }
+  try {
+    if (external) {
+      const s = (await externalPage(paneId, external)).session
+      await (p.sessionId ? s.child(p.sessionId) : s).send('Runtime.callFunctionOn', params)
+    } else {
+      await ensureDebugger(paneId).debugger.sendCommand(
+        'Runtime.callFunctionOn',
+        params,
+        p.sessionId
+      )
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Drag files from outside onto a point and let go, as from Finder. Asks the page
+ * first: a drop it does not take would open the file in place of the page.
+ */
+async function dropFiles(
+  page: PageDriver,
+  root: Root,
+  files: string[],
+  pick: UploadPick,
+  pos: { x: number; y: number },
+  paneId: string
+): Promise<boolean> {
+  // Pressing may have moved it.
+  const at = await locate(paneId, page, pick).catch(() => pos)
+  const drag = (type: string): Promise<unknown> =>
+    withTimeout(
+      page.sendCommand('Input.dispatchDragEvent', {
+        type,
+        x: at.x,
+        y: at.y,
+        data: { items: [], files, dragOperationsMask: 1 }
+      }),
+      5000,
+      'drop'
+    )
+  await withTimeout(root.exec(dropWatchJs(true)), 5000, 'drop')
+  try {
+    await drag('dragEnter')
+    await drag('dragOver')
+    if (!(await root.exec(dropTakenJs))) {
+      await drag('dragCancel')
+      return false
+    }
+    await drag('drop')
+    await new Promise((r) => setTimeout(r, 150))
+    return true
+  } finally {
+    await root.exec(dropWatchJs(false)).catch(() => {})
+  }
 }
 
 /**
@@ -1346,6 +1628,8 @@ async function pressKeyInner(paneId: string, key: string): Promise<string> {
   if (!k) throw new Error(`Unsupported key "${key}" (supported: ${Object.keys(codes).join(', ')})`)
   // Space is the one key here that also writes a character.
   const name = key === 'Space' ? ' ' : key
+  // Those two press the button in focus.
+  if (key === 'Enter' || key === 'Space') await holdFileWindows(paneId, page)
   await page.sendCommand('Input.dispatchKeyEvent', {
     type: key === 'Space' ? 'keyDown' : 'rawKeyDown',
     windowsVirtualKeyCode: k.keyCode,
