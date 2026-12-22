@@ -1107,8 +1107,9 @@
       background: radial-gradient(60% 50% at 18% 72%, rgba(120, 140, 255, 0.20), transparent 70%), radial-gradient(50% 45% at 85% 62%, rgba(255, 150, 190, 0.20), transparent 70%), radial-gradient(45% 40% at 55% 95%, rgba(90, 210, 220, 0.20), transparent 70%); }
     .mock { position: relative; width: min(1140px, 87.5%); margin: 64px auto 0; padding-bottom: 72px; }
     .mock-glow { position: absolute; inset: 8% 6% 14%; border-radius: 40px; background: linear-gradient(120deg, #c7d2fe, #fbcfe8 55%, #a5f3fc); filter: blur(60px); opacity: 0.75; z-index: 0; }
-    .mock-mac { position: relative; z-index: 1; width: 100%; border-radius: 14px; box-shadow: 0 50px 100px -30px rgba(30, 30, 60, 0.45), 0 18px 40px -20px rgba(30, 30, 60, 0.30); }
-    .mock-phone { position: absolute; z-index: 2; right: -3%; bottom: 0; width: 23%; max-width: 260px; filter: drop-shadow(0 30px 40px rgba(20, 20, 40, 0.35)); }
+    .mock-win { position: relative; z-index: 1; aspect-ratio: 1440 / 900; }
+    .mock-mac img { display: block; width: 100%; height: 100%; border-radius: 14px; box-shadow: 0 50px 100px -30px rgba(30, 30, 60, 0.45), 0 18px 40px -20px rgba(30, 30, 60, 0.30); }
+    .mock-phone { position: absolute; z-index: 2; left: -6%; bottom: 0; height: auto; width: 23%; max-width: 260px; filter: drop-shadow(0 30px 40px rgba(20, 20, 40, 0.35)); }
     .mock-toggle { position: absolute; z-index: 3; left: 50%; bottom: 8px; transform: translateX(-50%); display: inline-flex; padding: 3px; border-radius: 980px; background: rgba(255, 255, 255, 0.8); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
     .mock-toggle button { font: inherit; font-size: 13px; border: 0; background: transparent; color: var(--ink-2); padding: 5px 14px; border-radius: 980px; cursor: pointer; }
     .mock-toggle button[aria-pressed="true"] { background: var(--ink); color: #fff; }
@@ -1178,8 +1179,9 @@
     }
     @media (max-width: 734px) {
       .mock { margin-top: 40px; padding-bottom: 56px; width: 94%; }
-      .mock-mac { border-radius: 8px; }
-      .mock-phone { width: 30%; right: -2%; }
+      .mock-win { aspect-ratio: 560 / 860; }
+      .mock-mac img { border-radius: 12px; }
+      .mock-phone, .hl-phone { display: none; }
       main > section.why { padding-top: 80px; }
       .why h2 { font-size: 32px; }
       .why-grid { grid-template-columns: 1fr; gap: 12px; margin-top: 32px; width: 94%; max-width: 94%; }
@@ -1215,7 +1217,7 @@
   </nav>
 
   <nav class="rail" aria-label="Sections">
-    <a href="#start"><span>Conductor</span><i></i></a>
+    <a href="#start"><span>Start</span><i></i></a>
     <a href="#conductor"><span>Main</span><i></i></a>
     <a href="#worktrees"><span>Worktrees</span><i></i></a>
     <a href="#simulator"><span>Simulator</span><i></i></a>
@@ -1247,23 +1249,22 @@
       </div>
       <div class="mock" data-theme="light">
         <div class="mock-glow" aria-hidden="true"></div>
-        <img class="mock-mac" src="shots/conductor-light-2400.webp" srcset="shots/conductor-light-1200.webp 1200w, shots/conductor-light-2400.webp 2400w" sizes="(max-width: 734px) 94vw, 1140px" width="2400" height="1500" loading="lazy" decoding="async" data-light="conductor-light" data-dark="conductor-dark" alt="Superagent on a Mac: one message asked for an expense report, board slides and a parking permit renewal. On the right its agents: the permit asks before paying €36, the report and the slides are ready to check, two more jobs are working." />
-        <img class="mock-phone" src="shots/phone-conductor-light-600.webp" srcset="shots/phone-conductor-light-300.webp 300w, shots/phone-conductor-light-600.webp 600w" sizes="(max-width: 734px) 30vw, 260px" width="600" height="1227" loading="lazy" decoding="async" data-light="phone-conductor-light" data-dark="phone-conductor-dark" alt="The same Conductor on an iPhone: three agents started from one message, and the permit agent asking whether to pay €36, with Yes, pay and Not yet buttons." />
+        <div class="mock-win"><picture class="mock-mac"><source media="(max-width: 734px)" srcset="shots/hero-m-light-560.webp 560w, shots/hero-m-light-1120.webp 1120w" sizes="94vw" /><img src="shots/hero-light-2400.webp" srcset="shots/hero-light-1200.webp 1200w, shots/hero-light-2400.webp 2400w" sizes="1140px" width="2400" height="1500" loading="lazy" decoding="async" alt="Superagent on a Mac: asked to turn a pile of receipts into an expense report and email it to finance, it made November expenses, a one-page PDF for &euro;1,486.40, open beside the chat, and asks before sending the email." /></picture></div>
+        <img class="mock-phone" src="shots/hero-phone-light-600.webp" srcset="shots/hero-phone-light-300.webp 300w, shots/hero-phone-light-600.webp 600w" sizes="260px" width="600" height="1227" loading="lazy" decoding="async" alt="The same chat on an iPhone, with Allow and Deny buttons for the email." />
         <div class="mock-toggle" role="group" aria-label="Screenshot appearance"><button type="button" data-t="light" aria-pressed="true">Light</button><button type="button" data-t="dark" aria-pressed="false">Dark</button></div>
         <script>
-          /* The live hero (hero-live.js) replaces these two pictures when motion is allowed, so they are not fetched
+          /* The live hero (hero-live.js) replaces these pictures when motion is allowed, so they are not fetched
              then; they come back for reduced motion, or if the live hero has not started 4 s later. */
           (function () {
             if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
-            var ims = document.querySelectorAll('.mock img[data-light]')
-            ims.forEach(function (im) { im.dataset.src = im.getAttribute('src'); im.dataset.srcset = im.getAttribute('srcset'); im.removeAttribute('srcset'); im.removeAttribute('src') })
+            var els = [].slice.call(document.querySelectorAll('.mock source, .mock > img, .mock-mac img')), at = ['srcset', 'src'], kept = els.map(function (e) {
+              return at.map(function (a) { var v = e.getAttribute(a); e.removeAttribute(a); return v })
+            })
             window.__heroStatic = function () {
+              if (!els) return
               var t = document.querySelector('.mock').dataset.theme || 'light'
-              ims.forEach(function (im) {
-                if (im.getAttribute('src')) return
-                var sw = function (u) { return u.replace(/shots\/[a-z-]+-(light|dark)-(\d+)\.webp/g, function (_, _t, w) { return 'shots/' + im.dataset[t] + '-' + w + '.webp' }) }
-                im.setAttribute('srcset', sw(im.dataset.srcset)); im.setAttribute('src', sw(im.dataset.src))
-              })
+              els.forEach(function (e, i) { at.forEach(function (a, n) { if (kept[i][n]) e.setAttribute(a, kept[i][n].replace(/-(light|dark)-/g, '-' + t + '-')) }) })
+              els = null
             }
             setTimeout(function () { if (!document.querySelector('.mock.live')) window.__heroStatic() }, 4000)
           })()
@@ -2443,11 +2444,9 @@
       const m = document.querySelector('.mock'); if (!m) return
       const set = (t) => {
         m.dataset.theme = t
-        for (const im of m.querySelectorAll('img[data-light]')) {
-          const n = im.dataset[t]
-          if (!im.getAttribute('src')) continue
-          im.srcset = im.srcset.replace(/shots\/[a-z-]+-(light|dark)-(\d+)\.webp/g, (_, _t, w) => `shots/${n}-${w}.webp`)
-          im.src = im.src.replace(/shots\/[a-z-]+-(light|dark)-(\d+)\.webp/, (_, _t, w) => `shots/${n}-${w}.webp`)
+        for (const e of m.querySelectorAll('source, .mock-mac img, .mock-phone')) for (const a of ['srcset', 'src']) {
+          const v = e.getAttribute(a)
+          if (v) e.setAttribute(a, v.replace(/-(light|dark)-/g, `-${t}-`))
         }
         for (const b of m.querySelectorAll('.mock-toggle button')) b.setAttribute('aria-pressed', String(b.dataset.t === t))
       }
