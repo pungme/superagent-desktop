@@ -84,7 +84,8 @@ function SettingRow<T extends string | boolean>({
               aria-pressed={c.value === value}
               onMouseEnter={() => setPointed(c.value)}
               onFocus={() => setPointed(c.value)}
-              onClick={() => onPick(c.value)}
+              // The one already chosen does nothing: a mode pick restarts the agent.
+              onClick={() => c.value !== value && onPick(c.value)}
             >
               {c.icon && <img src={c.icon} alt="" />}
               {c.label}
@@ -289,7 +290,11 @@ export function ChatSettings({
             name="Mode"
             value={mode}
             choices={modeChoices}
-            onPick={onPickMode}
+            onPick={(m) => {
+              // The restart closes every menu; this one stays, as it does for the others.
+              onPickMode(m)
+              onOpen(true)
+            }}
             agentOff
           />
           <SettingRow

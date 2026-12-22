@@ -286,6 +286,26 @@ for (const part of ['conductor', 'chats'] as const)
       await inside()
       await shoot('conductor-wide-open', main)
       const keep = panel.getByTestId('setting-keep-going')
+      // A pick reaches the app: Routing in main's store, Mode in the app's own setting.
+      const routing = panel.getByTestId('setting-routing')
+      const stored = (): Promise<string | undefined> =>
+        page.evaluate(async (name) => {
+          const ws = (await window.cove.storeTree())
+            .flatMap((g) => g.workspaces)
+            .find((x) => x.name === name)!
+          return (await window.cove.conductorGet(ws.id))?.routing
+        }, PROJECT)
+      await routing.getByRole('button', { name: 'Confirm' }).click()
+      await expect.poll(stored).toBe('confirm')
+      await expect(button).not.toContainText('Auto routing')
+      await routing.getByRole('button', { name: 'Auto' }).click()
+      await expect.poll(stored).toBe('auto')
+      const modeRow = panel.getByTestId('setting-mode')
+      await modeRow.getByRole('button', { name: 'Ask', exact: true }).click()
+      await expect(button).toContainText('Asks first')
+      expect(await page.evaluate(() => localStorage.getItem('cove.permissionMode'))).toBe('ask')
+      await modeRow.getByRole('button', { name: 'Full', exact: true }).click()
+      await expect(button).toContainText('Full access')
       const h0 = (await panel.boundingBox())!.height
       await keep.getByRole('button', { name: 'On', exact: true }).click()
       await expect(keep).toHaveAttribute('data-value', 'true')
