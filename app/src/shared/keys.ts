@@ -111,9 +111,19 @@ export function visible(s: string): string {
 }
 
 /** The agent's reason: one plain line. */
-export function cleanReason(raw: string): string {
+export function cleanReason(raw: string, max = 300): string {
   const s = visible(raw.replace(/\s+/g, ' ').trim())
-  return s.length > 300 ? s.slice(0, 299).trimEnd() + '…' : s
+  return s.length > max ? s.slice(0, max - 1).trimEnd() + '…' : s
+}
+
+export const SAYS_MAX = 160
+
+/**
+ * What a command is for, in the agent's words, as the use card quotes it (Claude says: “…”). It is a
+ * claim: no quotation mark of its own may end the quote and let the rest pass for Superagent's words.
+ */
+export function agentSays(raw: string): string {
+  return cleanReason(raw.replace(/["“”„‟«»‹›＂❝❞〝〞〟]/g, "'"), SAYS_MAX)
 }
 
 // --- What was pasted ------------------------------------------------------------------------------
@@ -278,38 +288,6 @@ export function runsScript(argv: string[], programPath: string, agentDirs: strin
   )
 }
 
-/**
- * The switches a program needs so that no settings file can add to what the card shows, or why the
- * command is refused. An empty home is not enough for these: curl, wget and ssh ask the system where
- * the person's real home is. `base` is the program's real name.
- */
-export function guardArgs(argv: string[], base: string): { argv: string[] } | { no: string } {
-  const [name, ...rest] = argv
-  const file = (what: string): { no: string } => ({
-    no: `${what} makes ${base} do more than the person can see on the card. Give everything as plain arguments`
-  })
-  if (base === 'curl') {
-    for (const a of rest) {
-      // Long names may be shortened; short ones may stand together (-sSK file).
-      if (/^--conf/.test(a) || /^-[^-AbcCdDeEFhHmoPQrtTuUwxXyYz]*K/.test(a)) return file(a)
-      if (/^--(trac|lib|std|proto-d)/.test(a) || /file:\//i.test(a))
-        return { no: `${visible(a.slice(0, 40))} would only write the key somewhere` }
-    }
-    return { argv: [name, '-q', ...rest] }
-  }
-  if (base === 'wget') {
-    if (rest.some((a) => /^--(conf|exe|use-ask)/.test(a) || /^-[A-Za-z]*e/.test(a))) return file('that')
-    return { argv: [name, '--no-config', ...rest] }
-  }
-  if (base === 'ssh' || base === 'scp' || base === 'sftp') {
-    if (rest.some((a) => /^-[^-]*F/.test(a))) return file('-F')
-    return { argv: [name, '-F', '/dev/null', ...rest] }
-  }
-  if (base === 'kubectl' && rest.some((a) => /^--kuberc/.test(a))) return file('--kuberc')
-  if (base === 'psql') return { argv: [name, '-X', ...rest] }
-  return { argv }
-}
-
 /** Names in a settings file that start a program, in small letters (Go reads them in any case). */
 const STARTS_PROGRAM = new Set([
   'exec',
@@ -348,9 +326,7 @@ export function templateProblem(
   const bad = (v: unknown): boolean => {
     if (!v || typeof v !== 'object' || seen.has(v)) return false
     seen.add(v)
-    return Object.entries(v).some(
-      ([k, x]) => STARTS_PROGRAM.has(k.trim().toLowerCase()) || bad(x)
-    )
+    return Object.entries(v).some(([k, x]) => STARTS_PROGRAM.has(k.trim().toLowerCase()) || bad(x))
   }
   return docs.some(bad) ? no : null
 }
@@ -358,9 +334,12 @@ export function templateProblem(
 /** Variables that name a settings file, a home or a program to start: never the place for a key. */
 export function envRefused(name: string): boolean {
   return (
-    /^(PATH|HOME|SHELL|USER|TMPDIR|ENV|BASH_ENV|KUBERC|CURL_HOME|WGETRC|CFFIXED_|DYLD_|LD_|XDG_|GIT_|SSH_|PYTHON|PERL|RUBY|NODE_|JAVA_|_JAVA|JDK_|TF_CLI_|ANSIBLE_|LESS|PSQLRC)/i.test(
+    /^(PATH|HOME|SHELL|USER|TMPDIR|ENV|BASH_ENV|KUBERC|CURL_HOME|WGETRC|CFFIXED_|DYLD_|LD_|XDG_|GIT_|SSH_|PYTHON|PERL|RUBY|NODE_|JAVA_|_JAVA|JDK_|TF_CLI_|ANSIBLE_|LESS|PSQLRC|PGHOST|PGSERVICE|PGPASSFILE|SSLKEYLOG)/i.test(
       name
-    ) || /(EDITOR|VISUAL|PAGER|BROWSER|OPTIONS|OPTS|COMMAND|DIFF|ASKPASS|PRELOAD|SCRIPT_SHELL)$/i.test(name)
+    ) ||
+    /(EDITOR|VISUAL|PAGER|BROWSER|OPTIONS|OPTS|COMMAND|DIFF|ASKPASS|PRELOAD|PROXY|SCRIPT_SHELL)$/i.test(
+      name
+    )
   )
 }
 
@@ -390,7 +369,10 @@ export function usePreview(
   const names = uses.map((u) => `“${u.key}”`).join(', ')
   const lines = [`Use the key${uses.length > 1 ? 's' : ''} ${names} in:`]
   for (const c of commands) lines.push(commandLine([c.path, ...c.argv.slice(1)]))
-  lines.push('', cwd ? `Runs in ${visible(cwd)}` : 'Runs in an empty folder, without your settings files')
+  lines.push(
+    '',
+    cwd ? `Runs in ${visible(cwd)}` : 'Runs in an empty folder, without your settings files'
+  )
   for (const u of uses) {
     lines.push('', `${u.key}: ${GIVEN[u.as]}${u.env ? ` (${u.env})` : ''}`)
     if (u.template)

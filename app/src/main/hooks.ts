@@ -211,6 +211,8 @@ export type ApprovalKind = 'guardrail' | 'permission' | 'handoff' | 'browser' | 
 /** What a card says beside the preview (a key's use, keys.ts). */
 export interface ApprovalCard {
   note: string
+  /** What the agent says it is for: its claim, shown as a quote of it. */
+  says: string
 }
 
 /**

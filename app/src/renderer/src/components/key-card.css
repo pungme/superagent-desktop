@@ -154,6 +154,16 @@
   opacity: 0.45;
   cursor: default;
 }
+.key-says {
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+}
+.key-says span {
+  color: var(--text-dim);
+}
+.key-says q {
+  quotes: '“' '”';
+}
 .key-use .easy-guard-preview {
   margin-top: 10px;
   max-height: 260px;

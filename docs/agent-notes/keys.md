@@ -27,8 +27,12 @@ An agent wrote `~/.curlrc` / `~/.kube/kuberc`, and a command the person had allo
 - **Every use asks. There is no "Always"**, and nothing about a yes is stored.
 - **The surroundings are built up, not cleaned** (`keyEnv`): a new empty home per command, PATH, a few names. Never pass
   `process.env` on. It runs in an empty folder unless it is a project tool or `in_project`; then the card names the folder and warns.
-- **`guardArgs`**: curl, wget and ssh find the real home without HOME, so `-q`, `--no-config`, `-F /dev/null` go first and are
-  shown on the card; switches that name a settings file or write a trace are refused. A new tool with such a file belongs here.
+- **`guardArgs`** (`shared/key-guard.ts`): curl, ssh, scp and psql have a list of ALLOWED switches; all others are refused. A list of
+  bad ones let curl's `--expand-trace-ascii` and `--expand-config` through (re-review). Only add a switch that writes no file, reads
+  none that is not on the card, starts nothing and names no other address. curl does not follow redirects. They find the real home
+  without HOME, so `-q`, `-F /dev/null`, `-X` go first. wget, sftp and mosh get no key. Other programs have no list: the card and a yes.
+- **The agent's words** (`what_for`, `agentSays`): quoted on the card as "Claude says:", 160 characters, plain text, its own
+  quotation marks made single so it cannot end the quote and speak as Superagent.
 - **`templateProblem`** parses an agent's template (js-yaml) and refuses exec, auth-provider and credential helpers.
 - **A watchdog** (`/bin/sh` on a pipe only we hold) ends the command and deletes its folder when the app is killed;
   `sweepKeyRuns` does it at the next start after a power cut.
@@ -41,6 +45,6 @@ An agent wrote `~/.curlrc` / `~/.kube/kuberc`, and a command the person had allo
   the person's account can write to before it asks.
 - A box waits 4 minutes inside the call; after that the agent is told by a message when it is answered. The Conductor's
   strip, cards and Today offer only Open (`openOnly`). Keys are managed in Settings -> Logins.
-- Tests: `shared/keys.test.ts`, `main/key-run.test.ts`, `main/key-files.test.ts`, `main/keys.test.ts` (the review's attacks, with
+- Tests: `shared/keys.test.ts`, `shared/key-guard.test.ts`, `main/key-run.test.ts`, `main/key-files.test.ts`, `main/keys.test.ts` (the review's attacks, with
   the real curl and kubectl); real data `e2e/keys-real.spec.ts` (COVE_PERF_DATA, KEYS_SHOTS: every project folder a scratch
   one, a made-up cluster, new random keys each run, a force quit, searches everything for the key).

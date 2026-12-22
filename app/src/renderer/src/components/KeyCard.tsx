@@ -373,6 +373,10 @@ export function KeyUseCard({
           {agentName} wants to {first.replace(/^Use/, 'use').replace(/ in:$/, '')}
         </strong>
       </div>
+      {/* The agent's claim, quoted as its own words: plain text, and never Superagent speaking. */}
+      <p className="key-says" data-testid="key-use-says">
+        <span>{agentName} says:</span> <q>{ask.card?.says}</q>
+      </p>
       {/* All of it, never folded: this is what the yes is for. */}
       <pre className="easy-guard-preview" data-testid="key-use-what">
         {rest.join('\n')}

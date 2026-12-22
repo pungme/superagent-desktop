@@ -405,8 +405,8 @@ export interface GuardrailAsk {
   /** 'permission' = a real Ask-mode prompt; 'guardrail' = the prompt-injection gate;
    *  'browser' = may the agent move to the user's own browser (toolName is its name). */
   kind?: 'guardrail' | 'permission' | 'handoff' | 'browser' | 'login' | 'key'
-  /** A command that uses a kept key: its sentence. */
-  card?: { note: string }
+  /** A command that uses a kept key: its sentence, and what the agent says it is for. */
+  card?: { note: string; says: string }
 }
 
 export interface BoardCard {
