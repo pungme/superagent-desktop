@@ -4,7 +4,7 @@ import {
   NO_INTERNET_NOTE,
   OFFLINE_PREFIX
 } from '../../../shared/network-failure'
-import { fromCutRun, mayCutStep, queueOnce, shouldAutoInterrupt } from '../../../shared/queued-interrupt'
+import { fromCutRun, mayCutStep, shouldAutoInterrupt } from '../../../shared/queued-interrupt'
 import { isAutoAllowLine } from '../../../shared/auto-allow'
 import { cmdKey, ctrlKey } from '../lib/platform'
 import { plainToolWords } from '../../../shared/claim-check'
@@ -3368,8 +3368,6 @@ export const EasyChat = memo(function EasyChat({
       images: { mediaType: string; data: string }[]
       replyTo?: { role: 'user' | 'assistant'; text: string }
       silent?: boolean
-      /** The bubble it belongs to. */
-      id?: string
     }[]
   >([])
   // True once a resume-based retry has already failed, so the next retry drops the
@@ -6501,34 +6499,35 @@ export const EasyChat = memo(function EasyChat({
    */
   const interruptNow = useCallback(
     async (
-      thenSend?: { id: string; text: string; images: { mediaType: string; data: string }[] },
+      thenSend?: { text: string; images: { mediaType: string; data: string }[] },
       // Also without a message of its own: main carries along what was sent and never answered.
       takingOver = !!thenSend
     ): Promise<void> => {
       const id = agentIdRef.current
-      // Queued before the wait: a second interrupt while this one ends adds its message, no more.
-      const queue = (): boolean => !!thenSend && queueOnce(pendingSendsRef.current, thenSend)
       const cutId = cutIdRef.current
       if (cutId !== null && fromCutRun(cutId, id)) {
-        if (takingOver) {
-          if (!queue()) return
-        } else pendingSendsRef.current = [] // Stop: the message that was taking over is taken back
+        // A second one while this one ends: its message joins, or Stop takes back what waits.
+        if (!takingOver) pendingSendsRef.current = []
         setThinking(takingOver)
         setGenerating(takingOver)
-        void window.cove.agentHardInterrupt?.(cutId, takingOver)
+        const how = await window.cove.agentHardInterrupt?.(cutId, takingOver, thenSend)
+        if (!thenSend || how?.took || how?.stopped) return
+        const up = agentIdRef.current
+        if (up && up !== cutId) window.cove.agentSend(up, thenSend.text, thenSend.images)
+        else pendingSendsRef.current.push(thenSend)
         return
       }
       if (!id) return
-      queue()
       cutIdRef.current = id
       interruptedRef.current = true
       setThinking(false)
       setGenerating(false)
       setRunningAgents([])
       setBgTasks([])
-      const how = await window.cove.agentHardInterrupt?.(id, takingOver)
-      if (how === 'stopped') pendingSendsRef.current = []
-      const goesOn = takingOver && how !== 'stopped'
+      const how = await window.cove.agentHardInterrupt?.(id, takingOver, thenSend)
+      if (how?.stopped) pendingSendsRef.current = []
+      else if (thenSend && !how?.took) pendingSendsRef.current.push(thenSend)
+      const goesOn = takingOver && !how?.stopped
       agentIdRef.current = null
       setReady(false)
       setRestarting(true)
@@ -6553,7 +6552,7 @@ export const EasyChat = memo(function EasyChat({
       if (goesOn || pendingSendsRef.current.length) {
         setThinking(true)
         setGenerating(true)
-      } else if (how === 'stopped') {
+      } else if (how?.stopped) {
         setThinking(false)
         setGenerating(false)
       }
@@ -9269,17 +9268,21 @@ export const EasyChat = memo(function EasyChat({
                   const text = composed(input.trim())
                   if (text) {
                     history.record(text)
-                    const msgId = `u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
                     setItems((prev) => [
                       ...prev,
                       {
                         kind: 'msg',
-                        msg: { id: msgId, at: Date.now(), role: 'user', text }
+                        msg: {
+                          id: `u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                          at: Date.now(),
+                          role: 'user',
+                          text
+                        }
                       }
                     ])
                     setInput('')
                     setPendingAgents([])
-                    void interruptNow({ id: msgId, text, images: [] })
+                    void interruptNow({ text, images: [] })
                     return
                   }
                 }

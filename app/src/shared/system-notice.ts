@@ -46,6 +46,16 @@ export function isSystemNotice(m: { text?: string; source?: string }): boolean {
   return m.source === 'superagent' || PREFIX.test(m.text ?? '')
 }
 
+/**
+ * Superagent only telling an agent to go on ("[Conductor] Yes, continue…", a restart's resume). It
+ * carries nothing new, so it is pointless once the person has said something else. News for the agent
+ * (what it waited for happened) is not one.
+ */
+export function isNudge(text: string): boolean {
+  if (RESTART_MARK.test(text)) return true
+  return /^\s*\[Conductor\]/.test(text) && !/^\s*\[Conductor\] What you (?:waited for|were waiting on)/.test(text)
+}
+
 const num = (s?: string): number | undefined => (s ? Number(s) : undefined)
 const trimDot = (s: string): string => s.replace(/[.\s]+$/, '')
 const plural = (n: number, w: string): string => `${n} ${w}${n === 1 ? '' : 's'}`

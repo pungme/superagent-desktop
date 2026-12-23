@@ -29,10 +29,3 @@ export const mayCutStep = (name: string): boolean => !/AskUserQuestion|ExitPlanM
  */
 export const fromCutRun = (cutId: string | null, currentId: string | null): boolean =>
   cutId !== null && (currentId === null || currentId === cutId)
-
-/** Add a message to what the next run is sent, unless this very message (its id, not its words) is there. */
-export function queueOnce<T extends { id?: string }>(list: T[], item: T): boolean {
-  if (item.id !== undefined && list.some((p) => p.id === item.id)) return false
-  list.push(item)
-  return true
-}

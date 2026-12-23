@@ -16,8 +16,15 @@ interrupt for a lost provider and start the process again, beside the window's n
   a step was taken up by the CLI on its way out, cut, and never answered, unless the takeover came from "Stop and answer",
   which repeated it. Main now keeps what the agent has not spoken or acted on since it could read it, and sends it once with
   the takeover, marked as unanswered. A message the agent had begun to work on is not sent again: it is in the conversation.
+- **One queue, in the order sent, the correction last** (`forNextRun`, `handOver`; 2026-12-23). The window hands its takeover
+  to main with the interrupt (`agentHardInterrupt(id, takingOver, message)` answers `{ stopped, took }`; the window keeps the
+  message only when neither). It had flushed the correction first and main the older message after it, marked "Answer it too":
+  a real Claude then did the replaced work (12 of 12 on two redirects; 0 of 12 with the older first and "A later message may
+  replace it"). Never send an older message after a newer one.
+- "[Conductor] … continue" nudges (`isNudge`, shared/system-notice.ts) are dropped on a takeover; other notices go along.
+- A refused message is kept in memory only, and its line says so: it goes in when the agent runs again, not after a quit.
 - **A plain Stop takes back** what the person sent and is still waiting (`takeBackSends`), also from the phone or the dot during
-  a takeover (`'stopped'` tells the window to drop its own) and between two runs. Superagent's notices always go on.
+  a takeover (`stopped: true` tells the window to drop its own) and between two runs. Superagent's notices always go on.
   A stop from the phone or the dot tells the window showing the chat (reason `stopped`).
 - Codex: `turn/interrupt` waits 3 s at most (`INTERRUPT_WAIT_MS`).
 - `EasyChat.tsx`: `cutIdRef` + `fromCutRun`: nothing the cut run still says is an error or worth a retry.

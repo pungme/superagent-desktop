@@ -1,5 +1,5 @@
 import { test, expect, _electron as electron, type Page } from '@playwright/test'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, readdirSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -225,9 +225,15 @@ test('interrupt with quick messages: one process, each message once, no error li
   }
 })
 
-test('live: a real Claude answers what was sent before the takeover, the takeover and what follows', async () => {
-  test.skip(process.env.CLAUDE_LIVE !== '1', 'set CLAUDE_LIVE=1 (spends a few tokens)')
-  test.setTimeout(180_000)
+/** A real Claude in a scratch project, inside one long step, with its own bubbles to read. */
+async function live(
+  run: (c: {
+    page: Page
+    proj: string
+    say: (text: string, key?: string) => Promise<void>
+    replies: () => Promise<string>
+  }) => Promise<void>
+): Promise<void> {
   const tmp = mkdtempSync(join(tmpdir(), 'cove-int-live-'))
   const proj = join(tmp, 'proj')
   mkdirSync(proj)
@@ -262,21 +268,83 @@ test('live: a real Claude answers what was sent before the takeover, the takeove
       await input.press(key)
     }
     await say('Run exactly this one Bash command in the foreground and wait for it: sleep 45. Then reply "slept".')
-    await expect(page.locator('.easy-step-now:visible').first()).toContainText('sleep', { timeout: 60_000 })
+    // Out of credits, signed out or offline: say what the chat says, not only that no step began.
+    await expect(page.locator('.easy-step-now:visible').first())
+      .toContainText('sleep', { timeout: 60_000 })
+      .catch(async () => {
+        throw new Error(`Claude never began: ${(await page.locator('.easy-scroll:visible').first().innerText()).slice(0, 600)}`)
+      })
+    // Claude's own bubbles only: the words that asked for it hold the same ones.
+    const replies = async (): Promise<string> =>
+      (await page.locator('.easy-msg.easy-assistant:not(.easy-system):visible').allInnerTexts()).join('\n').toLowerCase()
+    await run({ page, proj, say, replies })
+    expect((await page.locator('.easy-scroll:visible').first().innerText()).toLowerCase()).not.toMatch(
+      /hit an error partway|reconnecting automatically/
+    )
+  } finally {
+    await app.close()
+  }
+}
+
+test('live: a real Claude answers what was sent before the takeover, the takeover and what follows', async () => {
+  test.skip(process.env.CLAUDE_LIVE !== '1', 'set CLAUDE_LIVE=1 (spends a few tokens)')
+  test.setTimeout(180_000)
+  await live(async ({ page, say, replies }) => {
     await say('EARLIER: reply with the word apple')
     await page.waitForTimeout(1500)
     await say('Forget the sleep. Reply with the word banana', 'Meta+Enter')
     await say('Also reply with the word cherry')
-    // Claude's own bubbles only: the words that asked for it hold the same three.
-    const replies = async (): Promise<string> =>
-      (await page.locator('.easy-msg.easy-assistant:not(.easy-system):visible').allInnerTexts()).join('\n').toLowerCase()
     await expect
       .poll(replies, { timeout: 90_000 })
       .toMatch(/(?=[\s\S]*apple)(?=[\s\S]*banana)(?=[\s\S]*cherry)/)
     console.log('LIVE', JSON.stringify(await replies()))
-    expect((await page.locator('.easy-scroll:visible').first().innerText()).toLowerCase()).not.toMatch(/hit an error partway|reconnecting automatically/)
     if (SHOTS) await page.screenshot({ path: join(SHOTS, 'live-claude.png') })
-  } finally {
-    await app.close()
-  }
+  })
 })
+
+// Run them several times (--repeat-each=6). 'other file' is the one that failed with the older message sent last.
+// `wrong` is true when the replaced work was done, or done last.
+const read = (f: string): string => (existsSync(f) ? readFileSync(f, 'utf8').toLowerCase() : '')
+const REDIRECTS: { name: string; first: string; then: string; done: RegExp; wrong: (proj: string) => boolean }[] = [
+  {
+    name: 'other file',
+    first: 'Create a file red.txt that contains the word red',
+    then: 'Actually make it blue.txt with the word blue',
+    done: /blue\.txt/,
+    wrong: (proj) => existsSync(join(proj, 'red.txt'))
+  },
+  {
+    name: 'same file',
+    first: 'Set the title in title.txt to Alpha',
+    then: 'Set the title in title.txt to Beta',
+    done: /title\.txt/,
+    wrong: (proj) => read(join(proj, 'title.txt')).trim() !== 'beta'
+  },
+  {
+    name: 'not named',
+    first: 'Write one line about the sea in sea.txt',
+    then: 'Write one line about mountains in mountains.txt, not the sea',
+    done: /mountains\.txt/,
+    wrong: (proj) => existsSync(join(proj, 'sea.txt'))
+  }
+]
+for (const r of REDIRECTS)
+  test(`live: a real Claude does not do the work a redirect replaced (${r.name})`, async () => {
+    test.skip(process.env.CLAUDE_LIVE !== '1', 'set CLAUDE_LIVE=1 (spends a few tokens)')
+    test.setTimeout(180_000)
+    await live(async ({ page, proj, say, replies }) => {
+      await say(r.first)
+      await page.waitForTimeout(1500)
+      await say(r.then, 'Meta+Enter')
+      await expect.poll(() => readdirSync(proj).some((f) => r.done.test(f)), { timeout: 90_000 }).toBe(true)
+      await expect(page.locator('.easy-step-now:visible')).toHaveCount(0, { timeout: 60_000 })
+      await page.waitForTimeout(12_000)
+      const files = Object.fromEntries(
+        readdirSync(proj).filter((f) => f.endsWith('.txt')).map((f) => [f, read(join(proj, f)).trim()])
+      )
+      console.log('REDIRECT', r.name, r.wrong(proj) ? 'WRONG' : 'ok', JSON.stringify({ files, said: await replies() }))
+      if (SHOTS && test.info().repeatEachIndex === 0)
+        await page.screenshot({ path: join(SHOTS, `live-redirect-${r.name.replace(/ /g, '-')}.png`) })
+      expect(r.wrong(proj)).toBe(false)
+    })
+  })

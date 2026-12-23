@@ -1008,10 +1008,15 @@ export interface CoveApi {
   simAttachShow: () => Promise<boolean>
   /**
    * Interrupt even mid-tool-call (signal, not stdin). Resolves when it's stopped.
-   * `takingOver`: a new message follows, so what was sent before it and never answered goes along.
-   * 'stopped': somebody pressed Stop meanwhile (the phone, the dot): send nothing.
+   * `takingOver`: the work goes on with a new message (`message`, when there is one): what was sent
+   * before it and never answered goes along, ahead of it. `took`: main has the message; if not, send it
+   * to the next run. `stopped`: somebody pressed Stop meanwhile (the phone, the dot): send nothing.
    */
-  agentHardInterrupt: (id: string, takingOver?: boolean) => Promise<boolean | 'stopped'>
+  agentHardInterrupt: (
+    id: string,
+    takingOver?: boolean,
+    message?: { text: string; images: { mediaType: string; data: string }[] }
+  ) => Promise<{ stopped: boolean; took: boolean }>
   onBrowserActivity: (cb: (workspaceId: string) => void) => () => void
   onBrowserRequestOpen: (cb: (workspaceId: string) => void) => () => void
   // Show the themed "new tab" empty state in a blank pane (no URL yet).
@@ -2521,7 +2526,8 @@ const cove: CoveApi = {
   simAttachMove: (rect) => ipcRenderer.invoke('sim:attach-move', rect),
   simAttachHide: () => ipcRenderer.invoke('sim:attach-hide'),
   simAttachShow: () => ipcRenderer.invoke('sim:attach-show'),
-  agentHardInterrupt: (id, takingOver) => ipcRenderer.invoke('agent:hard-interrupt', id, takingOver),
+  agentHardInterrupt: (id, takingOver, message) =>
+    ipcRenderer.invoke('agent:hard-interrupt', id, takingOver, message),
   onBrowserActivity: (cb) => subscribe('browser:activity', (id) => cb(id as string)),
   onBrowserRequestOpen: (cb) => subscribe('browser:request-open', (id) => cb(id as string)),
   browserShowEmpty: (id) => ipcRenderer.send('browser:show-empty', id),

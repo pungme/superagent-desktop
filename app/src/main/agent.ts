@@ -1,5 +1,6 @@
 import { startWithModelRecovery, type SessionStarter } from './model-recovery'
 import { Unanswered } from './unanswered'
+import { isNudge } from '../shared/system-notice'
 import { ipcMain, WebContents } from 'electron'
 import { noteAttachments } from './attachment-log'
 import { broadcastToWindows } from './util'
@@ -987,9 +988,8 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
     }
     startWithModelRecovery(starters[provider], provider === 'claude' ? runOpts : opts, ctx, host)
   }
-  // What was sent while the run before this one was being interrupted. A window's own first
-  // message (the one it interrupted for) goes ahead of it.
-  if (opts.chatId) passOn(opts.chatId, owner ? 300 : 0)
+  // What was sent while the run before this one was being interrupted.
+  if (opts.chatId) passOn(opts.chatId, 0)
   return id
 }
 
@@ -1659,6 +1659,9 @@ export function sendToAgent(
     if (ws && isProjectArchived(ws)) archiveProject(ws, false)
   }
   if (cut) return holdForNextRun(cut, text, images, origin)
+  // What waited for this run was sent before this message: it is read first, or an old request
+  // would land after the correction that replaced it.
+  if (session.chatId && forNextRun.has(session.chatId) && !startingWith.has(session.chatId)) handOver(session)
   const outAcct = limitedAccountOf(session)
   // The person's own message to an account Superagent holds as out, with no other account to
   // move to: send it anyway (2026-12-18, "the app should be able to use the model when in using
@@ -1935,6 +1938,9 @@ interface NextSend {
 }
 const forNextRun = new Map<string, NextSend[]>()
 
+const isNudgeSend = (s: { text: string; origin: SendOrigin }): boolean =>
+  s.origin.source === 'superagent' && isNudge(s.text)
+
 function holdForNextRun(
   session: AgentSession,
   text: string,
@@ -1943,7 +1949,8 @@ function holdForNextRun(
 ): boolean {
   const chatId = session.chatId
   // The window's own retry of the turn that was just cut: there is nothing to retry.
-  if (!chatId || (origin.silent && origin.from === 'desktop')) return false
+  // Nor does a run that is being interrupted need a nudge to go on.
+  if (!chatId || (origin.silent && origin.from === 'desktop') || isNudgeSend({ text, origin })) return false
   announceSend(session, text, images, origin)
   agentLog('held-for-next', session.id, `chat=${chatId}`)
   forNextRun.set(chatId, [...(forNextRun.get(chatId) ?? []), { text, images, origin }])
@@ -1951,8 +1958,11 @@ function holdForNextRun(
   return true
 }
 
-/** Said in front of a message the cut run had been given: the conversation holds it, unanswered. */
-const STILL_OPEN = '[You were interrupted before you answered this message. Answer it too.]\n\n'
+/**
+ * Said in front of a message the cut run had been given: the conversation holds it, unanswered. It
+ * must not order it done: "Answer it too" made Claude do the very work the person had just replaced.
+ */
+const STILL_OPEN = '[Sent before you were interrupted, not answered yet. A later message may replace it.]\n\n'
 
 /** What an interrupted run leaves for the next one, ahead of anything sent since. */
 function leaveForNextRun(session: AgentSession, takingOver: boolean): void {
@@ -1962,12 +1972,14 @@ function leaveForNextRun(session: AgentSession, takingOver: boolean): void {
     .take()
     // A plain Stop takes the person's words back; Superagent's own notices always go on.
     .filter(({ item, held }) => takingOver || (held && item.origin.source === 'superagent'))
+    .filter(({ item }) => !isNudgeSend(item))
     .map(({ item, held }) => {
       if (held || item.origin.source === 'superagent') return item
       const text = stripInterjection(item.text)
       return { ...item, part: undefined, text: text.startsWith(STILL_OPEN) ? text : STILL_OPEN + text }
     })
-  if (left.length) forNextRun.set(chatId, [...(forNextRun.get(chatId) ?? []), ...left])
+  // The run had these before anything that still waits was sent.
+  if (left.length) forNextRun.set(chatId, [...left, ...(forNextRun.get(chatId) ?? [])])
 }
 
 /** Stopped: what the person sent for the next run is taken back. True when something was. */
@@ -1993,7 +2005,7 @@ function keepForNextRun(chatId: string, items: NextSend[]): void {
   forNextRun.set(chatId, [{ ...items[0], refused }, ...items.slice(1), ...(forNextRun.get(chatId) ?? [])])
   if (refused < REFUSED_MAX) return passOn(chatId, WINDOW_RESTART_MS * refused)
   if (refused > REFUSED_MAX) return
-  const text = 'Your message has not reached the agent yet. It goes in as soon as the agent runs again.'
+  const text = 'Your message has not reached the agent yet. It goes in when the agent runs again; if you quit Superagent before that, send it again.'
   agentBus.emit('carry-on', { chatId, text })
   agentBus.emit('held', { chatId })
   broadcastToWindows('chat:notice', { chatId, text })
@@ -2009,13 +2021,7 @@ function passOn(chatId: string, wait: number): void {
     for (const c of cutRuns.values()) if (!c.over && c.session.chatId === chatId) return
     const next = sessionOfChat(chatId)
     if (next) {
-      forNextRun.delete(chatId)
-      for (const [i, w] of waiting.entries()) {
-        if (deliver(next, w)) continue
-        // It ended in this very moment: the rest waits for the run after it.
-        keepForNextRun(chatId, waiting.slice(i))
-        return
-      }
+      handOver(next)
       return
     }
     if (!resendWithoutWindow) return
@@ -2024,9 +2030,11 @@ function passOn(chatId: string, wait: number): void {
     if (rest.length) forNextRun.set(chatId, rest)
     else forNextRun.delete(chatId)
     const said = first.part?.text ?? (first.origin.replyTo ? replyPrefix(first.origin.replyTo) : '') + first.text
+    startingWith.add(chatId)
     void resendWithoutWindow(chatId, said, first.images, first.origin.source, true)
       .catch(() => false)
       .then((ok) => {
+        startingWith.delete(chatId)
         if (ok) return passOn(chatId, 0)
         agentLog('held-not-sent', chatId.slice(0, 8), `chat=${chatId}`)
         // A notice of Superagent's is refused on purpose (the agent waits on the person).
@@ -2034,6 +2042,22 @@ function passOn(chatId: string, wait: number): void {
         else keepForNextRun(chatId, [first])
       })
   }, wait)
+}
+
+/** Chats whose next run is being started with the first message that waited: the rest follows it. */
+const startingWith = new Set<string>()
+
+/** Everything that waits for the chat goes to its run, in the order it was sent. */
+function handOver(next: AgentSession): void {
+  const chatId = next.chatId!
+  const waiting = forNextRun.get(chatId) ?? []
+  forNextRun.delete(chatId)
+  for (const [i, w] of waiting.entries()) {
+    if (deliver(next, w)) continue
+    // It ended in this very moment: the rest waits for the run after it.
+    keepForNextRun(chatId, waiting.slice(i))
+    return
+  }
 }
 
 /** Give a waiting message to the run, without showing it a second time. False: it did not take it. */
@@ -2328,8 +2352,19 @@ export function registerAgentIpc(): void {
   ipcMain.on('agent:release', (_e, id: string, why?: string) =>
     releaseAgent(id, `window: ${why ?? 'unspecified'}`)
   )
-  ipcMain.handle('agent:hard-interrupt', async (_e, id: string, takingOver?: boolean) => {
-    const ended = await hardInterruptAgent(id, { window: true, takingOver: !!takingOver })
-    return cutRuns.get(id)?.stopped ? 'stopped' : ended
-  })
+  ipcMain.handle(
+    'agent:hard-interrupt',
+    async (
+      _e,
+      id: string,
+      takingOver?: boolean,
+      message?: { text: string; images: AgentImage[] }
+    ) => {
+      const ending = hardInterruptAgent(id, { window: true, takingOver: !!takingOver })
+      // Straight into the one queue for the next run, behind what was sent before it.
+      const took = !!message && sendToAgent(id, message.text, message.images)
+      await ending
+      return { stopped: !!cutRuns.get(id)?.stopped, took }
+    }
+  )
 }

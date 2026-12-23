@@ -329,6 +329,8 @@ describe.each(['claude', 'codex', 'antigravity'] as const)('%s: an interrupt of 
     await vi.advanceTimersByTimeAsync(120_000)
     expect(alive()).toHaveLength(0)
     expect(state.notices).toHaveLength(1)
+    // Kept in memory only: the line must say so.
+    expect(state.notices[0]).toMatch(/quit/)
     refuse = false
     startAgent(null, opts)
     await vi.advanceTimersByTimeAsync(10_000)
@@ -358,7 +360,7 @@ describe.each(['claude', 'codex', 'antigravity'] as const)('%s: an interrupt of 
     void hardInterruptAgent(id) // the phone's
     sendToAgent(id, 'AFTER-STOP')
     await vi.advanceTimersByTimeAsync(1000)
-    expect(await cut).toBe('stopped')
+    expect(await cut).toEqual({ stopped: true, took: false })
     startAgent(window_, opts)
     await vi.advanceTimersByTimeAsync(30_000)
     expect(['EARLIER', 'WAITS', 'NOTICE', 'AFTER-STOP'].map(count)).toEqual([0, 0, 1, 1])
@@ -390,7 +392,7 @@ describe.each(['claude', 'codex', 'antigravity'] as const)('%s: an interrupt of 
     await vi.advanceTimersByTimeAsync(10_000)
     expect(state.procs[1].got).toHaveLength(1)
     expect([count('EARLIER'), count('TAKEOVER'), count('Long work')]).toEqual([1, 1, 0])
-    expect(state.procs[1].got[0]).toContain('interrupted before you answered')
+    expect(state.procs[1].got[0]).toContain('not answered yet')
     expect(said).toEqual(['Long work', 'EARLIER', 'TAKEOVER'])
   })
 
@@ -412,6 +414,76 @@ describe.each(['claude', 'codex', 'antigravity'] as const)('%s: an interrupt of 
       await vi.advanceTimersByTimeAsync(10_000)
       expect(state.procs[1].got).toEqual([])
     }
+  })
+
+  it('the next run reads everything in the order it was sent, the correction last', async () => {
+    const id = await working(window_)
+    const cutBy = state.handlers.get('agent:hard-interrupt')!
+    state.procs[0].host.event({ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use' }] } })
+    sendToAgent(id, 'ONE')
+    sendToAgent(id, 'TWO', [], { from: 'ios' })
+    const cut = cutBy({}, id, true, { text: 'THREE', images: [] })
+    sendToAgent(id, 'FOUR')
+    void cutBy({}, id, true, { text: 'THREE', images: [] })
+    void cutBy({}, id, true, { text: 'LAST', images: [] })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(await cut).toEqual({ stopped: false, took: true })
+    const next = startAgent(window_, opts)
+    sendToAgent(next, 'AFTER') // typed while it restarted: the window sends it the moment it is up
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(state.procs[1].got).toHaveLength(1)
+    const got = state.procs[1].got[0]
+    expect(got.match(/ONE|TWO|THREE|FOUR|LAST|AFTER/g)).toEqual(['ONE', 'TWO', 'THREE', 'FOUR', 'THREE', 'LAST', 'AFTER'])
+    // Only what the cut run had been given is marked, and nothing tells the agent to do it anyway.
+    expect(got.match(/not answered yet/g)).toHaveLength(2)
+    expect(got.slice(got.indexOf('THREE'))).not.toContain('not answered yet')
+    expect(got).toContain('may replace it')
+    expect(said).toEqual(['Long work', 'ONE', 'TWO', 'THREE', 'FOUR', 'THREE', 'LAST', 'AFTER'])
+  })
+
+  it('cut again before it answered: still in order', async () => {
+    const id = await working(window_)
+    const cutBy = state.handlers.get('agent:hard-interrupt')!
+    state.procs[0].host.event({ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use' }] } })
+    sendToAgent(id, 'ONE')
+    void cutBy({}, id, true, { text: 'TWO', images: [] })
+    await vi.advanceTimersByTimeAsync(1000)
+    const next = startAgent(window_, opts)
+    await vi.advanceTimersByTimeAsync(5000)
+    void cutBy({}, next, true, { text: 'LAST', images: [] })
+    await vi.advanceTimersByTimeAsync(1000)
+    startAgent(window_, opts)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(state.procs[2].got).toHaveLength(1)
+    expect(state.procs[2].got[0].match(/ONE|TWO|LAST/g)).toEqual(['ONE', 'TWO', 'LAST'])
+    expect(state.procs[2].got[0].match(/not answered yet/g)).toHaveLength(2)
+  })
+
+  it('a chat no window has open gets them in order too', async () => {
+    const id = await working(null)
+    void hardInterruptAgent(id)
+    for (const t of ['ONE', 'TWO', 'LAST']) sendToAgent(id, t, [], { from: 'ios' })
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(state.procs[1].got.join('\n').match(/ONE|TWO|LAST/g)).toEqual(['ONE', 'TWO', 'LAST'])
+  })
+
+  it('a nudge to go on is not sent again after a redirect; other notices are', async () => {
+    const NUDGE = '[Conductor] Yes, continue with the next step.'
+    const FACT = '[Conductor] What you waited for happened: the build is out.'
+    const id = await working(window_)
+    state.procs[0].host.event({ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use' }] } })
+    for (const t of [NUDGE, FACT]) sendToAgent(id, t, [], { from: 'ios', source: 'superagent' })
+    void state.handlers.get('agent:hard-interrupt')!({}, id, true, { text: 'INSTEAD', images: [] })
+    sendToAgent(id, NUDGE, [], { from: 'ios', source: 'superagent' })
+    await vi.advanceTimersByTimeAsync(1000)
+    startAgent(window_, opts)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect([count('Yes, continue'), count('waited for happened'), count('INSTEAD')]).toEqual([0, 1, 1])
+  })
+
+  it('a message the main process cannot take is handed back to the window', async () => {
+    const how = await state.handlers.get('agent:hard-interrupt')!({}, 'gone-long-ago', true, { text: 'X', images: [] })
+    expect(how).toEqual({ stopped: false, took: false })
   })
 
   it('a real crash still recovers, once', async () => {
