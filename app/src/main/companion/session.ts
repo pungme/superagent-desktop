@@ -35,7 +35,7 @@ import {
   remoteHeard,
   remoteWire
 } from '../remote-control'
-import type { RelayClient } from './relay-client'
+import type { PhoneLink } from './phone-link'
 import {
   PROTOCOL_VERSION,
   type ClientFrame,
@@ -102,16 +102,33 @@ export class ClientConn {
 
   constructor(
     readonly id: string,
-    private relay: RelayClient,
+    private relay: PhoneLink,
     private onAuthed: (conn: ClientConn) => void,
     private onClosed: (conn: ClientConn) => void,
     /** Announced right after our link came back: possibly a phone of our previous link. */
-    readonly resumed = false
-  ) {}
+    readonly resumed = false,
+    /** Same Wi-Fi: who this is and this connection's own keys, from the handshake (direct-server.ts). */
+    readonly direct: { deviceId: string; keys: DeviceKeys; next: boolean } | null = null
+  ) {
+    if (direct) {
+      this.bind(direct.keys)
+      this.deviceId = direct.deviceId
+    }
+  }
 
   get authenticated(): boolean {
+    // On the direct link nothing goes out, and nothing is acted on, before `hello` was right.
+    if (this.direct && !this.helloDone) return false
     return this.deviceId !== null && !this.pairing
   }
+
+  /** Bytes this phone's link has not taken yet. */
+  get backlog(): number {
+    return this.relay.bufferedAmount
+  }
+
+  /** The phone's hello said it can come straight to us on the same Wi-Fi. */
+  takesDirect = false
 
   send(frame: ServerFrame): void {
     if (this.closed || !this.sealer) return
@@ -161,13 +178,14 @@ export class ClientConn {
   /** What this phone's link cost the relay since the last log line, by frame kind. */
   readonly bytes = new ByteTally((line) => connLog(`conn ${this.id}: sent ${line}`))
 
-  close(): void {
+  /** `flush`: a `bye` was just sent, let it out. A phone being removed gets nothing more. */
+  close(flush = false): void {
     if (this.closed) return
     this.closed = true
     this.withdrawOffer?.()
     this.stopReplays()
     remoteConnGone(this.id)
-    this.relay.closeConn(this.id)
+    this.relay.closeConn(this.id, flush)
     this.onClosed(this)
   }
 
@@ -274,6 +292,12 @@ export class ClientConn {
     } catch {
       return
     }
+    // Same Wi-Fi: the frame that opened is what proves this is not a recording (the keys are this
+    // connection's own), and it has to be the hello.
+    if (this.direct && !this.helloDone) {
+      if (frame.t !== 'hello') return void this.close()
+      if (this.direct.next) commitRekey(this.direct.deviceId)
+    }
     // A phone the relay kept from our previous link (it stays attached when a newer link of ours
     // replaces one it never saw close: wake, unlock, a network change) is announced to us as if
     // new. It pinned that link's salt, so it can read nothing this connection sends: it sat on
@@ -318,7 +342,7 @@ export class ClientConn {
     const m = machineId()
     this.keys = keys
     this.sealer = new Sealer(keys.m2p, aadFor(m, 'm2p'))
-    this.opener = new Opener(keys.p2m, aadFor(m, 'p2m'))
+    this.opener = new Opener(keys.p2m, aadFor(m, 'p2m'), this.direct !== null)
   }
 
   private async handle(frame: ClientFrame): Promise<void> {
@@ -327,13 +351,13 @@ export class ClientConn {
       const pending = pendingPairing()
       if (!pending) {
         this.send({ t: 'bye', reason: 'pairing-closed' })
-        this.close()
+        this.close(true)
         return
       }
       this.withdrawOffer = offerPairing(frame.device, (accepted) => {
         if (!accepted) {
           this.send({ t: 'bye', reason: 'pairing-closed' })
-          this.close()
+          this.close(true)
           return
         }
         const token = newToken()
@@ -349,12 +373,13 @@ export class ClientConn {
 
     if (frame.t === 'hello') {
       this.chatsDelta = Array.isArray(frame.caps) && frame.caps.includes('chats-delta')
+      this.takesDirect = Array.isArray(frame.caps) && frame.caps.includes('direct')
       if (frame.v !== PROTOCOL_VERSION) {
         connLog(
           `conn ${this.id}: ${this.deviceId} hello with protocol ${frame.v} (${frame.app ?? '?'}): bye version`
         )
         this.send({ t: 'bye', reason: 'version' })
-        this.close()
+        this.close(true)
         return
       }
       if (
@@ -366,11 +391,12 @@ export class ClientConn {
           `conn ${this.id}: hello from ${frame.device} (${frame.app ?? '?'}) refused: unauthorized`
         )
         this.send({ t: 'bye', reason: 'unauthorized' })
-        this.close()
+        this.close(true)
         return
       }
       connLog(`conn ${this.id}: ${this.deviceId} welcomed (${frame.app ?? '?'})`)
       this.helloDone = true
+      this.relay.trust?.()
       touchDevice(this.deviceId)
       this.send({ t: 'welcome', machine: machineInfo(), tree: listTree(), chats: listChats() })
       // What each conversation already has open, so the phone can show the page

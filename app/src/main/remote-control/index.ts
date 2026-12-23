@@ -68,14 +68,17 @@ export interface RemoteTransport {
   send: (connId: string, frame: ServerFrame) => void
   pushAll: (wire: (connId: string) => WireRemote) => void
   alive: (connId: string) => boolean
-  backlog: () => number
+  backlog: (connId: string) => number
+  /** The phone is on the same Wi-Fi: its pictures do not go through the relay. */
+  direct: (connId: string) => boolean
 }
 
 let transport: RemoteTransport = {
   send: () => undefined,
   pushAll: () => undefined,
   alive: () => false,
-  backlog: () => 0
+  backlog: () => 0,
+  direct: () => false
 }
 
 export function bindRemoteTransport(t: RemoteTransport): void {
@@ -144,7 +147,8 @@ function realDeps(): RemoteDeps {
     send: (c, f) => transport.send(c, f),
     pushAll: (w) => transport.pushAll(w),
     alive: (c) => transport.alive(c),
-    backlog: () => transport.backlog(),
+    backlog: (c) => transport.backlog(c),
+    direct: (c) => transport.direct(c),
     askAllow: askAllowDialog,
     showCode: showCodeDialog,
     displays: displaysNow,

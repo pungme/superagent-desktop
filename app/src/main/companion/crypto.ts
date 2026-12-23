@@ -69,9 +69,14 @@ export class Sealer {
 export class Opener {
   private salt: Buffer | null = null
   private last = 0n
+  /**
+   * `gapless`: every frame must be the very next one. The direct link asks for it: the relay may
+   * drop a frame, but on one TCP stream a missing one was taken out by somebody.
+   */
   constructor(
     private key: Buffer,
-    private aad: Buffer
+    private aad: Buffer,
+    private gapless = false
   ) {}
 
   /** Returns the plaintext, or null if the frame is not for this key / is stale. */
@@ -90,6 +95,7 @@ export class Opener {
     const counter = nonce.readBigUInt64BE(4)
     if (this.salt && !this.salt.equals(salt)) return null
     if (counter <= this.last) return null
+    if (this.gapless && counter !== this.last + 1n) return null
     try {
       const d = createDecipheriv('aes-256-gcm', this.key, nonce)
       d.setAAD(this.aad, { plaintextLength: ct.length })

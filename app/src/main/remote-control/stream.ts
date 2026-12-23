@@ -173,6 +173,8 @@ const MAX_INTERVAL_MS = 400
  * costing more than this a second's worth makes the next wait for it.
  */
 export const MAX_BYTES_PER_SECOND = 250_000
+/** The same for a phone on the same Wi-Fi, where only the Wi-Fi itself is spent. */
+export const DIRECT_BYTES_PER_SECOND = 3_000_000
 /** More than this unsent on the relay's socket and frames wait. */
 export const BACKLOG_SLOW = 256 * 1024
 export const BACKLOG_STOP = 1024 * 1024
@@ -184,6 +186,8 @@ export class Governor {
   private still = 0
   /** The widest the phone can use; 0 for no limit. */
   phoneMax = 0
+
+  constructor(private bytesPerSecond = MAX_BYTES_PER_SECOND) {}
 
   /** The width to capture a display `displayWidth` wide at. Never wider than the display. */
   captureWidth(displayWidth: number): number {
@@ -233,7 +237,7 @@ export class Governor {
     this.still = r.changed ? 0 : this.still + 1
     let ms = Math.max(MIN_INTERVAL_MS, Math.round(r.workMs * 1.25))
     // Paying for the last frame: not faster than the average allowed.
-    if (r.bytes) ms = Math.max(ms, Math.round((r.bytes / MAX_BYTES_PER_SECOND) * 1000))
+    if (r.bytes) ms = Math.max(ms, Math.round((r.bytes / this.bytesPerSecond) * 1000))
     if (!r.changed) ms = Math.min(MAX_INTERVAL_MS, ms + 60 * this.still)
     if (r.backlog > BACKLOG_STOP) ms = Math.max(ms, 1500)
     else if (r.backlog > BACKLOG_SLOW) ms *= 3

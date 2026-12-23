@@ -2,6 +2,7 @@ import { EventEmitter } from 'events'
 import WebSocket from 'ws'
 import { machineId, signNonce } from './identity'
 import { watchForSuspend } from './suspend-watch'
+import type { PhoneLink } from './phone-link'
 import type { RelayUsage } from '../../shared/relay-usage'
 
 /**
@@ -37,7 +38,7 @@ export const MAX_BUFFERED = 64 * 1024 * 1024
 // mistaken for one of them.
 export const RESUMED_WINDOW_MS = 300
 
-export class RelayClient extends EventEmitter {
+export class RelayClient extends EventEmitter implements PhoneLink {
   private ws: WebSocket | null = null
   private url = ''
   private stopped = true

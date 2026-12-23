@@ -57,7 +57,12 @@ import type {
   WireRemote
 } from '../../shared/companion-protocol'
 import { toStep, type Held, type Step } from './input'
-import { Governor, ScreenEncoder, mayStream, type Bitmap, type Encode } from './stream'
+import {
+  DIRECT_BYTES_PER_SECOND,
+  Governor,
+  MAX_BYTES_PER_SECOND,
+  ScreenEncoder,
+  mayStream, type Bitmap, type Encode } from './stream'
 
 /**
  * Remote control: the phone as this Mac's screen, trackpad and keyboard.
@@ -106,8 +111,10 @@ export interface RemoteDeps {
   /** Tell every connected phone where Remote control stands for it. */
   pushAll(wire: (connId: string) => WireRemote): void
   alive(connId: string): boolean
-  /** Bytes the relay socket has not taken yet. */
-  backlog(): number
+  /** Bytes this phone's link (the relay socket, or its own) has not taken yet. */
+  backlog(connId: string): number
+  /** This phone is on the same Wi-Fi: its pictures cost the relay nothing. */
+  direct?(connId: string): boolean
   /**
    * The Mac's own question: "Allow <device> to control this Mac?". Answered by
    * a click at the Mac and by nothing else; aborting the signal closes it.
@@ -531,7 +538,9 @@ export class RemoteControl {
       paused: null,
       pausedBy: '',
       encoder: new ScreenEncoder(this.d.encode),
-      governor: new Governor(),
+      governor: new Governor(
+        this.d.direct?.(p.connId) ? DIRECT_BYTES_PER_SECOND : MAX_BYTES_PER_SECOND
+      ),
       lastCursor: null,
       lastSeq: 0,
       actions: 0,
@@ -1068,7 +1077,7 @@ export class RemoteControl {
     if (this.session !== s) return 1000
     this.setPause(s, before.pause, before.by)
     if (before.pause) return 700
-    const backlog = this.d.backlog()
+    const backlog = this.d.backlog(s.connId)
     if (!mayStream(backlog)) return s.governor.delay({ changed: true, workMs: 100, backlog })
     const picture = await this.d.capture(display, s.governor.captureWidth(display.bounds.width))
     // And again, after: a password manager brought forward while the picture
@@ -1136,7 +1145,7 @@ export class RemoteControl {
     return s.governor.delay({
       changed: !!made,
       workMs: work,
-      backlog: this.d.backlog(),
+      backlog: this.d.backlog(s.connId),
       bytes: made ? made.jpeg.length : 0
     })
   }

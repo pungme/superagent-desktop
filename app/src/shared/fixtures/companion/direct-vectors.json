@@ -1,0 +1,11 @@
+{
+  "note": "The direct (same Wi-Fi) link's handshake, shared between superagent-desktop (direct-link.test.ts) and superagent-ios (DirectLinkTests). See main/companion/direct-crypto.ts.",
+  "machineId": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "secretHex": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+  "phonePrivateHex": "1111111111111111111111111111111111111111111111111111111111111111",
+  "macPrivateHex": "2222222222222222222222222222222222222222222222222222222222222222",
+  "helloHex": "7b4e909bbe7ffe44c465a220037d608ee35897d31ef972f07f74892cb0f73f13a3be5e2d248ca9bb2f34fb76cf0b0f32cfadc2406de8ac2404e2c02aaf8c4e90",
+  "answerHex": "0faa684ed28867b97f4a6a2dee5df8ce974e76b7018e3f22a1c4cf2678570f20cfa675ae318e5677a5d028f08cdf39f6edf43072ec2f1cf4b292b021bbb03b6d",
+  "keyM2pHex": "78f4b14fb59b22a208e25ef220dbf3bd79534eb8ba00e435a5c02344e88688d0",
+  "keyP2mHex": "eacc4de33cf5a237e79c58e432f4c266ceccefcd343e1e45bf17dde3c3456de1"
+}

@@ -4,6 +4,8 @@ import { getDb } from '../store'
 import { protect, unprotect, machineId } from './identity'
 import { deriveKeys, hashToken, newSecret, DeviceKeys } from './crypto'
 import { derivePushKey } from './push-crypto'
+import { deriveDirectSecrets } from './direct-crypto'
+import type { KnownPhone } from './direct-server'
 
 /**
  * Phones paired with this Mac. Each has its own secret (so revoking one never
@@ -138,6 +140,45 @@ export function allDeviceKeys(): { id: string; keys: DeviceKeys; next?: true }[]
   }
   return out
 }
+
+const directCache = new Map<string, { stored: string; phone: KnownPhone }>()
+/**
+ * Every paired phone's secrets for the direct link's handshake. Read from the table each time, so
+ * a phone removed (or paired anew) a moment ago is not among them; only the derivation is kept.
+ */
+export function directPhones(): KnownPhone[] {
+  const rows = getDb().prepare('SELECT id, secret, nextSecret FROM devices').all() as {
+    id: string
+    secret: Buffer
+    nextSecret?: Buffer | null
+  }[]
+  const out: KnownPhone[] = []
+  const live = new Set<string>()
+  for (const r of rows)
+    for (const [stored, next] of [
+      [r.secret, false],
+      [r.nextSecret, true]
+    ] as const) {
+      if (!stored) continue
+      const key = `${r.id}:${next}`
+      const print = stored.toString('base64')
+      let hit = directCache.get(key)
+      if (hit?.stored !== print) {
+        try {
+          const secrets = deriveDirectSecrets(unprotect(stored), machineId())
+          hit = { stored: print, phone: { id: r.id, secrets, ...(next ? { next: true } : {}) } }
+        } catch {
+          continue // its key would not open; allDeviceKeys has said so
+        }
+        directCache.set(key, hit)
+      }
+      live.add(key)
+      out.push(hit.phone)
+    }
+  for (const key of directCache.keys()) if (!live.has(key)) directCache.delete(key)
+  return out
+}
+
 /** Devices already reported as unreadable, so the log says it once. */
 const unreadable = new Set<string>()
 
