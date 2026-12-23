@@ -13,3 +13,8 @@ circles, last at the sidebar's foot; the foot (`.sidebar-dock`) now holds usage 
   strip shares a row with the project toolbar: the strip's width and the toolbar's `margin-left` (main.css, 144px) must
   stay equal, or the drag region swallows clicks.
 - Real data: `e2e/workspace-profile-real.spec.ts` (COVE_PERF_DATA, WS_SHOTS), `space-icons-real`, `sidebar-columns-real`.
+- The Default workspace wears **this device's own app icon** (2026-12-23, "The default icon should change the color if user
+  change the color in settings"; "Also ios should change"): the choice in Settings > General > App icon, never the accent.
+  On the Mac `appIconPicture` in the store (a 96px `iconThumb`, null = the original): `applySavedIcon` sets it at start,
+  Settings on every change, `iconOf` puts it over main's `SUPERAGENT_MARK`. The Mac keeps sending the original to phones; a
+  phone draws its own icon. Real data: `e2e/workspace-app-icon-real.spec.ts` (COVE_PERF_DATA, WS_SHOTS).

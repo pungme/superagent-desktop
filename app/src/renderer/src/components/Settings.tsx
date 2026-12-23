@@ -1906,10 +1906,12 @@ export function Settings({
     setIconPhoto(false)
     setIconThumbUrl(null)
     setIconColour(a)
-    const { renderAppIcon } = await import('../app-icon')
+    const { renderAppIcon, iconThumb } = await import('../app-icon')
     // 'default' means the shipped icon, so hand back nothing and let main
     // restore the real one rather than redrawing an imitation of it.
     const fill = iconFill(a)
+    // The Default workspace wears the same icon.
+    useStore.setState({ appIconPicture: fill ? iconThumb(fill) || null : null })
     const png = fill ? await renderAppIcon(fill) : null
     await window.cove.setAppIcon?.(png)
   }
@@ -1963,6 +1965,7 @@ export function Settings({
     }
     setIconPhoto(true)
     setIconThumbUrl(thumb)
+    useStore.setState({ appIconPicture: thumb || null })
     setPlacing(null)
     await window.cove.setAppIcon?.(png)
   }

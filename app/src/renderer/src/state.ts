@@ -697,6 +697,8 @@ interface CoveState {
   setTheme: (t: 'system' | 'light' | 'dark') => void
   applyTheme: () => void
   accent: Accent
+  /** This Mac's own app icon as a small picture, which the Default workspace wears; null = the original. */
+  appIconPicture: string | null
   setAccent: (a: Accent) => void
 
   addGroup: (name?: string) => Promise<void>
@@ -750,7 +752,7 @@ export const ICON_COLOURS: Record<Accent, string> = {
 }
 
 /**
- * Put the chosen icon back after a restart.
+ * Put the chosen icon back after a restart: in the Dock, and on the Default workspace, which wears it.
  *
  * A custom photo is kept as a data URL because it has to survive a relaunch and
  * there is nowhere better for a few hundred KB that belongs to this machine's
@@ -759,20 +761,24 @@ export const ICON_COLOURS: Record<Accent, string> = {
 export async function applySavedIcon(): Promise<void> {
   const custom = localStorage.getItem('cove.iconPhoto')
   const colour = localStorage.getItem('cove.iconColour')
-  const { renderAppIcon, clampPlace } = await import('./app-icon')
+  const { renderAppIcon, iconThumb, clampPlace } = await import('./app-icon')
   if (custom) {
     const img = new Image()
     img.src = custom
-    await new Promise((r) => {
-      img.onload = r
-      img.onerror = r
+    const read = await new Promise<boolean>((r) => {
+      img.onload = () => r(true)
+      img.onerror = () => r(false)
     })
-    const png = await renderAppIcon(img, savedIconPlace(clampPlace))
+    if (!read) return
+    const place = savedIconPlace(clampPlace)
+    useStore.setState({ appIconPicture: iconThumb(img, place) || null })
+    const png = await renderAppIcon(img, place)
     if (png) void window.cove.setAppIcon?.(png)
     return
   }
   const fill = iconFill(colour)
   if (fill) {
+    useStore.setState({ appIconPicture: iconThumb(fill) || null })
     const png = await renderAppIcon(fill)
     if (png) void window.cove.setAppIcon?.(png)
   }
@@ -1294,6 +1300,7 @@ export const useStore = create<CoveState>((set, get) => ({
   updateError: null,
   theme: (localStorage.getItem('cove.theme') as 'system' | 'light' | 'dark') || 'system',
   accent: (localStorage.getItem('cove.accent') as Accent) || 'default',
+  appIconPicture: null, // drawn by applySavedIcon at start, then by Settings
   provider: toProvider(localStorage.getItem('cove.provider')),
   setProvider: (p) => {
     localStorage.setItem('cove.provider', p)

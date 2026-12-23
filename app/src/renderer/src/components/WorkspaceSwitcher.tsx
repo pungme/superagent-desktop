@@ -5,7 +5,8 @@ import { useOverlayLock, useStore } from '../state'
 import './workspace-switcher.css'
 
 /** The round picture of a workspace: its projects' shared logo, else letters on a colour; Default is
- *  the Superagent app icon (an image from main). A neutral icon (older data) is letters on grey. */
+ *  this Mac's app icon: main sends the original, the one chosen in Settings replaces it (iconOf). A
+ *  neutral icon (older data) is letters on grey. */
 function SpaceBadge({
   icon,
   name,
@@ -70,6 +71,9 @@ export function WorkspaceSwitcher({
   // The row whose ⋯ actions (Rename, Delete) are open. Never on the row's own pick button.
   const [rowMenu, setRowMenu] = useState<string | null>(null)
   const [icons, setIcons] = useState<Record<string, SpaceIcon>>({})
+  const appIcon = useStore((s) => s.appIconPicture)
+  const iconOf = (id: string): SpaceIcon | undefined =>
+    id === 'default' && appIcon ? { kind: 'image', dataUri: appIcon } : icons[id]
   const root = useRef<HTMLDivElement>(null)
   const button = useRef<HTMLButtonElement>(null)
   const menu = useRef<HTMLDivElement>(null)
@@ -220,7 +224,7 @@ export function WorkspaceSwitcher({
         }}
       >
         <SpaceBadge
-          icon={current ? icons[current.id] : undefined}
+          icon={current ? iconOf(current.id) : undefined}
           name={currentName}
           size={compact ? 20 : 30}
         />
@@ -286,7 +290,7 @@ export function WorkspaceSwitcher({
                         if (!on) setSt(await window.cove.spacesSwitch(s.id))
                       }}
                     >
-                      <SpaceBadge icon={icons[s.id]} name={s.name} size={22} />
+                      <SpaceBadge icon={iconOf(s.id)} name={s.name} size={22} />
                       <span className="ws-switch-rowname">{s.name}</span>
                       <span className="ws-switch-check" aria-hidden>
                         {on ? '✓' : ''}
