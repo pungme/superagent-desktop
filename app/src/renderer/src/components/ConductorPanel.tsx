@@ -1612,8 +1612,13 @@ export function ConductorPanel({
         ? longReason(s)
         : null
     const sentBack = s.status !== 'closed' ? sentBackLine(s) : null
+    // A finished review's outcome has the second line, so the title keeps the whole first one (beside
+    // it three reviews read "Review: S…", "Review: A…": nobody could tell which found problems).
+    const outcome = isReviewed(s) ? slimReason(s) : null
     const pillWords =
-      groupWord ??
+      outcome != null
+        ? null
+        : groupWord ??
       (slimWhy
         ? slim
           ? null
@@ -1815,9 +1820,14 @@ export function ConductorPanel({
                 {slimWhy}
               </span>
             )}
-            {sentBack && !linger.lingers.has(s.chatId) && (
-              <span className="cr-slim-why cr-sent-back" data-testid="conductor-sent-back">
-                {sentBack}
+            {outcome && !linger.lingers.has(s.chatId) && (
+              <span
+                className="cr-slim-why cr-outcome"
+                data-testid="conductor-outcome"
+                title={stateTip(s)}
+              >
+                <b className={reviewFailed(s) ? 'rv-problems' : undefined}>{outcome}</b>
+                {sentBack && ` · ${sentBack[0].toLowerCase()}${sentBack.slice(1)}`}
               </span>
             )}
             {/* Everything under row 1; a slim row folds it away (agent-cards.css animates it). */}

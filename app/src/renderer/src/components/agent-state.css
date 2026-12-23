@@ -334,11 +334,14 @@
 .cd-compact-col.slim .cr-state-t.rv-problems {
   color: var(--review-problems-text);
 }
-.cd-list .cd-tree.cards:not(.compact) .cr.slim .cr-pill.reason.rv-problems {
+.cr-outcome b {
+  font-weight: 500;
+}
+.cr-outcome b.rv-problems {
   color: var(--review-problems-text);
 }
 /* "Sent back to #268": a quiet fact under the pill, not a wait's teal. */
-:root .cd-list .cd-tree.cards:not(.compact) .cr .cr-slim-why.cr-sent-back,
+:root .cd-list .cd-tree.cards:not(.compact) .cr .cr-slim-why.cr-outcome,
 :root .cd-tree.cards.compact .cr-top > .cr-why.cr-sent-back,
 :root .hpk-why.cr-sent-back {
   color: var(--text-secondary);

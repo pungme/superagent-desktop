@@ -101,16 +101,24 @@ test('real reviewers: passed, passed with notes, problems found', async () => {
             .filter((c) => (c as HTMLElement).offsetParent && ids.includes(c.getAttribute('data-chat')!))
             .map((c) => ({
               id: c.getAttribute('data-chat')!,
-              text: (c.querySelector('.cr-top') as HTMLElement).innerText.replace(/\s+/g, ' '),
+              text: ['.cr-top', '.cr-outcome']
+                .map((q) => (c.querySelector(q) as HTMLElement | null)?.innerText ?? '')
+                .join(' ')
+                .replace(/\s+/g, ' ')
+                .trim(),
+              // How much of the title is cut off, and whether a pill still sits beside it.
+              cut: ((t) => t.scrollWidth - t.clientWidth)(c.querySelector('.cr-title') as HTMLElement),
+              pill: !!c.querySelector('.cr-top [data-testid=conductor-pill]'),
               red: !!c.querySelector('.cr-dot.rv-problems')
             })),
         reviewers.map((s) => s.chatId)
       )
-      console.log('CARDS', where, JSON.stringify(cards.map((c) => c.text)))
+      console.log('CARDS', where, JSON.stringify(cards.map((c) => `${c.text} [cut ${c.cut}px]`)))
       expect(cards.length, where).toBeGreaterThan(0)
       for (const c of cards) {
         const s = reviewers.find((x) => x.chatId === c.id)!
         expect(c.text, where).not.toMatch(/verdict|\bDone\b/)
+        if (where.startsWith('list')) expect(c.pill, `${where}: ${c.text}`).toBe(false)
         expect(c.red, `${where}: ${c.text}`).toBe(s.stateWhy === 'review found problems')
       }
     }
@@ -147,6 +155,7 @@ test('real reviewers: passed, passed with notes, problems found', async () => {
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 800))
     await page.waitForTimeout(600)
     await showFailed()
+    await check('list narrow')
     await both('list-narrow')
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1700, 1000))
     await browser.click()
