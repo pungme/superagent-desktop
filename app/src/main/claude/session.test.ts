@@ -17,6 +17,13 @@ fs.appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify(process.argv.slice
 if (process.env.FAKE_CLAUDE_INPUT) {
   process.stdin.on('data', (data) => fs.appendFileSync(process.env.FAKE_CLAUDE_INPUT, data))
 }
+if (process.env.FAKE_CLAUDE_MOVES) process.stdin.on('data', (data) => {
+  for (const l of String(data).split('\\n').filter(Boolean)) {
+    const m = JSON.parse(l)
+    const response = { a: { subtype: 'success', response: {} }, b: { subtype: 'success', response: { backgrounded: false } }, c: { subtype: 'error', error: 'x' } }[m.request.tool_use_id]
+    if (response) console.log(JSON.stringify({ type: 'control_response', response: { ...response, request_id: m.request_id } }))
+  }
+})
 if (process.env.FAKE_CLAUDE_MODEL_ERROR) {
   process.stderr.write(process.env.FAKE_CLAUDE_MODEL_ERROR === 'network' ? 'ECONNRESET' : 'invalid model selection')
   process.exit(1)
@@ -158,4 +165,20 @@ describe('Claude resume and compact boundary', () => {
     expect(lost).not.toHaveBeenCalled()
     expect(readFileSync(spawnLog, 'utf8').trim().split('\n')).toHaveLength(1)
   })
+})
+
+describe('moving a step to the background', () => {
+  it('is true only when the CLI says it moved; a CLI that never answers is a no', async () => {
+    let backend!: AgentBackend
+    startClaudeSession(
+      { cwd: root },
+      { env: { FAKE_CLAUDE_LOG: spawnLog, FAKE_CLAUDE_MOVES: '1' } },
+      { ready: (b) => { backend = b }, event: () => {}, stderr: () => {}, exit: () => {}, resumeLost: () => {}, limit: () => {} }
+    )
+    try {
+      expect(await Promise.all(['a', 'b', 'c', 'silent'].map((id) => backend.backgroundStep!(id)))).toEqual([true, false, false, false])
+    } finally {
+      backend.kill()
+    }
+  }, 15_000)
 })

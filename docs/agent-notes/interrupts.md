@@ -29,6 +29,20 @@ interrupt for a lost provider and start the process again, beside the window's n
 - Codex: `turn/interrupt` waits 3 s at most (`INTERRUPT_WAIT_MS`).
 - `EasyChat.tsx`: `cutIdRef` + `fromCutRun`: nothing the cut run still says is an error or worth a retry.
 
+## A question does not cost a Conductor its build (2026-12-23, "why does it says interrupted?")
+
+"fixed?" to a Conductor running a test build cut the build (the 30 s rule cut any step). Now `answerNow` (EasyChat; the 30 s
+rule, "Answer now", ⌘↩ in a Conductor) asks the CLI to move the step to the background: control request `background_tasks` with
+the step's `tool_use_id` (the SDK's `backgroundTasks`, Ctrl+B), `AgentBackend.backgroundStep`, IPC `agent:background-step`. It
+is read inside a step too; the message is read at once, the build runs on and its end wakes the agent. `backgrounded: false`,
+an error or 3 s of silence (an older CLI, Codex, Antigravity, a command still waiting for a build slot) falls back to the
+cut, with `cutStepNote` in ONE message with the person's words: answer, then start that step again. Never as a notice of
+Superagent's: those go in alone, and it was answered twice. If the step ended by itself while we asked, nothing is cut.
+Other chats keep "Stop and answer"; ⌘. and Stop still stop.
+Lines (`pauseLineOf`): MOVED / PAUSED / STOPPED, drawn as quiet notice rows; the older "⏹ Interrupted" words are drawn so too.
+agents.log: `interrupt … why=` and `background-step … why= moved=` (30s-rule, answer-button, cmd-enter, stop, phone, dot).
+Tests: `e2e/conductor-answer-now.spec.ts` (CLAUDE_LIVE=1: a real Claude, a real 80 s build).
+
 Tests: `main/model-recovery.test.ts`, `main/unanswered.test.ts`, `main/agent-interrupt.test.ts` (counts processes and deliveries, three backends),
 `e2e/interrupt-one-process.spec.ts` (built app, stand-in claude; COVE_PERF_DATA for a real Conductor, INT_SHOTS; CLAUDE_LIVE=1 for a
 real Claude).

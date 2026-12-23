@@ -1,3 +1,4 @@
+import type { CutWhy } from '../shared/queued-interrupt'
 import type { LoginMeta, LoginInput } from '../shared/logins'
 import type { KeyAnswer, KeyAnswerResult, KeyAskView, KeyMeta } from '../shared/keys'
 import type { RemoteEnv, ProbeResult as RemoteProbe } from '../shared/remote-env'
@@ -1015,8 +1016,12 @@ export interface CoveApi {
   agentHardInterrupt: (
     id: string,
     takingOver?: boolean,
-    message?: { text: string; images: { mediaType: string; data: string }[] }
+    message?: { text: string; images: { mediaType: string; data: string }[] },
+    /** `why`: for agents.log. `step`: a Conductor's step that ends with it, to be started again. */
+    about?: { why?: CutWhy; step?: string }
   ) => Promise<{ stopped: boolean; took: boolean }>
+  /** Move the running step to the background, so what waits is read now. False: it cannot move. */
+  agentBackgroundStep: (id: string, toolUseId: string, why: CutWhy) => Promise<boolean>
   onBrowserActivity: (cb: (workspaceId: string) => void) => () => void
   onBrowserRequestOpen: (cb: (workspaceId: string) => void) => () => void
   // Show the themed "new tab" empty state in a blank pane (no URL yet).
@@ -2526,8 +2531,9 @@ const cove: CoveApi = {
   simAttachMove: (rect) => ipcRenderer.invoke('sim:attach-move', rect),
   simAttachHide: () => ipcRenderer.invoke('sim:attach-hide'),
   simAttachShow: () => ipcRenderer.invoke('sim:attach-show'),
-  agentHardInterrupt: (id, takingOver, message) =>
-    ipcRenderer.invoke('agent:hard-interrupt', id, takingOver, message),
+  agentHardInterrupt: (id, takingOver, message, about) =>
+    ipcRenderer.invoke('agent:hard-interrupt', id, takingOver, message, about),
+  agentBackgroundStep: (id, toolUseId, why) => ipcRenderer.invoke('agent:background-step', id, toolUseId, why),
   onBrowserActivity: (cb) => subscribe('browser:activity', (id) => cb(id as string)),
   onBrowserRequestOpen: (cb) => subscribe('browser:request-open', (id) => cb(id as string)),
   browserShowEmpty: (id) => ipcRenderer.send('browser:show-empty', id),

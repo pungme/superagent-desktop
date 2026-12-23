@@ -183,6 +183,10 @@ export function startWithModelRecovery(
     reconnectMcp(name) {
       return backend?.reconnectMcp?.(name) ?? false
     },
+    async backgroundStep(toolUseId) {
+      if (stopped || cutting) return false
+      return (await backend?.backgroundStep?.(toolUseId)) ?? false
+    },
     setModel(model) {
       const took = backend?.setModel?.(model) ?? false
       // A relaunch (network, crash) starts on the model it runs now, not the one it was opened with.

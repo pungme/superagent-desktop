@@ -4,7 +4,16 @@ import {
   NO_INTERNET_NOTE,
   OFFLINE_PREFIX
 } from '../../../shared/network-failure'
-import { fromCutRun, mayCutStep, shouldAutoInterrupt } from '../../../shared/queued-interrupt'
+import {
+  MOVED_LINE,
+  PAUSED_LINE,
+  STOPPED_LINE,
+  fromCutRun,
+  mayCutStep,
+  pauseLineOf,
+  shouldAutoInterrupt,
+  type CutWhy
+} from '../../../shared/queued-interrupt'
 import { isAutoAllowLine } from '../../../shared/auto-allow'
 import { cmdKey, ctrlKey } from '../lib/platform'
 import { plainToolWords } from '../../../shared/claim-check'
@@ -819,9 +828,9 @@ function StepWaiting({
   count: number
   /** When the oldest message waiting for this step was sent. */
   waitingSince: number
-  /** Main only: the step is cut by itself once the person has waited (shared/queued-interrupt.ts). */
+  /** Main only: the step gives way by itself once the person has waited (shared/queued-interrupt.ts). */
   autoCut?: boolean
-  onStop: () => void
+  onStop: (why: CutWhy) => void
 }): React.JSX.Element {
   const [now, setNow] = useState(() => Date.now())
   const fired = useRef(false)
@@ -836,7 +845,7 @@ function StepWaiting({
       shouldAutoInterrupt({ conductorMain: !!autoCut, waitedMs: now - waitingSince, waiting: count, fired: false })
     ) {
       fired.current = true
-      onStop()
+      onStop('30s-rule')
     }
   })
   const secs = Math.max(0, Math.floor((now - step.since) / 1000))
@@ -852,8 +861,8 @@ function StepWaiting({
         </span>{' '}
         · {took}
       </span>
-      <button className={`easy-step-stop${secs >= 20 ? ' urgent' : ''}`} onClick={onStop}>
-        Stop and answer
+      <button className={`easy-step-stop${secs >= 20 ? ' urgent' : ''}`} onClick={() => onStop('answer-button')}>
+        {autoCut ? 'Answer now' : 'Stop and answer'}
       </button>
     </div>
   )
@@ -2287,11 +2296,13 @@ const MessageRow = memo(function MessageRow({
   const hasMeta = (at !== null && showTime) || (isAssistant && !msg.streaming && !!msg.tokens)
   // Superagent's own notices to the agent are not the person talking: a quiet line, no bubble.
   // An Auto-allowed permission (shared/auto-allow.ts) is the same kind of quiet line.
-  if ((!isAssistant && isSystemNotice(msg)) || (msg.system && isAutoAllowLine(msg.text)))
+  // So is a pause or stop of ours: it is not an error (2026-12-23, "why does it says interrupted?").
+  const pauseLine = msg.system ? pauseLineOf(msg.text) : null
+  if ((!isAssistant && isSystemNotice(msg)) || (msg.system && isAutoAllowLine(msg.text)) || pauseLine)
     return (
       <SystemNoticeRow
         text={msg.text}
-        line={msg.noticeLine ?? (isAutoAllowLine(msg.text) ? msg.text : undefined)}
+        line={msg.noticeLine ?? pauseLine ?? (isAutoAllowLine(msg.text) ? msg.text : undefined)}
         workspaceId={workspaceId}
         at={at}
         timeLabel={at !== null ? msgTime(at) : ''}
@@ -2808,6 +2819,10 @@ export const EasyChat = memo(function EasyChat({
     detail: string
     since: number
   } | null>(null)
+  const stepRef = useRef(step)
+  stepRef.current = step
+  /** Foreground shell commands running now, by tool call: one can be moved to the background (answerNow). */
+  const shellCallsRef = useRef(new Map<string, { command: string; description?: string; startedAt: number; taskId?: string }>())
   /** The current step, when it has used no CPU for ten minutes (stuck-step.ts). */
   const [stuck, setStuck] = useState<{ since: number; command: string; idleMins: number } | null>(
     null
@@ -4584,6 +4599,8 @@ export const EasyChat = memo(function EasyChat({
         if (toolUseId && event.task_type !== 'local_agent' && typeof event.task_id === 'string') {
           bgIdsKnownRef.current = true
           const taskId = event.task_id
+          const shell = shellCallsRef.current.get(toolUseId)
+          if (shell) shell.taskId = taskId
           setBgTasks((prev) =>
             prev.some((t) => t.toolUseId === toolUseId && !t.taskId)
               ? prev.map((t) => (t.toolUseId === toolUseId ? { ...t, taskId } : t))
@@ -4619,6 +4636,18 @@ export const EasyChat = memo(function EasyChat({
       if (type === 'system' && (event.subtype as string) === 'task_updated') {
         const status = (event.patch as { status?: string } | undefined)?.status
         const taskId = event.task_id as string | undefined
+        // A step moved to the background while it ran: it gets its pill like any other.
+        const moved = (event.patch as { is_backgrounded?: boolean } | undefined)?.is_backgrounded
+          ? [...shellCallsRef.current].find(([, c]) => c.taskId === taskId)
+          : undefined
+        if (moved) {
+          const [toolUseId, { command, description, startedAt }] = moved
+          setBgTasks((prev) =>
+            prev.some((t) => t.toolUseId === toolUseId)
+              ? prev
+              : [...prev, { toolUseId, taskId, command, description, startedAt, kind: 'task' }]
+          )
+        }
         if (taskId && (status === 'completed' || status === 'failed' || status === 'killed'))
           setBgTasks((prev) =>
             prev.some((t) => t.taskId === taskId) ? prev.filter((t) => t.taskId !== taskId) : prev
@@ -4933,6 +4962,8 @@ export const EasyChat = memo(function EasyChat({
               typeof inp.description === 'string' && inp.description.trim()
                 ? inp.description.trim()
                 : undefined
+            if (name === 'Bash' && !inp.run_in_background && typeof inp.command === 'string')
+              shellCallsRef.current.set(id, { command: inp.command, description, startedAt: Date.now() })
             if (name === 'Bash' && inp.run_in_background) {
               const command = typeof inp.command === 'string' ? inp.command : ''
               // `manual` and `output` come from a backend with no pollable shell
@@ -5143,6 +5174,7 @@ export const EasyChat = memo(function EasyChat({
             // Bash call answers with the shell's id, and a later BashOutput poll
             // says whether it has finished.
             const resultFor = typeof block.tool_use_id === 'string' ? block.tool_use_id : null
+            if (resultFor) shellCallsRef.current.delete(resultFor)
             if (resultFor) setStep((st) => (st && st.id === resultFor ? null : st))
             // A Conductor routing result says whether it happened and names the agent it acted
             // on: the receipt reads both (a refused spawn created nothing, so no "Started").
@@ -6502,7 +6534,8 @@ export const EasyChat = memo(function EasyChat({
     async (
       thenSend?: { text: string; images: { mediaType: string; data: string }[] },
       // Also without a message of its own: main carries along what was sent and never answered.
-      takingOver = !!thenSend
+      takingOver = !!thenSend,
+      why: CutWhy = 'stop'
     ): Promise<void> => {
       const id = agentIdRef.current
       const cutId = cutIdRef.current
@@ -6511,7 +6544,7 @@ export const EasyChat = memo(function EasyChat({
         if (!takingOver) pendingSendsRef.current = []
         setThinking(takingOver)
         setGenerating(takingOver)
-        const how = await window.cove.agentHardInterrupt?.(cutId, takingOver, thenSend)
+        const how = await window.cove.agentHardInterrupt?.(cutId, takingOver, thenSend, { why })
         if (!thenSend || how?.took || how?.stopped) return
         const up = agentIdRef.current
         if (up && up !== cutId) window.cove.agentSend(up, thenSend.text, thenSend.images)
@@ -6520,12 +6553,18 @@ export const EasyChat = memo(function EasyChat({
       }
       if (!id) return
       cutIdRef.current = id
+      const cutStep = stepRef.current
+      const cutCommand = cutStep && (shellCallsRef.current.get(cutStep.id)?.command ?? `${cutStep.name} ${cutStep.detail}`)
+      shellCallsRef.current.clear()
       interruptedRef.current = true
       setThinking(false)
       setGenerating(false)
       setRunningAgents([])
       setBgTasks([])
-      const how = await window.cove.agentHardInterrupt?.(id, takingOver, thenSend)
+      const how = await window.cove.agentHardInterrupt?.(id, takingOver, thenSend, {
+        why,
+        ...(conductorMainRef.current && takingOver && cutCommand ? { step: cutCommand } : {})
+      })
       if (how?.stopped) pendingSendsRef.current = []
       else if (thenSend && !how?.took) pendingSendsRef.current.push(thenSend)
       const goesOn = takingOver && !how?.stopped
@@ -6541,7 +6580,7 @@ export const EasyChat = memo(function EasyChat({
             id: `sys-${Date.now()}`,
             at: Date.now(),
             role: 'assistant',
-            text: goesOn ? '⏹ Interrupted — picking up your message.' : '⏹ Interrupted.',
+            text: goesOn ? PAUSED_LINE : STOPPED_LINE,
             system: true
           }
         }
@@ -6560,6 +6599,30 @@ export const EasyChat = memo(function EasyChat({
     },
     [wake]
   )
+
+  /**
+   * Main answers without losing the step it is in: the step moves to the background, so what waits is
+   * read at once and the build runs on. Only a step that cannot move is cut, and Main starts it again.
+   */
+  const answerNow = async (why: CutWhy): Promise<void> => {
+    const id = agentIdRef.current
+    const at = stepRef.current
+    if (!id || !at || cutIdRef.current === id) return
+    const moved = await window.cove.agentBackgroundStep?.(id, at.id, why)
+    if (moved) {
+      setItems((prev) => [
+        ...prev,
+        {
+          kind: 'msg',
+          msg: { id: `sys-${Date.now()}`, at: Date.now(), role: 'assistant', text: MOVED_LINE, system: true }
+        }
+      ])
+      return
+    }
+    // It ended by itself, or somebody stopped it, while we asked: the message is being read already.
+    if (agentIdRef.current !== id || cutIdRef.current === id || stepRef.current?.id !== at.id) return
+    await interruptNow(undefined, true, why)
+  }
 
   // Command palette / ⌘.: stop whichever chat is on screen. A no-op if
   // nothing is running — interruptNow itself bails when there's no live agent.
@@ -8488,7 +8551,7 @@ export const EasyChat = memo(function EasyChat({
                   count={waiting.length}
                   waitingSince={Math.min(...waiting.map((it) => (it.kind === 'msg' ? it.msg.at ?? Date.now() : Date.now())))}
                   autoCut={conductorMain}
-                  onStop={() => void interruptNow(undefined, true)}
+                  onStop={(why) => void (conductorMain ? answerNow(why) : interruptNow(undefined, true, why))}
                 />
               )
             })()}
@@ -9283,7 +9346,11 @@ export const EasyChat = memo(function EasyChat({
                     ])
                     setInput('')
                     setPendingAgents([])
-                    void interruptNow({ text, images: [] })
+                    const up = agentIdRef.current
+                    if (conductorMain && up && step && mayCutStep(step.name) && cutIdRef.current !== up) {
+                      window.cove.agentSend(up, text, [])
+                      void answerNow('cmd-enter')
+                    } else void interruptNow({ text, images: [] }, true, 'cmd-enter')
                     return
                   }
                 }
@@ -9473,7 +9540,7 @@ export const EasyChat = memo(function EasyChat({
               data-keytip-keys="↩"
               data-keytip-hint={
                 generating
-                  ? 'Hold or right-click to send when it finishes · ⌘↩ stops it and sends'
+                  ? `Hold or right-click to send when it finishes · ⌘↩ ${conductorMain ? 'gets an answer now' : 'stops it and sends'}`
                   : undefined
               }
               aria-label="Send message"

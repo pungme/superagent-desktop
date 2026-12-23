@@ -162,6 +162,8 @@ test('interrupt with quick messages: one process, each message once, no error li
       ).size
     const got = (text: string): Line[] => lines().filter((l) => l.text?.includes(text))
 
+    // A Conductor's own step is asked to move to the background first (conductor-answer-now.spec.ts), so what
+    // is said reaches the run before it is cut: this stand-in cannot move one, as an older claude.
     for (const round of [1, 2]) {
       await say(`BUSY-${round} watch the build`)
       await expect.poll(() => got(`BUSY-${round}`).length, { timeout: 30_000 }).toBe(1)
@@ -173,18 +175,20 @@ test('interrupt with quick messages: one process, each message once, no error li
       await say(`TAKEOVER-${round} suggest people they work with`, 'Meta+Enter')
       await say(`QUICK-${round} and an email invite`)
       await page.waitForTimeout(6000)
+      /** What was sent, without what a Conductor's state block quotes of it ("ASKING THIS AGAIN … first time: …"). */
+      const words = (t = ''): string => t.replace(/THE PERSON IS ASKING THIS AGAIN \([^\n]*?first time: "[\s\S]*?"\)/g, '')
       /** How often the new run was given it. */
       const toNew = (text: string): number =>
         lines()
           .filter((l) => l.pid !== old.pid)
-          .reduce((n, l) => n + (l.text ?? '').split(text).length - 1, 0)
+          .reduce((n, l) => n + words(l.text).split(text).length - 1, 0)
       const seen = {
         processes: alive(old.sid),
         earlier: toNew(`EARLIER-${round}`),
         // The same words sent twice are two messages.
         takeover: toNew(`TAKEOVER-${round}`),
         quick: toNew(`QUICK-${round}`),
-        toOld: lines().filter((l) => l.pid === old.pid && new RegExp(`(TAKEOVER|QUICK)-${round}`).test(l.text ?? '')).length,
+        toOld: lines().filter((l) => l.pid === old.pid && new RegExp(`(TAKEOVER|QUICK)-${round}`).test(words(l.text))).length,
         continues: lines().filter((l) => /(^|\n)continue$/.test(l.text ?? '')).length,
         errors: await page
           .locator('.easy-msg:visible, .easy-system:visible')
@@ -200,14 +204,14 @@ test('interrupt with quick messages: one process, each message once, no error li
           await page.screenshot({ path: join(SHOTS, `interrupt-${DATA ? 'real' : 'plain'}-${theme}.png`) })
         }
       }
-      expect.soft(seen).toEqual({ processes: 1, earlier: 1, takeover: 2, quick: 1, toOld: 0, continues: 0, errors: 0 })
-      await expect(page.locator('.easy-msg:visible', { hasText: 'Interrupted — picking up' }).last()).toBeVisible()
+      expect.soft(seen).toEqual({ processes: 1, earlier: 1, takeover: 2, quick: 1, toOld: DATA ? 3 : 0, continues: 0, errors: 0 })
+      await expect(page.getByTestId('system-notice').filter({ hasText: /^(Paused what it was doing|Answering you)/ }).last()).toBeVisible()
     }
     // "Stop and answer" beside the step: the waiting messages, once, and nothing else.
     await say('BUSY-3 watch the build')
     await expect.poll(() => got('BUSY-3').length, { timeout: 30_000 }).toBe(1)
     await say('WAITING-3 how far is it?')
-    await page.getByRole('button', { name: 'Stop and answer' }).last().click()
+    await page.getByRole('button', { name: DATA ? 'Answer now' : 'Stop and answer' }).last().click()
     await page.waitForTimeout(6000)
     const runs = got('WAITING-3').map((l) => l.pid)
     expect(runs).toHaveLength(2) // the cut run had it, the new one answers it

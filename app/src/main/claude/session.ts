@@ -146,13 +146,19 @@ export function buildAgentArgs(
   return args
 }
 
+/** Who waits for the CLI's answer to a control request, by request id. */
+type ControlReplies = Map<string, (r: { subtype?: string; response?: Record<string, unknown> }) => void>
+/** The CLI answers a control request at once, also inside a step; an older one never does. */
+const CONTROL_WAIT_MS = 3000
+
 /**
  * The Claude Code backend: a long-lived `claude` reading stream-json on stdin.
  */
 function claudeBackend(
   proc: ChildProcessWithoutNullStreams,
   onEnd?: () => void,
-  accountId?: string
+  accountId?: string,
+  replies: ControlReplies = new Map()
 ): AgentBackend {
   const write = (payload: Record<string, unknown>): boolean => {
     if (!proc.stdin.writable) return false
@@ -197,6 +203,21 @@ function claudeBackend(
         type: 'control_request',
         request_id: randomUUID(),
         request: { subtype: 'mcp_reconnect', serverName }
+      })
+    },
+    // The SDK's backgroundTasks: Ctrl+B for one step. Read at once, also while the step runs.
+    backgroundStep(toolUseId) {
+      const request_id = randomUUID()
+      return new Promise((resolve) => {
+        const done = (moved: boolean): void => {
+          clearTimeout(timer)
+          replies.delete(request_id)
+          resolve(moved)
+        }
+        const timer = setTimeout(() => done(false), CONTROL_WAIT_MS)
+        replies.set(request_id, (r) => done(r.subtype === 'success' && r.response?.backgrounded !== false))
+        if (!write({ type: 'control_request', request_id, request: { subtype: 'background_tasks', tool_use_id: toolUseId } }))
+          done(false)
       })
     },
     // The SDK's setModel: no `model` = the CLI's default. Answered by a fresh system/init.
@@ -286,7 +307,8 @@ export function startClaudeSession(
     }) as ChildProcessWithoutNullStreams
 
     lowerAgentPriority(proc.pid)
-    host.ready(claudeBackend(proc, () => (ended = true), ctx.accountId))
+    const replies: ControlReplies = new Map()
+    host.ready(claudeBackend(proc, () => (ended = true), ctx.accountId, replies))
 
     // Writing to a claude that has already closed stdin throws EPIPE; without a
     // listener that becomes an unhandled 'error' and crashes the main process.
@@ -308,6 +330,7 @@ export function startClaudeSession(
         if (!line) continue
         try {
           const event = JSON.parse(line)
+          if (event?.type === 'control_response') replies.get(event.response?.request_id)?.(event.response)
           if (event?.type === 'system' && event?.subtype === 'init') {
             sawInit = true
             // Carry the CLI's own model line-up on init, the way Codex's does, so

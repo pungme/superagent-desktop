@@ -1,6 +1,7 @@
 import { startWithModelRecovery, type SessionStarter } from './model-recovery'
 import { Unanswered } from './unanswered'
 import { isNudge } from '../shared/system-notice'
+import { cutStepNote, type CutWhy } from '../shared/queued-interrupt'
 import { ipcMain, WebContents } from 'electron'
 import { noteAttachments } from './attachment-log'
 import { broadcastToWindows } from './util'
@@ -1933,6 +1934,8 @@ interface NextSend {
   origin: SendOrigin
   /** Already dressed for the agent (a fold cut off before it was written): goes in as it is. */
   part?: FoldPart
+  /** Superagent's word about the step that was cut (cutStepNote), not the person's. */
+  note?: boolean
   /** How often a run refused it. */
   refused?: number
 }
@@ -1965,7 +1968,7 @@ function holdForNextRun(
 const STILL_OPEN = '[Sent before you were interrupted, not answered yet. A later message may replace it.]\n\n'
 
 /** What an interrupted run leaves for the next one, ahead of anything sent since. */
-function leaveForNextRun(session: AgentSession, takingOver: boolean): void {
+function leaveForNextRun(session: AgentSession, takingOver: boolean, cutStep?: string): void {
   const { chatId } = session
   if (!chatId) return
   const left = session.unanswered
@@ -1974,10 +1977,13 @@ function leaveForNextRun(session: AgentSession, takingOver: boolean): void {
     .filter(({ item, held }) => takingOver || (held && item.origin.source === 'superagent'))
     .filter(({ item }) => !isNudgeSend(item))
     .map(({ item, held }) => {
-      if (held || item.origin.source === 'superagent') return item
+      if (held || item.note || item.origin.source === 'superagent') return item
       const text = stripInterjection(item.text)
       return { ...item, part: undefined, text: text.startsWith(STILL_OPEN) ? text : STILL_OPEN + text }
     })
+  // Not as a notice of Superagent's: those go in alone, and this is one message with the person's words.
+  if (takingOver && cutStep)
+    left.unshift({ text: cutStepNote(cutStep), images: [], origin: { from: 'desktop' }, note: true })
   // The run had these before anything that still waits was sent.
   if (left.length) forNextRun.set(chatId, [...left, ...(forNextRun.get(chatId) ?? [])])
 }
@@ -2026,7 +2032,12 @@ function passOn(chatId: string, wait: number): void {
     }
     if (!resendWithoutWindow) return
     // The first one starts the run (startAgent passes the rest on to it).
-    const [first, ...rest] = waiting
+    const [head, ...rest] = waiting
+    // The word about a cut step is part of the message it was cut for, never a turn of its own.
+    const joined = head.note && rest[0] && rest[0].origin.source !== 'superagent' ? rest.shift()! : null
+    const first: NextSend = joined
+      ? { ...joined, part: undefined, text: `${head.text}\n\n${joined.text}`, images: joined.images }
+      : head
     if (rest.length) forNextRun.set(chatId, rest)
     else forNextRun.delete(chatId)
     const said = first.part?.text ?? (first.origin.replyTo ? replyPrefix(first.origin.replyTo) : '') + first.text
@@ -2148,13 +2159,32 @@ export function interruptAgent(id: string): void {
   sessions.get(id)?.backend.interrupt()
 }
 
+interface CutBy {
+  window?: boolean
+  takingOver?: boolean
+  /** Who or what asked, for agents.log. */
+  why?: CutWhy
+  /** A Conductor's step that ends with it: it is told to take that up again. */
+  step?: string
+}
+
+/** Let the agent read what waits without ending its step: the step goes on in the background. */
+export async function backgroundStep(id: string, toolUseId: string, why: CutWhy): Promise<boolean> {
+  const session = sessions.get(id)
+  if (!session || cutRuns.has(id)) return false
+  flushHeld(id)
+  const moved = (await session.backend.backgroundStep?.(toolUseId).catch(() => false)) ?? false
+  agentLog('background-step', id, `chat=${session.chatId ?? '-'} why=${why} moved=${moved}`)
+  return moved
+}
+
 /**
  * Interrupt that works even mid-tool-call, so a mid-turn message is never left
  * waiting on a step that will not finish for another quarter of an hour.
  */
 export function hardInterruptAgent(
   id: string,
-  by: { window?: boolean; takingOver?: boolean } = {}
+  by: CutBy = {}
 ): Promise<boolean> {
   const running = cutRuns.get(id)
   const session = running?.session ?? sessions.get(id)
@@ -2173,13 +2203,13 @@ export function hardInterruptAgent(
 async function cutRun(
   session: AgentSession,
   cut: { over: boolean },
-  by: { window?: boolean; takingOver?: boolean }
+  by: CutBy
 ): Promise<boolean> {
   const { id, chatId } = session
-  leaveForNextRun(session, !!by.takingOver)
+  leaveForNextRun(session, !!by.takingOver, by.step)
   dropHeld(id)
   session.killed = true // a deliberate interrupt is not a crash
-  agentLog('interrupt', id, `chat=${chatId ?? '-'}`)
+  agentLog('interrupt', id, `chat=${chatId ?? '-'} why=${by.why ?? 'unspecified'}`)
   agentBus.emit('interrupted', { chatId })
   const ended = await session.backend.hardInterrupt().catch(() => true)
   if (!ended) {
@@ -2352,15 +2382,19 @@ export function registerAgentIpc(): void {
   ipcMain.on('agent:release', (_e, id: string, why?: string) =>
     releaseAgent(id, `window: ${why ?? 'unspecified'}`)
   )
+  ipcMain.handle('agent:background-step', (_e, id: string, toolUseId: string, why: CutWhy) =>
+    backgroundStep(id, toolUseId, why)
+  )
   ipcMain.handle(
     'agent:hard-interrupt',
     async (
       _e,
       id: string,
       takingOver?: boolean,
-      message?: { text: string; images: AgentImage[] }
+      message?: { text: string; images: AgentImage[] },
+      about?: { why?: CutWhy; step?: string }
     ) => {
-      const ending = hardInterruptAgent(id, { window: true, takingOver: !!takingOver })
+      const ending = hardInterruptAgent(id, { ...about, window: true, takingOver: !!takingOver })
       // Straight into the one queue for the next run, behind what was sent before it.
       const took = !!message && sendToAgent(id, message.text, message.images)
       await ending

@@ -16,6 +16,9 @@ const state = vi.hoisted(() => ({
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
   procs: [] as Proc[],
   log: [] as string[],
+  details: [] as string[],
+  moves: true as boolean | Error,
+  asked: [] as string[],
   notices: [] as string[],
   chats: new Set(['c1'])
 }))
@@ -31,7 +34,12 @@ vi.mock('./util', () => ({
     ch === 'chat:notice' && state.notices.push(p.text ?? '')
 }))
 vi.mock('./attachment-log', () => ({ noteAttachments: () => undefined }))
-vi.mock('./agent-log', () => ({ agentLog: (k: string) => state.log.push(k) }))
+vi.mock('./agent-log', () => ({
+  agentLog: (k: string, _id: string, detail = '') => {
+    state.log.push(k)
+    state.details.push(`${k} ${detail}`)
+  }
+}))
 vi.mock('./stuck-step-watch', () => ({
   forgetStuckSamples: () => undefined,
   stepStuck: () => null,
@@ -101,6 +109,11 @@ const start = vi.hoisted(() => (_opts: unknown, _ctx: unknown, host: SessionHost
       return true
     },
     interrupt: () => undefined,
+    backgroundStep: async (toolUseId) => {
+      state.asked.push(toolUseId)
+      if (state.moves instanceof Error) throw state.moves
+      return state.moves
+    },
     // Ends 900 ms after it is asked to, as a claude inside a tool call does.
     hardInterrupt: () =>
       new Promise((resolve) =>
@@ -162,6 +175,9 @@ describe.each(['claude', 'codex', 'antigravity'] as const)('%s: an interrupt of 
     killAllAgents()
     state.procs.length = 0
     state.log.length = 0
+    state.details.length = 0
+    state.asked.length = 0
+    state.moves = true
     state.notices.length = 0
     state.chats.add('c1')
     sent.length = 0
@@ -484,6 +500,58 @@ describe.each(['claude', 'codex', 'antigravity'] as const)('%s: an interrupt of 
   it('a message the main process cannot take is handed back to the window', async () => {
     const how = await state.handlers.get('agent:hard-interrupt')!({}, 'gone-long-ago', true, { text: 'X', images: [] })
     expect(how).toEqual({ stopped: false, took: false })
+  })
+
+  it('a step moved to the background ends nothing, and the log says why', async () => {
+    const id = await working(window_)
+    const move = state.handlers.get('agent:background-step')!
+    sendToAgent(id, 'fixed?')
+    expect(await move({}, id, 'tu1', '30s-rule')).toBe(true)
+    expect([state.asked, alive().length, state.log.includes('interrupt')]).toEqual([['tu1'], 1, false])
+    expect(state.procs[0].got).toEqual(['Long work', 'fixed?'])
+    expect(state.details).toContain('background-step chat=c1 why=30s-rule moved=true')
+    state.moves = new Error('gone')
+    expect(await move({}, id, 'tu1', 'cmd-enter')).toBe(false)
+    void hardInterruptAgent(id)
+    expect(await move({}, id, 'tu1', '30s-rule')).toBe(false)
+  })
+
+  it('a step that had to be cut is named ahead of the message, once', async () => {
+    const id = await working(window_)
+    state.procs[0].host.event({ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use' }] } })
+    sendToAgent(id, 'fixed?')
+    void state.handlers.get('agent:hard-interrupt')!({}, id, true, undefined, { why: '30s-rule', step: 'npm run build' })
+    await vi.advanceTimersByTimeAsync(1000)
+    startAgent(window_, opts)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(state.procs[1].got).toHaveLength(1) // one message, so one answer
+    const all = state.procs[1].got[0]
+    expect(all.match(/npm run build|fixed\?/g)).toEqual(['npm run build', 'fixed?'])
+    expect(all).toMatch(/start that step again/)
+    expect(said).toEqual(['Long work', 'fixed?']) // the note is for the agent only
+    expect(state.details).toContain('interrupt chat=c1 why=30s-rule')
+  })
+
+  it('so it is when the window is slow and main starts the run itself', async () => {
+    const id = await working(window_)
+    state.procs[0].host.event({ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use' }] } })
+    sendToAgent(id, 'fixed?')
+    void state.handlers.get('agent:hard-interrupt')!({}, id, true, undefined, { why: '30s-rule', step: 'npm run build' })
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(alive()).toHaveLength(1)
+    expect(state.procs[1].got).toHaveLength(1)
+    expect(state.procs[1].got[0].match(/npm run build|fixed\?/g)).toEqual(['npm run build', 'fixed?'])
+  })
+
+  it('Stop during that takes the note back too: nothing is started again', async () => {
+    const id = await working(window_)
+    sendToAgent(id, 'fixed?')
+    void state.handlers.get('agent:hard-interrupt')!({}, id, true, undefined, { why: '30s-rule', step: 'npm run build' })
+    await vi.advanceTimersByTimeAsync(200)
+    void hardInterruptAgent(id, { why: 'phone' })
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(count('npm run build')).toBe(0)
+    expect(alive()).toHaveLength(0)
   })
 
   it('a real crash still recovers, once', async () => {

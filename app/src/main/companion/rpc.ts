@@ -497,7 +497,7 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         // hold-to-send does, rather than firing straight into the interrupt.
         interruptedChats.add(p.data.chatId)
         stoppedAt.set(p.data.chatId, Date.now())
-        await hardInterruptAgent(s.id)
+        await hardInterruptAgent(s.id, { why: 'phone' })
         return { ok: true }
       }
       // Hold a message to send once the chat's current turn ends. Stored on
@@ -2226,7 +2226,7 @@ export async function stopFromDot(chatId: string): Promise<boolean> {
   if (!s) return takeBackSends(chatId)
   interruptedChats.add(chatId)
   stoppedAt.set(chatId, Date.now())
-  await hardInterruptAgent(s.id)
+  await hardInterruptAgent(s.id, { why: 'dot' })
   return true
 }
 

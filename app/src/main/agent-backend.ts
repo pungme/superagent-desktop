@@ -75,6 +75,11 @@ export interface AgentBackend {
    * back to (shared/model-fallback.ts `pinAfterFallback`).
    */
   setModel?(model: string | null): boolean
+  /**
+   * Move the running step (a shell command, a sub-agent) to the background: it runs on, and the agent
+   * reads what waits now. False when that step cannot move. Claude only (its Ctrl+B).
+   */
+  backgroundStep?(toolUseId: string): Promise<boolean>
   readonly writable: boolean
   /**
    * The agent's own process, for the stuck-step watch (stuck-step.ts): what a

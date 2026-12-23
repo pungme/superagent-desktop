@@ -104,8 +104,9 @@ test('a long step says what it is, and messages sent during it say they wait', a
     await expect.poll(async () => (await g()).stopped).toBe(1)
     await expect(page.locator('.easy-step-waiting')).toHaveCount(0)
     await expect(
-      page.locator('.easy-msg', { hasText: 'Interrupted — picking up your message' })
-    ).toHaveCount(1)
+      page.locator('.easy-msg', { hasText: 'Interrupted' })
+    ).toHaveCount(0)
+    await expect(page.getByTestId('system-notice').filter({ hasText: 'Paused what it was doing to answer you.' })).toHaveCount(1)
   } finally {
     await app.close()
     rmSync(data, { recursive: true, force: true })
