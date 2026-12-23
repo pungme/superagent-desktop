@@ -9,6 +9,9 @@ in those seconds left the screen and was never saved. The agent and main's event
 - Messages made before the load lands are stored at once (`chat:append-early`, `main/store.ts`), so a reload, switch or quit then keeps them.
 - `adoptStored` merges into the state (`setItems(merge)`), not into `itemsRef`, which is a render behind a send.
 - Lost before the fix: once per chat (`cove.lostSends:<chatId>`), the person's own messages in `chat_events` with no trace in
-  the last 5,000 items go back where they were sent, picture included, only when the items right before and after are there.
+  the last 5,000 items go back where they were sent, picture included, only when the items right before and after are there,
+  the words are nowhere in the whole conversation and the log has them once. The app resends by itself and logs that under a
+  new id and time: going by time put back 7 copies for 1 real loss (2026-12-23). `shared/lost-sends-real.test.ts` lists what
+  every chat of a data_copy would get (COVE_PERF_DATA, LOST_EXPECT, LOST_OUT).
 
 Tests: `shared/lost-sends.test.ts`, `e2e/sent-while-loading.spec.ts` (loads held back; COVE_PERF_DATA for the person's path).

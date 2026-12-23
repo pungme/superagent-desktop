@@ -5,7 +5,10 @@ import { itemKey, type Keyed } from './transcript-merge'
  * copy landed, and so never saved (2026-12-22, "i sent something and the text is gone??": a 95 MB
  * Conductor on a swapping Mac, sent 4 s after it opened). The agent got it, and main's event log kept
  * it with its pictures. These rules put such a message back, once per conversation, and only when it
- * is certain: nothing of the person's sits where it was, and what came right before and after it does.
+ * is certain: its words are nowhere in the conversation, the log has them once, nothing of the person's
+ * sits where it was, and what came right before and after it does. The log alone proves nothing: the app
+ * sends a message again by itself (another account, a restart) and logs it under a new id and time, so
+ * going by time put back 7 copies for 1 real loss on the person's data. Unsure: nothing goes back.
  */
 
 /** Hydration: the saved conversation, then what this window made while it loaded, each once. */
@@ -42,22 +45,47 @@ const squash = (s: string | undefined): string => (s ?? '').replace(/\s+/g, '')
 /** Lines the app sends itself, or several messages joined into one: never put back as the person's. */
 const NOT_TYPED = /^[[(]|^continue$|^Stop the background |\[The user sent this WHILE/
 
-/** Sent messages with no trace in the saved conversation's last stretch. */
+/** A sent message's words the way the chat draws them: attached files by name. */
+function shown(text: string): string {
+  const files = /(?:^|\n\n)Attached files:\n([\s\S]+)$/.exec(text)
+  if (!files) return text
+  const said = text.slice(0, files.index)
+  const names = files[1].split('\n').map((p) => p.split('/').pop())
+  return `${said}${said ? '\n' : ''}📎 ${names.join(' · ')}`
+}
+
+/** What the person's own messages in a conversation say, spacing aside. */
+const wordsIn = (items: readonly Keyed[]): string[] =>
+  items.flatMap((it) => {
+    const m = msgOf(it)
+    return m?.role === 'user' ? [squash(m.text)].filter(Boolean) : []
+  })
+
+/**
+ * The conversation has these words from the person already: as a message, inside a longer one (a quoted
+ * reply, several sent as one), or as one of the messages this one joins.
+ */
+function alreadySaid(words: readonly string[], text: string): boolean {
+  const all = squash(shown(text))
+  const parts = new Set(shown(text).split('\n').map(squash).filter(Boolean))
+  return words.some((w) => w.includes(all) || parts.has(w))
+}
+
+/** Sent messages whose words are nowhere in the saved conversation. */
 export function lostSends(items: readonly Keyed[], sent: readonly SentMessage[]): SentMessage[] {
-  const recent = items.slice(-LOST_LOOK_BACK)
-  const mine = recent.map(msgOf).filter((m): m is Msg => m?.role === 'user')
-  const from = recent.map(msgOf).find((m) => m?.at)?.at
+  const msgs = items.map(msgOf)
+  const from = msgs.slice(-LOST_LOOK_BACK).find((m) => m?.at)?.at
   if (!from) return []
-  const ids = new Set(mine.map((m) => m.id))
-  const out: SentMessage[] = []
-  for (const s of sent) {
-    if (s.ts < from || ids.has(s.id) || NOT_TYPED.test(s.text) || (!s.text && !s.imageCount)) continue
-    if (mine.some((m) => m.at && Math.abs(m.at - s.ts) < SAME_SEND_MS)) continue
-    // Sent twice in a moment (a retry): once is enough.
-    if (out.some((o) => o.text === s.text && s.ts - o.ts < SAME_SEND_MS)) continue
-    out.push(s)
-  }
-  return out
+  const words = wordsIn(items)
+  const times = new Map<string, number>()
+  for (const s of sent) times.set(squash(s.text), (times.get(squash(s.text)) ?? 0) + 1)
+  return sent.filter((s) => {
+    const key = squash(s.text)
+    // A picture with no words cannot be told from one already there; words logged twice were resent.
+    if (!key || times.get(key) !== 1) return false
+    if (s.ts < from || NOT_TYPED.test(s.text) || alreadySaid(words, s.text)) return false
+    return !msgs.some((m) => m?.role === 'user' && m.at && Math.abs(m.at - s.ts) < SAME_SEND_MS)
+  })
 }
 
 /** The conversation with a lost message back in its place, or null when its place is not certain. */
@@ -67,6 +95,8 @@ export function putBack<T extends Keyed>(
   before: readonly LogMark[],
   after: readonly LogMark[]
 ): T[] | null {
+  // Asked again here: the window may hold more by now than what was loaded.
+  if (alreadySaid(wordsIn(items), lost.text)) return null
   const start = Math.max(0, items.length - LOST_LOOK_BACK)
   const find = (marks: readonly LogMark[]): number => {
     for (const mark of marks)
@@ -86,16 +116,13 @@ export function putBack<T extends Keyed>(
   if (prev < 0 || next <= prev) return null
   if (items.slice(prev + 1, next).some((it) => msgOf(it)?.role === 'user')) return null
   // Right after what came before it: the thinking that answers it stays below it.
-  const files = /(?:^|\n\n)Attached files:\n([\s\S]+)$/.exec(lost.text)
-  const said = files ? lost.text.slice(0, files.index) : lost.text
-  const names = files?.[1].split('\n').map((p) => p.split('/').pop())
   const item = {
     kind: 'msg',
     msg: {
       id: lost.id,
       at: lost.ts,
       role: 'user',
-      text: names ? `${said}${said ? '\n' : ''}📎 ${names.join(' · ')}` : said,
+      text: shown(lost.text),
       ...(lost.imageCount ? { imageCount: lost.imageCount } : {}),
       ...(lost.replyTo ? { replyTo: lost.replyTo } : {})
     }
