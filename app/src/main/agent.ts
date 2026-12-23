@@ -2196,9 +2196,9 @@ export async function backgroundStep(id: string, toolUseId: string, why: CutWhy)
   return moved
 }
 
-/** Whether a tool of this chat waits for the person's approval (a permission, a key, a send), handed in by index.ts. */
-let approvalOpen: (chatId: string) => boolean = () => false
-export function setApprovalOpenProbe(fn: (chatId: string) => boolean): void {
+/** Whether the running step (`tool`) waits for the person's approval (a permission, a key, a send), handed in by index.ts. */
+let approvalOpen: (chatId: string, tool?: string) => boolean = () => false
+export function setApprovalOpenProbe(fn: typeof approvalOpen): void {
   approvalOpen = fn
 }
 
@@ -2212,7 +2212,7 @@ const STEP_END_MS = 2000
  */
 export async function endStep(
   id: string,
-  about: { why: CutWhy; step?: string; background?: number }
+  about: { why: CutWhy; step?: string; tool?: string; background?: number }
 ): Promise<EndStep> {
   const session = sessions.get(id)
   if (cutRuns.has(id) || session?.handing) return 'busy'
@@ -2220,7 +2220,7 @@ export async function endStep(
   if (!session) return 'end-run'
   const { chatId } = session
   // The person is being asked about this very step: it is not stuck, and nobody pressed anything.
-  if (about.why === '30s-rule' && chatId && approvalOpen(chatId)) return 'approval'
+  if (about.why === '30s-rule' && chatId && approvalOpen(chatId, about.tool)) return 'approval'
   if (!session.background && !about.background) return 'end-run'
   if (!chatId) return 'waits'
   flushHeld(id)
@@ -2452,7 +2452,7 @@ export function registerAgentIpc(): void {
   )
   ipcMain.handle(
     'agent:end-step',
-    (_e, id: string, about: { why: CutWhy; step?: string; background?: number }) => endStep(id, about)
+    (_e, id: string, about: { why: CutWhy; step?: string; tool?: string; background?: number }) => endStep(id, about)
   )
   ipcMain.handle(
     'agent:hard-interrupt',

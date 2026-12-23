@@ -1023,7 +1023,7 @@ export interface CoveApi {
   /** Move the running step to the background, so what waits is read now. False: it cannot move. */
   agentBackgroundStep: (id: string, toolUseId: string, why: CutWhy) => Promise<boolean>
   /** End only the step, never the background work (`background`: what the window sees of it). See EndStep. */
-  agentEndStep: (id: string, about: { why: CutWhy; step?: string; background?: number }) => Promise<EndStep>
+  agentEndStep: (id: string, about: { why: CutWhy; step?: string; tool?: string; background?: number }) => Promise<EndStep>
   onBrowserActivity: (cb: (workspaceId: string) => void) => () => void
   onBrowserRequestOpen: (cb: (workspaceId: string) => void) => () => void
   // Show the themed "new tab" empty state in a blank pane (no URL yet).

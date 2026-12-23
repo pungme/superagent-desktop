@@ -360,6 +360,9 @@ describe.each(['claude', 'codex', 'antigravity'] as const)('%s: an interrupt of 
     setApprovalOpenProbe((chat) => chat === 'c1')
     expect(await endStep(id, { why: '30s-rule' })).toBe('approval')
     expect(await endStep(id, { why: 'answer-button' })).toBe('end-run')
+    setApprovalOpenProbe((_chat, tool) => tool === 'ask_for_key')
+    expect(await endStep(id, { why: '30s-rule', tool: 'Bash' })).toBe('end-run')
+    expect(await endStep(id, { why: '30s-rule', tool: 'ask_for_key' })).toBe('approval')
     expect(state.ended).toBe(0)
   })
 

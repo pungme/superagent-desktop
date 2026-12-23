@@ -12,6 +12,7 @@ import {
   STOPPED_LINE,
   WAITS_LINE,
   fromCutRun,
+  isKeyBoxStep,
   mayCutStep,
   pauseLineOf,
   shouldAutoInterrupt,
@@ -3136,7 +3137,7 @@ export const EasyChat = memo(function EasyChat({
   // A key box can stay open for hours: it has its own place, so a permission asked meanwhile still shows.
   const myGuardrailAsk = guardrailAsks.find((a) => a.sessionId === chatId && a.kind !== 'key')
   const myKeyAsks = guardrailAsks.filter((a) => a.sessionId === chatId && a.kind === 'key')
-  const approvalWaits = !!myGuardrailAsk || myKeyAsks.length > 0
+  const approvalWaits = !!myGuardrailAsk || (myKeyAsks.length > 0 && isKeyBoxStep(step?.name))
   // "Save this login?" after the person signed in by hand in this chat's browser (main/logins.ts).
   const [loginOffer, setLoginOffer] = useState<LoginOffer | null>(null)
   useEffect(() => {
@@ -6679,6 +6680,7 @@ export const EasyChat = memo(function EasyChat({
       takingOverRef.current = true
       const how = await window.cove.agentEndStep?.(id, {
         why,
+        tool: at?.name,
         background: bgTasks.length + runningAgents.filter((a) => a.background).length,
         ...(conductorMain && step ? { step } : {})
       })

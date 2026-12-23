@@ -21,6 +21,7 @@ const OUT = process.env.COVE_APP_OUT ?? 'out'
  * Stands in for claude: one build step, and a lookup that never moves. FAKE_MOVES: the build can move to the
  * background, once it has been asked FAKE_REFUSES times. FAKE_ENDS: it knows `perTaskStopAffordance` and
  * `cancel_queued`, as 2.1.357 does. FAKE_LOOKUP_MS: the lookup ends by itself. FAKE_APPROVAL: it needs a yes.
+ * KEYBOX: ask_for_key through the app's own server; the call ends after FAKE_KEY_MS, the box stays open.
  */
 const FAKE = `#!${process.execPath}
 const fs = require('fs')
@@ -87,7 +88,15 @@ process.stdin.on('data', (c) => {
       queue.push(text)
       continue
     }
-    if (text.includes('LOOKUP')) {
+    if (text.includes('KEYBOX')) {
+      busy = true
+      const raw = args[args.indexOf('--mcp-config') + 1]
+      const server = Object.values(JSON.parse(raw.trim().startsWith('{') ? raw : fs.readFileSync(raw, 'utf8')).mcpServers).find((x) => x.url)
+      const call = new AbortController()
+      out({ type: 'assistant', message: { id: 'm3', role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'tool_use', id: 'tu2', name: 'mcp__cove-browser__ask_for_key', input: { reason: 'To read the log' } }] } })
+      setTimeout(() => { call.abort(); lookupEnds('The box is still open'); queue = []; say('I carry on without the key.') }, Number(process.env.FAKE_KEY_MS))
+      fetch(server.url, { method: 'POST', signal: call.signal, headers: { ...server.headers, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'ask_for_key', arguments: { reason: 'To read the log', keys: [{ name: 'log token' }] } } }) }).catch(() => {})
+    } else if (text.includes('LOOKUP')) {
       busy = looking = true
       const name = process.env.FAKE_APPROVAL ? 'mcp__cove-browser__run_with_key' : 'mcp__cove-browser__mail_search'
       out({ type: 'assistant', message: { id: 'm2' + Math.random(), role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'tool_use', id: 'tu2', name, input: { query: 'invoices' } }] } })
@@ -320,8 +329,44 @@ test('a step that waits for the person to approve it is not cut by the 30 s rule
     // Allowed now, it starts now: not cut a second later either.
     await allow.click()
     await expect.poll(() => lines().some((l) => l.approved)).toBe(true)
+    const yes = Date.now()
     await page.waitForTimeout(5000)
     expect(log()).not.toMatch(/ (interrupt|end-step) /)
+    // The thirty seconds start again from the yes.
+    await expect(line(page, PAUSED)).toHaveCount(1, { timeout: 45_000 })
+    expect(Date.now() - yes).toBeGreaterThan(28_000)
+  })
+})
+
+test('a key box left open does not hold up the 30 s rule for another step', async () => {
+  test.setTimeout(120_000)
+  await main({ FAKE_MOVES: '0', FAKE_KEY_MS: '3000' }, async ({ page, say, log }) => {
+    await say('KEYBOX please')
+    await expect(page.locator('.easy-msg:visible', { hasText: 'I carry on without the key' })).toHaveCount(1, { timeout: 20_000 })
+    await expect(page.getByText('log token').first()).toBeVisible()
+    await say('BUILD it and test it')
+    await expect(page.getByText('npm ci && npm run build').first()).toBeVisible({ timeout: 30_000 })
+    await say('fixed?')
+    await expect(line(page, PAUSED)).toHaveCount(1, { timeout: 45_000 })
+    expect(log()).toMatch(/ interrupt .* why=30s-rule/)
+    await expect(page.getByText('log token').first()).toBeVisible()
+  })
+})
+
+test('the step that asks for the key is not cut while its box is open', async () => {
+  test.setTimeout(120_000)
+  await main({ FAKE_KEY_MS: '50000' }, async ({ page, say, log }) => {
+    await say('KEYBOX please')
+    await expect(page.getByText('log token').first()).toBeVisible({ timeout: 20_000 })
+    const box = page.locator('textarea.easy-input:visible').first()
+    await expect(async () => {
+      await box.fill('and the date?')
+      await expect(box).toHaveValue('and the date?', { timeout: 300 })
+    }).toPass({ timeout: 10_000 })
+    await box.press('Enter')
+    await expect(page.locator('.easy-step-waiting:visible')).toContainText('Your message waits', { timeout: 5000 })
+    await page.waitForTimeout(36_000)
+    expect(log()).not.toMatch(/ (interrupt|end-step|background-step) /)
   })
 })
 

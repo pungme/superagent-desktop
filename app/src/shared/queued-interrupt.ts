@@ -21,6 +21,12 @@ export function shouldAutoInterrupt(o: {
 /** Whether the step the message waits for is allowed to be cut: a Main's step, never a permission wait. */
 export const mayCutStep = (name: string): boolean => !/AskUserQuestion|ExitPlanMode|permission/i.test(name)
 
+/**
+ * A key box stays open for hours, long past the call that opened it: it says something about the running
+ * step only while that step is the call itself.
+ */
+export const isKeyBoxStep = (name: string | undefined): boolean => /(^|__)ask_for_key$/.test(name ?? '')
+
 /** Why a run was cut or its step moved, for agents.log. */
 export type CutWhy = '30s-rule' | 'answer-button' | 'cmd-enter' | 'stop' | 'phone' | 'dot'
 

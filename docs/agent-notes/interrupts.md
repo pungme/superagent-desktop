@@ -60,7 +60,7 @@ COVE_E2E_CLAUDE_BIN it is written only with COVE_E2E_CLAUDE_DECLARE=1. A CLI tha
 With nothing in the background the run is cut as before.
 A shell step refuses to move in its first seconds: asked again for `MOVE_RETRY_MS`. A step whose approval is open (any tool,
 `setApprovalOpenProbe`: the permission, key, login and send cards) is not touched by the 30 s rule, and gets its 30 s anew
-once it is answered.
+once it is answered. A key box stays open for hours, so it counts only while the step is `ask_for_key` itself (`isKeyBoxStep`).
 Lines (`pauseLineOf`): MOVED / PAUSED / STOPPED, drawn as quiet notice rows; the older "⏹ Interrupted" words are drawn so too.
 agents.log: `interrupt … why=`, `background-step … why= moved=` and `end-step … why= ended=` (30s-rule, answer-button, cmd-enter, stop, phone, dot).
 Tests: `e2e/conductor-answer-now.spec.ts` (CLAUDE_LIVE=1: a real Claude, a real build, a background shell and a background agent kept, Stop ending both; COVE_APP_OUT=<dir>: an older build).

@@ -6,6 +6,7 @@ import {
   STOPPED_LINE,
   cutStepNote,
   mayCutStep,
+  isKeyBoxStep,
   pauseLineOf,
   shouldAutoInterrupt
 } from './queued-interrupt'
@@ -38,5 +39,6 @@ describe('Main is never stuck behind a step', () => {
   it('leaves a question or plan step alone', () => {
     expect(mayCutStep('Bash')).toBe(true)
     expect(mayCutStep('AskUserQuestion')).toBe(false)
+    expect(['mcp__cove-browser__ask_for_key', 'mcp__cove-browser__run_with_key', 'Bash', undefined].map(isKeyBoxStep)).toEqual([true, false, false, false])
   })
 })

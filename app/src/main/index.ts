@@ -124,6 +124,7 @@ import { mergeLegacyPartitions, sweepMergedPartitions } from './session-merge'
 import { registerDesktopIpc } from './desktop'
 import { registerChatBrowserTabsIpc } from './chat-browser-tabs'
 import { registerDeskIpc } from './desk'
+import { isKeyBoxStep } from '../shared/queued-interrupt'
 import { startHookServer, registerHookIpc, hookBus, hasPendingGate } from './hooks'
 import { setFixerStore } from './pr-autofix'
 import { registerAutomationIpc } from './automation'
@@ -730,7 +731,8 @@ app.whenReady().then(async () => {
   }
   trackBackground()
   setBackgroundProbe(backgroundOfChat, subAgentsOfChat, runningOfChat, pollsOfChat)
-  setApprovalOpenProbe((id) => hasOpenApprovalFor(id) || hasPendingGate(id))
+  // hasPendingGate knows every approval but the key boxes.
+  setApprovalOpenProbe((id, tool) => hasPendingGate(id) || (isKeyBoxStep(tool) && hasOpenApprovalFor(id)))
   // Idle agents sleep (shared/agent-sleep.ts): what the sleeper in companion/reaper.ts cannot see.
   setSleepProbes({
     setting: () => kvGet(SLEEP_KEY),
