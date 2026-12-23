@@ -7,6 +7,7 @@
 import { queryWords, wordsScore } from './agent-fuzzy'
 import { WORKING_RULES_PROMPT } from './conductor-capacity'
 import type { ReviewInfo } from './conductor-review'
+import { reviewedLabel, reviewOutcome } from './review-words'
 import type { ChoiceSpec } from './ask-block'
 import { askRef } from './ask-link'
 import { READY_CHECK_HOW } from './ready-check'
@@ -189,6 +190,11 @@ export interface ConductorSession {
    * reviewed, and ignored by older phones.
    */
   review?: ReviewInfo
+  /**
+   * A finished reviewer that found problems: the author its findings were sent to ("#268"). Absent when
+   * they were not, or it is not known; older phones ignore it.
+   */
+  sentBackTo?: string
   /** A closed agent: whole days before the automatic cleanup removes it. Absent when cleanup is Off. */
   removesInDays?: number
   /**
@@ -1298,8 +1304,42 @@ export function stateLabel(s: Pick<ConductorSession, 'status' | 'state' | 'state
     const word = !w || /^(?:not finished|no report(?: yet)?)$/i.test(w) ? 'no report' : w
     return `Stopped · ${word}`
   }
+  // A finished review says what it found, never "Done · … fail" (shared/review-words.ts).
+  const reviewed = g === 'done' ? reviewedLabel(s.stateWhy) : null
+  if (reviewed) return reviewed
   const why = g === 'done' || g === 'working' || g === 'ready' ? s.stateWhy : undefined
   return why ? `${GROUP_LABEL[g]} · ${why}` : GROUP_LABEL[g]
+}
+
+/** A reviewer that finished, whatever it found. */
+export function isReviewed(s: Pick<ConductorSession, 'status' | 'state' | 'stateWhy'>): boolean {
+  return groupOf(s) === 'done' && reviewOutcome(s.stateWhy) !== null
+}
+
+/** A finished review that found problems: its pill and dot are red, not Done's green. */
+export function reviewFailed(s: Pick<ConductorSession, 'status' | 'state' | 'stateWhy'>): boolean {
+  return groupOf(s) === 'done' && reviewOutcome(s.stateWhy) === 'fail'
+}
+
+/** The colour class of its pill or dot: the state's own, plus the red of a review with problems. */
+export function stateTone(s: Pick<ConductorSession, 'status' | 'state' | 'stateWhy'>): string {
+  return reviewFailed(s) ? `${groupOf(s)} rv-problems` : groupOf(s)
+}
+
+/** "Sent back to #268" on a review that found problems, when it is known; else null. */
+export function sentBackLine(
+  s: Pick<ConductorSession, 'status' | 'state' | 'stateWhy' | 'sentBackTo'>
+): string | null {
+  return s.sentBackTo && reviewFailed(s) ? `Sent back to ${s.sentBackTo}` : null
+}
+
+/** A pill's tooltip: the whole state line, its reason, and where a failed review's findings went. */
+export function stateTip(
+  s: Pick<ConductorSession, 'status' | 'state' | 'stateWhy' | 'sentBackTo'>,
+  label = stateLabel(s)
+): string {
+  const why = groupOf(s) === 'done' && reviewOutcome(s.stateWhy) ? sentBackLine(s) : s.stateWhy
+  return [label, why].filter(Boolean).join(' — ')
 }
 
 /**

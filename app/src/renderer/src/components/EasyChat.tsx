@@ -159,6 +159,7 @@ import {
   agentTopic,
   groupOf,
   stateLabel,
+  stateTone,
   titleWithoutKey,
   type ConductorSession
 } from '../../../shared/conductor'
@@ -2076,7 +2077,7 @@ function AgentAttachment({
         <AgentIcon topic={found ? agentTopic(found) : 'default'} size={15} />
         <AgentRef s={s} className="easy-agent-chip-ref" />
         <span className="easy-agent-chip-title">{title}</span>
-        {grp && <i className={`cr-dot easy-agent-chip-dot ${grp}`} aria-label={stateLabel(found!)} />}
+        {grp && <i className={`cr-dot easy-agent-chip-dot ${stateTone(found!)}`} aria-label={stateLabel(found!)} />}
       </button>
       <button
         type="button"

@@ -309,3 +309,44 @@
 .sc-card.ready {
   box-shadow: inset 0 0 0 1.5px var(--agent-ready);
 }
+
+/* A finished review that found problems (2026-12-23, "What do u mean done but verdict fail"): the
+   review chip's red, never Done's green. The agent itself is still Done (it sits in that group). */
+:root {
+  --review-problems: #d1453b;
+  --review-problems-text: #bb3a30;
+}
+[data-theme='dark'] {
+  --review-problems: #e5645a;
+  --review-problems-text: #f08a82;
+}
+.cr-dot.rv-problems,
+.of-tip-step.rv-problems i {
+  background: var(--review-problems);
+}
+.cd-pill.rv-problems {
+  background: color-mix(in srgb, var(--review-problems) 14%, transparent);
+  color: var(--review-problems-text);
+}
+.oa-pill.done.rv-problems {
+  --sc: var(--review-problems);
+}
+.cd-compact-col.slim .cr-state-t.rv-problems {
+  color: var(--review-problems-text);
+}
+.cd-list .cd-tree.cards:not(.compact) .cr.slim .cr-pill.reason.rv-problems {
+  color: var(--review-problems-text);
+}
+/* "Sent back to #268": a quiet fact under the pill, not a wait's teal. */
+:root .cd-list .cd-tree.cards:not(.compact) .cr .cr-slim-why.cr-sent-back,
+:root .cd-tree.cards.compact .cr-top > .cr-why.cr-sent-back,
+:root .hpk-why.cr-sent-back {
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 400;
+}
+.oa-sent-back {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}

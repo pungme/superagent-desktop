@@ -29,8 +29,13 @@ import {
   groupOf,
   isQueued,
   GROUP_LABEL,
+  isReviewed,
+  reviewFailed,
+  sentBackLine,
   stateLabel,
   stateLabelShort,
+  stateTip,
+  stateTone,
   shortWhy,
   LONG_WHY_MAX,
   nudgeChip,
@@ -164,6 +169,9 @@ function slimReason(s: ConductorSession): string | null {
   if (s.queued) return 'Queued'
   if (s.slot?.state === 'waiting') return 'Build slot'
   const g = groupOf(s)
+  // A finished review: "Problems found", "Passed with notes" (the title already says Review).
+  const found = g === 'done' ? /^Reviewed · (.+)$/.exec(stateLabel(s))?.[1] : undefined
+  if (found) return found[0].toUpperCase() + found.slice(1)
   if (g === 'idle') {
     const w = s.stateWhy?.trim()
     return !w || /^(?:not finished|no report(?: yet)?)$/i.test(w)
@@ -201,7 +209,10 @@ function longReason(s: ConductorSession): string | null {
 function meterWordOf(s: ConductorSession): string {
   if (s.queued) return 'Queued'
   if (s.slot?.state === 'waiting') return 'Build slot'
-  return groupOf(s) === 'waiting' ? stateLabelShort(s) : GROUP_LABEL[groupOf(s)]
+  // A finished review says what it found, a wait what it waits on; the rest their one word.
+  return groupOf(s) === 'waiting' || isReviewed(s)
+    ? stateLabelShort(s)
+    : GROUP_LABEL[groupOf(s)]
 }
 
 /**
@@ -1307,10 +1318,12 @@ export function ConductorPanel({
       grp === 'waiting' && !s.queued && s.slot?.state !== 'waiting' && s.status !== 'closed'
         ? longReason(s)
         : null
+    const sentBack = s.status !== 'closed' ? sentBackLine(s) : null
     const del = s.status === 'closed' ? cleanupWord(s) : ''
     const pics = s.images ?? []
     const b = busy[s.chatId]
-    const prog = s.status !== 'closed' ? s.progress : undefined
+    // A finished review has no number: "problems found 100%" reads as a score.
+    const prog = s.status !== 'closed' && !isReviewed(s) ? s.progress : undefined
     const step = grp === 'working' || b?.generating ? b?.step : undefined
     const ask = s.approval ? humanApproval(s.approval.preview, s.approval.toolName, s.approval.root) : null
     const nudge = s.status !== 'closed' ? nudgeChip(s) : null
@@ -1362,7 +1375,7 @@ export function ConductorPanel({
           title={`${label ? label + ' · ' : ''}${title}\n${stateLabel(s)}${line ? ' · ' + line : ''}`}
         >
           <i
-            className={`cr-dot ${grp}${reported[s.chatId] ? ' shift' : ''}`}
+            className={`cr-dot ${stateTone(s)}${reported[s.chatId] ? ' shift' : ''}`}
             style={
               reported[s.chatId]
                 ? ({
@@ -1391,14 +1404,14 @@ export function ConductorPanel({
                 <ProgressPill
                   progress={prog}
                   word={compactWhy ? GROUP_LABEL[grp] : meterWordOf(s)}
-                  group={grp}
+                  group={stateTone(s)}
                   title={stateLabel(s)}
                 />
               ) : (
                 <span
-                  className={`cd-pill cr-pill ${grp}`}
+                  className={`cd-pill cr-pill ${stateTone(s)}`}
                   data-testid="conductor-pill"
-                  title={stateLabel(s)}
+                  title={stateTip(s, stateLabel(s))}
                 >
                   <i />
                   {/* A wait says what it waits on ("Waiting for a build slot"), never a bare Waiting. */}
@@ -1417,9 +1430,14 @@ export function ConductorPanel({
                 <span
                   className="cr-why"
                   data-testid="conductor-wait-why"
-                  title={[stateLabel(s), s.stateWhy].filter(Boolean).join(' — ')}
+                  title={stateTip(s)}
                 >
                   {compactWhy}
+                </span>
+              )}
+              {sentBack && !linger.lingers.has(s.chatId) && (
+                <span className="cr-why cr-sent-back" data-testid="conductor-sent-back">
+                  {sentBack}
                 </span>
               )}
             </span>
@@ -1427,9 +1445,9 @@ export function ConductorPanel({
                 (the reason is its tooltip), one quiet line under the title, so Waiting and Done
                 differ by more than a dot's colour. */}
             <span
-              className="cr-state-t"
+              className={`cr-state-t${reviewFailed(s) ? ' rv-problems' : ''}`}
               data-testid="conductor-compact-state"
-              title={slotPill(s) ?? stateLabel(s)}
+              title={stateTip(s, slotPill(s) ?? stateLabel(s))}
             >
               {grp === 'waiting' || grp === 'working' || grp === 'ready' || grp === 'done'
                 ? stateLabelShort(s)
@@ -1593,6 +1611,7 @@ export function ConductorPanel({
       groupOf(s) === 'waiting' && !s.queued && s.slot?.state !== 'waiting' && s.status !== 'closed'
         ? longReason(s)
         : null
+    const sentBack = s.status !== 'closed' ? sentBackLine(s) : null
     const pillWords =
       groupWord ??
       (slimWhy
@@ -1606,7 +1625,8 @@ export function ConductorPanel({
     // card's progress sits at the same place, whatever the title or the state's words. It says the
     // state in a word ("Working", "Build slot"); the whole state line is its tooltip, and what runs
     // in the background moves to the green count after the title (or the chips under the summary).
-    const meter = !slim && s.status !== 'closed' && s.progress ? s.progress : undefined
+    const meter =
+      !slim && s.status !== 'closed' && s.progress && !isReviewed(s) ? s.progress : undefined
     const meterWord = slimWhy ? GROUP_LABEL[groupOf(s)] : meterWordOf(s)
     // The peek gives a wait's reason a line of its own (the pill keeps the word).
     const peekWhy =
@@ -1674,8 +1694,8 @@ export function ConductorPanel({
               <span className="hpk-title">{titleWithoutKey(s.title) || 'Untitled'}</span>
               {/* The state in a word; the whole state line is its tooltip. */}
               <span
-                className={`cd-pill ${groupSessions([s])[0]?.key}${slotPill(s) ? ' slot-wait' : ''}`}
-                title={[slotPill(s) ?? stateLabel(s), s.stateWhy].filter(Boolean).join(' — ')}
+                className={`cd-pill ${stateTone(s)}${slotPill(s) ? ' slot-wait' : ''}`}
+                title={stateTip(s, slotPill(s) ?? stateLabel(s))}
               >
                 <i />
                 <span className="hpk-pill-t">{peekWhy ? GROUP_LABEL.waiting : meterWord}</span>
@@ -1686,6 +1706,7 @@ export function ConductorPanel({
                 {peekWhy}
               </p>
             )}
+            {sentBack && <p className="hpk-why cr-sent-back">{sentBack}</p>}
             {(doing || fallback) && (
               <p className="hpk-sum" data-testid="agent-hover-peek-summary">
                 {doing ? summaryLine(doing) : fallback}
@@ -1729,7 +1750,7 @@ export function ConductorPanel({
           title={summaryLine(s.summary || s.title, pics.length)}
         >
           <i
-            className={`cr-dot ${groupSessions([s])[0]?.key}${reported[s.chatId] ? ' shift' : ''}`}
+            className={`cr-dot ${stateTone(s)}${reported[s.chatId] ? ' shift' : ''}`}
             style={
               reported[s.chatId]
                 ? ({
@@ -1768,16 +1789,16 @@ export function ConductorPanel({
                   progress={meter}
                   word={meterWord}
                   reason={groupOf(s) === 'waiting' && !slimWhy ? slimReason(s) : null}
-                  group={`${groupSessions([s])[0]?.key ?? ''}${slotPill(s) ? ' slot-wait' : ''}`}
-                  title={[slotPill(s) ?? stateLabel(s), s.stateWhy].filter(Boolean).join(' — ')}
+                  group={`${stateTone(s)}${slotPill(s) ? ' slot-wait' : ''}`}
+                  title={stateTip(s, slotPill(s) ?? stateLabel(s))}
                 />
               ) : (
                 pillWords && (
                   <span
-                    className={`cd-pill cr-pill ${groupSessions([s])[0]?.key}${slotPill(s) ? ' slot-wait' : ''}${(slim && stateShown && !inCustom(s)) || groupWord ? ' reason' : ''}${groupWord ? ' in-group' : ''}`}
+                    className={`cd-pill cr-pill ${stateTone(s)}${slotPill(s) ? ' slot-wait' : ''}${(slim && stateShown && !inCustom(s)) || groupWord ? ' reason' : ''}${groupWord ? ' in-group' : ''}`}
                     data-testid="conductor-pill"
                     // In a narrow column a hero's pill is only its dot: the words live on as its tooltip.
-                    title={[slotPill(s) ?? stateLabel(s), s.stateWhy].filter(Boolean).join(' — ')}
+                    title={stateTip(s, slotPill(s) ?? stateLabel(s))}
                   >
                     <i />
                     {pillWords}
@@ -1789,9 +1810,14 @@ export function ConductorPanel({
               <span
                 className="cr-slim-why"
                 data-testid="conductor-slim-why"
-                title={[stateLabel(s), s.stateWhy].filter(Boolean).join(' — ')}
+                title={stateTip(s)}
               >
                 {slimWhy}
+              </span>
+            )}
+            {sentBack && !linger.lingers.has(s.chatId) && (
+              <span className="cr-slim-why cr-sent-back" data-testid="conductor-sent-back">
+                {sentBack}
               </span>
             )}
             {/* Everything under row 1; a slim row folds it away (agent-cards.css animates it). */}

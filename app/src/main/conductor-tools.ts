@@ -112,6 +112,7 @@ import {
   getReview,
   recall,
   remember,
+  findingsSentTo,
   reviewOfChat,
   setReview,
   setReviewOf,
@@ -358,6 +359,7 @@ import {
   type AgentEdits,
   type ReviewInfo
 } from '../shared/conductor-review'
+import { reviewOutcome } from '../shared/review-words'
 import { matchHeld, sameBrief, startHeldHint, type HeldAgent } from '../shared/held-spawn'
 import {
   isRecent,
@@ -3376,6 +3378,8 @@ export function watchConductor(
       forgetAsksOf(chatId)
       // The card's line and its "New instruction" note read these: look again next time.
       tails.delete(chatId)
+      // It may be the findings of its review: the reviewer's card looks again (a yes stays).
+      for (const [id, b] of sentBack) if (!b.to && b.author === chatId) sentBack.delete(id)
     }
     if (PROGRESS_KINDS.has(data.kind)) {
       const ws = workerWorkspace(chatId)
@@ -3936,6 +3940,33 @@ function askImagesOf(chatId: string): AskImage[] | undefined {
   return askEntry(chatId).ask ? askEntry(chatId).images : undefined
 }
 /**
+ * "#268": the author a failed review's findings went to, for the reviewer's card. A yes is kept; a no
+ * is looked at again after 30 s or the author's next message. Undefined when it is not known.
+ */
+const sentBack = new Map<string, { at: number; author: string; to?: string }>()
+function sentBackTo(r: SessionRow, why: string | undefined): string | undefined {
+  if (r.closedAt != null || !r.reviewOf || r.reviewOf === 'main' || reviewOutcome(why) !== 'fail')
+    return undefined
+  const hit = sentBack.get(r.chatId)
+  if (hit && (hit.to || Date.now() - hit.at < 30_000)) return hit.to
+  let to: string | undefined
+  try {
+    if (findingsSentTo(getDb(), r.chatId, r.reviewOf, r.ticket)) {
+      const ws = conductorOfWorker(getDb(), r.chatId)?.workspaceId
+      const author = ws
+        ? listSessions(getDb(), ws, { includeClosed: true }).find((x) => x.chatId === r.reviewOf)
+        : undefined
+      if (author)
+        to = agentRef({ ...author, key: keyOf(author.chatId, author.title) }) || undefined
+    }
+  } catch {
+    // the store is gone (quitting), or a test's stand-in store
+  }
+  sentBack.set(r.chatId, { at: Date.now(), author: r.reviewOf, to })
+  return to
+}
+
+/**
  * The latest thing the agent itself wrote and the latest message it received (shared/agent-card.ts):
  * the card's line comes from the first, never the second. Cached like the previews; dropped on every
  * message of the chat.
@@ -4234,6 +4265,7 @@ function sessionsOfNow(info: ConductorInfo, includeClosed: boolean): ConductorSe
       ...limitStateOf(r.chatId),
       // A check of the combined result keeps its state on the reviewer's own row.
       review: r.review ?? undefined,
+      sentBackTo: state.state === 'done' ? sentBackTo(r, state.stateWhy) : undefined,
       // A closed card says when the cleanup removes it, or why it was kept.
       ...cardInfo(r.chatId, r.closedAt, r.updatedAt, cwd),
       group: inGroup.get(r.chatId)

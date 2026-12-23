@@ -45,6 +45,7 @@ export type ReplyState = 'needs-you' | 'waiting' | 'ready' | 'idle' | 'done' | '
 import { endsOnQuestion } from './ask-block'
 import { NO_SELF_ANSWER_RULE } from './awaits-person'
 import { parseVerdict } from './conductor-review'
+import { reviewWhy } from './review-words'
 import { isNotFinishedNote, NOT_FINISHED } from './close-guard'
 import { pollStillWhy, pollWhy, type Poll } from './bg-poll'
 
@@ -693,7 +694,8 @@ function agentStatusQuiet(
   savedWhy: string | undefined
 ): AgentStatus {
   // A reviewer's job is its verdict: once it has reported one it is Done, whatever its branch holds.
-  if (i.reviewer && saved === 'done') return { state: 'done', why: savedWhy || 'verdict' }
+  // The saved "verdict: fail" leaves in plain words (shared/review-words.ts), old rows too.
+  if (i.reviewer && saved === 'done') return { state: 'done', why: reviewWhy(savedWhy || 'verdict') }
   // It picked an option of its own question without the person (2026-12-01, #124): the row says
   // so until the next message, whatever its report claims.
   if (i.keepNote && /^answered its own question\b/i.test(i.keepNote))

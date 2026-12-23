@@ -4,7 +4,7 @@ import type { BoardCard, CalendarEvent, Chat, Contact } from '../../../preload'
 import { useStore } from '../state'
 import { describeApproval } from '../../../shared/approval-words'
 import { pickTodos } from '../../../shared/today'
-import { agentTopic, stateLabel, titleWithoutKey } from '../../../shared/conductor'
+import { agentTopic, stateLabel, stateTone, titleWithoutKey } from '../../../shared/conductor'
 import {
   attentionLine,
   buildToday,
@@ -745,7 +745,7 @@ function TodayRow({
         {s.progress && a.state === 'working' ? (
           <ProgressPill progress={s.progress} word="Working" group={a.state} title={full} />
         ) : (
-          <span className={`cd-pill ${a.state}`} title={full !== word ? full : undefined}>
+          <span className={`cd-pill ${a.state === 'done' ? stateTone(s) : a.state}`} title={full !== word ? full : undefined}>
             <i />
             {word}
           </span>

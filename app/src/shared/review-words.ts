@@ -1,0 +1,61 @@
+/**
+ * How a finished reviewer reads on every card (2026-12-23, "What do u mean done but verdict fail"): the
+ * review is finished, and what it FOUND is said apart from that. "Reviewed · problems found" in the
+ * review chip's red, "Reviewed · passed" and "Reviewed · passed with notes" in Done's green.
+ *
+ * The state stays `done` and the store keeps "verdict: fail" (grouping, auto-close and tidy read the
+ * state; an older app reads the row as before). The words that leave main are `reviewWhy`: a phone app
+ * that only knows "Done · <reason>" then says "Done · review found problems", which is true and plain.
+ */
+import type { ReviewVerdict } from './conductor-review'
+
+/** `unclear`: a reviewer that is finished, with no verdict kept. */
+export type ReviewOutcome = ReviewVerdict | 'unclear'
+
+const WHY: Record<ReviewOutcome, string> = {
+  pass: 'review passed',
+  'pass-with-notes': 'review passed with notes',
+  fail: 'review found problems',
+  unclear: 'review finished'
+}
+const LABEL: Record<ReviewOutcome, string> = {
+  pass: 'Reviewed · passed',
+  'pass-with-notes': 'Reviewed · passed with notes',
+  fail: 'Reviewed · problems found',
+  unclear: 'Reviewed'
+}
+
+/** The outcome a reason carries: the saved form ("verdict: fail") or the sent one; null for any other reason. */
+export function reviewOutcome(why: string | undefined | null): ReviewOutcome | null {
+  const w = (why ?? '').trim().toLowerCase()
+  const saved = /^verdict(?::\s*(pass|pass[ -]with[ -]notes|fail))?$/.exec(w)
+  if (saved) return saved[1] ? (saved[1].replace(/ /g, '-') as ReviewOutcome) : 'unclear'
+  return (Object.keys(WHY) as ReviewOutcome[]).find((k) => WHY[k] === w) ?? null
+}
+
+/** The reason as it leaves main: a verdict in plain words, any other reason as it is. */
+export function reviewWhy(why: string): string {
+  const o = reviewOutcome(why)
+  return o ? WHY[o] : why
+}
+
+/** "Reviewed · problems found", or null when this is not a finished review. */
+export function reviewedLabel(why: string | undefined | null): string | null {
+  const o = reviewOutcome(why)
+  return o ? LABEL[o] : null
+}
+
+/** A finding older than this is not what a later message to the author is about. */
+export const SENT_BACK_WITHIN_MS = 24 * 60 * 60 * 1000
+
+/**
+ * A Conductor's message to the author, written after the verdict, that hands the findings over: it
+ * speaks of the review and of what failed or was found, and names no other review ("Re-review #369
+ * failed" says nothing about #358). Unsure is no: the card then leaves the line out.
+ */
+export function handsOverFindings(text: string, reviewerTicket: number | null): boolean {
+  if (!/\b(?:re-?)?review(?:er|ed)?(?:\b|(?=\d))/i.test(text)) return false
+  if (!/\b(?:fail(?:s|ed|ure)?|findings?|found)\b/i.test(text)) return false
+  const named = [...text.matchAll(/\breview(?:er)?\s*\(?#?(\d+)\b/gi)].map((m) => Number(m[1]))
+  return !named.length || reviewerTicket == null || named.includes(reviewerTicket)
+}

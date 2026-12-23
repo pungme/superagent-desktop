@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3'
 import { FIRST_TICKET, dedupeParagraphs, type ConductorRouting } from '../shared/conductor'
-import type { ReviewInfo } from '../shared/conductor-review'
+import { parseVerdict, type ReviewInfo } from '../shared/conductor-review'
+import { handsOverFindings, SENT_BACK_WITHIN_MS } from '../shared/review-words'
 import type { ReplyState } from '../shared/conductor-state'
 
 export type StateBy = 'agent' | 'person' | 'conductor'
@@ -534,6 +535,38 @@ export function getReview(db: Db, chatId: string): ReviewInfo | null {
 export function setReviewOf(db: Db, chatId: string, target: string | null): void {
   db.prepare('UPDATE chats SET conductorReviewOf = ? WHERE id = ?').run(target, chatId)
 }
+
+/**
+ * Whether the Conductor handed a reviewer's findings to the author after its failed verdict: read from
+ * what is already kept (the reviewer's reply and the messages the author got, with their times).
+ */
+export function findingsSentTo(db: Db, reviewer: string, author: string, ticket: number | null): boolean {
+  const said = db
+    .prepare(
+      "SELECT ts, data FROM chat_events WHERE chatId = ? AND kind = 'assistant' AND data LIKE '%VERDICT%' ORDER BY seq"
+    )
+    .all(reviewer) as { ts: number; data: string }[]
+  const at = said.find((r) => parseVerdict(eventText(r.data))?.verdict === 'fail')?.ts
+  if (at == null) return false
+  const got = db
+    .prepare(
+      "SELECT data FROM chat_events WHERE chatId = ? AND kind = 'user' AND ts >= ? AND ts < ? ORDER BY seq"
+    )
+    .all(author, at, at + SENT_BACK_WITHIN_MS) as { data: string }[]
+  return got.some((r) => {
+    const e = eventOf(r.data)
+    return e.via === 'conductor' && handsOverFindings(e.text ?? '', ticket)
+  })
+}
+
+function eventOf(data: string): { text?: string; via?: string } {
+  try {
+    return (JSON.parse(data) as { text?: string; via?: string }) ?? {}
+  } catch {
+    return {} // a row that does not read
+  }
+}
+const eventText = (data: string): string => String(eventOf(data).text ?? '')
 
 export function reviewOfChat(db: Db, chatId: string): string | null {
   const r = db.prepare('SELECT conductorReviewOf FROM chats WHERE id = ?').get(chatId) as

@@ -77,6 +77,16 @@ write into `.github/workflows` (redirects, sed/perl -i, cp/mv/tee/rm…, git app
 `setFixerStore` from index.ts), so a restart does not drop the guard. Still open (board): Codex / Antigravity tool
 names, arming on a paraphrased brief. Tests `shared/pr-autofix.test.ts`, `main/pr-autofix.test.ts`.
 
+## Finished reviews say what they found (2026-12-23, "What do u mean done but verdict fail")
+
+A reviewer with a verdict stays in the Done group, but its cards read "Reviewed · problems found" (red,
+`--review-problems`), "Reviewed · passed" or "Reviewed · passed with notes" (green), never "Done · verdict: fail".
+Words and rules: `shared/review-words.ts`; pill / dot classes `stateTone`, tooltips `stateTip` (conductor.ts). The store
+keeps "verdict: fail"; `agentStatus` sends "review found problems", so an older phone says "Done · review found
+problems". A failed review also says "Sent back to #268" (`sentBackTo`), read from the author's messages after the
+verdict (`findingsSentTo`) and left out when unknown. Tests `shared/review-words.test.ts`,
+`main/review-sent-back.test.ts`; real data `e2e/review-outcome-real.spec.ts` (COVE_PERF_DATA, REVIEW_SHOTS).
+
 ## Split view (2.1)
 
 Up to eight conversations in the window at once (`lib/split.ts` for the model

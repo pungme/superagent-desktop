@@ -7,7 +7,8 @@ import { useEscapeClose } from '../hooks/useEscapeClose'
 import { holdPaletteFocus } from '../lib/palette-focus'
 import { MatchText } from './MatchText'
 import { fuzzyFilter, fuzzyScore } from '../lib/fuzzy'
-import { titleWithoutKey } from '../../../shared/conductor'
+import { stateTone, titleWithoutKey } from '../../../shared/conductor'
+import { reviewedLabel } from '../../../shared/review-words'
 import { STATE_WORD } from '../../../shared/conductor-state'
 import {
   agentScore,
@@ -1220,6 +1221,9 @@ function AgentRow({
   query: string
 }): React.JSX.Element {
   const a = hit.agent
+  const st = { status: 'idle' as const, state: a.state, stateWhy: a.why }
+  // A finished review says what it found ("Reviewed · problems found"), never a green Done.
+  const reviewed = a.state === 'done' ? reviewedLabel(a.why) : null
   return (
     <>
       <span className="cmdk-agent-icon">
@@ -1238,11 +1242,11 @@ function AgentRow({
         {hit.conductor.name}
       </span>
       <span
-        className={`cd-pill cmdk-state ${a.state}`}
-        title={a.why ? `${STATE_WORD[a.state]} · ${a.why}` : undefined}
+        className={`cd-pill cmdk-state ${stateTone(st)}`}
+        title={reviewed ?? (a.why ? `${STATE_WORD[a.state]} · ${a.why}` : undefined)}
       >
         <i />
-        {STATE_WORD[a.state]}
+        {reviewed ? 'Reviewed' : STATE_WORD[a.state]}
       </span>
     </>
   )
