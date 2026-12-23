@@ -35,3 +35,39 @@
   `beginRekey` must drop `nextKeyCache` (a second offer is stored but the first one's keys stay cached, which would
   lock the phone out), and pushes are sealed with the current secret only.
 - Settings → Phone on real stores: `e2e/phone-pairing-real.spec.ts` (COVE_PERF_DATA, PAIR_SHOTS).
+
+## The same Wi-Fi (direct link, 2026-12-23)
+
+`direct-server.ts` (the listener), `direct-crypto.ts` (the handshake, twin `DirectCrypto.swift`),
+`phone-link.ts` (what a `ClientConn` needs of either way); iOS `DirectTransport.swift` and the
+"same Wi-Fi" extension in `Connection.swift`. No relay change and no new pairing.
+
+- **How a phone finds the Mac.** Hello caps include `direct` → the Mac sends `{t:'direct', v, port, hosts}`
+  over the link that is up, and again when its addresses change. No Bonjour on purpose: it would announce
+  the Mac to a public Wi-Fi and needs the Local Network permission on both ends. The phone tries an address
+  only when it is private and inside its own `en*` subnet, so iOS asks for Local Network only there.
+- **When it listens** (`directWanted`): Mac only, the relay link wanted (a phone is paired), and a paired
+  phone has said the cap (`companion.direct.phones`). Private IPv4 of `en*` only (no VPN, VM bridge, public
+  address, IPv6); a caller outside that subnet is hung up on. The port is kept (`companion.direct.port`).
+- **Handshake**: 64 bytes each way, X25519 under a key made from the pairing secret, then the ordinary
+  sealed frames behind a 4-byte length. Keys are per connection, unlike the relay path, whose fixed keys
+  let whoever recorded a connection replay it. Strangers get no byte. Nothing goes out or is acted on
+  before a right `hello` (`ClientConn.authenticated`), and it must be the first frame. `Opener(gapless)`:
+  a missing frame ends it. A version bump goes in `DIRECT_VERSION` and `directVersion`: the other one
+  stays on the relay.
+- **Limits**: 3 s to a right hello, 16 waiting callers (4 per address), first frame 4 KB, then 2 MB.
+  Somebody on the network can fill the waiting room; the phone then stays on the relay.
+- **Moving** (iOS): relay → direct is tried beside the link in use and happens at the Mac's welcome; the
+  relay socket stays only for the answers still owed on it. It waits while a reply streams into an open
+  chat and while remote control is on (both belong to one connection). Direct → relay is immediate, the
+  usual reconnect: a cut send goes again under its id, chats catch up from their seq. A remote-control
+  session does not survive that, as with any drop. Failures back off 5 s to 10 min; a refused permission
+  is tried again only when the app comes to the front.
+- **Removing a phone** (`revokePhone`) destroys the socket: what was still queued for it is not sent.
+- A lost relay link must drop only relay phones (`relay.on('disconnected')`).
+- The remote-control `Governor` is paced for 3 MB/s there (250 kB/s through the relay).
+- macOS: accepting TCP needs no Local Network permission (Apple TN3179). The application firewall, when on,
+  allows signed downloaded apps by default; with "Block all incoming" the phone stays on the relay.
+- Not done: IPv6-only networks, Windows, a Mac on a VPN that captures the local network (relay in each case).
+- Tests: `direct-link.test.ts`, `e2e.test.ts` ("same Wi-Fi"), iOS `DirectLinkTests`; numbers:
+  `scripts/phone-link-bench.mjs <relay url | direct>` (`WIFI_RTT_MS`).
