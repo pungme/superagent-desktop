@@ -10,5 +10,6 @@
   10 min. It refuses a `conductor_review` reviewer (`reviewOf`: the check before landing always runs in full), writes no review
   state, and the switched agent never ends on a plain pass. A spawn with role reviewer tells Main to mention "quick" once
   (`FULL_REVIEW_HINT`; the role is kept in kv `conductor.reviewRole:`). Tests: `shared/quick-review.test.ts`,
-  `main/quick-review-tool.test.ts`. Measured on a small branch: quick 33 to 40 s, full 6.5 to
-  22 min, switched while running 95 s after the request.
+  `main/quick-review-tool.test.ts`. Measured on a small branch, 8 runs each: quick 33 to 44 s,
+  full 6.5 to 22 min, switched while running 95 s after the request. Both found all 4 real planted bugs; quick mostly missed the
+  speed limits and side effects that full runs measured (`.superagent/slow-answers/QUICK.md`).
