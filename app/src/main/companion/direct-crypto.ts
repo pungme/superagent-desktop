@@ -15,8 +15,9 @@ import type { DeviceKeys } from './crypto'
  * with keys that never change, so whoever recorded one connection could play it back on a new
  * one. On a shared Wi-Fi that is anybody, so here every connection gets keys of its own.
  *
- *   phone → Mac   e(32) ‖ HMAC(helloKey, "sa-direct-1 phone" ‖ machineId ‖ e)
+ *   phone → Mac   e(32) ‖ HMAC(helloKey, "sa-direct-1 phone" ‖ machineId ‖ e ‖ step)
  *   Mac → phone   f(32) ‖ HMAC(confirm, "sa-direct-1 mac" ‖ t)
+ *   step          floor(unix seconds / 300), 8 bytes big-endian; not sent
  *   both          t = SHA-256("sa-direct-1" ‖ machineId ‖ e ‖ f)
  *                 m2p ‖ p2m ‖ confirm = HKDF(X25519(e, f) ‖ psk, salt = t)
  *   phone → Mac   the ordinary sealed `hello` (id and token), under p2m
@@ -24,6 +25,9 @@ import type { DeviceKeys } from './crypto'
  * e and f are one-time X25519 keys; psk and helloKey come from the pairing secret (never the
  * relay path's own keys). What each step gives:
  *  - the Mac answers nobody who does not hold a paired phone's secret: it closes without a byte;
+ *  - nor a recording of a phone's first message: each is good once (UsedHellos) and only within
+ *    a step of the Mac's clock. The memory of used ones is empty after an app restart, so one
+ *    recorded in the minutes before could be answered once more: 64 bytes that open nothing;
  *  - the Mac proves itself (its tag needs psk and the private half of f) before the phone says
  *    who it is or sends anything of the person's;
  *  - a recorded connection is worth nothing: f is new each time, so the replayed `hello` does not
@@ -73,8 +77,16 @@ const mac = (key: Buffer, ...parts: (Buffer | string)[]): Buffer => {
   return h.digest()
 }
 
-const phoneTag = (s: DirectSecrets, machineId: string, e: Buffer): Buffer =>
-  mac(s.helloKey, `${LABEL} phone`, machineId, e)
+/** The first message carries the time in steps this long; a phone whose clock is further off than
+ *  one of them stays on the relay. */
+export const STEP_SECONDS = 300
+export const stepAt = (ms: number): number => Math.floor(ms / 1000 / STEP_SECONDS)
+
+const phoneTag = (s: DirectSecrets, machineId: string, e: Buffer, step: number): Buffer => {
+  const b = Buffer.alloc(8)
+  b.writeBigUInt64BE(BigInt(step))
+  return mac(s.helloKey, `${LABEL} phone`, machineId, e, b)
+}
 
 /** Both sides' last step: this connection's keys and the Mac's proof. */
 function finish(
@@ -105,20 +117,51 @@ function finish(
 }
 
 /** The phone's first message. (The app does this in Swift; here for the tests and the bench.) */
-export function phoneHello(s: DirectSecrets, machineId: string, own = oneTimeKey()): Buffer {
-  return Buffer.concat([own.publicKey, phoneTag(s, machineId, own.publicKey)])
+export function phoneHello(
+  s: DirectSecrets,
+  machineId: string,
+  own = oneTimeKey(),
+  now = Date.now()
+): Buffer {
+  return Buffer.concat([own.publicKey, phoneTag(s, machineId, own.publicKey, stepAt(now))])
 }
 
-/** Which paired phone sent this first message; null for anybody else. */
+/** Which paired phone sent this first message, and in which step; null for anybody else. */
 export function whoSaidHello<T extends { secrets: DirectSecrets }>(
   msg: Buffer,
   machineId: string,
-  phones: T[]
-): T | null {
+  phones: T[],
+  now = Date.now()
+): { phone: T; step: number } | null {
   if (msg.length !== HANDSHAKE_BYTES) return null
   const e = msg.subarray(0, 32)
   const tag = msg.subarray(32)
-  return phones.find((p) => timingSafeEqual(phoneTag(p.secrets, machineId, e), tag)) ?? null
+  const at = stepAt(now)
+  for (const phone of phones)
+    for (const step of [at, at - 1, at + 1])
+      if (timingSafeEqual(phoneTag(phone.secrets, machineId, e, step), tag)) return { phone, step }
+  return null
+}
+
+/** First messages already answered. Ask only once the tag has matched, so strangers cannot grow it. */
+export class UsedHellos {
+  private seen = new Map<string, number>()
+  /** The newest step let go of. Nothing up to it is taken again, even if the clock is set back. */
+  private floor = -1
+
+  /** True the first time, and never again for the same message. */
+  take(msg: Buffer, step: number, now = Date.now()): boolean {
+    const oldest = stepAt(now) - 1
+    for (const [e, s] of this.seen)
+      if (s < oldest) {
+        this.seen.delete(e)
+        this.floor = Math.max(this.floor, s)
+      }
+    const e = msg.toString('hex', 0, 32)
+    if (step <= this.floor || this.seen.has(e)) return false
+    this.seen.set(e, step)
+    return true
+  }
 }
 
 /** The Mac's answer, and the keys of this connection. */

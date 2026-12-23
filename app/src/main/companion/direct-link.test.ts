@@ -10,6 +10,9 @@ import {
   oneTimeKey,
   phoneFinish,
   phoneHello,
+  STEP_SECONDS,
+  stepAt,
+  UsedHellos,
   whoSaidHello,
   type OneTimeKey
 } from './direct-crypto'
@@ -21,6 +24,7 @@ import {
   privateIPv4,
   sameSubnet,
   type DirectOpen,
+  type KnownPhone,
   type LanAddress
 } from './direct-server'
 import { DirectPhone } from './direct-phone.testkit'
@@ -60,7 +64,7 @@ describe('the handshake', () => {
       { id: 'a', secrets: deriveDirectSecrets(Buffer.alloc(32, 1), machineId) },
       { id: 'b', secrets }
     ]
-    expect(whoSaidHello(phoneHello(secrets, machineId), machineId, phones)?.id).toBe('b')
+    expect(whoSaidHello(phoneHello(secrets, machineId), machineId, phones)?.phone.id).toBe('b')
     const stranger = deriveDirectSecrets(Buffer.alloc(32, 9), machineId)
     expect(whoSaidHello(phoneHello(stranger, machineId), machineId, phones)).toBeNull()
     expect(whoSaidHello(phoneHello(secrets, 'cd'.repeat(32)), machineId, phones)).toBeNull()
@@ -91,7 +95,7 @@ describe('the handshake', () => {
     }
     const s = deriveDirectSecrets(Buffer.from(v.secretHex, 'hex'), v.machineId)
     const phone = key(v.phonePrivateHex)
-    const hello = phoneHello(s, v.machineId, phone)
+    const hello = phoneHello(s, v.machineId, phone, Number(v.unixSeconds) * 1000)
     const mac = macAnswer(s, v.machineId, hello, key(v.macPrivateHex))
     expect({
       hello: hello.toString('hex'),
@@ -100,6 +104,23 @@ describe('the handshake', () => {
       p2m: mac.keys.p2m.toString('hex')
     }).toEqual({ hello: v.helloHex, answer: v.answerHex, m2p: v.keyM2pHex, p2m: v.keyP2mHex })
     expect(phoneFinish(s, v.machineId, phone, mac.msg)).not.toBeNull()
+  })
+
+  it('a first message is good for a step of the clock each way, and once', () => {
+    const phones = [{ id: 'b', secrets }]
+    const t = 1_798_000_000_000
+    const step = STEP_SECONDS * 1000
+    const msg = phoneHello(secrets, machineId, oneTimeKey(), t)
+    const who = (now: number): boolean => !!whoSaidHello(msg, machineId, phones, now)
+    expect([t - step, t, t + step].map(who)).toEqual([true, true, true])
+    expect([t - 2 * step, t + 2 * step].map(who)).toEqual([false, false])
+    const used = new UsedHellos()
+    const at = stepAt(t)
+    expect(used.take(msg, at, t)).toBe(true)
+    expect(used.take(msg, at, t + step)).toBe(false)
+    // Long after, it has been let go of; the clock set back does not make it good again.
+    expect(used.take(phoneHello(secrets, machineId), at + 5, t + 5 * step)).toBe(true)
+    expect(used.take(msg, at, t)).toBe(false)
   })
 
   it('a frame taken out of the stream is noticed', () => {
@@ -139,15 +160,19 @@ describe('the listener', () => {
   let msgs: string[]
   let saved: number
   let changes: number
+  let known: KnownPhone[]
+  let closes: number
   beforeEach(async () => {
     lan = [{ address: '127.0.0.1', netmask: '255.0.0.0' }]
     opens = []
     msgs = []
     saved = 0
     changes = 0
+    closes = 0
+    known = [{ id: 'p', secrets }]
     server = new DirectServer({
       machineId: () => machineId,
-      phones: () => [{ id: 'p', secrets }],
+      phones: () => known,
       addresses: () => lan,
       savedPort: () => saved,
       savePort: (p) => (saved = p),
@@ -155,6 +180,7 @@ describe('the listener', () => {
     })
     server.on('open', (o) => opens.push(o))
     server.on('msg', (m) => msgs.push(m.data))
+    server.on('close', () => closes++)
     await server.start()
   })
   afterEach(() => server.stop())
@@ -190,6 +216,8 @@ describe('the listener', () => {
     expect(silent.heard).toBe(0)
     expect(half.heard).toBe(64)
     for (const r of [silent, half]) expect(r.ms).toBeLessThan(HELLO_WITHIN_MS + 1000)
+    // Nobody was told of either.
+    expect([opens.length, closes]).toEqual([0, 0])
   }, 8000)
 
   it('one address cannot fill the waiting room, and the wrong subnet is not heard', async () => {
@@ -219,7 +247,10 @@ describe('the listener', () => {
     expect(msgs).toEqual([])
     const ok = new DirectPhone(secret, machineId, server.offer!.port)
     await ok.connect()
-    opens[1].link.trust!()
+    ok.send({ t: 'hello' })
+    for (let i = 0; i < 100 && !opens.length; i++) await new Promise((r) => setTimeout(r, 10))
+    opens[0].link.trust!()
+    msgs = []
     ok.write(DirectPhone.framed('x'.repeat(900_000)))
     for (let i = 0; i < 100 && !msgs.length; i++) await new Promise((r) => setTimeout(r, 10))
     expect(msgs[0].length).toBe(900_000)
@@ -236,5 +267,81 @@ describe('the listener', () => {
     lan = [{ address: '127.0.0.1', netmask: '255.0.0.0' }]
     await server.refresh()
     expect(server.offer).toEqual({ v: 1, port, hosts: ['127.0.0.1'] })
+  })
+
+  it('a first message played back gets not a byte, nor does one from another time', async () => {
+    const phone = new DirectPhone(secret, machineId, server.offer!.port)
+    expect(await phone.connect()).toBe(true)
+    phone.socket.destroy()
+    for (let i = 0; i < 5; i++) {
+      const r = await say(phone.wrote[0])
+      expect(r.heard).toBe(0)
+      expect(r.ms).toBeLessThan(1000)
+    }
+    // Nor after the switch went off and on.
+    server.stop()
+    await server.start()
+    expect((await say(phone.wrote[0])).heard).toBe(0)
+    for (const off of [-3, 3]) {
+      const t = Date.now() + off * STEP_SECONDS * 1000
+      expect((await say(phoneHello(secrets, machineId, oneTimeKey(), t))).heard).toBe(0)
+    }
+    expect(opens).toEqual([])
+  })
+
+  it('nobody is announced before a sealed frame opens', async () => {
+    const phone = new DirectPhone(secret, machineId, server.offer!.port)
+    expect(await phone.connect()).toBe(true)
+    await new Promise((r) => setTimeout(r, 50))
+    expect(opens).toEqual([])
+    phone.write(DirectPhone.framed('x'.repeat(200)))
+    await phone.closed
+    expect([opens.length, msgs.length, closes]).toEqual([0, 0, 0])
+    const real = new DirectPhone(secret, machineId, server.offer!.port)
+    await real.connect()
+    real.send({ t: 'hello' })
+    for (let i = 0; i < 100 && !msgs.length; i++) await new Promise((r) => setTimeout(r, 10))
+    expect([opens.length, msgs.length]).toEqual([1, 1])
+    real.socket.destroy()
+    for (let i = 0; i < 100 && !closes; i++) await new Promise((r) => setTimeout(r, 10))
+    expect(closes).toBe(1)
+  })
+
+  it('a phone removed, or paired anew, between handshake and hello is let go unannounced', async () => {
+    const other = deriveDirectSecrets(Buffer.alloc(32, 3), machineId)
+    for (const now of [[], [{ id: 'p', secrets: other }]]) {
+      known = [{ id: 'p', secrets }]
+      const waits = new DirectPhone(secret, machineId, server.offer!.port)
+      const speaks = new DirectPhone(secret, machineId, server.offer!.port)
+      expect(await waits.connect()).toBe(true)
+      expect(await speaks.connect()).toBe(true)
+      known = now
+      speaks.send({ t: 'hello' })
+      await speaks.closed
+      // One that says nothing goes when the removal is told, not at its three seconds.
+      const t = Date.now()
+      server.recheck()
+      await waits.closed
+      expect(Date.now() - t).toBeLessThan(500)
+    }
+    expect([opens.length, msgs.length, closes]).toEqual([0, 0, 0])
+  })
+
+  it('judges callers by the network it is on now, when only the mask changed', async () => {
+    const port = server.offer!.port
+    const phone = (): DirectPhone => new DirectPhone(secret, machineId, port)
+    const before = phone()
+    expect(await before.connect()).toBe(true)
+    before.socket.destroy()
+    // Another network that gave this Mac the same address: that caller is not on it.
+    lan = [{ address: '127.0.0.1', netmask: '0.0.0.0' }]
+    await server.refresh()
+    expect(await phone().connect()).toBe(false)
+    lan = [{ address: '127.0.0.1', netmask: '255.0.0.0' }]
+    await server.refresh()
+    const back = phone()
+    expect(await back.connect()).toBe(true)
+    back.socket.destroy()
+    expect(server.offer!.port).toBe(port)
   })
 })

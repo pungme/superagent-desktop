@@ -355,6 +355,29 @@ export function PhoneSettings(): React.JSX.Element {
             learn about a number nothing showed you. */}
         {state.relay.usage && <RelayUsageRow usage={state.relay.usage} />}
         <RemoteControlRow />
+        {state.directOn !== null && (
+          <div className="settings-row">
+            <div className="settings-label">
+              <strong>Connect directly on the same Wi-Fi</strong>
+              <span>
+                Faster than through the relay, and just as encrypted. While on, this Mac accepts
+                connections from its own network; only your paired phones get an answer. Off: always
+                through the relay.
+              </span>
+            </div>
+            <label className="phone-switch">
+              <input
+                type="checkbox"
+                aria-label="Connect directly on the same Wi-Fi"
+                checked={state.directOn}
+                onChange={(e) => window.cove.companionSetDirect(e.target.checked)}
+              />
+              <span className="phone-switch-state">
+                {state.directOn ? 'Direct when it can' : 'Relay only'}
+              </span>
+            </label>
+          </div>
+        )}
         <div className="settings-row">
           <div className="settings-label">
             <strong>Keep this Mac awake so your phone can reach it</strong>

@@ -127,8 +127,8 @@ export class ClientConn {
     return this.relay.bufferedAmount
   }
 
-  /** The phone's hello said it can come straight to us on the same Wi-Fi. */
-  takesDirect = false
+  /** The phone's hello said whether it can come straight to us on the same Wi-Fi; null before one. */
+  takesDirect: boolean | null = null
 
   send(frame: ServerFrame): void {
     if (this.closed || !this.sealer) return

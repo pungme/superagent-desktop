@@ -1,10 +1,11 @@
 import { EventEmitter } from 'events'
 import { createServer, type Server, type Socket } from 'net'
 import { networkInterfaces } from 'os'
-import type { DeviceKeys } from './crypto'
+import { aadFor, Opener, type DeviceKeys } from './crypto'
 import {
   DIRECT_VERSION,
   HANDSHAKE_BYTES,
+  UsedHellos,
   macAnswer,
   whoSaidHello,
   type DirectSecrets
@@ -18,12 +19,15 @@ import type { PhoneLink } from './phone-link'
  *
  * Nothing is announced: no Bonjour, no name. A phone learns the address from us, over the link it
  * already has (`direct` frame). To anybody else on the network this is an open port that hangs up:
- * a caller who does not hold a paired phone's secret is closed without a byte.
+ * a caller who does not hold a paired phone's secret is closed without a byte, and so is one who
+ * plays back a phone's recorded first message (good once, for minutes; see UsedHellos for the one
+ * exception, after an app restart). The rest of the app hears of a connection only once a sealed
+ * frame has opened, so a caller who cannot make one costs no log line and no work out there.
  *
  * Only private IPv4 addresses of real network ports (en*) are listened on, never a VPN, a virtual
  * machine's bridge or a public address, and only callers of that same subnet are heard.
  *
- *  'open'  { conn, deviceId, keys, next, link }   a paired phone proved itself; `hello` comes next
+ *  'open'  { conn, deviceId, keys, next, link }   a paired phone is there; its first frame follows
  *  'msg'   { conn, data }                         a sealed frame from it
  *  'close' { conn }                               it went away
  */
@@ -90,8 +94,10 @@ interface Conn {
   socket: Socket
   from: string
   buf: Buffer
-  /** The handshake is done; frames follow. */
-  open: boolean
+  /** Whose handshake it was; frames follow. */
+  met: { phone: KnownPhone; keys: DeviceKeys } | null
+  /** A sealed frame opened: 'open' was emitted. */
+  announced: boolean
   /** Its `hello` opened and was right. */
   trusted: boolean
   heardAt: number
@@ -105,7 +111,9 @@ export interface DirectOffer {
 }
 
 export class DirectServer extends EventEmitter {
-  private servers = new Map<string, Server>()
+  private servers = new Map<string, { server: Server; at: LanAddress }>()
+  /** Outlives stop(): switching the link off and on makes no recording good again. */
+  private used = new UsedHellos()
   private conns = new Map<Socket, Conn>()
   private running = false
   private port = 0
@@ -123,6 +131,7 @@ export class DirectServer extends EventEmitter {
       savePort?: (port: number) => void
       /** The addresses changed: tell the phones. */
       changed?: () => void
+      now?: () => number
     }
   ) {
     super()
@@ -154,9 +163,22 @@ export class DirectServer extends EventEmitter {
     this.running = false
     if (this.timer) clearInterval(this.timer)
     this.timer = null
-    for (const s of this.servers.values()) s.close()
+    for (const s of this.servers.values()) s.server.close()
     this.servers.clear()
     for (const c of [...this.conns.values()]) c.socket.destroy()
+  }
+
+  /** A phone was removed: let go whoever shook hands as it and has not said hello yet. */
+  recheck(): void {
+    for (const c of [...this.conns.values()])
+      if (c.met && !c.announced && !this.stillKnown(c.met.phone)) c.socket.destroy()
+  }
+
+  /** The phone as it is listed now, if it is, and with the secret it shook hands with. */
+  private stillKnown(p: KnownPhone): KnownPhone | undefined {
+    return this.d
+      .phones()
+      .find((k) => k.id === p.id && k.secrets.psk.equals(p.secrets.psk))
   }
 
   /** Listen on the addresses this Mac has now (Wi-Fi changed, a cable went in). One at a time. */
@@ -169,13 +191,18 @@ export class DirectServer extends EventEmitter {
     if (!this.running) return
     const want = new Map((this.d.addresses ?? lanAddresses)().map((a) => [a.address, a]))
     let moved = false
-    for (const [address, server] of this.servers)
-      if (!want.has(address)) {
+    for (const [address, { server, at }] of this.servers) {
+      const now = want.get(address)
+      // The same address on another network: who is on it is judged by the mask of now.
+      if (now) at.netmask = now.netmask
+      else {
         server.close()
         this.servers.delete(address)
         moved = true
       }
-    for (const a of want.values()) {
+    }
+    for (const found of want.values()) {
+      const a = { ...found }
       if (this.servers.has(a.address)) continue
       let server = await this.listen(a, this.port)
       // The port of last time is somebody else's now: any other, unless an address already uses it.
@@ -187,7 +214,7 @@ export class DirectServer extends EventEmitter {
         this.port = port
         this.d.savePort?.(port)
       }
-      this.servers.set(a.address, server)
+      this.servers.set(a.address, { server, at: a })
       moved = true
     }
     if (moved) this.d.changed?.()
@@ -221,7 +248,8 @@ export class DirectServer extends EventEmitter {
       socket,
       from,
       buf: Buffer.alloc(0),
-      open: false,
+      met: null,
+      announced: false,
       trusted: false,
       heardAt: Date.now(),
       deadline: setTimeout(() => socket.destroy(), HELLO_WITHIN_MS)
@@ -240,31 +268,26 @@ export class DirectServer extends EventEmitter {
     socket.on('close', () => {
       clearTimeout(c.deadline)
       this.conns.delete(socket)
-      if (c.open) this.emit('close', { conn: c.id })
+      if (c.announced) this.emit('close', { conn: c.id })
     })
   }
 
   private read(c: Conn): void {
-    if (!c.open) {
+    if (!c.met) {
       if (c.buf.length < HANDSHAKE_BYTES) return
       const hello = c.buf.subarray(0, HANDSHAKE_BYTES)
       // The phone waits for our answer before it says more: anything extra is not a phone.
-      const phone =
+      const now = this.d.now?.() ?? Date.now()
+      const who =
         c.buf.length === HANDSHAKE_BYTES
-          ? whoSaidHello(hello, this.d.machineId(), this.d.phones())
+          ? whoSaidHello(hello, this.d.machineId(), this.d.phones(), now)
           : null
-      if (!phone) return void c.socket.destroy()
+      if (!who || !this.used.take(hello, who.step, now)) return void c.socket.destroy()
+      const phone = who.phone
       const { msg, keys } = macAnswer(phone.secrets, this.d.machineId(), hello)
       c.buf = Buffer.alloc(0)
-      c.open = true
+      c.met = { phone, keys }
       c.socket.write(msg)
-      this.emit('open', {
-        conn: c.id,
-        deviceId: phone.id,
-        keys,
-        next: phone.next === true,
-        link: this.linkOf(c)
-      })
       return
     }
     while (c.buf.length >= 4 && !c.socket.destroyed && !c.socket.writableEnded) {
@@ -274,6 +297,20 @@ export class DirectServer extends EventEmitter {
       if (c.buf.length < 4 + size) return
       const data = c.buf.toString('latin1', 4, 4 + size)
       c.buf = c.buf.subarray(4 + size)
+      if (!c.announced) {
+        const phone = this.stillKnown(c.met.phone)
+        const aad = aadFor(this.d.machineId(), 'p2m')
+        if (!phone || new Opener(c.met.keys.p2m, aad, true).open(data) === null)
+          return void c.socket.destroy()
+        c.announced = true
+        this.emit('open', {
+          conn: c.id,
+          deviceId: phone.id,
+          keys: c.met.keys,
+          next: phone.next === true,
+          link: this.linkOf(c)
+        })
+      }
       this.emit('msg', { conn: c.id, data })
     }
   }

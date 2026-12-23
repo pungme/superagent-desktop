@@ -489,7 +489,8 @@ instead, by itself, and goes back to the relay when it leaves.
   over the link they already have; there is no Bonjour and no name on the network. The port
   is open only while a paired phone's app can use it, on private addresses only, and hangs up
   on anyone who does not hold a paired phone's secret. Each connection makes keys of its own
-  (X25519 under the pairing secret), so a recording cannot be played back
+  (X25519 under the pairing secret), so a recording cannot be played back. You can switch it off
+  in Settings → Phone; your phone then always uses the relay
   ([`direct-crypto.ts`](app/src/main/companion/direct-crypto.ts)).
 - **What the relay can see.** It cannot read messages, files or screenshots, and it has
   no database ([superagent-relay](https://github.com/pungme/superagent-relay)). It does

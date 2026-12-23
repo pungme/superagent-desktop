@@ -1,9 +1,9 @@
 import { test, expect, _electron as electron, ElectronApplication, Page } from '@playwright/test'
 import { join } from 'path'
-import { mkdtempSync, existsSync } from 'fs'
+import { mkdtempSync, existsSync, statSync } from 'fs'
 import { tmpdir } from 'os'
 import { execFileSync } from 'child_process'
-import type { AddressInfo } from 'net'
+import { connect, type AddressInfo } from 'net'
 import WebSocket from 'ws'
 import { build } from 'esbuild'
 import { deriveKeys, aadFor, Sealer, Opener } from '../src/main/companion/crypto'
@@ -23,6 +23,7 @@ test.skip(process.platform !== 'darwin' || !lanAddresses().length, 'needs a Mac 
 
 let app: ElectronApplication
 let window: Page
+let data = ''
 let relay: { close: () => void; address: () => AddressInfo | string | null }
 let secret: Buffer
 let machine = ''
@@ -92,6 +93,7 @@ test.beforeAll(async () => {
   relay = (require(out) as { startRelay: (port: number) => typeof relay }).startRelay(0)
   await new Promise((r) => setTimeout(r, 100))
   const port = (relay.address() as AddressInfo).port
+  data = mkdtempSync(join(tmpdir(), 'cove-wifi-data-'))
   app = await electron.launch({
     args: [
       join(__dirname, '..', 'out', 'main', 'index.js'),
@@ -100,7 +102,7 @@ test.beforeAll(async () => {
     ],
     env: {
       ...process.env,
-      COVE_USER_DATA: mkdtempSync(join(tmpdir(), 'cove-wifi-data-')),
+      COVE_USER_DATA: data,
       COVE_RELAY_URL: `ws://127.0.0.1:${port}`,
       COVE_E2E_RELAY: '1',
       NODE_ENV: 'production'
@@ -151,6 +153,69 @@ test('nothing is open for a phone from before; one that can use it is told where
   )
   expect(listening().sort()).toEqual(offer.hosts.map((h) => `${h}:${offer.port}`).sort())
   now.ws.close()
+})
+
+test('a recorded first message, played back as fast as it goes, does nothing', async () => {
+  const phone = new DirectPhone(secret, machine, offer.port, offer.hosts[0])
+  expect(await phone.connect()).toBe(true)
+  phone.socket.destroy()
+  const log = (): number => statSync(join(data, 'companion.log')).size
+  const cpu = (): number =>
+    Number(execFileSync('ps', ['-o', '%cpu=', '-p', String(app.process().pid)]).toString())
+  const before = log()
+  const idle = cpu()
+  const end = Date.now() + 4000
+  let tries = 0
+  let heard = 0
+  const one = async (): Promise<void> => {
+    while (Date.now() < end)
+      await new Promise<void>((done) => {
+        const s = connect(offer.port, offer.hosts[0])
+        s.on('error', () => undefined)
+        s.on('connect', () => s.write(phone.wrote[0]))
+        s.on('data', (d) => (heard += d.length))
+        s.on('close', () => (tries++, done()))
+      })
+  }
+  await Promise.all([one(), one(), one(), one()])
+  console.log(`replay flood: ${tries} tries in 4 s, ${heard} bytes back, log +${log() - before}, cpu ${idle} -> ${cpu()} %`)
+  expect(tries).toBeGreaterThan(100)
+  expect(heard).toBe(0)
+  expect(log()).toBe(before)
+})
+
+test('the switch in Settings closes the port and opens it again', async () => {
+  // Past the first-run screens, which cover Settings.
+  await window.evaluate(() => localStorage.setItem('cove.onboarded', '1'))
+  await window.reload()
+  await window.waitForLoadState('domcontentloaded')
+  const box = window.getByRole('checkbox', { name: 'Connect directly on the same Wi-Fi' })
+  await expect(async () => {
+    await window.evaluate(() =>
+      window.dispatchEvent(new CustomEvent('cove:open-settings', { detail: { section: 'phone' } }))
+    )
+    await expect(box).toBeVisible({ timeout: 1000 })
+  }).toPass({ timeout: 15_000 })
+  await expect(box).toBeChecked()
+  const shots = process.env.WIFI_SHOTS
+  const shoot = async (name: string): Promise<void> => {
+    if (!shots) return
+    await box.scrollIntoViewIfNeeded()
+    for (const theme of ['light', 'dark']) {
+      await window.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme)
+      await window.waitForTimeout(400)
+      await window.screenshot({ path: join(shots, `mac-${name}-${theme}.png`) })
+    }
+  }
+  await shoot('switch-on')
+  expect(listening()).not.toEqual([])
+  await box.click()
+  await expect(box).not.toBeChecked()
+  await expect.poll(listening).toEqual([])
+  await shoot('switch-off')
+  await box.click()
+  await expect(box).toBeChecked()
+  await expect.poll(() => listening().length).toBe(offer.hosts.length)
 })
 
 test('works straight over the network address, and ends when the phone is removed', async () => {

@@ -46,12 +46,19 @@
   over the link that is up, and again when its addresses change. No Bonjour on purpose: it would announce
   the Mac to a public Wi-Fi and needs the Local Network permission on both ends. The phone tries an address
   only when it is private and inside its own `en*` subnet, so iOS asks for Local Network only there.
-- **When it listens** (`directWanted`): Mac only, the relay link wanted (a phone is paired), and a paired
-  phone has said the cap (`companion.direct.phones`). Private IPv4 of `en*` only (no VPN, VM bridge, public
+- **When it listens** (`directWanted`): the switch in Settings → Phone is on (`companion.direct.on`, on by
+  default; its IPC is main-window only), Mac only, the relay link wanted (a phone is paired), and a paired
+  phone has said the cap (`companion.direct.phones`; a hello without it takes the
+  phone off again, so the iOS share sheet, which speaks as the same phone, must say it too). Private IPv4 of `en*` only (no VPN, VM bridge, public
   address, IPv6); a caller outside that subnet is hung up on. The port is kept (`companion.direct.port`).
 - **Handshake**: 64 bytes each way, X25519 under a key made from the pairing secret, then the ordinary
   sealed frames behind a 4-byte length. Keys are per connection, unlike the relay path, whose fixed keys
-  let whoever recorded a connection replay it. Strangers get no byte. Nothing goes out or is acted on
+  let whoever recorded a connection replay it. A stranger gets no byte, and neither does a played-back first
+  message: its tag carries a 5-minute time step (one step off is allowed; a clock further off means the relay)
+  and each is taken once (`UsedHellos`). That memory is empty after an app restart, so one recorded minutes
+  before can get one 64-byte answer that opens nothing. The rest of the app hears of a caller (`open`, a log
+  line, a `ClientConn`) only once a sealed frame opened and the phone is still listed with that same secret;
+  `recheck()` cuts one removed between handshake and hello. Nothing goes out or is acted on
   before a right `hello` (`ClientConn.authenticated`), and it must be the first frame. `Opener(gapless)`:
   a missing frame ends it. A version bump goes in `DIRECT_VERSION` and `directVersion`: the other one
   stays on the relay.
@@ -59,7 +66,8 @@
   Somebody on the network can fill the waiting room; the phone then stays on the relay.
 - **Moving** (iOS): relay → direct is tried beside the link in use and happens at the Mac's welcome; the
   relay socket stays only for the answers still owed on it. It waits while a reply streams into an open
-  chat and while remote control is on (both belong to one connection). Direct → relay is immediate, the
+  chat, while remote control is on (both belong to one connection) and while a sent message has no answer (the
+  next would overtake it). Direct → relay is immediate, the
   usual reconnect: a cut send goes again under its id, chats catch up from their seq. A remote-control
   session does not survive that, as with any drop. Failures back off 5 s to 10 min; a refused permission
   is tried again only when the app comes to the front.

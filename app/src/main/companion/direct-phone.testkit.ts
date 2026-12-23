@@ -22,7 +22,8 @@ export class DirectPhone {
     private secret: Buffer,
     private machineId: string,
     private port: number,
-    private host = '127.0.0.1'
+    private host = '127.0.0.1',
+    private now = () => Date.now()
   ) {}
 
   /** Connect and shake hands; false when the Mac hung up instead. */
@@ -36,7 +37,9 @@ export class DirectPhone {
         this.end()
         done(false)
       })
-      this.socket.on('connect', () => this.write(phoneHello(secrets, this.machineId, this.own)))
+      this.socket.on('connect', () => 
+        this.write(phoneHello(secrets, this.machineId, this.own, this.now()))
+      )
       this.socket.on('data', (d) => {
         this.raw = Buffer.concat([this.raw, d])
         this.buf = Buffer.concat([this.buf, d])

@@ -43,6 +43,7 @@ function slowed(port, host, ms) {
 export async function overDirect(host) {
   const { DirectServer, lanAddresses } = await load('direct-server')
   const c = await load('direct-crypto')
+  const { Sealer, aadFor } = await load('crypto')
   const at = host ? { address: host, netmask: '255.255.255.0' } : lanAddresses()[0]
   const id = randomBytes(32).toString('hex')
   const secrets = c.deriveDirectSecrets(randomBytes(32), id)
@@ -54,10 +55,13 @@ export async function overDirect(host) {
   const mac = { on: () => {} }
   const phone = { on: () => {} }
   let name = ''
+  let known
+  const opened = new Promise((ok) => (known = ok))
   server.on('open', (o) => {
     name = o.conn
     o.link.trust()
     mac.send = (d) => o.link.send(name, d)
+    known()
   })
   server.on('msg', (m) => mac.on(m.data))
   await server.start()
@@ -68,6 +72,11 @@ export async function overDirect(host) {
   s.setNoDelay(true)
   const own = c.oneTimeKey()
   s.on('connect', () => s.write(c.phoneHello(secrets, id, own)))
+  const say = (d) => {
+    const h = Buffer.alloc(4)
+    h.writeUInt32BE(d.length)
+    s.write(Buffer.concat([h, Buffer.from(d, 'latin1')]))
+  }
   let chunks = [],
     have = 0,
     up = false
@@ -81,8 +90,10 @@ export async function overDirect(host) {
         let buf = chunks.length > 1 ? Buffer.concat(chunks) : chunks[0]
         chunks = [buf]
         if (!up) {
-          if (!c.phoneFinish(secrets, id, own, buf.subarray(0, 64)))
-            throw new Error('handshake failed')
+          const keys = c.phoneFinish(secrets, id, own, buf.subarray(0, 64))
+          if (!keys) throw new Error('handshake failed')
+          // As the app: the first frame is a sealed one, and only then is there a connection.
+          say(new Sealer(keys.p2m, aadFor(id, 'p2m')).seal('{}'))
           up = true
           buf = buf.subarray(64)
           chunks = [buf]
@@ -100,11 +111,8 @@ export async function overDirect(host) {
       }
     })
   )
-  phone.send = (d) => {
-    const h = Buffer.alloc(4)
-    h.writeUInt32BE(d.length)
-    s.write(Buffer.concat([h, Buffer.from(d, 'latin1')]))
-  }
+  await opened
+  phone.send = say
   return {
     mac,
     phone,

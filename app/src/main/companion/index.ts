@@ -96,6 +96,9 @@ const direct = new DirectServer({
   }
 })
 const DIRECT_PORT_KEY = 'companion.direct.port'
+/** Settings → Phone, "Connect directly on the same Wi-Fi". On unless switched off here. */
+const DIRECT_ON_KEY = 'companion.direct.on'
+const directOn = (): boolean => kvGet(DIRECT_ON_KEY) !== '0'
 /** Phones whose app can use the direct link, as their hello said. */
 const DIRECT_PHONES_KEY = 'companion.direct.phones'
 
@@ -113,7 +116,7 @@ function directCapable(): string[] {
  * port open. Mac only for now (Windows asks about its firewall the moment anything listens).
  */
 function directWanted(): boolean {
-  if (process.platform !== 'darwin' || !relayUp) return false
+  if (process.platform !== 'darwin' || !relayUp || !directOn()) return false
   const paired = new Set(listDevices().map((d) => d.id))
   return directCapable().some((id) => paired.has(id))
 }
@@ -130,6 +133,8 @@ function syncDirect(): void {
   } else {
     direct.stop()
     connLog('same Wi-Fi: stopped listening')
+    // Those on the relay stop trying the address they were given.
+    for (const c of conns.values()) if (!c.direct) offerDirect(c)
   }
 }
 
@@ -139,14 +144,21 @@ function offerDirect(c: ClientConn): void {
   c.send({ t: 'direct', ...(direct.offer ?? { v: DIRECT_VERSION, port: 0, hosts: [] }) })
 }
 
-/** A phone said hello: its app may be the first here that can use the direct link. */
+/**
+ * A phone said hello: its app may be the first here that can use the direct link, or no longer one
+ * that can (an older version was put back). Before a hello (just paired) nothing is known.
+ */
 function notePhone(c: ClientConn): void {
-  if (!c.takesDirect || !c.deviceId) return
+  if (c.takesDirect === null || !c.deviceId) return
   const paired = new Set(listDevices().map((d) => d.id))
-  const known = directCapable().filter((id) => paired.has(id))
-  if (!known.includes(c.deviceId)) kvSet(DIRECT_PHONES_KEY, JSON.stringify([...known, c.deviceId]))
+  const known = directCapable()
+  const now = known.filter((id) => paired.has(id) && id !== c.deviceId)
+  if (c.takesDirect) now.push(c.deviceId)
+  if (now.length !== known.length || now.some((id) => !known.includes(id)))
+    kvSet(DIRECT_PHONES_KEY, JSON.stringify(now))
   syncDirect()
-  if (direct.offer) offerDirect(c) // else `changed` tells it, once we listen
+  // Switched off: said too, so a phone that kept an address from before lets go of it.
+  if (direct.offer || !directWanted()) offerDirect(c) // else `changed` tells it, once we listen
 }
 let blockerId: number | null = null
 
@@ -527,6 +539,7 @@ function syncRelay(): void {
 export function revokePhone(id: string): void {
   removeDevice(id)
   for (const c of [...conns.values()]) if (c.deviceId === id) c.close()
+  direct.recheck()
   syncRelay()
   broadcastState()
 }
@@ -687,6 +700,8 @@ export interface CompanionState {
   pairing: ReturnType<typeof pairingState>
   keepAwake: boolean
   keepAwakeAlways: boolean
+  /** The same-Wi-Fi switch; null where this Mac cannot do it (Windows for now). */
+  directOn: boolean | null
 }
 
 export function companionState(): CompanionState {
@@ -702,8 +717,16 @@ export function companionState(): CompanionState {
     connected: [...conns.values()].filter((c) => c.authenticated).map((c) => c.deviceId!),
     pairing: pairingState(),
     keepAwake: blockerId !== null,
-    keepAwakeAlways: keepAwakeAlways()
+    keepAwakeAlways: keepAwakeAlways(),
+    directOn: process.platform === 'darwin' ? directOn() : null
   }
+}
+
+/** The Settings switch. Off: nothing listens and phones there go to the relay, at once. */
+export function setDirectOn(on: boolean): void {
+  kvSet(DIRECT_ON_KEY, on ? '1' : '0')
+  syncDirect()
+  broadcastState()
 }
 
 function broadcastState(): void {
@@ -868,6 +891,7 @@ export function registerCompanionIpc(trusted: (e: Electron.IpcMainEvent) => bool
     cancel: () => cancelPairing(),
     decide: (accepted) => decidePairing(accepted),
     revoke: revokePhone,
+    setDirect: setDirectOn,
     setRelay: (url) => {
       const clean = url.trim().replace(/\/+$/, '')
       kvSet(RELAY_KEY, clean === DEFAULT_RELAY ? '' : clean)
