@@ -138,6 +138,7 @@ import {
   setLiveModel,
   stopAgent,
   setTurnPrefixProbe,
+  setApprovalOpenProbe,
   agentPidsOf,
   listSessions as listAgentSessions
 } from './agent'
@@ -729,6 +730,7 @@ app.whenReady().then(async () => {
   }
   trackBackground()
   setBackgroundProbe(backgroundOfChat, subAgentsOfChat, runningOfChat, pollsOfChat)
+  setApprovalOpenProbe((id) => hasOpenApprovalFor(id) || hasPendingGate(id))
   // Idle agents sleep (shared/agent-sleep.ts): what the sleeper in companion/reaper.ts cannot see.
   setSleepProbes({
     setting: () => kvGet(SLEEP_KEY),

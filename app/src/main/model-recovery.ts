@@ -163,6 +163,17 @@ export function startWithModelRecovery(
       endTurn()
       backend?.interrupt()
     },
+    async endStep() {
+      if (stopped || cutting || !backend?.endStep) return false
+      const was = { cutTurn, interrupted }
+      // Set first: the failed result can come in the same breath as the answer.
+      cutTurn ||= pending.length > 0 || producedOutput
+      interrupted = true
+      const ended = await backend.endStep()
+      if (ended) pending = []
+      else ({ cutTurn, interrupted } = was)
+      return ended
+    },
     async hardInterrupt() {
       cutting = true
       cutSaid = false

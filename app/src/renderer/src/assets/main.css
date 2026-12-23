@@ -16757,6 +16757,12 @@ html:not(.platform-win):not(.platform-linux)
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.easy-step-waiting-why {
+  display: block;
+  margin-top: 2px;
+  white-space: normal;
+  color: var(--text-tertiary, var(--text-secondary));
+}
 /* The step has run a while: the way out stands out. */
 .easy-step-stop.urgent {
   animation: easy-step-stop-pulse 1.6s ease-in-out infinite;

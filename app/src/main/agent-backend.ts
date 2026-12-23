@@ -80,6 +80,12 @@ export interface AgentBackend {
    * reads what waits now. False when that step cannot move. Claude only (its Ctrl+B).
    */
   backgroundStep?(toolUseId: string): Promise<boolean>
+  /**
+   * End the running step and the turn it is in, and nothing else: the process and its background work
+   * live on, and what waited unread is dropped here (the caller sends it again as one message). False:
+   * this CLI cannot promise that, and nothing was ended. Claude only.
+   */
+  endStep?(): Promise<boolean>
   readonly writable: boolean
   /**
    * The agent's own process, for the stuck-step watch (stuck-step.ts): what a

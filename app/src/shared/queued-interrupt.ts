@@ -24,6 +24,21 @@ export const mayCutStep = (name: string): boolean => !/AskUserQuestion|ExitPlanM
 /** Why a run was cut or its step moved, for agents.log. */
 export type CutWhy = '30s-rule' | 'answer-button' | 'cmd-enter' | 'stop' | 'phone' | 'dot'
 
+/**
+ * What came of ending a step so a message can be read (main/agent.ts `endStep`): `ended` it, and the
+ * message is on its way in the same run; `waits`: this CLI could only do it by ending the background
+ * work too, so nothing was ended; `approval`: the step waits for the person's yes; `end-run`: nothing
+ * runs in the background, the run may be cut; `busy`: it is being ended or stopped already.
+ */
+export type EndStep = 'ended' | 'waits' | 'approval' | 'end-run' | 'busy'
+
+/** A step that just started cannot move yet (Claude 2.1.357: refused at 1.2 s, taken at 5 s). */
+export const MOVE_RETRY_MS = 3000
+export const MOVE_EVERY_MS = 500
+
+/** Said under "Your message waits for this step" when the step cannot give way. One line in a narrow Conductor. */
+export const WAITS_LINE = 'Stopping it would also end what runs in the background.'
+
 /** Short: it must fit one line in a narrow Conductor, beside its time. */
 export const MOVED_LINE = 'Answering you. The step keeps running meanwhile.'
 export const PAUSED_LINE = 'Paused what it was doing to answer you.'

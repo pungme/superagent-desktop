@@ -45,9 +45,25 @@ an error or 3 s of silence (an older CLI, Codex, Antigravity, a command still wa
 cut, with `cutStepNote` in ONE message with the person's words: answer, then start that step again. Never as a notice of
 Superagent's: those go in alone, and it was answered twice. If the step ended by itself while we asked, nothing is cut.
 Other chats keep "Stop and answer"; ⌘. and Stop still stop.
+
+**Work already in the background is never the price of a question** (2026-12-23, review 627: a build had been moved, then a
+question during a mail search cut the run, and the build died with the process). While anything runs in the background,
+`answerNow` (every chat) asks main's `endStep` instead of the cut: `AgentBackend.endStep` sends `interrupt` with
+`cancel_queued: true`, which ends the step and its turn only; main then sends all that waited as ONE message with
+`cutStepNote` to the same process (`session.handing` holds what is sent meanwhile). What the real CLI 2.1.357 does:
+a background shell survives a plain interrupt; a background agent is killed by it unless the client declared
+`perTaskStopAffordance` in an `initialize` control request, and only when that is the FIRST line it reads (on init, when the
+work starts, or right before the interrupt: killed, 9 of 9). So `claude/session.ts` writes it at every start; it changed
+nothing else (prompt, hooks, permission tool, start time). e2e stand-ins take any line for a message, so with
+COVE_E2E_CLAUDE_BIN it is written only with COVE_E2E_CLAUDE_DECLARE=1. A CLI that did not confirm it or lacks the capability
+`interrupt_cancel_queued_v1`, Codex and Antigravity: nothing is ended, the message waits and the row says why (`WAITS_LINE`).
+With nothing in the background the run is cut as before.
+A shell step refuses to move in its first seconds: asked again for `MOVE_RETRY_MS`. A step whose approval is open (any tool,
+`setApprovalOpenProbe`: the permission, key, login and send cards) is not touched by the 30 s rule, and gets its 30 s anew
+once it is answered.
 Lines (`pauseLineOf`): MOVED / PAUSED / STOPPED, drawn as quiet notice rows; the older "⏹ Interrupted" words are drawn so too.
-agents.log: `interrupt … why=` and `background-step … why= moved=` (30s-rule, answer-button, cmd-enter, stop, phone, dot).
-Tests: `e2e/conductor-answer-now.spec.ts` (CLAUDE_LIVE=1: a real Claude, a real 80 s build).
+agents.log: `interrupt … why=`, `background-step … why= moved=` and `end-step … why= ended=` (30s-rule, answer-button, cmd-enter, stop, phone, dot).
+Tests: `e2e/conductor-answer-now.spec.ts` (CLAUDE_LIVE=1: a real Claude, a real build, a background shell and a background agent kept, Stop ending both; COVE_APP_OUT=<dir>: an older build).
 
 Tests: `main/model-recovery.test.ts`, `main/unanswered.test.ts`, `main/agent-interrupt.test.ts` (counts processes and deliveries, three backends),
 `e2e/interrupt-one-process.spec.ts` (built app, stand-in claude; COVE_PERF_DATA for a real Conductor, INT_SHOTS; CLAUDE_LIVE=1 for a

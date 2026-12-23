@@ -1,7 +1,7 @@
 import { startWithModelRecovery, type SessionStarter } from './model-recovery'
 import { Unanswered } from './unanswered'
 import { isNudge } from '../shared/system-notice'
-import { cutStepNote, type CutWhy } from '../shared/queued-interrupt'
+import { cutStepNote, type CutWhy, type EndStep } from '../shared/queued-interrupt'
 import { ipcMain, WebContents } from 'electron'
 import { noteAttachments } from './attachment-log'
 import { broadcastToWindows } from './util'
@@ -184,6 +184,10 @@ interface AgentSession {
   fallbackPin?: FallbackPin
   /** Sent to it and not answered yet: a message that takes over carries it along. */
   unanswered: Unanswered<NextSend>
+  /** Background tasks and sub-agents alive in it, as its CLI says: they end with the process. */
+  background?: number
+  /** `endStep` is ending its step: what is sent meanwhile waits for that, in order. */
+  handing?: boolean
   /** Started from Auto (shared/auto-model.ts): its pick is looked at again before each message. */
   auto?: boolean
 }
@@ -624,6 +628,8 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
     event(event) {
       const session = sessions.get(id)
       session?.unanswered.event(event)
+      if (session && event?.type === 'system' && event.subtype === 'background_tasks_changed')
+        session.background = Array.isArray(event.tasks) ? event.tasks.length : 0
       if (event?.type === 'system' && event?.subtype === 'init') {
         if (session) session.lastInit = event
         // Not "the credentials work": init comes before the first request, and an expired
@@ -1643,8 +1649,9 @@ export function sendToAgent(
     announced?: boolean
   } = { from: 'desktop' }
 ): boolean {
-  const cut = cutRuns.get(id)?.session
-  const session = sessions.get(id) ?? cut
+  const live = sessions.get(id)
+  const cut = cutRuns.get(id)?.session ?? (live?.handing ? live : undefined)
+  const session = live ?? cut
   if (!session || (!cut && !session.backend.writable)) return false
   // The person wrote something new to a chat waiting on a sign-in: that is what goes next, not
   // the message that was refused (a success would otherwise send both).
@@ -1971,11 +1978,15 @@ function holdForNextRun(
 const STILL_OPEN = '[Sent before you were interrupted, not answered yet. A later message may replace it.]\n\n'
 
 /** What an interrupted run leaves for the next one, ahead of anything sent since. */
-function leaveForNextRun(session: AgentSession, takingOver: boolean, cutStep?: string): void {
+function leaveForNextRun(
+  session: AgentSession,
+  takingOver: boolean,
+  cutStep?: string,
+  open = session.unanswered.take()
+): void {
   const { chatId } = session
   if (!chatId) return
-  const left = session.unanswered
-    .take()
+  const left = open
     // A plain Stop takes the person's words back; Superagent's own notices always go on.
     .filter(({ item, held }) => takingOver || (held && item.origin.source === 'superagent'))
     .filter(({ item }) => !isNudgeSend(item))
@@ -2029,6 +2040,8 @@ function passOn(chatId: string, wait: number): void {
     // Being interrupted again: the end of that one passes it on.
     for (const c of cutRuns.values()) if (!c.over && c.session.chatId === chatId) return
     const next = sessionOfChat(chatId)
+    // endStep hands it over itself, once the turn has ended.
+    if (next?.handing) return
     if (next) {
       handOver(next)
       return
@@ -2181,6 +2194,53 @@ export async function backgroundStep(id: string, toolUseId: string, why: CutWhy)
   const moved = (await session.backend.backgroundStep?.(toolUseId).catch(() => false)) ?? false
   agentLog('background-step', id, `chat=${session.chatId ?? '-'} why=${why} moved=${moved}`)
   return moved
+}
+
+/** Whether a tool of this chat waits for the person's approval (a permission, a key, a send), handed in by index.ts. */
+let approvalOpen: (chatId: string) => boolean = () => false
+export function setApprovalOpenProbe(fn: (chatId: string) => boolean): void {
+  approvalOpen = fn
+}
+
+/** How long the cut turn gets to report its end before what waits goes in anyway. */
+const STEP_END_MS = 2000
+
+/**
+ * A question must never end work that already runs in the background, and that work dies with the
+ * process (2026-12-23). So while there is any, only the step ends and the same process reads what
+ * waits, as one message; a CLI that cannot do that is left alone and the message waits.
+ */
+export async function endStep(
+  id: string,
+  about: { why: CutWhy; step?: string; background?: number }
+): Promise<EndStep> {
+  const session = sessions.get(id)
+  if (cutRuns.has(id) || session?.handing) return 'busy'
+  // Nothing of it runs any more: the window starts the chat again, as it always did.
+  if (!session) return 'end-run'
+  const { chatId } = session
+  // The person is being asked about this very step: it is not stuck, and nobody pressed anything.
+  if (about.why === '30s-rule' && chatId && approvalOpen(chatId)) return 'approval'
+  if (!session.background && !about.background) return 'end-run'
+  if (!chatId) return 'waits'
+  flushHeld(id)
+  // Read now: the failed result of the cut turn counts as an answer to them.
+  const open = session.unanswered.open()
+  session.handing = true
+  const ended = (await session.backend.endStep?.().catch(() => false)) ?? false
+  agentLog('end-step', id, `chat=${chatId} why=${about.why} ended=${ended}`)
+  // Stopped meanwhile: that decides about everything that waited.
+  if (cutRuns.has(id) || sessions.get(id) !== session) return 'busy'
+  if (ended) {
+    session.unanswered.take()
+    leaveForNextRun(session, true, about.step, open)
+    for (const until = Date.now() + STEP_END_MS; session.inTurn && Date.now() < until; )
+      await new Promise((r) => setTimeout(r, 50))
+    if (cutRuns.has(id) || sessions.get(id) !== session) return 'busy'
+  }
+  session.handing = false
+  if (forNextRun.has(chatId)) handOver(session)
+  return ended ? 'ended' : 'waits'
 }
 
 /**
@@ -2389,6 +2449,10 @@ export function registerAgentIpc(): void {
   )
   ipcMain.handle('agent:background-step', (_e, id: string, toolUseId: string, why: CutWhy) =>
     backgroundStep(id, toolUseId, why)
+  )
+  ipcMain.handle(
+    'agent:end-step',
+    (_e, id: string, about: { why: CutWhy; step?: string; background?: number }) => endStep(id, about)
   )
   ipcMain.handle(
     'agent:hard-interrupt',

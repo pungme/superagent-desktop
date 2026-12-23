@@ -148,6 +148,12 @@ export function buildAgentArgs(
 
 /** Who waits for the CLI's answer to a control request, by request id. */
 type ControlReplies = Map<string, (r: { subtype?: string; response?: Record<string, unknown> }) => void>
+/** What this CLI said about itself, for `endStep`. */
+interface CliSays {
+  /** It took our `perTaskStopAffordance`: an interrupt spares background agents (without it, it kills them). */
+  spares: boolean
+  capabilities: string[]
+}
 /** The CLI answers a control request at once, also inside a step; an older one never does. */
 const CONTROL_WAIT_MS = 3000
 
@@ -158,12 +164,27 @@ function claudeBackend(
   proc: ChildProcessWithoutNullStreams,
   onEnd?: () => void,
   accountId?: string,
-  replies: ControlReplies = new Map()
+  replies: ControlReplies = new Map(),
+  says: CliSays = { spares: false, capabilities: [] }
 ): AgentBackend {
   const write = (payload: Record<string, unknown>): boolean => {
     if (!proc.stdin.writable) return false
     proc.stdin.write(JSON.stringify(payload) + '\n')
     return true
+  }
+  /** The CLI's answer to a control request, or null: not written, or silence. */
+  const ask = (request: Record<string, unknown>): Promise<Parameters<NonNullable<ReturnType<ControlReplies['get']>>>[0] | null> => {
+    const request_id = randomUUID()
+    return new Promise((resolve) => {
+      const done = (r: Parameters<typeof resolve>[0]): void => {
+        clearTimeout(timer)
+        replies.delete(request_id)
+        resolve(r)
+      }
+      const timer = setTimeout(() => done(null), CONTROL_WAIT_MS)
+      replies.set(request_id, done)
+      if (!write({ type: 'control_request', request_id, request })) done(null)
+    })
   }
   const gone = async (ms: number): Promise<boolean> => {
     const until = Date.now() + ms
@@ -188,7 +209,8 @@ function claudeBackend(
         })),
         ...(text ? [{ type: 'text', text }] : [])
       ]
-      return write({ type: 'user', message: { role: 'user', content } })
+      // The uuid lets `endStep` take back what the CLI has not read yet.
+      return write({ type: 'user', uuid: randomUUID(), message: { role: 'user', content } })
     },
     interrupt() {
       write({
@@ -206,19 +228,15 @@ function claudeBackend(
       })
     },
     // The SDK's backgroundTasks: Ctrl+B for one step. Read at once, also while the step runs.
-    backgroundStep(toolUseId) {
-      const request_id = randomUUID()
-      return new Promise((resolve) => {
-        const done = (moved: boolean): void => {
-          clearTimeout(timer)
-          replies.delete(request_id)
-          resolve(moved)
-        }
-        const timer = setTimeout(() => done(false), CONTROL_WAIT_MS)
-        replies.set(request_id, (r) => done(r.subtype === 'success' && r.response?.backgrounded !== false))
-        if (!write({ type: 'control_request', request_id, request: { subtype: 'background_tasks', tool_use_id: toolUseId } }))
-          done(false)
-      })
+    async backgroundStep(toolUseId) {
+      const r = await ask({ subtype: 'background_tasks', tool_use_id: toolUseId })
+      return r?.subtype === 'success' && r.response?.backgrounded !== false
+    },
+    async endStep() {
+      if (!says.spares || !says.capabilities.includes('interrupt_cancel_queued_v1')) return false
+      const r = await ask({ subtype: 'interrupt', cancel_queued: true })
+      // Silence: it is written, so the CLI ends the step and drops what waited once it reads it.
+      return r ? r.subtype === 'success' : proc.stdin.writable
     },
     // The SDK's setModel: no `model` = the CLI's default. Answered by a fresh system/init.
     setModel(model) {
@@ -308,11 +326,22 @@ export function startClaudeSession(
 
     lowerAgentPriority(proc.pid)
     const replies: ControlReplies = new Map()
-    host.ready(claudeBackend(proc, () => (ended = true), ctx.accountId, replies))
-
+    const says: CliSays = { spares: false, capabilities: [] }
     // Writing to a claude that has already closed stdin throws EPIPE; without a
     // listener that becomes an unhandled 'error' and crashes the main process.
     proc.stdin.on('error', () => {})
+    // Must be the first line it reads: declared any later, the CLI ignores it (2.1.357, 9 of 9).
+    // Most e2e stand-ins take every line for a message; one that knows this one asks for it.
+    if (!process.env.COVE_E2E_CLAUDE_BIN || process.env.COVE_E2E_CLAUDE_DECLARE) {
+      const request_id = randomUUID()
+      replies.set(request_id, (r) => {
+        replies.delete(request_id)
+        says.spares = r.subtype === 'success'
+      })
+      const request = { subtype: 'initialize', perTaskStopAffordance: true }
+      proc.stdin.write(JSON.stringify({ type: 'control_request', request_id, request }) + '\n')
+    }
+    host.ready(claudeBackend(proc, () => (ended = true), ctx.accountId, replies, says))
 
     let buffer = ''
     // Where the search for the next newline starts: a long line (a tool result with a screenshot
@@ -330,7 +359,14 @@ export function startClaudeSession(
         if (!line) continue
         try {
           const event = JSON.parse(line)
-          if (event?.type === 'control_response') replies.get(event.response?.request_id)?.(event.response)
+          if (event?.type === 'control_response') {
+            replies.get(event.response?.request_id)?.(event.response)
+            continue
+          }
+          // Where each message we stamped with a uuid stands: nobody here reads it.
+          if (event?.type === 'command_lifecycle') continue
+          if (event?.type === 'system' && event.subtype === 'init' && Array.isArray(event.capabilities))
+            says.capabilities = event.capabilities
           if (event?.type === 'system' && event?.subtype === 'init') {
             sawInit = true
             // Carry the CLI's own model line-up on init, the way Codex's does, so

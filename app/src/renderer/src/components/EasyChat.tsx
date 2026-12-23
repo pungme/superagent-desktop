@@ -6,8 +6,11 @@ import {
 } from '../../../shared/network-failure'
 import {
   MOVED_LINE,
+  MOVE_EVERY_MS,
+  MOVE_RETRY_MS,
   PAUSED_LINE,
   STOPPED_LINE,
+  WAITS_LINE,
   fromCutRun,
   mayCutStep,
   pauseLineOf,
@@ -830,6 +833,8 @@ function StepWaiting({
   count,
   waitingSince,
   autoCut,
+  approval,
+  waits,
   onStop
 }: {
   step: { name: string; detail: string; since: number }
@@ -838,22 +843,38 @@ function StepWaiting({
   waitingSince: number
   /** Main only: the step gives way by itself once the person has waited (shared/queued-interrupt.ts). */
   autoCut?: boolean
-  onStop: (why: CutWhy) => void
+  /** A tool of this chat waits for the person's yes: that is no stuck step, whatever its name. */
+  approval: boolean
+  /** It cannot give way without ending background work: say so, and offer nothing that would. */
+  waits: boolean
+  /** Answers true when the step waits for an approval after all: not now, look again later. */
+  onStop: (why: CutWhy) => Promise<boolean>
 }): React.JSX.Element {
   const [now, setNow] = useState(() => Date.now())
   const fired = useRef(false)
+  // Approved just now, it starts only now: its thirty seconds count from there.
+  const freeSince = useRef(0)
   useEffect(() => {
     const t = visiblePoll(() => setNow(Date.now()), 1000)
     return t
   }, [])
   useEffect(() => {
+    if (approval) {
+      freeSince.current = Date.now()
+      return
+    }
+    const waitedMs = now - Math.max(waitingSince, freeSince.current)
     if (
       !fired.current &&
       mayCutStep(step.name) &&
-      shouldAutoInterrupt({ conductorMain: !!autoCut, waitedMs: now - waitingSince, waiting: count, fired: false })
+      shouldAutoInterrupt({ conductorMain: !!autoCut, waitedMs, waiting: count, fired: false })
     ) {
       fired.current = true
-      onStop('30s-rule')
+      void onStop('30s-rule').then((later) => {
+        if (!later) return
+        freeSince.current = Date.now()
+        fired.current = false
+      })
     }
   })
   const secs = Math.max(0, Math.floor((now - step.since) / 1000))
@@ -868,10 +889,16 @@ function StepWaiting({
           {what}
         </span>{' '}
         · {took}
+        {waits && <span className="easy-step-waiting-why">{WAITS_LINE}</span>}
       </span>
-      <button className={`easy-step-stop${secs >= 20 ? ' urgent' : ''}`} onClick={() => onStop('answer-button')}>
-        {autoCut ? 'Answer now' : 'Stop and answer'}
-      </button>
+      {!waits && (
+        <button
+          className={`easy-step-stop${secs >= 20 ? ' urgent' : ''}`}
+          onClick={() => void onStop('answer-button')}
+        >
+          {autoCut ? 'Answer now' : 'Stop and answer'}
+        </button>
+      )}
     </div>
   )
 }
@@ -3109,6 +3136,7 @@ export const EasyChat = memo(function EasyChat({
   // A key box can stay open for hours: it has its own place, so a permission asked meanwhile still shows.
   const myGuardrailAsk = guardrailAsks.find((a) => a.sessionId === chatId && a.kind !== 'key')
   const myKeyAsks = guardrailAsks.filter((a) => a.sessionId === chatId && a.kind === 'key')
+  const approvalWaits = !!myGuardrailAsk || myKeyAsks.length > 0
   // "Save this login?" after the person signed in by hand in this chat's browser (main/logins.ts).
   const [loginOffer, setLoginOffer] = useState<LoginOffer | null>(null)
   useEffect(() => {
@@ -6610,28 +6638,67 @@ export const EasyChat = memo(function EasyChat({
     [wake]
   )
 
+  /** The step that cannot give way to a message without ending background work (StepWaiting says so). */
+  const [waitsForStep, setWaitsForStep] = useState<string | null>(null)
+  const answeringRef = useRef(false)
   /**
-   * Main answers without losing the step it is in: the step moves to the background, so what waits is
-   * read at once and the build runs on. Only a step that cannot move is cut, and Main starts it again.
+   * What waits is read without losing work. A Conductor's step moves to the background and runs on. One
+   * that cannot move is ended: alone while anything runs in the background (that dies with the process),
+   * else with the run. When ending it alone is not possible the message waits. True: ask again later.
    */
-  const answerNow = async (why: CutWhy): Promise<void> => {
+  const answerNow = async (why: CutWhy): Promise<boolean> => {
     const id = agentIdRef.current
     const at = stepRef.current
-    if (!id || !at || cutIdRef.current === id) return
-    const moved = await window.cove.agentBackgroundStep?.(id, at.id, why)
-    if (moved) {
+    if (!id || cutIdRef.current === id || answeringRef.current) return false
+    const still = (): boolean =>
+      agentIdRef.current === id && cutIdRef.current !== id && stepRef.current?.id === at?.id
+    const say = (text: string): void =>
       setItems((prev) => [
         ...prev,
-        {
-          kind: 'msg',
-          msg: { id: `sys-${Date.now()}`, at: Date.now(), role: 'assistant', text: MOVED_LINE, system: true }
-        }
+        { kind: 'msg', msg: { id: `sys-${Date.now()}`, at: Date.now(), role: 'assistant', text, system: true } }
       ])
-      return
+    answeringRef.current = true
+    try {
+      if (at && conductorMain) {
+        // A shell step cannot move in its first seconds: ask again before anything is ended.
+        const until = shellCallsRef.current.has(at.id) ? Date.now() + MOVE_RETRY_MS : 0
+        for (;;) {
+          if (await window.cove.agentBackgroundStep?.(id, at.id, why)) {
+            say(MOVED_LINE)
+            return false
+          }
+          // It ended by itself, or somebody stopped it, while we asked: the message is being read already.
+          if (!still()) return false
+          if (Date.now() >= until) break
+          await new Promise((r) => setTimeout(r, MOVE_EVERY_MS))
+          if (!still()) return false
+        }
+      }
+      const step = at && (shellCallsRef.current.get(at.id)?.command ?? `${at.name} ${at.detail}`)
+      // The end of the cut turn is not the end of the work: the message is on its way in.
+      takingOverRef.current = true
+      const how = await window.cove.agentEndStep?.(id, {
+        why,
+        background: bgTasks.length + runningAgents.filter((a) => a.background).length,
+        ...(conductorMain && step ? { step } : {})
+      })
+      if (how === 'ended') {
+        if (agentIdRef.current !== id || cutIdRef.current === id) return false
+        setStep(null)
+        setRunningAgents((prev) => prev.filter((a) => a.background))
+        say(PAUSED_LINE)
+        return false
+      }
+      takingOverRef.current = false
+      if (how === 'approval') return true
+      if (how === 'waits') setWaitsForStep(at?.id ?? null)
+      if ((how && how !== 'end-run') || !still()) return false
+      await interruptNow(undefined, true, why)
+      return false
+    } finally {
+      answeringRef.current = false
+      takingOverRef.current = false
     }
-    // It ended by itself, or somebody stopped it, while we asked: the message is being read already.
-    if (agentIdRef.current !== id || cutIdRef.current === id || stepRef.current?.id !== at.id) return
-    await interruptNow(undefined, true, why)
   }
 
   // Command palette / ⌘.: stop whichever chat is on screen. A no-op if
@@ -7239,6 +7306,11 @@ export const EasyChat = memo(function EasyChat({
     ro.observe(scrollEl)
     return () => ro.disconnect()
   }, [visible, vrows.length > 0])
+  // "Your message waits" got a second line: that row is below the list, so nothing above sees it grow.
+  useLayoutEffect(() => {
+    const el = scrollRef.current
+    if (el && waitsForStep && atBottomRef.current) el.scrollTop = el.scrollHeight
+  }, [waitsForStep])
 
   // Opening a chat (mounting it, showing it again, or its whole transcript replacing the last
   // few items drawn first) lands on the newest message on the very first painted frame: the
@@ -8561,7 +8633,9 @@ export const EasyChat = memo(function EasyChat({
                   count={waiting.length}
                   waitingSince={Math.min(...waiting.map((it) => (it.kind === 'msg' ? it.msg.at ?? Date.now() : Date.now())))}
                   autoCut={conductorMain}
-                  onStop={(why) => void (conductorMain ? answerNow(why) : interruptNow(undefined, true, why))}
+                  approval={approvalWaits}
+                  waits={waitsForStep === step.id}
+                  onStop={answerNow}
                 />
               )
             })()}
@@ -9365,7 +9439,12 @@ export const EasyChat = memo(function EasyChat({
                       images: images.map(({ mediaType, data }) => ({ mediaType, data }))
                     }
                     const up = agentIdRef.current
-                    if (conductorMain && up && step && mayCutStep(step.name) && cutIdRef.current !== up) {
+                    const backgroundLive = bgTasks.length > 0 || runningAgents.some((a) => a.background)
+                    if (
+                      up &&
+                      cutIdRef.current !== up &&
+                      (backgroundLive || (conductorMain && step && mayCutStep(step.name)))
+                    ) {
                       window.cove.agentSend(up, message.text, message.images)
                       void answerNow('cmd-enter')
                     } else void interruptNow(message, true, 'cmd-enter')

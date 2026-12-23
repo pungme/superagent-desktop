@@ -19,6 +19,8 @@ const state = vi.hoisted(() => ({
   details: [] as string[],
   moves: true as boolean | Error,
   asked: [] as string[],
+  ends: true as boolean,
+  ended: 0,
   notices: [] as string[],
   chats: new Set(['c1'])
 }))
@@ -114,6 +116,14 @@ const start = vi.hoisted(() => (_opts: unknown, _ctx: unknown, host: SessionHost
       if (state.moves instanceof Error) throw state.moves
       return state.moves
     },
+    // As the CLI does: the answer and the cut turn's failed result come in one breath.
+    endStep: async () => {
+      await new Promise((r) => setTimeout(r, 200))
+      if (!state.ends) return false
+      state.ended++
+      host.event({ type: 'result', subtype: 'error_during_execution', is_error: true })
+      return true
+    },
     // Ends 900 ms after it is asked to, as a claude inside a tool call does.
     hardInterrupt: () =>
       new Promise((resolve) =>
@@ -149,6 +159,8 @@ const {
   sendToAgent,
   hardInterruptAgent,
   takeBackSends,
+  endStep,
+  setApprovalOpenProbe,
   findSessionByChat,
   killAllAgents,
   setResendWithoutWindow,
@@ -177,6 +189,9 @@ describe.each(['claude', 'codex', 'antigravity'] as const)('%s: an interrupt of 
     state.log.length = 0
     state.details.length = 0
     state.asked.length = 0
+    state.ends = true
+    state.ended = 0
+    setApprovalOpenProbe(() => false)
     state.moves = true
     state.notices.length = 0
     state.chats.add('c1')
@@ -298,6 +313,69 @@ describe.each(['claude', 'codex', 'antigravity'] as const)('%s: an interrupt of 
     await cut
     expect(alive()).toHaveLength(1)
     expect(findSessionByChat('c1')?.id).toBe(next)
+  })
+
+  const inBackground = (n: number): void =>
+    state.procs[0].host.event({ type: 'system', subtype: 'background_tasks_changed', tasks: Array.from({ length: n }, (_, i) => ({ task_id: `b${i}` })) })
+
+  it('background work alive: only the step ends, and the same run reads all that waited as one message', async () => {
+    const id = await working(window_)
+    inBackground(1)
+    sendToAgent(id, 'FIRST')
+    const cut = endStep(id, { why: '30s-rule', step: 'mail search' })
+    await vi.advanceTimersByTimeAsync(100)
+    sendToAgent(id, 'SENT-MEANWHILE')
+    expect(await endStep(id, { why: 'cmd-enter' })).toBe('busy')
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(await cut).toBe('ended')
+    expect(state.procs).toHaveLength(1)
+    expect(alive()).toHaveLength(1)
+    const after = state.procs[0].got.slice(1).filter((t) => t !== 'FIRST' && !/^\[[^\]]*\]\s*FIRST$/.test(t))
+    expect(after).toHaveLength(1)
+    expect(after[0].match(/mail search|FIRST|SENT-MEANWHILE/g)).toEqual(['mail search', 'FIRST', 'SENT-MEANWHILE'])
+    expect(said).toEqual(['Long work', 'FIRST', 'SENT-MEANWHILE'])
+    const seen = sent.filter(([ch]) => ch.startsWith('agent:event:')).map(([, e]) => e as Record<string, unknown>)
+    expect(seen.filter((e) => e.is_error)).toEqual([])
+  })
+
+  it('background work alive and a CLI that cannot end only the step: nothing is ended, all is delivered once', async () => {
+    state.ends = false
+    const id = await working(window_)
+    const cut = endStep(id, { why: 'answer-button', background: 1 })
+    await vi.advanceTimersByTimeAsync(100)
+    sendToAgent(id, 'SENT-MEANWHILE')
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(await cut).toBe('waits')
+    expect(alive()).toHaveLength(1)
+    expect(state.procs).toHaveLength(1)
+    expect(state.procs[0].got.join().split('SENT-MEANWHILE')).toHaveLength(2)
+  })
+
+  it('no background work: the run may be cut; an open approval: the 30 s rule keeps off, a press does not', async () => {
+    const id = await working(window_)
+    expect(await endStep(id, { why: '30s-rule' })).toBe('end-run')
+    expect(await endStep('gone', { why: 'answer-button', background: 1 })).toBe('end-run')
+    inBackground(1)
+    inBackground(0)
+    setApprovalOpenProbe((chat) => chat === 'c1')
+    expect(await endStep(id, { why: '30s-rule' })).toBe('approval')
+    expect(await endStep(id, { why: 'answer-button' })).toBe('end-run')
+    expect(state.ended).toBe(0)
+  })
+
+  it('Stop while the step is being ended wins: the process ends and nothing is delivered', async () => {
+    const id = await working(window_)
+    inBackground(1)
+    sendToAgent(id, 'QUESTION')
+    const cut = endStep(id, { why: 'answer-button' })
+    await vi.advanceTimersByTimeAsync(100)
+    const stop = hardInterruptAgent(id, { window: true, why: 'stop' })
+    await vi.advanceTimersByTimeAsync(5000)
+    expect([await cut, await stop]).toEqual(['busy', true])
+    startAgent(window_, opts)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(state.procs[0].alive).toBe(false)
+    expect(count('QUESTION')).toBe(0)
   })
 
   it('stop and restart leave one process', async () => {

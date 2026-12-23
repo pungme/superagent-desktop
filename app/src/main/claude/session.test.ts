@@ -17,9 +17,15 @@ fs.appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify(process.argv.slice
 if (process.env.FAKE_CLAUDE_INPUT) {
   process.stdin.on('data', (data) => fs.appendFileSync(process.env.FAKE_CLAUDE_INPUT, data))
 }
+if (process.env.FAKE_CLAUDE_CAPS) console.log(JSON.stringify({ type: 'system', subtype: 'init', capabilities: [process.env.FAKE_CLAUDE_CAPS] }))
 if (process.env.FAKE_CLAUDE_MOVES) process.stdin.on('data', (data) => {
   for (const l of String(data).split('\\n').filter(Boolean)) {
     const m = JSON.parse(l)
+    if (m.request.subtype !== 'background_tasks') {
+      const refused = m.request.subtype === process.env.FAKE_CLAUDE_REFUSES
+      console.log(JSON.stringify({ type: 'control_response', response: { subtype: refused ? 'error' : 'success', request_id: m.request_id } }))
+      continue
+    }
     const response = { a: { subtype: 'success', response: {} }, b: { subtype: 'success', response: { backgrounded: false } }, c: { subtype: 'error', error: 'x' } }[m.request.tool_use_id]
     if (response) console.log(JSON.stringify({ type: 'control_response', response: { ...response, request_id: m.request_id } }))
   }
@@ -140,7 +146,8 @@ describe('Claude resume and compact boundary', () => {
       const args = JSON.parse(readFileSync(spawnLog, 'utf8').trim().split('\n')[0])
       expect(args[args.indexOf('--model') + 1]).toBe('default')
       expect(args[args.indexOf('--resume') + 1]).toBe('original-claude')
-      const sent = readFileSync(inputs, 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+      const [declared, ...sent] = readFileSync(inputs, 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+      expect(declared.request.subtype).toBe('initialize')
       expect(sent[0].request).toEqual({ subtype: 'set_model' })
       expect(sent[1].message.content).toContainEqual({ type: 'text', text: '/compact' })
     } finally {
@@ -177,6 +184,33 @@ describe('moving a step to the background', () => {
     )
     try {
       expect(await Promise.all(['a', 'b', 'c', 'silent'].map((id) => backend.backgroundStep!(id)))).toEqual([true, false, false, false])
+    } finally {
+      backend.kill()
+    }
+  }, 15_000)
+
+  // Without the declaration the CLI kills background agents on an interrupt, and without the capability it
+  // keeps the messages we send again: then nothing may be interrupted.
+  it.each([
+    ['takes both', { FAKE_CLAUDE_CAPS: 'interrupt_cancel_queued_v1' }, true],
+    ['does not know cancel_queued', { FAKE_CLAUDE_CAPS: 'other_v1' }, false],
+    ['refuses the declaration', { FAKE_CLAUDE_CAPS: 'interrupt_cancel_queued_v1', FAKE_CLAUDE_REFUSES: 'initialize' }, false]
+  ])('ends only the step when the CLI %s', async (_what, env, ends) => {
+    const inputs = join(root, `ends-${Math.random()}`)
+    let backend!: AgentBackend
+    let init = false
+    startClaudeSession(
+      { cwd: root },
+      { env: { FAKE_CLAUDE_LOG: spawnLog, FAKE_CLAUDE_MOVES: '1', FAKE_CLAUDE_INPUT: inputs, ...env } },
+      { ready: (b) => { backend = b }, event: (e) => { init ||= e.subtype === 'init' }, stderr: () => {}, exit: () => {}, resumeLost: () => {}, limit: () => {} }
+    )
+    try {
+      await vi.waitFor(() => expect(init).toBe(true), { timeout: 8000 })
+      await backend.backgroundStep!('a') // answered after the declaration
+      expect(await backend.endStep!()).toBe(ends)
+      const lines = readFileSync(inputs, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l).request)
+      expect(lines[0]).toEqual({ subtype: 'initialize', perTaskStopAffordance: true })
+      expect(lines.filter((r) => r.subtype === 'interrupt')).toEqual(ends ? [{ subtype: 'interrupt', cancel_queued: true }] : [])
     } finally {
       backend.kill()
     }

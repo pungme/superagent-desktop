@@ -64,6 +64,11 @@ export class Unanswered<T> {
     this.saying = id
   }
 
+  /** The same without taking it: what is open right now. */
+  open(): Sent<T>[] {
+    return this.sent.map(({ item, held }) => ({ item, held }))
+  }
+
   /** Everything still open, oldest first; it is the caller's from here. */
   take(): Sent<T>[] {
     return this.sent.splice(0).map(({ item, held }) => ({ item, held }))

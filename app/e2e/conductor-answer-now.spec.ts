@@ -13,7 +13,15 @@ const SHOTS = process.env.INT_SHOTS
 const MOVED = 'Answering you. The step keeps running meanwhile.'
 const PAUSED = 'Paused what it was doing to answer you.'
 
-/** Stands in for claude: one build step; FAKE_MOVES says whether that step can move to the background. */
+const WAITS = 'Stopping it would also end what runs in the background.'
+/** COVE_APP_OUT=<dir>: run a build of an older version (made inside app/). */
+const OUT = process.env.COVE_APP_OUT ?? 'out'
+
+/**
+ * Stands in for claude: one build step, and a lookup that never moves. FAKE_MOVES: the build can move to the
+ * background, once it has been asked FAKE_REFUSES times. FAKE_ENDS: it knows `perTaskStopAffordance` and
+ * `cancel_queued`, as 2.1.357 does. FAKE_LOOKUP_MS: the lookup ends by itself. FAKE_APPROVAL: it needs a yes.
+ */
 const FAKE = `#!${process.execPath}
 const fs = require('fs')
 const args = process.argv.slice(2)
@@ -28,9 +36,20 @@ const say = (text) => {
   out({ type: 'assistant', message: { id: 'a' + Math.random(), role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'text', text }] } })
   out({ type: 'result', subtype: 'success', is_error: false, result: text, duration_api_ms: 900 })
 }
-out({ type: 'system', subtype: 'init', model: 'claude-opus-5-6', tools: [] })
+const ends = process.env.FAKE_ENDS === '1'
+out({ type: 'system', subtype: 'init', model: 'claude-opus-5-6', tools: [], ...(ends ? { capabilities: ['interrupt_receipt_v1', 'interrupt_cancel_queued_v1'] } : {}) })
 let busy = false
+let looking = false
+let refusals = Number(process.env.FAKE_REFUSES || 0)
 let queue = []
+const lookupEnds = (content, is_error) => {
+  busy = looking = false
+  out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu2', content, is_error }] } })
+}
+const read = (text) => {
+  note({ read: text })
+  say(text.includes('the date') ? 'It is Wednesday. The build goes on.' : 'Not yet. The fix is written. I am starting the test build again now.')
+}
 process.on('SIGINT', () => process.exit(0))
 let buf = ''
 process.stdin.on('data', (c) => {
@@ -38,8 +57,16 @@ process.stdin.on('data', (c) => {
   let nl
   while ((nl = buf.indexOf('\\n')) >= 0) {
     const m = JSON.parse(buf.slice(0, nl)); buf = buf.slice(nl + 1)
+    if (m.type === 'control_request' && m.request.subtype === 'initialize')
+      out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: {} } })
+    if (ends && m.type === 'control_request' && m.request.cancel_queued) {
+      queue = []
+      out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { still_queued: [], cancelled: [] } } })
+      lookupEnds('[Request interrupted by user for tool use]', true)
+      out({ type: 'result', subtype: 'error_during_execution', is_error: true })
+    }
     if (m.type === 'control_request' && m.request.subtype === 'background_tasks') {
-      const moved = process.env.FAKE_MOVES === '1' && busy && m.request.tool_use_id === 'tu1'
+      const moved = process.env.FAKE_MOVES === '1' && busy && m.request.tool_use_id === 'tu1' && refusals-- <= 0
       note({ move: m.request.tool_use_id, moved })
       if (moved) {
         out({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'b1', task_type: 'local_bash', description: 'Build the app' }] })
@@ -48,6 +75,7 @@ process.stdin.on('data', (c) => {
       out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: moved ? {} : { backgrounded: false } } })
       if (moved) {
         busy = false
+        queue = []
         out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu1', content: 'Command was manually backgrounded by user with ID: b1. Output is being written to: /nowhere/b1.output' }] } })
         setTimeout(() => say('Not yet. The fix is written; the test build is still running and I will tell you when it is done.'), 1500)
       }
@@ -55,17 +83,29 @@ process.stdin.on('data', (c) => {
     if (m.type !== 'user') continue
     const text = [].concat(m.message.content).map((p) => p.text || p).join('')
     note({ text })
-    if (text.includes('BUILD')) {
+    if (busy) {
+      queue.push(text)
+      continue
+    }
+    if (text.includes('LOOKUP')) {
+      busy = looking = true
+      const name = process.env.FAKE_APPROVAL ? 'mcp__cove-browser__run_with_key' : 'mcp__cove-browser__mail_search'
+      out({ type: 'assistant', message: { id: 'm2' + Math.random(), role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'tool_use', id: 'tu2', name, input: { query: 'invoices' } }] } })
+      if (process.env.FAKE_LOOKUP_MS) setTimeout(() => { if (looking) { lookupEnds('3 invoices'); read(queue.splice(0).join(' ')) } }, Number(process.env.FAKE_LOOKUP_MS))
+      if (process.env.FAKE_APPROVAL)
+        fetch(process.env.COVE_HOOK_URL + '/PermissionRequest', { method: 'POST', headers: { 'content-type': 'application/json', 'x-cove-workspace': process.env.COVE_WORKSPACE_ID }, body: JSON.stringify({ session_id: sid, tool_name: name, tool_input: { command: 'deploy' } }) })
+          .then(async (r) => note({ approved: 'said ' + (await r.text()) }), (e) => note({ approved: 'failed ' + e }))
+    } else if (text.includes('BUILD')) {
       busy = true
       out({ type: 'assistant', message: { id: 'm1', role: 'assistant', model: 'claude-opus-5-6', content: [
         { type: 'text', text: "The shared packages folder is outdated, so I'm installing this branch's own set." },
         { type: 'tool_use', id: 'tu1', name: 'Bash', input: { command: 'npm ci && npm run build', description: 'Build the app' } } ] } })
       out({ type: 'system', subtype: 'task_started', task_id: 'b1', tool_use_id: 'tu1', description: 'Build the app', is_backgrounded: false, task_type: 'local_bash' })
-    } else if (!busy) say('Not yet. The fix is written. I am starting the test build again now.')
+    } else read(text)
   }
 })
 `
-type Line = { pid: number; text?: string; move?: string; moved?: boolean }
+type Line = { pid: number; text?: string; read?: string; move?: string; moved?: boolean; approved?: string }
 
 async function main(
   env: Record<string, string>,
@@ -76,7 +116,7 @@ async function main(
   mkdirSync(proj)
   writeFileSync(join(tmp, 'claude'), FAKE)
   chmodSync(join(tmp, 'claude'), 0o755)
-  const entry = join(__dirname, '..', 'out', 'main', 'quiet-launch.cjs')
+  const entry = join(__dirname, '..', OUT, 'main', 'quiet-launch.cjs')
   copyFileSync(join(__dirname, 'quiet-launch.cjs'), entry)
   const fake: Record<string, string> = env.LIVE
     ? {}
@@ -166,6 +206,175 @@ test('a step that cannot move is cut, and Main is told to start it again', async
     const next = lines().filter((l) => l.pid !== lines()[0].pid && l.text)
     expect(next.map((l) => l.text!.match(/npm ci && npm run build|fixed\?/g)).flat()).toEqual(['npm ci && npm run build', 'fixed?'])
     expect(log()).toMatch(/ interrupt .* why=30s-rule/)
+  })
+})
+
+type Ctx = Parameters<Parameters<typeof main>[1]>[0]
+const stepNow = (page: Page): ReturnType<Page['locator']> => page.locator('.easy-step-now:visible').first()
+const pills = (page: Page): ReturnType<Page['getByText']> => page.getByText(/running in background/i)
+const stop = (page: Page): Promise<void> => page.locator('textarea.easy-input:visible').first().press('Meta+.')
+const runs = (lines: Line[]): number => new Set(lines.map((l) => l.pid)).size
+
+/** A build moved to the background, then a step that cannot move. */
+async function buildThenLookup({ page, say }: Ctx): Promise<void> {
+  await say('BUILD it and test it')
+  await expect(stepNow(page)).toContainText('npm ci', { timeout: 30_000 })
+  await say('fixed?', 'Meta+Enter')
+  await expect(line(page, MOVED)).toHaveCount(1, { timeout: 15_000 })
+  await expect(page.locator('.easy-msg:visible', { hasText: 'still running' })).toHaveCount(1, { timeout: 15_000 })
+  await expect(pills(page).first()).toBeVisible()
+  await say('LOOKUP the invoices')
+  await expect(stepNow(page)).toBeVisible({ timeout: 15_000 })
+}
+
+// Review 627: the second question cut the run, and the build that had been moved died with it.
+for (const how of ['30s-rule', 'answer-button', 'cmd-enter'] as const)
+  test(`a build in the background outlives a question during a step that cannot move (${how})`, async () => {
+    test.setTimeout(120_000)
+    await main({ FAKE_MOVES: '1', FAKE_ENDS: '1', COVE_E2E_CLAUDE_DECLARE: '1' }, async (c) => {
+      const { page, say, lines, log } = c
+      await buildThenLookup(c)
+      await say('first the old way')
+      await say('no: and the date?', how === 'cmd-enter' ? 'Meta+Enter' : 'Enter')
+      if (how === 'answer-button') await page.getByRole('button', { name: 'Answer now' }).click()
+      await expect(line(page, PAUSED)).toHaveCount(1, { timeout: 45_000 })
+      await page.waitForTimeout(4000)
+      // The same process, so the build in it lives, and its pill stays.
+      expect(runs(lines())).toBe(1)
+      expect(log()).not.toMatch(/ interrupt /)
+      expect(log()).toMatch(new RegExp(`end-step .* why=${how} ended=true`))
+      await expect(page.locator('.easy-msg:visible', { hasText: 'It is Wednesday' })).toHaveCount(1)
+      await expect(pills(page).first()).toBeVisible()
+      await expect(page.locator('.easy-step-waiting:visible')).toHaveCount(0)
+      await shoot(page, `kept-${how}`)
+      // One message, in the order sent, behind what was cut.
+      const read = lines().flatMap((l) => (l.read?.includes('the date') ? [l.read] : []))
+      expect(read).toHaveLength(1)
+      expect(read[0].match(/mail_search|first the old way|and the date\?/g)).toEqual(['mail_search', 'first the old way', 'and the date?'])
+      // Stop still stops everything.
+      await say('LOOKUP more')
+      await expect(stepNow(page)).toBeVisible({ timeout: 15_000 })
+      await stop(page)
+      await expect(line(page, 'Stopped.')).toHaveCount(1, { timeout: 15_000 })
+      await expect(pills(page)).toHaveCount(0)
+      expect(log()).toMatch(/ interrupt .* why=stop/)
+      const gone = (): boolean => {
+        try {
+          process.kill(lines()[0].pid, 0)
+          return false
+        } catch {
+          return true
+        }
+      }
+      await expect.poll(gone, { timeout: 5000 }).toBe(true)
+    })
+  })
+
+test('a CLI that cannot end only the step: the message waits, says so, and is read when the step ends', async () => {
+  test.setTimeout(120_000)
+  await main({ FAKE_MOVES: '1', FAKE_LOOKUP_MS: '48000' }, async (c) => {
+    const { page, say, lines, log } = c
+    await buildThenLookup(c)
+    await say('and the date?')
+    await expect(page.locator('.easy-step-waiting:visible')).toContainText(WAITS, { timeout: 45_000 })
+    await expect(page.getByRole('button', { name: 'Answer now' })).toHaveCount(0)
+    await shoot(page, 'waits')
+    await expect(page.locator('.easy-msg:visible', { hasText: 'It is Wednesday' })).toHaveCount(1, { timeout: 30_000 })
+    expect(runs(lines())).toBe(1)
+    expect(log()).not.toMatch(/ interrupt /)
+    await expect(pills(page).first()).toBeVisible()
+    await expect(line(page, PAUSED)).toHaveCount(0)
+  })
+})
+
+test('a shell step that has only just started is asked again before anything is cut', async () => {
+  test.setTimeout(90_000)
+  await main({ FAKE_MOVES: '1', FAKE_REFUSES: '4' }, async ({ page, say, lines, log }) => {
+    await say('BUILD it and test it')
+    await expect(stepNow(page)).toContainText('npm ci', { timeout: 30_000 })
+    await say('fixed?', 'Meta+Enter')
+    await expect(line(page, MOVED)).toHaveCount(1, { timeout: 15_000 })
+    expect(lines().flatMap((l) => (l.move ? [l.moved] : []))).toEqual([false, false, false, false, true])
+    expect(runs(lines())).toBe(1)
+    expect(log()).not.toMatch(/ interrupt /)
+  })
+})
+
+test('a step that waits for the person to approve it is not cut by the 30 s rule', async () => {
+  test.setTimeout(150_000)
+  await main({ FAKE_APPROVAL: '1' }, async ({ page, say, lines, log }) => {
+    await say('LOOKUP with the key')
+    const allow = page.getByRole('button', { name: /^(Allow|Approve)/ }).first()
+    await expect(allow).toBeVisible({ timeout: 30_000 })
+    // The box does not take text in the card's first moments.
+    const box = page.locator('textarea.easy-input:visible').first()
+    await expect(async () => {
+      await box.fill('and the date?')
+      await expect(box).toHaveValue('and the date?', { timeout: 300 })
+    }).toPass({ timeout: 10_000 })
+    await box.press('Enter')
+    await expect(page.locator('.easy-step-waiting:visible')).toContainText('Your message waits', { timeout: 5000 })
+    await page.waitForTimeout(38_000)
+    expect(log()).not.toMatch(/ (interrupt|end-step) /)
+    await shoot(page, 'approval')
+    // Allowed now, it starts now: not cut a second later either.
+    await allow.click()
+    await expect.poll(() => lines().some((l) => l.approved)).toBe(true)
+    await page.waitForTimeout(5000)
+    expect(log()).not.toMatch(/ (interrupt|end-step) /)
+  })
+})
+
+for (const kind of ['shell', 'agent'] as const)
+  test(`live: a question during a step that cannot move leaves the background ${kind} running`, async () => {
+    test.skip(process.env.CLAUDE_LIVE !== '1', 'set CLAUDE_LIVE=1 (spends a few tokens)')
+    test.setTimeout(240_000)
+    await main({ LIVE: '1' }, async ({ page, proj, say, log }) => {
+      const has = (f: string): boolean => existsSync(join(proj, f))
+      writeFileSync(join(proj, 'build.sh'), 'for i in $(seq 1 20); do sleep 5; echo "step $i of 20"; date >> beat.txt; done\necho built > built.txt\n')
+      await say(
+        kind === 'shell'
+          ? 'Do this yourself, no agent: run the Bash command "bash build.sh" with run_in_background true. Then say "started" and stop.'
+          : 'Use the Agent tool with run_in_background true (subagent_type general-purpose) and this prompt: Run exactly "bash build.sh" in the foreground with Bash, timeout 300000, then say finished. Then say "started" and stop.'
+      )
+      await expect.poll(() => has('beat.txt'), { timeout: 90_000 }).toBe(true)
+      // A tool of Superagent's own: it cannot move to the background.
+      await say('Now call the browser_wait_for tool once, with text "NEVER-THERE" and timeoutMs 15000. Nothing else.')
+      await expect(stepNow(page)).toContainText('NEVER-THERE', { timeout: 60_000 })
+      await page.waitForTimeout(2000)
+      await say('Forget that lookup, do not start it again. What is 17 + 25? Just the number.', 'Meta+Enter')
+      await expect(line(page, PAUSED)).toHaveCount(1, { timeout: 15_000 })
+      const answer = page.locator('.easy-msg.easy-assistant:not(.easy-system):visible', { hasText: '42' })
+      await expect(answer.first()).toBeVisible({ timeout: 40_000 })
+      const early = !has('built.txt')
+      await shoot(page, `live-kept-${kind}`)
+      await expect.poll(() => has('built.txt'), { timeout: 150_000 }).toBe(true)
+      // Its end still wakes the Conductor, which says so by itself.
+      const replies = page.locator('.easy-msg.easy-assistant:not(.easy-system):visible')
+      await expect.poll(() => replies.count(), { timeout: 45_000 }).toBeGreaterThan(2)
+      console.log(kind, 'answered before the build ended:', early, log().split('\n').filter((l) => /end-step|background-step|interrupt/.test(l)).join(' | '))
+      console.log(JSON.stringify(await replies.allInnerTexts()))
+      expect(early).toBe(true)
+      expect(log()).toMatch(/end-step .* ended=true/)
+      expect(log()).not.toMatch(/ interrupt /)
+    })
+  })
+
+test('live: Stop ends the background build too', async () => {
+  test.skip(process.env.CLAUDE_LIVE !== '1', 'set CLAUDE_LIVE=1 (spends a few tokens)')
+  test.setTimeout(180_000)
+  await main({ LIVE: '1' }, async ({ page, proj, say }) => {
+    writeFileSync(join(proj, 'build.sh'), 'for i in $(seq 1 120); do sleep 1; date >> beat.txt; done\n')
+    await say('Do this yourself, no agent: run the Bash command "bash build.sh" with run_in_background true, then run "sleep 200" in the foreground with Bash (timeout 300000).')
+    const beat = join(proj, 'beat.txt')
+    await expect.poll(() => existsSync(beat), { timeout: 90_000 }).toBe(true)
+    await expect(stepNow(page)).toContainText('sleep', { timeout: 60_000 })
+    await stop(page)
+    await expect(line(page, 'Stopped.')).toHaveCount(1, { timeout: 15_000 })
+    await page.waitForTimeout(3000)
+    const at = readFileSync(beat, 'utf8').length
+    await page.waitForTimeout(5000)
+    expect(readFileSync(beat, 'utf8').length).toBe(at)
   })
 })
 
