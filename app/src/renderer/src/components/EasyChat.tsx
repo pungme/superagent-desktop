@@ -325,6 +325,14 @@ interface PendingImage {
   url: string // data URL for preview
 }
 
+type PendingFile = { path: string; name: string }
+/** A message with attached files as the chat shows it. */
+const withFileNames = (text: string, files: PendingFile[]): string =>
+  files.length ? `${text}${text ? '\n' : ''}📎 ${files.map((f) => f.name).join(' · ')}` : text
+/** The same for the agent: explicit file references it can read. */
+const withFilePaths = (text: string, files: PendingFile[]): string =>
+  files.length ? `${text}${text ? '\n\n' : ''}Attached files:\n${files.map((f) => f.path).join('\n')}` : text
+
 interface ToolCall {
   id: string
   name: string
@@ -3373,6 +3381,8 @@ export const EasyChat = memo(function EasyChat({
   const interruptedRef = useRef(false)
   /** The run this window interrupted last: nothing it still says is a failure (fromCutRun). */
   const cutIdRef = useRef<string | null>(null)
+  /** An interrupt that carries a message is ending: the chat still counts as working. */
+  const takingOverRef = useRef(false)
   const thinkingIdRef = useRef<string | null>(null)
   // Session to resume so context survives restarts; updated once claude reports it.
   const resumeIdRef = useRef<string | null>(initialSessionId ?? null)
@@ -5372,9 +5382,11 @@ export const EasyChat = memo(function EasyChat({
         }
         // A `result` marks the end of the turn (mid-turn messages steer the same
         // turn, so there's exactly one). Any message sent after this just starts a
-        // fresh turn on its own.
-        setThinking(false)
-        setGenerating(false)
+        // fresh turn on its own. The end of a run cut for a message is not the end of the work.
+        if (!takingOverRef.current) {
+          setThinking(false)
+          setGenerating(false)
+        }
         // NB: we deliberately do NOT clear runningAgents here. A sub-agent the
         // agent spawned can keep running after the turn ends (it will say so),
         // and clearing on turn-end hid that work. Pills clear when their own
@@ -6419,9 +6431,7 @@ export const EasyChat = memo(function EasyChat({
           id: `u-${Date.now()}-${Math.random()}`,
           at: Date.now(),
           role: 'user',
-          text: files.length
-            ? `${text}${text ? '\n' : ''}📎 ${files.map((f) => f.name).join(' · ')}`
-            : text,
+          text: withFileNames(text, files),
           images: images.length ? images.map((im) => im.url) : undefined,
           replyTo: reply ?? undefined
         }
@@ -6437,13 +6447,7 @@ export const EasyChat = memo(function EasyChat({
     // The quote itself is main's job (see replyPrefix in agent.ts), so the phone
     // and this window say the same thing to the agent and both record the same
     // clean text beside it. What travels from here is `reply`, not a prefix.
-    let agentText = text
-    if (files.length > 0) {
-      // Chips travel as explicit file references the agent can read.
-      agentText = `${agentText}${agentText ? '\n\n' : ''}Attached files:\n${files
-        .map((f) => f.path)
-        .join('\n')}`
-    }
+    let agentText = withFilePaths(text, files)
     // Forward every message to Claude the instant you send it — even mid-turn. It
     // reaches Claude's stdin while it's working (verified), but Claude can still
     // deprioritize a bare interjection when it's mid-task. Flag it explicitly so it
@@ -6542,6 +6546,7 @@ export const EasyChat = memo(function EasyChat({
       if (cutId !== null && fromCutRun(cutId, id)) {
         // A second one while this one ends: its message joins, or Stop takes back what waits.
         if (!takingOver) pendingSendsRef.current = []
+        takingOverRef.current = takingOver
         setThinking(takingOver)
         setGenerating(takingOver)
         const how = await window.cove.agentHardInterrupt?.(cutId, takingOver, thenSend, { why })
@@ -6557,8 +6562,12 @@ export const EasyChat = memo(function EasyChat({
       const cutCommand = cutStep && (shellCallsRef.current.get(cutStep.id)?.command ?? `${cutStep.name} ${cutStep.detail}`)
       shellCallsRef.current.clear()
       interruptedRef.current = true
-      setThinking(false)
-      setGenerating(false)
+      // With a message to take over the chat stays at work, or Esc and Stop did nothing until the next
+      // run was up (about 2 s).
+      takingOverRef.current = takingOver
+      setThinking(takingOver)
+      setGenerating(takingOver)
+      setStep(null)
       setRunningAgents([])
       setBgTasks([])
       const how = await window.cove.agentHardInterrupt?.(id, takingOver, thenSend, {
@@ -6568,6 +6577,7 @@ export const EasyChat = memo(function EasyChat({
       if (how?.stopped) pendingSendsRef.current = []
       else if (thenSend && !how?.took) pendingSendsRef.current.push(thenSend)
       const goesOn = takingOver && !how?.stopped
+      takingOverRef.current = false
       agentIdRef.current = null
       setReady(false)
       setRestarting(true)
@@ -9330,8 +9340,9 @@ export const EasyChat = memo(function EasyChat({
                 // this message now, instead of queueing it behind the current step.
                 if ((cmdKey(e) || e.altKey) && (generating || thinking)) {
                   const text = composed(input.trim())
-                  if (text) {
-                    history.record(text)
+                  const [images, files] = [pendingImages, pendingFiles]
+                  if (text || images.length || files.length) {
+                    if (text) history.record(text)
                     setItems((prev) => [
                       ...prev,
                       {
@@ -9340,17 +9351,24 @@ export const EasyChat = memo(function EasyChat({
                           id: `u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
                           at: Date.now(),
                           role: 'user',
-                          text
+                          text: withFileNames(text, files),
+                          images: images.length ? images.map((im) => im.url) : undefined
                         }
                       }
                     ])
                     setInput('')
+                    setPendingImages([])
+                    setPendingFiles([])
                     setPendingAgents([])
+                    const message = {
+                      text: withFilePaths(text, files),
+                      images: images.map(({ mediaType, data }) => ({ mediaType, data }))
+                    }
                     const up = agentIdRef.current
                     if (conductorMain && up && step && mayCutStep(step.name) && cutIdRef.current !== up) {
-                      window.cove.agentSend(up, text, [])
+                      window.cove.agentSend(up, message.text, message.images)
                       void answerNow('cmd-enter')
-                    } else void interruptNow({ text, images: [] }, true, 'cmd-enter')
+                    } else void interruptNow(message, true, 'cmd-enter')
                     return
                   }
                 }

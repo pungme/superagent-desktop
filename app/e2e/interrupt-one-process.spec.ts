@@ -282,6 +282,7 @@ async function live(
     const replies = async (): Promise<string> =>
       (await page.locator('.easy-msg.easy-assistant:not(.easy-system):visible').allInnerTexts()).join('\n').toLowerCase()
     await run({ page, proj, say, replies })
+    if (page.isClosed()) return
     expect((await page.locator('.easy-scroll:visible').first().innerText()).toLowerCase()).not.toMatch(
       /hit an error partway|reconnecting automatically/
     )
@@ -352,3 +353,26 @@ for (const r of REDIRECTS)
       expect(r.wrong(proj)).toBe(false)
     })
   })
+
+// The window goes away while the old run is ending: main starts the next one by itself (2026-12-23, review:
+// the older message went in alone and was done first, 5 of 5).
+test('live: a real Claude does not do replaced work when the window closes during the interrupt', async () => {
+  test.skip(process.env.CLAUDE_LIVE !== '1', 'set CLAUDE_LIVE=1 (spends a few tokens)')
+  test.setTimeout(180_000)
+  await live(async ({ page, proj, say }) => {
+    await say('Publish it: create published.txt with the word live')
+    await page.waitForTimeout(1500)
+    await say('Wait, do not publish it. Create draft.txt with the word draft instead', 'Meta+Enter')
+    await page.waitForTimeout(250)
+    await page.close()
+    const seen = new Set<string>()
+    const until = Date.now() + 75_000
+    // A file made and taken away again was published too.
+    while (Date.now() < until && !(seen.has('draft.txt') && Date.now() > until - 45_000)) {
+      for (const f of readdirSync(proj)) if (f.endsWith('.txt')) seen.add(f)
+      await new Promise((r) => setTimeout(r, 200))
+    }
+    console.log('CLOSED', seen.has('published.txt') ? 'WRONG' : 'ok', JSON.stringify([...seen]))
+    expect([...seen]).toEqual(['draft.txt'])
+  })
+})

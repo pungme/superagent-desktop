@@ -483,6 +483,50 @@ describe.each(['claude', 'codex', 'antigravity'] as const)('%s: an interrupt of 
     expect(state.procs[1].got.join('\n').match(/ONE|TWO|LAST/g)).toEqual(['ONE', 'TWO', 'LAST'])
   })
 
+  it('the window closes while it is interrupted: older message, notice and correction are one message', async () => {
+    const id = await working(window_)
+    state.procs[0].host.event({ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use' }] } })
+    const pic = (data: string): { mediaType: string; data: string } => ({ mediaType: 'image/png', data })
+    sendToAgent(id, 'PUBLISH IT', [pic('AAAA')])
+    sendToAgent(id, 'NEWS', [], { from: 'ios', source: 'superagent' })
+    void state.handlers.get('agent:hard-interrupt')!({}, id, true, { text: 'DO NOT PUBLISH', images: [pic('BBBB')] })
+    const sends: { text: string; images: number }[] = []
+    setResendWithoutWindow(async (chatId, text, images, source, silent) => {
+      sends.push({ text, images: images.length })
+      if (sends.length === 1) return false // refused once: nothing is lost or split
+      return sendToAgent(startAgent(null, { chatId, provider }), text, images, { from: 'ios', source, silent })
+    })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(sends).toHaveLength(2)
+    for (const s of sends) {
+      expect(s.text.match(/DO NOT PUBLISH|PUBLISH IT|NEWS/g)).toEqual(['PUBLISH IT', 'NEWS', 'DO NOT PUBLISH'])
+      expect(s.images).toBe(2)
+    }
+    expect(state.procs[1].got).toHaveLength(1)
+  })
+
+  it('with the window there, a notice between them does not split them either', async () => {
+    const id = await working(window_)
+    state.procs[0].host.event({ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use' }] } })
+    sendToAgent(id, 'PUBLISH IT')
+    sendToAgent(id, 'NEWS', [], { from: 'ios', source: 'superagent' })
+    void state.handlers.get('agent:hard-interrupt')!({}, id, true, { text: 'DO NOT PUBLISH', images: [] })
+    await vi.advanceTimersByTimeAsync(1000)
+    startAgent(window_, opts)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(state.procs[1].got).toHaveLength(1)
+    expect(state.procs[1].got[0].match(/DO NOT PUBLISH|PUBLISH IT|NEWS/g)).toEqual(['PUBLISH IT', 'NEWS', 'DO NOT PUBLISH'])
+  })
+
+  it('a bare /compact still goes in by itself', async () => {
+    const id = await working(null)
+    void hardInterruptAgent(id)
+    for (const t of ['ONE', '/compact', 'TWO']) sendToAgent(id, t, [], { from: 'ios' })
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(state.procs[1].got).toContain('/compact')
+    expect(state.procs[1].got.join('\n').match(/ONE|\/compact|TWO/g)).toEqual(['ONE', '/compact', 'TWO'])
+  })
+
   it('a nudge to go on is not sent again after a redirect; other notices are', async () => {
     const NUDGE = '[Conductor] Yes, continue with the next step.'
     const FACT = '[Conductor] What you waited for happened: the build is out.'

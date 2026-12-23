@@ -48,12 +48,14 @@ export function isSystemNotice(m: { text?: string; source?: string }): boolean {
 
 /**
  * Superagent only telling an agent to go on ("[Conductor] Yes, continue…", a restart's resume). It
- * carries nothing new, so it is pointless once the person has said something else. News for the agent
- * (what it waited for happened) is not one.
+ * carries nothing new, so it is pointless once the person has said something else. Only these wordings
+ * (conductor-keepgoing.ts, conductor-stall.ts, keep-until-done.ts, restart-resume.ts): everything else a
+ * Conductor sends (its check failed, work not finished off, a report asked for, news) must arrive.
  */
+const GO_ON =
+  /^\s*\[Conductor\] (?:Yes, continue\b|Continue (?:with what you said comes next|from where you stopped)\b|Keep going until the task is done\b|If that question is one the task, the code or the docs settle\b)/
 export function isNudge(text: string): boolean {
-  if (RESTART_MARK.test(text)) return true
-  return /^\s*\[Conductor\]/.test(text) && !/^\s*\[Conductor\] What you (?:waited for|were waiting on)/.test(text)
+  return RESTART_MARK.test(text) || GO_ON.test(text)
 }
 
 const num = (s?: string): number | undefined => (s ? Number(s) : undefined)

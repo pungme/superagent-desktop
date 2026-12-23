@@ -1712,8 +1712,11 @@ export function sendToAgent(
     ? 'write-now'
     : decideFold({
         // A choice answer, a silent resend, a Conductor notice and a bare /compact each stand alone.
+        // What waited out an interrupt (announced) goes in as one message, whatever it is: see passOn.
         standalone:
-          !!origin.standalone || !!origin.silent || (origin.source === 'superagent' && !foldNotice) || isBareCompact(text),
+          isBareCompact(text) ||
+          (!origin.announced &&
+            (!!origin.standalone || !!origin.silent || (origin.source === 'superagent' && !foldNotice))),
         turnRunning,
         held: !!held,
         heldForMs: held ? Date.now() - held.firstAt : 0,
@@ -2031,34 +2034,36 @@ function passOn(chatId: string, wait: number): void {
       return
     }
     if (!resendWithoutWindow) return
-    // The first one starts the run (startAgent passes the rest on to it).
-    const [head, ...rest] = waiting
-    // The word about a cut step is part of the message it was cut for, never a turn of its own.
-    const joined = head.note && rest[0] && rest[0].origin.source !== 'superagent' ? rest.shift()! : null
-    const first: NextSend = joined
-      ? { ...joined, part: undefined, text: `${head.text}\n\n${joined.text}`, images: joined.images }
-      : head
+    // All of it is one message: with the older one alone, the agent did what the correction behind it
+    // had just replaced (2026-12-23, 5 of 5). Only a bare /compact goes in by itself.
+    const alone = waiting.findIndex((w) => isBareCompact(w.text))
+    const first = waiting.slice(0, alone < 0 ? undefined : Math.max(alone, 1))
+    const rest = waiting.slice(first.length)
     if (rest.length) forNextRun.set(chatId, rest)
     else forNextRun.delete(chatId)
-    const said = first.part?.text ?? (first.origin.replyTo ? replyPrefix(first.origin.replyTo) : '') + first.text
+    const said = first
+      .map((w) => w.part?.text ?? (w.origin.replyTo ? replyPrefix(w.origin.replyTo) : '') + w.text)
+      .filter(Boolean)
+      .join('\n\n')
+    const source = first.every((w) => w.origin.source === 'superagent') ? 'superagent' : undefined
     startingWith.add(chatId)
-    void resendWithoutWindow(chatId, said, first.images, first.origin.source, true)
+    void resendWithoutWindow(chatId, said, first.flatMap((w) => w.images), source, true)
       .catch(() => false)
       .then((ok) => {
         startingWith.delete(chatId)
         if (ok) return passOn(chatId, 0)
         agentLog('held-not-sent', chatId.slice(0, 8), `chat=${chatId}`)
         // A notice of Superagent's is refused on purpose (the agent waits on the person).
-        if (first.origin.source === 'superagent') passOn(chatId, 0)
-        else keepForNextRun(chatId, [first])
+        if (source) passOn(chatId, 0)
+        else keepForNextRun(chatId, first)
       })
   }, wait)
 }
 
-/** Chats whose next run is being started with the first message that waited: the rest follows it. */
+/** Chats whose next run is being started with what waited: anything left follows it. */
 const startingWith = new Set<string>()
 
-/** Everything that waits for the chat goes to its run, in the order it was sent. */
+/** Everything that waits for the chat goes to its run as one message, in the order it was sent. */
 function handOver(next: AgentSession): void {
   const chatId = next.chatId!
   const waiting = forNextRun.get(chatId) ?? []

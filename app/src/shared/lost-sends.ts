@@ -76,15 +76,17 @@ export function lostSends(items: readonly Keyed[], sent: readonly SentMessage[])
   const msgs = items.map(msgOf)
   const from = msgs.slice(-LOST_LOOK_BACK).find((m) => m?.at)?.at
   if (!from) return []
-  const words = wordsIn(items)
+  let words: string[] | undefined
   const times = new Map<string, number>()
   for (const s of sent) times.set(squash(s.text), (times.get(squash(s.text)) ?? 0) + 1)
   return sent.filter((s) => {
+    // Times first: they settle nearly every message, and reading the whole conversation is slow.
+    if (s.ts < from) return false
+    if (msgs.some((m) => m?.role === 'user' && m.at && Math.abs(m.at - s.ts) < SAME_SEND_MS)) return false
     const key = squash(s.text)
     // A picture with no words cannot be told from one already there; words logged twice were resent.
     if (!key || times.get(key) !== 1) return false
-    if (s.ts < from || NOT_TYPED.test(s.text) || alreadySaid(words, s.text)) return false
-    return !msgs.some((m) => m?.role === 'user' && m.at && Math.abs(m.at - s.ts) < SAME_SEND_MS)
+    return !NOT_TYPED.test(s.text) && !alreadySaid((words ??= wordsIn(items)), s.text)
   })
 }
 

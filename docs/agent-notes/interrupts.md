@@ -21,7 +21,13 @@ interrupt for a lost provider and start the process again, beside the window's n
   message only when neither). It had flushed the correction first and main the older message after it, marked "Answer it too":
   a real Claude then did the replaced work (12 of 12 on two redirects; 0 of 12 with the older first and "A later message may
   replace it"). Never send an older message after a newer one.
-- "[Conductor] … continue" nudges (`isNudge`, shared/system-notice.ts) are dropped on a takeover; other notices go along.
+- **All that waits is one message** (`passOn` without a window, `handOver` with one; only a bare /compact goes alone). With the
+  window closed during the interrupt the older message started the run alone, and a real Claude published what the correction
+  behind it had called off (5 of 5; 0 of 6 since). A notice between the two does not split them either.
+- Only "go on" wordings are nudges (`isNudge`, shared/system-notice.ts; tested on what the real writers write) and dropped on
+  a takeover. A failed check, "not finished off", a report asked for, news: those go along.
+- `takingOverRef` (EasyChat): while an interrupt with a message is ending the chat counts as working, or Esc and Stop did
+  nothing for about 2 s. ⌘↩ sends attached pictures and files too. `e2e/interrupt-stop-and-picture.spec.ts`.
 - A refused message is kept in memory only, and its line says so: it goes in when the agent runs again, not after a quit.
 - **A plain Stop takes back** what the person sent and is still waiting (`takeBackSends`), also from the phone or the dot during
   a takeover (`stopped: true` tells the window to drop its own) and between two runs. Superagent's notices always go on.

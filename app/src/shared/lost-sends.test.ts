@@ -110,3 +110,18 @@ describe('a message lost before that was so', () => {
     expect((putBack(items, f, before, after)![5].msg as { text: string }).text).toBe('look\n📎 one.pdf · two.mov')
   })
 })
+
+it('the conversation is read only for a message its time leaves in doubt', () => {
+  let reads = 0
+  const counted = (id: string, at: number): Keyed => ({
+    kind: 'msg',
+    msg: { id, role: 'user', at, get text() { reads++; return `words of ${id}` } }
+  })
+  const items = [counted('a', T), counted('b', T + 600_000)]
+  const settled = [sent(1, T - 5_000, 'from before'), sent(2, T + 40, 'words of a'), sent(3, T + 600_040, 'other words')]
+  expect(lostSends(items, settled)).toEqual([])
+  expect(reads).toBe(0)
+  const lost = sent(4, T + 300_000, 'gone')
+  expect(lostSends(items, [...settled, lost])).toEqual([lost])
+  expect(reads).toBeGreaterThan(0)
+})
