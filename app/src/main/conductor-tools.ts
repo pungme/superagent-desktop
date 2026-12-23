@@ -694,6 +694,25 @@ function seenOf(chatId: string): number | null {
   }
 }
 
+/**
+ * A review the person can ask to have quicker (shared/quick-review.ts): an agent started as a reviewer.
+ * Never the check before landing (`reviewOf`, conductor_review): that one always runs in full.
+ */
+export function canGoQuick(r: Pick<SessionRow, 'chatId' | 'reviewOf' | 'title'>): boolean {
+  return !r.reviewOf && (kvGet(REVIEW_ROLE_KEY + r.chatId) === '1' || titledReviewer(r.title))
+}
+
+/** The note a message that asks for a quick review carries to Main; null for every other message. */
+function quickNoteFor(workspaceId: string, message: string): string | null {
+  try {
+    const running = listSessions(getDb(), workspaceId).filter((r) => canGoQuick(r) && activeNow(r.chatId))
+    if (!asksQuickReview(message, running.length > 0)) return null
+    return quickReviewNote(running.map((r) => `${r.ticket != null ? ticketLabel(r.ticket) : ''} ${r.title || ''}`.trim()))
+  } catch {
+    return null // a help, never a blocker
+  }
+}
+
 /** The person's own messages in Main's chat, newest last (never a [Superagent] / [Conductor] notice). */
 function personMessages(mainChatId: string): { text: string; ts: number }[] {
   const out: { text: string; ts: number }[] = []
@@ -2212,6 +2231,10 @@ export async function startReview(
 
 /** kv: this agent was started on the check model (shared/spawn-model.ts) and may be lifted back. */
 const CHECK_MODEL_KEY = 'conductor.checkModel:'
+/** kv: this agent was started with the reviewer role (its title need not say so). */
+const REVIEW_ROLE_KEY = 'conductor.reviewRole:'
+/** When a review agent was switched to quick: a second stop would cut the quick review itself. */
+const wentQuick = new Map<string, number>()
 
 /**
  * The Conductor is on Auto (its own Model menu, or the app default): the new agent gets the model that
@@ -5240,6 +5263,8 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
   }
   const esc = escalationIn(message)
   if (esc) extra.push(ESCALATION_NOTE(esc))
+  const quick = quickNoteFor(info.workspaceId, message)
+  if (quick) extra.push(quick)
   const rel = releaseOrderIn(message)
   if (rel) extra.push(releaseOrderNote(rel))
   if (mainOrderOpen(message, personLines.get(chatId) ?? [], Date.now())) extra.push(MAIN_ORDER_NOTE)
@@ -5821,6 +5846,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       const job = { role, title: getChat(chatId)?.title ?? title ?? '', brief: rawTask0 }
       if (!pickAutoModel(chatId, c.chatId, { ...job, difficulty })) pickSpawnModel(chatId, job)
       const ticket = connectChat(getDb(), c.workspaceId, chatId)
+      if (role === 'reviewer') kvSet(REVIEW_ROLE_KEY + chatId, '1')
       if (keep_going_until_done) setKeepUntilDone(getDb(), chatId, true)
       if (judged_tests?.length) nameJudged(chatId, judged_tests)
       queueHidden(chatId, guarded.hidden)
@@ -5883,7 +5909,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           chatId
         )
       return said(
-        `Started ${spawnName || 'a session'} (id ${chatId})${picturesNote(sent)}. Its agent is on it.${piledLine}`,
+        `Started ${spawnName || 'a session'} (id ${chatId})${picturesNote(sent)}. Its agent is on it.${role === 'reviewer' ? FULL_REVIEW_HINT : ''}${piledLine}`,
         false,
         chatId
       )
@@ -6274,6 +6300,44 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       if (t == null) return said('That chat is not in this project, or cannot be connected.', true)
       refresh()
       return said(`Connected as ${ticketLabel(t)}.`, false, chatId)
+    }
+  )
+
+  server.registerTool(
+    'conductor_quick_review',
+    {
+      description:
+        "Switch a RUNNING review agent to a quick review: its current command is stopped and it reports from reading the diff alone. Only when the person asked in their latest message for the review to go quicker (refused otherwise). Never for the check before landing (conductor_review), which always runs in full.",
+      inputSchema: { ...sessionRef }
+    },
+    async ({ ticket, key, chatId }) => {
+      const s = find({ ticket, key, chatId })
+      if (!s) return notFound()
+      const name = nameOf(s) || s.title
+      const last = personMessages(now().chatId).pop()
+      if (!last || Date.now() - last.ts > 30 * 60_000 || !asksQuickReview(last.text, true))
+        return said(
+          'Not switched: the person\'s latest message does not ask for a quicker review. If you think they meant it, ask them once with an ask block whose first option is "Quick review".',
+          true,
+          s.chatId
+        )
+      if (s.reviewOf)
+        return said(
+          `Not switched: ${name} is the full check before landing, and that one always runs in full. Tell the person so in one line; you may read the diff yourself meanwhile and tell them what you see.`,
+          true,
+          s.chatId
+        )
+      if (!canGoQuick(s)) return said(`Not switched: ${name} is not a review.`, true, s.chatId)
+      if (!activeNow(s.chatId))
+        return said(`Not switched: ${name} is not working now. Read its report (conductor_inspect_session).`, true, s.chatId)
+      if (Date.now() - (wentQuick.get(s.chatId) ?? 0) < 10 * 60_000) return said(`${name} is already finishing as a quick review. Nothing was stopped.`, false, s.chatId)
+      wentQuick.set(s.chatId, Date.now())
+      const { stopFromDot } = await import('./companion/rpc')
+      await stopFromDot(s.chatId)
+      const sent = await deliverRouted(s.chatId, QUICK_SWITCH_TEXT)
+      if (!sent.ok) return said(`${name} was stopped, but the message to finish quickly was not sent: ${sent.error}. Send it again with conductor_send_to_session.`, true, s.chatId)
+      cue(ws, s.chatId, 'send')
+      return said(`${name} now finishes as a quick review: its running command was stopped and it reports from reading. Tell the person in one line.`, false, s.chatId)
     }
   )
 
@@ -7442,6 +7506,7 @@ import { jobFollowUps, staleTitleLines, taskKey, TASK_FOLLOWUPS_KEY, TITLE_ACK_K
 import { TITLE_BY_KEY } from '../shared/agent-title'
 import { onMain, releaseState, urlState } from './conductor-checks'
 import { ROLES, ROLE_HELP, withRole } from '../shared/conductor-roles'
+import { asksQuickReview, FULL_REVIEW_HINT, QUICK_SWITCH_TEXT, quickReviewNote } from '../shared/quick-review'
 import { conciseNote, isAgentEvent, relayOnlyNote, settleFirstNote, STATUS_NOTE, finishGateNote, repeatNote, repeatedAsk, statusQuestionIn, type PersonLine } from '../shared/boss-gate'
 
 export interface ConductorState {
