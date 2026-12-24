@@ -205,8 +205,10 @@ export function startCompanion(): void {
       if (!isSystemNotice(event.data)) pushDigest.answered(event.chatId)
     }
     for (const c of conns.values())
-      if (c.authenticated && c.subs.has(event.chatId) && !c.replaying(event.chatId))
-        c.send({ t: 'event', event })
+      if (c.authenticated && c.subs.has(event.chatId)) {
+        if (c.replaying(event.chatId)) c.heldBack(event)
+        else c.send({ t: 'event', event })
+      }
     // A chat's first event makes it "live"/renames it — keep the list fresh.
     if (event.data.kind === 'session' || event.data.kind === 'turn_end') schedulePushChats()
     if (event.data.kind === 'turn_end') void nameIfNeeded(event.chatId)

@@ -22,7 +22,13 @@ export const PACE = {
   /** Ask the relay where it is after this many frames, so a long run never waits for the answer. */
   pingEvery: 30,
   /** No answer to a ping in this long: it may have been thrown away itself, so ask again. */
-  pingAgainMs: 3000
+  pingAgainMs: 3000,
+  /**
+   * A ping this old was thrown away: answers come in order, and a link that says nothing for a
+   * minute is dropped (relay-client.ts). Never sooner: the answers of a long stall still come, and
+   * would be taken for those of newer pings, letting more out than the relay takes.
+   */
+  pingLostMs: 90_000
 }
 
 /** One frame over this never fits the relay's allowance. */
@@ -52,7 +58,7 @@ export class RelayPacer {
   private ackFrames = 0
   private ackBytes = 0
   /** What had been written at each ping not answered yet, oldest first. */
-  private pings: { frames: number; bytes: number }[] = []
+  private pings: { frames: number; bytes: number; at: number }[] = []
   private pingedAt = 0
 
   constructor(
@@ -92,8 +98,8 @@ export class RelayPacer {
     this.bytes -= PING.length
     this.sentFrames += 1
     this.sentBytes += PING.length
-    this.pings.push({ frames: this.sentFrames, bytes: this.sentBytes })
     this.pingedAt = this.now()
+    this.pings.push({ frames: this.sentFrames, bytes: this.sentBytes, at: this.pingedAt })
     this.write(PING)
   }
 
@@ -162,9 +168,9 @@ export class RelayPacer {
       // A frame bigger than the whole allowance goes alone.
       (flying > 0 && flying + size > PACE.bytesInFlight)
     if (tooMuch) {
-      const silent = this.now() - this.pingedAt
-      if (this.pings.length && silent >= PACE.pingAgainMs) this.pings = []
-      if (this.askedFrames < this.sentFrames) this.ping()
+      const now = this.now()
+      while (this.pings.length && now - this.pings[0].at > PACE.pingLostMs) this.pings.shift()
+      if (this.askedFrames < this.sentFrames || now - this.pingedAt >= PACE.pingAgainMs) this.ping()
       return Math.max(1, PACE.pingAgainMs - (this.now() - this.pingedAt))
     }
     const need = Math.min(size, PACE.byteBurst)

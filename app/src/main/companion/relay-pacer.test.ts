@@ -118,8 +118,34 @@ describe('what the Mac sends the relay', () => {
     await vi.advanceTimersByTimeAsync(10_000)
     expect(got.length).toBeLessThanOrEqual(PACE.framesInFlight)
     answer = true
-    await vi.advanceTimersByTimeAsync(10_000)
+    // Slowly at first: which ping an answer belongs to is only sure once the lost ones are given up.
+    await vi.advanceTimersByTimeAsync(PACE.pingLostMs)
     expect(got).toHaveLength(300)
+  })
+
+  it('long stalls again and again: late answers are not taken for newer ones', async () => {
+    const runs: { seed: number; lost: number; got: number }[] = []
+    for (let seed = 1; seed <= 40; seed++) {
+      let x = seed * 7919
+      const rnd = (): number => (x = (x * 48271) % 2147483647) / 2147483647
+      const relay = new Allowance()
+      let [up, down, upAt, downAt] = [0, 0, 0, 0]
+      const pacer: RelayPacer = new RelayPacer((text) => {
+        if (rnd() < 0.01) up = Date.now() + 3000 + rnd() * 17_000
+        upAt = Math.max(upAt, up, Date.now() + 40)
+        setTimeout(() => {
+          if (!relay.take(text) || !text.includes('"ping"')) return
+          if (rnd() < 0.01) down = Date.now() + 3000 + rnd() * 17_000
+          downAt = Math.max(downAt, down, Date.now() + 40)
+          setTimeout(() => pacer.pong(), downAt - Date.now())
+        }, upAt - Date.now())
+      })
+      for (let i = 0; i < 1200; i++) pacer.send('c1', `event ${i}`)
+      await vi.advanceTimersByTimeAsync(600_000)
+      if (relay.lost || relay.got.length !== 1200)
+        runs.push({ seed, lost: relay.lost, got: relay.got.length })
+    }
+    expect(runs).toEqual([])
   })
 
   it('a light talk goes out at once, with nothing added', async () => {

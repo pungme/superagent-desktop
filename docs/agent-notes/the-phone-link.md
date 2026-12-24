@@ -17,6 +17,10 @@
   goes through it, so never `ws.send` past it. A catch-up hands over events only while fewer than 20 wait, so an answer
   is not stuck behind it. Price: 600 events take about 6 s. Faster needs several events in one frame, which the phone
   must learn first (a hello cap). Tests: `relay-pacer.test.ts`, `relay-catch-up.test.ts` (no relay repo needed).
+  Streaming text goes out joined, a chat's every 100 ms and all chats and phones together at most 30 frames a second
+  (one frame per piece starved a catch-up beside it); it waits rather than being dropped, goes out before the next
+  live event, and is held while its own chat is caught up. Never clear the pacer's unanswered pings: after long
+  stalls their late answers were taken for newer ones, and the relay got too much.
 - One device row whose key will not open no longer blocks every phone (`allDeviceKeys` skips it), and
   a throw while handling a frame closes that connection instead of leaving the phone waiting.
 - `<userData>/companion.log`: relay up/down and why, wake/unlock redials, phones attached, welcomed,

@@ -8,7 +8,7 @@ import type { ServerFrame, WireEvent } from '../../shared/companion-protocol'
  * superagent-relay does (100 messages a second, 200 at once, 2 MB a second) and throws away the
  * rest without a word. The relay repository is not needed.
  */
-const h = vi.hoisted(() => ({ log: [] as unknown[], keys: null as unknown }))
+const h = vi.hoisted(() => ({ log: [] as unknown[], keys: null as unknown, reads: 0 }))
 vi.mock('electron', () => ({
   app: { getVersion: () => '9.9.9', getPath: () => '/tmp/superagent-catch-up' },
   powerMonitor: { on: () => undefined }
@@ -24,6 +24,7 @@ vi.mock('./devices', () => ({
 }))
 vi.mock('./log', () => ({
   eventsAfter: (_: string, after: number) => {
+    h.reads++
     const rest = (h.log as WireEvent[]).filter((e) => e.seq > after)
     return { events: rest.slice(0, 500), hasMore: rest.length > 500 }
   },
@@ -53,7 +54,7 @@ vi.mock('../remote-control', () => ({
 
 import { aadFor, deriveKeys, Opener, Sealer } from './crypto'
 import { RelayClient } from './relay-client'
-import { ClientConn } from './session'
+import { ClientConn, replayDelay } from './session'
 
 const M = 'ab'.repeat(32)
 const keys = deriveKeys(Buffer.alloc(32, 7), M)
@@ -180,3 +181,104 @@ it('a phone sent away hears its goodbye; one that was removed hears nothing that
   expect(await goodbye(true)).toBe(true)
   expect(await goodbye(false)).toBe(false)
 }, 20_000)
+
+/** A fresh connection on both ends, welcomed, once what the relay allows has come back. */
+async function again(): Promise<void> {
+  conn.close()
+  await new Promise((r) => setTimeout(r, 1500))
+  phone.got.length = 0
+  lost = 0
+  conn = new ClientConn(
+    'c1',
+    relay,
+    () => undefined,
+    () => undefined
+  )
+  phone.sealer = new Sealer(keys.p2m, aadFor(M, 'p2m'))
+  phone.opener = new Opener(keys.m2p, aadFor(M, 'm2p'))
+  say({ t: 'hello', v: 1, device: 'iphone', token: 't', app: 'ios/1', caps: [] })
+  await vi.waitFor(() => expect(phone.got.some((f) => f.t === 'welcome')).toBe(true))
+}
+const textOf = (chatId: string, from = 0): string =>
+  phone.got
+    .slice(from)
+    .flatMap((f) => (f.t === 'delta' && f.chatId === chatId ? [f.text] : []))
+    .join('')
+
+it('a catch-up completes while text streams, here and in another chat, and no letter is lost', async () => {
+  await again()
+  h.log = Array.from({ length: 400 }, (_, i) => event(i + 1))
+  let n = 0
+  const said = { c: '', other: '' }
+  const stream = setInterval(() => {
+    for (let i = 0; i < 3; i++)
+      for (const chatId of ['c', 'other'] as const) {
+        const text = `${n++} `
+        said[chatId] += text
+        conn.send({ t: 'delta', chatId, text })
+      }
+  }, 50) // 120 pieces a second
+  await new Promise((r) => setTimeout(r, 500))
+  const before = textOf('c')
+  say({ t: 'subscribe', chatId: 'c', afterSeq: 0 })
+  await vi.waitFor(() => expect(phone.got.some((f) => f.t === 'draft')).toBe(true), {
+    timeout: 9000,
+    interval: 50
+  })
+  // The other chat went on arriving meanwhile, several times a second.
+  expect(phone.got.filter((f) => f.t === 'delta' && f.chatId === 'other').length).toBeGreaterThan(
+    20
+  )
+  clearInterval(stream)
+  await new Promise((r) => setTimeout(r, 500))
+  expect(phone.got.filter((f) => f.t === 'event')).toHaveLength(400)
+  expect(lost).toBe(0)
+  expect(textOf('other')).toBe(said.other)
+  // The caught-up chat's text came after its older messages, which would have wiped it.
+  const last = phone.got.findLastIndex((f) => f.t === 'event')
+  expect(before + textOf('c', last)).toBe(said.c)
+}, 20_000)
+
+it('text goes out before the event that follows it, and the first of it at once', async () => {
+  await again()
+  const t0 = Date.now()
+  conn.send({ t: 'delta', chatId: 'live', text: 'Hel' })
+  await vi.waitFor(() => expect(textOf('live')).toBe('Hel'), { interval: 2 })
+  expect(Date.now() - t0).toBeLessThan(80)
+  conn.send({ t: 'delta', chatId: 'live', text: 'lo ' })
+  conn.send({ t: 'delta', chatId: 'live', text: 'there' })
+  conn.send({ t: 'event', event: { ...event(1), chatId: 'live' } })
+  await new Promise((r) => setTimeout(r, 300))
+  expect(
+    phone.got.filter((f) => f.t !== 'welcome').map((f) => (f.t === 'delta' ? f.text : f.t))
+  ).toEqual(['Hel', 'lo there', 'event'])
+})
+
+it('a message finished during the catch-up is not followed by the text it was typed from', async () => {
+  await again()
+  h.log = Array.from({ length: 300 }, (_, i) => event(i + 1))
+  say({ t: 'subscribe', chatId: 'c', afterSeq: 0 })
+  await vi.waitFor(() => expect(conn.replaying('c')).toBe(true))
+  conn.send({ t: 'delta', chatId: 'c', text: 'half a mess' })
+  // As index.ts does with an event of a chat still being caught up.
+  h.log.push(event(301))
+  conn.heldBack(event(301))
+  conn.send({ t: 'delta', chatId: 'c', text: 'the next one' })
+  await vi.waitFor(() => expect(phone.got.some((f) => f.t === 'draft')).toBe(true), 8000)
+  await new Promise((r) => setTimeout(r, 300))
+  expect(phone.got.filter((f) => f.t === 'event')).toHaveLength(301)
+  expect(textOf('c')).toBe('the next one')
+}, 15_000)
+
+it('a phone that keeps asking for one catch-up is answered less and less often', async () => {
+  expect([1, 3, 4, 5, 8, 9, 300].map(replayDelay)).toEqual([
+    0, 0, 1000, 2000, 15_000, 15_000, 15_000
+  ])
+  await again()
+  h.log = [event(1)]
+  h.reads = 0
+  for (let i = 0; i < 100; i++) say({ t: 'subscribe', chatId: 'asked', afterSeq: 0 })
+  await new Promise((r) => setTimeout(r, 1500))
+  // Each answer reads the log: the first three, then none for a while.
+  expect(h.reads).toBe(3)
+})
