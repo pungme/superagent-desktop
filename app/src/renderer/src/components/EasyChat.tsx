@@ -55,6 +55,7 @@ import { promptLink } from '../../../shared/prompt-link'
 import { chatNow, liveLine, stepLine, type LiveEntry } from '../../../shared/chat-now'
 import { AUTO_MAX_ROUNDS, AUTO_PROMPT, autoNext, saidDone } from '../../../shared/auto-mode'
 import { ConductorEscalations } from './ConductorEscalations'
+import { CleanupCard } from './CleanupCard'
 import { ConductorIconOffer } from './ConductorIconOffer'
 import { CommandPreview } from './ApprovalAsk'
 import { PermissionButtons } from './PermissionButtons'
@@ -9154,6 +9155,7 @@ export const EasyChat = memo(function EasyChat({
       {/* Main: the agents' permission requests sit right above the message box, in the layout,
           so the conversation gives up the room and nothing covers its last message. */}
       <ConductorEscalations workspaceId={workspaceId} chatId={chatId} active={focused} />
+      <CleanupCard active={focused} />
       <ConductorIconOffer workspaceId={workspaceId} active={conductorMain} />
       <div className="easy-input-row">
         {mentionMatches.length > 0 && (

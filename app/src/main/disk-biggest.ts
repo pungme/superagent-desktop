@@ -1,6 +1,7 @@
 import { execFile } from 'child_process'
 import { app, ipcMain } from 'electron'
-import { existsSync, realpathSync } from 'fs'
+import { existsSync, lstatSync, readdirSync, realpathSync } from 'fs'
+import { rm } from 'fs/promises'
 import { homedir, tmpdir } from 'os'
 import { join, sep } from 'path'
 import { TRIM_KEEP_WORDS } from '../shared/sim-trim'
@@ -11,7 +12,9 @@ import {
   cacheRoots,
   cachesIn,
   emptyCache,
+  openUnder,
   parseDu,
+  provable,
   refusalText,
   taggedIn,
   type BigCache
@@ -205,6 +208,34 @@ export async function refreshBiggest(now = false): Promise<Biggest | null> {
   return (await measuring) ?? known
 }
 
+/** Drops what is gone from the list the window shows. */
+function forget(id: string, known: Biggest): void {
+  const now = lastBiggest() ?? known
+  keep({
+    ...now,
+    items: now.items.filter((i) => i.id !== id),
+    caches: now.caches.filter((x) => x.id !== id)
+  })
+}
+
+/** For the clean-up agent: one of the caches that are certain to come back by themselves, and nothing else. */
+export async function clearProvable(id: string): Promise<{ freed: number } | { refused: string }> {
+  const home = cleanHome()
+  const known = lastBiggest()
+  const c = known?.caches.find((x) => x.id === id)
+  if (!home || !known || !c) return { refused: 'no longer on the list' }
+  if (!provable({ ...c, touchedAt: recentTouch(c.path, 3, 4000) }, home, Date.now()))
+    return { refused: 'only the person may decide this one' }
+  if (!cacheRoots(home).includes(c.root) && (await tracked(c.path))) return { refused: 'git keeps files in it' }
+  const refused = cacheRefusal(c, home, await openFiles(), Date.now())
+  if (refused) return { refused: refusalText(refused, c.title) }
+  await emptyCache(c.path)
+  const freed = Math.max(0, c.bytes - ((await du(c.path, 0)).get(c.path) ?? 0))
+  kvSet('disk.totalFreed', String(Number(kvGet('disk.totalFreed') ?? 0) + freed))
+  forget(id, known)
+  return { freed }
+}
+
 /** The person's click on Delete. The id must be one the last look found; everything else is judged afresh. */
 export async function deleteBigCache(id: unknown): Promise<{ ok: boolean; freed: number; text: string }> {
   const home = cleanHome()
@@ -225,13 +256,58 @@ export async function deleteBigCache(id: unknown): Promise<{ ok: boolean; freed:
     kvSet('disk.totalFreed', String(Number(kvGet('disk.totalFreed') ?? 0) + freed))
     healthLog(`cache deleted by the person: ${c.title} ${Math.round(freed / 1e6)} MB`)
   }
-  const now = lastBiggest() ?? known
-  keep({
-    ...now,
-    items: now.items.filter((i) => i.id !== c.id),
-    caches: now.caches.filter((x) => x.id !== c.id)
-  })
+  forget(c.id, known)
   return { ok: true, freed, text: refused ? refusalText(refused, c.title) : `Deleted ${c.title}: ${sizeText(freed)} freed.` }
+}
+
+// --- Old "iOS DeviceSupport" folders: one per iOS version of a phone that was plugged in ---------------
+
+export interface OldSupport {
+  id: string
+  path: string
+  name: string
+  bytes: number
+  touchedAt: number
+}
+const SUPPORT_OLD_MS = 30 * 24 * 3_600_000
+
+function supportIn(home: string, now: number): Omit<OldSupport, 'bytes'>[] {
+  const dir = join(home, 'Library', 'Developer', 'Xcode', 'iOS DeviceSupport')
+  let names: string[]
+  try {
+    if (realpathSync(dir) !== join(realpathSync(home), 'Library', 'Developer', 'Xcode', 'iOS DeviceSupport')) return []
+    names = readdirSync(dir)
+  } catch {
+    return []
+  }
+  return names.flatMap((name) => {
+    const path = join(dir, name)
+    // "iPhone18,1 27.1 (24B75)": anything else in there is not one of these.
+    if (!/\d+\.\d+(\.\d+)? \(\w+\)/.test(name)) return []
+    const st = lstatSync(path, { throwIfNoEntry: false })
+    if (!st?.isDirectory()) return []
+    const touchedAt = Math.max(st.mtimeMs, recentTouch(path, 2, 1000))
+    return now - touchedAt > SUPPORT_OLD_MS ? [{ id: cacheId(path), path, name, touchedAt }] : []
+  })
+}
+
+/** Those not touched for a month. Read-only; the person decides about them. */
+export async function oldSupport(now = Date.now()): Promise<OldSupport[]> {
+  const home = cleanHome()
+  if (!home) return []
+  const out: OldSupport[] = []
+  for (const s of supportIn(home, now)) out.push({ ...s, bytes: (await du(s.path, 0)).get(s.path) ?? 0 })
+  return out
+}
+
+/** The person ticked it. Judged again: still one of the old ones, and nothing has a file open in it. */
+export async function deleteSupport(id: string): Promise<{ freed: number } | { refused: string }> {
+  const s = (await oldSupport()).find((x) => x.id === id)
+  if (!s) return { refused: 'it was used again or is gone' }
+  const lsof = await openFiles()
+  if (!lsof || openUnder(s.path, lsof).length) return { refused: 'something is using it' }
+  await rm(s.path, { recursive: true, force: true })
+  return { freed: s.bytes }
 }
 
 export function registerDiskBiggestIpc(): void {

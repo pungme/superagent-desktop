@@ -334,6 +334,7 @@ import type { PairPayload, WireLoop } from '../shared/companion-protocol'
 export type ChatLoop = WireLoop
 import type { AgentProvider } from '../shared/agent-provider'
 import type { SimRow } from '../shared/sim-cleanup'
+import type { CleanupAnswer, CleanupView } from '../shared/cleanup-agent'
 import type { BigItem } from '../shared/big-items'
 
 /** What Settings → Simulators shows. */
@@ -1356,6 +1357,11 @@ export interface CoveApi {
   onDiskBiggest: (cb: (b: { at: number; items: BigItem[] }) => void) => () => void
   /** Delete one of the caches on that list: the person's own click, nothing else calls it. */
   diskDeleteCache: (id: string) => Promise<{ ok: boolean; freed: number; text: string }>
+  /** The clean-up agent (Settings → Advanced): its mode, and the card it has up. */
+  cleanupState: () => Promise<CleanupView>
+  cleanupSetMode: (mode: 'auto' | 'ask' | 'off') => Promise<CleanupView>
+  cleanupAnswer: (a: CleanupAnswer) => Promise<{ text: string }>
+  onCleanup: (cb: (v: CleanupView) => void) => () => void
   onDiskSwept: (
     cb: (note: { at: number; bytes: number; items: number; why: string }) => void
   ) => () => void
@@ -2761,6 +2767,14 @@ const cove: CoveApi = {
     const h = (_e: Electron.IpcRendererEvent, b: { at: number; items: BigItem[] }): void => cb(b)
     ipcRenderer.on('disk:biggest', h)
     return () => ipcRenderer.removeListener('disk:biggest', h)
+  },
+  cleanupState: () => ipcRenderer.invoke('cleanup:state'),
+  cleanupSetMode: (mode) => ipcRenderer.invoke('cleanup:set-mode', mode),
+  cleanupAnswer: (a) => ipcRenderer.invoke('cleanup:answer', a),
+  onCleanup: (cb) => {
+    const h = (_e: Electron.IpcRendererEvent, v: CleanupView): void => cb(v)
+    ipcRenderer.on('cleanup:changed', h)
+    return () => ipcRenderer.removeListener('cleanup:changed', h)
   },
   onDiskSwept: (cb) => {
     const h = (_e: unknown, note: Parameters<typeof cb>[0]): void => cb(note)

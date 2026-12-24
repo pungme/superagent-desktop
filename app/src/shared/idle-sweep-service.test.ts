@@ -24,6 +24,7 @@ function due(o: {
   owner?: string
   working?: boolean
   busy?: string[]
+  midTurn?: string[]
   ours?: number[]
   conns?: Connection[] | null
   pressure?: boolean
@@ -43,6 +44,7 @@ function due(o: {
     listeners: new Map([[40, [4400]], [51, [8591]]]),
     cwdOf: () => (o.cwd === undefined ? SCRATCH : o.cwd),
     busyFolders: o.busy ?? [],
+    workingFolders: o.midTurn,
     pressure: o.pressure ?? false,
     selfPid: 2,
     ownerWorking: () => o.working ?? false,
@@ -67,6 +69,17 @@ describe('service emulators', () => {
     expect(classify(JAVA)).toBe('emulator')
     expect(isTestApp(JAVA)).toBe(true) // goes at its agent's turn end, as a dev server does
     expect(processName(JAVA)).toBe('Firestore emulator')
+  })
+
+  it("a Conductor's open but idle chat in the project folder does not keep it for ever; a working one does", () => {
+    const main = ['/Users/me/crew', '/Users/me/crew/.worktrees/wt-1']
+    expect(due({ busy: main, midTurn: [] })).toEqual([40, 51])
+    expect(due({ busy: main, midTurn: ['/Users/me/crew'] })).toEqual([])
+    expect(due({ busy: main, midTurn: ['/Users/me/crew/.worktrees/wt-1'] })).toEqual([40, 51])
+    expect(due({ busy: main })).toEqual([]) // not known who works: kept
+    // An agent whose own folder it is keeps it, working or not.
+    for (const b of [SCRATCH, `${SCRATCH}/sub`, '/Users/me/crew/.superagent'])
+      expect(due({ busy: [b], midTurn: [] }), b).toEqual([])
   })
 
   it("an unused one in an agent's folder goes with what it started, after 30 quiet minutes", () => {

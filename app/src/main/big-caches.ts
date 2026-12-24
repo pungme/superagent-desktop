@@ -186,6 +186,23 @@ export function cacheRefusal(
   return null
 }
 
+/** Package managers' own download caches: each fetches again what is missing, by itself, on its next run. */
+const REFETCHED = ['.npm/_cacache', '.cache/pip', 'Library/Caches/pip', 'Library/Caches/org.swift.swiftpm', 'Library/Caches/Homebrew', 'Library/Caches/go-build', '.cache/uv', 'Library/Caches/CocoaPods', 'Library/Caches/Yarn']
+/** Not used for a day: nobody is in the middle of something with it. */
+export const PROVABLE_IDLE_MS = 24 * 3_600_000
+
+/**
+ * May the clean-up agent clear it without asking? Only what is certain to come back by itself: a package
+ * manager's download cache, or a folder marked as a cache in a place only agents work in. Any other app's cache,
+ * however clearly a cache, is the person's to decide. The caller still asks `cacheRefusal` right before.
+ */
+export function provable(c: Pick<BigCache, 'path' | 'root' | 'touchedAt'>, home: string, now: number): boolean {
+  if (now - c.touchedAt < PROVABLE_IDLE_MS) return false
+  if (REFETCHED.some((r) => c.path === join(home, r))) return true
+  if (cacheRoots(home).includes(c.root)) return false
+  return isTagged(c.path) && /^\.(?:worktrees|superagent)$/.test(relative(c.root, c.path).split(sep)[0])
+}
+
 export function refusalText(r: CacheRefusal, title: string): string {
   switch (r.why) {
     case 'gone':

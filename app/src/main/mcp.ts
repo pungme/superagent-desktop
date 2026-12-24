@@ -13,6 +13,7 @@ import {
 } from './contacts'
 import { fieldKey, isDue, sortContacts, toStatus, ymd, type Contact } from '../shared/contacts'
 import { chatToken, chatTokenValid } from './mcp-token'
+import { CLEANUP_WS, cleanupServer } from './cleanup-tools'
 import { COMPUTER_TOOL_NAMES, registerComputerTools } from './computer-tools'
 import { registerMailTools } from './mail-tools'
 import { registerCloudTools } from './cloud-tools'
@@ -2461,6 +2462,24 @@ export function startMcpServer(): Promise<{ url: string }> {
       if (!ws) {
         res.writeHead(400, { 'Content-Type': 'application/json' })
         res.end(JSON.stringify({ error: 'missing ws param' }))
+        return
+      }
+      // The clean-up agent: its own five tools and none of the others, only while a run is open, and only with
+      // the address made for it (also in a test run).
+      if (ws === CLEANUP_WS) {
+        const server = chatTokenValid(params.get('k'), ws, chatId ?? '') ? cleanupServer() : null
+        if (!server) {
+          res.writeHead(403, { 'Content-Type': 'application/json' })
+          res.end(JSON.stringify({ error: 'no clean-up is running' }))
+          return
+        }
+        const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined })
+        res.on('close', () => {
+          transport.close()
+          server.close()
+        })
+        await server.connect(transport)
+        await transport.handleRequest(req, res, await readJsonBody(req))
         return
       }
       // Each chat drives its OWN browser view (workspace::chat), so two chats in

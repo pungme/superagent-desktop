@@ -636,6 +636,11 @@ export function registerDiskSweepIpc(): void {
   })
   if (inert()) return
   // Let startup settle before the first look.
-  setTimeout(() => void tick(), 5 * 60_000).unref()
-  setInterval(() => void tick(), CHECK_MS).unref()
+  // The rules first, then a look at whether the clean-up agent has a reason to run (cleanup-agent.ts).
+  const round = (): void =>
+    void tick()
+      .then(async () => (await import('./cleanup-agent')).considerCleanupAgent())
+      .catch(() => undefined)
+  setTimeout(round, 5 * 60_000).unref()
+  setInterval(round, CHECK_MS).unref()
 }

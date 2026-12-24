@@ -26,7 +26,7 @@ import { backgroundOfChat } from './companion/reaper'
 import { gate } from './governor'
 import { chatCwd, getDb } from './store'
 import { macMemory } from './conductor-load'
-import { QuietClock, decideIdleStops, stoppedLine, underPressure } from '../shared/idle-sweep'
+import { QuietClock, decideIdleStops, stoppedLine, underPressure, type IdleStop } from '../shared/idle-sweep'
 import { healthLog } from './health'
 import { simOwners } from './simulator'
 
@@ -413,6 +413,156 @@ function tellBig(rows: ProcRow[], realMb: Map<number, number>, pressure: boolean
   }
 }
 
+/** One look at what runs: the idle ones that may go now, and everything the look was based on. */
+async function judgeIdle(limitMs?: number): Promise<{ due: IdleStop[]; rows: ProcRow[]; ours: Set<number>; realMb: Map<number, number>; listeners: Map<number, number[]> }> {
+  if (!reclaimer) return { due: [], rows: [], ours: new Set(), realMb: new Map(), listeners: new Map() }
+  const { rows, listeners } = await snapshot()
+  quietClock.update(rows, Date.now())
+  const ledger = reclaimer._ledger
+  const ours = new Set<number>([process.pid])
+  for (const d of descendants(rows.map((x) => ({ ...x, pgid: 0 })), process.pid)) ours.add(d.pid)
+  const unowned = rows
+    .filter(
+      (x) =>
+        isServiceEmulator(x.args) ||
+        (!ledger.ownerOf(x) && !ours.has(x.pid) && devRuntime(x.args) && listeners.has(x.pid))
+    )
+    .map((x) => x.pid)
+  const cwd = await cwdsOf(unowned)
+  const pressure = underPressure(macMemory())
+  const realMb = await realMemory()
+  tellBig(rows, realMb, pressure)
+  // Who is connected, asked only when there is an emulator to judge. An empty answer is lsof failing (this
+  // app always has connections of its own): unknown, so none goes.
+  const conns = rows.some((x) => isServiceEmulator(x.args))
+    ? parseConnections(await run('/usr/sbin/lsof', ['-nP', '-iTCP', '-sTCP:ESTABLISHED', '-Fpn']))
+    : []
+  // Folders any live agent session works in (any project).
+  const busy: string[] = []
+  const working: string[] = []
+  for (const c of new Set(listSessions().map((s) => s.chatId).filter((c): c is string => !!c))) {
+    const f = chatCwd(c)
+    if (!f) continue
+    busy.push(f, safeReal(f))
+    if (ownerWorking(c)) working.push(f, safeReal(f))
+  }
+  const due = decideIdleStops({
+    rows,
+    now: Date.now(),
+    clock: quietClock,
+    ownerOf: (x) => ledger.ownerOf(x),
+    ours,
+    listeners,
+    cwdOf: (pid) => cwd.get(pid) ?? null,
+    busyFolders: busy,
+    workingFolders: working,
+    pressure,
+    selfPid: process.pid,
+    ownerWorking,
+    limitMs,
+    connections: conns.length ? conns : null,
+    realMb
+  })
+  return { due, rows, ours, realMb, listeners }
+}
+
+/** SIGTERM, then SIGKILL after 2.5 s, only to the very processes named (same pid and start). Returns what went. */
+async function stopSame<T extends { pid: number; start: string }>(due: T[]): Promise<T[]> {
+  const same = (x: ProcRow, s: T): boolean => x.pid === s.pid && x.start === s.start
+  const kill = (pid: number, sig: NodeJS.Signals): void => {
+    try {
+      process.kill(pid, sig)
+    } catch {
+      // gone
+    }
+  }
+  for (const s of due) kill(s.pid, 'SIGTERM')
+  await new Promise((r) => setTimeout(r, 2500))
+  const mid = await snapshot()
+  for (const s of due) if (mid.rows.some((x) => same(x, s))) kill(s.pid, 'SIGKILL')
+  await new Promise((r) => setTimeout(r, 300))
+  const after = await snapshot()
+  return due.filter((s) => !after.rows.some((x) => same(x, s)))
+}
+
+export interface LooseProcess {
+  /** pid and start time: one process for ever. */
+  id: string
+  name: string
+  mb: number
+  detail: string
+  /** The idle rules allow it now (at the clean-up agent's 10 minutes); else only the person's yes. */
+  idle: boolean
+}
+
+/** Quiet for this long before the clean-up agent may stop it, or the person is asked about it. */
+const LOOSE_QUIET_MS = 10 * 60_000
+const ASK_MB = 500
+
+/**
+ * For the clean-up agent: idle programs its rules allow, and large quiet ones no agent of ours started, which only
+ * the person can decide about. Never Superagent's own tree and never one an agent has on record.
+ */
+export async function looseProcesses(): Promise<LooseProcess[]> {
+  if (!reclaimer) return []
+  const { due, rows, ours, realMb, listeners } = await judgeIdle(LOOSE_QUIET_MS)
+  const out: LooseProcess[] = due
+    .filter((d) => d.kind !== 'emulator' && (d.kind !== 'service' || d.root))
+    .map((d) => ({
+      id: `${d.pid}@${d.start}`,
+      name: processName(d.args),
+      mb: d.kind === 'service' ? due.filter((x) => x.kind === 'service' && x.folder === d.folder).reduce((n, x) => n + x.memMb, 0) : d.memMb,
+      detail: `unused for ${d.quietMin} min, left in ${d.folder ?? 'an agent folder'}`,
+      idle: true
+    }))
+  const taken = new Set(due.map((d) => d.pid))
+  const now = Date.now()
+  const ledger = reclaimer._ledger
+  const large = rows.filter(
+    (r) =>
+      devRuntime(r.args) && !taken.has(r.pid) && !ours.has(r.pid) && !ledger.ownerOf(r) &&
+      (realMb.get(r.pid) ?? Math.round(r.rssKb / 1024)) >= ASK_MB &&
+      quietClock.quietMs(r, 'devserver', now) >= 3 * LOOSE_QUIET_MS
+  )
+  const cwd = await cwdsOf(large.map((r) => r.pid))
+  for (const r of large)
+    out.push({
+      id: `${r.pid}@${r.start}`,
+      name: processName(r.args),
+      mb: realMb.get(r.pid) ?? Math.round(r.rssKb / 1024),
+      detail: `running for ${Math.round(r.ageSec / 3600)} h, little used for the last 30 min${cwd.get(r.pid) ? `, in ${cwd.get(r.pid)}` : ''}${listeners.has(r.pid) ? `, port ${listeners.get(r.pid)!.join(', ')}` : ''}`,
+      idle: false
+    })
+  return out
+}
+
+/**
+ * Stops one of them, judged again now. `person`: they ticked it on the card, so it need not be idle, but it must
+ * still be the same process, no agent's and not Superagent's.
+ */
+export async function stopLoose(id: string, person: boolean): Promise<number | null> {
+  if (!reclaimer) return null
+  const { due, rows, ours, realMb } = await judgeIdle(LOOSE_QUIET_MS)
+  const row = rows.find((r) => `${r.pid}@${r.start}` === id)
+  if (!row) return null
+  const mine = due.find((d) => d.pid === row.pid && d.start === row.start && d.kind !== 'emulator')
+  let pick: { pid: number; start: string }[]
+  if (mine?.kind === 'service') {
+    // with what it started, which was judged with it
+    const under = new Set(descendants(rows.map((x) => ({ ...x, pgid: 0 })), row.pid).map((d) => d.pid))
+    pick = due.filter((d) => d === mine || under.has(d.pid))
+  } else if (mine) pick = [mine]
+  else if (person && devRuntime(row.args) && !ours.has(row.pid) && !reclaimer._ledger.ownerOf(row)) pick = [row]
+  else return null
+  const gone = await stopSame(pick)
+  if (gone.length)
+    healthLog(`clean-up ${person ? 'by the person' : 'agent'} stopped ${gone.map((g) => g.pid).join(', ')} ${row.args.slice(0, 80)}`)
+  return gone.length ? gone.reduce((n, g) => n + (realMb.get(g.pid) ?? 0), 0) || Math.round(row.rssKb / 1024) : null
+}
+
+/** The Mac is short of memory (the same line the idle rules use). */
+export const memoryShort = (): boolean => underPressure(macMemory())
+
 let sweeping = false
 
 /**
@@ -423,64 +573,9 @@ export async function autoStopIdle(): Promise<void> {
   if (!reclaimer || sweeping) return
   sweeping = true
   try {
-    const { rows, listeners } = await snapshot()
-    quietClock.update(rows, Date.now())
-    const ledger = reclaimer._ledger
-    const ours = new Set<number>([process.pid])
-    for (const d of descendants(rows.map((x) => ({ ...x, pgid: 0 })), process.pid)) ours.add(d.pid)
-    const unowned = rows
-      .filter(
-        (x) =>
-          isServiceEmulator(x.args) ||
-          (!ledger.ownerOf(x) && !ours.has(x.pid) && devRuntime(x.args) && listeners.has(x.pid))
-      )
-      .map((x) => x.pid)
-    const cwd = await cwdsOf(unowned)
-    const pressure = underPressure(macMemory())
-    const realMb = await realMemory()
-    tellBig(rows, realMb, pressure)
-    // Who is connected, asked only when there is an emulator to judge. An empty answer is lsof failing (this
-    // app always has connections of its own): unknown, so none goes.
-    const conns = rows.some((x) => isServiceEmulator(x.args))
-      ? parseConnections(await run('/usr/sbin/lsof', ['-nP', '-iTCP', '-sTCP:ESTABLISHED', '-Fpn']))
-      : []
-    // Folders any live agent session works in (any project).
-    const busy: string[] = []
-    for (const c of new Set(listSessions().map((s) => s.chatId).filter((c): c is string => !!c))) {
-      const f = chatCwd(c)
-      if (f) busy.push(f, safeReal(f))
-    }
-    const due = decideIdleStops({
-      rows,
-      now: Date.now(),
-      clock: quietClock,
-      ownerOf: (x) => ledger.ownerOf(x),
-      ours,
-      listeners,
-      cwdOf: (pid) => cwd.get(pid) ?? null,
-      busyFolders: busy,
-      pressure,
-      selfPid: process.pid,
-      ownerWorking,
-      connections: conns.length ? conns : null,
-      realMb
-    })
+    const { due } = await judgeIdle()
     if (!due.length) return
-    const same = (x: ProcRow, s: { pid: number; start: string }): boolean => x.pid === s.pid && x.start === s.start
-    const kill = (pid: number, sig: NodeJS.Signals): void => {
-      try {
-        process.kill(pid, sig)
-      } catch {
-        // gone
-      }
-    }
-    for (const s of due) kill(s.pid, 'SIGTERM')
-    await new Promise((r) => setTimeout(r, 2500))
-    const mid = await snapshot()
-    for (const s of due) if (mid.rows.some((x) => same(x, s))) kill(s.pid, 'SIGKILL')
-    await new Promise((r) => setTimeout(r, 300))
-    const after = await snapshot()
-    const gone = due.filter((s) => !after.rows.some((x) => same(x, s)))
+    const gone = await stopSame(due)
     // An agent finds its emulator gone when it comes back: its conversation says so.
     for (const g of gone)
       if (g.owner && g.root) {

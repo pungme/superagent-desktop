@@ -106,6 +106,8 @@ export function decideIdleStops(input: {
   cwdOf: (pid: number) => string | null
   /** Folders a live agent session works in. */
   busyFolders: string[]
+  /** Those of them whose agent is working right now; left out = all of them. */
+  workingFolders?: string[]
   pressure: boolean
   selfPid: number
   /** The owner's turn runs, or it waits on an approval or a build slot. Unknown counts as working. */
@@ -114,6 +116,8 @@ export function decideIdleStops(input: {
   connections?: Connection[] | null
   /** Real memory in MB per pid, where known (`ps` leaves out what was swapped away). */
   realMb?: ReadonlyMap<number, number>
+  /** Another quiet time than the sweep's own (the clean-up agent's 10 minutes). */
+  limitMs?: number
 }): IdleStop[] {
   const byPid = new Map(input.rows.map((r) => [r.pid, r]))
   const underOwnApp = (r: ProcRow): boolean => {
@@ -141,10 +145,11 @@ export function decideIdleStops(input: {
       folder = cwd
     }
     if (!kind) continue
-    const limit = kind === 'emulator' && input.pressure ? QUIET_FOR_PRESSURE_MS : QUIET_FOR_MS
+    const limit =
+      input.limitMs ?? (kind === 'emulator' && input.pressure ? QUIET_FOR_PRESSURE_MS : QUIET_FOR_MS)
     const quiet = input.clock.quietMs(r, kind, input.now)
     if (quiet < limit) continue
-    out.push({ pid: r.pid, start: r.start, kind, memMb: Math.round(r.rssKb / 1024), quietMin: Math.floor(quiet / 60_000), folder, args: r.args.slice(0, 160) })
+    out.push({ pid: r.pid, start: r.start, kind, memMb: Math.round(r.rssKb / 1024), quietMin: Math.floor(quiet / 60_000), folder, args: r.args.slice(0, 600) })
   }
   out.sort((a, b) => b.memMb - a.memMb)
   if (!input.pressure) return out
@@ -164,6 +169,8 @@ export function decideIdleStops(input: {
  * Service emulators that are due, each with everything it started: `firebase emulators:start` runs java, and
  * stopping the parent stops the child, so one busy or connected member keeps them all.
  */
+const AGENT_PLACE = /\/\.(?:worktrees|superagent)\//
+
 function serviceStops(
   input: Parameters<typeof decideIdleStops>[0],
   byPid: Map<number, ProcRow>,
@@ -178,8 +185,19 @@ function serviceStops(
       if (isServiceEmulator(p.args)) return true
     return false
   }
+  // A Conductor's Main lives in the project folder for good, so its open session would keep everything under it
+  // for ever (an emulator sat 10 hours that way): from the project folder only a working agent counts.
+  const working = input.workingFolders
+  const agentAt = (cwd: string): boolean =>
+    working === undefined
+      ? inBusy(cwd)
+      : input.busyFolders.some(
+          (b) =>
+            b &&
+            (cwd === b || b.startsWith(cwd + '/') || (cwd.startsWith(b + '/') && (AGENT_PLACE.test(b + '/') || working.includes(b))))
+        )
   const pidAt = new Map(conns.map((c) => [`${c.local}|${c.remote}`, c.pid]))
-  const limit = input.pressure ? QUIET_FOR_PRESSURE_MS : QUIET_FOR_MS
+  const limit = input.limitMs ?? (input.pressure ? QUIET_FOR_PRESSURE_MS : QUIET_FOR_MS)
   const out: IdleStop[] = []
   for (const root of input.rows) {
     if (!isServiceEmulator(root.args) || underAnother(root)) continue
@@ -198,7 +216,7 @@ function serviceStops(
     } else {
       // Nobody's on record: only from a folder that is an agent's by its place, with no agent in it.
       if (input.ours.has(root.pid)) continue
-      if (!cwd || !/\/\.(?:worktrees|superagent)\//.test(cwd + '/') || inBusy(cwd)) continue
+      if (!cwd || !AGENT_PLACE.test(cwd + '/') || agentAt(cwd)) continue
     }
     const quiet = Math.min(...group.map((r) => input.clock.quietMs(r, 'service', input.now)))
     if (quiet < limit || group.some((r) => r.cpu >= EMULATOR_QUIET_PCT)) continue
@@ -217,7 +235,7 @@ function serviceStops(
         memMb: input.realMb?.get(r.pid) ?? Math.round(r.rssKb / 1024),
         quietMin: Math.floor(quiet / 60_000),
         folder: cwd ?? undefined,
-        args: r.args.slice(0, 160),
+        args: r.args.slice(0, 600),
         ...(owners[0] ? { owner: owners[0] } : {}),
         ...(r === root ? { root: true } : {})
       })

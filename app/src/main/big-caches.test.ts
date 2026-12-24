@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { tmpdir } from 'os'
 import { dirname, join } from 'path'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { cacheRefusal, cacheRoots, cachesIn, emptyCache, isTagged, openUnder, parseDu, refusalText, taggedIn } from './big-caches'
+import { cacheRefusal, cacheRoots, cachesIn, emptyCache, isTagged, openUnder, parseDu, provable, refusalText, taggedIn } from './big-caches'
 
 const GB = 1024 ** 3
 const NOW = Date.now()
@@ -111,7 +111,32 @@ describe('deleting one, on the person’s click', () => {
   })
 })
 
-it('no sweep, tool or agent reaches the delete: only the window’s own click', () => {
+describe('what the clean-up agent may clear without asking', () => {
+  const DAY = 24 * 3_600_000
+  const may = (path: string, root: string, ago = 2 * DAY): boolean => provable({ path, root, touchedAt: NOW - ago }, home, NOW)
+  it('a package manager’s downloads, unused for a day', () => {
+    expect(may(folder('.npm', '_cacache'), join(home, '.npm'))).toBe(true)
+    expect(may(folder('.npm', '_cacache'), join(home, '.npm'), DAY / 2)).toBe(false)
+  })
+  it('never another app’s cache, not even a marked one, nor a tool’s browsers', () => {
+    const app = folder('Library', 'Caches', 'Supercut', 'motion')
+    writeFileSync(join(app, 'CACHEDIR.TAG'), TAG)
+    expect(may(app, lib)).toBe(false)
+    expect(may(folder('Library', 'Caches', 'ms-playwright'), lib)).toBe(false)
+  })
+  it('in a project only a marked folder where only agents work', () => {
+    const root = join(home, 'proj')
+    const theirs = folder('proj', '.worktrees', 'wt-1', '.build')
+    expect(may(theirs, root)).toBe(false)
+    writeFileSync(join(theirs, 'CACHEDIR.TAG'), TAG)
+    expect(may(theirs, root)).toBe(true)
+    const own = folder('proj', '.build')
+    writeFileSync(join(own, 'CACHEDIR.TAG'), TAG)
+    expect(may(own, root)).toBe(false)
+  })
+})
+
+it('no sweep, tool or agent reaches the delete: only the person’s click, in Settings or on the card', () => {
   const callers = (dir: string): string[] =>
     readdirSync(dir, { withFileTypes: true, recursive: true })
       .filter((e) => e.isFile() && /\.tsx?$/.test(e.name) && !/\.test\./.test(e.name))
@@ -119,5 +144,9 @@ it('no sweep, tool or agent reaches the delete: only the window’s own click', 
       .filter((f) => /\bdeleteBigCache\(|\bemptyCache\(/.test(readFileSync(f, 'utf8')))
       .map((f) => f.slice(dir.length + 1))
   expect(existsSync(__dirname)).toBe(true)
-  expect(callers(__dirname).sort()).toEqual(['big-caches.ts', 'disk-biggest.ts'])
+  expect(callers(__dirname).sort()).toEqual(['big-caches.ts', 'cleanup-agent.ts', 'disk-biggest.ts'])
+  // The clean-up agent's file: only below the person's answer, never in what the agent runs.
+  const agent = readFileSync(join(__dirname, 'cleanup-agent.ts'), 'utf8')
+  const answer = agent.indexOf('export async function answerCleanup')
+  for (const m of agent.matchAll(/\bdelete(?:BigCache|Support)\(/g)) expect(m.index).toBeGreaterThan(answer)
 })

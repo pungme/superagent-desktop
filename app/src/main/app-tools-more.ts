@@ -66,6 +66,7 @@ export const SEALED_SETTINGS: Record<string, string> = {
   connections: 'Settings → Connections',
   agent_browser: 'Settings → General → Browser ("Agents use": it lets agents drive your own signed-in browser)',
   lid_awake: 'Settings → General (keeping the Mac awake with the lid closed asks for your password)',
+  cleanup_agent: 'Settings → Advanced (Clean-up agent: Automatic, Ask me first or Off)',
   beta_updates: 'Settings → About (the update channel is your release choice)'
 }
 
