@@ -15,6 +15,9 @@ vi.mock('electron', () => ({ app: { isPackaged: false, getPath: () => '/nowhere'
 vi.mock('./util', () => ({ broadcastToWindows: () => undefined }))
 vi.mock('./health', () => ({ healthLog: () => undefined }))
 vi.mock('./conductor-load', () => ({ loadSample: () => ({}) }))
+// Who holds a folder comes from the clone's own rows; which chat is mid-turn right now it cannot know (marked below).
+vi.mock('./agent', () => ({ listSessions: () => [] }))
+vi.mock('./agent-reclaim', () => ({ chatActive: () => false }))
 vi.mock('./conductor-cleanup', () => ({ foldersView: () => ({ count: 0, bytes: null }) }))
 type Q = { prepare: (s: string) => { get: (...a: unknown[]) => unknown; all: (...a: unknown[]) => unknown[] } }
 vi.mock('./store', () => {
@@ -24,6 +27,7 @@ vi.mock('./store', () => {
     kvGet: (k: string) => h.kv.get(k) ?? (db().prepare('SELECT value FROM kv WHERE key = ?').get(k) as { value: string } | undefined)?.value ?? null,
     kvSet: (k: string, v: string) => void h.kv.set(k, v),
     getChat: (id: string) => db().prepare('SELECT id FROM chats WHERE id = ?').get(id),
+    chatCwd: () => null,
     getFullTree: () => [{ workspaces: db().prepare('SELECT id, name, path FROM workspaces WHERE path IS NOT NULL').all() }]
   }
 })
@@ -65,13 +69,17 @@ it.skipIf(!DATA)('what would happen on this Mac', { timeout: 600_000 }, async ()
   const { parseTopMem } = await import('../shared/big-procs')
   const home = homedir()
   const now = Date.now()
-  const out: string[] = [`# Clean-up dry run, ${new Date(now).toISOString().slice(0, 16)}Z (read-only)`, '']
+  const out: string[] = [`# Clean-up dry run, ${new Date(now).toISOString().slice(0, 16)}Z (read-only)`, '', 'The app itself was not asked, so agents that are mid-turn right now do not count here; in the app they do.', '']
 
   out.push('## Simulators')
   for (const why of ['auto', 'low-disk'] as const)
     for (const { device, keep } of await trimPlan(why))
       if (device.sizeBytes > 2e9 || !keep)
         out.push(`- ${why === 'auto' ? 'by itself' : 'low disk / Clean now'}: ${device.name} ${sizeText(device.sizeBytes)}: ${keep ? `KEEP (${keep})` : 'CLEAR previews and logs'}`)
+
+  const { simulatorsToAsk } = await import('./sim-cleanup')
+  for (const s of await simulatorsToAsk())
+    out.push(`- the card would ask: ${s.switchOff ? 'switch off and clear' : 'clear'} ${s.name}, ${sizeText(s.bytes)} of ${sizeText(s.sizeBytes)}`)
 
   out.push('', '## The fixed rules (build folders, tool caches, test copies)')
   const psText = run('/bin/ps', ['-axo', 'command='])
@@ -119,7 +127,12 @@ it.skipIf(!DATA)('what would happen on this Mac', { timeout: 600_000 }, async ()
     rows, now, clock, ownerOf: () => null, ours, listeners, cwdOf: (p) => cwd.get(p) ?? null,
     busyFolders, workingFolders: [], pressure: false, selfPid: app?.pid ?? 1, connections: procs.parseConnections(run('/usr/sbin/lsof', ['-nP', '-iTCP', '-sTCP:ESTABLISHED', '-Fpn'])), realMb
   })
-  for (const d of due) out.push(`- STOP: ${leftovers.processName(d.args)} (${d.kind}) ${realMb.get(d.pid) ?? d.memMb} MB, in ${d.folder}`)
+  // Whose it is, by its folder: in the app a working or waiting agent keeps it.
+  const { heldNow } = await import('./held-folders')
+  const { heldBy } = await import('../shared/held-folders')
+  const held = heldNow() ?? []
+  for (const d of due) if (d.folder && heldBy(d.folder, held)) out.push(`- keep: ${leftovers.processName(d.args)} in ${d.folder} (an agent that is not done has that folder)`)
+  for (const d of due.filter((d) => !d.folder || !heldBy(d.folder, held))) out.push(`- STOP: ${leftovers.processName(d.args)} (${d.kind}) ${realMb.get(d.pid) ?? d.memMb} MB, in ${d.folder}`)
   if (!due.length) out.push('- nothing to stop')
   for (const r of rows)
     if (/java|firebase|emulator|qemu/.test(r.args.split(' ').slice(0, 3).join(' ')) && !due.some((d) => d.pid === r.pid) && (realMb.get(r.pid) ?? 0) > 100)
