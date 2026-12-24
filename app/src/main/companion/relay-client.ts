@@ -3,6 +3,8 @@ import WebSocket from 'ws'
 import { machineId, signNonce } from './identity'
 import { watchForSuspend } from './suspend-watch'
 import type { RelayUsage } from '../../shared/relay-usage'
+import { RelayPacer, RELAY_MAX_FRAME } from './relay-pacer'
+import { connLog } from './conn-log'
 
 /**
  * The Mac's one outbound connection to the relay (SPEC §1). Stays up for the
@@ -46,6 +48,15 @@ export class RelayClient extends EventEmitter {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
   private stopWatch: (() => void) | null = null
   private authed = false
+  /** Everything after 'auth' goes through this: the relay throws away what comes too fast. */
+  private pacer = new RelayPacer(
+    (text) => {
+      if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(text)
+    },
+    (id) => {
+      if (this.ws?.readyState === WebSocket.OPEN) this.ws.ping(String(id))
+    }
+  )
   /** When the relay last answered a ping; a silent relay is a dead socket. */
   private lastPong = 0
   /**
@@ -75,6 +86,7 @@ export class RelayClient extends EventEmitter {
     this.clearTimers()
     this.ws?.close(1000, 'stopping')
     this.ws = null
+    this.pacer.reset()
     this.setState('offline')
   }
 
@@ -90,29 +102,38 @@ export class RelayClient extends EventEmitter {
 
   send(conn: string, data: string): void {
     if (!this.authed || !this.ws || this.ws.readyState !== WebSocket.OPEN) return
-    if (this.ws.bufferedAmount > MAX_BUFFERED) {
+    if (this.bufferedAmount > MAX_BUFFERED) {
       this.lastError = 'the link to the phone backed up'
       this.ws.terminate()
       return
     }
-    this.ws.send(JSON.stringify({ t: 'msg', c: conn, d: data }))
+    if (data.length > RELAY_MAX_FRAME)
+      connLog(`conn ${conn}: a frame of ${data.length} bytes is more than the relay takes`)
+    this.pacer.send(conn, JSON.stringify({ t: 'msg', c: conn, d: data }))
   }
 
-  closeConn(conn: string): void {
+  /** `flush`: let what was just sent (a `bye`) out first. Otherwise what still waits is not sent. */
+  closeConn(conn: string, flush = false): void {
     if (!this.authed || !this.ws || this.ws.readyState !== WebSocket.OPEN) return
-    this.ws.send(JSON.stringify({ t: 'close', c: conn }))
+    if (!flush) this.pacer.drop(conn)
+    this.pacer.send(null, JSON.stringify({ t: 'close', c: conn }))
   }
 
   /** Ask the relay to send an APNs push (it holds the key). */
   push(req: Record<string, unknown>): boolean {
     if (!this.authed || !this.ws || this.ws.readyState !== WebSocket.OPEN) return false
-    this.ws.send(JSON.stringify({ t: 'push', ...req }))
+    this.pacer.send(null, JSON.stringify({ t: 'push', ...req }), true)
     return true
   }
 
-  /** How full the outbound socket is — used to shed streaming deltas. */
+  /** Bytes not yet taken by the network, waiting their turn included. */
   get bufferedAmount(): number {
-    return this.ws?.bufferedAmount ?? 0
+    return (this.ws?.bufferedAmount ?? 0) + this.pacer.queuedBytes
+  }
+
+  /** Frames waiting their turn, for every phone together. */
+  get queued(): number {
+    return this.pacer.queued
   }
 
   // Wake/network events call this: drop the current socket, reconnect now.
@@ -192,7 +213,7 @@ export class RelayClient extends EventEmitter {
               ws.terminate()
               return
             }
-            ws.send('{"t":"ping"}')
+            this.pacer.ping()
           }, 25_000)
           return
         case 'open':
@@ -203,10 +224,13 @@ export class RelayClient extends EventEmitter {
             this.emit('msg', { conn: frame.c, data: frame.d })
           return
         case 'close':
-          if (frame.c) this.emit('close', { conn: frame.c })
+          if (!frame.c) return
+          this.pacer.drop(frame.c)
+          this.emit('close', { conn: frame.c })
           return
         case 'pong':
           this.lastPong = Date.now()
+          this.pacer.pong()
           return
         // What today has cost. The relay sends it unencrypted — it is the
         // relay's own bookkeeping, not a message between the Mac and a phone —
@@ -232,9 +256,15 @@ export class RelayClient extends EventEmitter {
           return
       }
     })
+    ws.on('pong', (number) => {
+      if (this.ws !== ws) return
+      this.lastPong = Date.now()
+      this.pacer.answered(Number(number.toString()))
+    })
     ws.on('close', (code, reason) => {
       if (this.ws !== ws) return
       this.ws = null
+      this.pacer.reset()
       this.clearTimers()
       const wasAuthed = this.authed
       this.authed = false

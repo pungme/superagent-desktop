@@ -40,11 +40,25 @@ import {
   PROTOCOL_VERSION,
   type ClientFrame,
   type ServerFrame,
+  type WireEvent,
   type WireMachine
 } from '../../shared/companion-protocol'
 
 /** With this much still unsent on the relay socket, a catch-up waits instead of adding to it. */
 const REPLAY_HIGH_WATER = 1024 * 1024
+/** And with this many frames waiting their turn on the relay: an answer to a tap is never behind more. */
+const REPLAY_QUEUE = 20
+/**
+ * Streaming text comes a few letters at a time, and one frame each used up the relay's allowance:
+ * a catch-up beside it stood still. So a chat's text goes out joined, this often...
+ */
+const TEXT_EVERY_MS = 100
+/** ...less often when many chats and phones stream: all of it together takes this many frames a second. */
+const TEXT_PER_SECOND = 30
+/** With more than this waiting, text waits too, and goes out joined later. It is never left out. */
+const TEXT_QUEUE = 40
+/** Chats streaming text now, over every phone. */
+let textStreams = 0
 /** Asks for one chat's catch-up are counted over this long... */
 const REPLAY_WINDOW_MS = 30_000
 /** ...and this many of them are answered at once. */
@@ -66,8 +80,16 @@ export function replayDelay(recent: number): number {
   return recent <= REPLAY_FREE ? 0 : Math.min(15_000, 500 * 2 ** (recent - REPLAY_FREE))
 }
 
+interface LiveText {
+  /** Not sent yet. */
+  text: string
+  timer: ReturnType<typeof setTimeout> | null
+}
+
 interface Replay {
   after: number
+  /** Read from the log and not sent yet. */
+  page: WireEvent[]
   timer: ReturnType<typeof setTimeout> | null
 }
 
@@ -96,6 +118,8 @@ export class ClientConn {
   private closed = false
   /** Chats being caught up, one job each: a new ask replaces the one running. */
   private replays = new Map<string, Replay>()
+  /** Streaming text on its way, by chat. */
+  private texts = new Map<string, LiveText>()
   private replayAsks = new Map<string, number[]>()
   /** How Superagent's own notices read on the phone (shared/quiet-turns.ts). */
   private quiet = new PhoneQuiet()
@@ -115,13 +139,19 @@ export class ClientConn {
 
   send(frame: ServerFrame): void {
     if (this.closed || !this.sealer) return
-    // Streaming text is expendable; anything else waits its turn.
-    if (frame.t === 'delta' && this.relay.bufferedAmount > 4 * 1024 * 1024) return
-    if (frame.t === 'delta' && this.quiet.holdsDelta(frame.chatId, frame.text)) return
+    if (frame.t === 'delta') return this.addText(frame.chatId, frame.text)
+    // The chat was emptied while it was being caught up: what was read of it is no longer so.
+    if (frame.t === 'reset') {
+      this.dropText(frame.chatId)
+      const job = this.replays.get(frame.chatId)
+      if (job) Object.assign(job, { page: [], after: 0 })
+    }
     // Superagent's notices go as their one human line; quiet replies and a wake-up turn's steps
     // as `hidden`, never dropped: the phone reads a missing seq as a gap. `hidden` is a kind no
     // phone draws (an older one decodes it as unknown and skips it). shared/quiet-turns.ts.
     if (frame.t === 'event') {
+      // The phone puts what was typed so far before the event, and a finished message in its place.
+      if (!this.replays.has(frame.event.chatId)) this.flushText(frame.event.chatId)
       const v = this.quiet.view(frame.event.chatId, frame.event.data)
       if (v === 'hidden')
         frame = { ...frame, event: { ...frame.event, data: { kind: 'hidden' } as never } }
@@ -148,6 +178,11 @@ export class ClientConn {
       if (plan.kind === 'skip') return
       if (plan.kind === 'delta') frame = { t: 'chatsDelta', chats: plan.changed }
     }
+    this.write(frame)
+  }
+
+  private write(frame: ServerFrame): void {
+    if (!this.sealer) return
     const wire = stringifyForPhone(frame)
     const sealed = this.sealer.seal(wire)
     this.bytes.add(frame.t, sealed.length)
@@ -161,13 +196,15 @@ export class ClientConn {
   /** What this phone's link cost the relay since the last log line, by frame kind. */
   readonly bytes = new ByteTally((line) => connLog(`conn ${this.id}: sent ${line}`))
 
-  close(): void {
+  /** `flush`: a `bye` was just sent, let it out. A phone being removed gets nothing more. */
+  close(flush = false): void {
     if (this.closed) return
     this.closed = true
     this.withdrawOffer?.()
     this.stopReplays()
+    this.stopTexts()
     remoteConnGone(this.id)
-    this.relay.closeConn(this.id)
+    this.relay.closeConn(this.id, flush)
     this.onClosed(this)
   }
 
@@ -178,6 +215,60 @@ export class ClientConn {
    */
   replaying(chatId: string): boolean {
     return this.replays.has(chatId)
+  }
+
+  /** Streaming text of a chat: at once when it is the first in a while, else joined with the next. */
+  private addText(chatId: string, text: string): void {
+    const live = this.texts.get(chatId)
+    if (live) {
+      live.text += text
+      return
+    }
+    const fresh: LiveText = { text, timer: null }
+    this.texts.set(chatId, fresh)
+    textStreams++
+    this.tickText(chatId, fresh)
+  }
+
+  private tickText(chatId: string, live: LiveText): void {
+    if (!live.text) return this.dropText(chatId)
+    // Not during the chat's own catch-up: the older messages of it would wipe the text.
+    if (
+      !this.replays.has(chatId) &&
+      this.relay.queued <= TEXT_QUEUE &&
+      this.relay.bufferedAmount <= 4 * 1024 * 1024
+    )
+      this.flushText(chatId)
+    const every = Math.max(TEXT_EVERY_MS, (textStreams * 1000) / TEXT_PER_SECOND)
+    live.timer = setTimeout(() => this.tickText(chatId, live), every)
+  }
+
+  private flushText(chatId: string): void {
+    const live = this.texts.get(chatId)
+    if (!live?.text) return
+    const text = live.text
+    live.text = ''
+    if (!this.quiet.holdsDelta(chatId, text)) this.write({ t: 'delta', chatId, text })
+  }
+
+  private dropText(chatId: string): void {
+    const live = this.texts.get(chatId)
+    if (!live) return
+    if (live.timer) clearTimeout(live.timer)
+    this.texts.delete(chatId)
+    textStreams--
+  }
+
+  /**
+   * A live event of a chat still being caught up: the catch-up brings it from the log. A finished
+   * message takes the place of the text held for it, which would otherwise show after it.
+   */
+  heldBack(event: WireEvent): void {
+    if (['assistant', 'notice', 'turn_end'].includes(event.data.kind)) this.dropText(event.chatId)
+  }
+
+  private stopTexts(): void {
+    for (const chatId of [...this.texts.keys()]) this.dropText(chatId)
   }
 
   private stopReplays(): void {
@@ -191,14 +282,14 @@ export class ClientConn {
     this.replays.delete(chatId)
   }
 
-  /** Send everything after `after`, a page at a time, as fast as the socket drains. */
+  /** Send everything after `after`, as fast as the link takes it. */
   private startReplay(chatId: string, after: number): void {
     this.stopReplay(chatId)
     const now = Date.now()
     const asks = (this.replayAsks.get(chatId) ?? []).filter((t) => now - t < REPLAY_WINDOW_MS)
     asks.push(now)
     this.replayAsks.set(chatId, asks)
-    const job: Replay = { after, timer: null }
+    const job: Replay = { after, page: [], timer: null }
     this.replays.set(chatId, job)
     const wait = replayDelay(asks.length)
     if (wait === 0) this.pumpReplay(chatId, job)
@@ -212,14 +303,21 @@ export class ClientConn {
       this.replays.delete(chatId)
       return
     }
-    if (this.relay.bufferedAmount > REPLAY_HIGH_WATER) {
-      job.timer = setTimeout(() => this.pumpReplay(chatId, job), 100)
-      return
+    // Done only when a page read in this very turn went out whole: while one waited, the chat may
+    // have gone on, and its new events were held back for this.
+    const held = job.page.length > 0
+    let hasMore = false
+    if (!held) ({ events: job.page, hasMore } = eventsAfter(chatId, job.after))
+    while (job.page.length) {
+      if (this.relay.bufferedAmount > REPLAY_HIGH_WATER || this.relay.queued > REPLAY_QUEUE) {
+        job.timer = setTimeout(() => this.pumpReplay(chatId, job), 100)
+        return
+      }
+      const event = job.page.shift()!
+      job.after = event.seq
+      this.send({ t: 'event', event })
     }
-    const { events, hasMore } = eventsAfter(chatId, job.after)
-    for (const event of events) this.send({ t: 'event', event })
-    if (events.length && hasMore) {
-      job.after = events[events.length - 1].seq
+    if (held || hasMore) {
       job.timer = setTimeout(() => this.pumpReplay(chatId, job), 0)
       return
     }
@@ -235,6 +333,7 @@ export class ClientConn {
     this.closed = true
     this.withdrawOffer?.()
     this.stopReplays()
+    this.stopTexts()
     remoteConnGone(this.id)
     this.onClosed(this)
   }
@@ -327,13 +426,13 @@ export class ClientConn {
       const pending = pendingPairing()
       if (!pending) {
         this.send({ t: 'bye', reason: 'pairing-closed' })
-        this.close()
+        this.close(true)
         return
       }
       this.withdrawOffer = offerPairing(frame.device, (accepted) => {
         if (!accepted) {
           this.send({ t: 'bye', reason: 'pairing-closed' })
-          this.close()
+          this.close(true)
           return
         }
         const token = newToken()
@@ -354,7 +453,7 @@ export class ClientConn {
           `conn ${this.id}: ${this.deviceId} hello with protocol ${frame.v} (${frame.app ?? '?'}): bye version`
         )
         this.send({ t: 'bye', reason: 'version' })
-        this.close()
+        this.close(true)
         return
       }
       if (
@@ -366,7 +465,7 @@ export class ClientConn {
           `conn ${this.id}: hello from ${frame.device} (${frame.app ?? '?'}) refused: unauthorized`
         )
         this.send({ t: 'bye', reason: 'unauthorized' })
-        this.close()
+        this.close(true)
         return
       }
       connLog(`conn ${this.id}: ${this.deviceId} welcomed (${frame.app ?? '?'})`)
@@ -432,6 +531,7 @@ export class ClientConn {
       case 'unsubscribe':
         this.subs.delete(frame.chatId)
         this.stopReplay(frame.chatId)
+        this.dropText(frame.chatId)
         return
       case 'ping':
         this.send({ t: 'pong' })

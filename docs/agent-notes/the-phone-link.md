@@ -11,6 +11,18 @@
   3 s too (index.ts), so the phone reconnects (old builds too). A fresh phone may send its presence
   `req` before `hello`: only resumed ones get the rule. The phone also reconnects at once on a sealed
   frame it cannot open while connected (iOS `framesFromAnotherLinkOfTheMacReconnectAtOnce`).
+- **The relay throws away what comes too fast** (2026-12-24): one Mac and its phones share 100 messages a second (200
+  at once) and 2 MB a second, and neither end is told. 600 events sent at once: 211 arrived. `relay-pacer.ts` keeps
+  the Mac under it (80 a second, at most 60 on their way, 20 a second left for the phones); everything after `auth`
+  goes through it, so never `ws.send` past it. A catch-up hands over events only while fewer than 20 wait, so an answer
+  is not stuck behind it. Price: 600 events take about 6 s. Faster needs several events in one frame, which the phone
+  must learn first (a hello cap). Tests: `relay-pacer.test.ts`, `relay-catch-up.test.ts` (no relay repo needed).
+  Streaming text goes out joined, a chat's every 100 ms and all chats and phones together at most 30 frames a second
+  (one frame per piece starved a catch-up beside it); it waits rather than being dropped, goes out before the next
+  live event, and is held while its own chat is caught up. How far the relay
+  is, the pacer asks with WebSocket's own numbered ping (`ws.ping`), never with `{"t":"ping"}`: that one's answer has
+  no number, and the self-hosted relay throws it away like any message. Lost ones left the Mac slow until it redialled,
+  and cleared ones let too much out after long stalls. Both relay hosts return the number (tried locally).
 - One device row whose key will not open no longer blocks every phone (`allDeviceKeys` skips it), and
   a throw while handling a frame closes that connection instead of leaving the phone waiting.
 - `<userData>/companion.log`: relay up/down and why, wake/unlock redials, phones attached, welcomed,
