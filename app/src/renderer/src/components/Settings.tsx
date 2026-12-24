@@ -1882,7 +1882,7 @@ function CleanupAgentRow({ rulesOn }: { rulesOn: boolean }): React.JSX.Element {
       title="Clean-up agent"
       desc={
         rulesOn
-          ? 'When space or memory runs short, or something large is new, a light agent looks for what the automatic clean-up cannot judge, at most once a day. It removes only what is made again by itself and asks you about everything else.'
+          ? 'When space or memory runs short, or something large is new, a light agent looks for what the automatic clean-up cannot judge, at most once a day. It removes only what is made again by itself and asks you about everything else. With “Ask me first”, too, the wallpaper previews and logs of unused simulators are cleared without a question.'
           : 'Works after the automatic clean-up above, so it does nothing while that is off.'
       }
     >

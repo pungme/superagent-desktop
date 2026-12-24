@@ -83,7 +83,7 @@ export function CleanupCard({ active }: { active: boolean }): React.JSX.Element 
       <div className="clean-card-what">
         {card.why} {card.estimate}
         {card.type === 'choose' &&
-          ' It removes only what is made again by itself, and asks you about everything else. You can change this in Settings → Advanced.'}
+          ' It removes only what is made again by itself, and asks you about everything else. With Ask me first, too, it clears the wallpaper previews and logs of unused simulators by itself. You can change this in Settings → Advanced.'}
       </div>
       <div className="clean-card-row">
         {card.type === 'choose' ? (
