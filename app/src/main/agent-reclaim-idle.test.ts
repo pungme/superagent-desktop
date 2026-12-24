@@ -7,6 +7,7 @@ const h = vi.hoisted(() => ({
   ps: [] as { pid: number; ppid: number; args: string; mb: number }[],
   cwd: {} as Record<number, string>,
   listen: {} as Record<number, number>,
+  fail: '',
   conns: 'p1\nn127.0.0.1:1->127.0.0.1:2\n',
   background: 0,
   mode: null as string | null,
@@ -14,9 +15,11 @@ const h = vi.hoisted(() => ({
   memory: { availableMb: 20_000, pressure: 'normal' }
 }))
 vi.mock('child_process', () => ({
-  execFile: (cmd: string, args: string[], o: { env: Record<string, string> }, cb: (e: null, out: string) => void) => {
+  execFile: (cmd: string, args: string[], o: { env: Record<string, string> }, cb: (e: object | null, out: string) => void) => {
     h.locales[cmd] = o.env.LC_ALL
     const a = args.join(' ')
+    // Cut off after a first, true line.
+    if (h.fail && a.includes(h.fail)) return cb({ killed: true, signal: 'SIGTERM' }, 'p1\nn127.0.0.1:1->127.0.0.1:2\n')
     if (cmd === '/bin/ps')
       return cb(null, h.ps.map((p) => `${p.pid} ${p.ppid} ${S} 0.0 ${p.mb * 1024} 0:07.00 10:00:00 ${p.args}`).join('\n'))
     if (a.includes('cwd')) return cb(null, Object.entries(h.cwd).map(([p, d]) => `p${p}\nn${d}`).join('\n'))
@@ -57,6 +60,7 @@ beforeEach(async () => {
   h.cwd = { 40: '/x/p/.superagent/page', 60: '/x/p/.worktrees/wt-1' }
   h.listen = { 40: 8591, 60: 5173 }
   h.background = 0
+  h.fail = ''
   kill.mockReset().mockImplementation(() => true)
   h.memory = { availableMb: 20_000, pressure: 'normal' }
   h.conns = 'p1\nn127.0.0.1:1->127.0.0.1:2\n'
@@ -115,6 +119,20 @@ it.each([null, 'off', 'ask', 'auto'])('a forgotten emulator is stopped whatever 
   await vi.advanceTimersByTimeAsync(3000)
   await stop
   expect(kill.mock.calls).toEqual([[41, 'SIGTERM']])
+})
+
+it.each(['ESTABLISHED', 'LISTEN'])('nothing is stopped or offered when lsof was cut off (%s)', async (what) => {
+  h.ps = [{ ...EMU, pid: 42 }, VITE]
+  h.cwd = { 42: '/x/p/.superagent/page', 60: '/x/p/.worktrees/wt-1' }
+  await names()
+  pass(60)
+  h.fail = what
+  await autoStopIdle()
+  expect(await looseProcesses()).toEqual([])
+  expect(await stopLoose(`60@${S}`, true)).toBeNull()
+  expect(kill).not.toHaveBeenCalled()
+  h.fail = ''
+  expect((await names()).sort()).toEqual(['42', '60'])
 })
 
 it('asks lsof for readable names', () => {

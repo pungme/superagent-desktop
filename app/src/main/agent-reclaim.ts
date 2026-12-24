@@ -60,11 +60,23 @@ function ps(): Promise<ReturnType<typeof parseProcs>> {
 }
 
 function run(cmd: string, args: string[]): Promise<string> {
-  // ps needs the C locale for its dates; lsof a UTF-8 one, or it writes "Café" as "Caf\xc3\xa9".
-  const LC_ALL = cmd.endsWith('lsof') ? 'en_US.UTF-8' : 'C'
+  // The C locale, for ps's dates.
   return new Promise((resolve) =>
-    execFile(cmd, args, { maxBuffer: 16 * 1024 * 1024, timeout: 8000, env: { ...process.env, LC_ALL } }, (_e, out) =>
+    execFile(cmd, args, { maxBuffer: 16 * 1024 * 1024, timeout: 8000, env: { ...process.env, LC_ALL: 'C' } }, (_e, out) =>
       resolve(String(out ?? ''))
+    )
+  )
+}
+
+/**
+ * lsof's whole answer, or null when it failed or was cut off: "nobody is connected" must never be read out of that.
+ * `someGone`: it was asked about single processes and exits 1 when one has ended; the others' lines still count.
+ * In a UTF-8 locale, or it writes "Café" as "Caf\xc3\xa9".
+ */
+function lsof(args: string[], someGone = false): Promise<string | null> {
+  return new Promise((resolve) =>
+    execFile('/usr/sbin/lsof', args, { maxBuffer: 16 * 1024 * 1024, timeout: 8000, env: { ...process.env, LC_ALL: 'en_US.UTF-8' } }, (e, out) =>
+      resolve(!e || (someGone && e.code === 1 && !e.killed) ? String(out ?? '') : null)
     )
   )
 }
@@ -72,21 +84,22 @@ function run(cmd: string, args: string[]): Promise<string> {
 /** The Mac's processes with memory, CPU time and age, the listening ports, and the idle clock. */
 const idleClock = new IdleClock()
 let lastIdle = new Map<string, number>()
-async function snapshot(): Promise<{ rows: ProcRow[]; listeners: Map<number, number[]> }> {
-  const [ps, lsof] = await Promise.all([
+/** `portsKnown` false: nobody could say who listens, so `listeners` proves nothing. */
+async function snapshot(): Promise<{ rows: ProcRow[]; listeners: Map<number, number[]>; portsKnown: boolean }> {
+  const [ps, ports] = await Promise.all([
     run('/bin/ps', ['-axo', 'pid=,ppid=,lstart=,pcpu=,rss=,cputime=,etime=,args=']),
-    run('/usr/sbin/lsof', ['-nP', '-iTCP', '-sTCP:LISTEN', '-Fpn'])
+    lsof(['-nP', '-iTCP', '-sTCP:LISTEN', '-Fpn'])
   ])
   const rows = parseProcRows(ps)
   lastIdle = idleClock.update(rows, Date.now())
-  return { rows, listeners: parseListeners(lsof) }
+  return { rows, listeners: parseListeners(ports ?? ''), portsKnown: ports !== null }
 }
 
 /** A process's working folder (only asked for listening servers nobody owns). */
 async function cwdsOf(pids: number[]): Promise<Map<number, string>> {
   const out = new Map<number, string>()
   if (!pids.length) return out
-  const text = await run('/usr/sbin/lsof', ['-a', '-d', 'cwd', '-Fpn', '-p', pids.join(',')])
+  const text = (await lsof(['-a', '-d', 'cwd', '-Fpn', '-p', pids.join(',')], true)) ?? ''
   let pid = 0
   for (const l of text.split('\n')) {
     if (l.startsWith('p')) pid = parseInt(l.slice(1), 10)
@@ -431,12 +444,14 @@ interface Judged {
   conns: Connection[] | null
   /** Folders of agents that work or wait on something. */
   working: string[]
+  /** Ports or connections could not be read: nothing may be stopped or offered on this look. */
+  unknown?: boolean
 }
 
 /** One look at what runs: the idle ones that may go now, and everything the look was based on. */
 async function judgeIdle(limitMs?: number): Promise<Judged> {
   if (!reclaimer) return { due: [], rows: [], ours: new Set(), realMb: new Map(), listeners: new Map(), conns: null, working: [] }
-  const { rows, listeners } = await snapshot()
+  const { rows, listeners, portsKnown } = await snapshot()
   quietClock.update(rows, Date.now())
   const ledger = reclaimer._ledger
   const ours = new Set<number>([process.pid])
@@ -452,11 +467,13 @@ async function judgeIdle(limitMs?: number): Promise<Judged> {
   const pressure = underPressure(macMemory())
   const realMb = await realMemory()
   tellBig(rows, realMb, pressure)
-  // Who is connected, asked only when there is an emulator or a server to judge. An empty answer is lsof failing (this
-  // app always has connections of its own): unknown, so none goes.
+  // Who is connected, asked only when there is an emulator or a server to judge. Failed, cut off, or empty (this app
+  // always has connections of its own) = unknown, so nothing goes this time.
   const conns = unowned.length
-    ? parseConnections(await run('/usr/sbin/lsof', ['-nP', '-iTCP', '-sTCP:ESTABLISHED', '-Fpn']))
+    ? parseConnections((await lsof(['-nP', '-iTCP', '-sTCP:ESTABLISHED', '-Fpn'])) ?? '')
     : []
+  if (!portsKnown || (unowned.length && !conns.length))
+    return { due: [], rows, ours, realMb, listeners, conns: null, working: [], unknown: true }
   // Folders any live agent session works in (any project).
   const busy: string[] = []
   const working: string[] = []
@@ -524,7 +541,8 @@ const ASK_MB = 500
 
 /** An agent works or waits in its folder, or somebody has its page open: not even a question about it. */
 function wanted(r: ProcRow, cwd: string | undefined, j: Judged): boolean {
-  if (cwd && j.working.some((f) => cwd === f || cwd.startsWith(f + '/') || f.startsWith(cwd + '/'))) return true
+  if (!cwd) return true // nobody could say where it runs
+  if (j.working.some((f) => cwd === f || cwd.startsWith(f + '/') || f.startsWith(cwd + '/'))) return true
   return pageOpen(r.pid, j.listeners.get(r.pid) ?? [], { connections: j.conns, openPorts: openPorts() })
 }
 
@@ -535,6 +553,7 @@ function wanted(r: ProcRow, cwd: string | undefined, j: Judged): boolean {
 export async function looseProcesses(): Promise<LooseProcess[]> {
   if (!reclaimer) return []
   const judged = await judgeIdle(looseLimit())
+  if (judged.unknown) return []
   const { due, rows, ours, realMb, listeners } = judged
   const out: LooseProcess[] = due
     .filter((d) => d.kind !== 'emulator' && (d.kind !== 'service' || d.root))
@@ -575,6 +594,7 @@ export async function looseProcesses(): Promise<LooseProcess[]> {
 export async function stopLoose(id: string, person: boolean): Promise<number | null> {
   if (!reclaimer) return null
   const judged = await judgeIdle(looseLimit())
+  if (judged.unknown) return null
   const { due, rows, ours, realMb } = judged
   const row = rows.find((r) => `${r.pid}@${r.start}` === id)
   if (!row) return null
