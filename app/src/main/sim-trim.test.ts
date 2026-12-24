@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, symlinkSync, writeFile
 import { tmpdir } from 'os'
 import { dirname, join } from 'path'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { emptyTrash, takeOut, trimmable } from './sim-trim'
+import { emptyLeftTrash, emptyTrash, takeOut, trimmable } from './sim-trim'
 
 /** A made-up device folder, laid out as the real ones are. */
 const U = '11111111-1111-4111-8111-111111111111'
@@ -47,6 +47,15 @@ describe('what is cleared inside a simulator', () => {
     expect(await emptyTrash(trash)).toBeGreaterThan(0)
     expect(existsSync(trash)).toBe(false)
     expect(takeOut(U, devices(), trash)).toBeNull()
+  })
+
+  it('empties what a cut-off run left, never a folder this run is still deleting', async () => {
+    put('var', 'db', 'diagnostics', 'Persist', '0001.tracev3')
+    const trash = join(root, 'trash')
+    const out = takeOut(U, devices(), trash)!
+    mkdirSync(join(trash, 'left'), { recursive: true })
+    await emptyLeftTrash(trash)
+    expect([existsSync(out), existsSync(join(trash, 'left'))]).toEqual([true, false])
   })
 
   it('follows no link out of the device, and takes only a real UDID', () => {

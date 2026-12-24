@@ -70,6 +70,7 @@ export function takeOut(udid: string, root = devicesRoot(), trash = trimTrash())
   if (!list.length) return null
   const to = join(trash, `${udid}-${Date.now()}`)
   mkdirSync(to, { recursive: true })
+  taken.add(to)
   let n = 0
   for (const path of list) {
     try {
@@ -103,7 +104,13 @@ export async function trimmableBytes(udid: string, root = devicesRoot()): Promis
   return n
 }
 
-/** Deletes what was taken out, a run that was cut off included. Returns the bytes given back. */
+const taken = new Set<string>()
+/** What a run that was cut off (the app quit) left in the trash; never a folder this run moved out itself. */
+export async function emptyLeftTrash(trash = trimTrash()): Promise<void> {
+  for (const dir of dirs(trash)) if (!taken.has(dir)) await emptyTrash(dir)
+}
+
+/** Deletes one folder taken out (or the whole trash). Returns the bytes given back. */
 export async function emptyTrash(trash = trimTrash()): Promise<number> {
   if (!lstatSync(trash, { throwIfNoEntry: false })?.isDirectory()) return 0
   const bytes = await bytesIn(trash)

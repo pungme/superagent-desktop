@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /** The clean-up of a grown simulator, with simctl, ps and the claims made up: what it reaches, and what it must not. */
 const IPAD = '22222222-2222-4222-8222-222222222222'
@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   taken: [] as string[],
   shut: [] as string[],
   lists: 0,
+  emptying: undefined as undefined | Promise<void>,
   onList: undefined as undefined | ((n: number) => void),
   kv: new Map<string, string>()
 }))
@@ -61,12 +62,21 @@ vi.mock('./sim-trim', () => ({
     h.devices = h.devices.map((d) => (d.udid === u ? { ...d, dataPathSize: 5e9 } : d))
     return '/trash'
   },
-  emptyTrash: async () => 44e9,
+  emptyTrash: async () => {
+    await h.emptying
+    return 44e9
+  },
+  emptyLeftTrash: async () => undefined,
   trimmableBytes: async () => 16e9
 }))
-const { simulatorsToAsk, switchOffAndClear, trimSimulators } = await import('./sim-cleanup')
+const { aboutToStart, starting } = await import('./sim-gate')
+const { setSimAgentProbe, simulatorsToAsk, switchOffAndClear, trimSimulators } = await import('./sim-cleanup')
 
+let clock = Date.now()
+afterAll(() => void vi.useRealTimers())
 beforeEach(() => {
+  // Each test an hour later: what the last one announced is over.
+  vi.useFakeTimers({ now: (clock += 3_600_000), toFake: ['Date'] })
   h.devices = [
     { udid: IPAD, name: 'iPad Pro 11-inch (M5)', state: 'Shutdown', dataPathSize: 60e9 },
     { udid: PHONE, name: 'iPhone 17', state: 'Shutdown', dataPathSize: 38e9 }
@@ -78,6 +88,8 @@ beforeEach(() => {
   h.shut = []
   h.lists = 0
   h.onList = undefined
+  h.emptying = undefined
+  setSimAgentProbe(() => false)
   h.kv.clear()
   h.kv.set('cleanup.mode', 'auto')
 })
@@ -148,6 +160,52 @@ describe('at the end of a turn', () => {
     h.devices[0].state = 'Booted'
     await trimSimulators('auto', { udid: IPAD, chatId: 'mine' })
     expect(h.taken).toEqual([])
+  })
+})
+
+describe('nobody starts or takes a device halfway through the move', () => {
+  const turnEnd = (): ReturnType<typeof trimSimulators> => trimSimulators('auto', { udid: IPAD, chatId: 'mine' })
+  it('answers after the move, before the deleting, so the claim is not held for that', async () => {
+    let done = (): void => undefined
+    h.emptying = new Promise((r) => (done = r))
+    expect((await turnEnd()).names).toEqual(['iPad Pro 11-inch (M5)'])
+    expect(h.taken).toEqual([IPAD])
+    done()
+  })
+  it('a start that comes during the last look, from the app or an agent’s shell, waits for the move', async () => {
+    const seen: string[] = []
+    const starts: Promise<unknown>[] = []
+    h.onList = (n) => {
+      if (n !== 2) return
+      starts.push(starting(IPAD.toLowerCase(), async () => void seen.push(`app start, moved: ${h.taken.length}`)))
+      starts.push(aboutToStart([PHONE, IPAD]).then(() => void seen.push(`shell start, moved: ${h.taken.length}`)))
+    }
+    await turnEnd()
+    await Promise.all(starts)
+    expect(seen.sort()).toEqual(['app start, moved: 1', 'shell start, moved: 1'])
+  })
+  it('one that is being started, or about to be by a shell command, is left', async () => {
+    let up = (): void => undefined
+    const boot = starting(IPAD, () => new Promise<void>((r) => (up = r)))
+    await turnEnd()
+    up()
+    await boot
+    await aboutToStart([IPAD])
+    await turnEnd()
+    expect(h.taken).toEqual([])
+    vi.setSystemTime(Date.now() + 61_000)
+    await turnEnd()
+    expect(h.taken).toEqual([IPAD])
+  })
+  it('left when its agent’s next turn started, or another agent took it, during the look', async () => {
+    h.onList = (n) => {
+      if (n === 2) setSimAgentProbe((c) => c === 'mine')
+      if (n === 4) h.holder = { [IPAD]: 'other' }
+    }
+    await turnEnd()
+    setSimAgentProbe(() => false)
+    await turnEnd()
+    expect([h.lists, h.taken]).toEqual([4, []])
   })
 })
 
