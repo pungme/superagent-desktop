@@ -24,6 +24,8 @@ import { madeByAgents, prunePlan } from '../shared/sim-pool'
 import { claimsToRelease } from '../shared/sim-claims'
 import { LOAD_POLICY, simBootCap } from '../shared/load-policy'
 import { loadSample } from './conductor-load'
+import { emptyTrash, takeOut } from './sim-trim'
+import { trimKeep, type TrimContext, type TrimKeep } from '../shared/sim-trim'
 import {
   IDLE_MS,
   autoCleanup,
@@ -523,6 +525,86 @@ export async function sweepExtraSimulators(): Promise<{ deleted: string[]; renam
   return out
 }
 
+// --- grown large inside: the rebuildable part goes (shared/sim-trim.ts) -------
+
+const TRIMMED_KEY = 'sim.trimmed'
+function trimmedAt(): Record<string, number> {
+  try {
+    return JSON.parse(kvGet(TRIMMED_KEY) ?? '{}') as Record<string, number>
+  } catch {
+    return {}
+  }
+}
+
+/** Every device with why it is left alone now (null: it may be cleared). Read-only. */
+export async function trimPlan(
+  why: TrimContext['why']
+): Promise<{ device: SimInfo; keep: TrimKeep | null }[]> {
+  const devices = await scanSimulators()
+  const stock = await stockSet()
+  const created = createdSims()
+  const off = new Set(devices.filter((d) => d.state === 'Shutdown').map((d) => d.udid.toUpperCase()))
+  const inUse = await namedByCommands(
+    devices.map((d) => d.udid),
+    off
+  )
+  // Stricter than the clean-up's own `heldSet`: any claim at all, however old, counts.
+  const held = new Set(
+    devices
+      .filter((d) => chatHoldingSimulator(d.udid) !== null || isMirroring(d.udid))
+      .map((d) => d.udid.toUpperCase())
+  )
+  for (const o of openSimulators()) held.add(o.udid.toUpperCase())
+  const at = trimmedAt()
+  const ctx: TrimContext = {
+    now: Date.now(),
+    held,
+    inUse,
+    kept: new Set([...keptSet()].map((u) => u.toUpperCase())),
+    ours: (d) => stock.known && madeByAgents(d, created, stock.names),
+    trimmedAt: (u) => at[u.toUpperCase()] ?? null,
+    why
+  }
+  return devices.map((device) => ({ device, keep: trimKeep(device, ctx) }))
+}
+
+let trimming = false
+/**
+ * Clear the wallpaper previews and system logs of the simulators that grew large and are free. Every
+ * device is judged again right before its turn, on a fresh list, and nothing is awaited between that look
+ * and the move. While Apple's Simulator.app is open a person may be about to start one: then none.
+ */
+export async function trimSimulators(
+  why: TrimContext['why']
+): Promise<{ names: string[]; freedBytes: number }> {
+  const out = { names: [] as string[], freedBytes: 0 }
+  if (trimming || process.env.COVE_USER_DATA) return out
+  if (why !== 'manual' && !idleRulesOn()) return out
+  trimming = true
+  try {
+    if (await simulatorAppOpen()) return out
+    const first = (await trimPlan(why)).filter((p) => p.keep === null)
+    for (const { device } of first) {
+      const now = (await trimPlan(why)).find((p) => p.device.udid === device.udid)
+      if (!now || now.keep !== null) continue
+      if (!takeOut(device.udid)) continue
+      const freed = await emptyTrash()
+      kvSet(
+        TRIMMED_KEY,
+        JSON.stringify({ ...trimmedAt(), [device.udid.toUpperCase()]: Date.now() })
+      )
+      out.names.push(device.name)
+      out.freedBytes += freed
+      healthLog(
+        `simulator ${device.name} (${device.udid.slice(0, 8)}) cleared of wallpaper previews and logs: ${Math.round(freed / 1e6)} MB`
+      )
+    }
+  } finally {
+    trimming = false
+  }
+  return out
+}
+
 /** A conversation closed or deleted: its simulators go now, unless a pane shows one. */
 export async function shutDownSimulatorsOf(chatId: string): Promise<string[]> {
   if (!idleRulesOn()) return []
@@ -702,7 +784,13 @@ export function startSimCleanup(): void {
   // Every ten minutes: simulators beyond the pool that Superagent made and nobody uses are deleted.
   extrasTimer = setInterval(() => void sweepExtraSimulators().catch(() => undefined), 10 * 60_000)
   extrasTimer.unref()
+  // What a run that was cut off had already moved out, then every three minutes: the shared devices are
+  // only free for moments, so a rarer look would keep missing them. Nearly always there is nothing to do.
+  void emptyTrash()
+  trimTimer = setInterval(() => void trimSimulators('auto').catch(() => undefined), 3 * 60_000)
+  trimTimer.unref()
 }
+let trimTimer: NodeJS.Timeout | null = null
 let extrasTimer: NodeJS.Timeout | null = null
 
 export function registerSimCleanupIpc(): void {
