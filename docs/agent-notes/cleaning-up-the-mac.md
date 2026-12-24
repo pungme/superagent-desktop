@@ -24,6 +24,7 @@ sweep missed the biggest things: shared simulators (20 to 60 GB each), an emulat
   Pro) goes only through that row. Not yet tried on a real device: that iOS starts normally and renders them again.
 - **The switch**: clearing simulators needs the mode Automatic or Ask me first (`main/cleanup-mode.ts`); Off or not chosen
   yet = none, Clean now included. Rules older than the clean-up agent keep their own switch.
+  Idle emulators are stopped whatever the mode, no ask (the person, 2026-12-24: "Yes, always stop them").
 - **Memory** (`serviceStops` in idle-sweep.ts, `shared/big-procs.ts`): Firestore-style emulators and what they started go
   after 30 quiet minutes (10 when memory is short) when nothing outside the group is connected and their agent is not
   working. Working includes waiting between turns on a background task (`ownerWorking`). Dev servers: also 30 / 10 min, and

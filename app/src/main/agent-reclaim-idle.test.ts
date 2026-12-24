@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   listen: {} as Record<number, number>,
   conns: 'p1\nn127.0.0.1:1->127.0.0.1:2\n',
   background: 0,
+  mode: null as string | null,
   locales: {} as Record<string, string>,
   memory: { availableMb: 20_000, pressure: 'normal' }
 }))
@@ -27,7 +28,7 @@ vi.mock('child_process', () => ({
 vi.mock('./agent', () => ({ agentBus: { emit: () => true }, agentPidsOf: () => [], listSessions: () => [] }))
 vi.mock('./companion/reaper', () => ({ backgroundOfChat: () => h.background }))
 vi.mock('./governor', () => ({ gate: { stateOf: () => null } }))
-vi.mock('./store', () => ({ chatCwd: () => null, getDb: () => ({ prepare: () => ({ get: () => undefined }) }) }))
+vi.mock('./store', () => ({ kvGet: (k: string) => (k === 'cleanup.mode' ? h.mode : null), chatCwd: () => null, getDb: () => ({ prepare: () => ({ get: () => undefined }) }) }))
 vi.mock('./conductor-load', () => ({ macMemory: () => h.memory }))
 vi.mock('./health', () => ({ healthLog: () => undefined }))
 vi.mock('./simulator', () => ({ simOwners: { entries: () => [] } }))
@@ -37,7 +38,7 @@ const env = { ...process.env }
 delete process.env.VITEST
 for (const k of Object.keys(process.env)) if (k.startsWith('COVE_')) delete process.env[k]
 vi.useFakeTimers({ now: 1_800_000_000_000 })
-const { looseProcesses, startReclaim, stopLoose } = await import('./agent-reclaim')
+const { autoStopIdle, looseProcesses, startReclaim, stopLoose } = await import('./agent-reclaim')
 const r = startReclaim(new EventEmitter(), { generating: () => false, approvalOpen: () => false, shutSims: async () => 0, openPorts: () => new Set() })!
 Object.assign(process.env, env)
 afterAll(() => {
@@ -56,6 +57,7 @@ beforeEach(async () => {
   h.cwd = { 40: '/x/p/.superagent/page', 60: '/x/p/.worktrees/wt-1' }
   h.listen = { 40: 8591, 60: 5173 }
   h.background = 0
+  kill.mockReset().mockImplementation(() => true)
   h.memory = { availableMb: 20_000, pressure: 'normal' }
   h.conns = 'p1\nn127.0.0.1:1->127.0.0.1:2\n'
 })
@@ -92,6 +94,27 @@ it('what a waiting agent waits on is kept between its turns; without a task it m
   h.background = 0
   expect(await names()).toEqual(['40'])
   expect(kill).not.toHaveBeenCalled()
+})
+
+/** The person, 2026-12-24: "Yes, always stop them", asked whether this should wait for the clean-up setting. */
+it.each([null, 'off', 'ask', 'auto'])('a forgotten emulator is stopped whatever the clean-up setting (%s)', async (mode) => {
+  h.mode = mode
+  h.ps = [{ ...EMU, pid: 41 }]
+  h.cwd = { 41: '/x/p/.superagent/page' }
+  h.listen = { 41: 8591 }
+  kill.mockImplementation((pid) => {
+    h.ps = h.ps.filter((p) => p.pid !== pid)
+    return true
+  })
+  await names()
+  pass(29)
+  await autoStopIdle()
+  expect(kill).not.toHaveBeenCalled()
+  pass(2)
+  const stop = autoStopIdle()
+  await vi.advanceTimersByTimeAsync(3000)
+  await stop
+  expect(kill.mock.calls).toEqual([[41, 'SIGTERM']])
 })
 
 it('asks lsof for readable names', () => {
