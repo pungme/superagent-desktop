@@ -1076,7 +1076,8 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     await new Promise((r) => setTimeout(r, 1500))
     expect(events).toBeLessThan(5000)
     phone.ws.close()
-  })
+    // The relay takes 100 messages a second, so 1,200 events need about 15 s.
+  }, 30_000)
 
   it('the phone taps, scrolls and types into the conversation’s browser, and only there', async () => {
     // A phone that was never paired: its frames open with no device's key, so
