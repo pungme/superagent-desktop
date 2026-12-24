@@ -1,0 +1,100 @@
+import { EventEmitter } from 'events'
+import { afterAll, beforeEach, expect, it, vi } from 'vitest'
+
+/** What is kept and what may go, through the real wiring: `ps`, `lsof` and `kill` are made up, so nothing real is touched. */
+const S = 'Wed Dec 23 21:24:02 2026'
+const h = vi.hoisted(() => ({
+  ps: [] as { pid: number; ppid: number; args: string; mb: number }[],
+  cwd: {} as Record<number, string>,
+  listen: {} as Record<number, number>,
+  conns: 'p1\nn127.0.0.1:1->127.0.0.1:2\n',
+  background: 0,
+  locales: {} as Record<string, string>,
+  memory: { availableMb: 20_000, pressure: 'normal' }
+}))
+vi.mock('child_process', () => ({
+  execFile: (cmd: string, args: string[], o: { env: Record<string, string> }, cb: (e: null, out: string) => void) => {
+    h.locales[cmd] = o.env.LC_ALL
+    const a = args.join(' ')
+    if (cmd === '/bin/ps')
+      return cb(null, h.ps.map((p) => `${p.pid} ${p.ppid} ${S} 0.0 ${p.mb * 1024} 0:07.00 10:00:00 ${p.args}`).join('\n'))
+    if (a.includes('cwd')) return cb(null, Object.entries(h.cwd).map(([p, d]) => `p${p}\nn${d}`).join('\n'))
+    if (a.includes('LISTEN')) return cb(null, Object.entries(h.listen).map(([p, d]) => `p${p}\nn127.0.0.1:${d}`).join('\n'))
+    if (a.includes('ESTABLISHED')) return cb(null, h.conns)
+    return cb(null, '')
+  }
+}))
+vi.mock('./agent', () => ({ agentBus: { emit: () => true }, agentPidsOf: () => [], listSessions: () => [] }))
+vi.mock('./companion/reaper', () => ({ backgroundOfChat: () => h.background }))
+vi.mock('./governor', () => ({ gate: { stateOf: () => null } }))
+vi.mock('./store', () => ({ chatCwd: () => null, getDb: () => ({ prepare: () => ({ get: () => undefined }) }) }))
+vi.mock('./conductor-load', () => ({ macMemory: () => h.memory }))
+vi.mock('./health', () => ({ healthLog: () => undefined }))
+vi.mock('./simulator', () => ({ simOwners: { entries: () => [] } }))
+const kill = vi.spyOn(process, 'kill').mockImplementation(() => true)
+
+const env = { ...process.env }
+delete process.env.VITEST
+for (const k of Object.keys(process.env)) if (k.startsWith('COVE_')) delete process.env[k]
+vi.useFakeTimers({ now: 1_800_000_000_000 })
+const { looseProcesses, startReclaim, stopLoose } = await import('./agent-reclaim')
+const r = startReclaim(new EventEmitter(), { generating: () => false, approvalOpen: () => false, shutSims: async () => 0, openPorts: () => new Set() })!
+Object.assign(process.env, env)
+afterAll(() => {
+  vi.useRealTimers()
+  kill.mockRestore()
+})
+
+const EMU = { pid: 40, ppid: 1, args: 'node /x/.bin/firebase emulators:start --only firestore', mb: 100 }
+const VITE = { pid: 60, ppid: 1, args: 'node /x/node_modules/.bin/vite', mb: 900 }
+const pass = (min: number): void => void vi.setSystemTime(Date.now() + min * 60_000)
+const names = async (): Promise<string[]> => (await looseProcesses()).filter((p) => p.idle).map((p) => p.id.split('@')[0])
+
+beforeEach(async () => {
+  h.ps = []
+  await looseProcesses() // forget the last test's clocks
+  h.cwd = { 40: '/x/p/.superagent/page', 60: '/x/p/.worktrees/wt-1' }
+  h.listen = { 40: 8591, 60: 5173 }
+  h.background = 0
+  h.memory = { availableMb: 20_000, pressure: 'normal' }
+  h.conns = 'p1\nn127.0.0.1:1->127.0.0.1:2\n'
+})
+
+it('a dev server gets 30 minutes, and 10 only while memory is short', async () => {
+  h.ps = [VITE]
+  await names()
+  pass(11)
+  expect(await names()).toEqual([])
+  h.memory = { availableMb: 20_000, pressure: 'critical' }
+  expect(await names()).toEqual(['60'])
+  h.memory = { availableMb: 20_000, pressure: 'normal' }
+  pass(20)
+  expect(await names()).toEqual(['60'])
+})
+
+it('a dev server with a page open is not stopped, not even offered', async () => {
+  h.ps = [VITE]
+  await names()
+  pass(31)
+  h.conns = 'p60\nn127.0.0.1:5173->127.0.0.1:61000\n'
+  expect(await looseProcesses()).toEqual([])
+  expect(await stopLoose(`60@${S}`, true)).toBeNull()
+  expect(kill).not.toHaveBeenCalled()
+})
+
+it('what a waiting agent waits on is kept between its turns; without a task it may go', async () => {
+  h.ps = [EMU]
+  r._ledger.claim('chat-1', [{ pid: 40, start: S, args: EMU.args }] as never)
+  await names()
+  pass(60)
+  h.background = 1
+  expect(await names()).toEqual([])
+  h.background = 0
+  expect(await names()).toEqual(['40'])
+  expect(kill).not.toHaveBeenCalled()
+})
+
+it('asks lsof for readable names', () => {
+  expect(h.locales['/usr/sbin/lsof']).toBe('en_US.UTF-8')
+  expect(h.locales['/bin/ps']).toBe('C')
+})

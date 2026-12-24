@@ -337,3 +337,13 @@ export function processLine(p: ListedProc): string {
   const age = ageWords(p.ageSec)
   return `${p.pid} ${p.owner}${p.folder ? ` · ${p.folder}` : ''} · ${p.kind} · up ${age} · ${p.cpu.toFixed(0)}% CPU · ${p.memMb} MB${p.ports.length ? ` · port ${p.ports.join(',')}` : ''}${p.flags.length ? ` · ${p.flags.join(', ')}` : ''} → ${p.verdict} · ${p.command.slice(0, 80)}`
 }
+
+/** The ports of pages on this Mac among these addresses. */
+export function localPorts(urls: string[]): Set<number> {
+  const out = new Set<number>()
+  for (const u of urls) {
+    const m = /^https?:\/\/(?:localhost|[\w-]+\.localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[::1?\]):(\d+)/i.exec(u)
+    if (m) out.add(Number(m[1]))
+  }
+  return out
+}

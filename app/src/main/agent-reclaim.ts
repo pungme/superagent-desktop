@@ -13,6 +13,7 @@ import {
   parseProcRows,
   stoppable,
   stoppedNote,
+  type Connection,
   type ListedProc,
   type ProcRow
 } from '../shared/agent-processes'
@@ -26,7 +27,7 @@ import { backgroundOfChat } from './companion/reaper'
 import { gate } from './governor'
 import { chatCwd, getDb } from './store'
 import { macMemory } from './conductor-load'
-import { QuietClock, decideIdleStops, stoppedLine, underPressure, type IdleStop } from '../shared/idle-sweep'
+import { QuietClock, decideIdleStops, pageOpen, stoppedLine, underPressure, type IdleStop } from '../shared/idle-sweep'
 import { healthLog } from './health'
 import { simOwners } from './simulator'
 
@@ -59,8 +60,10 @@ function ps(): Promise<ReturnType<typeof parseProcs>> {
 }
 
 function run(cmd: string, args: string[]): Promise<string> {
+  // ps needs the C locale for its dates; lsof a UTF-8 one, or it writes "Café" as "Caf\xc3\xa9".
+  const LC_ALL = cmd.endsWith('lsof') ? 'en_US.UTF-8' : 'C'
   return new Promise((resolve) =>
-    execFile(cmd, args, { maxBuffer: 16 * 1024 * 1024, timeout: 8000, env: { ...process.env, LC_ALL: 'C' } }, (_e, out) =>
+    execFile(cmd, args, { maxBuffer: 16 * 1024 * 1024, timeout: 8000, env: { ...process.env, LC_ALL } }, (_e, out) =>
       resolve(String(out ?? ''))
     )
   )
@@ -130,6 +133,7 @@ export function startReclaim(
     shutSims: (chatId: string) => Promise<number>
     /** A message of Superagent's own into a conversation (companion/rpc.ts askFromDot). */
     tell?: (chatId: string, text: string) => Promise<unknown>
+    openPorts?: () => ReadonlySet<number>
   }
 ): Reclaimer | null {
   if (reclaimer) return reclaimer
@@ -167,10 +171,9 @@ export function startReclaim(
     }
   })
   reclaimer = r
-  // Mid-turn, or waiting on a person or a build slot. A background task alone does not count: the forgotten
-  // emulator usually IS the task (one sat 10 hours that way).
-  ownerWorking = (c) => p.generating(c) || p.approvalOpen(c) || gate.stateOf(c)?.slot === 'waiting'
+  midTurn = (c) => p.generating(c) || p.approvalOpen(c) || gate.stateOf(c)?.slot === 'waiting'
   tell = p.tell ?? null
+  openPorts = p.openPorts ?? openPorts
   agentBus.on('started', ({ chatId }: { chatId?: string }) => {
     if (!chatId) return
     r.noteStarted(chatId)
@@ -384,7 +387,13 @@ export async function stopOthers(
 
 const quietClock = new QuietClock()
 const bigWatch = new BigWatch()
-let ownerWorking: (chatId: string) => boolean = () => true
+/** Mid-turn, or waiting on the person or a build slot. */
+let midTurn: (chatId: string) => boolean = () => true
+/** Or waiting on a background task: what it waits on is kept between its turns too, as agents are told. */
+const ownerWorking = (chatId: string): boolean => midTurn(chatId) || backgroundOfChat(chatId) > 0
+export const chatActive = ownerWorking
+/** Local ports of the pages open in Superagent's browser (index.ts). */
+let openPorts: () => ReadonlySet<number> = () => new Set()
 let tell: ((chatId: string, text: string) => Promise<unknown>) | null = null
 
 /** Real memory of the largest processes (swapped and compressed included). Empty when top says nothing. */
@@ -408,14 +417,25 @@ function tellBig(rows: ProcRow[], realMb: Map<number, number>, pressure: boolean
     healthLog(`large process of ${b.chatId.slice(0, 8)}: ${b.name} ${b.pid} ${b.mb} MB, started by ${b.startedBy}`)
     if (f.closed) continue // its leftovers go anyway
     // An idle agent is not woken for this: the idle rules take care of what it left.
-    if (ownerWorking(b.chatId)) void tell?.(b.chatId, bigToldAgent(b))?.catch(() => undefined)
+    if (midTurn(b.chatId)) void tell?.(b.chatId, bigToldAgent(b))?.catch(() => undefined)
     if (f.main) void tell?.(f.main, bigToldConductor(f.name, b))?.catch(() => undefined)
   }
 }
 
+interface Judged {
+  due: IdleStop[]
+  rows: ProcRow[]
+  ours: Set<number>
+  realMb: Map<number, number>
+  listeners: Map<number, number[]>
+  conns: Connection[] | null
+  /** Folders of agents that work or wait on something. */
+  working: string[]
+}
+
 /** One look at what runs: the idle ones that may go now, and everything the look was based on. */
-async function judgeIdle(limitMs?: number): Promise<{ due: IdleStop[]; rows: ProcRow[]; ours: Set<number>; realMb: Map<number, number>; listeners: Map<number, number[]> }> {
-  if (!reclaimer) return { due: [], rows: [], ours: new Set(), realMb: new Map(), listeners: new Map() }
+async function judgeIdle(limitMs?: number): Promise<Judged> {
+  if (!reclaimer) return { due: [], rows: [], ours: new Set(), realMb: new Map(), listeners: new Map(), conns: null, working: [] }
   const { rows, listeners } = await snapshot()
   quietClock.update(rows, Date.now())
   const ledger = reclaimer._ledger
@@ -432,9 +452,9 @@ async function judgeIdle(limitMs?: number): Promise<{ due: IdleStop[]; rows: Pro
   const pressure = underPressure(macMemory())
   const realMb = await realMemory()
   tellBig(rows, realMb, pressure)
-  // Who is connected, asked only when there is an emulator to judge. An empty answer is lsof failing (this
+  // Who is connected, asked only when there is an emulator or a server to judge. An empty answer is lsof failing (this
   // app always has connections of its own): unknown, so none goes.
-  const conns = rows.some((x) => isServiceEmulator(x.args))
+  const conns = unowned.length
     ? parseConnections(await run('/usr/sbin/lsof', ['-nP', '-iTCP', '-sTCP:ESTABLISHED', '-Fpn']))
     : []
   // Folders any live agent session works in (any project).
@@ -460,10 +480,11 @@ async function judgeIdle(limitMs?: number): Promise<{ due: IdleStop[]; rows: Pro
     selfPid: process.pid,
     ownerWorking,
     limitMs,
+    openPorts: openPorts(),
     connections: conns.length ? conns : null,
     realMb
   })
-  return { due, rows, ours, realMb, listeners }
+  return { due, rows, ours, realMb, listeners, conns: conns.length ? conns : null, working }
 }
 
 /** SIGTERM, then SIGKILL after 2.5 s, only to the very processes named (same pid and start). Returns what went. */
@@ -495,9 +516,17 @@ export interface LooseProcess {
   idle: boolean
 }
 
-/** Quiet for this long before the clean-up agent may stop it, or the person is asked about it. */
-const LOOSE_QUIET_MS = 10 * 60_000
+/** The clean-up agent waits as long as the sweep (30 min), and 10 only while memory is short. */
+const looseLimit = (): number | undefined => (memoryShort() ? 10 * 60_000 : undefined)
+/** Large and little used for this long: worth asking the person about. */
+const ASK_QUIET_MS = 30 * 60_000
 const ASK_MB = 500
+
+/** An agent works or waits in its folder, or somebody has its page open: not even a question about it. */
+function wanted(r: ProcRow, cwd: string | undefined, j: Judged): boolean {
+  if (cwd && j.working.some((f) => cwd === f || cwd.startsWith(f + '/') || f.startsWith(cwd + '/'))) return true
+  return pageOpen(r.pid, j.listeners.get(r.pid) ?? [], { connections: j.conns, openPorts: openPorts() })
+}
 
 /**
  * For the clean-up agent: idle programs its rules allow, and large quiet ones no agent of ours started, which only
@@ -505,7 +534,8 @@ const ASK_MB = 500
  */
 export async function looseProcesses(): Promise<LooseProcess[]> {
   if (!reclaimer) return []
-  const { due, rows, ours, realMb, listeners } = await judgeIdle(LOOSE_QUIET_MS)
+  const judged = await judgeIdle(looseLimit())
+  const { due, rows, ours, realMb, listeners } = judged
   const out: LooseProcess[] = due
     .filter((d) => d.kind !== 'emulator' && (d.kind !== 'service' || d.root))
     .map((d) => ({
@@ -522,10 +552,11 @@ export async function looseProcesses(): Promise<LooseProcess[]> {
     (r) =>
       devRuntime(r.args) && !taken.has(r.pid) && !ours.has(r.pid) && !ledger.ownerOf(r) &&
       (realMb.get(r.pid) ?? Math.round(r.rssKb / 1024)) >= ASK_MB &&
-      quietClock.quietMs(r, 'devserver', now) >= 3 * LOOSE_QUIET_MS
+      quietClock.quietMs(r, 'devserver', now) >= ASK_QUIET_MS
   )
   const cwd = await cwdsOf(large.map((r) => r.pid))
-  for (const r of large)
+  for (const r of large) {
+    if (wanted(r, cwd.get(r.pid), judged)) continue
     out.push({
       id: `${r.pid}@${r.start}`,
       name: processName(r.args),
@@ -533,6 +564,7 @@ export async function looseProcesses(): Promise<LooseProcess[]> {
       detail: `running for ${Math.round(r.ageSec / 3600)} h, little used for the last 30 min${cwd.get(r.pid) ? `, in ${cwd.get(r.pid)}` : ''}${listeners.has(r.pid) ? `, port ${listeners.get(r.pid)!.join(', ')}` : ''}`,
       idle: false
     })
+  }
   return out
 }
 
@@ -542,7 +574,8 @@ export async function looseProcesses(): Promise<LooseProcess[]> {
  */
 export async function stopLoose(id: string, person: boolean): Promise<number | null> {
   if (!reclaimer) return null
-  const { due, rows, ours, realMb } = await judgeIdle(LOOSE_QUIET_MS)
+  const judged = await judgeIdle(looseLimit())
+  const { due, rows, ours, realMb } = judged
   const row = rows.find((r) => `${r.pid}@${r.start}` === id)
   if (!row) return null
   const mine = due.find((d) => d.pid === row.pid && d.start === row.start && d.kind !== 'emulator')
@@ -552,7 +585,7 @@ export async function stopLoose(id: string, person: boolean): Promise<number | n
     const under = new Set(descendants(rows.map((x) => ({ ...x, pgid: 0 })), row.pid).map((d) => d.pid))
     pick = due.filter((d) => d === mine || under.has(d.pid))
   } else if (mine) pick = [mine]
-  else if (person && devRuntime(row.args) && !ours.has(row.pid) && !reclaimer._ledger.ownerOf(row)) pick = [row]
+  else if (person && devRuntime(row.args) && !ours.has(row.pid) && !reclaimer._ledger.ownerOf(row) && !wanted(row, (await cwdsOf([row.pid])).get(row.pid), judged)) pick = [row]
   else return null
   const gone = await stopSame(pick)
   if (gone.length)

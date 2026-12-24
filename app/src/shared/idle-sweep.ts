@@ -92,6 +92,20 @@ export function underPressure(mem: { availableMb: number; pressure?: string | nu
   return !!mem && ((!!mem.pressure && mem.pressure !== 'normal') || mem.availableMb < LOW_AVAILABLE_MB)
 }
 
+/**
+ * Somebody has a page of this server open: a connection to one of its ports (a dev server's page keeps one for
+ * reloads), or a tab in Superagent's browser. `connections` null = nobody could say, which counts as open.
+ */
+export function pageOpen(pid: number, ports: number[], c: { connections?: Connection[] | null; openPorts?: ReadonlySet<number> }): boolean {
+  if (!ports.length) return false
+  if (c.connections === null) return true
+  const at = (a: string): number => Number(a.slice(a.lastIndexOf(':') + 1))
+  return (
+    ports.some((p) => c.openPorts?.has(p)) ||
+    !!c.connections?.some((x) => x.pid === pid && ports.includes(at(x.local)))
+  )
+}
+
 /** What to stop now. Under pressure only the biggest emulator goes this time (the next sweep looks again). */
 export function decideIdleStops(input: {
   rows: ProcRow[]
@@ -114,9 +128,11 @@ export function decideIdleStops(input: {
   ownerWorking?: (chatId: string) => boolean
   /** Open TCP connections; null when they could not be read (then no service emulator goes). */
   connections?: Connection[] | null
+  /** Local ports of pages open in Superagent's own browser. */
+  openPorts?: ReadonlySet<number>
   /** Real memory in MB per pid, where known (`ps` leaves out what was swapped away). */
   realMb?: ReadonlyMap<number, number>
-  /** Another quiet time than the sweep's own (the clean-up agent's 10 minutes). */
+  /** Another quiet time than the sweep's own (the clean-up agent's 10 minutes, only while memory is short). */
   limitMs?: number
 }): IdleStop[] {
   const byPid = new Map(input.rows.map((r) => [r.pid, r]))
@@ -141,6 +157,7 @@ export function decideIdleStops(input: {
       if (!ports.length && k !== 'server' && k !== 'watcher') continue
       const cwd = input.cwdOf(r.pid)
       if (!cwd || !/\/\.worktrees\//.test(cwd + '/') || inBusy(cwd) || r.cpu >= SERVER_QUIET_PCT) continue
+      if (pageOpen(r.pid, ports, input)) continue
       kind = 'devserver'
       folder = cwd
     }

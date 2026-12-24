@@ -38,7 +38,7 @@ import { registerMailIpc } from './mail'
 import { registerCloudIpc } from './cloud-cli'
 import { registerLidAwakeIpc, releaseLidAwake } from './lid-awake'
 import { QUIET } from './quiet'
-import {
+import { webContents,
   app,
   shell,
   BrowserWindow,
@@ -300,6 +300,7 @@ import { parsePsRows, runsOwnShell } from '../shared/agent-sleep'
 registerPromptLinks()
 import { cleanerMayRunNow, registerDiskSweepIpc } from './disk-sweep'
 import { registerDiskBiggestIpc } from './disk-biggest'
+import { localPorts } from '../shared/agent-processes'
 import { registerCleanupAgentIpc } from './cleanup-agent'
 import { CAPTURE_BACKING_CSS, wantsCaptureBacking } from '../shared/capture-backing'
 
@@ -966,7 +967,8 @@ app.whenReady().then(async () => {
         void releaseStaleClaims().catch(() => [])
         return n
       },
-      tell: (chatId, text) => askFromDot(chatId, text, [], 'superagent')
+      tell: (chatId, text) => askFromDot(chatId, text, [], 'superagent'),
+      openPorts: () => localPorts(webContents.getAllWebContents().filter((w) => !w.isDestroyed()).map((w) => w.getURL()))
     })
     setReclaimInfo({
       freedOf: (id) => reclaim?.freedOf(id) ?? null,
