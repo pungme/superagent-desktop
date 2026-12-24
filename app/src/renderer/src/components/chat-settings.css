@@ -62,13 +62,6 @@
   border-radius: 4px;
 }
 
-/* Wide, the row itself says it. */
-@container easy-chat (min-width: 928.02px) {
-  .easy-input-agent-dot {
-    display: none;
-  }
-}
-
 /* ---------- The button ---------- */
 .chat-settings-icon {
   flex: none;
@@ -116,18 +109,6 @@
   .easy-controls.unfolded .chat-settings-panel {
     width: auto;
   }
-}
-
-/* Folded away, the logo carries a dot when a setting is not at its default. */
-.easy-input-agent-dot {
-  position: absolute;
-  right: 1px;
-  bottom: 1px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--text-primary);
-  box-shadow: 0 0 0 2px var(--bg-content);
 }
 
 /* ---------- The panel ---------- */
