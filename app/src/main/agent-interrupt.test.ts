@@ -389,16 +389,38 @@ describe.each(['claude', 'codex', 'antigravity'] as const)('%s: an interrupt of 
     expect(await endStep(id, { why: '30s-rule' })).toBe('end-run')
   })
 
+  it('an order that waits for the yes of the person is no order under way: a press may end it', async () => {
+    const id = await working(window_)
+    calls(SEND)
+    setApprovalOpenProbe(() => true)
+    expect(await endStep(id, { why: 'answer-button' })).toBe('end-run')
+  })
+
+  // Review 1 of 9abbf91d: Codex and Antigravity send no call id, and "no record" was told as "never ran, do it again".
+  it.each(['conductor_send_to_session', 'conductor_merge_session'])('%s with no call id is never told as "never ran"', async (tool) => {
+    const id = await working(null)
+    const noId = [{}, { _meta: {} }]
+    await noteActing('c1', tool, noId, async () => ({ content: [{ text: 'Done with #149.' }] }))
+    calls({ ...SEND, name: `mcp__cove-browser__${tool}` })
+    const cut = hardInterruptAgent(id, { takingOver: true, why: '30s-rule', step: tool })
+    sendToAgent(id, 'QUESTION')
+    await vi.advanceTimersByTimeAsync(20_000)
+    await cut
+    const got = state.procs.slice(1).flatMap((p) => p.got).join('\n')
+    expect(got).toMatch(new RegExp(`not known: ${tool} #149[^\\n]*Look first whether it arrived`))
+    expect(got).not.toMatch(/never ran|do it again/)
+  })
+
   it('cut all the same, the Conductor is told once which order never ran and which one arrived', async () => {
     const id = await working(null)
-    await noteActing('conductor_send_to_session', [{}, { _meta: { 'claudecode/toolUseId': 'tu-went' } }], async () => ({ content: [{ text: 'Sent to #150.' }] }))
+    await noteActing('c1', 'conductor_send_to_session', [{}, { _meta: { 'claudecode/toolUseId': 'tu-went' } }], async () => ({ content: [{ text: 'Sent to #150.' }] }))
     calls({ ...SEND, id: 'tu-went', input: { ticket: 150, text: 'Go' } }, DEPLOY, SEND)
     const cut = hardInterruptAgent(id, { takingOver: true, why: '30s-rule', step: 'npm run deploy' })
     sendToAgent(id, 'QUESTION')
     await vi.advanceTimersByTimeAsync(20_000)
     await cut
     const got = state.procs.slice(1).flatMap((p) => p.got).join('\n')
-    expect(got).toMatch(/was cut[^\n]*npm run deploy/)
+    expect(got).toMatch(/perhaps never started: npm run deploy/)
     expect(got).toMatch(/DID go through, do not repeat it: conductor_send_to_session #150/)
     expect(got).toMatch(/never ran[^\n]*#149 "Keep only iOS going"[^\n]*once/)
     expect(got.split('#149')).toHaveLength(2)

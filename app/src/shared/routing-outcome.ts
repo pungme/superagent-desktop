@@ -26,10 +26,17 @@ const FAILED_WORDS = /^(?:Not sent:|Session [^\n]*? but the brief was not sent)/
 const CUT = /^The user doesn['’]t want to proceed with this tool use\. The tool use was rejected\b/
 export const NEVER_RAN = 'It was stopped before it ran.'
 export const CUT_WHILE_RUNNING = 'It was stopped while it ran.'
+/** Claude's other words for a call that ended early: they do not say whether a cut or a No ended it, nor how far it got. */
+const UNCLEAR = /^(?:The user doesn['’]t want to take this action right now\.|\[Request interrupted by user(?: for tool use)?\])/
+export const STOPPED_EARLY = 'It was stopped before it finished.'
+const SKIPPED = /^\[Tool call skipped: the turn ended .*before this call ran\b/
 
 /** Why a call did not happen, in words for the person. Chats saved before 2026-12-25 hold Claude's own text. */
 export function plainWhy(why: string | undefined): string | undefined {
-  if (!why || !CUT.test(why) || /the user said:/i.test(why)) return why
+  if (!why || /the user said:/i.test(why)) return why
+  if (SKIPPED.test(why)) return NEVER_RAN
+  if (UNCLEAR.test(why)) return STOPPED_EARLY
+  if (!CUT.test(why)) return why
   return /stopped while running/i.test(why) ? CUT_WHILE_RUNNING : NEVER_RAN
 }
 

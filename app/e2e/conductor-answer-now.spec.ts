@@ -100,7 +100,16 @@ process.stdin.on('data', (c) => {
       queue.push(text)
       continue
     }
-    if (text.includes('KEYBOX')) {
+    if (text.includes('HANDOVER')) {
+      // An order alone, slow to answer. It cannot move to the background.
+      busy = true
+      out({ type: 'assistant', message: { id: 'm4', role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'tool_use', id: 'tu4', name: 'mcp__cove-browser__conductor_send_to_session', input: { ticket: 149, text: 'Keep only the iOS part going.' } }] } })
+      setTimeout(() => {
+        busy = false
+        out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu4', content: 'Sent to #149. [agent:c-149]' }] } })
+        read(queue.splice(0).join(' '))
+      }, 14000)
+    } else if (text.includes('KEYBOX')) {
       busy = true
       const raw = args[args.indexOf('--mcp-config') + 1]
       const server = Object.values(JSON.parse(raw.trim().startsWith('{') ? raw : fs.readFileSync(raw, 'utf8')).mcpServers).find((x) => x.url)
@@ -118,6 +127,12 @@ process.stdin.on('data', (c) => {
           .then(async (r) => note({ approved: 'said ' + (await r.text()) }), (e) => note({ approved: 'failed ' + e }))
     } else if (text.includes('BUILD')) {
       busy = true
+      // A background sub-agent whose own command is still open when the build starts.
+      if (text.includes('HELPER')) {
+        out({ type: 'assistant', message: { id: 'm5', role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'tool_use', id: 'ag1', name: 'Agent', input: { description: 'Read the logs', prompt: 'x', run_in_background: true } }] } })
+        out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'ag1', content: 'Async agent launched successfully.' }] } })
+        out({ type: 'assistant', parent_tool_use_id: 'ag1', message: { id: 'm6', role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'tool_use', id: 'sub1', name: 'Bash', input: { command: 'grep -r failure logs' } }] } })
+      }
       out({ type: 'assistant', message: { id: 'm1', role: 'assistant', model: 'claude-opus-5-6', content: [
         { type: 'text', text: "The shared packages folder is outdated, so I'm installing this branch's own set." },
         { type: 'tool_use', id: 'tu1', name: 'Bash', input: { command: 'npm ci && npm run build', description: 'Build the app' } } ] } })
@@ -236,6 +251,47 @@ test('a build with an order behind it: the build moves, the order goes out once,
     await shoot(page, 'order-sent')
   })
 })
+
+test("a sub-agent's open command is not taken for the Conductor's own step", async () => {
+  test.setTimeout(90_000)
+  await main({ FAKE_MOVES: '1' }, async ({ page, say, lines, log }) => {
+    await say('BUILD it with a HELPER')
+    await expect(stepNow(page)).toContainText('npm ci', { timeout: 20_000 })
+    await say('fixed?', 'Meta+Enter')
+    await expect(line(page, MOVED)).toHaveCount(1, { timeout: 15_000 })
+    expect(lines().flatMap((l) => (l.move ? [l.move] : []))).toEqual(['tu1'])
+    expect(log()).not.toMatch(/ interrupt /)
+  })
+})
+
+for (const how of ['answer-button', 'cmd-enter'] as const)
+  test(`an order under way is finished first, and the chat says so (${how})`, async () => {
+    test.setTimeout(90_000)
+    await main({}, async ({ page, say, lines, log }) => {
+      await say('HANDOVER please')
+      await expect(stepNow(page)).toContainText('Keep only the iOS', { timeout: 20_000 })
+      await say('and the date?', how === 'cmd-enter' ? 'Meta+Enter' : 'Enter')
+      const waiting = page.locator('.easy-step-waiting:visible')
+      await expect(waiting).toBeVisible()
+      // Nothing on the row is wider than the chat: pressing its button had pushed the whole chat sideways.
+      const wide = await waiting.evaluate((el) => {
+        let box: HTMLElement | null = el as HTMLElement
+        while (box && !/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement
+        const right = box!.getBoundingClientRect().left + box!.clientWidth
+        const out = [...box!.querySelectorAll('*')].filter((e) => e.getBoundingClientRect().right > right + 0.5 && !e.closest('.easy-step-waiting-what'))
+        return { over: box!.scrollWidth - box!.clientWidth, who: out.map((e) => e.className).slice(0, 6) }
+      })
+      expect(wide).toEqual({ over: 0, who: [] })
+      if (how === 'answer-button') await page.getByRole('button', { name: 'Answer now' }).click()
+      await expect(waiting).toContainText('Finishing the send first.', { timeout: 5000 })
+      await expect(page.getByRole('button', { name: 'Answer now' })).toHaveCount(0)
+      await shoot(page, `finishing-${how}`)
+      await expect(page.locator('.easy-msg:visible', { hasText: 'It is Wednesday' })).toHaveCount(1, { timeout: 20_000 })
+      await expect(waiting).toHaveCount(0)
+      expect(runs(lines())).toBe(1)
+      expect(log()).not.toMatch(/ interrupt /)
+    })
+  })
 
 test('Stop with an order that never ran: one plain line, never the CLI\'s own words', async () => {
   test.setTimeout(90_000)

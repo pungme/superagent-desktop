@@ -44,10 +44,20 @@ export const isKeyBoxStep = (name: string | undefined): boolean => /(^|__)ask_fo
  * reads "rejected" for an order that arrived. It is left to finish (0.1 s as a rule), up to ACT_STEP_MAX_MS.
  */
 export const isActingStep = (name: string | undefined): boolean =>
-  /(^|__)conductor_(?:(?:spawn|send_to|merge|close|reopen|rename|adopt)_session|answer_ask|start_held|hand_to_project|delete_sessions|(?:quick_)?review|stop_processes)$/.test(
+  /(^|__)(?:app_send_message|app_new_chat)$|(^|__)conductor_(?:(?:spawn|send_to|merge|close|reopen|rename|adopt)_session|answer_ask|start_held|hand_to_project|delete_sessions|(?:quick_)?review|stop_processes)$/.test(
     name ?? ''
   )
 export const ACT_STEP_MAX_MS = 90_000
+
+/** Said where the message waits, once "Answer now" met such a call: it is left to finish. */
+export function finishingLine(name: string): string {
+  const what = /send_to_session$|send_message$|hand_to_project$|answer_ask$/.test(name)
+    ? 'the send'
+    : /merge_session$/.test(name)
+      ? 'the merge'
+      : 'this step'
+  return `Finishing ${what} first.`
+}
 
 /** Why a run was cut or its step moved, for agents.log. */
 export type CutWhy = '30s-rule' | 'answer-button' | 'cmd-enter' | 'stop' | 'phone' | 'dot'
@@ -80,19 +90,37 @@ export function pauseLineOf(text: string | undefined): string | null {
   return text === MOVED_LINE || text === PAUSED_LINE || text === STOPPED_LINE ? text : null
 }
 
-/** One call that was open when its turn was cut, in the order Claude made them (it runs them one by one). */
+/**
+ * One call that was open when its turn was cut, in the order it was made. `ran` is for a call that acts on
+ * an agent (main/acting-calls.ts): 'never' only with proof, or an order that arrived would go out twice.
+ */
 export interface CutCall {
   /** What it was: the command, or the tool with the agent it named and its words. */
   what: string
-  /** It acts on an agent: Superagent knows whether it ran (main/acting-calls.ts). */
-  acting?: boolean
-  /** Its answer, when it ran to the end. */
+  ran?: 'done' | 'failed' | 'began' | 'never' | 'unknown'
+  /** What it answered, when it ran to its end. */
   answer?: string
-  /** It had been started. Only known for an acting call. */
-  began?: boolean
 }
 
 const oneLine = (s: string, max: number): string => s.replace(/\s+/g, ' ').trim().slice(0, max)
+
+const LOOK = 'Look first whether it arrived (conductor_inspect_session); repeat it only if it did not.'
+/** Per outcome: what is said before the call, and after it. */
+const ORDER_SAYS: Record<NonNullable<CutCall['ran']>, [string, string]> = {
+  done: ['This one DID go through, do not repeat it', ''],
+  failed: ['This one ran and answered with a failure, so do not count it as done', 'Read why before you try it again.'],
+  began: ['This one had started and its answer had not come', LOOK],
+  unknown: ['This one may have gone through, that is not known', LOOK],
+  never: ['This one never ran, the person did not refuse it', 'Unless the message changes the plan, do it again, once.']
+}
+/** Orders told in full; the rest are only named, by outcome. */
+const ORDERS_FULL = 8
+const WORK_FULL = 6
+const NAMED = 40
+
+const names = (calls: CutCall[]): string =>
+  calls.slice(0, NAMED).map((c) => oneLine(c.what, 60)).join('; ') +
+  (calls.length > NAMED ? `; and ${calls.length - NAMED} more` : '')
 
 /**
  * Said to a Conductor in front of the message its step was cut for: what it lost, and to take it up again.
@@ -101,21 +129,28 @@ const oneLine = (s: string, max: number): string => s.replace(/\s+/g, ' ').trim(
  */
 export function cutStepNote(step: string | CutCall[]): string {
   const calls = typeof step === 'string' ? [{ what: step } as CutCall] : step
-  const work = calls.filter((c) => !c.acting)
-  const orders = calls.filter((c) => c.acting)
+  const work = calls.filter((c) => !c.ran)
+  const orders = calls.filter((c) => c.ran)
   const lines: string[] = []
-  if (work.length) {
+  // Only the first call open was surely running; the ones made after it may still have been waiting.
+  const running = calls[0]?.ran ? undefined : work.shift()
+  if (running)
     lines.push(
-      `[Superagent: the step you were running was cut to pass on the person's message: ${oneLine(work[0].what, 600)}`,
-      ...work.slice(1, 6).map((c) => `Called with it, and it did not finish either: ${oneLine(c.what, 200)}`),
+      `[Superagent: the step you were running was cut to pass on the person's message: ${oneLine(running.what, 600)}`,
       'Answer the message first. Then, unless it changes the plan, start that step again: it did not finish. If it changes something outside this Mac, check first how far it got.'
     )
-  } else lines.push("[Superagent: your turn was cut to pass on the person's message. Answer the message first.")
-  for (const c of orders.slice(0, 8)) {
-    const what = oneLine(c.what, 240)
-    if (c.answer !== undefined) lines.push(`This one DID go through, do not repeat it: ${what} (answer: ${oneLine(c.answer, 160)})`)
-    else if (c.began) lines.push(`This one had started and its answer had not come: ${what}. Look at the agent first (conductor_inspect_session); repeat it only if it did not arrive.`)
-    else lines.push(`This one never ran, the person did not refuse it: ${what}. Unless the message changes the plan, do it again, once.`)
+  else lines.push("[Superagent: your turn was cut to pass on the person's message. Answer the message first.")
+  for (const c of work.slice(0, WORK_FULL))
+    lines.push(`Called after it, not finished and perhaps never started: ${oneLine(c.what, 200)}`)
+  if (work.length > WORK_FULL) lines.push(`Not finished either: ${names(work.slice(WORK_FULL))}`)
+  for (const c of orders.slice(0, ORDERS_FULL)) {
+    const [before, after] = ORDER_SAYS[c.ran!]
+    const answer = c.answer === undefined ? '' : ` (answer: ${oneLine(c.answer, 160)})`
+    lines.push(`${before}: ${oneLine(c.what, 240)}${answer}. ${after}`.trimEnd())
+  }
+  for (const [ran, [before, after]] of Object.entries(ORDER_SAYS)) {
+    const more = orders.slice(ORDERS_FULL).filter((c) => c.ran === ran)
+    if (more.length) lines.push(`${more.length} more. ${before.replace('This one', 'Each')}: ${names(more)}. ${after}`.trimEnd())
   }
   return lines.join('\n') + ']'
 }

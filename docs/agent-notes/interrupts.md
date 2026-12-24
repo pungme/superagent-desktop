@@ -76,10 +76,16 @@ wrote, the 30 s rule cut the run, and the chat read "Not sent #149 The user does
 - **A send under way cannot move** (`backgrounded: false`), and cut it still arrives: Superagent finishes the handler, Claude
   reads "rejected". So a call that acts on an agent (`isActingStep`) is left to finish; `endStep` answers `acting`, up to 90 s.
 - **Cut all the same**, `cutStepNote` names every open call; `main/acting-calls.ts` (kept by `_meta['claudecode/toolUseId']`)
-  knows which orders ran: went through = do not repeat, never ran = do it again once, half known = look at the agent first.
+  knows which orders ran: went through = do not repeat, failed = its error, never ran = do it again once, half known = look
+  at the agent first. **"Never ran" needs proof**: Codex and Antigravity send no call id, so no record there means nothing
+  (review 1: a merge that went through was told as "do it again"). It is said only when every MCP call of this run brought its id.
   A plain Stop gives no note: Claude's own results say which call had begun.
 - **Words** (`plainWhy`, shared/routing-outcome.ts): the CLI's cut text becomes "It was stopped before it ran." or, cut while
   running, no receipt at all. Old chats and old events for the phone too (`clipForPhone`). A real No has other words and stays.
+- "Answer now" / ⌘↩ on an order under way: the row says "Finishing the send first." (`finishingLine`). `app_send_message` and
+  `app_new_chat` are orders too. A sub-agent's calls are never the chat's step (`parent_tool_use_id`).
+- "The user doesn't want to take this action right now" and "[Request interrupted by user]" do not say who ended the call: the
+  receipt reads "Stopped · It was stopped before it finished."
 - A send waits for `refreshKeptCopy`: the repos of a folder are now fetched side by side (up to 43 s one after another).
 Tests: `main/open-calls.test.ts`, `main/acting-calls.test.ts`, `agent-interrupt.test.ts`, `conductor-receipts.test.ts`,
 `e2e/conductor-answer-now.spec.ts` ("order"), real data `e2e/cut-order-real.spec.ts` (COVE_PERF_DATA, CUT_SHOTS).

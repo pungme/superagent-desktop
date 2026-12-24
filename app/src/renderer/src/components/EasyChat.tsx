@@ -13,6 +13,7 @@ import {
   WAITS_LINE,
   fromCutRun,
   isKeyBoxStep,
+  finishingLine,
   mayCutStep,
   pauseLineOf,
   shouldAutoInterrupt,
@@ -184,6 +185,7 @@ import {
   isRedirectResult,
   outcomeOfResult,
   plainWhy,
+  STOPPED_EARLY,
   receiptVerdicts,
   collapseReceipts,
   receiptBrief,
@@ -837,6 +839,7 @@ function StepWaiting({
   autoCut,
   approval,
   waits,
+  finishing,
   onStop
 }: {
   step: { name: string; detail: string; since: number }
@@ -849,6 +852,8 @@ function StepWaiting({
   approval: boolean
   /** It cannot give way without ending background work: say so, and offer nothing that would. */
   waits: boolean
+  /** It acts on an agent and is left to finish: said instead of a button that would do nothing. */
+  finishing: boolean
   /** Answers true when the step waits for an approval after all: not now, look again later. */
   onStop: (why: CutWhy) => Promise<boolean>
 }): React.JSX.Element {
@@ -892,8 +897,9 @@ function StepWaiting({
         </span>{' '}
         · {took}
         {waits && <span className="easy-step-waiting-why">{WAITS_LINE}</span>}
+        {!waits && finishing && <span className="easy-step-waiting-why">{finishingLine(step.name)}</span>}
       </span>
-      {!waits && (
+      {!waits && !finishing && (
         <button
           className={`easy-step-stop${secs >= 20 ? ' urgent' : ''}`}
           onClick={() => void onStop('answer-button')}
@@ -1576,10 +1582,11 @@ const NOT_DONE: Record<string, string> = {
 }
 
 function FailedReceipt({ tool: t }: { tool: ToolCall }): React.JSX.Element {
-  const word = NOT_DONE[routingTool(t.name) ?? ''] ?? 'Not done'
   const ref = t.ref ?? {}
   const what = ref.title || (ref.ticket != null ? `#${ref.ticket}` : '')
   const why = plainWhy(t.why)
+  // Whether it went out is not known then: "Not sent" would claim it.
+  const word = why === STOPPED_EARLY ? 'Stopped' : (NOT_DONE[routingTool(t.name) ?? ''] ?? 'Not done')
   return (
     <span className="easy-receipt failed" title={why || t.detail} data-testid="receipt-failed">
       <span className="easy-receipt-head">
@@ -5139,8 +5146,10 @@ export const EasyChat = memo(function EasyChat({
               typeof (block.input as { path?: unknown })?.path === 'string'
                 ? String((block.input as { path: string }).path)
                 : null
-            openStepsRef.current.set(id, { name, detail: toolDetail(block.input) })
-            if (openStepsRef.current.size === 1)
+            // A sub-agent's calls are its own: the chat's step is what its messages wait for (main/open-calls.ts).
+            const own = !event.parent_tool_use_id
+            if (own) openStepsRef.current.set(id, { name, detail: toolDetail(block.input) })
+            if (own && openStepsRef.current.size === 1)
               setStep({ id, name, detail: toolDetail(block.input), since: Date.now(), from: Date.now() })
             if (routingTool(name)) routingPendingRef.current.add(id)
             const card: Item = diff
@@ -6656,6 +6665,8 @@ export const EasyChat = memo(function EasyChat({
 
   /** The step that cannot give way to a message without ending background work (StepWaiting says so). */
   const [waitsForStep, setWaitsForStep] = useState<string | null>(null)
+  /** The step that acts on an agent and is finished first (`acting`). */
+  const [finishesStep, setFinishesStep] = useState<string | null>(null)
   const answeringRef = useRef(false)
   /**
    * What waits is read without losing work. A Conductor's step moves to the background and runs on. One
@@ -6708,6 +6719,7 @@ export const EasyChat = memo(function EasyChat({
         return false
       }
       takingOverRef.current = false
+      if (how === 'acting') setFinishesStep(at?.id ?? null)
       if (how === 'approval' || how === 'acting') return true
       if (how === 'waits') setWaitsForStep(at?.id ?? null)
       if ((how && how !== 'end-run') || !still()) return false
@@ -7329,8 +7341,8 @@ export const EasyChat = memo(function EasyChat({
   // "Your message waits" got a second line: that row is below the list, so nothing above sees it grow.
   useLayoutEffect(() => {
     const el = scrollRef.current
-    if (el && waitsForStep && atBottomRef.current) el.scrollTop = el.scrollHeight
-  }, [waitsForStep])
+    if (el && (waitsForStep || finishesStep) && atBottomRef.current) el.scrollTop = el.scrollHeight
+  }, [waitsForStep, finishesStep])
 
   // Opening a chat (mounting it, showing it again, or its whole transcript replacing the last
   // few items drawn first) lands on the newest message on the very first painted frame: the
@@ -8656,6 +8668,7 @@ export const EasyChat = memo(function EasyChat({
                   autoCut={conductorMain}
                   approval={approvalWaits}
                   waits={waitsForStep === step.id}
+                  finishing={finishesStep === step.id}
                   onStop={answerNow}
                 />
               )

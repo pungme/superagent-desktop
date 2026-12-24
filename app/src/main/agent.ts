@@ -2,7 +2,7 @@ import { startWithModelRecovery, type SessionStarter } from './model-recovery'
 import { Unanswered } from './unanswered'
 import { isNudge } from '../shared/system-notice'
 import { ACT_STEP_MAX_MS, cutStepNote, isActingStep, type CutCall, type CutWhy, type EndStep } from '../shared/queued-interrupt'
-import { actingCall } from './acting-calls'
+import { actingCall, forgetCallIds } from './acting-calls'
 import { OpenCalls } from './open-calls'
 import { ipcMain, WebContents } from 'electron'
 import { noteAttachments } from './attachment-log'
@@ -623,6 +623,7 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
         ...(auto && provider === 'claude' ? { auto } : {}),
         ...(runningModel ? { runningModel } : {})
       })
+      if (opts.chatId) forgetCallIds(opts.chatId)
       agentBus.emit('started', meta)
       agentLog(
         'start',
@@ -2216,11 +2217,7 @@ function cutCallsOf(session: AgentSession, step: string | undefined): string | C
   if (!step) return undefined
   const open = session.calls.list()
   if (!open.length) return step
-  return open.map((c) => {
-    if (!isActingStep(c.name)) return { what: c.what }
-    const ran = actingCall(c.id)
-    return { what: c.what, acting: true, began: !!ran, ...(ran?.answer !== undefined ? { answer: ran.answer } : {}) }
-  })
+  return open.map((c) => ({ what: c.what, ...(isActingStep(c.name) ? actingCall(session.chatId, c.id) : {}) }))
 }
 
 /** How long the cut turn gets to report its end before what waits goes in anyway. */
@@ -2244,7 +2241,9 @@ export async function endStep(
   if (about.why === '30s-rule' && chatId && approvalOpen(chatId, about.tool)) return 'approval'
   // It is acting on an agent and finishes by itself; cut, Claude would take an order that went out for refused.
   const at = session.calls.running()
-  if (at && isActingStep(at.name) && Date.now() - at.since < ACT_STEP_MAX_MS) return 'acting'
+  // Not while it waits for the person's yes: then nothing has been sent, and a press may end it.
+  const asks = !!chatId && approvalOpen(chatId, at?.name)
+  if (at && !asks && isActingStep(at.name) && Date.now() - at.since < ACT_STEP_MAX_MS) return 'acting'
   if (!session.background && !about.background) return 'end-run'
   if (!chatId) return 'waits'
   flushHeld(id)

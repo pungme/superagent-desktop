@@ -7,7 +7,7 @@
  * ("[agent:<chat id>]", `agentMark` in shared/conductor.ts). Receipts are judged when the
  * transcript is rendered, so transcripts saved before this existed read right too.
  */
-import { CUT_WHILE_RUNNING, plainWhy, routingTool, outcomeOfResult, isRedirectResult } from '../../../shared/routing-outcome'
+import { CUT_WHILE_RUNNING, STOPPED_EARLY, plainWhy, routingTool, outcomeOfResult, isRedirectResult } from '../../../shared/routing-outcome'
 import { isStubBrief } from '../../../shared/held-spawn'
 
 export type ReceiptOutcome = 'pending' | 'ok' | 'failed'
@@ -29,7 +29,7 @@ export interface ReceiptCall {
 /** A call that really started a new agent (a redirected spawn was a send). */
 const isNewAgent = (s: ReceiptCall): boolean => routingTool(s.name) === 'conductor_spawn_session' && !s.redirected
 
-export { plainWhy, routingTool, outcomeOfResult, isRedirectResult }
+export { STOPPED_EARLY, plainWhy, routingTool, outcomeOfResult, isRedirectResult }
 
 /** A call's outcome, with the rule for transcripts saved before outcomes were kept. */
 export function outcomeOf(c: ReceiptCall): ReceiptOutcome {

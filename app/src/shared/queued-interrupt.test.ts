@@ -6,6 +6,7 @@ import {
   STOPPED_LINE,
   cutStepNote,
   mayCutStep,
+  finishingLine,
   isActingStep,
   isKeyBoxStep,
   pauseLineOf,
@@ -28,17 +29,49 @@ describe('the line for a pause of ours', () => {
 })
 describe('a turn cut with orders to agents in it', () => {
   const deploy = { what: 'npm run deploy' }
-  const send = { what: 'conductor_send_to_session #149 "Go"', acting: true }
+  const send = { what: 'conductor_send_to_session #149 "Go"', ran: 'never' as const }
   it('an order that never ran is named as that, to be done once more', () => {
     const note = cutStepNote([deploy, send])
     expect(note).toMatch(/was cut[^\n]*npm run deploy/)
     expect(note).toMatch(/never ran, the person did not refuse it: conductor_send_to_session #149[^\n]*again, once/)
   })
   it('an order that went out is never to be repeated, and a half-known one is looked up first', () => {
-    const went = cutStepNote([{ ...send, began: true, answer: 'Sent to #149.' }])
+    const went = cutStepNote([{ ...send, ran: 'done', answer: 'Sent to #149.' }])
     expect(went).toMatch(/DID go through, do not repeat it: [^\n]*#149/)
     expect(went).not.toMatch(/start that step again|do it again/)
-    expect(cutStepNote([{ ...send, began: true }])).toMatch(/Look at the agent first/)
+    expect(cutStepNote([{ ...send, ran: 'began' }])).toMatch(/had started[^\n]*Look first whether it arrived/)
+    const unknown = cutStepNote([{ ...send, ran: 'unknown' }])
+    expect(unknown).toMatch(/not known[^\n]*Look first whether it arrived/)
+    expect(unknown).not.toMatch(/never ran|do it again|DID go/)
+  })
+  it('one that failed keeps its error and is not called done', () => {
+    const note = cutStepNote([{ ...send, ran: 'failed', answer: 'Not sent: the agent is gone' }])
+    expect(note).toMatch(/failure[^\n]*#149[^\n]*Not sent: the agent is gone/)
+    expect(note).not.toMatch(/DID go through|do not repeat it/)
+  })
+  it('a long list leaves nobody out: past the first ones they are named by outcome', () => {
+    const sends = Array.from({ length: 12 }, (_, i) => ({ ...send, what: `send #${200 + i} "Go"` }))
+    const note = cutStepNote([deploy, ...sends, { what: 'send #300', ran: 'done', answer: 'ok' }])
+    for (let i = 200; i < 212; i++) expect(note.split(`#${i}`)).toHaveLength(2)
+    expect(note).toMatch(/4 more\. Each never ran[^\n]*#208[^\n]*#211/)
+    expect(note).toMatch(/1 more\. Each DID go through[^\n]*#300/)
+    expect(cutStepNote(Array.from({ length: 60 }, () => send))).toMatch(/52 more[^\n]*and 12 more/)
+    const work = cutStepNote(Array.from({ length: 10 }, (_, i) => ({ what: `cmd-${i}.` })))
+    for (let i = 0; i < 10; i++) expect(work).toContain(`cmd-${i}.`)
+  })
+  it('a command that waited behind an order is not called the running step', () => {
+    const note = cutStepNote([{ ...send, ran: 'began' }, deploy])
+    expect(note).not.toMatch(/step you were running/)
+    expect(note).toMatch(/perhaps never started: npm run deploy/)
+  })
+  it('messages and new chats count as orders, and the line says what is finished first', () => {
+    expect(['app_send_message', 'app_new_chat'].map((n) => isActingStep(`mcp__cove-browser__${n}`))).toEqual([true, true])
+    expect(isActingStep('mcp__cove-browser__app_open_chat')).toBe(false)
+    expect(['conductor_send_to_session', 'conductor_merge_session', 'conductor_close_session'].map(finishingLine)).toEqual([
+      'Finishing the send first.',
+      'Finishing the merge first.',
+      'Finishing this step first.'
+    ])
   })
   it('knows the calls that act on agents from those that only look', () => {
     const t = (n: string): boolean => isActingStep(`mcp__cove-browser__conductor_${n}`)

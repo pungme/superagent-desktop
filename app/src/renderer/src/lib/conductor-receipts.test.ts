@@ -47,6 +47,18 @@ describe('a call that was cut is not a refusal (2026-12-24, "Not sent #149 The u
     expect(receiptVerdicts([saved(RAN)]).get('a')).toBe('hide')
     expect(receiptVerdicts([{ ...saved(RAN), ...outcomeOfResult(RAN, true) }]).get('a')).toBe('hide')
   })
+  it("Claude's other words: skipped never ran; the ones that do not say who ended it stay neutral", () => {
+    const skipped =
+      '[Tool call skipped: the turn ended to deliver the message that follows before this call ran. Nothing refused it; re-run it if still needed.]'
+    expect(plainWhy(skipped)).toBe('It was stopped before it ran.')
+    for (const w of [
+      "The user doesn't want to take this action right now. STOP what you are doing and wait for the user to tell you how to proceed.",
+      '[Request interrupted by user for tool use]'
+    ]) {
+      expect(outcomeOfResult(w, true)).toEqual({ outcome: 'failed', why: 'It was stopped before it finished.' })
+      expect(receiptVerdicts([saved(w)]).get('a')).toBe('failed')
+    }
+  })
   it("the person's own No still reads as one", () => {
     const no = 'The user declined this action in Superagent.'
     const said = RAW.replace(/STOP.*/, 'To tell you how to proceed, the user said:\nnot this one')

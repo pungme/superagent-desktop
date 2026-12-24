@@ -153,7 +153,7 @@ function openFileInApp(workspaceId: string, path: string, chatId: string | null)
  * with one in an address. Wraps registerTool once per server, so no tool, now or
  * added later, is left out.
  */
-function scrubOutputs(server: McpServer): void {
+function scrubOutputs(server: McpServer, chatId: string | null): void {
   const register = server.registerTool.bind(server) as (...a: unknown[]) => unknown
   ;(server as unknown as { registerTool: (...a: unknown[]) => unknown }).registerTool = (
     ...args: unknown[]
@@ -162,7 +162,7 @@ function scrubOutputs(server: McpServer): void {
     const wrapped = async (...h: unknown[]): Promise<unknown> => {
       let out: { content?: { type: string; text?: string }[] }
       try {
-        out = (await noteActing(String(args[0]), h, () => handler(...h))) as typeof out
+        out = (await noteActing(chatId, String(args[0]), h, () => handler(...h))) as typeof out
       } catch (e) {
         if (e instanceof Error) e.message = scrubForAgent(e.message)
         throw e
@@ -193,7 +193,7 @@ function buildServer(
   const PANE_ID = paneId
   const CHAT_ID = chatId
   const server = new McpServer({ name: 'cove-browser', version: '0.1.0' })
-  scrubOutputs(server)
+  scrubOutputs(server, CHAT_ID)
   registerCloudTools(server)
   macOnlyTools(server)
   registerMailTools(server, {

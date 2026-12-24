@@ -4207,6 +4207,9 @@ html:not(.platform-win):not(.platform-linux)
 
 .easy-thinking {
   align-self: flex-start;
+  /* A long step name is cut with "…", never wider than the chat. */
+  box-sizing: border-box;
+  max-width: 100%;
   display: flex;
   align-items: center;
   gap: 8px;
