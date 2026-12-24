@@ -24,7 +24,7 @@ describe('what the settings button names', () => {
       texts({ keepGoing: true, rounds: 2, routing: 'auto', selfAnswer: true, ownBrowser: 'Brave' })
     ).toEqual(['Full access', 'Keep going 2/6', 'Answers obvious', 'Auto routing', 'Brave'])
   })
-  it('marks only what was changed (the dot on the folded logo)', () => {
+  it('marks only what was changed (named on the hover card of the folded logo)', () => {
     expect(notableSettings(base).some((n) => n.changed)).toBe(false)
     expect(notableSettings({ ...base, mode: 'ask' }).some((n) => n.changed)).toBe(true)
     expect(notableSettings({ ...base, keepGoing: true }).some((n) => n.changed)).toBe(true)

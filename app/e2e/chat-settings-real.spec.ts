@@ -350,11 +350,12 @@ for (const part of ['conductor', 'chats'] as const)
       await main.locator('#row-filler').evaluate((d) => d.remove())
       await expect(button).not.toContainText('+')
 
-      // Narrow: folded into the logo, with the dot; open, a list with Settings as one row.
+      // Narrow: folded into the logo, which carries no dot (the person, 2026-12-24); open, a list with Settings as one row.
       await size(1200, 800)
       await checkRow(main, 'conductor 1200')
       const logo = main.locator('.easy-input-agent')
-      await expect(logo.getByTestId('settings-changed-dot')).toBeVisible()
+      await expect(logo).toBeVisible()
+      await expect(logo.getByTestId('settings-changed-dot')).toHaveCount(0)
       await shoot('conductor-narrow', main)
       await logo.click()
       await expect(button).toBeVisible()

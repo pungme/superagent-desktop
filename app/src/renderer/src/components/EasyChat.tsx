@@ -8291,7 +8291,7 @@ export const EasyChat = memo(function EasyChat({
     chatId,
     !browserProject && workspaceId !== '__desktop_chat__'
   )
-  // What the settings button names, and the folded logo's dot and card (lib/chat-settings.ts).
+  // What the settings button names, and the folded logo's hover card (lib/chat-settings.ts).
   const notable = notableSettings({
     mode: permissionMode,
     keepGoing: autoOn,
@@ -9219,9 +9219,6 @@ export const EasyChat = memo(function EasyChat({
               </svg>
             )}
             <ProviderLogo provider={provider} size={14} />
-            {notable.some((n) => n.changed) && !controlsOpen && (
-              <span className="easy-input-agent-dot" data-testid="settings-changed-dot" />
-            )}
             {/* On hover: the details the ring stands for. */}
             {!controlsOpen && (
               <span className="easy-input-tip" role="tooltip">
