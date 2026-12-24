@@ -211,6 +211,8 @@ export function reclaimTargets(input: {
   keep?: ReadonlySet<number>
   /** Only roots (and what they started) passing this: e.g. just the test apps. */
   only?: (p: { args: string }) => boolean
+  /** Left alone, with everything it started and everything that started it (stopping a parent stops the child). */
+  spare?: (p: { args: string }) => boolean
 }): Proc[] {
   const { chatId, ledger, live, selfPid } = input
   const safe = protectedPids(live, selfPid)
@@ -220,9 +222,17 @@ export function reclaimTargets(input: {
   const roots = live.filter(
     (p) => mine.has(procKey(p)) && !safe.has(p.pid) && !isInfra(p.args) && (!input.only || input.only(p))
   )
+  const spared = new Set<number>()
+  if (input.spare) {
+    const byPid = new Map(live.map((p) => [p.pid, p]))
+    for (const s of live.filter((p) => input.spare!(p))) {
+      for (const d of descendants(live, s.pid)) spared.add(d.pid)
+      for (let p: Proc | undefined = s, n = 0; p && n < 64; p = byPid.get(p.ppid), n++) spared.add(p.pid)
+    }
+  }
   const picked = new Map<number, Proc>()
   const add = (p: Proc): void => {
-    if (safe.has(p.pid) || input.keep?.has(p.pid) || isInfra(p.args)) return
+    if (safe.has(p.pid) || spared.has(p.pid) || input.keep?.has(p.pid) || isInfra(p.args)) return
     const o = ledger.ownerOf(p)
     if (o && o !== chatId) return
     picked.set(p.pid, p)
@@ -241,10 +251,11 @@ export function reclaimTargets(input: {
   return [...picked.values()].sort((a, b) => depth(b) - depth(a))
 }
 
-/** What an agent's turn leaves that nobody needs once it ends: test apps, browsers, dev servers, watchers. */
+/** What an agent's turn leaves that nobody needs once it ends: test apps, browsers, dev servers, watchers. Not a
+ *  service emulator: that one gets 30 quiet minutes (idle-sweep.ts), as the person was told. */
 export function isTestApp(args: string): boolean {
   const k = classify(args)
-  return k === 'electron' || k === 'playwright' || k === 'server' || k === 'watcher' || k === 'emulator'
+  return k === 'electron' || k === 'playwright' || k === 'server' || k === 'watcher'
 }
 
 export type ReclaimReason = 'closed' | 'exited' | 'done' | 'idle'

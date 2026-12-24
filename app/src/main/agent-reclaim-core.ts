@@ -11,6 +11,7 @@ import {
   type Freed,
   type LeftoverKind,
   type Proc,
+  isServiceEmulator,
   isTestApp,
   type ReclaimReason
 } from '../shared/agent-leftovers'
@@ -97,9 +98,12 @@ export function createReclaimer(deps: ReclaimDeps) {
     only?: (p: { args: string }) => boolean
   ): Promise<Freed> {
     let live = await sample()
+    // A Firestore-style emulator follows one rule while its agent is open: 30 quiet minutes with nobody connected
+    // (idle-sweep.ts). Only closing the agent takes it at once.
+    const spare = reason === 'closed' ? undefined : (p: { args: string }): boolean => isServiceEmulator(p.args)
     // The agent's own backend is not ours to stop here (a Done agent can still be talked to): only
     // what it left. Stop what it still waits on? No: callers never ask while it waits (dueReason).
-    const first = reclaimTargets({ chatId, ledger, live, selfPid: deps.selfPid, only })
+    const first = reclaimTargets({ chatId, ledger, live, selfPid: deps.selfPid, only, spare })
     for (const p of first) deps.kill(p.pid, 'SIGTERM')
     if (first.length) {
       await sleep(TERM_GRACE_MS)

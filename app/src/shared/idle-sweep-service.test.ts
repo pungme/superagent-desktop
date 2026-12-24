@@ -67,7 +67,7 @@ describe('service emulators', () => {
     ])
       expect(isServiceEmulator(a), a).toBe(false)
     expect(classify(JAVA)).toBe('emulator')
-    expect(isTestApp(JAVA)).toBe(true) // goes at its agent's turn end, as a dev server does
+    expect(isTestApp(JAVA)).toBe(false) // not at a turn end: 30 quiet minutes
     expect(processName(JAVA)).toBe('Firestore emulator')
   })
 
