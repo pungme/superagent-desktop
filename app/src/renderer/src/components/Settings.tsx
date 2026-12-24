@@ -41,6 +41,8 @@ import { useSidebarKey } from '../lib/sidebar-key'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { takeSettingFocus } from '../lib/settings-focus'
 import type { Account, Connector, SimCleanupState } from '../../../preload'
+import { useCleanup } from './CleanupCard'
+import { DiskBiggest } from './DiskBiggest'
 import { IDLE_DAYS, sizeLabel, type SimKeep } from '../../../shared/sim-cleanup'
 import { SkillsPanel } from './SkillsPanel'
 import { useStore, ACCENTS, ICON_COLOURS, applyAccent, iconFill } from '../state'
@@ -1872,6 +1874,34 @@ function fmtBytes(b: number): string {
 /** The last agent check, kept while Settings is closed so reopening it shows agents at once. */
 let lastEnv: EnvStatus | null = null
 
+/** Settings → Advanced → Disk: whether the clean-up agent runs by itself, asks first, or never. */
+function CleanupAgentRow({ rulesOn }: { rulesOn: boolean }): React.JSX.Element {
+  const [view] = useCleanup()
+  return (
+    <Row
+      title="Clean-up agent"
+      desc={
+        rulesOn
+          ? 'When space or memory runs short, or something large is new, a light agent looks for what the automatic clean-up cannot judge, at most once a day. It removes only what is made again by itself and asks you about everything else. With “Ask me first”, too, the wallpaper previews and logs of unused simulators are cleared without a question.'
+          : 'Works after the automatic clean-up above, so it does nothing while that is off.'
+      }
+    >
+      <select
+        className="settings-select"
+        aria-label="Clean-up agent"
+        disabled={!rulesOn}
+        value={view?.mode ?? ''}
+        onChange={(e) => void window.cove.cleanupSetMode(e.target.value as 'auto' | 'ask' | 'off')}
+      >
+        {view?.mode == null && <option value="">Not chosen yet</option>}
+        <option value="auto">Automatic</option>
+        <option value="ask">Ask me first</option>
+        <option value="off">Off</option>
+      </select>
+    </Row>
+  )
+}
+
 /** Sections that are data to look at, not settings to read: they grow with the window (to
  *  ~1160px) and lay their sections side by side (2026-12-08, "we waste a lot of space"). */
 const WIDE_SECTIONS: ReadonlySet<string> = new Set(['statistics'])
@@ -2166,6 +2196,7 @@ export function Settings({
   }>({ enabled: true, last: null })
   const [diskCleaning, setDiskCleaning] = useState(false)
   const [diskCleanMsg, setDiskCleanMsg] = useState('')
+  const [diskMeasuring, setDiskMeasuring] = useState(false)
   useEffect(() => {
     void window.cove.diskAutoClean?.().then((d) => d && setDiskClean(d))
     const offRescue = window.cove.onDiskRescueSize?.((rescue) =>
@@ -2177,6 +2208,7 @@ export function Settings({
       offSwept?.()
     }
   }, [])
+  const diskMeasured = useCallback(() => setDiskMeasuring(false), [])
   const toggleDiskClean = (on: boolean): void => {
     setDiskClean((d) => ({ ...d, enabled: on }))
     void window.cove.setDiskAutoClean(on)
@@ -2186,9 +2218,11 @@ export function Settings({
     setDiskCleanMsg('')
     const res = await window.cove.diskCleanNow()
     setDiskCleaning(false)
+    setDiskMeasuring(res.measuring === true)
     // What it kept may have changed (a folder cleaned, a new one with work).
     void window.cove.diskAutoClean?.().then((d) => d && setDiskClean(d))
     if (res.skipped) setDiskCleanMsg('Nothing to clean right now (or a build is running).')
+    else if (res.note) setDiskCleanMsg(`Just freed ${fmtBytes(res.note.bytes)}.`)
   }
   const setAccent = useStore((s) => s.setAccent)
   const setTheme = useStore((s) => s.setTheme)
@@ -3223,6 +3257,10 @@ export function Settings({
                   {diskCleaning ? 'Cleaning…' : 'Clean now'}
                 </button>
               </div>
+              <DiskBiggest
+                measuring={diskMeasuring}
+                onMeasured={diskMeasured}
+              />
               {!!diskClean.kept?.length && (
                 <div className="disk-kept" data-testid="disk-kept">
                   <div className="disk-kept-head">
@@ -3245,6 +3283,7 @@ export function Settings({
                   </ul>
                 </div>
               )}
+              <CleanupAgentRow rulesOn={diskClean.enabled} />
               <GroupLabel>Busy Mac</GroupLabel>
               <Row
                 title="What Superagent uses"

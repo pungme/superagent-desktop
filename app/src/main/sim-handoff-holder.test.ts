@@ -14,6 +14,10 @@ const world = vi.hoisted(() => ({
   state: {} as Record<string, string>,
   scanFails: false,
   shut: [] as string[],
+  trims: [] as string[],
+  sharer: null as string | null,
+  during: undefined as undefined | (() => Promise<void> | void),
+  size: 0,
   owners: null as unknown as SimOwners
 }))
 const devices = (): {
@@ -28,7 +32,7 @@ const devices = (): {
     udid: IPAD,
     name: 'iPad Pro 11-inch (M5)',
     state: world.state[IPAD],
-    sizeBytes: 0,
+    sizeBytes: world.size,
     lastUsedAt: null
   }
 ]
@@ -41,7 +45,7 @@ vi.mock('./store', () => ({
 }))
 vi.mock('./simulator', () => ({
   bootDevice: async () => undefined,
-  chatsOnSimulator: (u: string) => [world.owners.ownerOf(u)].filter(Boolean),
+  chatsOnSimulator: (u: string) => [world.owners.ownerOf(u), world.sharer].filter(Boolean),
   isMirroring: () => false,
   listDevices: async () => [],
   noteSimulatorOpen: () => undefined,
@@ -65,11 +69,15 @@ vi.mock('./sim-cleanup', async () => {
       if (world.scanFails) throw new Error('simctl')
       return devices()
     },
-    shutDown: async (u: string) => void world.shut.push(u)
+    shutDown: async (u: string) => void world.shut.push(u),
+    trimSimulators: async (_w: string, t: { udid: string; chatId: string }) => {
+      world.trims.push(`${t.udid} for ${t.chatId}, held by ${world.owners.ownerOf(t.udid)}`)
+      await world.during?.()
+    }
   }
 })
 
-import { freeSimulatorOf, holderOf, waitForSimulator } from './sim-handoff'
+import { freeSimulatorOf, holderOf, releaseAtTurnEnd, waitForSimulator } from './sim-handoff'
 
 const duo = { udid: DUO, name: 'iPhone Duo' }
 const ipad = { udid: IPAD, name: 'iPad Pro 11-inch (M5)' }
@@ -83,6 +91,10 @@ beforeEach(() => {
   world.state = { [DUO]: 'Booted', [IPAD]: 'Booted' }
   world.scanFails = false
   world.shut = []
+  world.trims = []
+  world.sharer = null
+  world.during = undefined
+  world.size = 0
   world.owners = new SimOwners()
   world.owners.claim('588', DUO)
   world.owners.claim('503', IPAD)
@@ -186,5 +198,59 @@ describe('two agents, each holding what the other waits for', () => {
     const { got } = both()
     await vi.advanceTimersByTimeAsync(60_000)
     expect(got).toEqual([])
+  })
+})
+
+describe('a turn ended', () => {
+  it('clears a grown device after switching it off and before anybody else can have it', async () => {
+    world.size = 57e9
+    expect(await releaseAtTurnEnd('503')).toEqual([IPAD])
+    expect(world.shut).toEqual([IPAD])
+    expect(world.trims).toEqual([`${IPAD} for 503, held by 503`])
+    expect(world.owners.ownerOf(IPAD)).toBeNull()
+  })
+  it('another agent that takes it during the clear keeps it', async () => {
+    world.size = 57e9
+    world.busy = new Set(['777'])
+    let took = false
+    world.during = async () => {
+      world.state[IPAD] = 'Shutdown'
+      took = (await waitForSimulator('777', ipad)).took
+      world.owners.claim('777', IPAD) // as sim_boot does next
+    }
+    expect(await releaseAtTurnEnd('503')).toEqual([])
+    expect([took, world.owners.ownerOf(IPAD)]).toEqual([true, '777'])
+  })
+  it('its own next turn, started during the clear, keeps it, and its other device is left on', async () => {
+    world.size = 57e9
+    world.owners.forgetDevice(DUO)
+    world.owners.claim('503', DUO) // seen to after the iPad
+    world.during = () => {
+      world.busy.add('503')
+      world.owners.claim('503', IPAD)
+    }
+    expect(await releaseAtTurnEnd('503')).toEqual([])
+    expect([world.owners.ownerOf(IPAD), world.owners.ownerOf(DUO)]).toEqual(['503', '503'])
+    expect(world.shut).toEqual([IPAD])
+  })
+  it('another agent that joined it during the clear keeps its place', async () => {
+    world.size = 57e9
+    world.during = () => {
+      world.sharer = '777'
+    }
+    expect(await releaseAtTurnEnd('503')).toEqual([])
+    expect(world.owners.ownerOf(IPAD)).toBe('503')
+  })
+  it('a next turn that already ended again (its test may still run) keeps it: that turn’s end decides', async () => {
+    world.size = 57e9
+    world.during = () => {
+      world.owners.claim('503', IPAD, Date.now() + 5)
+    }
+    await releaseAtTurnEnd('503')
+    expect(world.owners.ownerOf(IPAD)).toBe('503')
+  })
+  it('leaves a small one as it is', async () => {
+    await releaseAtTurnEnd('503')
+    expect(world.trims).toEqual([])
   })
 })

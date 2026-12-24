@@ -21,6 +21,7 @@ import { readFileSync, unlinkSync, existsSync, mkdirSync, statSync } from 'fs'
 import { createHash } from 'crypto'
 import { EventEmitter } from 'events'
 import { SimOwners, type OwnerStore } from './sim-owners'
+import { starting } from './sim-gate'
 import { simulatorsToShutDown } from '../shared/sim-cleanup'
 
 const run = promisify(execFile)
@@ -432,7 +433,7 @@ async function listDevicesUncached(): Promise<SimDevice[]> {
 }
 
 export async function bootDevice(udid: string): Promise<void> {
-  await run('xcrun', ['simctl', 'boot', udid], { timeout: 90_000 }).catch((e) => {
+  await starting(udid, () => run('xcrun', ['simctl', 'boot', udid], { timeout: 90_000 })).catch((e) => {
     // Already booted is success, not failure.
     if (!/current state: Booted/i.test(String(e))) throw e
   })
@@ -1760,7 +1761,7 @@ export function registerSimulatorIpc(): void {
     // Stop the mirror's keep-hidden logic from putting it away again.
     simulatorWindowAllowed = true
     // Boot first, or Simulator comes up on "No devices" — ignore "already booted".
-    await run('xcrun', ['simctl', 'boot', udid], { timeout: 30_000 }).catch(() => {})
+    await starting(udid, () => run('xcrun', ['simctl', 'boot', udid], { timeout: 30_000 })).catch(() => {})
     // Xcode 27 has no Simulator app: Device Hub replaced it, and `open -a
     // Simulator` fails outright — so this button opened nothing. Open Device
     // Hub instead (the newest Xcode's: the one whose runtime a new device like

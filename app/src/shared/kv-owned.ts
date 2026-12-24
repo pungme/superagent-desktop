@@ -25,6 +25,10 @@ const OWNED = [
   // Cloud environments, which chat runs where, and each remote run's read offset (main/remote/).
   'remote.',
   'sim.',
+  // The disk clean-up's switch, figures and lists, and the clean-up agent's mode (main/disk-sweep.ts,
+  // disk-biggest.ts, cleanup-agent.ts): a stale copy written back could turn deleting on again.
+  'disk.',
+  'cleanup.',
   'cove.betaUpdates',
   'cove.partitions-merged',
   // Each conversation's browser (external-browser.ts). The window's copy used to be written back

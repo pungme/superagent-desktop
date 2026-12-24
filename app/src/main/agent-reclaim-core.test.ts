@@ -261,3 +261,42 @@ describe('reclaim: test apps go when the turn ends', () => {
     expect(w.state.sims.get('A')).toBe(1)
   })
 })
+
+describe('a Firestore-style emulator gets its 30 quiet minutes (idle-sweep.ts), not the end of the turn', () => {
+  const FB = 'node /w/a/node_modules/.bin/firebase emulators:start --only firestore'
+  const JAVA = 'java -jar /x/cloud-firestore-emulator-v1.22.0.jar --port 8591'
+  async function withEmulator(): Promise<ReturnType<typeof world>> {
+    const w = world()
+    await startWork(w)
+    // Started by a script of A's, beside its Vite.
+    w.add(p(110, 100, 'npm run dev:all'), p(111, 110, FB), p(112, 111, JAVA))
+    await w.r.sample()
+    w.state.generating.delete('A')
+    w.r.noteTurnEnd('A')
+    return w
+  }
+  const left = (w: ReturnType<typeof world>): number[] => w.pids().filter((x) => x >= 101 && x <= 112 && x !== 104)
+  it('the turn end takes the dev server only', async () => {
+    const w = await withEmulator()
+    await w.r.reclaimTestApps('A')
+    expect(w.pids()).not.toContain(102)
+    expect(left(w)).toEqual(expect.arrayContaining([110, 111, 112]))
+  })
+  it('nor does 5 minutes idle, Done, or its process ending; closing does', async () => {
+    const w = await withEmulator()
+    w.state.t += 6 * 60_000
+    await w.r.tick()
+    expect(left(w)).toEqual([110, 111, 112])
+    w.state.done.add('A')
+    w.r.noteTurnEnd('A')
+    await w.r.tick()
+    w.state.running.delete('A')
+    w.r.noteTurnEnd('A')
+    await w.r.tick()
+    expect(left(w)).toEqual([110, 111, 112])
+    w.state.closed.add('A')
+    w.r.noteTurnEnd('A')
+    await w.r.tick()
+    expect(left(w)).toEqual([])
+  })
+})

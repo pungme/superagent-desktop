@@ -1,0 +1,86 @@
+/* The clean-up agent's questions above the message box (CleanupCard.tsx). */
+.clean-card {
+  flex: 0 0 auto;
+  margin: 0 12px 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.25));
+  color: var(--text-primary);
+  font-size: 12.5px;
+  line-height: 1.4;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.clean-card-title {
+  font-weight: 600;
+}
+.clean-card-what {
+  color: var(--text-secondary);
+}
+.clean-card-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+.clean-card-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 10px;
+  padding: 7px 0;
+  border-top: 1px solid var(--border, rgba(127, 127, 127, 0.18));
+  cursor: pointer;
+}
+.clean-card-list li:first-child .clean-card-item {
+  border-top: 0;
+}
+.clean-card-item input {
+  margin: 2px 0 0;
+}
+.clean-card-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.clean-card-size {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+.clean-card-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.clean-card-btn {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.25));
+  border-radius: 8px;
+  padding: 5px 12px;
+  cursor: pointer;
+}
+.clean-card-btn:hover:not(:disabled),
+.clean-card-btn:focus-visible {
+  background: var(--hover);
+}
+.clean-card-btn.primary {
+  background: var(--text-primary);
+  color: var(--bg-panel);
+  border-color: transparent;
+}
+.clean-card-btn.primary:hover:not(:disabled) {
+  opacity: 0.88;
+}
+.clean-card-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.clean-card-btn.quiet {
+  border-color: transparent;
+  color: var(--text-secondary);
+}

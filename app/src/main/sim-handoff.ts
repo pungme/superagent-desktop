@@ -29,10 +29,12 @@ import {
   namedByCommands,
   noteSimWaiting,
   scanSimulators,
-  shutDown
+  shutDown,
+  trimSimulators
 } from './sim-cleanup'
 import { healthLog } from './health'
 import type { SimInfo } from '../shared/sim-cleanup'
+import { TRIM_MIN_BYTES } from '../shared/sim-trim'
 import { LOAD_POLICY } from '../shared/load-policy'
 import {
   deviceWord,
@@ -220,6 +222,9 @@ export async function releaseAtTurnEnd(chatId: string): Promise<string[]> {
   const named = await namedByCommands(mine, offDevices(devices))
   const out: string[] = []
   for (const udid of mine) {
+    // Its next turn started while an earlier device was seen to.
+    if (isAgentBusy(chatId)) break
+    const usedAt = simOwners.entries().find(([u]) => u === udid)?.[1].at
     if (named.has(udid.toUpperCase())) continue
     // Another conversation sharing it, mid-turn: not ours to stop.
     if (chatsOnSimulator(udid).some((c) => c !== chatId && isAgentBusy(c))) continue
@@ -228,6 +233,14 @@ export async function releaseAtTurnEnd(chatId: string): Promise<string[]> {
     if (isMirroring(udid)) continue
     if (d.state === 'Booted')
       await shutDown(d.udid, 'its agent finished a turn and runs nothing on it', devices)
+    // The one moment it is surely off and nobody else's: before it is handed on, or a device used all day
+    // never gets smaller. One that was used again meanwhile is judged so and left. Only the move happens in here;
+    // the deleting comes after the claim is gone.
+    if (d.sizeBytes >= TRIM_MIN_BYTES) await trimSimulators('auto', { udid: d.udid, chatId }).catch(() => undefined)
+    // All that took a while: another agent may have taken it over, or this agent's next turn may be using it. Then
+    // the claim is theirs, and dropping it would let a third agent install over them.
+    const o = simOwners.entries().find(([u]) => u === udid)?.[1]
+    if (isAgentBusy(chatId) || (o && o.at !== usedAt) || chatsOnSimulator(udid).some((c) => c !== chatId)) continue
     releaseSimulatorClaims(udid)
     out.push(udid)
   }

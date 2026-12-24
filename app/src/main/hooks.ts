@@ -41,6 +41,8 @@ import { judgedFile } from './judged-tests'
 import { judgedEditRefusal } from '../shared/judged-tests'
 import { ASK_TIMEOUT_MS } from './browser-ask'
 import { simulatorBeforeShell } from './sim-guard'
+import { aboutToStart } from './sim-gate'
+import { simulatorsBootedBy } from '../shared/agent-leftovers'
 import { computerBeforeShell, computerBeforeWrite } from './computer-guard'
 import { dataCopyText, liveDataBeforeShell } from './live-data'
 import { DEFAULT_PROVIDER, PROVIDER_LABEL } from '../shared/agent-provider'
@@ -546,6 +548,8 @@ async function decidePreTool(
       body.tool_use_id,
       gone
     ).catch(() => undefined)
+    // Last, so nothing is moved out of that device between this yes and the start (sim-gate.ts).
+    if (typeof cmd === 'string' && cmd.includes('simctl')) await aboutToStart(simulatorsBootedBy(cmd))
   }
   return verdict
 }

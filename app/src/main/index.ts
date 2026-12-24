@@ -38,7 +38,7 @@ import { registerMailIpc } from './mail'
 import { registerCloudIpc } from './cloud-cli'
 import { registerLidAwakeIpc, releaseLidAwake } from './lid-awake'
 import { QUIET } from './quiet'
-import {
+import { webContents,
   app,
   shell,
   BrowserWindow,
@@ -299,6 +299,9 @@ import { parsePsRows, runsOwnShell } from '../shared/agent-sleep'
 // over during launch (prompt-links.ts).
 registerPromptLinks()
 import { cleanerMayRunNow, registerDiskSweepIpc } from './disk-sweep'
+import { registerDiskBiggestIpc } from './disk-biggest'
+import { localPorts } from '../shared/agent-processes'
+import { registerCleanupAgentIpc } from './cleanup-agent'
 import { CAPTURE_BACKING_CSS, wantsCaptureBacking } from '../shared/capture-backing'
 
 // Must run before `ready`: it names the About panel, the menu's first submenu and
@@ -821,6 +824,8 @@ app.whenReady().then(async () => {
   startRemoteControl()
   registerLidAwakeIpc()
   registerDiskSweepIpc()
+  registerDiskBiggestIpc()
+  registerCleanupAgentIpc((e) => fromMainWindow(e, isDotWindow))
   registerMailIpc()
   registerCloudIpc()
   registerClaudeModelsIpc()
@@ -961,7 +966,9 @@ app.whenReady().then(async () => {
         // Finished, closed or killed: its claim on a simulator goes with the simulator.
         void releaseStaleClaims().catch(() => [])
         return n
-      }
+      },
+      tell: (chatId, text) => askFromDot(chatId, text, [], 'superagent'),
+      openPorts: () => localPorts(webContents.getAllWebContents().filter((w) => !w.isDestroyed()).map((w) => w.getURL()))
     })
     setReclaimInfo({
       freedOf: (id) => reclaim?.freedOf(id) ?? null,

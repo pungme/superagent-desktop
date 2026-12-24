@@ -66,9 +66,36 @@ export function isInfra(args: string): boolean {
   return INFRA.test(args)
 }
 
-export type LeftoverKind = 'electron' | 'playwright' | 'simulator tool' | 'build' | 'server' | 'watcher' | 'other'
+/**
+ * A local stand-in for a cloud service that a test starts and leaves: the Firebase / Firestore, Pub/Sub,
+ * Datastore… emulators and DynamoDB Local (2026-12-24: a Firestore one reached 11 GB, eight ran at once, one
+ * sat unused for 10 hours, and all were taken for "other"). Only the program itself counts, never a shell
+ * line, a grep or an agent's prompt that mentions one.
+ */
+export function isServiceEmulator(args: string): boolean {
+  const exe = (args.trim().split(/\s+/)[0] ?? '').replace(/^.*\//, '')
+  if (exe === 'java')
+    return /cloud-(?:firestore|datastore|bigtable|spanner)-emulator|firebase-database-emulator|pubsub-emulator|cloud-storage-rules-runtime|DynamoDBLocal/i.test(args)
+  if (!/^(?:node|firebase|bun|npx)$/.test(exe)) return false
+  const words = args.trim().split(/\s+/).slice(0, 12)
+  return (
+    words.slice(0, 5).some((w) => /(?:^|\/)firebase(?:-tools)?(?:\.js)?$/.test(w)) &&
+    words.some((w) => w === 'emulators:start' || w === 'emulators:exec')
+  )
+}
+
+export type LeftoverKind =
+  | 'electron'
+  | 'playwright'
+  | 'simulator tool'
+  | 'build'
+  | 'server'
+  | 'watcher'
+  | 'emulator'
+  | 'other'
 
 export function classify(args: string): LeftoverKind {
+  if (isServiceEmulator(args)) return 'emulator'
   if (/playwright|chromium|chrome-headless|headless_shell|puppeteer/i.test(args)) return 'playwright'
   if (/electron|\.app\/Contents\/MacOS\/(?:Electron|SuperAgent)/i.test(args)) return 'electron'
   if (/xcodebuild|XCBBuildService|swift-frontend|swift-build|xcrun simctl|simctl/i.test(args)) return 'build'
@@ -76,6 +103,21 @@ export function classify(args: string): LeftoverKind {
   if (/\b(?:vite|next|webpack-dev-server|http-server|serve|uvicorn|flask|rails|gunicorn|npm run dev|npm start|yarn dev|pnpm dev|python3? -m http\.server|node .*server)\b/i.test(args))
     return 'server'
   return 'other'
+}
+
+/** "Firestore emulator", "Vite", "node": what to call a process to a person. */
+export function processName(args: string): string {
+  const m = /cloud-(firestore|datastore|bigtable|spanner)-emulator|(firebase-database)-emulator|(pubsub)-emulator|(cloud-storage-rules)|(DynamoDBLocal)/i.exec(args)
+  if (m) {
+    const n = (m[1] ?? m[2] ?? m[3] ?? m[4] ?? 'dynamodb local').replace(/-/g, ' ')
+    return `${n[0].toUpperCase()}${n.slice(1)} emulator`
+  }
+  if (isServiceEmulator(args)) return 'Firebase emulators'
+  if (/qemu-system/.test(args)) return 'Android emulator'
+  const words = args.trim().split(/\s+/)
+  const exe = (words[0] ?? '').replace(/^.*\//, '')
+  const script = words.slice(1).find((w) => !w.startsWith('-'))?.replace(/^.*\//, '')
+  return script && /^(?:node|python[\d.]*|java|ruby|bun|deno)$/i.test(exe) ? `${exe} ${script}`.slice(0, 50) : exe
 }
 
 /** Seen under an agent. Kept per chat; a pid claimed by one chat is never another's. */
@@ -169,6 +211,8 @@ export function reclaimTargets(input: {
   keep?: ReadonlySet<number>
   /** Only roots (and what they started) passing this: e.g. just the test apps. */
   only?: (p: { args: string }) => boolean
+  /** Left alone, with everything it started and everything that started it (stopping a parent stops the child). */
+  spare?: (p: { args: string }) => boolean
 }): Proc[] {
   const { chatId, ledger, live, selfPid } = input
   const safe = protectedPids(live, selfPid)
@@ -178,9 +222,17 @@ export function reclaimTargets(input: {
   const roots = live.filter(
     (p) => mine.has(procKey(p)) && !safe.has(p.pid) && !isInfra(p.args) && (!input.only || input.only(p))
   )
+  const spared = new Set<number>()
+  if (input.spare) {
+    const byPid = new Map(live.map((p) => [p.pid, p]))
+    for (const s of live.filter((p) => input.spare!(p))) {
+      for (const d of descendants(live, s.pid)) spared.add(d.pid)
+      for (let p: Proc | undefined = s, n = 0; p && n < 64; p = byPid.get(p.ppid), n++) spared.add(p.pid)
+    }
+  }
   const picked = new Map<number, Proc>()
   const add = (p: Proc): void => {
-    if (safe.has(p.pid) || input.keep?.has(p.pid) || isInfra(p.args)) return
+    if (safe.has(p.pid) || spared.has(p.pid) || input.keep?.has(p.pid) || isInfra(p.args)) return
     const o = ledger.ownerOf(p)
     if (o && o !== chatId) return
     picked.set(p.pid, p)
@@ -199,7 +251,8 @@ export function reclaimTargets(input: {
   return [...picked.values()].sort((a, b) => depth(b) - depth(a))
 }
 
-/** What an agent's turn leaves that nobody needs once it ends: test apps, browsers, dev servers, watchers. */
+/** What an agent's turn leaves that nobody needs once it ends: test apps, browsers, dev servers, watchers. Not a
+ *  service emulator: that one gets 30 quiet minutes (idle-sweep.ts), as the person was told. */
 export function isTestApp(args: string): boolean {
   const k = classify(args)
   return k === 'electron' || k === 'playwright' || k === 'server' || k === 'watcher'
