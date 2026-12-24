@@ -35,3 +35,12 @@ it('build folders by their name, never a copy called like one', () => {
   for (const p of ['.superagent', 'render', '.venv', 'build-notes', 'targets']) expect(buildFolder(`${WT}/${p}`), p).toBe(false)
   expect(buildFolder(`${P}/.worktrees/target`)).toBe(false)
 })
+
+it('the shared .superagent of a project is in use while any of its agents works, and only then', () => {
+  const chat = (cwd: string, active: boolean): HeldChat => ({ cwd, closed: false, state: 'working', active })
+  const target = '/x/proj/.superagent/page/target'
+  expect(heldBy(target, heldFolders([chat('/x/proj/.worktrees/wt-1/app', true)]))).toBe(true)
+  expect(heldBy(target, heldFolders([chat('/x/proj/.worktrees/wt-1', false)]))).toBe(false)
+  expect(heldBy(target, heldFolders([chat('/x/other/.worktrees/wt-1', true)]))).toBe(false)
+  expect(heldBy('/x/proj/.build', heldFolders([chat('/x/proj/.worktrees/wt-1', true)]))).toBe(false)
+})

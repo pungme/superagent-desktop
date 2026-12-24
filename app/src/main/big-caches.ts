@@ -136,13 +136,17 @@ export async function taggedIn(project: string, depth = 5, maxDirs = 8000): Prom
   return out
 }
 
+/** Characters lsof does not print (a joined emoji, U+200B, one newer than its tables) come as "\xe2\x80\x8b": read back. */
+const unescaped = (lsof: string): string =>
+  lsof.replace(/(?:\\x[0-9a-f]{2})+/g, (m) => Buffer.from(m.replaceAll('\\x', ''), 'hex').toString('utf8'))
+
 /** Programs with a file open under `path`, from `lsof -nP -Fcn` (their names, once each). */
 export function openUnder(name: string, lsof: string): string[] {
   const out = new Set<string>()
   let cmd = ''
   // A name typed with a composed or a decomposed "é" is the same folder.
   const path = name.normalize('NFC')
-  for (const l of lsof.normalize('NFC').split('\n')) {
+  for (const l of unescaped(lsof).normalize('NFC').split('\n')) {
     if (l.startsWith('c')) cmd = l.slice(1)
     else if (l.startsWith('n') && (l.slice(1) === path || l.startsWith(path + sep, 1))) out.add(cmd)
   }
@@ -160,6 +164,8 @@ export type CacheRefusal =
 /** What a look through the whole folder found: a git repository of its own, something written lately. */
 export interface Inside {
   git: boolean
+  /** A bare one: no `.git`, only HEAD, objects and refs side by side. */
+  bare: boolean
   recent: boolean
 }
 
@@ -194,7 +200,8 @@ export function cacheRefusal(
     if (SKIP.test(first) || (only && !only.test(first))) return { why: 'not-a-cache' }
   } else if (!buildFolder(c.path) || !isTagged(c.path)) return { why: 'not-a-cache' } // in a project: a build folder, and marked
   if (!held || heldBy(c.path, held) || heldBy(real, held)) return { why: 'agent' }
-  if (inside?.git) return { why: 'work' }
+  // Package managers keep bare copies in their own caches; in a build folder one is somebody's work.
+  if (inside?.git || (inside?.bare && !cacheRoots(home).includes(c.root))) return { why: 'work' }
   // lsof writes these its own way, so a match could be missed.
   // eslint-disable-next-line no-control-regex
   if (/[\u0000-\u001f\u007f\\]/.test(real)) return { why: 'open', by: [] }

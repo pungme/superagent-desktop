@@ -1,4 +1,4 @@
-import { dirname, sep } from 'path'
+import { dirname, join, sep } from 'path'
 
 /**
  * Folders agents hold: nothing inside one is cleared by the clean-up agent or offered to the person (review of
@@ -23,7 +23,8 @@ const under = (p: string, dir: string): boolean => p === dir || p.startsWith(dir
 export function heldFolders(chats: HeldChat[]): string[] {
   return chats
     .filter((c) => c.active || (inCopy(c.cwd) && !c.closed && c.state !== 'done'))
-    .map((c) => c.cwd)
+    // Reports, builds and test pages of every agent of a project share the project's `.superagent`.
+    .flatMap((c) => (c.active && inCopy(c.cwd) ? [c.cwd, join(c.cwd.slice(0, c.cwd.indexOf('/.worktrees/')), '.superagent')] : [c.cwd]))
 }
 
 /** Is `path` in (or around) one of them? The project folder does not hold the copies of other agents under it. */

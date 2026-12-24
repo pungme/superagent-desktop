@@ -84,6 +84,12 @@ describe('the probes of the 2026-12-24 review', () => {
     utimesSync(dir, at, at)
     return dir
   }
+  const bare = (dir: string): void => {
+    for (const d of ['objects', 'refs']) mkdirSync(join(dir, d), { recursive: true })
+    writeFileSync(join(dir, 'HEAD'), 'ref: refs/heads/main')
+    const at = (Date.now() - 3 * DAY) / 1000
+    for (const p of [join(dir, 'HEAD'), join(dir, 'objects'), join(dir, 'refs'), dir, join(dir, '..')]) utimesSync(p, at, at)
+  }
   const clear = (dir: string): ReturnType<typeof clearProvable> => clearProvable(list(dir, join(home, 'proj')))
   const kept = async (dir: string): Promise<void> => {
     expect(await clear(dir)).toHaveProperty('refused')
@@ -106,11 +112,19 @@ describe('the probes of the 2026-12-24 review', () => {
     folder(3 * DAY, 'proj', '.worktrees', 'wt-1', '.build', 'a', 'b', 'c', 'd', '.git')
     await kept(dir)
   })
+  it('keeps a build folder with a bare repository in it, but not a package manager’s own copies', async () => {
+    const dir = build('.worktrees', 'wt-1', '.build')
+    bare(join(dir, 'backup.git'))
+    await kept(dir)
+    const spm = folder(3 * DAY, 'Library', 'Caches', 'org.swift.swiftpm')
+    bare(join(spm, 'swift-nio-1a2b'))
+    expect(await clearProvable(list(spm, join(home, 'Library', 'Caches')))).toHaveProperty('freed')
+  })
   it('keeps one written to deep down a moment ago', async () => {
     const dir = build('.worktrees', 'wt-1', '.build')
     const deep = folder(3 * DAY, 'proj', '.worktrees', 'wt-1', '.build', 'a', 'b', 'c', 'd', 'e')
     writeFileSync(join(deep, 'now.o'), 'x')
-    expect(await lookInside(dir, 10)).toEqual({ git: false, recent: true })
+    expect(await lookInside(dir, 10)).toEqual({ git: false, bare: false, recent: true })
     await kept(dir)
   })
   it('keeps everything in a working or waiting agent’s folder, and when nobody could say', async () => {
@@ -134,6 +148,7 @@ describe('the probes of the 2026-12-24 review', () => {
     big('held')
     const free = big('free')
     mkdirSync(join(big('repo'), 'a', '.git'), { recursive: true })
+    bare(join(big('bare'), 'backup.git'))
     h.held = [join(home, 'proj', '.worktrees', 'held')]
     expect((await measureBiggest())!.caches.map((c) => c.path)).toEqual([free])
   }, 30_000)
@@ -152,6 +167,18 @@ describe('the probes of the 2026-12-24 review', () => {
     }
     expect((await deleteBigCache(id)).ok).toBe(true)
   })
+  it('sees an open file under names lsof escapes', async () => {
+    // Joined emoji, a brand-new one, zero-width space, soft hyphen, BOM, right-to-left mark; with one it prints.
+    const names = ['family 👨‍👩‍👧', 'new \u{1FAE9}', 'zw\u200bsp', 'soft\u00adhyphen', 'bom\ufeffx', 'rtl\u202ex', 'rocket 🚀']
+    const dirs = names.map((n) => folder(3 * DAY, 'Library', 'Caches', n))
+    const fds = dirs.map((d) => openSync(join(d, 'f'), 'r'))
+    try {
+      for (const d of dirs) expect((await deleteBigCache(list(d, join(home, 'Library', 'Caches')))).ok, d).toBe(false)
+    } finally {
+      fds.forEach((fd) => closeSync(fd))
+    }
+    expect((await deleteBigCache(list(dirs[0], join(home, 'Library', 'Caches')))).ok).toBe(true)
+  }, 60_000)
   it('a list of open files that failed, was cut off or is not whole is no answer', async () => {
     const script = (body: string): string => {
       const p = join(home, `lsof-${Math.random()}`)

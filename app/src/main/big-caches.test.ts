@@ -19,7 +19,7 @@ function folder(...rel: string[]): string {
   old(join(dir, 'f'))
   return dir
 }
-const QUIET: Inside = { git: false, recent: false }
+const QUIET: Inside = { git: false, bare: false, recent: false }
 const LSOF = 'p1\ncSafari\nn/Users/me/x\n'
 
 beforeEach(() => {
@@ -85,8 +85,8 @@ describe('deleting one, on the person’s click', () => {
     // Nobody could look inside, or say who holds what: not deleted.
     expect(ask(dir, lib, LSOF, null)).toBe('open')
     expect(ask(dir, lib, LSOF, QUIET, null)).toBe('agent')
-    expect(ask(dir, lib, LSOF, { git: false, recent: true })).toBe('busy')
-    expect(ask(dir, lib, LSOF, { git: true, recent: false })).toBe('work')
+    expect(ask(dir, lib, LSOF, { git: false, bare: false, recent: true })).toBe('busy')
+    expect(ask(dir, lib, LSOF, { git: true, bare: false, recent: false })).toBe('work')
   })
   it('sees an open file whichever way its name is composed', () => {
     const dir = folder('Library', 'Caches', 'Café Müller'.normalize('NFC'))

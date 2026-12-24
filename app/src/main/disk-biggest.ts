@@ -3,7 +3,7 @@ import { app, ipcMain } from 'electron'
 import { existsSync, lstatSync, readdirSync, realpathSync } from 'fs'
 import { rm } from 'fs/promises'
 import { homedir, tmpdir } from 'os'
-import { join, sep } from 'path'
+import { dirname, join, sep } from 'path'
 import { TRIM_KEEP_WORDS } from '../shared/sim-trim'
 import { rankItems, sizeText, type BigItem } from '../shared/big-items'
 import { heldBy } from '../shared/held-folders'
@@ -96,11 +96,15 @@ export async function openFiles(cmd = '/usr/sbin/lsof'): Promise<string | null> 
 
 /** Looks all the way down: a build writes far below its top. null when a part could not be read. */
 export async function lookInside(path: string, minutes: number): Promise<Inside | null> {
-  const [git, recent] = await Promise.all([
+  const [git, heads, recent] = await Promise.all([
     runWhole('/usr/bin/find', [path, '-name', '.git', '-print', '-quit'], 60_000),
+    runWhole('/usr/bin/find', [path, '-name', 'HEAD', '-type', 'f', '-print0'], 60_000),
     runWhole('/usr/bin/find', [path, '-mmin', `-${minutes}`, '-print', '-quit'], 60_000)
   ])
-  return git === null || recent === null ? null : { git: git !== '', recent: recent !== '' }
+  if (git === null || heads === null || recent === null) return null
+  const folder = (p: string): boolean => !!lstatSync(p, { throwIfNoEntry: false })?.isDirectory()
+  const bare = heads.split('\0').some((h) => h && folder(join(dirname(h), 'objects')) && folder(join(dirname(h), 'refs')))
+  return { git: git !== '', bare, recent: recent !== '' }
 }
 
 /** Git keeps something in it: then it is work, whatever it is marked. Unknown (not a repository) is fine. */
@@ -123,7 +127,9 @@ async function caches(home: string, now: number): Promise<BigCache[]> {
       // Not even offered: an agent's folder, or one with a repository in it (a delete would be refused).
       if (!held || heldBy(path, held)) continue
       const bytes = (await du(path, 0)).get(path) ?? 0
-      if (bytes < 1024 ** 3 || (await tracked(path)) || (await lookInside(path, 10))?.git !== false) continue
+      if (bytes < 1024 ** 3 || (await tracked(path))) continue
+      const inside = await lookInside(path, 10)
+      if (!inside || inside.git || inside.bare) continue
       out.push({
         id: cacheId(path),
         path,
