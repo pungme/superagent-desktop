@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { tmpdir } from 'os'
 import { dirname, join } from 'path'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { cacheRefusal, cacheRoots, cachesIn, emptyCache, isTagged, openUnder, parseDu, provable, refusalText, taggedIn } from './big-caches'
+import { cacheRefusal, cacheRoots, cachesIn, emptyCache, isTagged, openUnder, parseDu, provable, refusalText, taggedIn, type Inside } from './big-caches'
 
 const GB = 1024 ** 3
 const NOW = Date.now()
@@ -19,6 +19,7 @@ function folder(...rel: string[]): string {
   old(join(dir, 'f'))
   return dir
 }
+const QUIET: Inside = { git: false, recent: false }
 const LSOF = 'p1\ncSafari\nn/Users/me/x\n'
 
 beforeEach(() => {
@@ -60,8 +61,8 @@ describe('finding large caches', () => {
 })
 
 describe('deleting one, on the person’s click', () => {
-  const ask = (path: string, root = lib, lsof: string | null = LSOF, now = NOW): string | undefined =>
-    cacheRefusal({ path, root }, home, lsof, now)?.why
+  const ask = (path: string, root = lib, lsof: string | null = LSOF, inside: Inside | null = QUIET, held: string[] | null = []): string | undefined =>
+    cacheRefusal({ path, root }, home, lsof, inside, held)?.why
 
   it('allows a quiet cache, and empties it but keeps the folder', async () => {
     const dir = folder('Library', 'Caches', 'Supercut', 'motion')
@@ -81,8 +82,16 @@ describe('deleting one, on the person’s click', () => {
     expect(refusalText({ why: 'open', by: ['Supercut'] }, 'x')).toBe('Supercut has files open in it. Quit it, then press Delete again.')
     expect(ask(dir, lib, null)).toBe('open')
     expect(ask(dir, lib, '')).toBe('open')
-    writeFileSync(join(dir, 'new'), 'x')
-    expect(ask(dir)).toBe('busy')
+    // Nobody could look inside, or say who holds what: not deleted.
+    expect(ask(dir, lib, LSOF, null)).toBe('open')
+    expect(ask(dir, lib, LSOF, QUIET, null)).toBe('agent')
+    expect(ask(dir, lib, LSOF, { git: false, recent: true })).toBe('busy')
+    expect(ask(dir, lib, LSOF, { git: true, recent: false })).toBe('work')
+  })
+  it('sees an open file whichever way its name is composed', () => {
+    const dir = folder('Library', 'Caches', 'Café Müller'.normalize('NFC'))
+    expect(ask(dir, lib, `p1\ncEditor\nn${`${dir}/x`.normalize('NFD')}\n`)).toBe('open')
+    expect(ask(folder('Library', 'Caches', 'odd\\name'))).toBe('open') // lsof writes that its own way
   })
   it('refuses anything that is not a cache by its place', () => {
     folder('Documents')
@@ -95,9 +104,6 @@ describe('deleting one, on the person’s click', () => {
     expect(ask(folder('Library', 'Caches', 'com.apple.Safari'))).toBe('not-a-cache')
     expect(ask(folder('Library', 'Caches', 'SuperAgent', 'data'))).toBe('not-a-cache')
     expect(ask(folder('.npm', '_logs'), join(home, '.npm'))).toBe('not-a-cache')
-    const repo = folder('Library', 'Caches', 'myrepo')
-    mkdirSync(join(repo, '.git'))
-    expect(ask(repo)).toBe('not-a-cache')
     expect(ask(join(lib, 'missing'))).toBe('gone')
   })
   it('in a project only what is marked, checked again at the click', () => {
@@ -117,6 +123,17 @@ describe('what the clean-up agent may clear without asking', () => {
   it('a package manager’s downloads, unused for a day', () => {
     expect(may(folder('.npm', '_cacache'), join(home, '.npm'))).toBe(true)
     expect(may(folder('.npm', '_cacache'), join(home, '.npm'), DAY / 2)).toBe(false)
+  })
+  it('a tag alone proves nothing: never .superagent, .worktrees or a copy’s root, for the agent or the person', async () => {
+    const root = join(home, 'proj')
+    const no = [['.superagent'], ['.worktrees'], ['.worktrees', 'wt-1'], ['.worktrees', 'target'], ['.worktrees', 'wt-1', 'render']]
+    for (const rel of no) {
+      const dir = folder('proj', ...rel)
+      writeFileSync(join(dir, 'CACHEDIR.TAG'), TAG)
+      expect(may(dir, root), rel.join('/')).toBe(false)
+      expect(cacheRefusal({ path: dir, root }, home, LSOF, QUIET, [])?.why, rel.join('/')).toBe('not-a-cache')
+    }
+    expect(await taggedIn(root)).toEqual([])
   })
   it('never another app’s cache, not even a marked one, nor a tool’s browsers', () => {
     const app = folder('Library', 'Caches', 'Supercut', 'motion')

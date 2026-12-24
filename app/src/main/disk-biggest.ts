@@ -6,7 +6,10 @@ import { homedir, tmpdir } from 'os'
 import { join, sep } from 'path'
 import { TRIM_KEEP_WORDS } from '../shared/sim-trim'
 import { rankItems, sizeText, type BigItem } from '../shared/big-items'
+import { heldBy } from '../shared/held-folders'
 import {
+  CACHE_BUSY_MS,
+  PROVABLE_IDLE_MS,
   cacheId,
   cacheRefusal,
   cacheRoots,
@@ -17,12 +20,14 @@ import {
   provable,
   refusalText,
   taggedIn,
-  type BigCache
+  type BigCache,
+  type Inside
 } from './big-caches'
 import { trackChild } from './cleanup-children'
 import { derivedDataCandidates } from './disk-sweep-rules'
 import { recentTouch } from './disk-sweep-leftovers'
 import { healthLog } from './health'
+import { heldNow } from './held-folders'
 import { getFullTree, kvGet, kvSet } from './store'
 import { broadcastToWindows } from './util'
 
@@ -67,8 +72,35 @@ function run(cmd: string, args: string[], timeout: number): Promise<string> {
 const du = (path: string, depth: number): Promise<Map<string, number>> =>
   run('/usr/bin/nice', ['-n', '19', '/usr/bin/du', '-xk', '-d', String(depth), path], 180_000).then(parseDu)
 
-export function openFiles(): Promise<string> {
-  return run('/usr/sbin/lsof', ['-nP', '-u', String(process.getuid?.() ?? ''), '-Fcn'], 30_000)
+/** The whole answer or null: a program cut off, failed or not found must never read as "nothing there". */
+function runWhole(cmd: string, args: string[], timeout: number): Promise<string | null> {
+  return new Promise((resolve) =>
+    trackChild(
+      // Without a UTF-8 locale lsof writes "Café" as "Caf\xc3\xa9", which matches no path; the app has none.
+      execFile(
+        cmd,
+        args,
+        { timeout, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, LC_ALL: 'en_US.UTF-8' } },
+        (e, out) => resolve(e ? null : String(out ?? ''))
+      )
+    )
+  )
+}
+
+/** Every open file of this user; null when that could not be read completely (then nothing is deleted). */
+export async function openFiles(cmd = '/usr/sbin/lsof'): Promise<string | null> {
+  const out = await runWhole(cmd, ['-nP', '-u', String(process.getuid?.() ?? ''), '-Fcn'], 30_000)
+  // This process always has files open: a list without it is not the whole list.
+  return out?.includes(`p${process.pid}\n`) ? out : null
+}
+
+/** Looks all the way down: a build writes far below its top. null when a part could not be read. */
+export async function lookInside(path: string, minutes: number): Promise<Inside | null> {
+  const [git, recent] = await Promise.all([
+    runWhole('/usr/bin/find', [path, '-name', '.git', '-print', '-quit'], 60_000),
+    runWhole('/usr/bin/find', [path, '-mmin', `-${minutes}`, '-print', '-quit'], 60_000)
+  ])
+  return git === null || recent === null ? null : { git: git !== '', recent: recent !== '' }
 }
 
 /** Git keeps something in it: then it is work, whatever it is marked. Unknown (not a repository) is fine. */
@@ -83,12 +115,15 @@ const ago = (ms: number): string => {
 
 async function caches(home: string, now: number): Promise<BigCache[]> {
   const out: BigCache[] = []
+  const held = heldNow()
   for (const root of cacheRoots(home)) if (existsSync(root)) out.push(...cachesIn(root, await du(root, 2)))
   for (const ws of getFullTree().flatMap((g) => g.workspaces)) {
     if (home !== homedir() && !ws.path.startsWith(home + sep)) continue
     for (const path of await taggedIn(ws.path)) {
+      // Not even offered: an agent's folder, or one with a repository in it (a delete would be refused).
+      if (!held || heldBy(path, held)) continue
       const bytes = (await du(path, 0)).get(path) ?? 0
-      if (bytes < 1024 ** 3 || (await tracked(path))) continue
+      if (bytes < 1024 ** 3 || (await tracked(path)) || (await lookInside(path, 10))?.git !== false) continue
       out.push({
         id: cacheId(path),
         path,
@@ -117,7 +152,7 @@ export async function measureBiggest(now = Date.now()): Promise<Biggest | null> 
         kind: 'simulator',
         title: `${device.name} simulator`,
         detail: keep
-          ? `${TRIM_KEEP_WORDS[keep]}${keep === 'running' || keep === 'held' || keep === 'in-use' ? '; cleared when it is free' : ''}`
+          ? `${TRIM_KEEP_WORDS[keep]}${keep === 'held' || keep === 'in-use' ? '; cleared when it is free' : ''}`
           : 'its apps and system files',
         bytes: device.sizeBytes,
         canDelete: false
@@ -227,7 +262,8 @@ export async function clearProvable(id: string): Promise<{ freed: number } | { r
   if (!provable({ ...c, touchedAt: recentTouch(c.path, 3, 4000) }, home, Date.now()))
     return { refused: 'only the person may decide this one' }
   if (!cacheRoots(home).includes(c.root) && (await tracked(c.path))) return { refused: 'git keeps files in it' }
-  const refused = cacheRefusal(c, home, await openFiles(), Date.now())
+  const inside = await lookInside(c.path, PROVABLE_IDLE_MS / 60_000)
+  const refused = cacheRefusal(c, home, await openFiles(), inside, heldNow())
   if (refused) return { refused: refusalText(refused, c.title) }
   await emptyCache(c.path)
   const freed = Math.max(0, c.bytes - ((await du(c.path, 0)).get(c.path) ?? 0))
@@ -244,8 +280,9 @@ export async function deleteBigCache(id: unknown): Promise<{ ok: boolean; freed:
   if (!home || !known || !c) return { ok: false, freed: 0, text: 'That is no longer on the list.' }
   const roots = [...cacheRoots(home), ...getFullTree().flatMap((g) => g.workspaces.map((w) => w.path))]
   const work = !cacheRoots(home).includes(c.root) && (await tracked(c.path))
+  const inside = await lookInside(c.path, CACHE_BUSY_MS / 60_000)
   const refused = roots.includes(c.root) && !work
-    ? cacheRefusal(c, home, await openFiles(), Date.now())
+    ? cacheRefusal(c, home, await openFiles(), inside, heldNow())
     : ({ why: 'not-a-cache' } as const)
   if (refused && refused.why !== 'gone')
     return { ok: false, freed: 0, text: refusalText(refused, c.title) }

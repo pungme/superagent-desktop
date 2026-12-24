@@ -2,6 +2,7 @@ import { createHash } from 'crypto'
 import { closeSync, lstatSync, openSync, readSync, readdirSync, realpathSync } from 'fs'
 import { readdir, rm } from 'fs/promises'
 import { join, relative, sep } from 'path'
+import { buildFolder, heldBy } from '../shared/held-folders'
 import { recentTouch } from './disk-sweep-leftovers'
 
 /**
@@ -115,13 +116,13 @@ export function cachesIn(root: string, sizes: Map<string, number>, min = BIG_CAC
   return out
 }
 
-/** Folders their maker marked as a cache inside a project, at most `depth` down. Never through a link. */
+/** Build folders (by their name) their maker marked as a cache inside a project, at most `depth` down. Never through a link. */
 export async function taggedIn(project: string, depth = 5, maxDirs = 8000): Promise<string[]> {
   const out: string[] = []
   let seen = 0
   const walk = async (dir: string, left: number): Promise<void> => {
     const entries = await readdir(dir, { withFileTypes: true }).catch(() => [])
-    if (dir !== project && entries.some((e) => e.name === 'CACHEDIR.TAG' && e.isFile()) && isTagged(dir)) {
+    if (dir !== project && buildFolder(dir) && entries.some((e) => e.name === 'CACHEDIR.TAG' && e.isFile()) && isTagged(dir)) {
       out.push(dir)
       return
     }
@@ -136,10 +137,12 @@ export async function taggedIn(project: string, depth = 5, maxDirs = 8000): Prom
 }
 
 /** Programs with a file open under `path`, from `lsof -nP -Fcn` (their names, once each). */
-export function openUnder(path: string, lsof: string): string[] {
+export function openUnder(name: string, lsof: string): string[] {
   const out = new Set<string>()
   let cmd = ''
-  for (const l of lsof.split('\n')) {
+  // A name typed with a composed or a decomposed "é" is the same folder.
+  const path = name.normalize('NFC')
+  for (const l of lsof.normalize('NFC').split('\n')) {
     if (l.startsWith('c')) cmd = l.slice(1)
     else if (l.startsWith('n') && (l.slice(1) === path || l.startsWith(path + sep, 1))) out.add(cmd)
   }
@@ -147,19 +150,31 @@ export function openUnder(path: string, lsof: string): string[] {
 }
 
 export type CacheRefusal =
-  { why: 'gone' } | { why: 'not-a-cache' } | { why: 'open'; by: string[] } | { why: 'busy' }
+  | { why: 'gone' }
+  | { why: 'not-a-cache' }
+  | { why: 'open'; by: string[] }
+  | { why: 'busy' }
+  | { why: 'work' }
+  | { why: 'agent' }
+
+/** What a look through the whole folder found: a git repository of its own, something written lately. */
+export interface Inside {
+  git: boolean
+  recent: boolean
+}
 
 /**
  * May this cache be deleted right now? Judged from the disk, not from the list it was picked from: a real
  * folder (no link anywhere on the way), strictly inside its root and by its place a cache, with no git work
- * tree at its top, that no program has open and nothing wrote to in the last ten minutes. `lsof` null or
- * empty means nobody could say, which counts as open.
+ * repository anywhere in it, in no agent's folder, that no program has open and nothing wrote to lately, however
+ * deep. `lsof`, `inside` or `held` null means nobody could say, which counts as in use.
  */
 export function cacheRefusal(
   c: Pick<BigCache, 'path' | 'root'>,
   home: string,
   lsof: string | null,
-  now: number
+  inside: Inside | null,
+  held: string[] | null
 ): CacheRefusal | null {
   const st = lstatSync(c.path, { throwIfNoEntry: false })
   if (!st) return { why: 'gone' }
@@ -177,12 +192,17 @@ export function cacheRefusal(
   if (cacheRoots(home).includes(c.root)) {
     const only = ONLY[c.root.slice(c.root.lastIndexOf(sep) + 1)]
     if (SKIP.test(first) || (only && !only.test(first))) return { why: 'not-a-cache' }
-  } else if (!isTagged(c.path)) return { why: 'not-a-cache' } // in a project: only what its maker marked
-  if (lstatSync(join(c.path, '.git'), { throwIfNoEntry: false })) return { why: 'not-a-cache' }
+  } else if (!buildFolder(c.path) || !isTagged(c.path)) return { why: 'not-a-cache' } // in a project: a build folder, and marked
+  if (!held || heldBy(c.path, held) || heldBy(real, held)) return { why: 'agent' }
+  if (inside?.git) return { why: 'work' }
+  // lsof writes these its own way, so a match could be missed.
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f\\]/.test(real)) return { why: 'open', by: [] }
   if (!lsof) return { why: 'open', by: [] }
   const by = [...new Set([...openUnder(c.path, lsof), ...openUnder(real, lsof)])]
   if (by.length) return { why: 'open', by }
-  if (now - recentTouch(c.path, 2, 4000) < CACHE_BUSY_MS) return { why: 'busy' }
+  if (!inside) return { why: 'open', by: [] }
+  if (inside.recent) return { why: 'busy' }
   return null
 }
 
@@ -193,14 +213,14 @@ export const PROVABLE_IDLE_MS = 24 * 3_600_000
 
 /**
  * May the clean-up agent clear it without asking? Only what is certain to come back by itself: a package
- * manager's download cache, or a folder marked as a cache in a place only agents work in. Any other app's cache,
+ * manager's download cache, or a build folder (known name AND marked) in a place only agents work in. Any other app's cache,
  * however clearly a cache, is the person's to decide. The caller still asks `cacheRefusal` right before.
  */
 export function provable(c: Pick<BigCache, 'path' | 'root' | 'touchedAt'>, home: string, now: number): boolean {
   if (now - c.touchedAt < PROVABLE_IDLE_MS) return false
   if (REFETCHED.some((r) => c.path === join(home, r))) return true
   if (cacheRoots(home).includes(c.root)) return false
-  return isTagged(c.path) && /^\.(?:worktrees|superagent)$/.test(relative(c.root, c.path).split(sep)[0])
+  return buildFolder(c.path) && isTagged(c.path) && /^\.(?:worktrees|superagent)$/.test(relative(c.root, c.path).split(sep)[0])
 }
 
 export function refusalText(r: CacheRefusal, title: string): string {
@@ -213,6 +233,10 @@ export function refusalText(r: CacheRefusal, title: string): string {
         : 'Could not check whether something is using it. Try again in a moment.'
     case 'busy':
       return 'Something wrote to it in the last ten minutes. Try again later.'
+    case 'work':
+      return `${title} has a git repository in it, so it was left alone.`
+    case 'agent':
+      return 'An agent is still working with that folder. Try again when it is done.'
     case 'not-a-cache':
       return 'This does not look like a cache any more, so it was left alone.'
   }

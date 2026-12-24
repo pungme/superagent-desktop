@@ -1,19 +1,21 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from 'fs'
+import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from 'fs'
+import { execFileSync } from 'child_process'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 /** Real files, real du and lsof, in a made-up home in the temp folder. */
-const h = vi.hoisted(() => ({ kv: new Map<string, string>() }))
+const h = vi.hoisted(() => ({ kv: new Map<string, string>(), held: [] as string[] | null, projects: [] as { name: string; path: string }[] }))
 vi.mock('electron', () => ({ app: { isPackaged: false }, ipcMain: { handle: vi.fn() } }))
 vi.mock('./store', () => ({
   kvGet: (k: string) => h.kv.get(k) ?? null,
   kvSet: (k: string, v: string) => void h.kv.set(k, v),
-  getFullTree: () => []
+  getFullTree: () => [{ workspaces: h.projects }]
 }))
 vi.mock('./util', () => ({ broadcastToWindows: () => undefined }))
 vi.mock('./health', () => ({ healthLog: () => undefined }))
-const { cleanHome, clearProvable, deleteBigCache, deleteSupport, oldSupport } = await import('./disk-biggest')
+vi.mock('./held-folders', () => ({ heldNow: () => h.held }))
+const { cleanHome, clearProvable, deleteBigCache, deleteSupport, lookInside, measureBiggest, oldSupport, openFiles } = await import('./disk-biggest')
 const { cacheId } = await import('./big-caches')
 
 const DAY = 86_400_000
@@ -36,6 +38,8 @@ const list = (path: string, root: string): string => {
 beforeEach(() => {
   home = realpathSync(mkdtempSync(join(tmpdir(), 'clean-home-')))
   h.kv.clear()
+  h.held = []
+  h.projects = []
   process.env.COVE_USER_DATA = '/tmp/x'
   process.env.COVE_E2E_CLEAN_HOME = home
 })
@@ -67,6 +71,100 @@ describe('what the clean-up agent’s clear does', () => {
     expect(await clearProvable(list(dir, join(home, '.npm')))).toHaveProperty('refused')
     expect(await clearProvable('nope')).toHaveProperty('refused')
     expect(existsSync(join(dir, 'f'))).toBe(true)
+  })
+})
+
+describe('the probes of the 2026-12-24 review', () => {
+  const TAG = 'Signature: 8a477f597d28d172789f06886806bc55\n'
+  const build = (...rel: string[]): string => {
+    const dir = folder(3 * DAY, 'proj', ...rel)
+    writeFileSync(join(dir, 'CACHEDIR.TAG'), TAG)
+    const at = (Date.now() - 3 * DAY) / 1000
+    utimesSync(join(dir, 'CACHEDIR.TAG'), at, at)
+    utimesSync(dir, at, at)
+    return dir
+  }
+  const clear = (dir: string): ReturnType<typeof clearProvable> => clearProvable(list(dir, join(home, 'proj')))
+  const kept = async (dir: string): Promise<void> => {
+    expect(await clear(dir)).toHaveProperty('refused')
+    expect((await deleteBigCache(list(dir, join(home, 'proj')))).ok).toBe(false)
+    expect(existsSync(join(dir, 'f'))).toBe(true)
+  }
+  beforeEach(() => void (h.projects = [{ name: 'proj', path: join(home, 'proj') }]))
+
+  it('clears a quiet build folder in a finished agent’s copy (so the refusals below mean something)', async () => {
+    const dir = build('.worktrees', 'wt-1', '.build')
+    expect(await clear(dir)).toHaveProperty('freed')
+    expect(existsSync(join(dir, 'f'))).toBe(false)
+  })
+  it('keeps a tagged .superagent with a report in it, and a tagged folder with an ordinary name', async () => {
+    await kept(build('.superagent'))
+    await kept(build('.worktrees', 'wt-1', 'render'))
+  })
+  it('keeps a build folder with a repository somewhere in it', async () => {
+    const dir = build('.worktrees', 'wt-1', '.build')
+    folder(3 * DAY, 'proj', '.worktrees', 'wt-1', '.build', 'a', 'b', 'c', 'd', '.git')
+    await kept(dir)
+  })
+  it('keeps one written to deep down a moment ago', async () => {
+    const dir = build('.worktrees', 'wt-1', '.build')
+    const deep = folder(3 * DAY, 'proj', '.worktrees', 'wt-1', '.build', 'a', 'b', 'c', 'd', 'e')
+    writeFileSync(join(deep, 'now.o'), 'x')
+    expect(await lookInside(dir, 10)).toEqual({ git: false, recent: true })
+    await kept(dir)
+  })
+  it('keeps everything in a working or waiting agent’s folder, and when nobody could say', async () => {
+    const dir = build('.worktrees', 'wt-1', '.build')
+    h.held = [join(home, 'proj', '.worktrees', 'wt-1')]
+    await kept(dir)
+    h.held = null
+    await kept(dir)
+  })
+  it('does not even offer one in an agent’s folder or with a repository in it', async () => {
+    const seed = join(home, 'seed')
+    execFileSync('/usr/sbin/mkfile', ['256m', seed])
+    const big = (wt: string): string => {
+      const dir = build('.worktrees', wt, '.build')
+      // Clones: each counts in full for du and takes no room.
+      for (let i = 0; i < 5; i++) execFileSync('/bin/cp', ['-c', seed, join(dir, `part-${i}`)])
+      const at = (Date.now() - 3 * DAY) / 1000
+      for (let i = 0; i < 5; i++) utimesSync(join(dir, `part-${i}`), at, at)
+      return dir
+    }
+    big('held')
+    const free = big('free')
+    mkdirSync(join(big('repo'), 'a', '.git'), { recursive: true })
+    h.held = [join(home, 'proj', '.worktrees', 'held')]
+    expect((await measureBiggest())!.caches.map((c) => c.path)).toEqual([free])
+  }, 30_000)
+  it('sees an open file in a folder with a non-ASCII name, without a locale of its own', async () => {
+    const dir = folder(3 * DAY, 'Library', 'Caches', 'Café Müller')
+    const id = list(dir, join(home, 'Library', 'Caches'))
+    const saved = { LANG: process.env.LANG, LC_ALL: process.env.LC_ALL, LC_CTYPE: process.env.LC_CTYPE }
+    for (const k of Object.keys(saved)) delete process.env[k]
+    const fd = openSync(join(dir, 'f'), 'r')
+    try {
+      expect((await deleteBigCache(id)).ok).toBe(false)
+      expect(existsSync(join(dir, 'f'))).toBe(true)
+    } finally {
+      closeSync(fd)
+      for (const [k, v] of Object.entries(saved)) if (v !== undefined) process.env[k] = v
+    }
+    expect((await deleteBigCache(id)).ok).toBe(true)
+  })
+  it('a list of open files that failed, was cut off or is not whole is no answer', async () => {
+    const script = (body: string): string => {
+      const p = join(home, `lsof-${Math.random()}`)
+      writeFileSync(p, `#!/bin/bash\n${body}\n`)
+      chmodSync(p, 0o755)
+      return p
+    }
+    expect(await openFiles(script(`echo p${process.pid}; exit 1`))).toBeNull()
+    expect(await openFiles(script(`echo p${process.pid}; kill -9 $$`))).toBeNull()
+    expect(await openFiles(script('echo p1'))).toBeNull()
+    expect(await openFiles(join(home, 'missing'))).toBeNull()
+    expect(await openFiles(script(`echo p${process.pid}`))).toContain('p')
+    expect(await openFiles()).toContain(`p${process.pid}\n`)
   })
 })
 
