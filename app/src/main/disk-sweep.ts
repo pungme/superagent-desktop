@@ -1,5 +1,5 @@
 import { execFile } from 'child_process'
-import { Notification, ipcMain } from 'electron'
+import { BrowserWindow, Notification, ipcMain } from 'electron'
 import { existsSync, lstatSync, readdirSync, statSync, statfsSync } from 'fs'
 import { rm, statfs, truncate } from 'fs/promises'
 import os from 'os'
@@ -20,6 +20,8 @@ import {
   type RescueFacts
 } from './disk-sweep-leftovers'
 import { broadcastToWindows } from './util'
+import { lowDiskNotice } from '../shared/big-items'
+import { cleanHome, refreshBiggest } from './disk-biggest'
 import {
   cleanerMayRun,
   diskCritical,
@@ -69,6 +71,7 @@ const NOTE_KEY = 'disk.lastNote'
 const TOTAL_KEY = 'disk.totalFreed'
 const LEFT_KEY = 'disk.lastLeftovers'
 const RESCUE_KEY = 'disk.rescueCopies'
+const NOTICE_KEY = 'disk.lowNotice'
 const CHECK_MS = 10 * 60_000
 const DAY = 24 * 3_600_000
 
@@ -177,6 +180,17 @@ export async function sweep(why: SweepNote['why'], aggressive: boolean): Promise
           Number.isFinite(before) && Number.isFinite(after) ? Math.max(0, after - before) : 0,
           why
         )
+      }
+    }
+
+    // The shared simulators that are free: what iOS makes again inside them (sim-trim.ts). The daily run
+    // leaves them to their own timer.
+    if (why !== 'daily') {
+      const { trimSimulators } = await import('./sim-cleanup')
+      const t = await trimSimulators(why === 'manual' ? 'manual' : 'low-disk').catch(() => null)
+      if (t?.names.length) {
+        bytes += t.freedBytes
+        items += t.names.length
       }
     }
 
@@ -292,14 +306,33 @@ function finish(
   const note: SweepNote = { at: now, bytes, items, why }
   kvSet(NOTE_KEY, JSON.stringify(note))
   broadcastToWindows('disk:swept', note)
-  // One quiet line when the disk was low, so nobody wonders where the space came from.
-  if (why === 'low-disk' && bytes > 1024 ** 3 && Notification.isSupported())
-    new Notification({
-      title: 'Superagent cleaned up',
-      body: `Freed ${(bytes / 1024 ** 3).toFixed(1)} GB of build junk because the disk was low.`,
-      silent: true
-    }).show()
   return note
+}
+
+/**
+ * After a low-disk sweep: one quiet notice, at most once a day, that says what holds the most room, freed
+ * something or not (it used to stay silent below 1 GB, just when the person was needed). A click opens the list.
+ */
+async function noticeLowDisk(freed: number): Promise<void> {
+  const d = await diskNow()
+  const stillLow = diskLow(d.free, d.total)
+  if (!stillLow && freed < 1024 ** 3) return
+  if (Date.now() - Number(kvGet(NOTICE_KEY) ?? 0) < DAY || !Notification.isSupported()) return
+  kvSet(NOTICE_KEY, String(Date.now()))
+  const items = (await refreshBiggest(true))?.items ?? []
+  const words = stillLow
+    ? lowDiskNotice(d.free, freed, items)
+    : {
+        title: 'Superagent cleaned up',
+        body: `Freed ${(freed / 1024 ** 3).toFixed(1)} GB of build junk because the disk was low.`
+      }
+  const n = new Notification({ ...words, silent: true })
+  n.on('click', () => {
+    const win = BrowserWindow.getAllWindows()[0]
+    win?.show()
+    broadcastToWindows('app:open-view', { view: 'settings', section: 'advanced' })
+  })
+  n.show()
 }
 
 // --- Left inside projects by agents ------------------------------------------------------------
@@ -561,7 +594,9 @@ async function tick(): Promise<void> {
   await emptyRunawayLogs().catch(() => 0)
   const d = await diskNow()
   if (diskLow(d.free, d.total)) {
-    if (await sweep('low-disk', true)) return
+    const note = await sweep('low-disk', true)
+    await noticeLowDisk(note?.bytes ?? 0).catch(() => undefined)
+    if (note) return
   }
   const last = Number(kvGet(LAST_KEY) ?? 0)
   if (Date.now() - last >= DAY) {
@@ -594,7 +629,10 @@ export function registerDiskSweepIpc(): void {
   ipcMain.handle('disk:set-auto-clean', (_e, on: boolean) => setAutoClean(!!on))
   ipcMain.handle('disk:clean-now', async () => {
     const note = await sweep('manual', true)
-    return { note, skipped: note === null }
+    // What is left is measured behind the answer (sizes take a while) and sent as `disk:biggest`.
+    const measuring = cleanHome() !== null
+    void refreshBiggest(true)
+    return { note, skipped: note === null, measuring }
   })
   if (inert()) return
   // Let startup settle before the first look.

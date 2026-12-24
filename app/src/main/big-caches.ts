@@ -1,0 +1,208 @@
+import { createHash } from 'crypto'
+import { closeSync, lstatSync, openSync, readSync, readdirSync, realpathSync } from 'fs'
+import { readdir, rm } from 'fs/promises'
+import { join, relative, sep } from 'path'
+import { recentTouch } from './disk-sweep-leftovers'
+
+/**
+ * Large caches of other apps: found, and deleted only when the person says so (2026-12-24: one app's cache had
+ * grown to 45 GB with nobody noticing). Superagent cannot know what is in them, so nothing here is ever called
+ * by a sweep. No Electron: sizes and open files come in as text, so tests run it on made-up folders.
+ */
+export interface BigCache {
+  id: string
+  path: string
+  /** Where it was found; it must still be inside this when it is deleted. */
+  root: string
+  app: string
+  /** "Supercut: motion" */
+  title: string
+  bytes: number
+  /** Last change seen near its top, ms. */
+  touchedAt: number
+  /** Its maker marked it as a cache (CACHEDIR.TAG). */
+  tagged: boolean
+}
+
+export const BIG_CACHE_BYTES = 1024 ** 3
+/** Written to this recently: something is using it. */
+export const CACHE_BUSY_MS = 10 * 60_000
+const TAG = 'Signature: 8a477f597d28d172789f06886806bc55'
+
+/** Folders whose direct subfolders are caches by their place. */
+export function cacheRoots(home: string): string[] {
+  return [
+    join(home, 'Library', 'Caches'),
+    join(home, '.cache'),
+    join(home, '.gradle'),
+    join(home, '.npm')
+  ]
+}
+
+/** Not other apps' caches: macOS's own (and unreadable), and Superagent's, which has its own rules. */
+const SKIP = /^(com\.apple\.|CloudKit$|FamilyCircle$|GeoServices$|SuperAgent$|superagent-updater$|\.)/i
+/** In ~/.gradle and ~/.npm only these are caches; the rest is settings and logs. */
+const ONLY: Record<string, RegExp> = { '.gradle': /^caches$/, '.npm': /^(_cacache|_npx)$/ }
+
+const NAMES: Record<string, string> = {
+  'ms-playwright': 'Playwright browsers',
+  'org.swift.swiftpm': 'Swift packages',
+  _cacache: 'npm packages',
+  _npx: 'npx packages',
+  caches: 'Gradle',
+  BraveSoftware: 'Brave'
+}
+
+export const cacheId = (path: string): string =>
+  createHash('sha256').update(path).digest('hex').slice(0, 16)
+
+/** The maker's mark (bford.info/cachedir): this folder's contents can be made again. */
+export function isTagged(dir: string): boolean {
+  let fd: number | null = null
+  try {
+    const p = join(dir, 'CACHEDIR.TAG')
+    if (!lstatSync(p).isFile()) return false
+    fd = openSync(p, 'r')
+    const b = Buffer.alloc(TAG.length)
+    readSync(fd, b, 0, TAG.length, 0)
+    return b.toString('utf8') === TAG
+  } catch {
+    return false
+  } finally {
+    if (fd !== null) closeSync(fd)
+  }
+}
+
+/** `du -xk -d 2 <root>` → path → bytes. */
+export function parseDu(text: string): Map<string, number> {
+  const out = new Map<string, number>()
+  for (const l of text.split('\n')) {
+    const m = /^\s*(\d+)\t(.+)$/.exec(l)
+    if (m) out.set(m[2], Number(m[1]) * 1024)
+  }
+  return out
+}
+
+/**
+ * The large caches under one root. An app's cache with one or more large folders in it is listed by those
+ * folders ("Supercut: motion"), so a click deletes the part that grew and not the rest.
+ */
+export function cachesIn(root: string, sizes: Map<string, number>, min = BIG_CACHE_BYTES): BigCache[] {
+  const out: BigCache[] = []
+  const only = ONLY[root.slice(root.lastIndexOf(sep) + 1)]
+  const add = (path: string, app: string, sub?: string): void => {
+    if (!lstatSync(path, { throwIfNoEntry: false })?.isDirectory()) return
+    out.push({
+      id: cacheId(path),
+      path,
+      root,
+      app,
+      title: sub ? `${app}: ${sub}` : app,
+      bytes: sizes.get(path) ?? 0,
+      touchedAt: recentTouch(path, 2, 1000),
+      tagged: isTagged(path)
+    })
+  }
+  for (const [path, bytes] of sizes) {
+    const rel = relative(root, path)
+    if (!rel || rel.startsWith('..') || rel.includes(sep)) continue
+    if (bytes < min || SKIP.test(rel) || (only && !only.test(rel))) continue
+    const app = NAMES[rel] ?? rel
+    const parts = [...sizes].filter(([p, b]) => p.startsWith(path + sep) && b >= min)
+    if (parts.length && !only) for (const [p] of parts) add(p, app, p.slice(path.length + 1))
+    else add(path, app)
+  }
+  return out
+}
+
+/** Folders their maker marked as a cache inside a project, at most `depth` down. Never through a link. */
+export async function taggedIn(project: string, depth = 5, maxDirs = 8000): Promise<string[]> {
+  const out: string[] = []
+  let seen = 0
+  const walk = async (dir: string, left: number): Promise<void> => {
+    const entries = await readdir(dir, { withFileTypes: true }).catch(() => [])
+    if (dir !== project && entries.some((e) => e.name === 'CACHEDIR.TAG' && e.isFile()) && isTagged(dir)) {
+      out.push(dir)
+      return
+    }
+    for (const e of entries) {
+      if (++seen > maxDirs) return
+      if (!e.isDirectory() || e.isSymbolicLink() || e.name === '.git' || e.name === 'node_modules') continue
+      if (left > 1) await walk(join(dir, e.name), left - 1)
+    }
+  }
+  await walk(project, depth)
+  return out
+}
+
+/** Programs with a file open under `path`, from `lsof -nP -Fcn` (their names, once each). */
+export function openUnder(path: string, lsof: string): string[] {
+  const out = new Set<string>()
+  let cmd = ''
+  for (const l of lsof.split('\n')) {
+    if (l.startsWith('c')) cmd = l.slice(1)
+    else if (l.startsWith('n') && (l.slice(1) === path || l.startsWith(path + sep, 1))) out.add(cmd)
+  }
+  return [...out]
+}
+
+export type CacheRefusal =
+  { why: 'gone' } | { why: 'not-a-cache' } | { why: 'open'; by: string[] } | { why: 'busy' }
+
+/**
+ * May this cache be deleted right now? Judged from the disk, not from the list it was picked from: a real
+ * folder (no link anywhere on the way), strictly inside its root and by its place a cache, with no git work
+ * tree at its top, that no program has open and nothing wrote to in the last ten minutes. `lsof` null or
+ * empty means nobody could say, which counts as open.
+ */
+export function cacheRefusal(
+  c: Pick<BigCache, 'path' | 'root'>,
+  home: string,
+  lsof: string | null,
+  now: number
+): CacheRefusal | null {
+  const st = lstatSync(c.path, { throwIfNoEntry: false })
+  if (!st) return { why: 'gone' }
+  if (!st.isDirectory() || st.isSymbolicLink()) return { why: 'not-a-cache' }
+  const rel = relative(c.root, c.path)
+  if (!rel || rel.startsWith('..')) return { why: 'not-a-cache' }
+  let real: string
+  try {
+    real = realpathSync(c.path)
+    if (real !== join(realpathSync(c.root), rel)) return { why: 'not-a-cache' }
+  } catch {
+    return { why: 'gone' }
+  }
+  const first = rel.split(sep)[0]
+  if (cacheRoots(home).includes(c.root)) {
+    const only = ONLY[c.root.slice(c.root.lastIndexOf(sep) + 1)]
+    if (SKIP.test(first) || (only && !only.test(first))) return { why: 'not-a-cache' }
+  } else if (!isTagged(c.path)) return { why: 'not-a-cache' } // in a project: only what its maker marked
+  if (lstatSync(join(c.path, '.git'), { throwIfNoEntry: false })) return { why: 'not-a-cache' }
+  if (!lsof) return { why: 'open', by: [] }
+  const by = [...new Set([...openUnder(c.path, lsof), ...openUnder(real, lsof)])]
+  if (by.length) return { why: 'open', by }
+  if (now - recentTouch(c.path, 2, 4000) < CACHE_BUSY_MS) return { why: 'busy' }
+  return null
+}
+
+export function refusalText(r: CacheRefusal, title: string): string {
+  switch (r.why) {
+    case 'gone':
+      return `${title} is already gone.`
+    case 'open':
+      return r.by.length
+        ? `${r.by.slice(0, 2).join(' and ')} has files open in it. Quit it, then press Delete again.`
+        : 'Could not check whether something is using it. Try again in a moment.'
+    case 'busy':
+      return 'Something wrote to it in the last ten minutes. Try again later.'
+    case 'not-a-cache':
+      return 'This does not look like a cache any more, so it was left alone.'
+  }
+}
+
+/** Empties the folder and keeps the folder itself, so its app finds it where it left it. */
+export async function emptyCache(path: string): Promise<void> {
+  for (const name of readdirSync(path))
+    await rm(join(path, name), { recursive: true, force: true }).catch(() => undefined)
+}

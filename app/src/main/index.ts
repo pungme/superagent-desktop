@@ -299,6 +299,7 @@ import { parsePsRows, runsOwnShell } from '../shared/agent-sleep'
 // over during launch (prompt-links.ts).
 registerPromptLinks()
 import { cleanerMayRunNow, registerDiskSweepIpc } from './disk-sweep'
+import { registerDiskBiggestIpc } from './disk-biggest'
 import { CAPTURE_BACKING_CSS, wantsCaptureBacking } from '../shared/capture-backing'
 
 // Must run before `ready`: it names the About panel, the menu's first submenu and
@@ -821,6 +822,7 @@ app.whenReady().then(async () => {
   startRemoteControl()
   registerLidAwakeIpc()
   registerDiskSweepIpc()
+  registerDiskBiggestIpc()
   registerMailIpc()
   registerCloudIpc()
   registerClaudeModelsIpc()

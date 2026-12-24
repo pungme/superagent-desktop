@@ -334,6 +334,7 @@ import type { PairPayload, WireLoop } from '../shared/companion-protocol'
 export type ChatLoop = WireLoop
 import type { AgentProvider } from '../shared/agent-provider'
 import type { SimRow } from '../shared/sim-cleanup'
+import type { BigItem } from '../shared/big-items'
 
 /** What Settings → Simulators shows. */
 export interface SimCleanupState {
@@ -1347,7 +1348,14 @@ export interface CoveApi {
   diskCleanNow: () => Promise<{
     note: { at: number; bytes: number; items: number; why: string } | null
     skipped: boolean
+    /** The biggest things left are being measured; they arrive through onDiskBiggest. */
+    measuring?: boolean
   }>
+  /** The biggest things left on the disk, as last measured (a stale figure is measured again behind it). */
+  diskBiggest: () => Promise<{ at: number; items: BigItem[] } | null>
+  onDiskBiggest: (cb: (b: { at: number; items: BigItem[] }) => void) => () => void
+  /** Delete one of the caches on that list: the person's own click, nothing else calls it. */
+  diskDeleteCache: (id: string) => Promise<{ ok: boolean; freed: number; text: string }>
   onDiskSwept: (
     cb: (note: { at: number; bytes: number; items: number; why: string }) => void
   ) => () => void
@@ -2747,6 +2755,13 @@ const cove: CoveApi = {
   diskAutoClean: () => ipcRenderer.invoke('disk:auto-clean'),
   setDiskAutoClean: (on) => ipcRenderer.invoke('disk:set-auto-clean', on),
   diskCleanNow: () => ipcRenderer.invoke('disk:clean-now'),
+  diskBiggest: () => ipcRenderer.invoke('disk:biggest'),
+  diskDeleteCache: (id) => ipcRenderer.invoke('disk:delete-cache', id),
+  onDiskBiggest: (cb) => {
+    const h = (_e: Electron.IpcRendererEvent, b: { at: number; items: BigItem[] }): void => cb(b)
+    ipcRenderer.on('disk:biggest', h)
+    return () => ipcRenderer.removeListener('disk:biggest', h)
+  },
   onDiskSwept: (cb) => {
     const h = (_e: unknown, note: Parameters<typeof cb>[0]): void => cb(note)
     ipcRenderer.on('disk:swept', h)

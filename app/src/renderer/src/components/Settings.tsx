@@ -41,6 +41,7 @@ import { useSidebarKey } from '../lib/sidebar-key'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { takeSettingFocus } from '../lib/settings-focus'
 import type { Account, Connector, SimCleanupState } from '../../../preload'
+import { DiskBiggest } from './DiskBiggest'
 import { IDLE_DAYS, sizeLabel, type SimKeep } from '../../../shared/sim-cleanup'
 import { SkillsPanel } from './SkillsPanel'
 import { useStore, ACCENTS, ICON_COLOURS, applyAccent, iconFill } from '../state'
@@ -2166,6 +2167,7 @@ export function Settings({
   }>({ enabled: true, last: null })
   const [diskCleaning, setDiskCleaning] = useState(false)
   const [diskCleanMsg, setDiskCleanMsg] = useState('')
+  const [diskMeasuring, setDiskMeasuring] = useState(false)
   useEffect(() => {
     void window.cove.diskAutoClean?.().then((d) => d && setDiskClean(d))
     const offRescue = window.cove.onDiskRescueSize?.((rescue) =>
@@ -2177,6 +2179,7 @@ export function Settings({
       offSwept?.()
     }
   }, [])
+  const diskMeasured = useCallback(() => setDiskMeasuring(false), [])
   const toggleDiskClean = (on: boolean): void => {
     setDiskClean((d) => ({ ...d, enabled: on }))
     void window.cove.setDiskAutoClean(on)
@@ -2186,9 +2189,11 @@ export function Settings({
     setDiskCleanMsg('')
     const res = await window.cove.diskCleanNow()
     setDiskCleaning(false)
+    setDiskMeasuring(res.measuring === true)
     // What it kept may have changed (a folder cleaned, a new one with work).
     void window.cove.diskAutoClean?.().then((d) => d && setDiskClean(d))
     if (res.skipped) setDiskCleanMsg('Nothing to clean right now (or a build is running).')
+    else if (res.note) setDiskCleanMsg(`Just freed ${fmtBytes(res.note.bytes)}.`)
   }
   const setAccent = useStore((s) => s.setAccent)
   const setTheme = useStore((s) => s.setTheme)
@@ -3223,6 +3228,10 @@ export function Settings({
                   {diskCleaning ? 'Cleaning…' : 'Clean now'}
                 </button>
               </div>
+              <DiskBiggest
+                measuring={diskMeasuring}
+                onMeasured={diskMeasured}
+              />
               {!!diskClean.kept?.length && (
                 <div className="disk-kept" data-testid="disk-kept">
                   <div className="disk-kept-head">
