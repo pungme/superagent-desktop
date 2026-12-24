@@ -11,6 +11,12 @@
   3 s too (index.ts), so the phone reconnects (old builds too). A fresh phone may send its presence
   `req` before `hello`: only resumed ones get the rule. The phone also reconnects at once on a sealed
   frame it cannot open while connected (iOS `framesFromAnotherLinkOfTheMacReconnectAtOnce`).
+- **The relay throws away what comes too fast** (2026-12-24): one Mac and its phones share 100 messages a second (200
+  at once) and 2 MB a second, and neither end is told. 600 events sent at once: 211 arrived. `relay-pacer.ts` keeps
+  the Mac under it (80 a second, at most 60 on their way, 20 a second left for the phones); everything after `auth`
+  goes through it, so never `ws.send` past it. A catch-up hands over events only while fewer than 20 wait, so an answer
+  is not stuck behind it. Price: 600 events take about 6 s. Faster needs several events in one frame, which the phone
+  must learn first (a hello cap). Tests: `relay-pacer.test.ts`, `relay-catch-up.test.ts` (no relay repo needed).
 - One device row whose key will not open no longer blocks every phone (`allDeviceKeys` skips it), and
   a throw while handling a frame closes that connection instead of leaving the phone waiting.
 - `<userData>/companion.log`: relay up/down and why, wake/unlock redials, phones attached, welcomed,
