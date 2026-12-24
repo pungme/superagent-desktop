@@ -7,8 +7,11 @@
  * what does not fit now waits here, in order, and part of the allowance is left to the phones.
  *
  * Counting what leaves is not enough: after a network stall everything written meanwhile reaches
- * the relay in one burst. So only so much may be on its way at once; the relay's answer to a ping
- * says that what was written before it has arrived.
+ * the relay in one burst. So only so much may be on its way at once, and the relay is asked how far
+ * it is with WebSocket's own ping. That one carries a number, which its answer has to bring back
+ * (RFC 6455, 5.5.3), so an answer is never taken for another's; and it is no message, so it
+ * is not counted, billed or thrown away. The relay's `{"t":"ping"}` has neither: after a phone's
+ * flood had some thrown away, each answer counted for too old a ping and the Mac stayed slow.
  */
 export const PACE = {
   /** The relay: 100 a second, 200 at once. burst + inFlight stays under that 200. */
@@ -21,20 +24,15 @@ export const PACE = {
   bytesInFlight: 800_000,
   /** Ask the relay where it is after this many frames, so a long run never waits for the answer. */
   pingEvery: 30,
-  /** No answer to a ping in this long: it may have been thrown away itself, so ask again. */
-  pingAgainMs: 3000,
-  /**
-   * A ping this old was thrown away: answers come in order, and a link that says nothing for a
-   * minute is dropped (relay-client.ts). Never sooner: the answers of a long stall still come, and
-   * would be taken for those of newer pings, letting more out than the relay takes.
-   */
-  pingLostMs: 90_000
+  /** Too much on its way and no answer in this long: ask again. */
+  askAgainMs: 3000
 }
 
 /** One frame over this never fits the relay's allowance. */
 export const RELAY_MAX_FRAME = 2_000_000
 
-const PING = '{"t":"ping"}'
+/** The relay's own ping, a message like any other. Its answer does not say which one it answers. */
+export const PLAIN_PING = '{"t":"ping"}'
 
 interface Item {
   text: string
@@ -57,12 +55,17 @@ export class RelayPacer {
   private sentBytes = 0
   private ackFrames = 0
   private ackBytes = 0
-  /** What had been written at each ping not answered yet, oldest first. */
-  private pings: { frames: number; bytes: number; at: number }[] = []
-  private pingedAt = 0
+  /** What had been written at each question not answered yet, oldest first. */
+  private asked: { id: number; frames: number; bytes: number }[] = []
+  private askedAt = 0
+  private lastId = 0
+  /** Whether this link brings the numbers back; null while neither is known. */
+  private answers: boolean | null = null
 
   constructor(
     private write: (text: string) => void,
+    /** Send a WebSocket ping carrying this number. */
+    private ask: (id: number) => void,
     private now: () => number = Date.now
   ) {
     this.refilled = now()
@@ -91,24 +94,30 @@ export class RelayPacer {
     })
   }
 
-  /** The link's keepalive, which also says how far the relay is. Never waits. */
+  /** The link's keepalive. Never waits, but counts. */
   ping(): void {
     this.refill()
-    this.frames -= 1
-    this.bytes -= PING.length
-    this.sentFrames += 1
-    this.sentBytes += PING.length
-    this.pingedAt = this.now()
-    this.pings.push({ frames: this.sentFrames, bytes: this.sentBytes, at: this.pingedAt })
-    this.write(PING)
+    this.spend(PLAIN_PING)
   }
 
-  /** The relay answered a ping. */
+  /** The number of a WebSocket ping came back: what was written before it has arrived. */
+  answered(id: number): void {
+    const i = this.asked.findIndex((a) => a.id === id)
+    if (i < 0) return
+    this.answers = true
+    this.ackFrames = this.asked[i].frames
+    this.ackBytes = this.asked[i].bytes
+    this.asked.splice(0, i + 1)
+    this.pump()
+  }
+
+  /**
+   * The relay answered its own ping. With a question from before it still open and no number ever
+   * back, something on the way does not return them: from here only the rate holds on this link.
+   */
   pong(): void {
-    const p = this.pings.shift()
-    if (!p) return
-    this.ackFrames = p.frames
-    this.ackBytes = p.bytes
+    if (this.answers !== null || !this.asked.length) return
+    this.answers = false
     this.pump()
   }
 
@@ -119,7 +128,8 @@ export class RelayPacer {
     this.queue = []
     this.urgent = []
     this.queuedBytes_ = 0
-    this.pings = []
+    this.asked = []
+    this.answers = null
     this.ackFrames = this.sentFrames
     this.ackBytes = this.sentBytes
   }
@@ -147,17 +157,27 @@ export class RelayPacer {
       }
       from.shift()
       this.queuedBytes_ -= next.bytes
-      this.frames -= 1
-      this.bytes -= next.bytes
-      this.sentFrames += 1
-      this.sentBytes += next.bytes
-      this.write(next.text)
-      if (this.sentFrames - this.askedFrames >= PACE.pingEvery) this.ping()
+      this.spend(next.text, next.bytes)
+      if (this.sentFrames - this.askedFrames >= PACE.pingEvery) this.question()
     }
   }
 
+  private spend(text: string, bytes = Buffer.byteLength(text)): void {
+    this.frames -= 1
+    this.bytes -= bytes
+    this.sentFrames += 1
+    this.sentBytes += bytes
+    this.write(text)
+  }
+
+  private question(): void {
+    this.askedAt = this.now()
+    this.asked.push({ id: ++this.lastId, frames: this.sentFrames, bytes: this.sentBytes })
+    this.ask(this.lastId)
+  }
+
   private get askedFrames(): number {
-    return this.pings.length ? this.pings[this.pings.length - 1].frames : this.ackFrames
+    return this.asked.length ? this.asked[this.asked.length - 1].frames : this.ackFrames
   }
 
   /** Milliseconds until a frame of this size may go; 0 for now. */
@@ -167,11 +187,14 @@ export class RelayPacer {
       this.sentFrames - this.ackFrames >= PACE.framesInFlight ||
       // A frame bigger than the whole allowance goes alone.
       (flying > 0 && flying + size > PACE.bytesInFlight)
-    if (tooMuch) {
-      const now = this.now()
-      while (this.pings.length && now - this.pings[0].at > PACE.pingLostMs) this.pings.shift()
-      if (this.askedFrames < this.sentFrames || now - this.pingedAt >= PACE.pingAgainMs) this.ping()
-      return Math.max(1, PACE.pingAgainMs - (this.now() - this.pingedAt))
+    if (tooMuch && this.answers !== false) {
+      if (this.askedFrames < this.sentFrames) this.question()
+      else if (this.now() - this.askedAt >= PACE.askAgainMs) {
+        this.question()
+        // Never a number back on this link so far: does the relay answer at all?
+        if (this.answers === null) this.spend(PLAIN_PING)
+      }
+      return Math.max(1, PACE.askAgainMs - (this.now() - this.askedAt))
     }
     const need = Math.min(size, PACE.byteBurst)
     const forFrames = (1 - this.frames) / PACE.framesPerSecond

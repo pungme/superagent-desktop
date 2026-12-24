@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { PACE, RelayPacer } from './relay-pacer'
+import { PACE, PLAIN_PING, RelayPacer } from './relay-pacer'
 
 /** The relay's allowance as superagent-relay/src/core.ts `charge()` counts it: over it, gone. */
 class Allowance {
@@ -35,13 +35,17 @@ function wire(lag = 40): {
   const relay = new Allowance()
   let until = 0
   let written = 0
-  const pacer: RelayPacer = new RelayPacer((text) => {
-    written++
-    const at = Math.max(Date.now() + lag, until)
-    setTimeout(() => {
-      if (relay.take(text) && text.includes('"ping"')) setTimeout(() => pacer.pong(), lag)
-    }, at - Date.now())
-  })
+  // In order, whatever is on its way: a question arrives after what was written before it.
+  const arrive = (then: () => void): void => {
+    setTimeout(then, Math.max(Date.now() + lag, until) - Date.now())
+  }
+  const pacer: RelayPacer = new RelayPacer(
+    (text) => {
+      written++
+      arrive(() => void relay.take(text))
+    },
+    (id) => arrive(() => void setTimeout(() => pacer.answered(id), lag))
+  )
   return { relay, pacer, written: () => written, stall: (ms) => void (until = Date.now() + ms) }
 }
 
@@ -107,41 +111,78 @@ describe('what the Mac sends the relay', () => {
     expect(relay.lost).toBe(0)
   })
 
-  it('a ping that is never answered does not stop it for good', async () => {
-    const got: string[] = []
-    let answer = false
-    const pacer: RelayPacer = new RelayPacer((t) => {
-      if (!t.includes('"ping"')) got.push(t)
-      else if (answer) setTimeout(() => pacer.pong(), 10)
-    })
-    for (let i = 0; i < 300; i++) pacer.send('c1', `${i}`)
-    await vi.advanceTimersByTimeAsync(10_000)
-    expect(got.length).toBeLessThanOrEqual(PACE.framesInFlight)
-    answer = true
-    // Slowly at first: which ping an answer belongs to is only sure once the lost ones are given up.
-    await vi.advanceTimersByTimeAsync(PACE.pingLostMs)
-    expect(got).toHaveLength(300)
+  it('answers lost on the way cost a few seconds, and nothing after that', async () => {
+    const at: number[] = []
+    let lose = 0
+    const pacer: RelayPacer = new RelayPacer(
+      (text) => void (text === PLAIN_PING || at.push(Date.now())),
+      (id) => {
+        if (lose > 0) lose--
+        else setTimeout(() => pacer.answered(id), 80)
+      }
+    )
+    const feed = setInterval(() => {
+      while (pacer.queued <= 20) pacer.send('c1', 'x')
+    }, 100)
+    const rate = async (seconds: number): Promise<number> => {
+      const from = at.length
+      await vi.advanceTimersByTimeAsync(seconds * 1000)
+      return (at.length - from) / seconds
+    }
+    await rate(3)
+    lose = 6
+    await rate(20)
+    expect(lose).toBe(0)
+    expect(await rate(60)).toBeGreaterThan(75)
+    clearInterval(feed)
   })
 
-  it('long stalls again and again: late answers are not taken for newer ones', async () => {
+  it('a link that never brings the numbers back is told from a slow one, and goes on by the rate', async () => {
+    const relay = new Allowance()
+    let slow = 20_000
+    const pacer: RelayPacer = new RelayPacer(
+      (text) => {
+        if (!relay.take(text) || text !== PLAIN_PING) return
+        setTimeout(() => pacer.pong(), slow)
+      },
+      () => undefined
+    )
+    for (let i = 0; i < 600; i++) pacer.send('c1', `${i}`)
+    // Nothing heard at all: that is a stall, and no more goes out into it.
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(relay.got.length).toBeLessThanOrEqual(PACE.framesInFlight)
+    slow = 40
+    // The relay is heard and the numbers are not.
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(relay.got).toHaveLength(600)
+    expect(relay.lost).toBe(0)
+  })
+
+  it('long stalls again and again, both ways: nothing is lost', async () => {
     const runs: { seed: number; lost: number; got: number }[] = []
     for (let seed = 1; seed <= 10; seed++) {
       let x = seed * 7919
       const rnd = (): number => (x = (x * 48271) % 2147483647) / 2147483647
       const relay = new Allowance()
-      let [up, down, upAt, downAt] = [0, 0, 0, 0]
-      const pacer: RelayPacer = new RelayPacer((text) => {
-        if (rnd() < 0.01) up = Date.now() + 3000 + rnd() * 17_000
-        upAt = Math.max(upAt, up, Date.now() + 40)
-        setTimeout(() => {
-          if (!relay.take(text) || !text.includes('"ping"')) return
-          if (rnd() < 0.01) down = Date.now() + 3000 + rnd() * 17_000
-          downAt = Math.max(downAt, down, Date.now() + 40)
-          setTimeout(() => pacer.pong(), downAt - Date.now())
-        }, upAt - Date.now())
-      })
+      /** One way of the link: in order, and now and then nothing for 3 to 20 seconds. */
+      const way = (often: number): ((then: () => void) => void) => {
+        let [stalled, last] = [0, 0]
+        return (then) => {
+          if (rnd() < often) stalled = Date.now() + 3000 + rnd() * 17_000
+          last = Math.max(last, stalled, Date.now() + 40)
+          setTimeout(then, last - Date.now())
+        }
+      }
+      const [up, down] = [way(0.01), way(0.05)]
+      const pacer: RelayPacer = new RelayPacer(
+        (text) =>
+          up(() => {
+            if (relay.take(text) && text === PLAIN_PING) down(() => pacer.pong())
+          }),
+        (id) => up(() => down(() => pacer.answered(id)))
+      )
       for (let i = 0; i < 1200; i++) pacer.send('c1', `event ${i}`)
-      await vi.advanceTimersByTimeAsync(300_000)
+      await vi.advanceTimersByTimeAsync(400_000)
       if (relay.lost || relay.got.length !== 1200)
         runs.push({ seed, lost: relay.lost, got: relay.got.length })
     }

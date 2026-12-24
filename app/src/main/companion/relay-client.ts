@@ -49,9 +49,14 @@ export class RelayClient extends EventEmitter {
   private stopWatch: (() => void) | null = null
   private authed = false
   /** Everything after 'auth' goes through this: the relay throws away what comes too fast. */
-  private pacer = new RelayPacer((text) => {
-    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(text)
-  })
+  private pacer = new RelayPacer(
+    (text) => {
+      if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(text)
+    },
+    (id) => {
+      if (this.ws?.readyState === WebSocket.OPEN) this.ws.ping(String(id))
+    }
+  )
   /** When the relay last answered a ping; a silent relay is a dead socket. */
   private lastPong = 0
   /**
@@ -250,6 +255,11 @@ export class RelayClient extends EventEmitter {
         default:
           return
       }
+    })
+    ws.on('pong', (number) => {
+      if (this.ws !== ws) return
+      this.lastPong = Date.now()
+      this.pacer.answered(Number(number.toString()))
     })
     ws.on('close', (code, reason) => {
       if (this.ws !== ws) return
