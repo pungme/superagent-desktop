@@ -34,9 +34,9 @@ export function CleanupCard({ active }: { active: boolean }): React.JSX.Element 
   if (card.type === 'question') {
     const picked = card.items.filter((i) => ticked.includes(i.id))
     const total = picked.filter((i) => i.kind !== 'process').reduce((n, i) => n + i.bytes, 0)
-    const verb = picked.every((i) => i.kind === 'process') ? 'Stop' : picked.some((i) => i.kind === 'process') ? 'Remove' : 'Delete'
+    const verb = picked.some((i) => i.kind === 'simulator') ? 'Clean up' : picked.every((i) => i.kind === 'process') ? 'Stop' : picked.some((i) => i.kind === 'process') ? 'Remove' : 'Delete'
     return (
-      <div className="clean-card" role="group" aria-label="Clean-up agent" data-testid="cleanup-card">
+      <div className="clean-card" role="group" aria-label="Clean-up agent" data-testid="cleanup-card" data-agent-off="" data-agent-pending="">
         <div className="clean-card-title">Can any of these go?</div>
         <ul className="clean-card-list">
           {card.items.map((i) => (
@@ -76,7 +76,7 @@ export function CleanupCard({ active }: { active: boolean }): React.JSX.Element 
     )
   }
   return (
-    <div className="clean-card" role="group" aria-label="Clean-up agent" data-testid="cleanup-card">
+    <div className="clean-card" role="group" aria-label="Clean-up agent" data-testid="cleanup-card" data-agent-off="" data-agent-pending="">
       <div className="clean-card-title">
         {card.type === 'choose' ? 'Should an agent clean up from time to time?' : 'Clean up now?'}
       </div>

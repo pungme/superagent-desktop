@@ -35,6 +35,15 @@ function fixture(): string {
   return home
 }
 
+/** A made-up question with a simulator on it: real devices are never looked at in a test run. */
+const SIM_CARD = {
+  type: 'question',
+  items: [
+    { id: 'sim:33333333-3333-4333-8333-333333333333', kind: 'simulator', title: 'Switch off and clear the iPhone 17 simulator', what: 'Its wallpaper previews and logs go and iOS makes them again; it restarts the next time an agent needs it.', detail: 'switched on, no agent uses it; 35.1 GB in all. Wallpaper previews and logs go, its apps and their data stay', bytes: 17e9 },
+    { id: 'cache:x', kind: 'cache', title: 'Playwright browsers', what: 'Browsers for tests; Playwright downloads them again.', detail: 'a cache of Playwright browsers, last changed 16 days ago', bytes: 3e9 }
+  ]
+}
+
 test('real data: the cards, the setting and the list', async () => {
   test.setTimeout(240_000)
   const data = mkdtempSync(join(tmpdir(), 'cove-cleanup-real-'))
@@ -80,14 +89,30 @@ test('real data: the cards, the setting and the list', async () => {
     if (await later.isVisible({ timeout: 4000 }).catch(() => false)) await later.click()
 
     const card = page.getByTestId('cleanup-card')
+    // No control on it can be used by an agent working this window (lib/agent-guard.ts): it is the person's yes.
+    const fenced = async (): Promise<void> => {
+      const r = await page.evaluate(() => {
+        const g = (window as unknown as { __agentGuard: () => { pending: boolean; regions: { x: number; y: number; w: number; h: number }[] } }).__agentGuard()
+        const controls = [...document.querySelectorAll('[data-testid="cleanup-card"] :is(button, input)')]
+        const open = controls.filter((el) => {
+          const b = el.getBoundingClientRect()
+          return !g.regions.some((q) => b.left >= q.x && b.right <= q.x + q.w && b.top >= q.y && b.bottom <= q.y + q.h)
+        })
+        return { pending: g.pending, controls: controls.length, open: open.map((el) => el.textContent) }
+      })
+      expect(r).toMatchObject({ pending: true, open: [] })
+      expect(r.controls).toBeGreaterThan(1)
+    }
     await expect(card).toBeVisible({ timeout: 60_000 })
     await expect(card).toHaveCount(1)
     await expect(card).toContainText('Should an agent clean up from time to time?')
     await expect(card).toContainText('It could free about 6.0 GB by itself, and up to 17.0 GB more')
+    await fenced()
     await shots(page, 'choose')
 
     await card.getByRole('button', { name: 'Ask me first' }).click()
     await expect(card).toContainText('Clean up now?')
+    await fenced()
     await shots(page, 'ask')
     expect(existsSync(join(home, '.npm/_cacache/part-0'))).toBe(true)
 
@@ -98,6 +123,7 @@ test('real data: the cards, the setting and the list', async () => {
     await expect(card.getByRole('button', { name: 'Delete selected' })).toBeDisabled()
     await card.getByRole('checkbox').first().check()
     await expect(card.getByRole('button', { name: 'Delete 1 selected · 12.0 GB' })).toBeEnabled()
+    await fenced()
     await shots(page, 'question')
     await card.getByRole('button', { name: /^Delete 1/ }).click()
     await expect(card).toHaveCount(0)
@@ -118,6 +144,18 @@ test('real data: the cards, the setting and the list', async () => {
     await list.getByRole('button', { name: /^Delete Playwright/ }).click()
     await expect(list).toContainText('Deleted Playwright browsers: 3.0 GB freed.')
     expect(existsSync(join(home, 'Library/Caches/ms-playwright/part-0'))).toBe(false)
+    // The question with a simulator on it.
+    await app.evaluate(({ BrowserWindow }, card) => {
+      for (const w of BrowserWindow.getAllWindows()) w.webContents.send('cleanup:changed', { mode: 'ask', card, running: false })
+    }, SIM_CARD)
+    await page.getByRole('button', { name: 'Done', exact: true }).click()
+    await expect(card).toContainText('Switch off and clear the iPhone 17 simulator')
+    await card.getByRole('checkbox').first().check()
+    await expect(card.getByRole('button', { name: /^Clean up 1 selected/ })).toBeEnabled()
+    await fenced()
+    await shots(page, 'simulator')
+    await page.click('.sidebar-settings[title="Settings"]')
+    await page.getByRole('button', { name: /^Advanced/ }).click()
     await mode.selectOption('off')
     await expect(mode).toHaveValue('off')
   } catch (e) {
