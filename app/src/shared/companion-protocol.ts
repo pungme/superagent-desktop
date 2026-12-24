@@ -442,7 +442,7 @@ export type ClientFrame =
       device: string
       token: string
       app: string
-      /** What this phone understands beyond the base protocol: 'chats-delta', 'rekey'. Absent from older apps. */
+      /** What this phone understands beyond the base protocol: 'chats-delta', 'rekey', 'direct'. Absent from older apps. */
       caps?: string[]
     }
   | { t: 'pair'; device: { id: string; name: string; model: string; pushToken?: string } }
@@ -471,6 +471,13 @@ export type ServerFrame =
    * accepts the old one until a frame opens with the new one.
    */
   | { t: 'rekey'; secret: string }
+  /**
+   * Where this Mac listens for a phone on the same Wi-Fi (main/companion/direct-server.ts): private
+   * IPv4 addresses, no name. `hosts` empty: nowhere now, forget what you had. Sent after welcome and
+   * when it changes, only to a phone whose hello caps include 'direct'. `v` is the handshake's
+   * version: a phone that does not speak it stays on the relay.
+   */
+  | { t: 'direct'; v: number; port: number; hosts: string[] }
   | { t: 'bye'; reason: 'unauthorized' | 'revoked' | 'version' | 'pairing-closed' }
   | { t: 'event'; event: WireEvent }
   | { t: 'delta'; chatId: string; text: string }

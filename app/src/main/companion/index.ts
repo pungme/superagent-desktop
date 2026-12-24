@@ -6,6 +6,7 @@ import type { RelayUsage } from '../../shared/relay-usage'
 import { connLog } from './conn-log'
 import { registerPairingIpc } from '../remote-control/guarded-ipc'
 import { ClientConn } from './session'
+import { DirectServer, type DirectOpen } from './direct-server'
 import { logBus, record, eventsAfter } from './log'
 import { draftBus } from '../drafts'
 import { keepAwakeSetting, shouldStayAwake } from './keep-awake'
@@ -29,7 +30,8 @@ import { DEFAULT_PROVIDER, PROVIDER_LABEL, type AgentProvider } from '../../shar
 import { broadcastToWindows } from '../util'
 import { watchBattery } from './battery'
 import { listSaved, noteSavedKey, savedPromptsBus } from '../saved-prompts'
-import { devicePushKey, listDevices, removeDevice } from './devices'
+import { DIRECT_VERSION } from './direct-crypto'
+import { devicePushKey, directPhones, listDevices, removeDevice } from './devices'
 import {
   startPairing,
   pendingPairing,
@@ -82,6 +84,82 @@ const relay = new RelayClient()
 /** How long a phone kept from our previous link has to say hello before it is asked to reconnect. */
 const RESUMED_HELLO_MS = 3000
 const conns = new Map<string, ClientConn>()
+
+/** The same-Wi-Fi link (direct-server.ts), up only while directWanted(). */
+const direct = new DirectServer({
+  machineId,
+  phones: () => directPhones(),
+  savedPort: () => Number(kvGet(DIRECT_PORT_KEY)) || 0,
+  savePort: (port) => kvSet(DIRECT_PORT_KEY, String(port)),
+  changed: () => {
+    for (const c of conns.values()) offerDirect(c)
+  }
+})
+const DIRECT_PORT_KEY = 'companion.direct.port'
+/** Settings → Phone, "Connect directly on the same Wi-Fi". On unless switched off here. */
+const DIRECT_ON_KEY = 'companion.direct.on'
+const directOn = (): boolean => kvGet(DIRECT_ON_KEY) !== '0'
+/** Phones whose app can use the direct link, as their hello said. */
+const DIRECT_PHONES_KEY = 'companion.direct.phones'
+
+function directCapable(): string[] {
+  try {
+    const ids = JSON.parse(kvGet(DIRECT_PHONES_KEY) || '[]') as unknown
+    return Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Listen only while a paired phone's app can use it: nobody without such a phone ever has the
+ * port open. Mac only for now (Windows asks about its firewall the moment anything listens).
+ */
+function directWanted(): boolean {
+  if (process.platform !== 'darwin' || !relayUp || !directOn()) return false
+  const paired = new Set(listDevices().map((d) => d.id))
+  return directCapable().some((id) => paired.has(id))
+}
+
+let directUp = false
+function syncDirect(): void {
+  const want = directWanted()
+  if (want === directUp) return
+  directUp = want
+  if (want) {
+    void direct.start().then(() => {
+      if (direct.offer) connLog(`same Wi-Fi: listening on ${direct.offer.hosts.length} address(es)`)
+    })
+  } else {
+    direct.stop()
+    connLog('same Wi-Fi: stopped listening')
+    // Those on the relay stop trying the address they were given.
+    for (const c of conns.values()) if (!c.direct) offerDirect(c)
+  }
+}
+
+/** Tell a phone where to find us on its own network; it decides whether that is where it is. */
+function offerDirect(c: ClientConn): void {
+  if (!c.authenticated || !c.takesDirect) return
+  c.send({ t: 'direct', ...(direct.offer ?? { v: DIRECT_VERSION, port: 0, hosts: [] }) })
+}
+
+/**
+ * A phone said hello: its app may be the first here that can use the direct link, or no longer one
+ * that can (an older version was put back). Before a hello (just paired) nothing is known.
+ */
+function notePhone(c: ClientConn): void {
+  if (c.takesDirect === null || !c.deviceId) return
+  const paired = new Set(listDevices().map((d) => d.id))
+  const known = directCapable()
+  const now = known.filter((id) => paired.has(id) && id !== c.deviceId)
+  if (c.takesDirect) now.push(c.deviceId)
+  if (now.length !== known.length || now.some((id) => !known.includes(id)))
+    kvSet(DIRECT_PHONES_KEY, JSON.stringify(now))
+  syncDirect()
+  // Switched off: said too, so a phone that kept an address from before lets go of it.
+  if (direct.offer || !directWanted()) offerDirect(c) // else `changed` tells it, once we listen
+}
 let blockerId: number | null = null
 
 export function relayUrl(): string {
@@ -99,7 +177,8 @@ export function startCompanion(): void {
         if (c.authenticated) c.send({ t: 'remote', remote: wire(c.id) })
     },
     alive: (connId) => !!conns.get(connId)?.authenticated,
-    backlog: () => relay.bufferedAmount
+    backlog: (connId) => conns.get(connId)?.backlog ?? 0,
+    direct: (connId) => !!conns.get(connId)?.direct
   })
   // The phone shows the Mac's splits: tell it when they change (it asks again
   // whenever the chat list is pushed).
@@ -151,7 +230,8 @@ export function startCompanion(): void {
       new ClientConn(
         conn,
         relay,
-        () => {
+        (c) => {
+          notePhone(c)
           updateKeepAwake()
           broadcastState()
         },
@@ -164,7 +244,7 @@ export function startCompanion(): void {
       )
     )
   })
-  relay.on('msg', ({ conn, data }: { conn: string; data: string }) => {
+  const heard = ({ conn, data }: { conn: string; data: string }): void => {
     const c = conns.get(conn)
     // A throw in here (the keychain, the store) left the phone waiting for an answer that never
     // came. Say so and let it go: it reconnects.
@@ -172,18 +252,48 @@ export function startCompanion(): void {
       connLog(`conn ${conn}: ${e.name}: ${e.message}; closed`)
       c.close()
     })
-  })
-  relay.on('close', ({ conn }: { conn: string }) => {
+  }
+  relay.on('msg', heard)
+  const gone = ({ conn }: { conn: string }): void => {
     if (conns.has(conn)) connLog(`conn ${conn}: phone left`)
     conns.get(conn)?.dispose()
     conns.delete(conn)
-  })
+  }
+  relay.on('close', gone)
   relay.on('disconnected', () => {
-    connLog(`relay link lost (${relay.lastError || 'closed'}); ${conns.size} phone(s) dropped`)
-    for (const c of conns.values()) c.dispose()
-    conns.clear()
+    // A phone on the same Wi-Fi is not the relay's to lose.
+    const lost = [...conns.values()].filter((c) => !c.direct)
+    connLog(`relay link lost (${relay.lastError || 'closed'}); ${lost.length} phone(s) dropped`)
+    for (const c of lost) {
+      c.dispose()
+      conns.delete(c.id)
+    }
     updateKeepAwake()
   })
+  direct.on('open', (o: DirectOpen) => {
+    connLog(`conn ${o.conn}: ${o.deviceId} on the same Wi-Fi`)
+    conns.set(
+      o.conn,
+      new ClientConn(
+        o.conn,
+        o.link,
+        (c) => {
+          notePhone(c)
+          updateKeepAwake()
+          broadcastState()
+        },
+        (c) => {
+          conns.delete(c.id)
+          updateKeepAwake()
+          broadcastState()
+        },
+        false,
+        o
+      )
+    )
+  })
+  direct.on('msg', heard)
+  direct.on('close', gone)
   relay.on('state', ({ state }: { state: string }) =>
     connLog(
       `relay ${state}${state !== 'connected' && relay.lastError ? `: ${relay.lastError}` : ''}`
@@ -382,6 +492,7 @@ export function startCompanion(): void {
   // Sleep/wake and network changes: reconnect promptly instead of waiting out a backoff.
   powerMonitor.on('resume', () => {
     connLog('mac woke: redialling the relay')
+    void direct.refresh()
     relay.kick()
   })
   powerMonitor.on('unlock-screen', () => {
@@ -423,11 +534,23 @@ function syncRelay(): void {
     relay.stop()
     broadcastState()
   }
+  syncDirect()
+}
+
+/** Remove a paired phone: its connections end now, by whichever way it came, and it cannot come back. */
+export function revokePhone(id: string): void {
+  removeDevice(id)
+  for (const c of [...conns.values()]) if (c.deviceId === id) c.close()
+  direct.recheck()
+  syncRelay()
+  broadcastState()
 }
 
 export function stopCompanion(): void {
   relayUp = false
   relay.stop()
+  directUp = false
+  direct.stop()
   for (const c of conns.values()) c.dispose()
   conns.clear()
   updateKeepAwake()
@@ -579,6 +702,8 @@ export interface CompanionState {
   pairing: ReturnType<typeof pairingState>
   keepAwake: boolean
   keepAwakeAlways: boolean
+  /** The same-Wi-Fi switch; null where this Mac cannot do it (Windows for now). */
+  directOn: boolean | null
 }
 
 export function companionState(): CompanionState {
@@ -594,8 +719,16 @@ export function companionState(): CompanionState {
     connected: [...conns.values()].filter((c) => c.authenticated).map((c) => c.deviceId!),
     pairing: pairingState(),
     keepAwake: blockerId !== null,
-    keepAwakeAlways: keepAwakeAlways()
+    keepAwakeAlways: keepAwakeAlways(),
+    directOn: process.platform === 'darwin' ? directOn() : null
   }
+}
+
+/** The Settings switch. Off: nothing listens and phones there go to the relay, at once. */
+export function setDirectOn(on: boolean): void {
+  kvSet(DIRECT_ON_KEY, on ? '1' : '0')
+  syncDirect()
+  broadcastState()
 }
 
 function broadcastState(): void {
@@ -759,12 +892,8 @@ export function registerCompanionIpc(trusted: (e: Electron.IpcMainEvent) => bool
     start: () => startPairing(relayUrl()),
     cancel: () => cancelPairing(),
     decide: (accepted) => decidePairing(accepted),
-    revoke: (id) => {
-      removeDevice(id)
-      for (const c of conns.values()) if (c.deviceId === id) c.close()
-      syncRelay()
-      broadcastState()
-    },
+    revoke: revokePhone,
+    setDirect: setDirectOn,
     setRelay: (url) => {
       const clean = url.trim().replace(/\/+$/, '')
       kvSet(RELAY_KEY, clean === DEFAULT_RELAY ? '' : clean)

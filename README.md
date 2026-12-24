@@ -456,8 +456,9 @@ login. Superagent runs no server of its own in that path.
   <img src="docs/architecture-light.svg" width="100%" alt="Architecture: on your Mac, the Superagent app starts the Claude Code CLI, which edits your projects and talks to Anthropic with your own login; chat history and pairing keys stay on the Mac. The iPhone connects through a relay that forwards end-to-end encrypted frames; notifications go through the relay to Apple Push sealed the same way, with only a neutral alert readable.">
 </picture>
 
-The phone never runs an agent. It is a remote for the Mac, and it always goes
-through the relay, even on the same Wi-Fi. There is no direct local-network link.
+The phone never runs an agent. It is a remote for the Mac, and it meets
+the Mac at the relay. When both are on the same Wi-Fi it connects straight to the Mac
+instead, by itself, and goes back to the relay when it leaves.
 
 ### Why it's private
 
@@ -484,6 +485,13 @@ through the relay, even on the same Wi-Fi. There is no direct local-network link
   each direction derived by HKDF-SHA256. A counter in each nonce stops the relay from
   replaying or reordering them ([`companion/crypto.ts`](app/src/main/companion/crypto.ts),
   [`companion/pairing.ts`](app/src/main/companion/pairing.ts)).
+- **On the same Wi-Fi, nothing is announced.** The Mac tells your phone its local address
+  over the link they already have; there is no Bonjour and no name on the network. The port
+  is open only while a paired phone's app can use it, on private addresses only, and hangs up
+  on anyone who does not hold a paired phone's secret. Each connection makes keys of its own
+  (X25519 under the pairing secret), so a recording cannot be played back. You can switch it off
+  in Settings → Phone; your phone then always uses the relay
+  ([`direct-crypto.ts`](app/src/main/companion/direct-crypto.ts)).
 - **What the relay can see.** It cannot read messages, files or screenshots, and it has
   no database ([superagent-relay](https://github.com/pungme/superagent-relay)). It does
   see metadata: your Mac's id (a public key), the phones' IP addresses, when they connect

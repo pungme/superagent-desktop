@@ -36,7 +36,8 @@ test('onboarding offers the phone app and pairs, or skips in one click', async (
         connected: [] as string[],
         pairing: { open: false } as Record<string, unknown>,
         keepAwake: false,
-        keepAwakeAlways: true
+        keepAwakeAlways: true,
+        directOn: true
       }
       const g = globalThis as unknown as { st: typeof st; push: () => void }
       g.st = st

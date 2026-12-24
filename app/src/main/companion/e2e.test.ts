@@ -1,6 +1,7 @@
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest'
 import { EventEmitter } from 'events'
 import { generateKeyPairSync, createPrivateKey, createPublicKey, sign, randomBytes } from 'crypto'
+import { existsSync, mkdirSync, statSync } from 'fs'
 import WebSocket from 'ws'
 
 interface RelayServer {
@@ -227,8 +228,14 @@ vi.mock('../store', () => ({
 
 vi.mock('./devices', async () => {
   const { deriveKeys } = await import('./crypto')
+  const { deriveDirectSecrets } = await import('./direct-crypto')
   const { machineId } = await import('./identity')
   return {
+    directPhones: () =>
+      [...h.devices.values()].map((d) => ({
+        id: d.id,
+        secrets: deriveDirectSecrets(d.secret, machineId())
+      })),
     listDevices: () =>
       [...h.devices.values()].map((d) => ({
         id: d.id,
@@ -394,8 +401,17 @@ import {
   type PairPayload
 } from '../../shared/companion-protocol'
 import { machineId, signNonce } from './identity'
-import { startCompanionLog } from './log'
-import { startCompanion, stopCompanion, companionState } from './index'
+import { logBus, startCompanionLog } from './log'
+import {
+  companionBus,
+  companionState,
+  revokePhone,
+  setDirectOn,
+  startCompanion,
+  stopCompanion
+} from './index'
+import { _setLanForTests } from './direct-server'
+import { DirectPhone } from './direct-phone.testkit'
 import { startPairing, decidePairing, pairingBus } from './pairing'
 
 const server = startRelay(0)
@@ -403,6 +419,8 @@ const port = (): number => (server.address() as { port: number }).port
 
 /** A phone, as far as the Mac can tell. */
 class FakePhone {
+  /** Every phone a test connected: hung up after it. The relay takes three from one address. */
+  static live: WebSocket[] = []
   ws!: WebSocket
   sealer!: Sealer
   opener!: Opener
@@ -419,6 +437,7 @@ class FakePhone {
   }
   async connect(): Promise<void> {
     this.ws = new WebSocket(`ws://127.0.0.1:${port()}/c/${machineId()}`)
+    FakePhone.live.push(this.ws)
     this.ws.on('message', (d) => {
       const text = d.toString()
       if (text.startsWith('{')) return // relay's own {"t":"offline"} etc.
@@ -452,6 +471,7 @@ class FakePhone {
 }
 
 beforeAll(async () => {
+  _setLanForTests([{ address: '127.0.0.1', netmask: '255.0.0.0' }])
   h.kv.set('companion.relay', `ws://127.0.0.1:${port()}`)
   startCompanionLog()
   startCompanion()
@@ -459,6 +479,10 @@ beforeAll(async () => {
   // all. An install that never uses the companion never opens a socket.
   await new Promise((r) => setTimeout(r, 100))
   expect(companionState().relay.state).toBe('offline')
+})
+afterEach(async () => {
+  for (const ws of FakePhone.live.splice(0)) ws.close()
+  await new Promise((r) => setTimeout(r, 30))
 })
 afterAll(() => {
   stopCompanion()
@@ -1040,6 +1064,302 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     } finally {
       phone.ws.close()
     }
+  })
+
+  // ---- the same Wi-Fi link (direct-server.ts) ----
+  const hello = (extra: object = {}): object => ({
+    t: 'hello',
+    v: 1,
+    device: 'iphone-1',
+    token,
+    app: 'ios/2.0',
+    caps: ['chats-delta', 'direct'],
+    ...extra
+  })
+  let at = { port: 0, hosts: [] as string[] }
+  const direct = (): DirectPhone => new DirectPhone(secret, machineId(), at.port)
+
+  it('same Wi-Fi: only a phone whose app can use it is told where, and only then is anything open', async () => {
+    const old = new FakePhone(secret)
+    await old.connect()
+    old.send(hello({ caps: ['chats-delta'] }))
+    await old.until((f) => f.t === 'welcome')
+    old.send({ t: 'ping' })
+    const got: string[] = []
+    await old.until((f) => (got.push(f.t), f.t === 'pong'))
+    expect(got).not.toContain('direct')
+    expect(h.kv.get('companion.direct.port')).toBeUndefined()
+
+    const phone = new FakePhone(secret)
+    await phone.connect()
+    phone.send(hello())
+    const f = await phone.until((x) => x.t === 'direct')
+    if (f.t !== 'direct') throw new Error('unreachable')
+    expect(f).toMatchObject({ v: 1, hosts: ['127.0.0.1'] })
+    expect(f.port).toBeGreaterThan(0)
+    // No name of the Mac or anything else in it.
+    expect(Object.keys(f).sort()).toEqual(['hosts', 'port', 't', 'v'])
+    at = f
+    old.ws.close()
+    phone.ws.close()
+  })
+
+  it('same Wi-Fi: welcomed, and a message cut off on one way and sent again on the other runs once', async () => {
+    const relayed = new FakePhone(secret)
+    await relayed.connect()
+    relayed.send(hello())
+    await relayed.until((f) => f.t === 'welcome')
+    const before = h.sent.length
+    const send = (id: string, localId: string, text: string): object => ({
+      t: 'req',
+      id,
+      method: 'chat.send',
+      params: { chatId: 'c1', text, localId }
+    })
+    // Sent through the relay; the phone moves before it hears the answer, and asks again.
+    relayed.send(send('r1', 'M-switch-1', 'one'))
+    const near = direct()
+    expect(await near.connect()).toBe(true)
+    near.send(hello())
+    expect((await near.until((f) => f.t === 'welcome')).t).toBe('welcome')
+    near.send(send('r1', 'M-switch-1', 'one'))
+    expect(await near.until((f) => f.t === 'res')).toMatchObject({ id: 'r1', ok: true })
+    relayed.ws.close()
+    // And back: the direct socket dies right after the send.
+    near.send(send('r2', 'M-switch-2', 'two'))
+    await new Promise((r) => setTimeout(r, 30))
+    near.socket.destroy()
+    const back = new FakePhone(secret)
+    await back.connect()
+    back.send(hello())
+    await back.until((f) => f.t === 'welcome')
+    back.send(send('r2', 'M-switch-2', 'two'))
+    expect(await back.until((f) => f.t === 'res')).toMatchObject({ id: 'r2', ok: true })
+    expect(h.sent.slice(before).map((s) => s.text)).toEqual(['one', 'two'])
+    // The chat's log has each once, in order, so the catch-up shows neither twice nor missing.
+    back.send({ t: 'subscribe', chatId: 'c1', afterSeq: 0 })
+    const seqs: number[] = []
+    const texts: string[] = []
+    await back.until((f) => {
+      if (f.t === 'event') {
+        seqs.push(f.event.seq)
+        if (f.event.data.kind === 'user') texts.push(f.event.data.text)
+      }
+      return f.t === 'draft'
+    })
+    expect(seqs).toEqual(seqs.map((_, i) => seqs[0] + i))
+    expect(texts.filter((t) => t === 'one' || t === 'two')).toEqual(['one', 'two'])
+    back.ws.close()
+  })
+
+  it('same Wi-Fi: streaming text and a long catch-up arrive, unpaced and whole', async () => {
+    // Both wait on how much is queued for the relay (relay-pacer.ts); a direct link has no such queue.
+    h.events.set(
+      'c-near',
+      Array.from({ length: 500 }, (_, i) => ({
+        seq: i + 1,
+        kind: 'user',
+        data: JSON.stringify({ kind: 'user', text: `m${i}` }),
+        ts: 1
+      }))
+    )
+    const near = direct()
+    expect(await near.connect()).toBe(true)
+    near.send(hello())
+    await near.until((f) => f.t === 'welcome')
+    near.send({ t: 'subscribe', chatId: 'c-near', afterSeq: 0 })
+    let events = 0
+    const t = Date.now()
+    await near.until((f) => (f.t === 'event' && events++, f.t === 'draft'))
+    expect(events).toBe(500)
+    // Through the relay's allowance this takes about 5 s.
+    expect(Date.now() - t).toBeLessThan(3000)
+    logBus.emit('delta', { chatId: 'c-near', text: 'Hel' })
+    logBus.emit('delta', { chatId: 'c-near', text: 'lo' })
+    let text = ''
+    await near.until((f) => (f.t === 'delta' && (text += f.text), text === 'Hello'))
+    near.socket.destroy()
+  })
+
+  it('same Wi-Fi: the relay going away does not touch it', async () => {
+    const near = direct()
+    expect(await near.connect()).toBe(true)
+    near.send(hello())
+    await near.until((f) => f.t === 'welcome')
+    const other = new WebSocket(`ws://127.0.0.1:${port()}/m/${machineId()}`)
+    other.on('message', (d) => {
+      const f = JSON.parse(d.toString()) as { t: string; nonce?: string }
+      if (f.t === 'challenge')
+        other.send(JSON.stringify({ t: 'auth', sig: signNonce(Buffer.from(f.nonce!, 'base64')) }))
+    })
+    for (let i = 0; i < 100 && companionState().relay.state === 'connected'; i++)
+      await new Promise((r) => setTimeout(r, 20))
+    expect(companionState().relay.state).not.toBe('connected')
+    near.send({ t: 'ping' })
+    expect((await near.until((f) => f.t === 'pong')).t).toBe('pong')
+    expect(companionState().connected).toEqual(['iphone-1'])
+    other.close()
+    near.socket.destroy()
+    for (let i = 0; i < 200 && companionState().relay.state !== 'connected'; i++)
+      await new Promise((r) => setTimeout(r, 20))
+  }, 15_000)
+
+  it('same Wi-Fi: nothing before a right hello, and a recording of a whole session does nothing', async () => {
+    // Knows the pairing secret, not the token: refused, as on the relay.
+    const bad = direct()
+    await bad.connect()
+    bad.send(hello({ token: 'nope' }))
+    expect(await bad.next()).toEqual({ t: 'bye', reason: 'unauthorized' })
+    await bad.closed
+    // Anything before hello: hung up on, and not acted on.
+    const before = h.sent.length
+    const eager = direct()
+    await eager.connect()
+    eager.send({
+      t: 'req',
+      id: 'x',
+      method: 'chat.send',
+      params: { chatId: 'c1', text: 'no hello', localId: 'M-eager' }
+    })
+    await eager.closed
+    expect(eager.inbox).toEqual([])
+    // Somebody records every byte the phone sent and plays it back.
+    const near = direct()
+    await near.connect()
+    near.send(hello())
+    await near.until((f) => f.t === 'welcome')
+    near.send({
+      t: 'req',
+      id: 'y',
+      method: 'chat.send',
+      params: { chatId: 'c1', text: 'recorded' }
+    })
+    await near.until((f) => f.t === 'res')
+    near.socket.destroy()
+    expect(h.sent.slice(before).map((s) => s.text)).toEqual(['recorded'])
+    const heard = await DirectPhone.replay(at.port, near.wrote)
+    // Its first message was good once: hung up on without a byte.
+    expect(heard.length).toBe(0)
+    expect(h.sent.slice(before).map((s) => s.text)).toEqual(['recorded'])
+  })
+
+  it('same Wi-Fi: a phone removed mid-session is cut off at once and cannot come back', async () => {
+    const near = direct()
+    await near.connect()
+    near.send(hello())
+    await near.until((f) => f.t === 'welcome')
+    near.send({ t: 'subscribe', chatId: 'c1', afterSeq: 0 })
+    await near.until((f) => f.t === 'draft')
+    near.inbox.length = 0
+    const kept = h.devices.get('iphone-1')!
+    revokePhone('iphone-1')
+    // What happens on the Mac from now on is not told to it, and what it says is not heard.
+    const before = h.sent.length
+    h.agentBus.emit('user', { id: 's', chatId: 'c1', workspaceId: 'w1', text: 'secret', images: [], from: 'desktop' })
+    near.send({ t: 'req', id: 'z', method: 'chat.send', params: { chatId: 'c1', text: 'still me' } })
+    await near.closed
+    expect(near.inbox).toEqual([])
+    expect(h.sent.length).toBe(before)
+    // The last phone is gone: nothing listens.
+    expect(await direct().connect()).toBe(false)
+    // Another phone paired: it listens again, the removed one still gets not a byte.
+    h.devices.set('iphone-2', { ...kept, id: 'iphone-2', secret: randomBytes(32), token: 'other' })
+    h.kv.set('companion.direct.phones', '["iphone-2"]')
+    pairingBus.emit('changed')
+    await new Promise((r) => setTimeout(r, 100))
+    const again = direct()
+    expect(await again.connect()).toBe(false)
+    expect(again.raw.length).toBe(0)
+    const second = new DirectPhone(h.devices.get('iphone-2')!.secret, machineId(), at.port)
+    expect(await second.connect()).toBe(true)
+    second.socket.destroy()
+    // Put back for the tests that follow.
+    h.devices.delete('iphone-2')
+    h.devices.set('iphone-1', kept)
+    pairingBus.emit('changed')
+  })
+
+  it('same Wi-Fi: a caller that never makes a sealed frame leaves no trace, removal cuts it', async () => {
+    mkdirSync('/tmp/superagent-e2e', { recursive: true })
+    const opens = new FakePhone(secret)
+    await opens.connect()
+    opens.send(hello())
+    await opens.until((f) => f.t === 'direct' && f.port > 0)
+    opens.ws.close()
+    await new Promise((r) => setTimeout(r, 100))
+    const connected = vi.fn()
+    companionBus.on('state', connected)
+    const size = (): number => {
+      const f = '/tmp/superagent-e2e/companion.log'
+      return existsSync(f) ? statSync(f).size : 0
+    }
+    const before = size()
+    const junk = direct()
+    expect(await junk.connect()).toBe(true)
+    junk.write(DirectPhone.framed('x'.repeat(200)))
+    await junk.closed
+    const half = direct()
+    expect(await half.connect()).toBe(true)
+    await new Promise((r) => setTimeout(r, 50))
+    expect(connected).not.toHaveBeenCalled()
+    expect(size()).toBe(before)
+    companionBus.off('state', connected)
+    // Another phone keeps the listener up, so it is the removal that cuts this one.
+    const kept = h.devices.get('iphone-1')!
+    h.devices.set('iphone-2', { ...kept, id: 'iphone-2', secret: randomBytes(32), token: 'other' })
+    h.kv.set('companion.direct.phones', '["iphone-1","iphone-2"]')
+    const t = Date.now()
+    revokePhone('iphone-1')
+    await half.closed
+    expect(Date.now() - t).toBeLessThan(1000)
+    expect(half.inbox).toEqual([])
+    h.devices.set('iphone-1', kept)
+    h.devices.delete('iphone-2')
+    pairingBus.emit('changed')
+  })
+
+  it('same Wi-Fi: the switch closes it for a phone in use, which is told, and opens it again', async () => {
+    const relayed = new FakePhone(secret)
+    await relayed.connect()
+    relayed.send(hello())
+    await relayed.until((f) => f.t === 'direct' && f.port > 0)
+    const near = direct()
+    expect(await near.connect()).toBe(true)
+    near.send(hello())
+    await near.until((f) => f.t === 'welcome')
+    setDirectOn(false)
+    await near.closed
+    expect(companionState().directOn).toBe(false)
+    expect(await relayed.until((f) => f.t === 'direct')).toMatchObject({ port: 0, hosts: [] })
+    expect(await direct().connect()).toBe(false)
+    // Said again to one that arrives with an address from before.
+    const later = new FakePhone(secret)
+    await later.connect()
+    later.send(hello())
+    expect(await later.until((f) => f.t === 'direct')).toMatchObject({ port: 0, hosts: [] })
+    setDirectOn(true)
+    expect(await later.until((f) => f.t === 'direct')).toMatchObject({ hosts: ['127.0.0.1'] })
+    const again = direct()
+    expect(await again.connect()).toBe(true)
+    again.socket.destroy()
+  })
+
+  it('same Wi-Fi: an older app put back on the phone ends the listening', async () => {
+    const old = new FakePhone(secret)
+    await old.connect()
+    old.send(hello({ caps: ['chats-delta'] }))
+    await old.until((f) => f.t === 'welcome')
+    old.send({ t: 'ping' })
+    await old.until((f) => f.t === 'pong')
+    expect(h.kv.get('companion.direct.phones')).toBe('[]')
+    expect(await direct().connect()).toBe(false)
+    const now = new FakePhone(secret)
+    await now.connect()
+    now.send(hello())
+    await now.until((f) => f.t === 'direct' && f.port > 0)
+    const near = direct()
+    expect(await near.connect()).toBe(true)
+    near.socket.destroy()
   })
 
   it('a phone that keeps asking for the same catch-up is not sent it every time', async () => {

@@ -385,6 +385,8 @@ export interface CompanionState {
   }
   keepAwake: boolean
   keepAwakeAlways: boolean
+  /** The same-Wi-Fi switch; null where this Mac cannot do it. */
+  directOn: boolean | null
 }
 
 /** A prompt-injection gate awaiting the user's tap before a tool runs. */
@@ -2300,6 +2302,7 @@ export interface CoveApi {
   /** One test banner to that phone; false if it never registered for push. */
   companionTestPush: (deviceId: string) => Promise<boolean>
   companionSetKeepAwake: (always: boolean) => void
+  companionSetDirect: (on: boolean) => void
   /** A tool is gated pending the user's approval (browse-then-execute guard). */
   onGuardrailAsk: (cb: (a: GuardrailAsk) => void) => () => void
   /** A pending gate was resolved elsewhere (e.g. timed out) — dismiss its prompt. */
@@ -3265,6 +3268,7 @@ const cove: CoveApi = {
   companionPlusCheckout: () => ipcRenderer.invoke('companion:plus-checkout'),
   companionTestPush: (id) => ipcRenderer.invoke('companion:test-push', id),
   companionSetKeepAwake: (always) => ipcRenderer.send('companion:set-keep-awake', always),
+  companionSetDirect: (on) => ipcRenderer.send('companion:set-direct', on),
   onGuardrailAsk: (cb) => subscribe('guardrail:ask', (a) => cb(a as GuardrailAsk)),
   onGuardrailResolved: (cb) =>
     subscribe('guardrail:resolved', (r) => cb((r as { requestId: string }).requestId)),
