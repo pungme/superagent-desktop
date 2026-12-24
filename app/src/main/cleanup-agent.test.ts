@@ -26,6 +26,7 @@ vi.mock('./conductor-load', () => ({ loadSample: () => ({ busy: false }) }))
 vi.mock('./disk-sweep', () => ({ autoCleanEnabled: () => h.rules }))
 vi.mock('./health', () => ({ healthLog: () => undefined }))
 vi.mock('./mcp', () => ({ workspaceMcpUrl: () => 'http://x' }))
+vi.mock('./sim-cleanup', () => ({ simulatorsToAsk: vi.fn(async () => { throw new Error('never in a test run') }), switchOffAndClear: vi.fn(async () => { throw new Error('never in a test run') }) }))
 vi.mock('./util', () => ({ broadcastToWindows: () => undefined }))
 vi.mock('./claude/routine', () => ({ runClaudeRoutine: vi.fn() }))
 vi.mock('./cleanup-tools', () => ({ CLEANUP_WS: 'c', CLEANUP_TOOLS: [], openCleanupRun: (r: never) => { if (r) h.run = r } }))
@@ -143,4 +144,9 @@ describe('the person’s answer', () => {
     await answerCleanup({ type: 'ask', pick: 'start' })
     expect([h.ran, h.deleted]).toEqual([0, []])
   })
+})
+
+it('a simulator on the card is only ever touched on a real Mac, never in a test run', async () => {
+  h.kv.set('cleanup.card', JSON.stringify({ type: 'question', items: [{ id: 'sim:X', kind: 'simulator', title: 'Switch off and clear the iPhone 17 simulator', what: '', detail: '', bytes: 1 }] }))
+  expect((await answerCleanup({ type: 'question', ids: ['sim:X'] })).text).toMatch(/left alone: this is a test run/)
 })

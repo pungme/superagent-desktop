@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   ps: '',
   appOpen: false,
   taken: [] as string[],
+  shut: [] as string[],
   lists: 0,
   onList: undefined as undefined | ((n: number) => void),
   kv: new Map<string, string>()
@@ -28,6 +29,11 @@ vi.mock('child_process', async () => {
       h.onList?.(++h.lists)
       return { stdout: JSON.stringify({ devices: { ios: h.devices } }) }
     }
+    if (args[1] === 'shutdown') {
+      h.shut.push(args[2])
+      h.devices = h.devices.map((d) => (d.udid === args[2] ? { ...d, state: 'Shutdown' } : d))
+      return { stdout: '' }
+    }
     throw new Error(`unexpected ${cmd} ${args.join(' ')}`)
   }
   return { execFile }
@@ -39,7 +45,7 @@ vi.mock('./store', () => ({
   getDb: () => undefined
 }))
 vi.mock('./simulator', () => ({
-  chatHoldingSimulator: (u: string) => h.holder[u] ?? null,
+  chatHoldingSimulator: (u: string, except?: string | null) => (h.holder[u] && h.holder[u] !== except ? h.holder[u] : null),
   chatsOnSimulator: () => [],
   openSimulators: () => [],
   isMirroring: () => false,
@@ -55,9 +61,10 @@ vi.mock('./sim-trim', () => ({
     h.devices = h.devices.map((d) => (d.udid === u ? { ...d, dataPathSize: 5e9 } : d))
     return '/trash'
   },
-  emptyTrash: async () => 44e9
+  emptyTrash: async () => 44e9,
+  trimmableBytes: async () => 16e9
 }))
-const { trimSimulators } = await import('./sim-cleanup')
+const { simulatorsToAsk, switchOffAndClear, trimSimulators } = await import('./sim-cleanup')
 
 beforeEach(() => {
   h.devices = [
@@ -68,9 +75,11 @@ beforeEach(() => {
   h.ps = ''
   h.appOpen = false
   h.taken = []
+  h.shut = []
   h.lists = 0
   h.onList = undefined
   h.kv.clear()
+  h.kv.set('cleanup.mode', 'auto')
 })
 
 describe('clearing grown simulators', () => {
@@ -108,5 +117,75 @@ describe('clearing grown simulators', () => {
     expect(h.taken).toEqual([])
     await trimSimulators('manual')
     expect(h.taken).toHaveLength(2)
+  })
+})
+
+describe('before a yes to the clean-up agent, or with it off', () => {
+  it('nothing is cleared, whoever asks', async () => {
+    for (const mode of [null, 'off']) {
+      h.kv.delete('cleanup.mode')
+      if (mode) h.kv.set('cleanup.mode', mode)
+      for (const why of ['auto', 'low-disk', 'manual'] as const) await trimSimulators(why)
+      await trimSimulators('auto', { udid: IPAD, chatId: 'a' })
+    }
+    expect(h.taken).toEqual([])
+    h.kv.set('cleanup.mode', 'ask')
+    await trimSimulators('auto')
+    expect(h.taken).toHaveLength(2)
+  })
+})
+
+describe('at the end of a turn', () => {
+  it('clears that one device although its own agent still has it, and no other', async () => {
+    h.holder = { [IPAD]: 'mine' }
+    expect((await trimSimulators('auto', { udid: IPAD, chatId: 'mine' })).names).toEqual(['iPad Pro 11-inch (M5)'])
+    expect(h.taken).toEqual([IPAD])
+  })
+  it('not when another agent has it or it is on again', async () => {
+    h.holder = { [IPAD]: 'other' }
+    await trimSimulators('auto', { udid: IPAD, chatId: 'mine' })
+    h.holder = {}
+    h.devices[0].state = 'Booted'
+    await trimSimulators('auto', { udid: IPAD, chatId: 'mine' })
+    expect(h.taken).toEqual([])
+  })
+})
+
+describe('the person’s "switch off and clear"', () => {
+  const PRO = '44444444-4444-4444-8444-444444444444'
+  beforeEach(() => {
+    h.devices = [
+      { udid: PHONE, name: 'iPhone 17', state: 'Booted', dataPathSize: 38e9 },
+      { udid: PRO, name: 'iPhone 17 Pro', state: 'Shutdown', dataPathSize: 11e9 },
+      { udid: IPAD, name: 'iPad Pro 11-inch (M5)', state: 'Shutdown', dataPathSize: 60e9 }
+    ]
+  })
+  it('offers a large one that is on and unused, and the one outside the pool, which nothing clears by itself', async () => {
+    expect((await simulatorsToAsk()).map((s) => [s.name, s.switchOff, s.bytes])).toEqual([
+      ['iPhone 17', true, 16e9],
+      ['iPhone 17 Pro', false, 16e9]
+    ])
+    await trimSimulators('auto')
+    await trimSimulators('low-disk')
+    await trimSimulators('manual')
+    expect(new Set(h.taken)).toEqual(new Set([IPAD]))
+    expect(h.shut).toEqual([])
+  })
+  it('switches it off, clears it, and does not offer it again today', async () => {
+    expect(await switchOffAndClear(PHONE)).toEqual({ freed: 44e9 })
+    expect([h.shut, h.taken]).toEqual([[PHONE], [PHONE]])
+    expect((await simulatorsToAsk()).map((s) => s.name)).toEqual(['iPhone 17 Pro'])
+  })
+  it('refuses one an agent took since the question, without switching it off', async () => {
+    h.holder = { [PHONE]: 'chat-1' }
+    expect(await switchOffAndClear(PHONE)).toEqual({ refused: 'in use by an agent' })
+    expect([h.shut, h.taken]).toEqual([[], []])
+  })
+  it('does not clear one that was started again right after', async () => {
+    h.onList = (n) => {
+      if (n === 2) h.devices[0] = { ...h.devices[0], state: 'Booting' }
+    }
+    expect(await switchOffAndClear(PHONE)).toHaveProperty('refused')
+    expect(h.taken).toEqual([])
   })
 })

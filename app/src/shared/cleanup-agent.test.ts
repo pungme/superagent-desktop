@@ -11,7 +11,7 @@ const thing = (o: Partial<CleanupThing> = {}): CleanupThing => ({
 })
 const reason = { kind: 'new' as const, text: 'x' }
 const base = {
-  mode: 'auto' as const, rulesOn: true, running: false, questionOpen: false, calm: true, reason,
+  mode: 'auto' as const, rulesOn: true, running: false, questionOpen: false, calm: true, diskCritical: false, reason,
   state: noCleanupState(), gain: 9 * GB, now
 }
 
@@ -34,9 +34,10 @@ describe('when the clean-up agent may start', () => {
     expect(at(RUN_EVERY_MS - 1)).toBeNull()
     expect(at(RUN_EVERY_MS)).toBe('run')
   })
-  it('waits for a calm Mac, except when the disk or memory is short', () => {
-    expect(decideCleanup({ ...base, calm: false })).toBeNull()
-    expect(decideCleanup({ ...base, calm: false, reason: { kind: 'disk', text: '' } })).toBe('run')
+  it('waits for a calm Mac whatever the reason, except when the disk is critically low', () => {
+    for (const kind of ['new', 'disk', 'memory'] as const)
+      expect(decideCleanup({ ...base, calm: false, reason: { kind, text: '' } }), kind).toBeNull()
+    expect(decideCleanup({ ...base, calm: false, diskCritical: true, reason: { kind: 'disk', text: '' } })).toBe('run')
   })
   it('remembers a skip for a week, unless it got much worse', () => {
     const state = { ...noCleanupState(), skippedAt: now - 1000, skippedBytes: 9 * GB }

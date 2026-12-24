@@ -36,7 +36,7 @@ export interface CleanupThing {
   id: string
   /** Real bytes on disk, or of memory for a process. */
   bytes: number
-  kind: 'cache' | 'xcode' | 'process'
+  kind: 'cache' | 'xcode' | 'process' | 'simulator'
   title: string
   /** Facts from the code: where, last change, who made it. */
   detail: string
@@ -76,6 +76,8 @@ export function decideCleanup(c: {
   /** A question of its own still waits for the person. */
   questionOpen: boolean
   calm: boolean
+  /** So little room that agents are about to fail: this alone does not wait for a calm Mac. */
+  diskCritical: boolean
   reason: CleanupReason | null
   state: CleanupState
   gain: number
@@ -83,7 +85,7 @@ export function decideCleanup(c: {
 }): 'choose' | 'ask' | 'run' | null {
   if (!c.rulesOn || c.mode === 'off' || c.running || c.questionOpen || !c.reason) return null
   if (c.now - c.state.lastRunAt < RUN_EVERY_MS) return null
-  if (!c.calm && c.reason.kind === 'new') return null // that can wait for a quiet moment; a full disk cannot
+  if (!c.calm && !c.diskCritical) return null
   if (c.now - c.state.skippedAt < SKIP_MS && c.gain - c.state.skippedBytes < WORSE_BYTES) return null
   return c.mode === null ? 'choose' : c.mode === 'ask' ? 'ask' : 'run'
 }
@@ -156,6 +158,7 @@ export function plainLine(text: unknown, max = 140): string {
 export const CLEANUP_SYSTEM = `You are Superagent's clean-up agent on a person's Mac. Nobody is watching this run. Your only tools are cleanup_list, cleanup_look, cleanup_clear, cleanup_stop and cleanup_ask. You have no shell and no files.
 
 1. Call cleanup_list. Each thing says "clear" (made again by itself, used by nothing) or "ask" (only the person may decide).
+A "simulator" is a test iPhone or iPad on this Mac: clearing it removes wallpaper previews and logs, its apps and their data stay.
 2. Clear or stop the "clear" things that are worth it: large ones, or old ones. Leave one that was used in the last day or two when it is small.
 3. For the "ask" things, call cleanup_look on the ones you do not recognise, then call cleanup_ask ONCE with the ones worth the person's time: large, or clearly left over. For each write one plain sentence of at most 20 words: what it is, and what happens if it goes ("Previews Supercut made while editing; it makes them again when you open a project"). If you cannot tell, say so. Never call something safe when you do not know.
 4. Stop. Reply with the single word done.

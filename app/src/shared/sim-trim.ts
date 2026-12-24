@@ -42,10 +42,10 @@ export interface TrimContext {
 /** Why this device is left alone now; null when it may be cleared. Every "in use" reason comes first. */
 export function trimKeep(d: TrimDevice, c: TrimContext): TrimKeep | null {
   const u = d.udid.toUpperCase()
-  if (d.state !== 'Shutdown') return 'running'
   if (c.held.has(u)) return 'held'
   if (c.inUse.has(u)) return 'in-use'
   if (c.kept.has(u)) return 'kept'
+  if (d.state !== 'Shutdown') return 'running'
   if (c.why !== 'manual' && !c.ours(d)) return 'not-ours'
   if (d.sizeBytes < (c.why === 'auto' ? TRIM_MIN_BYTES : TRIM_MIN_BYTES_LOW)) return 'small'
   const at = c.trimmedAt(d.udid)
@@ -53,12 +53,25 @@ export function trimKeep(d: TrimDevice, c: TrimContext): TrimKeep | null {
   return null
 }
 
+/**
+ * May the person be asked about it? The large ones nothing clears by itself: switched on while nobody uses it (it
+ * is never switched off for that, so it only grew), or no pool device ("iPhone 17 Pro"). `keep` is trimKeep's answer
+ * for a Clean now, so a held, tested or kept one is never asked about.
+ */
+export function trimAsk(d: TrimDevice, keep: TrimKeep | null, c: Pick<TrimContext, 'now' | 'ours' | 'trimmedAt'>): 'switch-off' | 'clear' | null {
+  if (d.sizeBytes < TRIM_MIN_BYTES) return null
+  const at = c.trimmedAt(d.udid)
+  if (at !== null && c.now - at < TRIM_AGAIN_MS) return null
+  if (keep === 'running') return d.state === 'Booted' ? 'switch-off' : null
+  return keep === null && !c.ours(d) ? 'clear' : null
+}
+
 export const TRIM_KEEP_WORDS: Record<TrimKeep, string> = {
-  running: 'switched on',
+  running: 'switched on, and no agent uses it; the clean-up agent asks before switching it off',
   held: 'in use by an agent',
   'in-use': 'a test is using it',
   kept: 'marked Keep',
-  'not-ours': 'your own, cleared only by Clean now',
+  'not-ours': 'not one of the shared ones, cleared only when you say so',
   small: 'small',
   recent: 'cleared recently'
 }

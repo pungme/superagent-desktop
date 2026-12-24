@@ -29,10 +29,12 @@ import {
   namedByCommands,
   noteSimWaiting,
   scanSimulators,
-  shutDown
+  shutDown,
+  trimSimulators
 } from './sim-cleanup'
 import { healthLog } from './health'
 import type { SimInfo } from '../shared/sim-cleanup'
+import { TRIM_MIN_BYTES } from '../shared/sim-trim'
 import { LOAD_POLICY } from '../shared/load-policy'
 import {
   deviceWord,
@@ -228,6 +230,9 @@ export async function releaseAtTurnEnd(chatId: string): Promise<string[]> {
     if (isMirroring(udid)) continue
     if (d.state === 'Booted')
       await shutDown(d.udid, 'its agent finished a turn and runs nothing on it', devices)
+    // The one moment it is surely off and nobody else's: before it is handed on, or a device used all day
+    // never gets smaller. One that was used again meanwhile is judged so and left.
+    if (d.sizeBytes >= TRIM_MIN_BYTES) await trimSimulators('auto', { udid: d.udid, chatId }).catch(() => undefined)
     releaseSimulatorClaims(udid)
     out.push(udid)
   }

@@ -14,6 +14,8 @@ const world = vi.hoisted(() => ({
   state: {} as Record<string, string>,
   scanFails: false,
   shut: [] as string[],
+  trims: [] as string[],
+  size: 0,
   owners: null as unknown as SimOwners
 }))
 const devices = (): {
@@ -28,7 +30,7 @@ const devices = (): {
     udid: IPAD,
     name: 'iPad Pro 11-inch (M5)',
     state: world.state[IPAD],
-    sizeBytes: 0,
+    sizeBytes: world.size,
     lastUsedAt: null
   }
 ]
@@ -65,11 +67,13 @@ vi.mock('./sim-cleanup', async () => {
       if (world.scanFails) throw new Error('simctl')
       return devices()
     },
-    shutDown: async (u: string) => void world.shut.push(u)
+    shutDown: async (u: string) => void world.shut.push(u),
+    trimSimulators: async (_w: string, t: { udid: string; chatId: string }) =>
+      void world.trims.push(`${t.udid} for ${t.chatId}, held by ${world.owners.ownerOf(t.udid)}`)
   }
 })
 
-import { freeSimulatorOf, holderOf, waitForSimulator } from './sim-handoff'
+import { freeSimulatorOf, holderOf, releaseAtTurnEnd, waitForSimulator } from './sim-handoff'
 
 const duo = { udid: DUO, name: 'iPhone Duo' }
 const ipad = { udid: IPAD, name: 'iPad Pro 11-inch (M5)' }
@@ -83,6 +87,8 @@ beforeEach(() => {
   world.state = { [DUO]: 'Booted', [IPAD]: 'Booted' }
   world.scanFails = false
   world.shut = []
+  world.trims = []
+  world.size = 0
   world.owners = new SimOwners()
   world.owners.claim('588', DUO)
   world.owners.claim('503', IPAD)
@@ -186,5 +192,19 @@ describe('two agents, each holding what the other waits for', () => {
     const { got } = both()
     await vi.advanceTimersByTimeAsync(60_000)
     expect(got).toEqual([])
+  })
+})
+
+describe('a turn ended', () => {
+  it('clears a grown device after switching it off and before anybody else can have it', async () => {
+    world.size = 57e9
+    expect(await releaseAtTurnEnd('503')).toEqual([IPAD])
+    expect(world.shut).toEqual([IPAD])
+    expect(world.trims).toEqual([`${IPAD} for 503, held by 503`])
+    expect(world.owners.ownerOf(IPAD)).toBeNull()
+  })
+  it('leaves a small one as it is', async () => {
+    await releaseAtTurnEnd('503')
+    expect(world.trims).toEqual([])
   })
 })

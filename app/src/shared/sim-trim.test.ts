@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { TRIM_AGAIN_MS, trimKeep, type TrimContext, type TrimDevice } from './sim-trim'
+import { TRIM_AGAIN_MS, trimAsk, trimKeep, type TrimContext, type TrimDevice } from './sim-trim'
 
 const NOW = 1_800_000_000_000
 const ipad: TrimDevice = { udid: 'ABC', name: 'iPad Pro 11-inch (M5)', state: 'Shutdown', sizeBytes: 60e9 }
@@ -37,5 +37,27 @@ describe('which simulator may be cleared inside', () => {
     expect(trimKeep({ ...ipad, sizeBytes: 5e9 }, ctx({ why: 'low-disk' }))).toBeNull()
     expect(trimKeep(ipad, ctx({ trimmedAt: () => NOW - TRIM_AGAIN_MS + 1 }))).toBe('recent')
     expect(trimKeep(ipad, ctx({ trimmedAt: () => NOW - TRIM_AGAIN_MS }))).toBeNull()
+  })
+})
+
+describe('which simulator the person is asked about', () => {
+  const ask = (d: Partial<TrimDevice>, o: Partial<TrimContext> = {}): string | null => {
+    const c = ctx({ why: 'manual', ...o })
+    const device = { ...ipad, ...d }
+    return trimAsk(device, trimKeep(device, c), c)
+  }
+  it('a large one that is on while nobody uses it, and a large one outside the pool', () => {
+    expect(ask({ state: 'Booted' })).toBe('switch-off')
+    expect(ask({ name: 'iPhone 17 Pro' }, { ours: () => false })).toBe('clear')
+    expect(ask({ name: 'iPhone 17 Pro', state: 'Booted' }, { ours: () => false })).toBe('switch-off')
+  })
+  it('never one that is held, tested on or marked Keep, one just starting, a small one or one cleared today', () => {
+    const u = new Set(['ABC'])
+    for (const o of [{ held: u }, { inUse: u }, { kept: u }, { trimmedAt: () => NOW - 1000 }]) expect(ask({ state: 'Booted' }, o)).toBeNull()
+    expect(ask({ state: 'Booting' })).toBeNull()
+    expect(ask({ state: 'Booted', sizeBytes: 5e9 })).toBeNull()
+  })
+  it('not the shared ones that are off: those go by themselves', () => {
+    expect(ask({})).toBeNull()
   })
 })

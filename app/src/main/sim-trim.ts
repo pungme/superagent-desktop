@@ -93,6 +93,16 @@ async function bytesIn(dir: string): Promise<number> {
   return n
 }
 
+/** What `takeOut` would give back. Read-only. */
+export async function trimmableBytes(udid: string, root = devicesRoot()): Promise<number> {
+  let n = 0
+  for (const p of trimmable(udid, root)) {
+    const st = await lstat(p).catch(() => null)
+    n += st?.isDirectory() ? await bytesIn(p) : (st?.blocks ?? 0) * 512
+  }
+  return n
+}
+
 /** Deletes what was taken out, a run that was cut off included. Returns the bytes given back. */
 export async function emptyTrash(trash = trimTrash()): Promise<number> {
   if (!lstatSync(trash, { throwIfNoEntry: false })?.isDirectory()) return 0

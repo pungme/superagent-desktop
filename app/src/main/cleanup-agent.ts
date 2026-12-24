@@ -16,7 +16,6 @@ import {
   parseAnswer,
   plainLine,
   type CleanupCard,
-  type CleanupMode,
   type CleanupState,
   type CleanupThing,
   type CleanupView
@@ -27,14 +26,16 @@ import { looseProcesses, memoryShort, stopLoose } from './agent-reclaim'
 import { provable } from './big-caches'
 import { runClaudeRoutine } from './claude/routine'
 import { createCleanupRun, type CleanupResult, type CleanupRun } from './cleanup-agent-core'
+import { CLEANUP_MODE_KEY, cleanupMode } from './cleanup-mode'
 import { CLEANUP_TOOLS, CLEANUP_WS, openCleanupRun } from './cleanup-tools'
 import { loadSample } from './conductor-load'
 import { cleanHome, clearProvable, deleteBigCache, deleteSupport, lastBiggest, oldSupport, refreshBiggest } from './disk-biggest'
 import { autoCleanEnabled } from './disk-sweep'
-import { diskLow } from './disk-sweep-rules'
+import { diskCritical, diskLow } from './disk-sweep-rules'
 import { healthLog } from './health'
 import { workspaceMcpUrl } from './mcp'
 import { runOnBestAccount } from './routine-accounts'
+import { simulatorsToAsk, switchOffAndClear } from './sim-cleanup'
 import { getDb, kvGet, kvSet } from './store'
 import { broadcastToWindows } from './util'
 
@@ -42,7 +43,6 @@ import { broadcastToWindows } from './util'
  * The clean-up agent's wiring: what there is to look at, when it starts, the run, the card in the chat and the
  * person's answer. When and why: shared/cleanup-agent.ts. What its tools accept: cleanup-agent-core.ts.
  */
-const MODE = 'cleanup.mode'
 const STATE = 'cleanup.state'
 const CARD = 'cleanup.card'
 const MB = 1024 ** 2
@@ -61,10 +61,6 @@ function read<T>(key: string, otherwise: T): T {
   }
 }
 
-export function cleanupMode(): CleanupMode {
-  const m = kvGet(MODE)
-  return m === 'auto' || m === 'ask' || m === 'off' ? m : null
-}
 const state = (): CleanupState => ({ ...noCleanupState(), ...read<Partial<CleanupState>>(STATE, {}) })
 const saveState = (s: Partial<CleanupState>): void => kvSet(STATE, JSON.stringify({ ...state(), ...s }))
 const card = (): CleanupCard | null => read<CleanupCard | null>(CARD, null)
@@ -79,7 +75,7 @@ function setCard(c: CleanupCard | null): void {
 }
 
 export function setCleanupMode(mode: 'auto' | 'ask' | 'off'): CleanupView {
-  kvSet(MODE, mode)
+  kvSet(CLEANUP_MODE_KEY, mode)
   // The first question is answered by this; "off" takes every card away. The next look decides about a new one.
   if (card()?.type !== 'question' || mode === 'off') setCard(null)
   changed()
@@ -115,6 +111,16 @@ export async function cleanupThings(): Promise<CleanupThing[]> {
         kind: 'xcode',
         title: `Xcode files for ${s.name}`,
         detail: `copied from a device when it was plugged in, ${days(s.touchedAt)}; Xcode copies them again`,
+        may: 'ask'
+      })
+  if (realMac())
+    for (const s of await simulatorsToAsk())
+      out.push({
+        id: `sim:${s.udid}`,
+        bytes: s.bytes,
+        kind: 'simulator',
+        title: `${s.switchOff ? 'Switch off and clear' : 'Clear'} the ${s.name} simulator`,
+        detail: `${s.switchOff ? 'switched on, no agent uses it' : 'switched off'}; ${sizeText(s.sizeBytes)} in all. Wallpaper previews and logs go, its apps and their data stay`,
         may: 'ask'
       })
   if (realMac())
@@ -265,6 +271,7 @@ export async function considerCleanupAgent(): Promise<void> {
       rulesOn: autoCleanEnabled(),
       running,
       questionOpen: card()?.type === 'question',
+      diskCritical: diskCritical(d.bavail * d.bsize),
       calm: loadSample().busy !== true,
       reason,
       state: state(),
@@ -314,8 +321,9 @@ export async function answerCleanup(raw: unknown): Promise<{ text: string }> {
         stopped.count++
         stopped.bytes += mb * MB
       }
-    } else if (i.kind === 'xcode') {
-      const r = await deleteSupport(bare(i.id)).catch((e) => ({ refused: String((e as Error).message) }))
+    } else if (i.kind === 'xcode' || i.kind === 'simulator') {
+      const go = i.kind === 'xcode' ? deleteSupport : realMac() ? switchOffAndClear : async () => ({ refused: 'this is a test run' })
+      const r = await go(bare(i.id)).catch((e) => ({ refused: String((e as Error).message) }))
       if ('refused' in r) left.push(`${i.title} was left alone: ${r.refused}.`)
       else freed += r.freed
     } else {
