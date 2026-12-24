@@ -10,23 +10,34 @@ sweep missed the biggest things: shared simulators (20 to 60 GB each), an emulat
 - **Never cleared or offered** (review of 2026-12-24): `CACHEDIR.TAG` alone proves nothing (this repo's `.superagent` could
   carry one), so in a project a cache needs the tag AND a build folder's name (`buildFolder`: `.build`, `target`,
   `.pytest_cache`…), never `.superagent`, `.worktrees` or a worktree itself. A git repository anywhere inside refuses it
-  (so a Swift `.build` with package checkouts always stays). Nothing in the folder of an agent that is not done or closed
-  (`shared/held-folders.ts`, `main/held-folders.ts`; the project folder only while its chat works). "Recently changed" looks
+  (so a Swift `.build` with package checkouts always stays), a bare one too (HEAD, objects and refs side by side; package
+  managers' own caches may hold those). **A hand-written file in a tagged build folder can go**: nothing tells it from a
+  build's own output reliably, so it is not looked for; git-tracked files, open files and anything changed in the last
+  24 h do stop it. Nothing in the folder of an agent that is not done or closed
+  (`shared/held-folders.ts`, `main/held-folders.ts`; the project folder only while its chat works; the project's shared
+  `.superagent` while any of its agents works). "Recently changed" looks
   all the way down (`lookInside`: 10 min for the person's click, 24 h for the agent).
-- **lsof**: run it with `LC_ALL=en_US.UTF-8`, or "Café" comes out as `Caf\xc3\xa9` and matches no path. Cut off, failed, or
-  without our own pid in it = unknown = nothing is deleted (`openFiles`).
+- **lsof**: run it with `LC_ALL=en_US.UTF-8`, or "Café" comes out as `Caf\xc3\xa9` and matches no path. Characters it does not
+  print even then (joined emoji, U+200B, emoji newer than its tables) come as `\xHH` and are read back (`openUnder`). Cut off, failed, or
+  without our own pid in it = unknown = nothing is deleted (`openFiles`). The same for ports and connections in
+  agent-reclaim.ts (`lsof`, `Judged.unknown`): nothing is stopped or offered on that look.
 - **Simulators** (`shared/sim-trim.ts` rules, `main/sim-trim.ts`, `main/sim-cleanup.ts`): a grown device holds rendered
   wallpaper previews (`PRBPosterExtensionDataStore`, `SnapshotCache.cachedb`) and system logs; only those go, moved to
   `~/Library/Caches/SuperAgent/sim-trash` first. The shared ones are nearly always on, so waiting for "off" cleared nothing:
   a device of 8 GB or more is cleared right after the shutdown at the end of a turn, before its claim is let go
-  (`releaseAtTurnEnd`), and one that is on with nobody holding it is a row on the card, "Switch off and clear the X
+  (`releaseAtTurnEnd`). Only the looks and the move happen under the claim; the deleting comes after. The claim is then
+  dropped only if this agent is still idle, did not use the device since, and nobody else is on it (review 2: a waiting
+  agent took it during the clear and lost it again). `main/sim-gate.ts` keeps starts and the move apart: every start in the
+  app goes through `starting`, an agent's `simctl boot` is announced by the hook (`aboutToStart`); **a new place that boots
+  a device must use it**. A boot typed in Terminal is seen only by its process or the device's state. And one that is on with nobody holding it is a row on the card, "Switch off and clear the X
   simulator" (`simulatorsToAsk`, `switchOffAndClear`, judged again at the yes). One outside the pool's names (iPhone 17
   Pro) goes only through that row. Not yet tried on a real device: that iOS starts normally and renders them again.
 - **The switch**: clearing simulators needs the mode Automatic or Ask me first (`main/cleanup-mode.ts`); Off or not chosen
-  yet = none, Clean now included. Rules older than the clean-up agent keep their own switch.
+  yet = none, Clean now included. With Ask me first these still go without a question; the card and Settings say so. Rules older than the clean-up agent keep their own switch.
   Idle emulators are stopped whatever the mode, no ask (the person, 2026-12-24: "Yes, always stop them").
 - **Memory** (`serviceStops` in idle-sweep.ts, `shared/big-procs.ts`): Firestore-style emulators and what they started go
-  after 30 quiet minutes (10 when memory is short) when nothing outside the group is connected and their agent is not
+  after 30 quiet minutes (10 when memory is short), never at a turn end, when idle or at Done (`spare` in
+  agent-reclaim-core.ts; closing the agent does take them), when nothing outside the group is connected and their agent is not
   working. Working includes waiting between turns on a background task (`ownerWorking`). Dev servers: also 30 / 10 min, and
   never while a page is open on one (a connection, or a page in our own browser: `openPorts`). Nobody on record: only from
   `.superagent` / `.worktrees`. A Main's session is open in the project folder for good, so from there only a WORKING chat
