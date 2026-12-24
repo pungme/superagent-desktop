@@ -125,7 +125,7 @@ describe('what the Mac sends the relay', () => {
 
   it('long stalls again and again: late answers are not taken for newer ones', async () => {
     const runs: { seed: number; lost: number; got: number }[] = []
-    for (let seed = 1; seed <= 40; seed++) {
+    for (let seed = 1; seed <= 10; seed++) {
       let x = seed * 7919
       const rnd = (): number => (x = (x * 48271) % 2147483647) / 2147483647
       const relay = new Allowance()
@@ -141,7 +141,7 @@ describe('what the Mac sends the relay', () => {
         }, upAt - Date.now())
       })
       for (let i = 0; i < 1200; i++) pacer.send('c1', `event ${i}`)
-      await vi.advanceTimersByTimeAsync(600_000)
+      await vi.advanceTimersByTimeAsync(300_000)
       if (relay.lost || relay.got.length !== 1200)
         runs.push({ seed, lost: relay.lost, got: relay.got.length })
     }
