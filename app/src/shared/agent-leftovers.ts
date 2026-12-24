@@ -66,9 +66,36 @@ export function isInfra(args: string): boolean {
   return INFRA.test(args)
 }
 
-export type LeftoverKind = 'electron' | 'playwright' | 'simulator tool' | 'build' | 'server' | 'watcher' | 'other'
+/**
+ * A local stand-in for a cloud service that a test starts and leaves: the Firebase / Firestore, Pub/Sub,
+ * Datastore… emulators and DynamoDB Local (2026-12-24: a Firestore one reached 11 GB, eight ran at once, one
+ * sat unused for 10 hours, and all were taken for "other"). Only the program itself counts, never a shell
+ * line, a grep or an agent's prompt that mentions one.
+ */
+export function isServiceEmulator(args: string): boolean {
+  const exe = (args.trim().split(/\s+/)[0] ?? '').replace(/^.*\//, '')
+  if (exe === 'java')
+    return /cloud-(?:firestore|datastore|bigtable|spanner)-emulator|firebase-database-emulator|pubsub-emulator|cloud-storage-rules-runtime|DynamoDBLocal/i.test(args)
+  if (!/^(?:node|firebase|bun|npx)$/.test(exe)) return false
+  const words = args.trim().split(/\s+/).slice(0, 12)
+  return (
+    words.slice(0, 5).some((w) => /(?:^|\/)firebase(?:-tools)?(?:\.js)?$/.test(w)) &&
+    words.some((w) => w === 'emulators:start' || w === 'emulators:exec')
+  )
+}
+
+export type LeftoverKind =
+  | 'electron'
+  | 'playwright'
+  | 'simulator tool'
+  | 'build'
+  | 'server'
+  | 'watcher'
+  | 'emulator'
+  | 'other'
 
 export function classify(args: string): LeftoverKind {
+  if (isServiceEmulator(args)) return 'emulator'
   if (/playwright|chromium|chrome-headless|headless_shell|puppeteer/i.test(args)) return 'playwright'
   if (/electron|\.app\/Contents\/MacOS\/(?:Electron|SuperAgent)/i.test(args)) return 'electron'
   if (/xcodebuild|XCBBuildService|swift-frontend|swift-build|xcrun simctl|simctl/i.test(args)) return 'build'
@@ -76,6 +103,21 @@ export function classify(args: string): LeftoverKind {
   if (/\b(?:vite|next|webpack-dev-server|http-server|serve|uvicorn|flask|rails|gunicorn|npm run dev|npm start|yarn dev|pnpm dev|python3? -m http\.server|node .*server)\b/i.test(args))
     return 'server'
   return 'other'
+}
+
+/** "Firestore emulator", "Vite", "node": what to call a process to a person. */
+export function processName(args: string): string {
+  const m = /cloud-(firestore|datastore|bigtable|spanner)-emulator|(firebase-database)-emulator|(pubsub)-emulator|(cloud-storage-rules)|(DynamoDBLocal)/i.exec(args)
+  if (m) {
+    const n = (m[1] ?? m[2] ?? m[3] ?? m[4] ?? 'dynamodb local').replace(/-/g, ' ')
+    return `${n[0].toUpperCase()}${n.slice(1)} emulator`
+  }
+  if (isServiceEmulator(args)) return 'Firebase emulators'
+  if (/qemu-system/.test(args)) return 'Android emulator'
+  const words = args.trim().split(/\s+/)
+  const exe = (words[0] ?? '').replace(/^.*\//, '')
+  const script = words.slice(1).find((w) => !w.startsWith('-'))?.replace(/^.*\//, '')
+  return script && /^(?:node|python[\d.]*|java|ruby|bun|deno)$/i.test(exe) ? `${exe} ${script}`.slice(0, 50) : exe
 }
 
 /** Seen under an agent. Kept per chat; a pid claimed by one chat is never another's. */
@@ -202,7 +244,7 @@ export function reclaimTargets(input: {
 /** What an agent's turn leaves that nobody needs once it ends: test apps, browsers, dev servers, watchers. */
 export function isTestApp(args: string): boolean {
   const k = classify(args)
-  return k === 'electron' || k === 'playwright' || k === 'server' || k === 'watcher'
+  return k === 'electron' || k === 'playwright' || k === 'server' || k === 'watcher' || k === 'emulator'
 }
 
 export type ReclaimReason = 'closed' | 'exited' | 'done' | 'idle'

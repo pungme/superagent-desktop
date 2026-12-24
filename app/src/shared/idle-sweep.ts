@@ -6,17 +6,21 @@
  * What it stops, with no ask:
  *  - an Android emulator (qemu-system-*, and the `emulator` launcher) whose CPU use stayed under
  *    EMULATOR_QUIET_PCT for 30 minutes (10 when the Mac is short of memory, then only the biggest per sweep);
+ *  - a service emulator (Firestore and the like, `isServiceEmulator`) with everything it started, from an agent's
+ *    folder (`.worktrees/…`, or a project's `.superagent/…`) or owned by an agent that is not working, when the
+ *    whole group stayed under EMULATOR_QUIET_PCT for 30 minutes (10 when short of memory) and nothing outside the
+ *    group is connected to it;
  *  - a dev server or watcher (node, python http.server, …) that runs from an agent worktree folder
  *    (`.worktrees/…`) and stayed under SERVER_QUIET_PCT for 30 minutes.
  * Only when no agent holds a record of it (the reclaimer's ledger), it is not under Superagent's own process
- * tree, and no live agent session works in that folder.
+ * tree, and no live agent session works in that folder (a service emulator an agent owns goes by that agent's state).
  * Never: anything with CPU in use, the person's own apps (Android Studio's emulator, servers outside agent
  * worktrees), simulators and Xcode (sim rules), anything an agent owns.
  * Pure: main/agent-reclaim.ts samples `ps`, kills, and writes the log line.
  */
 
-import { classify } from './agent-leftovers'
-import { devRuntime, type ProcRow } from './agent-processes'
+import { classify, isServiceEmulator } from './agent-leftovers'
+import { devRuntime, type Connection, type ProcRow } from './agent-processes'
 
 export const QUIET_FOR_MS = 30 * 60_000
 export const QUIET_FOR_PRESSURE_MS = 10 * 60_000
@@ -27,7 +31,7 @@ const MIN_SAMPLE_MS = 30_000
 /** Below this much available memory (MB) the Mac counts as short, whatever the kernel's level says. */
 export const LOW_AVAILABLE_MB = 2048
 
-export type IdleKind = 'emulator' | 'devserver'
+export type IdleKind = 'emulator' | 'devserver' | 'service'
 
 const key = (r: { pid: number; start: string }): string => `${r.pid}@${r.start}`
 
@@ -56,7 +60,7 @@ export class QuietClock {
   }
   quietMs(r: { pid: number; start: string }, kind: IdleKind, now: number): number {
     const p = this.seen.get(key(r))
-    return p ? now - (kind === 'emulator' ? p.emu : p.srv) : 0
+    return p ? now - (kind === 'devserver' ? p.srv : p.emu) : 0
   }
 }
 
@@ -78,6 +82,10 @@ export interface IdleStop {
   quietMin: number
   folder?: string
   args: string
+  /** The agent that started it (service emulators only). */
+  owner?: string
+  /** The first of its group (what was started); the others are its children. */
+  root?: boolean
 }
 
 export function underPressure(mem: { availableMb: number; pressure?: string | null } | null): boolean {
@@ -100,6 +108,12 @@ export function decideIdleStops(input: {
   busyFolders: string[]
   pressure: boolean
   selfPid: number
+  /** The owner's turn runs, or it waits on an approval or a build slot. Unknown counts as working. */
+  ownerWorking?: (chatId: string) => boolean
+  /** Open TCP connections; null when they could not be read (then no service emulator goes). */
+  connections?: Connection[] | null
+  /** Real memory in MB per pid, where known (`ps` leaves out what was swapped away). */
+  realMb?: ReadonlyMap<number, number>
 }): IdleStop[] {
   const byPid = new Map(input.rows.map((r) => [r.pid, r]))
   const underOwnApp = (r: ProcRow): boolean => {
@@ -108,8 +122,9 @@ export function decideIdleStops(input: {
   }
   const inBusy = (cwd: string): boolean =>
     input.busyFolders.some((b) => b && (cwd === b || cwd.startsWith(b + '/') || b.startsWith(cwd + '/')))
-  const out: IdleStop[] = []
+  const out: IdleStop[] = serviceStops(input, byPid, inBusy)
   for (const r of input.rows) {
+    if (isServiceEmulator(r.args)) continue // judged above, with its whole group
     if (r.pid === input.selfPid || r.pid <= 1 || input.ours.has(r.pid) || input.ownerOf(r)) continue
     let kind: IdleKind | null = null
     let folder: string | undefined
@@ -145,6 +160,71 @@ export function decideIdleStops(input: {
   return out.filter(keepEmu)
 }
 
+/**
+ * Service emulators that are due, each with everything it started: `firebase emulators:start` runs java, and
+ * stopping the parent stops the child, so one busy or connected member keeps them all.
+ */
+function serviceStops(
+  input: Parameters<typeof decideIdleStops>[0],
+  byPid: Map<number, ProcRow>,
+  inBusy: (cwd: string) => boolean
+): IdleStop[] {
+  const conns = input.connections
+  if (!conns) return []
+  const kids = new Map<number, ProcRow[]>()
+  for (const r of input.rows) kids.set(r.ppid, [...(kids.get(r.ppid) ?? []), r])
+  const underAnother = (r: ProcRow): boolean => {
+    for (let p = byPid.get(r.ppid), n = 0; p && n < 30; p = byPid.get(p.ppid), n++)
+      if (isServiceEmulator(p.args)) return true
+    return false
+  }
+  const pidAt = new Map(conns.map((c) => [`${c.local}|${c.remote}`, c.pid]))
+  const limit = input.pressure ? QUIET_FOR_PRESSURE_MS : QUIET_FOR_MS
+  const out: IdleStop[] = []
+  for (const root of input.rows) {
+    if (!isServiceEmulator(root.args) || underAnother(root)) continue
+    const group: ProcRow[] = []
+    for (const stack = [root]; stack.length; ) {
+      const r = stack.pop()!
+      group.push(r)
+      stack.push(...(kids.get(r.pid) ?? []))
+    }
+    const pids = new Set(group.map((r) => r.pid))
+    if (pids.has(input.selfPid) || root.pid <= 1) continue
+    const owners = [...new Set(group.map((r) => input.ownerOf(r)).filter((o): o is string => !!o))]
+    const cwd = input.cwdOf(root.pid)
+    if (owners.length) {
+      if (owners.length > 1 || (input.ownerWorking?.(owners[0]) ?? true)) continue
+    } else {
+      // Nobody's on record: only from a folder that is an agent's by its place, with no agent in it.
+      if (input.ours.has(root.pid)) continue
+      if (!cwd || !/\/\.(?:worktrees|superagent)\//.test(cwd + '/') || inBusy(cwd)) continue
+    }
+    const quiet = Math.min(...group.map((r) => input.clock.quietMs(r, 'service', input.now)))
+    if (quiet < limit || group.some((r) => r.cpu >= EMULATOR_QUIET_PCT)) continue
+    // Somebody else is connected (a page, an app under test): it is in use, however quiet.
+    const used = conns.some((c) => {
+      if (!pids.has(c.pid)) return false
+      const peer = pidAt.get(`${c.remote}|${c.local}`)
+      return peer === undefined || !pids.has(peer)
+    })
+    if (used) continue
+    for (const r of group)
+      out.push({
+        pid: r.pid,
+        start: r.start,
+        kind: 'service',
+        memMb: input.realMb?.get(r.pid) ?? Math.round(r.rssKb / 1024),
+        quietMin: Math.floor(quiet / 60_000),
+        folder: cwd ?? undefined,
+        args: r.args.slice(0, 160),
+        ...(owners[0] ? { owner: owners[0] } : {}),
+        ...(r === root ? { root: true } : {})
+      })
+  }
+  return out
+}
+
 function avdOf(args: string): string {
   return /-avd\s+(\S+)/.exec(args)?.[1] ?? args
 }
@@ -158,8 +238,10 @@ export function stoppedLine(gone: IdleStop[]): string | null {
   const emuCount = new Set(emus.map((s) => avdOf(s.args))).size
   const bits: string[] = []
   if (emuCount) bits.push(`${emuCount} idle Android emulator${emuCount === 1 ? '' : 's'}`)
+  const services = gone.filter((s) => s.kind === 'service' && s.root).length
+  if (services) bits.push(`${services} idle test emulator${services === 1 ? '' : 's'}`)
   if (servers.length) bits.push(`${servers.length} idle dev server${servers.length === 1 ? '' : 's'} from agent folders`)
   const mb = gone.reduce((n, s) => n + s.memMb, 0)
   const freed = mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb} MB`
-  return `Stopped ${bits.join(' and ')}, freed ${freed}.`
+  return `Stopped ${bits.length > 2 ? `${bits.slice(0, -1).join(', ')} and ${bits.at(-1)}` : bits.join(' and ')}, freed ${freed}.`
 }

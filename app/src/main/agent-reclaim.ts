@@ -8,6 +8,7 @@ import {
   folderLabel,
   personApproved,
   listProcesses,
+  parseConnections,
   parseListeners,
   parseProcRows,
   stoppable,
@@ -18,7 +19,8 @@ import {
 import { realpathSync } from 'fs'
 import { LOAD_POLICY } from '../shared/load-policy'
 import { tmpdir } from 'os'
-import { descendants } from '../shared/agent-leftovers'
+import { descendants, isServiceEmulator, processName } from '../shared/agent-leftovers'
+import { BigWatch, bigToldAgent, bigToldConductor, parseTopMem } from '../shared/big-procs'
 import { agentBus, agentPidsOf, listSessions } from './agent'
 import { backgroundOfChat } from './companion/reaper'
 import { gate } from './governor'
@@ -126,6 +128,8 @@ export function startReclaim(
     generating: (chatId: string) => boolean
     approvalOpen: (chatId: string) => boolean
     shutSims: (chatId: string) => Promise<number>
+    /** A message of Superagent's own into a conversation (companion/rpc.ts askFromDot). */
+    tell?: (chatId: string, text: string) => Promise<unknown>
   }
 ): Reclaimer | null {
   if (reclaimer) return reclaimer
@@ -163,6 +167,10 @@ export function startReclaim(
     }
   })
   reclaimer = r
+  // Mid-turn, or waiting on a person or a build slot. A background task alone does not count: the forgotten
+  // emulator usually IS the task (one sat 10 hours that way).
+  ownerWorking = (c) => p.generating(c) || p.approvalOpen(c) || gate.stateOf(c)?.slot === 'waiting'
+  tell = p.tell ?? null
   agentBus.on('started', ({ chatId }: { chatId?: string }) => {
     if (!chatId) return
     r.noteStarted(chatId)
@@ -375,6 +383,36 @@ export async function stopOthers(
 }
 
 const quietClock = new QuietClock()
+const bigWatch = new BigWatch()
+let ownerWorking: (chatId: string) => boolean = () => true
+let tell: ((chatId: string, text: string) => Promise<unknown>) | null = null
+
+/** Real memory of the largest processes (swapped and compressed included). Empty when top says nothing. */
+let real = { at: 0, mb: new Map<number, number>() }
+async function realMemory(): Promise<Map<number, number>> {
+  // top looks at every process: once in three minutes is plenty.
+  if (Date.now() - real.at >= 3 * 60_000)
+    real = {
+      at: Date.now(),
+      mb: parseTopMem(await run('/usr/bin/top', ['-l', '1', '-o', 'mem', '-n', '80', '-stats', 'pid,mem']))
+    }
+  return real.mb
+}
+
+/** An agent's process grew very large: its agent (while it works) and its Conductor hear it, once. */
+function tellBig(rows: ProcRow[], realMb: Map<number, number>, pressure: boolean): void {
+  if (!reclaimer) return
+  const ledger = reclaimer._ledger
+  for (const b of bigWatch.update({ rows, realMb, ownerOf: (x) => ledger.ownerOf(x), pressure })) {
+    const f = agentFacts(b.chatId)
+    healthLog(`large process of ${b.chatId.slice(0, 8)}: ${b.name} ${b.pid} ${b.mb} MB, started by ${b.startedBy}`)
+    if (f.closed) continue // its leftovers go anyway
+    // An idle agent is not woken for this: the idle rules take care of what it left.
+    if (ownerWorking(b.chatId)) void tell?.(b.chatId, bigToldAgent(b))?.catch(() => undefined)
+    if (f.main) void tell?.(f.main, bigToldConductor(f.name, b))?.catch(() => undefined)
+  }
+}
+
 let sweeping = false
 
 /**
@@ -391,16 +429,27 @@ export async function autoStopIdle(): Promise<void> {
     const ours = new Set<number>([process.pid])
     for (const d of descendants(rows.map((x) => ({ ...x, pgid: 0 })), process.pid)) ours.add(d.pid)
     const unowned = rows
-      .filter((x) => !ledger.ownerOf(x) && !ours.has(x.pid) && devRuntime(x.args) && listeners.has(x.pid))
+      .filter(
+        (x) =>
+          isServiceEmulator(x.args) ||
+          (!ledger.ownerOf(x) && !ours.has(x.pid) && devRuntime(x.args) && listeners.has(x.pid))
+      )
       .map((x) => x.pid)
     const cwd = await cwdsOf(unowned)
+    const pressure = underPressure(macMemory())
+    const realMb = await realMemory()
+    tellBig(rows, realMb, pressure)
+    // Who is connected, asked only when there is an emulator to judge. An empty answer is lsof failing (this
+    // app always has connections of its own): unknown, so none goes.
+    const conns = rows.some((x) => isServiceEmulator(x.args))
+      ? parseConnections(await run('/usr/sbin/lsof', ['-nP', '-iTCP', '-sTCP:ESTABLISHED', '-Fpn']))
+      : []
     // Folders any live agent session works in (any project).
     const busy: string[] = []
     for (const c of new Set(listSessions().map((s) => s.chatId).filter((c): c is string => !!c))) {
       const f = chatCwd(c)
       if (f) busy.push(f, safeReal(f))
     }
-    const mem = macMemory()
     const due = decideIdleStops({
       rows,
       now: Date.now(),
@@ -410,8 +459,11 @@ export async function autoStopIdle(): Promise<void> {
       listeners,
       cwdOf: (pid) => cwd.get(pid) ?? null,
       busyFolders: busy,
-      pressure: underPressure(mem),
-      selfPid: process.pid
+      pressure,
+      selfPid: process.pid,
+      ownerWorking,
+      connections: conns.length ? conns : null,
+      realMb
     })
     if (!due.length) return
     const same = (x: ProcRow, s: { pid: number; start: string }): boolean => x.pid === s.pid && x.start === s.start
@@ -429,6 +481,15 @@ export async function autoStopIdle(): Promise<void> {
     await new Promise((r) => setTimeout(r, 300))
     const after = await snapshot()
     const gone = due.filter((s) => !after.rows.some((x) => same(x, s)))
+    // An agent finds its emulator gone when it comes back: its conversation says so.
+    for (const g of gone)
+      if (g.owner && g.root) {
+        const mb = gone.filter((x) => x.owner === g.owner).reduce((n, x) => n + x.memMb, 0)
+        note(
+          g.owner,
+          `Stopped ${agentFacts(g.owner).name.split(' ')[0]}'s ${processName(g.args)}: unused for ${g.quietMin} min, ${mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb} MB`} freed.`
+        )
+      }
     const line = stoppedLine(gone)
     if (line) healthLog(`${line} (${gone.map((g) => `${g.pid} ${g.kind} quiet ${g.quietMin}min${g.folder ? ' ' + g.folder : ''}`).join(' | ')})`)
   } finally {

@@ -961,7 +961,8 @@ app.whenReady().then(async () => {
         // Finished, closed or killed: its claim on a simulator goes with the simulator.
         void releaseStaleClaims().catch(() => [])
         return n
-      }
+      },
+      tell: (chatId, text) => askFromDot(chatId, text, [], 'superagent')
     })
     setReclaimInfo({
       freedOf: (id) => reclaim?.freedOf(id) ?? null,
