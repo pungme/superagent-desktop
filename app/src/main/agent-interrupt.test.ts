@@ -4,6 +4,7 @@
  * Counts processes and deliveries through agent.ts and the real recovery proxy.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { interjectionNote } from '../shared/interjection'
 import type { AgentBackend, SessionHost } from './agent-backend'
 
 interface Proc {
@@ -253,6 +254,17 @@ describe.each(['claude', 'codex', 'antigravity'] as const)('%s: an interrupt of 
     expect(alive()).toHaveLength(1)
     expect(state.procs).toHaveLength(2)
     expect([count('FROM-PHONE-2'), count('FROM-PHONE')]).toEqual([1, 2])
+  })
+
+  it('a message from the phone in the middle of the work asks for its answer first; a notice does not', async () => {
+    const id = await working(null)
+    sendToAgent(id, 'whatis omit?', [], { from: 'ios' })
+    sendToAgent(id, 'NOTICE', [], { from: 'ios', source: 'superagent' })
+    sendToAgent(id, 'Yes, do it', [], { from: 'ios', standalone: true })
+    const [, asked, notice, pick] = state.procs[0].got
+    expect(asked).toBe(interjectionNote(provider) + 'whatis omit?')
+    expect([notice, pick]).toEqual(['NOTICE', 'Yes, do it'])
+    expect(said).toContain('whatis omit?')
   })
 
   it('stopped from the phone: the window showing the chat is told, and starts nothing', async () => {

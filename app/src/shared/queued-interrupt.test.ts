@@ -10,7 +10,8 @@ import {
   isActingStep,
   isKeyBoxStep,
   pauseLineOf,
-  shouldAutoInterrupt
+  shouldAutoInterrupt,
+  shouldMoveEarly
 } from './queued-interrupt'
 
 const base = { conductorMain: true, waitedMs: MAIN_AUTO_INTERRUPT_MS, waiting: 12, fired: false }
@@ -99,5 +100,17 @@ describe('Main is never stuck behind a step', () => {
     expect(mayCutStep('Bash')).toBe(true)
     expect(mayCutStep('AskUserQuestion')).toBe(false)
     expect(['mcp__cove-browser__ask_for_key', 'mcp__cove-browser__run_with_key', 'Bash', undefined].map(isKeyBoxStep)).toEqual([true, false, false, false])
+  })
+})
+
+describe('a step moves to the background long before it would be cut', () => {
+  const o = { conductorMain: true, waitedMs: 8000, waiting: 1, tried: false, stepMs: 9000 }
+  it('after 8 s of waiting, once per step, in a Conductor only', () => {
+    expect(shouldMoveEarly(o)).toBe(true)
+    expect(shouldMoveEarly({ ...o, waitedMs: 7900 })).toBe(false)
+    expect(shouldMoveEarly({ ...o, stepMs: 3000 })).toBe(false)
+    expect(shouldMoveEarly({ ...o, tried: true })).toBe(false)
+    expect(shouldMoveEarly({ ...o, conductorMain: false })).toBe(false)
+    expect(shouldAutoInterrupt({ ...base, waitedMs: 8000 })).toBe(false)
   })
 })

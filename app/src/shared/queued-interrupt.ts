@@ -8,6 +8,14 @@
  */
 export const MAIN_AUTO_INTERRUPT_MS = 30_000
 
+/**
+ * A shell step moves to the background much sooner than it would be cut: it loses nothing by it
+ * (2026-12-25; one message in ten waited the full 30 s for its step).
+ */
+export const MAIN_MOVE_MS = 8000
+export const shouldMoveEarly = (o: { conductorMain: boolean; waitedMs: number; waiting: number; tried: boolean; stepMs: number }): boolean =>
+  o.conductorMain && !o.tried && o.waiting > 0 && o.waitedMs >= MAIN_MOVE_MS && o.stepMs >= STEP_GRACE_MS
+
 export function shouldAutoInterrupt(o: {
   conductorMain: boolean
   /** Seconds the person's oldest waiting message has been waiting (not the step's age). */
@@ -60,7 +68,7 @@ export function finishingLine(name: string): string {
 }
 
 /** Why a run was cut or its step moved, for agents.log. */
-export type CutWhy = '30s-rule' | 'answer-button' | 'cmd-enter' | 'stop' | 'phone' | 'dot'
+export type CutWhy = '30s-rule' | 'early-move' | 'answer-button' | 'cmd-enter' | 'stop' | 'phone' | 'dot'
 
 /**
  * What came of ending a step so a message can be read (main/agent.ts `endStep`): `ended` it, and the

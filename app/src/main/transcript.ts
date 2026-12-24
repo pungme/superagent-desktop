@@ -3,6 +3,7 @@ import type { DiffHunk, WireEventData, TaskInfo } from '../shared/companion-prot
 import { friendlyFailure } from '../shared/network-failure'
 import { isTodosTool, parseTodosCall } from '../shared/agent-todos'
 import { isStatusTool, parseStatusCall, withoutProtocol } from '../shared/agent-status'
+import { isProgressUpdate } from '../shared/progress-update'
 import { withoutAgentNudge } from '../shared/agent-nudge'
 
 /**
@@ -165,7 +166,12 @@ export class TranscriptProjector {
         const text = typeof block.thinking === 'string' ? block.thinking : ''
         if (!text.trim() || this.emitted.has(key)) return
         this.emitted.add(key)
-        out.push({ kind: 'thinking', id: `${msgId}-${i}`, text })
+        // Words for the person that Claude sends as thinking (shared/progress-update.ts).
+        out.push(
+          isProgressUpdate(raw, i)
+            ? { kind: 'assistant', id: `${msgId}-${i}`, text: text.trim() }
+            : { kind: 'thinking', id: `${msgId}-${i}`, text }
+        )
       } else if (block.type === 'tool_use') {
         const id = typeof block.id === 'string' ? block.id : `${msgId}-${i}`
         if (this.emitted.has(id)) return

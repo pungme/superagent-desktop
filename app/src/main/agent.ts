@@ -1,3 +1,4 @@
+import { interjectionNote } from '../shared/interjection'
 import { startWithModelRecovery, type SessionStarter } from './model-recovery'
 import { Unanswered } from './unanswered'
 import { isNudge } from '../shared/system-notice'
@@ -1833,6 +1834,9 @@ export function sendToAgent(
   if (action !== 'write-now') text = stripInterjection(text)
   const bareCompact = isBareCompact(text)
   if (origin.replyTo && !bareCompact) text = replyPrefix(origin.replyTo) + text
+  // The window notes this itself; a message from the phone went in bare and was worked past.
+  if (action === 'write-now' && turnRunning && origin.from !== 'desktop' && origin.source !== 'superagent' && (!origin.standalone || origin.replyTo) && !origin.silent && !bareCompact && origText.trim())
+    text = interjectionNote(session.provider) + text
   if (!bareCompact) text = takeRecap(session.chatId) + text
   // A message joining a held burst rides on the first one's state block.
   if (session.chatId && !bareCompact && action !== 'fold') {

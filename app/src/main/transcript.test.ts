@@ -27,6 +27,15 @@ describe('TranscriptProjector', () => {
     ])
   })
 
+  it('a progress update is words for the phone and the log, reasoning stays thinking', () => {
+    const p = new TranscriptProjector()
+    const said = { type: 'thinking', thinking: 'Omit cuts a shot from the schedule.\n\n' }
+    expect(p.project({ ...assistant([said]), narration_block_indexes: [0], thinking_display: 'updates' }).persist).toEqual([
+      { kind: 'assistant', id: 'msg-1-0', text: 'Omit cuts a shot from the schedule.' }
+    ])
+    expect(new TranscriptProjector().project(assistant([said])).persist[0].kind).toBe('thinking')
+  })
+
   it('passes Codex model choices to companion devices', () => {
     const p = new TranscriptProjector()
     expect(

@@ -93,3 +93,23 @@ Tests: `main/open-calls.test.ts`, `main/acting-calls.test.ts`, `agent-interrupt.
 Tests: `main/model-recovery.test.ts`, `main/unanswered.test.ts`, `main/agent-interrupt.test.ts` (counts processes and deliveries, three backends),
 `e2e/interrupt-one-process.spec.ts` (built app, stand-in claude; COVE_PERF_DATA for a real Conductor, INT_SHOTS; CLAUDE_LIVE=1 for a
 real Claude).
+
+## A question typed mid-work gets its answer in seconds, and it is seen (2026-12-25, "bro answer me")
+
+Measured (`.superagent/slow-answers-2/`, `wait.py` on a data_copy, `ask.cjs` + `sum.py` with a real Claude):
+- **The answer was there and was drawn as grey thinking.** On Opus 5.6 what Claude says between two steps is a `text` block only
+  up to a sentence or two; longer it is a "progress update", a `thinking` block with text, marked on the whole `assistant` event
+  (`narration_block_indexes`, `thinking_display: "updates"`). `shared/progress-update.ts` reads the mark; the window (its grey row
+  becomes a message) and `transcript.ts` (log, phone, cards) treat it as words. The whole event comes BEFORE the block's end, so
+  the row is found by its id, not its text. Unmarked thinking stays thinking.
+- **It worked on before it answered** (median 3 tool calls first): the note in front of a mid-work message said "act on it now".
+  `shared/interjection.ts` asks Claude for a short plain answer before the next tool call, for each waiting message, then to carry
+  on in the same turn. Codex and Antigravity keep their words. Main puts it in front of a phone message too.
+- **The step**: a Conductor's shell step is asked to move to the background after 8 s (`MAIN_MOVE_MS`, `early-move` in agents.log),
+  once per step; a refusal changes nothing. The cut stays at 30 s.
+- **A compaction** (about 370k tokens, over a minute) holds everything. It cannot be hurried from here; the chat says so.
+- `sentLine`: "Your message was read. No answer yet" only once a model request began after it (`status: requesting`), "Making room in
+  this long conversation first…" during `status: compacting`.
+- The state block is not worth shrinking for speed: an idle question with no tool calls had words after 4 s (median, real chats).
+Tests: `shared/progress-update.test.ts`, `shared/interjection.test.ts`, `main/agent-interrupt.test.ts` (phone),
+`e2e/answer-mid-work.spec.ts` (COVE_PERF_DATA, ANS_SHOTS).
