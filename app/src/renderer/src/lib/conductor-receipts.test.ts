@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { isRedirectResult, outcomeOfResult, outcomeOf, receiptVerdicts, type ReceiptCall } from './conductor-receipts'
+import { isRedirectResult, plainWhy, outcomeOfResult, outcomeOf, receiptVerdicts, type ReceiptCall } from './conductor-receipts'
 
 const SPAWN = 'mcp__cove-browser__conductor_spawn_session'
 const SEND = 'mcp__cove-browser__conductor_send_to_session'
@@ -26,6 +26,34 @@ describe('outcomeOfResult', () => {
     const r = outcomeOfResult('Not sent: the agent is gone [agent:c9]', false)
     expect(r).toEqual({ outcome: 'failed', why: 'Not sent: the agent is gone' })
     expect(outcomeOfResult('Sent to #12. [agent:c9]', true).outcome).toBe('failed')
+  })
+})
+
+describe('a call that was cut is not a refusal (2026-12-24, "Not sent #149 The user doesn\'t want to proceed…")', () => {
+  // Verbatim from the person's chat.
+  const RAW =
+    "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed."
+  const RAN = `${RAW} Correction to the text above: this call was stopped while running, not refused before it ran. It may have run in part or in full`
+  const saved = (why: string, id = 'a'): ReceiptCall => ({ id, name: SEND, ref: { ticket: 149 }, outcome: 'failed', why })
+
+  it('says it was stopped before it ran, live and in a chat saved with the raw text', () => {
+    expect(outcomeOfResult(RAW, true)).toEqual({ outcome: 'failed', why: 'It was stopped before it ran.' })
+    expect(plainWhy(saved(RAW).why)).toBe('It was stopped before it ran.')
+    expect(receiptVerdicts([saved(RAW)]).get('a')).toBe('failed')
+  })
+  it('shows nothing once it was sent after all, or when it was cut while running (it arrives)', () => {
+    const again: ReceiptCall = { id: 'b', name: SEND, ref: { ticket: 149, chatId: 'c' }, outcome: 'ok' }
+    expect([...receiptVerdicts([saved(RAW), again]).values()]).toEqual(['hide', 'show'])
+    expect(receiptVerdicts([saved(RAN)]).get('a')).toBe('hide')
+    expect(receiptVerdicts([{ ...saved(RAN), ...outcomeOfResult(RAN, true) }]).get('a')).toBe('hide')
+  })
+  it("the person's own No still reads as one", () => {
+    const no = 'The user declined this action in Superagent.'
+    const said = RAW.replace(/STOP.*/, 'To tell you how to proceed, the user said:\nnot this one')
+    for (const w of [no, said]) {
+      expect(outcomeOfResult(w, true)).toEqual({ outcome: 'failed', why: w })
+      expect(receiptVerdicts([saved(w)]).get('a')).toBe('failed')
+    }
   })
 })
 

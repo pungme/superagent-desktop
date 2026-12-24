@@ -1,3 +1,4 @@
+import { plainWhy } from '../../shared/routing-outcome'
 import { EventEmitter } from 'events'
 import { fallbackNotice } from '../../shared/model-fallback'
 import { withoutProtocol } from '../../shared/agent-status'
@@ -145,6 +146,11 @@ export function clipForPhone(e: WireEvent): WireEvent {
       e = { ...e, data: { ...(e.data as object), text: shown } as WireEventData }
       d = e.data as { kind?: string; text?: unknown }
     }
+  }
+  // Saved before 2026-12-25 with Claude's own words for a call that was cut (routing-outcome.ts).
+  if (e.data.kind === 'tool_result' && !e.data.ok) {
+    const summary = plainWhy(e.data.summary) ?? ''
+    return summary === e.data.summary ? e : { ...e, data: { ...e.data, summary } }
   }
   if (
     (d.kind === 'user' || d.kind === 'assistant' || d.kind === 'thinking') &&

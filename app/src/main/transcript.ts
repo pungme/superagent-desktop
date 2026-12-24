@@ -1,3 +1,4 @@
+import { plainWhy } from '../shared/routing-outcome'
 import type { DiffHunk, WireEventData, TaskInfo } from '../shared/companion-protocol'
 import { friendlyFailure } from '../shared/network-failure'
 import { isTodosTool, parseTodosCall } from '../shared/agent-todos'
@@ -209,7 +210,7 @@ export class TranscriptProjector {
         kind: 'tool_result',
         toolId: block.tool_use_id,
         ok: block.is_error !== true,
-        summary: clipKeepingAgent(resultText(block.content)),
+        summary: plainWhy(clipKeepingAgent(resultText(block.content))) ?? '',
         ...(pics.length
           ? { images: pics.map((p) => ({ mediaType: p.mediaType, size: base64Bytes(p.data) })) }
           : {})

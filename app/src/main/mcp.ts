@@ -19,6 +19,7 @@ import { registerCloudTools } from './cloud-tools'
 import { registerLoginTools, scrubForAgent } from './logins'
 import { KEY_TOOL_NAMES, registerKeyTools } from './keys'
 import { peerPid } from './peer-pid'
+import { noteActing } from './acting-calls'
 import { createServer, IncomingMessage, ServerResponse } from 'http'
 import { randomBytes } from 'crypto'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -161,7 +162,7 @@ function scrubOutputs(server: McpServer): void {
     const wrapped = async (...h: unknown[]): Promise<unknown> => {
       let out: { content?: { type: string; text?: string }[] }
       try {
-        out = (await handler(...h)) as typeof out
+        out = (await noteActing(String(args[0]), h, () => handler(...h))) as typeof out
       } catch (e) {
         if (e instanceof Error) e.message = scrubForAgent(e.message)
         throw e

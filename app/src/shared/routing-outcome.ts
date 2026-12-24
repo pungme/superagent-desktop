@@ -17,6 +17,22 @@ export function routingTool(name: string): string | null {
 // Results that name the agent but still say it did not happen (a backend that drops is_error).
 const FAILED_WORDS = /^(?:Not sent:|Session [^\n]*? but the brief was not sent)/
 
+/**
+ * What Claude writes as the result of a call that was cut (Stop, or a message that took over). It says the
+ * person refused, and nobody did. With "stopped while running" the call had begun, and Superagent finishes
+ * what it began; without it the call never ran. A real No reads "The user declined this action in Superagent.",
+ * and one with a reason goes on "the user said:": neither is this.
+ */
+const CUT = /^The user doesn['’]t want to proceed with this tool use\. The tool use was rejected\b/
+export const NEVER_RAN = 'It was stopped before it ran.'
+export const CUT_WHILE_RUNNING = 'It was stopped while it ran.'
+
+/** Why a call did not happen, in words for the person. Chats saved before 2026-12-25 hold Claude's own text. */
+export function plainWhy(why: string | undefined): string | undefined {
+  if (!why || !CUT.test(why) || /the user said:/i.test(why)) return why
+  return /stopped while running/i.test(why) ? CUT_WHILE_RUNNING : NEVER_RAN
+}
+
 /** A routing call's outcome from its result's text and error flag. */
 export function outcomeOfResult(
   text: string,
@@ -25,7 +41,7 @@ export function outcomeOfResult(
   const named = agentIdOf(text)
   const clean = text.replace(/\s*\[agent:[^\]\s]+\]/g, '').trim()
   if (isError || !named || FAILED_WORDS.test(clean))
-    return { outcome: 'failed', why: clean || undefined }
+    return { outcome: 'failed', why: plainWhy(clean || undefined) }
   return { outcome: 'ok' }
 }
 

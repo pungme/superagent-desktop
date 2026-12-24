@@ -65,6 +65,25 @@ Lines (`pauseLineOf`): MOVED / PAUSED / STOPPED, drawn as quiet notice rows; the
 agents.log: `interrupt … why=`, `background-step … why= moved=` and `end-step … why= ended=` (30s-rule, answer-button, cmd-enter, stop, phone, dot).
 Tests: `e2e/conductor-answer-now.spec.ts` (CLAUDE_LIVE=1: a real Claude, a real build, a background shell and a background agent kept, Stop ending both; COVE_APP_OUT=<dir>: an older build).
 
+## An order to an agent is never lost, doubled or shown as a refusal (2026-12-24, "what is going on with the conductor")
+
+A Conductor made two calls in one message: a merge-and-deploy command, and `conductor_send_to_session` behind it. The person
+wrote, the 30 s rule cut the run, and the chat read "Not sent #149 The user doesn't want to proceed with this tool use…". Facts:
+- **Claude runs the calls of one message one by one**; the send never began (its result lacks "stopped while running"). The window
+  kept only the NEWEST call as the step, so `background_tasks` went to the waiting send, which cannot move, and the deploy was cut.
+  Now the first open call is the step (`main/open-calls.ts`, `openStepsRef` in EasyChat; main picks it whatever id the window
+  names). Moved, the calls behind it run by themselves (real CLI 2.1.358: the send went out 0.2 s later).
+- **A send under way cannot move** (`backgrounded: false`), and cut it still arrives: Superagent finishes the handler, Claude
+  reads "rejected". So a call that acts on an agent (`isActingStep`) is left to finish; `endStep` answers `acting`, up to 90 s.
+- **Cut all the same**, `cutStepNote` names every open call; `main/acting-calls.ts` (kept by `_meta['claudecode/toolUseId']`)
+  knows which orders ran: went through = do not repeat, never ran = do it again once, half known = look at the agent first.
+  A plain Stop gives no note: Claude's own results say which call had begun.
+- **Words** (`plainWhy`, shared/routing-outcome.ts): the CLI's cut text becomes "It was stopped before it ran." or, cut while
+  running, no receipt at all. Old chats and old events for the phone too (`clipForPhone`). A real No has other words and stays.
+- A send waits for `refreshKeptCopy`: the repos of a folder are now fetched side by side (up to 43 s one after another).
+Tests: `main/open-calls.test.ts`, `main/acting-calls.test.ts`, `agent-interrupt.test.ts`, `conductor-receipts.test.ts`,
+`e2e/conductor-answer-now.spec.ts` ("order"), real data `e2e/cut-order-real.spec.ts` (COVE_PERF_DATA, CUT_SHOTS).
+
 Tests: `main/model-recovery.test.ts`, `main/unanswered.test.ts`, `main/agent-interrupt.test.ts` (counts processes and deliveries, three backends),
 `e2e/interrupt-one-process.spec.ts` (built app, stand-in claude; COVE_PERF_DATA for a real Conductor, INT_SHOTS; CLAUDE_LIVE=1 for a
 real Claude).

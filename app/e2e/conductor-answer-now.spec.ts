@@ -47,6 +47,12 @@ const lookupEnds = (content, is_error) => {
   busy = looking = false
   out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu2', content, is_error }] } })
 }
+const RAW = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed."
+let order = false
+const orderEnds = (content, is_error) => {
+  order = false
+  out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu3', content, is_error }] } })
+}
 const read = (text) => {
   note({ read: text })
   say(text.includes('the date') ? 'It is Wednesday. The build goes on.' : 'Not yet. The fix is written. I am starting the test build again now.')
@@ -66,6 +72,11 @@ process.stdin.on('data', (c) => {
       lookupEnds('[Request interrupted by user for tool use]', true)
       out({ type: 'result', subtype: 'error_during_execution', is_error: true })
     }
+    // Stop, as 2.1.358 answers it: the running call, and the one behind it that never ran.
+    if (order && m.type === 'control_request' && m.request.subtype === 'interrupt') {
+      out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu1', content: RAW + ' Correction to the text above: this call was stopped while running, not refused before it ran.', is_error: true }] } })
+      orderEnds(RAW, true)
+    }
     if (m.type === 'control_request' && m.request.subtype === 'background_tasks') {
       const moved = process.env.FAKE_MOVES === '1' && busy && m.request.tool_use_id === 'tu1' && refusals-- <= 0
       note({ move: m.request.tool_use_id, moved })
@@ -78,6 +89,7 @@ process.stdin.on('data', (c) => {
         busy = false
         queue = []
         out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu1', content: 'Command was manually backgrounded by user with ID: b1. Output is being written to: /nowhere/b1.output' }] } })
+        if (order) { note({ ordered: true }); orderEnds('Sent to #149. [agent:c-149]', false) }
         setTimeout(() => say('Not yet. The fix is written; the test build is still running and I will tell you when it is done.'), 1500)
       }
     }
@@ -109,12 +121,17 @@ process.stdin.on('data', (c) => {
       out({ type: 'assistant', message: { id: 'm1', role: 'assistant', model: 'claude-opus-5-6', content: [
         { type: 'text', text: "The shared packages folder is outdated, so I'm installing this branch's own set." },
         { type: 'tool_use', id: 'tu1', name: 'Bash', input: { command: 'npm ci && npm run build', description: 'Build the app' } } ] } })
+      // An order to an agent made in the same message: it runs once the build has ended or moved.
+      if (text.includes('ORDER')) {
+        order = true
+        out({ type: 'assistant', message: { id: 'm1', role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'tool_use', id: 'tu3', name: 'mcp__cove-browser__conductor_send_to_session', input: { ticket: 149, text: 'The web part goes live now. Keep only the iOS part going.' } }] } })
+      }
       out({ type: 'system', subtype: 'task_started', task_id: 'b1', tool_use_id: 'tu1', description: 'Build the app', is_backgrounded: false, task_type: 'local_bash' })
     } else read(text)
   }
 })
 `
-type Line = { pid: number; text?: string; read?: string; move?: string; moved?: boolean; approved?: string }
+type Line = { pid: number; text?: string; read?: string; move?: string; moved?: boolean; approved?: string; ordered?: boolean }
 
 async function main(
   env: Record<string, string>,
@@ -201,6 +218,39 @@ for (const how of ['button', 'cmd-enter'] as const)
       expect(log()).not.toMatch(/ interrupt /)
     })
   })
+
+// 2026-12-24, "what is going on with the conductor": the order, still waiting its turn, was taken for the step that ran.
+test('a build with an order behind it: the build moves, the order goes out once, nothing is cut', async () => {
+  test.setTimeout(90_000)
+  await main({ FAKE_MOVES: '1' }, async ({ page, say, lines, log }) => {
+    await say('BUILD it and ORDER the agent on')
+    await expect(page.locator('.easy-step-now:visible').first()).toContainText('npm ci', { timeout: 30_000 })
+    await say('deploy everything please')
+    await expect(line(page, MOVED)).toHaveCount(1, { timeout: 45_000 })
+    await expect(page.locator('.easy-msg:visible', { hasText: 'still running' })).toHaveCount(1, { timeout: 15_000 })
+    expect(lines().flatMap((l) => (l.move ? [l.move] : []))).toEqual(['tu1'])
+    expect(lines().filter((l) => l.ordered)).toHaveLength(1)
+    expect(log()).not.toMatch(/ interrupt /)
+    await expect(page.locator('[data-testid="receipt"]:visible')).toHaveCount(1)
+    await expect(page.locator('[data-testid="receipt-failed"]:visible')).toHaveCount(0)
+    await shoot(page, 'order-sent')
+  })
+})
+
+test('Stop with an order that never ran: one plain line, never the CLI\'s own words', async () => {
+  test.setTimeout(90_000)
+  await main({ FAKE_MOVES: '0' }, async ({ page, say }) => {
+    await say('BUILD it and ORDER the agent on')
+    await expect(page.locator('.easy-step-now:visible').first()).toContainText('npm ci', { timeout: 30_000 })
+    await page.locator('textarea.easy-input:visible').first().press('Meta+.')
+    await expect(line(page, 'Stopped.')).toHaveCount(1, { timeout: 15_000 })
+    const failed = page.locator('[data-testid="receipt-failed"]:visible')
+    await expect(failed).toHaveCount(1)
+    await expect(failed).toContainText('It was stopped before it ran.')
+    await expect(page.getByText(/want to proceed/)).toHaveCount(0)
+    await shoot(page, 'order-stopped')
+  })
+})
 
 test('a step that cannot move is cut, and Main is told to start it again', async () => {
   test.setTimeout(90_000)

@@ -183,6 +183,7 @@ import { SLEEP_KEY, windowSleepMs } from '../../../shared/agent-sleep'
 import {
   isRedirectResult,
   outcomeOfResult,
+  plainWhy,
   receiptVerdicts,
   collapseReceipts,
   receiptBrief,
@@ -868,7 +869,7 @@ function StepWaiting({
     if (
       !fired.current &&
       mayCutStep(step.name) &&
-      shouldAutoInterrupt({ conductorMain: !!autoCut, waitedMs, waiting: count, fired: false })
+      shouldAutoInterrupt({ conductorMain: !!autoCut, waitedMs, waiting: count, fired: false, stepMs: now - step.since })
     ) {
       fired.current = true
       void onStop('30s-rule').then((later) => {
@@ -1578,13 +1579,14 @@ function FailedReceipt({ tool: t }: { tool: ToolCall }): React.JSX.Element {
   const word = NOT_DONE[routingTool(t.name) ?? ''] ?? 'Not done'
   const ref = t.ref ?? {}
   const what = ref.title || (ref.ticket != null ? `#${ref.ticket}` : '')
+  const why = plainWhy(t.why)
   return (
-    <span className="easy-receipt failed" title={t.why || t.detail} data-testid="receipt-failed">
+    <span className="easy-receipt failed" title={why || t.detail} data-testid="receipt-failed">
       <span className="easy-receipt-head">
         <span className="easy-receipt-word">{word}</span>
         {what && <span className="easy-receipt-title">{what}</span>}
       </span>
-      {t.why && <ReceiptPreview text={t.why} />}
+      {why && <ReceiptPreview text={why} />}
     </span>
   )
 }
@@ -2854,7 +2856,11 @@ export const EasyChat = memo(function EasyChat({
     name: string
     detail: string
     since: number
+    /** When the first call of its turn began: a message sent since then waits for all of them. */
+    from: number
   } | null>(null)
+  /** The turn's calls without a result, in order: Claude runs them one by one, so the first is `step`. */
+  const openStepsRef = useRef(new Map<string, { name: string; detail: string }>())
   const stepRef = useRef(step)
   stepRef.current = step
   /** Foreground shell commands running now, by tool call: one can be moved to the background (answerNow). */
@@ -5133,7 +5139,9 @@ export const EasyChat = memo(function EasyChat({
               typeof (block.input as { path?: unknown })?.path === 'string'
                 ? String((block.input as { path: string }).path)
                 : null
-            setStep({ id, name, detail: toolDetail(block.input), since: Date.now() })
+            openStepsRef.current.set(id, { name, detail: toolDetail(block.input) })
+            if (openStepsRef.current.size === 1)
+              setStep({ id, name, detail: toolDetail(block.input), since: Date.now(), from: Date.now() })
             if (routingTool(name)) routingPendingRef.current.add(id)
             const card: Item = diff
               ? { kind: 'diff', diff }
@@ -5214,7 +5222,13 @@ export const EasyChat = memo(function EasyChat({
             // says whether it has finished.
             const resultFor = typeof block.tool_use_id === 'string' ? block.tool_use_id : null
             if (resultFor) shellCallsRef.current.delete(resultFor)
-            if (resultFor) setStep((st) => (st && st.id === resultFor ? null : st))
+            if (resultFor) {
+              openStepsRef.current.delete(resultFor)
+              const next = openStepsRef.current.entries().next().value
+              setStep((st) =>
+                st?.id !== resultFor ? st : next ? { id: next[0], ...next[1], since: Date.now(), from: st.from } : null
+              )
+            }
             // A Conductor routing result says whether it happened and names the agent it acted
             // on: the receipt reads both (a refused spawn created nothing, so no "Started").
             const named = agentIdOf(text)
@@ -6596,6 +6610,7 @@ export const EasyChat = memo(function EasyChat({
       takingOverRef.current = takingOver
       setThinking(takingOver)
       setGenerating(takingOver)
+      openStepsRef.current.clear()
       setStep(null)
       setRunningAgents([])
       setBgTasks([])
@@ -6686,13 +6701,14 @@ export const EasyChat = memo(function EasyChat({
       })
       if (how === 'ended') {
         if (agentIdRef.current !== id || cutIdRef.current === id) return false
+        openStepsRef.current.clear()
         setStep(null)
         setRunningAgents((prev) => prev.filter((a) => a.background))
         say(PAUSED_LINE)
         return false
       }
       takingOverRef.current = false
-      if (how === 'approval') return true
+      if (how === 'approval' || how === 'acting') return true
       if (how === 'waits') setWaitsForStep(at?.id ?? null)
       if ((how && how !== 'end-run') || !still()) return false
       await interruptNow(undefined, true, why)
@@ -6974,7 +6990,9 @@ export const EasyChat = memo(function EasyChat({
   // Stop — interrupting is a decision to take over, so held messages wait for
   // the user rather than firing into the interrupt.
   useEffect(() => {
-    if (!generating) setStep(null)
+    if (generating) return
+    openStepsRef.current.clear()
+    setStep(null)
   }, [generating])
   useEffect(() => {
     if (generating) return
@@ -8626,11 +8644,12 @@ export const EasyChat = memo(function EasyChat({
                   it.kind === 'msg' &&
                   it.msg.role === 'user' &&
                   !it.msg.system &&
-                  (it.msg.at ?? 0) > step.since
+                  (it.msg.at ?? 0) > step.from
               )
               if (!waiting.length) return null
               return (
                 <StepWaiting
+                  key={step.id}
                   step={step}
                   count={waiting.length}
                   waitingSince={Math.min(...waiting.map((it) => (it.kind === 'msg' ? it.msg.at ?? Date.now() : Date.now())))}

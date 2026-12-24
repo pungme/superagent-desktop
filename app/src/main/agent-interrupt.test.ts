@@ -166,6 +166,7 @@ const {
   setResendWithoutWindow,
   agentBus
 } = await import('./agent')
+const { noteActing } = await import('./acting-calls')
 
 const sent: [string, unknown][] = []
 const window_ = {
@@ -364,6 +365,44 @@ describe.each(['claude', 'codex', 'antigravity'] as const)('%s: an interrupt of 
     expect(await endStep(id, { why: '30s-rule', tool: 'Bash' })).toBe('end-run')
     expect(await endStep(id, { why: '30s-rule', tool: 'ask_for_key' })).toBe('approval')
     expect(state.ended).toBe(0)
+  })
+
+  const DEPLOY = { type: 'tool_use', id: 'tu-deploy', name: 'Bash', input: { command: 'npm run deploy' } }
+  const SEND = { type: 'tool_use', id: 'tu-send', name: 'mcp__cove-browser__conductor_send_to_session', input: { ticket: 149, text: 'Keep only iOS going' } }
+  const calls = (...content: unknown[]): void => state.procs[0].host.event({ type: 'assistant', message: { id: 'm1', content } })
+
+  // 2026-12-24: the window named the newest call, an order still waiting its turn; it cannot move, so the deploy was cut.
+  it('a deploy with an order behind it: the deploy is what moves, whatever call the window names', async () => {
+    const id = await working(window_)
+    calls(DEPLOY, SEND)
+    const move = state.handlers.get('agent:background-step')! as (...a: unknown[]) => Promise<boolean>
+    expect(await move({}, id, 'tu-send', '30s-rule')).toBe(true)
+    expect(state.asked).toEqual(['tu-deploy'])
+  })
+
+  it('an order to an agent under way is never cut for a message, until it has clearly hung', async () => {
+    const id = await working(window_)
+    calls(SEND)
+    for (const why of ['30s-rule', 'answer-button'] as const) expect(await endStep(id, { why, background: 1 })).toBe('acting')
+    expect(state.ended).toBe(0)
+    await vi.advanceTimersByTimeAsync(91_000)
+    expect(await endStep(id, { why: '30s-rule' })).toBe('end-run')
+  })
+
+  it('cut all the same, the Conductor is told once which order never ran and which one arrived', async () => {
+    const id = await working(null)
+    await noteActing('conductor_send_to_session', [{}, { _meta: { 'claudecode/toolUseId': 'tu-went' } }], async () => ({ content: [{ text: 'Sent to #150.' }] }))
+    calls({ ...SEND, id: 'tu-went', input: { ticket: 150, text: 'Go' } }, DEPLOY, SEND)
+    const cut = hardInterruptAgent(id, { takingOver: true, why: '30s-rule', step: 'npm run deploy' })
+    sendToAgent(id, 'QUESTION')
+    await vi.advanceTimersByTimeAsync(20_000)
+    await cut
+    const got = state.procs.slice(1).flatMap((p) => p.got).join('\n')
+    expect(got).toMatch(/was cut[^\n]*npm run deploy/)
+    expect(got).toMatch(/DID go through, do not repeat it: conductor_send_to_session #150/)
+    expect(got).toMatch(/never ran[^\n]*#149 "Keep only iOS going"[^\n]*once/)
+    expect(got.split('#149')).toHaveLength(2)
+    expect(count('QUESTION')).toBe(1)
   })
 
   it('Stop while the step is being ended wins: the process ends and nothing is delivered', async () => {

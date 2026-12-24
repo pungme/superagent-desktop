@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { execFileSync } from 'child_process'
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { refreshKeptCopy, refreshWorktree } from './warm-copy'
@@ -103,3 +103,21 @@ describe('refreshKeptCopy', () => {
     expect(await refreshKeptCopy(null)).toEqual([])
   })
 })
+
+it('the repos of one folder are brought up to date side by side: a message waits for this', async () => {
+  const set = join(tmp, 'set', '.worktrees', 'agent')
+  mkdirSync(set, { recursive: true })
+  for (const n of ['a', 'b', 'c', 'd']) {
+    const repo = join(tmp, 'set', n)
+    git(tmp, 'clone', '-q', origin, repo)
+    git(repo, 'worktree', 'add', '-q', '-b', 'agent', join(set, n))
+    // A remote that takes a second and a half to say no.
+    git(repo, 'config', 'protocol.ext.allow', 'always')
+    git(repo, 'config', 'remote.origin.url', 'ext::sleep 1.5')
+  }
+  const at = Date.now()
+  const out = await refreshKeptCopy(set)
+  expect(out).toHaveLength(4)
+  expect(Date.now() - at).toBeGreaterThan(1400)
+  expect(Date.now() - at).toBeLessThan(4500)
+}, 20_000)

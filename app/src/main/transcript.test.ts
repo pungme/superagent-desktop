@@ -139,6 +139,19 @@ describe('TranscriptProjector', () => {
     expect(summary.endsWith(' [agent:abc-123]')).toBe(true)
   })
 
+  it("a call that was cut never reads as the person's refusal, on the phone either", () => {
+    const raw =
+      "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed."
+    const said = (content: string): unknown =>
+      (new TranscriptProjector().project({
+        type: 'user',
+        message: { content: [{ type: 'tool_result', tool_use_id: 't1', content, is_error: true }] }
+      }).persist[0] as { summary?: string }).summary
+    expect(said(raw)).toBe('It was stopped before it ran.')
+    expect(said(`${raw} Correction to the text above: this call was stopped while running, not refused before it ran.`)).toBe('It was stopped while it ran.')
+    expect(said('The user declined this action in Superagent.')).toBe('The user declined this action in Superagent.')
+  })
+
   it('carries a screenshot tool_result as an image, bytes returned separately for keepThumbnails', () => {
     const p = new TranscriptProjector()
     const out = p.project({

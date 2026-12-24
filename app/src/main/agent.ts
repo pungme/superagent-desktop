@@ -1,7 +1,9 @@
 import { startWithModelRecovery, type SessionStarter } from './model-recovery'
 import { Unanswered } from './unanswered'
 import { isNudge } from '../shared/system-notice'
-import { cutStepNote, type CutWhy, type EndStep } from '../shared/queued-interrupt'
+import { ACT_STEP_MAX_MS, cutStepNote, isActingStep, type CutCall, type CutWhy, type EndStep } from '../shared/queued-interrupt'
+import { actingCall } from './acting-calls'
+import { OpenCalls } from './open-calls'
 import { ipcMain, WebContents } from 'electron'
 import { noteAttachments } from './attachment-log'
 import { broadcastToWindows } from './util'
@@ -184,6 +186,8 @@ interface AgentSession {
   fallbackPin?: FallbackPin
   /** Sent to it and not answered yet: a message that takes over carries it along. */
   unanswered: Unanswered<NextSend>
+  /** The turn's calls without a result yet, in the order they run. */
+  calls: OpenCalls
   /** Background tasks and sub-agents alive in it, as its CLI says: they end with the process. */
   background?: number
   /** `endStep` is ending its step: what is sent meanwhile waits for that, in order. */
@@ -615,6 +619,7 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
         accountId: account.id,
         provider,
         unanswered: new Unanswered(provider === 'claude'),
+        calls: new OpenCalls(),
         ...(auto && provider === 'claude' ? { auto } : {}),
         ...(runningModel ? { runningModel } : {})
       })
@@ -628,6 +633,7 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
     event(event) {
       const session = sessions.get(id)
       session?.unanswered.event(event)
+      session?.calls.event(event)
       if (session && event?.type === 'system' && event.subtype === 'background_tasks_changed')
         session.background = Array.isArray(event.tasks) ? event.tasks.length : 0
       if (event?.type === 'system' && event?.subtype === 'init') {
@@ -1981,7 +1987,7 @@ const STILL_OPEN = '[Sent before you were interrupted, not answered yet. A later
 function leaveForNextRun(
   session: AgentSession,
   takingOver: boolean,
-  cutStep?: string,
+  cutStep?: string | CutCall[],
   open = session.unanswered.take()
 ): void {
   const { chatId } = session
@@ -2191,7 +2197,9 @@ export async function backgroundStep(id: string, toolUseId: string, why: CutWhy)
   const session = sessions.get(id)
   if (!session || cutRuns.has(id)) return false
   flushHeld(id)
-  const moved = (await session.backend.backgroundStep?.(toolUseId).catch(() => false)) ?? false
+  // Claude runs the calls of one turn one by one: only the first open one runs, and only that can move.
+  const running = session.calls.running()?.id ?? toolUseId
+  const moved = (await session.backend.backgroundStep?.(running).catch(() => false)) ?? false
   agentLog('background-step', id, `chat=${session.chatId ?? '-'} why=${why} moved=${moved}`)
   return moved
 }
@@ -2200,6 +2208,19 @@ export async function backgroundStep(id: string, toolUseId: string, why: CutWhy)
 let approvalOpen: (chatId: string, tool?: string) => boolean = () => false
 export function setApprovalOpenProbe(fn: typeof approvalOpen): void {
   approvalOpen = fn
+}
+
+/** What a Conductor is told it lost: every call still open, and of an order to an agent whether it ran. */
+function cutCallsOf(session: AgentSession, step: string | undefined): string | CutCall[] | undefined {
+  // The window names a step only for a Conductor.
+  if (!step) return undefined
+  const open = session.calls.list()
+  if (!open.length) return step
+  return open.map((c) => {
+    if (!isActingStep(c.name)) return { what: c.what }
+    const ran = actingCall(c.id)
+    return { what: c.what, acting: true, began: !!ran, ...(ran?.answer !== undefined ? { answer: ran.answer } : {}) }
+  })
 }
 
 /** How long the cut turn gets to report its end before what waits goes in anyway. */
@@ -2221,11 +2242,16 @@ export async function endStep(
   const { chatId } = session
   // The person is being asked about this very step: it is not stuck, and nobody pressed anything.
   if (about.why === '30s-rule' && chatId && approvalOpen(chatId, about.tool)) return 'approval'
+  // It is acting on an agent and finishes by itself; cut, Claude would take an order that went out for refused.
+  const at = session.calls.running()
+  if (at && isActingStep(at.name) && Date.now() - at.since < ACT_STEP_MAX_MS) return 'acting'
   if (!session.background && !about.background) return 'end-run'
   if (!chatId) return 'waits'
   flushHeld(id)
   // Read now: the failed result of the cut turn counts as an answer to them.
   const open = session.unanswered.open()
+  // Before the step ends: the cut answers every open call.
+  const lost = cutCallsOf(session, about.step)
   session.handing = true
   const ended = (await session.backend.endStep?.().catch(() => false)) ?? false
   agentLog('end-step', id, `chat=${chatId} why=${about.why} ended=${ended}`)
@@ -2233,7 +2259,7 @@ export async function endStep(
   if (cutRuns.has(id) || sessions.get(id) !== session) return 'busy'
   if (ended) {
     session.unanswered.take()
-    leaveForNextRun(session, true, about.step, open)
+    leaveForNextRun(session, true, lost, open)
     for (const until = Date.now() + STEP_END_MS; session.inTurn && Date.now() < until; )
       await new Promise((r) => setTimeout(r, 50))
     if (cutRuns.has(id) || sessions.get(id) !== session) return 'busy'
@@ -2271,7 +2297,7 @@ async function cutRun(
   by: CutBy
 ): Promise<boolean> {
   const { id, chatId } = session
-  leaveForNextRun(session, !!by.takingOver, by.step)
+  leaveForNextRun(session, !!by.takingOver, cutCallsOf(session, by.step))
   dropHeld(id)
   session.killed = true // a deliberate interrupt is not a crash
   agentLog('interrupt', id, `chat=${chatId ?? '-'} why=${by.why ?? 'unspecified'}`)

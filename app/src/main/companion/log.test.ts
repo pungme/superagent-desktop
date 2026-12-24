@@ -287,6 +287,20 @@ describe('a turn that starts by itself (#133, 2026-11-30)', () => {
 })
 
 describe('clipForPhone', () => {
+  it('an older cut call reaches the phone in plain words; other failures as they are', async () => {
+    const { clipForPhone } = await import('./log')
+    const ev = (summary: string): Parameters<typeof clipForPhone>[0] => ({
+      chatId: 'c',
+      seq: 1,
+      ts: 1,
+      data: { kind: 'tool_result', toolId: 't', ok: false, summary }
+    })
+    const raw = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing"
+    expect(clipForPhone(ev(raw)).data).toMatchObject({ summary: 'It was stopped before it ran.' })
+    const other = ev('Exit code 1')
+    expect(clipForPhone(other)).toBe(other)
+  })
+
   it('keeps the first part of a huge message and says what it left out', async () => {
     const { clipForPhone } = await import('./log')
     const big = 'x'.repeat(100_000)

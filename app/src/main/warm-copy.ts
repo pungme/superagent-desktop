@@ -132,9 +132,9 @@ export async function refreshKeptCopy(
   try {
     if (!cwd || !inWorktree(cwd) || !existsSync(cwd)) return []
     const targets = isRepoSet(cwd) ? setMembers(cwd).map((m) => m.path) : [cwd]
-    const out: RefreshResult[] = []
-    for (const t of targets) out.push(await refreshWorktree(t, opts))
-    return out
+    // Side by side: the message waits for this, and one slow fetch after another took up to 43 s in a
+    // folder of many repos (2026-12-14).
+    return await Promise.all(targets.map((t) => refreshWorktree(t, opts)))
   } catch {
     return []
   }

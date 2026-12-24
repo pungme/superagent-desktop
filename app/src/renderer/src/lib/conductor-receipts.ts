@@ -7,7 +7,7 @@
  * ("[agent:<chat id>]", `agentMark` in shared/conductor.ts). Receipts are judged when the
  * transcript is rendered, so transcripts saved before this existed read right too.
  */
-import { routingTool, outcomeOfResult, isRedirectResult } from '../../../shared/routing-outcome'
+import { CUT_WHILE_RUNNING, plainWhy, routingTool, outcomeOfResult, isRedirectResult } from '../../../shared/routing-outcome'
 import { isStubBrief } from '../../../shared/held-spawn'
 
 export type ReceiptOutcome = 'pending' | 'ok' | 'failed'
@@ -29,7 +29,7 @@ export interface ReceiptCall {
 /** A call that really started a new agent (a redirected spawn was a send). */
 const isNewAgent = (s: ReceiptCall): boolean => routingTool(s.name) === 'conductor_spawn_session' && !s.redirected
 
-export { routingTool, outcomeOfResult, isRedirectResult }
+export { plainWhy, routingTool, outcomeOfResult, isRedirectResult }
 
 /** A call's outcome, with the rule for transcripts saved before outcomes were kept. */
 export function outcomeOf(c: ReceiptCall): ReceiptOutcome {
@@ -58,7 +58,8 @@ function sameTarget(tool: string, a: ReceiptCall, b: ReceiptCall): boolean {
  * - pending → nothing yet (the receipt appears once the result says it happened);
  * - failed → a quiet "Not started: why" line, hidden when the same thing then succeeded: a later
  *   success of the same tool on the same target, or the very next routing call, if it is the same
- *   tool and succeeded or is still running (a retry with a reworded brief and title).
+ *   tool and succeeded or is still running (a retry with a reworded brief and title). Also hidden when
+ *   it was cut while running: it went through as a rule, so "Not sent" would be wrong.
  */
 export function receiptVerdicts(calls: ReceiptCall[]): Map<string, ReceiptVerdict> {
   const routing = calls.flatMap((c) => {
@@ -74,7 +75,7 @@ export function receiptVerdicts(calls: ReceiptCall[]): Map<string, ReceiptVerdic
     const retried =
       later.some((r) => sameTarget(tool, c, r.c)) ||
       (!!next && next.tool === tool && next.outcome !== 'failed')
-    out.set(c.id, retried ? 'hide' : 'failed')
+    out.set(c.id, retried || plainWhy(c.why) === CUT_WHILE_RUNNING ? 'hide' : 'failed')
   })
   return out
 }
