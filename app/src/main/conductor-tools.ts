@@ -157,6 +157,7 @@ import {
   getWorkspace,
   firstUserText,
   lastChatPreview,
+  lastChatEventSeq,
   recentChatTexts,
   listChatEvents,
   tailChatEvents,
@@ -1426,15 +1427,27 @@ export async function closeIfSafe(
   return s
 }
 
-/** List-price dollars a keep-going agent used since its run started (its turn_end costs). */
+const turnCosts = new Map<string, { seq: number; rows: { ts: number; costUsd: number | null }[] }>()
+/**
+ * List-price dollars a keep-going agent used since its run started (its turn_end costs). Its history is
+ * read once and then only what came after: all of it at every check held the window ~0.5 s (2026-12-25).
+ */
 function keepRunCost(chatId: string, since: number): number | null {
-  const rows = getDb()
-    .prepare(
-      "SELECT ts, json_extract(data, '$.costUsd') AS costUsd FROM chat_events WHERE chatId = ? AND kind = 'turn_end' ORDER BY seq"
-    )
-    .all(chatId) as { ts: number; costUsd: number | null }[]
-  if (!rows.some((r) => typeof r.costUsd === 'number')) return null
-  return runCostFrom(rows, since)
+  const top = lastChatEventSeq(chatId)
+  let seen = turnCosts.get(chatId)
+  // A cleared chat starts its numbers again.
+  if (!seen || top < seen.seq) seen = { seq: 0, rows: [] }
+  if (top > seen.seq) {
+    const rows = getDb()
+      .prepare(
+        "SELECT ts, json_extract(data, '$.costUsd') AS costUsd FROM chat_events WHERE chatId = ? AND seq > ? AND kind = 'turn_end' ORDER BY seq"
+      )
+      .all(chatId, seen.seq) as { ts: number; costUsd: number | null }[]
+    seen = { seq: top, rows: [...seen.rows, ...rows] }
+    turnCosts.set(chatId, seen)
+  }
+  if (!seen.rows.some((r) => typeof r.costUsd === 'number')) return null
+  return runCostFrom(seen.rows, since)
 }
 
 /** Per project: when the instruction files were last looked at (shared/agent-notes.ts). */
