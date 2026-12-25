@@ -3,6 +3,7 @@ import {
   ipcMain,
   WebContentsView,
   type BrowserWindow,
+  type Session,
   type WebContents,
   type WebFrameMain
 } from 'electron'
@@ -10,7 +11,6 @@ import { createHash, randomUUID } from 'crypto'
 import { join } from 'path'
 import {
   agentActingNear,
-  clearSiteCache,
   closeOpenedBy,
   dropRecordedSince,
   isSealed,
@@ -20,9 +20,19 @@ import {
   unsealPane
 } from './automation'
 import { paneForOffer, paneIdOfWebContents } from './browser'
+import { chatTabs } from './chat-browser-tabs'
 import { externalBrowserForPane } from './external-browser'
 import { forgetStored, scrubJs } from './login-fill'
-import { basePaneOf, heldPages, holdHooks, type Hold } from './login-hold'
+import {
+  basePaneOf,
+  computerActing,
+  heldPages,
+  holdHooks,
+  holdPage,
+  letGo,
+  type Hold
+} from './login-hold'
+import { echoForms, holdsEcho, PAGE_TEXT_JS } from './login-echo'
 import { raiseOverlays } from './overlay-stack'
 import { setNativeRefusedRegion } from './self-guard'
 import { workspaceIdFromPane } from './util'
@@ -54,7 +64,8 @@ import {
  *    after any computer_* tool (which takes it off the screen before it runs, and
  *    refuses its place besides);
  *  - a page an agent ever touched is loaded fresh before anything is filled;
- *  - from the fill until the page is gone the chat's browser is closed to agents,
+ *  - from the fill (of a user name too) until every page filled in that chat is
+ *    gone, and what came after does not repeat the password, its browser is closed to agents,
  *    and every computer_* tool waits (login-hold.ts); what the site keeps of the
  *    password in its storage is removed, as for sign_in.
  * The password goes from the vault to the frame that holds the form and nowhere
@@ -159,7 +170,9 @@ let chosen: { paneId: string; origin: string; at: number } | null = null
 const CHOSEN_MS = 3 * 60_000
 /** A press sooner than this after the offer appeared or moved is not taken for a choice. */
 const SETTLE_MS = 350
-const COMPUTER_QUIET_MS = 30_000
+const COMPUTER_QUIET_MS = Number(
+  (process.env.COVE_USER_DATA && !app.isPackaged && process.env.COVE_E2E_AGENT_MS) || 30_000
+)
 let computerAt = 0
 
 /** When Superagent itself last loaded this pane fresh: a later agent tool makes it touched again. */
@@ -173,7 +186,7 @@ function mayOffer(c: Current): boolean {
     return false
   if (externalBrowserForPane(c.paneId)) return false
   if (filling.has(c.paneId) || agentActingNear(c.paneId) || isSealed(c.paneId)) return false
-  if (Date.now() - computerAt < COMPUTER_QUIET_MS) return false
+  if (computerActing() || Date.now() - computerAt < COMPUTER_QUIET_MS) return false
   if (!deps.vault().ready()) return false
   // Read again every time: the frame may have moved to another site since.
   const now = siteOfFrame(c.frame)
@@ -323,7 +336,15 @@ async function refreshOnce(): Promise<void> {
   if (!mayOffer(c)) return hide()
   const rows = offerRows(deps!.vault().list(), c.origin)
   // Nothing saved: only at what is surely a sign-in, and never where the person said never.
-  if (!rows.length && (!c.field.sure || deps!.vault().neverSave().includes(c.origin))) return hide()
+  if (!rows.length && (!c.field.sure || deps!.vault().neverSave().includes(c.origin))) {
+    // Nothing to say at this field: its page need not keep looking either.
+    try {
+      c.frame.send('logins:rest', c.field.doc)
+    } catch {
+      // the frame just went away
+    }
+    return clear()
+  }
   // One was just added from here: show it.
   if (rows.length && !c.saved) c.open = true
   c.saved = rows.length
@@ -489,30 +510,41 @@ function onDo(e: Electron.IpcMainEvent, raw: unknown): void {
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
 /** Leave the page's document for a new one (its scripts, timers and listeners gone). False if it stayed. */
-async function loadFresh(paneId: string, wc: WebContents): Promise<boolean> {
+async function loadFresh(paneId: string, wc: WebContents, to?: string): Promise<boolean> {
   let moved = false
   const onMove = (): void => void (moved = true)
+  const stay = (e: Electron.Event): void => e.preventDefault()
   const base = basePaneOf(paneId)
   // Sealed: no agent tool runs meanwhile, and a planted "stay on this page?" cannot hold it.
   sealPane(base)
   wc.on('did-navigate', onMove)
+  // The site's own "stay on this page?" does not hold it either.
+  wc.on('will-prevent-unload', stay)
   try {
     await closeOpenedBy(paneId)
+    if (wc.isDestroyed()) return false
     // A script an agent queued while the page was loading runs when loading stops: here, not in the new page.
     wc.stop()
     await wait(60)
-    const url = wc.getURL()
+    if (wc.isDestroyed()) return false
+    const url = to ?? wc.getURL()
     if (url.includes('#')) wc.reload()
     else void wc.loadURL(url).catch(() => {})
+    let idle = 0
     for (const until = Date.now() + 25_000; Date.now() < until && !wc.isDestroyed();) {
       await wait(100)
-      if (moved && !wc.isLoadingMainFrame()) break
+      idle = wc.isDestroyed() || wc.isLoadingMainFrame() ? 0 : idle + 1
+      // Answered with nothing (204, a download) or not at all: it will not move any more.
+      if (idle && (moved || idle > 10)) break
     }
     await closeOpenedBy(paneId)
     if (moved) freshAt.set(paneId, Date.now())
     return moved
   } finally {
-    if (!wc.isDestroyed()) wc.removeListener('did-navigate', onMove)
+    if (!wc.isDestroyed()) {
+      wc.removeListener('did-navigate', onMove)
+      wc.removeListener('will-prevent-unload', stay)
+    }
     unsealPane(base)
   }
 }
@@ -521,8 +553,7 @@ interface Target {
   frame: WebFrameMain
   doc: string
   kind: Field['kind']
-  action: string | null
-  method: string | null
+  sends: { action: string | null; method: string | null }[]
 }
 /** The frame of `origin` that shows a sign-in form now, by the same rule as the offer. */
 async function findForm(
@@ -538,14 +569,14 @@ async function findForm(
     if (
       a &&
       typeof a.doc === 'string' &&
+      Array.isArray(a.sends) &&
       (a.kind === 'user' || a.kind === 'pass' || a.kind === 'both')
     )
       return {
         frame,
         doc: a.doc,
         kind: a.kind,
-        action: typeof a.action === 'string' ? a.action : null,
-        method: typeof a.method === 'string' ? a.method : null
+        sends: a.sends as Target['sends']
       }
   }
   return null
@@ -568,20 +599,29 @@ async function pick(c: Current, loginId: string): Promise<void> {
     // (A computer_* tool may have worked in the page too: counted the same.)
     const touched = (): boolean =>
       Math.max(lastToolOf(paneId), computerAt) > (freshAt.get(paneId) ?? 0)
-    let target: Target | null = null
+    // Every button that sends this form, wherever on the page it is.
+    const wrong = (t: Target): string | null => {
+      for (const s of t.sends) {
+        const to = formTargetAllowed(s.action, s.method, t.frame.url, login.origins)
+        if (!to.ok) return `Not filled: ${to.why}.`
+      }
+      return null
+    }
+    let target = await findForm(wc, origin, c.frame)
+    // Said while the list is still at the field: after a fresh load there is none.
+    if (target && (c.note = wrong(target))) return
     if (touched()) {
-      if (!(await loadFresh(paneId, wc))) return
+      target = null
+      if (!(await loadFresh(paneId, wc))) {
+        if (cur) cur.note = 'Not filled: the page could not be loaded fresh first.'
+        return
+      }
       for (const until = Date.now() + 10_000; !target && Date.now() < until;) {
         target = await findForm(wc, origin)
         if (!target) await wait(250)
       }
-    } else target = await findForm(wc, origin, c.frame)
-    if (!target) return
-    const to = formTargetAllowed(target.action, target.method, target.frame.url, login.origins)
-    if (!to.ok) {
-      if (cur) cur.note = `Not filled: ${to.why}.`
-      return
     }
+    if (!target || wrong(target)) return
     const withPassword = target.kind !== 'user'
     // Right before it goes: still that site, still no agent, not touched meanwhile.
     const site = siteOfFrame(target.frame)
@@ -590,11 +630,13 @@ async function pick(c: Current, loginId: string): Promise<void> {
       site.origin !== origin ||
       agentActingNear(paneId) ||
       touched() ||
+      computerActing() ||
       isSealed(paneId)
     )
       return
     // Closed to agents before the password is in the page, not after.
-    if (withPassword) beginHold(paneId, wc, login, origin)
+    // For a user name alone too: the login may not be one this chat's project may use.
+    beginHold(paneId, wc, login, origin, withPassword)
     const a = await ask(target.frame, 'logins:fill', {
       doc: target.doc,
       origin,
@@ -619,18 +661,36 @@ async function pick(c: Current, loginId: string): Promise<void> {
 // --- After the fill: closed to agents until the page is gone --------------------
 
 interface HandHold extends Hold {
+  base: string
   paneId: string
   wc: WebContents
-  login: LoginRecord
+  session: Session
   origin: string
+  /** Logins whose password went into this page (none after a user name alone). */
+  given: Map<string, LoginRecord>
+  /** Everything put into its fields, by hash, to empty them by. */
+  hashes: Set<string>
   /** The person's last key or press in the page. */
   touchedAt: number
+  /** Looking whether the page that came after repeats the password; counts up to call an older look off. */
+  look: number
+  looking: Promise<void> | null
+  /** Places in the page's history that repeated it. */
+  echoes: Set<number>
+  ending: boolean
   stop: () => void
 }
 /** Left alone this long, the page is emptied and loaded fresh when an agent wants it. */
 const LEFT_MS = Number(
   (process.env.COVE_USER_DATA && !app.isPackaged && process.env.COVE_E2E_HOLD_MS) || 120_000
 )
+/** What counts as the person at work in the page: a mouse passing over it does not. */
+const AT_WORK = ['mouseDown', 'rawKeyDown', 'keyDown', 'char', 'touchStart', 'gestureTap']
+
+const sha = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex')
+const inTime = <T>(p: Promise<T>, ms: number, late: T): Promise<T> =>
+  Promise.race([p.catch(() => late), wait(ms).then(() => late)])
+const holdsOf = (base: string): HandHold[] => [...(heldPages.get(base) ?? [])] as HandHold[]
 
 /** Remove what the site kept of the password where a script can read it. */
 async function sweep(h: HandHold): Promise<void> {
@@ -638,88 +698,207 @@ async function sweep(h: HandHold): Promise<void> {
   for (const frame of h.wc.mainFrame.framesInSubtree) {
     try {
       if (frame.origin !== h.origin) continue
-      await forgetStored({ run: (js) => frame.executeJavaScript(js) }, h.login.password)
+      for (const l of h.given.values())
+        await forgetStored({ run: (js) => frame.executeJavaScript(js) }, l.password)
     } catch {
       // a frame that just went away
     }
   }
 }
 
-function beginHold(paneId: string, wc: WebContents, login: LoginRecord, origin: string): void {
+/** One hold per page: a second fill in the same page joins it, one in another tab gets its own. */
+function beginHold(
+  paneId: string,
+  wc: WebContents,
+  login: LoginRecord,
+  origin: string,
+  withPassword: boolean
+): void {
   const base = basePaneOf(paneId)
-  const old = heldPages.get(base) as HandHold | undefined
-  old?.stop()
-  const now = Date.now()
-  const onInput = (): void => void (h.touchedAt = Date.now())
-  const onGone = (): void => void endHold(h)
-  const poll = setInterval(() => void sweep(h), 500)
-  const h: HandHold = {
-    since: old?.since ?? now,
-    paneId,
-    wc,
-    login: { ...login },
-    origin,
-    touchedAt: now,
-    stop: () => {
+  let h = holdsOf(base).find((x) => x.wc === wc && x.origin === origin && !x.ending)
+  if (!h) {
+    const made: HandHold = {
+      since: Date.now(),
+      base,
+      paneId,
+      wc,
+      session: wc.session,
+      origin,
+      given: new Map(),
+      hashes: new Set(),
+      touchedAt: 0,
+      look: 0,
+      looking: null,
+      echoes: new Set(),
+      ending: false,
+      stop: () => {}
+    }
+    const onInput = (_e: unknown, input: Electron.InputEvent): void => {
+      if (AT_WORK.includes(input.type)) made.touchedAt = Date.now()
+    }
+    const birth = (): Promise<unknown> =>
+      inTime((async () => wc.mainFrame.executeJavaScript('performance.timeOrigin'))(), 2000, null)
+    let born = birth()
+    // The top page became another document: the one that was filled is gone with its frames.
+    const onMoved = (): void => {
+      born = birth()
+      const n = ++made.look
+      const looking = lookAfter(made, n).finally(() => {
+        if (made.look === n) made.looking = null
+      })
+      made.looking = looking
+    }
+    const onGone = (): void => void endHold(made)
+    // The browser's own "cannot be reached" page is another document too, but not a did-navigate.
+    const onFailed = (_e: unknown, code: number, _d: string, _u: string, main: boolean): void => {
+      if (!main || code === -3) return
+      void (async () => {
+        await wait(200)
+        if (wc.isDestroyed()) return
+        const was = await born
+        const now = await birth()
+        if (was !== null && now !== null && was !== now) onMoved()
+      })()
+    }
+    const poll = setInterval(() => void sweep(made), 500)
+    made.stop = () => {
       clearInterval(poll)
       if (wc.isDestroyed()) return
       wc.removeListener('input-event', onInput)
-      wc.removeListener('did-navigate', onGone)
+      wc.removeListener('did-navigate', onMoved)
+      wc.removeListener('did-fail-load', onFailed)
+      wc.removeListener('render-process-gone', onGone)
       wc.removeListener('destroyed', onGone)
     }
+    wc.on('input-event', onInput)
+    wc.on('did-navigate', onMoved)
+    wc.on('did-fail-load', onFailed)
+    wc.on('render-process-gone', onGone)
+    wc.once('destroyed', onGone)
+    h = made
+    holdPage(base, h)
   }
-  wc.on('input-event', onInput)
-  // The top page became another document: the one that held the password is gone with its frames.
-  wc.on('did-navigate', onGone)
-  wc.once('destroyed', onGone)
-  heldPages.set(base, h)
+  // A look still under way judged a page without this password in it.
+  h.look++
+  h.looking = null
+  h.touchedAt = Date.now()
+  h.hashes.add(sha(login.username))
+  if (withPassword) {
+    h.given.set(login.id, { ...login })
+    h.hashes.add(sha(login.password))
+  }
+}
+
+/** Some frame of the page has the password in it, plain, encoded or backwards. Not answering counts. */
+async function repeats(h: HandHold): Promise<boolean> {
+  const forms = [...h.given.values()].flatMap((l) => echoForms(l.password))
+  if (!forms.length || h.wc.isDestroyed()) return false
+  const found = await Promise.all(
+    h.wc.mainFrame.framesInSubtree.map(async (f) => {
+      const text = await inTime<unknown>(
+        (async () => f.executeJavaScript(PAGE_TEXT_JS))(),
+        3000,
+        null
+      )
+      if (typeof text === 'string') return holdsEcho(text, forms)
+      return !h.wc.isDestroyed() && !f.isDestroyed() && !f.detached
+    })
+  )
+  return found.includes(true)
+}
+
+/** The next page: let go once it has loaded and does not repeat the password; else it is held as well. */
+async function lookAfter(h: HandHold, n: number): Promise<void> {
+  const { wc } = h
+  const stale = (): boolean => h.look !== n || h.ending || wc.isDestroyed()
+  for (const until = Date.now() + 15_000; !stale() && Date.now() < until;) {
+    await wait(100)
+    if (stale() || !wc.isLoadingMainFrame()) break
+  }
+  if (stale()) return
+  const bad = await repeats(h)
+  if (stale()) return
+  if (bad) return void h.echoes.add(wc.navigationHistory.getActiveIndex())
+  await endHold(h)
 }
 
 async function endHold(h: HandHold): Promise<void> {
+  if (h.ending) return
+  h.ending = true
   h.stop()
-  const base = basePaneOf(h.paneId)
-  if (!h.wc.isDestroyed()) {
-    const { session } = h.wc
-    await wait(150)
-    await Promise.race([sweep(h), wait(3000)])
-    const cache = (): void => void clearSiteCache(h.paneId, h.login.origins)
-    cache()
-    setTimeout(cache, 4000).unref?.()
-    deps?.checkDisk(
-      {
-        storageRoots: () => (session.storagePath ? [session.storagePath] : []),
-        flushStorage: async () => session.flushStorageData()
-      },
-      h.login,
-      h.origin,
-      h.paneId
-    )
+  try {
+    if (h.given.size) {
+      if (!h.wc.isDestroyed()) {
+        await wait(150)
+        await inTime(sweep(h), 3000, undefined)
+      }
+      if (!h.wc.isDestroyed()) {
+        // Going back must not bring a page up again that repeated it.
+        const past = h.wc.navigationHistory
+        for (const i of [...h.echoes].sort((a, b) => b - a))
+          if (i !== past.getActiveIndex()) past.removeEntryAtIndex(i)
+      }
+      const origins = [...new Set([...h.given.values()].flatMap((l) => l.origins))]
+      const cache = (): void =>
+        void h.session.clearData({ dataTypes: ['cache'], origins }).catch(() => {})
+      cache()
+      setTimeout(cache, 4000).unref?.()
+      for (const login of h.given.values())
+        deps?.checkDisk(
+          {
+            storageRoots: () => (h.session.storagePath ? [h.session.storagePath] : []),
+            flushStorage: async () => h.session.flushStorageData()
+          },
+          login,
+          h.origin,
+          h.paneId
+        )
+    }
+  } catch {
+    // the page went away meanwhile
+  } finally {
+    dropRecordedSince(h.base, h.since)
+    letGo(h.base, h)
   }
-  dropRecordedSince(base, h.since)
-  // Filled again meanwhile (a second try): that hold stays.
-  if (heldPages.get(base) === h) heldPages.delete(base)
 }
 
-/** An agent wants this page: if the person left it alone, empty it, load it fresh, let go. */
+/** An agent wants this chat's browser: each page the person left alone is emptied, loaded fresh, let go. */
 const settling = new Map<string, Promise<void>>()
-async function settle(base: string): Promise<void> {
-  const h = heldPages.get(base) as HandHold | undefined
-  if (!h || Date.now() - h.touchedAt < LEFT_MS) return
+function settle(base: string): Promise<void> {
   const running = settling.get(base)
   if (running) return running
   const work = (async () => {
-    const hash = createHash('sha256').update(h.login.password, 'utf8').digest('hex')
-    if (!h.wc.isDestroyed())
-      for (const frame of h.wc.mainFrame.framesInSubtree)
-        if (frame.origin === h.origin)
-          await Promise.race([frame.executeJavaScript(scrubJs([hash])).catch(() => 0), wait(2000)])
-    // The load's own did-navigate ends the hold; a page that will not leave stays held.
-    await loadFresh(h.paneId, h.wc)
-    for (const until = Date.now() + 5000; heldPages.get(base) === h && Date.now() < until;)
-      await wait(50)
+    // One after the other: each closes the chat's browser while it loads.
+    for (const h of holdsOf(base)) await settleOne(h).catch(() => {})
   })().finally(() => settling.delete(base))
   settling.set(base, work)
   return work
+}
+
+async function settleOne(h: HandHold): Promise<void> {
+  const held = (): boolean => !!heldPages.get(h.base)?.has(h)
+  /** The next page has been looked at (or never came). */
+  const looked = async (): Promise<void> => {
+    for (const until = Date.now() + 20_000; held() && Date.now() < until; await wait(50))
+      if (!h.looking && !h.ending) return
+  }
+  await looked()
+  // A closed tab's page stays loaded for a while, hidden: nobody is coming back to it.
+  const tabs = chatTabs(h.base)
+  const closed = tabs.length > 0 && !tabs.some((t) => t.id === h.paneId)
+  if (!held() || filling.has(h.paneId)) return
+  if (!closed && Date.now() - h.touchedAt < LEFT_MS) return
+  if (!h.wc.isDestroyed())
+    for (const frame of h.wc.mainFrame.framesInSubtree)
+      if (frame.origin === h.origin)
+        await inTime(frame.executeJavaScript(scrubJs([...h.hashes])), 2000, 0)
+  // A new document ends the hold by itself, unless it repeats the password.
+  if (!closed && (await loadFresh(h.paneId, h.wc))) await looked()
+  // It would not leave (nothing came, or nobody answered), or says the password again: an empty page.
+  if (held() && !h.wc.isDestroyed() && (await loadFresh(h.paneId, h.wc, 'about:blank')))
+    await looked()
+  // A page that hangs even then goes with its process ('render-process-gone' ends the hold).
+  if (held() && !h.wc.isDestroyed()) h.wc.forcefullyCrashRenderer()
 }
 
 export function registerLoginHand(d: Deps): void {

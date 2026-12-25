@@ -78,14 +78,18 @@ interface Scan {
   otp: boolean
   captcha: boolean
   frames: boolean
-  action: string | null
-  method: string | null
+  /** Every place the form could be sent to. */
+  sends: { action: string | null; method: string | null }[]
   /** Other filled text fields in the same form. */
   extra?: number
   sig: string
 }
 
 const sha = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex')
+
+/** A form's submit buttons in page order, the one Enter presses first; form.elements has no image buttons. */
+const SUBMITS_JS = `(form) => [...form.getRootNode().querySelectorAll('button, input')]
+    .filter((b) => b.form === form && (b.type === 'submit' || b.type === 'image'))`
 
 /** Find the sign-in fields of the top document and mark them with this run's nonce. */
 export function scanJs(nonce: string): string {
@@ -128,8 +132,14 @@ export function scanJs(nonce: string): string {
   if (p) p.setAttribute('data-sa-fill', N + ':p');
   if (otp && !p) otp.setAttribute('data-sa-fill', N + ':o');
   const form = (p || otp || u) ? ((p || otp || u).form) : null;
-  // The button that will send it: its own formaction / formmethod win over the form's.
-  const btn = form ? form.querySelector('button[type=submit], input[type=submit], button:not([type])') : null;
+  // Every button that can send it, also one elsewhere on the page (form="…"): its own
+  // formaction / formmethod win over the form's.
+  const btns = form ? (${SUBMITS_JS})(form) : [];
+  const own = form ? { action: form.getAttribute('action'), method: form.getAttribute('method') || '' } : null;
+  const sends = btns.map((b) => ({
+    action: b.hasAttribute('formaction') ? b.getAttribute('formaction') : own.action,
+    method: b.hasAttribute('formmethod') ? b.getAttribute('formmethod') : own.method }));
+  if (own && !sends.length) sends.push(own);
   // Other fields someone could have filled in: a sign-in form has none (a settings,
   // transfer or "confirm to delete" page does).
   const marked = new Set([u, p, otp].filter(Boolean));
@@ -142,8 +152,7 @@ export function scanJs(nonce: string): string {
   const frames = [...document.querySelectorAll('iframe')].some((f) => { const r = f.getBoundingClientRect(); return r.width > 150 && r.height > 80; });
   return {
     user: !!u, pass: !!p, passCount: pass.length, otp: !!otp && !p, captcha, frames,
-    action: btn && btn.hasAttribute('formaction') ? btn.getAttribute('formaction') : form ? form.getAttribute('action') : null,
-    method: btn && btn.hasAttribute('formmethod') ? btn.getAttribute('formmethod') : form ? (form.getAttribute('method') || '') : null,
+    sends,
     extra,
     sig: performance.timeOrigin + '|' + location.href + '|' + [u, p, otp].map((el) => el ? (el.name || el.id || el.type) : '-').join(',')
   };
@@ -180,7 +189,7 @@ export function submitJs(nonce: string): string {
   const el = document.querySelector('[data-sa-fill^="${nonce}:p"], [data-sa-fill^="${nonce}:o"], [data-sa-fill^="${nonce}:u"]');
   const form = el && el.form;
   if (!form) return 'none';
-  const btn = form.querySelector('button[type=submit], input[type=submit], button:not([type])');
+  const btn = (${SUBMITS_JS})(form)[0];
   if (btn && !btn.disabled) { btn.click(); return 'clicked'; }
   if (form.requestSubmit) { form.requestSubmit(); return 'requested'; }
   return 'none';
@@ -392,8 +401,10 @@ export async function fillLogin(
           why: 'this form has other fields filled in, so it is not just a sign-in (a settings or confirmation page)',
           url
         }
-      const target = formTargetAllowed(s.action, s.method, url, login.origins)
-      if (!target.ok) return { ok: false, code: 'form-target', why: target.why, url }
+      for (const t of s.sends) {
+        const target = formTargetAllowed(t.action, t.method, url, login.origins)
+        if (!target.ok) return { ok: false, code: 'form-target', why: target.why, url }
+      }
       if (s.otp) {
         if (!login.totp || !deps.code)
           return {

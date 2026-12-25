@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer, webFrame } from 'electron'
 import { firefoxUserAgent, isSignInHost } from '../shared/sign-in-identity'
 import {
   deepActive,
-  formTarget,
+  formTargets,
   pathOf,
   setField,
   signInFields,
@@ -114,23 +114,35 @@ if (location.protocol === 'https:' || location.protocol === 'http:') {
   let at: HTMLInputElement | null = null
   let last = ''
   let watch: ReturnType<typeof setInterval> | null = null
+  /** The last full look at the page's fields. Between two, only where the field is and whether it is empty. */
+  let seen: { f: SignInFields; at: number } | null = null
+  const LOOK_MS = 1000
   const kindOf = (f: SignInFields | null): 'user' | 'pass' | 'both' | null =>
     !f ? null : f.pass && f.user ? 'both' : f.pass ? 'pass' : 'user'
 
-  const leave = (): void => {
-    if (!at) return
+  const rest = (): void => {
     at = null
     last = ''
+    seen = null
     if (watch) clearInterval(watch)
     watch = null
+  }
+  const leave = (): void => {
+    if (!at) return
+    rest()
     ipcRenderer.send('logins:field', null)
   }
-  const tell = (asked = false): void => {
+  /** `look`: the fields may have changed. Never on a key: a very large page takes long to look through. */
+  const tell = (look: boolean, entered = false, asked = false): void => {
     const el = at
     if (!el) return
     if (!el.isConnected || deepActive() !== el) return leave()
-    const f = signInFields(el)
-    if (!f || (el !== f.user && el !== f.pass)) return leave()
+    if (look || !seen) {
+      const f = signInFields(el, entered)
+      if (!f || (el !== f.user && el !== f.pass)) return leave()
+      seen = { f, at: performance.now() }
+    }
+    const { f } = seen
     const r = el.getBoundingClientRect()
     const say = {
       doc,
@@ -148,8 +160,9 @@ if (location.protocol === 'https:' || location.protocol === 'http:') {
     const el = t instanceof HTMLInputElement ? t : null
     if (!el || !['text', 'email', 'tel', 'password', ''].includes(el.type)) return leave()
     at = el
-    tell(asked)
-    if (at && !watch) watch = setInterval(tell, 250)
+    tell(true, true, asked)
+    if (at && !watch)
+      watch = setInterval(() => tell(!seen || performance.now() - seen.at >= LOOK_MS), 250)
   }
   document.addEventListener(
     'focusin',
@@ -169,9 +182,21 @@ if (location.protocol === 'https:' || location.protocol === 'http:') {
     },
     true
   )
-  document.addEventListener('input', (e) => e.isTrusted && tell(), true)
-  addEventListener('scroll', () => tell(), { capture: true, passive: true })
-  addEventListener('resize', () => tell())
+  document.addEventListener('input', (e) => e.isTrusted && at && tell(false), true)
+  let moved: ReturnType<typeof setTimeout> | null = null
+  const onMove = (): void => {
+    if (!at || moved) return
+    moved = setTimeout(() => {
+      moved = null
+      tell(false)
+    }, 50)
+  }
+  addEventListener('scroll', onMove, { capture: true, passive: true })
+  addEventListener('resize', onMove)
+  /** Main has nothing to offer at this field: stop looking until the person is in a field again. */
+  ipcRenderer.on('logins:rest', (_e, d: string) => {
+    if (d === doc) rest()
+  })
 
   /** Main asks where the frame with this token sits in this document. */
   ipcRenderer.on('logins:where', (_e, q: { id: string; token: string }) => {
@@ -190,19 +215,19 @@ if (location.protocol === 'https:' || location.protocol === 'http:') {
   })
   /** What is here to fill now, and where its form sends it. Reads no value. */
   ipcRenderer.on('logins:check', (_e, q: { id: string }) => {
-    const f = signInFields(at)
+    const f = signInFields(at, true)
     ipcRenderer.send('logins:answer', {
       id: q.id,
       doc,
       kind: kindOf(f),
-      ...(f ? formTarget(f) : {})
+      sends: f ? formTargets(f) : []
     })
   })
   /** The person chose a login: only in this very document, on this very origin. */
   ipcRenderer.on(
     'logins:fill',
     (_e, q: { id: string; doc: string; origin: string; username: string; password?: string }) => {
-      const f = q.doc === doc && q.origin === location.origin ? signInFields(at) : null
+      const f = q.doc === doc && q.origin === location.origin ? signInFields(at, true) : null
       let ok = !!f
       if (f?.user && q.username) ok = setField(f.user, q.username)
       if (f && q.password !== undefined) ok = !!f.pass && setField(f.pass, q.password) && ok

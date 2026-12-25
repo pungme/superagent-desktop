@@ -10,8 +10,21 @@ export const HELD_MESSAGE =
 export interface Hold {
   since: number
 }
-/** By base pane (`ws::chat`): the chat's pane and all its tabs. */
-export const heldPages = new Map<string, Hold>()
+/** One per filled page, by base pane (`ws::chat`): the chat's pane and all its tabs. Never empty sets. */
+export const heldPages = new Map<string, Set<Hold>>()
+
+export function holdPage(base: string, h: Hold): void {
+  const all = heldPages.get(base)
+  if (all) all.add(h)
+  else heldPages.set(base, new Set([h]))
+}
+
+/** This page is through; the chat stays closed while another of its pages is held. */
+export function letGo(base: string, h: Hold): void {
+  const all = heldPages.get(base)
+  all?.delete(h)
+  if (all && !all.size) heldPages.delete(base)
+}
 
 /** `ws::chat::t2` → `ws::chat`. */
 export function basePaneOf(paneId: string): string {
@@ -24,15 +37,30 @@ export function isHeld(paneId: string): boolean {
 
 /** Filled in by login-hand.ts. */
 export const holdHooks = {
-  /** End this page's hold if the person is through with it (empties and reloads it first). */
+  /** End this chat's holds the person is through with (empties and reloads those pages first). */
   settle: async (base: string): Promise<void> => void base,
-  /** A computer_* tool is about to run: take the offer off the screen. */
+  /** A computer_* tool is about to run, or just ended: the offer keeps off the screen. */
   computerUsed: (): void => {}
 }
 
-/** Before every computer_* tool: null to go ahead, else what to tell the agent. */
-export async function computerHeld(): Promise<string | null> {
-  holdHooks.computerUsed()
-  for (const base of [...heldPages.keys()]) await holdHooks.settle(base)
-  return heldPages.size ? HELD_MESSAGE : null
+let acting = 0
+/** A computer_* tool is running now, however long it takes (or waits for the person's yes). */
+export function computerActing(): boolean {
+  return acting > 0
+}
+
+/** Around every computer_* tool: runs it, or says why not when a page is held. */
+export async function asComputerTool<T>(
+  run: () => Promise<T>,
+  refused: (why: string) => T
+): Promise<T> {
+  acting++
+  try {
+    holdHooks.computerUsed()
+    await Promise.all([...heldPages.keys()].map((base) => holdHooks.settle(base)))
+    return heldPages.size ? refused(HELD_MESSAGE) : await run()
+  } finally {
+    acting--
+    holdHooks.computerUsed()
+  }
 }

@@ -35,12 +35,30 @@ export function isShown(el: HTMLInputElement): boolean {
   return true
 }
 
-function inputs(root: ParentNode, out: HTMLInputElement[] = [], depth = 0): HTMLInputElement[] {
-  out.push(...root.querySelectorAll('input'))
-  if (depth < 4)
-    for (const el of root.querySelectorAll('*'))
-      if (el.shadowRoot) inputs(el.shadowRoot, out, depth + 1)
-  return out
+/** The document's shadow roots. Finding them walks every element, so on a very large page not each time. */
+let roots: WeakRef<ShadowRoot>[] = []
+let rootsAt = -Infinity
+const ROOTS_MS = 5000
+function shadowRoots(fresh: boolean): ShadowRoot[] {
+  if (fresh || performance.now() - rootsAt > ROOTS_MS) {
+    const found: ShadowRoot[] = []
+    const walk = (root: ParentNode, depth: number): void => {
+      for (const el of root.querySelectorAll('*'))
+        if (el.shadowRoot) {
+          found.push(el.shadowRoot)
+          if (depth < 3) walk(el.shadowRoot, depth + 1)
+        }
+    }
+    walk(document, 0)
+    roots = found.map((r) => new WeakRef(r))
+    rootsAt = performance.now()
+    return found
+  }
+  return roots.map((r) => r.deref()).filter((r): r is ShadowRoot => !!r?.host.isConnected)
+}
+
+function inputs(fresh: boolean): HTMLInputElement[] {
+  return [document, ...shadowRoots(fresh)].flatMap((r) => [...r.querySelectorAll('input')])
 }
 
 const ac = (el: Element): string => (el.getAttribute('autocomplete') ?? '').toLowerCase()
@@ -52,9 +70,9 @@ const isCode = (el: HTMLInputElement): boolean =>
   ac(el).includes('one-time-code') ||
   /(^|[^a-z])(otp|totp|2fa|mfa|one.?time)([^a-z]|$)/.test(words(el))
 
-/** null: not a sign-in (nothing there, or a sign-up / change of password). */
-export function signInFields(at: HTMLInputElement | null): SignInFields | null {
-  const all = inputs(document).filter(isShown)
+/** null: not a sign-in (nothing there, or a sign-up / change of password). `fresh`: look everywhere again. */
+export function signInFields(at: HTMLInputElement | null, fresh = false): SignInFields | null {
+  const all = inputs(fresh).filter(isShown)
   const scope = at?.form ? all.filter((el) => el.form === at.form) : all
   const passwords = scope.filter((el) => el.type === 'password' && !isPay(el) && !isCode(el))
   if (passwords.length > 1 || passwords.some((el) => ac(el).includes('new-password'))) return null
@@ -79,15 +97,31 @@ export function signInFields(at: HTMLInputElement | null): SignInFields | null {
   return { user, pass, sure: !!pass || (!!user && called(user)) }
 }
 
-/** Where the form these fields are in would send them (main judges it). */
-export function formTarget(f: SignInFields): { action: string | null; method: string | null } {
+export interface Send {
+  action: string | null
+  method: string | null
+}
+/**
+ * Every place the form these fields are in could be sent to (main judges each): by any
+ * submit button that belongs to it, also one elsewhere on the page (`form="…"`), or by
+ * itself. Buttons are asked for their form, as form.elements leaves image buttons out.
+ */
+export function formTargets(f: SignInFields): Send[] {
   const form = (f.pass ?? f.user)?.form
-  if (!form) return { action: null, method: null }
-  const btn = form.querySelector('button[type=submit], input[type=submit], button:not([type])')
-  return {
-    action: btn?.getAttribute('formaction') ?? form.getAttribute('action'),
-    method: btn?.getAttribute('formmethod') ?? form.getAttribute('method')
-  }
+  if (!form) return []
+  const own = { action: form.getAttribute('action'), method: form.getAttribute('method') }
+  const buttons = [
+    ...(form.getRootNode() as Document | ShadowRoot).querySelectorAll<
+      HTMLButtonElement | HTMLInputElement
+    >('button, input')
+  ].filter((b) => b.form === form && (b.type === 'submit' || b.type === 'image'))
+  return [
+    ...buttons.map((b) => ({
+      action: b.getAttribute('formaction') ?? own.action,
+      method: b.getAttribute('formmethod') ?? own.method
+    })),
+    ...(buttons.length ? [] : [own])
+  ]
 }
 
 /** Put a value in as typing would leave it (frameworks listen for these events). */

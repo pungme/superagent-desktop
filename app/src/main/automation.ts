@@ -137,11 +137,17 @@ export function isSealed(paneId: string): boolean {
   return false
 }
 
+/** Seals on one chat can overlap (sign_in, a page loaded fresh for the person): the last one lifts it. */
+const sealDepth = new Map<string, number>()
 export function sealPane(base: string): void {
-  sealedPanes.set(base, Date.now())
+  sealDepth.set(base, (sealDepth.get(base) ?? 0) + 1)
+  if (!sealedPanes.has(base)) sealedPanes.set(base, Date.now())
 }
 
 export function unsealPane(base: string): void {
+  const left = (sealDepth.get(base) ?? 1) - 1
+  if (left > 0) return void sealDepth.set(base, left)
+  sealDepth.delete(base)
   const since = sealedPanes.get(base)
   sealedPanes.delete(base)
   if (since !== undefined) dropRecordedSince(base, since)

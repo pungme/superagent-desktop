@@ -17,7 +17,7 @@ import {
 } from './automation'
 import { paneIdOfWebContents } from './browser'
 import { registerLoginHand, siteOfFrame } from './login-hand'
-import { HELD_MESSAGE, isHeld } from './login-hold'
+import { HELD_MESSAGE, holdHooks, isHeld } from './login-hold'
 import { callerAllowed } from './peer-pid'
 import { findOnDisk } from './login-disk'
 import { requestLoginApproval } from './hooks'
@@ -309,9 +309,11 @@ export function registerLoginTools(
             ? `No saved login “${key}” for this project. These are: ${mine.map((l) => `“${l.name}”`).join(', ')}.`
             : 'No saved logins for this project. Ask the person to add one in Settings → Logins.'
         )
+      // A page the person filled and left alone is emptied and let go first.
+      if (isHeld(ctx.basePane)) await holdHooks.settle(ctx.basePane)
+      if (isHeld(ctx.basePane)) return text(HELD_MESSAGE)
       if (busy.has(ctx.basePane))
         return text('A sign-in is already running in this chat. Wait for it.')
-      if (isHeld(ctx.basePane)) return text(HELD_MESSAGE)
       busy.add(ctx.basePane)
       try {
         const pane = ctx.pane()

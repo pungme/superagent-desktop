@@ -44,12 +44,24 @@ Superagent fills the page itself and answers only "Signed in" or why not.
     renderer process (Chromium keeps two registrable domains apart by the public suffix list, so
     alice/bob.github.io fail). So idmsa.apple.com inside appstoreconnect.apple.com is allowed; another
     company's frame, or a real form inside a foreign page, is not. Sandboxed, srcdoc, data: and http never.
-  - **Agents**: hidden for 30 s after any browser tool in that chat or any `computer_*` tool, and while
-    sealed. If a tool touched the page since our last load, it is loaded fresh (popups closed) before the
+  - **Agents**: hidden for 30 s after any browser tool in that chat, while a `computer_*` tool runs and
+    for 30 s after it, and while sealed. If a tool touched the page since our last load, it is loaded fresh (popups closed) before the
     fill. Computer use may not press it (`setNativeRefusedRegion`).
-  - **The hold** (`main/login-hold.ts`): from the fill until the top page navigates, browser tools on that
-    chat, `sign_in` and every `computer_*` tool are refused, and storage keys holding the password are
-    removed. Left alone for 2 min, the page is emptied and loaded fresh when an agent asks for it.
+  - **The hold** (`main/login-hold.ts`): one per filled page, a user name alone included. While any page of
+    a chat is held (any tab), browser tools on that chat and `sign_in` are refused; while any page of any
+    chat is, every `computer_*` tool is. Storage keys holding the password are removed meanwhile. It ends
+    when the top page became another document that has loaded and does not say the password back
+    (`main/login-echo.ts`: plain, URL-encoded, JSON, base64, hex, HTML-escaped, each reversed, in every
+    frame's text, attributes and fields); a page that did is also taken out of the history. Left alone for
+    2 min (keys and presses count, mouse moves do not), or its tab closed, the page is emptied and loaded
+    fresh when an agent asks; if nothing comes (204, a download) or it says the password again: about:blank.
+  - What the hold cannot see: a site that shows the password later than its first loaded page (added by a
+    script afterwards, on a later page, in an answer to a request the agent makes), or changed some other
+    way. Tools' text still goes through `scrubForAgent` (plain and encoded forms, not reversed).
+  - **Form target**: every submit button that belongs to the form is judged, also one elsewhere on the page
+    (`form="…"`, image buttons), here and in `sign_in`; one that sends to another site and nothing is filled.
+  - **Cost**: the page's fields are looked through on focus and once a second, never on a key or a scroll;
+    where nothing can be offered main tells the frame to stop looking (`logins:rest`).
   - Not covered: sign-in popups, the person's own browser, forms in shadow DOM, 2FA codes.
 - Prompt: agents call `logins_list` then `sign_in`, never ask for a password in chat or write one to a
   file (no credentials.md); passkeys, captchas, texted codes and payment details go to browser_ask_user.
@@ -85,6 +97,6 @@ Superagent fills the page itself and answers only "Signed in" or why not.
   a sign-in while the agent hammers every tool, popup, SPA, beforeunload, DevTools, page-bound grant,
   hand sign-in offer, then a grep of userData and the app's output for every secret in every form;
   SHOTS=<dir>); real data `e2e/logins-real.spec.ts` (COVE_PERF_DATA, LOGINS_SHOTS, LOGINS_PROJECT).
-  The person's offer: `shared/login-offer.test.ts`, `main/login-hold.test.ts`, `e2e/logins-hand.spec.ts` (planted
+  The person's offer: `shared/login-offer.test.ts`, `main/login-hold.test.ts`, `main/login-echo.test.ts`, `e2e/logins-hand.spec.ts` (planted
   frames, agents against the offer and the filled page; SHOTS), `e2e/logins-hand-real.spec.ts` (data copy and
   Apple's public page, nothing filled; COVE_PERF_DATA, HAND_SHOTS).
