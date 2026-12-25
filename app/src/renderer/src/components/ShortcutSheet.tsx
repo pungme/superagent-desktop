@@ -61,7 +61,10 @@ export function ShortcutSheet({ onClose }: { onClose: () => void }): React.JSX.E
             <section key={sec.title} className="kbd-sheet-sec">
               <h3>{sec.title}</h3>
               {sec.items.map((it) => {
-                const keys = it.label === 'Show or hide the sidebar' ? [sidebarKeys] : it.keys
+                const keys =
+                  it.label === 'Show or hide the sidebar'
+                    ? [sidebarKeys]
+                    : ((!isMac && it.other) || it.keys)
                 return (
                   <div className="kbd-sheet-row" key={it.label + keys.join()}>
                     <span className="kbd-sheet-what">

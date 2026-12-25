@@ -177,3 +177,55 @@ export function collapseReceipts(
   }
   return { verdicts: out, merges }
 }
+
+/** A refused close in plain words: the reason, without what was meant for the Conductor. */
+export function refusalReason(why: string | undefined): string {
+  return (why ?? '')
+    .replace(/^\s*(?:Not closed|Not finished):\s*/i, '')
+    .replace(/^Not finished:\s*/i, '')
+    .split(/\s*(?:Next: |Ask the person exactly )/)[0]
+    .replace(/[:.\s]+$/, '')
+}
+
+/** Refused closes of one turn, told in one line: which agents, and why each. */
+export interface RefusalFold {
+  names: string[]
+  /** Said when every refusal gave the same reason. */
+  why: string
+  /** One line per agent, for the tooltip. */
+  detail: string
+}
+
+/**
+ * Two or more closes refused in one turn (between two messages of the person) fold into the FIRST one's
+ * line; the others are hidden (2026-12-25: 14 "Not closed" blocks stacked in the chat). An agent tried
+ * again counts once, with its latest reason. One refusal alone keeps its own line.
+ */
+export function foldRefusals(
+  steps: ReceiptStep[],
+  verdicts: Map<string, ReceiptVerdict>
+): { verdicts: Map<string, ReceiptVerdict>; folds: Map<string, RefusalFold> } {
+  const out = new Map(verdicts)
+  const folds = new Map<string, RefusalFold>()
+  const turns = new Map<number, ReceiptStep[]>()
+  for (const s of steps)
+    if (routingTool(s.name) === 'conductor_close_session' && verdicts.get(s.id) === 'failed')
+      turns.set(s.turn ?? 0, [...(turns.get(s.turn ?? 0) ?? []), s])
+  for (const group of turns.values()) {
+    if (group.length < 2) continue
+    const by = new Map<string, string>()
+    for (const s of group)
+      by.set(
+        s.ref?.ticket != null ? `#${s.ref.ticket}` : s.ref?.title || 'an agent',
+        refusalReason(plainWhy(s.why))
+      )
+    const reasons = new Set(by.values())
+    group.slice(1).forEach((s) => out.set(s.id, 'hide'))
+    folds.set(group[0].id, {
+      names: [...by.keys()],
+      why: reasons.size === 1 ? [...reasons][0] : '',
+      detail: [...by].map(([n, w]) => (w ? `${n}: ${w}` : n)).join('\n')
+    })
+  }
+  return { verdicts: out, folds }
+}

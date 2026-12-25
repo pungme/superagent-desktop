@@ -65,6 +65,7 @@ import { REPLAY_TOUR_EVENT } from './tour/tour-keys'
 import { ComputerPanel } from './components/ComputerPanel'
 import { StartScreen } from './components/StartScreen'
 import { CommandPalette } from './components/CommandPalette'
+import { PromptLibraryHost } from './components/PromptLibrary'
 import { ArchiveToast } from './components/ArchiveToast'
 import { PdfModal } from './components/PdfModal'
 import { setNewLoginSite } from './lib/new-login-site'
@@ -1281,6 +1282,10 @@ function App(): React.JSX.Element {
       <IntroSplash />
       {intro}
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
+      <PromptLibraryHost
+        onOpen={() => setPaletteOpen(false)}
+        onInsert={() => setSettingsOpen(false)}
+      />
       <ArchiveToast />
       <PdfModal />
       {sheetOpen && <ShortcutSheet onClose={() => setSheetOpen(false)} />}

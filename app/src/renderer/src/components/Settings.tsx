@@ -1006,7 +1006,7 @@ function KeyboardSettings({
         setNote('Hold ⌘ or ⌃ with a letter, number or punctuation key.')
         return
       }
-      const clash = clashOf(acc)
+      const clash = clashOf(acc, 'sidebar', isMac)
       if (clash?.kind === 'system') {
         setNote(`${acceleratorLabel(acc)} belongs to macOS (${clash.who}). Try another.`)
         return

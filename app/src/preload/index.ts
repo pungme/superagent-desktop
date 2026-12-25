@@ -336,6 +336,7 @@ import type { AgentProvider } from '../shared/agent-provider'
 import type { SimRow } from '../shared/sim-cleanup'
 import type { CleanupAnswer, CleanupView } from '../shared/cleanup-agent'
 import type { BigItem } from '../shared/big-items'
+import type { LibraryPrompt, PromptInput, SaveResult } from '../shared/prompt-library'
 
 /** What Settings → Simulators shows. */
 export interface SimCleanupState {
@@ -1795,6 +1796,8 @@ export interface CoveApi {
   floatPlace: (place: FloatPlace | null) => void
   /** Browser first: what the floating chat shows. */
   floatState: (state: FloatState) => void
+  /** Ask the floating chat for the words typed in its line (answers with a 'draft' action); true: they are in the box now. */
+  floatTake: (taken: boolean) => void
   /** The floating chat's view: the room it needs now. */
   floatSize: (size: FloatSize) => void
   /** The floating chat's view: something for the app's page to do. */
@@ -1808,6 +1811,15 @@ export interface CoveApi {
   onMenuFloatCommand: (cb: (cmd: FloatCommand) => void) => () => void
   /** Save for later: a phone changed a chat's list (json null: none left). */
   onSavedPromptsChanged: (cb: (p: { chatId: string; json: string | null }) => void) => () => void
+  /** The prompt library (main/prompt-library.ts): prompts kept to use again, in every project. */
+  promptLibraryList: () => Promise<LibraryPrompt[]>
+  promptLibrarySave: (input: PromptInput) => Promise<SaveResult>
+  /** Deletes them; the answer is what was deleted, for promptLibraryRestore (Undo). */
+  promptLibraryRemove: (ids: string[]) => Promise<LibraryPrompt[]>
+  promptLibraryRestore: (prompts: LibraryPrompt[]) => Promise<LibraryPrompt[]>
+  promptLibraryExamples: () => Promise<LibraryPrompt[]>
+  promptLibraryUsed: (id: string) => void
+  onPromptLibraryChanged: (cb: (list: LibraryPrompt[]) => void) => () => void
   onDotEvent: (cb: (p: { chatId: string; data: Record<string, unknown> }) => void) => () => void
   onDotDelta: (cb: (p: { chatId: string; text: string }) => void) => () => void
   onDotOpenChat: (cb: (p: { workspaceId: string; chatId: string }) => void) => () => void
@@ -2845,6 +2857,7 @@ const cove: CoveApi = {
       'menu:question',
       'menu:focus-composer',
       'menu:newest',
+      'menu:prompts',
       'menu:stop',
       'menu:shortcuts',
       ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `menu:project-${n}`)
@@ -3048,6 +3061,7 @@ const cove: CoveApi = {
   onDictationAssets: (cb) => subscribe('dictation:assets', (p) => cb(p as { progress: number })),
   floatPlace: (place) => ipcRenderer.send('float:place', place),
   floatState: (state) => ipcRenderer.send('float:state', state),
+  floatTake: (taken) => ipcRenderer.send('float:take', taken),
   floatSize: (size) => ipcRenderer.send('float:size', size),
   floatAction: (action) => ipcRenderer.send('float:action', action),
   floatHello: () => ipcRenderer.send('float:hello'),
@@ -3057,6 +3071,14 @@ const cove: CoveApi = {
   onMenuFloatCommand: (cb) => subscribe('menu:float-command', (p) => cb(p as FloatCommand)),
   onSavedPromptsChanged: (cb) =>
     subscribe('saved-prompts:changed', (p) => cb(p as { chatId: string; json: string | null })),
+  promptLibraryList: () => ipcRenderer.invoke('prompt-library:list'),
+  promptLibrarySave: (input) => ipcRenderer.invoke('prompt-library:save', input),
+  promptLibraryRemove: (ids) => ipcRenderer.invoke('prompt-library:remove', ids),
+  promptLibraryRestore: (prompts) => ipcRenderer.invoke('prompt-library:restore', prompts),
+  promptLibraryExamples: () => ipcRenderer.invoke('prompt-library:examples'),
+  promptLibraryUsed: (id) => ipcRenderer.send('prompt-library:used', id),
+  onPromptLibraryChanged: (cb) =>
+    subscribe('prompt-library:changed', (list) => cb(list as LibraryPrompt[])),
   onDotEvent: (cb) =>
     subscribe('dot:event', (p) => cb(p as { chatId: string; data: Record<string, unknown> })),
   onDotDelta: (cb) => subscribe('dot:delta', (p) => cb(p as { chatId: string; text: string })),

@@ -12,6 +12,14 @@ import type { ReviewVerdict } from './conductor-review'
 /** `unclear`: a reviewer that is finished, with no verdict kept. */
 export type ReviewOutcome = ReviewVerdict | 'unclear'
 
+/**
+ * A failed review whose place a later one took (2026-12-25, "it all says problem found"): its findings
+ * are no longer the open question, the later review's verdict is. It does not say they were fixed.
+ */
+const REPLACED = /^replaced by a newer review(?: \(.+\))?$/i
+export const replacedWhy = (by: string): string => `replaced by a newer review (${by})`
+export const isReplaced = (why: string | undefined | null): boolean => REPLACED.test((why ?? '').trim())
+
 const WHY: Record<ReviewOutcome, string> = {
   pass: 'review passed',
   'pass-with-notes': 'review passed with notes',
@@ -41,6 +49,8 @@ export function reviewWhy(why: string): string {
 
 /** "Reviewed · problems found", or null when this is not a finished review. */
 export function reviewedLabel(why: string | undefined | null): string | null {
+  // Short enough for a pill; which review it was is on the card's line and in the tooltip.
+  if (isReplaced(why)) return 'Replaced by a newer review'
   const o = reviewOutcome(why)
   return o ? LABEL[o] : null
 }
@@ -58,4 +68,29 @@ export function handsOverFindings(text: string, reviewerTicket: number | null): 
   if (!/\b(?:fail(?:s|ed|ure)?|findings?|found)\b/i.test(text)) return false
   const named = [...text.matchAll(/\breview(?:er)?\s*\(?#?(\d+)\b/gi)].map((m) => Number(m[1]))
   return !named.length || reviewerTicket == null || named.includes(reviewerTicket)
+}
+
+const AGAIN =
+  /\bthis is (?:the|a)(?: one)? re-?review\b|\bthe one re-?review\b|(?:^|[\n:.])\s*re-?review\b|\b(?:first|failed|previous) review'?s?'?s? (?:\w+ )?findings?\b|\bfindings? (?:of|from|in) the (?:first|failed|previous) review\b/i
+
+/**
+ * Does a later reviewer's brief say it looks at a failed review's points again? "This is the one re-review,
+ * after #262 returned FAIL", "All findings of review #271 are fixed". For reviews started before the
+ * Conductor wrote that down (`rereview_of`). It has to name the failed one, or be a re-review that names no
+ * other review and comes right after it. `earlier`: the reviews of the same work before this one. Unsure is
+ * no: the failed review then keeps its red card.
+ */
+export function briefRereviews(brief: string, failed: number, earlier: number[]): boolean {
+  const own = brief.split(/^HOW TO VERIFY/m)[0]
+  const n = `#${failed}\\b`
+  if (
+    new RegExp(
+      `${n}(?:'s findings?|[^.\\n#]{0,30}\\bfail(?:ed|s)?\\b)|\\bfail(?:ed)?\\b[^.\\n#]{0,12}${n}|\\b(?:findings?|points?) of (?:review(?:er)? )?${n}`,
+      'i'
+    ).test(own)
+  )
+    return true
+  if (!AGAIN.test(own)) return false
+  if (earlier.some((e) => new RegExp(`#${e}\\b`).test(own))) return new RegExp(n).test(own)
+  return failed === Math.max(...earlier)
 }

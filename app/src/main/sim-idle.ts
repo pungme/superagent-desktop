@@ -6,7 +6,8 @@
  *  - an agent's simulator is shut down once its turn has ended and it has stayed idle for
  *    SIM_TURN_IDLE_MS (a new turn cancels that), unless a pane shows it or a command still
  *    running names it (an xcodebuild test the agent left in the background);
- *  - a closed or deleted conversation's simulators go at once;
+ *  - a finished, closed or deleted conversation lets go of its simulator at once; one stays on for the
+ *    next agent, ten minutes at most and only with memory to spare (sim-warm.ts);
  *  - no more than MAX_BOOTED are booted: before booting another, the least recently used one
  *    whose agent is not working and runs no test is shut down at once. If every owner is working it boots anyway, and says so.
  *

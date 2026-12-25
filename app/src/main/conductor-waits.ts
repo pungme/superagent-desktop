@@ -12,7 +12,7 @@
  *
  * No Electron and no conductor-tools import: the store, the facts and the send are handed in.
  */
-import { execFile } from 'child_process'
+import { execGit } from './git-read'
 import {
   checkWait,
   inferWait,
@@ -181,10 +181,10 @@ export function staleWaitLines(
 const READ_ENV = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' }
 function run(cmd: string, args: string[], cwd?: string): Promise<string | null> {
   return new Promise((resolve) => {
-    execFile(
+    execGit(
       cmd,
       args,
-      { cwd, encoding: 'utf8', timeout: 8000, maxBuffer: 2 << 20, env: READ_ENV },
+      { cwd, timeout: 8000, maxBuffer: 2 << 20, env: READ_ENV },
       (err, out) => resolve(err ? null : out)
     )
   })

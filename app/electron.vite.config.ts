@@ -13,6 +13,7 @@ export default defineConfig({
           index: resolve('src/main/boot.ts'),
           app: resolve('src/main/index.ts'),
           'transcript-worker': resolve('src/main/transcript-worker.ts'),
+          'git-read-worker': resolve('src/main/git-read-worker.ts'),
           'sim-input-worker': resolve('src/main/sim-input-worker.ts')
         },
         // ws is a runtime dependency (shipped in node_modules); its optional native

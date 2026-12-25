@@ -18,6 +18,7 @@ const world = vi.hoisted(() => ({
   sharer: null as string | null,
   during: undefined as undefined | (() => Promise<void> | void),
   size: 0,
+  warm: false,
   owners: null as unknown as SimOwners
 }))
 const devices = (): {
@@ -69,6 +70,11 @@ vi.mock('./sim-cleanup', async () => {
       if (world.scanFails) throw new Error('simctl')
       return devices()
     },
+    withWarm: (udids: string[]) => udids,
+    leaveWarm: (u: string) => {
+      if (world.warm) world.owners.forgetDevice(u)
+      return world.warm
+    },
     shutDown: async (u: string) => void world.shut.push(u),
     trimSimulators: async (_w: string, t: { udid: string; chatId: string }) => {
       world.trims.push(`${t.udid} for ${t.chatId}, held by ${world.owners.ownerOf(t.udid)}`)
@@ -95,6 +101,7 @@ beforeEach(() => {
   world.sharer = null
   world.during = undefined
   world.size = 0
+  world.warm = false
   world.owners = new SimOwners()
   world.owners.claim('588', DUO)
   world.owners.claim('503', IPAD)
@@ -248,6 +255,12 @@ describe('a turn ended', () => {
     }
     await releaseAtTurnEnd('503')
     expect(world.owners.ownerOf(IPAD)).toBe('503')
+  })
+  it('one that may stay on goes to the next agent without a shutdown', async () => {
+    world.warm = true
+    expect(await releaseAtTurnEnd('503')).toEqual([IPAD])
+    expect([world.shut, world.owners.ownerOf(IPAD)]).toEqual([[], null])
+    expect((await waitForSimulator('777', ipad)).took).toBe(true)
   })
   it('leaves a small one as it is', async () => {
     await releaseAtTurnEnd('503')

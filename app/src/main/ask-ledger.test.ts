@@ -350,3 +350,37 @@ describe("the Conductor's own question that reads like an agent's closed one (20
     expect(l.viewOf(tagged).state).toBe('gone')
   })
 })
+
+describe('which agents a copy looks at', () => {
+  const at = 1_000_000
+  const ledger = (read: string[], spec: ChoiceSpec) => ({
+    l: createAskLedger({
+      load: () => ({ records: {}, links: {} }),
+      save: () => undefined,
+      workersOf: () => [
+        { chatId: 'old', ticket: 1, title: 'Closed long before', closed: true, closedAt: at - 60_000 },
+        { chatId: 'late', ticket: 2, title: 'Closed after', closed: true, closedAt: at + 1 },
+        { chatId: 'open', ticket: 3, title: 'Open', closed: false }
+      ],
+      asksIn: (id) => (id === 'main' ? [] : (read.push(id), [])),
+      openAsk: () => undefined,
+      deliver: async () => ({ ok: true }),
+      changed: () => undefined,
+      now: () => at
+    }),
+    spec
+  })
+
+  it('does not read the messages of one closed before the copy was written', () => {
+    const read: string[] = []
+    const { l, spec } = ledger(read, OWN)
+    l.viewOf({ chatId: 'main', at, spec })
+    expect(read).toEqual(['late', 'open'])
+  })
+  it('does when the copy has no time to judge by', () => {
+    const read: string[] = []
+    const { l, spec } = ledger(read, OWN)
+    l.viewOf({ chatId: 'main', at: null, spec })
+    expect(read).toContain('old')
+  })
+})

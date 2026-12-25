@@ -257,8 +257,8 @@ const FILE_OPEN_PROMPT =
 const SIMULATOR_PROMPT =
   'Superagent shows a live iOS Simulator in a pane next to this chat, and the user is ' +
   'watching THAT. Use the sim_* tools for anything simulator-related: sim_list_devices, ' +
-  'sim_boot, sim_install_and_launch and sim_open_url to set it up (sim_delete removes unused ones, sim_shutdown_all turns off ' +
-  "this conversation's and unused simulators, never a running agent's, with no dialog; Superagent also frees idle agents' simulators by itself), then drive it like a " +
+  'sim_boot, sim_install_and_launch and sim_open_url to set it up (sim_delete removes unused ones, sim_shutdown_all with all_off turns off ' +
+  "this conversation's and unused simulators, never a running agent's, with no dialog, for when the user asks for it; Superagent frees idle agents' simulators by itself), then drive it like a " +
   'device — sim_screen to SEE it (it returns the screen as an image; there is no DOM, so ' +
   'look at the picture and read coordinates off it), sim_tap and sim_swipe to touch it (in ' +
   "sim_screen's pixels), sim_type to type into a focused field, sim_press for the home/lock/" +
@@ -391,8 +391,8 @@ export const RESOURCE_PROMPT =
   'for a quiet moment yourself. They start at once unless the Mac is really busy; only one Xcode build and ' +
   'two e2e runs (one that opens windows) run at a time, and on a busy Mac a job may wait a few minutes. A wait for a ' +
   'build slot is normal: do not work around it (no wrapper scripts to dodge it; Superagent sees the processes anyway). Prefer targeted tests while you iterate and the full suite ' +
-  'once at the end, run e2e tests in their quiet mode (no windows on screen), and shut down any simulator ' +
-  'you booted when you are finished with it. Superagent keeps one iPhone, one iPad Pro and one iPhone Duo simulator ' +
+  'once at the end, run e2e tests in their quiet mode (no windows on screen), and leave a simulator ' +
+  'on when you are finished with it: Superagent hands it to the next agent or turns it off, and each new boot costs the Mac a lot. Superagent keeps one iPhone, one iPad Pro and one iPhone Duo simulator ' +
   'for all agents: use the one sim_list_devices gives you, never create another, and expect at most one booted at a time ' +
   '(a second boot waits). Superagent also stops the processes you started and your simulators once you are done, idle ' +
   'for 5 minutes or closed; a Monitor or background task you are waiting on is kept. ' +
