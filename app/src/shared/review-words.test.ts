@@ -91,7 +91,8 @@ describe('a message that hands the findings to the author (real ones)', () => {
 describe('a failed review a newer one took the place of', () => {
   const s = { status: 'idle' as const, state: 'done' as const, stateWhy: 'replaced by a newer review (#281)' }
   it('is neither red nor said to be fixed', () => {
-    expect(stateLabel(s)).toBe('Reviewed · replaced by a newer review (#281)')
+    expect(stateLabel(s)).toBe('Replaced by a newer review')
+    expect(stateTip(s)).toContain('#281')
     expect(reviewFailed(s)).toBe(false)
     expect(isReviewed(s)).toBe(true)
     expect(stateTone(s)).toBe('done rv-replaced')

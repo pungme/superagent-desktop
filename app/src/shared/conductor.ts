@@ -1339,7 +1339,7 @@ export function stateTip(
   s: Pick<ConductorSession, 'status' | 'state' | 'stateWhy' | 'sentBackTo'>,
   label = stateLabel(s)
 ): string {
-  const why = isReviewed(s) ? sentBackLine(s) : s.stateWhy
+  const why = isReviewed(s) && !isReplaced(s.stateWhy) ? sentBackLine(s) : s.stateWhy
   return [label, why].filter(Boolean).join(' — ')
 }
 

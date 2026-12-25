@@ -49,7 +49,8 @@ export function reviewWhy(why: string): string {
 
 /** "Reviewed · problems found", or null when this is not a finished review. */
 export function reviewedLabel(why: string | undefined | null): string | null {
-  if (isReplaced(why)) return `Reviewed · ${(why ?? '').trim()}`
+  // Short enough for a pill; which review it was is on the card's line and in the tooltip.
+  if (isReplaced(why)) return 'Replaced by a newer review'
   const o = reviewOutcome(why)
   return o ? LABEL[o] : null
 }

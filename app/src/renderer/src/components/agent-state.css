@@ -313,10 +313,12 @@
 /* A finished review that found problems (2026-12-23, "What do u mean done but verdict fail"): the
    review chip's red, never Done's green. The agent itself is still Done (it sits in that group). */
 :root {
+  --review-replaced: #9a9a9f;
   --review-problems: #d1453b;
   --review-problems-text: #bb3a30;
 }
 [data-theme='dark'] {
+  --review-replaced: #85858c;
   --review-problems: #e5645a;
   --review-problems-text: #f08a82;
 }
@@ -337,14 +339,14 @@
 /* A failed review a newer one took the place of: finished, neither red nor a pass's green. */
 .cr-dot.rv-replaced,
 .of-tip-step.rv-replaced i {
-  background: var(--text-tertiary);
+  background: var(--review-replaced);
 }
 .cd-pill.rv-replaced {
-  background: color-mix(in srgb, var(--text-tertiary) 16%, transparent);
+  background: color-mix(in srgb, var(--review-replaced) 16%, transparent);
   color: var(--text-secondary);
 }
 .oa-pill.done.rv-replaced {
-  --sc: var(--text-tertiary);
+  --sc: var(--review-replaced);
 }
 .cr-outcome b {
   font-weight: 500;

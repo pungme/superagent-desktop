@@ -4,6 +4,7 @@ import {
   AUTO_CLOSE_GRACE_MS,
   autoCloseDecision,
   autoCloseNote,
+  autoCloseReviewsNote,
   type AutoCloseFacts
 } from './conductor-autoclose'
 
@@ -99,4 +100,10 @@ describe('a done-done agent closes only after the person saw it, or after 24 h',
       'Closed #207 Hide account chip on agent cards (done, in beta.87). A follow-up reopens it.'
     )
   })
+})
+
+it('several reviewers closed at one look are one line', () => {
+  expect(autoCloseReviewsNote([262, 263, null])).toBe(
+    'Closed 3 finished reviews: #262, #263. A follow-up reopens them.'
+  )
 })

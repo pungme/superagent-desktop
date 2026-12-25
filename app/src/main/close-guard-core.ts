@@ -158,7 +158,7 @@ async function look(path: string, reviewer = false): Promise<Look> {
   const m = await isMerged(path)
   if (m === null) throw new CannotTell('unreadable')
   const merged =
-    m || (await contentOnMain(path)) || (reviewer && !(await hasOwnCommits(path, await basesOf(path))))
+    m || (reviewer && !(await hasOwnCommits(path, await basesOf(path)))) || (await contentOnMain(path))
   return { tracked, untracked, ignored, merged }
 }
 

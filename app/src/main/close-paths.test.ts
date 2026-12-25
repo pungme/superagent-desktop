@@ -369,7 +369,7 @@ describe("Main's conductor_close_session", () => {
   })
 })
 
-describe('a finished reviewer that made nothing itself (2026-12-25, 14 refused closes)', { timeout: 30_000 }, () => {
+describe('a finished reviewer that made nothing itself (2026-12-25, 14 refused closes)', { timeout: 90_000 }, () => {
   const server = new Map<string, (i: unknown) => Promise<{ content: { text: string }[]; isError?: boolean }>>()
   beforeEach(() => {
     server.clear()

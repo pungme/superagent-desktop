@@ -96,3 +96,10 @@ export function autoCloseNote(o: {
     .join(' ')
   return `Closed ${name || 'an agent'} (done${o.shipped ? `, ${o.shipped}` : ''}). A follow-up reopens it.`
 }
+
+/** Several finished reviewers closed at one look, in one line: "Closed 10 finished reviews: #262, #263…". */
+export function autoCloseReviewsNote(tickets: (number | null)[]): string {
+  const named = tickets.filter((t): t is number => t != null).map((t) => `#${t}`)
+  const list = named.length ? `: ${named.join(', ')}` : ''
+  return `Closed ${tickets.length} finished reviews${list}. A follow-up reopens them.`
+}

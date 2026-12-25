@@ -294,7 +294,7 @@ import {
   type WaitDeps
 } from './conductor-waits'
 import { buildCommitIn, describeWait, type WaitFacts } from '../shared/agent-wait'
-import { autoCloseDecision, autoCloseNote } from '../shared/conductor-autoclose'
+import { autoCloseDecision, autoCloseNote, autoCloseReviewsNote } from '../shared/conductor-autoclose'
 import {
   closeAskStanding,
   mainSeenCounts,
@@ -1535,6 +1535,13 @@ export async function autoCloseSweep(now = Date.now()): Promise<string[]> {
     if (!info) continue
     promoteReadyDone(w.id)
     const rowsOfProject = listSessions(db, w.id, { includeClosed: true })
+    // One quiet line in Main's chat: the window draws it as a system row (`chat:notice`, kept in its
+    // transcript), the phone gets a notice. dynamic: companion/log imports back into this module.
+    const say = (text: string): void => {
+      broadcastToWindows('chat:notice', { chatId: info.chatId, text })
+      void import('./companion/log').then(({ record }) => record(info.chatId, { kind: 'notice', text }))
+    }
+    const reviews: { ticket: number | null; line: string }[] = []
     // An agent kept open as "Not finished: unsaved work" is looked at again now and then: once its
     // work is saved or merged the note goes and it is judged like any other (it may close then).
     for (const r of rowsOfProject) {
@@ -1586,15 +1593,14 @@ export async function autoCloseSweep(now = Date.now()): Promise<string[]> {
         title: r.title,
         shipped: r.saved?.why === 'device check' ? 'on main; a device check is left for you' : ship?.words
       })
-      // One quiet line in Main's chat: the window draws it as a system row (`chat:notice`, kept in
-      // its transcript), the phone gets a notice. dynamic: companion/log imports back into this module.
-      broadcastToWindows('chat:notice', { chatId: info.chatId, text: line })
-      void import('./companion/log').then(({ record }) =>
-        record(info.chatId, { kind: 'notice', text: line })
-      )
+      if (isReviewerRow(r)) reviews.push({ ticket: r.ticket, line })
+      else say(line)
       broadcastToWindows('conductor:changed', { workspaceId: w.id })
       closed.push(r.chatId)
     }
+    // Reviewers often go together (their author landed): one line for all of them.
+    if (reviews.length === 1) say(reviews[0].line)
+    else if (reviews.length) say(autoCloseReviewsNote(reviews.map((x) => x.ticket)))
   }
   return closed
 }
