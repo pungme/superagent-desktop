@@ -130,8 +130,12 @@ of which main told it nothing. The message before it, from the phone, waited 562
 - **The quick reply** (`main/quick-reply.ts`, words in `shared/quick-reply.ts`): the live process's own `side_question` control request
   (whole conversation, about a second, the turn goes on). A compaction holds that back, so then, or after 8 s, a tool-less one-shot on
   the saved conversation is asked too. Main chats only, the person's own typed words only, never with a picture or a file (not seen
-  on the side); a reply takes its quote along. A message that began the turn costs nothing, unless that turn begins by making room:
-  then only the one-shot.
+  on the side), nor behind one the agent has not looked at (`OwedAnswer.unseenBefore`); a reply takes its quote along. A message that
+  began the turn costs nothing, unless that turn makes room before it has said anything, at its start or some steps in: then only the one-shot.
+- **It answers one message, by id**: the window's id goes to main with the send (`msgId`, `origin.localId`) and comes back on the event
+  (`superagent_quick_for`). Only that message leaves the "waits for this step" row and only that one is paid in `OwedAnswer`: an order
+  sent before it keeps its row, its Answer now, its move after 8 s and its cut after 30 s (a later quick answer once cleared them all).
+- **"Got it" survives a restart**: orders told so and not begun (`promisedOf`) are in the running snapshot and named in the restart message.
 - **Only a Claude CLI on this Mac** (`localClaude`). A conversation with Codex, Antigravity, Apple's model or a remote machine is never
   given to Claude, and nobody speaks in its name. Those also never say when they read: their line is "Sent. No answer yet" (`readUnknown`).
 - **It cannot claim anything**: the model says ANSWER, ORDER, UNSURE or NOTHING ("thanks!", nothing shown); only an answer is shown in its words, the others get fixed lines.
@@ -142,5 +146,7 @@ of which main told it nothing. The message before it, from the phone, waited 562
   turn gets no "Got it" unless that turn began with making room.
 - With no window on the chat, main moves the shell step after 8 s (`moveForPhone`).
 Measured with a real Claude: `.superagent/slow-answers-3/` (`ask.cjs`, `ask3.cjs`, `out.txt`, `out2.txt`, `cost.py`). A side question rereads the
-whole conversation from the cache (140k tokens, about $0.03 at list price on Opus 5.6).
+whole conversation from the cache. The person's Conductors hold 239k tokens on average before a message sent mid-turn (90th percentile
+356k), so one costs about $0.05 at list price on Opus 5.6 ($0.08 at 400k), and a day about 20M cached tokens, $4.30 (58M when every
+message was asked on the side; the 140k and 11M said earlier were a test conversation's size).
 Tests: `shared/turn-phase.test.ts`, `shared/quick-reply.test.ts`, `main/quick-reply.test.ts`, `main/agent-interrupt.test.ts`, `e2e/answer-mid-work.spec.ts`.
