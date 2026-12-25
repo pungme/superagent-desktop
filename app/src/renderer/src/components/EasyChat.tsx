@@ -20,7 +20,7 @@ import {
   type CutWhy
 } from '../../../shared/queued-interrupt'
 import { answersPerson, progressUpdates } from '../../../shared/progress-update'
-import { interjectionNote, sentLine } from '../../../shared/interjection'
+import { interjectionNote } from '../../../shared/interjection'
 import { isAutoAllowLine } from '../../../shared/auto-allow'
 import { cmdKey, ctrlKey } from '../lib/platform'
 import { plainToolWords } from '../../../shared/claim-check'
@@ -229,6 +229,8 @@ import { MiniBrowser } from './MiniBrowser'
 import { LoginOfferCard } from './LoginOfferCard'
 import { KeyCard, KeyUseCard } from './KeyCard'
 import type { LoginOffer } from '../../../preload'
+import type { QuickKind } from '../../../shared/quick-reply'
+import { PhaseNow, WaitingLine } from './WaitingLine'
 import { inWorktree, worktreeProject } from '../../../shared/worktree-path'
 
 interface ChatMessage {
@@ -246,6 +248,10 @@ interface ChatMessage {
   source?: 'superagent'
   /** Written by the Conductor and routed to this agent: its own quiet bubble, not the person's. */
   via?: 'conductor'
+  /** Said beside the running turn (shared/quick-reply.ts). */
+  quick?: QuickKind
+  /** Which message of theirs that was said about. */
+  quickFor?: string
   /** For a notice: the line it is drawn as (shared/quiet-turns.ts), set only for drawing. */
   noticeLine?: string
   /** Kept at the top of the conversation until unpinned. Saved with the message. */
@@ -796,14 +802,16 @@ function toolDiff(name: string, id: string, input: unknown): FileDiff | null {
  * not the whole chat. (Ticking `elapsed` on the parent re-rendered the entire
  * transcript twice a second, pinning the renderer on long turns.)
  */
-function WorkingTimer({ label }: { label: string }): React.JSX.Element | null {
+function WorkingTimer({ label, since }: { label: string; since: number | null }): React.JSX.Element | null {
   const [secs, setSecs] = useState(0)
   useEffect(() => {
-    const start = Date.now()
+    // A turn this view joined began before the view did.
+    const start = since ?? Date.now()
+    setSecs(Math.floor((Date.now() - start) / 1000))
     // A clock nobody can see does not tick (lib/sight.ts); it catches up when the window is seen.
     const t = visiblePoll(() => setSecs(Math.floor((Date.now() - start) / 1000)), 1000)
     return t
-  }, [])
+  }, [since])
   if (secs < 1) return null
   return (
     <span className="easy-elapsed">
@@ -814,7 +822,7 @@ function WorkingTimer({ label }: { label: string }): React.JSX.Element | null {
 
 /**
  * The step the agent is in, and for how long: "Running gh run watch … · 4m 12s".
- * Shown once a step has taken a few seconds, so quick ones do not flicker.
+ * Shown once a step has taken two seconds, so quick ones do not flicker.
  */
 function StepNow({
   step
@@ -827,7 +835,7 @@ function StepNow({
     return t
   }, [])
   const secs = Math.floor((now - step.since) / 1000)
-  if (secs < 5) return null
+  if (secs < 2) return null
   const { verb } = toolLabel(step.name)
   const took = secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m ${secs % 60}s`
   return (
@@ -930,20 +938,6 @@ function StepWaiting({
           {autoCut ? 'Answer now' : 'Stop and answer'}
         </button>
       )}
-    </div>
-  )
-}
-
-/** Read and not answered yet, or waiting for the CLI to make room: said as it is, never as an answer. */
-function SentLine({ line, since }: { line: string; since: number }): React.JSX.Element {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => visiblePoll(() => setNow(Date.now()), 1000), [])
-  const secs = Math.max(0, Math.floor((now - since) / 1000))
-  return (
-    <div className="easy-step-waiting" role="status" data-testid="sent-line">
-      <span>
-        {line} · {secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m ${secs % 60}s`}
-      </span>
     </div>
   )
 }
@@ -2778,10 +2772,8 @@ export const EasyChat = memo(function EasyChat({
    */
   const everStartedRef = useRef(false)
   const [generating, setGenerating] = useState(false)
-  /** When the newest model request began, whether the CLI makes room now, and the last send mid-work (SentLine). */
-  const [requestAt, setRequestAt] = useState(0)
-  const [compacting, setCompacting] = useState(false)
-  const [midSentAt, setMidSentAt] = useState<number | null>(null)
+  /** When the running turn began, if this view did not see that: main said so. */
+  const [joinedAt, setJoinedAt] = useState<number | null>(null)
   const generatingRef = useRef(false)
   generatingRef.current = generating
   const [resetKey, setResetKey] = useState(0)
@@ -3512,6 +3504,8 @@ export const EasyChat = memo(function EasyChat({
       images: { mediaType: string; data: string }[]
       replyTo?: { role: 'user' | 'assistant'; text: string }
       silent?: boolean
+      /** Its id in this chat. */
+      msgId?: string
     }[]
   >([])
   // True once a resume-based retry has already failed, so the next retry drops the
@@ -4954,6 +4948,16 @@ export const EasyChat = memo(function EasyChat({
         return
       }
 
+      // Said beside the turn: a message of its own, and no part of what the turn streams.
+      if (type === 'assistant' && event.superagent_quick) {
+        const m = event.message as { id: string; content: { text: string }[] }
+        const said: Item = {
+          kind: 'msg',
+          msg: { id: m.id, at: Date.now(), role: 'assistant', text: m.content[0].text, quick: event.superagent_quick as QuickKind, quickFor: event.superagent_quick_for as string | undefined }
+        }
+        setItems((prev) => [...prev, said])
+        return
+      }
       if (type === 'assistant') {
         const msg = event.message as Record<string, unknown>
         // Per-request usage: input + cache tokens on THIS message is the size of
@@ -5461,9 +5465,7 @@ export const EasyChat = memo(function EasyChat({
       // reuses the last turn's API time, so the result below would be taken for "never asked"
       // (the chat stayed working for good) or for an empty turn (sent /compact a second time).
       if (type === 'system' && event.subtype === 'status') {
-        // `requesting` comes with every model request, `compacting` while the CLI makes room.
-        if (event.status === 'requesting') setRequestAt(Date.now())
-        setCompacting(event.status === 'compacting')
+        // Main keeps what it does now (shared/turn-phase.ts).
         return
       }
       if (type === 'system' && (event.subtype as string) === 'compact_boundary') {
@@ -5471,8 +5473,6 @@ export const EasyChat = memo(function EasyChat({
         if (trig === 'manual') compactTurnRef.current = true
         return
       }
-      // Stopped or failed while it made room: no `status` says so.
-      if (type === 'result' && !event.parent_tool_use_id) setCompacting(false)
       if (type === 'result' && compactTurnRef.current) {
         compactTurnRef.current = false
         streamedThisTurnRef.current = false
@@ -5702,12 +5702,13 @@ export const EasyChat = memo(function EasyChat({
     images: { mediaType: string; data: string }[],
     replyTo?: { role: 'user' | 'assistant'; text: string },
     standalone?: boolean,
-    silent?: boolean
+    silent?: boolean,
+    msgId?: string
   ): void => {
     // A new turn: forget any stderr reason from a previous failed one, so a
     // fresh error is described by fresh diagnostics, not a stale line.
     lastStderrRef.current = null
-    window.cove.agentSend(id, text, images, replyTo, standalone, silent)
+    window.cove.agentSend(id, text, images, replyTo, standalone, silent, msgId)
   }
 
   // The agent's lifecycle must not be tied to this callback's identity: the effect
@@ -5795,11 +5796,41 @@ export const EasyChat = memo(function EasyChat({
           setReady(true)
           setRestarting(false)
           restartingRef.current = false
+          // Asked before anything is sent: is this a turn that runs already, and in which step?
+          const joining = window.cove.agentPhase?.(chatId)
           // Anything sent while there was no process goes out now (the first of
           // them carries the recap if this session came up without its memory).
           for (const q of pendingSendsRef.current.splice(0))
-            sendToAgent(id, q.text, q.images, q.replyTo, false, q.silent)
-          offEvent = window.cove.onAgentEvent(id, (e) => handleEventRef.current(e))
+            sendToAgent(id, q.text, q.images, q.replyTo, false, q.silent, q.msgId)
+          let turnOver = false
+          const returned = new Set<string>()
+          let joined = false
+          offEvent = window.cove.onAgentEvent(id, (e) => {
+            if (!joined && !e.parent_tool_use_id) {
+              if (e.type === 'result') turnOver = true
+              const parts = (e.message as { content?: unknown } | undefined)?.content
+              if (e.type === 'user' && Array.isArray(parts)) for (const p of parts) if (p?.tool_use_id) returned.add(p.tool_use_id)
+            }
+            handleEventRef.current(e)
+          })
+          void joining
+            ?.then((info) => {
+              joined = true
+              if (!info?.inTurn || turnOver || disposed || agentIdRef.current !== id) return
+              // What was said before this view came is not here: its end is no empty turn.
+              streamedThisTurnRef.current = true
+              setGenerating(true)
+              setJoinedAt(info.turnAt || null)
+              const calls = info.calls.filter((c) => !returned.has(c.id))
+              if (!calls.length || openStepsRef.current.size) return
+              for (const c of calls) {
+                openStepsRef.current.set(c.id, { name: c.name, detail: c.what })
+                if (c.name === 'Bash') shellCallsRef.current.set(c.id, { command: c.what, startedAt: c.since })
+              }
+              const [first] = calls
+              setStep({ id: first.id, name: first.name, detail: first.what, since: first.since, from: info.callsFrom })
+            })
+            .catch(() => undefined)
           // A prompt typed on the paired phone: show it here too, and treat the
           // turn as ours to render (generating/thinking, exactly like a local send).
           offUser = window.cove.onAgentUser?.(id, ({ id: messageId, text, imageCount, source, via }) => {
@@ -5818,8 +5849,6 @@ export const EasyChat = memo(function EasyChat({
                 }
               }
             ])
-            // Sent from the phone while it works: it gets the same "read" line as one typed here.
-            if (!source && !via && turnInFlightRef.current) setMidSentAt(Date.now())
             setGenerating(true)
             setThinking(true)
           })
@@ -5843,7 +5872,6 @@ export const EasyChat = memo(function EasyChat({
             // the stale exit simply arrived afterwards and raised it again.
             if (disposed || agentIdRef.current !== id) return
             const wasWorking = generatingRef.current
-            setCompacting(false)
             setReady(false)
             setGenerating(false)
             setThinking(false)
@@ -6195,11 +6223,34 @@ export const EasyChat = memo(function EasyChat({
       off()
     }
   }, [workspaceId, chatId])
+  // A turn this view never saw start (it was opened, or let go and opened again, while main ran it): only an
+  // agent has a published status, so a Conductor's own chat looked idle through it.
+  const [mainTurn, setMainTurn] = useState(false)
+  useEffect(() => {
+    setMainTurn(false)
+    if (generating || !visible || publishedStatus !== null) return
+    let alive = true
+    const look = (): void =>
+      void window.cove
+        .agentPhase?.(chatId)
+        .then((info) => {
+          if (!alive) return
+          setMainTurn(!!info?.inTurn)
+          setJoinedAt((info?.inTurn && info.turnAt) || null)
+        })
+        .catch(() => undefined)
+    look()
+    const off = visiblePoll(look, 2000)
+    return () => {
+      alive = false
+      off()
+    }
+  }, [generating, visible, publishedStatus, chatId])
   const localStatus = agentStatus({
     closed: false,
     approval: !!myGuardrailAsk || myKeyAsks.length > 0,
     ask: false,
-    generating,
+    generating: generating || mainTurn,
     background: bgTasks.length + bgAgents,
     subAgents: bgAgents,
     polls: bgTasks.map((t) => pollOf({ description: t.description, command: t.command })).filter((p): p is Poll => !!p)
@@ -6555,7 +6606,6 @@ export const EasyChat = memo(function EasyChat({
     // both see the stale state and race. Mark a turn in flight right now so the
     // next one this tick is correctly treated as an interjection.
     const interjecting = turnInFlightRef.current
-    if (interjecting) setMidSentAt(Date.now())
     turnInFlightRef.current = true
     const reply = opts && 'reply' in opts ? opts.reply : replyTarget
     if (!opts?.keepComposer) setReplyTarget(null)
@@ -6582,12 +6632,13 @@ export const EasyChat = memo(function EasyChat({
       } else aiTitledRef.current = true
     }
     // Show the message and clear the composer right away.
+    const msgId = `u-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
     setItems((prev) => [
       ...prev,
       {
         kind: 'msg',
         msg: {
-          id: `u-${Date.now()}-${Math.random()}`,
+          id: msgId,
           at: Date.now(),
           role: 'user',
           text: withFileNames(text, files),
@@ -6648,21 +6699,23 @@ export const EasyChat = memo(function EasyChat({
       pendingSendsRef.current.push({
         text: agentText,
         images: payload,
-        replyTo: reply ?? undefined
+        replyTo: reply ?? undefined,
+        msgId
       })
       if (agentFailed === true) retry()
       else if (suspendedRef.current) wake()
     } else if (id && back && !interjecting && !backgroundBusy) {
       pendingSwitchBackRef.current = null
-      applySwitchBack(back, { text: agentText, images: payload, replyTo: reply ?? undefined })
+      applySwitchBack(back, { text: agentText, images: payload, replyTo: reply ?? undefined, msgId })
     } else if (id) {
-      sendToAgent(id, agentText, payload, reply ?? undefined, !!opts?.keepComposer)
+      sendToAgent(id, agentText, payload, reply ?? undefined, !!opts?.keepComposer, undefined, msgId)
     } else {
       // First message of a dormant chat: this is the moment the session starts.
       pendingSendsRef.current.push({
         text: agentText,
         images: payload,
-        replyTo: reply ?? undefined
+        replyTo: reply ?? undefined,
+        msgId
       })
       wake()
     }
@@ -6679,7 +6732,7 @@ export const EasyChat = memo(function EasyChat({
    */
   const interruptNow = useCallback(
     async (
-      thenSend?: { text: string; images: { mediaType: string; data: string }[] },
+      thenSend?: { text: string; images: { mediaType: string; data: string }[]; msgId?: string },
       // Also without a message of its own: main carries along what was sent and never answered.
       takingOver = !!thenSend,
       why: CutWhy = 'stop'
@@ -6695,13 +6748,12 @@ export const EasyChat = memo(function EasyChat({
         const how = await window.cove.agentHardInterrupt?.(cutId, takingOver, thenSend, { why })
         if (!thenSend || how?.took || how?.stopped) return
         const up = agentIdRef.current
-        if (up && up !== cutId) window.cove.agentSend(up, thenSend.text, thenSend.images)
+        if (up && up !== cutId) window.cove.agentSend(up, thenSend.text, thenSend.images, undefined, undefined, undefined, thenSend.msgId)
         else pendingSendsRef.current.push(thenSend)
         return
       }
       if (!id) return
       cutIdRef.current = id
-      setCompacting(false)
       const cutStep = stepRef.current
       const cutCommand = cutStep && (shellCallsRef.current.get(cutStep.id)?.command ?? `${cutStep.name} ${cutStep.detail}`)
       shellCallsRef.current.clear()
@@ -7137,6 +7189,7 @@ export const EasyChat = memo(function EasyChat({
   // the user rather than firing into the interrupt.
   useEffect(() => {
     if (generating) return
+    setJoinedAt(null)
     openStepsRef.current.clear()
     setStep(null)
   }, [generating])
@@ -7453,14 +7506,10 @@ export const EasyChat = memo(function EasyChat({
     }
   })
 
-  // The person's newest message, still without an answer, and what is known about it (shared/interjection.ts).
-  const newest = generating ? items.findLast((it) => it.kind === 'msg' && !it.msg.system) : undefined
+  // The person's newest message, still without an answer, and what goes on meanwhile (WaitingLine).
+  const newest = generating || visiblyWorking ? items.findLast((it) => it.kind === 'msg' && !it.msg.system) : undefined
   const openSince =
     newest?.kind === 'msg' && newest.msg.role === 'user' && !newest.msg.text.startsWith('/compact') ? (newest.msg.at ?? null) : null
-  const sentNow =
-    openSince === null || (step && step.from < openSince)
-      ? null
-      : sentLine({ openSince, midWork: midSentAt !== null && openSince >= midSentAt, requestAt, compacting })
   // Keeping the view pinned to the bottom is harder with measured rows: a row's
   // real height only lands after it mounts and is measured, which grows the list
   // AFTER the normal scroll-to-bottom effect has already run its frame. Watch the
@@ -7483,8 +7532,12 @@ export const EasyChat = memo(function EasyChat({
   // "Your message waits" got a second line: that row is below the list, so nothing above sees it grow.
   useLayoutEffect(() => {
     const el = scrollRef.current
-    if (el && (waitsForStep || finishesStep || sentNow) && atBottomRef.current) el.scrollTop = el.scrollHeight
-  }, [waitsForStep, finishesStep, sentNow])
+    if (el && (waitsForStep || finishesStep) && atBottomRef.current) el.scrollTop = el.scrollHeight
+  }, [waitsForStep, finishesStep])
+  const pinWaiting = useCallback(() => {
+    const el = scrollRef.current
+    if (el && atBottomRef.current) el.scrollTop = el.scrollHeight
+  }, [])
 
   // Opening a chat (mounting it, showing it again, or its whole transcript replacing the last
   // few items drawn first) lands on the newest message on the very first painted frame: the
@@ -8325,6 +8378,7 @@ export const EasyChat = memo(function EasyChat({
       text: string
       images: { mediaType: string; data: string }[]
       replyTo?: { role: 'user' | 'assistant'; text: string }
+      msgId?: string
     }
   ): void => {
     const from = accounts.current?.name
@@ -8771,16 +8825,16 @@ export const EasyChat = memo(function EasyChat({
               <span className="easy-think-mark" aria-hidden="true">
                 <span className="easy-think-dot" />
               </span>
-              <WorkingTimer label={workingLabel} />
+              <WorkingTimer label={workingLabel} since={joinedAt} />
               {liveTokens !== null && (
                 <span className="easy-live-tokens">
                   {fmtTokens(Math.round(animatedLiveTokens ?? liveTokens))} tokens
                 </span>
               )}
-              {step && <StepNow step={step} />}
+              {step ? <StepNow step={step} /> : openSince === null && <PhaseNow chatId={chatId} />}
             </div>
           )}
-          {sentNow && openSince !== null && <SentLine line={sentNow} since={openSince} />}
+          {openSince !== null && <WaitingLine key={openSince} chatId={chatId} askedAt={openSince} stepShown={!!step} onGrow={pinWaiting} />}
           {generating && step && stuck && stuck.since === step.since && (
             <StepStuck
               stuck={stuck}
@@ -8796,9 +8850,12 @@ export const EasyChat = memo(function EasyChat({
             (() => {
               // What you said while it was inside this step: it reaches the agent
               // only when the step returns, so say so, and offer to stop it.
+              // One answered on the side waits for nothing any more; the others still do.
+              const done = new Set(items.map((it) => (it.kind === 'msg' && it.msg.quick === 'answer' ? it.msg.quickFor : undefined)))
               const waiting = items.filter(
                 (it) =>
                   it.kind === 'msg' &&
+                  !done.has(it.msg.id) &&
                   it.msg.role === 'user' &&
                   !it.msg.system &&
                   (it.msg.at ?? 0) > step.from
@@ -9596,12 +9653,13 @@ export const EasyChat = memo(function EasyChat({
                   const [images, files] = [pendingImages, pendingFiles]
                   if (text || images.length || files.length) {
                     if (text) history.record(text)
+                    const msgId = `u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
                     setItems((prev) => [
                       ...prev,
                       {
                         kind: 'msg',
                         msg: {
-                          id: `u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                          id: msgId,
                           at: Date.now(),
                           role: 'user',
                           text: withFileNames(text, files),
@@ -9615,7 +9673,8 @@ export const EasyChat = memo(function EasyChat({
                     setPendingAgents([])
                     const message = {
                       text: withFilePaths(text, files),
-                      images: images.map(({ mediaType, data }) => ({ mediaType, data }))
+                      images: images.map(({ mediaType, data }) => ({ mediaType, data })),
+                      msgId
                     }
                     const up = agentIdRef.current
                     const backgroundLive = bgTasks.length > 0 || runningAgents.some((a) => a.background)
@@ -9624,7 +9683,7 @@ export const EasyChat = memo(function EasyChat({
                       cutIdRef.current !== up &&
                       (backgroundLive || (conductorMain && step && mayCutStep(step.name)))
                     ) {
-                      window.cove.agentSend(up, message.text, message.images)
+                      window.cove.agentSend(up, message.text, message.images, undefined, undefined, undefined, msgId)
                       void answerNow('cmd-enter')
                     } else void interruptNow(message, true, 'cmd-enter')
                     return

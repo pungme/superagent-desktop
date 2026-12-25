@@ -1,7 +1,7 @@
 import { app, Menu, BrowserWindow, shell } from 'electron'
 import { sendFloatCommand } from './float-chat'
 import type { FloatCommand } from '../shared/float-chat'
-import { ALT_SIDEBAR_KEY, comboOf, sidebarKeyFrom } from '../shared/shortcuts'
+import { ALT_SIDEBAR_KEY, acceleratorOf, comboOf, sidebarKeyFrom } from '../shared/shortcuts'
 import { kvGet } from './store'
 
 /**
@@ -315,8 +315,7 @@ export function buildMenu(): void {
         },
         {
           label: 'Prompt Library…',
-          // Ctrl+P is "earlier message" in the message box, so it needs ⇧ where ⌘ is Ctrl.
-          accelerator: isMac ? 'Cmd+P' : 'Ctrl+Shift+P',
+          accelerator: acceleratorOf('prompts', isMac),
           click: () => send('menu:prompts')
         },
         { label: 'Stop Agent', accelerator: 'CmdOrCtrl+.', click: () => send('menu:stop') }

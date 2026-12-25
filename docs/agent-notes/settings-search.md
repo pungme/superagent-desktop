@@ -15,6 +15,8 @@
 - **Not there now**: a row drawn only in some states has `absent` (`at` the row that brings it back, `say`); the search
   lands there and says it. `only` leaves out what this Mac or build does not have (Superagent Control in a stable
   build, no lid, not a Mac).
+- Files: the rules `lib/settings-search.ts`, opening a result at its row `lib/setting-landing.ts`, the list of results
+  `SettingsResults.tsx`, the rows' look `setting-row.css`.
 - Search rules (`settings-search.ts`): every word must fit (title, then words, group, line, page), any order, half
   words, plurals; one wrong letter only when nothing fits as typed; filler words ("how do I turn off") are ignored.
 - While searching, `.settings-content` stays mounted, only hidden. The landing keeps the row in place while the page

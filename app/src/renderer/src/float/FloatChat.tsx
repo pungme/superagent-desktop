@@ -73,6 +73,10 @@ export function FloatChat(): React.JSX.Element {
   const logRef = useRef<HTMLDivElement>(null)
   const fullLogRef = useRef<HTMLDivElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
+  const draftRef = useRef(draft)
+  useLayoutEffect(() => {
+    draftRef.current = draft
+  }, [draft])
   const viewRef = useRef(view)
   useLayoutEffect(() => {
     viewRef.current = view
@@ -202,7 +206,9 @@ export function FloatChat(): React.JSX.Element {
   useEffect(
     () =>
       window.cove.onFloatCommand((cmd: FloatCommand) => {
-        if (cmd === 'close') close()
+        if (cmd === 'take') window.cove.floatAction({ type: 'draft', text: draftRef.current })
+        else if (cmd === 'taken') setDraft('')
+        else if (cmd === 'close') close()
         else if (cmd === 'full') viewRef.current === 'full' ? open('open') : open('full')
         else if (viewRef.current === 'mark') open('open')
         else close()
