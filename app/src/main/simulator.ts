@@ -137,14 +137,18 @@ async function simulatorWindows(udid: string | undefined): Promise<string> {
 }
 
 /**
- * The windows a hide may move: never one the user asked for. "iPhone 17" is also
- * in the title "iPhone 17 Pro", so those are left out by name. Null: none.
+ * The windows a hide may move: never one the user asked for. Hiding "iPhone 17"
+ * also matches the title "iPhone 17 Pro", so an asked-for device whose name holds
+ * the hidden one's is left out. The other way round ("iPhone 17" asked for, the Pro
+ * hidden) nothing needs leaving out. Null: none.
  */
 async function windowsToHide(udid: string | undefined): Promise<string | null> {
   const target = await simulatorWindows(udid)
   if (!windowAskedFor.size) return target
   if (target === 'windows') return null
-  const asked = (await listDevices()).filter((d) => askedForWindow(d.udid))
+  const devices = await listDevices()
+  const hiding = devices.find((d) => d.udid === udid)?.name ?? ''
+  const asked = devices.filter((d) => askedForWindow(d.udid) && d.name.includes(hiding))
   return (
     target +
     asked.map((d) => ` and name does not contain "${escapeForAppleScript(d.name)}"`).join('')
@@ -788,6 +792,7 @@ export function noteSimulatorClosed(udid: string): void {
 export function releaseSimulatorClaims(udid: string): void {
   const key = udid.toUpperCase()
   simOwners.forgetDevice(key)
+  windowAskOver(key)
   for (const [chatId, id] of [...simByChat]) {
     if (id.toUpperCase() !== key) continue
     simByChat.delete(chatId)

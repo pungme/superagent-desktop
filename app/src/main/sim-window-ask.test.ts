@@ -60,7 +60,7 @@ vi.mock('child_process', async (original) => ({
   }
 }))
 
-const { registerSimulatorIpc, keepSimulatorHidden, noteSimulatorClosed } =
+const { registerSimulatorIpc, keepSimulatorHidden, noteSimulatorClosed, releaseSimulatorClaims } =
   await import('./simulator')
 registerSimulatorIpc()
 
@@ -95,6 +95,21 @@ describe("asking for Apple's Simulator window", () => {
   it('does not move the asked-for window through a shorter name in its title', async () => {
     await call('sim:open-app', 'PRO')
     expect(await hide('PHONE')).toContain('name does not contain "iPhone 17 Pro"')
+  })
+
+  it('still hides a longer-named device when the shorter one was asked for', async () => {
+    await call('sim:open-app', 'PHONE')
+    const script = await hide('PRO')
+    expect(script).toContain('name contains "iPhone 17 Pro"')
+    expect(script).not.toContain('does not contain')
+  })
+
+  it('is over when the device is released, even before its pane is closed', async () => {
+    call('sim:note-open', 'chat-a', 'PRO')
+    await call('sim:open-app', 'PRO')
+    releaseSimulatorClaims('PRO')
+    call('sim:note-closed', 'chat-a')
+    expect(await hide('PRO')).toContain('"iPhone 17 Pro"')
   })
 
   it('is over when the pane is closed', async () => {
