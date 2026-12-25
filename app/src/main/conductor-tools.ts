@@ -6605,7 +6605,8 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       const findings = picked ? null : openFindings(s, listSessions(getDb(), ws, { includeClosed: true }))
       if (findings && !(mainId && namedInWords(mainId, s.ticket)))
         return said(openFindingsNext(nameOf(s) || s.title, nameOf(findings) || findings.title), true, s.chatId)
-      if (!picked && isReviewerRow(s) && statusOfRow(s).state === 'done' && !activeNow(s.chatId) && unsaved_ok !== true) {
+      const typedGo = unsaved_ok === true && !!mainId && askedToCloseInWords(mainId, s.ticket)
+      if (!picked && !typedGo && isReviewerRow(s) && statusOfRow(s).state === 'done' && !activeNow(s.chatId)) {
         const held = chat?.cwd && existsSync(chat.cwd) ? await heldWork(s.chatId) : null
         // A merge the Conductor asked for lands what the reviewer itself committed, as before.
         if (held && how !== 'merge') {
@@ -6663,7 +6664,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         )
       // 2026-12-09: Main never closes an agent that still holds work of its own (edits, or commits not
       // on main) on its own say. `keep` and `discard` close it only after the person's own "Close it".
-      const personsGo = picked || (unsaved_ok === true && !!mainId && askedToCloseInWords(mainId, s.ticket))
+      const personsGo = picked || typedGo
       if (how === 'discard' && !personsGo)
         return said(
           `Not closed: discard throws the work away, so it needs the person's own "Close it" first.`,

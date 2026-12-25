@@ -423,8 +423,12 @@ describe('a finished reviewer that made nothing itself (2026-12-25, 14 refused c
 
   it('unsaved edits: it is told itself, the person is not asked', async () => {
     const id = reviewer('own-edits', edits)
-    const out = await close(id)
-    expect(out.content[0].text).toMatch(/was told to save or discard/)
+    // `unsaved_ok` without a word from the person changes nothing.
+    for (const extra of [{}, { how: 'keep', unsaved_ok: true, person_quote: 'Close anyway' }]) {
+      const out = await close(id, extra)
+      expect(out.content[0].text).toMatch(/was told to save or discard/)
+      expect(out.content[0].text).not.toMatch(/ask block/)
+    }
     await new Promise((r) => setTimeout(r, 50))
     expect(h.sent.map((s) => s.chatId)).toEqual([id])
     expect(closed(id)).toBe(false)

@@ -1,5 +1,5 @@
 import { test, expect, _electron as electron, type Page } from '@playwright/test'
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,7 +9,10 @@ import { join } from 'node:path'
  * stores (COVE_PERF_DATA) with supercut's open reviewers, each in a made-up copy on its author's commits,
  * which a made-up main has squashed and moved past (what the real folders look like). They all go without a
  * word from anybody. OWN=279,281 gives those reviewers a commit of their own, EDITS=278 an unsaved edit:
- * they stay. EXPECT_OPEN is how many are left (the build before the fix: all of them). Pictures of the
+ * they stay. AUTHOR_OPEN=275,268 opens those authors again, their work not landed: a failed review of theirs
+ * stays red unless a re-review took its place. TAP=1 then asks "#278 is still being edited. Close the old
+ * review #279?" in Main, clicks Close anyway and calls the app's own close tool for both: only #279 goes.
+ * EXPECT_OPEN is how many are left (the build before the fix: all of them). Pictures of the
  * list, the narrow list and the chat's refusal line, light and dark, in CLOSE_SHOTS. Every agent CLI is a
  * stand-in and every folder a scratch one.
  */
@@ -20,11 +23,40 @@ const PROJECT = process.env.REVIEW_PROJECT ?? 'supercut'
 const list = (v?: string): number[] => (v ?? '').split(',').filter(Boolean).map(Number)
 const OWN = list(process.env.OWN)
 const EDITS = list(process.env.EDITS)
+const AUTHOR_OPEN = list(process.env.AUTHOR_OPEN)
 
 test.skip(!DATA || !OUT, 'set COVE_PERF_DATA and CLOSE_SHOTS')
 
 const git = (cwd: string, ...a: string[]): string =>
   execFileSync('git', ['-C', cwd, '-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { encoding: 'utf8' })
+
+/** Says nothing to anybody, except the one question TAP asks for in Main. */
+const ASK = {
+  question: '#278 is still being edited. Close the old review #279?',
+  multiple: false,
+  options: [{ label: 'Keep it open' }, { label: 'Close anyway', hint: 'Its folder and branch stay for now' }]
+}
+const CLAUDE = `#!${process.execPath}
+if (process.argv[2] === '--version') { console.log('2.1.314 (Claude Code)'); process.exit(0) }
+if (!process.argv.includes('stream-json')) process.exit(0)
+const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n')
+let buf = ''
+process.stdin.on('data', (c) => {
+  buf += c
+  let nl
+  while ((nl = buf.indexOf('\\n')) >= 0) {
+    const line = buf.slice(0, nl); buf = buf.slice(nl + 1)
+    let m; try { m = JSON.parse(line) } catch { continue }
+    if (m.type !== 'user') continue
+    const text = JSON.stringify(m.message.content)
+    if (!text.includes('old reviews next') && !text.includes('Close anyway')) process.exit(0)
+    out({ type: 'system', subtype: 'init', session_id: 's-main', model: 'claude-opus-5-5', tools: [] })
+    const say = text.includes('Close anyway') ? 'On it.' : ${JSON.stringify('One review is left over.\n\n```ask\n' + JSON.stringify(ASK) + '\n```')}
+    out({ type: 'assistant', message: { id: 'a' + Math.random(), role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: say }] } })
+    out({ type: 'result', subtype: 'success', is_error: false, result: 'done' })
+  }
+})
+`
 
 test('finished reviewers close by themselves', async () => {
   test.setTimeout(480_000)
@@ -35,7 +67,7 @@ test('finished reviewers close by themselves', async () => {
   writeFileSync(join(home, '.claude.json'), '{}')
   for (const f of ['claude', 'codex', 'agy']) {
     const p = join(home, '.local', 'bin', f)
-    writeFileSync(p, '#!/bin/sh\n[ "$1" = --version ] && echo "2.1.314 (Claude Code)"\nexit 0\n')
+    writeFileSync(p, f === 'claude' ? CLAUDE : '#!/bin/sh\nexit 0\n')
     chmodSync(p, 0o755)
   }
   for (const f of ['cove.db', 'transcripts.sqlite']) execFileSync('cp', ['-c', join(DATA!, f), join(data, f)])
@@ -66,6 +98,8 @@ test('finished reviewers close by themselves', async () => {
      update workspaces set path='${proj}';
      delete from conductor_watches; delete from routines; delete from queued_sends;`
   )
+  for (const t of AUTHOR_OPEN)
+    sql(`update chats set conductorClosedAt = null where ticketNumber = ${t} and workspaceId = (select id from workspaces where name = '${PROJECT}')`)
   for (const [id, t] of rows) {
     const wt = join(proj, '.worktrees', `wt-${t}`)
     git(proj, 'worktree', 'add', '-q', '-b', `review-${t}`, wt, 'author')
@@ -83,6 +117,7 @@ test('finished reviewers close by themselves', async () => {
       COVE_E2E_QUIET: '1',
       COVE_NO_GIT_FETCH: '1',
       COVE_USER_DATA: data,
+      COVE_E2E_MCP_URL_FILE: join(tmp, 'mcp-url.txt'),
       COVE_E2E_CLAUDE_BIN: join(home, '.local', 'bin', 'claude'),
       COVE_E2E_AGY_BIN: join(home, '.local', 'bin', 'agy'),
       HOME: home,
@@ -169,6 +204,46 @@ test('finished reviewers close by themselves', async () => {
     await size(900, 800)
     await page.waitForTimeout(600)
     await shots('narrow')
+
+    if (process.env.TAP) {
+      await size(1440, 900)
+      const main = (await page.evaluate((w) => window.cove.conductorGet(w), ws))!.chatId
+      const tool = async (n: number): Promise<string> => {
+        const res = await fetch(`${readFileSync(join(tmp, 'mcp-url.txt'), 'utf8').trim()}?ws=${ws}&chat=${main}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'tools/call',
+            params: {
+              name: 'conductor_close_session',
+              arguments: { ticket: n, how: 'keep', unsaved_ok: true, person_quote: 'Close anyway' }
+            }
+          })
+        })
+        const t = await res.text()
+        const line = t.startsWith('{') ? t : t.split('\n').find((l) => l.startsWith('data: '))!.slice(6)
+        return JSON.parse(line).result.content[0].text
+      }
+      const input = page.locator('textarea.easy-input:visible').first()
+      await input.fill('What about the old reviews next?')
+      await input.press('Enter')
+      const button = page.getByRole('button', { name: /Close anyway/ }).last()
+      await expect(page.getByText(ASK.question).last()).toBeVisible({ timeout: 60_000 })
+      await shots('question')
+      await button.click()
+      await page.waitForTimeout(4_000)
+      const said = { 278: await tool(278), 281: await tool(281), 279: await tool(279) }
+      console.log('TOOL', JSON.stringify(said, null, 1))
+      expect(said[278]).toMatch(/^Not closed: .*Do not ask the person/)
+      expect(said[281]).toMatch(/^Not closed: .*found problems/)
+      expect(said[279]).toMatch(/^Closed/)
+      expect(git(join(proj, '.worktrees', 'wt-278'), 'status', '--porcelain')).toContain('a.txt')
+      expect(git(proj, 'log', '-1', '--format=%s', 'review-279').trim()).toBe('its own')
+      await page.waitForTimeout(3_000)
+      await shots('tapped')
+    }
   } finally {
     await app.close().catch(() => undefined)
     execFileSync('rm', ['-rf', tmp])
