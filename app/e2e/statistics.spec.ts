@@ -80,14 +80,15 @@ test('Statistics is a section of Settings, in light and dark', async () => {
 test('searching Settings finds Statistics', async () => {
   await openSettings()
   await window.fill('.settings-search', 'tokens')
-  await expect(window.locator('.settings-nav-item')).toHaveText(['Statistics'])
+  // The settings themselves are listed now (settings-search.spec.ts); Statistics comes first.
+  await expect(window.locator('.settings-result').first()).toContainText('Statistics')
   await shot('search-tokens.png')
   await window.press('.settings-search', 'Enter')
   await expect(window.locator('.settings-section-head h2')).toHaveText('Statistics')
   await window.fill('.settings-search', 'zzzz')
   await expect(window.locator('.settings-search-none')).toBeVisible()
   await window.fill('.settings-search', '')
-  await expect(window.locator('.settings-nav-item')).toHaveCount(10)
+  await expect(window.locator('.settings-nav-item')).toHaveCount(12)
   await window.click('.settings-done')
 })
 

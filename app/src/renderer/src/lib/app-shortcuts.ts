@@ -147,9 +147,11 @@ export async function goToQuestion(): Promise<void> {
   }
 }
 
-/** ⌘F: the agents' search in the Conductor; anywhere else the palette, which searches the chats. */
+/** ⌘F: the search in Settings; the agents' search in the Conductor; anywhere else the palette, which searches the chats. */
 export function find(openPalette: () => void): void {
-  const search = [...document.querySelectorAll<HTMLInputElement>('.cd-search')].find(shown)
+  const search = [
+    ...document.querySelectorAll<HTMLInputElement>('.settings-search, .cd-search')
+  ].find(shown)
   if (search) {
     search.focus()
     search.select()

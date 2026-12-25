@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { settingMark } from '../lib/settings-index'
 import { useStore } from '../state'
 import { SectionView } from './SectionView'
 import { PROVIDER_PRODUCT } from '../../../shared/agent-provider'
@@ -198,7 +199,7 @@ export function SkillsPanel({
           ))}
         </div>
         <div className="skills-footer">
-          <div className="skills-add" ref={menuRef}>
+          <div className="skills-add" ref={menuRef} {...settingMark('skills.add')}>
             <button
               className="skills-action"
               onClick={() => setMenuOpen((o) => !o)}
@@ -227,7 +228,11 @@ export function SkillsPanel({
               </div>
             )}
           </div>
-          <button className="skills-action" onClick={saveAsSkill}>
+          <button
+            className="skills-action"
+            onClick={saveAsSkill}
+            {...settingMark('skills.save-session')}
+          >
             + Save last session as a skill
           </button>
         </div>

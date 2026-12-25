@@ -1,0 +1,235 @@
+/* A setting's icon (SettingRow.tsx), the search's results (SettingsResults.tsx) and the moment a
+   found row is marked (lib/setting-landing.ts). */
+
+/* The icon has a column of its own beside the title, so every title and line in a page keeps one
+   left edge, also where the control goes under the words. */
+.settings-label:has(> .setting-icon) {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  column-gap: 12px;
+  row-gap: 2px;
+}
+.settings-label:has(> .setting-icon) > * {
+  grid-column: 2;
+}
+.settings-label > .setting-icon {
+  grid-column: 1;
+  grid-row: 1;
+  /* On the title's first line, and never taller than it: a row keeps the height it has without it. */
+  align-self: start;
+  margin-bottom: -2px;
+}
+.setting-icon {
+  flex: none;
+  color: var(--text-secondary);
+}
+
+/* The page column is wider by the icon's column, so the words break where they did. */
+.settings-section-head,
+.settings-section {
+  max-width: 648px;
+}
+.settings-content.mid .settings-section-head,
+.settings-content.mid .settings-section {
+  max-width: 748px;
+}
+
+/* --- Search ------------------------------------------------------------ */
+/* The box's own clear button, in the text's grey rather than the system's blue. */
+.settings-search::-webkit-search-cancel-button {
+  filter: grayscale(1);
+  opacity: 0.6;
+}
+.settings-content.searching {
+  display: none;
+}
+.settings-content[data-landing] {
+  pointer-events: none;
+}
+.settings-results {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: 28px 32px 48px;
+  container: settings-results / inline-size;
+}
+.settings-results-col {
+  max-width: 648px;
+  margin: 0 auto;
+}
+.settings-results-count {
+  margin: 0 2px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+.settings-results-list {
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-panel);
+}
+.settings-result {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  cursor: pointer;
+  scroll-margin: 28px;
+}
+.settings-result[aria-selected='true'] {
+  background: var(--active, var(--hover));
+}
+.settings-result > svg {
+  flex: none;
+  color: var(--text-secondary);
+  opacity: 1;
+}
+.settings-result-words {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.settings-result-words strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+.settings-result-desc {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.settings-result mark {
+  background: color-mix(in srgb, var(--accent, #3b82f6) 16%, transparent);
+  color: var(--text-primary);
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent, #3b82f6) 16%, transparent);
+}
+.settings-result-place {
+  flex: none;
+  max-width: 40%;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  text-align: right;
+}
+.settings-results .settings-search-none {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 44px 20px;
+  text-align: center;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.settings-search-none strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+@container settings-results (max-width: 520px) {
+  .settings-result {
+    flex-wrap: wrap;
+    row-gap: 1px;
+  }
+  .settings-result-words {
+    flex-basis: calc(100% - 28px);
+  }
+  .settings-result-place {
+    max-width: none;
+    margin-left: 28px;
+    text-align: left;
+  }
+}
+
+/* The relay's address goes under its words when the page is narrow, as the colour swatches do. */
+@container settings-content (max-width: 660px) {
+  .settings-row > .accent-swatches {
+    margin-left: 28px;
+  }
+  .settings-row:has(> .phone-relay-edit) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+}
+
+/* So does a choice of two or three words: beside it the title itself broke in two. */
+@container settings-content (max-width: 520px) {
+  .settings-row:has(> .mode-switch) {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+  .settings-row > .mode-switch {
+    margin-left: 28px;
+  }
+}
+
+/* A narrow Settings: the list on the left is icons only, so the box moves up beside the title. */
+.settings-page {
+  position: relative;
+}
+@container settings-page (max-width: 640px) {
+  .settings-nav .settings-search {
+    position: absolute;
+    top: 12px;
+    left: 96px;
+    right: 92px;
+    margin: 0;
+  }
+  .settings-results {
+    padding: 22px 20px 40px;
+  }
+}
+
+/* --- The row a result opened ------------------------------------------- */
+[data-setting]:focus {
+  outline: none;
+}
+[data-found] {
+  animation: setting-found 2.2s ease-out;
+}
+.settings-group-label[data-found],
+.phone-subhead[data-found] {
+  border-radius: 5px;
+  animation-name: setting-found-label;
+}
+@keyframes setting-found {
+  0%,
+  55% {
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent, #3b82f6) 50%, transparent);
+    background-color: color-mix(in srgb, var(--accent, #3b82f6) 5%, var(--bg-panel));
+  }
+}
+@keyframes setting-found-label {
+  0%,
+  55% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent, #3b82f6) 14%, transparent);
+    background-color: color-mix(in srgb, var(--accent, #3b82f6) 14%, transparent);
+    color: var(--text-primary);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-found] {
+    animation-timing-function: step-end;
+  }
+}
+.settings-label .setting-absent,
+.settings-section-head .setting-absent {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.45;
+  font-weight: 600;
+  color: var(--text-primary);
+}

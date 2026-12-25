@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { settingMark } from '../lib/settings-index'
 import type { MailConnectionStatus } from '../../../shared/mail'
 
 export function MailConnection(): React.JSX.Element {
@@ -35,7 +36,7 @@ export function MailConnection(): React.JSX.Element {
     }
   }
   return (
-    <div className="mail-connection">
+    <div className="mail-connection" {...settingMark('connections.mail')}>
       <div className="mail-connection-heading">
         <span className="mail-connection-icon" aria-hidden="true">
           ✉

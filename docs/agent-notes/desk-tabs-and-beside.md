@@ -14,6 +14,11 @@ then "or no its more like its add more to the split view?".
   of the settling. Lit with an outline (`.toolbar-btn.on.beside`). Files beside = the tree on the left plus any
   file it opens. Opening one beside widens the desk to 760px when it can; a desk under 640px (Main's view
   column) puts it below the tab instead (`.desk.beside-below`).
+- **The look** (2026-12-25, "it should be clear to the user which one is currently selected"; main.css
+  `.toolbar-btn[data-tab]`): only the open pane's button has a box (18% of the accent, bolder glyph); the others are
+  bare glyphs, hover is a faint box. Beside = an outline and a full-strength glyph. Never give the unselected ones a
+  fill again: at 5% against 7% nobody could tell. Files is lit for the tree or a file in the viewer.
+  `e2e/desk-tabs-look-real.spec.ts` (COVE_PERF_DATA, LOOK_SHOTS) measures it in every state, light and dark.
 - The right-click menu is the app's own (`components/ContextMenu.tsx`); `lib/local-menu.ts` `showLocalMenu`
   shows one built in the window (no main round trip).
 - Tests: `lib/desk-tabs.test.ts`, `e2e/desk-tabs-real.spec.ts` (COVE_PERF_DATA), `e2e/desk-beside.spec.ts`

@@ -34,7 +34,7 @@ const MINUTES = Number(process.env.RCPU_MINUTES || 20)
 const WINDOW_S = Number(process.env.RCPU_WINDOW_S || 30)
 const OUT = process.env.RCPU_OUT
 /** Really on screen, so the window paints: a quiet run's window is never shown and skips style,
- *  layout and paint for frames nobody sees. Nearly transparent, click-through and on top (an
+ *  layout and paint for frames nobody sees. Fully transparent, click-through and on top (an
  *  occluded window stops painting too), so it does not get in the way of whoever uses the Mac. */
 const VISIBLE = process.env.RCPU_VISIBLE === '1'
 
