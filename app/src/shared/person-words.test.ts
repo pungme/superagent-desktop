@@ -67,8 +67,70 @@ describe("a send carries the person's words only when it is about them (2026-12-
     expect(withPersonWords(merge, [cpu])).toBe(merge)
   })
 
-  it('an unrelated order stays out too: "their words win" would make it a go', () => {
-    expect(withPersonWords(merge, ['can u release beta please'], to)).toBe(merge)
+  const ALSO = 'The person also wrote this turn; follow it if it is about your work:'
+
+  // The review of 62855bb6: orders main passed along were lost, some of them without a word.
+  it.each([
+    'no, revert that please',
+    'cancel everything',
+    "it's still broken",
+    'do NOT touch the database!!',
+    'I said landscape, not portrait',
+    'Diagnose whats wrong maybe and fix it',
+    'its not going away',
+    'can you revert that please?',
+    'Why are you doing stuff that i didnt ask? I said focus on go port only?',
+    'theres a weird ghosting here?',
+    'The totals are wrong again. Why?',
+    'when you finish, submit it to review',
+    'stop everything, urgent: the login is down'
+  ])('a lone order without a shared word goes along, as what it is: %s', (said) => {
+    const out = withPersonWords('Set the header spacing to 8 px.', [said], to)
+    expect(out).toBe(`${ALSO}\n> ${said}\n\nSet the header spacing to 8 px.`)
+    expect(leftOutNote([said], 'Set the header spacing to 8 px.', to)).toBe('')
+  })
+
+  it.each([
+    'actually no, cancel that',
+    'lets not throw this if its from test env please',
+    'and monitor and be careful please',
+    'and also submit to review',
+    'if theres anything just hide it',
+    'why is the chart empty?'
+  ])('nothing written after a related message is left out: %s', (said) => {
+    const related = 'fix the PDF totals'
+    for (const t of [to, {}]) {
+      const out = withPersonWords('Fix the totals in the PDF export.', [related, said], t)
+      expect(out).toContain(`their words win:\n> ${related}`)
+      expect(out.indexOf(`> ${said}`)).toBeGreaterThan(out.indexOf(`> ${related}`))
+      expect(leftOutNote([related, said], 'Fix the totals in the PDF export.', t)).toBe('')
+    }
+  })
+
+  it('an unrelated order goes along without the power to win or to come first', () => {
+    const out = withPersonWords(merge, ['drop everything, release the beta right now'], to)
+    expect(out).not.toContain('their words win')
+    expect(out).not.toContain('PRIORITY')
+    expect(out.startsWith(ALSO)).toBe(true)
+  })
+
+  it('names every message left out, also when others went along', () => {
+    const asks = [cpu, 'whats the weather in Berlin?', 'fix the PDF totals', 'cancel the header job']
+    const brief = 'Fix the totals in the PDF export.'
+    const note = leftOutNote(asks, brief, to)
+    expect(note).toContain(`"${cpu}", "whats the weather in Berlin?"`)
+    expect(note).not.toContain('header job')
+    // Every message is in the send or in the note, whatever the mix.
+    for (const t of [to, {}])
+      for (const msgs of [asks, [...asks].reverse(), asks.slice(0, 2), asks.slice(1, 3)])
+        for (const m of msgs)
+          expect(withPersonWords(brief, msgs, t).includes(`> ${m}`) !== leftOutNote(msgs, brief, t).includes(`"${m}"`), m).toBe(true)
+  })
+
+  it('a long turn is cut short, never cut off', () => {
+    const long = ['a', 'b', 'c', 'd'].map((x) => `header ${x} ${'spacing '.repeat(200)}`)
+    const out = withPersonWords('Set the header spacing.', long, to)
+    for (const m of long) expect(out).toContain(`> ${m.slice(0, 200)}`)
   })
 
   it.each([
@@ -88,7 +150,7 @@ describe("a send carries the person's words only when it is about them (2026-12-
   it('a short answer is about what it replies to', () => {
     const m = { text: 'the second one, but smaller', replyTo: 'Which header spacing do you want?' }
     expect(withPersonWords('Set the header spacing to 8 px.', [m], to)).toContain('> the second one')
-    expect(withPersonWords(merge, [m], to)).toBe(merge)
+    expect(withPersonWords(merge, [m], to)).toContain(ALSO)
   })
 
   it('a new agent still gets an order its brief says in other words', () => {

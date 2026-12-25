@@ -7,6 +7,7 @@ vi.mock('electron', () => ({
 }))
 
 import { branchSlug, branchSlugFromMessage } from './files'
+import { ALSO_WROTE } from '../shared/person-words'
 
 // A branch is named from the first thing you say to a chat, and people say
 // sentences. "can u fix this please and deploy" became a branch called exactly
@@ -21,6 +22,9 @@ describe('branchSlugFromMessage', () => {
         `[Superagent, for you only (the person does not see this): check it.]\n\nPRIORITY CHANGE from the person: "now". Do this first.\n\n${brief}`
       )
     ).toBe('sync-conflict-fix-two')
+    expect(branchSlugFromMessage(brief.replace('\n\nSync', `\n\n${ALSO_WROTE}\n> be careful please\n\nSync`))).toBe(
+      'sync-conflict-fix-two'
+    )
     expect(branchSlugFromMessage('ROLE: builder. Fix the header wrap on phones')).toBe(
       'fix-header-wrap-phones'
     )

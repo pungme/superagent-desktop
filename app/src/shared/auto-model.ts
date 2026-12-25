@@ -61,6 +61,7 @@ function taskOnly(text: string): string {
   return text
     // The person's last message, quoted above a brief that says what to do about it.
     .replace(/The person's own words \(verbatim\)\.[^\n]*\n(?:>[^\n]*\n?)*/g, ' ')
+    .replace(/The person also wrote this turn;[^\n]*\n(?:>[^\n]*\n?)*/g, ' ')
     .replace(/^[>\s]*\(\/loop,[^\n]*$/gm, ' ')
     .replace(/^\s*ROLE: \w+[^\n]*$/gm, ' ')
     .replace(/\[[^\]\n]*(?:attached|Superagent)[^\]\n]*\]/g, ' ')

@@ -5314,7 +5314,8 @@ export function guardDelegation(
   // (2026-12-10: briefs Main wrote had softened, reordered or widened what the person said). A
   // release carries how its success is read, and the person's saved decisions on the topic ride
   // along, so the agent re-reads them instead of acting on its own reading.
-  // Only words that are about this send: with an unrelated question on top the agent left its work for it.
+  // Words that are not about this send never come as an order: with an unrelated question on top the
+  // agent left its work for it (sortPersonWords).
   let out = text
   let leftOut = ''
   try {
@@ -5326,7 +5327,7 @@ export function guardDelegation(
     if (isReleaseWork(`${text}\n${words}`)) hidden.push(ACCEPTANCE_BRIEF)
     const ws = conductorOfMain(getDb(), mainChatId)?.workspaceId
     if (ws) {
-      const d = decisionsOnTopic(recall(getDb(), ws, { limit: 500 }), leftOut ? text : `${text}\n${words}`)
+      const d = decisionsOnTopic(recall(getDb(), ws, { limit: 500 }), [text, ...pickPersonWords(pending, text, to)].join('\n'))
       if (d) hidden.push(d)
     }
   } catch {
@@ -7969,6 +7970,7 @@ import {
   isReleaseWork,
   leftOutNote,
   overlapNote,
+  pickPersonWords,
   overlappingDecisions,
   withPersonWords
 } from '../shared/person-words'

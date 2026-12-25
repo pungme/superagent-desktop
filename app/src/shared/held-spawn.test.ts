@@ -9,6 +9,7 @@ import {
   type HeldAgent
 } from './held-spawn'
 import { withRole } from './conductor-roles'
+import { ALSO_WROTE } from './person-words'
 
 const [spawn166, spawn167] = moff.calls
 const brief = spawn166.route!.text
@@ -91,7 +92,7 @@ describe('a different job is a different agent (2026-12-25: #661 swallowed four)
 
   it("the same words of the person on top do not make two jobs one, nor hide that it is the same job", () => {
     const words = "The person's own words (verbatim). If this brief and their words differ, their words win:\n> Can we do something with this thread?\n> Like improv things by 10x please, and tell me what you did when you are finished with all of it\n\n"
-    const withWords = { ...held, brief: words + held.brief }
+    const withWords = { ...held, brief: `${words}${ALSO_WROTE}\n> and be careful please\n\n${held.brief}` }
     expect(matchHeld({ title: 'Other', task: `${words}${withRole('builder', 'Speed up the tests.')}` }, [withWords])).toBeNull()
     expect(matchHeld({ title: 'Other', task: held.brief }, [withWords])).toMatchObject({ kind: 'held', stub: false })
   })

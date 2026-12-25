@@ -10,6 +10,8 @@ import { matchMemory, matchWords, type MemoryRow } from './conductor-state-block
 
 const MAX_EACH = 1200
 const MAX_ALL = 2400
+/** What each further message still gets once MAX_ALL is used up. */
+const MAX_LATE = 300
 
 const norm = (s: string): string => s.toLowerCase().replace(/\s+/g, ' ').trim()
 
@@ -69,8 +71,22 @@ export function isAbout(message: string, brief: string): 'yes' | 'no' | 'open' {
   return shared.length >= 2 || (shared.length > 0 && shared.length === mine.length) ? 'yes' : 'no'
 }
 
-const isQuestion = (m: string): boolean =>
-  /\?\s*$/.test(m) || /^\s*(?:what|why|how|who|which|where|when|is|are|was|were|does|did)\b/i.test(m)
+const ASKS =
+  /^(?:(?:and|but|so|ok|hey|wait)[\s,]+)*(?:whats?|why|how|hows|who|whos|which|where|wheres|when|is|are|was|were|does|did|do|has|have|any|status)\b/i
+/**
+ * Only asks, orders nothing: every sentence of it opens as a question and ends in a question mark
+ * ("I said focus on the go port only?" does not), and none is a request in that form ("can you revert
+ * that?"). Anything unclear is not one: a question passed along costs the agent a glance, an order
+ * left out is lost.
+ */
+const isQuestion = (m: string): boolean => {
+  const parts = m.match(/[^.?!\n]+[.?!]*/g)?.map((s) => s.trim()).filter((s) => /[\p{L}\p{N}]/u.test(s)) ?? []
+  return (
+    parts.length > 0 &&
+    parts.every((s) => ASKS.test(s) && /\?[?!]*$/.test(s)) &&
+    !/\b(?:can|could|would|will|won't|can't|why don't|why not)\s+(?:you|u|we|it|this|that)\b|\b(?:please|pls|plz)\b|\b(?:don't|do not|must|should|instead)\b/i.test(m)
+  )
+}
 
 export interface PersonWord {
   text: string
@@ -83,28 +99,51 @@ export interface SendTo {
   agent?: string
 }
 
+export interface SortedWords {
+  /** About this send: quoted on top, and they win over the brief. */
+  own: string[]
+  /** Looks to be about something else, but it may be an order for this agent: passed along as just that. */
+  also: string[]
+  /** Not passed along; Main is told each one. */
+  out: string[]
+}
+
 /**
- * Which of the person's pending messages this brief serves: those about it. None is: the latest, as
- * long as it names no other topic. A new agent also gets the latest one that asks for work (the brief
- * may say it in other words); an agent that has work gets nothing that is not about the send, because
- * the words come with "their words win". Bare acknowledgements are never quoted. Oldest first.
+ * What the person wrote this turn, sorted for one send. The words cannot always tell what an order is
+ * about ("no, revert that please", "do NOT touch the database!!"), so on a follow-up only a question
+ * that is not about the send stays out. A new agent gets its own job's words, not those of the jobs
+ * named before it; when none match (the brief may say it in other words) it gets the latest order.
+ * What was written after a message about this send may take it back ("actually no, cancel that") and is
+ * never left out. Bare acknowledgements count for nothing. Oldest first.
  */
-export function pickPersonWords(messages: (string | PersonWord)[], brief: string, to: SendTo = {}): string[] {
-  const real = messages
-    .map((m) => (typeof m === 'string' ? { text: m } : m))
-    .map((m) => ({ ...m, text: m.text.trim() }))
-    .filter((m) => m.text && !BARE.test(m.text))
-  if (!real.length) return []
+export function sortPersonWords(messages: (string | PersonWord)[], brief: string, to: SendTo = {}): SortedWords {
   const about = `${brief}\n${to.agent ?? ''}`
-  const judged = real.map((m) => {
-    const a = isAbout(m.text, about)
-    return { m, a: a !== 'yes' && m.replyTo && isAbout(m.replyTo, about) === 'yes' ? 'yes' : a }
+  const all = messages
+    .map((m) => (typeof m === 'string' ? { text: m } : m))
+    .map((m) => ({ text: m.text.trim(), replyTo: m.replyTo }))
+    .filter((m) => m.text && !BARE.test(m.text))
+    .map((m) => {
+      const a = isAbout(m.text, about)
+      return { text: m.text, a: a !== 'yes' && m.replyTo && isAbout(m.replyTo, about) === 'yes' ? 'yes' : a }
+    })
+  const first = all.findIndex((x) => x.a === 'yes')
+  // Nothing names another topic: all of it is about the one thing they are talking about.
+  const noTopic = all.every((x) => x.a === 'open')
+  const latestOrder = all.map((x) => !isQuestion(x.text)).lastIndexOf(true)
+  const res: SortedWords = { own: [], also: [], out: [] }
+  all.forEach((x, i) => {
+    const after = first >= 0 && i > first
+    if (x.a === 'yes' || noTopic || (after && x.a === 'open')) res.own.push(x.text)
+    else if (after) res.also.push(x.text)
+    else if (to.agent !== undefined) (x.a === 'no' && isQuestion(x.text) ? res.out : res.also).push(x.text)
+    else (first < 0 && i === latestOrder ? res.own : res.out).push(x.text)
   })
-  const related = judged.filter((x) => x.a === 'yes')
-  if (related.length) return related.map((x) => x.m.text)
-  const last = judged[judged.length - 1].m.text
-  if (judged.every((x) => x.a === 'open')) return [last]
-  return to.agent !== undefined || isQuestion(last) ? [] : [last]
+  return res
+}
+
+/** The messages that are about this send (`sortPersonWords`). */
+export function pickPersonWords(messages: (string | PersonWord)[], brief: string, to: SendTo = {}): string[] {
+  return sortPersonWords(messages, brief, to).own
 }
 
 /**
@@ -122,8 +161,8 @@ export function priorityChange(words: string): string | null {
 }
 
 /** One message's words, trimmed to a block quote. */
-function quoted(m: string): string {
-  const t = m.length > MAX_EACH ? `${m.slice(0, MAX_EACH)}…` : m
+function quoted(m: string, max: number): string {
+  const t = m.length > max ? `${m.slice(0, max)}…` : m
   return t
     .split('\n')
     .map((l) => `> ${l}`)
@@ -136,33 +175,41 @@ function quoted(m: string): string {
  * (quoted whole), or when they wrote nothing this turn (a notice, a heartbeat).
  */
 export function withPersonWords(brief: string, personMessages: (string | PersonWord)[], to: SendTo = {}): string {
-  const picked = pickPersonWords(personMessages, brief, to)
-  if (!picked.length) return brief
+  const { own, also } = sortPersonWords(personMessages, brief, to)
   const have = norm(brief)
-  const fresh = picked.filter((m) => m.length < 12 || !have.includes(norm(m).slice(0, 200)))
-  if (!fresh.length) return withPriority(brief, picked)
+  const fresh = (ms: string[]): string[] => ms.filter((m) => m.length < 12 || !have.includes(norm(m).slice(0, 200)))
   let used = 0
-  const blocks: string[] = []
-  for (const m of fresh) {
-    if (used >= MAX_ALL) break
-    blocks.push(quoted(m))
-    used += Math.min(m.length, MAX_EACH)
-  }
-  const head =
-    "The person's own words (verbatim). If this brief and their words differ, their words win:\n" +
-    blocks.join('\n')
-  return withPriority(`${head}\n\n${brief}`, picked)
+  // Past the budget a message is cut short, never left out.
+  const block = (ms: string[]): string =>
+    ms
+      .map((m) => {
+        const max = used >= MAX_ALL ? MAX_LATE : MAX_EACH
+        used += Math.min(m.length, max)
+        return quoted(m, max)
+      })
+      .join('\n')
+  const top: string[] = []
+  const mine = fresh(own)
+  const others = fresh(also)
+  if (mine.length)
+    top.push(
+      `The person's own words (verbatim). If this brief and their words differ, their words win:\n${block(mine)}`
+    )
+  if (others.length) top.push(`${ALSO_WROTE}\n${block(others)}`)
+  return withPriority([...top, brief].join('\n\n'), own)
 }
 
-/** For Main, when its send went without the person's words: how to pass them on if that was wrong. */
+/** Over messages that may be meant for another agent: no "their words win", no priority. */
+export const ALSO_WROTE = 'The person also wrote this turn; follow it if it is about your work:'
+
+/** For Main: every message of the person that did not go along with a send, so it can pass one on. */
 export function leftOutNote(personMessages: (string | PersonWord)[], brief: string, to: SendTo): string {
-  if (pickPersonWords(personMessages, brief, to).length) return ''
-  const last = personMessages
-    .map((m) => (typeof m === 'string' ? m : m.text).replace(/\s+/g, ' ').trim())
-    .filter((m) => m && !BARE.test(m))
-    .pop()
-  if (!last) return ''
-  return ` The person's message "${last.length > 80 ? `${last.slice(0, 79)}…` : last}" was not passed along: it does not look to be about this. If it is, send their words on.`
+  const out = sortPersonWords(personMessages, brief, to).out.map((m) => m.replace(/\s+/g, ' '))
+  if (!out.length) return ''
+  const list = out.map((m) => `"${m.length > 80 ? `${m.slice(0, 79)}…` : m}"`).join(', ')
+  return out.length === 1
+    ? ` The person's message ${list} was not passed along: it does not look to be about this. If it is, send their words on.`
+    : ` These messages of the person were not passed along, they do not look to be about this: ${list}. If one is, send their words on.`
 }
 
 /** A priority change goes first: "PRIORITY from the person: …. Do this before anything else." */

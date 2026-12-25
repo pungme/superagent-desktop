@@ -49,6 +49,7 @@ const taskOf = (brief: string): string =>
       brief
         .replace(/^\s*PRIORITY CHANGE from the person:[^\n]*\n+/, '')
         .replace(/^\s*The person's own words \(verbatim\)[^\n]*\n(?:>[^\n]*(?:\n|$))+\s*/, '')
+        .replace(/^\s*The person also wrote this turn;[^\n]*\n(?:>[^\n]*(?:\n|$))+\s*/, '')
     )
   )
 

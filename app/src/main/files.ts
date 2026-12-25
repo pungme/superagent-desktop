@@ -804,6 +804,7 @@ export function branchHintText(text: string): string {
       .replace(/^\s*\[(?:Superagent|Conductor)\b[^\]]*\]\s*/i, '')
       .replace(/^\s*PRIORITY CHANGE from the person:[^\n]*(?:\n|$)\s*/, '')
       .replace(/^\s*The person's own words \(verbatim\)[^\n]*(?:\n[ \t]*>[^\n]*)*\s*/, '')
+      .replace(/^\s*The person also wrote this turn;[^\n]*(?:\n[ \t]*>[^\n]*)*\s*/, '')
       .replace(/^\s*ROLE:\s*[\w-]+\.\s*/i, '')
   }
   return t.trim() ? t : text
