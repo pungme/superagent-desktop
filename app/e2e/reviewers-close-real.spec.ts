@@ -10,8 +10,9 @@ import { join } from 'node:path'
  * which a made-up main has squashed and moved past (what the real folders look like). They all go without a
  * word from anybody. OWN=279,281 gives those reviewers a commit of their own, EDITS=278 an unsaved edit:
  * they stay. AUTHOR_OPEN=275,268 opens those authors again, their work not landed: a failed review of theirs
- * stays red unless a re-review took its place. TAP=1 then asks "#278 is still being edited. Close the old
- * review #279?" in Main, clicks Close anyway and calls the app's own close tool for both: only #279 goes.
+ * stays red unless a re-review took its place. TAP=1 then asks "Close the old reviews #278 and #279?"
+ * in Main's own words, clicks Close anyway and calls the app's own close tool: nothing goes, because the
+ * question did not say what they hold. The question the tool hands over is posted and clicked: both go.
  * EXPECT_OPEN is how many are left (the build before the fix: all of them). Pictures of the
  * list, the narrow list and the chat's refusal line, light and dark, in CLOSE_SHOTS. Every agent CLI is a
  * stand-in and every folder a scratch one.
@@ -32,9 +33,9 @@ const git = (cwd: string, ...a: string[]): string =>
 
 /** Says nothing to anybody, except the one question TAP asks for in Main. */
 const ASK = {
-  question: '#278 is still being edited. Close the old review #279?',
+  question: 'Close the old reviews #278 and #279?',
   multiple: false,
-  options: [{ label: 'Keep it open' }, { label: 'Close anyway', hint: 'Its folder and branch stay for now' }]
+  options: [{ label: 'Keep them open' }, { label: 'Close anyway', hint: 'Their folders and branches stay for now' }]
 }
 const CLAUDE = `#!${process.execPath}
 if (process.argv[2] === '--version') { console.log('2.1.314 (Claude Code)'); process.exit(0) }
@@ -49,9 +50,9 @@ process.stdin.on('data', (c) => {
     let m; try { m = JSON.parse(line) } catch { continue }
     if (m.type !== 'user') continue
     const text = JSON.stringify(m.message.content)
-    if (!text.includes('old reviews next') && !text.includes('Close anyway')) process.exit(0)
+    if (!/old reviews next|What do they hold|Close anyway/.test(text)) process.exit(0)
     out({ type: 'system', subtype: 'init', session_id: 's-main', model: 'claude-opus-5-5', tools: [] })
-    const say = text.includes('Close anyway') ? 'On it.' : ${JSON.stringify('One review is left over.\n\n```ask\n' + JSON.stringify(ASK) + '\n```')}
+    const say = text.includes('Close anyway') ? 'On it.' : text.includes('What do they hold') ? require('fs').readFileSync(process.env.HOME + '/ask.txt', 'utf8') : ${JSON.stringify('Two reviews are left over.\n\n```ask\n' + JSON.stringify(ASK) + '\n```')}
     out({ type: 'assistant', message: { id: 'a' + Math.random(), role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: say }] } })
     out({ type: 'result', subtype: 'success', is_error: false, result: 'done' })
   }
@@ -227,22 +228,34 @@ test('finished reviewers close by themselves', async () => {
         return JSON.parse(line).result.content[0].text
       }
       const input = page.locator('textarea.easy-input:visible').first()
-      await input.fill('What about the old reviews next?')
-      await input.press('Enter')
-      const button = page.getByRole('button', { name: /Close anyway/ }).last()
-      await expect(page.getByText(ASK.question).last()).toBeVisible({ timeout: 60_000 })
-      await shots('question')
-      await button.click()
-      await page.waitForTimeout(4_000)
-      const said = { 278: await tool(278), 281: await tool(281), 279: await tool(279) }
-      console.log('TOOL', JSON.stringify(said, null, 1))
-      expect(said[278]).toMatch(/^Not closed: .*Do not ask the person/)
-      expect(said[281]).toMatch(/^Not closed: .*found problems/)
-      expect(said[279]).toMatch(/^Closed/)
+      const sendAndClick = async (message: string, question: string, tag: string): Promise<void> => {
+        await input.fill(message)
+        await input.press('Enter')
+        await expect(page.getByText(question).last()).toBeVisible({ timeout: 60_000 })
+        await page.waitForTimeout(1_500)
+        await shots(`${tag}-question`)
+        await page.getByRole('button', { name: /Close anyway/ }).last().click()
+        await page.waitForTimeout(4_000)
+      }
+      await sendAndClick('What about the old reviews next?', ASK.question, 'own')
+      const first = { 278: await tool(278), 279: await tool(279), 281: await tool(281) }
+      console.log('TOOL first', JSON.stringify(first, null, 1))
+      expect(first[278]).toMatch(/^Not closed: Not finished: unsaved work/)
+      expect(first[279]).toMatch(/^Not closed: Not finished: unmerged work/)
+      expect(first[281]).toMatch(/^Not closed: .*found problems/)
+      await page.waitForTimeout(2_000)
+      await shots('own-tapped')
+      const spec = JSON.parse(/\{.*\}/.exec(first[279])![0]) as { question: string }
+      expect(spec.question).toMatch(/#278 \(unsaved work.*#279 \(unmerged work/)
+      writeFileSync(join(home, 'ask.txt'), '```ask\n' + JSON.stringify(spec) + '\n```')
+      await sendAndClick('What do they hold?', spec.question.split('?')[0], 'told')
+      const second = { 278: await tool(278), 279: await tool(279) }
+      console.log('TOOL second', JSON.stringify(second))
+      for (const t of Object.values(second)) expect(t).toMatch(/^Closed/)
       expect(git(join(proj, '.worktrees', 'wt-278'), 'status', '--porcelain')).toContain('a.txt')
       expect(git(proj, 'log', '-1', '--format=%s', 'review-279').trim()).toBe('its own')
       await page.waitForTimeout(3_000)
-      await shots('tapped')
+      await shots('told-tapped')
     }
   } finally {
     await app.close().catch(() => undefined)

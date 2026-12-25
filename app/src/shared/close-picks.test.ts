@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { askedToClose, closedBy, closeTaps, wordsLeaveOut, type CloseFactsOf, type CloseRow } from './close-picks'
+import { askedToClose, closedBy, closeTaps, wordsLeaveOut, type CloseAskRecord, type CloseFactsOf, type CloseRow } from './close-picks'
 import { closeSeveralQuestion } from './close-guard'
 
 const NOW = 1_800_000_000_000
@@ -84,18 +84,39 @@ describe('the words on the button', () => {
 
 describe('a question the tool built', () => {
   const q = closeSeveralQuestion([
-    { name: '#1', kind: 'unsaved' },
-    { name: 'WD-9 (#2)', kind: 'unmerged' }
+    { name: '#1', kinds: ['unsaved'] },
+    { name: 'WD-9 (#2)', kinds: ['unmerged'] }
   ])
   const records = [{ question: q.question, yes: q.options[1].label, agents: [1, 2], at: NOW - 10_000 }]
   it('closes the agents written down, whatever the words say', () => {
-    const odd = { question: 'Close #1? #9 is not on main.', yes: 'Close anyway', agents: [1], at: NOW }
+    const odd = { question: 'Close #1? #9 is not on main.', yes: 'Close anyway', agents: [1], at: NOW - 10_000 }
     expect(got([ask(q.question, L, 9000), me('Close anyway', 8000)], { records })).toEqual([[1, 2]])
     expect(got([ask(odd.question, L, 9000), me('Close anyway', 8000)], { records: [odd] })).toEqual([[1]])
   })
   it('only on its own yes', () => {
-    for (const l of ['Close nothing', 'Close #1', 'Keep them open'])
+    for (const l of ['Close nothing', 'Close later', 'Close #9', 'Keep them open'])
       expect(got([ask(q.question, [l, 'Close anyway'], 9000), me(l, 8000)], { records })).toEqual([])
+  })
+})
+
+describe('what the person was told', () => {
+  const rec = (at: number, kinds: string[]): CloseAskRecord => {
+    const q = closeSeveralQuestion([{ name: '#1', kinds: ['unmerged'] }])
+    return { question: q.question, core: q.core, yes: 'Close anyway', agents: [1], told: { 1: kinds }, at }
+  }
+  const told = (question: string, records: CloseAskRecord[]): unknown =>
+    closeTaps([ask(question, L, 9000), me('Close anyway', 8000)], NOW, { records }).picks.map((p) => p.told.get(1)?.kinds)
+  it('comes from the record only, never from words the Conductor chose', () => {
+    expect(told('Close #1?', [rec(NOW - 10_000, ['unmerged'])])).toEqual([undefined])
+    expect(told(rec(0, []).question, [rec(NOW - 10_000, ['unmerged'])])).toEqual([['unmerged']])
+  })
+  it('holds when Main shortens or joins the question but keeps who and what', () => {
+    expect(told('Close #1 (unmerged work)? Its folder stays.', [rec(NOW - 10_000, ['unmerged'])])).toEqual([['unmerged']])
+    const two: CloseAskRecord = { question: 'x', core: 'Close #2 (unsaved work)?', yes: 'Close anyway', agents: [2], told: { 2: ['unsaved'] }, at: NOW - 10_000 }
+    expect(got([ask('Close #1 (unmerged work)? Close #2 (unsaved work)?', L, 9000), me('Close anyway', 8000)], { records: [rec(NOW - 10_000, ['unmerged']), two] })).toEqual([[1, 2]])
+  })
+  it('a look made after the question was posted is not what it said', () => {
+    expect(told(rec(0, []).question, [rec(NOW - 10_000, ['unmerged']), rec(NOW - 1000, ['unsaved'])])).toEqual([['unmerged']])
   })
 })
 

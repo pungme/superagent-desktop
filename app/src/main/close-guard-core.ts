@@ -501,7 +501,7 @@ async function keptWork(
   for (const m of members) {
     const w = await ownWork(m.path, reviewer)
     if (w.files) unsaved.push({ name: m.name, n: w.files })
-    else if (w.unmerged) unmerged.push({ name: m.name, n: 0 })
+    if (w.unmerged) unmerged.push({ name: m.name, n: 0 })
   }
   const kind: KeptKind | null = unsaved.length ? 'unsaved' : unmerged.length ? 'unmerged' : null
   if (!kind) return null
@@ -509,6 +509,7 @@ async function keptWork(
   return {
     verdict: 'keep',
     kept: kind,
+    kinds: [...(unsaved.length ? (['unsaved'] as const) : []), ...(unmerged.length ? (['unmerged'] as const) : [])],
     words: notFinishedWords(kind, keptReason(kind, repos)),
     details: repos.map((r) => `${kind}: ${r.name || 'folder'}${r.n ? ` (${r.n} files)` : ''}`),
     acted: false

@@ -192,7 +192,7 @@ describe('the heartbeat tidy (the path that closed #230)', () => {
     expect(existsSync(join(h.proj, '.superagent'))).toBe(false)
   })
 
-  it('never closes a reviewer it cannot settle: it stays open and Main asks the person once', async () => {
+  it('never closes a reviewer it cannot settle: it stays open and Main is told once to settle it, not to ask the person', async () => {
     const id = reviewer('review-conflict', conflict)
     const r = await tools.tidyProject('w1', { personAsked: false })
     expect(closed(id)).toBe(false)
@@ -200,8 +200,8 @@ describe('the heartbeat tidy (the path that closed #230)', () => {
     await new Promise((res) => setTimeout(res, 50))
     const asks = h.sent.filter((s) => s.chatId === 'main')
     expect(asks).toHaveLength(1)
-    expect(asks[0].text).toContain('```ask')
-    expect(asks[0].text).toContain('"Leave it open"')
+    expect(asks[0].text).toMatch(/combining changes.*Do not ask the person/)
+    expect(asks[0].text).not.toContain('```ask')
     // The next tick does not ask again.
     await tools.tidyProject('w1', { personAsked: false })
     expect(h.sent.filter((s) => s.chatId === 'main')).toHaveLength(1)
@@ -462,6 +462,16 @@ describe('the person picked "Close anyway" for named agents (2026-12-25, asked t
   const asMain = { how: 'keep', unsaved_ok: true, person_quote: 'Close anyway' }
   const ask = (question: string, ts: number, labels = ['Keep them open', 'Close anyway']): void =>
     said('main', `One thing:\n\n\`\`\`ask\n${JSON.stringify({ question, multiple: false, options: labels.map((label) => ({ label })) })}\n\`\`\``, ts)
+  /** Post the question a refusal handed over, word for word, and tap "Close anyway". Returns the question. */
+  let clock = 0
+  const answer = (refusal: string): string => {
+    expect(refusal).toMatch(/^Not closed/)
+    const q = /\{[\s\S]*\}/.exec(refusal)![0]
+    const at = Date.now() + ++clock
+    said('main', `\`\`\`ask\n${q}\n\`\`\``, at)
+    said('main', 'Close anyway', at, 'user')
+    return (JSON.parse(q) as { question: string }).question
+  }
   const kept = (name: string): void => {
     expect(git(h.proj, 'log', '-1', '--format=%s', name).trim()).toBe('work not on main')
     expect(existsSync(join(h.proj, '.worktrees', name, 'b.txt'))).toBe(true)
@@ -476,6 +486,8 @@ describe('the person picked "Close anyway" for named agents (2026-12-25, asked t
     said('main', 'Close anyway', now - 8_000, 'user')
     // What the person really wrote twelve seconds later: a question, not a change of mind.
     said('main', 'U sure no problems left to fix with all the agents?', now - 7_000, 'user')
+    // It did not say what they hold: one recorded question for both, and its answer closes them.
+    answer((await close(a, asMain)).text)
     expect((await close(a, asMain)).text).toMatch(/^Closed/)
     // Also without the flag, and `discard` never throws the work away on this answer.
     expect((await close(b, { how: 'discard' })).text).toMatch(/^Closed/)
@@ -491,6 +503,8 @@ describe('the person picked "Close anyway" for named agents (2026-12-25, asked t
     const now = Date.now()
     ask(`Close all 12 (${n.slice(0, 8).map((x) => `#${x}`).join(', ')} and #${n[8]} to #${n[11]})?`, now - 9_000)
     said('main', 'Close anyway', now - 8_000, 'user')
+    const q = answer((await close(ids[0], asMain)).text)
+    for (const x of n) expect(q).toContain(`#${x} (`)
     const out: string[] = []
     for (const id of ids) out.push((await close(id, asMain)).text)
     expect(out.filter((t) => !/^Closed/.test(t))).toEqual([])
@@ -545,7 +559,107 @@ describe('the person picked "Close anyway" for named agents (2026-12-25, asked t
       expect((await close(b, extra)).isError).toBe(true)
     expect(closed(b)).toBe(false)
     expect(git(join(h.proj, '.worktrees', 'tab-b'), 'status', '--porcelain')).toMatch(/a\.txt/)
-    expect(/^Closed/.test((await close(a, asMain)).text)).toBe(closesA)
+    // #A holds commits the question did not mention: said first, for #A alone, then it closes.
+    const first = (await close(a, asMain)).text
+    expect(first).toMatch(/^Not closed/)
+    if (!closesA) return
+    expect(answer(first)).toMatch(new RegExp(`^Close #${num(a)} \\(unmerged work\\)\\?`))
+    expect((await close(a, asMain)).text).toMatch(/^Closed/)
+    expect(closed(b)).toBe(false)
+  })
+
+  // The re-review's table: nobody told the person that #B holds an edit.
+  it.each([
+    ['Close #A and #B?', 'Close both'],
+    ['Close #A and #B?', 'Close anyway'],
+    ['Close all 2 finished agents #A, #B?', 'Close them']
+  ])('not told: "%s" / %s does not close #B, the refusal says what it holds', async (question, pick) => {
+    const [a, b] = [finished('un-a', ahead), finished('un-b', edits)]
+    const w = question.replace('#A', `#${num(a)}`).replace('#B', `#${num(b)}`)
+    const now = Date.now()
+    post({ question: w, options: [{ label: 'Keep them open' }, { label: pick }] }, now - 9_000)
+    tap(pick, now - 8_000)
+    for (const extra of [{}, { how: 'keep' }, { ...asMain, person_quote: pick }]) {
+      const out = await close(b, extra)
+      expect(out.text).toMatch(/^Not closed: Not finished: unsaved work/)
+      expect(specIn(out.text).question).toContain(`#${num(b)} (unsaved work)`)
+      expect(specIn(out.text).question).toContain(`#${num(a)} (unmerged work)`)
+    }
+    expect(closed(b)).toBe(false)
+  })
+
+  it('not told: an out-of-date question (told about commits, then a new order and an unsaved edit)', async () => {
+    const id = finished('stale', ahead)
+    const text = (await close(id, { how: 'keep' })).text
+    expect(text).toMatch(/unmerged work/)
+    const at = Date.now()
+    said(id, 'Please also change the footer', at + 5, 'user')
+    edits(join(h.proj, '.worktrees', 'stale'))
+    post(specIn(text), at + 1)
+    tap('Close anyway', at + 10)
+    const again = await close(id, asMain)
+    expect(again.text).toMatch(/^Not closed/)
+    expect(specIn(again.text).question).toMatch(/unsaved and unmerged work, new work since you were last asked/)
+    expect(closed(id)).toBe(false)
+    await new Promise((r) => setTimeout(r, 20))
+    answer(again.text)
+    expect((await close(id, asMain)).text).toMatch(/^Closed/)
+  })
+
+  it('not told: another kind of work since the question, without any order', async () => {
+    const id = finished('other-kind', ahead)
+    const text = (await close(id, { how: 'keep' })).text
+    edits(join(h.proj, '.worktrees', 'other-kind'))
+    answer(text)
+    const again = await close(id, asMain)
+    expect(again.text).toMatch(/^Not closed/)
+    expect(specIn(again.text).question).toContain('unsaved and unmerged work')
+  })
+
+  it('the loop: "Close anyway" on any wording, then on the recorded question, closes all; no question comes twice', async () => {
+    const ids = [finished('loop-a', ahead), finished('loop-b', edits), reviewer('loop-c', edits), finished('loop-d', () => undefined)]
+    const now = Date.now()
+    const own = `Close these 4 agents: ${ids.map((i) => `#${num(i)}`).join(', ')}?`
+    post({ question: own, options: [{ label: 'Keep them open' }, { label: 'Close anyway' }] }, now - 9_000)
+    tap('Close anyway', now - 8_000)
+    const round = async (): Promise<string[]> => {
+      const texts: string[] = []
+      for (const id of ids) if (!closed(id)) texts.push((await close(id, asMain)).text)
+      return texts.filter((t) => /^Not closed/.test(t))
+    }
+    const first = await round()
+    // The clean one is gone; the three others are ONE question between them.
+    expect(closed(ids[3])).toBe(true)
+    const questions = new Set(first.map((t) => specIn(t).question))
+    expect([first.length, questions.size]).toEqual([3, 1])
+    expect(questions.has(own)).toBe(false)
+    answer(first[0])
+    expect(await round()).toEqual([])
+    expect(ids.every(closed)).toBe(true)
+  })
+
+  it('conductor_ask_close: an agent it cannot read is asked about, a working one is said to work', async () => {
+    const [stuck, busy, clean] = [finished('ask-stuck', conflict), finished('ask-busy', edits), finished('ask-clean', () => undefined)]
+    tools.setGeneratingProbe((id) => id === busy)
+    const q = specIn((await server.get('conductor_ask_close')!({ numbers: [stuck, busy, clean].map(num) })).content[0].text)
+    expect(q.question).toContain(`#${num(stuck)} (stopped halfway through combining changes)`)
+    expect(q.question).toContain(`#${num(busy)} (unsaved work, still working)`)
+    expect(q.question).toContain('Closing stops the ones still working.')
+    tools.setGeneratingProbe(() => false)
+    post(q, Date.now() + 1)
+    tap('Close anyway', Date.now() + 2)
+    expect((await close(stuck, asMain)).text).toMatch(/^Closed/)
+  })
+
+  it('a reviewer stuck halfway through a merge is never put to the person', async () => {
+    const id = reviewer('rev-stuck', conflict)
+    await sweepTwice()
+    await new Promise((r) => setTimeout(r, 50))
+    expect(h.sent.length).toBe(1)
+    expect(h.sent[0].text).toMatch(/Do not ask the person/)
+    expect(h.sent[0].text).not.toMatch(/```ask/)
+    expect((await close(id)).text).toMatch(/Do not ask the person/)
+    expect(closed(id)).toBe(false)
   })
 
   it('the refusal\'s own question is written down: posted, tapped, closed the first time, for that agent only', async () => {
@@ -585,6 +699,9 @@ describe('the person picked "Close anyway" for named agents (2026-12-25, asked t
     await ledger.answer({ chatId: 'main', at: now - 9_000, spec: q(a) }, 'Close anyway', { via: 'phone' })
     tap('Close anyway', Date.now() + 50)
     expect((await close(b, asMain)).isError).toBe(true)
+    const q1 = answer((await close(a, asMain)).text)
+    expect(q1).toContain(`#${num(a)} (`)
+    expect(q1).not.toContain(`#${num(b)}`)
     expect((await close(a, asMain)).text).toMatch(/^Closed/)
   })
 
@@ -601,6 +718,7 @@ describe('the person picked "Close anyway" for named agents (2026-12-25, asked t
     expect((await close(b, asMain)).isError).toBe(true)
     post(q(a), now - 7_000)
     tap('Close anyway, Release to TestFlight', now - 6_000)
+    answer((await close(a, asMain)).text)
     expect((await close(a, asMain)).text).toMatch(/^Closed/)
     expect((await close(b, asMain)).isError).toBe(true)
   })
@@ -667,9 +785,26 @@ describe('a failed review whose problems are still there stays open', { timeout:
     const bad = review('bad3', 'fail', 'Check the screens.', 60)
     git(h.proj, 'merge', '-q', '--ff-only', 'maker')
     h.git.set(join(h.proj, '.worktrees', 'maker'), { unmerged: 0 })
+    said(author, 'Fixed the findings. It is on main.\n\nDONE', Date.now() - 20 * 60_000)
     db().prepare("UPDATE chats SET conductorState = 'done' WHERE id = ?").run(author)
     await sweepTwice()
     await tools.autoCloseSweep()
+    expect(closed(bad)).toBe(true)
+  })
+
+  it('a verdict seconds old on work already on main stays, and so does its author, until the author answers it', async () => {
+    git(h.proj, 'merge', '-q', '--ff-only', 'maker')
+    h.git.set(join(h.proj, '.worktrees', 'maker'), { unmerged: 0 })
+    db().prepare("UPDATE chats SET conductorState = 'done' WHERE id = ?").run(author)
+    const bad = review('fresh', 'fail', 'Check the screens.', 1)
+    db().prepare("UPDATE chat_events SET ts = ? WHERE chatId = ? AND kind = 'assistant'").run(Date.now() - 6_000, bad)
+    await sweepTwice()
+    await all()
+    await tools.autoCloseSweep(Date.now() + 26 * 3_600_000)
+    expect([closed(bad), closed(author)]).toEqual([false, false])
+    // The author finishes a turn after the verdict, its commits on main: answered.
+    said(author, 'Fixed the findings. It is on main.\n\nDONE', Date.now())
+    await tools.autoCloseSweep(Date.now() + 10 * 60_000)
     expect(closed(bad)).toBe(true)
   })
 

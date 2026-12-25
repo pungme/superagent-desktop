@@ -90,16 +90,20 @@ export function autoCloseNote(o: {
   ticket: number | null
   title: string
   shipped?: string
+  /** A failed review that nothing answered: say so, its red card goes with it. */
+  foundProblems?: boolean
 }): string {
   const name = [o.ticket != null ? `#${o.ticket}` : '', o.title.trim().slice(0, 60)]
     .filter(Boolean)
     .join(' ')
-  return `Closed ${name || 'an agent'} (done${o.shipped ? `, ${o.shipped}` : ''}). A follow-up reopens it.`
+  return `Closed ${name || 'an agent'} (${o.foundProblems ? 'its review found problems' : `done${o.shipped ? `, ${o.shipped}` : ''}`}). A follow-up reopens it.`
 }
 
 /** Several finished reviewers closed at one look, in one line: "Closed 10 finished reviews: #262, #263…". */
-export function autoCloseReviewsNote(tickets: (number | null)[]): string {
-  const named = tickets.filter((t): t is number => t != null).map((t) => `#${t}`)
+export function autoCloseReviewsNote(tickets: (number | null)[], foundProblems: (number | null)[] = []): string {
+  const named = tickets
+    .filter((t): t is number => t != null)
+    .map((t) => `#${t}${foundProblems.includes(t) ? ' (found problems)' : ''}`)
   const list = named.length ? `: ${named.join(', ')}` : ''
   return `Closed ${tickets.length} finished reviews${list}. A follow-up reopens them.`
 }

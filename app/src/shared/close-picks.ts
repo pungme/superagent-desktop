@@ -6,6 +6,9 @@
  * record; then only a plain "Close #1, #2?" counts, and anything unclear is no go at all: the close is
  * refused as before and the tool hands over a question that is recorded. (The first version took every
  * number in the question and any "Close…" label; "#5 is still working. Close #4?" closed #5 too.)
+ *
+ * Which agents is one thing, what they hold another: only a recorded question says what the person was
+ * TOLD each one holds (`told`). The close tool lets a tap pass over unsaved or unmerged work only for that.
  */
 import { extractAsk, type ChoiceSpec } from './ask-block'
 import { optionPick } from './ask-link'
@@ -23,6 +26,10 @@ export interface CloseRow {
 /** A close question as the tool built it: these agents and no others. */
 export interface CloseAskRecord {
   question: string
+  /** The part that says who and what they hold. A posted question that carries it told the person. */
+  core?: string
+  /** What the person was told each agent holds ("unsaved", "unmerged", …), by its number. */
+  told?: Record<number, string[]>
   /** The one option that closes. */
   yes: string
   agents: number[]
@@ -35,9 +42,16 @@ export interface CloseFactsOf {
   clicked?: (spec: ChoiceSpec) => { at: number; choice?: string[]; via?: string } | undefined
 }
 
+export interface ClosePick {
+  at: number
+  agents: Set<number>
+  /** For agents of a recorded question: what the person was told they hold, and when that was looked up. */
+  told: Map<number, { kinds: string[]; at: number }>
+}
+
 export interface CloseTaps {
   /** The taps that still stand, newest last, with the agents each one closes. */
-  picks: { at: number; agents: Set<number> }[]
+  picks: ClosePick[]
   /** When the person answered ANY question by a tap: such a message never counts as words of its own. */
   taps: Set<number>
 }
@@ -130,16 +144,40 @@ export function closedBy(option: { label: string; hint?: string }, asked: number
 const OTHER_JOB = /^(?:release|merge|push|ship|land|build|publish|deploy|run|start|test)\b/i
 const flat = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}#]+/gu, ' ').trim()
 
-function agentsOf(spec: ChoiceSpec, chosen: ChoiceSpec['options'], records: CloseAskRecord[]): number[] {
-  const rec = records.filter((r) => flat(r.question) === flat(spec.question ?? '')).pop()
-  const asked = rec ? [] : askedToClose(spec.question ?? '')
+/** The records a posted question is: word for word, or carrying the part that says who and what. */
+function recordsOf(question: string, at: number, records: CloseAskRecord[]): CloseAskRecord[] {
+  const q = ` ${flat(question)} `
+  // The newest look the question can stand on: one built after it was posted is not what it said.
+  const before = records.filter((r) => r.at <= at + 5_000).reverse()
+  const seen = new Set<string>()
+  return before.filter((r) => {
+    const part = flat(r.core ?? r.question)
+    if (!part || seen.has(part) || !q.includes(` ${part} `)) return false
+    seen.add(part)
+    return true
+  })
+}
+
+function grantOf(
+  ask: { spec: ChoiceSpec; at: number },
+  chosen: ChoiceSpec['options'],
+  records: CloseAskRecord[]
+): Pick<ClosePick, 'agents' | 'told'> {
+  const none = { agents: new Set<number>(), told: new Map() }
+  const recs = recordsOf(ask.spec.question ?? '', ask.at, records)
+  const asked = recs.length ? [...new Set(recs.flatMap((r) => r.agents))] : askedToClose(ask.spec.question ?? '')
   const closes = (o: { label: string; hint?: string }): number[] =>
-    rec ? (flat(o.label) === flat(rec.yes) ? rec.agents : []) : closedBy(o, asked)
+    recs.some((r) => flat(o.label) === flat(r.yes)) ? asked : closedBy(o, asked).filter((n) => asked.includes(n) || !recs.length)
   const yes = chosen.filter((o) => closes(o).length)
   const others = chosen.filter((o) => !yes.includes(o))
-  if (others.some((o) => !OTHER_JOB.test(o.label.trim()) || UNCLEAR.test(o.label) || /\bclos/i.test(o.label))) return []
+  if (others.some((o) => !OTHER_JOB.test(o.label.trim()) || UNCLEAR.test(o.label) || /\bclos/i.test(o.label))) return none
   const elsewhere = others.flatMap((o) => numbersIn(`${o.label} ${o.hint ?? ''}`))
-  return yes.flatMap(closes).filter((n) => !elsewhere.includes(n))
+  const agents = new Set(yes.flatMap(closes).filter((n) => !elsewhere.includes(n)))
+  const told: ClosePick['told'] = new Map()
+  for (const r of recs)
+    for (const n of r.agents)
+      if (agents.has(n) && r.told?.[n] && !told.has(n)) told.set(n, { kinds: r.told[n], at: r.at })
+  return { agents, told }
 }
 
 /** Every close the person tapped in the last half hour, read with the question each tap answers. */
@@ -150,7 +188,7 @@ export function closeTaps(rows: CloseRow[], now: number, facts: CloseFactsOf = {
   let picks: CloseTaps['picks'] = []
 
   /** The question a tap answers: the quoted one, else the one whose click was kept, else the last one. */
-  const askOf = (row: CloseRow, said: string): { spec: ChoiceSpec; auto?: boolean } | null => {
+  const askOf = (row: CloseRow, said: string): { spec: ChoiceSpec; at: number; auto?: boolean } | null => {
     const fits = asks.filter((a) => a.at <= row.at && optionPick(said, a.spec).length)
     if (row.replyTo?.trim()) {
       const quote = flat(row.replyTo).slice(0, 80).trim()
@@ -173,7 +211,7 @@ export function closeTaps(rows: CloseRow[], now: number, facts: CloseFactsOf = {
       .pop()
     if (kept) {
       used.add(`${kept.c!.at} ${flat(kept.a.spec.question ?? '')}`)
-      return { spec: kept.a.spec, auto: kept.c!.via === 'auto' }
+      return { spec: kept.a.spec, at: kept.a.at, auto: kept.c!.via === 'auto' }
     }
     return fits[fits.length - 1] ?? null
   }
@@ -200,9 +238,9 @@ export function closeTaps(rows: CloseRow[], now: number, facts: CloseFactsOf = {
     }
     if (ask.auto) continue
     const labels = optionPick(said, ask.spec)
-    const agents = agentsOf(ask.spec, ask.spec.options.filter((o) => labels.includes(o.label)), facts.records ?? [])
-    if (agents.length) {
-      picks.push({ at: r.at, agents: new Set(agents) })
+    const grant = grantOf(ask, ask.spec.options.filter((o) => labels.includes(o.label)), facts.records ?? [])
+    if (grant.agents.size) {
+      picks.push({ at: r.at, ...grant })
       continue
     }
     // Another answer about closing ("Keep them open", "Close later"): an earlier go for these is over.

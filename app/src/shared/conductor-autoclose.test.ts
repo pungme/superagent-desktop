@@ -107,3 +107,10 @@ it('several reviewers closed at one look are one line', () => {
     'Closed 3 finished reviews: #262, #263. A follow-up reopens them.'
   )
 })
+
+it('a failed review that nothing answered says so when it goes', () => {
+  expect(autoCloseNote({ ticket: 5, title: 'Review: Header', foundProblems: true })).toBe(
+    'Closed #5 Review: Header (its review found problems). A follow-up reopens it.'
+  )
+  expect(autoCloseReviewsNote([5, 6], [6])).toBe('Closed 2 finished reviews: #5, #6 (found problems). A follow-up reopens them.')
+})
