@@ -4,12 +4,14 @@ import type Database from 'better-sqlite3'
 import {
   decide,
   freshRun,
+  isBareGoOn,
   judgeIdle,
   type KeepDecision,
   type KeepRun
 } from '../shared/conductor-keepgoing'
 import { bumpNudges, conductorOfWorker, setKeepNote } from './conductor-store'
 import { ticketLabel } from '../shared/conductor'
+import { isSystemNotice } from '../shared/system-notice'
 
 /**
  * "Conductor keeps worker sessions going": when a session's turn ends, wait a moment, and if the
@@ -66,6 +68,15 @@ export const LOAD_RETRY_MS = 60_000
 /** Ten minutes at most: a Mac that stays busy still gets its sessions kept going. */
 export const MAX_LOAD_WAITS = 10
 
+export interface KeeperEvent {
+  kind: string
+  text?: string
+  ok?: boolean
+  /** Who wrote a 'user' event: Superagent itself, or (`via`) the Conductor. */
+  source?: string
+  via?: string
+}
+
 interface Turn {
   reply: string
   tools: number
@@ -73,7 +84,7 @@ interface Turn {
 }
 
 export function createKeeper(deps: KeeperDeps): {
-  onEvent: (chatId: string, data: { kind: string; text?: string; ok?: boolean }) => void
+  onEvent: (chatId: string, data: KeeperEvent) => void
   /** Run the check for a finished turn at once (what the timer calls). */
   check: (chatId: string) => Promise<KeepDecision | null>
   /** It is about to look at (or just sent on) this session: shown as Waiting, not Done. */
@@ -199,17 +210,19 @@ export function createKeeper(deps: KeeperDeps): {
     return decision
   }
 
-  function onEvent(chatId: string, data: { kind: string; text?: string; ok?: boolean }): void {
+  function onEvent(chatId: string, data: KeeperEvent): void {
     if (data.kind === 'user') {
-      // Our own nudge arrives as a user message too; anything else is the person (or Main) writing,
-      // which starts a new run with fresh limits.
-      const at = nudging.get(chatId)
       nudging.delete(chatId)
-      if (at !== undefined && Date.now() - at < 30_000) return
-      runs.delete(chatId)
+      // Only the person, or new work from the Conductor, starts a new run with fresh limits. Our own
+      // nudge, any other notice of Superagent's (a stall resume, a wait that ended) and a Conductor's
+      // bare "continue" carry the same run on: each of them used to reset the cap, so an agent that
+      // got one now and then was sent on for ever.
+      const sameRun =
+        isSystemNotice(data) || (data.via === 'conductor' && isBareGoOn(data.text ?? ''))
+      if (!sameRun) runs.delete(chatId)
       told.delete(chatId)
-      // The person (or Main) wrote: a check still pending for the last turn, or waiting out the
-      // Mac's load, is about a turn that is over. Dropped, so it cannot read or eat the new one.
+      // A new turn starts: a check still pending for the last one, or waiting out the Mac's load,
+      // is about a turn that is over. Dropped, so it cannot read or eat the new one.
       clearTimeout(timers.get(chatId))
       timers.delete(chatId)
       turns.delete(chatId)

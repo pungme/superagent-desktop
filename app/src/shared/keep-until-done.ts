@@ -16,7 +16,7 @@ import { NO_SELF_ANSWER, openRequestIn } from './awaits-person'
 import { statusLine, waitsOnPerson } from './conductor-state'
 import { judgeIdle } from './conductor-keepgoing'
 import { LIMIT_GRACE_MS } from './conductor-stall'
-import { networkRetryMs } from './network-failure'
+import { isNetworkFailure, networkRetryMs } from './network-failure'
 
 /** Continues in one run (a message from the person starts a new run). */
 export const MAX_CONTINUES = 50
@@ -300,6 +300,12 @@ export function persistDecision(f: PersistFacts, run: PersistRun): PersistDecisi
 
 /** A turn ended: did it answer our continue with anything? Updates the run. */
 export function afterTurn(run: PersistRun, turn: { tools: number; reply: string }): void {
+  // The network was down: that try says nothing about the agent, so it is neither a strike nor the
+  // words the next reply is compared with (as in conductor-stall.ts).
+  if (isNetworkFailure(turn.reply)) {
+    run.awaiting = false
+    return
+  }
   const print = printOf(turn.reply)
   if (run.awaiting) {
     const stuck = turn.tools === 0 || (print !== '' && print === run.lastPrint)

@@ -21,5 +21,12 @@ export function withRole(role: Role | undefined, task: string): string {
   return role ? `${METHOD[role]}\n\n${task}` : task
 }
 
+/** The brief without the method `withRole` put in front of it. */
+export function withoutRole(task: string): string {
+  const t = task.trimStart()
+  const method = Object.values(METHOD).find((m) => t.startsWith(m))
+  return method ? t.slice(method.length).trimStart() : task
+}
+
 export const ROLE_HELP =
   'builder (change code), reviewer (independent check of someone else\'s work), release (cut or verify a release), researcher (read-only investigation)'
