@@ -78,6 +78,20 @@ describe('kept counts of the old transcripts', () => {
     expect(look()).toEqual({ counts: [['b', 2, [2]], ['a', 1, [9]]], read: 2 })
   })
 
+  it('without the table every transcript is counted, and nothing is asked to be kept', () => {
+    db.exec('DROP TRIGGER chat_counts_new; DROP TRIGGER chat_counts_changed; DROP TRIGGER chat_counts_gone')
+    db.exec('DROP TABLE chat_counts')
+    expect(look()).toEqual({ counts: [['b', 2, [2]], ['a', 1, [9]]], read: 0 })
+  })
+
+  it('a set-up that fails half-way leaves nothing behind', () => {
+    db.exec('DROP TRIGGER chat_counts_new; DROP TRIGGER chat_counts_changed; DROP TRIGGER chat_counts_gone')
+    db.exec('DROP TABLE chat_counts')
+    db.exec('ALTER TABLE chat_data RENAME TO kept_aside')
+    expect(() => ensureOldCounts(db)).toThrow()
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'chat_counts'").all()).toEqual([])
+  })
+
   it('an unreadable transcript counts as nothing', () => {
     for (const bad of ['{broken', '{}', 'null']) expect(countTranscript(bad)).toEqual({ messages: 0, turns: [] })
   })

@@ -449,7 +449,12 @@ export function initStore(): void {
   // it: listing 76 chats read 345 MB and took 74 ms, on the main thread, every
   // 700 ms from the menu bar alone. Moved once; `chats.data` stays, empty.
   db.exec('CREATE TABLE IF NOT EXISTS chat_data (id TEXT PRIMARY KEY, data TEXT NOT NULL)')
-  ensureOldCounts(db)
+  try {
+    ensureOldCounts(db)
+  } catch (err) {
+    // A full disk: only a help for Statistics, which counts without it. Made at the next start with room.
+    healthLog(`kept transcript counts not set up: ${(err as Error)?.message ?? err}`)
+  }
   // Legacy blobs are retained; the worker migrates each chat atomically on first load.
   initTranscripts(app.getPath('userData'))
 

@@ -16,9 +16,15 @@ export const COUNT_RULES = 1
 /** `>> 12`: 52 bits, so the number survives JavaScript as it is. */
 const AGAIN = 'INSERT INTO chat_counts (id, rev, rules) VALUES (NEW.id, random() >> 12, 0);'
 
-/** The table, its triggers, and a place for every transcript already there. No transcript is read. */
+/**
+ * The table, its triggers, and a place for every transcript already there. No transcript is read.
+ * All of it or nothing: a table without its triggers would keep counts of a text that changed.
+ *
+ * `IF NOT EXISTS` never changes what a store already has. A trigger or the table that has to be
+ * different needs a NEW NAME (and the old one dropped); `COUNT_RULES` only covers how is counted.
+ */
 export function ensureOldCounts(db: Database.Database): void {
-  db.exec(`
+  const setUp = db.transaction(() => db.exec(`
     CREATE TABLE IF NOT EXISTS chat_counts (
       id TEXT PRIMARY KEY, rev INTEGER NOT NULL, rules INTEGER NOT NULL, messages INTEGER, turns TEXT
     );
@@ -32,7 +38,8 @@ export function ensureOldCounts(db: Database.Database): void {
       DELETE FROM chat_counts WHERE id = OLD.id;
     END;
     INSERT OR IGNORE INTO chat_counts (id, rev, rules) SELECT id, random() >> 12, 0 FROM chat_data;
-  `)
+  `))
+  setUp()
 }
 
 export interface OldCount {
@@ -70,14 +77,21 @@ export function countTranscript(json: string): Pick<OldCount, 'messages' | 'turn
   return out
 }
 
+/** Stands in for `chat_counts` where it could not be made (a full disk): nothing is kept, all is counted. */
+const NONE_KEPT =
+  '(SELECT NULL AS id, NULL AS rev, NULL AS rules, NULL AS messages, NULL AS turns)'
+
 /** Every old transcript's counts, in the order they are stored. Reads only the ones not counted yet. */
 export function oldCounts(db: Database.Database): { counts: OldCount[]; counted: CountedNow[] } {
   const counted: CountedNow[] = []
   const counts: OldCount[] = []
+  const kept = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'chat_counts'").get()
+    ? 'chat_counts'
+    : NONE_KEPT
   const rows = db
     .prepare(
       `SELECT d.id, c.workspaceId, n.rules, n.messages, n.turns
-         FROM chat_data d JOIN chats c ON c.id = d.id LEFT JOIN chat_counts n ON n.id = d.id
+         FROM chat_data d JOIN chats c ON c.id = d.id LEFT JOIN ${kept} n ON n.id = d.id
         ORDER BY d.rowid`
     )
     .all() as {
@@ -89,7 +103,7 @@ export function oldCounts(db: Database.Database): { counts: OldCount[]; counted:
   }[]
   // One statement for the text and its `rev`: they always belong together.
   const text = db.prepare(
-    'SELECT d.data, n.rev FROM chat_data d LEFT JOIN chat_counts n ON n.id = d.id WHERE d.id = ?'
+    `SELECT d.data, n.rev FROM chat_data d LEFT JOIN ${kept} n ON n.id = d.id WHERE d.id = ?`
   )
   for (const { id, workspaceId, rules, messages, turns } of rows) {
     if (rules === COUNT_RULES) {
