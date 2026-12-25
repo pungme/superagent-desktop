@@ -1,5 +1,6 @@
 import { _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -57,6 +58,13 @@ export function rig(): Rig {
   writeFileSync(join(proj, 'README.md'), '# e2e\n')
   writeFileSync(join(tmp, 'claude'), FAKE)
   chmodSync(join(tmp, 'claude'), 0o755)
+  // Every other agent is a stand-in that ends: a copy of real data must never wake a real one.
+  const bin = join(tmp, 'bin')
+  mkdirSync(bin)
+  for (const b of ['codex', 'agy', 'gemini']) {
+    writeFileSync(join(bin, b), '#!/bin/sh\nexit 1\n')
+    chmodSync(join(bin, b), 0o755)
+  }
   const log = join(tmp, 'log')
   writeFileSync(log, '')
   return {
@@ -71,6 +79,7 @@ export function rig(): Rig {
         args: ['--use-mock-keychain', '--password-store=basic', entry],
         env: {
           ...(process.env as Record<string, string>),
+          PATH: `${bin}:${process.env.PATH}`,
           COVE_E2E_QUIET: '1',
           COVE_NO_GIT_FETCH: '1',
           COVE_USER_DATA: data,
@@ -109,3 +118,36 @@ export const inApp = (app: ElectronApplication, id: string, code: string): Promi
     },
     { id, code }
   )
+
+/**
+ * The window as the person sees it: a page's own picture leaves out the native views above it, so
+ * the app's is taken from its view and laid over at its place.
+ */
+export async function shoot(app: ElectronApplication, page: Page, id: string | null, to: string): Promise<void> {
+  await page.screenshot({ path: to })
+  if (!id) return
+  const over = await app.evaluate(async ({ BrowserWindow }, id) => {
+    const w = BrowserWindow.getAllWindows()[0]
+    const v = w.contentView.children.find((c) =>
+      (c as Electron.WebContentsView).webContents?.getURL().startsWith(`sa-app://${id}/`)
+    ) as Electron.WebContentsView | undefined
+    if (!v) return null
+    const img = await v.webContents.capturePage(undefined, { stayHidden: true })
+    return { png: img.toPNG().toString('base64'), b: v.getBounds(), w: w.getContentBounds().width }
+  }, id)
+  if (!over?.png) return
+  const layer = `${to}.layer.png`
+  writeFileSync(layer, Buffer.from(over.png, 'base64'))
+  execFileSync('/usr/bin/env', [
+    'python3',
+    '-c',
+    `import sys
+from PIL import Image
+a=Image.open(sys.argv[1]).convert('RGB'); l=Image.open(sys.argv[2]).convert('RGBA'); x,y,w,h,W=map(float,sys.argv[3:8]); k=a.width/W
+l=l.resize((round(w*k),round(h*k))); a.paste(l,(round(x*k),round(y*k)),l); a.save(sys.argv[1])`,
+    to,
+    layer,
+    ...[over.b.x, over.b.y, over.b.width, over.b.height, over.w].map(String)
+  ])
+  rmSync(layer)
+}

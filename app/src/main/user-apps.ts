@@ -59,7 +59,7 @@ const pathsOf = (id: string): AppPaths => appPaths(root(), id)
 
 function full(a: AppRow): UserApp {
   const p = pathsOf(a.id)
-  return { ...a, undo: undoSteps(p), empty: !existsSync(join(p.files, 'index.html')) }
+  return { ...a, undo: undoSteps(p), empty: !existsSync(join(p.files, 'index.html')), working: isGenerating(a.chatId) }
 }
 export const listUserApps = (): UserApp[] => appRowsIn(getDb(), activeSpaceId()).map(full)
 export const everyUserApp = (): UserApp[] => allAppRows(getDb()).map(full)

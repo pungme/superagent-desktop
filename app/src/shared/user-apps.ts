@@ -64,6 +64,8 @@ export interface UserApp {
   undo: number
   /** Nothing to show yet: its agent has not written the page. */
   empty: boolean
+  /** Its agent is on it right now (main's word: a turn may start without the window). */
+  working: boolean
 }
 
 /** One line of text for a name: no line breaks, no direction marks that could disguise it. */

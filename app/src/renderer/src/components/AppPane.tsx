@@ -104,7 +104,7 @@ export function AppPane({ app, visible }: { app: UserApp; visible: boolean }): R
 export function AppBar({ app }: { app: UserApp }): React.JSX.Element {
   const [renaming, setRenaming] = useState(false)
   const note = useUserApps((s) => (s.note?.id === app.id ? s.note.text : null))
-  const working = useStore((s) => !!s.busy[app.chatId]?.generating)
+  const { working } = app
   return (
     <div className="workspace-toolbar plain-toolbar uapp-bar" data-testid="app-bar">
       <AppTile app={app} />
@@ -127,7 +127,7 @@ export function AppBar({ app }: { app: UserApp }): React.JSX.Element {
 /** Undo, reload, ··· and Change: in the app's bar, and in its window's header in a split. */
 export function AppActions({ app, onRename }: { app: UserApp; onRename?: () => void }): React.JSX.Element {
   const solo = useUserApps((s) => !!s.solo[app.id])
-  const working = useStore((s) => !!s.busy[app.chatId]?.generating)
+  const { working } = app
   return (
     <>
       <button

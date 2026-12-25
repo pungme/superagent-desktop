@@ -48,7 +48,6 @@ export function AppName({ app, done, className }: { app: UserApp; done: () => vo
 export function AppsSection(): React.JSX.Element {
   const apps = useUserApps((s) => s.apps)
   const onScreen = useStore((s) => (s.overlay === 'chats' ? s.activeChatId : null))
-  const busy = useStore((s) => s.busy)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('sidebar.appsCollapsed') === '1')
   const toggle = (): void =>
@@ -120,7 +119,7 @@ export function AppsSection(): React.JSX.Element {
               ) : (
                 <span className="sidebar-item-name">{a.name}</span>
               )}
-              {busy[a.chatId]?.generating && <span className="chat-tree-spinner" title="Being changed…" />}
+              {a.working && <span className="chat-tree-spinner" title="Being changed…" />}
             </div>
           )
         })}

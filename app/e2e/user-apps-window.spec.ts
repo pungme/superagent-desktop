@@ -51,6 +51,8 @@ test('from the sidebar: ask, watch it built, fold the chat, undo, rename, find, 
     const source = join(r.data, 'apps', a.id, 'files', 'index.html')
     await expect.poll(() => existsSync(source), { timeout: 30_000 }).toBe(true)
 
+    await expect(bar).toContainText('Saved on this Mac', { timeout: 30_000 })
+
     // The native page sits exactly on its box, and steps aside for the window's own menus.
     const where = (): Promise<Electron.Rectangle | null> =>
       app.evaluate(({ BrowserWindow }, id) => {
@@ -95,6 +97,7 @@ test('from the sidebar: ask, watch it built, fold the chat, undo, rename, find, 
     // One change, then Undo.
     await composer.fill('page:two')
     await composer.press('Enter')
+    await expect(bar).toContainText('Being changed…')
     const undo = page.getByRole('button', { name: 'Undo last change' })
     await expect(undo).toBeEnabled({ timeout: 30_000 })
     expect(readFileSync(source, 'utf8')).toContain('Two')
