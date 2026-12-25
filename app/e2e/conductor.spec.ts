@@ -1,4 +1,4 @@
-import { test, expect, _electron as electron, type Page } from '@playwright/test'
+import { test, expect, _electron as electron, type Locator, type Page } from '@playwright/test'
 import {
   chmodSync,
   existsSync,
@@ -20,6 +20,13 @@ import { join } from 'node:path'
 let mcpUrl = ''
 let wsId = ''
 let mainId = ''
+
+/**
+ * The agents list on screen. The desk keeps its other one (the compact column) mounted but hidden, so
+ * a page-wide lookup finds everything in it twice.
+ */
+const shownPanel = (page: Page): Locator =>
+  page.locator('[data-testid=conductor-panel]:visible')
 
 async function tool(
   name: string,
@@ -137,7 +144,7 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
     await page.reload()
     await page.waitForSelector('.sidebar', { timeout: 20_000 })
     await page.getByTestId('sidebar-conductor-row').first().locator('.sidebar-conductor-name').click()
-    await expect(page.getByTestId('conductor-main-here')).toBeVisible({ timeout: 10_000 })
+    await expect(shownPanel(page).getByTestId('conductor-main-here')).toBeVisible({ timeout: 10_000 })
     // The window's sidebar is macOS vibrancy, which a page capture cannot see (it comes out black
     // or white): give captures a solid stand-in so they look like the app.
     if (process.env.SHOT)
@@ -146,7 +153,8 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
           'html[data-theme="dark"] .sidebar{background:#26272e!important}html:not([data-theme="dark"]) .sidebar{background:#f1f1f4!important}'
       })
     // What it is about before Approve: a plain line, the careful tag, the command itself.
-    const appr = page.getByTestId('conductor-approval')
+    const panel = shownPanel(page)
+    const appr = panel.getByTestId('conductor-approval')
     await expect(appr.getByTestId('approval-line')).toHaveText(
       'Wants to remove build and everything in it'
     )
@@ -158,22 +166,22 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
         await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme)
         await page.screenshot({ path: join(process.env.SHOT, `approval-card-${theme}.png`) })
       }
-    await page.getByTestId('conductor-approve').click()
+    await panel.getByTestId('conductor-approve').click()
     expect(await asked).toContain('allow')
-    await expect(page.getByTestId('conductor-approval')).toHaveCount(0)
+    await expect(page.locator('[data-testid=conductor-approval]:visible')).toHaveCount(0)
     // And one denied from the same place.
     const refused2 = tool(
       'permission_prompt',
       { tool_name: 'Bash', input: { command: 'git push' } },
       made.a
     )
-    await expect(page.getByTestId('conductor-approval')).toContainText('Wants to run: git push', {
+    await expect(panel.getByTestId('conductor-approval')).toContainText('Wants to run: git push', {
       timeout: 10_000
     })
     await expect(
-      page.getByTestId('conductor-approval').getByTestId('approval-careful')
+      panel.getByTestId('conductor-approval').getByTestId('approval-careful')
     ).toContainText('pushes')
-    await page.getByTestId('conductor-approval').getByRole('button', { name: 'Deny' }).click()
+    await panel.getByTestId('conductor-approval').getByRole('button', { name: 'Deny' }).click()
     expect(await refused2).toContain('deny')
 
     // The Sessions tab.
@@ -181,7 +189,7 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
     await page.reload()
     await page.waitForSelector('.sidebar', { timeout: 20_000 })
     await page.getByTestId('sidebar-conductor-row').first().locator('.sidebar-conductor-name').click()
-    await expect(page.getByTestId('conductor-main-here')).toBeVisible({ timeout: 10_000 })
+    await expect(shownPanel(page).getByTestId('conductor-main-here')).toBeVisible({ timeout: 10_000 })
     // The window's sidebar is macOS vibrancy, which a page capture cannot see (it comes out black
     // or white): give captures a solid stand-in so they look like the app.
     if (process.env.SHOT)
@@ -189,7 +197,7 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
         content:
           'html[data-theme="dark"] .sidebar{background:#26272e!important}html:not([data-theme="dark"]) .sidebar{background:#f1f1f4!important}'
       })
-    const panel = page.getByTestId('conductor-panel')
+    await expect(panel).toHaveCount(1)
     await expect(panel.getByTestId('conductor-session')).toHaveCount(2)
     // A session shows its title, its tracker key when it has one, and the number the Conductor
     // says (#101), so what it mentions can be matched.
@@ -432,7 +440,7 @@ test('conductor: Main starts a worker, which gets its brief and leaves a summary
     expect(await tool('conductor_recall', { query: 'deleted' })).toContain('t800_campaigns')
     // Every message to Main carries the Conductor state, with the memory index in it.
     await page.getByTestId('sidebar-conductor-row').first().locator('.sidebar-conductor-name').click()
-    await expect(page.getByTestId('conductor-main-here')).toBeVisible({ timeout: 10_000 })
+    await expect(shownPanel(page).getByTestId('conductor-main-here')).toBeVisible({ timeout: 10_000 })
     // The window's sidebar is macOS vibrancy, which a page capture cannot see (it comes out black
     // or white): give captures a solid stand-in so they look like the app.
     if (process.env.SHOT)
@@ -481,7 +489,7 @@ test('conductor: Main starts a worker, which gets its brief and leaves a summary
     await expect(page.getByTestId('conductor-inspector')).toBeVisible({ timeout: 10_000 })
     await page.locator('.cd-insp-back').click()
     await expect(
-      page
+      shownPanel(page)
         .getByTestId('conductor-session')
         .filter({ hasText: /pricing/i })
         .first()
@@ -513,7 +521,7 @@ test('conductor: Main starts a worker, which gets its brief and leaves a summary
       .toContain('Leave my last request')
     // The inspector: a card opens the session's conversation inside the view, and a message
     // goes to it directly.
-    const panel2 = page.getByTestId('conductor-panel')
+    const panel2 = shownPanel(page)
     await panel2
       .getByTestId('conductor-session')
       .filter({ hasText: 'Fix the header' })

@@ -203,7 +203,10 @@ for (const count of [1, 4, 12]) {
       const tile = await rows.first().locator('.sidebar-conductor-icon').boundingBox()
       expect(tile!.width).toBeGreaterThanOrEqual(28)
       await rows.nth(count > 1 ? 1 : 0).locator('.sidebar-conductor-name').click()
-      await expect(page.getByTestId('conductor-panel')).toBeVisible({ timeout: 15_000 })
+      // Two agents lists are mounted, the compact one hidden: exactly one may be on screen.
+      await expect(page.locator('[data-testid=conductor-panel]:visible')).toHaveCount(1, {
+        timeout: 15_000
+      })
       await page.mouse.move(700, 600)
       await page.waitForTimeout(800)
       mkdirSync(OUT!, { recursive: true })
