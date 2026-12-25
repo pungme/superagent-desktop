@@ -127,6 +127,7 @@ import {
   setKeepRunNote,
   setKeepUntilDone
 } from './conductor-store'
+import { heldIsStale } from './held-orders'
 import {
   closeSession,
   conductorOfMain,
@@ -159,6 +160,7 @@ import {
   getWorkspace,
   firstUserText,
   lastChatPreview,
+  lastChatEventSeq,
   recentChatTexts,
   listChatEvents,
   tailChatEvents,
@@ -1629,15 +1631,27 @@ export async function closeIfSafe(
   return s
 }
 
-/** List-price dollars a keep-going agent used since its run started (its turn_end costs). */
+const turnCosts = new Map<string, { seq: number; rows: { ts: number; costUsd: number | null }[] }>()
+/**
+ * List-price dollars a keep-going agent used since its run started (its turn_end costs). Its history is
+ * read once and then only what came after: all of it at every check held the window ~0.5 s (2026-12-25).
+ */
 function keepRunCost(chatId: string, since: number): number | null {
-  const rows = getDb()
-    .prepare(
-      "SELECT ts, json_extract(data, '$.costUsd') AS costUsd FROM chat_events WHERE chatId = ? AND kind = 'turn_end' ORDER BY seq"
-    )
-    .all(chatId) as { ts: number; costUsd: number | null }[]
-  if (!rows.some((r) => typeof r.costUsd === 'number')) return null
-  return runCostFrom(rows, since)
+  const top = lastChatEventSeq(chatId)
+  let seen = turnCosts.get(chatId)
+  // A cleared chat starts its numbers again.
+  if (!seen || top < seen.seq) seen = { seq: 0, rows: [] }
+  if (top > seen.seq) {
+    const rows = getDb()
+      .prepare(
+        "SELECT ts, json_extract(data, '$.costUsd') AS costUsd FROM chat_events WHERE chatId = ? AND seq > ? AND kind = 'turn_end' ORDER BY seq"
+      )
+      .all(chatId, seen.seq) as { ts: number; costUsd: number | null }[]
+    seen = { seq: top, rows: [...seen.rows, ...rows] }
+    turnCosts.set(chatId, seen)
+  }
+  if (!seen.rows.some((r) => typeof r.costUsd === 'number')) return null
+  return runCostFrom(seen.rows, since)
 }
 
 /** Per project: when the instruction files were last looked at (shared/agent-notes.ts). */
@@ -2685,6 +2699,8 @@ let watcher: Watcher | null = null
 
 /** The open agents of a project as the watches need them: cheap, no previews or images. */
 function watchAgentsOf(workspaceId: string, withGit: boolean): WatchAgent[] {
+  // Read once for the whole list: per agent it went through the project's saved memory each time.
+  let promises: Promise_[] | undefined
   return listSessions(getDb(), workspaceId).map((r) => {
     const git = withGit ? cachedGit(getChat(r.chatId)?.cwd ?? null, 60_000) : undefined
     const { state, why } = statusOfRow(r, git?.unmerged)
@@ -2696,7 +2712,10 @@ function watchAgentsOf(workspaceId: string, withGit: boolean): WatchAgent[] {
     if (watchable) {
       try {
         tracked =
-          promisesWaitingOn(openPromises(workspaceId), { ticket: r.ticket ?? null, chatId: r.chatId }).length > 0 ||
+          promisesWaitingOn((promises ??= openPromises(workspaceId)), {
+            ticket: r.ticket ?? null,
+            chatId: r.chatId
+          }).length > 0 ||
           readWait({ kvGet }, r.chatId) != null
         needsPerson =
           approvals.has(r.chatId) || pendingAskOf(r.chatId) !== undefined || waitsOnPerson(r.chatId) !== null
@@ -3521,6 +3540,8 @@ export function watchConductor(
   }, 30_000)
   finishSweepTimer.unref?.()
   setTimeout(() => sweeper?.sweep(), 10_000).unref?.()
+  // Not while the window still loads: at 2 s it made the start 0.8 s longer (2026-12-25).
+  setTimeout(() => readAheadSessions(), 7_000).unref?.()
   // After a start, agents stopped on an error while the app was closed are looked at once the rest settled.
   setTimeout(() => reviveSweep(), Number(process.env.COVE_E2E_REVIVE_MS) || 45_000).unref?.()
   // On start too: clear what finished while the app was closed (no LLM, no waiting for a heartbeat).
@@ -4054,6 +4075,56 @@ function messageCount(chatId: string): number {
   } catch {
     return 0
   }
+}
+
+/**
+ * After a start, what the first list needs from each agent's history (its message count and last
+ * words) is read ahead, a few milliseconds at a time with room between: read all at once it held the
+ * window ~600 ms in the middle of the first message sent or the first question looked at.
+ */
+export function readAheadSessions(sliceMs = 8, gapMs = 20): void {
+  let agents: { chatId: string; open: boolean }[]
+  let mains: typeof agents
+  try {
+    const ws = getDb()
+      .prepare('SELECT id, conductorChatId AS main FROM workspaces WHERE conductorChatId IS NOT NULL')
+      .all() as { id: string; main: string }[]
+    mains = ws.map((w) => ({ chatId: w.main, open: true }))
+    agents = ws.flatMap((w) =>
+      listSessions(getDb(), w.id, { includeClosed: true }).map((r) => ({
+        chatId: r.chatId,
+        open: r.closedAt == null
+      }))
+    )
+  } catch {
+    return // no store in this run
+  }
+  // One read at a time, so a chat with a long history does not hold everything in one go.
+  const steps = function* (): Generator<void> {
+    for (const { chatId, open } of agents) {
+      // The open ones' are kept, as far back as the asks are read (asks.ts).
+      if (open) yield void tailChatTexts(chatId, 300)
+      yield void recentChatTexts(chatId, 8)
+      yield void asksInChat(chatId)
+      yield void messageCount(chatId)
+    }
+  }
+  const next = (): void => {
+    const until = performance.now() + sliceMs
+    try {
+      do if (work.next().done) return
+      while (performance.now() < until)
+    } catch {
+      return // the store is gone (quitting)
+    }
+    setTimeout(next, gapMs).unref?.()
+  }
+  // The ones still open first: they are what is asked for. Before them each project's own chat, which
+  // every look at an agent reads too (person-wait.ts).
+  agents.sort((a, b) => Number(b.open) - Number(a.open))
+  agents.unshift(...mains)
+  const work = steps()
+  next()
 }
 
 /** Like sessionsOf, but waits for git to answer for every session first: for what an agent asks. */
@@ -4858,8 +4929,8 @@ export function restoreHeldSpawns(): number {
     for (const [k, v] of kvByPrefix(HELD_KEY)) {
       const chatId = k.slice(HELD_KEY.length)
       const info = conductorOfWorker(getDb(), chatId)
-      const held = JSON.parse(v) as { since?: number }
-      if (!info) {
+      const held = JSON.parse(v) as { since?: number; task?: string }
+      if (!info || heldIsStale(getDb(), chatId, held)) {
         kvDel(k)
         continue
       }

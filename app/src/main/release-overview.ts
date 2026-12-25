@@ -4,7 +4,7 @@
  * its "build N for TestFlight" commit. A repo with neither is not reported. Read-only, in the
  * background, cached: it runs in front of every message to Main and must never hold one up.
  */
-import { execFile } from 'child_process'
+import { execGit } from './git-read'
 import { isBookkeeping, sinceWord, type RepoUnreleased } from '../shared/release-overview'
 import { projectRepos } from './ship-facts'
 
@@ -12,10 +12,10 @@ const READ_ENV = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT:
 
 function git(cwd: string, args: string[]): Promise<string | null> {
   return new Promise((resolve) => {
-    execFile(
+    execGit(
       'git',
       ['-C', cwd, ...args],
-      { encoding: 'utf8', timeout: 8000, maxBuffer: 2 << 20, env: READ_ENV },
+      { timeout: 8000, maxBuffer: 2 << 20, env: READ_ENV },
       (err, out) => resolve(err ? null : out)
     )
   })

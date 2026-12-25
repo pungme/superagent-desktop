@@ -38,8 +38,19 @@ import {
   clashOf
 } from '../../../shared/shortcuts'
 import { useSidebarKey } from '../lib/sidebar-key'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { takeSettingFocus } from '../lib/settings-focus'
+import {
+  SECTIONS,
+  settingDef,
+  settingMark,
+  type SettingId,
+  type SettingsSection
+} from '../lib/settings-index'
+import { RESULTS_ID, resultId, searchSettings, type SearchHit } from '../lib/settings-search'
+import { SettingsResults } from './SettingsResults'
+import { AbsentNote, Row } from './SettingRow'
+import { AbsentSetting, useSettingLanding } from '../lib/setting-landing'
 import type { Account, Connector, SimCleanupState } from '../../../preload'
 import { useCleanup } from './CleanupCard'
 import { DiskBiggest } from './DiskBiggest'
@@ -84,117 +95,20 @@ const AGENT_COPY: Record<AgentProvider, { signIn: string }> = {
   antigravity: { signIn: 'Sign in with your Google account.' }
 }
 
+/** Where the search lands for each agent (lib/settings-index.ts). */
+const AGENT_SETTING: Record<AgentProvider, SettingId> = {
+  claude: 'agents.claude',
+  codex: 'agents.codex',
+  antigravity: 'agents.antigravity'
+}
+
 interface SettingsProps {
   initialSection?: SettingsSection
   onClose: () => void
 }
 
-export type SettingsSection =
-  | 'general'
-  | 'agents'
-  | 'statistics'
-  | 'conductor'
-  | 'skills'
-  | 'connections'
-  | 'logins'
-  | 'cloud'
-  | 'phone'
-  | 'keyboard'
-  | 'advanced'
-  | 'about'
+export type { SettingsSection }
 type SectionId = SettingsSection
-
-/** Each section: its name in the list, and the line under its heading. */
-const SECTIONS: { id: SectionId; label: string; blurb: string; keywords: string }[] = [
-  {
-    id: 'general',
-    label: 'General',
-    blurb:
-      'How Superagent looks, where links open, when it tells you things, and Superagent Control in the menu bar.',
-    keywords:
-      'appearance theme dark light accent colour color icon notifications lid awake battery browser links open brave chrome edge favorites favourites star sidebar dot menu bar computer use screen mouse'
-  },
-  {
-    id: 'agents',
-    label: 'Agents',
-    blurb: 'The coding agents on this Mac, their accounts, and how new chats start.',
-    keywords:
-      'claude codex antigravity accounts sign in login token permissions provider limits update'
-  },
-  {
-    id: 'statistics',
-    label: 'Statistics',
-    blurb: 'How much you and your agents have done, and what it used. All counted on this Mac.',
-    keywords:
-      'stats usage tokens cost spend dashboard activity turns streak projects limits plan history'
-  },
-  {
-    id: 'conductor',
-    label: 'Conductor',
-    blurb:
-      "Each project's Conductor runs its agents and follows your rules. You can also tell it a rule in chat.",
-    keywords: 'rules cleanup finished agents done auto-allow permission answer questions folders'
-  },
-  {
-    id: 'skills',
-    label: 'Skills',
-    blurb: 'What your agents know how to do, for this project and everywhere.',
-    keywords: 'skill install plugins abilities'
-  },
-  {
-    id: 'connections',
-    label: 'Connections',
-    blurb: 'The apps your agents can reach.',
-    keywords: 'mail email apple mail calendar integrations connectors'
-  },
-  {
-    id: 'logins',
-    label: 'Logins',
-    blurb: 'Sign-ins your agents can use without ever seeing the password.',
-    keywords:
-      'logins passwords credentials sign in keychain 2fa totp two-factor autofill secure saved accounts'
-  },
-  {
-    id: 'cloud',
-    label: 'Cloud',
-    blurb: 'Run an agent on your own server, so it keeps going when this Mac sleeps.',
-    keywords: 'cloud server ssh vps hetzner remote environment tmux linux host'
-  },
-  {
-    id: 'phone',
-    label: 'Phone',
-    blurb: 'Follow this Mac from your iPhone.',
-    keywords: 'iphone ios companion pair qr mobile'
-  },
-  {
-    id: 'keyboard',
-    label: 'Keyboard',
-    blurb: 'Shortcuts, and dictation.',
-    keywords: 'shortcuts hotkey keys dictation voice microphone sounds bring forward sidebar'
-  },
-  {
-    id: 'advanced',
-    label: 'Advanced',
-    blurb: 'Disk, memory, busy-Mac limits, simulators, developer tools, and starting over.',
-    keywords:
-      'storage disk clean developer dev tools reset data cpu simulators sleep idle memory busy load limit agents at once'
-  },
-  {
-    id: 'about',
-    label: 'About',
-    blurb: 'This version, and updates.',
-    keywords: 'version update beta release'
-  }
-]
-
-/** The sections a search in the list matches: every word, in the name or its keywords. */
-function matchSections(query: string): SectionId[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
-  return SECTIONS.filter((s) => {
-    const hay = `${s.label} ${s.keywords}`.toLowerCase()
-    return words.every((w) => hay.includes(w))
-  }).map((s) => s.id)
-}
 
 /**
  * The section list's icons: one family, drawn as lines in the text colour. They
@@ -314,8 +228,19 @@ const AGENT_OPEN_SECTIONS: ReadonlySet<string> = new Set([
 ])
 const AGENT_SEALED_SECTIONS = { has: (id: string): boolean => !AGENT_OPEN_SECTIONS.has(id) }
 
-function GroupLabel({ children }: { children: React.ReactNode }): React.JSX.Element {
-  return <div className="settings-group-label">{children}</div>
+function GroupLabel({
+  id,
+  children
+}: {
+  /** The search lands here: for a setting that is a whole group (one row per project). */
+  id?: SettingId
+  children: React.ReactNode
+}): React.JSX.Element {
+  return (
+    <div className="settings-group-label" {...(id ? settingMark(id) : null)}>
+      {children}
+    </div>
+  )
 }
 
 /** "just now", "12 min ago", "3 h ago": how old the numbers are. */
@@ -681,7 +606,11 @@ function AgentsPanel({
                 : 'missing'
         const copy = AGENT_COPY[p]
         return (
-          <div key={p} className={`settings-agent settings-accounts-provider ${state}`}>
+          <div
+            key={p}
+            className={`settings-agent settings-accounts-provider ${state}`}
+            {...settingMark(AGENT_SETTING[p])}
+          >
             <div className="settings-agent-head">
               <span className={`settings-agent-dot ${state}`} aria-hidden />
               <strong>{PROVIDER_PRODUCT[p]}</strong>
@@ -949,10 +878,7 @@ function AgentsPanel({
         </span>
       </div>
       <GroupLabel>Accounts and limits</GroupLabel>
-      <Row
-        title="Account order"
-        desc="Smart: the account that resets soonest goes first. Manual: your own order."
-      >
+      <Row id="agents.order">
         <div className="mode-switch" data-testid="account-order">
           {(['smart', 'manual'] as const).map((o) => (
             <button
@@ -1103,7 +1029,7 @@ function KeyboardSettings({
     <section className="settings-section">
       <GroupLabel>Shortcuts</GroupLabel>
       <Row
-        title="Toggle sidebar"
+        id="keyboard.sidebar"
         desc={
           note ??
           'Click, then press the keys you want. ⌘\\ keeps working. If the key does nothing, another app (1Password, say) owns it: pick another.'
@@ -1135,7 +1061,7 @@ function KeyboardSettings({
         </div>
       </Row>
       <Row
-        title="Bring Superagent forward"
+        id="keyboard.forward"
         desc={
           appKey.ok
             ? 'From any app: brings this window forward; press again to go back.'
@@ -1158,7 +1084,7 @@ function KeyboardSettings({
       </Row>
       <DictationSettings />
       <GroupLabel>All shortcuts</GroupLabel>
-      <Row title="Every shortcut" desc="One list of all of them, any time.">
+      <Row id="keyboard.all">
         <button
           className="settings-agent-btn ghost"
           data-testid="settings-all-shortcuts"
@@ -1168,29 +1094,6 @@ function KeyboardSettings({
         </button>
       </Row>
     </section>
-  )
-}
-
-function Row({
-  title,
-  desc,
-  stacked,
-  children
-}: {
-  title: string
-  desc: string
-  /** The control goes under the words, at full width: for one too big to sit beside them. */
-  stacked?: boolean
-  children: React.ReactNode
-}): React.JSX.Element {
-  return (
-    <div className={`settings-row${stacked ? ' stacked' : ''}`}>
-      <div className="settings-label">
-        <strong>{title}</strong>
-        <span>{desc}</span>
-      </div>
-      {children}
-    </div>
   )
 }
 
@@ -1224,10 +1127,7 @@ function BrowserSettings(): React.JSX.Element {
   return (
     <>
       <GroupLabel>Browser</GroupLabel>
-      <Row
-        title="Open links in"
-        desc="Links in chats and reports. ⌘-click opens one in your default browser."
-      >
+      <Row id="browser.links">
         <div className="mode-switch" role="radiogroup" aria-label="Open links in">
           {(
             [
@@ -1249,7 +1149,7 @@ function BrowserSettings(): React.JSX.Element {
         </div>
       </Row>
       <Row
-        title="Agents use"
+        id="browser.agents"
         desc={
           agents === 'builtin'
             ? "New chats browse in Superagent's pane. An agent moves to your browser itself when a site needs your sign-in."
@@ -1312,7 +1212,7 @@ function ClaudeCodeUpdates(): React.JSX.Element {
     <>
       <GroupLabel>Agent updates</GroupLabel>
       <Row
-        title="Update the agents automatically"
+        id="agents.updates"
         desc={`${lines.length ? lines.join(' · ') + '. ' : ''}Checked every 12 hours, so new models show up in the picker. Open chats keep the version they started with.`}
       >
         <button className="settings-cli-check" disabled={checking} onClick={() => void checkNow()}>
@@ -1341,10 +1241,7 @@ function FavoritesSettings(): React.JSX.Element {
   return (
     <>
       <GroupLabel>Favorites</GroupLabel>
-      <Row
-        title="Add the chats you work in"
-        desc="Each morning, chats you wrote in the day before are added to Favorites."
-      >
+      <Row id="favorites.add">
         <Toggle
           checked={auto}
           onChange={() => {
@@ -1356,7 +1253,7 @@ function FavoritesSettings(): React.JSX.Element {
         />
       </Row>
       <Row
-        title="Remove added chats"
+        id="favorites.remove"
         desc={
           keep === 0
             ? 'Added chats stay until you take them out.'
@@ -1400,7 +1297,7 @@ function AgentSleep(): React.JSX.Element {
     <>
       <GroupLabel>Agent memory</GroupLabel>
       <Row
-        title="Put idle agents to sleep"
+        id="advanced.sleep"
         desc={
           min === 0
             ? 'Every agent keeps running until it is closed, about 300 MB each.'
@@ -1436,7 +1333,7 @@ function DictationSettings(): React.JSX.Element {
     <>
       <GroupLabel>Dictation</GroupLabel>
       <Row
-        title="Clean up what I say"
+        id="keyboard.dictation-cleanup"
         desc={
           cleanup
             ? 'Hold ⌥Space or the microphone and speak. Your voice becomes text on this Mac; Claude Haiku then tidies the text (no "um", punctuation, names spelled right). Only the text goes, never the audio.'
@@ -1451,7 +1348,7 @@ function DictationSettings(): React.JSX.Element {
           }}
         />
       </Row>
-      <Row title="Dictation sounds" desc="A soft tone when listening starts and stops.">
+      <Row id="keyboard.dictation-sounds">
         <Toggle
           checked={sounds}
           onChange={(v) => {
@@ -1491,7 +1388,7 @@ function ConductorSelfAnswerSetting(): React.JSX.Element {
   if (!list?.length) return <></>
   return (
     <>
-      <GroupLabel>Questions from agents</GroupLabel>
+      <GroupLabel id="conductor.answers">Questions from agents</GroupLabel>
       <p className="settings-group-note">
         One switch per Conductor, also in the settings under its message box as Answers. Off: every question an agent
         asks comes to you. Obvious: the Conductor answers the obvious, low-risk ones itself and tells
@@ -1501,6 +1398,7 @@ function ConductorSelfAnswerSetting(): React.JSX.Element {
       {list.map((c) => (
         <Row
           key={c.workspaceId}
+          icon="bubble"
           title={c.name}
           desc={c.on ? 'Answers obvious questions for you.' : 'Every question comes to you.'}
         >
@@ -1527,10 +1425,7 @@ function ConductorLeanNotesSetting(): React.JSX.Element {
   return (
     <>
       <GroupLabel>Tokens</GroupLabel>
-      <Row
-        title="Keep instruction files lean"
-        desc="When a project's CLAUDE.md or AGENTS.md grows past 40 KB, the Conductor has an agent split it into a short index plus topic files, word for word. Agents send that file with every request, so this saves tokens on every step. Files your colleagues also edit are asked about first."
-      >
+      <Row id="conductor.lean">
         <Toggle
           checked={on}
           onChange={(v) => {
@@ -1554,7 +1449,7 @@ function ConductorAutoAllowSettings(): React.JSX.Element {
   if (!list?.length) return <></>
   return (
     <>
-      <GroupLabel>Auto-allow permission requests</GroupLabel>
+      <GroupLabel id="conductor.auto-allow">Auto-allow permission requests</GroupLabel>
       <p className="settings-group-note">
         One switch per Conductor: its agents' permission requests are allowed at once, each with a
         line in its chat. Computer use, saved logins and the phone remote still ask. A switch turns
@@ -1577,7 +1472,7 @@ function ConductorAutoAllowSetting({
   const [st, set] = useAutoAllow(workspaceId)
   if (!st) return <></>
   return (
-    <Row title={name} desc={st.on ? 'Allowing every request.' : 'Asks you each time.'}>
+    <Row icon="shield-check" title={name} desc={st.on ? 'Allowing every request.' : 'Asks you each time.'}>
       <div className="aa-set-ctl">
         {st.on && (
           <label className="aa-keep-inline">
@@ -1620,7 +1515,7 @@ function ConductorCleanupSetting(): React.JSX.Element {
   return (
     <>
       <Row
-        title="Closed agents' folders"
+        id="conductor.folders"
         desc={
           (folders === 'off'
             ? "Off. A finished agent's folder stays on disk (often about 1 GB with its node_modules) until the agent is cleaned up."
@@ -1640,7 +1535,7 @@ function ConductorCleanupSetting(): React.JSX.Element {
       </Row>
       <div ref={daysRef} />
       <Row
-        title="Clean up old closed agents"
+        id="conductor.cleanup"
         desc={
           days === 0
             ? 'Off. Closed agents and their folders stay until you remove them. "Clean up now" still works.'
@@ -1703,10 +1598,7 @@ function SimulatorCleanup(): React.JSX.Element | null {
   }, [])
   if (st === undefined) return null
   const guardRow = (
-    <Row
-      title="Stop simulators that crash in a loop"
-      desc="A simulator that keeps crashing is restarted once; if it crashes again right away, Superagent shuts it down and tells you."
-    >
+    <Row id="advanced.sim-loop">
       <Toggle
         checked={guard !== false}
         onChange={(v) => {
@@ -1717,10 +1609,7 @@ function SimulatorCleanup(): React.JSX.Element | null {
     </Row>
   )
   const popups = (
-    <Row
-      title="Hide “quit unexpectedly” pop-ups"
-      desc="Turns macOS's crash pop-ups off for every app on this Mac (the simulator crashes a lot on the macOS 27 beta). Crash reports are still kept."
-    >
+    <Row id="advanced.sim-popups">
       <Toggle
         checked={!!hidden}
         onChange={(v) => {
@@ -1774,7 +1663,7 @@ function SimulatorCleanup(): React.JSX.Element | null {
     <>
       <GroupLabel>Simulators</GroupLabel>
       <Row
-        title="Clear out unused simulators"
+        id="advanced.simulators"
         desc={`${rows.length} simulators here take ${sizeLabel(st.totalBytes)}. One nobody used for ${IDLE_DAYS} days is deleted every few hours. Apple's own devices, ones in use and ones you mark Keep stay.`}
       >
         <Toggle
@@ -1879,7 +1768,7 @@ function CleanupAgentRow({ rulesOn }: { rulesOn: boolean }): React.JSX.Element {
   const [view] = useCleanup()
   return (
     <Row
-      title="Clean-up agent"
+      id="advanced.clean-agent"
       desc={
         rulesOn
           ? 'When space or memory runs short, or something large is new, a light agent looks for what the automatic clean-up cannot judge, at most once a day. It removes only what is made again by itself and asks you about everything else. With “Ask me first”, too, the wallpaper previews and logs of unused simulators are cleared without a question.'
@@ -2229,20 +2118,37 @@ export function Settings({
   const permissionMode = useStore((s) => s.permissionMode)
   const setPermissionMode = useStore((s) => s.setPermissionMode)
   const [section, setSection] = useState<SectionId>(initialSection)
+  const [query, setQuery] = useState('')
   // Asked for a section while already open (the palette's "Statistics"):
   // go there rather than stay where the page was.
   const [askedFor, setAskedFor] = useState(initialSection)
   if (askedFor !== initialSection) {
     setAskedFor(initialSection)
     setSection(initialSection)
+    setQuery('')
   }
-  const [query, setQuery] = useState('')
-  const shown = query.trim() ? matchSections(query) : SECTIONS.map((s) => s.id)
+  const searching = !!query.trim()
+  const hits = useMemo(
+    () => searchSettings(query, { control: dotAvail, mac: isMac, lid: hasLid }),
+    [query, dotAvail, hasLid]
+  )
+  const [active, setActive] = useState(0)
+  const searchRef = useRef<HTMLInputElement>(null)
+  const { page: pageRef, land, absent } = useSettingLanding()
   const goTo = (id: SectionId): void => {
     setSection(id)
+    setQuery('')
+    land(null)
+    // A page opens at its top, not as far down as the last one was scrolled.
+    if (id !== section && pageRef.current) pageRef.current.scrollTop = 0
     // Probe on the way in, not on mount: the sign-in check costs a real (tiny)
     // call on Claude's side, and Settings usually opens for something else.
     if (id === 'agents' && !env && !envChecking) checkAgents()
+  }
+  /** A result: its page, and there the setting itself. */
+  const open = (hit: SearchHit): void => {
+    goTo(hit.section)
+    if (hit.setting) land(hit.setting)
   }
   // Skills belong to a project (or to all): the one you are in.
   const skillsProject = useStore((s) => {
@@ -2442,14 +2348,27 @@ export function Settings({
     )
   }
 
-  // Escape closes the page.
+  // Escape clears a search, then closes the page; ⌘F goes to the search (from the menu bar too,
+  // lib/app-shortcuts.ts find()).
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onClose()
+      if (e.key === 'Escape') {
+        if (searching) setQuery('')
+        else onClose()
+      } else if (
+        e.key.toLowerCase() === 'f' &&
+        (isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey) &&
+        !e.altKey &&
+        !e.shiftKey
+      ) {
+        e.preventDefault()
+        searchRef.current?.focus()
+        searchRef.current?.select()
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  }, [onClose, searching])
 
   // Irreversible, so a plain-words confirm first. The window's own memory
   // (localStorage) goes too; main wipes the rest and restarts the app.
@@ -2481,26 +2400,46 @@ export function Settings({
       <div className="settings-page-body">
         <nav className="settings-nav">
           <input
+            ref={searchRef}
             className="settings-search"
             type="search"
             placeholder="Search"
+            title="Search settings (⌘F)"
             aria-label="Search settings"
+            role="combobox"
+            aria-expanded={hits.length > 0}
+            aria-controls={RESULTS_ID}
+            aria-autocomplete="list"
+            aria-activedescendant={hits[active] ? resultId(hits[active].key) : undefined}
+            spellCheck={false}
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value)
+              setActive(0)
+            }}
             onKeyDown={(e) => {
-              // Enter goes to the first match; Escape clears before it closes.
-              if (e.key === 'Enter' && shown[0]) goTo(shown[0])
-              if (e.key === 'Escape' && query) {
+              if (e.nativeEvent.isComposing || !searching) return
+              const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
+              if (step && hits.length) {
+                e.preventDefault()
+                setActive((active + step + hits.length) % hits.length)
+              }
+              if (e.key === 'Enter' && hits[active]) {
+                e.preventDefault()
+                open(hits[active])
+              }
+              // Escape clears before it closes.
+              if (e.key === 'Escape') {
                 e.stopPropagation()
                 e.nativeEvent.stopImmediatePropagation()
                 setQuery('')
               }
             }}
           />
-          {SECTIONS.filter((s) => shown.includes(s.id)).map((s) => (
+          {SECTIONS.map((s) => (
             <button
               key={s.id}
-              className={`settings-nav-item ${section === s.id ? 'on' : ''}`}
+              className={`settings-nav-item ${section === s.id && !searching ? 'on' : ''}`}
               onClick={() => goTo(s.id)}
               title={s.label}
             >
@@ -2508,15 +2447,25 @@ export function Settings({
               <span className="settings-nav-label">{s.label}</span>
             </button>
           ))}
-          {shown.length === 0 && (
-            <div className="settings-search-none">Nothing matches &ldquo;{query.trim()}&rdquo;</div>
-          )}
         </nav>
 
+        {searching && (
+          <SettingsResults
+            hits={hits}
+            query={query}
+            active={active}
+            onActive={setActive}
+            onPick={open}
+            pageIcon={(id) => <NavIcon id={id} />}
+          />
+        )}
         {/* Data pages (Statistics) take the room a wide window gives; form pages keep their
             readable column. */}
+        {/* Under a search the page stays mounted, only not drawn: what is typed in it is kept. */}
+        <AbsentSetting.Provider value={absent}>
         <div
-          className={`settings-content ${WIDE_SECTIONS.has(section) ? 'wide' : ''} ${section === 'conductor' ? 'mid' : ''}`}
+          ref={pageRef}
+          className={`settings-content ${searching ? 'searching ' : ''}${WIDE_SECTIONS.has(section) ? 'wide' : ''} ${section === 'conductor' ? 'mid' : ''}`}
           data-agent-sealed={AGENT_SEALED_SECTIONS.has(section) ? '' : undefined}
         >
           {/* One heading for whichever section is showing: the list on the left
@@ -2524,11 +2473,12 @@ export function Settings({
           <header className="settings-section-head">
             <h2>{SECTIONS.find((s) => s.id === section)?.label}</h2>
             <p>{SECTIONS.find((s) => s.id === section)?.blurb}</p>
+            <AbsentNote at={null} />
           </header>
           {section === 'general' && (
             <section className="settings-section">
               <GroupLabel>Look</GroupLabel>
-              <Row title="Appearance" desc="Light, dark, or match your system.">
+              <Row id="look.appearance">
                 <div className="mode-switch">
                   {(['light', 'dark', 'system'] as const).map((t) => (
                     <button
@@ -2541,7 +2491,7 @@ export function Settings({
                   ))}
                 </div>
               </Row>
-              <Row title="App icon" desc="Recolour the Dock icon, or use your own picture.">
+              <Row id="look.app-icon">
                 <div className="accent-swatches">
                   {ACCENTS.map((a) => (
                     <button
@@ -2602,7 +2552,7 @@ export function Settings({
                   onAnother={() => iconFileRef.current?.click()}
                 />
               )}
-              <Row title="Accent" desc="The colour on your messages, and on whatever is selected.">
+              <Row id="look.accent">
                 <div className="accent-swatches">
                   {ACCENTS.map((a) => (
                     <button
@@ -2632,16 +2582,10 @@ export function Settings({
               <BrowserSettings />
               <FavoritesSettings />
               <GroupLabel>Notifications</GroupLabel>
-              <Row
-                title="Agent finished"
-                desc="A banner when an agent finishes while you're in another app."
-              >
+              <Row id="notify.done">
                 <Toggle checked={notifyDone} onChange={toggleNotifyDone} />
               </Row>
-              <Row
-                title="Agent needs you"
-                desc="A banner when an agent is waiting for your answer."
-              >
+              <Row id="notify.needs-you">
                 <Toggle checked={notifyNeedsYou} onChange={toggleNotifyNeedsYou} />
               </Row>
               {dotAvail && (
@@ -2652,6 +2596,7 @@ export function Settings({
                   <AgentFence />
                   {!isMac ? (
                     <Row
+                      id="control.mac"
                       title="Let agents use this computer"
                       desc="Mac only for now. On Windows an agent works through its tools, files and the browser, but cannot see the screen or use the mouse and keyboard."
                     >
@@ -2659,7 +2604,7 @@ export function Settings({
                     </Row>
                   ) : (
                     <Row
-                      title="Let Superagent Control use this Mac"
+                      id="control.mac"
                       desc={
                         computer.stopKeyRefused
                           ? 'Superagent Control, and any agent, can see your screen and work the mouse and keyboard in any app. Each conversation asks you first. Another app has ⌥Esc, so it will NOT stop it here: use Stop in the menu-bar icon’s menu or in its panel.'
@@ -2673,13 +2618,13 @@ export function Settings({
                     computer.enabled &&
                     (
                       [
-                        ['screen', 'Screen Recording', 'So it can see the screen.'],
-                        ['accessibility', 'Accessibility', 'So it can move the pointer and type.']
+                        ['screen', settingDef('control.screen').desc],
+                        ['accessibility', settingDef('control.accessibility').desc]
                       ] as const
-                    ).map(([which, name, why]) => (
+                    ).map(([which, why]) => (
                       <Row
                         key={which}
-                        title={name}
+                        id={which === 'screen' ? 'control.screen' : 'control.accessibility'}
                         desc={
                           computer[which]
                             ? `${why} Granted.`
@@ -2700,7 +2645,7 @@ export function Settings({
                     ))}
                   {computer.enabled && (
                     <Row
-                      title="Check it works"
+                      id="control.check"
                       desc={
                         !computerCheck
                           ? 'One screenshot, and a question to macOS. Nothing is clicked or typed.'
@@ -2719,32 +2664,23 @@ export function Settings({
                       </button>
                     </Row>
                   )}
-                  <Row
-                    title="Show Superagent Control in the menu bar"
-                    desc="Superagent's icon in your menu bar. Click to ask or hand over a job; hold to talk."
-                  >
+                  <Row id="control.menubar">
                     <Toggle checked={dotOn} onChange={(v) => void toggleDot(v)} />
                   </Row>
                   {dotOn && (
-                    <Row
-                      title="Also float on screen"
-                      desc="A small tile in a screen corner, over every app."
-                    >
+                    <Row id="control.float">
                       <Toggle checked={dotFloat} onChange={(v) => void toggleFloat(v)} />
                     </Row>
                   )}
                   {dotOn && (
-                    <Row
-                      title="Speak answers aloud"
-                      desc="When you spoke the request, the answer is read aloud. Typed requests get silent answers."
-                    >
+                    <Row id="control.speak">
                       <Toggle checked={!dotMuted} onChange={(v) => void toggleMuted(!v)} />
                     </Row>
                   )}
                   {/* Not tied to the menu-bar icon being on: it listens through its own hidden page
                       (main/dot.ts barPageForDictation), so it stays reachable with it off. */}
                   <Row
-                    title="Dictate anywhere"
+                    id="control.dictate"
                     desc={
                       !dictAny.helper
                         ? 'Not in this build.'
@@ -2757,7 +2693,7 @@ export function Settings({
                   </Row>
                   {dotOn && (
                     <Row
-                      title="Open the menu-bar panel"
+                      id="control.panel-key"
                       desc={
                         dotKey.ok
                           ? 'From any app: opens the panel, and closes it again.'
@@ -2783,7 +2719,7 @@ export function Settings({
                   )}
                   {dotOn && (
                     <Row
-                      title="Talk to Superagent Control"
+                      id="control.talk-key"
                       desc={
                         talkKey.ok
                           ? 'From any app: press once and speak, press again to send.'
@@ -2808,10 +2744,7 @@ export function Settings({
                     </Row>
                   )}
                   {computer.enabled && (
-                    <Row
-                      title="Show where it is about to act"
-                      desc="A ring shows where an agent is about to click, a moment before it does."
-                    >
+                    <Row id="control.ring">
                       <Toggle
                         checked={computer.ring !== false}
                         onChange={(v) => void window.cove.setComputerRing(v).then(setComputer)}
@@ -2819,7 +2752,7 @@ export function Settings({
                     </Row>
                   )}
                   {computer.enabled && (
-                    <Row title="Cursor speed" desc="How fast the pointer moves.">
+                    <Row id="control.cursor-speed">
                       <select
                         className="settings-select"
                         aria-label="Cursor speed"
@@ -2837,10 +2770,7 @@ export function Settings({
                     </Row>
                   )}
                   {computer.enabled && (
-                    <Row
-                      title="Colour of what it draws on your screen"
-                      desc="Circles, arrows and notes an agent draws to show you something."
-                    >
+                    <Row id="control.overlay-colour">
                       <select
                         className="settings-select"
                         aria-label="Overlay colour"
@@ -2857,10 +2787,7 @@ export function Settings({
                     </Row>
                   )}
                   {computer.enabled && (
-                    <Row
-                      title="Let Superagent Control see the screen when you ask"
-                      desc="A question typed in the panel carries one picture of your screen as you asked. Looking only."
-                    >
+                    <Row id="control.glance">
                       <Toggle
                         checked={computer.glance !== false}
                         onChange={(v) => void window.cove.setComputerGlance(v).then(setComputer)}
@@ -2868,10 +2795,7 @@ export function Settings({
                     </Row>
                   )}
                   {computer.enabled && (
-                    <Row
-                      title="Ask before the first time in each app"
-                      desc="Asks the first time a conversation works in an app. Password managers and the lock screen stay out either way."
-                    >
+                    <Row id="control.ask-apps">
                       <Toggle
                         checked={computer.askApps !== false}
                         onChange={(v) => void window.cove.setComputerAskApps(v).then(setComputer)}
@@ -2879,10 +2803,7 @@ export function Settings({
                     </Row>
                   )}
                   {computer.enabled && (
-                    <Row
-                      title="Pause before it sends"
-                      desc="A countdown before Send, Post, Submit or quitting an app. Deleting, payments and logins always wait for your yes."
-                    >
+                    <Row id="control.pause">
                       <select
                         className="settings-select"
                         aria-label="Review pause length"
@@ -2904,7 +2825,7 @@ export function Settings({
                   )}
                   {computer.enabled && (
                     <Row
-                      title="Take over by moving the mouse, pressing a key, or Esc twice"
+                      id="control.take-over"
                       desc={
                         computer.keyWatch === 'on'
                           ? 'On. Moving the mouse or pressing a key halts the agent; Esc twice stops computer use. Which key you press is never read.'
@@ -2924,10 +2845,7 @@ export function Settings({
                     </Row>
                   )}
                   {computer.enabled && (
-                    <Row
-                      title="Always ask before it sends"
-                      desc="Send, Post, Submit and quit wait for your yes instead of a countdown."
-                    >
+                    <Row id="control.always-ask">
                       <Toggle
                         checked={computer.pauseAlwaysAsk === true}
                         onChange={(v) =>
@@ -2937,10 +2855,7 @@ export function Settings({
                     </Row>
                   )}
                   {computer.enabled && (
-                    <Row
-                      title="Ask before each step"
-                      desc="Every click and keystroke is put to you first. Slower, nothing unseen."
-                    >
+                    <Row id="control.steps">
                       <Toggle
                         checked={computer.steps === true}
                         onChange={(v) => void window.cove.setComputerSteps(v).then(setComputer)}
@@ -2948,10 +2863,7 @@ export function Settings({
                     </Row>
                   )}
                   {computer.enabled && (
-                    <Row
-                      title="Show it only the apps you allowed"
-                      desc="Everything but allowed apps is greyed out in an agent's screenshots."
-                    >
+                    <Row id="control.focused">
                       <Toggle
                         checked={computer.focused === true}
                         onChange={(v) => void window.cove.setComputerFocused(v).then(setComputer)}
@@ -2960,7 +2872,7 @@ export function Settings({
                   )}
                   {computer.enabled && (
                     <Row
-                      title="Apps it stays out of"
+                      id="control.keep-out"
                       desc={`Never ${(computer.builtInDenied ?? []).slice(0, 3).join(', ') || 'password managers'}, other password managers, password prompts or the lock screen. Add any app to leave alone.`}
                     >
                       <div className="settings-keepout">
@@ -2988,10 +2900,7 @@ export function Settings({
                     </Row>
                   )}
                   {computer.enabled && (
-                    <Row
-                      title="Apps with a standing answer"
-                      desc="Always: works there without asking. Look only: sees the app, never clicks or types. Click a name to switch."
-                    >
+                    <Row id="control.rules">
                       <div className="settings-keepout">
                         {(computer.rules ?? []).map((a) => (
                           <span key={a.id} className={`settings-keepout-app rule-${a.level}`}>
@@ -3041,10 +2950,7 @@ export function Settings({
                     </Row>
                   )}
                   {computer.enabled && (
-                    <Row
-                      title="What it has done"
-                      desc="Every look and action on this Mac, with when and which conversation. What it typed is not kept."
-                    >
+                    <Row id="control.log">
                       <button className="settings-agent-btn ghost" onClick={toggleComputerLog}>
                         {computerLog ? 'Hide' : 'Show'}
                       </button>
@@ -3081,10 +2987,7 @@ export function Settings({
               {hasLid && (
                 <>
                   <GroupLabel>Power</GroupLabel>
-                  <Row
-                    title="Keep working with the lid closed"
-                    desc="Agents carry on with the lid closed. macOS asks for your password once."
-                  >
+                  <Row id="power.lid">
                     <Toggle checked={lidAwake} onChange={(v) => void toggleLidAwake(v)} />
                   </Row>
                   {lidAwakeError && (
@@ -3093,10 +2996,7 @@ export function Settings({
                     </p>
                   )}
                   {lidAwake && (
-                    <Row
-                      title="Let it sleep when the battery is low"
-                      desc="On battery, under this level a closed Mac sleeps and you are told."
-                    >
+                    <Row id="power.battery">
                       <select
                         className="settings-select"
                         aria-label="Battery level under which a closed Mac sleeps"
@@ -3140,10 +3040,7 @@ export function Settings({
               <AgentFence end />
               <ClaudeCodeUpdates />
               <GroupLabel>New chats</GroupLabel>
-              <Row
-                title="Agent"
-                desc="Which agent a new chat starts with. Change one chat from the pill under its message box."
-              >
+              <Row id="agents.default">
                 <div className="mode-switch">
                   {AGENT_PROVIDERS.map((p) => (
                     <button
@@ -3157,7 +3054,7 @@ export function Settings({
                 </div>
               </Row>
               <Row
-                title="Permissions"
+                id="agents.permissions"
                 desc={
                   permissionMode === 'bypassPermissions'
                     ? 'Full access — runs commands and edits files without asking, like your terminal.'
@@ -3227,10 +3124,7 @@ export function Settings({
           {section === 'advanced' && (
             <section className="settings-section">
               <GroupLabel>Disk</GroupLabel>
-              <Row
-                title="Clean build junk automatically"
-                desc="Clears build caches, old simulator logs and screenshots, agents' test copies of the stores, and the worktree folders of finished agents (Done and idle a day, or closed) once their work is on main, daily and when the disk is under 15% free. Never touches your chats, kept screenshots or unsaved work."
-              >
+              <Row id="advanced.clean-junk">
                 <Toggle checked={diskClean.enabled} onChange={toggleDiskClean} />
               </Row>
               <div className="disk-clean-line">
@@ -3285,10 +3179,7 @@ export function Settings({
               )}
               <CleanupAgentRow rulesOn={diskClean.enabled} />
               <GroupLabel>Busy Mac</GroupLabel>
-              <Row
-                title="What Superagent uses"
-                desc="All its processes together (100% is one core), and the copies agents work in."
-              >
+              <Row id="advanced.usage">
                 <span className="settings-usage" data-testid="settings-usage">
                   {usage ? `Superagent is using ${usage.cpu}% CPU` : 'Measuring…'}
                   {folders.state === 'done' &&
@@ -3305,10 +3196,7 @@ export function Settings({
                   </button>
                 )}
               </Row>
-              <Row
-                title="Hold back agents when the Mac is busy"
-                desc="When the Mac is busy, only a few builds and tests run at a time and agents wait their turn. Type checks never wait. Off: agents run as they ask."
-              >
+              <Row id="advanced.hold-back">
                 <Toggle
                   checked={gov?.holdBack ?? true}
                   onChange={(v) =>
@@ -3316,10 +3204,7 @@ export function Settings({
                   }
                 />
               </Row>
-              <Row
-                title="Most agents working at once"
-                desc="A ceiling per project. Past it, a new agent waits until one finishes."
-              >
+              <Row id="advanced.max-agents">
                 <select
                   className="settings-select"
                   aria-label="Most agents working at once"
@@ -3349,10 +3234,7 @@ export function Settings({
                   <option value="none">No limit</option>
                 </select>
               </Row>
-              <Row
-                title="Builds and tests at once while busy"
-                desc="How many builds, test suites and installs run together while the Mac is busy. Nothing waits more than ten minutes; Run now on a card skips the line."
-              >
+              <Row id="advanced.heavy-slots">
                 <select
                   className="settings-select"
                   aria-label="Heavy jobs at once"
@@ -3377,8 +3259,7 @@ export function Settings({
               </Row>
               <Row
                 stacked
-                title="Storage"
-                desc="What Superagent keeps on this Mac. Browsing data is the caches and logins of sites an agent visited."
+                id="advanced.storage"
               >
                 <div className="storage-usage">
                   {storage === null ? (
@@ -3469,7 +3350,11 @@ export function Settings({
                           )}
                         </div>
                       ))}
-                      <div className="storage-compact" data-testid="storage-compact">
+                      <div
+                        className="storage-compact"
+                        data-testid="storage-compact"
+                        {...settingMark('advanced.compact')}
+                      >
                         <div className="storage-compact-text">
                           <b>Compact conversations</b>
                           <span>
@@ -3529,14 +3414,11 @@ export function Settings({
               <AgentSleep />
               <SimulatorCleanup />
               <GroupLabel>Developer</GroupLabel>
-              <Row title="Developer mode" desc="Show DevTools and verbose details.">
+              <Row id="advanced.developer">
                 <Toggle checked={devMode} onChange={toggleDev} />
               </Row>
               <GroupLabel>Start over</GroupLabel>
-              <Row
-                title="Reset Superagent"
-                desc="Removes every project, chat, board and routine. Your files, paired phones and logins stay."
-              >
+              <Row id="advanced.reset">
                 <button className="storage-clear settings-reset" onClick={() => void resetApp()}>
                   Reset…
                 </button>
@@ -3546,7 +3428,7 @@ export function Settings({
 
           {section === 'about' && (
             <section className="settings-section">
-              <div className="settings-about">
+              <div className="settings-about" {...settingMark('about.version')}>
                 <div className="settings-about-id">
                   <div className="settings-about-app">Superagent</div>
                   <div className="settings-about-ver">Version {appVersion ?? '—'}</div>
@@ -3571,10 +3453,10 @@ export function Settings({
                   )}
                 </div>
               </div>
-              <Row title="Beta updates" desc="Get pre-release builds early. They can be rough.">
+              <Row id="about.beta">
                 <Toggle checked={betaUpdates} onChange={toggleBeta} />
               </Row>
-              <Row title="How it works" desc="A short tour of what Superagent does.">
+              <Row id="about.tour">
                 <button
                   className="settings-update-check"
                   onClick={() => {
@@ -3588,6 +3470,7 @@ export function Settings({
             </section>
           )}
         </div>
+        </AbsentSetting.Provider>
       </div>
     </div>
   )

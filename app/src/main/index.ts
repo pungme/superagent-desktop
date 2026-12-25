@@ -127,6 +127,7 @@ import { registerDeskIpc } from './desk'
 import { isKeyBoxStep } from '../shared/queued-interrupt'
 import { startHookServer, registerHookIpc, hookBus, hasPendingGate } from './hooks'
 import { setFixerStore } from './pr-autofix'
+import { registerPromptLibraryIpc } from './prompt-library'
 import { registerAutomationIpc } from './automation'
 import { registerLoginIpc, setAgentPidsProbe } from './logins'
 import { registerKeyIpc, restoreKeyAsks, setCodexPidsProbe, setKeyMessenger } from './keys'
@@ -146,6 +147,7 @@ import {
 import { noteUserMessage } from './browser-ask'
 import { registerLoops, restoreLoopsAfterUpdate, saveLoopsForUpdate } from './loops'
 import { allowQuit, flushAllTranscripts } from './transcripts'
+import { startGitReads } from './git-read'
 import { killAllOneShots } from './kill-tree'
 import {
   startCompanionLog,
@@ -541,6 +543,9 @@ function saidInChat(chatId: string, role: 'user' | 'assistant', text: string): v
   appendChatEvent(chatId, role, { kind: role, text })
 }
 
+// Reads of git start in a worker, not on this thread (git-read.ts).
+startGitReads(join(__dirname, 'git-read-worker.js'))
+
 app.whenReady().then(async () => {
   handlePdfScheme()
   // Windows: the installer's own Git (git-bash for Claude Code) before any agent or probe starts.
@@ -632,6 +637,7 @@ app.whenReady().then(async () => {
       return
     }
   }
+  registerPromptLibraryIpc()
   registerDesktopIpc()
   registerChatBrowserTabsIpc()
   registerDeskIpc()

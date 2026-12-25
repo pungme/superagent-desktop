@@ -154,7 +154,7 @@ describe('a busy Mac does not stop a cleaner when the disk is low', () => {
 })
 
 describe('runaway logs (Firestore emulator, 61 GB in an hour, 2026-12-22)', () => {
-  it('finds big .log files two levels down, never in node_modules, .git, .superagent or by size alone', () => {
+  it('finds big .log files two levels down, never in node_modules, .git, .superagent or by size alone', async () => {
     const big = (p: string): void => {
       mkdirSync(join(p, '..'), { recursive: true })
       writeFileSync(p, Buffer.alloc(65536, 1))
@@ -166,12 +166,10 @@ describe('runaway logs (Firestore emulator, 61 GB in an hour, 2026-12-22)', () =
     big(join(dir, '.superagent', 'keep.log'))
     big(join(dir, 'data.db'))
     writeFileSync(join(dir, 'small.log'), 'x')
-    const got = runawayLogs(dir, 2, 32768)
-      .map((p) => p.slice(dir.length + 1))
-      .sort()
+    const got = (await runawayLogs(dir, 2, 32768)).map((p) => p.slice(dir.length + 1)).sort()
     expect(got).toEqual(['firebase-debug.log', 'repo/firestore-debug.log'])
     // The real threshold is 1 GB: nothing here is that big.
-    expect(runawayLogs(dir)).toEqual([])
+    expect(await runawayLogs(dir)).toEqual([])
   })
 })
 

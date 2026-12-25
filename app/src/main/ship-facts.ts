@@ -9,7 +9,7 @@
  * each of those, plus the commit ids its report names, looked up in the project's repositories (an
  * agent whose folder was cleaned up after landing still says "pushed as dc922103").
  */
-import { execFile } from 'child_process'
+import { execGit } from './git-read'
 import { existsSync, lstatSync, readdirSync } from 'fs'
 import { basename, dirname, join, resolve } from 'path'
 import { commitIdsIn, shipWords, type RepoShip } from '../shared/ship-label'
@@ -18,10 +18,10 @@ const READ_ENV = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT:
 
 function git(cwd: string, args: string[]): Promise<string | null> {
   return new Promise((resolve) => {
-    execFile(
+    execGit(
       'git',
       ['-C', cwd, ...args],
-      { encoding: 'utf8', timeout: 8000, maxBuffer: 2 << 20, env: READ_ENV },
+      { timeout: 8000, maxBuffer: 2 << 20, env: READ_ENV },
       (err, out) => resolve(err ? null : out)
     )
   })

@@ -1,5 +1,5 @@
 import { linkPathAsync } from './platform-shell'
-import { execFile } from 'child_process'
+import { execGit } from './git-read'
 import { existsSync, lstatSync, readdirSync } from 'fs'
 import { copyFile, mkdir, readlink, rename, rm, writeFile, readFile } from 'fs/promises'
 import { basename, dirname, join, resolve, sep, isAbsolute } from 'path'
@@ -71,13 +71,13 @@ function git(
 ): Promise<{ code: number | null; out: string; err: string }> {
   return new Promise((res) =>
     trackChild(
-      execFile(
+      execGit(
         // Low priority where `nice` exists; Windows has none, so git runs as is there.
         process.platform === 'win32' ? 'git' : 'nice',
         process.platform === 'win32'
           ? ['-C', cwd, ...args]
           : ['-n', '19', 'git', '-C', cwd, ...args],
-        { encoding: 'utf8', timeout: GIT_TIMEOUT, maxBuffer },
+        { timeout: GIT_TIMEOUT, maxBuffer },
         (err, out, stderr) => {
           const code = err ? (typeof err.code === 'number' ? err.code : null) : 0
           res({ code, out: out ?? '', err: String(stderr ?? '').trim().split('\n').slice(-2).join(' ') })

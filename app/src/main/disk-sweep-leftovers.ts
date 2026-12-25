@@ -1,5 +1,5 @@
 import { lstatSync, readdirSync, realpathSync, type Dirent, type Stats } from 'fs'
-import { readdir } from 'fs/promises'
+import { lstat, readdir } from 'fs/promises'
 import { basename, dirname, join, sep } from 'path'
 import { rescueName } from '../shared/conductor-triage'
 
@@ -108,7 +108,7 @@ export async function buildOutputIn(
       const path = join(dir, e.name)
       const shape = buildShape(path)
       if (shape) {
-        out.push({ path, shape, mtimeMs: recentTouch(path) })
+        out.push({ path, shape, mtimeMs: await recentTouchAsync(path) })
         continue
       }
       if (left > 1) await walk(path, left - 1)
@@ -133,6 +133,24 @@ export function recentTouch(dir: string, depth = 3, cap = 4_000): number {
     }
   }
   walk(dir, depth)
+  return m
+}
+
+/** `recentTouch` without holding the main process: what the timed sweep uses for whole folders. */
+export async function recentTouchAsync(dir: string, depth = 3, cap = 4_000): Promise<number> {
+  let m = (await lstat(dir).catch(() => null))?.mtimeMs ?? 0
+  let looked = 0
+  const walk = async (d: string, left: number): Promise<void> => {
+    for (const e of await readdir(d, { withFileTypes: true }).catch(() => [])) {
+      if (++looked > cap) return
+      const p = join(d, e.name)
+      const st = await lstat(p).catch(() => null)
+      if (!st) continue
+      if (st.mtimeMs > m) m = st.mtimeMs
+      if (left > 1 && st.isDirectory()) await walk(p, left - 1)
+    }
+  }
+  await walk(dir, depth)
   return m
 }
 
@@ -174,13 +192,13 @@ export function copyBase(name: string): string {
   return b
 }
 
-export function rescueCopies(projectPath: string): RescueCopy[] {
+export async function rescueCopies(projectPath: string): Promise<RescueCopy[]> {
   const holder = join(projectPath, '.superagent', 'from-agents')
   const out: RescueCopy[] = []
   for (const e of safeDirents(holder)) {
     if (!e.isDirectory() || e.isSymbolicLink()) continue
     const path = join(holder, e.name)
-    out.push({ path, name: e.name, base: copyBase(e.name), mtimeMs: recentTouch(path) })
+    out.push({ path, name: e.name, base: copyBase(e.name), mtimeMs: await recentTouchAsync(path) })
   }
   return out
 }
