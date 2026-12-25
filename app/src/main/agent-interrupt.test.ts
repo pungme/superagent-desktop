@@ -24,7 +24,12 @@ const state = vi.hoisted(() => ({
   ends: true as boolean,
   ended: 0,
   notices: [] as string[],
-  chats: new Set(['c1'])
+  chats: new Set(['c1']),
+  main: false,
+  side: null as string | null,
+  read: false,
+  uuids: [] as (string | undefined)[],
+  took: [] as string[]
 }))
 vi.mock('electron', () => ({
   ipcMain: {
@@ -51,7 +56,7 @@ vi.mock('./stuck-step-watch', () => ({
 }))
 vi.mock('./mcp', () => ({ writeWorkspaceMcpConfig: () => undefined }))
 vi.mock('./computer-tools', () => ({ setShellGapProbe: () => undefined }))
-vi.mock('./conductor-store', () => ({ conductorOfMain: () => null }))
+vi.mock('./conductor-store', () => ({ conductorOfMain: () => (state.main ? {} : null) }))
 vi.mock('./store', () => ({
   clearChatSession: () => undefined,
   getDb: () => ({}),
@@ -108,10 +113,19 @@ const start = vi.hoisted(() => (_opts: unknown, _ctx: unknown, host: SessionHost
     get writable() {
       return proc.alive
     },
-    send: (text) => {
+    send: (text, _images, _paths, uuid) => {
       proc.got.push(text)
+      state.uuids.push(uuid)
       return true
     },
+    // Unread until its step returns; then it cannot be taken back.
+    takeBack: async (uuid) => {
+      const at = state.uuids.indexOf(uuid)
+      if (state.read || at < 0) return false
+      state.took.push(proc.got[at])
+      return true
+    },
+    sideQuestion: async () => state.side,
     interrupt: () => undefined,
     backgroundStep: async (toolUseId) => {
       state.asked.push(toolUseId)
@@ -141,7 +155,7 @@ const start = vi.hoisted(() => (_opts: unknown, _ctx: unknown, host: SessionHost
   }
   host.ready(backend)
 })
-vi.mock('./claude/session', () => ({ startClaudeSession: start, suggestTitleWithClaude: async () => null }))
+vi.mock('./claude/session', () => ({ startClaudeSession: start, suggestTitleWithClaude: async () => null, askLeanClaude: async () => null }))
 vi.mock('./codex/session', () => ({ startCodexSession: start, suggestTitleWithCodex: async () => null }))
 vi.mock('./antigravity/session', () => ({
   startAntigravitySession: start,
@@ -166,6 +180,7 @@ const {
   findSessionByChat,
   killAllAgents,
   setResendWithoutWindow,
+  setQuickContext,
   agentBus
 } = await import('./agent')
 const { noteActing } = await import('./acting-calls')
@@ -786,5 +801,101 @@ describe.each(['claude', 'codex', 'antigravity'] as const)('%s: an interrupt of 
     await vi.advanceTimersByTimeAsync(5000)
     expect(alive()).toHaveLength(1)
     expect(state.procs[1].got).toEqual(['Long work'])
+  })
+})
+
+describe('a quick reply beside a Conductor’s turn', () => {
+  const quick = (): string[] =>
+    sent.filter(([ch, e]) => ch.startsWith('agent:event:') && (e as { superagent_quick?: string }).superagent_quick).map(([, e]) => (e as { message: { content: { text: string }[] } }).message.content[0].text)
+  beforeEach(() => {
+    vi.useFakeTimers()
+    killAllAgents()
+    for (const a of [state.procs, state.notices, state.asked, state.uuids, state.took, sent]) a.length = 0
+    state.main = true
+    state.side = 'ANSWER\nNo.'
+    state.read = false
+    state.moves = true
+    state.ends = true
+    setQuickContext({ saved: () => '', live: () => '' })
+  })
+  afterEach(async () => {
+    killAllAgents()
+    await vi.advanceTimersByTimeAsync(60_000)
+    state.main = false
+    vi.useRealTimers()
+  })
+  async function inStep(owner: never | null): Promise<string> {
+    const id = startAgent(owner, { chatId: 'c1', provider: 'claude' })
+    sendToAgent(id, 'Long work')
+    const { host } = state.procs[0]
+    host.event({ type: 'assistant', message: { id: 'm', content: [{ type: 'text', text: 'On it.' }, { type: 'tool_use', id: 'tu', name: 'Bash', input: { command: 'swift test' } }] } })
+    await vi.advanceTimersByTimeAsync(1000)
+    return id
+  }
+
+  it('is shown once, the message is replaced by one with the note, and what came after it keeps its place', async () => {
+    const id = await inStep(window_)
+    sendToAgent(id, 'cloudflare?')
+    sendToAgent(id, 'NOTICE', [], { from: 'ios', source: 'superagent' })
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(quick()).toEqual(['No.'])
+    expect(state.took).toEqual(['NOTICE', 'cloudflare?'])
+    const [, , , again, notice] = state.procs[0].got
+    expect(again).toMatch(/already showed them this quick reply in your name: "No\."[\s\S]*\]\n\ncloudflare\?$/)
+    expect(notice).toBe('NOTICE')
+    expect(state.procs[0].got).toHaveLength(5)
+  })
+  it('read meanwhile: nothing beside the turn’s own answer', async () => {
+    const id = await inStep(window_)
+    state.read = true
+    sendToAgent(id, 'cloudflare?')
+    const { host } = state.procs[0]
+    host.event({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'tu' }] } })
+    await vi.advanceTimersByTimeAsync(3000)
+    host.event({ type: 'assistant', message: { id: 'm2', content: [{ type: 'text', text: 'No, not needed.' }] } })
+    await vi.advanceTimersByTimeAsync(40_000)
+    expect(quick()).toEqual([])
+    expect(state.procs[0].got).toHaveLength(2)
+  })
+  it('an order gets a line that claims nothing, and the agent is told it is not done', async () => {
+    state.side = 'ORDER\nDone, all deleted.'
+    const id = await inStep(window_)
+    sendToAgent(id, 'delete the closed agents')
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(quick()).toEqual(['Got it. I take this up as soon as the running step lets me.'])
+    expect(state.procs[0].got.at(-1)).toMatch(/it is NOT done/)
+  })
+  it('a press on a choice, a notice and an agent’s chat get none', async () => {
+    const id = await inStep(window_)
+    sendToAgent(id, 'Yes', [], { from: 'ios', standalone: true })
+    sendToAgent(id, 'NOTICE', [], { from: 'ios', source: 'superagent' })
+    await vi.advanceTimersByTimeAsync(3000)
+    state.main = false
+    sendToAgent(id, 'cloudflare?')
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(quick()).toEqual([])
+  })
+  it('with no window on the chat its step gives way after 8 s too', async () => {
+    state.side = 'ORDER'
+    const id = await inStep(null)
+    sendToAgent(id, 'delete the closed agents', [], { from: 'ios' })
+    await vi.advanceTimersByTimeAsync(7000)
+    expect(state.asked).toEqual([])
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(state.asked).toEqual(['tu'])
+  })
+  it('a step ended for the message while the reply is looked for: the next run answers, once', async () => {
+    const id = await inStep(window_)
+    let say = (_: string): void => undefined
+    state.side = null
+    const slow = new Promise<string>((r) => (say = r))
+    state.side = slow as unknown as string
+    sendToAgent(id, 'cloudflare?')
+    void state.handlers.get('agent:end-step')?.({}, id, { why: '30s-rule', tool: 'Bash', background: 1, step: 'swift test' })
+    await vi.advanceTimersByTimeAsync(1000)
+    say('ANSWER\nNo.')
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(quick()).toEqual([])
+    expect(state.ended).toBe(1)
   })
 })

@@ -26,6 +26,8 @@ const fs = require('fs')
 const args = process.argv.slice(2)
 if (args[0] === '--version') { console.log('2.1.358 (Claude Code)'); process.exit(0) }
 if (args[0] === 'auth') { console.log(JSON.stringify({ loggedIn: true, email: 'e2e@example.com', subscriptionType: 'max' })); process.exit(0) }
+// A one-shot on the saved conversation, while the live one makes room.
+if (process.env.FAKE_SIDE && args.includes('text')) { if (fs.readFileSync(0, 'utf8').includes('cloudflare')) setTimeout(() => { console.log('ANSWER\\nNo, from the saved chat.'); process.exit(0) }, 2500); else process.exit(0); return }
 if (args[0] === 'mcp' || args[0] === 'update' || !args.includes('stream-json')) process.exit(0)
 const r = args.indexOf('--resume')
 const sid = r >= 0 ? args[r + 1] : 's-' + process.pid
@@ -73,6 +75,12 @@ out({ type: 'system', subtype: 'init', model: 'claude-opus-5-6', tools: [] })
 const call = (id, name, input) => out({ type: 'assistant', message: { id: 'm-calls', role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'tool_use', id, name, input }] } })
 const back = (id, content) => out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content }] } })
 const long = () => call('long', 'Bash', { command: 'npm run build' })
+// Unread while a step runs: it can be taken back.
+let unread = null
+const take = (texts) => { for (const t of texts) if (t.endsWith('cloudflare account?') || t.endsWith('closed agents')) out({ type: 'assistant', message: { id: 'r' + n++, role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'text', text: t.includes('already showed them') && !t.includes('NOT done') ? '[quiet]' : 'From the turn itself.' }] } }) }
+const longStep = async () => { unread = []; status('requesting'); await step('swift test', 12000); const u = unread; unread = null; take(u.map((m) => m.text)); out({ type: 'result', subtype: 'success', is_error: false, result: 'ok', duration_api_ms: 990 }) }
+// In one breath, as 2.1.358 says it.
+const full = async () => { unread = []; status('requesting'); status('compacting'); await wait(12000); status(null); out({ type: 'system', subtype: 'compact_boundary', compact_metadata: { trigger: 'auto', pre_tokens: 401000, post_tokens: 71000 } }); status('requesting'); const u = unread; unread = null; take(u.map((m) => m.text)); out({ type: 'result', subtype: 'success', is_error: false, result: 'ok', duration_api_ms: 991 }) }
 let buf = ''
 process.stdin.on('data', (c) => {
   buf += c
@@ -86,9 +94,22 @@ process.stdin.on('data', (c) => {
       fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify('MOVE ' + m.request.tool_use_id) + '\\n')
       setTimeout(() => out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { backgrounded: false } } }), Number(process.env.FAKE_MOVE_MS || 0))
     }
+    if (process.env.FAKE_SIDE && m.type === 'control_request' && m.request.subtype === 'side_question') {
+      const q = m.request.question.split("The person's message:")[1]
+      const response = q.includes('cloudflare') ? 'ANSWER\\nNo Cloudflare account is needed.' : 'ORDER\\nDone, I deleted them.'
+      setTimeout(() => out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { response, synthetic: false } } }), 700)
+    }
+    if (m.type === 'control_request' && m.request.subtype === 'cancel_async_message') {
+      const cancelled = !!unread && unread.some((x) => x.uuid === m.request.message_uuid)
+      if (cancelled) unread = unread.filter((x) => x.uuid !== m.request.message_uuid)
+      out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { cancelled } } })
+    }
     if (m.type !== 'user') continue
     const text = [].concat(m.message.content).map((p) => p.text || p).join('')
     fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(text) + '\\n')
+    if (unread) { unread.push({ uuid: m.uuid, text }); continue }
+    if (text.endsWith('TEST it')) void longStep()
+    if (text.endsWith('FULL up')) void full()
     if (text.endsWith('bro answer me')) asked = true
     if (text.endsWith('clearer Hide button')) void job()
     if (text.endsWith('BUILD it')) long()
@@ -277,18 +298,22 @@ test('stopped while it makes room: the next message does not say it still does',
   })
 })
 
+/** Main's id of the running agent, in `agentUp` of the main process. */
+const noteAgent = (app: ElectronApplication): Promise<void> =>
+  app.evaluate(({ BrowserWindow }) => {
+    const wc = BrowserWindow.getAllWindows()[0].webContents
+    const send = wc.send.bind(wc)
+    wc.send = (ch: string, ...rest: unknown[]): void => {
+      if (ch.startsWith('agent:event:')) (globalThis as { agentUp?: string }).agentUp = ch.slice('agent:event:'.length)
+      send(ch, ...rest)
+    }
+  })
+
 test('a message sent from the phone mid-work says when it was read', async () => {
   test.setTimeout(120_000)
   await conductor({}, async ({ page, app, say }) => {
     // As main tells the window (agent.ts `announceSend`); the phone itself is not part of this.
-    await app.evaluate(({ BrowserWindow }) => {
-      const wc = BrowserWindow.getAllWindows()[0].webContents
-      const send = wc.send.bind(wc)
-      wc.send = (ch: string, ...rest: unknown[]): void => {
-        if (ch.startsWith('agent:event:')) (globalThis as { agentUp?: string }).agentUp = ch.slice('agent:event:'.length)
-        send(ch, ...rest)
-      }
-    })
+    await noteAgent(app)
     await say('SEED it')
     await expect(page.locator('.easy-step-now:visible').first()).toContainText('npm run seed', { timeout: 30_000 })
     await app.evaluate(({ BrowserWindow }) =>
@@ -296,5 +321,68 @@ test('a message sent from the phone mid-work says when it was read', async () =>
     )
     await expect(page.locator('.easy-step-waiting:visible')).toContainText('waits for this step')
     await expect(page.locator('[data-testid="sent-line"]:visible')).toContainText('Your message was read. No answer yet', { timeout: 12_000 })
+  })
+})
+
+// "do you need cloudflare account?" (2026-12-25): 173 s behind a compaction, with "Working 89s" and nothing else.
+const Q = 'do you need a cloudflare account?'
+test('a question inside a step is answered beside it, once, and the turn is told', async () => {
+  test.setTimeout(120_000)
+  await conductor({ FAKE_SIDE: '1' }, async ({ page, say, sent }) => {
+    await say('TEST it')
+    await expect(page.locator('.easy-step-now:visible').first()).toContainText('swift test', { timeout: 30_000 })
+    await say(Q)
+    await expect(page.locator('.easy-step-waiting:visible')).toContainText('waits for this step')
+    const answer = page.locator('.easy-msg:visible', { hasText: 'No Cloudflare account is needed.' })
+    await expect(answer).toHaveCount(1, { timeout: 6000 })
+    // The step runs on, and nothing of the person's waits for it any more.
+    await expect(page.locator('.easy-step-now:visible').first()).toContainText('swift test')
+    await expect(page.locator('.easy-step-waiting:visible')).toHaveCount(0)
+    await shoot(page, 'quick-answer')
+    await say('Be sure to delete some closed agents')
+    await expect(page.locator('.easy-msg:visible', { hasText: 'Got it. I take this up as soon as the running step lets me.' })).toHaveCount(1, { timeout: 6000 })
+    await expect(page.getByText('I deleted them')).toHaveCount(0)
+    await shoot(page, 'quick-order')
+    // The turn reads both: silent about the first, its own words about the order.
+    await expect(page.locator('.easy-msg:visible', { hasText: 'From the turn itself.' })).toHaveCount(1, { timeout: 20_000 })
+    expect(sent().filter((t) => t.endsWith(Q))).toHaveLength(2)
+    expect(sent().filter((t) => t.endsWith(Q))[1]).toMatch(/already showed them this quick reply/)
+    // The saved chat has it too, once.
+    await page.waitForTimeout(1500)
+    await page.reload()
+    await expect(answer).toHaveCount(1, { timeout: 30_000 })
+  })
+})
+
+test('while it makes room: said within two seconds, and answered from the saved conversation', async () => {
+  test.setTimeout(120_000)
+  await conductor({ FAKE_SIDE: '1' }, async ({ page, say }) => {
+    await say('FULL up')
+    await expect(page.locator('[data-testid="sent-line"]:visible')).toContainText('Making room first', { timeout: 30_000 })
+    await say(Q)
+    await expect(page.locator('[data-testid="sent-line"]:visible')).toContainText('Making room first', { timeout: 2000 })
+    await expect(page.locator('.easy-msg:visible', { hasText: 'No, from the saved chat.' })).toHaveCount(1, { timeout: 8000 })
+    await shoot(page, 'quick-making-room')
+    await page.waitForTimeout(12_000)
+    await expect(page.locator('.easy-msg:visible', { hasText: 'From the turn itself.' })).toHaveCount(0)
+  })
+})
+
+test('a window that opens on a turn already running knows its step', async () => {
+  test.setTimeout(120_000)
+  await conductor({}, async ({ page, app, say }) => {
+    await noteAgent(app)
+    await say('BUILD it')
+    await expect(page.locator('.easy-step-now:visible').first()).toContainText('npm run build', { timeout: 30_000 })
+    // Let go by the window, as a run is that main started or that was left for another chat: it runs on.
+    const id = await app.evaluate(() => (globalThis as { agentUp?: string }).agentUp!)
+    await page.evaluate((a) => window.cove.agentRelease(a, 'e2e'), id)
+    await page.waitForTimeout(500)
+    await page.reload()
+    await expect(page.locator('[data-testid="sent-line"]:visible')).toContainText('A step runs: npm run build', { timeout: 30_000 })
+    await expect(page.locator('.easy-thinking:visible')).toBeVisible()
+    await say(Q)
+    await expect(page.locator('.easy-step-waiting:visible')).toContainText('npm run build', { timeout: 3000 })
+    await shoot(page, 'joined')
   })
 })

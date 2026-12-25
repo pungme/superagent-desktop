@@ -112,9 +112,29 @@ Measured (`.superagent/slow-answers-2/`, `wait.py` on a data_copy, `ask.cjs` + `
   once per step; a refusal changes nothing. The cut stays at 30 s. One look does one thing (`stepRule`): with both due, the cut was
   swallowed by the move under way and never came again. "Answer now", ⌘↩ and the 30 s rule wait for a move under way, then go on.
 - **A compaction** (about 370k tokens, over a minute) holds everything. It cannot be hurried from here; the chat says so.
-- `sentLine`: "Your message was read. No answer yet" only once a model request began after it (`status: requesting`), "Making room first, then
-  your message" during `status: compacting`, which a result, a stop and an exit end too (no `status` says so).
 - The state block is not worth shrinking for speed: an idle question with no tool calls had words after 4 s (median, real chats).
 Tests: `shared/progress-update.test.ts`, `shared/interjection.test.ts`, `shared/queued-interrupt.test.ts`, `main/owed-answer.test.ts`,
 `main/transcript.test.ts`, `main/agent-interrupt.test.ts`,
 `e2e/answer-mid-work.spec.ts` (COVE_PERF_DATA, ANS_SHOTS).
+
+## A Conductor is never silent, and answers beside its turn (2026-12-25, "stuck not telling you what's happening")
+
+"do you need cloudflare account?" fell wholly inside a compaction (401k to 71k tokens, 173 s) and the chat said only "Working 89s":
+the CLI says `status: requesting` and `status: compacting` in one breath and the first won; and the window had joined a running turn,
+of which main told it nothing. The message before it, from the phone, waited 562 s: the 8 s move lived in a window nobody had open.
+- **Main owns what a turn is doing** (`shared/turn-phase.ts` `TurnPhase`, IPC `agent:phase`). The window asks once a second while it has
+  something to say (`components/WaitingLine.tsx`) and keeps no copy. `waitingLine` never returns nothing, except when the step's own row
+  says it; main silent for 3 s is said too. Compacting wins over requesting; `api_retry` is "No connection to the model".
+- **A view that opens on a running turn** asks once and takes over the turn, its open steps and since when (`joining` in EasyChat). An
+  unattached Conductor chat is "working" when main says so (`mainTurn`): only agents have a published status.
+- **The quick reply** (`main/quick-reply.ts`, words in `shared/quick-reply.ts`): the live process's own `side_question` control request
+  (whole conversation, about a second, the turn goes on). A compaction holds that back, so then, or after 3 s, a tool-less one-shot on
+  the saved conversation is asked too. Main chats only, the person's own typed words only; idle, only after 3 s without words.
+- **It cannot claim anything**: the model says ANSWER, ORDER or UNSURE; only an answer is shown in its words, the others get fixed lines.
+- **Never twice**: the unread message is taken back (`cancel_async_message`) and sent again with a note of what was said, everything sent
+  after it too, in order (`resendWith`). Read already: the turn's own words win; only in a compaction or a step is the reply shown and
+  the turn told (`tell`), and it says `[quiet]`. A cut or an ended step meanwhile (`stepsEnded`) drops the reply. An order that began the
+  turn gets no "Got it" unless that turn began with making room.
+- With no window on the chat, main moves the shell step after 8 s (`moveForPhone`).
+Measured with a real Claude: `.superagent/slow-answers-3/` (`ask.cjs`, `out.txt`, `out2.txt`).
+Tests: `shared/turn-phase.test.ts`, `shared/quick-reply.test.ts`, `main/quick-reply.test.ts`, `main/agent-interrupt.test.ts`, `e2e/answer-mid-work.spec.ts`.

@@ -13,6 +13,8 @@ export class OwedAnswer {
   /** A message the agent has not been given yet, and one it has: both at once when a second comes meanwhile. */
   private unread = false
   private read = false
+  /** How often words of the turn paid. */
+  answers = 0
   /** The message being said, or said last. */
   private saying?: string
   /** Being said when the owed message could first be read: no answer to it. */
@@ -24,6 +26,16 @@ export class OwedAnswer {
   asked(midTurn: boolean): void {
     this.unread = true
     if (!midTurn) this.readable()
+  }
+
+  /** A quick reply answered it (shared/quick-reply.ts). */
+  paid(): void {
+    this.read = this.unread = false
+  }
+
+  /** Whether a message of the person still waits for words. */
+  open(): boolean {
+    return this.read || this.unread
   }
 
   /** Another run took the chat over: whatever it is given, it reads at its start. */
@@ -55,6 +67,7 @@ export class OwedAnswer {
     if (!words) return false
     if (this.read && (id === undefined || id !== this.before)) {
       this.read = false
+      this.answers++
       this.paidBy = id
       return true
     }

@@ -54,7 +54,14 @@ export interface AgentBackend {
    * (the caller saves them either way), for a backend that prefers file paths
    * to inline base64. False if the session is no longer accepting messages.
    */
-  send(text: string, images: AgentImage[], imagePaths: string[]): boolean
+  send(text: string, images: AgentImage[], imagePaths: string[], uuid?: string): boolean
+  /** Take back a message sent with this `uuid`. True: the agent never read it, and never will. Claude only. */
+  takeBack?(uuid: string): Promise<boolean>
+  /**
+   * A question to the running conversation, answered beside its turn and kept out of it: no tools, nothing
+   * in the turn changes (the CLI's /btw). Null: no answer in time. Held back during a compaction. Claude only.
+   */
+  sideQuestion?(question: string, history: { question: string; response: string }[]): Promise<string | null>
   /** Ask the current generation to stop, keeping the session and its context. */
   interrupt(): void
   /**

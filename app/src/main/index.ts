@@ -140,6 +140,7 @@ import {
   stopAgent,
   setTurnPrefixProbe,
   setApprovalOpenProbe,
+  setQuickContext,
   agentPidsOf,
   listSessions as listAgentSessions
 } from './agent'
@@ -179,7 +180,9 @@ import {
   sweepKeepUntilDone,
   resumeAfterRestart,
   autoAllowState,
-  setAutoAllow
+  setAutoAllow,
+  agentsNow,
+  digest as conductorDigest
 } from './conductor-tools'
 import { getConductor } from './conductor-store'
 import { getDb } from './store'
@@ -735,6 +738,7 @@ app.whenReady().then(async () => {
   trackBackground()
   setBackgroundProbe(backgroundOfChat, subAgentsOfChat, runningOfChat, pollsOfChat)
   // hasPendingGate knows every approval but the key boxes.
+  setQuickContext({ saved: (id) => conductorDigest(id, 12), live: agentsNow })
   setApprovalOpenProbe((id, tool) => hasPendingGate(id) || (isKeyBoxStep(tool) && hasOpenApprovalFor(id)))
   // Idle agents sleep (shared/agent-sleep.ts): what the sleeper in companion/reaper.ts cannot see.
   setSleepProbes({
