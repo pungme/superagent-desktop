@@ -20,6 +20,7 @@ import {
   reposIn,
   safeLeftoverDelete,
   usedByProcess,
+  type RescueCopy,
   type RescueFacts
 } from './disk-sweep-leftovers'
 
@@ -172,7 +173,7 @@ describe('rescue copies', () => {
     rescueBranches: [],
     unpushed: false
   }
-  const copy = async (name: string, ageMs: number) => {
+  const copy = async (name: string, ageMs: number): Promise<RescueCopy> => {
     const p = make(join(dir, '.superagent', 'from-agents', name), ['README.txt'])
     ageAll(p, ageMs)
     return (await rescueCopies(dir)).find((c) => c.name === name)!
@@ -193,7 +194,7 @@ describe('rescue copies', () => {
 
   it('keeps it when young, open, live, unknown, unmerged or unpushed', async () => {
     const c = await copy('wt-a', 15 * DAY)
-    const keep = (f: Partial<RescueFacts>, now = NOW) =>
+    const keep = (f: Partial<RescueFacts>, now = NOW): ReturnType<typeof rescueVerdict> =>
       rescueVerdict(c, { ...closedOnMain, ...f }, now)
     expect(rescueVerdict(await copy('wt-b', 13 * DAY), closedOnMain, NOW)).toEqual({
       remove: false,

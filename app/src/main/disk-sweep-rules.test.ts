@@ -166,9 +166,7 @@ describe('runaway logs (Firestore emulator, 61 GB in an hour, 2026-12-22)', () =
     big(join(dir, '.superagent', 'keep.log'))
     big(join(dir, 'data.db'))
     writeFileSync(join(dir, 'small.log'), 'x')
-    const got = (await runawayLogs(dir, 2, 32768))
-      .map((p) => p.slice(dir.length + 1))
-      .sort()
+    const got = (await runawayLogs(dir, 2, 32768)).map((p) => p.slice(dir.length + 1)).sort()
     expect(got).toEqual(['firebase-debug.log', 'repo/firestore-debug.log'])
     // The real threshold is 1 GB: nothing here is that big.
     expect(await runawayLogs(dir)).toEqual([])

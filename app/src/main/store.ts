@@ -1106,7 +1106,9 @@ function sentLog(chatId: string): SentMessage[] {
   return rows.flatMap(({ seq, ts, data }) => {
     const e = JSON.parse(data)
     if (e.from !== 'desktop' || e.source || e.via) return []
-    return [{ seq, ts, id: e.id, text: e.text ?? '', imageCount: e.images?.length, replyTo: e.replyTo }]
+    return [
+      { seq, ts, id: e.id, text: e.text ?? '', imageCount: e.images?.length, replyTo: e.replyTo }
+    ]
   })
 }
 
@@ -1473,13 +1475,16 @@ export function agentSaidInChat(chatId: string, text: string): boolean {
 
 /** The texts of the last few messages of a chat (newest first), for finding the pictures in them. */
 export function recentChatTexts(chatId: string, n: number): string[] {
-  return tails.get('words', chatId, n).reverse().map((r) => {
-    try {
-      return String((JSON.parse(r.data) as { text?: string }).text ?? '')
-    } catch {
-      return ''
-    }
-  })
+  return tails
+    .get('words', chatId, n)
+    .reverse()
+    .map((r) => {
+      try {
+        return String((JSON.parse(r.data) as { text?: string }).text ?? '')
+      } catch {
+        return ''
+      }
+    })
 }
 
 /** The last thing said in a chat, from the companion log, for list rows. */
