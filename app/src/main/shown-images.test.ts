@@ -1,9 +1,11 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { mkdtempSync, readFileSync, utimesSync, readdirSync, writeFileSync, rmSync } from 'fs'
+import { execFileSync } from 'child_process'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import {
   keepShownImage,
+  keepShownImageAside,
   keptShownImage,
   prune,
   replyImageTargets,
@@ -68,6 +70,59 @@ describe('copies of pictures an agent showed', () => {
     expect(keptShownImage(still)).toBeNull()
     prune(0)
     expect(keptShownImage(gone)).not.toBeNull()
+  })
+})
+
+describe.runIf(process.platform === 'darwin')('copies made beside the main thread', () => {
+  // A 2000 x 4 PNG, made by sips itself from a tiny one.
+  const PNG =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+  let data: string
+  let src: string
+  beforeEach(() => {
+    data = mkdtempSync(join(tmpdir(), 'shown-'))
+    src = mkdtempSync(join(tmpdir(), 'shown-src-'))
+    setShownImagesRoot(data)
+  })
+  const dir = (): string => join(data, 'attachments', 'shown')
+
+  it('keeps a JPEG at most 1600 wide with its note, and leaves nothing else behind', async () => {
+    const shot = join(src, 'a shot.png')
+    writeFileSync(shot, Buffer.from(PNG, 'base64'))
+    execFileSync('/usr/bin/sips', ['-z', '4', '2000', shot])
+    expect(await keepShownImageAside(shot, 1)).toBe(true)
+    const kept = keptShownImage(shot)!
+    expect(readFileSync(kept).subarray(0, 2).toString('hex')).toBe('ffd8')
+    expect(execFileSync('/usr/bin/sips', ['-g', 'pixelWidth', kept]).toString()).toContain('1600')
+    expect(
+      readdirSync(dir())
+        .sort()
+        .map((n) => n.slice(40))
+    ).toEqual(['.jpg', '.src'])
+  })
+
+  it('still keeps the picture when the file is deleted as soon as the copy began', async () => {
+    const shot = join(src, 'b.png')
+    writeFileSync(shot, Buffer.from(PNG, 'base64'))
+    const busy = [1, 2, 3].map((n) => {
+      const p = join(src, `other${n}.png`)
+      writeFileSync(p, Buffer.from(PNG, 'base64'))
+      return keepShownImageAside(p, 1)
+    })
+    const mine = keepShownImageAside(shot, 1)
+    await busy[0]
+    rmSync(shot)
+    expect(await mine).toBe(true)
+    expect(keptShownImage(shot)).not.toBeNull()
+    await Promise.all(busy)
+  })
+
+  it('says no for what is not a picture or not there', async () => {
+    const bad = join(src, 'c.png')
+    writeFileSync(bad, 'not a picture')
+    expect(await keepShownImageAside(bad, 1)).toBe(false)
+    expect(await keepShownImageAside(join(src, 'none.png'), 1)).toBe(false)
+    expect(readdirSync(dir())).toEqual([])
   })
 })
 

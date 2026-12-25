@@ -391,7 +391,8 @@ export function startCompanionLog(): void {
       if (named.length) {
         const base = chatCwd(chatId) ?? (workspaceId ? getWorkspacePath(workspaceId) : undefined)
         setImmediate(() => {
-          for (const e of named) if (e.data.kind === 'assistant') keepReplyImages(e.data.text, base)
+          for (const e of named)
+            if (e.data.kind === 'assistant') void keepReplyImages(e.data.text, base)
         })
       }
       // No window is showing this chat: keep the desktop transcript in step,

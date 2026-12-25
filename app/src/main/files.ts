@@ -33,6 +33,7 @@ import {
   KEPT_WIDTH,
   freshKeptShownImage,
   keepShownImage,
+  keepShownImageAside,
   keptShownImage,
   replyImageTargets,
   setShownImagesRoot
@@ -796,7 +797,7 @@ const FILLER = new Set([
  */
 export function branchHintText(text: string): string {
   let t = text
-  for (let prev = ''; prev !== t; ) {
+  for (let prev = ''; prev !== t;) {
     prev = t
     t = t
       .replace(/^\s*\[(?:Superagent|Conductor)\b[^\]]*\]\s*/i, '')
@@ -1353,27 +1354,33 @@ export function replyImagePath(
  * worktree; files:thumbnail and the phone's files.read use it once the file
  * has gone. Returns how many copies it made or refreshed.
  */
-export function keepReplyImages(text: string, base: string | undefined): number {
+export async function keepReplyImages(text: string, base: string | undefined): Promise<number> {
   if (!text.includes('](')) return 0
-  let kept = 0
-  for (const target of replyImageTargets(text)) {
-    try {
-      const path = localImagePath(target, base)
-      if (!path || !IMAGE_EXTS.has(extname(path).toLowerCase())) continue
-      const stat = statSync(path)
-      if (stat.size > 40_000_000 || freshKeptShownImage(path, stat.mtimeMs)) continue
-      const img = nativeImage.createFromPath(path)
-      if (img.isEmpty()) continue
-      const { width } = img.getSize()
-      keepShownImage(path, stat.mtimeMs, () =>
-        (width > KEPT_WIDTH ? img.resize({ width: KEPT_WIDTH }) : img).toJPEG(82)
-      )
-      kept++
-    } catch {
-      // Named but never made, or unreadable: nothing to keep.
-    }
+  // All at once: each file is cloned right away, the conversions then take turns.
+  const made = await Promise.all(replyImageTargets(text).map((t) => keepReplyImage(t, base)))
+  return made.filter(Boolean).length
+}
+
+async function keepReplyImage(target: string, base: string | undefined): Promise<boolean> {
+  try {
+    const path = localImagePath(target, base)
+    const ext = path ? extname(path).toLowerCase() : ''
+    // What nativeImage reads; the others (gif, webp…) never had a copy.
+    if (!path || !['.png', '.jpg', '.jpeg'].includes(ext)) return false
+    const stat = await fsp.stat(path)
+    if (stat.size > 40_000_000 || freshKeptShownImage(path, stat.mtimeMs)) return false
+    if (await keepShownImageAside(path, stat.mtimeMs)) return true
+    const img = nativeImage.createFromPath(path)
+    if (img.isEmpty()) return false
+    const { width } = img.getSize()
+    keepShownImage(path, stat.mtimeMs, () =>
+      (width > KEPT_WIDTH ? img.resize({ width: KEPT_WIDTH }) : img).toJPEG(82)
+    )
+    return true
+  } catch {
+    // Named but never made, or unreadable: nothing to keep.
+    return false
   }
-  return kept
 }
 
 /**
