@@ -1,6 +1,7 @@
 import { mailConnected } from './mail'
 import { DESKTOP_WORKSPACE_ID } from './store'
 import { NO_SELF_ANSWER_RULE } from '../shared/awaits-person'
+import { TODOS_TOOL_RULE } from '../shared/agent-todos'
 import type { AgentProvider } from '../shared/agent-provider'
 import { MAX_BACKGROUND_TASKS } from '../shared/bg-tasks'
 
@@ -173,12 +174,28 @@ const CHOICES_PROMPT =
   'selection back as their next message. Use this only for genuine small multiple-choice decisions ' +
   '(2–4 options); for anything open-ended, just ask in prose as normal. Example:\n' +
   '```ask\n{"question": "Which theme?", "multiple": false, "options": [{"label": "Dark"}, ' +
-  '{"label": "Light"}, {"label": "Match system", "hint": "Follow macOS appearance"}]}\n```' +
-  ' An answer can belong to an earlier question, not your last message: the user picks an ' +
+  '{"label": "Light"}, {"label": "Match system", "hint": "Follow macOS appearance"}]}\n```'
+
+const EARLIER_ANSWER_PROMPT =
+  'An answer can belong to an earlier question, not your last message: the user picks an ' +
   'option or replies to one from further up. When it arrives with a quote, that quote is the ' +
   'question it answers. When a short reply fits an earlier question better than your latest ' +
-  'message, act on that question, and say which one you took it for. ' +
-  NO_SELF_ANSWER_RULE
+  'message, act on that question, and say which one you took it for.'
+
+/**
+ * How this chat asks. A Conductor and its agents already have their own rule for the ```ask block
+ * (always one, never prose) in `lead`, so they do not also get the general one, which allows an open
+ * question in prose; and "never answer your own question" is said once, here only when `lead` lacks it.
+ */
+function askingPrompt(lead: string): string {
+  return [
+    lead.includes('```ask') ? '' : CHOICES_PROMPT,
+    EARLIER_ANSWER_PROMPT,
+    lead.includes(NO_SELF_ANSWER_RULE) ? '' : NO_SELF_ANSWER_RULE
+  ]
+    .filter(Boolean)
+    .join(' ')
+}
 
 // A conversation here is a chat thread: the user sends several messages in a
 // row, or one more while the agent is mid-task, and an answer that does not say
@@ -264,7 +281,7 @@ const SIMULATOR_PROMPT =
   'look at the picture and read coordinates off it), sim_tap and sim_swipe to touch it (in ' +
   "sim_screen's pixels), sim_type to type into a focused field, sim_press for the home/lock/" +
   'side buttons, and sim_wait_stable to let a load or animation settle before the next step. ' +
-  'The loop is the same as the browser: sim_screen, act, sim_screen again to check. Two rules ' +
+  'The loop is the same as the browser: sim_screen, act, sim_screen again to check. Three rules ' +
   'follow from the pane:\n' +
   "1. Do NOT run `open -a Simulator`, `xcrun simctl boot` followed by opening Apple's " +
   'Simulator app, or otherwise launch the Simulator application — it puts a second window ' +
@@ -452,7 +469,7 @@ function repoSetPrompt(set: { root: string; repos: string[]; linked?: string[] }
     'immediate and seen by every conversation. ' +
     'When the work is done the user keeps it or throws it away from Superagent, which merges ' +
     "each repository's branch back into the branch it was made from — do not merge or push " +
-    'the branches yourself unless asked.'
+    'the branches yourself unless asked. Until its commits are on main, finished work is ready, not done.'
   )
 }
 
@@ -554,13 +571,17 @@ export const MAC_ONLY_NOTE =
 
 export function buildAppendedPrompt(ctx: PromptContext): string {
   const userApp = userAppProbe(ctx.chatId)
+  const lead = conductorProbe(ctx.chatId)
   return [
-    conductorProbe(ctx.chatId),
-    ctx.provider === 'codex'
-      ? CODEX_TODO_PROMPT
-      : ctx.provider === 'antigravity'
-        ? ANTIGRAVITY_TODO_PROMPT
-        : TODO_PROMPT,
+    lead,
+    // A Conductor's agent keeps its list with agent_todos: one to-do rule, not three.
+    lead.includes(TODOS_TOOL_RULE)
+      ? ''
+      : ctx.provider === 'codex'
+        ? CODEX_TODO_PROMPT
+        : ctx.provider === 'antigravity'
+          ? ANTIGRAVITY_TODO_PROMPT
+          : TODO_PROMPT,
     !onMac()
       ? MAC_ONLY_NOTE
       : mailConnected()
@@ -573,7 +594,7 @@ export function buildAppendedPrompt(ctx: PromptContext): string {
     CHROME_KEYCHAIN_PROMPT,
     CONTACTS_PROMPT,
     SCHEDULING_PROMPT,
-    CHOICES_PROMPT,
+    askingPrompt(lead),
     REPLY_PROMPT,
     APP_PROMPT,
     FILE_OPEN_PROMPT,

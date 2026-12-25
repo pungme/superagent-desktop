@@ -83,7 +83,7 @@ import {
   restoreRule,
   updateRule
 } from './conductor-rules'
-import { PROGRESS_ASK, PROGRESS_BRIEF } from '../shared/agent-progress'
+import { PROGRESS_ASK } from '../shared/agent-progress'
 import {
   buildDetails,
   firstSentence,
@@ -339,7 +339,6 @@ import {
   isActive,
   isWorking,
   STATE_RULES_VERSION,
-  STATUS_LINE_RULE,
   ASK_RULE,
   type AgentState
 } from '../shared/conductor-state'
@@ -5351,11 +5350,9 @@ export function workerProtocol(): string {
     "You are an agent of this project's Conductor. The Conductor sends you work and the person answers your questions from its list or their phone. These rules hold for every message, whoever sends it:",
     TODOS_TOOL_RULE,
     STATUS_TOOL_RULE,
-    STATUS_LINE_RULE,
     DO_IT_YOURSELF_RULE,
     SELF_VERIFY_RULE,
     ASK_RULE,
-    PROGRESS_BRIEF,
     LIGHT_CHECKS_BRIEF,
     JUDGED_TESTS_RULE,
     FINISH_CHECK_RULE
@@ -5836,7 +5833,7 @@ export function registerWorkerTools(server: McpServer, ctx: { chatId: string | n
     AGENT_STATUS_TOOL,
     {
       description:
-        "Say where your work stands, once, as the last step of every turn (after your report). Superagent reads your state from this call, not from your narration: done = nothing left at all (checked, on main, nothing running, nothing waits on the person); needs_you = you need a decision, a go or an answer (give the ask); ready_to_check = your side is finished but the person should look or try something; waiting_on = something outside you (CI, a build slot, a deploy, a review, someone's reply); working = your turn ends while your own work still runs. Put the same ask block in your final message so the person sees it in your chat. When a question you asked stops mattering, call again with withdraw_ask: true.",
+        "Say where your work stands, once, as the last step of every turn (after your report). Superagent reads your state from this call, not from your narration: done = nothing left at all (checked, on main, nothing running, nothing waits on the person); needs_you = you need a decision, a go or an answer (give the ask); ready_to_check = finished and checked by you, and what is left only a person can do (name it); waiting_on = something outside you (CI, a build slot, a deploy, a review, someone's reply); working = your turn ends while your own work still runs. Put the same ask block in your final message so the person sees it in your chat. When a question you asked stops mattering, call again with withdraw_ask: true.",
       inputSchema: {
         state: z.enum(STATUS_STATES as [string, ...string[]]).describe('Where the work stands now'),
         summary: z.string().min(1).max(300).describe('One line for the person: what is done, or what is left'),

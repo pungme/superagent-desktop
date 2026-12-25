@@ -45,6 +45,7 @@ const { noteAttachments } = await import('./attachment-log')
 const { enableConductor, remember, connectChat } = await import('./conductor-store')
 const { promiseKey, formatPromise } = await import('../shared/conductor-promises')
 const { conductorPrompt } = await import('../shared/conductor')
+const { NO_SELF_ANSWER_RULE } = await import('../shared/awaits-person')
 
 beforeEach(() => {
   h.said = []
@@ -247,7 +248,12 @@ describe('delegating never smuggles in state changes the person did not ask for'
     expect(p).toContain('one status line of its own')
     expect(p).toContain('Only an ask block reaches the person')
     expect(p).toContain('call the agent_status tool')
-    expect(p).toContain('Progress: keep a task list')
+    expect(p).toContain('Keep a to-do list with the agent_todos tool')
+    // One rule per subject: the to-do list once, the status once (the line only without the tool).
+    expect(p).not.toContain('TodoWrite')
+    expect(p.match(/nothing is left to do at all/g)).toHaveLength(1)
+    expect(p).toContain('Only if you have no agent_status tool, end your report with one status line')
+    expect(p.split(NO_SELF_ANSWER_RULE)).toHaveLength(2)
     expect(p).toContain('Checks: keep them light')
     // A worker whose running agent started without them (connected after it started): the next
     // message carries them in its hidden prefix, once.

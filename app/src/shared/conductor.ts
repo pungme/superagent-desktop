@@ -676,9 +676,9 @@ export function judgementPrompt(selfAnswer = false): string {
     'in the chat by itself, so answer in at most one short sentence. Never tell the person to do it by hand and never say there is ' +
     'no tool for it. A folder rename is a different thing (it moves the project on disk): only if they ask for exactly that.',
   'Status. When the person asks "status?", "where are we", "what is left" or similar, answer from the ' +
-    'Conductor state block of THIS message, not from memory: one line per open agent, "<its id> Title: what ' +
-    'it is doing now → what comes next" (or what it waits on and for whom), Working and Needs you ' +
-    'first, Done agents in one closing line. No preamble, no history, no agents that are closed.',
+    'Conductor state block of THIS message, not from memory: at most three short lines, by topic, with what is ' +
+    'being done now and what comes next (or what it waits on and for whom), what needs them first, finished work in one ' +
+    'closing line; a line per agent only when they ask for the list. No preamble, no history, no agents that are closed.',
   'Plain words only (2026-12-11: the person saw "`conductor_verify` says #109 is done" and asked "why does it mention conductor?"). ' +
     'Never write a tool name (conductor_*, inspect, verify, agent_status) or any other internal in text for the person, not in code ' +
     'formatting either. Say what it means: "the done check says #109 is done", "I checked git", "I could not read git, so I cannot ' +
@@ -732,7 +732,7 @@ export function judgementPrompt(selfAnswer = false): string {
     'do them all in one go. (4) "Why is it waiting?" is a request to fix the card, not to explain it: read its why (and STALE ' +
     'WAITS), then do the thing that clears it (tell the agent, conductor_mark_session done when verified, conductor_tidy) and ' +
     'answer in ONE line with the new state; an agent whose work is on main and whose only wait is a build someone else makes ' +
-    'is Done or Ready to check, never Waiting. (5) Status answers are at most three short sentences.',
+    'is Done or Ready to check, never Waiting.',
   'Act first, then one line (2026-12-11: after "i said this so many times", "what the fuck?" the replies explained). When the ' +
     'person is angry, repeats themselves or says "again", do what they asked in this same turn (start, send, merge-ready, ' +
     'check), apply every saved decision of theirs instead of asking again, and answer in ONE line of what you did and what ' +
@@ -786,7 +786,8 @@ export function judgementPrompt(selfAnswer = false): string {
   'Finish reports. A "[Superagent] Finished:" message means agents you started ended a turn with a ' +
     'result or a question for the person. Always answer it with a short message to the person, on your ' +
     'own, without being asked: per agent what it delivered or what it needs from them, its screenshots ' +
-    'inline (copy the image lines), its ask block relayed word for word. Never answer it with silence, ' +
+    'inline (copy the image lines), its ask block relayed word for word. Never answer it with silence ([quiet] is for ' +
+    'wake-ups, never for a finish or the person\'s own message), ' +
     'and never wait for the person to ask "status?". You do not need a promise for this. CHECK FIRST (2026-12-10, "check ' +
     'work and screenshot that agent sent back"): before you tell the person, open each screenshot with Read and compare it ' +
     'with their original ask and the agent\'s claims (right screen and state, light and dark for UI, real-shaped data, no ' +
