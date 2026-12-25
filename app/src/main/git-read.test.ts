@@ -66,6 +66,21 @@ it('a running read can be ended (quit ends the cleanup looks)', async () => {
   expect(Date.now() - t).toBeLessThan(10_000)
 })
 
+it('a read run again after the worker died can be ended too', async () => {
+  // Says a process id (one that is long gone) and dies with the read unanswered.
+  writeFileSync(
+    join(dir, 'dies.js'),
+    "require('worker_threads').parentPort.on('message', (m) => { require('worker_threads').parentPort.postMessage({ id: m.id, pid: 999999 }); setTimeout(() => process.exit(1), 50) })"
+  )
+  mod.startGitReads(join(dir, 'dies.js'))
+  const err = await new Promise<{ signal?: string } | null>((r) => {
+    const h = mod.execGit('git', ['-C', repo, 'cat-file', '--batch'], {}, (e) => r(e as never))
+    const end = setInterval(() => h.kill('SIGKILL') && clearInterval(end), 100)
+    setTimeout(() => clearInterval(end), 4000)
+  })
+  expect(err?.signal).toBe('SIGKILL')
+})
+
 it('only reads count as reads', () => {
   const yes = ['status --porcelain', '-C /x -c a=b rev-parse HEAD', 'worktree list --porcelain', 'tag --list v*', 'symbolic-ref --short -q HEAD', 'symbolic-ref HEAD']
   const no = ['commit -m x', 'add -A', 'worktree remove /x', 'worktree prune', 'branch -D x', 'reset --hard', 'stash create', 'update-ref a b', 'fetch', 'tag v1', 'symbolic-ref HEAD refs/heads/x', 'symbolic-ref -d HEAD', 'config a b', 'merge x', 'diff --output=/x', '']

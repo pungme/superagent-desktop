@@ -157,7 +157,6 @@ import {
   getWorkspace,
   firstUserText,
   lastChatPreview,
-  lastChatEventSeq,
   recentChatTexts,
   listChatEvents,
   tailChatEvents,
@@ -270,7 +269,8 @@ import { createKeeper } from './conductor-keepgoing'
 import { createStallWatcher, type StallWatcher } from './conductor-stall'
 import { giveUpMessage, revivalNote } from '../shared/conductor-stall'
 import { createPersister, type Persister, type PersistLive } from './keep-until-done'
-import { costAskNotice, runCostFrom } from '../shared/keep-until-done'
+import { costAskNotice } from '../shared/keep-until-done'
+import { keepRunCost, watchRunCosts } from './keep-run-cost'
 import { restartPending } from './restart-resume'
 import { createFinishReporter, type FinishReporter } from './conductor-finish'
 import { finishKind, finishSig, reportableNow, type FinishItem } from '../shared/conductor-finish'
@@ -1425,29 +1425,6 @@ export async function closeIfSafe(
   }
   if (s.verdict === 'ask' && !opts.quietAsk) void askAboutUnsaved(chatId, row.ws, s)
   return s
-}
-
-const turnCosts = new Map<string, { seq: number; rows: { ts: number; costUsd: number | null }[] }>()
-/**
- * List-price dollars a keep-going agent used since its run started (its turn_end costs). Its history is
- * read once and then only what came after: all of it at every check held the window ~0.5 s (2026-12-25).
- */
-function keepRunCost(chatId: string, since: number): number | null {
-  const top = lastChatEventSeq(chatId)
-  let seen = turnCosts.get(chatId)
-  // A cleared chat starts its numbers again.
-  if (!seen || top < seen.seq) seen = { seq: 0, rows: [] }
-  if (top > seen.seq) {
-    const rows = getDb()
-      .prepare(
-        "SELECT ts, json_extract(data, '$.costUsd') AS costUsd FROM chat_events WHERE chatId = ? AND seq > ? AND kind = 'turn_end' ORDER BY seq"
-      )
-      .all(chatId, seen.seq) as { ts: number; costUsd: number | null }[]
-    seen = { seq: top, rows: [...seen.rows, ...rows] }
-    turnCosts.set(chatId, seen)
-  }
-  if (!seen.rows.some((r) => typeof r.costUsd === 'number')) return null
-  return runCostFrom(seen.rows, since)
 }
 
 /** Per project: when the instruction files were last looked at (shared/agent-notes.ts). */
@@ -3083,6 +3060,7 @@ export function watchConductor(
   hookBus: EventEmitter,
   keepDelayMs?: number
 ): void {
+  watchRunCosts()
   const lastReply = new Map<string, string>()
   const turnSaid = new Map<string, string[]>()
   /** The agent_status call of each worker's running turn (its last one wins). */

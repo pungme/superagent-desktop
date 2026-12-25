@@ -41,6 +41,7 @@ vi.mock('./companion/rpc', () => ({
 vi.mock('./agent-log', () => ({ agentLog: () => undefined }))
 vi.mock('./companion/log', () => ({ record: () => undefined }))
 vi.mock('./store', () => ({
+  onChatsCleared: () => undefined,
   getDb: () => h.db,
   getChat: (id: string) =>
     (h.db as Database.Database).prepare('SELECT cwd, title FROM chats WHERE id = ?').get(id),

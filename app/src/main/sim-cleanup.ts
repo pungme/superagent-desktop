@@ -354,7 +354,8 @@ async function endAppsOn(udid: string): Promise<void> {
       if (app.startsWith('com.apple.')) continue
       // The next agent may have it already, and this may be the app it just started.
       if (!isWarm(udid) || chatHoldingSimulator(udid)) return
-      await run('xcrun', ['simctl', 'terminate', udid, app], { timeout: 20_000 })
+      // One that will not end leaves the others to be ended.
+      await run('xcrun', ['simctl', 'terminate', udid, app], { timeout: 20_000 }).catch(() => {})
     }
   } catch {
     // it went off meanwhile, or simctl cannot say: the app stays, as it did before

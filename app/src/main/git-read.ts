@@ -79,6 +79,11 @@ class Handle extends EventEmitter {
     this.pid = pid
     if (this.ended) this.kill(this.ended)
   }
+  /** Run again after the worker died: from now on this is the process to end. */
+  again(pid: number | undefined): void {
+    this.pid = undefined
+    if (pid !== undefined) this.started(pid)
+  }
   kill(signal: NodeJS.Signals | number = 'SIGTERM'): boolean {
     if (this.exitCode !== null || this.signalCode !== null) return false
     if (this.pid === undefined) {
@@ -147,7 +152,8 @@ function current(): Worker | null {
     fails++
     const again = [...live.values()]
     live.clear()
-    for (const h of again) direct(h.job, (err, out, stderr) => settle(h, err, out, stderr))
+    for (const h of again)
+      h.again(direct(h.job, (err, out, stderr) => settle(h, err, out, stderr)).pid)
   }
   w.on('error', gone)
   w.on('exit', gone)

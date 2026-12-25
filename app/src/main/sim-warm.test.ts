@@ -38,7 +38,10 @@ vi.mock('child_process', async () => {
       await new Promise((r) => setTimeout(r, 5))
       return { stdout: h.apps, stderr: '' }
     }
-    if (args[1] === 'terminate') h.ended.push(args[3])
+    if (args[1] === 'terminate') {
+      h.ended.push(args[3])
+      if (args[3].endsWith('.stuck')) throw new Error('would not end')
+    }
     const list = Object.entries(h.state).map(([udid, state]) => ({
       udid,
       name: udid[0],
@@ -182,6 +185,13 @@ describe('a finished agent leaves its simulator on', () => {
       '413\t0\tUIKitApplication:com.example.shop-app[9a0b][rb-legacy]\n'
     await shutDownSimulatorsOf('one')
     await vi.waitFor(() => expect(h.ended).toEqual(['com.example.shop-app']))
+  })
+  it('one app that will not end does not leave the others running', async () => {
+    h.apps =
+      '413\t0\tUIKitApplication:com.example.stuck[9a0b][rb-legacy]\n' +
+      '414\t0\tUIKitApplication:com.example.app[9a0c][rb-legacy]\n'
+    await shutDownSimulatorsOf('one')
+    await vi.waitFor(() => expect(h.ended).toEqual(['com.example.stuck', 'com.example.app']))
   })
   it('never ends an app once the next agent has the simulator', async () => {
     h.apps = '413\t0\tUIKitApplication:com.example.app[9a0b][rb-legacy]\n'
