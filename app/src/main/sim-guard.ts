@@ -3,6 +3,7 @@ import {
   chatHoldingSimulator,
   knownDeviceNames,
   noteSimulatorUsed,
+  touchSimulator,
   simulatorsByChat
 } from './simulator'
 
@@ -21,6 +22,7 @@ import {
  */
 
 const UDID = /\b[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\b/gi
+const MAY_DRIVE = /\b(?:simctl|xcodebuild|xcrun|maestro|fastlane|idb|baguette|sim\w*|make)\b|\.(?:sh|py|rb|mjs|cjs|js|swift)\b/i
 /** simctl verbs that only look. */
 const READS = /^(list|help|runtime|getenv|get_app_container|listapps|appinfo|diagnose|logverbose)$/
 
@@ -139,5 +141,7 @@ export function simulatorBeforeShell(
   })
   // Let through: whatever free device it names is this conversation's now.
   if (!verdict) for (const udid of command.match(UDID) ?? []) noteSimulatorUsed(chatId, udid)
+  // A script or a variable hides the UDID: anything that may drive a simulator counts as using its own.
+  if (!verdict && MAY_DRIVE.test(command)) touchSimulator(chatId)
   return verdict
 }

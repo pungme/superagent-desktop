@@ -44,6 +44,8 @@ import {
   canTakeOver,
   deviceWord,
   handOff,
+  UNUSED_MS,
+  wentOnText,
   holdLines,
   holderKind,
   type HandoffResult,
@@ -106,6 +108,8 @@ interface LineDeps {
   tell: (chatId: string, text: string) => Promise<{ ok: boolean }>
   /** The person stopped it: theirs to start again. */
   stopped: (chatId: string) => boolean
+  /** Its agent has a tool call open or background work running. Not known: yes. */
+  runs?: (chatId: string) => boolean
   now: () => number
 }
 let lineDeps: LineDeps = { tell: async () => ({ ok: false }), stopped: () => false, now: Date.now }
@@ -229,6 +233,7 @@ export async function holderOf(
   // Read after the looks above: the device may have changed hands meanwhile.
   const chats = others()
   if (!chats.length) return null
+  const owner = simOwners.entries().find(([u]) => u.toUpperCase() === udid.toUpperCase())?.[1]
   const holders = chats.map((chatId): Holder => {
     const f = chatFacts(chatId)
     return {
@@ -239,6 +244,13 @@ export async function holderOf(
         named,
         off: off.has(udid.toUpperCase()),
         waitsForAsker: waitsFor(chatId, askerChatId),
+        // Only for somebody who waits, and only its one owner: with a second conversation on it nobody can tell.
+        unused:
+          !!askerChatId &&
+          chats.length === 1 &&
+          owner?.chatId === chatId &&
+          lineDeps.now() - owner.at >= UNUSED_MS &&
+          !(lineDeps.runs?.(chatId) ?? true),
         gone: !getChat(chatId) || f.closed,
         done: f.done
       })
@@ -248,7 +260,21 @@ export async function holderOf(
   return holders.find((h) => h.kind === 'working' || h.kind === 'testing') ?? holders[0]
 }
 
+/** Agents whose unused device went on while they worked: told at their next simulator call. */
+const wentOn = new Map<string, { udid: string; at: number }>()
+/** What to tell `chatId` now, once; null when it lost nothing (or has one again). */
+export async function simulatorWentOn(chatId: string | null): Promise<string | null> {
+  const x = chatId ? wentOn.get(chatId) : undefined
+  if (!chatId || !x) return null
+  wentOn.delete(chatId)
+  if (simForChat(chatId) || lineDeps.now() - x.at > 60 * 60_000) return null
+  const to = simOwners.ownerOf(x.udid)
+  const name = (await listDevices().catch(() => [])).find((d) => d.udid.toUpperCase() === x.udid)?.name
+  return wentOnText(name ?? 'iPhone', x.udid, to ? agentLabel(to) : 'the next agent')
+}
+
 function takeOver(udid: string, h: Holder): void {
+  if (isAgentBusy(h.chatId)) wentOn.set(h.chatId, { udid: udid.toUpperCase(), at: lineDeps.now() })
   releaseSimulatorClaims(udid)
   healthLog(
     `simulator ${udid.slice(0, 8)} handed over from chat ${h.chatId.slice(0, 8)} (${h.kind})`

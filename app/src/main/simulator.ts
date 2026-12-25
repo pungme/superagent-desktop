@@ -682,6 +682,14 @@ export function noteSimulatorUsed(chatId: string, udid: string): void {
   simOwners.claim(chatId, udid)
 }
 
+/** This conversation uses its simulator now (a sim tool, a script that may drive it): it stays its own. */
+export function touchSimulator(chatId: string | null | undefined): void {
+  const udid = chatId ? simOwners.latestOf(chatId) : null
+  const at = simOwners.entries().find(([u]) => u === udid)?.[1].at ?? 0
+  // Written to disk, so not at every tap.
+  if (chatId && udid && Date.now() - at > 20_000) simOwners.claim(chatId, udid)
+}
+
 /**
  * Another conversation that had this device before this one did. A pane can
  * put a second conversation on a device that is already taken (it shows

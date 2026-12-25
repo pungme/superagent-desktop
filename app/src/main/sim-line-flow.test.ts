@@ -4,6 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SimOwners } from './sim-owners'
+import { UNUSED_MS } from '../shared/sim-handoff'
 
 const PHONE = 'AAAAAAAA-6FB3-4DB1-A42D-1D79A3CB7D8B'
 const w = vi.hoisted(() => ({
@@ -28,7 +29,7 @@ vi.mock('./simulator', () => ({
   isMirroring: () => false,
   listDevices: async () => [{ udid: PHONE, name: 'iPhone 17', state: 'Booted' }],
   noteSimulatorOpen: () => undefined,
-  simForChat: () => null,
+  simForChat: (c: string) => w.owners.latestOf(c),
   releaseSimulatorClaims: (u: string) => {
     w.owners.forgetDevice(u)
     w.released(u)
@@ -64,6 +65,7 @@ import {
   PROMISED_MS,
   pumpLine,
   releaseAtTurnEnd,
+  simulatorWentOn,
   reservationOver,
   reserveSimulator,
   startSimLine,
@@ -76,6 +78,7 @@ let t = 0
 let told: [string, string][] = []
 let saved: string | undefined
 let reach = true
+let running = false
 const start = (): void =>
   startSimLine({
     load: () => saved,
@@ -86,6 +89,7 @@ const start = (): void =>
       return { ok: reach }
     },
     stopped: () => false,
+    runs: () => running,
     now: () => t
   })
 
@@ -100,6 +104,7 @@ beforeEach(() => {
   told = []
   saved = undefined
   reach = true
+  running = false
   start()
 })
 afterEach(() => vi.useRealTimers())
@@ -248,6 +253,32 @@ describe('the line for a simulator', () => {
     expect(reserveSimulator('a', PHONE)).toBe(true)
     expect((await waitForSimulator('b', phone)).took).toBe(false)
     expect(owner()).toBe('a')
+  })
+
+  it('not used for ten minutes while its agent does other things: it goes on, and the agent is told', async () => {
+    await queued('a')
+    later(UNUSED_MS - 5_000)
+    await pumpLine()
+    expect(owner()).toBe('holder')
+    running = true
+    later(5_000)
+    await pumpLine()
+    expect(owner()).toBe('holder')
+    running = false
+    await pumpLine()
+    expect([owner(), told.map((x) => x[0])]).toEqual(['a', ['a']])
+    expect(await simulatorWentOn('holder')).toMatch(/iPhone simulator went to a: you had not used it for 10 minutes/)
+    expect(await simulatorWentOn('holder')).toBeNull()
+  })
+
+  it('used in between, or waited for by nobody: it stays', async () => {
+    later(3 * UNUSED_MS)
+    await pumpLine()
+    expect(owner()).toBe('holder')
+    w.owners.claim('holder', PHONE)
+    await queued('a')
+    await pumpLine()
+    expect(owner()).toBe('holder')
   })
 
   it('a restart keeps the line', async () => {

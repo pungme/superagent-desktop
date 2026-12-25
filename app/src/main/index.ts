@@ -135,6 +135,7 @@ import { registerRemoteIpc } from './remote/remote-ipc'
 import {
   registerAgentIpc,
   killAllAgents,
+  runsSomething,
   agentBus,
   findSessionByChat,
   setLiveModel,
@@ -978,7 +979,8 @@ app.whenReady().then(async () => {
       load: () => kvGet('sim.line') ?? undefined,
       save: (json) => kvSet('sim.line', json),
       tell: (chatId, text) => askFromDot(chatId, text, [], 'superagent'),
-      stopped: stoppedRecently
+      stopped: stoppedRecently,
+      runs: runsSomething
     })
     onSimulatorReleased(afterRelease)
     registerSimFloatIpc()

@@ -33,6 +33,7 @@ import {
   isMirroring,
   keepSimulatorHidden,
   sendSimInput,
+  touchSimulator,
   simulatorScreenPoint,
   noteSimulatorOpen,
   chatHoldingSimulator,
@@ -48,7 +49,7 @@ import {
 import { withoutStealingFocus } from './browser'
 import { waitForPersonToPause } from './keyboard-owner'
 import { shutDownAllSimulators, deleteSimulatorsWithConsent, makeRoomForBoot } from './sim-cleanup'
-import { reservationOver, reserveSimulator, waitForSimulator } from './sim-handoff'
+import { reservationOver, reserveSimulator, simulatorWentOn, waitForSimulator } from './sim-handoff'
 import { starting } from './sim-gate'
 import { deviceWord } from '../shared/sim-handoff'
 import { recordFileHandover } from './companion/log'
@@ -430,6 +431,9 @@ function buildServer(
     /** Only looking: a device someone holds is an answer, not a wait. */
     wait = true
   ): Promise<{ udid: string; note?: string } | { error: string }> => {
+    touchSimulator(CHAT_ID)
+    const lost = await simulatorWentOn(CHAT_ID)
+    if (lost && !like) return { error: lost }
     const mine = simulatorsByChat().get(CHAT_ID ?? '')
     if (mine && !like && !chatAheadOnSimulator(mine, CHAT_ID)) return { udid: mine }
     // Outside a conversation there is no one to tell apart: what the pane shows.
