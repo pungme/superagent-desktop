@@ -63,3 +63,5 @@ Tests: `main/user-app-files.test.ts`, `shared/user-apps.test.ts`, `e2e/user-apps
 does get out; restart, change, Undo), `e2e/user-apps-names.spec.ts` (network log),
 `e2e/user-apps-safety.spec.ts` (cards, saves, small powers; COVE_APP_OUT = another build), `e2e/user-apps-window.spec.ts`, `e2e/user-apps-split.spec.ts`, `e2e/user-apps-real.spec.ts` (pictures),
 `e2e/user-apps-live.spec.ts` (CLAUDE_LIVE=1, a real agent). `shoot` in `e2e/_user-apps.ts` lays the native view over a page picture.
+
+Files besides those above: `main/user-apps.ts`, `AppPane.tsx`.
