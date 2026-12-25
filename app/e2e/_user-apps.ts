@@ -47,7 +47,7 @@ export interface Rig {
   data: string
   pages: string
   log: string
-  launch: (env?: Record<string, string>) => Promise<{ app: ElectronApplication; page: Page }>
+  launch: (env?: Record<string, string>, args?: string[]) => Promise<{ app: ElectronApplication; page: Page }>
 }
 
 export function rig(): Rig {
@@ -74,7 +74,7 @@ export function rig(): Rig {
     data,
     pages,
     log,
-    launch: async (env = {}) => {
+    launch: async (env = {}, args = []) => {
       const entry = join(
         process.env.COVE_APP_OUT ?? join(__dirname, '..', 'out'),
         'main',
@@ -84,7 +84,7 @@ export function rig(): Rig {
       const app = await electron.launch({
         // Playwright makes every page light unless told not to; an app must follow Superagent's own.
         colorScheme: null,
-        args: ['--use-mock-keychain', '--password-store=basic', entry],
+        args: ['--use-mock-keychain', '--password-store=basic', ...args, entry],
         env: {
           ...(process.env as Record<string, string>),
           PATH: `${bin}:${process.env.PATH}`,

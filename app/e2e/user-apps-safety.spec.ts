@@ -282,3 +282,93 @@ test('a page that never rests or closes itself does not outlive its place', asyn
     await app.close()
   }
 })
+
+test('no clipboard, print window or font list; its own files still work; an empty page is left', async () => {
+  test.setTimeout(120_000)
+  const { r, app, page } = await start()
+  try {
+    const { id } = await made(r, app, page)
+    // An app of several files, as an agent may write one: a module, a picture, data, a form.
+    const files = join(r.data, 'apps', id, 'files')
+    writeFileSync(join(files, 'b.js'), 'export const two = 2')
+    writeFileSync(join(files, 'main.js'), "import { two } from './b.js'\nwindow.fromModule = two")
+    writeFileSync(join(files, 'list.json'), '{"n":3}')
+    writeFileSync(join(files, 'dot.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="7" height="7"/>')
+    writeFileSync(join(files, 'look.css'), 'h1{color:rgb(1,2,3)}')
+    writeFileSync(
+      join(files, 'index.html'),
+      '<!doctype html><meta charset="utf-8"><title>Two</title><link rel="stylesheet" href="look.css"><h1>Two</h1><img src="dot.svg"><form onsubmit="event.preventDefault();window.sent=1"><button>Go</button></form><p contenteditable>text</p><script type="module" src="main.js"></script>'
+    )
+    await page.evaluate((id) => window.cove.userApps.reload(id), id)
+    await app.evaluate(async ({ webContents }, id) => {
+      const w = webContents.getAllWebContents().find((x) => x.getURL().startsWith(`sa-app://${id}/`))
+      w?.reload()
+    }, id)
+    await expect.poll(() => inApp(app, id, 'document.title'), { timeout: 10_000 }).toBe('Two')
+    await expect.poll(() => inApp(app, id, 'window.fromModule')).toBe(2)
+    expect
+      .soft(
+        await inApp(
+          app,
+          id,
+          `(async()=>{document.querySelector('button').click();return JSON.stringify([(await (await fetch('list.json')).json()).n,getComputedStyle(document.querySelector('h1')).color,document.querySelector('img').naturalWidth,window.sent])})()`
+        )
+      )
+      .toBe('[3,"rgb(1, 2, 3)",7,1]')
+    // `inApp` counts as a press. Nothing is selected, so this writes nothing even where it is allowed:
+    // the page's own "copy" listener says whether the engine began.
+    expect
+      .soft(
+        await inApp(
+          app,
+          id,
+          `(()=>{let began=0;addEventListener('copy',(e)=>{began++;e.stopImmediatePropagation()},true);const said=['copy','COPY','cut',{toString:()=>'copy'}].map((c)=>document.execCommand(c));return JSON.stringify([began,said])})()`
+        ),
+        'clipboard'
+      )
+      .toBe('[0,[false,false,false,false]]')
+    expect
+      .soft(
+        await inApp(app, id, `(()=>{const p=document.querySelector('p');p.focus();getSelection().selectAllChildren(p);document.execCommand('bold');return p.innerHTML})()`),
+        'a text editor still works'
+      )
+      .toMatch(/<b>|bold/)
+    expect.soft(await inApp(app, id, 'typeof window.queryLocalFonts'), 'fonts').toBe('undefined')
+    expect
+      .soft(
+        await inApp(app, id, `(()=>{const f=document.createElement('iframe');document.body.append(f);try{return /native code/.test(Function.prototype.toString.call(f.contentWindow.print))}catch{return false}})()`),
+        'print in a blank frame'
+      )
+      .toBe(false)
+    // To an empty page twice at once.
+    for (let i = 0; i < 2; i++) {
+      await inApp(app, id, `void (location.href = 'about:blank')`)
+      await expect.poll(() => inApp(app, id, 'document.title'), { timeout: 6000, message: `back ${i}` }).toBe('Two')
+    }
+  } finally {
+    await app.close()
+  }
+})
+
+test('the message box beside an app keeps its words on one line at 960', async () => {
+  test.setTimeout(120_000)
+  const { r, app, page } = await start()
+  try {
+    const { id } = await made(r, app, page)
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(960, 900))
+    await page.waitForTimeout(500)
+    for (const t of ['light', 'dark'] as const) {
+      await app.evaluate(({ nativeTheme }, t) => (nativeTheme.themeSource = t), t)
+      await page.evaluate((t) => localStorage.setItem('cove.theme', t), t)
+      await page.reload()
+      await page.locator(`.uapp-row[data-app-id="${id}"]`).click()
+      const box = page.locator('.uapp-desk textarea.easy-input:visible')
+      await expect(box).toHaveAttribute('placeholder', 'Change this app…')
+      await page.waitForTimeout(600)
+      if (SHOTS) await shoot(app, page, id, join(SHOTS, `6-960-${t}.png`))
+      expect((await box.boundingBox())!.height).toBeLessThan(50)
+    }
+  } finally {
+    await app.close()
+  }
+})

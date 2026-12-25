@@ -7,9 +7,10 @@ const h = vi.hoisted(() => ({
   asked: [] as string[],
   made: [] as unknown[],
   looked: [] as string[],
-  tainted: new Set<string>()
+  tainted: new Set<string>(),
+  space: 'home'
 }))
-const app = { id: 'aaaaaaaaaaaa', name: 'Money', chatId: 'its-chat', empty: false, undo: 1 }
+const app = { id: 'aaaaaaaaaaaa', name: 'Money', chatId: 'its-chat', empty: false, undo: 1, spaceId: 'home' }
 vi.mock('./app-hotkey', () => ({ bringAppForward: () => undefined }))
 vi.mock('./hooks', () => ({
   requestApprovalOutcome: async (_w: string, _s: string, tool: string) => {
@@ -22,6 +23,8 @@ vi.mock('./guardrail', () => ({
   markTainted: (s: string) => h.tainted.add(s)
 }))
 vi.mock('./store', () => ({
+  activeSpaceId: () => 'home',
+  spaceOfChat: () => h.space,
   getChat: (id: string) => ({ id, title: 'Read a page', claudeSessionId: `session-${id}` }),
   tailChatTexts: () => [
     { seq: h.row.seq, kind: 'user', data: JSON.stringify({ text: h.row.text, via: h.row.via }) }
@@ -62,6 +65,7 @@ beforeEach(() => {
   h.asked = []
   h.made = []
   h.looked = []
+  h.space = 'home'
   h.tainted.clear()
 })
 
@@ -126,4 +130,18 @@ describe('looking inside an app', () => {
     await call('apps_undo', { id: app.id })
     expect(h.asked).toEqual(['apps_undo'])
   })
+  it('another chat cannot rename one without a yes', async () => {
+    await call('apps_change', { id: app.id, name: 'Bank login' })
+    expect(h.asked).toEqual(['apps_change'])
+  })
+  it.each(['apps_check', 'apps_open', 'apps_undo', 'apps_change', 'apps_delete'])(
+    'a chat of another workspace does not find it: %s',
+    async (tool) => {
+      h.space = 'work'
+      h.answer = 'yes'
+      expect((await call(tool, { id: app.id })).isError).toBe(true)
+      expect(h.asked).toEqual([])
+      expect(words(await call('apps_list', {}))).not.toContain('Money')
+    }
+  )
 })

@@ -314,3 +314,7 @@
     display: none;
   }
 }
+/* "Change this app…" stays on one line in the narrow column beside the app. */
+.uapp-desk .easy-input::placeholder {
+  white-space: nowrap;
+}

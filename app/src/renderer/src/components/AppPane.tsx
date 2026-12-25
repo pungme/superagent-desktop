@@ -88,7 +88,7 @@ export function AppPane({ app, visible }: { app: UserApp; visible: boolean }): R
     <div ref={box} className="uapp-pane" data-testid="app-pane" data-app-id={id} data-native-pane>
       {gone ? (
         <div className="uapp-gone">
-          <p>This app stopped. What you entered is saved.</p>
+          <p>This app stopped. {app.unsaved ? UNSAVED : 'What you entered is saved.'}</p>
           <button className="uapp-make" onClick={() => appBack(id)}>
             Open it again
           </button>

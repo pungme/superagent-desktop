@@ -25,7 +25,8 @@ export function registerPdfScheme(): void {
   const privileges = { standard: true, secure: true, supportFetchAPI: true }
   protocol.registerSchemesAsPrivileged([
     { scheme: PDF_SCHEME, privileges },
-    { scheme: APP_SCHEME, privileges }
+    // An app's page has no origin (sandboxed), so it asks for its own modules and data as a stranger.
+    { scheme: APP_SCHEME, privileges: { ...privileges, corsEnabled: true } }
   ])
 }
 

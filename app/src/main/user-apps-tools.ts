@@ -5,7 +5,7 @@ import { askedForApp } from '../shared/user-apps-ask'
 import { bringAppForward } from './app-hotkey'
 import { isTainted, markTainted } from './guardrail'
 import { requestApprovalOutcome } from './hooks'
-import { getChat, tailChatTexts } from './store'
+import { activeSpaceId, getChat, spaceOfChat, tailChatTexts } from './store'
 import { checkApp } from './user-app-view'
 import {
   changeUserApp,
@@ -52,7 +52,14 @@ export function registerUserAppTools(
   ctx: { workspaceId: string; sessionId: string; chatId: string | null }
 ): void {
   const own = (): UserApp | undefined => userAppOfChat(ctx.chatId)
-  const pick = (id?: string): UserApp | undefined => (id ? userApp(id) : own())
+  // A conversation knows the apps of its own workspace and no others.
+  const space = ctx.chatId ? spaceOfChat(ctx.chatId) : activeSpaceId()
+  const here = (a: UserApp | undefined): boolean =>
+    !!a && (a.chatId === ctx.chatId || !a.spaceId || a.spaceId === space)
+  const pick = (id?: string): UserApp | undefined => {
+    const a = id ? userApp(id) : own()
+    return here(a) ? a : undefined
+  }
   const none = (id?: string): Result =>
     said(id ? `There is no app with the id "${id}". apps_list has them.` : 'Say which app: apps_list has the ids.', true)
   const id = z.string().max(40).optional().describe("The app's id from apps_list; left out, this conversation's own app")
@@ -122,6 +129,7 @@ export function registerUserAppTools(
     async () =>
       said(
         everyUserApp()
+          .filter(here)
           .map((a) => `${a.id}  ·  ${a.name}${a.empty ? '  ·  not built yet' : ''}`)
           .join('\n') || 'There are no apps yet. apps_create makes one.'
       )
@@ -133,7 +141,7 @@ export function registerUserAppTools(
       inputSchema: { id: z.string().max(40) }
     },
     async (a) => {
-      if (!openUserApp(a.id)) return none(a.id)
+      if (!pick(a.id) || !openUserApp(a.id)) return none(a.id)
       if (process.env.COVE_E2E_QUIET !== '1') bringAppForward()
       return said(`${userApp(a.id)?.name} is open.`)
     }
@@ -188,6 +196,8 @@ export function registerUserAppTools(
     async (a) => {
       const it = pick(a.id)
       if (!it) return none(a.id)
+      const no = await refused(it, 'apps_change', `Change the name, icon or colour of your app “${it.name}”${a.name ? ` (new name: “${a.name}”)` : ''}`)
+      if (no) return no
       const n = changeUserApp(it.id, a)
       return said(`It is now "${n?.name}".`)
     }
@@ -216,7 +226,7 @@ export function registerUserAppTools(
       inputSchema: { id: z.string().max(40) }
     },
     async (a) => {
-      const it = userApp(a.id)
+      const it = pick(a.id)
       if (!it) return none(a.id)
       const o = await ask('apps_delete', `Move the app “${it.name}” to the Trash, with everything you entered in it`)
       if (o !== 'yes') return said('The person did not say yes, so it stays.', true)

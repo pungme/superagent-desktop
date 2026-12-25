@@ -85,13 +85,19 @@ export const APP_CSP = [
   "object-src 'none'",
   "base-uri 'none'",
   "form-action 'none'",
-  "frame-ancestors 'none'"
+  "frame-ancestors 'none'",
+  // The page itself is sandboxed, like any frame it makes: a sandboxed frame in a page that is not
+  // gets a process of its own, out of reach of what user-app-lock.ts takes away (name look-ups).
+  'sandbox allow-scripts allow-forms'
 ].join('; ')
 
 export const appHeaders = (type: string): Record<string, string> => ({
   'content-type': type,
   'content-security-policy': APP_CSP,
   'x-content-type-options': 'nosniff',
+  // A sandboxed page has no origin, so its own files are "another site's" to it: fetch, modules, fonts.
+  // Nobody else can ask: the address is answered in this app's session only.
+  'access-control-allow-origin': 'null',
   'x-dns-prefetch-control': 'off',
   'referrer-policy': 'no-referrer',
   'cache-control': 'no-store',

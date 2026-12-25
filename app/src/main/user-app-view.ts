@@ -5,6 +5,7 @@ import { toWindowPixels, withoutStealingFocus, type BrowserBounds } from './brow
 import { watchPlace } from './keyboard-owner'
 import { raiseOverlays } from './overlay-stack'
 import { clampToContent } from './pane-guard'
+import { takeOut } from './user-app-lock'
 import { AppKeeper } from './user-app-keep'
 import { APP_LIMITS, APP_SCHEME } from '../shared/user-apps'
 import {
@@ -26,7 +27,9 @@ import {
  * - its own process and its own in-memory session, one per app; `sa-app://` is answered only in
  *   that session and only for that app, so neither another app nor a web page can load it;
  * - no network: the policy in user-app-files.ts, every request that is not its own file cancelled,
- *   and a proxy that leads nowhere for what neither of those sees (WebRTC, name look-ups);
+ *   and a proxy that leads nowhere for what neither of those sees. What none of the three stops is
+ *   taken out of the page: `dns-prefetch` (webPreferences) and WebRTC (user-app-lock.ts), as a
+ *   name that is only looked up already carries data out (e2e/user-apps-names.spec.ts);
  * - no permission, window, download, dialog or developer tools; it cannot leave its own address;
  * - it talks to main only on its own view's channel (`wc.ipc`). Which app is speaking is known
  *   from the view that main made, never from anything the page says.
@@ -137,6 +140,10 @@ const webPreferences = (ses: Session): Electron.WebPreferences => ({
   contextIsolation: true,
   nodeIntegration: false,
   nodeIntegrationInSubFrames: false,
+  // For this page's process alone. A `dns-prefetch` link is a look-up no policy, request filter or
+  // proxy sees, and `<what it knows>.somebody.com` is a message: the engine's own switch is off.
+  additionalArguments: ['--blink-settings=dnsPrefetchingEnabled=false'],
+  disableBlinkFeatures: 'FontAccess',
   webviewTag: false,
   disableDialogs: true,
   navigateOnDragDrop: false,
@@ -144,8 +151,12 @@ const webPreferences = (ses: Session): Electron.WebPreferences => ({
   spellcheck: false
 })
 
-/** The guards on the page itself, and its one channel to main. */
-function lockPage(id: string, wc: WebContents, data: { get: () => AppData; save: (d: AppData) => void }): void {
+/** The guards on the page itself, and its one channel to main. Nothing of the app loads before this. */
+async function lockPage(
+  id: string,
+  wc: WebContents,
+  data: { get: () => AppData; save: (d: AppData) => void }
+): Promise<void> {
   const own = `${APP_SCHEME}://${id}/`
   wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
   wc.setWindowOpenHandler(() => ({ action: 'deny' }))
@@ -156,12 +167,21 @@ function lockPage(id: string, wc: WebContents, data: { get: () => AppData; save:
   wc.on('will-frame-navigate', stay)
   wc.on('will-redirect', stay)
   // An empty page is the one address that is not asked about first. It can do nothing there (same
-  // session, same policy, no store), but the app would be gone: bring it back, once in a while.
+  // session, same policy, no store), but the app would be gone: bring it back, at most every 2 s.
+  let locked = false
   let back = 0
+  let again: ReturnType<typeof setTimeout> | undefined
   wc.on('did-navigate', (_e, url) => {
-    if (url.startsWith(own) || Date.now() - back < 2000) return
-    back = Date.now()
-    void withoutStealingFocus(() => wc.loadURL(`${own}index.html`).catch(() => undefined))
+    clearTimeout(again)
+    if (!locked || url.startsWith(own)) return
+    again = setTimeout(
+      () => {
+        if (wc.isDestroyed()) return
+        back = Date.now()
+        void withoutStealingFocus(() => wc.loadURL(`${own}index.html`).catch(() => undefined))
+      },
+      Math.max(0, 2000 - (Date.now() - back))
+    )
   })
   wc.on('will-attach-webview', (e) => e.preventDefault())
   // Its own page cannot hold itself open.
@@ -178,6 +198,9 @@ function lockPage(id: string, wc: WebContents, data: { get: () => AppData; save:
     // Its store counts as we do (shared/user-app-data.ts), so this is not a page of ours any more.
     else console.error('[user-apps] refused a save', id, next.why)
   })
+  // Last: it opens an empty page, whose preload already asks for its entries.
+  await takeOut(wc, () => wc.forcefullyCrashRenderer())
+  locked = true
 }
 
 /* ---------- the view on screen ---------- */
@@ -256,7 +279,14 @@ function open(window: BrowserWindow, id: string): Promise<Live> {
     view.setBackgroundColor('#00000000')
     const wc = view.webContents
     const next: Live = { id, view, window, shown: false, usedAt: Date.now(), stale: false, watcher: null }
-    lockPage(id, wc, { get: () => keep.data(id), save: (d) => keep.save(id, d) })
+    try {
+      await lockPage(id, wc, { get: () => keep.data(id), save: (d) => keep.save(id, d) })
+    } catch (e) {
+      // Not locked is not opened.
+      if (!wc.isDestroyed()) wc.close()
+      if (!window.isDestroyed()) window.webContents.send('user-apps:gone', id)
+      throw e
+    }
     watchPlace(window, `sa-app:${id}`, wc)
     wc.on('render-process-gone', (_e, d) => {
       if (live.get(id) !== next || d.reason === 'clean-exit') return
@@ -383,7 +413,6 @@ export function checkApp(
       if (errors.length < 20) errors.push(s.slice(0, 400))
     }
     const wc = win.webContents
-    lockPage(id, wc, { get: () => copy, save: (d) => (copy = d) })
     wc.on('console-message', (e) => {
       if (e.level === 'error') note(`${e.message} (${e.sourceId.replace(/^.*\//, '')}:${e.lineNumber})`)
     })
@@ -394,6 +423,7 @@ export function checkApp(
         new Promise<null>((r) => setTimeout(() => (note(`${what}: no answer in ${ms / 1000} s`), r(null)), ms))
       ])
     try {
+      await lockPage(id, wc, { get: () => copy, save: (d) => (copy = d) })
       let result: string | undefined
       await within(wc.loadURL(`${APP_SCHEME}://${id}/index.html`), 8000, 'opening')
       if (o.run) {
