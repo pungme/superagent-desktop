@@ -313,6 +313,12 @@ export function buildMenu(): void {
           registerAccelerator: false,
           click: () => send('menu:newest')
         },
+        {
+          label: 'Prompt Library…',
+          // Ctrl+P is "earlier message" in the message box, so it needs ⇧ where ⌘ is Ctrl.
+          accelerator: isMac ? 'Cmd+P' : 'Ctrl+Shift+P',
+          click: () => send('menu:prompts')
+        },
         { label: 'Stop Agent', accelerator: 'CmdOrCtrl+.', click: () => send('menu:stop') }
       ]
     },

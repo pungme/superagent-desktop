@@ -127,6 +127,7 @@ import { registerDeskIpc } from './desk'
 import { isKeyBoxStep } from '../shared/queued-interrupt'
 import { startHookServer, registerHookIpc, hookBus, hasPendingGate } from './hooks'
 import { setFixerStore } from './pr-autofix'
+import { registerPromptLibraryIpc } from './prompt-library'
 import { registerAutomationIpc } from './automation'
 import { registerLoginIpc, setAgentPidsProbe } from './logins'
 import { registerKeyIpc, restoreKeyAsks, setCodexPidsProbe, setKeyMessenger } from './keys'
@@ -636,6 +637,7 @@ app.whenReady().then(async () => {
       return
     }
   }
+  registerPromptLibraryIpc()
   registerDesktopIpc()
   registerChatBrowserTabsIpc()
   registerDeskIpc()
