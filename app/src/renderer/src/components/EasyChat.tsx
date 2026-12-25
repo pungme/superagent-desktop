@@ -792,14 +792,16 @@ function toolDiff(name: string, id: string, input: unknown): FileDiff | null {
  * not the whole chat. (Ticking `elapsed` on the parent re-rendered the entire
  * transcript twice a second, pinning the renderer on long turns.)
  */
-function WorkingTimer({ label }: { label: string }): React.JSX.Element | null {
+function WorkingTimer({ label, since }: { label: string; since: number | null }): React.JSX.Element | null {
   const [secs, setSecs] = useState(0)
   useEffect(() => {
-    const start = Date.now()
+    // A turn this view joined began before the view did.
+    const start = since ?? Date.now()
+    setSecs(Math.floor((Date.now() - start) / 1000))
     // A clock nobody can see does not tick (lib/sight.ts); it catches up when the window is seen.
     const t = visiblePoll(() => setSecs(Math.floor((Date.now() - start) / 1000)), 1000)
     return t
-  }, [])
+  }, [since])
   if (secs < 1) return null
   return (
     <span className="easy-elapsed">
@@ -2725,6 +2727,8 @@ export const EasyChat = memo(function EasyChat({
    */
   const everStartedRef = useRef(false)
   const [generating, setGenerating] = useState(false)
+  /** When the running turn began, if this view did not see that: main said so. */
+  const [joinedAt, setJoinedAt] = useState<number | null>(null)
   const generatingRef = useRef(false)
   generatingRef.current = generating
   const [resetKey, setResetKey] = useState(0)
@@ -5766,6 +5770,7 @@ export const EasyChat = memo(function EasyChat({
               // What was said before this view came is not here: its end is no empty turn.
               streamedThisTurnRef.current = true
               setGenerating(true)
+              setJoinedAt(info.turnAt || null)
               const calls = info.calls.filter((c) => !returned.has(c.id))
               if (!calls.length || openStepsRef.current.size) return
               for (const c of calls) {
@@ -6178,7 +6183,11 @@ export const EasyChat = memo(function EasyChat({
     const look = (): void =>
       void window.cove
         .agentPhase?.(chatId)
-        .then((info) => alive && setMainTurn(!!info?.inTurn))
+        .then((info) => {
+          if (!alive) return
+          setMainTurn(!!info?.inTurn)
+          setJoinedAt((info?.inTurn && info.turnAt) || null)
+        })
         .catch(() => undefined)
     look()
     const off = visiblePoll(look, 2000)
@@ -7127,6 +7136,7 @@ export const EasyChat = memo(function EasyChat({
   // the user rather than firing into the interrupt.
   useEffect(() => {
     if (generating) return
+    setJoinedAt(null)
     openStepsRef.current.clear()
     setStep(null)
   }, [generating])
@@ -8759,7 +8769,7 @@ export const EasyChat = memo(function EasyChat({
               <span className="easy-think-mark" aria-hidden="true">
                 <span className="easy-think-dot" />
               </span>
-              <WorkingTimer label={workingLabel} />
+              <WorkingTimer label={workingLabel} since={joinedAt} />
               {liveTokens !== null && (
                 <span className="easy-live-tokens">
                   {fmtTokens(Math.round(animatedLiveTokens ?? liveTokens))} tokens

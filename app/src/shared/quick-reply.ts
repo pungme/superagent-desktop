@@ -14,14 +14,17 @@ export interface Quick {
   kind: QuickKind
   text: string
 }
+/** "thanks!": nothing is said on the side, and nothing promised. */
+export const NOTHING = 'nothing'
 
 const RULES = [
   'You answer the person on the side while the work in this conversation goes on by itself. You have no tools. Nothing you say here starts, stops, approves or changes anything.',
-  'First line, exactly one word: ANSWER, ORDER or UNSURE.',
+  'First line, exactly one word: ANSWER, ORDER, UNSURE or NOTHING.',
   '- ORDER: the message asks for something to be done, changed, checked, stopped, sent, approved or decided, answers a question you had asked, or mixes a question with such a request.',
+  '- NOTHING: thanks, a greeting, praise or a remark that asks for nothing. "Yes", "ok" or "go ahead" to something you had asked is an ORDER.',
   '- UNSURE: it is a question, and what you can see does not hold the answer, or the answer may have changed since.',
   '- ANSWER: it is only a question, and what you can see answers it.',
-  'After ANSWER, on the next line: the answer in at most two short plain sentences, in the language of the message. Say only what you can see. A step without a result is still running, never done. Promise nothing and offer nothing. After ORDER or UNSURE write nothing.'
+  'After ANSWER, on the next line: the answer in at most two short plain sentences, in the language of the message. Say only what you can see. A step without a result is still running, never done. Promise nothing and offer nothing. After any other word write nothing.'
 ].join('\n')
 
 export function quickQuestion(message: string, live: string): string {
@@ -36,9 +39,10 @@ export function quickFromSaved(message: string, live: string, saved: string): st
 const MAX = 600
 
 /** Null when it did not keep to the form: then nothing is shown in its words. */
-export function readQuick(raw: string | null | undefined): Quick | null {
-  const m = /^[\s*_#`]*(ANSWER|ORDER|UNSURE)\b[*_`]*\s*[:.-]?\s*([\s\S]*)$/.exec(raw ?? '')
+export function readQuick(raw: string | null | undefined): Quick | typeof NOTHING | null {
+  const m = /^[\s*_#`]*(ANSWER|ORDER|UNSURE|NOTHING)\b[*_`]*\s*[:.-]?\s*([\s\S]*)$/.exec(raw ?? '')
   if (!m) return null
+  if (m[1] === 'NOTHING') return NOTHING
   const kind = m[1].toLowerCase() as QuickKind
   if (kind !== 'answer') return { kind, text: '' }
   // Its words, never a card: an ask block here would be a question nobody is waiting on.
@@ -58,6 +62,18 @@ export function shownText(q: Quick, now: { compacting: boolean; step: boolean })
   return now.compacting ? ORDER_ROOM_LINE : now.step ? ORDER_STEP_LINE : ORDER_LINE
 }
 
+const SAME_TURN = ' Then carry on in this same turn.'
+export const PASSED_ON = '[Sent before you were interrupted.'
+/** The same note for a run that takes over, or a turn that starts with the message: there is no "same turn". */
+export function quickPassedOn(note: string): string {
+  return note
+    .replace(INTERJECTION_OPENING, PASSED_ON)
+    .replace(SAME_TURN, ' If nothing is left to say or do after that, reply exactly [quiet] and nothing else.')
+}
+
+/** A picture or a file is not seen on the side: an answer would be a guess (EasyChat writes the list). */
+export const namesFiles = (text: string): boolean => /(^|\n)Attached files:\n/.test(text)
+
 /** The running turn learns what was asked and what was said, in one message. No `]` before its end. */
 export function quickNote(q: Quick, shown: string): string {
   const said = `Superagent already showed them this quick reply in your name: "${shown.replace(/\]/g, ')').replace(/\s+/g, ' ')}" `
@@ -68,7 +84,7 @@ export function quickNote(q: Quick, shown: string): string {
       : q.kind === 'order'
         ? 'They know it was received, nothing more: it is NOT done. Do what it asks as your next step, or say in one short sentence why not. A question in it still needs its answer.'
         : 'It still needs its answer: look it up next and answer, in one or two short sentences, before anything else.') +
-    ' Then carry on in this same turn.]\n\n'
+    `${SAME_TURN}]\n\n`
   )
 }
 

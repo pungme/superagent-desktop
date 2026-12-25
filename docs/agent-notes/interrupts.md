@@ -128,13 +128,19 @@ of which main told it nothing. The message before it, from the phone, waited 562
 - **A view that opens on a running turn** asks once and takes over the turn, its open steps and since when (`joining` in EasyChat). An
   unattached Conductor chat is "working" when main says so (`mainTurn`): only agents have a published status.
 - **The quick reply** (`main/quick-reply.ts`, words in `shared/quick-reply.ts`): the live process's own `side_question` control request
-  (whole conversation, about a second, the turn goes on). A compaction holds that back, so then, or after 3 s, a tool-less one-shot on
-  the saved conversation is asked too. Main chats only, the person's own typed words only; idle, only after 3 s without words.
-- **It cannot claim anything**: the model says ANSWER, ORDER or UNSURE; only an answer is shown in its words, the others get fixed lines.
+  (whole conversation, about a second, the turn goes on). A compaction holds that back, so then, or after 8 s, a tool-less one-shot on
+  the saved conversation is asked too. Main chats only, the person's own typed words only, never with a picture or a file (not seen
+  on the side); a reply takes its quote along. A message that began the turn costs nothing, unless that turn begins by making room:
+  then only the one-shot.
+- **Only a Claude CLI on this Mac** (`localClaude`). A conversation with Codex, Antigravity, Apple's model or a remote machine is never
+  given to Claude, and nobody speaks in its name. Those also never say when they read: their line is "Sent. No answer yet" (`readUnknown`).
+- **It cannot claim anything**: the model says ANSWER, ORDER, UNSURE or NOTHING ("thanks!", nothing shown); only an answer is shown in its words, the others get fixed lines.
 - **Never twice**: the unread message is taken back (`cancel_async_message`) and sent again with a note of what was said, everything sent
   after it too, in order (`resendWith`). Read already: the turn's own words win; only in a compaction or a step is the reply shown and
-  the turn told (`tell`), and it says `[quiet]`. A cut or an ended step meanwhile (`stepsEnded`) drops the reply. An order that began the
+  the turn told (`tell`), and it says `[quiet]`. A cut or an ended step meanwhile (`stepsEnded`) drops the reply. A run that
+  takes over gets the message with the same note (`forTakeover`), also when the process dies between taking back and writing. An order that began the
   turn gets no "Got it" unless that turn began with making room.
 - With no window on the chat, main moves the shell step after 8 s (`moveForPhone`).
-Measured with a real Claude: `.superagent/slow-answers-3/` (`ask.cjs`, `out.txt`, `out2.txt`).
+Measured with a real Claude: `.superagent/slow-answers-3/` (`ask.cjs`, `ask3.cjs`, `out.txt`, `out2.txt`, `cost.py`). A side question rereads the
+whole conversation from the cache (140k tokens, about $0.03 at list price on Opus 5.6).
 Tests: `shared/turn-phase.test.ts`, `shared/quick-reply.test.ts`, `main/quick-reply.test.ts`, `main/agent-interrupt.test.ts`, `e2e/answer-mid-work.spec.ts`.

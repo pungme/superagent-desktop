@@ -64,6 +64,11 @@ export class Unanswered<T> {
     this.saying = id
   }
 
+  /** Somebody else carries this one. */
+  drop(item: T): void {
+    this.sent = this.sent.filter((s) => s.item !== item)
+  }
+
   /** The same without taking it: what is open right now. */
   open(): Sent<T>[] {
     return this.sent.map(({ item, held }) => ({ item, held }))

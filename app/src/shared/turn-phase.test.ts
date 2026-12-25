@@ -82,6 +82,17 @@ describe('what the chat says about a message without an answer', () => {
     expect(waitingLine({ ...info, calls }, o)?.line).toBe('A step runs: swift test')
     expect(phaseWords({ ...info, calls })).toBe('running swift test')
   })
+  it('an agent that never says when it reads is not said to have read, nor to have not', () => {
+    const p = new TurnPhase(0, false)
+    p.event({ type: 'system', subtype: 'init' }, 0, 1)
+    p.sent(false, 2)
+    p.event(call, 1, 1100)
+    p.event(back, 0, 1200)
+    const seen = { ...info, phase: p.phase, requestAt: p.requestAt, readUnknown: !p.tellsRead }
+    expect(waitingLine(seen, { ...o, now: 41_000 })?.line).toBe('Sent. No answer yet')
+    expect(phaseWords(seen)).toBeNull()
+    expect(p.turnAt).toBe(2)
+  })
   it('a Mac out of memory is named after five seconds', () => {
     expect(waitingLine({ ...info, pressure: 'memory' }, o)?.why).toBeUndefined()
     expect(waitingLine({ ...info, pressure: 'memory' }, { ...o, now: 7000 })?.why).toMatch(/out of memory/)

@@ -95,6 +95,26 @@ describe('a quick reply beside the running turn', () => {
     expect(await quickReply(w.deps)).toBe('told')
     expect(w.log).toEqual(['side', 'show No.', 'tell'])
   })
+  it('never both while the side question is about to answer: it takes up to five seconds', async () => {
+    const w = world()
+    w.deps.side = () => (w.log.push('side'), w.reply(5000, 'ANSWER\nNo.'))
+    await quickReply(w.deps)
+    expect(w.log).toEqual(['side', 'show No.', 'resend true'])
+  })
+  it('a message that began the turn never costs a reread of the whole conversation', async () => {
+    const w = world({ opens: true })
+    w.unread = false
+    w.compacting = true
+    await quickReply(w.deps)
+    w.compacting = false
+    await quickReply(w.deps)
+    expect(w.log).not.toContain('side')
+  })
+  it('thanks: nothing is said, and nothing written again', async () => {
+    const w = world({ side: async () => 'NOTHING' })
+    expect(await quickReply(w.deps)).toBe('none')
+    expect(w.log).toEqual([])
+  })
   it('read already, and the person wrote again: that one is next', async () => {
     const w = world({ after: (t, x) => void (x.newer = t > 2000) })
     w.unread = w.step = false
@@ -111,7 +131,7 @@ describe('a quick reply beside the running turn', () => {
     b.unread = false
     await quickReply(b.deps)
     expect(b.log).toEqual([`show ${ORDER_READ_LINE}`, 'tell'])
-    const c = world({ side, opens: true })
+    const c = world({ oneShot: side, opens: true })
     c.unread = false
     expect(await quickReply(c.deps)).toBe('none')
     const d = world({ oneShot: side, opens: true })

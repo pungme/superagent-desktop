@@ -1,4 +1,4 @@
-import { ORDER_READ_LINE, quickAfterNote, quickFromSaved, quickNote, quickQuestion, readQuick, shownText, type Quick } from '../shared/quick-reply'
+import { NOTHING, ORDER_READ_LINE, quickAfterNote, quickFromSaved, quickNote, quickQuestion, readQuick, shownText, type Quick } from '../shared/quick-reply'
 
 /** One quick reply (shared/quick-reply.ts). Everything it touches is handed in, so the order of things can be tested. */
 export interface QuickDeps {
@@ -27,8 +27,8 @@ export interface QuickDeps {
   wait?: (ms: number) => Promise<void>
 }
 
-/** A side question that is silent this long gets company: the saved conversation is asked too. */
-export const SIDE_ALONE_MS = 3000
+/** A side question rereads the whole conversation and takes one to five seconds; one that is silent this long gets company: the saved conversation is asked too. */
+export const SIDE_ALONE_MS = 8000
 export const QUICK_GIVE_UP_MS = 30_000
 const LOOK_MS = 200
 
@@ -38,7 +38,7 @@ export async function quickReply(d: QuickDeps): Promise<QuickEnd> {
   const now = d.now ?? Date.now
   const wait = d.wait ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
   const began = now()
-  let got: Quick | null = null
+  let got: Quick | typeof NOTHING | null = null
   let open = 0
   const ask = (p: Promise<string | null>): void => {
     open++
@@ -51,7 +51,8 @@ export async function quickReply(d: QuickDeps): Promise<QuickEnd> {
   }
   let asked = false
   const full = d.state().compacting
-  if (!d.state().compacting) ask(d.side(quickQuestion(d.message, d.live())))
+  // Never for a message that began the turn: the turn answers that, and a whole reread would be thrown away.
+  if (!d.opens && !d.state().compacting) ask(d.side(quickQuestion(d.message, d.live())))
   while (!got) {
     if (d.settled()) return 'turn'
     // A compaction holds the side question back until it is over; so may a slow request.
@@ -63,6 +64,7 @@ export async function quickReply(d: QuickDeps): Promise<QuickEnd> {
     await wait(LOOK_MS)
   }
   if (d.settled()) return 'turn'
+  if (got === NOTHING) return 'none'
   const q: Quick = got
   const text = shownText(q, d.state())
   if (await d.resend(quickNote(q, text), () => d.show(q, text))) return 'resent'

@@ -377,12 +377,15 @@ test('a window that opens on a turn already running knows its step', async () =>
     // Let go by the window, as a run is that main started or that was left for another chat: it runs on.
     const id = await app.evaluate(() => (globalThis as { agentUp?: string }).agentUp!)
     await page.evaluate((a) => window.cove.agentRelease(a, 'e2e'), id)
-    await page.waitForTimeout(500)
+    await page.waitForTimeout(6000)
     await page.reload()
     await expect(page.locator('[data-testid="sent-line"]:visible')).toContainText('A step runs: npm run build', { timeout: 30_000 })
-    await expect(page.locator('.easy-thinking:visible')).toBeVisible()
+    // Since the turn began, not since this window looked.
+    const secs = async (): Promise<number> => Number(/Working (\d+)s/.exec(await page.locator('.easy-thinking:visible').innerText())?.[1] ?? 0)
+    await expect.poll(secs).toBeGreaterThanOrEqual(6)
     await say(Q)
     await expect(page.locator('.easy-step-waiting:visible')).toContainText('npm run build', { timeout: 3000 })
+    expect(await secs()).toBeGreaterThanOrEqual(6)
     await shoot(page, 'joined')
   })
 })

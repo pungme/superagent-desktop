@@ -24,6 +24,10 @@ export interface PhaseInfo {
   /** When the first of them was made: a message sent since then waits for all of them. */
   callsFrom: number
   inTurn: boolean
+  /** When this turn began. */
+  turnAt?: number
+  /** Codex, Antigravity and Apple's model never say when they ask the model: whether a message was read is not known. */
+  readUnknown?: boolean
   /** The model could not be reached and is tried again. */
   retry?: Retry
   /** A quick answer is being looked for since then. */
@@ -37,8 +41,10 @@ export class TurnPhase {
   since: number
   requestAt = 0
   callsFrom = 0
+  turnAt = 0
   retry?: Retry
-  constructor(now = Date.now()) {
+  /** `tellsRead`: it says when a model request begins (Claude). */
+  constructor(now = Date.now(), readonly tellsRead = true) {
     this.since = now
   }
 
@@ -50,7 +56,9 @@ export class TurnPhase {
 
   /** A message was given to it. Mid-turn that changes nothing. */
   sent(midTurn: boolean, now = Date.now()): void {
-    if (!midTurn && this.phase !== 'starting') this.to('sent', now)
+    if (midTurn) return
+    this.turnAt = now
+    if (this.phase !== 'starting') this.to('sent', now)
   }
 
   event(e: Record<string, unknown>, open: number, now = Date.now()): void {
@@ -62,6 +70,7 @@ export class TurnPhase {
     }
     if (['stream_event', 'assistant', 'result'].includes(String(e.type)) || e.subtype === 'status') this.retry = undefined
     if (e.type === 'result') return this.to('idle', now)
+    if (this.phase === 'starting' && e.type !== 'system') this.to('sent', now)
     if (e.type === 'system') {
       if (e.subtype === 'init' && this.phase === 'starting') this.to('idle', now)
       if (e.subtype !== 'status') return
@@ -95,6 +104,7 @@ export class TurnPhase {
 const PRESSURE = { memory: 'This Mac is out of memory, so everything takes longer.', busy: 'This Mac is very busy, so everything takes longer.' }
 export const QUIET_LINE = 'Superagent is busy. Your message is safe'
 export const STARTING_LINE = 'Starting the agent, then it reads your message'
+export const SENT_ONLY_LINE = 'Sent. No answer yet'
 export const SENT_LINE = 'Sent. Waiting for the agent to read it'
 const QUICK_WHY = 'Looking for a quick answer meanwhile.'
 export const WRITING_LINE = 'Your message was read. It is writing'
@@ -124,6 +134,7 @@ export function waitingLine(
   if (o.stepShown) return null
   const step = info.calls[0]
   if (step) return say(`A step runs: ${step.what.replace(/\s+/g, ' ').slice(0, 60)}`)
+  if (info.readUnknown) return say(SENT_ONLY_LINE)
   if (info.requestAt > o.askedAt) {
     if (info.phase === 'writing') return say(WRITING_LINE)
     return say(READ_LINE, o.now - info.requestAt > 20_000 ? SLOW_WHY : undefined)
@@ -138,6 +149,6 @@ export function phaseWords(info: PhaseInfo): string | null {
   if (info.calls.length) return `running ${info.calls[0].what.replace(/\s+/g, ' ').slice(0, 60)}`
   if (info.phase === 'starting') return 'starting'
   if (info.phase === 'writing') return 'writing'
-  if (info.phase === 'idle') return null
+  if (info.phase === 'idle' || info.readUnknown) return null
   return 'waiting for the model'
 }
