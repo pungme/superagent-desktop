@@ -26,11 +26,6 @@ const thumbs = new ThumbCache()
 /** The same picture asked for by two places at once is made once. */
 const making = new Map<string, Promise<Thumbnail>>()
 
-/** How often the window's pictures came from memory: read by the perf specs. */
-export function thumbStats(): { hits: number; misses: number; entries: number; bytes: number } {
-  return { hits: thumbs.hits, misses: thumbs.misses, entries: thumbs.size, bytes: thumbs.usedBytes }
-}
-
 /** What nativeImage reads; sips reads more, but those were never shown and still are not. */
 const isPngOrJpeg = (path: string): boolean =>
   ['.png', '.jpg', '.jpeg'].includes(extname(path).toLowerCase())

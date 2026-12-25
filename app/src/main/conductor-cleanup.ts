@@ -146,12 +146,6 @@ function write(s: State): void {
   kvSet(STATE_KEY, JSON.stringify(s))
 }
 
-/** Tests only. */
-export function _resetCleanupMemo(): void {
-  memo = null
-  sweptThisLaunch = false
-}
-
 export function cleanupDays(): number {
   return normalizeDays(kvGet(DAYS_KEY))
 }
@@ -363,13 +357,8 @@ function realDeps(measure: boolean): Deps {
   }
 }
 
-let override: Deps | null = null
-/** Tests only: run with stand-ins for the machine. */
-export function _setCleanupDeps(d: Deps | null): void {
-  override = d
-}
 /** `measure`: the person asked to see sizes (a dry run). Scheduled runs never measure. */
-const deps = (measure = false): Deps => override ?? realDeps(measure)
+const deps = (measure = false): Deps => realDeps(measure)
 
 // --- What the windows see ---------------------------------------------------------------------
 
@@ -630,13 +619,6 @@ export async function discardKept(chatId: string): Promise<{ ok: boolean; reason
     changedAll(ws ? [ws.workspaceId] : [])
   }
   return r.ok ? { ok: true } : { ok: false, reason: r.reason ? keptLabel(r.reason) : 'unknown' }
-}
-
-export function dismissLine(workspaceId: string): void {
-  const s = read()
-  delete s.lines[workspaceId]
-  write(s)
-  changedAll([workspaceId])
 }
 
 // --- The fast layer: a finished agent's folder ------------------------------------------------
@@ -1095,7 +1077,7 @@ export function startTriage(requestId: string): boolean {
   const sig = { aborted: false }
   triageRuns.set(requestId, sig)
   const ids = e.plan.items.filter((i) => i.outcome === 'tick').map((i) => i.chatId)
-  const write = !(off() && !override)
+  const write = !off()
   void (async () => {
     let items: TriageItem[] = []
     let failed = false
@@ -1143,8 +1125,8 @@ function bulkDeps(): Deps {
   // reads the agents' folders and the project's checkout as they are (git with GIT_OPTIONAL_LOCKS=0,
   // nothing written), so the card shows what the person's would. Removing stays refused: removeCopy
   // says no to every folder in this mode.
-  if (off() && !override && process.env.COVE_E2E_BULK_READ && !app.isPackaged) return d
-  return off() && !override ? { ...d, allowPath: () => false } : d
+  if (off() && process.env.COVE_E2E_BULK_READ && !app.isPackaged) return d
+  return off() ? { ...d, allowPath: () => false } : d
 }
 
 let flow: BulkFlow | null = null
@@ -1208,7 +1190,7 @@ function bulkFlow(): BulkFlow {
     },
     merge: async (ws, chatId) => {
       // A test instance (a copy of the person's stores) points at their real repos: never merge there.
-      if (off() && !override)
+      if (off())
         return { ok: false, why: 'Merging is off in a test run. Nothing was merged or deleted.' }
       const chat = getChat(chatId)
       const wsRow = getWorkspace(ws)
@@ -1272,7 +1254,6 @@ export function registerConductorCleanupIpc(): void {
   )
   ipcMain.handle('conductor:cleanup-keep', (_e, id: string) => keepForever(String(id)))
   ipcMain.handle('conductor:cleanup-discard', (_e, id: string) => discardKept(String(id)))
-  ipcMain.handle('conductor:cleanup-dismiss', (_e, ws: string) => dismissLine(String(ws)))
   ipcMain.handle('conductor:bulk-start', (_e, ws: unknown, raw: unknown) => {
     const filter = parseBulkFilter(raw)
     if (!filter || typeof ws !== 'string') return false

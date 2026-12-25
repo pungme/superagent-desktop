@@ -94,11 +94,6 @@ export function reviewMode(opts: {
   return 'pause'
 }
 
-/** What the countdown says. */
-export function pauseText(what: string, reason: string): string {
-  return `${what}: it ${reason}.`
-}
-
 /** Words that put a control in the credentials class, whatever app it is in. */
 export function looksSensitive(text: string): boolean {
   return /password|passcode|passkey|sign[ -]?in|log[ -]?in|credential|credit card|card number|payment|\bpay\b|keychain|2fa|verification code/i.test(

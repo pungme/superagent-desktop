@@ -138,9 +138,6 @@ let policy: AccountOrder = 'smart'
 export function setAccountOrderPolicy(order: AccountOrder): void {
   policy = order === 'manual' ? 'manual' : 'smart'
 }
-export function accountOrderPolicy(): AccountOrder {
-  return policy
-}
 
 /**
  * Room left and the soonest reset of an account's own windows, counting a window whose reset

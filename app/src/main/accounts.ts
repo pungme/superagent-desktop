@@ -878,7 +878,7 @@ export function moveAfterAuthFailure(
 
 /** How credentials are checked again without a sign-in: the real one in the app, a fake in tests. */
 type CredentialProbe = (accountId: string) => Promise<boolean>
-let credentialProbe: CredentialProbe = async (accountId) => {
+const credentialProbe: CredentialProbe = async (accountId) => {
   // Another Claude process (or the person in Terminal) may have renewed the login since this
   // one started: Claude Code keeps it in the Keychain, and a CLI that started before the
   // renewal holds a refresh token that no longer works ("cannot be renewed"). A fresh token
@@ -888,13 +888,6 @@ let credentialProbe: CredentialProbe = async (accountId) => {
   const token = await claudeAccountToken(accountId)
   if (!token) return false
   return !!(await claudeUsage(token, accountId))
-}
-export function _setCredentialProbeForTests(fn: CredentialProbe | null): void {
-  credentialProbe =
-    fn ??
-    (async () => {
-      return false
-    })
 }
 
 /** True when the account's stored sign-in works again now (renewed elsewhere). Never refreshes it. */
@@ -2521,9 +2514,6 @@ export function registerAccountsIpc(): void {
   ipcMain.handle('accounts:sign-in', (e, id: string) =>
     signInAccount(String(id), BrowserWindow.fromWebContents(e.sender))
   )
-  ipcMain.handle('accounts:set-default', (_e, provider: AgentProvider, id: string) =>
-    setDefaultAccount(provider, id)
-  )
   ipcMain.handle('accounts:reorder', (_e, provider: AgentProvider, ids: string[]) =>
     reorderAccounts(provider, ids)
   )
@@ -2536,7 +2526,6 @@ export function registerAccountsIpc(): void {
   )
   ipcMain.handle('accounts:remove', (_e, id: string) => removeAccount(id))
   ipcMain.handle('accounts:set-order', (_e, order: AccountOrder) => setAccountOrder(order))
-  ipcMain.handle('accounts:set-mode', (_e, mode: LimitMode) => setLimitMode(mode))
   ipcMain.handle('accounts:switch', (_e, chatId: string, id: string) => {
     pinChatAccount(chatId, id)
     // The chat's Account pill says which one it is on.

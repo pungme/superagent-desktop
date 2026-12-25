@@ -16,10 +16,6 @@
 import { HELD_SPAWN_RULE } from './held-spawn'
 import { AGENT_LIMITS, type RoomKind } from './load-policy'
 
-/** Warm agents per area, as a guide for the prompt. */
-export const WARM_IPHONE = 1
-export const WARM_DESKTOP = 2
-
 /** A start or send while this many agents work, under the person's ceiling (null: no limit; default 12). */
 export function capacityDecision(input: {
   active: number

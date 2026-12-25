@@ -231,10 +231,6 @@ export async function reclaimClosed(chatId: string): Promise<void> {
   await reclaimer.reclaim(chatId, 'closed').catch(() => undefined)
 }
 
-export function reclaimerOrNull(): Reclaimer | null {
-  return reclaimer
-}
-
 /** A shell command that boots a simulator by UDID: record it as the agent's (a free device only). */
 export function claimBootedBy(chatId: string, command: string): string[] {
   const out: string[] = []

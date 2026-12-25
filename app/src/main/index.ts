@@ -118,7 +118,7 @@ import {
 } from './store'
 import { detectProjectIcon, iconKvKey, DetectedIcon } from './project-icon'
 import { distinctLetters, pickSpaceIcon, SpaceIcon } from '../shared/space-icon'
-import { imageFileToPng, registerProjectLookIpc, setProjectLook } from './project-look-ipc'
+import { registerProjectLookIpc, setProjectLook } from './project-look-ipc'
 import { isGenericIcon, okIconPng } from '../shared/project-icon-suggest'
 import { mergeLegacyPartitions, sweepMergedPartitions } from './session-merge'
 import { registerDesktopIpc } from './desktop'
@@ -1946,23 +1946,6 @@ ipcMain.handle('spaces:icons', async () => {
   return out
 })
 
-ipcMain.handle('project:set-icon', async (e, workspaceId: string) => {
-  const win = BrowserWindow.fromWebContents(e.sender)
-  if (!win) return null
-  const res = await dialog.showOpenDialog(win, {
-    title: 'Choose a project icon',
-    filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'ico', 'svg', 'gif'] }],
-    properties: ['openFile']
-  })
-  if (res.canceled || !res.filePaths[0]) return null
-  const dataUri = await imageFileToPng(res.filePaths[0])
-  if (!dataUri) return null
-  return setProjectLook(workspaceId, { icon: dataUri }).ok ? dataUri : null
-})
-
-ipcMain.handle('project:clear-icon-override', (_e, workspaceId: string) => {
-  setProjectLook(workspaceId, { icon: null })
-})
 registerProjectLookIpc()
 
 /**

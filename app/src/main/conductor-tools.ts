@@ -1727,12 +1727,6 @@ async function askAboutUnsaved(chatId: string, workspaceId: string, s: CloseSett
   }
 }
 
-/** The person answered the close question (or wrote) in Main within the last 10 minutes. */
-export function personAnsweredRecently(mainChatId: string, now = Date.now()): boolean {
-  const last = personMessages(mainChatId).pop()
-  return !!last && now - last.ts <= 10 * 60_000
-}
-
 /**
  * Close every done-done agent whose report the person has seen (or that finished 24 h ago), with one
  * quiet line in Main's chat (shared/conductor-autoclose.ts). Runs with the finish sweep. Each close
@@ -5019,18 +5013,6 @@ export function loadStateFor(workspaceId: string): ConductorLoad | undefined {
         cores: sample.cores
       }
     : undefined
-}
-
-/** The compact picture of a project's sessions, for the Conductor's briefing. */
-export function manifestFor(info: ConductorInfo): string {
-  const ws = getWorkspace(info.workspaceId)
-  return buildManifest({
-    project: ws?.name ?? 'this project',
-    routing: info.routing,
-    sessions: sessionsOf(info),
-    unlinked: listUnlinked(getDb(), info.workspaceId),
-    mainBehind: mainBehindOf(info)
-  })
 }
 
 function openCardsFor(workspaceId: string): string[] {
@@ -8718,11 +8700,6 @@ export function registerConductorIpc(): void {
     return now
   })
   ipcMain.handle('conductor:pull-main', (_e, ws: string) => conductorPullMain(String(ws)))
-  ipcMain.handle('conductor:cancel-watch', (_e, ws: string, id: string) => {
-    const ok = !!cancelWatch(getDb(), String(ws), String(id))
-    if (ok) changed(String(ws))
-    return ok
-  })
   // Only the workspace (Space) on screen: work and hobby never mix in the sidebar.
   ipcMain.handle('conductor:overview', () =>
     conductorOverview().filter((o) => inActiveSpace(o.workspaceId))
@@ -8734,34 +8711,12 @@ export function registerConductorIpc(): void {
     'conductor:main-id',
     (_e, ws: string) => getConductor(getDb(), String(ws))?.chatId ?? null
   )
-  // The inspector: a session's conversation, and a message to it, from the Sessions column.
-  ipcMain.handle('conductor:messages', (_e, chatId: string) =>
-    conductorOfWorker(getDb(), String(chatId)) ? sessionMessages(String(chatId)) : []
-  )
-  // The Account pill on an agent, and "Move all limited agents".
-  ipcMain.handle('conductor:accounts', async (_e, chatId: string) => {
-    const { accountChoices } = await import('./account-move')
-    try {
-      return accountChoices(String(chatId))
-    } catch {
-      return null
-    }
-  })
   ipcMain.handle('conductor:set-account', async (_e, chatId: string, target: string) => {
     const id = String(chatId)
     const { moveChatToAccount } = await import('./account-move')
     const r = await moveChatToAccount(id, String(target || 'best'), { busy: isGenerating(id) })
     const wsId = conductorOfWorker(getDb(), id)?.workspaceId ?? conductorOfMain(getDb(), id)?.workspaceId
     if (wsId) broadcastToWindows('conductor:changed', { workspaceId: wsId })
-    return r
-  })
-  ipcMain.handle('conductor:move-limited', async (_e, ws: string, target: string) => {
-    const workspaceId = String(ws)
-    const { moveLimitedChats } = await import('./account-move')
-    const main = getConductor(getDb(), workspaceId)?.chatId
-    const ids = [...(main ? [main] : []), ...listSessions(getDb(), workspaceId).map((r) => r.chatId)]
-    const r = await moveLimitedChats(ids, String(target || 'best'), (id) => isGenerating(id))
-    broadcastToWindows('conductor:changed', { workspaceId })
     return r
   })
   ipcMain.handle('conductor:send', async (_e, chatId: string, text: string, pics?: unknown, saved?: unknown) => {

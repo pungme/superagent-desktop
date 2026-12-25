@@ -102,11 +102,6 @@ function layout(win: BrowserWindow, f: Float): void {
   keepOnTop(win, f.view)
 }
 
-/** The float view of a window, for tests and for menu commands. */
-export function floatViewOf(win: BrowserWindow): WebContentsView | null {
-  return floats.get(win.id)?.view ?? null
-}
-
 /** A menu command (⌘J, ⌘⇧J) for the window's floating chat, if it has one on screen. */
 export function sendFloatCommand(win: BrowserWindow, cmd: FloatCommand): boolean {
   const f = floats.get(win.id)

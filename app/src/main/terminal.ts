@@ -90,6 +90,3 @@ export function registerTerminalIpc(isDot: (w: BrowserWindow | null) => boolean)
   app.on('will-quit', () => terms?.closeAll())
 }
 
-export function openTerminalCount(): number {
-  return terms?.count() ?? 0
-}

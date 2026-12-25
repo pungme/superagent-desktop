@@ -18,9 +18,6 @@ const listeners = new Set<() => void>()
 export function isAsleep(): boolean {
   return !shown || document.hidden
 }
-export function isStill(): boolean {
-  return isAsleep() || !focused
-}
 
 function apply(): void {
   const root = document.documentElement

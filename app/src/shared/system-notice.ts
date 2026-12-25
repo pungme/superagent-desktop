@@ -6,8 +6,6 @@
  * Old transcripts carry no mark, so the prefix is the fallback (`isSystemNotice`).
  */
 
-export type NoticeSource = 'superagent'
-
 export type NoticeKind =
   | 'needs-you'
   | 'stopped'

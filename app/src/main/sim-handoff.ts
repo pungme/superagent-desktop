@@ -331,11 +331,6 @@ export async function waitForSimulator(
   return { ...r, text: inLineText(r.text.replace(/ Do other work and try again.*$/, ''), queue.place(udid, askerChatId)) }
 }
 
-/** The waiting line of an agent, or null: "waiting for the iPhone simulator, held by #201 (working)". */
-export function simWaitLine(chatId: string): string | null {
-  return waiters.get(chatId)?.line ?? null
-}
-
 /** Every device someone holds or waits for, for the Conductor's state block. */
 export async function simHolds(): Promise<SimHold[]> {
   const devices = await scanSimulators().catch(() => [])

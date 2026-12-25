@@ -30,13 +30,6 @@ export const PROVIDER_PRODUCT: Record<AgentProvider, string> = {
   antigravity: 'Antigravity'
 }
 
-/** The binary each provider is driven through. */
-export const PROVIDER_BINARY: Record<AgentProvider, string> = {
-  claude: 'claude',
-  codex: 'codex',
-  antigravity: 'agy'
-}
-
 /**
  * The model names Claude Code answers to, and the ones Antigravity does.
  * Anything that is neither belongs to Codex.

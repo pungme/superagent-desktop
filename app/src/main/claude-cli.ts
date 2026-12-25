@@ -1,7 +1,6 @@
 import { execFileSync, execFile } from 'child_process'
 import { accessSync, constants, existsSync } from 'fs'
 import { homedir } from 'os'
-import type { AgentProvider } from '../shared/agent-provider'
 import { withGitBash } from './git-bash'
 import {
   binDir,
@@ -168,8 +167,3 @@ export function findAgy(): string {
   return process.env.COVE_E2E_AGY_BIN || findBinary('agy')
 }
 
-/** The binary that drives a given provider. */
-export function findAgentBinary(provider: AgentProvider): string {
-  if (provider === 'antigravity') return findAgy()
-  return provider === 'codex' ? findCodex() : findClaude()
-}

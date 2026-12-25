@@ -889,13 +889,6 @@ export function addProjectWorkspace(name: string, path: string): string {
   return id
 }
 
-/** A workspace's kind ('browser' | 'app'), for picking its session partition. */
-export function getWorkspaceKind(id: string): WorkspaceKind | undefined {
-  const row = db.prepare('SELECT kind FROM workspaces WHERE id = ?').get(id) as
-    { kind: WorkspaceKind } | undefined
-  return row?.kind
-}
-
 // --- Companion event log ----------------------------------------------------
 
 export interface ChatEventRow {
@@ -1866,17 +1859,6 @@ export function kvSet(key: string, value: string): void {
   ).run(key, value)
 }
 
-/**
- * The workspace a chat belongs to. Per-chat browser panes are keyed by chat id,
- * so main needs this to derive a chat pane's session partition (which stays
- * per-project, so logins are shared across a project's chats).
- */
-export function getChatWorkspace(chatId: string): string | undefined {
-  const row = db.prepare('SELECT workspaceId FROM chats WHERE id = ?').get(chatId) as
-    { workspaceId: string } | undefined
-  return row?.workspaceId
-}
-
 /** A workspace's project path, for resolving a relative file path the agent passes. */
 export function getWorkspacePath(id: string): string | undefined {
   const row = db.prepare('SELECT path FROM workspaces WHERE id = ?').get(id) as
@@ -2554,11 +2536,6 @@ export function ensureDesktopWorkspace(): { workspaceId: string; cwd: string } {
 }
 
 function registerStoreIpcTail(): void {
-  // The desk is a real folder and ./files links straight to it (see chat-home),
-  // so there is nothing per-file to sync. Kept as a no-op because the renderer
-  // still calls it after the one-time migration; it simply confirms the link.
-  ipcMain.handle('desktop:sync-files', () => join(app.getPath('userData'), 'desktop-chat', 'files'))
-
   ipcMain.handle('store:createWorkspace', (_e, groupId: string, name: string, path: string) => {
     // Create it, THEN read the tree. Object properties evaluate in order, so
     // `{ tree: getTree(), workspaceId: createWorkspace(...) }` read the tree

@@ -111,35 +111,3 @@ export async function moveLimitedChats(
   }
   return { moved, ...(error && !moved.length ? { error } : {}) }
 }
-
-/** The accounts an agent could run on, how full each is, and the best one. */
-export function accountChoices(chatId: string): {
-  current: string | null
-  accounts: {
-    id: string
-    name: string
-    detail: string
-    limitedUntil: number | null
-    usage: Account['usage']
-    isDefault: boolean
-    needsAuth: string | null
-  }[]
-  best: string | null
-} {
-  const provider = getChatProvider(chatId)
-  const list = listAccounts(provider)
-  const current = accountForChat(provider, chatId)
-  return {
-    current: current.id,
-    accounts: list.map((a) => ({
-      id: a.id,
-      name: a.name,
-      detail: a.detail,
-      limitedUntil: a.limitedUntil,
-      usage: a.usage,
-      isDefault: a.isDefault,
-      needsAuth: a.needsAuth
-    })),
-    best: bestAccount(list)?.id ?? null
-  }
-}

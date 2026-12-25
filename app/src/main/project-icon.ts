@@ -428,19 +428,3 @@ export function detectProjectIcon(root: string): DetectedIcon | null {
   return null
 }
 
-/** A user-picked file, for the manual override — downscaled, since this can
- *  be any photo off disk rather than an already-small icon asset. */
-export function iconFromPickedFile(path: string): string | null {
-  try {
-    let img = nativeImage.createFromPath(path)
-    if (img.isEmpty()) return null
-    const { width, height } = img.getSize()
-    const longest = Math.max(width, height)
-    if (longest > 256) {
-      img = width >= height ? img.resize({ width: 256 }) : img.resize({ height: 256 })
-    }
-    return `data:image/png;base64,${img.toPNG().toString('base64')}`
-  } catch {
-    return null
-  }
-}

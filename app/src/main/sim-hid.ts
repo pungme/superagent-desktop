@@ -7,17 +7,13 @@ import {
   type UtilityProcess
 } from 'electron'
 import { healthLog } from './health'
-import { execFile } from 'child_process'
 import { existsSync } from 'fs'
 import { join } from 'path'
-import { promisify } from 'util'
 import * as core from './sim-hid-core'
 import type { HidAction, HidResult } from './sim-hid-core'
 
 export type { HidAction, HidResult } from './sim-hid-core'
 export { hidCommand, modifierUsages, normalise, KEY_USAGES, BUTTON_USAGES } from './sim-hid-core'
-
-const run = promisify(execFile)
 
 /**
  * Input for the simulator the way Xcode 27 takes it: `native/siminput`, driven
@@ -135,13 +131,3 @@ export function registerSimInputPort(): void {
   })
 }
 
-/** Whether this machine can use the dtuhidd path at all (a helper, an Xcode with dtuhidd). */
-export async function hidAvailable(): Promise<boolean> {
-  if (!siminputPath()) return false
-  try {
-    const { stdout } = await run('xcrun', ['simctl', 'help'], { timeout: 10_000 })
-    return stdout.length > 0
-  } catch {
-    return false
-  }
-}

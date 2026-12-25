@@ -80,10 +80,6 @@ export function registerRemoteIpc(isDot: (w: BrowserWindow) => boolean): void {
     })
   )
   ipcMain.handle(
-    'cloudenv:bind-chat',
-    guard((chatId: string, envId: string | null) => remoteEnvs.bindChat(chatId, envId))
-  )
-  ipcMain.handle(
     'cloudenv:test',
     guard(async (id: string) => {
       const env = remoteEnvs.list().find((e) => e.id === id)

@@ -159,7 +159,3 @@ export function axSelfArgs(scene: SelfScene): string[] {
   ]
 }
 
-/** Whether a bundle id / pid is this very app (what the helper reports for a window). */
-export function isThisProcess(pid: number): boolean {
-  return pid === process.pid
-}

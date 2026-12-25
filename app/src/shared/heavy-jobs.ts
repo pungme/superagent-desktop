@@ -164,24 +164,6 @@ export function opensWindow(command: string): boolean {
   )
 }
 
-/** Short words for the card: "vitest", "a build". */
-export function heavyLabel(kind: HeavyKind): string {
-  switch (kind) {
-    case 'typecheck':
-      return 'type check'
-    case 'build':
-      return 'build'
-    case 'test':
-      return 'tests'
-    case 'e2e':
-      return 'e2e tests'
-    case 'install':
-      return 'install'
-    case 'xcode':
-      return 'Xcode build'
-  }
-}
-
 /** How many heavy jobs may run at once on a Mac with this many cores (load-policy.ts has the numbers). */
 export { defaultSlots }
 

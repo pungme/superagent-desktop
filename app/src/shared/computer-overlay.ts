@@ -6,10 +6,7 @@
 
 export type OverlayKind = 'circle' | 'box' | 'arrow' | 'text'
 
-export const OVERLAY_KINDS: OverlayKind[] = ['circle', 'box', 'arrow', 'text']
-
 export type CursorSpeed = 'slow' | 'normal' | 'fast'
-export const CURSOR_SPEEDS: CursorSpeed[] = ['slow', 'normal', 'fast']
 
 export function parseSpeed(v: unknown): CursorSpeed {
   return v === 'slow' || v === 'fast' ? v : 'normal'
