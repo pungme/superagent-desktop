@@ -6605,8 +6605,10 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       const findings = picked ? null : openFindings(s, listSessions(getDb(), ws, { includeClosed: true }))
       if (findings && !(mainId && namedInWords(mainId, s.ticket)))
         return said(openFindingsNext(nameOf(s) || s.title, nameOf(findings) || findings.title), true, s.chatId)
+      // (Also while it works, for example on tidying the files it was just told about.)
       const typedGo = unsaved_ok === true && !!mainId && askedToCloseInWords(mainId, s.ticket)
-      if (!picked && !typedGo && isReviewerRow(s) && statusOfRow(s).state === 'done' && !activeNow(s.chatId)) {
+      const verdictIn = statusOfRow(s).state === 'done' && !activeNow(s.chatId)
+      if (!picked && !typedGo && isReviewerRow(s)) {
         const held = chat?.cwd && existsSync(chat.cwd) ? await heldWork(s.chatId) : null
         // A merge the Conductor asked for lands what the reviewer itself committed, as before.
         if (held && how !== 'merge') {
@@ -6618,7 +6620,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
             s.chatId
           )
         }
-        if (!held) {
+        if (!held && verdictIn) {
           git = { ...git, unmerged: 0 }
           if (how === 'merge') how = 'keep'
         }

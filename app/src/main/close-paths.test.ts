@@ -63,6 +63,9 @@ vi.mock('./store', () => ({
   countQueuedSends: () => 0
 }))
 
+// Real git repos: slow on a busy Mac, and 5 s was a coin toss there.
+vi.setConfig({ testTimeout: 90_000 })
+
 const tools = await import('./conductor-tools')
 const { enableConductor, connectChat } = await import('./conductor-store')
 const { STATE_RULES_VERSION } = await import('../shared/conductor-state')
@@ -432,6 +435,11 @@ describe('a finished reviewer that made nothing itself (2026-12-25, 14 refused c
     await new Promise((r) => setTimeout(r, 50))
     expect(h.sent.map((s) => s.chatId)).toEqual([id])
     expect(closed(id)).toBe(false)
+    // Told, it is not Done for a while: still no question.
+    db().prepare("UPDATE chats SET conductorState = 'idle' WHERE id = ?").run(id)
+    const later = await close(id, { how: 'keep', unsaved_ok: true, person_quote: 'Close anyway' })
+    expect(later.content[0].text).toMatch(/Do not ask the person/)
+    expect(later.content[0].text).not.toMatch(/ask block/)
   })
 })
 
