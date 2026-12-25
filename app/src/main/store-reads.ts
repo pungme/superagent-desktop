@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3'
 import { finishes, finishesByProject, tallyFinishes } from '../shared/finished-work'
 import { extraStats, weeklySummary, type StatRow } from '../shared/stats-extra'
+import { oldCounts, type CountedNow } from './old-counts'
 import { withTurnEndTokens, freshTokens, type TokenRow } from '../shared/token-sources'
 
 /**
@@ -141,7 +142,10 @@ export function storageByProject(db: Database.Database): {
  * once as a saved assistant message), the richer source wins for that day
  * rather than double-counting.
  */
-export function getDashboard(db: Database.Database, rangeDays = 14): unknown {
+export function getDashboard(
+  db: Database.Database,
+  rangeDays = 14
+): { page: unknown; counted: CountedNow[] } {
   const range = Math.min(365, Math.max(7, Math.floor(rangeDays) || 14))
   const dayMs = 86_400_000
   const now = Date.now()
@@ -162,45 +166,39 @@ export function getDashboard(db: Database.Database, rangeDays = 14): unknown {
   // Backfill from transcripts: every saved assistant message is one turn.
   const msgEntries: Entry[] = []
   let totalMessages = 0
-  const chatRows = db
-    .prepare('SELECT d.id, c.workspaceId, d.data FROM chat_data d JOIN chats c ON c.id = d.id')
-    .all() as {
-    id: string
-    workspaceId: string
-    data: string
-  }[]
   /** Chats whose messages are in their saved transcript. */
   const inTranscript = new Set<string>()
-  for (const row of chatRows) {
-    try {
-      const items = JSON.parse(row.data) as {
-        kind?: string
-        msg?: { role?: string; at?: number; system?: boolean }
-      }[]
-      if (!Array.isArray(items)) continue
-      for (const it of items) {
-        if (it?.kind !== 'msg' || !it.msg || it.msg.system) continue
-        totalMessages += 1
-        inTranscript.add(row.id)
-        if (it.msg.role === 'assistant' && typeof it.msg.at === 'number')
-          msgEntries.push({ ts: it.msg.at, ws: row.workspaceId })
-      }
-    } catch {
-      // one corrupt transcript shouldn't blank the dashboard
-    }
+  const old = oldCounts(db)
+  for (const c of old.counts) {
+    totalMessages += c.messages
+    if (c.messages) inTranscript.add(c.id)
+    for (const ts of c.turns) msgEntries.push({ ts, ws: c.workspaceId })
   }
   // Most chats have no saved transcript at all (on a real Mac: 50 of 178) —
   // their conversation is only in chat_events, which the statistics never
   // read, so they showed a fraction of the messages. A user or assistant event
   // is a message, a turn_end is a turn. Only for chats the transcript did not
   // already count, so nothing is counted twice.
-  const evRows = db
+  // The tokens of the turn ends come along: three walks over the whole table were one read of it each.
+  // LEFT JOIN because the new share below counts turn ends of chats that are gone too; the rest does not.
+  const allRows = db
     .prepare(
-      `SELECT e.chatId id, c.workspaceId ws, e.ts ts, e.kind kind
-         FROM chat_events e JOIN chats c ON c.id = e.chatId
+      `SELECT e.chatId id, c.id IS NOT NULL known, c.workspaceId ws, e.ts ts, e.kind kind,
+              CASE WHEN e.kind = 'turn_end' THEN json_extract(e.data, '$.tokens') END n,
+              CASE WHEN e.kind = 'turn_end' THEN json_extract(e.data, '$.tokensNew') END fresh
+         FROM chat_events e LEFT JOIN chats c ON c.id = e.chatId
         WHERE e.kind IN ('user', 'assistant', 'turn_end')`
     )
-    .all() as { id: string; ws: string; ts: number; kind: string }[]
+    .all() as {
+    id: string
+    known: number
+    ws: string
+    ts: number
+    kind: string
+    n: number | null
+    fresh: number | null
+  }[]
+  const evRows = allRows.filter((r) => r.known)
   /** Each chat's last turn end — when an agent finished (shared/finished-work.ts). */
   const lastTurnEnd = new Map<string, number>()
   for (const r of evRows) {
@@ -308,14 +306,9 @@ export function getDashboard(db: Database.Database, rangeDays = 14): unknown {
     (
       db.prepare("SELECT ts, workspaceId ws, n FROM events WHERE kind='tokens'").all() as TokenRow[]
     ).filter((r) => r.n > 0),
-    (
-      db
-        .prepare(
-          `SELECT e.ts ts, c.workspaceId ws, json_extract(e.data, '$.tokens') n
-             FROM chat_events e JOIN chats c ON c.id = e.chatId WHERE e.kind = 'turn_end'`
-        )
-        .all() as { ts: number; ws: string | null; n: number | null }[]
-    ).map((r) => ({ ts: r.ts, ws: r.ws, n: Number(r.n) || 0 }))
+    evRows
+      .filter((r) => r.kind === 'turn_end')
+      .map((r) => ({ ts: r.ts, ws: r.ws, n: Number(r.n) || 0 }))
   ).map((r) => ({ ...r, d: dayOf(r.ts) }))
   const tokDays = new Map<number, number>()
   for (const r of tokRows) tokDays.set(r.d, (tokDays.get(r.d) ?? 0) + r.n)
@@ -481,14 +474,14 @@ export function getDashboard(db: Database.Database, rangeDays = 14): unknown {
 
   // The new part of those tokens (turn ends since 2026-12-21 record it beside the total).
   const tokensFresh = freshTokens(
-    (
-      db
-        .prepare(
-          `SELECT ts, json_extract(data, '$.tokens') n, json_extract(data, '$.tokensNew') fresh
-             FROM chat_events WHERE kind = 'turn_end' AND json_extract(data, '$.tokensNew') IS NOT NULL`
-        )
-        .all() as { ts: number; n: number | null; fresh: number | null }[]
-    ).map((r) => ({ ts: r.ts, d: dayOf(r.ts), n: Number(r.n) || 0, fresh: Number(r.fresh) || 0 })),
+    allRows
+      .filter((r) => r.fresh !== null)
+      .map((r) => ({
+        ts: r.ts,
+        d: dayOf(r.ts),
+        n: Number(r.n) || 0,
+        fresh: Number(r.fresh) || 0
+      })),
     today
   )
 
@@ -532,7 +525,7 @@ export function getDashboard(db: Database.Database, rangeDays = 14): unknown {
   // exceed the engine's argument limit and throw.
   const firstTs = turns.length ? turns.reduce((m, e) => (e.ts < m ? e.ts : m), Infinity) : null
 
-  return {
+  const page = {
     turnsToday,
     tasksToday,
     finished,
@@ -563,6 +556,8 @@ export function getDashboard(db: Database.Database, rangeDays = 14): unknown {
       tokens: tokensTotal
     }
   }
+  // Counted for the first time: the store keeps them (store.ts), this connection may only read.
+  return { page, counted: old.counted }
 }
 
 /** What the thread can be asked for, by name. */
