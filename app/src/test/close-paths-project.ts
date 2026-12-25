@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 /**
- * The made-up project the close-paths*.test.ts files share (three files, so they run side by side).
+ * The made-up project the close-paths*.test.ts files share (so they run side by side), and held-messages.test.ts.
  *
  * Every close path, with an agent whose folder holds unsaved work or commits not on main (2026-12-06,
  * #230: the heartbeat tidy closed a reviewer whose test run had written an ignored PIN file; 2026-12-09,
@@ -40,6 +40,7 @@ vi.mock('../main/companion/rpc', () => ({
     h.sent.push({ chatId, text })
     return { ok: true }
   },
+  sendFromCard: async () => ({ ok: false, error: 'no pictures here' }),
   stopFromDot: async () => undefined
 }))
 vi.mock('../main/agent-log', () => ({ agentLog: () => undefined }))
@@ -50,12 +51,17 @@ vi.mock('../main/store', () => ({
   getChat: (id: string) =>
     (h.db as Database.Database).prepare('SELECT cwd, title FROM chats WHERE id = ?').get(id),
   getWorkspace: () => ({ name: 'proj', path: h.proj }),
-  createChat: () => 'x',
+  createChat: (ws: string) => {
+    const id = `new-${(h.db as Database.Database).prepare('SELECT count(*) AS n FROM chats').get()!['n' as never]}`
+    ;(h.db as Database.Database).prepare('INSERT INTO chats (id, workspaceId, updatedAt) VALUES (?, ?, 1)').run(id, ws)
+    return id
+  },
   listChatEvents: () => [],
   lastChatPreview: () => null,
   recentChatTexts: () => [],
   markPendingBranch: () => undefined,
-  setChatTitle: () => undefined,
+  setChatTitle: (id: string, title: string) =>
+    void (h.db as Database.Database).prepare('UPDATE chats SET title = ? WHERE id = ?').run(title, id),
   tailChatEvents: (id: string) => [...(h.events.get(id) ?? [])],
   tailChatTexts: (id: string) => [...(h.events.get(id) ?? [])],
   openCards: () => [],

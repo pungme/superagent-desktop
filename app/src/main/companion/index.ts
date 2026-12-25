@@ -918,13 +918,14 @@ export function registerCompanionIpc(trusted: (e: Electron.IpcMainEvent) => bool
   ipcMain.handle('companion:plus-checkout', async () => {
     try {
       await shell.openExternal(await startPlusCheckout(loadedMachineId()))
+      relay.planMayChange()
       return { ok: true as const }
     } catch (e) {
       return { ok: false as const, error: (e as Error).message }
     }
   })
   ipcMain.on('companion:reconnect', () => {
-    if (relayUp) relay.kick()
+    if (relayUp) relay.kick(true)
     else syncRelay()
   })
   ipcMain.on('companion:set-keep-awake', (_e, always: boolean) => {

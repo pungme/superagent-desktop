@@ -10,6 +10,8 @@ import { matchMemory, matchWords, type MemoryRow } from './conductor-state-block
 
 const MAX_EACH = 1200
 const MAX_ALL = 2400
+/** What each further message still gets once MAX_ALL is used up. */
+const MAX_LATE = 300
 
 const norm = (s: string): string => s.toLowerCase().replace(/\s+/g, ' ').trim()
 
@@ -17,16 +19,160 @@ const norm = (s: string): string => s.toLowerCase().replace(/\s+/g, ' ').trim()
 const BARE = /^(?:yes+|yep|yeah|ok(?:ay)?|go|go ahead|do it|sure|alright|thanks?|please|continue|no|nope)[\s.!?]*$/i
 
 /**
- * Which of the person's pending messages this brief serves: those sharing a word (or a ticket id)
- * with it; else the latest. Bare acknowledgements are never quoted. Oldest first.
+ * Is this message about the brief? 2026-12-25: the person asked the Conductor "What use so much cpu
+ * right now?"; a merge note it sent #593 in the same turn arrived with that question on top as "do
+ * this first", and #593 left its work to look at the CPU.
+ *
+ * Words are compared from three letters up ("cpu", "ios"), numbers too ("231" is WD-231), endings
+ * loosely ("message" / "messages"). A word of everyday work ("main", "release", "test") is in half of
+ * all briefs: alone it says nothing, unless it is all the message has.
  */
-export function pickPersonWords(messages: string[], brief: string): string[] {
-  const real = messages.map((m) => m.trim()).filter((m) => m && !BARE.test(m))
-  if (!real.length) return []
-  if (real.length === 1) return real
-  const bw = new Set(matchWords(brief))
-  const related = real.filter((m) => matchWords(m).some((w) => bw.has(w)))
-  return related.length ? related : [real[real.length - 1]]
+const FILLER = new Set(
+  (
+    'the and for are was were has had have not but you your can could would should will shall may might must did does done ' +
+    'doing its this that these those with from into onto over under about after before then than when where what which who ' +
+    'why how all any each every other some more most much many very just only also too still again now right here there ' +
+    'out off let lets get got gets make made makes take put use used uses using want wants need needs know think see look ' +
+    'looks show tell say says said ask asks give please thanks thank yes yeah okay sure great good nice well really first ' +
+    'last next one two way thing things stuff they them their she her his him our ours mine someone something anything ' +
+    'everything nothing superagent conductor agent agents session sessions time today soon asap urgent priority stop start ' +
+    'drop forget keep going happen happens happening long little lot bit properly correctly quickly wrong better don doesn isn wasn didn won'
+  ).split(' ')
+)
+const EVERYDAY = new Set(
+  (
+    'main branch branches merge merged commit commits push pushed pull release released beta stable deploy test tests tested ' +
+    'testing build builds code file files fix fixed fixes bug bugs change changes changed work working works app apps check ' +
+    'checked checks review reviewed report reports status ticket update updated version new old add added run running wait ' +
+    'waiting ready finish finished'
+  ).split(' ')
+)
+
+function topicWords(text: string): string[] {
+  const out = new Set<string>()
+  for (const w of text.toLowerCase().split(/[^\p{L}\p{N}]+/u))
+    if (/^\d+$/.test(w) ? w.length >= 2 : w.length >= 3 && !FILLER.has(w)) out.add(w)
+  return [...out]
+}
+
+const sameWord = (a: string, b: string): boolean => {
+  if (a === b) return true
+  const [s, l] = a.length <= b.length ? [a, b] : [b, a]
+  return s.length >= 4 && !/\d/.test(l) && l.length - s.length <= 3 && l.startsWith(s)
+}
+
+/** 'yes', 'no', or 'open': it names no topic of its own ("fix it now", or a script this cannot read). */
+export function isAbout(message: string, brief: string): 'yes' | 'no' | 'open' {
+  const a = overlap(message, brief)
+  return a === 'everyday' ? 'yes' : a
+}
+
+/** The same, told apart: 'everyday' shares only words of everyday work ("merge", "main"). */
+function overlap(message: string, brief: string): 'yes' | 'everyday' | 'no' | 'open' {
+  const mine = topicWords(message)
+  if (!mine.length) return 'open'
+  const theirs = topicWords(brief)
+  const shared = mine.filter((w) => theirs.some((t) => sameWord(w, t)))
+  if (shared.some((w) => !EVERYDAY.has(w))) return 'yes'
+  return shared.length >= 2 || (shared.length > 0 && shared.length === mine.length) ? 'everyday' : 'no'
+}
+
+const ASKS =
+  /^(?:(?:and|but|so|ok|hey|wait)[\s,]+)*(?:whats?|why|how|hows|who|whos|which|where|wheres|when|is|are|was|were|does|did|do|has|have|any|status)\b/i
+/**
+ * Only asks, orders nothing: every sentence of it opens as a question and ends in a question mark
+ * ("I said focus on the go port only?" does not), and none is a request in that form ("can you revert
+ * that?"). Anything unclear is not one: a question passed along costs the agent a glance, an order
+ * left out is lost.
+ */
+const isQuestion = (m: string): boolean => {
+  const parts = m.match(/[^.?!\n]+[.?!]*/g)?.map((s) => s.trim()).filter((s) => /[\p{L}\p{N}]/u.test(s)) ?? []
+  return (
+    parts.length > 0 &&
+    parts.every((s) => ASKS.test(s) && /\?[?!]*$/.test(s)) &&
+    !/^(?:how about|what about|why not|any chance|have (?:the|it|this|that|a)\b)/i.test(m.trim()) &&
+    !/\b(?:can|could|would|will|won't|can't|why don't|why not)\s+(?:you|u|we|it|this|that)\b|\b(?:please|pls|plz)\b|\b(?:don't|do not|must|should|instead)\b/i.test(m)
+  )
+}
+
+export interface PersonWord {
+  text: string
+  /** What the message answers, when the person replied to one: it says what a short answer is about. */
+  replyTo?: string
+}
+
+export interface SendTo {
+  /** The agent that already has work and gets this as a follow-up ("#593", "WD-231"). */
+  agent?: string
+}
+
+export interface SortedWords {
+  /** About this send: quoted on top, and they win over the brief. */
+  own: PersonWord[]
+  /** Looks to be about something else, but it may be an order for this agent: passed along as just that. */
+  also: PersonWord[]
+  /** Not passed along; Main is told each one. */
+  out: PersonWord[]
+}
+
+/** Only takes back what was said before ("actually no, cancel that"): alone it says nothing to a new agent. */
+const TAKES_BACK =
+  /^(?:(?:actually|no+|nope|nah|nein|wait|sorry|oh|hmm|ok|and|but|please|pls|just)[\s,.!]+)*(?:actually no+|no wait|nah|wait|doch nicht|abbrechen|stopp|lass (?:es|das)|(?:cancel|revert|undo|scratch|forget|never ?mind|nvm|leave|skip|stop|drop|don'?t do|do not do)(?: (?:about )?(?:that|it|this|them|those|everything|all|the last(?: one)?))?)(?:[\s,.!]+(?:please|pls|again|now|then|alone|thanks))*[\s.!]*$/i
+/** Goes on from the message before it: "no, landscape", "actually make it blue". */
+const GOES_ON = /^(?:actually|no+|nope|nah|nein|wait|sorry|instead)\b/i
+
+/**
+ * What the person wrote this turn, sorted for one send. The words cannot always tell what an order is
+ * about ("no, revert that please", "do NOT touch the database!!"), so on a follow-up only a question
+ * that is not about the send stays out. A new agent gets its own job's words, not those of the jobs
+ * named before it; when none match (the brief may say it in other words) it gets the latest order, with
+ * the one that order takes back or corrects; a take-back with nothing before it goes to no new agent.
+ * A short answer is about what it replies to, whatever words it shares ("Merge into main", about #236).
+ * What was written after a message about this send may take it back ("actually no, cancel that") and is
+ * never left out. Bare acknowledgements count for nothing. Oldest first.
+ */
+export function sortPersonWords(messages: (string | PersonWord)[], brief: string, to: SendTo = {}): SortedWords {
+  const about = `${brief}\n${to.agent ?? ''}`
+  const all = messages
+    .map((m) => (typeof m === 'string' ? { text: m } : m))
+    .map((m) => ({ text: m.text.trim(), replyTo: m.replyTo }))
+    .filter((m) => m.text && !BARE.test(m.text))
+    .map((m) => {
+      const a = overlap(m.text, about)
+      if (a === 'yes' || !m.replyTo) return { ...m, a: a === 'everyday' ? 'yes' : a }
+      const r = overlap(m.replyTo, about)
+      if (r === 'open') return { ...m, a: a === 'everyday' ? 'yes' : a }
+      // "#236 …: merge it into main?" names its own subject: sharing "merge" and "main" is not enough.
+      const named = topicWords(m.replyTo).some((w) => !EVERYDAY.has(w))
+      return { ...m, a: r === 'everyday' ? (named ? 'no' : 'yes') : r }
+    })
+  const first = all.findIndex((x) => x.a === 'yes')
+  // A new agent whose brief matches nothing: the latest order, back to the one it corrects.
+  const latest = new Set<number>()
+  if (to.agent === undefined && first < 0)
+    for (let i = all.length - 1; i >= 0; i--) {
+      if (isQuestion(all[i].text)) continue
+      latest.add(i)
+      if (all[i].replyTo || !(TAKES_BACK.test(all[i].text) || GOES_ON.test(all[i].text))) break
+    }
+  if ([...latest].every((i) => TAKES_BACK.test(all[i].text) && !all[i].replyTo)) latest.clear()
+  // Nothing names another topic: all of it is about the one thing they are talking about.
+  const noTopic = all.every((x) => x.a === 'open') && (to.agent !== undefined || latest.size > 0 || all.every((x) => isQuestion(x.text)))
+  const res: SortedWords = { own: [], also: [], out: [] }
+  all.forEach((x, i) => {
+    const m: PersonWord = x.replyTo ? { text: x.text, replyTo: x.replyTo } : { text: x.text }
+    const after = first >= 0 && i > first
+    if (x.a === 'yes' || noTopic || (after && x.a === 'open')) res.own.push(m)
+    else if (after) res.also.push(m)
+    else if (to.agent !== undefined) (x.a === 'no' && isQuestion(x.text) ? res.out : res.also).push(m)
+    else (latest.has(i) ? res.own : res.out).push(m)
+  })
+  return res
+}
+
+/** The messages that are about this send (`sortPersonWords`). */
+export function pickPersonWords(messages: (string | PersonWord)[], brief: string, to: SendTo = {}): string[] {
+  return sortPersonWords(messages, brief, to).own.map((m) => m.text)
 }
 
 /**
@@ -38,13 +184,23 @@ export function priorityChange(words: string): string | null {
     /\b(priority|drop (?:the |that |this |everything|all)|drop it|stop (?:doing|working|the)|forget (?:about )?(?:the|that|this)|do (?:this|that|it) first|first of all|before anything|right now|urgent(?:ly)?|asap|instead of|not now)\b/i.exec(
       words
     )
+  // "What uses so much CPU right now?" asks about this moment; it does not put anything first.
+  if (m && /^(?:right|not) now$/i.test(m[0]) && isQuestion(words)) return null
   return m ? m[0] : null
 }
 
-/** One message's words, trimmed to a block quote. */
-function quoted(m: string): string {
-  const t = m.length > MAX_EACH ? `${m.slice(0, MAX_EACH)}…` : m
-  return t
+/** What a message replied to, in one short line (of a question block, its question). */
+function repliedTo(text: string): string {
+  const q = /"question"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(text)?.[1].replace(/\\(.)/g, '$1')
+  const t = (q ?? text.replace(/```[\s\S]*?(?:```|$)/g, ' ')).replace(/[*_`>#]*(?<!\S)[*_`>]+|[*_`]+/g, '').replace(/\s+/g, ' ').trim()
+  return t.length > 160 ? `${t.slice(0, 159)}…` : t
+}
+
+/** One message's words, trimmed to a block quote, under what it replied to. */
+function quoted(m: PersonWord, max: number): string {
+  const t = m.text.length > max ? `${m.text.slice(0, max)}…` : m.text
+  const reply = m.replyTo ? repliedTo(m.replyTo) : ''
+  return `${reply ? `(in reply to: "${reply}")\n` : ''}${t}`
     .split('\n')
     .map((l) => `> ${l}`)
     .join('\n')
@@ -55,23 +211,50 @@ function quoted(m: string): string {
  * as its very first line. Nothing is added when the person's words are already in the brief
  * (quoted whole), or when they wrote nothing this turn (a notice, a heartbeat).
  */
-export function withPersonWords(brief: string, personMessages: string[]): string {
-  const picked = pickPersonWords(personMessages, brief)
-  if (!picked.length) return brief
+export function withPersonWords(brief: string, personMessages: (string | PersonWord)[], to: SendTo = {}): string {
+  const { own, also } = sortPersonWords(personMessages, brief, to)
   const have = norm(brief)
-  const fresh = picked.filter((m) => m.length < 12 || !have.includes(norm(m).slice(0, 200)))
-  if (!fresh.length) return withPriority(brief, picked)
+  const fresh = (ms: PersonWord[]): PersonWord[] =>
+    ms.filter((m) => m.text.length < 12 || !have.includes(norm(m.text).slice(0, 200)))
   let used = 0
-  const blocks: string[] = []
-  for (const m of fresh) {
-    if (used >= MAX_ALL) break
-    blocks.push(quoted(m))
-    used += Math.min(m.length, MAX_EACH)
-  }
-  const head =
-    "The person's own words (verbatim). If this brief and their words differ, their words win:\n" +
-    blocks.join('\n')
-  return withPriority(`${head}\n\n${brief}`, picked)
+  // Past the budget a message is cut short, never left out.
+  const block = (ms: PersonWord[]): string =>
+    ms
+      .map((m) => {
+        const max = used >= MAX_ALL ? MAX_LATE : MAX_EACH
+        used += Math.min(m.text.length, max)
+        return quoted(m, max)
+      })
+      .join('\n')
+  const top: string[] = []
+  const mine = fresh(own)
+  const others = fresh(also)
+  if (mine.length)
+    top.push(
+      `The person's own words (verbatim). If this brief and their words differ, their words win:\n${block(mine)}`
+    )
+  if (others.length) top.push(`${ALSO_WROTE}\n${block(others)}`)
+  return withPriority([...top, brief].join('\n\n'), own.map((m) => m.text))
+}
+
+/**
+ * Over messages that may be meant for another agent: no "their words win", no priority, and no go. "Merge
+ * into main", an answer about #236, was pending when #254 with work of its own got a send.
+ */
+export const ALSO_WROTE =
+  'The person also wrote this turn; follow it if it is about your work. A release, deploy, merge, deletion or mail named here is a go only if this brief gives you that step:'
+
+/** For Main: every message of the person that did not go along with a send, so it can pass one on. */
+export function leftOutNote(personMessages: (string | PersonWord)[], brief: string, to: SendTo = {}): string {
+  const out = sortPersonWords(personMessages, brief, to).out.map((m) => m.text.replace(/\s+/g, ' '))
+  if (!out.length) return ''
+  const list = out.map((m) => `"${m.length > 80 ? `${m.slice(0, 79)}…` : m}"`).join(', ')
+  // A new agent: most of these name another job of the same turn, which must not go to it as well.
+  if (to.agent === undefined)
+    return ` Not given to this new agent, as it looks to be about other work: ${list}. Pass it on only if it belongs to this job.`
+  return out.length === 1
+    ? ` The person's message ${list} was not passed along: it does not look to be about this. If it is, send their words on.`
+    : ` These messages of the person were not passed along, they do not look to be about this: ${list}. If one is, send their words on.`
 }
 
 /** A priority change goes first: "PRIORITY from the person: …. Do this before anything else." */

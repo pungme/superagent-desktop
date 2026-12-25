@@ -160,6 +160,35 @@ describe('keep going until done (runtime)', () => {
   })
 })
 
+describe('an outage says nothing about the agent', () => {
+  const NET = "API Error: Can't reach the API server (ENOTFOUND)"
+
+  it('after six tries offline a first short turn costs one strike, not seven', async () => {
+    await turn('Step 1 is in. Next I will do step 2.')
+    await wait(5_000)
+    expect(sent).toHaveLength(1)
+    for (let i = 0; i < 6; i++) {
+      await turn(NET, false, 0)
+      await wait(11 * 60_000)
+    }
+    expect(sent).toHaveLength(7)
+    expect(store.count).toBe(1) // tries offline never count toward the ceiling
+    await turn('Back online. Next I will do step 2.', true, 0)
+    await wait(6_500) // 3 s doubled once, not once more for every offline try
+    expect(sent).toHaveLength(8)
+  })
+
+  it('a turn that really got nowhere still slows it down', async () => {
+    await turn('Step 1 is in. Next I will do step 2.')
+    await wait(5_000)
+    await turn('Next I will do step 2.', true, 0)
+    await wait(3_500)
+    expect(sent).toHaveLength(1)
+    await wait(3_500)
+    expect(sent).toHaveLength(2)
+  })
+})
+
 describe('the cost line (token audit 2026-12-18, item 7)', () => {
   it('asks Main once instead of sending the agent on past $200', async () => {
     const asked: number[] = []
