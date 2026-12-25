@@ -290,8 +290,9 @@ test('real data: the prompt library, empty to full, wide and narrow', async () =
       BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(1.4)
     )
     await expect(panel.locator('.plib-preview')).toBeHidden()
-    await expect(panel.getByRole('button', { name: 'Delete' })).toBeInViewport()
+    await expect(panel.getByRole('button', { name: 'Delete', exact: true })).toBeInViewport()
     await expect(panel.getByRole('button', { name: /^Insert/ })).toBeInViewport()
+    await expect(panel.getByRole('button', { name: /Undo delete/ })).toBeInViewport({ ratio: 1 })
     if (OUT) {
       // The window's own picture: Playwright's is cut off when the page is zoomed.
       const png = await app.evaluate(async ({ BrowserWindow }) =>

@@ -335,6 +335,19 @@ function Panel({
     onClose()
     insertFromLibrary(p, box)
   }
+  const enter = (): void => {
+    if (active) insert(active)
+    else setDraft(newDraft('', query.trim()))
+  }
+  // Return pressed before the list was here (⌘P, Return in one go): it counts once it is.
+  const [early, setEarly] = useState(false)
+  const enterRef = useRef(enter)
+  useEffect(() => {
+    enterRef.current = enter
+  })
+  useEffect(() => {
+    if (ready && early) enterRef.current()
+  }, [ready, early])
   const edit = (p: LibraryPrompt): void =>
     setDraft({ id: p.id, name: p.name, text: p.text, was: { name: p.name, text: p.text } })
   const remove = async (gone: LibraryPrompt[]): Promise<void> => {
@@ -418,8 +431,8 @@ function Panel({
                     setSelectedId(found[Math.max(0, Math.min(found.length - 1, to))]?.id ?? null)
                   } else if (e.key === 'Enter') {
                     e.preventDefault()
-                    if (active) insert(active)
-                    else if (ready) setDraft(newDraft('', query.trim()))
+                    if (ready) enter()
+                    else setEarly(true)
                   } else if (cmd && key === 'e' && active) {
                     e.preventDefault()
                     edit(active)

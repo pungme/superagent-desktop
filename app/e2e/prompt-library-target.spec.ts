@@ -9,6 +9,8 @@ import {
 import { join } from 'path'
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
+import { createServer } from 'http'
+import type { AddressInfo } from 'net'
 
 /**
  * Where a prompt goes, and what is never lost (review of 2026-12-25). It goes to the chat that is
@@ -148,19 +150,23 @@ test.afterAll(async () => {
   await app?.close()
 })
 
-test('split view: it goes to the selected window, by click, by key and from ⌘K', async () => {
-  await store('openBeside', ids.a, ids.two)
-  await expect(box(ids.two)).toBeEnabled({ timeout: 20_000 })
+/** The cursor in window one, with words there; window two empty. */
+async function split(): Promise<{ one: Locator; two: Locator }> {
+  if (!(await page.locator('.workspace-view.in-tile').count()))
+    await store('openBeside', ids.a, ids.two)
   const one = box(ids.one)
   const two = box(ids.two)
-  const start = async (): Promise<void> => {
-    await two.fill('')
-    await one.click()
-    await one.fill('typed in one')
-    await expect(desk(ids.one)).toHaveClass(/tile-focused/)
-  }
+  await expect(two).toBeEnabled({ timeout: 20_000 })
+  await two.fill('')
+  await one.click()
+  await one.fill('typed in one')
+  await expect(desk(ids.one)).toHaveClass(/tile-focused/)
+  return { one, two }
+}
+
+test('split view: a window selected with a click in its conversation takes it', async () => {
+  const { one, two } = await split()
   // A click in the other window's conversation, which does not take the cursor.
-  await start()
   await desk(ids.two).locator('.easy-assistant').first().click()
   await expect(desk(ids.two)).toHaveClass(/tile-focused/)
   await insert('Marker')
@@ -168,14 +174,18 @@ test('split view: it goes to the selected window, by click, by key and from ⌘K
   await expect(two).toBeFocused()
   await expect(one).toHaveValue('typed in one')
   await shot('20-split-inserted')
-  // Moved there by key.
-  await start()
+})
+
+test('split view: a window selected by key takes it', async () => {
+  const { one, two } = await split()
   await store('focusTile', 1)
   await insert('Marker')
   await expect(two).toHaveValue('MARKER PROMPT')
   await expect(one).toHaveValue('typed in one')
-  // ⌘K, and what "Save" reads.
-  await start()
+})
+
+test('split view: ⌘K, "Save what is in the message box" and each window’s own button', async () => {
+  const { one, two } = await split()
   await two.fill('words in two')
   await one.click()
   await desk(ids.two).locator('.easy-assistant').first().click()
@@ -205,7 +215,7 @@ test('split view: it goes to the selected window, by click, by key and from ⌘K
 })
 
 test('an agent opened beside Main: the one selected takes it, also from ⌘K', async () => {
-  await store('closeTile', 1)
+  if (await page.locator('.workspace-view.in-tile').count()) await store('closeTile', 1)
   await page.getByTestId('sidebar-conductor-row').first().locator('.sidebar-conductor-name').click()
   await page.getByTestId('conductor-session').first().locator('.cr-open').click()
   const docked = page.getByTestId('agent-docked-chat')
@@ -263,6 +273,7 @@ test('a half-written prompt stays when the library is opened again', async () =>
 })
 
 test('every delete can be undone, whatever was said since', async () => {
+  await box(ids.one).fill('words to keep')
   for (const n of ['First', 'Second', 'Third']) await save(n, `${n} text`)
   await openLibrary()
   await expect(rows()).toHaveCount(4)
@@ -295,6 +306,29 @@ test('every delete can be undone, whatever was said since', async () => {
   await expect(rows()).toHaveCount(5)
   await expect(panel().getByRole('button', { name: /Undo delete/ })).toHaveCount(0)
   await search().press('Escape')
+})
+
+test('Return pressed before the list has loaded still inserts', async () => {
+  const one = box(ids.one)
+  await one.fill('')
+  // The list answers late, as on a busy Mac.
+  await app.evaluate(({ ipcMain }) => {
+    type H = (...a: unknown[]) => unknown
+    const all = (ipcMain as unknown as { _invokeHandlers: Map<string, H> })._invokeHandlers
+    const real = all.get('prompt-library:list')!
+    all.set('prompt-library:list', async (...a) => {
+      await new Promise((r) => setTimeout(r, 700))
+      return real(...a)
+    })
+    ;(globalThis as unknown as { __list: () => void }).__list = () =>
+      all.set('prompt-library:list', real)
+  })
+  await openLibrary()
+  await search().pressSequentially('Marker')
+  await search().press('Enter')
+  await expect(one).toHaveValue('MARKER PROMPT')
+  await app.evaluate(() => (globalThis as unknown as { __list: () => void }).__list())
+  await one.fill('')
 })
 
 test('brackets in code do not take Tab', async () => {
@@ -340,9 +374,14 @@ test('a busy box is waited for, then said; the clipboard is left alone', async (
 })
 
 test('Browser first: the chat comes back beside the page, with the prompt in it', async () => {
+  const site = createServer((_q, r) => {
+    r.writeHead(200, { 'Content-Type': 'text/html' })
+    r.end('<title>Shop</title><h1>Plants that arrive happy</h1>')
+  })
+  await new Promise<void>((r) => site.listen(0, '127.0.0.1', () => r()))
   await page.locator('.workspace-toolbar:visible .toolbar-btn:has-text("Browser")').click()
   const address = page.locator('.browser-address:visible')
-  await address.fill('data:text/html,<h1>Shop</h1>')
+  await address.fill(`http://127.0.0.1:${(site.address() as AddressInfo).port}/`)
   await address.press('Enter')
   await menu('browser-first')
   // The chat floats: its own box is still there, in a column with no width.
@@ -355,4 +394,5 @@ test('Browser first: the chat comes back beside the page, with the prompt in it'
   await expect(box(ids.one)).toBeFocused()
   await expect(page.getByTestId('prompt-toast')).toContainText('beside the page')
   await shot('26-browser-first')
+  site.close()
 })
