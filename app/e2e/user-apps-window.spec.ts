@@ -1,0 +1,132 @@
+import { test, expect } from '@playwright/test'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { rig } from './_user-apps'
+
+/** An app's life in the window, with a stand-in agent that writes the page a message names. */
+const PAGE = (title: string): string =>
+  `<!doctype html><meta charset="utf-8"><title>${title}</title><h1>${title}</h1>`
+
+test('from the sidebar: ask, watch it built, fold the chat, undo, rename, find, delete', async () => {
+  test.setTimeout(180_000)
+  const r = rig()
+  writeFileSync(join(r.pages, 'one.html'), PAGE('One'))
+  writeFileSync(join(r.pages, 'two.html'), PAGE('Two'))
+  const trashed = join(r.tmp, 'trash')
+  mkdirSync(trashed)
+  const { app, page } = await r.launch()
+  try {
+    // The Trash is never the person's: a delete goes to a scratch folder, and is answered yes.
+    await app.evaluate(({ shell, dialog }, to) => {
+      const fs = process.getBuiltinModule('fs') as typeof import('fs')
+      shell.trashItem = async (p: string) => fs.renameSync(p, `${to}/${p.split('/').pop()}`)
+      dialog.showMessageBox = (async () => ({ response: 0, checkboxChecked: false })) as never
+    }, trashed)
+    const composer = page.locator('textarea.easy-input:visible')
+
+    await page.getByTestId('new-app').click()
+    const sheet = page.getByTestId('new-app-sheet')
+    const ask = sheet.locator('textarea')
+    await expect(ask).toBeFocused()
+    await expect(sheet.getByRole('button', { name: /Make it/ })).toBeDisabled()
+    await ask.press('Escape')
+    await expect(sheet).toBeHidden()
+    await page.getByTestId('new-app').click()
+    await sheet.getByRole('button', { name: 'Birthdays' }).click()
+    await expect(ask).toHaveValue(/birthday/i)
+    await ask.fill('A freezer list page:one')
+    await ask.press('Enter')
+    await expect(sheet).toBeHidden()
+
+    // Its page and its conversation, side by side; in the sidebar under Apps, not under Chats.
+    const pane = page.getByTestId('app-pane')
+    const bar = page.getByTestId('app-bar')
+    await expect(pane).toBeVisible()
+    await expect(composer).toHaveAttribute('placeholder', 'Change this app…', { timeout: 30_000 })
+    const row = page.locator('.uapp-row[data-app-id]')
+    await expect(row).toHaveCount(1)
+    await expect(row).toHaveClass(/active/)
+    await expect(page.locator('.sidebar-chat-row')).toHaveCount(0)
+    const [a] = await page.evaluate(() => window.cove.userApps.list())
+    const source = join(r.data, 'apps', a.id, 'files', 'index.html')
+    await expect.poll(() => existsSync(source), { timeout: 30_000 }).toBe(true)
+
+    // The native page sits exactly on its box, and steps aside for the window's own menus.
+    const where = (): Promise<Electron.Rectangle | null> =>
+      app.evaluate(({ BrowserWindow }, id) => {
+        const w = BrowserWindow.getAllWindows()[0]
+        const v = w.contentView.children.find((c) =>
+          (c as Electron.WebContentsView).webContents?.getURL().startsWith(`sa-app://${id}/`)
+        )
+        return v ? v.getBounds() : null
+      }, a.id)
+    const fits = (): Promise<void> =>
+      expect
+        .poll(
+          async () => {
+            const b = await pane.boundingBox()
+            const v = await where()
+            if (!b || !v) return 999
+            return Math.max(
+              ...(['x', 'y', 'width', 'height'] as const).map((k) => Math.abs(b[k] - v[k]))
+            )
+          },
+          { timeout: 10_000 }
+        )
+        .toBeLessThanOrEqual(1)
+    await fits()
+    await page.getByRole('button', { name: 'More' }).click()
+    await expect.poll(where).toBeNull()
+    await page.keyboard.press('Escape')
+    await fits()
+
+    // Change folds the chat away and brings back the same mounted conversation.
+    await composer.fill('draft stays')
+    const wide = (await pane.boundingBox())!.width
+    const change = page.getByRole('button', { name: 'Change', exact: true })
+    await change.click()
+    await expect
+      .poll(async () => (await pane.boundingBox())!.width)
+      .toBeGreaterThan(wide + 200)
+    await fits()
+    await change.click()
+    await expect(composer).toHaveValue('draft stays')
+
+    // One change, then Undo.
+    await composer.fill('page:two')
+    await composer.press('Enter')
+    const undo = page.getByRole('button', { name: 'Undo last change' })
+    await expect(undo).toBeEnabled({ timeout: 30_000 })
+    expect(readFileSync(source, 'utf8')).toContain('Two')
+    await undo.click()
+    await expect(bar).toContainText('Last change undone')
+    expect(readFileSync(source, 'utf8')).toContain('One')
+    await expect(undo).toBeDisabled()
+
+    // Renamed from its row.
+    await row.dblclick()
+    await page.getByLabel('App name').fill('Freezer')
+    await page.getByLabel('App name').press('Enter')
+    await expect(row).toContainText('Freezer')
+    await expect(bar).toContainText('Freezer')
+
+    // Another place takes the page off screen; ⌘K brings the app back.
+    await page.getByTestId('sidebar-routines').click()
+    await expect.poll(where).toBeNull()
+    await page.keyboard.press('Meta+k')
+    await page.locator('.cmdk-input, [class*=cmdk] input').first().fill('freez')
+    await expect(page.locator('.cmdk-section').first()).toContainText('Freezer')
+    await page.locator('[class*=cmdk] input').first().press('Enter')
+    await fits()
+
+    // To the Trash, with its files, under its own name.
+    await row.click({ button: 'right' })
+    await page.getByText('Move to Trash…').click()
+    await expect(row).toHaveCount(0)
+    await expect(pane).toBeHidden()
+    expect(readdirSync(trashed)).toEqual([`Freezer (Superagent app ${a.id})`])
+    expect(existsSync(join(r.data, 'apps', a.id))).toBe(false)
+  } finally {
+    await app.close()
+  }
+})
