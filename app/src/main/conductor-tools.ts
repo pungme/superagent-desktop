@@ -3293,6 +3293,7 @@ export function watchConductor(
   }, 30_000)
   finishSweepTimer.unref?.()
   setTimeout(() => sweeper?.sweep(), 10_000).unref?.()
+  setTimeout(() => readAheadSessions(), 2_000).unref?.()
   // After a start, agents stopped on an error while the app was closed are looked at once the rest settled.
   setTimeout(() => reviveSweep(), Number(process.env.COVE_E2E_REVIVE_MS) || 45_000).unref?.()
   // On start too: clear what finished while the app was closed (no LLM, no waiting for a heartbeat).
@@ -3826,6 +3827,45 @@ function messageCount(chatId: string): number {
   } catch {
     return 0
   }
+}
+
+/**
+ * After a start, what the first list needs from each agent's history (its message count and last
+ * words) is read ahead, one agent at a time with room between: read all at once it held the window
+ * ~250 ms in the middle of the first message sent.
+ */
+export function readAheadSessions(gapMs = 20): void {
+  let agents: { chatId: string; open: boolean }[]
+  try {
+    agents = (
+      getDb().prepare('SELECT id FROM workspaces WHERE conductorChatId IS NOT NULL').all() as {
+        id: string
+      }[]
+    ).flatMap((w) =>
+      listSessions(getDb(), w.id, { includeClosed: true }).map((r) => ({
+        chatId: r.chatId,
+        open: r.closedAt == null
+      }))
+    )
+  } catch {
+    return // no store in this run
+  }
+  const next = (): void => {
+    const agent = agents.shift()
+    if (!agent) return
+    try {
+      messageCount(agent.chatId)
+      recentChatTexts(agent.chatId, 8)
+      // As far back as the asks are read (asks.ts).
+      if (agent.open) tailChatTexts(agent.chatId, 300)
+    } catch {
+      return // the store is gone (quitting)
+    }
+    setTimeout(next, gapMs).unref?.()
+  }
+  // The ones still open first: they are what is asked for.
+  agents.sort((a, b) => Number(b.open) - Number(a.open))
+  next()
 }
 
 /** Like sessionsOf, but waits for git to answer for every session first: for what an agent asks. */
