@@ -10,8 +10,8 @@ import {
   unlinkSync,
   writeFileSync
 } from 'fs'
-import { copyFile, mkdir, rename, rm, writeFile } from 'fs/promises'
-import { extname, join } from 'path'
+import { copyFile, mkdir, rename, rm, stat, utimes, writeFile } from 'fs/promises'
+import { join } from 'path'
 import { promisify } from 'util'
 
 const run = promisify(execFile)
@@ -106,10 +106,14 @@ export async function keepShownImageAside(path: string, fileMtimeMs: number): Pr
   if (!f || process.platform !== 'darwin') return false
   if (freshKeptShownImage(path, fileMtimeMs)) return true
   const tmp = join(root, `.tmp-${randomUUID()}`)
-  const src = `${tmp}${extname(path).toLowerCase()}`
+  // Neither ends in .jpg, or one left behind by a quit would count as a kept copy (sips looks inside).
+  const src = `${tmp}-src`
   const out = `${tmp}-out.jpg_`
   try {
     await mkdir(root, { recursive: true })
+    // How old the picture in the clone is, for the copy: a screenshot taken again while this one waits
+    // its turn is newer than that, so the copy made from the old one never passes for it.
+    const taken = new Date(Math.ceil((await stat(path)).mtimeMs))
     await copyFile(path, src, constants.COPYFILE_FICLONE)
     const mine = converting.then(async () => {
       const opts = { timeout: 20_000 }
@@ -119,6 +123,7 @@ export async function keepShownImageAside(path: string, fileMtimeMs: number): Pr
       const scale = width > KEPT_WIDTH ? ['--resampleWidth', String(KEPT_WIDTH)] : []
       const jpeg = ['-s', 'format', 'jpeg', '-s', 'formatOptions', '82']
       await run('/usr/bin/sips', [...scale, ...jpeg, src, '--out', out], opts)
+      await utimes(out, taken, taken)
       await rename(out, f)
       await writeFile(sourceNoteFor(f), path)
     })
@@ -160,7 +165,15 @@ export function freshKeptShownImage(path: string, fileMtimeMs: number): string |
  * no note (made before notes) counts as gone, so it stays too.
  */
 export function prune(max = MAX_FILES): void {
-  const copies = readdirSync(root).filter((n) => n.endsWith('.jpg'))
+  const all = readdirSync(root)
+  // A conversion the app quit in the middle of: nobody finishes it.
+  for (const n of all.filter((x) => x.startsWith('.tmp-')))
+    try {
+      if (Date.now() - statSync(join(root, n)).ctimeMs > 60 * 60_000) unlinkSync(join(root, n))
+    } catch {
+      // done meanwhile
+    }
+  const copies = all.filter((n) => n.endsWith('.jpg') && !n.startsWith('.tmp-'))
   if (copies.length <= max) return
   const aged = copies
     .map((n) => {

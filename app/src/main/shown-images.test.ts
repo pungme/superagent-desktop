@@ -1,9 +1,10 @@
-import { describe, it, expect, beforeEach } from 'vitest'
-import { mkdtempSync, readFileSync, utimesSync, readdirSync, writeFileSync, rmSync } from 'fs'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { mkdtempSync, readFileSync, utimesSync, readdirSync, statSync, writeFileSync, rmSync } from 'fs'
 import { execFileSync } from 'child_process'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import {
+  freshKeptShownImage,
   keepShownImage,
   keepShownImageAside,
   keptShownImage,
@@ -115,6 +116,39 @@ describe.runIf(process.platform === 'darwin')('copies made beside the main threa
     expect(await mine).toBe(true)
     expect(keptShownImage(shot)).not.toBeNull()
     await Promise.all(busy)
+  })
+
+  it('a screenshot taken again while the first waits its turn never shows the old picture', async () => {
+    const shot = join(src, 'again.png')
+    writeFileSync(shot, Buffer.from(PNG, 'base64'))
+    // Others ahead of it in the queue: it is converted after the new one was written.
+    const busy = [1, 2, 3, 4, 5].map((n) => {
+      const p = join(src, `ahead${n}.png`)
+      writeFileSync(p, Buffer.from(PNG, 'base64'))
+      return keepShownImageAside(p, 1)
+    })
+    const cloned = (): Promise<void> => new Promise((r) => setTimeout(r, 15))
+    await cloned()
+    const first = keepShownImageAside(shot, statSync(shot).mtimeMs)
+    await cloned()
+    writeFileSync(shot, Buffer.from(PNG, 'base64'))
+    expect(await first).toBe(true)
+    await Promise.all(busy)
+    const now = statSync(shot).mtimeMs
+    expect(freshKeptShownImage(shot, now)).toBeNull()
+    expect(await keepShownImageAside(shot, now)).toBe(true)
+    expect(freshKeptShownImage(shot, now)).not.toBeNull()
+  })
+
+  it('what a quit left in the middle of a conversion is no kept copy, and goes', () => {
+    keepShownImage('/tmp/x.png', 1, () => Buffer.from('x'))
+    const left = join(dir(), '.tmp-1.jpg')
+    writeFileSync(left, 'half')
+    vi.useFakeTimers({ now: Date.now() + 2 * 60 * 60_000 })
+    prune()
+    vi.useRealTimers()
+    expect(readdirSync(dir())).not.toContain('.tmp-1.jpg')
+    expect(keptShownImage('/tmp/x.png')).not.toBeNull()
   })
 
   it('says no for what is not a picture or not there', async () => {
