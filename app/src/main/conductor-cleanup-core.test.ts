@@ -153,7 +153,7 @@ beforeEach(() => {
     "INSERT INTO chats (id, workspaceId, title, updatedAt) VALUES ('main', 'w1', 'Main', 1)"
   ).run()
 })
-afterEach(() => rmSync(root, { recursive: true, force: true }))
+afterEach(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
 
 const run = (days = 30, only: string[] | null = null): ReturnType<typeof applyCleanup> =>
   applyCleanup(db, days, deps(), only)

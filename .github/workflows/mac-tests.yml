@@ -1,0 +1,41 @@
+# The unit tests on a Mac, for every push. Until now they ran there for the first time inside a release,
+# so a test broken days before stopped it (2.1.37-beta.3, 2.1.37-beta.20). Nothing is built or published.
+name: Mac tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - "!app/notes*.md"
+      - "!app/e2e/**"
+      # Read by agent-notes.test.ts.
+      - "CLAUDE.md"
+      - "docs/agent-notes/**"
+      - ".github/workflows/mac-tests.yml"
+      - ".github/actions/app-deps/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Only the newest push: it holds the older ones, and a release must not wait for a Mac runner.
+  group: mac-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    runs-on: macos-15
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/app-deps
+      - run: npx vitest run --shard=${{ matrix.shard }}/2

@@ -219,9 +219,11 @@ describe.skipIf(!haveBrave)('driving a real Brave', () => {
 
       // The tab is closed (by the user, say): the next step opens a fresh one.
       await page.close()
-      await new Promise((r) => setTimeout(r, 500))
+      // Until the browser has said so, the pane still has its old tab.
+      await expect
+        .poll(async () => (await externalPage('ws1::chat1', 'brave')) !== page, { timeout: 15_000 })
+        .toBe(true)
       const again = await externalPage('ws1::chat1', 'brave')
-      expect(again).not.toBe(page)
       await again.loadURL('data:text/html,<title>Again</title>')
       expect(await again.executeJavaScript('document.title')).toBe('Again')
 
@@ -230,7 +232,7 @@ describe.skipIf(!haveBrave)('driving a real Brave', () => {
       const exited = new Promise((r) => conn.proc.once('exit', r))
       ;(conn.proc.stdio[3] as import('stream').Writable).destroy()
       ;(conn.proc.stdio[4] as import('stream').Readable).destroy()
-      await Promise.race([exited, new Promise((r) => setTimeout(r, 8000))])
+      await Promise.race([exited, new Promise((r) => setTimeout(r, 30_000))])
       expect(conn.proc.exitCode !== null || conn.proc.signalCode !== null).toBe(true)
     } finally {
       closeExternalBrowsers()
@@ -369,12 +371,12 @@ describe.skipIf(!haveBrave)('driving a real Brave', () => {
       await new Promise((r) => setTimeout(r, 1500))
       expect(conn.closed).toBe(false)
       await showBrowserWindow('brave', 'ws1::check')
-      await expect.poll(() => conn.closed, { timeout: 10_000 }).toBe(true)
+      await expect.poll(() => conn.closed, { timeout: 30_000 }).toBe(true)
       await new Promise((r) => setTimeout(r, 1500))
       expect(asked[0].signal.aborted).toBe(false)
       // Through with it: the card goes away by itself.
       endSignIn('brave')
-      await expect.poll(() => asked[0].signal.aborted, { timeout: 10_000 }).toBe(true)
+      await expect.poll(() => asked[0].signal.aborted, { timeout: 30_000 }).toBe(true)
     } finally {
       setHandOverAsk(null)
       site.close()

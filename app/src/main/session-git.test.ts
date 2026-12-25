@@ -20,7 +20,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   setGitUpdateHandler(null)
-  rmSync(repo, { recursive: true, force: true })
+  rmSync(repo, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
 })
 
 describe('session git cache', () => {
