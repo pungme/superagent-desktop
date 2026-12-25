@@ -93,3 +93,28 @@ Tests: `main/open-calls.test.ts`, `main/acting-calls.test.ts`, `agent-interrupt.
 Tests: `main/model-recovery.test.ts`, `main/unanswered.test.ts`, `main/agent-interrupt.test.ts` (counts processes and deliveries, three backends),
 `e2e/interrupt-one-process.spec.ts` (built app, stand-in claude; COVE_PERF_DATA for a real Conductor, INT_SHOTS; CLAUDE_LIVE=1 for a
 real Claude).
+
+## A question typed mid-work gets its answer in seconds, and it is seen (2026-12-25, "bro answer me")
+
+Measured (`.superagent/slow-answers-2/`, `wait.py` on a data_copy, `ask.cjs` + `sum.py` with a real Claude):
+- **The answer was there and was drawn as grey thinking.** On Opus 5.6 what Claude says between two steps is a `text` block only
+  up to a sentence or two; longer it is a "progress update", a `thinking` block with text, marked on the whole `assistant` event
+  (`narration_block_indexes`, `thinking_display: "updates"`). `shared/progress-update.ts` reads the mark. The whole event comes
+  BEFORE the block's end, so the window finds the grey row by its id, not its text.
+- **Only an answer becomes a message.** `main/owed-answer.ts` (one per chat, it outlives a cut run) knows whether a message of the
+  person has no words yet; only then main marks the event (`markAnswers`), once, before it goes to the window and the log, so chat,
+  log and phone cannot disagree. Words from a request begun before the message neither count nor pay. All other narration stays grey.
+  Limit: a short "let me look" pays; the answer after it is asked for just as short (then it is `text`, always shown).
+- **It worked on before it answered** (median 3 tool calls first): the note in front of a mid-work message said "act on it now".
+  `shared/interjection.ts` asks Claude for a short plain answer before the next tool call, for each waiting message, then to carry
+  on in the same turn. Codex and Antigravity keep their words. Main puts it in front of a phone message too.
+- **The step**: a Conductor's shell step is asked to move to the background after 8 s (`MAIN_MOVE_MS`, `early-move` in agents.log),
+  once per step; a refusal changes nothing. The cut stays at 30 s. One look does one thing (`stepRule`): with both due, the cut was
+  swallowed by the move under way and never came again. "Answer now", ⌘↩ and the 30 s rule wait for a move under way, then go on.
+- **A compaction** (about 370k tokens, over a minute) holds everything. It cannot be hurried from here; the chat says so.
+- `sentLine`: "Your message was read. No answer yet" only once a model request began after it (`status: requesting`), "Making room first, then
+  your message" during `status: compacting`, which a result, a stop and an exit end too (no `status` says so).
+- The state block is not worth shrinking for speed: an idle question with no tool calls had words after 4 s (median, real chats).
+Tests: `shared/progress-update.test.ts`, `shared/interjection.test.ts`, `shared/queued-interrupt.test.ts`, `main/owed-answer.test.ts`,
+`main/transcript.test.ts`, `main/agent-interrupt.test.ts`,
+`e2e/answer-mid-work.spec.ts` (COVE_PERF_DATA, ANS_SHOTS).

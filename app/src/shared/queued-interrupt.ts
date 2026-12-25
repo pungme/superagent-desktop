@@ -8,6 +8,14 @@
  */
 export const MAIN_AUTO_INTERRUPT_MS = 30_000
 
+/**
+ * A shell step moves to the background much sooner than it would be cut: it loses nothing by it
+ * (2026-12-25; one message in ten waited the full 30 s for its step).
+ */
+export const MAIN_MOVE_MS = 8000
+export const shouldMoveEarly = (o: { conductorMain: boolean; waitedMs: number; waiting: number; tried: boolean; stepMs: number }): boolean =>
+  o.conductorMain && !o.tried && o.waiting > 0 && o.waitedMs >= MAIN_MOVE_MS && o.stepMs >= STEP_GRACE_MS
+
 export function shouldAutoInterrupt(o: {
   conductorMain: boolean
   /** Seconds the person's oldest waiting message has been waiting (not the step's age). */
@@ -24,6 +32,25 @@ export function shouldAutoInterrupt(o: {
     o.waitedMs >= MAIN_AUTO_INTERRUPT_MS &&
     (o.stepMs ?? STEP_GRACE_MS) >= STEP_GRACE_MS
   )
+}
+
+/**
+ * What one look at the waiting step does: move it, end it, or nothing. Never two things: asked to move
+ * and to end in one pass, the end was swallowed by the move under way and never came again (review 1 of
+ * 278ac9a8: a step that began after 30 s of waiting). Ending it asks it to move first anyway (`answerNow`).
+ */
+export function stepRule(o: {
+  conductorMain: boolean
+  waitedMs: number
+  waiting: number
+  stepMs: number
+  name: string
+  moveTried: boolean
+  cutFired: boolean
+}): 'move' | 'cut' | null {
+  if (mayCutStep(o.name) && shouldAutoInterrupt({ ...o, fired: o.cutFired })) return 'cut'
+  if (!o.cutFired && shouldMoveEarly({ ...o, tried: o.moveTried })) return 'move'
+  return null
 }
 
 /** A step gets this long before the rule looks at it: most end by themselves. */
@@ -60,7 +87,7 @@ export function finishingLine(name: string): string {
 }
 
 /** Why a run was cut or its step moved, for agents.log. */
-export type CutWhy = '30s-rule' | 'answer-button' | 'cmd-enter' | 'stop' | 'phone' | 'dot'
+export type CutWhy = '30s-rule' | 'early-move' | 'answer-button' | 'cmd-enter' | 'stop' | 'phone' | 'dot'
 
 /**
  * What came of ending a step so a message can be read (main/agent.ts `endStep`): `ended` it, and the

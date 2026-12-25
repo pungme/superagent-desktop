@@ -1,5 +1,8 @@
+import { interjectionNote } from '../shared/interjection'
 import { startWithModelRecovery, type SessionStarter } from './model-recovery'
 import { Unanswered } from './unanswered'
+import { OwedAnswer } from './owed-answer'
+import { markAnswers } from '../shared/progress-update'
 import { isNudge } from '../shared/system-notice'
 import { ACT_STEP_MAX_MS, cutStepNote, isActingStep, type CutCall, type CutWhy, type EndStep } from '../shared/queued-interrupt'
 import { actingCall, forgetCallIds } from './acting-calls'
@@ -186,6 +189,8 @@ interface AgentSession {
   fallbackPin?: FallbackPin
   /** Sent to it and not answered yet: a message that takes over carries it along. */
   unanswered: Unanswered<NextSend>
+  /** Whether the person still waits for words: which updates are drawn as messages. */
+  owed: OwedAnswer
   /** The turn's calls without a result yet, in the order they run. */
   calls: OpenCalls
   /** Background tasks and sub-agents alive in it, as its CLI says: they end with the process. */
@@ -619,6 +624,7 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
         accountId: account.id,
         provider,
         unanswered: new Unanswered(provider === 'claude'),
+        owed: owedAnswerOf(opts.chatId),
         calls: new OpenCalls(),
         ...(auto && provider === 'claude' ? { auto } : {}),
         ...(runningModel ? { runningModel } : {})
@@ -634,6 +640,7 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
     event(event) {
       const session = sessions.get(id)
       session?.unanswered.event(event)
+      if (event && session?.owed.event(event)) markAnswers(event)
       session?.calls.event(event)
       if (session && event?.type === 'system' && event.subtype === 'background_tasks_changed')
         session.background = Array.isArray(event.tasks) ? event.tasks.length : 0
@@ -1750,6 +1757,8 @@ export function sendToAgent(
   if (!skipWrite && !turnRunning) unpinIfOver(session)
   if (session.auto && !blocked && !origin.announced) autoBeforeSend(session, text, turnRunning, origin)
   if (!skipWrite) session.inTurn = true
+  // A message of the person's own: not a notice, a Conductor's order, a silent retry or a /compact.
+  if (personTyped && !isBareCompact(text)) session.owed.asked(turnRunning)
   const origText = text
   announceSend(session, text, images, origin)
   // The account this session runs on is out (a "continue" typed after the limit, a
@@ -1833,6 +1842,9 @@ export function sendToAgent(
   if (action !== 'write-now') text = stripInterjection(text)
   const bareCompact = isBareCompact(text)
   if (origin.replyTo && !bareCompact) text = replyPrefix(origin.replyTo) + text
+  // The window notes this itself; a message from the phone went in bare and was worked past.
+  if (action === 'write-now' && turnRunning && origin.from !== 'desktop' && origin.source !== 'superagent' && (!origin.standalone || origin.replyTo) && !origin.silent && !bareCompact && origText.trim())
+    text = interjectionNote(session.provider) + text
   if (!bareCompact) text = takeRecap(session.chatId) + text
   // A message joining a held burst rides on the first one's state block.
   if (session.chatId && !bareCompact && action !== 'fold') {
@@ -2118,6 +2130,15 @@ function isMainChat(chatId: string | undefined): boolean {
   } catch {
     return false
   }
+}
+
+/** Whether each chat's person is owed an answer. It outlives a run: one cut to answer them still owes it. */
+const owedAnswers = new Map<string, OwedAnswer>()
+function owedAnswerOf(chatId: string | undefined): OwedAnswer {
+  const owed = (chatId && owedAnswers.get(chatId)) || new OwedAnswer()
+  if (chatId) owedAnswers.set(chatId, owed)
+  owed.newRun()
+  return owed
 }
 
 /** Messages held for a burst to finish, per session (see fold-sends.ts). */

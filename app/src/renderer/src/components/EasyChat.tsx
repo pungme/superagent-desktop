@@ -16,9 +16,11 @@ import {
   finishingLine,
   mayCutStep,
   pauseLineOf,
-  shouldAutoInterrupt,
+  stepRule,
   type CutWhy
 } from '../../../shared/queued-interrupt'
+import { answersPerson, progressUpdates } from '../../../shared/progress-update'
+import { interjectionNote, sentLine } from '../../../shared/interjection'
 import { isAutoAllowLine } from '../../../shared/auto-allow'
 import { cmdKey, ctrlKey } from '../lib/platform'
 import { plainToolWords } from '../../../shared/claim-check'
@@ -841,7 +843,8 @@ function StepWaiting({
   approval,
   waits,
   finishing,
-  onStop
+  onStop,
+  onMove
 }: {
   step: { name: string; detail: string; since: number }
   count: number
@@ -857,9 +860,12 @@ function StepWaiting({
   finishing: boolean
   /** Answers true when the step waits for an approval after all: not now, look again later. */
   onStop: (why: CutWhy) => Promise<boolean>
+  /** Move the step to the background if it can; it is never ended by this. */
+  onMove: () => void
 }): React.JSX.Element {
   const [now, setNow] = useState(() => Date.now())
   const fired = useRef(false)
+  const moveTried = useRef(false)
   // Approved just now, it starts only now: its thirty seconds count from there.
   const freeSince = useRef(0)
   useEffect(() => {
@@ -872,11 +878,19 @@ function StepWaiting({
       return
     }
     const waitedMs = now - Math.max(waitingSince, freeSince.current)
-    if (
-      !fired.current &&
-      mayCutStep(step.name) &&
-      shouldAutoInterrupt({ conductorMain: !!autoCut, waitedMs, waiting: count, fired: false, stepMs: now - step.since })
-    ) {
+    const rule = stepRule({
+      conductorMain: !!autoCut,
+      waitedMs,
+      waiting: count,
+      stepMs: now - step.since,
+      name: step.name,
+      moveTried: moveTried.current,
+      cutFired: fired.current
+    })
+    if (rule === 'move') {
+      moveTried.current = true
+      onMove()
+    } else if (rule === 'cut') {
       fired.current = true
       void onStop('30s-rule').then((later) => {
         if (!later) return
@@ -908,6 +922,20 @@ function StepWaiting({
           {autoCut ? 'Answer now' : 'Stop and answer'}
         </button>
       )}
+    </div>
+  )
+}
+
+/** Read and not answered yet, or waiting for the CLI to make room: said as it is, never as an answer. */
+function SentLine({ line, since }: { line: string; since: number }): React.JSX.Element {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => visiblePoll(() => setNow(Date.now()), 1000), [])
+  const secs = Math.max(0, Math.floor((now - since) / 1000))
+  return (
+    <div className="easy-step-waiting" role="status" data-testid="sent-line">
+      <span>
+        {line} · {secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m ${secs % 60}s`}
+      </span>
     </div>
   )
 }
@@ -2707,6 +2735,10 @@ export const EasyChat = memo(function EasyChat({
    */
   const everStartedRef = useRef(false)
   const [generating, setGenerating] = useState(false)
+  /** When the newest model request began, whether the CLI makes room now, and the last send mid-work (SentLine). */
+  const [requestAt, setRequestAt] = useState(0)
+  const [compacting, setCompacting] = useState(false)
+  const [midSentAt, setMidSentAt] = useState<number | null>(null)
   const generatingRef = useRef(false)
   generatingRef.current = generating
   const [resetKey, setResetKey] = useState(0)
@@ -4905,6 +4937,23 @@ export const EasyChat = memo(function EasyChat({
           }
         }
         const content = (msg?.content as Record<string, unknown>[]) || []
+        // An answer said between two steps, but sent as thinking (shared/progress-update.ts): its grey
+        // row becomes the message it is. Any other update stays grey.
+        for (const text of answersPerson(event) ? progressUpdates(event) : []) {
+          streamedThisTurnRef.current = true
+          const said: Item = {
+            kind: 'msg',
+            msg: { id: `a-${Date.now()}-${Math.random()}`, at: Date.now(), role: 'assistant', text }
+          }
+          // The whole event comes before the block's end: the row may still wait for its last words.
+          const row = thinkingIdRef.current
+          thinkingIdRef.current = null
+          pendingThinkRef.current = ''
+          setItems((prev) => {
+            const i = prev.findLastIndex((it) => it.kind === 'thinking' && (row ? it.id === row : it.text.trim() === text))
+            return i < 0 ? [...prev, said] : [...prev.slice(0, i), said, ...prev.slice(i + 1)]
+          })
+        }
         // Some assistant messages arrive whole rather than streamed — most notably
         // API-error notices like "You've reached your Fable 5 limit… switch models
         // with /model" (rate_limit). Text normally streams via stream_event, so if
@@ -5366,11 +5415,19 @@ export const EasyChat = memo(function EasyChat({
       // A /compact ran (the Conductor's, or one typed in any chat): its turn has no reply and
       // reuses the last turn's API time, so the result below would be taken for "never asked"
       // (the chat stayed working for good) or for an empty turn (sent /compact a second time).
+      if (type === 'system' && event.subtype === 'status') {
+        // `requesting` comes with every model request, `compacting` while the CLI makes room.
+        if (event.status === 'requesting') setRequestAt(Date.now())
+        setCompacting(event.status === 'compacting')
+        return
+      }
       if (type === 'system' && (event.subtype as string) === 'compact_boundary') {
         const trig = (event.compact_metadata as { trigger?: string } | undefined)?.trigger
         if (trig === 'manual') compactTurnRef.current = true
         return
       }
+      // Stopped or failed while it made room: no `status` says so.
+      if (type === 'result' && !event.parent_tool_use_id) setCompacting(false)
       if (type === 'result' && compactTurnRef.current) {
         compactTurnRef.current = false
         streamedThisTurnRef.current = false
@@ -5716,6 +5773,8 @@ export const EasyChat = memo(function EasyChat({
                 }
               }
             ])
+            // Sent from the phone while it works: it gets the same "read" line as one typed here.
+            if (!source && !via && turnInFlightRef.current) setMidSentAt(Date.now())
             setGenerating(true)
             setThinking(true)
           })
@@ -5739,6 +5798,7 @@ export const EasyChat = memo(function EasyChat({
             // the stale exit simply arrived afterwards and raised it again.
             if (disposed || agentIdRef.current !== id) return
             const wasWorking = generatingRef.current
+            setCompacting(false)
             setReady(false)
             setGenerating(false)
             setThinking(false)
@@ -6450,6 +6510,7 @@ export const EasyChat = memo(function EasyChat({
     // both see the stale state and race. Mark a turn in flight right now so the
     // next one this tick is correctly treated as an interjection.
     const interjecting = turnInFlightRef.current
+    if (interjecting) setMidSentAt(Date.now())
     turnInFlightRef.current = true
     const reply = opts && 'reply' in opts ? opts.reply : replyTarget
     if (!opts?.keepComposer) setReplyTarget(null)
@@ -6507,24 +6568,8 @@ export const EasyChat = memo(function EasyChat({
     // stops at the next step, takes the new instruction into account, and doesn't
     // just barrel on to finish what it was doing. Only the wrapper is sent — the
     // chat still shows your clean message.
-    // Codex and Antigravity take "pause" literally: the steered message got a
-    // one-line answer and the turn ended, over and over ("why do you keep
-    // stopping?"). They are told plainly to carry on. The first sentence stays
-    // the same, so transcript.ts still hides the wrapper from the chat.
-    if (interjecting && text.trim()) {
-      agentText =
-        (provider === 'claude'
-          ? '[The user sent this WHILE you are still working on the previous request. ' +
-            'Treat it as a course-correction: pause at the next safe point, re-read it, and ' +
-            'act on it now rather than finishing the earlier plan unchanged. If it changes ' +
-            'what you should do, adjust; if it reorders priorities, follow the new order.]\n\n'
-          : '[The user sent this WHILE you are still working on the previous request. ' +
-            'Do NOT end your turn because of it, and do not stop to reply to it. Take it into ' +
-            'account and keep working on the task until it is done: if it asks something, ' +
-            'answer in one line and carry straight on; if it changes the plan, follow the new ' +
-            'plan. End your turn only when the work is finished or you truly need the user.]\n\n') +
-        agentText
-    }
+    // The words, and why they differ per agent: shared/interjection.ts.
+    if (interjecting && text.trim()) agentText = interjectionNote(provider) + agentText
     // Only reset the "did this turn produce anything" flag when starting a fresh
     // turn — a mid-turn interjection is part of the turn already in progress.
     if (!interjecting) streamedThisTurnRef.current = false
@@ -6611,6 +6656,7 @@ export const EasyChat = memo(function EasyChat({
       }
       if (!id) return
       cutIdRef.current = id
+      setCompacting(false)
       const cutStep = stepRef.current
       const cutCommand = cutStep && (shellCallsRef.current.get(cutStep.id)?.command ?? `${cutStep.name} ${cutStep.detail}`)
       shellCallsRef.current.clear()
@@ -6668,7 +6714,10 @@ export const EasyChat = memo(function EasyChat({
   const [waitsForStep, setWaitsForStep] = useState<string | null>(null)
   /** The step that acts on an agent and is finished first (`acting`). */
   const [finishesStep, setFinishesStep] = useState<string | null>(null)
-  const answeringRef = useRef(false)
+  /** The answer being made way for, and for which step: asked again meanwhile, it is the same one. */
+  const answeringRef = useRef<{ step?: string; done: Promise<boolean> } | null>(null)
+  /** The early move under way (up to 3 s), and for which step. */
+  const movingRef = useRef<{ step: string; done: Promise<boolean> } | null>(null)
   /**
    * What waits is read without losing work. A Conductor's step moves to the background and runs on. One
    * that cannot move is ended: alone while anything runs in the background (that dies with the process),
@@ -6677,7 +6726,21 @@ export const EasyChat = memo(function EasyChat({
   const answerNow = async (why: CutWhy): Promise<boolean> => {
     const id = agentIdRef.current
     const at = stepRef.current
-    if (!id || cutIdRef.current === id || answeringRef.current) return false
+    if (!id || cutIdRef.current === id) return false
+    const busy = answeringRef.current
+    if (busy) {
+      if (busy.step === at?.id) return busy.done
+      // Still busy with the step before: this one is looked at after it, if it is still there.
+      await busy.done
+      return at && stepRef.current?.id === at.id ? answerNow(why) : false
+    }
+    const done = makeWay(id, at, why).finally(() => {
+      if (answeringRef.current?.done === done) answeringRef.current = null
+    })
+    answeringRef.current = { step: at?.id, done }
+    return done
+  }
+  const makeWay = async (id: string, at: typeof step, why: CutWhy): Promise<boolean> => {
     const still = (): boolean =>
       agentIdRef.current === id && cutIdRef.current !== id && stepRef.current?.id === at?.id
     const say = (text: string): void =>
@@ -6685,8 +6748,13 @@ export const EasyChat = memo(function EasyChat({
         ...prev,
         { kind: 'msg', msg: { id: `sys-${Date.now()}`, at: Date.now(), role: 'assistant', text, system: true } }
       ])
-    answeringRef.current = true
     try {
+      // Asked to move already: its answer first. Moved: done. If not, this goes on where that stopped.
+      const moving = movingRef.current
+      if (moving) {
+        const moved = await moving.done
+        if ((moved && moving.step === at?.id) || !still()) return false
+      }
       if (at && conductorMain) {
         // A shell step cannot move in its first seconds: ask again before anything is ended.
         const until = shellCallsRef.current.has(at.id) ? Date.now() + MOVE_RETRY_MS : 0
@@ -6727,9 +6795,29 @@ export const EasyChat = memo(function EasyChat({
       await interruptNow(undefined, true, why)
       return false
     } finally {
-      answeringRef.current = false
       takingOverRef.current = false
     }
+  }
+
+  /** Long before a step would be cut: a shell step that can run on in the background does. */
+  const moveStep = (): void => {
+    const id = agentIdRef.current
+    const at = stepRef.current
+    if (!id || !at || !shellCallsRef.current.has(at.id) || cutIdRef.current === id || answeringRef.current || movingRef.current) return
+    const done = Promise.resolve(window.cove.agentBackgroundStep?.(id, at.id, 'early-move'))
+      .then((moved) => {
+        if (!moved) return false
+        setItems((prev) => [
+          ...prev,
+          { kind: 'msg', msg: { id: `sys-${Date.now()}`, at: Date.now(), role: 'assistant', text: MOVED_LINE, system: true } }
+        ])
+        return true
+      })
+      .catch(() => false)
+      .finally(() => {
+        movingRef.current = null
+      })
+    movingRef.current = { step: at.id, done }
   }
 
   // Command palette / ⌘.: stop whichever chat is on screen. A no-op if
@@ -7320,6 +7408,14 @@ export const EasyChat = memo(function EasyChat({
     }
   })
 
+  // The person's newest message, still without an answer, and what is known about it (shared/interjection.ts).
+  const newest = generating ? items.findLast((it) => it.kind === 'msg' && !it.msg.system) : undefined
+  const openSince =
+    newest?.kind === 'msg' && newest.msg.role === 'user' && !newest.msg.text.startsWith('/compact') ? (newest.msg.at ?? null) : null
+  const sentNow =
+    openSince === null || (step && step.from < openSince)
+      ? null
+      : sentLine({ openSince, midWork: midSentAt !== null && openSince >= midSentAt, requestAt, compacting })
   // Keeping the view pinned to the bottom is harder with measured rows: a row's
   // real height only lands after it mounts and is measured, which grows the list
   // AFTER the normal scroll-to-bottom effect has already run its frame. Watch the
@@ -7342,8 +7438,8 @@ export const EasyChat = memo(function EasyChat({
   // "Your message waits" got a second line: that row is below the list, so nothing above sees it grow.
   useLayoutEffect(() => {
     const el = scrollRef.current
-    if (el && (waitsForStep || finishesStep) && atBottomRef.current) el.scrollTop = el.scrollHeight
-  }, [waitsForStep, finishesStep])
+    if (el && (waitsForStep || finishesStep || sentNow) && atBottomRef.current) el.scrollTop = el.scrollHeight
+  }, [waitsForStep, finishesStep, sentNow])
 
   // Opening a chat (mounting it, showing it again, or its whole transcript replacing the last
   // few items drawn first) lands on the newest message on the very first painted frame: the
@@ -8637,6 +8733,7 @@ export const EasyChat = memo(function EasyChat({
               {step && <StepNow step={step} />}
             </div>
           )}
+          {sentNow && openSince !== null && <SentLine line={sentNow} since={openSince} />}
           {generating && step && stuck && stuck.since === step.since && (
             <StepStuck
               stuck={stuck}
@@ -8671,6 +8768,7 @@ export const EasyChat = memo(function EasyChat({
                   waits={waitsForStep === step.id}
                   finishing={finishesStep === step.id}
                   onStop={answerNow}
+                  onMove={moveStep}
                 />
               )
             })()}
