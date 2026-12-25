@@ -40,6 +40,25 @@ export const MAX_BUFFERED = 64 * 1024 * 1024
 // mistaken for one of them.
 export const RESUMED_WINDOW_MS = 300
 
+/** The relay's close code for "nothing more today": this Mac's daily share, or the relay's own, is used up. */
+export const CLOSE_QUOTA = 4413
+/**
+ * How long until the next try after that. The day turns at midnight UTC, so that is when it opens
+ * again; every try before then is refused and still costs the relay several billed requests (it was
+ * one every 30 s, all day). A look every half hour catches what can open it sooner: a plan bought
+ * elsewhere, or a clock that differs from the relay's. `soon`: a plan is being bought right now.
+ */
+export const QUOTA_LOOK_MS = 30 * 60_000
+export const PLAN_LOOK_MS = 60_000
+/** Macs do not all come back in the same second. */
+const MIDNIGHT_SPREAD_MS = 60_000
+export function quotaWaitMs(now: number, soon = false, random = Math.random()): number {
+  const day = 86_400_000
+  const midnight = day - (now % day) + 1_000 + random * MIDNIGHT_SPREAD_MS
+  const look = soon ? PLAN_LOOK_MS : QUOTA_LOOK_MS * (0.9 + random / 5)
+  return Math.round(Math.min(midnight, look))
+}
+
 export class RelayClient extends EventEmitter implements PhoneLink {
   private ws: WebSocket | null = null
   private url = ''
@@ -65,6 +84,10 @@ export class RelayClient extends EventEmitter implements PhoneLink {
    * to our previous link, not a phone arriving. See RESUMED_WINDOW_MS.
    */
   private resumedUntil = 0
+  /** Closed for the day (CLOSE_QUOTA): when to try next, by the clock (a sleeping Mac's timers stand still). 0: not closed. */
+  private quotaRetryAt = 0
+  /** A plan is being bought: until when to look every minute. */
+  private planUntil = 0
   state: RelayState = 'offline'
   /** Today's traffic against the relay's daily ceiling, as the relay counts it. */
   usage: RelayUsage | null = null
@@ -74,6 +97,7 @@ export class RelayClient extends EventEmitter implements PhoneLink {
     this.url = relayUrl.replace(/\/+$/, '')
     this.stopped = false
     this.attempt = 0
+    this.quotaRetryAt = 0
     // A Mac that slept (even a silent dark wake) has a dead socket: redial now.
     this.stopWatch?.()
     this.stopWatch = watchForSuspend(() => this.kick())
@@ -137,12 +161,27 @@ export class RelayClient extends EventEmitter implements PhoneLink {
     return this.pacer.queued
   }
 
-  // Wake/network events call this: drop the current socket, reconnect now.
-  kick(): void {
+  /**
+   * Wake/network events call this: drop the current socket, reconnect now. While the relay is closed
+   * for the day that would only be refused again, so it waits its time out, except when the person
+   * asks (`now`: Reconnect in Settings).
+   */
+  kick(now = false): void {
     if (this.stopped) return
+    if (now) this.quotaRetryAt = 0
+    if (!this.ws && Date.now() < this.quotaRetryAt) {
+      this.armReconnect(this.quotaRetryAt - Date.now())
+      return
+    }
     this.attempt = 0
     if (this.ws) this.ws.terminate()
     else this.connect()
+  }
+
+  /** The person went to buy a plan, which opens a relay closed for the day: look every minute for a while. */
+  planMayChange(): void {
+    this.planUntil = Date.now() + 20 * 60_000
+    if (!this.ws && this.quotaRetryAt) this.waitOutQuota()
   }
 
   private connect(): void {
@@ -201,6 +240,7 @@ export class RelayClient extends EventEmitter implements PhoneLink {
         case 'ok':
           this.authed = true
           this.attempt = 0
+          this.quotaRetryAt = 0
           this.lastError = ''
           this.setState('connected')
           this.lastPong = Date.now()
@@ -273,7 +313,8 @@ export class RelayClient extends EventEmitter implements PhoneLink {
       if (code === 4401) this.lastError = 'relay refused our identity'
       else if (code === 4409) this.lastError = 'another Superagent connected with this identity'
       else if (reason?.length) this.lastError = reason.toString()
-      this.scheduleReconnect()
+      if (code === CLOSE_QUOTA) this.waitOutQuota()
+      else this.scheduleReconnect()
     })
     ws.on('error', (e) => {
       this.lastError = e.message
@@ -286,7 +327,20 @@ export class RelayClient extends EventEmitter implements PhoneLink {
     const delay =
       Math.min(30_000, 1000 * 2 ** Math.min(this.attempt, 5)) * (0.75 + Math.random() / 2)
     this.attempt++
-    this.reconnectTimer = setTimeout(() => this.connect(), delay)
+    this.armReconnect(delay)
+  }
+
+  private waitOutQuota(): void {
+    if (this.stopped) return
+    this.setState('reconnecting')
+    const wait = quotaWaitMs(Date.now(), Date.now() < this.planUntil)
+    this.quotaRetryAt = Date.now() + wait
+    this.armReconnect(wait)
+  }
+
+  private armReconnect(ms: number): void {
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer)
+    this.reconnectTimer = setTimeout(() => this.connect(), ms)
   }
 
   private clearTimers(): void {
