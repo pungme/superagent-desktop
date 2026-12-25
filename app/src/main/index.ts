@@ -151,6 +151,7 @@ import { noteUserMessage } from './browser-ask'
 import { registerLoops, restoreLoopsAfterUpdate, saveLoopsForUpdate } from './loops'
 import { allowQuit, flushAllTranscripts } from './transcripts'
 import { startGitReads } from './git-read'
+import { startStoreReads } from './store-reader'
 import { killAllOneShots } from './kill-tree'
 import {
   startCompanionLog,
@@ -552,6 +553,8 @@ function saidInChat(chatId: string, role: 'user' | 'assistant', text: string): v
 
 // Reads of git start in a worker, not on this thread (git-read.ts).
 startGitReads(join(__dirname, 'git-read-worker.js'))
+// The store's long reads (search, Statistics, storage) run in a thread too (store-reader.ts).
+startStoreReads(join(__dirname, 'store-read-worker.js'))
 
 app.whenReady().then(async () => {
   handlePdfScheme()

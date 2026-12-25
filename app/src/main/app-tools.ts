@@ -56,7 +56,7 @@ function ago(at: number, now = Date.now()): string {
  * chat, is the app's own window changing, not something to describe.
  */
 /** Every chat as something a description can be matched against. */
-function findable(words: string[]): (FindableChat & { running: boolean })[] {
+async function findable(words: string[]): Promise<(FindableChat & { running: boolean })[]> {
   const projects = new Map(allProjects().map((p) => [p.id, p.name]))
   const home = ensureDesktopWorkspace().workspaceId
   // What was said in each chat, a word at a time: which words, and one line.
@@ -64,12 +64,12 @@ function findable(words: string[]): (FindableChat & { running: boolean })[] {
   for (const w of words) {
     // Every chat that says it, however long ago; then a line to show for the
     // ones recent enough to have one to hand.
-    for (const chatId of chatsMentioning(w)) {
+    for (const chatId of await chatsMentioning(w)) {
       const s = said.get(chatId) ?? { words: new Set<string>(), snippet: '' }
       s.words.add(w)
       said.set(chatId, s)
     }
-    for (const hit of searchChats(w, 40)) {
+    for (const hit of await searchChats(w, 40)) {
       const s = said.get(hit.chatId)
       if (s && !s.snippet) s.snippet = hit.snippet
     }
@@ -164,7 +164,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       inputSchema: { query: z.string().min(1).max(300) }
     },
     async ({ query }) => {
-      const found = rankChats(findable(searchWords(query)), query)
+      const found = rankChats(await findable(searchWords(query)), query)
       return said(
         found.length
           ? found.map(chatLine).join('\n')
@@ -196,7 +196,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       inputSchema: {}
     },
     async () => {
-      const all = findable([]).filter((c) => c.id !== ctx.chatId)
+      const all = (await findable([])).filter((c) => c.id !== ctx.chatId)
       const running = all.filter((c) => c.running)
       const recent = [...all].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 8)
       return said(
