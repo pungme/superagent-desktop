@@ -1794,6 +1794,8 @@ export interface CoveApi {
   floatPlace: (place: FloatPlace | null) => void
   /** Browser first: what the floating chat shows. */
   floatState: (state: FloatState) => void
+  /** Ask the floating chat for the words typed in its line (answers with a 'draft' action); true: they are in the box now. */
+  floatTake: (taken: boolean) => void
   /** The floating chat's view: the room it needs now. */
   floatSize: (size: FloatSize) => void
   /** The floating chat's view: something for the app's page to do. */
@@ -3055,6 +3057,7 @@ const cove: CoveApi = {
   onDictationAssets: (cb) => subscribe('dictation:assets', (p) => cb(p as { progress: number })),
   floatPlace: (place) => ipcRenderer.send('float:place', place),
   floatState: (state) => ipcRenderer.send('float:state', state),
+  floatTake: (taken) => ipcRenderer.send('float:take', taken),
   floatSize: (size) => ipcRenderer.send('float:size', size),
   floatAction: (action) => ipcRenderer.send('float:action', action),
   floatHello: () => ipcRenderer.send('float:hello'),

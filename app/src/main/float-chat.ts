@@ -148,6 +148,13 @@ export function registerFloatChatIpc(): void {
     const f = win && floats.get(win.id)
     if (f?.state) e.sender.send('float:state', f.state)
   })
+  // From the app's page: the words typed in the floating line, for the message box. Also when the
+  // chat has just gone beside the page: the view is hidden then, its words are still in it.
+  ipcMain.on('float:take', (e, taken: boolean) => {
+    const win = senderWindow(e)
+    const f = win && floats.get(win.id)
+    if (f?.ready) f.view.webContents.send('float:command', taken ? 'taken' : 'take')
+  })
   // From the float view: how much room it needs now.
   ipcMain.on('float:size', (e, size: FloatSize) => {
     const win = windowOfFloat(e.sender)

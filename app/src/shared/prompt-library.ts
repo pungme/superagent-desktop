@@ -121,7 +121,7 @@ export function searchLibrary(list: readonly LibraryPrompt[], query: string): Li
  * piece of code or a log in it must not take Tab. When in doubt it is not a blank, except for the
  * ways people do write them ([name], [COMPANY NAME], [city, country or region]).
  */
-const BLANK = /(?<![\]\w!)}$\\&<[])\[(\p{L}[^[\]\n]{1,59})\](?![([:\]])/gu
+const BLANK = /(?<![\]\w!)}$\\&<[])\[(\p{L}[^[\]\n]{1,59})\](?![([\]])/gu
 /** ``` or ~~~ blocks and `inline` code. */
 const CODE = /^[ \t]*(```|~~~)[^\n]*\n[\s\S]*?^[ \t]*\1|`[^`\n]+`/gm
 /** Log levels, type names and marks, as they are written; "[error]" in small letters may be a blank. */
@@ -136,25 +136,45 @@ const NOT_BLANK = new Set([
   'ci skip',
   'no ci'
 ])
-/** A line of code: a declaration, or one that ends the way only code does. */
-const CODE_LINE =
-  /^\s*(?:(?:export|public|private|static|async) )*(?:const|let|var|val|func|function|def|fn)\s+(?:[\w$]+\s*[=(:<]|[[{].*=)|^\s*return\b.*;\s*$|[=(].*;\s*$|\)\s*=>/
+/** The types in [String: Int] and [key: string]. */
+const TYPES = /^(?:number|symbol|unknown|any)$/
+/** A line that declares something. Anchored, so its cost does not grow with the line. */
+const DECLARES =
+  /^\s*(?:(?:export|public|private|static|async) )*(?:const|let|var|val|func|function|def|fn)\s+(?:[\w$]+\s*[=(:<]|[[{])/
 /** A line of a log: it starts with a time. */
 const LOG_LINE = /^\W{0,2}(?:\d{4}-\d\d-\d\d[T ])?\d{1,2}:\d\d:\d\d/
+/** This much of a line's start says whether it is code; the prompt may be one line of 200,000. */
+const LINE_HEAD = 400
 
-/** `name` in brackets, on `line`, with `next` the line under it: code, a log or config, not a blank. */
-function isCode(name: string, line: string, next: string): boolean {
+/** A whole line of code or of a log: nothing in it is a blank. */
+function codeLine(line: string): boolean {
+  const head = line.slice(0, LINE_HEAD)
+  if (LOG_LINE.test(head)) return true
+  if (DECLARES.test(head) && (/^[^[{]*[=(:<]/.test(head) || line.includes('='))) return true
+  if (/\) {0,3}=>/.test(head)) return true
+  return line.slice(-20).trimEnd().endsWith(';') && (/^\s*return\b/.test(head) || /[=(]/.test(line))
+}
+
+/** `name` in brackets with what stands right before and after it: a piece of code, not a blank. */
+function isCode(name: string, before: string, after: string): boolean {
   if (NOT_BLANK.has(name)) return true
   if (/^(?:data|aria)-[\w-]+$/.test(name)) return true
-  // [count, setCount] is a list in code; [city, country or region] is a person's words.
-  if (/^[\w$]+(?:\s*,\s*[\w$.]+)+,?$/.test(name)) return true
-  // A section of a config file: alone on its line, with "key = value" under it.
-  if (
-    line.trim() === `[${name}]` &&
-    (/^\w+(?:\.[\w-]+)+$/.test(name) || /^\s*["\w.-]+\s*=/.test(next))
-  )
-    return true
-  return CODE_LINE.test(line) || LOG_LINE.test(line)
+  // [name, email] is a person's words; [count, setCount], [a, b] and [String: Int] are code.
+  const parts = name.split(/\s*[,:]\s*/).filter(Boolean)
+  if (parts.length > 1) {
+    if (parts.some((p) => NOT_BLANK.has(p) || TYPES.test(p))) return true
+    if (parts.every((p) => /^[\w$.]+$/.test(p))) {
+      if (parts.some((p) => p.length < 2 || /[_$.\d]|[a-z][A-Z]/.test(p))) return true
+      // rows = [name, email], send([name, email]), [name, email] = pair(), [name, email].map()
+      if (/(?:=|\(|\breturn|\bin) ?$/.test(before) || /^(?: ?=|\.\w+\()/.test(after)) return true
+    }
+  }
+  if (after.startsWith(':')) {
+    // [docs]: https://…, a link's address; { [key]: value }, a field.
+    if (/^:\s*(?:<|\w+:\/\/|https?\b|www\.|mailto:|\.{0,2}\/|#)/.test(after)) return true
+    if (/\{\s*$/.test(before) || (!before.trim() && /^:[^\n]*,\s*$/.test(after))) return true
+  }
+  return false
 }
 
 export interface Blank {
@@ -165,20 +185,38 @@ export interface Blank {
   name: string
 }
 
+/** The blanks of a prompt, in order. Each line is looked at once, so a huge one costs no more. */
 export function blanksIn(text: string): Blank[] {
   if (!text.includes('[')) return []
-  const code = [...text.matchAll(CODE)].map((m) => [m.index, m.index + m[0].length])
+  const code = text.matchAll(CODE)
+  let block = code.next().value
   const out: Blank[] = []
+  let from = 0
+  let to = -1
+  let skip = false
+  /** The line, when a [section] with "key = value" under it is all it can be. */
+  let section = ''
   for (const m of text.matchAll(BLANK)) {
     const start = m.index
     const end = start + m[0].length
+    while (block && block.index + block[0].length < end) block = code.next().value
+    if (block && start >= block.index) continue
+    if (start > to) {
+      from = text.lastIndexOf('\n', start) + 1
+      const stop = text.indexOf('\n', end)
+      to = stop < 0 ? text.length : stop
+      const line = text.slice(from, to)
+      skip = codeLine(line)
+      const next = text.slice(to + 1, to + 200).split('\n', 1)[0]
+      section = line.length < 80 ? line.trim() : ''
+      if (section && !/^\[\w+(?:\.[\w-]+)+\]$/.test(section) && !/^\s*["\w.-]+\s*=/.test(next))
+        section = ''
+    }
+    if (skip || section === m[0]) continue
     const name = m[1].trim()
-    if (code.some(([a, b]) => start >= a && end <= b)) continue
-    const from = text.lastIndexOf('\n', start) + 1
-    const stop = text.indexOf('\n', end)
-    const line = text.slice(from, stop < 0 ? undefined : stop)
-    const after = stop < 0 ? '' : text.slice(stop + 1, stop + 200).split('\n', 1)[0]
-    if (!isCode(name, line, after)) out.push({ start, end, raw: m[0], name })
+    const before = text.slice(Math.max(from, start - 40), start)
+    const after = text.slice(end, Math.min(to, end + 80))
+    if (!isCode(name, before, after)) out.push({ start, end, raw: m[0], name })
   }
   return out
 }

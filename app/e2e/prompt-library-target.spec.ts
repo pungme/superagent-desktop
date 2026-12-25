@@ -215,6 +215,7 @@ test('split view: ⌘K, "Save what is in the message box" and each window’s ow
 })
 
 test('an agent opened beside Main: the one selected takes it, also from ⌘K', async () => {
+  test.setTimeout(60_000)
   if (await page.locator('.workspace-view.in-tile').count()) await store('closeTile', 1)
   await page.getByTestId('sidebar-conductor-row').first().locator('.sidebar-conductor-name').click()
   await page.getByTestId('conductor-session').first().locator('.cr-open').click()
@@ -234,6 +235,17 @@ test('an agent opened beside Main: the one selected takes it, also from ⌘K', a
   await main.click()
   await docked.locator('.easy-assistant').first().click()
   await palette('Marker', 'Marker')
+  await expect(agent).toHaveValue('MARKER PROMPT')
+  await expect(main).toHaveValue('typed in Main')
+  // Its box busy: "Try again" is for the agent too, not for Main (pressing it must not select Main).
+  await agent.fill('')
+  await docked.locator('.easy-assistant').first().click()
+  await agent.evaluate((e: HTMLTextAreaElement) => void (e.readOnly = true))
+  await insert('Marker')
+  const said = page.getByTestId('prompt-toast').filter({ hasText: 'message box is busy' })
+  await expect(said).toBeVisible({ timeout: 20_000 })
+  await agent.evaluate((e: HTMLTextAreaElement) => void (e.readOnly = false))
+  await said.getByRole('button', { name: 'Try again' }).click()
   await expect(agent).toHaveValue('MARKER PROMPT')
   await expect(main).toHaveValue('typed in Main')
   // And back to Main after a click there.
@@ -308,9 +320,10 @@ test('every delete can be undone, whatever was said since', async () => {
   await search().press('Escape')
 })
 
-test('Return pressed before the list has loaded still inserts', async () => {
+test('Return pressed before the list has loaded still inserts, and ⌘Z takes it out', async () => {
   const one = box(ids.one)
-  await one.fill('')
+  await save('Two parts', 'First [part].\n\nSecond part.\nThe end.')
+  await one.fill('My own words')
   // The list answers late, as on a busy Mac.
   await app.evaluate(({ ipcMain }) => {
     type H = (...a: unknown[]) => unknown
@@ -324,10 +337,36 @@ test('Return pressed before the list has loaded still inserts', async () => {
       all.set('prompt-library:list', real)
   })
   await openLibrary()
-  await search().pressSequentially('Marker')
+  await search().pressSequentially('Two parts')
   await search().press('Enter')
-  await expect(one).toHaveValue('MARKER PROMPT')
+  await expect(one).toHaveValue('My own words\n\nFirst [part].\n\nSecond part.\nThe end.')
+  await page.waitForTimeout(100)
+  await one.press('Meta+z')
+  await expect(one).toHaveValue('My own words')
   await app.evaluate(() => (globalThis as unknown as { __list: () => void }).__list())
+  await one.fill('')
+})
+
+test('words selected right after an insert stay selected, however slow the Mac is', async () => {
+  const one = box(ids.one)
+  await one.fill('')
+  // Frames that come late, as on a busy Mac.
+  await page.evaluate(() => {
+    const w = window as unknown as { __raf: typeof requestAnimationFrame }
+    w.__raf = window.requestAnimationFrame
+    window.requestAnimationFrame = (f) => window.setTimeout(() => f(performance.now()), 150)
+  })
+  await insert('Marker')
+  await expect(one).toHaveValue('MARKER PROMPT')
+  await one.evaluate((e: HTMLTextAreaElement) => e.setSelectionRange(0, 6))
+  await page.waitForTimeout(600)
+  expect(
+    await one.evaluate((e: HTMLTextAreaElement) => [e.selectionStart, e.selectionEnd])
+  ).toEqual([0, 6])
+  await page.evaluate(() => {
+    const w = window as unknown as { __raf: typeof requestAnimationFrame }
+    window.requestAnimationFrame = w.__raf
+  })
   await one.fill('')
 })
 
@@ -387,12 +426,24 @@ test('Browser first: the chat comes back beside the page, with the prompt in it'
   // The chat floats: its own box is still there, in a column with no width.
   const floating = page.locator('[data-floating]')
   await expect(floating).toHaveCount(1)
+  // Words typed in the floating chat's own line come along, before the prompt.
+  let float: Page | undefined
+  await expect
+    .poll(() => !!(float = app.windows().find((p) => p.url().endsWith('#float'))))
+    .toBe(true)
+  // As a click on the mark does (the hidden test window does not paint the mark's animation).
+  await float!.locator('.fl-mark').evaluate((e: HTMLElement) => e.click())
+  const line = float!.locator('.fl-box input')
+  await line.fill('typed while it floats')
   await insert('Marker')
-  await expect(box(ids.one)).toHaveValue('MARKER PROMPT')
+  await expect(box(ids.one)).toHaveValue('typed while it floats\n\nMARKER PROMPT')
+  await expect(line).toHaveValue('')
   await expect(floating).toHaveCount(0)
   await expect(box(ids.one)).toBeInViewport({ ratio: 1 })
   await expect(box(ids.one)).toBeFocused()
   await expect(page.getByTestId('prompt-toast')).toContainText('beside the page')
   await shot('26-browser-first')
+  await box(ids.one).press('Meta+z')
+  await expect(box(ids.one)).toHaveValue(/^typed while it floats\s*$/)
   site.close()
 })

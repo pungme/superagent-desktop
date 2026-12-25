@@ -132,6 +132,15 @@ test('Tab walks the blanks, then is Tab again', async () => {
 })
 
 test('goes after what is typed and selected, and ⌘Z takes it out', async () => {
+  // Its own prompt, so it also runs alone: the last one saved is first in the list.
+  await page.evaluate(async () => {
+    const mine = (await window.cove.promptLibraryList()).filter((p) => /^Write about/.test(p.text))
+    await window.cove.promptLibraryRemove(mine.map((p) => p.id))
+    await window.cove.promptLibrarySave({
+      name: '',
+      text: 'Write about [subject] for [reader].\n\nKeep it short. More on [subject].'
+    })
+  })
   await box().fill('My own words')
   await box().evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(0, 12))
   await page.locator('.easy-prompts:visible').click()

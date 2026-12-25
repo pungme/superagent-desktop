@@ -30,20 +30,22 @@ export interface InsertResult {
   prompt: LibraryPrompt
   /** 'none': no message box was on screen to take it, so it is on the clipboard. */
   how: Inserted
+  /** The chat it was for. */
+  chat?: string
 }
 
 /** Puts a prompt in a message box, the selected chat's unless one is given. Never sends, never replaces what is typed. */
 export function insertFromLibrary(
   prompt: LibraryPrompt,
-  into: HTMLTextAreaElement | null = null
+  into: HTMLTextAreaElement | string | null = null
 ): void {
   window.dispatchEvent(new CustomEvent('cove:prompt-inserting'))
-  void insertPrompt(prompt.text, into).then((how) => {
+  void insertPrompt(prompt.text, into).then(({ how, chat }) => {
     if (how === 'none') window.cove.clipboardWrite(prompt.text)
-    if (how !== 'busy') window.cove.promptLibraryUsed(prompt.id)
+    if (how !== 'busy' && how !== 'away') window.cove.promptLibraryUsed(prompt.id)
     window.dispatchEvent(
       new CustomEvent<InsertResult>(INSERT_RESULT, {
-        detail: { prompt, how }
+        detail: { prompt, how, chat }
       })
     )
   })
