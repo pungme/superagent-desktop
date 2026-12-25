@@ -83,7 +83,7 @@ vi.mock('./sim-cleanup', async () => {
   }
 })
 
-import { freeSimulatorOf, holderOf, releaseAtTurnEnd, waitForSimulator } from './sim-handoff'
+import { freeSimulatorOf, holderOf, releaseAtTurnEnd, startSimLine, waitForSimulator } from './sim-handoff'
 
 const duo = { udid: DUO, name: 'iPhone Duo' }
 const ipad = { udid: IPAD, name: 'iPad Pro 11-inch (M5)' }
@@ -92,6 +92,8 @@ const test = (u: string): string =>
   `/usr/bin/xcodebuild test -destination platform=iOS Simulator,id=${u}`
 
 beforeEach(() => {
+  // Nobody of the test before is still in line.
+  startSimLine({ load: () => undefined, save: () => undefined, tell: async () => ({ ok: true }), stopped: () => false })
   world.ps = []
   world.busy = new Set()
   world.state = { [DUO]: 'Booted', [IPAD]: 'Booted' }

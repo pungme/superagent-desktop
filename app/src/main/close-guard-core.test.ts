@@ -58,7 +58,7 @@ beforeEach(() => {
   commit(proj, 'init')
   writeFileSync(join(proj, '.env'), 'KEY=1\n')
 })
-afterEach(() => rmSync(root, { recursive: true, force: true }))
+afterEach(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
 
 describe('nothing to lose', () => {
   it('a clean copy whose work is on main closes, nothing done', async () => {

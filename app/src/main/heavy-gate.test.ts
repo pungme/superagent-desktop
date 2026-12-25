@@ -529,4 +529,20 @@ describe('heavy gate: limits that hold under load (2026-12-01, "6 of 2 in use")'
     await Promise.resolve()
     expect(x2).toBe('timeout')
   })
+
+  it('a background build that ended gives its slot back, not only at the end of the turn', async () => {
+    const { gate } = gateWith(Infinity, { idle: () => false })
+    await gate.acquire({ ...kjob('a', 'xcode'), toolUseId: 'bg', background: true })
+    let b = ''
+    void gate.acquire({ ...kjob('b', 'xcode'), toolUseId: 'fg' }).then((v) => (b = v))
+    gate.releaseTool('bg') // "Command running in background with ID …"
+    await Promise.resolve()
+    expect(b).toBe('')
+    // One still in the queue is not dropped by it.
+    gate.taskEnded('fg')
+    expect(gate.waiting().map((j) => j.chatId)).toEqual(['b'])
+    gate.taskEnded('bg')
+    await Promise.resolve()
+    expect(b).toBe('granted')
+  })
 })

@@ -12,7 +12,9 @@ import { LOAD_POLICY, capKeys, isUngated, kindCap, maxWaitFor } from '../shared/
  * The rest wait in order, and the card says "Waiting for a build slot" once a job has waited
  * showWaitMs (a short queue does not flash). A slot is given back when the command's result arrives
  * in the agent's stream, when its turn ends, when the agent exits, or after MAX_HOLD_MS whatever
- * happens. A command sent to the background holds its slot until the turn ends.
+ * happens. A command sent to the background holds its slot until it ends (taskEnded) or the turn does:
+ * until 2026-12-25 only the turn's end counted, and a build of minutes kept the one Xcode slot for a
+ * median of 15 (.superagent/win-hunt/WINS.md).
  *
  * Fail-open, like every other hook verdict: a job that waited MAX_WAIT_MS runs anyway (`late`, and
  * its card says so), so the gate can slow an agent down but never wedge it. Nothing is kept on disk:
@@ -78,6 +80,8 @@ type JobIn = Omit<HeavyJob, 'since' | 'late' | 'waitedMs'>
 export function createHeavyGate(deps: GateDeps): {
   acquire: (job: JobIn) => Promise<'granted' | 'timeout'>
   releaseTool: (toolUseId: string) => void
+  /** The CLI says the background work this call started is over: its slot goes back now. */
+  taskEnded: (toolUseId: string) => void
   /** The hook's request went away (the agent was killed while it waited or ran): drop it, whatever it was. */
   cancel: (toolUseId: string) => void
   /**
@@ -263,6 +267,9 @@ export function createHeavyGate(deps: GateDeps): {
     releaseTool(toolUseId) {
       // A background command's result arrives at once; it keeps its slot until the turn ends.
       drop((j) => j.toolUseId === toolUseId && !j.background)
+    },
+    taskEnded(toolUseId) {
+      drop((j) => j.toolUseId === toolUseId && run.includes(j))
     },
     cancel(toolUseId) {
       drop((j) => j.toolUseId === toolUseId)

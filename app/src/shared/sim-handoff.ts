@@ -9,9 +9,14 @@
  *    the device is never taken from it, the next agent waits in a visible queue;
  *  - except (2026-12-22) an agent mid-turn whose device no command uses and that is switched off, or that itself
  *    waits for the asker's device (each would wait for the other for good): that device is idle and goes;
+ *  - and (2026-12-25) an agent mid-turn that has not used it for UNUSED_MS, runs no command and no background work,
+ *    while others are in line: 73 of the 135 hours agents waited for one, its holder did something else;
  *  - anything else (its turn ended, it finished, its conversation closed or is gone) = free to hand over at
  *    once. A pane that still shows the device does not hold it: the pane follows the new holder.
  */
+
+/** Mid-turn, a device its agent has not touched for this long goes to the next in line. */
+export const UNUSED_MS = 10 * 60_000
 
 export type HolderKind = 'working' | 'testing' | 'idle' | 'finished' | 'gone'
 
@@ -24,6 +29,8 @@ export interface HolderFacts {
   off?: boolean
   /** The holder itself waits for a device the asker holds. */
   waitsForAsker?: boolean
+  /** Not used for UNUSED_MS, and its agent has nothing running at all. */
+  unused?: boolean
   /** Its conversation is closed or no longer exists. */
   gone: boolean
   /** Its agent finished (the Conductor's Done). */
@@ -32,7 +39,7 @@ export interface HolderFacts {
 
 export function holderKind(f: HolderFacts): HolderKind {
   if (f.gone) return 'gone'
-  if (f.generating && (f.named || !(f.off || f.waitsForAsker))) return 'working'
+  if (f.generating && (f.named || !(f.off || f.waitsForAsker || f.unused))) return 'working'
   if (f.named) return 'testing'
   return f.done ? 'finished' : 'idle'
 }
@@ -79,6 +86,11 @@ export function takeoverNote(device: string, holder: string, k: HolderKind): str
 /** The answer when waiting ran out, in words that say what to do. */
 export function waitGaveUp(device: string, holder: string, k: HolderKind, seconds: number): string {
   return `Waited ${seconds} s for the ${deviceWord(device)} simulator, still ${holderPhrase(k)} at ${holder}. Superagent keeps one iPhone, one iPad Pro and one iPhone Duo and never takes a simulator from an agent that works or runs a test. Do other work and try again, or use a different kind of device.`
+}
+
+/** What an agent reads at its next simulator call or shell command after its unused device went on. */
+export function wentOnText(device: string, udid: string, to: string): string {
+  return `The ${deviceWord(device)} simulator went to ${to}: you had not used it for ${Math.round(UNUSED_MS / 60_000)} minutes and it was waited for. Call sim_boot with ${udid} to get in line for it again; your app may have to be installed again.`
 }
 
 export interface SimHold {

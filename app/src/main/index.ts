@@ -135,6 +135,7 @@ import { registerRemoteIpc } from './remote/remote-ipc'
 import {
   registerAgentIpc,
   killAllAgents,
+  runsSomething,
   agentBus,
   findSessionByChat,
   setLiveModel,
@@ -150,6 +151,7 @@ import { noteUserMessage } from './browser-ask'
 import { registerLoops, restoreLoopsAfterUpdate, saveLoopsForUpdate } from './loops'
 import { allowQuit, flushAllTranscripts } from './transcripts'
 import { startGitReads } from './git-read'
+import { startStoreReads } from './store-reader'
 import { killAllOneShots } from './kill-tree'
 import {
   startCompanionLog,
@@ -234,7 +236,8 @@ import {
   stopAllSimStreams,
   shutDownSimulatorsOnQuit,
   stopAllSimInput,
-  attachSimOwners
+  attachSimOwners,
+  onSimulatorReleased
 } from './simulator'
 import { chatHoldingSimulator, knownDeviceNames } from './simulator'
 import { setSimOwnerProbe } from './conductor-load'
@@ -550,6 +553,8 @@ function saidInChat(chatId: string, role: 'user' | 'assistant', text: string): v
 
 // Reads of git start in a worker, not on this thread (git-read.ts).
 startGitReads(join(__dirname, 'git-read-worker.js'))
+// The store's long reads (search, Statistics, storage) run in a thread too (store-reader.ts).
+startStoreReads(join(__dirname, 'store-read-worker.js'))
 
 app.whenReady().then(async () => {
   handlePdfScheme()
@@ -969,8 +974,18 @@ app.whenReady().then(async () => {
     // done, idle for 5 min, closed or killed; the cards and the Mac popover say how much.
     const { shutDownSimulatorsOf, releaseStaleClaims, bootWaiting, bootedByChat, bootedCount } =
       await import('./sim-cleanup')
-    const { startSimHandoff, simHoldLines, freeSimulatorOf, registerSimFloatIpc } = await import('./sim-handoff')
+    const { startSimHandoff, simHoldLines, freeSimulatorOf, registerSimFloatIpc, startSimLine, afterRelease } =
+      await import('./sim-handoff')
     startSimHandoff(agentBus)
+    // The line for a simulator: kept across restarts, and the next agent is told when it is its turn.
+    startSimLine({
+      load: () => kvGet('sim.line') ?? undefined,
+      save: (json) => kvSet('sim.line', json),
+      tell: (chatId, text) => askFromDot(chatId, text, [], 'superagent'),
+      stopped: stoppedRecently,
+      runs: runsSomething
+    })
+    onSimulatorReleased(afterRelease)
     registerSimFloatIpc()
     const reclaim = startReclaim(agentBus, {
       generating: chatIsGenerating,
