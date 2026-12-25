@@ -70,6 +70,7 @@ vi.mock('./sim-cleanup', async () => {
       if (world.scanFails) throw new Error('simctl')
       return devices()
     },
+    withWarm: (udids: string[]) => udids,
     leaveWarm: (u: string) => {
       if (world.warm) world.owners.forgetDevice(u)
       return world.warm

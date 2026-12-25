@@ -31,7 +31,8 @@ import {
   noteSimWaiting,
   scanSimulators,
   shutDown,
-  trimSimulators
+  trimSimulators,
+  withWarm
 } from './sim-cleanup'
 import { healthLog } from './health'
 import type { SimInfo } from '../shared/sim-cleanup'
@@ -220,7 +221,7 @@ export async function releaseAtTurnEnd(chatId: string): Promise<string[]> {
     .map(([u]) => u)
   if (!mine.length) return []
   const devices = await scanSimulators().catch(() => [])
-  const named = await namedByCommands(mine, offDevices(devices))
+  const named = await namedByCommands(withWarm(mine), offDevices(devices))
   const out: string[] = []
   for (const udid of mine) {
     // Its next turn started while an earlier device was seen to.
@@ -232,7 +233,7 @@ export async function releaseAtTurnEnd(chatId: string): Promise<string[]> {
     const d = devices.find((x) => x.udid.toUpperCase() === udid.toUpperCase())
     if (!d) continue
     if (isMirroring(udid)) continue
-    if (d.state === 'Booted' && leaveWarm(d.udid, chatId, devices)) {
+    if (d.state === 'Booted' && leaveWarm(d.udid, chatId, devices, named)) {
       out.push(udid)
       continue
     }

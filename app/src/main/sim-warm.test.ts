@@ -12,7 +12,9 @@ const h = vi.hoisted(() => ({
   mirrored: new Set<string>(),
   ps: '',
   macBusy: false,
-  shut: [] as string[]
+  shut: [] as string[],
+  apps: '',
+  ended: [] as string[]
 }))
 vi.mock('electron', () => ({
   ipcMain: { handle: () => undefined },
@@ -32,6 +34,11 @@ vi.mock('child_process', async () => {
       h.shut.push(args[2])
       h.state[args[2]] = 'Shutdown'
     }
+    if (args[1] === 'spawn') {
+      await new Promise((r) => setTimeout(r, 5))
+      return { stdout: h.apps, stderr: '' }
+    }
+    if (args[1] === 'terminate') h.ended.push(args[3])
     const list = Object.entries(h.state).map(([udid, state]) => ({
       udid,
       name: udid[0],
@@ -73,7 +80,9 @@ const {
 const { SIM_WARM_MS, WARM_MAX_BYTES, warmSimulator } = await import('./sim-warm')
 setSimAgentProbe((c) => h.busy.has(c))
 
-beforeEach(() => {
+beforeEach(async () => {
+  // The look for left apps of the test before (it is not waited for) is over.
+  await new Promise((r) => setTimeout(r, 15))
   h.kv.clear()
   h.state = { [A]: 'Booted', [B]: 'Shutdown' }
   h.owner = { [A]: 'one' }
@@ -83,6 +92,8 @@ beforeEach(() => {
   h.ps = ''
   h.macBusy = false
   h.shut = []
+  h.apps = ''
+  h.ended = []
 })
 
 describe('a finished agent leaves its simulator on', () => {
@@ -146,6 +157,38 @@ describe('a finished agent leaves its simulator on', () => {
     await shutDownSimulatorsOf('two')
     expect(h.shut).toEqual([A])
     expect(warmSimulator()?.udid).toBe(B)
+  })
+  it('one a test runs on is not turned off for the next: that one goes instead', async () => {
+    h.state[B] = 'Booted'
+    h.owner[B] = 'two'
+    await shutDownSimulatorsOf('one')
+    h.ps = `/usr/bin/xcodebuild test -destination platform=iOS Simulator,id=${A}`
+    await shutDownSimulatorsOf('two')
+    expect(h.shut).toEqual([B])
+    expect(warmSimulator()?.udid).toBe(A)
+  })
+  it('nor when an agent turns off all of its own', async () => {
+    h.state[B] = 'Booted'
+    h.owner[B] = 'two'
+    await shutDownSimulatorsOf('one')
+    h.ps = `/usr/bin/xcodebuild test -destination platform=iOS Simulator,id=${A}`
+    expect((await shutDownAllSimulators('two')).done).toEqual(['B'])
+    expect(h.shut).toEqual([B])
+  })
+  it('the last agent\'s app is ended, Apple\'s own are not', async () => {
+    h.apps =
+      '-\t0\tcom.apple.SpringBoard\n' +
+      '412\t0\tUIKitApplication:com.apple.mobilesafari[1f2e][rb-legacy]\n' +
+      '413\t0\tUIKitApplication:com.example.shop-app[9a0b][rb-legacy]\n'
+    await shutDownSimulatorsOf('one')
+    await vi.waitFor(() => expect(h.ended).toEqual(['com.example.shop-app']))
+  })
+  it('never ends an app once the next agent has the simulator', async () => {
+    h.apps = '413\t0\tUIKitApplication:com.example.app[9a0b][rb-legacy]\n'
+    await shutDownSimulatorsOf('one')
+    h.owner[A] = 'two'
+    await new Promise((r) => setTimeout(r, 20))
+    expect(h.ended).toEqual([])
   })
   it('never turns off one an agent took over since', async () => {
     h.state[B] = 'Booted'

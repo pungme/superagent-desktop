@@ -307,24 +307,58 @@ export async function shutDown(udid: string, why: string, devices: SimInfo[]): P
 /**
  * A finished agent's simulator stays on for the next agent (sim-warm.ts): its claim goes, the device does
  * not. False when it may not (it grew too large, someone shares or watches it, memory is short): then the
- * caller shuts it down as before. The one left on before it goes off. No waiting in here, so what the caller just checked still holds.
+ * caller shuts it down as before. The one left on before it goes off, unless a command (a test) runs on it:
+ * then that one stays and this one may not. `named` is the caller's `namedByCommands`, asked for
+ * `withWarm(…)`. No waiting in here, so what the caller just checked still holds.
  */
-export function leaveWarm(udid: string, chatId: string | null, devices: SimInfo[]): boolean {
+export function leaveWarm(
+  udid: string,
+  chatId: string | null,
+  devices: SimInfo[],
+  named: ReadonlySet<string>
+): boolean {
   if (!idleRulesOn() || isMirroring(udid) || !mayStayWarm(udid, devices)) return false
   if (shortForWarm(macMemory())) return false
   if (chatsOnSimulator(udid).some((c) => c !== chatId)) return false
+  const before = warmSimulator()?.udid
+  const prev = devices.find((d) => d.udid.toUpperCase() === before && d.udid !== udid)
+  // Taken by an agent since: that agent's, and only the note was old.
+  const replaces = prev?.state === 'Booted' && !chatHoldingSimulator(prev.udid)
+  if (replaces && named.has(prev.udid.toUpperCase())) return false
   releaseSimulatorHelpers(udid)
   releaseSimulatorClaims(udid)
   idleSince.delete(udid)
-  const before = warmSimulator()?.udid
   markWarm(udid)
-  const prev = devices.find((d) => d.udid.toUpperCase() === before && d.udid !== udid)
-  // Taken by an agent since: that agent's, and only the note was old.
-  if (prev?.state === 'Booted' && !chatHoldingSimulator(prev.udid))
+  void endAppsOn(udid)
+  if (replaces)
     void shutDown(prev.udid, 'another one was left on after it', devices)
   const name = devices.find((d) => d.udid === udid)?.name ?? udid.slice(0, 8)
   healthLog(`simulator ${name} (${udid.slice(0, 8)}) left on for the next agent`)
   return true
+}
+
+/** These, and the one left on for the next agent: what to ask `namedByCommands` before `leaveWarm`. */
+export function withWarm(udids: string[]): string[] {
+  const warm = warmSimulator()?.udid
+  return warm && !udids.some((u) => u.toUpperCase() === warm) ? [...udids, warm] : udids
+}
+
+/** The apps the last agent left running on it, so the next one finds the home screen. Apple's own stay. */
+async function endAppsOn(udid: string): Promise<void> {
+  try {
+    const { stdout } = await run('xcrun', ['simctl', 'spawn', udid, 'launchctl', 'list'], {
+      timeout: 20_000,
+      maxBuffer: 4 * 1024 * 1024
+    })
+    for (const [, app] of stdout.matchAll(/UIKitApplication:([\w.-]+)\[/g)) {
+      if (app.startsWith('com.apple.')) continue
+      // The next agent may have it already, and this may be the app it just started.
+      if (!isWarm(udid) || chatHoldingSimulator(udid)) return
+      await run('xcrun', ['simctl', 'terminate', udid, app], { timeout: 20_000 })
+    }
+  } catch {
+    // it went off meanwhile, or simctl cannot say: the app stays, as it did before
+  }
 }
 
 const idleSince = new Map<string, number>()
@@ -784,7 +818,7 @@ export async function shutDownSimulatorsOf(chatId: string): Promise<string[]> {
     (u) => !named.has(u.toUpperCase()) && !chatsOnSimulator(u).some((c) => c !== chatId)
   )
   for (const udid of gone)
-    if (!leaveWarm(udid, chatId, devices))
+    if (!leaveWarm(udid, chatId, devices, named))
       await shutDown(udid, 'its conversation was closed', devices)
   void releaseStaleClaims().catch(() => [])
   void sweepExtraSimulators().catch(() => undefined)
@@ -848,13 +882,20 @@ export async function shutDownAllSimulators(
   const one =
     mine.find((d) => chatId && chatHoldingSimulator(d.udid) === chatId) ??
     mine.find((d) => isWarm(d.udid))
+  // A test may run on the one left on, though nobody owns it: that one stays too.
+  let tested: string | undefined
   if (!allOff && one) {
     const holder = chatHoldingSimulator(one.udid)
-    const free = !(await namedByCommands([one.udid])).has(one.udid.toUpperCase())
-    if (holder ? free && leaveWarm(one.udid, holder, devices) : isWarm(one.udid))
+    const named = await namedByCommands(withWarm([one.udid]))
+    const free = !named.has(one.udid.toUpperCase())
+    const warm = mine.find((d) => d !== one && isWarm(d.udid))
+    if (warm && named.has(warm.udid.toUpperCase())) tested = warm.udid
+    if (holder ? free && leaveWarm(one.udid, holder, devices, named) : isWarm(one.udid))
       kept.push(one.name)
   }
-  const done = await shutDownDevices(kept.length ? mine.filter((d) => d !== one) : mine)
+  const done = await shutDownDevices(
+    mine.filter((d) => d.udid !== tested && !(kept.length && d === one))
+  )
   healthLog(
     `sim_shutdown_all: ${done.length} off, ${blocked.length} left to running agents, ${kept.length} left on for the next`
   )
