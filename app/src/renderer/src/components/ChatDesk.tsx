@@ -463,7 +463,10 @@ export const ChatDesk = memo(function ChatDesk({
   // An app has such a window to itself (its own chat beside another one would leave it a corner);
   // Change shows the chat there, with the app as the mini.
   const [tileChat, setTileChat] = useState(false)
-  const appFills = !!uapp && miniWanted && !tileChat
+  // Its agent asks for something (a permission, a key, a sign-in): the chat comes out from behind the
+  // app, with nothing of the app over it, until that is answered.
+  const [chatAsks, setChatAsks] = useState(false)
+  const appFills = !!uapp && miniWanted && !tileChat && !chatAsks
   const mini = miniWanted && paneOpen && !appFills
   const [miniShows, setMiniShows] = useState<'surface' | 'sim'>('sim')
 
@@ -900,7 +903,7 @@ export const ChatDesk = memo(function ChatDesk({
   const setSplitOrient = useStore((s) => s.setSplitOrient)
   const inSplit = !!tile && tile.count > 1
   // An app folded to itself: its conversation is hidden, still mounted (its agent lives there).
-  const appSolo = appFills || (!!uapp && appChatOff && !inSplit)
+  const appSolo = appFills || (!!uapp && appChatOff && !inSplit && !chatAsks)
   // Browser first: with the page on the desk, it takes the whole desk and the
   // chat floats over it (main/float-chat.ts). Only on the window you are in, and
   // not in a split, where each window already has its page and chat side by side.
@@ -1970,6 +1973,7 @@ export const ChatDesk = memo(function ChatDesk({
                   conductorMain={isMain}
                   hint={uapp ? 'Change this app…' : undefined}
                   working={uapp?.working}
+                  onNeedsYou={uapp ? setChatAsks : undefined}
                 />
               </div>
             )}
@@ -2024,7 +2028,7 @@ export const ChatDesk = memo(function ChatDesk({
         (focused || !!dock) && (
           <SimulatorFloat key={activeChatId} chatId={activeChatId} workspaceId={ws.id} active />
         )}
-      {mini && tile && (
+      {mini && tile && !(uapp && chatAsks) && (
         <MiniPane
           deskId={chatId ?? ws.id}
           tile={tile}

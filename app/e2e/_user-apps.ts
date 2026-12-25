@@ -75,7 +75,11 @@ export function rig(): Rig {
     pages,
     log,
     launch: async (env = {}) => {
-      const entry = join(__dirname, '..', 'out', 'main', 'quiet-launch.cjs')
+      const entry = join(
+        process.env.COVE_APP_OUT ?? join(__dirname, '..', 'out'),
+        'main',
+        'quiet-launch.cjs'
+      )
       copyFileSync(join(__dirname, 'quiet-launch.cjs'), entry)
       const app = await electron.launch({
         // Playwright makes every page light unless told not to; an app must follow Superagent's own.

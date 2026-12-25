@@ -1650,7 +1650,7 @@ export function sendToAgent(
     /** Sent by Superagent itself (a Conductor notice), not typed by the person: shown as a notice. */
     source?: 'superagent'
     /** Written by the Conductor and routed to this agent: shown as its own bubble, never as the person's. */
-    via?: 'conductor'
+    via?: 'conductor' | 'agent'
     /** Answers a question the agent asked (a choice, a card): never folded into a burst. */
     standalone?: boolean
     /**

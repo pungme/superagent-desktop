@@ -4,6 +4,8 @@
  * in main/user-app-files.ts (what it is served) and main/user-app-view.ts (where it runs).
  */
 
+import { DATA_LIMITS } from './user-app-data'
+
 /** `sa-app://<app id>/index.html`: an app's own address, answered only inside that app's view. */
 export const APP_SCHEME = 'sa-app'
 
@@ -17,9 +19,7 @@ export const APP_LIMITS = {
   sourceBytes: 5 * 1024 * 1024,
   sourceFiles: 300,
   /** What the app keeps for the person. */
-  dataBytes: 5 * 1024 * 1024,
-  dataKeys: 5000,
-  keyLength: 300,
+  ...DATA_LIMITS,
   /** Versions kept for Undo, the oldest dropped. */
   versions: 10,
   /** App pages alive at once; the others are closed and open again from what they saved. */
@@ -66,6 +66,8 @@ export interface UserApp {
   empty: boolean
   /** Its agent is on it right now (main's word: a turn may start without the window). */
   working: boolean
+  /** What was entered last is not on disk yet: the write failed and is being tried again. */
+  unsaved: boolean
 }
 
 /** One line of text for a name: no line breaks, no direction marks that could disguise it. */

@@ -239,7 +239,7 @@ interface ChatMessage {
   /** Sent by Superagent itself to the agent (a Conductor notice): drawn as a notice row, never as the person's bubble. */
   source?: 'superagent'
   /** Written by the Conductor and routed to this agent: its own quiet bubble, not the person's. */
-  via?: 'conductor'
+  via?: 'conductor' | 'agent'
   /** For a notice: the line it is drawn as (shared/quiet-turns.ts), set only for drawing. */
   noticeLine?: string
   /** Kept at the top of the conversation until unpinned. Saved with the message. */
@@ -748,6 +748,8 @@ interface EasyChatProps {
   hint?: string
   /** Main says this chat's agent is at work, on a turn this view did not start (an app being built). */
   working?: boolean
+  /** Told when a card in this chat waits for the person, and when it no longer does. */
+  onNeedsYou?: (waits: boolean) => void
   /** Where the chat sits relative to the pane, and how to flip it. */
 }
 
@@ -2388,7 +2390,7 @@ const MessageRow = memo(function MessageRow({
     )
   return (
     <div
-      className={`easy-msg easy-${msg.role} ${msg.system ? 'easy-system' : ''} ${msg.via === 'conductor' && !isAssistant ? 'easy-from-conductor' : ''} ${
+      className={`easy-msg easy-${msg.role} ${msg.system ? 'easy-system' : ''} ${msg.via && !isAssistant ? 'easy-from-conductor' : ''} ${
         !msg.streaming && !showTime ? 'easy-msg-grouped' : ''
       } ${hasMeta ? 'easy-msg-has-meta' : ''} ${loopSplit?.note ? 'easy-loop-round' : ''}`}
       onWheel={(e) => onWheelMsg(e, msg)}
@@ -2427,6 +2429,17 @@ const MessageRow = memo(function MessageRow({
             ◆
           </span>
           From the Conductor
+        </span>
+      )}
+      {msg.via === 'agent' && !isAssistant && (
+        <span
+          className="easy-from-conductor-label"
+          title="An agent in another chat wrote this; you did not type it"
+        >
+          <span className="easy-from-conductor-mark" aria-hidden="true">
+            ◆
+          </span>
+          From an agent
         </span>
       )}
       {msg.images && msg.images.length > 0 ? (
@@ -2532,7 +2545,7 @@ const MessageRow = memo(function MessageRow({
         </button>
       )}
       {isAssistant && !msg.streaming && msg.text && <CopyReply text={msg.text} />}
-      {showEdit && msg.text && msg.via !== 'conductor' && (
+      {showEdit && msg.text && !msg.via && (
         <button className="easy-msg-edit" title="Edit & resend" onClick={() => onEdit(msg)}>
           Edit
         </button>
@@ -2662,7 +2675,8 @@ export const EasyChat = memo(function EasyChat({
   floating = false,
   conductorMain = false,
   hint,
-  working
+  working,
+  onNeedsYou
 }: EasyChatProps): React.JSX.Element {
   // Keys, paste, dictation and commands: the focused chat only (see the prop).
   const focused = focusedProp ?? visible
@@ -3238,7 +3252,7 @@ export const EasyChat = memo(function EasyChat({
     const measure = (): void => {
       const card = (guardRef.current ?? keyRef.current)?.getBoundingClientRect()
       if (!card) return setGuardCovered(false)
-      const under = [...document.querySelectorAll('[data-pane-id]')].some((el) => {
+      const under = [...document.querySelectorAll('[data-pane-id], [data-native-pane]')].some((el) => {
         const r = el.getBoundingClientRect()
         if (!r.width || !r.height) return false
         return !(
@@ -3252,7 +3266,14 @@ export const EasyChat = memo(function EasyChat({
     }
     measure()
     window.addEventListener('resize', measure)
-    return () => window.removeEventListener('resize', measure)
+    // A pane let go of somewhere else, and windows of a split that glide.
+    window.addEventListener('pointerup', measure)
+    window.addEventListener('cove:layout-moved', measure)
+    return () => {
+      window.removeEventListener('resize', measure)
+      window.removeEventListener('pointerup', measure)
+      window.removeEventListener('cove:layout-moved', measure)
+    }
   }, [myGuardrailAsk, myKeyAsks.length, visible])
   useOverlayLock((!!myGuardrailAsk || myKeyAsks.length > 0) && visible && guardCovered)
   // WhatsApp-style quote-reply: the message the next send will reply to.
@@ -6914,6 +6935,8 @@ export const EasyChat = memo(function EasyChat({
   // works and on what), sent up a few times a second at most; and what is typed
   // there comes back here, to be sent like anything typed in this composer.
   const floatNeedsYou = !!myGuardrailAsk || myKeyAsks.length > 0 || !!connectAsk || !!authWait
+  // Before paint: a card is never drawn in a chat that is folded away.
+  useLayoutEffect(() => onNeedsYou?.(floatNeedsYou), [floatNeedsYou, onNeedsYou])
   useEffect(() => {
     if (!floating) return
     const t = setTimeout(() => {

@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import { PageStore } from '../shared/user-app-data'
 
 /**
  * All an app made in Superagent gets: a place to keep things, `superagent.data`. Main answers on
@@ -7,41 +8,20 @@ import { contextBridge, ipcRenderer } from 'electron'
  * What the app kept is read once, before its first script, so `get` answers at once. Changes are
  * gathered here and sent together: a page that saves in a loop costs main one message.
  */
-const LIMIT = 5 * 1024 * 1024
-const kept = new Map<string, string>(
-  Object.entries((ipcRenderer.sendSync('sa-app:load') ?? {}) as Record<string, string>)
-)
-let bytes = [...kept].reduce((n, [k, v]) => n + k.length + v.length, 0)
-const dirty = new Set<string>()
+const store = new PageStore((ipcRenderer.sendSync('sa-app:load') ?? {}) as Record<string, string>)
 let timer: ReturnType<typeof setTimeout> | null = null
 
 function flush(): void {
   if (timer) clearTimeout(timer)
   timer = null
-  if (!dirty.size) return
-  const changes = [...dirty].map((k) => [k, kept.get(k) ?? null])
-  dirty.clear()
-  ipcRenderer.send('sa-app:save', changes)
+  const changes = store.changes()
+  if (changes.length) ipcRenderer.send('sa-app:save', changes)
 }
-function changed(key: string): void {
-  dirty.add(key)
-  timer ??= setTimeout(flush, 200)
+const soon = (changed: boolean): void => {
+  if (changed) timer ??= setTimeout(flush, 200)
 }
-function put(key: string, text: string): void {
-  if (!key || key.length > 300) throw new Error('A key is 1 to 300 characters')
-  const next = bytes - (kept.has(key) ? key.length + kept.get(key)!.length : 0) + key.length + text.length
-  if (next > LIMIT) throw new Error('This app is full: it can keep 5 MB')
-  if (kept.get(key) === text) return
-  bytes = next
-  kept.set(key, text)
-  changed(key)
-}
-function drop(key: string): void {
-  if (!kept.has(key)) return
-  bytes -= key.length + kept.get(key)!.length
-  kept.delete(key)
-  changed(key)
-}
+const put = (key: string, text: string): void => soon(store.put(key, text))
+const drop = (key: string): void => soon(store.drop(key))
 window.addEventListener('pagehide', flush)
 document.addEventListener('visibilitychange', () => document.hidden && flush())
 
@@ -49,12 +29,12 @@ document.addEventListener('visibilitychange', () => document.hidden && flush())
 const OWN = 'd:'
 const LS = 'l:'
 const names = (p: string): string[] =>
-  [...kept.keys()].filter((k) => k.startsWith(p)).map((k) => k.slice(p.length))
+  store.keys().filter((k) => k.startsWith(p)).map((k) => k.slice(p.length))
 
 contextBridge.exposeInMainWorld('superagent', {
   data: {
     get: (key: string, fallback?: unknown): unknown => {
-      const v = kept.get(OWN + String(key))
+      const v = store.get(OWN + String(key))
       return v === undefined ? fallback : JSON.parse(v)
     },
     set: (key: string, value: unknown): void => {
@@ -114,7 +94,7 @@ contextBridge.executeInMainWorld({
     Object.defineProperty(window, 'print', { value: () => undefined, configurable: false })
   },
   args: [
-    (k: string) => kept.get(LS + k) ?? null,
+    (k: string) => store.get(LS + k) ?? null,
     (k: string, v: string) => put(LS + k, v),
     (k: string) => drop(LS + k),
     () => names(LS)

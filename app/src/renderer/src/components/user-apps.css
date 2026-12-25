@@ -227,6 +227,21 @@
   text-overflow: ellipsis;
   min-width: 0;
 }
+.uapp-where.unsaved,
+.uapp-needs {
+  color: var(--uapp-warn);
+  font-weight: 600;
+}
+.uapp-needs {
+  flex: none;
+  font-size: 11.5px;
+}
+:root {
+  --uapp-warn: #96530a;
+}
+:root[data-theme='dark'] {
+  --uapp-warn: #f0b35a;
+}
 .uapp-bar-rename {
   -webkit-app-region: no-drag;
   width: 180px;
@@ -295,7 +310,7 @@
   box-shadow: none;
 }
 @media (max-width: 900px) {
-  .uapp-where {
+  .uapp-where:not(.unsaved) {
     display: none;
   }
 }

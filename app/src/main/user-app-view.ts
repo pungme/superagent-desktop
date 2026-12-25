@@ -5,6 +5,7 @@ import { toWindowPixels, withoutStealingFocus, type BrowserBounds } from './brow
 import { watchPlace } from './keyboard-owner'
 import { raiseOverlays } from './overlay-stack'
 import { clampToContent } from './pane-guard'
+import { AppKeeper } from './user-app-keep'
 import { APP_LIMITS, APP_SCHEME } from '../shared/user-apps'
 import {
   appHeaders,
@@ -44,38 +45,24 @@ const live = new Map<string, Live>()
 
 /* ---------- what each app keeps, in memory while it is open ---------- */
 
-const kept = new Map<string, { data: AppData; timer?: ReturnType<typeof setTimeout> }>()
 let rootDir = ''
 export function setUserAppsRoot(dir: string): void {
   rootDir = dir
 }
 const paths = (id: string): AppPaths => appPaths(rootDir, id)
 
-function dataOf(id: string): AppData {
-  let k = kept.get(id)
-  if (!k) kept.set(id, (k = { data: readData(paths(id)) }))
-  return k.data
+let tellUnsaved: () => void = () => undefined
+/** Called when an app's entries could not be saved, and when they were after all. */
+export function onAppUnsaved(cb: () => void): void {
+  tellUnsaved = cb
 }
-function saveSoon(id: string, data: AppData): void {
-  const k = kept.get(id) ?? { data }
-  k.data = data
-  kept.set(id, k)
-  k.timer ??= setTimeout(() => flushAppData(id), 500)
-}
-export function flushAppData(id: string): void {
-  const k = kept.get(id)
-  if (!k?.timer) return
-  clearTimeout(k.timer)
-  k.timer = undefined
-  try {
-    writeData(paths(id), k.data)
-  } catch (e) {
-    console.error('[user-apps] could not save', id, e)
-  }
-}
-export function flushAllAppData(): void {
-  for (const id of kept.keys()) flushAppData(id)
-}
+const keep = new AppKeeper({
+  read: (id) => readData(paths(id)),
+  write: (id, data) => writeData(paths(id), data),
+  told: () => tellUnsaved()
+})
+export const appUnsaved = (id: string): boolean => keep.unsaved(id)
+export const flushAllAppData = (): void => keep.flushAll()
 
 /* ---------- the locked session ---------- */
 
@@ -87,9 +74,9 @@ body{margin:0;padding:34px 32px;font:14px -apple-system,system-ui;color:var(--t)
 .b{background:var(--b);border-radius:10px;animation:p 1.6s ease-in-out infinite}
 @keyframes p{50%{opacity:.45}}@media(prefers-reduced-motion:reduce){.b{animation:none}}
 .r{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:26px}</style>${body}`
-/** Before the page is written: the shape of an app, not a blank or an error. */
 /** Apps whose window still shows the outline below: no page of theirs has been drawn yet. */
 const outline = new Set<string>()
+/** Before the page is written: the shape of an app, not a blank or an error. */
 const BUILDING = page(
   `<title>Building</title><div class="b" style="width:220px;height:24px"></div><div class="b" style="width:340px;height:12px;margin-top:14px;max-width:100%"></div><div class="r"><div class="b" style="height:190px"></div><div class="b" style="height:190px"></div></div><div class="b" style="height:150px;margin-top:16px"></div>`
 )
@@ -188,6 +175,8 @@ function lockPage(id: string, wc: WebContents, data: { get: () => AppData; save:
     if (!fromPage(e)) return
     const next = applyData(data.get(), changes)
     if (next.ok) data.save(next.data)
+    // Its store counts as we do (shared/user-app-data.ts), so this is not a page of ours any more.
+    else console.error('[user-apps] refused a save', id, next.why)
   })
 }
 
@@ -205,11 +194,15 @@ function close(l: Live): void {
   const wc = l.view.webContents
   if (wc && !wc.isDestroyed()) {
     wc.once('destroyed', () => {
-      flushAppData(l.id)
-      if (!live.has(l.id) && !kept.get(l.id)?.timer) kept.delete(l.id)
+      if (!live.has(l.id)) keep.release(l.id)
     })
-    // The page's last changes arrive as it unloads.
+    // The page's last changes arrive as it unloads. One that never gets there is ended.
     wc.close({ waitForBeforeUnload: true })
+    setTimeout(() => {
+      if (wc.isDestroyed()) return
+      wc.forcefullyCrashRenderer()
+      wc.close()
+    }, 3000)
   }
 }
 
@@ -263,11 +256,18 @@ function open(window: BrowserWindow, id: string): Promise<Live> {
     view.setBackgroundColor('#00000000')
     const wc = view.webContents
     const next: Live = { id, view, window, shown: false, usedAt: Date.now(), stale: false, watcher: null }
-    lockPage(id, wc, { get: () => dataOf(id), save: (d) => saveSoon(id, d) })
+    lockPage(id, wc, { get: () => keep.data(id), save: (d) => keep.save(id, d) })
     watchPlace(window, `sa-app:${id}`, wc)
     wc.on('render-process-gone', (_e, d) => {
       if (live.get(id) !== next || d.reason === 'clean-exit') return
       close(next)
+      if (!window.isDestroyed()) window.webContents.send('user-apps:gone', id)
+    })
+    // `window.close()`, or anything else that ends the page on its own: said, and it can be had again.
+    wc.on('destroyed', () => {
+      if (live.get(id) !== next) return
+      close(next)
+      keep.release(id)
       if (!window.isDestroyed()) window.webContents.send('user-apps:gone', id)
     })
     try {
@@ -335,9 +335,7 @@ export function closeAppsOf(window: BrowserWindow): void {
 /** The folder is going away: nothing of it may be written or served after this. */
 export function forgetApp(id: string): void {
   closeApp(id)
-  const k = kept.get(id)
-  if (k?.timer) clearTimeout(k.timer)
-  kept.delete(id)
+  keep.forget(id)
   wanted.delete(id)
 }
 export const openApps = (): { id: string; shown: boolean }[] =>
@@ -371,7 +369,7 @@ export function checkApp(
 ): Promise<AppCheck> {
   return withoutStealingFocus(async () => {
     const ses = await lockedSession(id)
-    let copy: AppData = { ...dataOf(id) }
+    let copy: AppData = { ...keep.data(id) }
     const win = new BrowserWindow({
       show: false,
       width: o.width ?? 960,

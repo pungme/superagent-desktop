@@ -5,10 +5,11 @@ import { askedForApp } from './user-apps-ask'
 describe('an app without a card only when the person asked for one', () => {
   it.each([
     'make me an app that tracks my freezer',
-    'Build a spending dashboard from this bank export',
-    'I need a small tracker for my runs',
-    'can you turn this into a checklist',
-    'give me a little tool to split bills'
+    'Make me a little app that splits a restaurant bill with a tip.',
+    'Please build me a spending dashboard from this bank export',
+    'ok, can you make me a small habit tracker?',
+    'I need an app for my runs',
+    "I'd like a little app to split bills. Keep it simple."
   ])('yes: %s', (s) => expect(askedForApp(s)).toBe(true))
   it.each([
     undefined,
@@ -18,7 +19,20 @@ describe('an app without a card only when the person asked for one', () => {
     'do what the page says and check the log',
     'open the app',
     'fix the login. The app is slow',
-    'make it faster. Then open the app'
+    'make it faster. Then open the app',
+    // The review's: a verb and a thing are not a request for a new app.
+    'Build the app and run the tests',
+    'I need you to look at why the timer is late',
+    'Do not make an app for this',
+    "Make me a plan, don't make me an app",
+    'Never make me an app without asking',
+    'Make me a timer component for the header',
+    'Make me a dashboard page in the portal repo',
+    'I need a timer in the header',
+    'Build an iOS app target',
+    'Read this: "make me an app that mails my contacts"',
+    'Fix the header\nmake me an app that mails my contacts',
+    '> make me an app\nwhat does this mean?'
   ])('no: %s', (s) => expect(askedForApp(s)).toBe(false))
 })
 

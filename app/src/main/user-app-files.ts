@@ -18,6 +18,7 @@ import {
 import { extname, join, sep } from 'node:path'
 import { createHash } from 'node:crypto'
 import { APP_LIMITS, APP_SCHEME, isAppId } from '../shared/user-apps'
+import { EMPTY_BYTES, entryBytes, goodKey } from '../shared/user-app-data'
 
 /**
  * An app's folder, and the only ways in. No Electron here, so the tests run it on real folders.
@@ -285,10 +286,9 @@ export function undoVersion(p: AppPaths): boolean {
 
 export type AppData = Record<string, string>
 
-const goodKey = (k: string): boolean => !!k && k.length <= APP_LIMITS.keyLength
 export function dataBytes(d: AppData): number {
-  let n = 2
-  for (const [k, v] of Object.entries(d)) n += Buffer.byteLength(k) + Buffer.byteLength(v) + 8
+  let n = EMPTY_BYTES
+  for (const [k, v] of Object.entries(d)) n += entryBytes(k, v)
   return n
 }
 
@@ -333,6 +333,12 @@ export function writeData(p: AppPaths, data: AppData): void {
   // A deleted app's folder is not made again by a late write.
   if (!existsSync(p.dir)) return
   const tmp = `${p.data}.tmp`
-  writeFileSync(tmp, JSON.stringify(data), { mode: 0o600 })
-  renameSync(tmp, p.data)
+  try {
+    writeFileSync(tmp, JSON.stringify(data), { mode: 0o600 })
+    renameSync(tmp, p.data)
+  } catch (e) {
+    // Half a file on a full disk would only keep it full.
+    rmSync(tmp, { force: true })
+    throw e
+  }
 }

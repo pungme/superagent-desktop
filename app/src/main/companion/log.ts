@@ -441,7 +441,7 @@ export function startCompanionLog(): void {
       owned?: boolean
       replyTo?: { role: 'user' | 'assistant'; text: string }
       source?: 'superagent'
-      via?: 'conductor'
+      via?: 'conductor' | 'agent'
     }) => {
       if (!chatId) return
       setGenerating(chatId, workspaceId, true)

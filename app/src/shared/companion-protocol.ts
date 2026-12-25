@@ -61,7 +61,7 @@ export type WireEventData =
        * person: drawn as a quiet "From the Conductor" bubble. Absent on the person's own messages and
        * on events from before this field.
        */
-      via?: 'conductor'
+      via?: 'conductor' | 'agent'
     }
   | { kind: 'assistant'; id: string; text: string }
   | { kind: 'thinking'; id: string; text: string }

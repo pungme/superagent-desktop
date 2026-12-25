@@ -19,7 +19,7 @@ const FLOOR = [
   /^mcp__cove-browser__mail_send$/,
   /^mcp__cove-browser__browser_ask_user$/,
   /^mcp__cove-browser__app_(delete_chat|send_message|stop_chat)$/,
-  /^mcp__cove-browser__apps_(create|delete)$/,
+  /^mcp__cove-browser__apps_(create|delete|check|undo)$/,
   /remote/i
 ]
 

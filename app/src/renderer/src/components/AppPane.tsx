@@ -85,7 +85,7 @@ export function AppPane({ app, visible }: { app: UserApp; visible: boolean }): R
   }, [shown, covered, id, sync, away])
 
   return (
-    <div ref={box} className="uapp-pane" data-testid="app-pane" data-app-id={id}>
+    <div ref={box} className="uapp-pane" data-testid="app-pane" data-app-id={id} data-native-pane>
       {gone ? (
         <div className="uapp-gone">
           <p>This app stopped. What you entered is saved.</p>
@@ -99,6 +99,8 @@ export function AppPane({ app, visible }: { app: UserApp; visible: boolean }): R
     </div>
   )
 }
+
+const UNSAVED = 'Not saved yet, trying again. Is the disk full?'
 
 /** An app's own bar: whose page this is, and what can be done to it. */
 export function AppBar({ app }: { app: UserApp }): React.JSX.Element {
@@ -115,8 +117,8 @@ export function AppBar({ app }: { app: UserApp }): React.JSX.Element {
           {app.name}
         </span>
       )}
-      <span className="uapp-where" role="status">
-        {note ?? (working ? (app.empty ? 'Being built…' : 'Being changed…') : 'Saved on this Mac')}
+      <span className={`uapp-where${app.unsaved ? ' unsaved' : ''}`} role="status">
+        {app.unsaved ? UNSAVED : note ?? (working ? (app.empty ? 'Being built…' : 'Being changed…') : 'Saved on this Mac')}
       </span>
       <div className="workspace-toolbar-spacer" />
       <AppActions app={app} onRename={() => setRenaming(true)} />
@@ -140,6 +142,11 @@ export function AppActions({
   const { working } = app
   return (
     <>
+      {chat && app.unsaved && (
+        <span className="uapp-where unsaved" role="status" title={UNSAVED}>
+          Not saved yet
+        </span>
+      )}
       <button
         className="uapp-act"
         disabled={app.undo === 0 || working}
