@@ -97,4 +97,15 @@ describe('what the chat says about a message without an answer', () => {
     expect(waitingLine({ ...info, pressure: 'memory' }, o)?.why).toBeUndefined()
     expect(waitingLine({ ...info, pressure: 'memory' }, { ...o, now: 7000 })?.why).toMatch(/out of memory/)
   })
+  it.each([
+    ['a request', { type: 'system', subtype: 'status', status: 'requesting' }],
+    ['a step at once', call]
+  ])('a turn that wakes by itself began when it woke, not with the last message (%s)', (_n, first) => {
+    const p = new TurnPhase(0)
+    p.sent(false, 1)
+    p.event({ type: 'result' }, 0, 2000)
+    p.event(first, 1, 7_200_000)
+    p.event(back, 0, 7_202_000)
+    expect(p.turnAt).toBe(7_200_000)
+  })
 })

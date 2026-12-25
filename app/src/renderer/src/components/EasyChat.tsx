@@ -247,6 +247,8 @@ interface ChatMessage {
   via?: 'conductor'
   /** Said beside the running turn (shared/quick-reply.ts). */
   quick?: QuickKind
+  /** Which message of theirs that was said about. */
+  quickFor?: string
   /** For a notice: the line it is drawn as (shared/quiet-turns.ts), set only for drawing. */
   noticeLine?: string
   /** Kept at the top of the conversation until unpinned. Saved with the message. */
@@ -3481,6 +3483,8 @@ export const EasyChat = memo(function EasyChat({
       images: { mediaType: string; data: string }[]
       replyTo?: { role: 'user' | 'assistant'; text: string }
       silent?: boolean
+      /** Its id in this chat. */
+      msgId?: string
     }[]
   >([])
   // True once a resume-based retry has already failed, so the next retry drops the
@@ -4928,7 +4932,7 @@ export const EasyChat = memo(function EasyChat({
         const m = event.message as { id: string; content: { text: string }[] }
         const said: Item = {
           kind: 'msg',
-          msg: { id: m.id, at: Date.now(), role: 'assistant', text: m.content[0].text, quick: event.superagent_quick as QuickKind }
+          msg: { id: m.id, at: Date.now(), role: 'assistant', text: m.content[0].text, quick: event.superagent_quick as QuickKind, quickFor: event.superagent_quick_for as string | undefined }
         }
         setItems((prev) => [...prev, said])
         return
@@ -5677,12 +5681,13 @@ export const EasyChat = memo(function EasyChat({
     images: { mediaType: string; data: string }[],
     replyTo?: { role: 'user' | 'assistant'; text: string },
     standalone?: boolean,
-    silent?: boolean
+    silent?: boolean,
+    msgId?: string
   ): void => {
     // A new turn: forget any stderr reason from a previous failed one, so a
     // fresh error is described by fresh diagnostics, not a stale line.
     lastStderrRef.current = null
-    window.cove.agentSend(id, text, images, replyTo, standalone, silent)
+    window.cove.agentSend(id, text, images, replyTo, standalone, silent, msgId)
   }
 
   // The agent's lifecycle must not be tied to this callback's identity: the effect
@@ -5775,7 +5780,7 @@ export const EasyChat = memo(function EasyChat({
           // Anything sent while there was no process goes out now (the first of
           // them carries the recap if this session came up without its memory).
           for (const q of pendingSendsRef.current.splice(0))
-            sendToAgent(id, q.text, q.images, q.replyTo, false, q.silent)
+            sendToAgent(id, q.text, q.images, q.replyTo, false, q.silent, q.msgId)
           let turnOver = false
           const returned = new Set<string>()
           let joined = false
@@ -6606,12 +6611,13 @@ export const EasyChat = memo(function EasyChat({
       } else aiTitledRef.current = true
     }
     // Show the message and clear the composer right away.
+    const msgId = `u-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
     setItems((prev) => [
       ...prev,
       {
         kind: 'msg',
         msg: {
-          id: `u-${Date.now()}-${Math.random()}`,
+          id: msgId,
           at: Date.now(),
           role: 'user',
           text: withFileNames(text, files),
@@ -6672,21 +6678,23 @@ export const EasyChat = memo(function EasyChat({
       pendingSendsRef.current.push({
         text: agentText,
         images: payload,
-        replyTo: reply ?? undefined
+        replyTo: reply ?? undefined,
+        msgId
       })
       if (agentFailed === true) retry()
       else if (suspendedRef.current) wake()
     } else if (id && back && !interjecting && !backgroundBusy) {
       pendingSwitchBackRef.current = null
-      applySwitchBack(back, { text: agentText, images: payload, replyTo: reply ?? undefined })
+      applySwitchBack(back, { text: agentText, images: payload, replyTo: reply ?? undefined, msgId })
     } else if (id) {
-      sendToAgent(id, agentText, payload, reply ?? undefined, !!opts?.keepComposer)
+      sendToAgent(id, agentText, payload, reply ?? undefined, !!opts?.keepComposer, undefined, msgId)
     } else {
       // First message of a dormant chat: this is the moment the session starts.
       pendingSendsRef.current.push({
         text: agentText,
         images: payload,
-        replyTo: reply ?? undefined
+        replyTo: reply ?? undefined,
+        msgId
       })
       wake()
     }
@@ -6703,7 +6711,7 @@ export const EasyChat = memo(function EasyChat({
    */
   const interruptNow = useCallback(
     async (
-      thenSend?: { text: string; images: { mediaType: string; data: string }[] },
+      thenSend?: { text: string; images: { mediaType: string; data: string }[]; msgId?: string },
       // Also without a message of its own: main carries along what was sent and never answered.
       takingOver = !!thenSend,
       why: CutWhy = 'stop'
@@ -6719,7 +6727,7 @@ export const EasyChat = memo(function EasyChat({
         const how = await window.cove.agentHardInterrupt?.(cutId, takingOver, thenSend, { why })
         if (!thenSend || how?.took || how?.stopped) return
         const up = agentIdRef.current
-        if (up && up !== cutId) window.cove.agentSend(up, thenSend.text, thenSend.images)
+        if (up && up !== cutId) window.cove.agentSend(up, thenSend.text, thenSend.images, undefined, undefined, undefined, thenSend.msgId)
         else pendingSendsRef.current.push(thenSend)
         return
       }
@@ -8349,6 +8357,7 @@ export const EasyChat = memo(function EasyChat({
       text: string
       images: { mediaType: string; data: string }[]
       replyTo?: { role: 'user' | 'assistant'; text: string }
+      msgId?: string
     }
   ): void => {
     const from = accounts.current?.name
@@ -8820,12 +8829,12 @@ export const EasyChat = memo(function EasyChat({
             (() => {
               // What you said while it was inside this step: it reaches the agent
               // only when the step returns, so say so, and offer to stop it.
-              // Answered on the side already: nothing of the person's waits for the step.
-              const done = items.findLastIndex((it) => it.kind === 'msg' && it.msg.quick === 'answer')
+              // One answered on the side waits for nothing any more; the others still do.
+              const done = new Set(items.map((it) => (it.kind === 'msg' && it.msg.quick === 'answer' ? it.msg.quickFor : undefined)))
               const waiting = items.filter(
-                (it, i) =>
-                  i > done &&
+                (it) =>
                   it.kind === 'msg' &&
+                  !done.has(it.msg.id) &&
                   it.msg.role === 'user' &&
                   !it.msg.system &&
                   (it.msg.at ?? 0) > step.from
@@ -9623,12 +9632,13 @@ export const EasyChat = memo(function EasyChat({
                   const [images, files] = [pendingImages, pendingFiles]
                   if (text || images.length || files.length) {
                     if (text) history.record(text)
+                    const msgId = `u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
                     setItems((prev) => [
                       ...prev,
                       {
                         kind: 'msg',
                         msg: {
-                          id: `u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                          id: msgId,
                           at: Date.now(),
                           role: 'user',
                           text: withFileNames(text, files),
@@ -9642,7 +9652,8 @@ export const EasyChat = memo(function EasyChat({
                     setPendingAgents([])
                     const message = {
                       text: withFilePaths(text, files),
-                      images: images.map(({ mediaType, data }) => ({ mediaType, data }))
+                      images: images.map(({ mediaType, data }) => ({ mediaType, data })),
+                      msgId
                     }
                     const up = agentIdRef.current
                     const backgroundLive = bgTasks.length > 0 || runningAgents.some((a) => a.background)
@@ -9651,7 +9662,7 @@ export const EasyChat = memo(function EasyChat({
                       cutIdRef.current !== up &&
                       (backgroundLive || (conductorMain && step && mayCutStep(step.name)))
                     ) {
-                      window.cove.agentSend(up, message.text, message.images)
+                      window.cove.agentSend(up, message.text, message.images, undefined, undefined, undefined, msgId)
                       void answerNow('cmd-enter')
                     } else void interruptNow(message, true, 'cmd-enter')
                     return

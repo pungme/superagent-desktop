@@ -5,6 +5,8 @@ export interface QuickDeps {
   message: string
   /** It started the turn: a turn that works on it needs no "got it". */
   opens: boolean
+  /** It started the turn, and that has taken steps since. */
+  working?: () => boolean
   /** The agent list and the running step, as Superagent knows them now. */
   live: () => string
   /** The end of the saved conversation. */
@@ -69,7 +71,7 @@ export async function quickReply(d: QuickDeps): Promise<QuickEnd> {
   const text = shownText(q, d.state())
   if (await d.resend(quickNote(q, text), () => d.show(q, text))) return 'resent'
   // An order that began the turn is being worked on: "got it" minutes later would seem to be about something else.
-  if (d.opens && q.kind !== 'answer' && (!full || d.newer())) return 'none'
+  if (d.opens && q.kind !== 'answer' && (!full || d.working?.() || d.newer())) return 'none'
   // It has read it and may be about to answer. Only while it makes room or a step runs can nothing come from
   // it before it reads our word: then the quick answer is shown. Any other time its own answer is on its way.
   for (;;) {

@@ -2,6 +2,7 @@ import { interjectionNote } from '../shared/interjection'
 import { startWithModelRecovery, type SessionStarter } from './model-recovery'
 import { Unanswered } from './unanswered'
 import { OwedAnswer } from './owed-answer'
+import { noteActivity } from './restart-resume'
 import { markAnswers } from '../shared/progress-update'
 import { quickReply } from './quick-reply'
 import { TurnPhase, type PhaseInfo } from '../shared/turn-phase'
@@ -1691,6 +1692,8 @@ export function sendToAgent(
     announced?: boolean
     /** Its quick reply is on screen: the note that says so, for the agent (shared/quick-reply.ts). */
     quick?: string
+    /** That reply said it is taken up next: a restart must not lose it (promisedOf). */
+    promised?: boolean
   } = { from: 'desktop' }
 ): boolean {
   const live = sessions.get(id)
@@ -1789,7 +1792,10 @@ export function sendToAgent(
   if (!skipWrite) session.phase.sent(turnRunning)
   if (!skipWrite) session.inTurn = true
   // A message of the person's own: not a notice, a Conductor's order, a silent retry or a /compact.
-  if (personTyped && !isBareCompact(text)) session.owed.asked(turnRunning)
+  if (personTyped && !isBareCompact(text)) {
+    origin = { ...origin, localId: origin.localId ?? newMessageId() }
+    session.owed.asked(turnRunning, origin.localId!, images.length > 0 || namesFiles(text))
+  }
   const origText = text
   announceSend(session, text, images, origin)
   // The account this session runs on is out (a "continue" typed after the limit, a
@@ -1940,9 +1946,6 @@ export function setQuickContext(probe: typeof quickContext): void {
 }
 
 const isShell = (name: string | undefined): boolean => name === 'Bash'
-/** A message that starts a turn is answered by the turn; a quick reply helps only when that begins by making room. */
-const OPENING_MS = 30_000
-
 /**
  * What the person writes to a Conductor is answered beside its turn (shared/quick-reply.ts), whoever sent it:
  * the window or the phone, with a window open or none. The message itself goes in as always.
@@ -1960,6 +1963,7 @@ function startQuick(session: AgentSession, sent: NextSend, midTurn: boolean): vo
   const at = Date.now()
   const { stepsEnded } = session
   const { answers } = session.owed
+  const mine = origin.localId ?? ''
   /** The turn has read it: then the next words of the turn are its answer. */
   let read = !midTurn
   // Cut, stopped, or carried to another turn: whoever did that passes the message on.
@@ -1970,22 +1974,27 @@ function startQuick(session: AgentSession, sent: NextSend, midTurn: boolean): vo
   const text = (origin.replyTo ? replyPrefix(origin.replyTo) : '') + stripInterjection(sent.text)
   const newer = (): boolean => (session.quickWaiting ?? 1) > 1
   const run = async (): Promise<void> => {
+    // A message that starts a turn is answered by the turn: a quick reply helps only when that makes room first,
+    // at its start or some steps in.
     while (!midTurn && session.phase.phase !== 'compacting') {
-      if (!same() || !session.owed.open() || newer() || session.calls.running() || Date.now() - at > OPENING_MS) return
+      if (!same() || !session.owed.open(mine) || newer() || !session.inTurn) return
       await new Promise((r) => setTimeout(r, 200))
     }
-    if (!same() || !session.owed.open()) return
+    if (!same() || !session.owed.open(mine)) return
+    // "What is wrong here?" after a picture nobody has looked at yet: the side would be guessing.
+    if (session.owed.unseenBefore(mine, session.phase.phase === 'compacting')) return
     session.quickSince = Date.now()
     try {
       const end = await quickReply({
         message: text,
         opens: !midTurn,
+        working: () => !midTurn && session.phase.callsFrom >= at,
         live: () => [runsNow(session), quickContext!.live(chatId)].filter(Boolean).join('\n'),
         saved: () => quickContext!.saved(chatId),
         side: (q) => session.backend.sideQuestion?.(q, session.quicks.slice(-5)) ?? Promise.resolve(null),
         oneShot: (p) => askLeanClaude(p, session.provider === 'claude' && session.accountId ? accountEnv(session.accountId) : {}),
         state: () => ({ compacting: session.phase.phase === 'compacting', step: !!session.calls.running() }),
-        settled: () => !same() || !session.owed.open() || (read && session.owed.answers > answers),
+        settled: () => !same() || !session.owed.open(mine) || (read && session.owed.answers > answers),
         newer,
         resend: async (note, shown) => {
           const took = await resendWith(session, sent, note, shown)
@@ -2056,19 +2065,32 @@ async function resendWith(session: AgentSession, sent: NextSend, note: string, s
 
 /** The quick reply, as the Conductor's own words: in the window, the log and on the phone. */
 function showQuick(session: AgentSession, sent: NextSend, q: Quick, words: string): void {
-  // Not while another message of theirs waits for its own.
-  if (q.kind === 'answer' && (session.quickWaiting ?? 1) <= 1) session.owed.paid()
+  // That message only: an order sent before it still waits, and still gets its own words.
+  if (q.kind === 'answer') session.owed.paid(sent.origin.localId ?? '')
+  else {
+    sent.origin.promised = true
+    noteActivity()
+  }
   session.quicks.push({ question: sent.text.slice(0, 2000), response: words })
   // A run that takes over is told the same.
   sent.origin.quick = quickNote(q, words)
   const event = {
     type: 'assistant',
     superagent_quick: q.kind,
+    superagent_quick_for: sent.origin.localId,
     message: { id: `quick-${randomUUID()}`, role: 'assistant', content: [{ type: 'text', text: words }] }
   }
   agentBus.emit('event', { id: session.id, chatId: session.chatId, workspaceId: session.workspaceId, owned: !!session.owner, event })
   const o = session.owner
   if (o && !o.isDestroyed()) o.send(`agent:event:${session.id}`, event)
+}
+
+/** What a chat was told is taken up next and its agent has not begun: a restart hands it on (shared/restart-resume.ts). */
+export function promisedOf(chatId: string): string[] {
+  const s = sessionOfChat(chatId)
+  return [...(s?.unanswered.open().map((o) => o.item) ?? []), ...(forNextRun.get(chatId) ?? [])]
+    .filter((m) => m.origin.promised)
+    .map((m) => stripInterjection(m.text))
 }
 
 /** With no window on the chat nobody asks its step to give way (EasyChat StepWaiting): nine minutes on one test run. */
@@ -2122,6 +2144,8 @@ function holdPart(session: AgentSession, part: FoldPart, notice: boolean, sent: 
   }
 }
 
+const newMessageId = (): string => `u-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+
 type SendOrigin = NonNullable<Parameters<typeof sendToAgent>[3]>
 
 /** Tell the log and the window about a message, and mark the turn running. */
@@ -2136,7 +2160,7 @@ function announceSend(session: AgentSession, text: string, images: AgentImage[],
   // One id for the durable event, its saved thumbnails, and the live renderer
   // notification. Previously the live path had no id at all, so an image sent
   // from the iOS share sheet could not ask main for its thumbnail.
-  const messageId = origin.localId ?? `u-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  const messageId = origin.localId ?? newMessageId()
   // Announce before writing, so the log has the prompt ahead of any reply.
   agentBus.emit('user', {
     id,
@@ -2707,8 +2731,9 @@ export function registerAgentIpc(): void {
       images?: AgentImage[],
       replyTo?: { role: 'user' | 'assistant'; text: string },
       standalone?: boolean,
-      silent?: boolean
-    ) => sendToAgent(id, text, images ?? [], { from: 'desktop', replyTo, standalone, silent })
+      silent?: boolean,
+      msgId?: string
+    ) => sendToAgent(id, text, images ?? [], { from: 'desktop', replyTo, standalone, silent, ...(msgId ? { localId: msgId } : {}) })
   )
   ipcMain.on('agent:interrupt', (_e, id: string) => interruptAgent(id))
   // A claude.ai connector was just connected from the chat's card: the agent

@@ -354,6 +354,78 @@ test('a question inside a step is answered beside it, once, and the turn is told
   })
 })
 
+// Re-review of aa267f3c: the quick answer to a later question took the order's row, its move and its end away.
+const ORDER = 'Be sure to delete some closed agents'
+const waits = (page: Page): ReturnType<Page['locator']> => page.locator('.easy-step-waiting:visible', { hasText: 'this step' })
+const quickAnswer = (page: Page): ReturnType<Page['locator']> => page.locator('.easy-msg:visible', { hasText: 'No Cloudflare account is needed.' })
+const startBuild = async ({ page, say }: Ctx): Promise<void> => {
+  await say('BUILD it')
+  await expect(page.locator('.easy-step-now:visible').first()).toContainText('npm run build', { timeout: 30_000 })
+}
+const stillWaits = async (page: Page, words: string): Promise<void> => {
+  await page.waitForTimeout(500)
+  await expect(waits(page)).toContainText(words)
+  await expect(page.getByRole('button', { name: 'Answer now' })).toBeVisible()
+}
+test('an order, then a question answered on the side: the order still waits, its step is asked to move, then ended', async () => {
+  test.setTimeout(120_000)
+  await conductor({ FAKE_SIDE: '1' }, async (c) => {
+    const { page, say, sent } = c
+    await startBuild(c)
+    await say(ORDER)
+    await expect(page.locator('.easy-msg:visible', { hasText: 'Got it.' })).toHaveCount(1, { timeout: 6000 })
+    await say(Q)
+    await expect(quickAnswer(page)).toHaveCount(1, { timeout: 6000 })
+    await stillWaits(page, 'Your message waits')
+    await shoot(page, 'order-still-waits')
+    await expect.poll(() => sent().filter((t) => t.startsWith('MOVE')).length, { timeout: 15_000 }).toBeGreaterThan(0)
+    await expect(paused(page)).toHaveCount(1, { timeout: 40_000 })
+    // Handed on once, as something not done.
+    await expect.poll(() => sent().at(-1)).toMatch(/NOT done[\s\S]*closed agents/)
+  })
+})
+
+test('an order, a question answered on the side, another order: both orders wait', async () => {
+  test.setTimeout(120_000)
+  await conductor({ FAKE_SIDE: '1' }, async (c) => {
+    const { page, say } = c
+    await startBuild(c)
+    await say(ORDER)
+    await expect(page.locator('.easy-msg:visible', { hasText: 'Got it.' })).toHaveCount(1, { timeout: 6000 })
+    await say(Q)
+    await expect(quickAnswer(page)).toHaveCount(1, { timeout: 6000 })
+    await say('and archive the old ones')
+    await stillWaits(page, 'Your 2 messages')
+    await shoot(page, 'two-orders-wait')
+  })
+})
+
+test('a picture, then a question about it: no guess on the side, and both wait', async () => {
+  test.setTimeout(120_000)
+  await conductor({ FAKE_SIDE: '1' }, async (c) => {
+    const { page, say } = c
+    await startBuild(c)
+    await page.locator('textarea.easy-input:visible').first().evaluate(async (el) => {
+      const cv = document.createElement('canvas')
+      cv.width = cv.height = 60
+      const g = cv.getContext('2d')!
+      g.fillStyle = '#c33'
+      g.fillRect(0, 0, 60, 60)
+      const blob = await new Promise<Blob>((r) => cv.toBlob((b) => r(b!), 'image/png'))
+      const data = new DataTransfer()
+      data.items.add(new File([blob], 'shot.png', { type: 'image/png' }))
+      el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+    })
+    await page.waitForTimeout(500)
+    await say('look at this')
+    await say(Q)
+    await page.waitForTimeout(4000)
+    await expect(quickAnswer(page)).toHaveCount(0)
+    await stillWaits(page, 'Your 2 messages')
+    await shoot(page, 'picture-then-question')
+  })
+})
+
 test('while it makes room: said within two seconds, and answered from the saved conversation', async () => {
   test.setTimeout(120_000)
   await conductor({ FAKE_SIDE: '1' }, async ({ page, say }) => {

@@ -80,7 +80,7 @@ export function quickNote(q: Quick, shown: string): string {
   return (
     `${INTERJECTION_OPENING} ${said}` +
     (q.kind === 'answer'
-      ? 'So it is answered: do not answer it again and do not repeat or mention that. Only if that reply is wrong or leaves out something that matters, correct it in one short sentence before your next tool call.'
+      ? 'So it is answered: do not answer it again and do not repeat or mention that. If it asks for anything to be done, that is NOT done: do it. Only if that reply is wrong or leaves out something that matters, correct it in one short sentence before your next tool call.'
       : q.kind === 'order'
         ? 'They know it was received, nothing more: it is NOT done. Do what it asks as your next step, or say in one short sentence why not. A question in it still needs its answer.'
         : 'It still needs its answer: look it up next and answer, in one or two short sentences, before anything else.') +

@@ -140,4 +140,13 @@ describe('a quick reply beside the running turn', () => {
     await quickReply(d.deps)
     expect(d.log).toEqual([`show ${ORDER_ROOM_LINE}`, 'tell'])
   })
+  it('making room some steps into the turn: a question that began it is answered, an order at work is not greeted', async () => {
+    for (const [says, shown] of [['ANSWER\nNo.', true], ['ORDER', false], ['UNSURE', false]] as const) {
+      const w = world({ opens: true, working: () => true, oneShot: async () => says })
+      w.compacting = true
+      w.unread = false
+      await quickReply(w.deps)
+      expect(w.log.some((l) => l.startsWith('show'))).toBe(shown)
+    }
+  })
 })

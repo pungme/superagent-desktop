@@ -42,4 +42,7 @@ describe('a quick reply', () => {
     expect(both.endsWith(']\n\nhi')).toBe(true)
     expect(withQuickNote('hi', note)).toBe(note + 'hi')
   })
+  it('sorted as a question by mistake: what it asks for is still done', () => {
+    expect(quickNote({ kind: 'answer', text: 'Yes.' }, 'Yes.')).toMatch(/If it asks for anything to be done, that is NOT done: do it\./)
+  })
 })

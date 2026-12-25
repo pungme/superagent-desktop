@@ -50,6 +50,8 @@ export class TurnPhase {
 
   private to(phase: Phase, now: number): void {
     if (this.phase === phase) return
+    // It woke by itself (a background build ended): this turn begins here, not with the last message.
+    if (this.phase === 'idle') this.turnAt = now
     this.phase = phase
     this.since = now
   }
@@ -85,6 +87,7 @@ export class TurnPhase {
       return
     }
     if (this.phase === 'compacting') return
+    if (this.phase === 'idle' && (e.type === 'assistant' || e.type === 'stream_event')) this.to('sent', now)
     if (e.type === 'stream_event') {
       const ev = e.event as { type?: string; delta?: { type?: string } } | undefined
       if (ev?.type === 'message_start' && this.phase !== 'thinking') {

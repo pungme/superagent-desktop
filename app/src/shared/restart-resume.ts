@@ -30,6 +30,8 @@ export interface RunningChat {
   needsPerson?: boolean
   /** Stopped on purpose a moment before the snapshot. */
   stopped?: boolean
+  /** Messages the person was told are taken up next, not begun yet. */
+  promised?: string[]
 }
 
 export interface RunningSnapshot {
@@ -138,12 +140,17 @@ const RESTART_WHY =
  * What the agent is told. A Conductor agent gets the stall resume's words (same prefix, same
  * status-line rule); a plain chat a [Superagent] notice without the Conductor's rules.
  */
-export function restartMessage(worker: boolean): string {
-  return worker
+export function restartMessage(worker: boolean, promised: readonly string[] = []): string {
+  const told = promised.length
+    ? '\n\nThe person was told that these messages are taken up next, and you may never have read them. They are NOT done. ' +
+      'Unless one is already done in this conversation or a later message replaced it, do them first, in this order:\n' +
+      promised.map((t) => `- "${t.replace(/\s+/g, ' ').slice(0, 4000)}"`).join('\n')
+    : ''
+  return (worker
     ? `[Conductor] Continue from where you stopped: ${RESTART_WHY}. ` +
         `Check what is still done, restart what you need, pick up your last step and finish the task. Stop only for a decision, a permission or access only the person can give (ask it as an ask block), and end with your status line. ${NO_SELF_ANSWER}`
     : `[Superagent] Continue from where you stopped: ${RESTART_WHY}. ` +
-        `Check what is still done, restart what you need, pick up your last step and finish the task. ${NO_SELF_ANSWER}`
+        `Check what is still done, restart what you need, pick up your last step and finish the task. ${NO_SELF_ANSWER}`) + told
 }
 
 /** The words that mark a restart resume (system-notice.ts reads them). */
