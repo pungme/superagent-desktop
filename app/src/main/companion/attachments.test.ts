@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mkdtempSync } from 'fs'
+import { mkdtempSync, readdirSync, utimesSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
@@ -25,7 +25,7 @@ vi.mock('electron', () => {
   }
 })
 
-const { keepThumbnails, readThumbnail } = await import('./attachments')
+const { keepThumbnails, readThumbnail, MAX_FILES, PRUNE_SLACK } = await import('./attachments')
 
 describe('message attachments', () => {
   beforeEach(() => {
@@ -63,5 +63,21 @@ describe('message attachments', () => {
     expect(() => keepThumbnails('u-2', [])).not.toThrow()
     keepThumbnails('u-3', [{ mediaType: 'image/png', data: '' }])
     expect(readThumbnail('u-3', 0)).toBeNull()
+  })
+
+  it('lets the folder grow a little past its size, then takes the oldest out in one go', () => {
+    const dir = join(userData, 'attachments')
+    const there = (): string[] => readdirSync(dir)
+    for (let i = there().length; i < MAX_FILES + PRUNE_SLACK - 1; i++) {
+      writeFileSync(join(dir, `old-${i}-0.jpg`), 'x')
+      utimesSync(join(dir, `old-${i}-0.jpg`), 1000 + i, 1000 + i)
+    }
+    keepThumbnails('u-fits', [{ mediaType: 'image/png', data: 'AAAA' }])
+    expect(there()).toHaveLength(MAX_FILES + PRUNE_SLACK)
+    keepThumbnails('u-over', [{ mediaType: 'image/png', data: 'AAAA' }])
+    expect(there()).toHaveLength(MAX_FILES)
+    expect(readThumbnail('u-over', 0)).not.toBeNull()
+    expect(readThumbnail('u-fits', 0)).not.toBeNull()
+    expect(there()).not.toContain('old-10-0.jpg')
   })
 })

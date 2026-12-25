@@ -20,7 +20,13 @@ import { join } from 'path'
 const LONG_EDGE = 600
 const QUALITY = 70
 /** Roughly a year of ordinary use; the oldest go first when it grows past this. */
-const MAX_FILES = 4000
+export const MAX_FILES = 4000
+/**
+ * How far past that it may grow before the oldest go, all at once. Taking one out for each one put in
+ * looked up the age of all 4,000 for every picture an agent sees (1,800 a day): 8 ms on a calm Mac,
+ * 444 ms of main standing still on a busy one (2026-12-25).
+ */
+export const PRUNE_SLACK = 400
 
 function dir(): string {
   const d = join(app.getPath('userData'), 'attachments')
@@ -80,12 +86,12 @@ export function readThumbnail(messageId: string, index: number): StoredImage | n
   }
 }
 
-/** Oldest first, once the folder grows past MAX_FILES. */
+/** Oldest first down to MAX_FILES, once the folder is PRUNE_SLACK past it. */
 function prune(): void {
   try {
     const d = dir()
     const files = readdirSync(d)
-    if (files.length <= MAX_FILES) return
+    if (files.length <= MAX_FILES + PRUNE_SLACK) return
     const withTime = files
       .map((f) => {
         const p = join(d, f)
