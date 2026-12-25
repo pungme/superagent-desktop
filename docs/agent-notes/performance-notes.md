@@ -106,3 +106,19 @@
   run's window never paints: RCPU_VISIBLE shows it nearly transparent, click-through and on top, and tell the page it
   has focus (`app:focus`), or `lib/sight.ts` pauses loops and holds them. `pausedByUs` there now drops animations of
   removed elements (it kept 46,779 detached nodes alive while the window was behind another app).
+- **Work the restarts did again** (2026-12-25, "Performance is still a problem in general"): held orders
+  (`conductor.held:`) were sent again to finished and closed agents after every restart since 18 Dec (one nine
+  times), each a full turn. The window mirrors localStorage into `kv` and writes its copy back at start; the key
+  was not in `shared/kv-owned.ts`. **Any key only main writes must be main-owned there** (all of `conductor.` is
+  now). `held-orders.ts` drops a held row already sent or whose agent is closed. Test in the real app:
+  `e2e/conductor-held-restart.spec.ts` (`E2E_MAIN=<build>/main/index.js` runs another build).
+- **A missing conversation is not retried** (`model-recovery.ts`): "No conversation found" starts a new one
+  once. Before, four agents' CLIs were started every 30 s for 41 hours; that path logs no `start` line. With
+  nothing to answer, a process that dies at every start stops after five tries.
+- **A simulator boot is expensive after it is done**: 22 of its programs ask fseventsd for the whole disk's
+  history (one core and gigabytes of fseventsd after a night of boots). One idle simulator stays on for the next
+  agent for ten minutes (`main/sim-warm.ts`), with 8 GB free, outside the cap of one unless the Mac is busy.
+- **Nothing synchronous over many files in main** (2026-12-25): the junk scan (`disk-sweep-rules.ts`) held it
+  0.5 to 0.9 s every ten minutes; a reply's pictures 0.2 to 0.3 s (now `sips`, a process of its own,
+  `shown-images.ts` `keepShownImageAside`). A chat's last messages live in `shared/tail-cache.ts` (`EventTails`):
+  appended to, not thrown away and read again at each new message.
