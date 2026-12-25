@@ -65,6 +65,9 @@ import { REPLAY_TOUR_EVENT } from './tour/tour-keys'
 import { ComputerPanel } from './components/ComputerPanel'
 import { StartScreen } from './components/StartScreen'
 import { CommandPalette } from './components/CommandPalette'
+import { NewAppSheet } from './components/NewAppSheet'
+import { startUserApps, useUserApps } from './lib/user-apps'
+import './components/user-apps.css'
 import { ArchiveToast } from './components/ArchiveToast'
 import { PdfModal } from './components/PdfModal'
 import { useStore, useOverlayLock, keepChatChanges, keepErrorText, SHOT_TTL_MS, ACCENTS, type Accent } from './state'
@@ -543,6 +546,9 @@ function App(): React.JSX.Element {
   if (homeWs && homeEverOpened) openedWorkspaces.push(homeWs)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  // Apps people made (Apps in the sidebar).
+  const askingApp = useUserApps((s) => s.asking)
+  useEffect(() => startUserApps(), [])
   // Keyboard Shortcuts (⌘/, ?, Help menu): the cheat sheet.
   const [sheetOpen, setSheetOpen] = useState(false)
   useAppShortcuts({
@@ -1271,6 +1277,7 @@ function App(): React.JSX.Element {
       <IntroSplash />
       {intro}
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
+      {askingApp && <NewAppSheet />}
       <ArchiveToast />
       <PdfModal />
       {sheetOpen && <ShortcutSheet onClose={() => setSheetOpen(false)} />}

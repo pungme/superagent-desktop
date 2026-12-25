@@ -20,6 +20,9 @@ import {
   type AgentHit,
   type PaletteConductor
 } from '../../../shared/palette-conductor'
+import { askNewApp, openApp, useUserApps } from '../lib/user-apps'
+import { AppTile } from './AppTile'
+import type { UserApp } from '../../../shared/user-apps'
 import { allSaved, readSaved } from '../lib/saved-prompts'
 import { ProjectIcon, ProjectTile } from './ProjectIcon'
 import { AgentIcon } from './AgentIcon'
@@ -54,6 +57,8 @@ interface PaletteItem {
   /** A project, or a chat's project: shown with that project's icon, the
    *  same one the sidebar shows, so you can tell results apart at a glance. */
   workspace?: Workspace
+  /** An app the person made: shown with its own tile. */
+  app?: UserApp
   /** This lands you in a conversation: put the cursor in its composer, so the
    *  next thing you do is type, not click. */
   thenType?: boolean
@@ -597,6 +602,29 @@ export function CommandPalette({
     [directory, conductorOf, currentWorkspace, wsById, tree]
   )
 
+  // The person's own apps, and the way to a new one.
+  const apps = useUserApps((s) => s.apps)
+  const appChats = useMemo(() => new Set(apps.map((a) => a.chatId)), [apps])
+  const appItems = useMemo<PaletteItem[]>(
+    () => [
+      ...apps.map((a) => ({
+        id: `app.${a.id}`,
+        label: a.name,
+        subtitle: 'App',
+        app: a,
+        run: () => openApp(a.id)
+      })),
+      {
+        id: 'app.new',
+        label: 'New app…',
+        subtitle: 'Say what it should do, and it is built for you',
+        keywords: 'make create build app tool',
+        run: askNewApp
+      }
+    ],
+    [apps]
+  )
+
   const navigateCommands = useMemo<PaletteItem[]>(() => {
     const items: PaletteItem[] = []
     if (currentWorkspace) {
@@ -675,7 +703,9 @@ export function CommandPalette({
     const listed = directory.length <= MAX_CONDUCTORS
     const chatEntries = allChats
       .filter(
-        (c) => !leading.has(c.id) && !(listed && mainChats.has(c.id)) && c.archivedAt == null
+        (c) =>
+          !appChats.has(c.id) &&
+          !leading.has(c.id) && !(listed && mainChats.has(c.id)) && c.archivedAt == null
       )
       .map((c) => {
         // An agent or a Conductor you were just in comes back as itself.
@@ -731,7 +761,8 @@ export function CommandPalette({
     conductorItem,
     needsYou,
     directory,
-    wsById
+    wsById,
+    appChats
   ])
 
   // Prompts set aside with ⌘S, in every chat: picking one opens its chat with
@@ -781,7 +812,7 @@ export function CommandPalette({
       tile: projectTile(w.id)
     }))
     const chatItems = allChats
-      .filter((c) => !c.conductorParentId && !agentByChat.has(c.id) && !mainChats.has(c.id))
+      .filter((c) => !appChats.has(c.id) && !c.conductorParentId && !agentByChat.has(c.id) && !mainChats.has(c.id))
       .map((c) => ({
         id: `chat.${c.id}`,
         label: c.title || 'New chat',
@@ -821,6 +852,7 @@ export function CommandPalette({
         run: () => void openElsewhere(c.workspaceId, c.spaceId, c.id)
       }))
     return [
+      ...appItems,
       ...currentChatCommands,
       ...navigateCommands,
       ...conductorCommands,
@@ -831,6 +863,8 @@ export function CommandPalette({
       ...awayChats
     ]
   }, [
+    appItems,
+    appChats,
     elsewhere,
     parkedById,
     openElsewhere,
@@ -873,6 +907,7 @@ export function CommandPalette({
           title: 'Conductors',
           items: directory.slice(0, MAX_CONDUCTORS).map((c) => conductorItem(c, 'conductors'))
         },
+        { title: 'Apps', items: appItems.slice(-6) },
         { title: 'Saved for later', items: savedItems.slice(0, 5) },
         { title: 'Current chat', items: currentChatCommands },
         { title: 'Navigate', items: navigateCommands }
@@ -938,6 +973,7 @@ export function CommandPalette({
     needsYou,
     recentItems,
     savedItems,
+    appItems,
     currentChatCommands,
     navigateCommands,
     searchableItems,
@@ -1115,6 +1151,7 @@ export function CommandPalette({
                       />
                     ) : (
                       <>
+                        {item.app && <AppTile app={item.app} />}
                         {item.workspace && <PaletteIcon ws={item.workspace} />}
                         <span className="cmdk-item-label">{item.label}</span>
                         {item.subtitle && (

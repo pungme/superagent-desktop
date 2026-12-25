@@ -744,6 +744,8 @@ interface EasyChatProps {
   floating?: boolean
   /** This is a project's Conductor Main: its composer says so and offers quick asks. */
   conductorMain?: boolean
+  /** What the empty message box says instead of "Message Claude…". */
+  hint?: string
   /** Where the chat sits relative to the pane, and how to flip it. */
 }
 
@@ -2656,7 +2658,8 @@ export const EasyChat = memo(function EasyChat({
   focused: focusedProp,
   slotKey,
   floating = false,
-  conductorMain = false
+  conductorMain = false,
+  hint
 }: EasyChatProps): React.JSX.Element {
   // Keys, paste, dictation and commands: the focused chat only (see the prop).
   const focused = focusedProp ?? visible
@@ -9421,7 +9424,9 @@ export const EasyChat = memo(function EasyChat({
             readOnly={!!dictation.partial}
             placeholder={
               ready || suspended || restarting
-                ? narrowComposer || appleChat
+                ? hint
+                  ? hint
+                  : narrowComposer || appleChat
                   ? `Message ${agentName}…`
                   : `Message ${agentName}…  (/ commands · @ files · paste an image)`
                 : 'Starting…'

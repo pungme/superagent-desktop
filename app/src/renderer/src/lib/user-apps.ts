@@ -1,0 +1,92 @@
+import { create } from 'zustand'
+import type { UserApp } from '../../../shared/user-apps'
+import { useStore } from '../state'
+
+/** The person's own apps, as this window knows them (main/user-apps.ts keeps them). */
+interface Apps {
+  apps: UserApp[]
+  /** "What should your app do?" is open. */
+  asking: boolean
+  /** Apps whose conversation is folded away, by app id: used as a tool, not worked on. */
+  solo: Record<string, boolean>
+  /** Apps whose page stopped by itself. */
+  gone: Record<string, boolean>
+  /** Something to say in an app's bar for a moment (why Undo did nothing). */
+  note: { id: string; text: string } | null
+}
+const soloKey = (id: string): string => `appSolo:${id}`
+export const useUserApps = create<Apps>(() => ({ apps: [], asking: false, solo: {}, gone: {}, note: null }))
+const set = useUserApps.setState
+
+function take(apps: UserApp[]): void {
+  const solo: Record<string, boolean> = {}
+  for (const a of apps) solo[a.id] = localStorage.getItem(soloKey(a.id)) === '1'
+  set({ apps, solo })
+}
+
+export const appOfChat = (apps: UserApp[], chatId?: string | null): UserApp | undefined =>
+  chatId ? apps.find((a) => a.chatId === chatId) : undefined
+
+export const askNewApp = (): void => set({ asking: true })
+export const closeNewApp = (): void => set({ asking: false })
+
+/** Main shows it: the same way for a click here, ⌘K and an agent's tool. */
+export const openApp = (id: string): void => void window.cove.userApps.open(id)
+
+export function setAppSolo(id: string, on: boolean): void {
+  if (on) localStorage.setItem(soloKey(id), '1')
+  else localStorage.removeItem(soloKey(id))
+  set((s) => ({ solo: { ...s.solo, [id]: on } }))
+}
+export function appBack(id: string): void {
+  set((s) => ({ gone: { ...s.gone, [id]: false } }))
+}
+
+let noteTimer: ReturnType<typeof setTimeout> | undefined
+export function sayInApp(id: string, text: string): void {
+  clearTimeout(noteTimer)
+  set({ note: { id, text } })
+  noteTimer = setTimeout(() => set({ note: null }), 5000)
+}
+
+export async function undoApp(id: string): Promise<void> {
+  const r = await window.cove.userApps.undo(id)
+  sayInApp(id, r.ok ? 'Last change undone' : r.why)
+}
+
+export async function deleteApp(app: UserApp): Promise<void> {
+  if (!(await window.cove.userApps.delete(app.id))) return
+  localStorage.removeItem(soloKey(app.id))
+  await useStore.getState().refreshChats()
+  const home = await window.cove.desktopChatHome?.()
+  const s = useStore.getState()
+  // It was on screen: back to the project behind it, not an archived chat with no app.
+  if (home && s.overlay === 'chats' && s.activeChatId[home.workspaceId] === app.chatId) s.setOverlay(null)
+}
+
+/** Once, when the window starts. Returns the way to stop. */
+export function startUserApps(): () => void {
+  const api = window.cove.userApps
+  void api.list().then(take)
+  const offs = [
+    api.onChanged(take),
+    api.onGone((id) => set((s) => ({ gone: { ...s.gone, [id]: true } }))),
+    api.onOpen(({ chatId }) => {
+      void (async () => {
+        const home = await window.cove.desktopChatHome?.()
+        if (!home) return
+        // Main may have just switched workspace to where the app lives.
+        await useStore.getState().refresh()
+        await useStore.getState().refreshChats()
+        await useStore.getState().loadChats(home.workspaceId)
+        take(await api.list())
+        const sp = useStore.getState().split
+        const at = sp ? sp.tiles.findIndex((t) => t.ws === home.workspaceId && t.chat === chatId) : -1
+        if (at >= 0) return useStore.getState().focusTile(at)
+        useStore.getState().selectChat(home.workspaceId, chatId)
+        window.dispatchEvent(new CustomEvent('cove:open-chats'))
+      })()
+    })
+  ]
+  return () => offs.forEach((off) => off())
+}

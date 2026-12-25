@@ -15,6 +15,8 @@ import electronBin from 'electron'
  */
 const DATA = process.env.COVE_PERF_DATA
 const BUDGET = Number(process.env.PERF_BUDGET_CPU || 2)
+/** Another build for the run without apps (main's, for a before/after). */
+const BEFORE = process.env.PERF_BEFORE_MAIN
 const MS = Number(process.env.PERF_HIDDEN_MS || 60_000)
 
 test('ten installed apps stay inside the idle budget', async () => {
@@ -38,7 +40,7 @@ test('ten installed apps stay inside the idle budget', async () => {
       sql += `insert into user_apps values('${id}','App ${i}','app','blue','none-${i}',null,${i},1);`
     }
     execFileSync('/usr/bin/sqlite3', [join(data, 'cove.db'), sql])
-    const c = spawn(electronBin as unknown as string, ['--use-mock-keychain', '--password-store=basic', join(__dirname, '..', '..', 'out', 'main', 'index.js')], {
+    const c = spawn(electronBin as unknown as string, ['--use-mock-keychain', '--password-store=basic', (!apps && BEFORE) || join(__dirname, '..', '..', 'out', 'main', 'index.js')], {
       env: {
         ...process.env,
         HOME: home,
