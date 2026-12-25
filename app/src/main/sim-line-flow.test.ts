@@ -14,7 +14,7 @@ const w = vi.hoisted(() => ({
   on: true,
   ps: [] as string[],
   owners: null as unknown as SimOwners,
-  released: (_: string): void => undefined,
+  released: (() => undefined) as (udid: string) => void,
   log: [] as string[]
 }))
 vi.mock('electron', () => ({ ipcMain: { handle: () => undefined } }))
