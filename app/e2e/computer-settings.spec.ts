@@ -1,4 +1,4 @@
-import { test, expect, _electron as electron } from '@playwright/test'
+import { test, expect, _electron as electron, type Page } from '@playwright/test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -60,5 +60,47 @@ test('ask-before-each-step and only-the-allowed-apps can be turned on, and stay 
   } finally {
     await app.close()
     for (const d of [data, proj]) rmSync(d, { recursive: true, force: true })
+  }
+})
+
+/**
+ * The switch shows what is true, not what was true when Settings opened: computer use is also
+ * turned off from the menu bar and on by a yes to an agent's first request (computer-use.ts).
+ */
+test('the switch follows computer use being turned on and off outside Settings', async () => {
+  const data = mkdtempSync(join(tmpdir(), 'cove-cuset-data-'))
+  const app = await electron.launch({
+    args: [join(__dirname, '..', 'out', 'main', 'index.js')],
+    env: { ...process.env, COVE_USER_DATA: data, COVE_E2E_DOT: '1', NODE_ENV: 'production' }
+  })
+  try {
+    // The menu-bar panel is a second window.
+    const main = (): Page | undefined => app.windows().find((p) => /index\.html$/.test(p.url()))
+    await expect.poll(() => !!main(), { timeout: 20_000 }).toBe(true)
+    const page = main()!
+    await page.waitForLoadState('domcontentloaded')
+    await page.evaluate(() => {
+      localStorage.setItem('cove.onboarded', '1')
+      localStorage.setItem('cove.connectionsOffered', '1')
+    })
+    await page.reload()
+    await page.waitForSelector('.sidebar', { timeout: 20_000 })
+    const status = await page.evaluate(() => window.cove.setComputerUse(true))
+    test.skip(!status.enabled, 'computer use is a Mac feature')
+
+    await page.click('.sidebar-settings[title="Settings"]')
+    const box = page
+      .locator('.settings-row', { hasText: 'Let Superagent Control use this Mac' })
+      .locator('input[type="checkbox"]')
+    await expect(box).toBeChecked()
+    // Past the page's own way of asking, as the menu bar's item is: main changes, the page is told.
+    await page.evaluate(async () => void (await window.cove.setComputerUse(false)))
+    await expect(box).not.toBeChecked()
+    expect((await page.evaluate(() => window.cove.computerStatus())).enabled).toBe(false)
+    await page.evaluate(async () => void (await window.cove.setComputerUse(true)))
+    await expect(box).toBeChecked()
+  } finally {
+    await app.close()
+    rmSync(data, { recursive: true, force: true })
   }
 })

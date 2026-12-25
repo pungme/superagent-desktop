@@ -1955,7 +1955,10 @@ export function Settings({
     helper: true
   })
   useEffect(() => {
-    void window.cove.computerStatus?.().then(setComputer)
+    const read = (): void => void window.cove.computerStatus?.().then(setComputer)
+    read()
+    // Also changed from the menu bar and by a yes to an agent: the switch shows what is true.
+    return window.cove.onComputerChanged?.(read)
   }, [])
   // The permissions are granted in another app; notice when they have been.
   useEffect(() => {

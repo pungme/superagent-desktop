@@ -1629,6 +1629,8 @@ export interface CoveApi {
   // --- Computer use (main/computer-use.ts) ---------------------------------
   computerStatus: () => Promise<ComputerStatus>
   setComputerUse: (on: boolean) => Promise<ComputerStatus>
+  /** Turned on or off anywhere: Settings, the menu bar, a yes to an agent's first request. */
+  onComputerChanged: (cb: () => void) => () => void
   /** Pick an app to keep computer use out of, or let one back in. */
   computerDenyPick: () => Promise<ComputerStatus>
   computerUndeny: (id: string) => Promise<ComputerStatus>
@@ -2984,6 +2986,7 @@ const cove: CoveApi = {
   onRemoteChanged: (cb) => subscribe('remote:changed', (s) => cb(s as RemoteControlStatus)),
   computerStatus: () => ipcRenderer.invoke('computer:status'),
   setComputerUse: (on) => ipcRenderer.invoke('computer:set-enabled', on),
+  onComputerChanged: (cb) => subscribe('computer:changed', () => cb()),
   computerDenyPick: () => ipcRenderer.invoke('computer:deny-pick'),
   computerUndeny: (id) => ipcRenderer.invoke('computer:undeny', id),
   setComputerRing: (on) => ipcRenderer.invoke('computer:set-ring', on),
