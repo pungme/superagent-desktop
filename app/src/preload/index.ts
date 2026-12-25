@@ -1,3 +1,4 @@
+import type { UserApp } from '../shared/user-apps'
 import type { CutWhy, EndStep } from '../shared/queued-interrupt'
 import type { LoginMeta, LoginInput } from '../shared/logins'
 import type { KeyAnswer, KeyAnswerResult, KeyAskView, KeyMeta } from '../shared/keys'
@@ -485,6 +486,26 @@ export interface CoveApi {
   onLinkOpenPane: (cb: (url: string) => void) => () => void
   /** Main asks every mounted pane to re-push its bounds (e.g. after the user returns). */
   onBrowserResync: (cb: () => void) => () => void
+  /** The person's own apps (main/user-apps.ts). */
+  userApps: {
+    list: () => Promise<UserApp[]>
+    make: (brief: string) => Promise<{ id: string; chatId: string; error?: string } | null>
+    open: (id: string) => Promise<{ chatId: string } | null>
+    rename: (id: string, name: string) => Promise<UserApp | null>
+    undo: (id: string) => Promise<{ ok: true } | { ok: false; why: string }>
+    /** Asks first; true when it went to the Trash. */
+    delete: (id: string) => Promise<boolean>
+    reload: (id: string) => void
+    /** Where the app's page is in the window, or null to take it off screen. */
+    place: (
+      id: string,
+      bounds: { x: number; y: number; width: number; height: number } | null
+    ) => void
+    still: (id: string) => Promise<string | null>
+    onChanged: (cb: (apps: UserApp[]) => void) => () => void
+    onOpen: (cb: (p: { id: string; chatId: string }) => void) => () => void
+    onGone: (cb: (id: string) => void) => () => void
+  }
   /** Whether the app window is focused — main's word, the renderer can't tell. */
   onAppFocus: (cb: (focused: boolean) => void) => () => void
   browserDestroy: (id: string) => void
@@ -2410,6 +2431,20 @@ const cove: CoveApi = {
   linkOpenedExternally: () => ipcRenderer.invoke('link:opened-externally'),
   onLinkOpenPane: (cb) => subscribe('link:open-pane', (u) => cb(String(u))),
   onBrowserResync: (cb) => subscribe('browser:resync', () => cb()),
+  userApps: {
+    list: () => ipcRenderer.invoke('user-apps:list'),
+    make: (brief) => ipcRenderer.invoke('user-apps:make', brief),
+    open: (id) => ipcRenderer.invoke('user-apps:open', id),
+    rename: (id, name) => ipcRenderer.invoke('user-apps:rename', id, name),
+    undo: (id) => ipcRenderer.invoke('user-apps:undo', id),
+    delete: (id) => ipcRenderer.invoke('user-apps:delete', id),
+    reload: (id) => ipcRenderer.send('user-apps:reload', id),
+    place: (id, bounds) => ipcRenderer.send('user-apps:place', id, bounds),
+    still: (id) => ipcRenderer.invoke('user-apps:still', id),
+    onChanged: (cb) => subscribe('user-apps:changed', (apps) => cb(apps as UserApp[])),
+    onOpen: (cb) => subscribe('user-apps:open', (p) => cb(p as { id: string; chatId: string })),
+    onGone: (cb) => subscribe('user-apps:gone', (id) => cb(id as string))
+  },
   onAppFocus: (cb) => subscribe('app:focus', (v) => cb(v as boolean)),
   browserZoom: (id, action) => ipcRenderer.invoke('browser:zoom', id, action),
   browserBig: (id) => ipcRenderer.send('browser:big', id),

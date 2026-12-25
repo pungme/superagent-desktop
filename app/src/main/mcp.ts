@@ -1,4 +1,5 @@
 import { registerAppTools } from './app-tools'
+import { registerUserAppTools } from './user-apps-tools'
 import { noteCreated } from './sim-created'
 import { registerConductorTools, registerWorkerTools } from './conductor-tools'
 import { registerNotifyTool } from './push-intent'
@@ -213,6 +214,13 @@ function buildServer(
   // Not for a routine: nobody is there to have asked for a window to change.
   if (!paneId.endsWith('::routine'))
     registerAppTools(server, {
+      workspaceId: workspaceIdFromPane(paneId),
+      sessionId: chatId ?? paneId,
+      chatId
+    })
+  // The person's own apps (user-apps.ts).
+  if (!paneId.endsWith('::routine'))
+    registerUserAppTools(server, {
       workspaceId: workspaceIdFromPane(paneId),
       sessionId: chatId ?? paneId,
       chatId

@@ -217,6 +217,7 @@ const INLINE_IMAGE_PROMPT =
   'naming the path. Keep the PDF inside the project folder so the phone can fetch it.'
 
 const APP_PROMPT =
+  'When the person asks for an app, a tracker, a dashboard or another small tool of their own, make it with apps_create (it lives in the sidebar under Apps); the apps_* tools list, open, change and undo them. ' +
   'You can drive Superagent itself with the app_* tools, so the user can ask for things rather than click for ' +
   'them. "Go to the wepush chat about e2e testing", "open that project", "what is running?", "start a chat in ' +
   'the portal to fix the header", "tell the api chat to rerun the tests", "stop it", "rename this", "open ' +
@@ -512,6 +513,12 @@ export function setConductorProbe(fn: (chatId?: string) => string): void {
   conductorProbe = fn
 }
 
+/** The agent of an app's own conversation gets that app's rules (user-apps.ts), set there. */
+let userAppProbe: (chatId?: string) => string = () => ''
+export function setUserAppProbe(fn: (chatId?: string) => string): void {
+  userAppProbe = fn
+}
+
 export interface PromptContext {
   /** The conversation this briefing is for: a project's Main (Conductor) chat gets its job and the session list. */
   chatId?: string
@@ -546,6 +553,7 @@ export const MAC_ONLY_NOTE =
   'This computer is not a Mac. Apple Mail, the iOS Simulator and computer use (seeing the screen, the mouse and keyboard) are Mac-only in Superagent and are not available here: if the user asks for one, say so plainly in one line and offer what you can do instead. Do not try to reach them through the shell.'
 
 export function buildAppendedPrompt(ctx: PromptContext): string {
+  const userApp = userAppProbe(ctx.chatId)
   return [
     conductorProbe(ctx.chatId),
     ctx.provider === 'codex'
@@ -585,7 +593,8 @@ export function buildAppendedPrompt(ctx: PromptContext): string {
       : '',
     // The desktop chat has no project, no board and no repository — it has a
     // computer, and a different set of tools for driving it.
-    ctx.workspaceId === DESKTOP_WORKSPACE_ID ? DESKTOP_PROMPT : ''
+    ctx.workspaceId === DESKTOP_WORKSPACE_ID && !userApp ? DESKTOP_PROMPT : '',
+    userApp
   ]
     .filter(Boolean)
     .join(' ')

@@ -1,0 +1,296 @@
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { randomBytes } from 'node:crypto'
+import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import {
+  APPS_CHANGED,
+  cleanAppName,
+  isAppId,
+  nameFromWords,
+  toAppColor,
+  toAppIcon,
+  type UserApp
+} from '../shared/user-apps'
+import { appPaths, keepVersion, listSource, undoSteps, undoVersion, type AppPaths } from './user-app-files'
+import {
+  appStill,
+  appsWindowFocused,
+  closeAppsOf,
+  flushAllAppData,
+  forgetApp,
+  placeApp,
+  reloadApp,
+  setUserAppsRoot
+} from './user-app-view'
+import {
+  addAppRow,
+  allAppRows,
+  appRow,
+  appRowByChat,
+  appRowsIn,
+  dropAppRow,
+  setAppRow,
+  type AppRow
+} from './user-apps-store'
+import {
+  activeSpaceId,
+  archiveChats,
+  createChat,
+  ensureDesktopWorkspace,
+  getChat,
+  getDb,
+  kvSet,
+  revealSpaceOfApp,
+  setChatCwd,
+  setChatTitle,
+  spacesChanged
+} from './store'
+import { broadcastToWindows } from './util'
+import { setUserAppProbe } from './prompts'
+import { isGenerating, logBus } from './companion/log'
+
+/**
+ * Apps people make in Superagent: a folder of plain files its own conversation writes, opened in a
+ * locked view (user-app-view.ts). The list is `user_apps` in cove.db; the files are in
+ * `<userData>/apps/<id>` (user-app-files.ts). The window and the agent's tools both come here.
+ */
+const root = (): string => join(app.getPath('userData'), 'apps')
+const pathsOf = (id: string): AppPaths => appPaths(root(), id)
+
+function full(a: AppRow): UserApp {
+  const p = pathsOf(a.id)
+  return { ...a, undo: undoSteps(p), empty: !existsSync(join(p.files, 'index.html')) }
+}
+export const listUserApps = (): UserApp[] => appRowsIn(getDb(), activeSpaceId()).map(full)
+export const everyUserApp = (): UserApp[] => allAppRows(getDb()).map(full)
+export function userApp(id: string): UserApp | undefined {
+  const a = isAppId(id) ? appRow(getDb(), id) : undefined
+  return a ? full(a) : undefined
+}
+export function userAppOfChat(chatId: string | null | undefined): UserApp | undefined {
+  const a = chatId ? appRowByChat(getDb(), chatId) : undefined
+  return a ? full(a) : undefined
+}
+export function tellApps(): void {
+  broadcastToWindows(APPS_CHANGED, listUserApps())
+}
+
+/** A new, empty app with its own conversation. Nothing runs yet. */
+export function createUserApp(o: { name: string; icon?: string; color?: string }): UserApp {
+  let id = ''
+  do id = randomBytes(6).toString('hex')
+  while (appRow(getDb(), id))
+  const p = pathsOf(id)
+  mkdirSync(p.files, { recursive: true })
+  const name = cleanAppName(o.name) || 'New app'
+  const chatId = createChat(ensureDesktopWorkspace().workspaceId, p.files)
+  setChatTitle(chatId, name)
+  // Its name is the app's: never renamed from what is said in it.
+  kvSet(`agentTitle.by:${chatId}`, 'person')
+  addAppRow(getDb(), {
+    id,
+    name,
+    icon: toAppIcon(o.icon),
+    color: toAppColor(o.color),
+    chatId,
+    spaceId: activeSpaceId(),
+    createdAt: Date.now()
+  })
+  broadcastToWindows('projects:changed', {})
+  tellApps()
+  return userApp(id)!
+}
+
+/** The app's conversation; a new one when it was deleted or archived from under it. */
+function chatOf(a: AppRow): string {
+  const chat = getChat(a.chatId)
+  if (chat) {
+    if (chat.archivedAt != null) archiveChats([chat.id], false)
+    return chat.id
+  }
+  const chatId = createChat(ensureDesktopWorkspace().workspaceId, pathsOf(a.id).files)
+  setChatTitle(chatId, a.name)
+  kvSet(`agentTitle.by:${chatId}`, 'person')
+  setAppRow(getDb(), a.id, { chatId })
+  broadcastToWindows('projects:changed', {})
+  tellApps()
+  return chatId
+}
+
+/** Show it in the window: its workspace, its page, its conversation. */
+export function openUserApp(id: string): { chatId: string } | null {
+  const a = isAppId(id) ? appRow(getDb(), id) : undefined
+  if (!a) return null
+  if (revealSpaceOfApp(a.spaceId)) spacesChanged()
+  mkdirSync(pathsOf(id).files, { recursive: true })
+  const chatId = chatOf(a)
+  broadcastToWindows('user-apps:open', { id, chatId })
+  return { chatId }
+}
+
+/** "What should your app do?" answered, or an agent's `apps_create`: made, shown, and its agent on it. */
+export async function makeUserApp(o: {
+  brief: string
+  name?: string
+  icon?: string
+  color?: string
+}): Promise<{ app: UserApp; error?: string }> {
+  const made = createUserApp({ ...o, name: o.name || nameFromWords(o.brief) })
+  openUserApp(made.id)
+  const { askFromDot } = await import('./companion/rpc')
+  const sent = await askFromDot(made.chatId, o.brief)
+  return sent.ok ? { app: made } : { app: made, error: sent.error }
+}
+
+export function changeUserApp(
+  id: string,
+  o: { name?: string; icon?: string; color?: string }
+): UserApp | null {
+  const a = userApp(id)
+  if (!a) return null
+  const name = o.name === undefined ? a.name : cleanAppName(o.name) || a.name
+  setAppRow(getDb(), id, {
+    name,
+    ...(o.icon ? { icon: toAppIcon(o.icon) } : {}),
+    ...(o.color ? { color: toAppColor(o.color) } : {})
+  })
+  if (name !== a.name && getChat(a.chatId)) {
+    setChatTitle(a.chatId, name)
+    broadcastToWindows('projects:changed', {})
+  }
+  tellApps()
+  return userApp(id) ?? null
+}
+
+/** Put the version before the last change back. Not while its agent is in the middle of one. */
+export function undoUserApp(id: string, ownTurn = false): { ok: true } | { ok: false; why: string } {
+  const a = userApp(id)
+  if (!a) return { ok: false, why: 'That app is gone.' }
+  if (!ownTurn && isGenerating(a.chatId)) return { ok: false, why: 'It is being changed right now. Undo when it is done.' }
+  if (!undoVersion(pathsOf(id))) return { ok: false, why: 'There is nothing to undo.' }
+  reloadApp(id)
+  tellApps()
+  return { ok: true }
+}
+
+/** To the Trash, with what it kept, under its own name so it can be found there. */
+export async function deleteUserApp(id: string): Promise<{ ok: true } | { ok: false; why: string }> {
+  const a = isAppId(id) ? appRow(getDb(), id) : undefined
+  if (!a) return { ok: false, why: 'That app is gone.' }
+  const { findSessionByChat, stopAgent } = await import('./agent')
+  const s = findSessionByChat(a.chatId)
+  if (s) stopAgent(s.id, 'its app was deleted')
+  // Its last changes are written before the folder moves.
+  flushAllAppData()
+  forgetApp(id)
+  const from = pathsOf(id).dir
+  if (existsSync(from)) {
+    const safe = a.name.replace(/[/\\:.]/g, ' ').replace(/\s+/g, ' ').trim() || 'App'
+    const named = join(root(), `${safe} (Superagent app ${id})`)
+    try {
+      writeFileSync(
+        join(from, 'app.json'),
+        JSON.stringify({ name: a.name, icon: a.icon, color: a.color, createdAt: a.createdAt }, null, 2)
+      )
+      renameSync(from, named)
+      await shell.trashItem(named)
+    } catch (e) {
+      if (existsSync(named) && !existsSync(from)) renameSync(named, from)
+      console.error('[user-apps] could not move to the Trash', id, e)
+      return { ok: false, why: 'It could not be moved to the Trash, so nothing was deleted.' }
+    }
+  }
+  dropAppRow(getDb(), id)
+  if (getChat(a.chatId)) {
+    // The conversation is kept, archived; its folder is gone, so it works from the Chats folder.
+    setChatCwd(a.chatId, null)
+    archiveChats([a.chatId], true)
+  }
+  broadcastToWindows('projects:changed', {})
+  tellApps()
+  return { ok: true }
+}
+
+async function askAndDelete(win: BrowserWindow | null, id: string): Promise<boolean> {
+  const a = userApp(id)
+  if (!a) return false
+  const o: Electron.MessageBoxOptions = {
+    type: 'question',
+    message: `Move “${a.name}” to the Trash?`,
+    detail: 'The app goes with everything you entered in it. Its chat moves to Archived.',
+    buttons: ['Move to Trash', 'Cancel'],
+    defaultId: 0,
+    cancelId: 1
+  }
+  const { response } = win ? await dialog.showMessageBox(win, o) : await dialog.showMessageBox(o)
+  if (response !== 0) return false
+  const r = await deleteUserApp(id)
+  if (!r.ok) dialog.showErrorBox('Not deleted', r.why)
+  return r.ok
+}
+
+/** What an app's agent is told, beside the usual briefing. Every other chat gets nothing. */
+export function userAppPrompt(chatId?: string): string {
+  const a = userAppOfChat(chatId)
+  if (!a) return ''
+  const { files } = pathsOf(a.id)
+  return [
+    `THIS CONVERSATION BUILDS ONE APP: "${a.name}" (id ${a.id}), a small personal tool shown beside this chat and in the sidebar under Apps.`,
+    `Your working folder is the app: ${files}. Superagent shows index.html from it and reloads it as you save. Write it now, without asking what to build first; make sensible choices and say them in one line.`,
+    'Plain HTML, CSS and JavaScript only: one index.html, more files beside it when it helps. No npm, no build step, no server, no browser_navigate and no open_file to show it: it is already on screen.',
+    'It has NO network and no other powers: no CDN, web font, remote picture, API, link that opens, download, alert(), confirm(), prompt(), iframe or worker works. Draw icons as inline SVG, use the system font, write confirmations in the page. If what the person wants needs the internet, mail or a schedule, say plainly that apps cannot do that yet and build the part that works.',
+    "Keep the person's entries with superagent.data: get(key, fallback), set(key, value), remove(key), keys(). It answers at once, holds JSON values (5 MB in all) and survives restarts, changes and Undo. localStorage is kept too; IndexedDB and cookies are not. A change to the app must still read what an earlier version saved: never rename or reshape stored keys without reading the old ones. Never put made-up entries in the person's data; start empty with a clear first step, unless they gave you data.",
+    'To start from a file the person gave you, copy what is needed into this folder (a .json or .js file) and read it with fetch or a script tag.',
+    'Look: calm, native, works at 400 to 1200 px wide, in light and dark (prefers-color-scheme with color-scheme: light dark), labelled controls, usable by keyboard.',
+    'Before you say it is ready call apps_check: it returns a picture and any errors from a copy of the data, and can run a small script in the page to try a button. Fix what it shows. On the first build also call apps_change with a short name (1 to 3 words), an icon and a colour that fit.',
+    'Tell the person in one or two short lines what it does or what changed; they can see it. "Undo last change" in its toolbar goes back one of your turns; apps_undo does the same when they ask.'
+  ].join(' ')
+}
+
+export function registerUserApps(): void {
+  setUserAppsRoot(root())
+  setUserAppProbe(userAppPrompt)
+  const winOf = (e: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent): BrowserWindow | null =>
+    BrowserWindow.fromWebContents(e.sender)
+
+  ipcMain.handle('user-apps:list', () => listUserApps())
+  ipcMain.handle('user-apps:make', async (_e, brief: unknown) => {
+    const text = String(brief ?? '').trim().slice(0, 20_000)
+    if (!text) return null
+    const r = await makeUserApp({ brief: text })
+    return { id: r.app.id, chatId: r.app.chatId, error: r.error }
+  })
+  ipcMain.handle('user-apps:open', (_e, id: string) => openUserApp(String(id)))
+  ipcMain.handle('user-apps:rename', (_e, id: string, name: string) =>
+    changeUserApp(String(id), { name: String(name) })
+  )
+  ipcMain.handle('user-apps:undo', (_e, id: string) => undoUserApp(String(id)))
+  ipcMain.handle('user-apps:delete', (e, id: string) => askAndDelete(winOf(e), String(id)))
+  ipcMain.on('user-apps:reload', (_e, id: string) => reloadApp(String(id)))
+  ipcMain.on('user-apps:place', (e, id: string, bounds: Electron.Rectangle | null) => {
+    const win = winOf(e)
+    if (!win || !isAppId(id) || !appRow(getDb(), id)) return
+    const ok =
+      bounds && [bounds.x, bounds.y, bounds.width, bounds.height].every((n) => Number.isFinite(n))
+    void placeApp(win, id, ok ? bounds : null)
+  })
+  ipcMain.handle('user-apps:still', (_e, id: string) => appStill(String(id)))
+
+  // One version per turn of its agent: as it was before, and as it is after.
+  logBus.on('busy', ({ chatId }: { chatId?: string }) => {
+    const a = chatId ? appRowByChat(getDb(), chatId) : undefined
+    if (!a) return
+    try {
+      if (!listSource(pathsOf(a.id).files).over) keepVersion(pathsOf(a.id))
+    } catch (e) {
+      console.error('[user-apps] could not keep a version', a.id, e)
+    }
+    tellApps()
+  })
+  app.on('browser-window-focus', () => appsWindowFocused())
+  app.on('will-quit', () => flushAllAppData())
+  // A window that goes takes its views with it.
+  app.on('browser-window-created', (_e, w) => {
+    w.on('closed', () => closeAppsOf(w))
+  })
+}

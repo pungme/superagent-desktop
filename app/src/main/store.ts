@@ -1,6 +1,7 @@
 import { ensureChatSpaceColumn, VISIBLE_CHATS_WHERE, chatInSpace, elsewhere } from './chat-spaces'
 import { AUTO_FROM_KEY, AUTO_PICK_KEY, isAutoModel, readAutoPick } from '../shared/auto-model'
 import { deskGone } from './terminal-gone'
+import { ensureUserApps } from './user-apps-store'
 import {
   ensureArchiveColumn,
   setChatsArchived,
@@ -484,6 +485,8 @@ export function initStore(): void {
   )
   // Archived chats (chat-archive.ts): kept whole, out of the lists.
   ensureArchiveColumn(db)
+  // Apps made in Superagent (user-apps.ts).
+  ensureUserApps(db)
 
   // E2E test hook: seed a deterministic workspace so tests don't need the native dialog.
   if (process.env.COVE_E2E_PROJECT) {
@@ -845,6 +848,11 @@ export function revealSpaceOf(workspaceId: string): boolean {
   const want = spaceOfWorkspace(workspaceId)
   if (!want || want === activeSpaceId()) return false
   return setActiveSpace(want)
+}
+
+/** Put the workspace an app was made in on screen. True when that changed it. */
+export function revealSpaceOfApp(spaceId: string | null): boolean {
+  return !!spaceId && spaceId !== activeSpaceId() && setActiveSpace(spaceId)
 }
 
 /** Is this project in the Space on screen? (notifications, the Conductor list, counts). */
@@ -1323,7 +1331,7 @@ export function chatIdByCwd(cwd: string): string | null {
 }
 
 /** Give a chat its own copy of the project. Used when a branch is cut for it. */
-export function setChatCwd(chatId: string, cwd: string): void {
+export function setChatCwd(chatId: string, cwd: string | null): void {
   db.prepare('UPDATE chats SET cwd = ? WHERE id = ?').run(cwd, chatId)
 }
 

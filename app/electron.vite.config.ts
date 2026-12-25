@@ -25,10 +25,12 @@ export default defineConfig({
     build: {
       rollupOptions: {
         // index: the app window's bridge. pane: the browser pane's own, tiny
-        // preload (the Firefox identity on Google's sign-in pages).
+        // preload (the Firefox identity on Google's sign-in pages). user-app: all that a
+        // page of an app made here gets (its own data).
         input: {
           index: resolve('src/preload/index.ts'),
-          pane: resolve('src/preload/pane.ts')
+          pane: resolve('src/preload/pane.ts'),
+          'user-app': resolve('src/preload/user-app.ts')
         }
       }
     }

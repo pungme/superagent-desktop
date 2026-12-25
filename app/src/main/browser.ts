@@ -916,7 +916,7 @@ export function scaleToWindowPixels(b: BrowserBounds, zoom: number): BrowserBoun
   }
 }
 
-function toWindowPixels(win: BrowserWindow, b: BrowserBounds): BrowserBounds {
+export function toWindowPixels(win: BrowserWindow, b: BrowserBounds): BrowserBounds {
   return scaleToWindowPixels(b, win.webContents.getZoomFactor())
 }
 

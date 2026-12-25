@@ -218,6 +218,7 @@ import { watchScreenshots } from './screenshots'
 import { signInBus } from './google-signin'
 import { registerFilesIpc } from './files'
 import { registerPdfScheme, handlePdfScheme } from './pdf-scheme'
+import { registerUserApps } from './user-apps'
 
 registerPdfScheme()
 import { registerImageSaveIpc } from './image-save'
@@ -858,6 +859,7 @@ app.whenReady().then(async () => {
   registerAccountsIpc()
   registerConnectorsIpc()
   registerDrafts()
+  registerUserApps()
   void watchScreenshots()
   registerFilesIpc()
   registerChatCopyIpc()
