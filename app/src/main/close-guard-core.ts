@@ -15,7 +15,8 @@ import {
   writeSavedMarker,
   fingerprint
 } from './conductor-cleanup-core'
-import { contentOnMain, mainCheckoutOf, rescueBranch } from './conductor-triage-core'
+import { basesOf, contentOnMain, mainCheckoutOf, rescueBranch } from './conductor-triage-core'
+import { hasOwnCommits } from './own-commits'
 import { unsavedIgnored } from '../shared/conductor-cleanup'
 import { rescueName } from '../shared/conductor-triage'
 import {
@@ -111,7 +112,11 @@ async function gitDir(path: string): Promise<string | null> {
   return isAbsolute(d) ? d : join(path, d)
 }
 
-async function look(path: string): Promise<Look> {
+/**
+ * `reviewer`: commits the copy only stands on (its author's) are not its work (own-commits.ts), so
+ * `merged` then means "no commits of its own are off main".
+ */
+async function look(path: string, reviewer = false): Promise<Look> {
   const top = await git(path, ['rev-parse', '--show-toplevel'])
   if (top.code !== 0 || real(top.out.trim()) !== real(path)) throw new CannotTell('unreadable')
   const gd = await gitDir(path)
@@ -152,7 +157,8 @@ async function look(path: string): Promise<Look> {
     })
   const m = await isMerged(path)
   if (m === null) throw new CannotTell('unreadable')
-  const merged = m || (await contentOnMain(path))
+  const merged =
+    m || (await contentOnMain(path)) || (reviewer && !(await hasOwnCommits(path, await basesOf(path))))
   return { tracked, untracked, ignored, merged }
 }
 
@@ -243,8 +249,11 @@ interface Tally {
  * have in the same form (a copy starts as the project's folder, edits and all: those are the project's,
  * not the agent's), settings files that differ from the project's, and commits not on main. Reads only.
  */
-export async function ownWork(path: string): Promise<{ files: number; unmerged: boolean }> {
-  const l = await look(path)
+export async function ownWork(
+  path: string,
+  reviewer = false
+): Promise<{ files: number; unmerged: boolean }> {
+  const l = await look(path, reviewer)
   const main = await mainCheckoutOf(path)
   const differs = async (rel: string): Promise<boolean> => {
     if (!main) return true
@@ -292,7 +301,9 @@ async function settleMember(
   opts: CloseOptions,
   tally: Tally
 ): Promise<void> {
-  const l = await look(path)
+  // Only for the close, which leaves folder and branch where they are. The clean-up that later removes
+  // the folder (not strict) still keeps every commit off main on a rescue branch, whoever made it.
+  const l = await look(path, !!opts.strict && t.reviewer)
   const prefix = label ? `${label}/` : ''
   const junk: string[] = []
   const keep: string[] = []
@@ -438,7 +449,7 @@ export async function settleForClose(t: CloseTarget, opts: CloseOptions): Promis
     const members = set ? setMembers(cwd) : [{ name: '', path: cwd }]
     if (!members.length) throw new CannotTell('unreadable')
     if (opts.strict) {
-      const kept = await keptWork(members)
+      const kept = await keptWork(members, t.reviewer)
       if (kept) return kept
     }
     for (const m of members) await settleMember(t, m.name, m.path, rescueDir, opts, tally)
@@ -481,11 +492,14 @@ export async function settleForClose(t: CloseTarget, opts: CloseOptions): Promis
 
 
 /** The strict look over all repos of a folder: 'keep' with the words when real work of its own is left. */
-async function keptWork(members: { name: string; path: string }[]): Promise<CloseSettle | null> {
+async function keptWork(
+  members: { name: string; path: string }[],
+  reviewer: boolean
+): Promise<CloseSettle | null> {
   const unsaved: { name: string; n: number }[] = []
   const unmerged: { name: string; n: number }[] = []
   for (const m of members) {
-    const w = await ownWork(m.path)
+    const w = await ownWork(m.path, reviewer)
     if (w.files) unsaved.push({ name: m.name, n: w.files })
     else if (w.unmerged) unmerged.push({ name: m.name, n: 0 })
   }

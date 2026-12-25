@@ -191,3 +191,14 @@ export function closeAnywayConfirm(
     close: 'Close anyway'
   }
 }
+
+/** What Main does when a close is refused and there is nothing for it or the person to decide. */
+export const KEPT_NEXT =
+  'Next: nothing. Superagent looks again by itself and closes it when it can. Do not call this again for it and do not ask the person.'
+
+/** What Main does about a reviewer that holds something it made itself. Never a question for the person. */
+export function reviewerHeldNext(kind: KeptKind, name: string, author?: string): string {
+  return kind === 'unsaved'
+    ? `nothing. ${name} was told to save or discard those files itself, and closes by itself after that. Do not ask the person and do not call this again for it.`
+    : `${name} made commits of its own. Read what they are (conductor_inspect_session) and send it one message: hand them to ${author ?? 'the author'} if they are needed, or take them back with git reset if they were only for testing. It closes by itself after that. Do not ask the person.`
+}

@@ -369,6 +369,64 @@ describe("Main's conductor_close_session", () => {
   })
 })
 
+describe('a finished reviewer that made nothing itself (2026-12-25, 14 refused closes)', { timeout: 30_000 }, () => {
+  const server = new Map<string, (i: unknown) => Promise<{ content: { text: string }[]; isError?: boolean }>>()
+  beforeEach(() => {
+    server.clear()
+    tools.registerConductorTools(
+      { registerTool: (n: string, _d: unknown, fn: never) => void server.set(n, fn) } as never,
+      { chatId: 'main' }
+    )
+    git(h.proj, 'checkout', '-q', '-b', 'authors-branch')
+    writeFileSync(join(h.proj, 'a.txt'), 'the work\n')
+    commit(h.proj, 'the author made this')
+    git(h.proj, 'checkout', '-q', 'main')
+  })
+  const onAuthors = (wt: string): void => void git(wt, 'reset', '-q', '--hard', 'authors-branch')
+  const close = (id: string, extra = {}): Promise<{ content: { text: string }[]; isError?: boolean }> =>
+    server.get('conductor_close_session')!({ chatId: id, ...extra })
+
+  it('closes in the sweep, in the heartbeat tidy and by the tool, with no question for the person', async () => {
+    const [a, b, c] = ['by-sweep', 'by-tidy', 'by-tool'].map((n) => reviewer(n, onAuthors))
+    expect((await close(c, { how: 'merge' })).content[0].text).toMatch(/^Closed/)
+    // `merge` landed nothing: the author's work is not the reviewer's to land.
+    expect(readFileSync(join(h.proj, 'a.txt'), 'utf8')).toBe('a\n')
+    db().prepare("UPDATE chats SET conductorReviewOf = NULL WHERE id = ?").run(a)
+    await tools.tidyProject('w1', { personAsked: false })
+    expect([closed(a), closed(b)]).toEqual([false, true])
+    await tools.autoCloseSweep()
+    expect(closed(a)).toBe(true)
+    expect(h.sent).toEqual([])
+    expect(existsSync(join(h.proj, '.worktrees', 'by-sweep', 'a.txt'))).toBe(true)
+  })
+
+  it('own work: refused with what to do next, never a question, the same reason again', async () => {
+    const id = reviewer('own', (wt) => {
+      onAuthors(wt)
+      ahead(wt)
+    })
+    await tools.autoCloseSweep()
+    for (let i = 0; i < 2; i++) {
+      const out = await close(id, { how: 'keep' })
+      expect(out.isError).toBe(true)
+      expect(out.content[0].text).toMatch(/^Not closed: Not finished: unmerged work .*Next: .*commits of its own/)
+      expect(out.content[0].text).not.toMatch(/ask block|moment ago/)
+    }
+    // Taken back: the next call looks again at once, not after ten minutes.
+    git(join(h.proj, '.worktrees', 'own'), 'reset', '-q', '--hard', 'authors-branch')
+    expect((await close(id)).content[0].text).toMatch(/^Closed/)
+  })
+
+  it('unsaved edits: it is told itself, the person is not asked', async () => {
+    const id = reviewer('own-edits', edits)
+    const out = await close(id)
+    expect(out.content[0].text).toMatch(/was told to save or discard/)
+    await new Promise((r) => setTimeout(r, 50))
+    expect(h.sent.map((s) => s.chatId)).toEqual([id])
+    expect(closed(id)).toBe(false)
+  })
+})
+
 describe("the person's own doors", () => {
   let probeAsked: { title: string; detail: string }[] = []
   beforeEach(() => {

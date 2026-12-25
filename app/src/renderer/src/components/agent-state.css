@@ -334,6 +334,18 @@
 .cd-compact-col.slim .cr-state-t.rv-problems {
   color: var(--review-problems-text);
 }
+/* A failed review a newer one took the place of: finished, neither red nor a pass's green. */
+.cr-dot.rv-replaced,
+.of-tip-step.rv-replaced i {
+  background: var(--text-tertiary);
+}
+.cd-pill.rv-replaced {
+  background: color-mix(in srgb, var(--text-tertiary) 16%, transparent);
+  color: var(--text-secondary);
+}
+.oa-pill.done.rv-replaced {
+  --sc: var(--text-tertiary);
+}
 .cr-outcome b {
   font-weight: 500;
 }

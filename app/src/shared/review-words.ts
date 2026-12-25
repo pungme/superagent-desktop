@@ -12,6 +12,14 @@ import type { ReviewVerdict } from './conductor-review'
 /** `unclear`: a reviewer that is finished, with no verdict kept. */
 export type ReviewOutcome = ReviewVerdict | 'unclear'
 
+/**
+ * A failed review whose place a later one took (2026-12-25, "it all says problem found"): its findings
+ * are no longer the open question, the later review's verdict is. It does not say they were fixed.
+ */
+const REPLACED = /^replaced by a newer review(?: \(.+\))?$/i
+export const replacedWhy = (by: string): string => `replaced by a newer review (${by})`
+export const isReplaced = (why: string | undefined | null): boolean => REPLACED.test((why ?? '').trim())
+
 const WHY: Record<ReviewOutcome, string> = {
   pass: 'review passed',
   'pass-with-notes': 'review passed with notes',
@@ -41,6 +49,7 @@ export function reviewWhy(why: string): string {
 
 /** "Reviewed · problems found", or null when this is not a finished review. */
 export function reviewedLabel(why: string | undefined | null): string | null {
+  if (isReplaced(why)) return `Reviewed · ${(why ?? '').trim()}`
   const o = reviewOutcome(why)
   return o ? LABEL[o] : null
 }

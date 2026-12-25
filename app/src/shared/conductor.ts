@@ -7,7 +7,7 @@
 import { queryWords, wordsScore } from './agent-fuzzy'
 import { WORKING_RULES_PROMPT } from './conductor-capacity'
 import type { ReviewInfo } from './conductor-review'
-import { reviewedLabel, reviewOutcome } from './review-words'
+import { isReplaced, reviewedLabel, reviewOutcome } from './review-words'
 import type { ChoiceSpec } from './ask-block'
 import { askRef } from './ask-link'
 import { READY_CHECK_HOW } from './ready-check'
@@ -874,7 +874,7 @@ export function conductorPrompt(routing: ConductorRouting, opts: { selfAnswer?: 
       'NEVER close a finished agent just because you reported it, even when its work is merged: the person has not seen it ' +
       'yet (2026-12-01: you closed #228 and seven others right after their finish reports and the person asked "why does it close ' +
       'by itself?"). Superagent closes a Done agent by itself once the person has seen its report (or after 24 h) and ' +
-      'conductor_close_session is refused until then; close one yourself only when the person asks ("close it", "clean up"). Do not ask permission to act, and never end a message with "shall I…?" for a ' +
+      'conductor_close_session is refused until then; close one yourself only when the person asks ("close it", "clean up"). A finished reviewer closes by itself too: never ask the person about closing reviewers. Do not ask permission to act, and never end a message with "shall I…?" for a ' +
       'reversible, clearly implied step ("Shall I start it?", "Want me to send that?" are wrong). ' +
       'The only exceptions, where you stop and ask with an ```ask block of choices: the action is ' +
       'destructive or leaves the app (discarding changes, closing a session with unmerged commits, ' +
@@ -1313,7 +1313,7 @@ export function stateLabel(s: Pick<ConductorSession, 'status' | 'state' | 'state
 
 /** A reviewer that finished, whatever it found. */
 export function isReviewed(s: Pick<ConductorSession, 'status' | 'state' | 'stateWhy'>): boolean {
-  return groupOf(s) === 'done' && reviewOutcome(s.stateWhy) !== null
+  return groupOf(s) === 'done' && reviewedLabel(s.stateWhy) !== null
 }
 
 /** A finished review that found problems: its pill and dot are red, not Done's green. */
@@ -1321,8 +1321,9 @@ export function reviewFailed(s: Pick<ConductorSession, 'status' | 'state' | 'sta
   return groupOf(s) === 'done' && reviewOutcome(s.stateWhy) === 'fail'
 }
 
-/** The colour class of its pill or dot: the state's own, plus the red of a review with problems. */
+/** The colour class of its pill or dot: the state's own, plus the red of a review with problems or the grey of a replaced one. */
 export function stateTone(s: Pick<ConductorSession, 'status' | 'state' | 'stateWhy'>): string {
+  if (groupOf(s) === 'done' && isReplaced(s.stateWhy)) return 'done rv-replaced'
   return reviewFailed(s) ? `${groupOf(s)} rv-problems` : groupOf(s)
 }
 
@@ -1338,7 +1339,7 @@ export function stateTip(
   s: Pick<ConductorSession, 'status' | 'state' | 'stateWhy' | 'sentBackTo'>,
   label = stateLabel(s)
 ): string {
-  const why = groupOf(s) === 'done' && reviewOutcome(s.stateWhy) ? sentBackLine(s) : s.stateWhy
+  const why = isReviewed(s) ? sentBackLine(s) : s.stateWhy
   return [label, why].filter(Boolean).join(' — ')
 }
 

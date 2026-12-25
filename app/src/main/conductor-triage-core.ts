@@ -92,7 +92,7 @@ function git(
 // origin/development: work of a project whose main is the prod snapshot is cut from it (wepush).
 const BASES = ['main', 'master', 'origin/main', 'origin/master', 'origin/development']
 
-async function basesOf(path: string): Promise<string[]> {
+export async function basesOf(path: string): Promise<string[]> {
   const out: string[] = []
   const rec = await recordedBase(path)
   for (const b of [...(rec ? [rec] : []), ...BASES]) {

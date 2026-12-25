@@ -3,6 +3,8 @@ import { handsOverFindings, reviewOutcome, reviewWhy } from './review-words'
 import { agentStatus, judgeReviewer } from './conductor-state'
 import {
   groupOf,
+  isReviewed,
+  reviewFailed,
   sentBackLine,
   stateLabel,
   stateLabelShort,
@@ -84,4 +86,14 @@ describe('a message that hands the findings to the author (real ones)', () => {
     ['Re-review #369 failed, mainly because the branch no longer merges', 358],
     ['Merge into main failed, try again', 245]
   ])('not: %s', (text, n) => expect(handsOverFindings(text, n)).toBe(false))
+})
+
+describe('a failed review a newer one took the place of', () => {
+  const s = { status: 'idle' as const, state: 'done' as const, stateWhy: 'replaced by a newer review (#281)' }
+  it('is neither red nor said to be fixed', () => {
+    expect(stateLabel(s)).toBe('Reviewed · replaced by a newer review (#281)')
+    expect(reviewFailed(s)).toBe(false)
+    expect(isReviewed(s)).toBe(true)
+    expect(stateTone(s)).toBe('done rv-replaced')
+  })
 })

@@ -191,8 +191,11 @@ import {
   STOPPED_EARLY,
   receiptVerdicts,
   collapseReceipts,
+  foldRefusals,
+  refusalReason,
   receiptBrief,
   type ReceiptMerge,
+  type RefusalFold,
   routingTool,
   type ReceiptOutcome,
   type ReceiptVerdict
@@ -367,6 +370,8 @@ interface ToolCall {
   redirected?: boolean
   /** What its receipt shows; worked out per transcript in toRows, never stored. */
   verdict?: ReceiptVerdict
+  /** The refused closes of its turn it speaks for (foldRefusals); worked out in toRows, never stored. */
+  refusals?: RefusalFold
   /** A worker's agent_status call (shared/agent-status.ts): never a row, its ask is a question. */
   agentStatus?: AgentStatusCall
 }
@@ -1536,7 +1541,8 @@ function MoveMenu({
 function mergedReceipt(
   t: ToolCall,
   verdict: ToolCall['verdict'],
-  merge: ReceiptMerge | undefined
+  merge: ReceiptMerge | undefined,
+  refusals?: RefusalFold
 ): ToolCall {
   const pics = t.route ? withRouteImages(t.route) : undefined
   const route = pics
@@ -1547,7 +1553,8 @@ function mergedReceipt(
     verdict,
     route,
     ...(merge?.ref ? { ref: { ...t.ref, ...merge.ref } } : {}),
-    ...(merge?.queued === false ? { queued: false } : {})
+    ...(merge?.queued === false ? { queued: false } : {}),
+    refusals
   }
 }
 
@@ -1612,10 +1619,22 @@ const NOT_DONE: Record<string, string> = {
 
 function FailedReceipt({ tool: t }: { tool: ToolCall }): React.JSX.Element {
   const ref = t.ref ?? {}
+  const many = t.refusals
+  if (many)
+    return (
+      <span className="easy-receipt failed folded" title={many.detail} data-testid="receipt-refusals">
+        <span className="easy-receipt-head">
+          <span className="easy-receipt-word">Not closed</span>
+          <span className="easy-receipt-title">{many.names.join(', ')}</span>
+        </span>
+        {many.why && <ReceiptPreview text={many.why} />}
+      </span>
+    )
   const what = ref.title || (ref.ticket != null ? `#${ref.ticket}` : '')
-  const why = plainWhy(t.why)
+  const said = plainWhy(t.why)
+  const why = routingTool(t.name) === 'conductor_close_session' ? refusalReason(said) : said
   // Whether it went out is not known then: "Not sent" would claim it.
-  const word = why === STOPPED_EARLY ? 'Stopped' : (NOT_DONE[routingTool(t.name) ?? ''] ?? 'Not done')
+  const word = said === STOPPED_EARLY ? 'Stopped' : (NOT_DONE[routingTool(t.name) ?? ''] ?? 'Not done')
   return (
     <span className="easy-receipt failed" title={why || t.detail} data-testid="receipt-failed">
       <span className="easy-receipt-head">
@@ -1891,7 +1910,9 @@ function toRows(items: Item[]): Row[] {
     if (it.kind === 'msg' && it.msg.role === 'user' && !it.msg.system) turn++
     return it.kind === 'tool' ? [{ ...it.tool, turn }] : []
   })
-  const { verdicts, merges } = collapseReceipts(steps, receiptVerdicts(steps))
+  const collapsed = collapseReceipts(steps, receiptVerdicts(steps))
+  const { merges } = collapsed
+  const { verdicts, folds } = foldRefusals(steps, collapsed.verdicts)
   const runTarget = (): Row | undefined => {
     let i = rows.length - 1
     while (i >= 0 && rows[i].kind === 'thinking') i--
@@ -1924,7 +1945,7 @@ function toRows(items: Item[]): Row[] {
           ? {
               kind: 'tool',
               tool: verdicts.has(it.tool.id)
-                ? mergedReceipt(it.tool, verdicts.get(it.tool.id), merges.get(it.tool.id))
+                ? mergedReceipt(it.tool, verdicts.get(it.tool.id), merges.get(it.tool.id), folds.get(it.tool.id))
                 : it.tool
             }
           : it.kind === 'diff'

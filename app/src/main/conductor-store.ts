@@ -536,17 +536,30 @@ export function setReviewOf(db: Db, chatId: string, target: string | null): void
   db.prepare('UPDATE chats SET conductorReviewOf = ? WHERE id = ?').run(target, chatId)
 }
 
-/**
- * Whether the Conductor handed a reviewer's findings to the author after its failed verdict: read from
- * what is already kept (the reviewer's reply and the messages the author got, with their times).
- */
-export function findingsSentTo(db: Db, reviewer: string, author: string, ticket: number | null): boolean {
+/** When a reviewer first (or last) gave a failed verdict; null when it gave none. */
+export function failedVerdictAt(db: Db, reviewer: string, which: 'first' | 'last' = 'first'): number | null {
   const said = db
     .prepare(
       "SELECT ts, data FROM chat_events WHERE chatId = ? AND kind = 'assistant' AND data LIKE '%VERDICT%' ORDER BY seq"
     )
     .all(reviewer) as { ts: number; data: string }[]
-  const at = said.find((r) => parseVerdict(eventText(r.data))?.verdict === 'fail')?.ts
+  if (which === 'last') said.reverse()
+  return said.find((r) => parseVerdict(eventText(r.data))?.verdict === 'fail')?.ts ?? null
+}
+
+/** When a chat's first message was kept; null when it has none. */
+export function firstEventAt(db: Db, chatId: string): number | null {
+  const r = db.prepare('SELECT ts FROM chat_events WHERE chatId = ? ORDER BY seq LIMIT 1').get(chatId) as
+    { ts: number } | undefined
+  return r?.ts ?? null
+}
+
+/**
+ * Whether the Conductor handed a reviewer's findings to the author after its failed verdict: read from
+ * what is already kept (the reviewer's reply and the messages the author got, with their times).
+ */
+export function findingsSentTo(db: Db, reviewer: string, author: string, ticket: number | null): boolean {
+  const at = failedVerdictAt(db, reviewer)
   if (at == null) return false
   const got = db
     .prepare(
