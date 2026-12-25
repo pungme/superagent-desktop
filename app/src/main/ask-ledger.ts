@@ -179,8 +179,13 @@ export function createAskLedger(deps: LedgerDeps): {
     const named = ref?.ticket ?? leadTicket(req.spec)
     const pool = named != null ? workers.filter((w) => w.ticket === named) : workers
     const sources: SourceAsk[] = []
+    // An agent closed before this copy was written cannot be its source (mayBeSource says no to each
+    // of its asks), so its messages are not read: that was 300 of every closed agent's, ~400 ms at the
+    // first question looked at after a start.
+    const gone = (w: Worker): boolean =>
+      !ref && req.at != null && w.closedAt != null && w.closedAt < req.at - RELAY_SLACK_MS
     for (const w of pool)
-      for (const a of deps.asksIn(w.chatId))
+      for (const a of gone(w) ? [] : deps.asksIn(w.chatId))
         if (mayBeSource(a, w, req.at, !!ref))
           sources.push({
             chatId: w.chatId,
