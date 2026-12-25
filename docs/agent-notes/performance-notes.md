@@ -103,6 +103,14 @@
   `list-fade.test.ts` fails on any `scroll()` / `view()` timeline, `e2e/conductor-list-fade-real.spec.ts` checks both
   fades on real data. Measured (`e2e/perf/renderer-cpu-perf.spec.ts`, `-g timelines`, PERF=1 RCPU_AB=1 RCPU_VISIBLE=1,
   COVE_PERF_DATA): after 60 Conductor switches the window 49 % → 6-18 %, a forced frame 0.71 → 0.08-0.24 ms. A quiet
-  run's window never paints: RCPU_VISIBLE shows it nearly transparent, click-through and on top, and tell the page it
+  run's window never paints: RCPU_VISIBLE shows it fully transparent, click-through and on top, and tell the page it
   has focus (`app:focus`), or `lib/sight.ts` pauses loops and holds them. `pausedByUs` there now drops animations of
   removed elements (it kept 46,779 detached nodes alive while the window was behind another app).
+- **A test's window is never on the person's screen, however faint** (2026-12-25, "theres a weird ghosting here?": a
+  sharp, very pale second message box and another project's ask card over supercut's Conductor). Not the app: a perf
+  spec's window, really shown so it draws, on top of everything at `setOpacity(0.02)` with a data copy's opencrew in it
+  (the ghost darkened the picture by at most 5 of 255, and ran past the edge of the chat). `main/quiet.ts` now makes any window
+  a quiet run shows fully transparent and click-through whatever the spec asks for; at 0 it still counts as on screen
+  and draws. Moving it off screen does not work: macOS keeps 83 points of it. Tests `e2e/quiet-window-unseen.spec.ts`;
+  `e2e/switch-leaves-nothing-real.spec.ts` (COVE_PERF_DATA) checks the app itself leaves nothing of the last chat with
+  animations frozen and the Mac loaded. A build from before this still shows its window as the spec asks: use 0.
