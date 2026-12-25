@@ -150,3 +150,6 @@
   and the guard looks in the next frame, before it is drawn. The agent-to-agent pause was `files:thumbnail`: every
   picture in the replies decoded and encoded twice in main; `main/thumbnail.ts` has `sips` do it (three at a time;
   nativeImage only as fallback). `e2e/perf/click-perf.spec.ts` with PERF_CLICK_PROFILE shows who forces a layout.
+- **The opened agent's chat is moved by hand during the slide** (`SessionInspector.tsx` `useDock`): the store hears only
+  the end. The half-second check compares with where the desk is drawn too, not only with the store: with no frames
+  during the slide (window behind another app) it stayed 28 px beside its card. Test `e2e/dock-frames-stop.spec.ts`.
