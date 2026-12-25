@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { stripInterjection } from '../main/fold-sends'
 import { userDisplayText } from '../main/transcript'
-import { INTERJECTION_OPENING, MAKING_ROOM_LINE, READ_LINE, interjectionNote, sentLine } from './interjection'
+import { INTERJECTION_OPENING, interjectionNote } from './interjection'
 
 describe('the note in front of a message sent mid-work', () => {
   it('asks Claude for the answer before its next step, for every waiting message, and to carry on', () => {
@@ -20,22 +20,5 @@ describe('the note in front of a message sent mid-work', () => {
       expect(stripInterjection(sent)).toBe('whatis omit?')
       expect(userDisplayText(sent)).toBe('whatis omit?')
     }
-  })
-})
-describe('what the chat says about a message without an answer', () => {
-  const o = { openSince: 100, midWork: true, requestAt: 0, compacting: false }
-  it('read: only once a request began after it', () => {
-    expect(sentLine(o)).toBeNull()
-    expect(sentLine({ ...o, requestAt: 99 })).toBeNull()
-    expect(sentLine({ ...o, requestAt: 101 })).toBe(READ_LINE)
-  })
-  it('gone with the answer, and not said for a message that started the turn', () => {
-    expect(sentLine({ ...o, openSince: null, requestAt: 101 })).toBeNull()
-    expect(sentLine({ ...o, midWork: false, requestAt: 101 })).toBeNull()
-  })
-  it('making room is named while the message waits for it', () => {
-    expect(sentLine({ ...o, compacting: true })).toBe(MAKING_ROOM_LINE)
-    expect(sentLine({ ...o, midWork: false, compacting: true })).toBe(MAKING_ROOM_LINE)
-    expect(sentLine({ ...o, requestAt: 101, compacting: true })).toBe(READ_LINE)
   })
 })

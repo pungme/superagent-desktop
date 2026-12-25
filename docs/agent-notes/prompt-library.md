@@ -29,4 +29,10 @@ Prompts kept to use again in every project. Not Save for later (`saved-prompts.t
   looked at once (`codeLine`, its first 400 characters), so 200,000 characters on one line cost milliseconds.
 - Tests: `shared/prompt-library.test.ts`, `main/prompt-library.test.ts`, `e2e/prompt-library.spec.ts` (whole flow and a
   restart), `e2e/prompt-library-target.spec.ts` (split view, opened agent, reopened form, undo, busy box, Browser first), real data `e2e/prompt-library-real.spec.ts` (COVE_PERF_DATA, PLIB_SHOTS, PLIB_PROJECT).
-- Not built: phone and iPad, agent tools for it.
+- **The phone link** (`companion/library-rpc.ts`, `promptLibrary: 1` in the welcome; methods in `WireMachine.promptLibrary`):
+  a phone names a prompt by id only, so it reaches no other row. Its list carries the first 4,000 characters of each, 300 kB
+  in all and 1,000 prompts; `prompts.get` has the whole. An edit says which version it started from (`base`): a newer one
+  here is handed back as `conflict`, never overwritten. Undo brings back what this Mac kept in memory, so a restart ends it.
+  A change is told as `{t:'prompts', rev}`, only to phones whose hello caps include `prompts`. Answers carry no `rev` for a
+  phone to adopt: another change may be inside it. Tests: `companion/library-rpc.test.ts`, `companion/e2e.test.ts`.
+- Not built: agent tools for it.

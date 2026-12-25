@@ -1028,6 +1028,7 @@ export interface CoveApi {
     about?: { why?: CutWhy; step?: string }
   ) => Promise<{ stopped: boolean; took: boolean }>
   /** Move the running step to the background, so what waits is read now. False: it cannot move. */
+  agentPhase: (chatId: string) => Promise<import('../shared/turn-phase').PhaseInfo | null>
   agentBackgroundStep: (id: string, toolUseId: string, why: CutWhy) => Promise<boolean>
   /** End only the step, never the background work (`background`: what the window sees of it). See EndStep. */
   agentEndStep: (id: string, about: { why: CutWhy; step?: string; tool?: string; background?: number }) => Promise<EndStep>
@@ -2261,7 +2262,9 @@ export interface CoveApi {
     /** Answers a question the agent asked: sent on its own, never folded into a burst. */
     standalone?: boolean,
     /** Re-delivering an already-logged prompt (limit switch, retry): no duplicate user event. */
-    silent?: boolean
+    silent?: boolean,
+    /** The message's id in the window, so what is said about it later names it. */
+    msgId?: string
   ) => void
   /** Thumbnail for one picture on one message, for messages whose bytes are not local. */
   chatImage: (
@@ -2567,6 +2570,7 @@ const cove: CoveApi = {
   agentHardInterrupt: (id, takingOver, message, about) =>
     ipcRenderer.invoke('agent:hard-interrupt', id, takingOver, message, about),
   agentEndStep: (id, about) => ipcRenderer.invoke('agent:end-step', id, about),
+  agentPhase: (chatId) => ipcRenderer.invoke('agent:phase', chatId),
   agentBackgroundStep: (id, toolUseId, why) => ipcRenderer.invoke('agent:background-step', id, toolUseId, why),
   onBrowserActivity: (cb) => subscribe('browser:activity', (id) => cb(id as string)),
   onBrowserRequestOpen: (cb) => subscribe('browser:request-open', (id) => cb(id as string)),
@@ -3249,8 +3253,8 @@ const cove: CoveApi = {
   agentStopStep: (id, stepSince) => ipcRenderer.invoke('agent:stop-step', id, stepSince),
   agentSuggestTitle: (cwd, excerpt, provider) =>
     ipcRenderer.invoke('agent:suggestTitle', cwd, excerpt, provider),
-  agentSend: (id, text, images, replyTo, standalone, silent) =>
-    ipcRenderer.send('agent:send', id, text, images, replyTo, standalone, silent),
+  agentSend: (id, text, images, replyTo, standalone, silent, msgId) =>
+    ipcRenderer.send('agent:send', id, text, images, replyTo, standalone, silent, msgId),
   chatImage: (messageId, index) => ipcRenderer.invoke('chat:image', messageId, index),
   agentInterrupt: (id) => ipcRenderer.send('agent:interrupt', id),
   agentStop: (id, why) => ipcRenderer.send('agent:stop', id, why),

@@ -5735,7 +5735,19 @@ export async function manifestForFresh(info: ConductorInfo): Promise<string> {
 }
 
 /** A readable digest of the end of a worker's conversation. */
-function digest(chatId: string, turns: number): string {
+/** Its agents, one line each, for a quick reply (shared/quick-reply.ts). */
+export function agentsNow(mainChatId: string): string {
+  const c = conductorOfMain(getDb(), mainChatId)
+  if (!c) return ''
+  const rows = listSessions(getDb(), c.workspaceId)
+  if (!rows.length) return 'It has no agents.'
+  return `Its agents: ${rows
+    .slice(0, 25)
+    .map((r) => `#${r.ticket ?? '?'} ${r.title.slice(0, 50)} (${r.saved ? r.saved.state : 'no state yet'})`)
+    .join('; ')}`
+}
+
+export function digest(chatId: string, turns: number): string {
   const tail = tailChatEvents(chatId, Math.max(20, turns * 12))
   // Its ask blocks carry the hidden reference Main copies into a relay (shared/ask-link.ts).
   let ticket: number | null = null

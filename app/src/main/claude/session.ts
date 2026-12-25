@@ -156,6 +156,8 @@ interface CliSays {
 }
 /** The CLI answers a control request at once, also inside a step; an older one never does. */
 const CONTROL_WAIT_MS = 3000
+/** A side question is a model request of its own, and a compaction holds it back. */
+const SIDE_WAIT_MS = 30_000
 
 /**
  * The Claude Code backend: a long-lived `claude` reading stream-json on stdin.
@@ -173,7 +175,7 @@ function claudeBackend(
     return true
   }
   /** The CLI's answer to a control request, or null: not written, or silence. */
-  const ask = (request: Record<string, unknown>): Promise<Parameters<NonNullable<ReturnType<ControlReplies['get']>>>[0] | null> => {
+  const ask = (request: Record<string, unknown>, waitMs = CONTROL_WAIT_MS): Promise<Parameters<NonNullable<ReturnType<ControlReplies['get']>>>[0] | null> => {
     const request_id = randomUUID()
     return new Promise((resolve) => {
       const done = (r: Parameters<typeof resolve>[0]): void => {
@@ -181,7 +183,7 @@ function claudeBackend(
         replies.delete(request_id)
         resolve(r)
       }
-      const timer = setTimeout(() => done(null), CONTROL_WAIT_MS)
+      const timer = setTimeout(() => done(null), waitMs)
       replies.set(request_id, done)
       if (!write({ type: 'control_request', request_id, request })) done(null)
     })
@@ -201,7 +203,7 @@ function claudeBackend(
     get writable() {
       return proc.stdin.writable
     },
-    send(text, images) {
+    send(text, images, _paths, uuid) {
       const content = [
         ...images.map((im) => ({
           type: 'image',
@@ -210,7 +212,7 @@ function claudeBackend(
         ...(text ? [{ type: 'text', text }] : [])
       ]
       // The uuid lets `endStep` take back what the CLI has not read yet.
-      return write({ type: 'user', uuid: randomUUID(), message: { role: 'user', content } })
+      return write({ type: 'user', uuid: uuid ?? randomUUID(), message: { role: 'user', content } })
     },
     interrupt() {
       write({
@@ -231,6 +233,16 @@ function claudeBackend(
     async backgroundStep(toolUseId) {
       const r = await ask({ subtype: 'background_tasks', tool_use_id: toolUseId })
       return r?.subtype === 'success' && r.response?.backgrounded !== false
+    },
+    async takeBack(uuid) {
+      const r = await ask({ subtype: 'cancel_async_message', message_uuid: uuid })
+      return r?.subtype === 'success' && r.response?.cancelled === true
+    },
+    // `synthetic`: the CLI's own words for "no answer", not the model's.
+    async sideQuestion(question, history) {
+      const r = await ask({ subtype: 'side_question', question, history }, SIDE_WAIT_MS)
+      const said = r?.subtype === 'success' && r.response?.synthetic !== true ? r.response?.response : null
+      return typeof said === 'string' && said.trim() ? said : null
     },
     async endStep() {
       if (!says.spares || !says.capabilities.includes('interrupt_cancel_queued_v1')) return false
@@ -511,11 +523,27 @@ export function titleOneShotClaude(
 
 
 /**
+ * One answer from a fresh model that has only what the prompt holds, as fast as the CLI can: no MCP servers,
+ * hooks, settings or tools to load (1.9 s against 2.0-5.4 s with them, at load 35, 2026-12-25).
+ */
+export function askLeanClaude(prompt: string, account: Record<string, string> = {}, timeoutMs = 25_000): Promise<string | null> {
+  const args = ['--strict-mcp-config', '--setting-sources', '', '--tools', '', '--no-session-persistence', '--system-prompt', 'You answer short questions from the text you are given.']
+  const model = process.env.COVE_E2E_CLAUDE_BIN && !process.env.COVE_QUICK_MODEL ? undefined : 'sonnet'
+  return askOneShotClaude('', prompt, model, timeoutMs, { args, env: withAccountEnv(process.env, account) })
+}
+
+/**
  * A read-only side question (the Conductor's "btw"): one throwaway `claude -p` with every tool off, the
  * whole prompt on stdin, the full text answer back (null on a failure or after `timeoutMs`). It never
  * touches the agent it asks about: the context is only text the caller put in the prompt.
  */
-export function askOneShotClaude(cwd: string, prompt: string, model?: string, timeoutMs = 45_000): Promise<string | null> {
+export function askOneShotClaude(
+  cwd: string,
+  prompt: string,
+  model?: string,
+  timeoutMs = 45_000,
+  lean?: { args: string[]; env: NodeJS.ProcessEnv }
+): Promise<string | null> {
   return new Promise((resolve) => {
     const proc = spawn(
       findClaude(),
@@ -526,10 +554,9 @@ export function askOneShotClaude(cwd: string, prompt: string, model?: string, ti
         'text',
         '--max-turns',
         '1',
-        '--disallowedTools',
-        ...['Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'Task']
+        ...(lean?.args ?? ['--disallowedTools', 'Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'Task'])
       ],
-      { cwd: cwd || os.homedir(), env: process.env, shell: false }
+      { cwd: cwd || os.homedir(), env: lean?.env ?? process.env, shell: false }
     )
     proc.stdin.on('error', () => {})
     proc.stdin.end(prompt)

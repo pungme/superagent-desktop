@@ -14,6 +14,7 @@ import { isSystemNotice } from '../../shared/system-notice'
 import { handCard, todayAsk as todayAsk_ } from '../today'
 import { duplicateChat } from '../chat-duplicate'
 import { discoverSkills } from '../skills'
+import { libraryRpc } from './library-rpc'
 import { addSavedPrompt, listSaved, removeSavedPrompt } from '../saved-prompts'
 import { z } from 'zod'
 import {
@@ -964,6 +965,15 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         if (!p.success) return fail('bad-params', p.error.message)
         return { ok: true, result: removeSavedPrompt(p.data.chatId, p.data.id) }
       }
+      // The prompt library: the same list as the Mac's, and nothing but the list.
+      case 'prompts.list':
+      case 'prompts.get':
+      case 'prompts.save':
+      case 'prompts.remove':
+      case 'prompts.restore':
+      case 'prompts.used':
+      case 'prompts.examples':
+        return libraryRpc(method, params)
       // Settings → Skills on the phone: what the Mac's agent can run.
       case 'skills.list': {
         const p = skillsList.safeParse(params ?? {})

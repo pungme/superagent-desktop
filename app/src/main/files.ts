@@ -39,7 +39,7 @@ import {
   replyImageTargets,
   setShownImagesRoot
 } from './shown-images'
-import { ThumbCache } from './thumb-cache'
+import { pictureThumbnail, tinyThumbnail, type Thumbnail } from './thumbnail'
 import { coalesce } from './coalesce'
 
 export const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.heic'])
@@ -1408,13 +1408,6 @@ export function phoneFilePath(
 /** `git worktree list` for the window: one run per project at a time (coalesce.ts). */
 const worktreesShared = coalesce(listWorktrees)
 
-/** Pictures already made for the window (files:thumbnail). */
-const thumbs = new ThumbCache()
-/** How often the window's pictures came from memory: read by the perf specs. */
-export function thumbStats(): { hits: number; misses: number; entries: number; bytes: number } {
-  return { hits: thumbs.hits, misses: thumbs.misses, entries: thumbs.size, bytes: thumbs.usedBytes }
-}
-
 export function registerFilesIpc(): void {
   setBackgroundCountProbe(countBackgroundTasks)
   setShownImagesRoot(app.getPath('userData'))
@@ -1491,19 +1484,7 @@ export function registerFilesIpc(): void {
    * file:// image at all — main reads it instead, and downscales it here so a
    * desk full of screenshots costs a few KB rather than a few MB.
    */
-  ipcMain.handle('files:thumb', (_e, path: string): string | null => {
-    try {
-      if (statSync(path).size > 40 * 1024 * 1024) return null
-      const img = nativeImage.createFromPath(path)
-      if (img.isEmpty()) return null
-      const { width, height } = img.getSize()
-      const side = 128
-      const small = width >= height ? img.resize({ width: side }) : img.resize({ height: side })
-      return small.toDataURL()
-    } catch {
-      return null
-    }
-  })
+  ipcMain.handle('files:thumb', (_e, path: string) => tinyThumbnail(path))
 
   ipcMain.handle('files:openExternal', (_e, path: string) => shell.openPath(path))
   // What a chip beside a chat shows. A chat's copy of a folder of repos is not
@@ -1531,55 +1512,12 @@ export function registerFilesIpc(): void {
    */
   ipcMain.handle(
     'files:thumbnail',
-    (
-      _e,
-      given: string,
-      opts?: { base?: string; width?: number }
-    ): { mediaType: string; data: string } | { missing: true } | null => {
+    async (_e, given: string, opts?: { base?: string; width?: number }): Promise<Thumbnail> => {
       try {
         const path = localImagePath(given, opts?.base)
         if (!path || !IMAGE_EXTS.has(extname(path).toLowerCase())) return null
         const max = Math.min(Math.max(opts?.width ?? 900, 200), 2400)
-        let stat: ReturnType<typeof statSync> | null = null
-        try {
-          stat = statSync(path)
-        } catch {
-          // Gone (often /tmp, emptied on restart): show the copy kept when it was shown.
-        }
-        // A picture the agent made is small; anything huge is not worth
-        // decoding on the main process to show at 900px.
-        if (stat && stat.size > 40_000_000) return null
-        const kept = stat ? null : keptShownImage(path)
-        // Neither the file nor a copy: say so, so the chat can tell the person
-        // the picture is gone instead of showing a chip that looks like a link.
-        if (!stat && !kept) return { missing: true }
-        // The same file at the same width gives the same picture: made once (thumb-cache.ts).
-        const key = ThumbCache.key(path, stat?.mtimeMs ?? 'kept', stat?.size ?? 0, max)
-        const cached = thumbs.get(key)
-        if (cached) return cached
-        const quality = max > 900 ? 82 : 72
-        // A copy made from the file as it is now is already at most KEPT_WIDTH wide: decoding it
-        // instead of a full Retina PNG is a fraction of the work, and at that width it is the answer.
-        const fresh = stat && max <= KEPT_WIDTH ? freshKeptShownImage(path, stat.mtimeMs) : null
-        if (fresh && max === KEPT_WIDTH) {
-          // Exactly what this request would make: the file scaled to KEPT_WIDTH at quality 82.
-          const out = { mediaType: 'image/jpeg', data: readFileSync(fresh).toString('base64') }
-          thumbs.set(key, out)
-          return out
-        }
-        const img = nativeImage.createFromPath(fresh ?? kept ?? path)
-        if (img.isEmpty()) return null
-        const { width } = img.getSize()
-        if (stat && !fresh) {
-          const mtime = stat.mtimeMs
-          keepShownImage(path, mtime, () =>
-            (width > KEPT_WIDTH ? img.resize({ width: KEPT_WIDTH }) : img).toJPEG(82)
-          )
-        }
-        const shown = width > max ? img.resize({ width: max }) : img
-        const out = { mediaType: 'image/jpeg', data: shown.toJPEG(quality).toString('base64') }
-        thumbs.set(key, out)
-        return out
+        return await pictureThumbnail(path, max)
       } catch {
         return null
       }
