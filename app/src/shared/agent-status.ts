@@ -193,7 +193,8 @@ export interface EventRow {
 
 /** The status call a stored `tool` event carries, or null. */
 export function statusOfRow(r: Pick<EventRow, 'kind' | 'data'>): AgentStatusCall | null {
-  if (r.kind !== 'tool') return null
+  // Most tool rows carry none: not parsed to find that out.
+  if (r.kind !== 'tool' || !r.data.includes('"agentStatus"')) return null
   try {
     const d = JSON.parse(r.data) as { name?: string; agentStatus?: unknown }
     return isStatusTool(d.name) ? parseStatusCall(d.agentStatus) : null
