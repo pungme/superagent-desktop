@@ -254,7 +254,7 @@ test('window renderer CPU and memory: agents streaming for a long run', async ()
         w.setSize(1440, 900)
         w.webContents.setBackgroundThrottling(false)
         if (visible) {
-          w.setOpacity(0.02)
+          w.setOpacity(0)
           w.setIgnoreMouseEvents(true)
           w.setAlwaysOnTop(true, 'floating')
           // quiet.ts turns BrowserWindow's show off; the base class's still works.
@@ -468,7 +468,7 @@ test('scroll-driven timelines: window CPU with and without them', async () => {
         w.setSize(1440, 900)
         w.webContents.setBackgroundThrottling(false)
         if (visible) {
-          w.setOpacity(0.02)
+          w.setOpacity(0)
           w.setIgnoreMouseEvents(true)
           w.setAlwaysOnTop(true, 'floating')
           BaseWindow.prototype.showInactive.call(w)
