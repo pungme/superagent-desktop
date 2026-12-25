@@ -115,9 +115,11 @@
 - **A missing conversation is not retried** (`model-recovery.ts`): "No conversation found" starts a new one
   once. Before, four agents' CLIs were started every 30 s for 41 hours; that path logs no `start` line. With
   nothing to answer, a process that dies at every start stops after five tries.
-- **A simulator boot is expensive after it is done**: 22 of its programs ask fseventsd for the whole disk's
-  history (one core and gigabytes of fseventsd after a night of boots). One idle simulator stays on for the next
-  agent for ten minutes (`main/sim-warm.ts`), with 8 GB free, outside the cap of one unless the Mac is busy.
+- **Simulator boots** (2026-12-25): each boot makes 22 of its programs ask fseventsd for the whole disk's
+  history. On the old fseventsd (10 days up, 7 to 11 GB, a full core) that added load for minutes; on a fresh
+  one five boots cost 2 to 16 % for a minute and no memory, so boots alone do not explain the 11 GB. One idle
+  simulator stays on for the next agent for ten minutes (`main/sim-warm.ts`), with 8 GB free, outside the cap of
+  one unless the Mac is busy: 108 boots in four days of real calls would have been 69.
 - **Nothing synchronous over many files in main** (2026-12-25): the junk scan (`disk-sweep-rules.ts`) held it
   0.5 to 0.9 s every ten minutes; a reply's pictures 0.2 to 0.3 s (now `sips`, a process of its own,
   `shown-images.ts` `keepShownImageAside`). A chat's last messages live in `shared/tail-cache.ts` (`EventTails`):

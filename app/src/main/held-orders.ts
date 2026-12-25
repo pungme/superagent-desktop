@@ -11,9 +11,9 @@ export function heldIsStale(
   chatId: string,
   held: { since?: number; task?: string }
 ): boolean {
-  const chat = db.prepare('SELECT conductorClosedAt AS closed FROM chats WHERE id = ?').get(chatId) as
-    | { closed: number | null }
-    | undefined
+  const chat = db
+    .prepare('SELECT conductorClosedAt AS closed FROM chats WHERE id = ?')
+    .get(chatId) as { closed: number | null } | undefined
   const task = held.task?.trim()
   if (!chat || chat.closed != null || !task) return true
   const sent = db

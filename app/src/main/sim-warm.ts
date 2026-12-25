@@ -1,10 +1,9 @@
 /**
  * One simulator stays on for the next agent.
  *
- * Every boot of a simulator makes some 22 of its programs ask macOS's file service (fseventsd) for the
- * history of the whole disk; on 2026-12-24 a night of boots left it at a full CPU core and 11 GB. Agents
- * turned theirs off when they finished (123 of 128 shutdowns in two days) and in 92 of those the next agent
- * booted one within ten minutes. So a finished agent's simulator is let go but left on: "warm". The next
+ * Every boot is minutes of heavy work for the Mac, and makes some 22 programs ask macOS's file service for the
+ * history of the whole disk. Agents turned theirs off when they finished (123 of 128 shutdowns in two days),
+ * and after 92 of the 128 another agent wanted one within ten minutes. So a finished agent's simulator is let go but left on: "warm". The next
  * agent that wants one gets it as it is, and nobody wanting it for SIM_WARM_MS turns it off.
  *
  * Kept on disk (`sim.warm`): after a restart it is still known as ours, and never taken for the person's own
