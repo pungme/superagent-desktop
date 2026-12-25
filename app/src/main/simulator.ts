@@ -23,6 +23,7 @@ import { EventEmitter } from 'events'
 import { SimOwners, type OwnerStore } from './sim-owners'
 import { starting } from './sim-gate'
 import { simulatorsToShutDown } from '../shared/sim-cleanup'
+import { forgetWarm, warmSimulator } from './sim-warm'
 
 const run = promisify(execFile)
 
@@ -1419,9 +1420,12 @@ export function shutDownSimulatorsOnQuit(): void {
   // real app's list of who owns which simulator, and on its quit shut down the simulators live
   // agents were using (2026-12-01: every quit of a real-data spec took the running agents' devices).
   if (process.env.COVE_USER_DATA && process.env.COVE_E2E_SIM_IDLE !== '1') return
+  // The one left on for the next agent (sim-warm.ts) has no owner any more, and no next agent now.
+  const warm = warmSimulator()?.udid
   const udids = simulatorsToShutDown(
     simOwners.entries().map(([udid]) => udid),
-    simByChat.values()
+    simByChat.values(),
+    warm ? [warm] : []
   )
   if (!udids.length || process.platform !== 'darwin') return
   try {
@@ -1436,6 +1440,7 @@ export function shutDownSimulatorsOnQuit(): void {
       { detached: true, stdio: 'ignore' }
     )
     child.unref()
+    forgetWarm()
   } catch {
     // nothing to be done on the way out
   }

@@ -49,6 +49,14 @@ const quietEnd = (event: Record<string, unknown>): Record<string, unknown> => ({
   interrupted: true
 })
 
+/** The CLI has no such conversation (its history file is gone): resuming it can never work. */
+export function isMissingConversation(reason: unknown): boolean {
+  return typeof reason === 'string' && /no conversation found/i.test(reason)
+}
+
+/** Failed starts in a row with nothing to answer, after which the process stays down. */
+const IDLE_RETRIES = 5
+
 export type SessionStarter = (
   opts: AgentStartOptions,
   ctx: SessionContext,
@@ -262,6 +270,21 @@ export function startWithModelRecovery(
       waitForNetwork()
       return true
     }
+    // Resumed again it fails the same way: four agents were started every 30 s for 41 hours (2026-12-23).
+    // The request goes to a new conversation instead, once, and the chat says its history was lost.
+    if (resume && !producedOutput && isMissingConversation(reason)) {
+      resume = undefined
+      host.resumeLost()
+      generation++
+      const old = backend
+      backend = undefined
+      old?.kill()
+      if (!pending.length) return false
+      queueMicrotask(relaunch)
+      return true
+    }
+    // Nobody waits for an answer: do not keep starting a process that dies each time.
+    if (!pending.length && attempts >= IDLE_RETRIES) return false
     const badModel = isModelFailure(reason)
     repairModel ||= badModel
     const delay =

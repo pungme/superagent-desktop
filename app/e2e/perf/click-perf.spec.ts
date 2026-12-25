@@ -434,7 +434,9 @@ test('click latency on a real store: Conductor, agents, chats, panes', async () 
     await page.waitForTimeout(Number(process.env.PERF_SETTLE_MS || 10_000))
     // A plain chat of another project (for "project → Conductor") and one of this project.
     const otherChat = plainRows.filter({ hasNotText: '§' }).first()
-    const cardOpen = (id: string): Locator => page.locator(`${panel}[data-chat="${id}"] .cr-open`)
+    const cardOpen = (id: string): Locator =>
+      // An agent may have a second card that is hidden: the one that shows.
+      page.locator(`${panel}[data-chat="${id}"] .cr-open:visible`).first()
     const agents = info.agents.filter((a) => a.id)
     const toolbar = (label: string): Locator =>
       page.locator(

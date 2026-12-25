@@ -97,6 +97,8 @@ export function WorkspaceView({
     if (!dockId) return
     const on = (e: Event): void => {
       const t = e.target as Element | null
+      // ⌘K and the prompt library lie over the window: using them is not a click outside the agent.
+      if (t?.closest?.('.cmdk-backdrop')) return
       setDockFocused(!!t?.closest?.(`[data-desk="${CSS.escape(dockId)}"]`))
     }
     document.addEventListener('pointerdown', on, true)

@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3'
-import { execFile } from 'child_process'
+import { execGit } from './git-read'
 import {
   appendFileSync,
   existsSync,
@@ -133,11 +133,10 @@ const GIT_TIMEOUT = 20_000
 function git(cwd: string, args: string[]): Promise<{ code: number | null; out: string }> {
   return new Promise((res) =>
     trackChild(
-      execFile(
+      execGit(
         'git',
         ['-C', cwd, ...args],
         {
-          encoding: 'utf8',
           timeout: GIT_TIMEOUT,
           maxBuffer: 8 * 1024 * 1024,
           // Reading only: `git status` must not rewrite the index of a folder that is not ours.

@@ -16,6 +16,7 @@ function setup(provider: 'claude' | 'codex' | 'antigravity') {
   const events: Record<string, unknown>[] = []
   let proxy!: AgentBackend
   const exit = vi.fn()
+  const resumeLost = vi.fn()
   const start: SessionStarter = (opts, _ctx, host) => {
     const backend: AgentBackend = {
       send: vi.fn(() => true),
@@ -38,12 +39,12 @@ function setup(provider: 'claude' | 'codex' | 'antigravity') {
       event: (e) => events.push(e),
       exit,
       stderr: vi.fn(),
-      resumeLost: vi.fn(),
+      resumeLost,
       limit: vi.fn()
     }
   )
   running.push(proxy)
-  return { launches, events, proxy, exit }
+  return { launches, events, proxy, exit, resumeLost }
 }
 const fail = {
   type: 'result',
@@ -395,5 +396,51 @@ describe.each(['claude', 'codex', 'antigravity'] as const)('%s interrupted by us
     expect(r.proxy.send('late', [], [])).toBe(false)
     await vi.advanceTimersByTimeAsync(60_000)
     expect(r.launches).toHaveLength(1)
+  })
+})
+
+describe('a process that can never start again', () => {
+  const gone = {
+    type: 'result',
+    is_error: true,
+    subtype: 'error_during_execution',
+    errors: ['No conversation found with session ID: original']
+  }
+  it('a missing conversation: the request goes to a new one, once, and the chat is told', async () => {
+    const r = setup('claude')
+    r.proxy.send('Fix these', [], [])
+    r.launches[0].host.event(gone)
+    r.launches[0].host.exit(1, 'No conversation found with session ID: original')
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    expect(r.launches).toHaveLength(2)
+    expect(r.launches[1].opts.resumeSessionId).toBeUndefined()
+    expect(r.launches[1].backend.send).toHaveBeenCalledExactlyOnceWith('Fix these', [], [])
+    expect(r.resumeLost).toHaveBeenCalledTimes(1)
+    expect(r.events).toEqual([])
+  })
+  it('with nothing to answer it is not started again, until a message comes', async () => {
+    const r = setup('claude')
+    r.launches[0].host.exit(1, 'No conversation found with session ID: original')
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    expect(r.launches).toHaveLength(1)
+    expect(r.exit).toHaveBeenCalledTimes(1)
+  })
+  it('one that dies at every start with nothing to answer stops after a few tries', async () => {
+    const r = setup('claude')
+    for (let i = 0; i < 20; i++) {
+      r.launches.at(-1)!.host.exit(1, 'crashed')
+      await vi.advanceTimersByTimeAsync(31_000)
+    }
+    expect(r.launches).toHaveLength(6)
+    expect(r.exit).toHaveBeenCalledTimes(1)
+  })
+  it('while someone waits for the answer it keeps trying', async () => {
+    const r = setup('claude')
+    r.proxy.send('Work', [], [])
+    for (let i = 0; i < 12; i++) {
+      r.launches.at(-1)!.host.exit(1, 'crashed')
+      await vi.advanceTimersByTimeAsync(31_000)
+    }
+    expect(r.launches).toHaveLength(13)
   })
 })

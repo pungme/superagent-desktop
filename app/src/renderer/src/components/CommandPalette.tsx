@@ -21,6 +21,8 @@ import {
   type PaletteConductor
 } from '../../../shared/palette-conductor'
 import { allSaved, readSaved } from '../lib/saved-prompts'
+import { LIBRARY_KEYS, openPromptLibrary, insertFromLibrary, useLibrary } from '../lib/prompt-library'
+import { searchLibrary } from '../../../shared/prompt-library'
 import { ProjectIcon, ProjectTile } from './ProjectIcon'
 import { AgentIcon } from './AgentIcon'
 import { AgentRef, refColumn } from './AgentRef'
@@ -57,6 +59,8 @@ interface PaletteItem {
   /** This lands you in a conversation: put the cursor in its composer, so the
    *  next thing you do is type, not click. */
   thenType?: boolean
+  /** What ↩ does, when it is not "Open". */
+  verb?: string
   run: () => void
   /** ⌘↩ on a chat: open it in a window beside the one on screen (split view). */
   beside?: () => void
@@ -645,6 +649,20 @@ export function CommandPalette({
         run: () =>
           window.dispatchEvent(new CustomEvent('cove:new-chat', { detail: { incognito: true } }))
       },
+      {
+        id: 'nav.prompts',
+        label: 'Prompt library',
+        shortcut: LIBRARY_KEYS,
+        keywords: 'prompts templates snippets reuse insert saved',
+        run: () => openPromptLibrary()
+      },
+      {
+        id: 'cmd.save-prompt',
+        label: 'Save message to the prompt library',
+        subtitle: 'Keeps what is in the message box, to use it again',
+        keywords: 'new add prompt template keep',
+        run: () => openPromptLibrary({ save: 'box' })
+      },
       { id: 'nav.skills', label: 'Skills', run: () => dispatch('cove:open-skills') },
       { id: 'nav.routines', label: 'Routines', run: () => dispatch('cove:open-routines') },
       { id: 'nav.computer', label: 'Computer', run: () => dispatch('cove:open-computer') },
@@ -768,6 +786,23 @@ export function CommandPalette({
     })
   }, [open, allChats, wsById, openChat])
 
+  // The prompt library (every project): found by name or words, picking one puts it in the message
+  // box. Listed only for a search; the library itself is one row under Navigate.
+  const library = useLibrary(open)
+  const promptItems = useCallback(
+    (q: string): PaletteItem[] =>
+      searchLibrary(library, q)
+        .slice(0, 5)
+        .map((p) => ({
+          id: `prompt.${p.id}`,
+          label: p.name,
+          subtitle: 'Prompt',
+          verb: 'Insert',
+          run: () => insertFromLibrary(p)
+        })),
+    [library]
+  )
+
   // Everything else, for search — a project or chat you haven't touched recently
   // still has to be reachable by typing its name. Agents and Conductors have their own sections.
   const searchableItems = useMemo<PaletteItem[]>(() => {
@@ -889,7 +924,8 @@ export function CommandPalette({
       0,
       MAX_RESULTS
     )
-    // The three main sections go in the order of their best match, so "settings" still leads
+    const prompts = promptItems(q)
+    // The main sections go in the order of their best match, so "settings" still leads
     // with Settings and "discve" with the agent; a Conductor named in the query comes first.
     const best = (s: number | undefined): number => s ?? -Infinity
     const ranked = [
@@ -911,6 +947,11 @@ export function CommandPalette({
       {
         g: { title: 'Results', items: rest },
         s: best(rest[0] ? plainScore(rest[0], q) : undefined)
+      },
+      {
+        // Named like the query: ranked with the rest. Found only by its text: after them.
+        g: { title: 'Prompts', items: prompts },
+        s: prompts[0]?.label.toLowerCase().includes(q.toLowerCase()) ? plainScore(prompts[0], q) : 0
       }
     ]
       .filter((x) => x.g.items.length > 0)
@@ -938,6 +979,7 @@ export function CommandPalette({
     needsYou,
     recentItems,
     savedItems,
+    promptItems,
     currentChatCommands,
     navigateCommands,
     searchableItems,
@@ -1154,7 +1196,7 @@ function Footer({
       acts.push({ label: 'Send', keys: '↩', on: () => run(item), testid: 'cmdk-act-send' })
     else {
       acts.push({
-        label: 'Open',
+        label: item.verb ?? 'Open',
         keys: '↩',
         on: () => run(item),
         testid: 'cmdk-act-open'

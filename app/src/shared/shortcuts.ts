@@ -72,6 +72,7 @@ export const APP_SHORTCUTS: readonly { id: string; label: string; accelerator: s
   { id: 'next-agent', label: 'Next agent', accelerator: 'CmdOrCtrl+]' },
   { id: 'question', label: 'Go to the newest question', accelerator: 'CmdOrCtrl+Shift+I' },
   { id: 'focus-composer', label: 'Focus the message box', accelerator: 'CmdOrCtrl+L' },
+  { id: 'prompts', label: 'Prompt library', accelerator: 'CmdOrCtrl+P' },
   { id: 'newest', label: 'Jump to the newest message', accelerator: 'CmdOrCtrl+Down' },
   { id: 'new-chat-here', label: 'New chat in this project', accelerator: 'CmdOrCtrl+T' },
   { id: 'find', label: 'Find', accelerator: 'CmdOrCtrl+F' },
