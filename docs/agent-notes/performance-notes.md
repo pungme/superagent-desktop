@@ -124,3 +124,13 @@
   0.5 to 0.9 s every ten minutes; a reply's pictures 0.2 to 0.3 s (now `sips`, a process of its own,
   `shown-images.ts` `keepShownImageAside`). A chat's last messages live in `shared/tail-cache.ts` (`EventTails`):
   appended to, not thrown away and read again at each new message.
+- **A loop we paused must not be revived on a hidden element (2026-12-25).** `lib/sight.ts` pauses loops when the
+  window is away. If the project is switched meanwhile (`display: none`), Chromium ends them (`playState` idle), and
+  `play()` then starts them on an element with no box: the whole window drew 126 frames a second for good. Skip idle
+  ones; CSS starts them itself when shown. To find one: `document.getAnimations()` running with
+  `checkVisibility()` false.
+- **Git reads start in a worker (`main/git-read.ts`, `execGit`), 2026-12-25.** Starting a process holds the thread
+  that does it; the looks at agents' copies held main 4 to 5 s out of 36 s. New read-only git calls in main use
+  `execGit`; its list of read commands decides, anything that writes is started directly as before.
+- **No whole-list read of agents' histories in one go.** After a start `readAheadSessions` reads them one agent at a
+  time. Ask "has any" with the highest seq, never `COUNT(*)`; read a project-wide thing once per sweep, not per agent.
