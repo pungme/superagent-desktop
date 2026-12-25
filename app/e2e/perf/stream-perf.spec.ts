@@ -85,7 +85,8 @@ test('main process under live load: N agents streaming, Conductor on screen', as
       w.webContents.setBackgroundThrottling(false)
     })
     await page.reload()
-    await page.waitForSelector('.sidebar', { timeout: 60_000 })
+    // Attached, not visible: a copied store may have the sidebar folded.
+    await page.waitForSelector('.sidebar', { state: 'attached', timeout: 60_000 })
 
     // The project with the most agents, and AGENTS of them that are not closed.
     const over = await page.evaluate(() => window.cove.conductorOverview())
@@ -321,7 +322,12 @@ test('main process under live load: N agents streaming, Conductor on screen', as
     // An A/B experiment: extra css for the whole run (STREAM_CSS='.x { animation: none !important }').
     if (process.env.STREAM_CSS)
       await page.addStyleTag({ content: process.env.STREAM_CSS })
-    const idle = await phase('Conductor on screen, nothing streaming', IDLE_MS)
+    // STREAM_IDLE_PROFILE=1 keeps a main and a renderer profile of the idle phase too.
+    const idle = await phase(
+      'Conductor on screen, nothing streaming',
+      IDLE_MS,
+      OUT && process.env.STREAM_IDLE_PROFILE === '1' ? join(OUT, 'main-idle.cpuprofile') : undefined
+    )
     // The person watches one of them: its card opened, its real chat docked beside Main, and its
     // message sent from there, so the window owns that agent and draws every delta (as when someone
     // opens a running agent: the chat adopts it).
