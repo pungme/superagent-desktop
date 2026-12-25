@@ -3293,7 +3293,8 @@ export function watchConductor(
   }, 30_000)
   finishSweepTimer.unref?.()
   setTimeout(() => sweeper?.sweep(), 10_000).unref?.()
-  setTimeout(() => readAheadSessions(), 2_000).unref?.()
+  // Not while the window still loads: at 2 s it made the start 0.8 s longer (2026-12-25).
+  setTimeout(() => readAheadSessions(), 7_000).unref?.()
   // After a start, agents stopped on an error while the app was closed are looked at once the rest settled.
   setTimeout(() => reviveSweep(), Number(process.env.COVE_E2E_REVIVE_MS) || 45_000).unref?.()
   // On start too: clear what finished while the app was closed (no LLM, no waiting for a heartbeat).
@@ -3851,18 +3852,21 @@ export function readAheadSessions(sliceMs = 8, gapMs = 20): void {
   } catch {
     return // no store in this run
   }
+  // One read at a time, so a chat with a long history does not hold everything in one go.
+  const steps = function* (): Generator<void> {
+    for (const { chatId, open } of agents) {
+      // The open ones' are kept, as far back as the asks are read (asks.ts).
+      if (open) yield void tailChatTexts(chatId, 300)
+      yield void recentChatTexts(chatId, 8)
+      yield void asksInChat(chatId)
+      yield void messageCount(chatId)
+    }
+  }
   const next = (): void => {
     const until = performance.now() + sliceMs
     try {
-      do {
-        const agent = agents.shift()
-        if (!agent) return
-        messageCount(agent.chatId)
-        recentChatTexts(agent.chatId, 8)
-        // The open ones' are kept, as far back as the asks are read (asks.ts).
-        if (agent.open) tailChatTexts(agent.chatId, 300)
-        asksInChat(agent.chatId)
-      } while (performance.now() < until)
+      do if (work.next().done) return
+      while (performance.now() < until)
     } catch {
       return // the store is gone (quitting)
     }
@@ -3872,6 +3876,7 @@ export function readAheadSessions(sliceMs = 8, gapMs = 20): void {
   // every look at an agent reads too (person-wait.ts).
   agents.sort((a, b) => Number(b.open) - Number(a.open))
   agents.unshift(...mains)
+  const work = steps()
   next()
 }
 
