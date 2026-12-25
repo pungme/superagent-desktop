@@ -1,3 +1,6 @@
+import { AppTile } from './AppTile'
+import { AppActions, AppBar, AppPane } from './AppPane'
+import { appOfChat, useUserApps } from '../lib/user-apps'
 import { cmdKey, ctrlKey } from '../lib/platform'
 import { ArchivedChip } from './ArchivedChip'
 import { AutoAllowChip } from './AutoAllow'
@@ -207,6 +210,9 @@ export const ChatDesk = memo(function ChatDesk({
     (s) => !dock && !!s.dockBig && s.dock?.ws === ws.id && s.dock.chatId !== chatId
   )
   const paneVisible = visible && !underBig
+  // The conversation of an app the person had made: the app is its desk, always.
+  const uapp = useUserApps((s) => (plain && !dock ? appOfChat(s.apps, chatId) : undefined))
+  const appChatOff = useUserApps((s) => !!uapp && !!s.solo[uapp.id])
   const filesOpen = useStore((s) => s.filesOpen[deskKey] ?? savedDesk.filesOpen)
   // A text file open in the in-app viewer takes the content pane over the browser.
   // undefined = untouched this run (fall back to what was open last run);
@@ -416,6 +422,8 @@ export const ChatDesk = memo(function ChatDesk({
   const besideIs = (t: DeskTab): boolean => !conductorView && !bigPage && beside === t
   const surface = conductorView
     ? cdPanel
+    : uapp
+      ? <AppPane key={uapp.id} app={uapp} visible={paneVisible} />
     : termOpen && !bigPage && !besideIs('term')
       ? termEl
       : boardOpen && !bigPage && !besideIs('board')
@@ -427,7 +435,7 @@ export const ChatDesk = memo(function ChatDesk({
             : null
   // Files beside is the tree on the left plus any file it opens: only a file needs the card.
   const besideEl =
-    beside && !conductorView && !bigPage
+    beside && !conductorView && !bigPage && !uapp
       ? beside === 'term'
         ? termOpen
           ? termEl
@@ -446,13 +454,20 @@ export const ChatDesk = memo(function ChatDesk({
   // A docked agent shows no panes, except its page while that shows big.
   const paneOpen = dock
     ? bigPage
-    : conductorView || browserOpen || !!openFilePath || simOpen || boardOpen || termOpen
+    : !!uapp || conductorView || browserOpen || !!openFilePath || simOpen || boardOpen || termOpen
   // Main's desk with nothing on it (only the file tree open): kept, hidden, for its agents list.
   const deskKept = !dock && !!cdPanel && !paneOpen
   // A window of a split too narrow for the pane beside the chat: the page or
   // simulator becomes a mini inside this window instead (MiniPane), the page
   // scaled from desktop width. ⤢ makes the window full size, where it docks.
-  const mini = miniWanted && paneOpen
+  // An app has such a window to itself (its own chat beside another one would leave it a corner);
+  // Change shows the chat there, with the app as the mini.
+  const [tileChat, setTileChat] = useState(false)
+  // Its agent asks for something (a permission, a key, a sign-in): the chat comes out from behind the
+  // app, with nothing of the app over it, until that is answered.
+  const [chatAsks, setChatAsks] = useState(false)
+  const appFills = !!uapp && miniWanted && !tileChat && !chatAsks
+  const mini = miniWanted && paneOpen && !appFills
   const [miniShows, setMiniShows] = useState<'surface' | 'sim'>('sim')
 
   // Snip-to-attach lives on the panes themselves now: the browser and the
@@ -890,6 +905,8 @@ export const ChatDesk = memo(function ChatDesk({
   const zoomTile = useStore((s) => s.zoomTile)
   const setSplitOrient = useStore((s) => s.setSplitOrient)
   const inSplit = !!tile && tile.count > 1
+  // An app folded to itself: its conversation is hidden, still mounted (its agent lives there).
+  const appSolo = appFills || (!!uapp && appChatOff && !inSplit && !chatAsks)
   // Browser first: with the page on the desk, it takes the whole desk and the
   // chat floats over it (main/float-chat.ts). Only on the window you are in, and
   // not in a split, where each window already has its page and chat side by side.
@@ -900,6 +917,7 @@ export const ChatDesk = memo(function ChatDesk({
   // (ExternalBrowserPane): the chat floats over that picture just the same.
   // The page is the tab on screen (a page opened beside another tab is not).
   const pageOnDesk =
+    !uapp &&
     browserOpen &&
     beside !== 'browser' &&
     !(openFilePath && beside !== 'files') &&
@@ -912,6 +930,13 @@ export const ChatDesk = memo(function ChatDesk({
     const fallback = ws.kind === 'browser' ? 0.22 : 0.55
     return saved ? Math.min(0.8, Math.max(0.2, Number(saved))) : fallback
   })
+
+  // Beside an app its chat is the narrow one, the same for every app.
+  const [appShare, setAppShare] = useState(() => {
+    const saved = Number(localStorage.getItem('split:apps'))
+    return saved >= 0.22 && saved <= 0.6 ? saved : 0.32
+  })
+  const chatShare = uapp ? appShare : ratio
 
   // `want`: 620 for To-dos' columns; two panes side by side want room for both.
   const widenForBoard = useCallback(
@@ -955,7 +980,7 @@ export const ChatDesk = memo(function ChatDesk({
   )
   // The Conductor's columns are fixed (view | chat | agents): it is always beside, whatever the
   // project's other chats chose, and it has no toggle to change that.
-  const layout = isMain ? 'side' : savedLayout
+  const layout = isMain || uapp ? 'side' : savedLayout
   const toggleLayout = (): void => {
     const next = layout === 'side' ? 'bottom' : 'side'
     localStorage.setItem(`layout:${ws.id}`, next)
@@ -1213,12 +1238,20 @@ export const ChatDesk = memo(function ChatDesk({
             ? (ev.clientY - rect.top) / rect.height
             : (ev.clientX - rect.left) / rect.width
         if (!Number.isFinite(frac)) return
-        setRatio(Math.min(0.8, Math.max(0.2, 1 - frac)))
+        if (uapp) setAppShare(Math.min(0.6, Math.max(0.22, 1 - frac)))
+        else setRatio(Math.min(0.8, Math.max(0.2, 1 - frac)))
       }
       const up = (): void => {
         setDragging(false)
         window.removeEventListener('pointermove', move)
         window.removeEventListener('pointerup', up)
+        if (uapp) {
+          setAppShare((r) => {
+            localStorage.setItem('split:apps', String(r))
+            return r
+          })
+          return
+        }
         setRatio((r) => {
           localStorage.setItem(
             layout === 'bottom' ? `splitv:${ws.id}` : `split:${ws.id}`,
@@ -1230,7 +1263,7 @@ export const ChatDesk = memo(function ChatDesk({
       window.addEventListener('pointermove', move)
       window.addEventListener('pointerup', up)
     },
-    [ws.id, layout]
+    [ws.id, layout, uapp]
   )
 
   return (
@@ -1290,7 +1323,11 @@ export const ChatDesk = memo(function ChatDesk({
             {tile.index + 1}
           </span>
           <span className="tile-project-icon" title={ws.name}>
-            <ProjectIcon icon={projectIcon} kind={ws.kind} size={18} />
+            {uapp ? (
+              <AppTile app={uapp} size={18} />
+            ) : (
+              <ProjectIcon icon={projectIcon} kind={ws.kind} size={18} />
+            )}
           </span>
           <span
             className="tile-name"
@@ -1298,7 +1335,7 @@ export const ChatDesk = memo(function ChatDesk({
             onPointerDown={(e) => chatId && onGripPointerDown(e, { ws: ws.id, chat: chatId })}
           >
             <span className="tile-chat">{activeChat?.title || 'New chat'}</span>
-            <span className="tile-project">{ws.name}</span>
+            <span className="tile-project">{uapp ? 'App' : ws.name}</span>
           </span>
           {/* Holding ⌘: which key goes here. */}
           <span className="tile-hint" aria-hidden="true">
@@ -1307,6 +1344,13 @@ export const ChatDesk = memo(function ChatDesk({
           <span className="tile-tools">
             {/* The chat's own ⋯ menu lands here (EasyChat, through a portal). */}
             <span className="toolbar-chat-slot" data-chat-slot={chatId ?? ws.id} />
+            {uapp ? (
+              <AppActions
+                app={uapp}
+                chat={miniWanted ? { on: tileChat, set: setTileChat } : undefined}
+              />
+            ) : (
+              <>
             {ws.kind !== 'browser' && (
               <button
                 className={`toolbar-btn toolbar-icon ${tabCls('files', tabsOpen.files)}`}
@@ -1356,6 +1400,8 @@ export const ChatDesk = memo(function ChatDesk({
                 <path d="M1.8 8h12.4M8 1.8c1.8 1.7 2.7 3.8 2.7 6.2S9.8 12.5 8 14.2C6.2 12.5 5.3 10.4 5.3 8S6.2 3.5 8 1.8z" />
               </svg>
             </button>
+              </>
+            )}
             {tile.count <= 3 && !tile.zoomed && (
               <button
                 className="toolbar-btn toolbar-icon"
@@ -1408,7 +1454,9 @@ export const ChatDesk = memo(function ChatDesk({
             useStore.getState().selectChat(ws.id, chatId!)
           }}
         />
-      ) : dock ? null : (
+      ) : dock ? null : uapp ? (
+        <AppBar app={uapp} />
+      ) : (
         // A chat with no project (`plain`) gets the same bar, without what only a
         // project has (Files, Todo, its name, path and branch): it is where the
         // Browser button and the Side by side / Browser first switch live.
@@ -1683,7 +1731,7 @@ export const ChatDesk = memo(function ChatDesk({
             next to it, rather than across the window. Chat keeps the far side. */}
         <div
           ref={splitRef}
-          className={`split-main ${layout === 'bottom' && !conductorView ? 'vert' : ''} ${conductorView ? 'conductor' : ''}`}
+          className={`split-main ${layout === 'bottom' && !conductorView ? 'vert' : ''} ${conductorView ? 'conductor' : ''}${uapp ? ' uapp-desk' : ''}`}
         >
           {/* A hidden desk (a busy or recent chat kept alive) shows no panes:
               its page stays in main, and its simulator is found again when it
@@ -1712,7 +1760,11 @@ export const ChatDesk = memo(function ChatDesk({
                             transition: 'padding-right 0.45s cubic-bezier(0.32, 0.72, 0, 1)'
                           }
                         : {
-                            flexBasis: conductorView ? 0 : `${(1 - ratio) * 100}%`,
+                            flexBasis: conductorView
+                              ? 0
+                              : appSolo
+                                ? '100%'
+                                : `${(1 - chatShare) * 100}%`,
                             // Beside the Conductor chat a page or To-dos keep a usable width too.
                             ...(cdCompact ? { minWidth: `min(${VIEW_MIN}px, 100%)` } : {}),
                             // The agents take what the chat leaves, never less than their minimum.
@@ -1747,7 +1799,7 @@ export const ChatDesk = memo(function ChatDesk({
                         ? { flex: '1 1 0', minWidth: 0 }
                         : {
                             flexBasis:
-                              simOpen && !boardOpen && !conductorView && !bigPage
+                              simOpen && !uapp && !boardOpen && !conductorView && !bigPage
                                 ? `${deskRatio * 100}%`
                                 : '100%'
                           }
@@ -1769,7 +1821,7 @@ export const ChatDesk = memo(function ChatDesk({
                     {besideEl}
                   </div>
                 )}
-                {surface && simOpen && !boardOpen && !conductorView && !bigPage && (
+                {surface && simOpen && !uapp && !boardOpen && !conductorView && !bigPage && (
                   <div
                     className={`desk-divider ${dragging ? 'dragging' : ''}`}
                     onPointerDown={onDeskDividerDown}
@@ -1779,7 +1831,7 @@ export const ChatDesk = memo(function ChatDesk({
                 {/* The list takes the whole desk while it's open. Sharing it with
                   the simulator squeezed the list to ~200px, which is too narrow
                   to read an item in, let alone open one. */}
-                {simOpen && !boardOpen && !conductorView && !bigPage && (
+                {simOpen && !uapp && !boardOpen && !conductorView && !bigPage && (
                   <div
                     className="desk-card desk-card-sim"
                     style={{ flexBasis: surface ? `${(1 - deskRatio) * 100}%` : '100%' }}
@@ -1815,7 +1867,7 @@ export const ChatDesk = memo(function ChatDesk({
                   </div>
                 )}
               </div>
-              {!floating && !big && !deskKept && (
+              {!floating && !big && !deskKept && !appSolo && (
                 <div
                   className={`split-divider ${layout === 'bottom' ? 'horiz' : ''} ${dragging ? 'dragging' : ''}`}
                   onPointerDown={onDividerDown}
@@ -1829,7 +1881,7 @@ export const ChatDesk = memo(function ChatDesk({
             className={`split-side split-side-chat ${floating ? 'floating' : ''}${conductorView ? ' cd-wide' : ''}${cdCompact ? ' cd-beside' : ''}`}
             data-aside={mainAside ? 'true' : undefined}
             style={
-              floating || mainAside
+              floating || mainAside || appSolo
                 ? // Still mounted (its agent lives here), out of the way.
                   {
                     flexBasis: 0,
@@ -1846,7 +1898,7 @@ export const ChatDesk = memo(function ChatDesk({
                           ? `${chatPx}px`
                           : '42%'
                       : paneOpen && !hidden && !mini
-                        ? `${ratio * 100}%`
+                        ? `${chatShare * 100}%`
                         : '100%',
                     // Never squeezed: the agents, the sidebar and the compact column give way
                     // first (`roomFit`).
@@ -1922,6 +1974,10 @@ export const ChatDesk = memo(function ChatDesk({
                   slotKey={inSplit ? 'tile' : 'desk'}
                   floating={floating}
                   conductorMain={isMain}
+                  hint={uapp ? 'Change this app…' : undefined}
+                  hintShort="Edit…"
+                  working={uapp?.working}
+                  onNeedsYou={uapp ? setChatAsks : undefined}
                 />
               </div>
             )}
@@ -1976,15 +2032,19 @@ export const ChatDesk = memo(function ChatDesk({
         (focused || !!dock) && (
           <SimulatorFloat key={activeChatId} chatId={activeChatId} workspaceId={ws.id} active />
         )}
-      {mini && tile && (
+      {mini && tile && !(uapp && chatAsks) && (
         <MiniPane
           deskId={chatId ?? ws.id}
           tile={tile}
-          kind={simOpen && (!surface || boardOpen || miniShows === 'sim') ? 'sim' : 'surface'}
-          both={!!surface && simOpen && !boardOpen}
+          kind={simOpen && !uapp && (!surface || boardOpen || miniShows === 'sim') ? 'sim' : 'surface'}
+          both={!!surface && simOpen && !boardOpen && !uapp}
+          onlyPane={!!uapp}
+          mark={uapp && <AppTile app={uapp} size={16} />}
           onShow={setMiniShows}
           surfaceLabel={
-            termOpen
+            uapp
+              ? uapp.name
+              : termOpen
               ? 'Terminal'
               : boardOpen
                 ? 'Todo'
@@ -2061,6 +2121,8 @@ function MiniPane({
   tile,
   kind,
   both,
+  onlyPane = false,
+  mark,
   onShow,
   surfaceLabel,
   onBig,
@@ -2072,6 +2134,10 @@ function MiniPane({
   tile: DeskTile
   kind: 'surface' | 'sim'
   both: boolean
+  /** The pane is what this window is for: it can be made small, not closed. */
+  onlyPane?: boolean
+  /** The surface's own icon, instead of the browser's globe (an app). */
+  mark?: React.ReactNode
   onShow: (k: 'surface' | 'sim') => void
   surfaceLabel: string
   onBig: () => void
@@ -2178,7 +2244,7 @@ function MiniPane({
         <path d="M7 12.6h2" />
       </svg>
     ) : (
-      <svg viewBox="0 0 16 16" aria-hidden="true">
+      mark || <svg viewBox="0 0 16 16" aria-hidden="true">
         <circle cx="8" cy="8" r="6.2" />
         <path d="M1.8 8h12.4M8 1.8c1.8 1.7 2.7 3.8 2.7 6.2S9.8 12.5 8 14.2C6.2 12.5 5.3 10.4 5.3 8S6.2 3.5 8 1.8z" />
       </svg>
@@ -2268,15 +2334,17 @@ function MiniPane({
                 <path d="M3.5 8h9" />
               </svg>
             </button>
-            <button
-              title="Close"
-              aria-label={`Close the ${label.toLowerCase()}`}
-              onClick={() => onClose(kind)}
-            >
-              <svg viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M4 4l8 8M12 4l-8 8" />
-              </svg>
-            </button>
+            {!onlyPane && (
+              <button
+                title="Close"
+                aria-label={`Close the ${label.toLowerCase()}`}
+                onClick={() => onClose(kind)}
+              >
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M4 4l8 8M12 4l-8 8" />
+                </svg>
+              </button>
+            )}
           </span>
         </div>
         <div className="mini-body">{kind === 'sim' ? sim : children}</div>

@@ -13,6 +13,7 @@ export default defineConfig({
           index: resolve('src/main/boot.ts'),
           app: resolve('src/main/index.ts'),
           'transcript-worker': resolve('src/main/transcript-worker.ts'),
+          'git-read-worker': resolve('src/main/git-read-worker.ts'),
           'sim-input-worker': resolve('src/main/sim-input-worker.ts')
         },
         // ws is a runtime dependency (shipped in node_modules); its optional native
@@ -25,10 +26,14 @@ export default defineConfig({
     build: {
       rollupOptions: {
         // index: the app window's bridge. pane: the browser pane's own, tiny
-        // preload (the Firefox identity on Google's sign-in pages).
+        // preload (the Firefox identity on Google's sign-in pages). user-app: all that a
+        // page of an app made here gets (its own data).
         input: {
           index: resolve('src/preload/index.ts'),
-          pane: resolve('src/preload/pane.ts')
+          // login-offer: the saved-login offer above a page (main/login-hand.ts).
+          pane: resolve('src/preload/pane.ts'),
+          'login-offer': resolve('src/preload/login-offer.ts'),
+          'user-app': resolve('src/preload/user-app.ts')
         }
       }
     }

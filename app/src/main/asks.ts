@@ -9,7 +9,7 @@ import { type ChoiceSpec } from '../shared/ask-block'
 import { askThread, type AskVia, type ThreadRow } from '../shared/ask-link'
 import { createAskLedger, type AskInChat, type AskRequest, type LedgerData } from './ask-ledger'
 import { conductorOfMain, conductorOfWorker, listSessions } from './conductor-store'
-import { getDb, kvGet, kvSet, tailChatTexts } from './store'
+import { getDb, kvGet, kvSet, glanceChatTexts, lastChatEventSeq, onChatsCleared } from './store'
 import { broadcastToWindows } from './util'
 
 const KV = 'askLedger'
@@ -27,7 +27,8 @@ export function setAskChangedProbe(fn: (workspaceId: string) => void): void {
   changedProbe = fn
 }
 
-const asksCache = new Map<string, { at: number; asks: AskInChat[] }>()
+/** What a chat's messages say about its asks, good until its next event (its highest seq). */
+const asksCache = new Map<string, { seq: number; asks: AskInChat[] }>()
 
 /** A chat's message rows as the ask rule reads them (user / assistant, Superagent's notices marked). */
 export function threadRows(rows: { ts: number; kind: string; data: string }[]): ThreadRow[] {
@@ -58,14 +59,15 @@ export function threadRows(rows: { ts: number; kind: string; data: string }[]): 
 
 /** The ask blocks in a chat's last messages and what became of each. */
 export function asksInChat(chatId: string): AskInChat[] {
-  const hit = asksCache.get(chatId)
-  const now = Date.now()
-  if (hit && now - hit.at < 3_000) return hit.asks
+  let seq = -1
   let out: AskInChat[] = []
   try {
+    seq = lastChatEventSeq(chatId)
+    const hit = asksCache.get(chatId)
+    if (hit && hit.seq === seq) return hit.asks
     // One rule for every copy (shared/ask-link.ts `askThread`): only a pick, a newer ask or the
     // agent closing it closes a question; follow-ups and questions back leave it open.
-    out = askThread(threadRows(tailChatTexts(chatId, TAIL))).map((a) => ({
+    out = askThread(threadRows(glanceChatTexts(chatId, TAIL))).map((a) => ({
       spec: a.spec,
       at: a.at,
       ...(a.answerText != null ? { nextText: a.answerText } : {}),
@@ -73,9 +75,9 @@ export function asksInChat(chatId: string): AskInChat[] {
       ...(a.closedAt != null ? { closedAt: a.closedAt } : {})
     }))
   } catch {
-    // the store is gone (quitting)
+    return [] // the store is gone (quitting)
   }
-  asksCache.set(chatId, { at: now, asks: out })
+  asksCache.set(chatId, { seq, asks: out })
   return out
 }
 
@@ -173,6 +175,8 @@ export function askRequest(v: unknown): AskRequest | null {
 const VIA: AskVia[] = ['card', 'chat', 'conductor', 'phone']
 
 export function registerAskIpc(): void {
+  // An emptied chat counts its events from 1 again, maybe up to the number kept here before anyone looks.
+  onChatsCleared((chatIds) => chatIds.forEach(forgetAsksOf))
   ipcMain.handle('asks:views', (_e, reqs: unknown) => {
     if (!Array.isArray(reqs)) return []
     return reqs.slice(0, 200).map((r) => {

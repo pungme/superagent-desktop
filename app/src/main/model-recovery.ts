@@ -49,6 +49,14 @@ const quietEnd = (event: Record<string, unknown>): Record<string, unknown> => ({
   interrupted: true
 })
 
+/** The CLI has no such conversation (its history file is gone): resuming it can never work. */
+export function isMissingConversation(reason: unknown): boolean {
+  return typeof reason === 'string' && /no conversation found/i.test(reason)
+}
+
+/** Failed starts in a row with nothing to answer, after which the process stays down. */
+const IDLE_RETRIES = 5
+
 export type SessionStarter = (
   opts: AgentStartOptions,
   ctx: SessionContext,
@@ -79,7 +87,10 @@ export function startWithModelRecovery(
   let resume = opts.resumeSessionId
   let producedOutput = false
   let hasReply = false
-  let pending: { text: string; images: AgentImage[]; paths: string[] }[] = []
+  type Pending = { text: string; images: AgentImage[]; paths: string[]; uuid?: string }
+  let pending: Pending[] = []
+  const give = (b: AgentBackend, p: Pending): boolean =>
+    p.uuid ? b.send(p.text, p.images, p.paths, p.uuid) : b.send(p.text, p.images, p.paths)
   // While the API is unreachable: one notice, rewritten in place with the count, and no relaunch
   // until a cheap DNS check says the network is back (2026-12-22, ~30 identical error bubbles).
   let offlineSince = 0
@@ -140,12 +151,12 @@ export function startWithModelRecovery(
     get writable() {
       return !stopped && !cutting && (backend?.writable ?? true)
     },
-    send(text, images, paths) {
+    send(text, images, paths, uuid) {
       if (stopped || cutting) return false
       interrupted = false
-      const entry = { text, images, paths }
+      const entry: Pending = { text, images, paths, uuid }
       pending.push(entry)
-      const accepted = backend ? backend.send(text, images, paths) : true
+      const accepted = backend ? give(backend, entry) : true
       if (!backend && !retryTimer)
         queueMicrotask(() => {
           if (!stopped && !backend && pending.length)
@@ -198,6 +209,16 @@ export function startWithModelRecovery(
       if (stopped || cutting) return false
       return (await backend?.backgroundStep?.(toolUseId)) ?? false
     },
+    async takeBack(uuid) {
+      if (stopped || cutting || !backend) return false
+      const took = (await backend.takeBack?.(uuid)) ?? false
+      // A relaunch must not bring it back beside the one that replaces it.
+      if (took) pending = pending.filter((p) => p.uuid !== uuid)
+      return took
+    },
+    async sideQuestion(question, history) {
+      return stopped || cutting ? null : ((await backend?.sideQuestion?.(question, history)) ?? null)
+    },
     setModel(model) {
       const took = backend?.setModel?.(model) ?? false
       // A relaunch (network, crash) starts on the model it runs now, not the one it was opened with.
@@ -249,6 +270,21 @@ export function startWithModelRecovery(
       waitForNetwork()
       return true
     }
+    // Resumed again it fails the same way: four agents were started every 30 s for 41 hours (2026-12-23).
+    // The request goes to a new conversation instead, once, and the chat says its history was lost.
+    if (resume && !producedOutput && isMissingConversation(reason)) {
+      resume = undefined
+      host.resumeLost()
+      generation++
+      const old = backend
+      backend = undefined
+      old?.kill()
+      if (!pending.length) return false
+      queueMicrotask(relaunch)
+      return true
+    }
+    // Nobody waits for an answer: do not keep starting a process that dies each time.
+    if (!pending.length && attempts >= IDLE_RETRIES) return false
     const badModel = isModelFailure(reason)
     repairModel ||= badModel
     const delay =
@@ -298,7 +334,7 @@ export function startWithModelRecovery(
           }
           backend = b
           // The proxy remains registered; startup sends and messages during the repair retain order.
-          for (const p of pending) b.send(p.text, p.images, p.paths)
+          for (const p of pending) give(b, p)
         },
         event(event) {
           if (!live()) return

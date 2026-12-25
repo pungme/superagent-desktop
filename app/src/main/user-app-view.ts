@@ -1,0 +1,449 @@
+import { BrowserWindow, session, WebContentsView, type Session, type WebContents } from 'electron'
+import { existsSync, watch, type FSWatcher } from 'node:fs'
+import { join } from 'node:path'
+import { toWindowPixels, withoutStealingFocus, type BrowserBounds } from './browser'
+import { watchPlace } from './keyboard-owner'
+import { raiseOverlays } from './overlay-stack'
+import { clampToContent } from './pane-guard'
+import { takeOut } from './user-app-lock'
+import { AppKeeper } from './user-app-keep'
+import { APP_LIMITS, APP_SCHEME } from '../shared/user-apps'
+import {
+  appHeaders,
+  appPaths,
+  applyData,
+  listSource,
+  readAppFile,
+  readData,
+  writeData,
+  type AppData,
+  type AppPaths
+} from './user-app-files'
+
+/**
+ * Where an app made in Superagent runs. The page was written by an agent, so it is treated as a
+ * stranger's:
+ *
+ * - its own process and its own in-memory session, one per app; `sa-app://` is answered only in
+ *   that session and only for that app, so neither another app nor a web page can load it;
+ * - no network: the policy in user-app-files.ts, every request that is not its own file cancelled,
+ *   and a proxy that leads nowhere for what neither of those sees. What none of the three stops is
+ *   taken out of the page: `dns-prefetch` (webPreferences) and WebRTC (user-app-lock.ts), as a
+ *   name that is only looked up already carries data out (e2e/user-apps-names.spec.ts);
+ * - no permission, window, download, dialog or developer tools; it cannot leave its own address;
+ * - it talks to main only on its own view's channel (`wc.ipc`). Which app is speaking is known
+ *   from the view that main made, never from anything the page says.
+ */
+interface Live {
+  id: string
+  view: WebContentsView
+  window: BrowserWindow
+  shown: boolean
+  usedAt: number
+  stale: boolean
+  watcher: FSWatcher | null
+  reload?: ReturnType<typeof setTimeout>
+}
+const live = new Map<string, Live>()
+
+/* ---------- what each app keeps, in memory while it is open ---------- */
+
+let rootDir = ''
+export function setUserAppsRoot(dir: string): void {
+  rootDir = dir
+}
+const paths = (id: string): AppPaths => appPaths(rootDir, id)
+
+let tellUnsaved: () => void = () => undefined
+/** Called when an app's entries could not be saved, and when they were after all. */
+export function onAppUnsaved(cb: () => void): void {
+  tellUnsaved = cb
+}
+const keep = new AppKeeper({
+  read: (id) => readData(paths(id)),
+  write: (id, data) => writeData(paths(id), data),
+  told: () => tellUnsaved()
+})
+export const appUnsaved = (id: string): boolean => keep.unsaved(id)
+export const flushAllAppData = (): void => keep.flushAll()
+
+/* ---------- the locked session ---------- */
+
+const page = (body: string): string =>
+  `<!doctype html><meta charset="utf-8"><meta name="color-scheme" content="light dark"><style>
+:root{--b:rgba(0,0,0,.07);--t:rgba(0,0,0,.5);background:#fff}
+@media(prefers-color-scheme:dark){:root{--b:rgba(255,255,255,.08);--t:rgba(255,255,255,.55);background:#1e1f24}}
+body{margin:0;padding:34px 32px;font:14px -apple-system,system-ui;color:var(--t)}
+.b{background:var(--b);border-radius:10px;animation:p 1.6s ease-in-out infinite}
+@keyframes p{50%{opacity:.45}}@media(prefers-reduced-motion:reduce){.b{animation:none}}
+.r{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:26px}</style>${body}`
+/** Apps whose window still shows the outline below: no page of theirs has been drawn yet. */
+const outline = new Set<string>()
+/** Before the page is written: the shape of an app, not a blank or an error. */
+const BUILDING = page(
+  `<title>Building</title><div class="b" style="width:220px;height:24px"></div><div class="b" style="width:340px;height:12px;margin-top:14px;max-width:100%"></div><div class="r"><div class="b" style="height:190px"></div><div class="b" style="height:190px"></div></div><div class="b" style="height:150px;margin-top:16px"></div>`
+)
+const TOO_BIG = page(
+  '<title>Too big</title><p>This app is too big to open: it can be 5 MB in all. Ask in the chat to make it smaller.</p>'
+)
+
+const locked = new Map<string, Promise<Session>>()
+/** This app's session, locked before anything is loaded in it. One per app and run, in memory. */
+function lockedSession(id: string): Promise<Session> {
+  const have = locked.get(id)
+  if (have) return have
+  const p = paths(id)
+  const own = `${APP_SCHEME}://${id}/`
+  const ses = session.fromPartition(`sa-app-${id}`, { cache: false })
+  const ready = (async () => {
+    ses.protocol.handle(APP_SCHEME, (req) => {
+      const say = (status: number, body: string | Buffer, type = 'text/plain'): Response =>
+        new Response(typeof body === 'string' ? body : new Uint8Array(body), {
+          status,
+          headers: appHeaders(type)
+        })
+      if (req.method !== 'GET' && req.method !== 'HEAD') return say(405, 'Not allowed')
+      const r = readAppFile(p.files, id, req.url)
+      const start = req.url === own || req.url.split(/[?#]/)[0] === `${own}index.html`
+      if (start && listSource(p.files).over) return say(200, TOO_BIG, 'text/html; charset=utf-8')
+      if (start) outline.delete(id)
+      if (r.ok) return say(200, r.body, r.type)
+      if (start && r.status === 404) {
+        outline.add(id)
+        return say(200, BUILDING, 'text/html; charset=utf-8')
+      }
+      return say(r.status, r.why)
+    })
+    ses.webRequest.onBeforeRequest((d, cb) => {
+      cb({ cancel: !(d.url.startsWith(own) || d.url.startsWith('data:') || d.url.startsWith(`blob:${own}`)) })
+    })
+    ses.setPermissionRequestHandler((_wc, _p, cb) => cb(false))
+    ses.setPermissionCheckHandler(() => false)
+    ses.setDevicePermissionHandler(() => false)
+    ses.on('will-download', (e) => e.preventDefault())
+    ses.setSpellCheckerEnabled(false)
+    await ses.setProxy({
+      mode: 'fixed_servers',
+      proxyRules: 'http=127.0.0.1:9;https=127.0.0.1:9;socks=127.0.0.1:9',
+      proxyBypassRules: '<-loopback>'
+    })
+    return ses
+  })()
+  locked.set(id, ready)
+  return ready
+}
+
+const webPreferences = (ses: Session): Electron.WebPreferences => ({
+  session: ses,
+  preload: join(__dirname, '../preload/user-app.js'),
+  sandbox: true,
+  contextIsolation: true,
+  nodeIntegration: false,
+  nodeIntegrationInSubFrames: false,
+  // For this page's process alone. A `dns-prefetch` link is a look-up no policy, request filter or
+  // proxy sees, and `<what it knows>.somebody.com` is a message: the engine's own switch is off.
+  additionalArguments: ['--blink-settings=dnsPrefetchingEnabled=false'],
+  disableBlinkFeatures: 'FontAccess',
+  webviewTag: false,
+  disableDialogs: true,
+  navigateOnDragDrop: false,
+  devTools: false,
+  spellcheck: false
+})
+
+/** The guards on the page itself, and its one channel to main. Nothing of the app loads before this. */
+async function lockPage(
+  id: string,
+  wc: WebContents,
+  data: { get: () => AppData; save: (d: AppData) => void }
+): Promise<void> {
+  const own = `${APP_SCHEME}://${id}/`
+  wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
+  wc.setWindowOpenHandler(() => ({ action: 'deny' }))
+  const stay = (e: Electron.Event<{ url: string }>): void => {
+    if (!e.url.startsWith(own)) e.preventDefault()
+  }
+  wc.on('will-navigate', stay)
+  wc.on('will-frame-navigate', stay)
+  wc.on('will-redirect', stay)
+  // An empty page is the one address that is not asked about first. It can do nothing there (same
+  // session, same policy, no store), but the app would be gone: bring it back, at most every 2 s.
+  let locked = false
+  let back = 0
+  let again: ReturnType<typeof setTimeout> | undefined
+  wc.on('did-navigate', (_e, url) => {
+    clearTimeout(again)
+    if (!locked || url.startsWith(own)) return
+    again = setTimeout(
+      () => {
+        if (wc.isDestroyed()) return
+        back = Date.now()
+        void withoutStealingFocus(() => wc.loadURL(`${own}index.html`).catch(() => undefined))
+      },
+      Math.max(0, 2000 - (Date.now() - back))
+    )
+  })
+  wc.on('will-attach-webview', (e) => e.preventDefault())
+  // Its own page cannot hold itself open.
+  wc.on('will-prevent-unload', (e) => e.preventDefault())
+  const fromPage = (e: Electron.IpcMainEvent): boolean =>
+    !!e.senderFrame && e.senderFrame === wc.mainFrame && e.senderFrame.url.startsWith(own)
+  wc.ipc.on('sa-app:load', (e) => {
+    e.returnValue = fromPage(e) ? { ...data.get() } : {}
+  })
+  wc.ipc.on('sa-app:save', (e, changes) => {
+    if (!fromPage(e)) return
+    const next = applyData(data.get(), changes)
+    if (next.ok) data.save(next.data)
+    // Its store counts as we do (shared/user-app-data.ts), so this is not a page of ours any more.
+    else console.error('[user-apps] refused a save', id, next.why)
+  })
+  // Last: it opens an empty page, whose preload already asks for its entries.
+  await takeOut(wc, () => wc.forcefullyCrashRenderer())
+  locked = true
+}
+
+/* ---------- the view on screen ---------- */
+
+function close(l: Live): void {
+  live.delete(l.id)
+  clearTimeout(l.reload)
+  l.watcher?.close()
+  try {
+    if (!l.window.isDestroyed()) l.window.contentView.removeChildView(l.view)
+  } catch {
+    // already out of the window
+  }
+  const wc = l.view.webContents
+  if (wc && !wc.isDestroyed()) {
+    wc.once('destroyed', () => {
+      if (!live.has(l.id)) keep.release(l.id)
+    })
+    // The page's last changes arrive as it unloads. One that never gets there is ended.
+    wc.close({ waitForBeforeUnload: true })
+    setTimeout(() => {
+      if (wc.isDestroyed()) return
+      wc.forcefullyCrashRenderer()
+      wc.close()
+    }, 3000)
+  }
+}
+
+/** Closes what is over the limit or has been out of sight for a while. */
+export function trimApps(now = Date.now()): void {
+  const hidden = [...live.values()].filter((l) => !l.shown).sort((a, b) => a.usedAt - b.usedAt)
+  for (const l of hidden)
+    if (live.size > APP_LIMITS.live || now - l.usedAt > APP_LIMITS.idleMs) close(l)
+}
+let sweep: ReturnType<typeof setInterval> | null = null
+function sweepWhileOpen(): void {
+  sweep ??= setInterval(() => {
+    trimApps()
+    if (!live.size && sweep) {
+      clearInterval(sweep)
+      sweep = null
+    }
+  }, 60_000)
+  sweep.unref?.()
+}
+
+/** Its agent saved something: show it, unless the window is behind another app (then on return). */
+function sourceChanged(l: Live): void {
+  clearTimeout(l.reload)
+  l.reload = setTimeout(() => {
+    if (!live.has(l.id) || l.view.webContents.isDestroyed()) return
+    const wc = l.view.webContents
+    if (l.shown && l.window.isFocused()) wc.reload()
+    // Its first page: nothing in use to lose, and an outline beside "it is ready" reads as broken.
+    else if (l.shown && outline.has(l.id))
+      void withoutStealingFocus(() => wc.loadURL(`${APP_SCHEME}://${l.id}/index.html`).catch(() => undefined))
+    else l.stale = true
+  }, 250)
+}
+function freshen(l: Live): void {
+  if (!l.stale) return
+  l.stale = false
+  l.view.webContents.reload()
+}
+
+const opening = new Map<string, Promise<Live>>()
+function open(window: BrowserWindow, id: string): Promise<Live> {
+  const l = live.get(id)
+  if (l) return Promise.resolve(l)
+  const busy = opening.get(id)
+  if (busy) return busy
+  const made = (async (): Promise<Live> => {
+    const ses = await lockedSession(id)
+    const view = new WebContentsView({ webPreferences: webPreferences(ses) })
+    // Clear, so the page's own ground shows and nothing flashes white in the dark.
+    view.setBackgroundColor('#00000000')
+    const wc = view.webContents
+    const next: Live = { id, view, window, shown: false, usedAt: Date.now(), stale: false, watcher: null }
+    try {
+      await lockPage(id, wc, { get: () => keep.data(id), save: (d) => keep.save(id, d) })
+    } catch (e) {
+      // Not locked is not opened.
+      if (!wc.isDestroyed()) wc.close()
+      if (!window.isDestroyed()) window.webContents.send('user-apps:gone', id)
+      throw e
+    }
+    watchPlace(window, `sa-app:${id}`, wc)
+    wc.on('render-process-gone', (_e, d) => {
+      if (live.get(id) !== next || d.reason === 'clean-exit') return
+      close(next)
+      if (!window.isDestroyed()) window.webContents.send('user-apps:gone', id)
+    })
+    // `window.close()`, or anything else that ends the page on its own: said, and it can be had again.
+    wc.on('destroyed', () => {
+      if (live.get(id) !== next) return
+      close(next)
+      keep.release(id)
+      if (!window.isDestroyed()) window.webContents.send('user-apps:gone', id)
+    })
+    try {
+      next.watcher = watch(paths(id).files, { recursive: true }, () => sourceChanged(next))
+      next.watcher.on('error', () => undefined)
+    } catch {
+      // Not watched: the ↻ in its toolbar still shows the newest.
+    }
+    live.set(id, next)
+    sweepWhileOpen()
+    // A page that loads may bring its window forward: never over the app the person is in.
+    const load = (): Promise<void> => wc.loadURL(`${APP_SCHEME}://${id}/index.html`).catch(() => undefined)
+    void (window.isFocused() ? load() : withoutStealingFocus(load))
+    return next
+  })().finally(() => opening.delete(id))
+  opening.set(id, made)
+  return made
+}
+
+/** Where the window wants an app, or null to take it off screen. The last word wins. */
+const wanted = new Map<string, BrowserBounds | null>()
+export async function placeApp(window: BrowserWindow, id: string, bounds: BrowserBounds | null): Promise<void> {
+  wanted.set(id, bounds)
+  if (!bounds) {
+    const l = live.get(id)
+    if (!l?.shown) return
+    l.shown = false
+    l.usedAt = Date.now()
+    if (!l.window.isDestroyed()) l.window.contentView.removeChildView(l.view)
+    trimApps()
+    return
+  }
+  const l = await open(window, id)
+  const b = wanted.get(id)
+  if (!b || window.isDestroyed() || live.get(id) !== l) return
+  l.view.setBounds(clampToContent(toWindowPixels(window, b), window.getContentBounds()))
+  if (!l.shown) {
+    window.contentView.addChildView(l.view)
+    raiseOverlays(window)
+    l.shown = true
+    l.usedAt = Date.now()
+    freshen(l)
+    trimApps()
+  }
+}
+
+/** The window has the keyboard again: apps changed meanwhile show their newest. */
+export function appsWindowFocused(): void {
+  for (const l of live.values()) if (l.shown) freshen(l)
+}
+export function reloadApp(id: string): void {
+  const l = live.get(id)
+  if (!l) return
+  l.stale = true
+  if (l.shown && l.window.isFocused()) freshen(l)
+}
+export function closeApp(id: string): void {
+  const l = live.get(id)
+  if (l) close(l)
+}
+/** That window went, and only its apps with it: a hidden check or a pop-up closing touches none. */
+export function closeAppsOf(window: BrowserWindow): void {
+  for (const l of [...live.values()]) if (l.window === window) close(l)
+}
+/** The folder is going away: nothing of it may be written or served after this. */
+export function forgetApp(id: string): void {
+  closeApp(id)
+  keep.forget(id)
+  wanted.delete(id)
+}
+export const openApps = (): { id: string; shown: boolean }[] =>
+  [...live.values()].map((l) => ({ id: l.id, shown: l.shown }))
+export const appPage = (id: string): WebContents | null => live.get(id)?.view.webContents ?? null
+
+/** A still of the page for when something of the window's is drawn over it. */
+export async function appStill(id: string): Promise<string | null> {
+  const l = live.get(id)
+  if (!l?.shown) return null
+  const img = await l.view.webContents.capturePage().catch(() => null)
+  return img && !img.isEmpty() ? `data:image/jpeg;base64,${img.toJPEG(82).toString('base64')}` : null
+}
+
+/* ---------- its agent's look at it ---------- */
+
+export interface AppCheck {
+  png: Buffer | null
+  errors: string[]
+  result?: string
+}
+
+/**
+ * The app as it is now, in a page of its own out of sight: a picture, what went wrong in it, and
+ * the answer of a small script its agent may run in it (press a button, read a total). It has a
+ * copy of what the app keeps, so trying it out never changes the person's own entries.
+ */
+export function checkApp(
+  id: string,
+  o: { width?: number; height?: number; run?: string } = {}
+): Promise<AppCheck> {
+  return withoutStealingFocus(async () => {
+    const ses = await lockedSession(id)
+    let copy: AppData = { ...keep.data(id) }
+    const win = new BrowserWindow({
+      show: false,
+      width: o.width ?? 960,
+      height: o.height ?? 800,
+      frame: false,
+      skipTaskbar: true,
+      webPreferences: { ...webPreferences(ses), backgroundThrottling: false }
+    })
+    const errors: string[] = []
+    const note = (s: string): void => {
+      if (errors.length < 20) errors.push(s.slice(0, 400))
+    }
+    const wc = win.webContents
+    wc.on('console-message', (e) => {
+      if (e.level === 'error') note(`${e.message} (${e.sourceId.replace(/^.*\//, '')}:${e.lineNumber})`)
+    })
+    wc.on('preload-error', (_e, _p, err) => note(String(err)))
+    const within = <T>(p: Promise<T>, ms: number, what: string): Promise<T | null> =>
+      Promise.race([
+        p.catch((e) => (note(`${what}: ${String(e?.message ?? e)}`), null)),
+        new Promise<null>((r) => setTimeout(() => (note(`${what}: no answer in ${ms / 1000} s`), r(null)), ms))
+      ])
+    try {
+      await lockPage(id, wc, { get: () => copy, save: (d) => (copy = d) })
+      let result: string | undefined
+      await within(wc.loadURL(`${APP_SCHEME}://${id}/index.html`), 8000, 'opening')
+      if (o.run) {
+        const v = await within(
+          wc.executeJavaScript(
+            `(async()=>{const r=await (async()=>{${o.run}\n})();return r===undefined?'done':JSON.stringify(r)})()`,
+            true
+          ),
+          8000,
+          'script'
+        )
+        if (typeof v === 'string') result = v.slice(0, 4000)
+      }
+      await new Promise((r) => setTimeout(r, 400))
+      const img = await within(wc.capturePage(), 5000, 'picture')
+      return { png: img && !img.isEmpty() ? img.toPNG() : null, errors, result }
+    } finally {
+      if (!win.isDestroyed()) win.destroy()
+    }
+  })
+}
+
+export const appHasPage = (id: string): boolean => existsSync(join(paths(id).files, 'index.html'))

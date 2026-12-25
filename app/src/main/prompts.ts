@@ -217,6 +217,7 @@ const INLINE_IMAGE_PROMPT =
   'naming the path. Keep the PDF inside the project folder so the phone can fetch it.'
 
 const APP_PROMPT =
+  'When the person asks for an app, a tracker, a dashboard or another small tool of their own, make it with apps_create (it lives in the sidebar under Apps); the apps_* tools list, open, change and undo them. ' +
   'You can drive Superagent itself with the app_* tools, so the user can ask for things rather than click for ' +
   'them. "Go to the wepush chat about e2e testing", "open that project", "what is running?", "start a chat in ' +
   'the portal to fix the header", "tell the api chat to rerun the tests", "stop it", "rename this", "open ' +
@@ -257,8 +258,8 @@ const FILE_OPEN_PROMPT =
 const SIMULATOR_PROMPT =
   'Superagent shows a live iOS Simulator in a pane next to this chat, and the user is ' +
   'watching THAT. Use the sim_* tools for anything simulator-related: sim_list_devices, ' +
-  'sim_boot, sim_install_and_launch and sim_open_url to set it up (sim_delete removes unused ones, sim_shutdown_all turns off ' +
-  "this conversation's and unused simulators, never a running agent's, with no dialog; Superagent also frees idle agents' simulators by itself), then drive it like a " +
+  'sim_boot, sim_install_and_launch and sim_open_url to set it up (sim_delete removes unused ones, sim_shutdown_all with all_off turns off ' +
+  "this conversation's and unused simulators, never a running agent's, with no dialog, for when the user asks for it; Superagent frees idle agents' simulators by itself), then drive it like a " +
   'device — sim_screen to SEE it (it returns the screen as an image; there is no DOM, so ' +
   'look at the picture and read coordinates off it), sim_tap and sim_swipe to touch it (in ' +
   "sim_screen's pixels), sim_type to type into a focused field, sim_press for the home/lock/" +
@@ -391,8 +392,8 @@ export const RESOURCE_PROMPT =
   'for a quiet moment yourself. They start at once unless the Mac is really busy; only one Xcode build and ' +
   'two e2e runs (one that opens windows) run at a time, and on a busy Mac a job may wait a few minutes. A wait for a ' +
   'build slot is normal: do not work around it (no wrapper scripts to dodge it; Superagent sees the processes anyway). Prefer targeted tests while you iterate and the full suite ' +
-  'once at the end, run e2e tests in their quiet mode (no windows on screen), and shut down any simulator ' +
-  'you booted when you are finished with it. Superagent keeps one iPhone, one iPad Pro and one iPhone Duo simulator ' +
+  'once at the end, run e2e tests in their quiet mode (no windows on screen), and leave a simulator ' +
+  'on when you are finished with it: Superagent hands it to the next agent or turns it off, and each new boot costs the Mac a lot. Superagent keeps one iPhone, one iPad Pro and one iPhone Duo simulator ' +
   'for all agents: use the one sim_list_devices gives you, never create another, and expect at most one booted at a time ' +
   '(a second boot waits). Superagent also stops the processes you started and your simulators once you are done, idle ' +
   'for 5 minutes or closed; a Monitor or background task you are waiting on is kept. ' +
@@ -512,6 +513,12 @@ export function setConductorProbe(fn: (chatId?: string) => string): void {
   conductorProbe = fn
 }
 
+/** The agent of an app's own conversation gets that app's rules (user-apps.ts), set there. */
+let userAppProbe: (chatId?: string) => string = () => ''
+export function setUserAppProbe(fn: (chatId?: string) => string): void {
+  userAppProbe = fn
+}
+
 export interface PromptContext {
   /** The conversation this briefing is for: a project's Main (Conductor) chat gets its job and the session list. */
   chatId?: string
@@ -546,6 +553,7 @@ export const MAC_ONLY_NOTE =
   'This computer is not a Mac. Apple Mail, the iOS Simulator and computer use (seeing the screen, the mouse and keyboard) are Mac-only in Superagent and are not available here: if the user asks for one, say so plainly in one line and offer what you can do instead. Do not try to reach them through the shell.'
 
 export function buildAppendedPrompt(ctx: PromptContext): string {
+  const userApp = userAppProbe(ctx.chatId)
   return [
     conductorProbe(ctx.chatId),
     ctx.provider === 'codex'
@@ -585,7 +593,8 @@ export function buildAppendedPrompt(ctx: PromptContext): string {
       : '',
     // The desktop chat has no project, no board and no repository — it has a
     // computer, and a different set of tools for driving it.
-    ctx.workspaceId === DESKTOP_WORKSPACE_ID ? DESKTOP_PROMPT : ''
+    ctx.workspaceId === DESKTOP_WORKSPACE_ID && !userApp ? DESKTOP_PROMPT : '',
+    userApp
   ]
     .filter(Boolean)
     .join(' ')

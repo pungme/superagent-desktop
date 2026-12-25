@@ -127,8 +127,9 @@ import { registerDeskIpc } from './desk'
 import { isKeyBoxStep } from '../shared/queued-interrupt'
 import { startHookServer, registerHookIpc, hookBus, hasPendingGate } from './hooks'
 import { setFixerStore } from './pr-autofix'
+import { registerPromptLibraryIpc } from './prompt-library'
 import { registerAutomationIpc } from './automation'
-import { registerLoginIpc, setAgentPidsProbe } from './logins'
+import { registerLoginIpc, registerLoginOffer, setAgentPidsProbe } from './logins'
 import { registerKeyIpc, restoreKeyAsks, setCodexPidsProbe, setKeyMessenger } from './keys'
 import { registerRemoteIpc } from './remote/remote-ipc'
 import {
@@ -140,12 +141,15 @@ import {
   stopAgent,
   setTurnPrefixProbe,
   setApprovalOpenProbe,
+  setQuickContext,
+  promisedOf,
   agentPidsOf,
   listSessions as listAgentSessions
 } from './agent'
 import { noteUserMessage } from './browser-ask'
 import { registerLoops, restoreLoopsAfterUpdate, saveLoopsForUpdate } from './loops'
 import { allowQuit, flushAllTranscripts } from './transcripts'
+import { startGitReads } from './git-read'
 import { killAllOneShots } from './kill-tree'
 import {
   startCompanionLog,
@@ -179,7 +183,9 @@ import {
   sweepKeepUntilDone,
   resumeAfterRestart,
   autoAllowState,
-  setAutoAllow
+  setAutoAllow,
+  agentsNow,
+  digest as conductorDigest
 } from './conductor-tools'
 import { getConductor } from './conductor-store'
 import { getDb } from './store'
@@ -218,6 +224,7 @@ import { watchScreenshots } from './screenshots'
 import { signInBus } from './google-signin'
 import { registerFilesIpc } from './files'
 import { registerPdfScheme, handlePdfScheme } from './pdf-scheme'
+import { registerUserApps } from './user-apps'
 
 registerPdfScheme()
 import { registerImageSaveIpc } from './image-save'
@@ -541,6 +548,9 @@ function saidInChat(chatId: string, role: 'user' | 'assistant', text: string): v
   appendChatEvent(chatId, role, { kind: role, text })
 }
 
+// Reads of git start in a worker, not on this thread (git-read.ts).
+startGitReads(join(__dirname, 'git-read-worker.js'))
+
 app.whenReady().then(async () => {
   handlePdfScheme()
   // Windows: the installer's own Git (git-bash for Claude Code) before any agent or probe starts.
@@ -632,6 +642,7 @@ app.whenReady().then(async () => {
       return
     }
   }
+  registerPromptLibraryIpc()
   registerDesktopIpc()
   registerChatBrowserTabsIpc()
   registerDeskIpc()
@@ -639,6 +650,7 @@ app.whenReady().then(async () => {
   registerHookIpc()
   registerAutomationIpc()
   registerLoginIpc(isDotWindow)
+  registerLoginOffer()
   registerKeyIpc()
   setKeyMessenger((chatId, text) => askFromDot(chatId, text, [], 'superagent'))
   registerRemoteIpc(isDotWindow)
@@ -735,6 +747,7 @@ app.whenReady().then(async () => {
   trackBackground()
   setBackgroundProbe(backgroundOfChat, subAgentsOfChat, runningOfChat, pollsOfChat)
   // hasPendingGate knows every approval but the key boxes.
+  setQuickContext({ saved: (id) => conductorDigest(id, 12), live: agentsNow })
   setApprovalOpenProbe((id, tool) => hasPendingGate(id) || (isKeyBoxStep(tool) && hasOpenApprovalFor(id)))
   // Idle agents sleep (shared/agent-sleep.ts): what the sleeper in companion/reaper.ts cannot see.
   setSleepProbes({
@@ -858,6 +871,7 @@ app.whenReady().then(async () => {
   registerAccountsIpc()
   registerConnectorsIpc()
   registerDrafts()
+  registerUserApps()
   void watchScreenshots()
   registerFilesIpc()
   registerChatCopyIpc()
@@ -1534,7 +1548,8 @@ app.whenReady().then(async () => {
       .map((c) => ({
         chatId: c.id,
         ...(hasOpenApprovalFor(c.id) ? { needsPerson: true } : {}),
-        ...(stoppedRecently(c.id) ? { stopped: true } : {})
+        ...(stoppedRecently(c.id) ? { stopped: true } : {}),
+        ...(promisedOf(c.id).length ? { promised: promisedOf(c.id) } : {})
       }))
   )
   startRunningSnapshot()
@@ -1572,8 +1587,8 @@ app.whenReady().then(async () => {
         }
       },
       isWorker: isConductorWorker,
-      send: (chatId, worker) =>
-        resumeAfterRestart(chatId, restartMessage(worker), resumesOf(chatId) + 1),
+      send: (chatId, worker, promised) =>
+        resumeAfterRestart(chatId, restartMessage(worker, promised), resumesOf(chatId) + 1),
       loaded: () => macIsLoaded(),
       sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
       changed: (chatId) => {

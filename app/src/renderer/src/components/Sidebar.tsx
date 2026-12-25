@@ -71,6 +71,8 @@ import { revealWorkspace } from '../lib/reveal-workspace'
 import { useConductorReorder } from './conductor-reorder'
 import '../assets/conductor-reorder.css'
 import '../assets/favorites.css'
+import { AppsSection } from './AppsSection'
+import { useUserApps } from '../lib/user-apps'
 import { KindIcon, ProjectIcon, ProjectTile } from './ProjectIcon'
 import { useProjectIcon } from '../hooks/useProjectIcon'
 import { UsageFooter } from './UsageFooter'
@@ -1915,8 +1917,10 @@ function ChatsSection(): React.JSX.Element {
     })
   const [editing, setEditing] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
-  // Pinned ones are already listed under Pinned.
+  // Pinned ones are already listed under Pinned, and an app's own under Apps.
+  const apps = useUserApps((s) => s.apps)
   const list = (chats ?? [])
+    .filter((c) => !apps.some((a) => a.chatId === c.id))
     .filter((c) => !c.pinned && (c.archivedAt == null || c.id === activeChatId))
     .sort((a, b) => b.updatedAt - a.updatedAt)
   const shown = all ? list : list.slice(0, CHATS_SHOWN)
@@ -3722,6 +3726,7 @@ export function Sidebar(): React.JSX.Element {
             )}
           </button>
           <RecentsSection />
+          <AppsSection />
           <ConductorSection />
           {/* Under Today: the fixed way in first, then what you made. */}
           <SplitsSection />

@@ -1,0 +1,322 @@
+/* Apps people make in Superagent: the sidebar section, the "What should your app do?" sheet, and
+   an app's bar and pane. Approved mockups: .superagent/user-apps/draft. */
+.uapp-tile {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+}
+:root[data-theme='dark'] .uapp-tile {
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.18);
+}
+.uapp-tile svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: #fff;
+  stroke-width: 2.1;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.sidebar-apps {
+  margin-bottom: 6px;
+}
+.sidebar .sidebar-item.uapp-row {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 32px;
+  padding-block: 4px;
+  gap: 0;
+  text-align: left;
+  font: inherit;
+}
+.uapp-row > .uapp-tile {
+  margin-left: -3px;
+  margin-right: calc(var(--sb-slot) - 19px);
+}
+.uapp-row > .sidebar-item-name {
+  flex: 1;
+}
+.sidebar-item.uapp-new {
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+}
+.sidebar-item.uapp-new:hover {
+  background: var(--hover);
+  color: var(--text-primary);
+}
+.uapp-plus {
+  display: flex;
+  width: var(--sb-slot);
+}
+.uapp-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* ---------- the sheet ---------- */
+.uapp-sheet {
+  width: min(580px, calc(100vw - 48px));
+  box-sizing: border-box;
+  padding: 24px;
+}
+.uapp-sheet h2 {
+  margin: 0 0 14px;
+}
+.uapp-ask {
+  border: 1px solid var(--text-primary);
+  border-radius: 12px;
+  padding: 12px 14px 8px;
+}
+.uapp-ask textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  max-height: 40vh;
+  field-sizing: content;
+  min-height: 63px;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  resize: none;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.uapp-ask textarea::placeholder {
+  color: var(--text-tertiary);
+}
+.uapp-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 0 2px;
+}
+.uapp-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 3px 4px 3px 9px;
+  border-radius: 7px;
+  background: var(--hover);
+  color: var(--text-secondary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.uapp-file button {
+  border: 0;
+  background: none;
+  color: inherit;
+  padding: 0 5px;
+}
+.uapp-ask-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 4px;
+}
+.uapp-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: -6px;
+  padding: 4px 8px 4px 6px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.uapp-add:hover {
+  background: var(--hover);
+}
+.uapp-add svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.uapp-ideas {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 0 24px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.uapp-ideas button {
+  padding: 5px 11px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: none;
+  color: var(--text-primary);
+  font-size: 13px;
+}
+.uapp-ideas button:hover {
+  background: var(--hover);
+}
+.uapp-error {
+  margin: -10px 0 14px;
+  color: var(--danger, #c0392b);
+  font-size: 13px;
+}
+.uapp-sheet-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.uapp-cancel {
+  margin-left: auto;
+  padding: 7px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.uapp-cancel:hover {
+  background: var(--hover);
+  color: var(--text-primary);
+}
+.uapp-make {
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--text-primary);
+  color: var(--bg-content);
+  font-size: 13px;
+  font-weight: 600;
+}
+.uapp-make kbd {
+  margin-left: 4px;
+  font: inherit;
+  font-weight: 400;
+  opacity: 0.6;
+}
+.uapp-make:disabled {
+  opacity: 0.35;
+}
+.uapp-sheet button:focus-visible,
+.uapp-act:focus-visible,
+.uapp-make:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ---------- an app, open ---------- */
+.uapp-bar .workspace-title {
+  flex: 0 1 auto;
+}
+.uapp-where {
+  color: var(--text-tertiary);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.uapp-where.unsaved,
+.uapp-needs {
+  color: var(--uapp-warn);
+  font-weight: 600;
+}
+.uapp-needs {
+  flex: none;
+  font-size: 11.5px;
+}
+:root {
+  --uapp-warn: #96530a;
+}
+:root[data-theme='dark'] {
+  --uapp-warn: #f0b35a;
+}
+.uapp-bar-rename {
+  -webkit-app-region: no-drag;
+  width: 180px;
+  padding: 3px 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-content);
+  color: var(--text-primary);
+  font: inherit;
+  font-weight: 600;
+}
+.uapp-act {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.uapp-act:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text-primary);
+}
+.uapp-act:disabled {
+  opacity: 0.4;
+}
+.uapp-act.uapp-change.on {
+  background: var(--active);
+  color: var(--text-primary);
+}
+.uapp-pane {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: #fff;
+}
+:root[data-theme='dark'] .uapp-pane {
+  background: #1e1f24;
+}
+.uapp-pane img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.uapp-gone {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: var(--text-secondary);
+}
+/* The page meets the bar and the window's edge; a thin line, not a card, between it and its chat. */
+.uapp-desk .split-side.desk {
+  padding: 0;
+}
+.uapp-desk .desk-card {
+  border-radius: 0;
+  box-shadow: none;
+}
+@media (max-width: 900px) {
+  .uapp-where:not(.unsaved) {
+    display: none;
+  }
+}
+/* One line beside the icons, however narrow the column beside the app is. */
+.uapp-desk .easy-input::placeholder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

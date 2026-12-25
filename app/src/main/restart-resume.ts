@@ -191,7 +191,7 @@ export interface RestartDeps {
   /** A Conductor agent (gets the Conductor's words) or a plain chat. */
   isWorker: (chatId: string) => boolean
   /** Deliver the notice, marked as Superagent's (account selection happens there). */
-  send: (chatId: string, worker: boolean) => Promise<{ ok: boolean }>
+  send: (chatId: string, worker: boolean, promised: string[]) => Promise<{ ok: boolean }>
   /** The Mac is busy (governor's hold-back): the next resume waits. */
   loaded: () => boolean
   sleep: (ms: number) => Promise<void>
@@ -240,8 +240,10 @@ export async function resumeFromSnapshot(
         continue
       }
       const worker = deps.isWorker(id)
+      const kept = snap?.chats.find((c) => c.chatId === id && Array.isArray(c.promised))?.promised
+      const promised = (kept ?? []).filter((t) => typeof t === 'string')
       sentAt.set(id, deps.now())
-      const r = await deps.send(id, worker).catch(() => ({ ok: false }))
+      const r = await deps.send(id, worker, promised).catch(() => ({ ok: false }))
       if (!r.ok) {
         sentAt.delete(id)
         deps.log?.(`restart: ${id.slice(0, 8)} could not be resumed`)

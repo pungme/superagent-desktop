@@ -162,6 +162,8 @@ export class ClientConn {
 
   /** The phone's hello said whether it can come straight to us on the same Wi-Fi; null before one. */
   takesDirect: boolean | null = null
+  /** Its app has the prompt library, and wants to hear when it changes. */
+  takesPrompts = false
 
   send(frame: ServerFrame): void {
     if (this.closed || !this.sealer) return
@@ -484,6 +486,7 @@ export class ClientConn {
 
     if (frame.t === 'hello') {
       this.chatsDelta = Array.isArray(frame.caps) && frame.caps.includes('chats-delta')
+      this.takesPrompts = Array.isArray(frame.caps) && frame.caps.includes('prompts')
       this.takesDirect = Array.isArray(frame.caps) && frame.caps.includes('direct')
       this.sendOnly = Array.isArray(frame.caps) && frame.caps.includes('send-only')
       if (frame.v !== PROTOCOL_VERSION) {
@@ -672,6 +675,8 @@ export function machineInfo(): WireMachine {
     // "Control this Mac" from this and from nothing else.
     ...(remoteControlOn() ? { remoteControl: true } : {}),
     // The Conductor methods this build answers (see WireMachine.conductor).
-    conductor: 14
+    conductor: 14,
+    // The prompt library's methods (see WireMachine.promptLibrary).
+    promptLibrary: 1
   }
 }

@@ -9,6 +9,7 @@ import { pdfViewUrl } from './pdf-scheme'
 const PDF_VIEW_MAX_BYTES = 250 * 1024 * 1024
 import type { WirePdfInfo } from '../shared/companion-protocol'
 import { execFile, execFileSync } from 'child_process'
+import { execGit } from './git-read'
 import {
   readdirSync,
   lstatSync,
@@ -33,11 +34,12 @@ import {
   KEPT_WIDTH,
   freshKeptShownImage,
   keepShownImage,
+  keepShownImageAside,
   keptShownImage,
   replyImageTargets,
   setShownImagesRoot
 } from './shown-images'
-import { ThumbCache } from './thumb-cache'
+import { pictureThumbnail, tinyThumbnail, type Thumbnail } from './thumbnail'
 import { coalesce } from './coalesce'
 
 export const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.heic'])
@@ -796,7 +798,7 @@ const FILLER = new Set([
  */
 export function branchHintText(text: string): string {
   let t = text
-  for (let prev = ''; prev !== t; ) {
+  for (let prev = ''; prev !== t;) {
     prev = t
     t = t
       .replace(/^\s*\[(?:Superagent|Conductor)\b[^\]]*\]\s*/i, '')
@@ -887,7 +889,7 @@ export function removeWorktree(
 
 export function listWorktrees(projectPath: string): Promise<WorktreeRow[]> {
   return new Promise((resolve) => {
-    execFile(
+    execGit(
       'git',
       ['worktree', 'list', '--porcelain'],
       { cwd: projectPath, maxBuffer: 4 * 1024 * 1024 },
@@ -947,7 +949,7 @@ export async function cleanableWorktrees(projectPath: string): Promise<string[]>
 /** One git command, never throwing: the exit code and everything it printed. */
 function git(args: string[], cwd: string): Promise<{ code: number; out: string }> {
   return new Promise((resolve) =>
-    execFile('git', args, { cwd, maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) =>
+    execGit('git', args, { cwd, maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) =>
       resolve({
         code: err ? ((err as { code?: number }).code ?? 1) : 0,
         out: (stdout || '') + (stderr || '')
@@ -1353,27 +1355,33 @@ export function replyImagePath(
  * worktree; files:thumbnail and the phone's files.read use it once the file
  * has gone. Returns how many copies it made or refreshed.
  */
-export function keepReplyImages(text: string, base: string | undefined): number {
+export async function keepReplyImages(text: string, base: string | undefined): Promise<number> {
   if (!text.includes('](')) return 0
-  let kept = 0
-  for (const target of replyImageTargets(text)) {
-    try {
-      const path = localImagePath(target, base)
-      if (!path || !IMAGE_EXTS.has(extname(path).toLowerCase())) continue
-      const stat = statSync(path)
-      if (stat.size > 40_000_000 || freshKeptShownImage(path, stat.mtimeMs)) continue
-      const img = nativeImage.createFromPath(path)
-      if (img.isEmpty()) continue
-      const { width } = img.getSize()
-      keepShownImage(path, stat.mtimeMs, () =>
-        (width > KEPT_WIDTH ? img.resize({ width: KEPT_WIDTH }) : img).toJPEG(82)
-      )
-      kept++
-    } catch {
-      // Named but never made, or unreadable: nothing to keep.
-    }
+  // All at once: each file is cloned right away, the conversions then take turns.
+  const made = await Promise.all(replyImageTargets(text).map((t) => keepReplyImage(t, base)))
+  return made.filter(Boolean).length
+}
+
+async function keepReplyImage(target: string, base: string | undefined): Promise<boolean> {
+  try {
+    const path = localImagePath(target, base)
+    const ext = path ? extname(path).toLowerCase() : ''
+    // What nativeImage reads; the others (gif, webp…) never had a copy.
+    if (!path || !['.png', '.jpg', '.jpeg'].includes(ext)) return false
+    const stat = await fsp.stat(path)
+    if (stat.size > 40_000_000 || freshKeptShownImage(path, stat.mtimeMs)) return false
+    if (await keepShownImageAside(path, stat.mtimeMs)) return true
+    const img = nativeImage.createFromPath(path)
+    if (img.isEmpty()) return false
+    const { width } = img.getSize()
+    keepShownImage(path, stat.mtimeMs, () =>
+      (width > KEPT_WIDTH ? img.resize({ width: KEPT_WIDTH }) : img).toJPEG(82)
+    )
+    return true
+  } catch {
+    // Named but never made, or unreadable: nothing to keep.
+    return false
   }
-  return kept
 }
 
 /**
@@ -1399,13 +1407,6 @@ export function phoneFilePath(
 
 /** `git worktree list` for the window: one run per project at a time (coalesce.ts). */
 const worktreesShared = coalesce(listWorktrees)
-
-/** Pictures already made for the window (files:thumbnail). */
-const thumbs = new ThumbCache()
-/** How often the window's pictures came from memory: read by the perf specs. */
-export function thumbStats(): { hits: number; misses: number; entries: number; bytes: number } {
-  return { hits: thumbs.hits, misses: thumbs.misses, entries: thumbs.size, bytes: thumbs.usedBytes }
-}
 
 export function registerFilesIpc(): void {
   setBackgroundCountProbe(countBackgroundTasks)
@@ -1483,19 +1484,7 @@ export function registerFilesIpc(): void {
    * file:// image at all — main reads it instead, and downscales it here so a
    * desk full of screenshots costs a few KB rather than a few MB.
    */
-  ipcMain.handle('files:thumb', (_e, path: string): string | null => {
-    try {
-      if (statSync(path).size > 40 * 1024 * 1024) return null
-      const img = nativeImage.createFromPath(path)
-      if (img.isEmpty()) return null
-      const { width, height } = img.getSize()
-      const side = 128
-      const small = width >= height ? img.resize({ width: side }) : img.resize({ height: side })
-      return small.toDataURL()
-    } catch {
-      return null
-    }
-  })
+  ipcMain.handle('files:thumb', (_e, path: string) => tinyThumbnail(path))
 
   ipcMain.handle('files:openExternal', (_e, path: string) => shell.openPath(path))
   // What a chip beside a chat shows. A chat's copy of a folder of repos is not
@@ -1523,55 +1512,12 @@ export function registerFilesIpc(): void {
    */
   ipcMain.handle(
     'files:thumbnail',
-    (
-      _e,
-      given: string,
-      opts?: { base?: string; width?: number }
-    ): { mediaType: string; data: string } | { missing: true } | null => {
+    async (_e, given: string, opts?: { base?: string; width?: number }): Promise<Thumbnail> => {
       try {
         const path = localImagePath(given, opts?.base)
         if (!path || !IMAGE_EXTS.has(extname(path).toLowerCase())) return null
         const max = Math.min(Math.max(opts?.width ?? 900, 200), 2400)
-        let stat: ReturnType<typeof statSync> | null = null
-        try {
-          stat = statSync(path)
-        } catch {
-          // Gone (often /tmp, emptied on restart): show the copy kept when it was shown.
-        }
-        // A picture the agent made is small; anything huge is not worth
-        // decoding on the main process to show at 900px.
-        if (stat && stat.size > 40_000_000) return null
-        const kept = stat ? null : keptShownImage(path)
-        // Neither the file nor a copy: say so, so the chat can tell the person
-        // the picture is gone instead of showing a chip that looks like a link.
-        if (!stat && !kept) return { missing: true }
-        // The same file at the same width gives the same picture: made once (thumb-cache.ts).
-        const key = ThumbCache.key(path, stat?.mtimeMs ?? 'kept', stat?.size ?? 0, max)
-        const cached = thumbs.get(key)
-        if (cached) return cached
-        const quality = max > 900 ? 82 : 72
-        // A copy made from the file as it is now is already at most KEPT_WIDTH wide: decoding it
-        // instead of a full Retina PNG is a fraction of the work, and at that width it is the answer.
-        const fresh = stat && max <= KEPT_WIDTH ? freshKeptShownImage(path, stat.mtimeMs) : null
-        if (fresh && max === KEPT_WIDTH) {
-          // Exactly what this request would make: the file scaled to KEPT_WIDTH at quality 82.
-          const out = { mediaType: 'image/jpeg', data: readFileSync(fresh).toString('base64') }
-          thumbs.set(key, out)
-          return out
-        }
-        const img = nativeImage.createFromPath(fresh ?? kept ?? path)
-        if (img.isEmpty()) return null
-        const { width } = img.getSize()
-        if (stat && !fresh) {
-          const mtime = stat.mtimeMs
-          keepShownImage(path, mtime, () =>
-            (width > KEPT_WIDTH ? img.resize({ width: KEPT_WIDTH }) : img).toJPEG(82)
-          )
-        }
-        const shown = width > max ? img.resize({ width: max }) : img
-        const out = { mediaType: 'image/jpeg', data: shown.toJPEG(quality).toString('base64') }
-        thumbs.set(key, out)
-        return out
+        return await pictureThumbnail(path, max)
       } catch {
         return null
       }

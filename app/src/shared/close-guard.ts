@@ -26,6 +26,8 @@ export type KeptKind = 'unsaved' | 'unmerged'
 export interface CloseSettle {
   /** Set with verdict 'keep' when real work is left (2026-12-09): the agent stays open, "Not finished". */
   kept?: KeptKind
+  /** Every kind it holds: edits can hide commits that are not on main either. */
+  kinds?: KeptKind[]
   verdict: CloseVerdict
   /** One plain sentence for the person (no commit / branch / file-type words). */
   words: string
@@ -191,3 +193,78 @@ export function closeAnywayConfirm(
     close: 'Close anyway'
   }
 }
+
+/** What a folder holds, as a close question says it: its own work, or why nobody can tell. */
+export type HeldKind = KeptKind | AskWhy
+export interface HoldingAgent {
+  name: string
+  kinds: HeldKind[]
+  /** It works right now: closing stops it. */
+  working?: boolean
+  /** It got new work after the person was last asked about it. */
+  again?: boolean
+}
+const HELD: Record<HeldKind, string> = {
+  unsaved: 'unsaved work',
+  unmerged: 'unmerged work',
+  conflict: 'stopped halfway through combining changes',
+  'too-big': 'more files than can be checked',
+  'save-failed': 'files that could not be saved',
+  'left-dirty': 'files that would not save',
+  unreadable: 'its folder cannot be read'
+}
+const heldWords = (h: HoldingAgent): string =>
+  [
+    h.kinds.includes('unsaved') && h.kinds.includes('unmerged') ? 'unsaved and unmerged work' : h.kinds.map((k) => HELD[k]).join(', '),
+    ...(h.again ? ['new work since you were last asked'] : []),
+    ...(h.working ? ['still working'] : [])
+  ].join(', ')
+
+/**
+ * One question for several agents that hold unfinished work (conductor_ask_close). The tool writes down
+ * which agents it asks about; the numbers here are for the person to read.
+ */
+export function closeSeveralQuestion(held: HoldingAgent[]): {
+  question: string
+  /** The part that says who and what: a question that carries it told the person (`CloseAskRecord.core`). */
+  core: string
+  options: { label: string; hint: string }[]
+} {
+  const list = held.map((h) => `${h.name} (${heldWords(h)})`).join(', ')
+  const core = held.length === 1 ? `Close ${list}?` : `Close these ${held.length} agents: ${list}?`
+  const stops = held.some((h) => h.working) ? ' Closing stops the ones still working.' : ''
+  return {
+    core,
+    question:
+      held.length === 1
+        ? `${core}${stops} Its folder and branch stay for now; the clean-up deletes the folder after the days you set.`
+        : `${core}${stops} Their folders and branches stay for now; the clean-up deletes the folders after the days you set.`,
+    options: [
+      { label: held.length === 1 ? 'Keep it open' : 'Keep them open', hint: 'Nothing changes' },
+      { label: 'Close anyway', hint: 'Nothing is merged or thrown away' }
+    ]
+  }
+}
+
+/** What Main does when a close is refused and there is nothing for it or the person to decide. */
+export const KEPT_NEXT =
+  'Next: nothing. Superagent looks again by itself and closes it when it can. Do not call this again for it and do not ask the person.'
+
+/** What Main does about a failed review whose problems are still there. Never a question for the person. */
+export function openFindingsNext(name: string, author: string): string {
+  return `Not closed: ${name} found problems and ${author} has not landed a fix. Next: nothing for ${name}; it closes by itself once ${author}'s work is on main or closed, or a re-review of the same points (conductor_review with rereview_of) took its place. Do not ask the person and do not call this again for it. If ${author} does not have the findings yet, send them.`
+}
+
+/** What Main does about a reviewer that holds something it made itself. Never a question for the person. */
+export function reviewerHeldNext(kind: KeptKind, name: string, author?: string): string {
+  return kind === 'unsaved'
+    ? `nothing. ${name} was told to save or discard those files itself, and closes by itself after that. Do not ask the person and do not call this again for it.`
+    : `${name} made commits of its own. Read what they are (conductor_inspect_session) and send it one message: hand them to ${author ?? 'the author'} if they are needed, or take them back with git reset if they were only for testing. It closes by itself after that. Do not ask the person.`
+}
+
+/** What Main does about a reviewer whose folder cannot be judged. Never a question for the person. */
+export function reviewerStuckNext(name: string, why: AskWhy): string {
+  return `send ${name} one message: ${askWords(why)}; it should finish or undo that in its own copy (git merge --abort, git status) and repeat its VERDICT line. It closes by itself after that. Do not ask the person.`
+}
+export const reviewerStuckNotice = (name: string, why: AskWhy): string =>
+  `[Superagent] Reviewer ${name} stays open: ${askWords(why)}. Next: ${reviewerStuckNext(name, why)}`

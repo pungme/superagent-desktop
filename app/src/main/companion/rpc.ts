@@ -14,6 +14,7 @@ import { isSystemNotice } from '../../shared/system-notice'
 import { handCard, todayAsk as todayAsk_ } from '../today'
 import { duplicateChat } from '../chat-duplicate'
 import { discoverSkills } from '../skills'
+import { libraryRpc } from './library-rpc'
 import { addSavedPrompt, listSaved, removeSavedPrompt } from '../saved-prompts'
 import { z } from 'zod'
 import {
@@ -964,6 +965,15 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         if (!p.success) return fail('bad-params', p.error.message)
         return { ok: true, result: removeSavedPrompt(p.data.chatId, p.data.id) }
       }
+      // The prompt library: the same list as the Mac's, and nothing but the list.
+      case 'prompts.list':
+      case 'prompts.get':
+      case 'prompts.save':
+      case 'prompts.remove':
+      case 'prompts.restore':
+      case 'prompts.used':
+      case 'prompts.examples':
+        return libraryRpc(method, params)
       // Settings → Skills on the phone: what the Mac's agent can run.
       case 'skills.list': {
         const p = skillsList.safeParse(params ?? {})
@@ -1955,7 +1965,7 @@ function noteSent(localId: string): void {
 }
 
 async function sendToChat(
-  p: ChatSendParams & { source?: 'superagent'; via?: 'conductor'; silent?: boolean }
+  p: ChatSendParams & { source?: 'superagent'; via?: 'conductor' | 'agent'; silent?: boolean }
 ): Promise<Awaited<RpcResult>> {
   const chat = getChat(p.chatId)
   if (!chat) return fail('not-found', 'no such chat')
@@ -2014,7 +2024,7 @@ function inLog(chatId: string, localId: string): boolean {
 
 async function sendToChatOnce(
   chat: NonNullable<ReturnType<typeof getChat>>,
-  p: ChatSendParams & { source?: 'superagent'; via?: 'conductor'; silent?: boolean }
+  p: ChatSendParams & { source?: 'superagent'; via?: 'conductor' | 'agent'; silent?: boolean }
 ): Promise<Awaited<RpcResult>> {
   // Superagent's own "go on" (keep-going, stall / restart / slot-free resumes, limit carry-ons)
   // never reaches an agent that waits on the person: an open ask block, a NEEDS YOU line, an open
@@ -2196,7 +2206,7 @@ export async function askFromDot(
   text: string,
   images: { mediaType: string; data: string }[] = [],
   source?: 'superagent',
-  via?: 'conductor'
+  via?: 'conductor' | 'agent'
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   // Every send of the Conductor's is its own words, never the person asking for their browser
   // (browser-ask.ts): the brief that merely says "my browser" used to count and sent agents to Brave.
@@ -2214,7 +2224,7 @@ export async function sendFromCard(
   chatId: string,
   text: string,
   images: { mediaType: string; data: string }[] = [],
-  via?: 'conductor'
+  via?: 'conductor' | 'agent'
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const r = await sendToChat({ chatId, text, ...(images.length ? { images } : {}), ...(via ? { via } : {}) })
   return r.ok ? { ok: true } : { ok: false, error: r.error.message }

@@ -53,11 +53,13 @@ function fadeWires(el: HTMLElement): void {
     num(cs, '--sticky-y') +
     num(cs, '--node-y') +
     LEAD
+  // Every position first, then the writes: a write between two reads lays the page out again.
+  const faded: [HTMLElement, number][] = []
   for (const card of cards) {
-    const dot = card.querySelector<HTMLElement>('.cr-dot')
-    if (!dot) continue
-    const r = dot.getBoundingClientRect()
-    const o = r.height ? wireOpacity(r.top, r.bottom, line) : 1
+    const r = card.querySelector<HTMLElement>('.cr-dot')?.getBoundingClientRect()
+    if (r) faded.push([card, r.height ? wireOpacity(r.top, r.bottom, line) : 1])
+  }
+  for (const [card, o] of faded) {
     const was = card.dataset.wireFade
     if (o >= 1) {
       if (was === undefined) continue

@@ -1,3 +1,4 @@
+import type { UserApp } from '../shared/user-apps'
 import type { CutWhy, EndStep } from '../shared/queued-interrupt'
 import type { LoginMeta, LoginInput } from '../shared/logins'
 import type { KeyAnswer, KeyAnswerResult, KeyAskView, KeyMeta } from '../shared/keys'
@@ -336,6 +337,7 @@ import type { AgentProvider } from '../shared/agent-provider'
 import type { SimRow } from '../shared/sim-cleanup'
 import type { CleanupAnswer, CleanupView } from '../shared/cleanup-agent'
 import type { BigItem } from '../shared/big-items'
+import type { LibraryPrompt, PromptInput, SaveResult } from '../shared/prompt-library'
 
 /** What Settings → Simulators shows. */
 export interface SimCleanupState {
@@ -485,6 +487,26 @@ export interface CoveApi {
   onLinkOpenPane: (cb: (url: string) => void) => () => void
   /** Main asks every mounted pane to re-push its bounds (e.g. after the user returns). */
   onBrowserResync: (cb: () => void) => () => void
+  /** The person's own apps (main/user-apps.ts). */
+  userApps: {
+    list: () => Promise<UserApp[]>
+    make: (brief: string) => Promise<{ id: string; chatId: string; error?: string } | null>
+    open: (id: string) => Promise<{ chatId: string } | null>
+    rename: (id: string, name: string) => Promise<UserApp | null>
+    undo: (id: string) => Promise<{ ok: true } | { ok: false; why: string }>
+    /** Asks first; true when it went to the Trash. */
+    delete: (id: string) => Promise<boolean>
+    reload: (id: string) => void
+    /** Where the app's page is in the window, or null to take it off screen. */
+    place: (
+      id: string,
+      bounds: { x: number; y: number; width: number; height: number } | null
+    ) => void
+    still: (id: string) => Promise<string | null>
+    onChanged: (cb: (apps: UserApp[]) => void) => () => void
+    onOpen: (cb: (p: { id: string; chatId: string }) => void) => () => void
+    onGone: (cb: (id: string) => void) => () => void
+  }
   /** Whether the app window is focused — main's word, the renderer can't tell. */
   onAppFocus: (cb: (focused: boolean) => void) => () => void
   browserDestroy: (id: string) => void
@@ -818,6 +840,8 @@ export interface CoveApi {
   onKeysChanged: (cb: () => void) => () => void
   /** "Save this login?" after the person signed in by hand in a chat's browser. */
   onLoginOffer: (cb: (o: LoginOffer) => void) => () => void
+  /** The offer at a sign-in field asks for Settings → Logins; `site` = add one for it. */
+  onLoginsOpenSettings: (cb: (o: { site?: string }) => void) => () => void
   onLoginOfferGone: (cb: (offerId: string) => void) => () => void
   loginOfferAnswer: (
     offerId: string,
@@ -1025,6 +1049,7 @@ export interface CoveApi {
     about?: { why?: CutWhy; step?: string }
   ) => Promise<{ stopped: boolean; took: boolean }>
   /** Move the running step to the background, so what waits is read now. False: it cannot move. */
+  agentPhase: (chatId: string) => Promise<import('../shared/turn-phase').PhaseInfo | null>
   agentBackgroundStep: (id: string, toolUseId: string, why: CutWhy) => Promise<boolean>
   /** End only the step, never the background work (`background`: what the window sees of it). See EndStep. */
   agentEndStep: (id: string, about: { why: CutWhy; step?: string; tool?: string; background?: number }) => Promise<EndStep>
@@ -1793,6 +1818,8 @@ export interface CoveApi {
   floatPlace: (place: FloatPlace | null) => void
   /** Browser first: what the floating chat shows. */
   floatState: (state: FloatState) => void
+  /** Ask the floating chat for the words typed in its line (answers with a 'draft' action); true: they are in the box now. */
+  floatTake: (taken: boolean) => void
   /** The floating chat's view: the room it needs now. */
   floatSize: (size: FloatSize) => void
   /** The floating chat's view: something for the app's page to do. */
@@ -1806,6 +1833,15 @@ export interface CoveApi {
   onMenuFloatCommand: (cb: (cmd: FloatCommand) => void) => () => void
   /** Save for later: a phone changed a chat's list (json null: none left). */
   onSavedPromptsChanged: (cb: (p: { chatId: string; json: string | null }) => void) => () => void
+  /** The prompt library (main/prompt-library.ts): prompts kept to use again, in every project. */
+  promptLibraryList: () => Promise<LibraryPrompt[]>
+  promptLibrarySave: (input: PromptInput) => Promise<SaveResult>
+  /** Deletes them; the answer is what was deleted, for promptLibraryRestore (Undo). */
+  promptLibraryRemove: (ids: string[]) => Promise<LibraryPrompt[]>
+  promptLibraryRestore: (prompts: LibraryPrompt[]) => Promise<LibraryPrompt[]>
+  promptLibraryExamples: () => Promise<LibraryPrompt[]>
+  promptLibraryUsed: (id: string) => void
+  onPromptLibraryChanged: (cb: (list: LibraryPrompt[]) => void) => () => void
   onDotEvent: (cb: (p: { chatId: string; data: Record<string, unknown> }) => void) => () => void
   onDotDelta: (cb: (p: { chatId: string; text: string }) => void) => () => void
   onDotOpenChat: (cb: (p: { workspaceId: string; chatId: string }) => void) => () => void
@@ -2247,7 +2283,9 @@ export interface CoveApi {
     /** Answers a question the agent asked: sent on its own, never folded into a burst. */
     standalone?: boolean,
     /** Re-delivering an already-logged prompt (limit switch, retry): no duplicate user event. */
-    silent?: boolean
+    silent?: boolean,
+    /** The message's id in the window, so what is said about it later names it. */
+    msgId?: string
   ) => void
   /** Thumbnail for one picture on one message, for messages whose bytes are not local. */
   chatImage: (
@@ -2270,7 +2308,7 @@ export interface CoveApi {
       from: string
       imageCount: number
       source?: 'superagent'
-      via?: 'conductor'
+      via?: 'conductor' | 'agent'
     }) => void
   ) => () => void
   /** Raw stderr from the Claude CLI — carries its real diagnostics (auth, org access…). */
@@ -2410,6 +2448,20 @@ const cove: CoveApi = {
   linkOpenedExternally: () => ipcRenderer.invoke('link:opened-externally'),
   onLinkOpenPane: (cb) => subscribe('link:open-pane', (u) => cb(String(u))),
   onBrowserResync: (cb) => subscribe('browser:resync', () => cb()),
+  userApps: {
+    list: () => ipcRenderer.invoke('user-apps:list'),
+    make: (brief) => ipcRenderer.invoke('user-apps:make', brief),
+    open: (id) => ipcRenderer.invoke('user-apps:open', id),
+    rename: (id, name) => ipcRenderer.invoke('user-apps:rename', id, name),
+    undo: (id) => ipcRenderer.invoke('user-apps:undo', id),
+    delete: (id) => ipcRenderer.invoke('user-apps:delete', id),
+    reload: (id) => ipcRenderer.send('user-apps:reload', id),
+    place: (id, bounds) => ipcRenderer.send('user-apps:place', id, bounds),
+    still: (id) => ipcRenderer.invoke('user-apps:still', id),
+    onChanged: (cb) => subscribe('user-apps:changed', (apps) => cb(apps as UserApp[])),
+    onOpen: (cb) => subscribe('user-apps:open', (p) => cb(p as { id: string; chatId: string })),
+    onGone: (cb) => subscribe('user-apps:gone', (id) => cb(id as string))
+  },
   onAppFocus: (cb) => subscribe('app:focus', (v) => cb(v as boolean)),
   browserZoom: (id, action) => ipcRenderer.invoke('browser:zoom', id, action),
   browserBig: (id) => ipcRenderer.send('browser:big', id),
@@ -2553,6 +2605,7 @@ const cove: CoveApi = {
   agentHardInterrupt: (id, takingOver, message, about) =>
     ipcRenderer.invoke('agent:hard-interrupt', id, takingOver, message, about),
   agentEndStep: (id, about) => ipcRenderer.invoke('agent:end-step', id, about),
+  agentPhase: (chatId) => ipcRenderer.invoke('agent:phase', chatId),
   agentBackgroundStep: (id, toolUseId, why) => ipcRenderer.invoke('agent:background-step', id, toolUseId, why),
   onBrowserActivity: (cb) => subscribe('browser:activity', (id) => cb(id as string)),
   onBrowserRequestOpen: (cb) => subscribe('browser:request-open', (id) => cb(id as string)),
@@ -2621,6 +2674,8 @@ const cove: CoveApi = {
   onKeysChanged: (cb) => subscribe('keys:changed', () => cb()),
   onLoginsChanged: (cb) => subscribe('logins:changed', () => cb()),
   onLoginOffer: (cb) => subscribe('logins:offer', (o) => cb(o as LoginOffer)),
+  onLoginsOpenSettings: (cb) =>
+    subscribe('logins:open-settings', (o) => cb((o ?? {}) as { site?: string })),
   onLoginOfferGone: (cb) => subscribe('logins:offer-gone', (id) => cb(id as string)),
   loginOfferAnswer: (offerId, action, scope) =>
     ipcRenderer.invoke('logins:offer-answer', offerId, action, scope),
@@ -2841,6 +2896,7 @@ const cove: CoveApi = {
       'menu:question',
       'menu:focus-composer',
       'menu:newest',
+      'menu:prompts',
       'menu:stop',
       'menu:shortcuts',
       ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `menu:project-${n}`)
@@ -3044,6 +3100,7 @@ const cove: CoveApi = {
   onDictationAssets: (cb) => subscribe('dictation:assets', (p) => cb(p as { progress: number })),
   floatPlace: (place) => ipcRenderer.send('float:place', place),
   floatState: (state) => ipcRenderer.send('float:state', state),
+  floatTake: (taken) => ipcRenderer.send('float:take', taken),
   floatSize: (size) => ipcRenderer.send('float:size', size),
   floatAction: (action) => ipcRenderer.send('float:action', action),
   floatHello: () => ipcRenderer.send('float:hello'),
@@ -3053,6 +3110,14 @@ const cove: CoveApi = {
   onMenuFloatCommand: (cb) => subscribe('menu:float-command', (p) => cb(p as FloatCommand)),
   onSavedPromptsChanged: (cb) =>
     subscribe('saved-prompts:changed', (p) => cb(p as { chatId: string; json: string | null })),
+  promptLibraryList: () => ipcRenderer.invoke('prompt-library:list'),
+  promptLibrarySave: (input) => ipcRenderer.invoke('prompt-library:save', input),
+  promptLibraryRemove: (ids) => ipcRenderer.invoke('prompt-library:remove', ids),
+  promptLibraryRestore: (prompts) => ipcRenderer.invoke('prompt-library:restore', prompts),
+  promptLibraryExamples: () => ipcRenderer.invoke('prompt-library:examples'),
+  promptLibraryUsed: (id) => ipcRenderer.send('prompt-library:used', id),
+  onPromptLibraryChanged: (cb) =>
+    subscribe('prompt-library:changed', (list) => cb(list as LibraryPrompt[])),
   onDotEvent: (cb) =>
     subscribe('dot:event', (p) => cb(p as { chatId: string; data: Record<string, unknown> })),
   onDotDelta: (cb) => subscribe('dot:delta', (p) => cb(p as { chatId: string; text: string })),
@@ -3223,8 +3288,8 @@ const cove: CoveApi = {
   agentStopStep: (id, stepSince) => ipcRenderer.invoke('agent:stop-step', id, stepSince),
   agentSuggestTitle: (cwd, excerpt, provider) =>
     ipcRenderer.invoke('agent:suggestTitle', cwd, excerpt, provider),
-  agentSend: (id, text, images, replyTo, standalone, silent) =>
-    ipcRenderer.send('agent:send', id, text, images, replyTo, standalone, silent),
+  agentSend: (id, text, images, replyTo, standalone, silent, msgId) =>
+    ipcRenderer.send('agent:send', id, text, images, replyTo, standalone, silent, msgId),
   chatImage: (messageId, index) => ipcRenderer.invoke('chat:image', messageId, index),
   agentInterrupt: (id) => ipcRenderer.send('agent:interrupt', id),
   agentStop: (id, why) => ipcRenderer.send('agent:stop', id, why),
@@ -3241,7 +3306,7 @@ const cove: CoveApi = {
           from: string
           imageCount: number
           source?: 'superagent'
-          via?: 'conductor'
+          via?: 'conductor' | 'agent'
         }
       )
     ),

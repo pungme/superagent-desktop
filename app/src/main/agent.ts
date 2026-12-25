@@ -2,9 +2,14 @@ import { interjectionNote } from '../shared/interjection'
 import { startWithModelRecovery, type SessionStarter } from './model-recovery'
 import { Unanswered } from './unanswered'
 import { OwedAnswer } from './owed-answer'
+import { noteActivity } from './restart-resume'
 import { markAnswers } from '../shared/progress-update'
+import { quickReply } from './quick-reply'
+import { TurnPhase, type PhaseInfo } from '../shared/turn-phase'
+import { pressureNow } from './health'
+import { PASSED_ON, namesFiles, quickNote, quickPassedOn, withQuickNote, type Quick } from '../shared/quick-reply'
 import { isNudge } from '../shared/system-notice'
-import { ACT_STEP_MAX_MS, cutStepNote, isActingStep, type CutCall, type CutWhy, type EndStep } from '../shared/queued-interrupt'
+import { ACT_STEP_MAX_MS, MAIN_MOVE_MS, cutStepNote, isActingStep, type CutCall, type CutWhy, type EndStep } from '../shared/queued-interrupt'
 import { actingCall, forgetCallIds } from './acting-calls'
 import { OpenCalls } from './open-calls'
 import { ipcMain, WebContents } from 'electron'
@@ -38,7 +43,7 @@ import {
   getChatModel
 } from './store'
 import type { LegacyItem } from './transcript'
-import { runModelFor, startClaudeSession, suggestTitleWithClaude } from './claude/session'
+import { askLeanClaude, runModelFor, startClaudeSession, suggestTitleWithClaude } from './claude/session'
 import { startRemoteSession } from './remote/remote-session'
 import { startAppleSession } from './apple/session'
 import { isAppleModel } from '../shared/apple-chat'
@@ -193,6 +198,20 @@ interface AgentSession {
   owed: OwedAnswer
   /** The turn's calls without a result yet, in the order they run. */
   calls: OpenCalls
+  /** A Claude CLI on this Mac: the only one that is asked anything on the side (`startQuick`). */
+  localClaude?: boolean
+  /** What it is doing right now, for the window (`agent:phase`). */
+  phase: TurnPhase
+  /** Written into the running turn, oldest first: what a quick reply may take back (`resendWith`). */
+  mid: MidSend[]
+  /** Quick replies of this turn: the conversation does not hold them yet. */
+  quicks: { question: string; response: string }[]
+  /** Quick replies one after the other; since when one is being looked for. */
+  quickLine?: Promise<unknown>
+  quickWaiting?: number
+  quickSince?: number
+  /** How often a step was ended to pass on what waited: that takes everything unread along. */
+  stepsEnded?: number
   /** Background tasks and sub-agents alive in it, as its CLI says: they end with the process. */
   background?: number
   /** `endStep` is ending its step: what is sent meanwhile waits for that, in order. */
@@ -598,6 +617,7 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
     }
   }
   let runningModel: string | null = opts.model ?? null
+  let localClaude = false
 
   const host: SessionHost = {
     ready(backend) {
@@ -626,6 +646,10 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
         unanswered: new Unanswered(provider === 'claude'),
         owed: owedAnswerOf(opts.chatId),
         calls: new OpenCalls(),
+        localClaude,
+        phase: new TurnPhase(Date.now(), provider === 'claude' && !isAppleModel(opts.model)),
+        mid: [],
+        quicks: [],
         ...(auto && provider === 'claude' ? { auto } : {}),
         ...(runningModel ? { runningModel } : {})
       })
@@ -642,6 +666,10 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
       session?.unanswered.event(event)
       if (event && session?.owed.event(event)) markAnswers(event)
       session?.calls.event(event)
+      if (session && event) {
+        session.phase.event(event, session.calls.list().length)
+        if (event.type === 'result' && !event.parent_tool_use_id) session.quicks = []
+      }
       if (session && event?.type === 'system' && event.subtype === 'background_tasks_changed')
         session.background = Array.isArray(event.tasks) ? event.tasks.length : 0
       if (event?.type === 'system' && event?.subtype === 'init') {
@@ -1007,6 +1035,7 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
     const starters: Record<AgentProvider, SessionStarter> = {
       claude: startClaudeSession, codex: startCodexSession, antigravity: startAntigravitySession
     }
+    localClaude = provider === 'claude'
     startWithModelRecovery(starters[provider], provider === 'claude' ? runOpts : opts, ctx, host)
   }
   // What was sent while the run before this one was being interrupted.
@@ -1650,7 +1679,7 @@ export function sendToAgent(
     /** Sent by Superagent itself (a Conductor notice), not typed by the person: shown as a notice. */
     source?: 'superagent'
     /** Written by the Conductor and routed to this agent: shown as its own bubble, never as the person's. */
-    via?: 'conductor'
+    via?: 'conductor' | 'agent'
     /** Answers a question the agent asked (a choice, a card): never folded into a burst. */
     standalone?: boolean
     /**
@@ -1661,6 +1690,10 @@ export function sendToAgent(
     silent?: boolean
     /** Announced already (it waited for the next run, holdForNextRun): deliver it, show it once. */
     announced?: boolean
+    /** Its quick reply is on screen: the note that says so, for the agent (shared/quick-reply.ts). */
+    quick?: string
+    /** That reply said it is taken up next: a restart must not lose it (promisedOf). */
+    promised?: boolean
   } = { from: 'desktop' }
 ): boolean {
   const live = sessions.get(id)
@@ -1756,9 +1789,13 @@ export function sendToAgent(
   // The fallback pin ran out: back to the first choice before this message, between turns only.
   if (!skipWrite && !turnRunning) unpinIfOver(session)
   if (session.auto && !blocked && !origin.announced) autoBeforeSend(session, text, turnRunning, origin)
+  if (!skipWrite) session.phase.sent(turnRunning)
   if (!skipWrite) session.inTurn = true
   // A message of the person's own: not a notice, a Conductor's order, a silent retry or a /compact.
-  if (personTyped && !isBareCompact(text)) session.owed.asked(turnRunning)
+  if (personTyped && !isBareCompact(text)) {
+    origin = { ...origin, localId: origin.localId ?? newMessageId() }
+    session.owed.asked(turnRunning, origin.localId!, images.length > 0 || namesFiles(text))
+  }
   const origText = text
   announceSend(session, text, images, origin)
   // The account this session runs on is out (a "continue" typed after the limit, a
@@ -1842,8 +1879,10 @@ export function sendToAgent(
   if (action !== 'write-now') text = stripInterjection(text)
   const bareCompact = isBareCompact(text)
   if (origin.replyTo && !bareCompact) text = replyPrefix(origin.replyTo) + text
-  // The window notes this itself; a message from the phone went in bare and was worked past.
-  if (action === 'write-now' && turnRunning && origin.from !== 'desktop' && origin.source !== 'superagent' && (!origin.standalone || origin.replyTo) && !origin.silent && !bareCompact && origText.trim())
+  // The window notes this itself; a message from the phone went in bare and was worked past. One whose
+  // quick reply is on screen already (`quick`) carries that instead.
+  if (origin.quick && action === 'write-now' && turnRunning && !bareCompact) text = withQuickNote(text, origin.quick)
+  else if (action === 'write-now' && turnRunning && origin.from !== 'desktop' && origin.source !== 'superagent' && (!origin.standalone || origin.replyTo) && !origin.silent && !bareCompact && origText.trim())
     text = interjectionNote(session.provider) + text
   if (!bareCompact) text = takeRecap(session.chatId) + text
   // A message joining a held burst rides on the first one's state block.
@@ -1871,13 +1910,218 @@ export function sendToAgent(
     bareCompact || (origin.silent && origin.from === 'desktop') ? null : { text: origText, images, origin }
   if (action === 'write-now') {
     flushHeld(id)
-    const took = session.backend.send(text, images, paths)
+    const took = writeTo(session, { text, images, paths, sent }, turnRunning)
     if (took && sent) session.unanswered.add(sent, { opens: !turnRunning && !held })
+    if (took && sent && personTyped) startQuick(session, sent, turnRunning)
     return took
   }
   if (action === 'flush-then-hold') flushHeld(id)
   holdPart(session, { text, images, paths }, foldNotice, sent)
+  if (sent && personTyped) startQuick(session, sent, turnRunning)
   return true
+}
+
+/** A message in the running turn, kept so it can be taken back while the agent has not read it. */
+interface MidSend {
+  uuid: string
+  text: string
+  images: AgentImage[]
+  paths: string[]
+  sent: NextSend | null
+}
+
+/** Write to the agent. Mid-turn the message can be taken back until it is read. */
+function writeTo(session: AgentSession, m: Omit<MidSend, 'uuid'>, midTurn: boolean): boolean {
+  const uuid = randomUUID()
+  if (!session.backend.send(m.text, m.images, m.paths, uuid)) return false
+  if (!midTurn) session.mid = []
+  else session.mid = [...session.mid, { ...m, uuid }].slice(-20)
+  return true
+}
+
+/** The end of a Conductor's saved conversation, and its agents now, handed in by index.ts. */
+let quickContext: { saved: (chatId: string) => string; live: (chatId: string) => string } | null = null
+export function setQuickContext(probe: typeof quickContext): void {
+  quickContext = probe
+}
+
+const isShell = (name: string | undefined): boolean => name === 'Bash'
+/**
+ * What the person writes to a Conductor is answered beside its turn (shared/quick-reply.ts), whoever sent it:
+ * the window or the phone, with a window open or none. The message itself goes in as always.
+ *
+ * Only by a Claude that runs on this Mac: a conversation with Codex, Antigravity, Apple's model or a remote
+ * machine is never given to anybody else, and nobody else speaks for it.
+ */
+function startQuick(session: AgentSession, sent: NextSend, midTurn: boolean): void {
+  const { id, chatId } = session
+  const { origin } = sent
+  if (!session.localClaude) return
+  // A press on a choice is no question, and a loop's round is not the person.
+  if (!chatId || !quickContext || origin.announced || origin.standalone || origin.notifyOwner || !sent.text.trim()) return
+  if (!isMainChat(chatId)) return
+  const at = Date.now()
+  const { stepsEnded } = session
+  const { answers } = session.owed
+  const mine = origin.localId ?? ''
+  /** The turn has read it: then the next words of the turn are its answer. */
+  let read = !midTurn
+  // Cut, stopped, or carried to another turn: whoever did that passes the message on.
+  const same = (): boolean => sessions.get(id) === session && !cutRuns.has(id) && session.stepsEnded === stepsEnded
+  if (midTurn) moveForPhone(session, at)
+  // What it shows is not seen on the side.
+  if (sent.images.length || namesFiles(sent.text)) return
+  const text = (origin.replyTo ? replyPrefix(origin.replyTo) : '') + stripInterjection(sent.text)
+  const newer = (): boolean => (session.quickWaiting ?? 1) > 1
+  const run = async (): Promise<void> => {
+    // A message that starts a turn is answered by the turn: a quick reply helps only when that makes room first,
+    // at its start or some steps in.
+    while (!midTurn && session.phase.phase !== 'compacting') {
+      if (!same() || !session.owed.open(mine) || newer() || !session.inTurn) return
+      await new Promise((r) => setTimeout(r, 200))
+    }
+    if (!same() || !session.owed.open(mine)) return
+    // "What is wrong here?" after a picture nobody has looked at yet: the side would be guessing.
+    if (session.owed.unseenBefore(mine, session.phase.phase === 'compacting')) return
+    session.quickSince = Date.now()
+    try {
+      const end = await quickReply({
+        message: text,
+        opens: !midTurn,
+        working: () => !midTurn && session.phase.callsFrom >= at,
+        live: () => [runsNow(session), quickContext!.live(chatId)].filter(Boolean).join('\n'),
+        saved: () => quickContext!.saved(chatId),
+        side: (q) => session.backend.sideQuestion?.(q, session.quicks.slice(-5)) ?? Promise.resolve(null),
+        oneShot: (p) => askLeanClaude(p, session.provider === 'claude' && session.accountId ? accountEnv(session.accountId) : {}),
+        state: () => ({ compacting: session.phase.phase === 'compacting', step: !!session.calls.running() }),
+        settled: () => !same() || !session.owed.open(mine) || (read && session.owed.answers > answers),
+        newer,
+        resend: async (note, shown) => {
+          const took = await resendWith(session, sent, note, shown)
+          read = !took
+          return took
+        },
+        tell: (note) => void writeTo(session, { text: note, images: [], paths: [], sent: null }, true),
+        show: (q, words) => showQuick(session, sent, q, words)
+      })
+      agentLog('quick-reply', id, `chat=${chatId} end=${end} ms=${Date.now() - at}`)
+    } finally {
+      session.quickSince = undefined
+    }
+  }
+  session.quickWaiting = (session.quickWaiting ?? 0) + 1
+  session.quickLine = (session.quickLine ?? Promise.resolve())
+    .then(run)
+    .catch(console.error)
+    .finally(() => (session.quickWaiting = (session.quickWaiting ?? 1) - 1))
+}
+
+/** The running step, in words for the side question. */
+function runsNow(session: AgentSession): string {
+  if (session.phase.phase === 'compacting') return 'The Conductor makes room in its full conversation (one to three minutes), then goes on.'
+  const at = session.calls.running()
+  return at ? `A step runs since ${Math.round((Date.now() - at.since) / 1000)} s, no result yet: ${at.what.slice(0, 300)}` : ''
+}
+
+/**
+ * Take the unread message back and send it again with what was already said, so it is never answered twice.
+ * What was sent after it is taken back first and follows it: nothing changes places. False: it was read.
+ */
+async function resendWith(session: AgentSession, sent: NextSend, note: string, shown: () => void): Promise<boolean> {
+  const { id } = session
+  const from = session.mid.findIndex((m) => m.sent === sent)
+  if (from < 0 || !session.backend.takeBack) return false
+  const ended = session.stepsEnded
+  const back: MidSend[] = []
+  // The newest first: if the agent starts to read in between, it has the older ones already.
+  for (const m of session.mid.slice(from).reverse()) {
+    if (!(await session.backend.takeBack(m.uuid).catch(() => false))) break
+    back.unshift(m)
+  }
+  const got = back[0]?.sent === sent
+  while (session.handing) await new Promise((r) => setTimeout(r, 50))
+  // Cut or ended meanwhile: whoever did that carries everything unread to the next run. Stopped: nobody does.
+  if (cutRuns.has(id) || session.killed || session.stepsEnded !== ended) return false
+  session.mid = session.mid.filter((m) => !back.includes(m))
+  if (got) shown()
+  const lost: NextSend[] = []
+  for (const m of back) {
+    // The turn may have ended while it was taken back: then this begins the next one.
+    const as = session.inTurn ? note : quickPassedOn(note)
+    const text = got && m.sent === sent ? withQuickNote(m.text, as) : m.text
+    if (!lost.length && sessions.get(id) === session && writeTo(session, { ...m, text }, true)) {
+      if (!session.inTurn) session.phase.sent(false)
+      session.inTurn = true
+    } else if (m.sent) lost.push(m.sent)
+  }
+  // The process died with nothing of these in it: they go to the next run, in order.
+  if (lost.length && session.chatId) {
+    for (const item of lost) session.unanswered.drop(item)
+    forNextRun.set(session.chatId, [...lost.map(forTakeover), ...(forNextRun.get(session.chatId) ?? [])])
+    passOn(session.chatId, WINDOW_RESTART_MS)
+  }
+  return got
+}
+
+/** The quick reply, as the Conductor's own words: in the window, the log and on the phone. */
+function showQuick(session: AgentSession, sent: NextSend, q: Quick, words: string): void {
+  // That message only: an order sent before it still waits, and still gets its own words.
+  if (q.kind === 'answer') session.owed.paid(sent.origin.localId ?? '')
+  else {
+    sent.origin.promised = true
+    noteActivity()
+  }
+  session.quicks.push({ question: sent.text.slice(0, 2000), response: words })
+  // A run that takes over is told the same.
+  sent.origin.quick = quickNote(q, words)
+  const event = {
+    type: 'assistant',
+    superagent_quick: q.kind,
+    superagent_quick_for: sent.origin.localId,
+    message: { id: `quick-${randomUUID()}`, role: 'assistant', content: [{ type: 'text', text: words }] }
+  }
+  agentBus.emit('event', { id: session.id, chatId: session.chatId, workspaceId: session.workspaceId, owned: !!session.owner, event })
+  const o = session.owner
+  if (o && !o.isDestroyed()) o.send(`agent:event:${session.id}`, event)
+}
+
+/** What a chat was told is taken up next and its agent has not begun: a restart hands it on (shared/restart-resume.ts). */
+export function promisedOf(chatId: string): string[] {
+  const s = sessionOfChat(chatId)
+  return [...(s?.unanswered.open().map((o) => o.item) ?? []), ...(forNextRun.get(chatId) ?? [])]
+    .filter((m) => m.origin.promised)
+    .map((m) => stripInterjection(m.text))
+}
+
+/** With no window on the chat nobody asks its step to give way (EasyChat StepWaiting): nine minutes on one test run. */
+function moveForPhone(session: AgentSession, at: number): void {
+  const { id } = session
+  setTimeout(() => {
+    const step = session.calls.running()
+    if (sessions.get(id) !== session || session.owner || !step || !isShell(step.name) || !session.unanswered.open().length) return
+    if (session.calls.list().length && Date.now() - at >= MAIN_MOVE_MS) void backgroundStep(id, step.id, 'early-move')
+  }, MAIN_MOVE_MS)
+}
+
+/** What the chat's agent does now, or null: it has no run. */
+export function phaseOf(chatId: string): PhaseInfo | null {
+  const s = sessionOfChat(chatId)
+  // One that is being replaced says nothing about the next.
+  if (!s || cutRuns.has(s.id)) return null
+  const p = pressureNow()
+  return {
+    phase: s.phase.phase,
+    since: s.phase.since,
+    requestAt: s.phase.requestAt,
+    calls: s.calls.list().slice(0, 20),
+    callsFrom: s.phase.callsFrom,
+    turnAt: s.phase.turnAt,
+    ...(s.phase.tellsRead ? {} : { readUnknown: true }),
+    inTurn: !!s.inTurn,
+    ...(s.phase.retry ? { retry: s.phase.retry } : {}),
+    ...(s.quickSince !== undefined ? { quickSince: s.quickSince } : {}),
+    ...(p === 'ok' ? {} : { pressure: p === 'overloaded' ? 'busy' : 'memory' })
+  }
 }
 
 /** Hold a message for the burst to finish (fold-sends.ts), joining what is held already. */
@@ -1900,6 +2144,8 @@ function holdPart(session: AgentSession, part: FoldPart, notice: boolean, sent: 
   }
 }
 
+const newMessageId = (): string => `u-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+
 type SendOrigin = NonNullable<Parameters<typeof sendToAgent>[3]>
 
 /** Tell the log and the window about a message, and mark the turn running. */
@@ -1914,7 +2160,7 @@ function announceSend(session: AgentSession, text: string, images: AgentImage[],
   // One id for the durable event, its saved thumbnails, and the live renderer
   // notification. Previously the live path had no id at all, so an image sent
   // from the iOS share sheet could not ask main for its thumbnail.
-  const messageId = origin.localId ?? `u-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  const messageId = origin.localId ?? newMessageId()
   // Announce before writing, so the log has the prompt ahead of any reply.
   agentBus.emit('user', {
     id,
@@ -1996,6 +2242,15 @@ function holdForNextRun(
  */
 const STILL_OPEN = '[Sent before you were interrupted, not answered yet. A later message may replace it.]\n\n'
 
+/** As the next run is given it: with what a quick reply already said, so it is not answered a second time. */
+function forTakeover(item: NextSend): NextSend {
+  if (item.origin.source === 'superagent') return item
+  const { quick, ...origin } = item.origin
+  const text = stripInterjection(item.text)
+  if (text.startsWith(STILL_OPEN) || text.startsWith(PASSED_ON)) return { ...item, part: undefined, text }
+  return { ...item, origin, part: undefined, text: (quick ? quickPassedOn(quick) : STILL_OPEN) + text }
+}
+
 /** What an interrupted run leaves for the next one, ahead of anything sent since. */
 function leaveForNextRun(
   session: AgentSession,
@@ -2010,9 +2265,8 @@ function leaveForNextRun(
     .filter(({ item, held }) => takingOver || (held && item.origin.source === 'superagent'))
     .filter(({ item }) => !isNudgeSend(item))
     .map(({ item, held }) => {
-      if (held || item.note || item.origin.source === 'superagent') return item
-      const text = stripInterjection(item.text)
-      return { ...item, part: undefined, text: text.startsWith(STILL_OPEN) ? text : STILL_OPEN + text }
+      if ((held && !item.origin.quick) || item.note || item.origin.source === 'superagent') return item
+      return forTakeover(item)
     })
   // Not as a notice of Superagent's: those go in alone, and this is one message with the person's words.
   if (takingOver && cutStep)
@@ -2114,7 +2368,7 @@ function deliver(next: AgentSession, w: NextSend): boolean {
   if (!w.part) return sendToAgent(next.id, w.text, w.images, origin)
   if (!next.backend.writable) return false
   if (next.inTurn && !heldSends.has(next.id)) {
-    if (!next.backend.send(w.part.text, w.part.images, w.part.paths)) return false
+    if (!writeTo(next, { ...w.part, sent: null }, true)) return false
     next.unanswered.add({ ...w, part: undefined }, {})
   } else holdPart(next, w.part, false, w)
   next.inTurn = true
@@ -2279,6 +2533,8 @@ export async function endStep(
   if (cutRuns.has(id) || sessions.get(id) !== session) return 'busy'
   if (ended) {
     session.unanswered.take()
+    session.stepsEnded = (session.stepsEnded ?? 0) + 1
+    session.mid = []
     leaveForNextRun(session, true, lost, open)
     for (const until = Date.now() + STEP_END_MS; session.inTurn && Date.now() < until; )
       await new Promise((r) => setTimeout(r, 50))
@@ -2475,8 +2731,9 @@ export function registerAgentIpc(): void {
       images?: AgentImage[],
       replyTo?: { role: 'user' | 'assistant'; text: string },
       standalone?: boolean,
-      silent?: boolean
-    ) => sendToAgent(id, text, images ?? [], { from: 'desktop', replyTo, standalone, silent })
+      silent?: boolean,
+      msgId?: string
+    ) => sendToAgent(id, text, images ?? [], { from: 'desktop', replyTo, standalone, silent, ...(msgId ? { localId: msgId } : {}) })
   )
   ipcMain.on('agent:interrupt', (_e, id: string) => interruptAgent(id))
   // A claude.ai connector was just connected from the chat's card: the agent
@@ -2493,6 +2750,7 @@ export function registerAgentIpc(): void {
   ipcMain.on('agent:release', (_e, id: string, why?: string) =>
     releaseAgent(id, `window: ${why ?? 'unspecified'}`)
   )
+  ipcMain.handle('agent:phase', (_e, chatId: string) => phaseOf(chatId))
   ipcMain.handle('agent:background-step', (_e, id: string, toolUseId: string, why: CutWhy) =>
     backgroundStep(id, toolUseId, why)
   )

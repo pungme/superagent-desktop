@@ -425,7 +425,7 @@ export type LegacyItem =
         /** Sent by Superagent itself (see shared/system-notice.ts). */
         source?: 'superagent'
         /** Written by the Conductor and routed to this agent (not the person). */
-        via?: 'conductor'
+        via?: 'conductor' | 'agent'
         images?: string[]
         /** Pictures whose bytes are not here: ask `chat:image` for them. */
         imageCount?: number

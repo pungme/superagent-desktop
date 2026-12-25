@@ -20,7 +20,13 @@ export const DEFAULT_SIDEBAR_KEY = 'Control+Command+S'
 export const ALT_SIDEBAR_KEY = 'CmdOrCtrl+\\'
 
 /** Every shortcut the app itself answers to (menu items and renderer chords), for the list and conflicts. */
-export const APP_SHORTCUTS: readonly { id: string; label: string; accelerator: string }[] = [
+export const APP_SHORTCUTS: readonly {
+  id: string
+  label: string
+  accelerator: string
+  /** On Windows and Linux, when it is another chord there. */
+  other?: string
+}[] = [
   { id: 'sidebar', label: 'Toggle sidebar', accelerator: DEFAULT_SIDEBAR_KEY },
   { id: 'palette', label: 'Command palette', accelerator: 'CmdOrCtrl+K' },
   { id: 'settings', label: 'Settings', accelerator: 'CmdOrCtrl+,' },
@@ -72,6 +78,13 @@ export const APP_SHORTCUTS: readonly { id: string; label: string; accelerator: s
   { id: 'next-agent', label: 'Next agent', accelerator: 'CmdOrCtrl+]' },
   { id: 'question', label: 'Go to the newest question', accelerator: 'CmdOrCtrl+Shift+I' },
   { id: 'focus-composer', label: 'Focus the message box', accelerator: 'CmdOrCtrl+L' },
+  // Ctrl+P is "earlier message" in the message box, so it needs ⇧ where ⌘ is Ctrl.
+  {
+    id: 'prompts',
+    label: 'Prompt library',
+    accelerator: 'CmdOrCtrl+P',
+    other: 'Control+Shift+P'
+  },
   { id: 'newest', label: 'Jump to the newest message', accelerator: 'CmdOrCtrl+Down' },
   { id: 'new-chat-here', label: 'New chat in this project', accelerator: 'CmdOrCtrl+T' },
   { id: 'find', label: 'Find', accelerator: 'CmdOrCtrl+F' },
@@ -278,13 +291,21 @@ export interface Clash {
   who: string
 }
 
+/** An app shortcut's chord on this system, as Electron spells it. */
+export function acceleratorOf(id: string, mac = true): string {
+  const s = APP_SHORTCUTS.find((x) => x.id === id)!
+  return mac ? s.accelerator : (s.other ?? s.accelerator.replace('CmdOrCtrl', 'Control'))
+}
+
 /** What this accelerator would collide with, other than `except` (the shortcut being set). */
-export function clashOf(accelerator: string, except = 'sidebar'): Clash | null {
+export function clashOf(accelerator: string, except = 'sidebar', mac = true): Clash | null {
   const combo = comboOf(accelerator)
   if (!combo) return null
   const sys = RESERVED.find((r) => r.combo === combo)
   if (sys) return { kind: 'system', who: sys.why }
-  const own = APP_SHORTCUTS.find((s) => s.id !== except && comboOf(s.accelerator) === combo)
+  const own = APP_SHORTCUTS.find(
+    (s) => s.id !== except && comboOf(acceleratorOf(s.id, mac)) === combo
+  )
   if (own) return { kind: 'app', who: own.label }
   const g = KNOWN_GLOBAL.find((r) => r.combo === combo)
   if (g) return { kind: 'global', who: g.who }

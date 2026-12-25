@@ -54,7 +54,7 @@ function pauseNow(): void {
   // A paused animation holds its element, and the element its whole removed subtree: with the
   // window behind another app for an afternoon, every card and view that came and went stayed
   // alive here until focus came back (46,779 detached nodes after 60 Conductor switches, 2026-12-21).
-  for (const a of pausedByUs) if (!onPage(a)) pausedByUs.delete(a)
+  for (const a of pausedByUs) if (!onPage(a) || a.playState === 'idle') pausedByUs.delete(a)
   for (const a of document.getAnimations()) {
     if (a.playState === 'running' && isLoop(a)) {
       a.pause()
@@ -85,6 +85,10 @@ function resumeLoops(): void {
   if (pending !== null) window.clearTimeout(pending)
   pending = null
   for (const a of pausedByUs) {
+    // Ended while we held it: its project was switched away (display: none) or its class went. play()
+    // would start it again on an element with no box, and that one keeps the whole window drawing at the
+    // screen's rate for good (132 frames a second, 2026-12-25). Shown again, CSS starts it by itself.
+    if (a.playState === 'idle') continue
     try {
       a.play()
     } catch {

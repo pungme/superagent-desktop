@@ -197,3 +197,37 @@ describe('a spawn Superagent sent to the agent that had it (route-match, 2026-12
     expect(merges.size).toBe(0)
   })
 })
+
+import { foldRefusals, refusalReason } from './conductor-receipts'
+
+describe('refused closes fold into one quiet line', () => {
+  const CLOSE = 'mcp__cove-browser__conductor_close_session'
+  const no = (id: string, ticket: number, why: string, turn = 1): ReceiptStep => ({
+    id, name: CLOSE, ref: { ticket }, outcome: 'failed', why, turn
+  })
+  const WHY =
+    'Not closed: Not finished: unmerged work (commits that are not on main yet: its folder). Ask the person exactly this, as an ask block, and only on "Close anyway" call this again'
+  const fold = (s: ReceiptStep[]): ReturnType<typeof foldRefusals> => foldRefusals(s, receiptVerdicts(s))
+
+  it('one turn of refusals is one line, an agent tried twice counts once', () => {
+    const { verdicts, folds } = fold([no('a', 280, WHY), no('b', 281, WHY), no('c', 280, WHY)])
+    expect([...verdicts.values()]).toEqual(['failed', 'hide', 'hide'])
+    expect(folds.get('a')).toEqual({
+      names: ['#280', '#281'],
+      why: 'unmerged work (commits that are not on main yet: its folder)',
+      detail:
+        '#280: unmerged work (commits that are not on main yet: its folder)\n#281: unmerged work (commits that are not on main yet: its folder)'
+    })
+  })
+  it('different reasons go to the tooltip; one refusal and other turns stay apart', () => {
+    expect(fold([no('a', 1, 'Not closed: It is still working.'), no('b', 2, WHY)]).folds.get('a')!.why).toBe('')
+    expect(fold([no('a', 1, WHY, 1), no('b', 2, WHY, 2)]).folds.size).toBe(0)
+  })
+  it('one that then closed is not told as refused', () => {
+    const { folds } = fold([no('a', 1, WHY), no('b', 2, WHY), { ...no('c', 1, ''), outcome: 'ok', ref: { ticket: 1 } }])
+    expect(folds.size).toBe(0)
+  })
+  it('what is meant for the Conductor stays out of the chat', () => {
+    expect(refusalReason('Not closed: It is still working. Next: nothing. Do not ask')).toBe('It is still working')
+  })
+})

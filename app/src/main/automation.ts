@@ -1,5 +1,6 @@
 import { onPaneInput, playingInput, type InputKind } from './keyboard-owner'
 import { sealedPanes } from './sign-in-seal'
+import { basePaneOf, HELD_MESSAGE, holdHooks, isHeld } from './login-hold'
 import { detachPending, detachWhenCaptured, trackCapture } from './capture-guard'
 import {
   HANDS_OFF_MESSAGE,
@@ -136,14 +137,24 @@ export function isSealed(paneId: string): boolean {
   return false
 }
 
+/** Seals on one chat can overlap (sign_in, a page loaded fresh for the person): the last one lifts it. */
+const sealDepth = new Map<string, number>()
 export function sealPane(base: string): void {
-  sealedPanes.set(base, Date.now())
+  sealDepth.set(base, (sealDepth.get(base) ?? 0) + 1)
+  if (!sealedPanes.has(base)) sealedPanes.set(base, Date.now())
 }
 
 export function unsealPane(base: string): void {
+  const left = (sealDepth.get(base) ?? 1) - 1
+  if (left > 0) return void sealDepth.set(base, left)
+  sealDepth.delete(base)
   const since = sealedPanes.get(base)
   sealedPanes.delete(base)
-  if (since === undefined) return
+  if (since !== undefined) dropRecordedSince(base, since)
+}
+
+/** What the page printed or loaded since then is forgotten (it could carry the password). */
+export function dropRecordedSince(base: string, since: number): void {
   for (const buffers of [consoleBuffers, netBuffers] as Map<string, { ts: number }[]>[])
     for (const [id, buf] of buffers)
       if (id === base || id.startsWith(`${base}::`))
@@ -154,7 +165,10 @@ export function unsealPane(base: string): void {
 }
 
 function assertNotSealed(paneId: string, opts: Quiet): void {
-  if (!opts.internal && !opts.quiet && isSealed(paneId)) throw new Error(SEALED_MESSAGE)
+  if (opts.internal || opts.quiet) return
+  if (isSealed(paneId)) throw new Error(SEALED_MESSAGE)
+  // The person just filled a saved login here (login-hand.ts).
+  if (isHeld(paneId)) throw new Error(HELD_MESSAGE)
 }
 
 export function registerAutomationIpc(): void {
@@ -388,10 +402,30 @@ const dialogPlans = new Map<string, { accept: boolean; text?: string }>()
 const dialogNotes = new Map<string, string[]>()
 const lastToolAt = new Map<string, number>()
 /** How long after a tool call a dialog is taken to be the agent's doing. */
-const AGENT_WINDOW_MS = 30_000
+const AGENT_WINDOW_MS = Number(
+  (process.env.COVE_USER_DATA && !app.isPackaged && process.env.COVE_E2E_AGENT_MS) || 30_000
+)
 
 export function agentActing(paneId: string): boolean {
   return Date.now() - (lastToolAt.get(paneId) ?? 0) < AGENT_WINDOW_MS
+}
+
+/** An agent is acting in this chat's browser, in this pane or another of its tabs. */
+export function agentActingNear(paneId: string): boolean {
+  const base = basePaneOf(paneId)
+  for (const id of lastToolAt.keys()) if (basePaneOf(id) === base && agentActing(id)) return true
+  return false
+}
+
+/** When an agent's tool last used this pane; 0 for never. */
+export function lastToolOf(paneId: string): number {
+  return lastToolAt.get(paneId) ?? 0
+}
+
+let toolListener: (paneId: string) => void = () => {}
+/** Told before an agent's tool runs on a page (the offer of saved logins goes away at once). */
+export function onAgentTool(fn: (paneId: string) => void): void {
+  toolListener = fn
 }
 
 /**
@@ -598,10 +632,14 @@ async function driver(paneId: string, opts: Quiet = {}): Promise<PageDriver> {
 
 async function driverInner(paneId: string, opts: Quiet = {}): Promise<PageDriver> {
   assertNotStopped(paneId)
+  if (!opts.quiet && !opts.internal && isHeld(paneId)) await holdHooks.settle(basePaneOf(paneId))
   assertNotSealed(paneId, opts)
   await untilSignedIn(paneId, opts)
   const external = externalBrowserForPane(paneId)
-  if (!opts.quiet) lastToolAt.set(paneId, Date.now())
+  if (!opts.quiet) {
+    lastToolAt.set(paneId, Date.now())
+    toolListener(paneId)
+  }
   if (!external) {
     const contents = wc(paneId, opts)
     hookDialogs(contents, paneId)

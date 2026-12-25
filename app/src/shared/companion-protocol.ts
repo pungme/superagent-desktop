@@ -61,7 +61,7 @@ export type WireEventData =
        * person: drawn as a quiet "From the Conductor" bubble. Absent on the person's own messages and
        * on events from before this field.
        */
-      via?: 'conductor'
+      via?: 'conductor' | 'agent'
     }
   | { kind: 'assistant'; id: string; text: string }
   | { kind: 'thinking'; id: string; text: string }
@@ -348,6 +348,22 @@ export interface WireSavedPrompt {
   at: number
 }
 
+/** One prompt of the library (shared/prompt-library.ts), in the order the Mac shows them. */
+export interface WireLibraryPrompt {
+  id: string
+  name: string
+  text: string
+  createdAt: number
+  updatedAt: number
+  usedAt?: number
+  example?: true
+  /** Only the start of the text is here (`length` = all of it): `prompts.get` has the whole. */
+  cut?: true
+  length?: number
+  /** The blanks to fill in, brackets included, in order; the Mac's rules say what is one. */
+  blanks?: string[]
+}
+
 /** The Mac's battery; the Mac leaves it out when it has none. */
 export interface WireBattery {
   /** 0 to 100. */
@@ -366,6 +382,15 @@ export interface WireMachine {
    * the phone shows no "Control this Mac".
    */
   remoteControl?: boolean
+  /**
+   * The prompt library this Mac answers for (main/companion/library-rpc.ts), absent from a Mac from
+   * before; the phone then shows nothing of it and asks nothing. 1 = `prompts.list` {have?: rev}
+   * answers {rev, same: true} or {rev, total, prompts: WireLibraryPrompt[]}; `prompts.get` {id};
+   * `prompts.save` {id?, base?, name, text} answers {prompt, existed?}, {conflict: the Mac's
+   * newer one} or {gone: true}; `prompts.remove` / `prompts.restore` / `prompts.used` {id};
+   * `prompts.examples`. A phone with the hello cap 'prompts' hears `{t:'prompts', rev}` on a change.
+   */
+  promptLibrary?: number
   /**
    * The Conductor methods this Mac answers: 1 = get/routing/enable/messages/send/session/memory/merge,
    * 2 = also `conductor.overview` and `conductor.image`, and `route` on a Conductor receipt's tool event,
@@ -519,6 +544,8 @@ export type ServerFrame =
   | { t: 'battery'; battery: WireBattery | null }
   /** Save for later: a chat's prompts set aside, whenever they change (on the Mac or a phone). */
   | { t: 'saved'; chatId: string; prompts: WireSavedPrompt[] }
+  /** The prompt library changed; only to a phone whose hello caps include 'prompts'. */
+  | { t: 'prompts'; rev: string }
   /** Remote control: a piece of the Mac's screen, while a session is running. */
   | { t: 'screen'; frame: WireScreenFrame }
   | { t: 'res'; id: string; ok: true; result?: unknown }
@@ -697,6 +724,13 @@ export type RpcMethod =
   | 'saved.list'
   | 'saved.add'
   | 'saved.remove'
+  | 'prompts.list'
+  | 'prompts.get'
+  | 'prompts.save'
+  | 'prompts.remove'
+  | 'prompts.restore'
+  | 'prompts.used'
+  | 'prompts.examples'
   | 'skills.list'
 
 export type RpcErrorCode = 'bad-params' | 'not-found' | 'gone' | 'unavailable' | 'internal'
