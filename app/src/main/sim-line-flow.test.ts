@@ -1,0 +1,259 @@
+/**
+ * The line for a simulator with the real hand-off module: place kept after a call gave up, nobody comes in between,
+ * the next agent is told once, what is not used goes on. Only simctl, ps, the store and the clock are stand-ins.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { SimOwners } from './sim-owners'
+
+const PHONE = 'AAAAAAAA-6FB3-4DB1-A42D-1D79A3CB7D8B'
+const w = vi.hoisted(() => ({
+  busy: new Set<string>(),
+  gone: new Set<string>(),
+  done: new Set<string>(),
+  on: true,
+  ps: [] as string[],
+  owners: null as unknown as SimOwners,
+  released: (_: string): void => undefined,
+  log: [] as string[]
+}))
+vi.mock('electron', () => ({ ipcMain: { handle: () => undefined } }))
+vi.mock('./health', () => ({ healthLog: (l: string) => void w.log.push(l) }))
+vi.mock('./store', () => ({
+  getChat: (id: string) => (w.gone.has(id) ? null : { id, title: id }),
+  getDb: () => ({ prepare: () => ({ get: (id: string) => ({ title: id, t: null }) }) })
+}))
+vi.mock('./simulator', () => ({
+  bootDevice: async () => undefined,
+  chatsOnSimulator: (u: string) => [w.owners.ownerOf(u)].filter(Boolean),
+  isMirroring: () => false,
+  listDevices: async () => [{ udid: PHONE, name: 'iPhone 17', state: 'Booted' }],
+  noteSimulatorOpen: () => undefined,
+  simForChat: () => null,
+  releaseSimulatorClaims: (u: string) => {
+    w.owners.forgetDevice(u)
+    w.released(u)
+  },
+  get simOwners() {
+    return w.owners
+  }
+}))
+vi.mock('./sim-cleanup', async () => {
+  const { simulatorsNamedByCommands } = await import('../shared/sim-commands')
+  return {
+    chatFacts: (c: string) => ({ closed: false, done: w.done.has(c) }),
+    clearSimWaiting: () => undefined,
+    noteSimWaiting: () => undefined,
+    idleRulesOn: () => true,
+    isAgentBusy: (c: string) => w.busy.has(c),
+    namedByCommands: async (u: string[], off?: Set<string>) => simulatorsNamedByCommands(w.ps, u, off),
+    scanSimulators: async () => [
+      { udid: PHONE, name: 'iPhone 17', state: w.on ? 'Booted' : 'Shutdown', sizeBytes: 0, lastUsedAt: null }
+    ],
+    withWarm: (u: string[]) => u,
+    leaveWarm: (u: string) => {
+      w.owners.forgetDevice(u)
+      w.released(u)
+      return true
+    },
+    shutDown: async () => undefined,
+    trimSimulators: async () => undefined
+  }
+})
+import {
+  afterRelease,
+  PROMISED_MS,
+  pumpLine,
+  releaseAtTurnEnd,
+  reservationOver,
+  reserveSimulator,
+  startSimLine,
+  UNTOLD_MS,
+  waitForSimulator
+} from './sim-handoff'
+
+const phone = { udid: PHONE, name: 'iPhone 17' }
+let t = 0
+let told: [string, string][] = []
+let saved: string | undefined
+let reach = true
+const start = (): void =>
+  startSimLine({
+    load: () => saved,
+    save: (j) => void (saved = j),
+    tell: async (c, text) => {
+      told.push([c, text])
+      if (reach) w.busy.add(c)
+      return { ok: reach }
+    },
+    stopped: () => false,
+    now: () => t
+  })
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  t = 1_000_000
+  vi.setSystemTime(t)
+  Object.assign(w, { busy: new Set(['holder']), gone: new Set(), done: new Set(), on: true, ps: [], log: [] })
+  w.owners = new SimOwners()
+  w.released = afterRelease
+  w.owners.claim('holder', PHONE)
+  told = []
+  saved = undefined
+  reach = true
+  start()
+})
+afterEach(() => vi.useRealTimers())
+
+const owner = (): string | null => w.owners.ownerOf(PHONE)
+const later = (ms: number): void => void vi.setSystemTime((t += ms))
+/** a, then b ask in vain and go idle. */
+const queued = async (...chats: string[]): Promise<string[]> => {
+  const said: string[] = []
+  for (const c of chats) {
+    const r = await waitForSimulator(c, phone)
+    if (!r.took) said.push(r.text)
+    later(1000)
+  }
+  return said
+}
+const holderEnds = async (): Promise<void> => {
+  w.busy.delete('holder')
+  await releaseAtTurnEnd('holder')
+  await pumpLine()
+}
+
+describe('the line for a simulator', () => {
+  it('says the place, and that it need not ask again', async () => {
+    const [a, b] = await queued('a', 'b')
+    expect(a).toMatch(/still working at holder.*You are next in line and keep your place.*Do not call this again/)
+    expect(b).toContain('You are 2nd in line')
+  })
+
+  it('goes to the first who asked, who is told once; the second when the first is through', async () => {
+    await queued('a', 'b')
+    await holderEnds()
+    expect([owner(), told.map((x) => x[0])]).toEqual(['a', ['a']])
+    expect(told[0][1]).toContain(PHONE)
+    await pumpLine()
+    expect(told).toHaveLength(1)
+    later(60_000)
+    expect(reserveSimulator('a', PHONE)).toBe(true)
+    reservationOver('a', PHONE)
+    w.busy.delete('a')
+    await releaseAtTurnEnd('a')
+    await pumpLine()
+    expect([owner(), told.map((x) => x[0])]).toEqual(['b', ['a', 'b']])
+  })
+
+  it('nobody comes in between, not even at the very moment it is let go', async () => {
+    await queued('a')
+    w.released = (u) => {
+      afterRelease(u)
+      expect(reserveSimulator('new', PHONE)).toBe(false)
+    }
+    await holderEnds()
+    expect(owner()).toBe('a')
+    // Off and just given: still not the newcomer's.
+    w.on = false
+    const r = await waitForSimulator('new', phone)
+    expect(r.took).toBe(false)
+    expect(owner()).toBe('a')
+  })
+
+  it('free but somebody asked before: a newcomer goes behind', async () => {
+    await queued('a')
+    w.owners.forgetDevice(PHONE)
+    expect(reserveSimulator('new', PHONE)).toBe(false)
+    expect((await waitForSimulator('new', phone)).took).toBe(false)
+    await pumpLine()
+    expect(owner()).toBe('a')
+  })
+
+  it('one whose turn ends within two seconds of getting it does not lose it again', async () => {
+    await queued('a')
+    w.busy.add('a')
+    await holderEnds()
+    expect([owner(), told]).toEqual(['a', []])
+    w.busy.delete('a')
+    await releaseAtTurnEnd('a')
+    expect(owner()).toBe('a')
+    await pumpLine()
+    expect(told.map((x) => x[0])).toEqual(['a'])
+    await releaseAtTurnEnd('a')
+    expect(owner()).toBe('a')
+  })
+
+  it('one that is busy elsewhere lets the next go first and keeps its place', async () => {
+    await queued('a', 'b')
+    w.busy.add('a')
+    await holderEnds()
+    later(UNTOLD_MS)
+    await pumpLine()
+    expect([owner(), told.map((x) => x[0])]).toEqual(['b', ['b']])
+    w.busy.clear()
+    later(20_000)
+    await releaseAtTurnEnd('b')
+    await pumpLine()
+    expect(owner()).toBe('a')
+  })
+
+  it('told and not used goes on; so does one that cannot be told, or is finished or gone', async () => {
+    await queued('a', 'b')
+    await holderEnds()
+    later(PROMISED_MS)
+    await pumpLine()
+    expect(owner()).toBe('b')
+
+    await queued('c', 'd', 'e')
+    w.done.add('c')
+    w.gone.add('d')
+    reach = false
+    w.busy.delete('b')
+    later(20_000)
+    await releaseAtTurnEnd('b')
+    await pumpLine()
+    await pumpLine()
+    expect(told.map((x) => x[0])).toEqual(['a', 'b', 'e'])
+    expect(owner()).toBeNull()
+  })
+
+  it('an open call gets it by itself, ahead of the ones behind it, and no message is sent', async () => {
+    vi.stubEnv('VITEST', '')
+    w.busy.add('a').add('b')
+    const got: string[] = []
+    for (const c of ['a', 'b']) void waitForSimulator(c, phone).then((r) => r.took && got.push(c))
+    await vi.advanceTimersByTimeAsync(10_000)
+    w.busy.delete('holder')
+    await releaseAtTurnEnd('holder')
+    await vi.advanceTimersByTimeAsync(4_000)
+    vi.unstubAllEnvs()
+    expect([owner(), got, told]).toEqual(['a', ['a'], []])
+  })
+
+  it('never taken from one that works or tests, whoever waits', async () => {
+    await queued('a')
+    await pumpLine()
+    expect(owner()).toBe('holder')
+    w.busy.delete('holder')
+    w.ps = [`/usr/bin/xcodebuild test -destination platform=iOS Simulator,id=${PHONE}`]
+    await releaseAtTurnEnd('holder')
+    await pumpLine()
+    expect([owner(), told]).toEqual(['holder', []])
+  })
+
+  it('while it is being started it is nobody else’s, off as it is', async () => {
+    w.owners.forgetDevice(PHONE)
+    w.on = false
+    w.busy.add('a')
+    expect(reserveSimulator('a', PHONE)).toBe(true)
+    expect((await waitForSimulator('b', phone)).took).toBe(false)
+    expect(owner()).toBe('a')
+  })
+
+  it('a restart keeps the line', async () => {
+    await queued('a', 'b')
+    start()
+    await holderEnds()
+    expect([owner(), told.map((x) => x[0])]).toEqual(['a', ['a']])
+  })
+})

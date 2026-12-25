@@ -234,7 +234,8 @@ import {
   stopAllSimStreams,
   shutDownSimulatorsOnQuit,
   stopAllSimInput,
-  attachSimOwners
+  attachSimOwners,
+  onSimulatorReleased
 } from './simulator'
 import { chatHoldingSimulator, knownDeviceNames } from './simulator'
 import { setSimOwnerProbe } from './conductor-load'
@@ -969,8 +970,17 @@ app.whenReady().then(async () => {
     // done, idle for 5 min, closed or killed; the cards and the Mac popover say how much.
     const { shutDownSimulatorsOf, releaseStaleClaims, bootWaiting, bootedByChat, bootedCount } =
       await import('./sim-cleanup')
-    const { startSimHandoff, simHoldLines, freeSimulatorOf, registerSimFloatIpc } = await import('./sim-handoff')
+    const { startSimHandoff, simHoldLines, freeSimulatorOf, registerSimFloatIpc, startSimLine, afterRelease } =
+      await import('./sim-handoff')
     startSimHandoff(agentBus)
+    // The line for a simulator: kept across restarts, and the next agent is told when it is its turn.
+    startSimLine({
+      load: () => kvGet('sim.line') ?? undefined,
+      save: (json) => kvSet('sim.line', json),
+      tell: (chatId, text) => askFromDot(chatId, text, [], 'superagent'),
+      stopped: stoppedRecently
+    })
+    onSimulatorReleased(afterRelease)
     registerSimFloatIpc()
     const reclaim = startReclaim(agentBus, {
       generating: chatIsGenerating,

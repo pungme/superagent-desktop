@@ -832,6 +832,12 @@ export function releaseSimulatorClaims(udid: string): void {
     simShared.delete(chatId)
     simBus.emit('changed', { chatId, udid: id, open: false })
   }
+  released(key)
+}
+/** The line for simulators (sim-handoff.ts) gives a released one to whoever is next, before anyone else asks. */
+let released: (udid: string) => void = () => undefined
+export function onSimulatorReleased(fn: (udid: string) => void): void {
+  released = fn
 }
 
 export function noteSimulatorClosedForChat(chatId: string): void {
