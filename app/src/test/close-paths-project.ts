@@ -187,4 +187,8 @@ beforeEach(() => {
   d.prepare("UPDATE chats SET conductorClosedAt = 1 WHERE id = 'author'").run()
   tools.setCloseGuardWrite(() => true)
 })
-afterEach(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
+afterEach(async () => {
+  // A close can leave a reading of git behind it; on Windows its folder cannot be removed meanwhile.
+  await vi.waitFor(() => expect(shipsBeingRead()).toBe(0), { timeout: 20_000, interval: 5 })
+  rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+})
