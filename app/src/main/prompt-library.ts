@@ -12,6 +12,7 @@ import {
   promptProblem,
   sortLibrary,
   suggestName,
+  tidyText,
   type LibraryPrompt,
   type PromptInput,
   type SaveResult
@@ -53,7 +54,7 @@ export function listPrompts(): LibraryPrompt[] {
 
 /** Adds a prompt, or changes the one with this id. The same text twice stays one prompt. */
 export function savePrompt(input: PromptInput, now = Date.now()): SaveResult {
-  const text = String(input.text ?? '').trim()
+  const text = tidyText(String(input.text ?? ''))
   const error = promptProblem({ name: '', text })
   if (error) return { ok: false, error }
   const name =
@@ -63,7 +64,7 @@ export function savePrompt(input: PromptInput, now = Date.now()): SaveResult {
       .slice(0, MAX_NAME) || suggestName(text)
   const old = input.id ? read(input.id) : null
   if (!old) {
-    const same = listPrompts().find((p) => p.text === text)
+    const same = listPrompts().find((p) => p.text.trim() === text.trim())
     if (same) return { ok: true, prompt: same, list: listPrompts(), existed: true }
   }
   const prompt: LibraryPrompt = {

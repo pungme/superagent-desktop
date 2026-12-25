@@ -1,5 +1,6 @@
-import { blanksIn, nextBlank, placePrompt } from '../../../shared/prompt-library'
-import { isComposer, shown } from './keyboard'
+import { blanksIn, nextBlank, placePrompt, tidyText } from '../../../shared/prompt-library'
+import { useStore } from '../state'
+import { shown } from './keyboard'
 
 /**
  * Puts a prompt into a message box from outside it, the way typing would: the browser's own
@@ -7,7 +8,6 @@ import { isComposer, shown } from './keyboard'
  * while a person types; only a prompt with [blanks] listens for Tab, and only until they are filled.
  */
 
-let last: HTMLTextAreaElement | null = null
 /** How a box says what it holds as it would be sent (@mentions with their whole paths). */
 const texts = new WeakMap<HTMLTextAreaElement, () => string>()
 
@@ -15,30 +15,25 @@ export function registerBox(el: HTMLTextAreaElement, text: () => string): void {
   texts.set(el, text)
 }
 
-/** Remembers the message box the person was last in: the one a prompt goes to. */
-export function watchBoxes(): () => void {
-  const on = (e: FocusEvent): void => {
-    if (isComposer(e.target)) last = e.target
-  }
-  document.addEventListener('focusin', on)
-  return () => document.removeEventListener('focusin', on)
-}
+const shownBoxes = (): HTMLTextAreaElement[] =>
+  [...document.querySelectorAll<HTMLTextAreaElement>('textarea.easy-input')].filter(shown)
 
-export function setBox(el: HTMLTextAreaElement): void {
-  last = el
-}
+const chatOf = (el: Element): string | undefined =>
+  el.closest<HTMLElement>('[data-chat-view]')?.dataset.chatView
 
-/** The message box on screen: the one last used, else the first there is. */
+/**
+ * The message box of the selected chat: the one keys, paste and dictation go to (EasyChat's
+ * `focused`, marked `data-selected`). Not the box that last had the cursor: in a split, or with an
+ * agent opened beside Main, a chat is selected by a click anywhere in it or by key.
+ */
 export function currentBox(): HTMLTextAreaElement | null {
-  if (last?.isConnected && shown(last)) return last
-  return (
-    [...document.querySelectorAll<HTMLTextAreaElement>('textarea.easy-input')].find(shown) ?? null
-  )
+  const all = shownBoxes()
+  return all.find((el) => el.closest('[data-selected]')) ?? all[0] ?? null
 }
 
 export function boxText(el: HTMLTextAreaElement | null): string {
   if (!el) return ''
-  return (texts.get(el)?.() ?? el.value).trim()
+  return tidyText(texts.get(el)?.() ?? el.value)
 }
 
 /** Past this the browser's insert is slow (it builds every line as an undo step). */
@@ -62,19 +57,36 @@ function select(el: HTMLTextAreaElement, start: number, end: number): void {
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
 /**
- * Inserts into the message box on screen, waiting a little for one that is still starting or taking
- * dictation. False when there is none to take it (Today, an empty start screen).
+ * `box`: it is in. `beside`: it is in, and the chat that floated over the page (Browser first) is
+ * beside it again, because the floating chat has one line and could not show it. `busy`: the box
+ * took nothing all this time (starting, dictation). `none`: no message box on screen.
  */
-export async function insertPrompt(text: string): Promise<boolean> {
+export type Inserted = 'box' | 'beside' | 'busy' | 'none'
+
+/**
+ * Inserts into the box given, else the selected chat's, waiting a little for one that is starting
+ * or taking dictation. The chat is settled at the start: another one selected meanwhile does not
+ * get it.
+ */
+export async function insertPrompt(
+  text: string,
+  into: HTMLTextAreaElement | null = null
+): Promise<Inserted> {
   const started = Date.now()
+  let chat = into ? chatOf(into) : undefined
+  let beside = false
   for (;;) {
-    const el = currentBox()
-    if (el && !el.disabled && !el.readOnly) {
+    const el = chat ? shownBoxes().find((b) => chatOf(b) === chat) : currentBox()
+    if (el) chat ??= chatOf(el)
+    if (el?.closest('[data-floating]')) {
+      beside = true
+      useStore.getState().setBrowserFirst(false)
+    } else if (el && !el.disabled && !el.readOnly && !el.dataset.dictating) {
       insertInto(el, text)
-      return true
+      return beside ? 'beside' : 'box'
     }
     // No box at all is not worth a long wait; one that is starting is.
-    if (Date.now() - started > (el ? 15_000 : 1_200)) return false
+    if (Date.now() - started > (chat ? 15_000 : 1_200)) return chat ? 'busy' : 'none'
     await sleep(60)
   }
 }

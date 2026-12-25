@@ -48,6 +48,10 @@ describe('the prompt library', () => {
     expect(names).toContain('My name')
     expect(h.sent).toContain('prompt-library:changed')
   })
+  it('keeps the first line’s indentation, and drops empty lines round the text', () => {
+    const r = savePrompt({ name: 'Code', text: '\n  \n    if (a) {\n      b()\n    }\n\n' })
+    expect(r.ok && r.prompt.text).toBe('    if (a) {\n      b()\n    }')
+  })
   it('keeps the same text once', () => {
     const id = add('Same words')
     const r = savePrompt({ name: 'Other name', text: ' Same words ' })

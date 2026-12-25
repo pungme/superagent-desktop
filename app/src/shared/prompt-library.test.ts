@@ -53,6 +53,41 @@ describe('blanks', () => {
     ).toEqual([])
     expect(blankNames('[över] [ชื่อ]')).toEqual(['över', 'ชื่อ'])
   })
+  it('are never brackets that belong to code, logs, config or a wiki', () => {
+    const none = [
+      'Fix this:\n```ts\nconst [count, setCount] = useState(0)\nconst [value] = f()\n```\nIt is wrong.',
+      'const [count, setCount] = useState(0)',
+      'const [value] = useState(0)',
+      'let names: [User] = []',
+      'func names() -> [User] {',
+      'Explain what `[String]` and `[subject]` mean in Swift.',
+      'Explain what [String] means in Swift.',
+      '2026-01-01 [ERROR] connection refused\nWhy?',
+      '12:01:44 [main] started',
+      '[INFO] ready',
+      '[dependencies]\nserde = "1"',
+      '[server]\nport = 80',
+      '[tool.poetry]\nname = "x"',
+      'See [[some-note]] and [[some note|label]] for context.',
+      'git commit -m "x [skip ci]"',
+      'a[data-testid], [aria-label]',
+      'go on? [y/N]',
+      '~~~\n[subject]\n~~~'
+    ]
+    for (const text of none) expect([text, blankNames(text)]).toEqual([text, []])
+  })
+  it('are still found beside code and in the ways people write them', () => {
+    expect(blankNames('Explain [subject].\n```\nx = [a, b]\n```\nFor [who reads it].')).toEqual([
+      'subject',
+      'who reads it'
+    ])
+    const same = ['COMPANY NAME', 'name', 'city, country or region', "the reader's job", 'what happens']
+    for (const n of same) expect(blankNames(`Write to [${n}] now.`)).toEqual([n])
+    expect(blankNames('Subject: [subject]\nTone: "[tone]"')).toEqual(['subject', 'tone'])
+    expect(blankNames('[subject]\n\nWrite about it.')).toEqual(['subject'])
+    expect(blankNames('Let me know about [subject].')).toEqual(['subject'])
+    for (const e of EXAMPLES) if (e.text.includes('[')) expect(blankNames(e.text)).not.toEqual([])
+  })
   it('are walked in order, round the end and back, only the ones the prompt had', () => {
     const v = 'mine [note] A [one] B [two]'
     const raws = new Set(['[one]', '[two]'])

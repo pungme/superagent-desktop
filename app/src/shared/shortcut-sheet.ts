@@ -15,6 +15,8 @@
 export interface SheetKey {
   /** The keys as a person reads them, e.g. ['⌘', '⇧', 'C'] or ['↑', '↓']. One entry per alternative group. */
   keys: string[][]
+  /** On Windows and Linux, when it is another chord there. */
+  other?: string[][]
   label: string
   /** When it applies, in a few words ("in the agents list"). */
   when?: string
@@ -126,7 +128,11 @@ export const SHORTCUT_SHEET: readonly SheetSection[] = [
         when: 'in the message box, Conductor too'
       },
       { keys: [['⌘', 'S']], label: 'Set the message aside', when: 'in the message box' },
-      { keys: [['⌘', 'P']], label: 'Prompt library: insert, save and edit prompts' },
+      {
+        keys: [['⌘', 'P']],
+        other: [['Ctrl', 'Shift', 'P']],
+        label: 'Prompt library: insert, save and edit prompts'
+      },
       {
         keys: [['⇥'], ['⇧', '⇥']],
         label: 'Next / previous [blank]',

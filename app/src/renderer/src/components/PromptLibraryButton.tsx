@@ -1,6 +1,7 @@
 import { memo, useEffect, type RefObject } from 'react'
-import { openPromptLibrary } from '../lib/prompt-library'
-import { registerBox, setBox } from '../lib/prompt-insert'
+import { LIBRARY_KEYS, openPromptLibrary } from '../lib/prompt-library'
+import { registerBox } from '../lib/prompt-insert'
+import { isMac } from '../lib/platform'
 import './prompt-library.css'
 
 /** In the message box, beside Attach: the prompt library (⌘P). */
@@ -20,15 +21,12 @@ export const PromptLibraryButton = memo(function PromptLibraryButton({
       type="button"
       className="easy-prompts"
       onMouseDown={(e) => e.preventDefault()}
-      onClick={() => {
-        if (box.current) setBox(box.current)
-        openPromptLibrary()
-      }}
+      onClick={() => openPromptLibrary({ box: box.current ?? undefined })}
       data-keytip="Prompt library"
-      data-keytip-keys="⌘P"
+      data-keytip-keys={LIBRARY_KEYS}
       data-keytip-hint="Prompts you use again and again"
       aria-label="Prompt library"
-      aria-keyshortcuts="Meta+P"
+      aria-keyshortcuts={isMac ? 'Meta+P' : 'Control+Shift+P'}
     >
       <LibraryGlyph />
     </button>

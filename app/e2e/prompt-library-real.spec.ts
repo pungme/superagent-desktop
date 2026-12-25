@@ -75,6 +75,7 @@ test('real data: the prompt library, empty to full, wide and narrow', async () =
       localStorage.setItem('cove.onboarded', '1')
       localStorage.setItem('cove.connectionsOffered', '1')
       localStorage.setItem('cove.sidebarCollapsed', '0')
+      localStorage.setItem('cove.e2e', '1')
     })
     const size = (w: number, h: number): Promise<void> =>
       app.evaluate(
@@ -217,6 +218,54 @@ test('real data: the prompt library, empty to full, wide and narrow', async () =
       await sent.hover()
       await shots('16-sent-message')
     } else report.push('no sent message on screen')
+
+    // Split view with real conversations: the cursor is in the first window, the second is selected.
+    const pair = await page.evaluate(() => {
+      type S = {
+        chats: Record<string, { id: string; title?: string }[]>
+        activeWorkspaceId: string
+        activeChatId: Record<string, string>
+        openBeside: (ws: string, chat: string) => boolean
+      }
+      const st = (window as unknown as { __store: { getState: () => S } }).__store.getState()
+      const ws = st.activeWorkspaceId
+      const one = st.activeChatId[ws]
+      const two = (st.chats[ws] ?? []).find((c) => c.id !== one)?.id ?? null
+      if (two) st.openBeside(ws, two)
+      return { one, two }
+    })
+    if (pair.two) {
+      const desk = (id: string): ReturnType<Page['locator']> =>
+        page.locator(`.workspace-view[data-desk="${id}"]`)
+      const [one, two] = [pair.one, pair.two].map((id) => desk(id).locator('textarea.easy-input'))
+      await expect(two).toBeEnabled({ timeout: 30_000 })
+      await page.waitForTimeout(1500)
+      await one.click()
+      await one.fill('Typed in the first window')
+      await desk(pair.two)
+        .locator('.tile-head')
+        .click({ position: { x: 200, y: 12 } })
+      await expect(desk(pair.two)).toHaveClass(/tile-focused/)
+      await shots('30-split-second-selected')
+      await menu('prompts')
+      await search.fill('Phone review')
+      await shots('31-split-library')
+      await search.press('Enter')
+      await expect(two).toHaveValue(/^Review the \[page\]/)
+      await expect(one).toHaveValue('Typed in the first window')
+      await page.waitForTimeout(300)
+      await shots('32-split-inserted')
+      await two.fill('')
+      await one.fill('')
+      await page.evaluate(() =>
+        (
+          window as unknown as { __store: { getState: () => { closeTile: (n: number) => void } } }
+        ).__store
+          .getState()
+          .closeTile(1)
+      )
+      await expect(page.locator('.workspace-view.in-tile')).toHaveCount(0)
+    } else report.push('no second conversation for a split')
 
     // 8. The message box itself, and a narrow window.
     await box.fill('A short message')

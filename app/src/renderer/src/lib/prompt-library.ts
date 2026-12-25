@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { LibraryPrompt } from '../../../shared/prompt-library'
-import { insertPrompt } from './prompt-insert'
+import { insertPrompt, type Inserted } from './prompt-insert'
+import { isMac } from './platform'
 
 /**
  * The window's side of the prompt library (shared/prompt-library.ts; main keeps it). The panel
@@ -8,12 +9,17 @@ import { insertPrompt } from './prompt-insert'
  * `openPromptLibrary` and puts a prompt in the message box with `insertFromLibrary`.
  */
 
+/** Ctrl+P is "earlier message" in the message box, so where ⌘ is Ctrl the library has ⇧ too. */
+export const LIBRARY_KEYS = isMac ? '⌘P' : '⌘⇧P'
+
 export const OPEN_LIBRARY = 'cove:prompt-library'
 export const INSERT_RESULT = 'cove:prompt-inserted'
 
 export interface OpenLibrary {
   /** Start on the form that saves this text; 'box' is what is in the message box now. */
   save?: string
+  /** The message box it was opened from; else the selected chat's. */
+  box?: HTMLTextAreaElement
 }
 
 export function openPromptLibrary(how: OpenLibrary = {}): void {
@@ -22,19 +28,22 @@ export function openPromptLibrary(how: OpenLibrary = {}): void {
 
 export interface InsertResult {
   prompt: LibraryPrompt
-  /** Where it went; 'copied' when no message box was on screen to take it. */
-  how: 'box' | 'copied'
+  /** 'none': no message box was on screen to take it, so it is on the clipboard. */
+  how: Inserted
 }
 
-/** Puts a prompt in the message box on screen. Never sends, never replaces what is typed. */
-export function insertFromLibrary(prompt: LibraryPrompt): void {
+/** Puts a prompt in a message box, the selected chat's unless one is given. Never sends, never replaces what is typed. */
+export function insertFromLibrary(
+  prompt: LibraryPrompt,
+  into: HTMLTextAreaElement | null = null
+): void {
   window.dispatchEvent(new CustomEvent('cove:prompt-inserting'))
-  void insertPrompt(prompt.text).then((done) => {
-    if (!done) window.cove.clipboardWrite(prompt.text)
-    window.cove.promptLibraryUsed(prompt.id)
+  void insertPrompt(prompt.text, into).then((how) => {
+    if (how === 'none') window.cove.clipboardWrite(prompt.text)
+    if (how !== 'busy') window.cove.promptLibraryUsed(prompt.id)
     window.dispatchEvent(
       new CustomEvent<InsertResult>(INSERT_RESULT, {
-        detail: { prompt, how: done ? 'box' : 'copied' }
+        detail: { prompt, how }
       })
     )
   })

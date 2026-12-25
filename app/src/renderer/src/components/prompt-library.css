@@ -357,8 +357,29 @@
   font-size: 13px;
   color: var(--text-primary);
 }
+/* Two at most, under each other: the last delete with its Undo, and what was said since. */
+.plib-toasts {
+  position: fixed;
+  left: 50%;
+  top: 58px;
+  translate: -50% 0;
+  z-index: 3000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.plib-toast.arc-toast {
+  position: static;
+  translate: none;
+}
 .plib-toast .arc-toast-text {
   white-space: normal;
+}
+/* Alone in the foot it is still a quiet button, not the bold first one. */
+.plib-panel .plib-undo {
+  color: var(--text-secondary);
+  font-weight: 400;
 }
 
 /* A narrow window: the list alone; Edit opens the whole prompt. */

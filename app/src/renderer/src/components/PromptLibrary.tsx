@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import {
   MAX_NAME,
@@ -10,10 +10,10 @@ import {
   type LibraryPrompt
 } from '../../../shared/prompt-library'
 import { useEscapeClose } from '../hooks/useEscapeClose'
-import { useOverlayLock } from '../state'
+import { useOverlayLock, useStore } from '../state'
 import { cmdKey, ctrlKey, keyLabel } from '../lib/platform'
 import { holdPaletteFocus } from '../lib/palette-focus'
-import { boxText, currentBox, watchBoxes } from '../lib/prompt-insert'
+import { boxText, currentBox } from '../lib/prompt-insert'
 import {
   INSERT_RESULT,
   OPEN_LIBRARY,
@@ -31,9 +31,17 @@ import './prompt-library.css'
 interface Toast {
   at: number
   text: string
-  undo?: LibraryPrompt[]
-  show?: boolean
+  act?: { label: string; run: () => void }
 }
+
+/** What the host asks of the panel that is open. */
+interface PanelHold {
+  /** True: words in the form are not saved, so it stays and asks first. */
+  hold: (how: OpenLibrary) => boolean
+}
+
+const deleted = (gone: LibraryPrompt[]): string =>
+  gone.length === 1 ? `Deleted “${gone[0].name}”` : `${gone.length} prompts removed`
 
 /** The prompt library's panel and its toast, once in App: ⌘P, the message box's button, ⌘K. */
 export function PromptLibraryHost({
@@ -48,16 +56,21 @@ export function PromptLibraryHost({
   const [open, setOpen] = useState<(OpenLibrary & { n: number }) | null>(null)
   const [toast, setToast] = useState<Toast | null>(null)
   const say = useCallback((t: Omit<Toast, 'at'>) => setToast({ ...t, at: Date.now() }), [])
+  // Every delete since the app started, the last one at the end. Apart from the messages, so nothing
+  // said later takes Undo away; the library offers it for as long as there is one to undo.
+  const [gone, setGone] = useState<LibraryPrompt[][]>([])
+  const [goneAt, setGoneAt] = useState<number | null>(null)
+  const panel = useRef<PanelHold | null>(null)
   const cb = useRef({ onOpen, onInsert })
   useEffect(() => {
     cb.current = { onOpen, onInsert }
   })
 
-  useEffect(() => watchBoxes(), [])
   useEffect(() => {
     const show = (e: Event): void => {
       cb.current.onOpen()
       const how = (e as CustomEvent<OpenLibrary>).detail ?? {}
+      if (panel.current?.hold(how)) return
       setOpen((o) => ({ ...how, n: (o?.n ?? 0) + 1 }))
     }
     // ⌘P again closes it, through the panel, which asks first when a prompt is half written.
@@ -69,8 +82,18 @@ export function PromptLibraryHost({
     const inserting = (): void => cb.current.onInsert()
     const inserted = (e: Event): void => {
       const { prompt, how } = (e as CustomEvent<InsertResult>).detail
-      if (how === 'copied')
+      if (how === 'none')
         say({ text: `No chat is open here, so “${prompt.name}” is copied. Paste it in any chat.` })
+      else if (how === 'beside')
+        say({
+          text: `The chat is beside the page again, so you can see “${prompt.name}”.`,
+          act: { label: 'Float it', run: () => useStore.getState().setBrowserFirst(true) }
+        })
+      else if (how === 'busy')
+        say({
+          text: `The message box is busy, so “${prompt.name}” is not in it yet.`,
+          act: { label: 'Try again', run: () => insertFromLibrary(prompt) }
+        })
     }
     window.addEventListener(OPEN_LIBRARY, show)
     window.addEventListener('cove:menu-prompts', menu)
@@ -88,44 +111,76 @@ export function PromptLibraryHost({
     if (!toast) return
     const t = setTimeout(
       () => setToast((x) => (x?.at === toast.at ? null : x)),
-      toast.undo ? 8000 : 5000
+      toast.act ? 8000 : 5000
     )
     return () => clearTimeout(t)
   }, [toast])
+  useEffect(() => {
+    if (goneAt === null) return
+    const t = setTimeout(() => setGoneAt(null), 8000)
+    return () => clearTimeout(t)
+  }, [goneAt])
+  // One that is back some other way (the examples added again) has nothing left to undo.
+  useEffect(
+    () =>
+      window.cove.onPromptLibraryChanged((list) => {
+        const here = new Set(list.map((p) => p.id))
+        setGone((g) =>
+          g.some((ps) => ps.some((p) => here.has(p.id)))
+            ? g.map((ps) => ps.filter((p) => !here.has(p.id))).filter((ps) => ps.length)
+            : g
+        )
+      }),
+    []
+  )
 
+  const onDeleted = useCallback((ps: LibraryPrompt[]) => {
+    setGone((g) => [...g, ps])
+    setGoneAt(Date.now())
+  }, [])
+  const last = gone[gone.length - 1]
   const undo = useCallback(() => {
-    if (toast?.undo) void window.cove.promptLibraryRestore(toast.undo)
-    setToast(null)
-  }, [toast])
+    if (!last) return
+    setGone((g) => g.filter((x) => x !== last))
+    // The one before it is offered next.
+    setGoneAt((at) => (at === null ? null : Date.now()))
+    void window.cove.promptLibraryRestore(last)
+  }, [last])
 
   return (
     <>
       {open && (
         <Panel
           key={open.n}
-          save={open.save}
+          holdRef={panel}
+          how={open}
           onClose={() => setOpen(null)}
           say={say}
-          undo={toast?.undo ? undo : null}
+          onDeleted={onDeleted}
+          undo={last ? undo : null}
         />
       )}
-      {toast &&
+      {(toast || (last && goneAt !== null)) &&
         createPortal(
-          <div className="arc-toast plib-toast" role="status" data-testid="prompt-toast">
-            <span className="arc-toast-text">{toast.text}</span>
-            {toast.undo ? (
-              <button onClick={undo}>Undo</button>
-            ) : toast.show ? (
-              <button
-                onClick={() => {
-                  setToast(null)
-                  openPromptLibrary()
-                }}
-              >
-                Show
-              </button>
-            ) : (
-              <button onClick={() => setToast(null)}>OK</button>
+          <div className="plib-toasts">
+            {last && goneAt !== null && (
+              <div className="arc-toast plib-toast" role="status" data-testid="prompt-undo">
+                <span className="arc-toast-text">{deleted(last)}</span>
+                <button onClick={undo}>Undo</button>
+              </div>
+            )}
+            {toast && (
+              <div className="arc-toast plib-toast" role="status" data-testid="prompt-toast">
+                <span className="arc-toast-text">{toast.text}</span>
+                <button
+                  onClick={() => {
+                    setToast(null)
+                    toast.act?.run()
+                  }}
+                >
+                  {toast.act?.label ?? 'OK'}
+                </button>
+              </div>
             )}
           </div>,
           document.body
@@ -157,22 +212,27 @@ const count = (n: number, one: string): string =>
 const PREVIEW_MAX = 12_000
 
 function Panel({
-  save,
+  holdRef,
+  how,
   onClose,
   say,
+  onDeleted,
   undo
 }: {
-  save?: string
+  holdRef: RefObject<PanelHold | null>
+  how: OpenLibrary
   onClose: () => void
   say: (t: Omit<Toast, 'at'>) => void
+  onDeleted: (gone: LibraryPrompt[]) => void
   undo: (() => void) | null
 }): React.JSX.Element {
   const list = useLibrary(true)
   const [ready, setReady] = useState(false)
   const [query, setQuery] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  // The message box this was opened over, and what is in it.
-  const [box] = useState(currentBox)
+  // The selected chat's message box as this opens, and what is in it. A prompt goes to that one.
+  const { save } = how
+  const [box] = useState(() => how.box ?? currentBox())
   const [typed] = useState(() => boxText(box))
   const [draft, setDraft] = useState<Draft | null>(() =>
     save === undefined ? null : newDraft(save === 'box' ? typed : save, '', true)
@@ -194,8 +254,22 @@ function Panel({
   )
   const active: LibraryPrompt | undefined = found[index]
   const examples = useMemo(() => list.filter((p) => p.example), [list])
-  const typedKept = typed !== '' && list.some((p) => p.text === typed)
+  const typedKept = typed !== '' && list.some((p) => p.text.trim() === typed.trim())
   const dirty = !!draft && (draft.name !== draft.was.name || draft.text !== draft.was.text)
+
+  /** What was asked for while the form had words that are not saved; it comes once they are let go. */
+  const wanted = useRef<OpenLibrary | null>(null)
+  useEffect(() => {
+    holdRef.current = {
+      hold: (next) => {
+        if (!dirty) return false
+        wanted.current = next
+        setDiscard(true)
+        return true
+      }
+    }
+    return () => void (holdRef.current = null)
+  }, [holdRef, dirty])
 
   const close = useCallback(() => {
     onClose()
@@ -204,14 +278,24 @@ function Panel({
   }, [onClose, box])
   const leaveForm = useCallback(() => {
     setDiscard(false)
-    if (draft?.direct) close()
+    const next = wanted.current
+    if (next) {
+      holdRef.current = null
+      openPromptLibrary(next)
+    } else if (draft?.direct) close()
     else setDraft(null)
-  }, [draft, close])
+  }, [draft, close, holdRef])
+  const keepEditing = (): void => {
+    wanted.current = null
+    setDiscard(false)
+  }
   /** Esc, a click outside, ⌘P: one step back, and never past words that are not saved. */
   const back = (all = false): void => {
     if (draft) {
-      if (dirty) setDiscard((d) => !d)
-      else if (all) close()
+      if (dirty) {
+        wanted.current = null
+        setDiscard((d) => !d)
+      } else if (all) close()
       else leaveForm()
     } else if (query && !all) setQuery('')
     else close()
@@ -249,17 +333,21 @@ function Panel({
 
   const insert = (p: LibraryPrompt): void => {
     onClose()
-    insertFromLibrary(p)
+    insertFromLibrary(p, box)
   }
   const edit = (p: LibraryPrompt): void =>
     setDraft({ id: p.id, name: p.name, text: p.text, was: { name: p.name, text: p.text } })
   const remove = async (gone: LibraryPrompt[]): Promise<void> => {
     if (gone.length === 1) setSelectedId((found[index + 1] ?? found[index - 1])?.id ?? null)
-    const undo = await window.cove.promptLibraryRemove(gone.map((p) => p.id))
-    if (undo.length)
-      say({ text: undo.length === 1 ? `Deleted “${undo[0].name}”` : 'Examples removed', undo })
+    const back = await window.cove.promptLibraryRemove(gone.map((p) => p.id))
+    if (back.length) onDeleted(back)
     search.current?.focus()
   }
+  const undoButton = undo && (
+    <button type="button" className="cmdk-act plib-undo" onClick={undo}>
+      Undo delete{!query && <kbd>{keyLabel('⌘Z')}</kbd>}
+    </button>
+  )
   const saveTyped = (): void => setDraft(newDraft(typed, '', true))
 
   return createPortal(
@@ -281,20 +369,24 @@ function Panel({
             draft={draft}
             onChange={(d) => {
               setDraft(d)
-              setDiscard(false)
+              keepEditing()
             }}
             discard={discard}
-            onKeepEditing={() => setDiscard(false)}
+            onKeepEditing={keepEditing}
             onDiscard={leaveForm}
             onCancel={() => backRef.current()}
             onSaved={(p, existed) => {
+              wanted.current = null
               setSelectedId(p.id)
               setQuery('')
               if (existed) {
                 say({ text: `Already in your library as “${p.name}”` })
                 setDraft(null)
               } else if (draft.direct) {
-                say({ text: `“${p.name}” is in your prompt library`, show: true })
+                say({
+                  text: `“${p.name}” is in your prompt library`,
+                  act: { label: 'Show', run: () => openPromptLibrary() }
+                })
                 close()
               } else setDraft(null)
             }}
@@ -432,6 +524,12 @@ function Panel({
                 </div>
               )
             )}
+            {undo && !active && (
+              <div className="cmdk-foot">
+                <span className="cmdk-foot-what" />
+                {undoButton}
+              </div>
+            )}
             {active && (
               <div className="cmdk-foot">
                 <span className="cmdk-foot-what">Goes in the message box, not sent</span>
@@ -448,6 +546,7 @@ function Panel({
                 <button type="button" className="cmdk-act" onClick={() => void remove([active])}>
                   Delete
                 </button>
+                {undoButton}
               </div>
             )}
           </>

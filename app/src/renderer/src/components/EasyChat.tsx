@@ -8550,6 +8550,8 @@ export const EasyChat = memo(function EasyChat({
       }`}
       data-chat-view={chatId}
       data-conductor-main={conductorMain ? '' : undefined}
+      data-selected={focused ? '' : undefined}
+      data-floating={floating ? '' : undefined}
       onDragOver={(e) => {
         // Allow the drop (default would block it); the window effect shows the hint.
         if (e.dataTransfer.types.includes('Files') || e.dataTransfer.types.includes(CARD_MIME))
@@ -9443,6 +9445,7 @@ export const EasyChat = memo(function EasyChat({
             }`}
             value={dictatingInto(input, dictateAtRef.current, dictation.partial)}
             readOnly={!!dictation.partial}
+            data-dictating={dictation.state === 'idle' ? undefined : ''}
             placeholder={
               ready || suspended || restarting
                 ? narrowComposer || appleChat

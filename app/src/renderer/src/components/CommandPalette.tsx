@@ -21,7 +21,7 @@ import {
   type PaletteConductor
 } from '../../../shared/palette-conductor'
 import { allSaved, readSaved } from '../lib/saved-prompts'
-import { openPromptLibrary, insertFromLibrary, useLibrary } from '../lib/prompt-library'
+import { LIBRARY_KEYS, openPromptLibrary, insertFromLibrary, useLibrary } from '../lib/prompt-library'
 import { searchLibrary } from '../../../shared/prompt-library'
 import { ProjectIcon, ProjectTile } from './ProjectIcon'
 import { AgentIcon } from './AgentIcon'
@@ -652,7 +652,7 @@ export function CommandPalette({
       {
         id: 'nav.prompts',
         label: 'Prompt library',
-        shortcut: '⌘P',
+        shortcut: LIBRARY_KEYS,
         keywords: 'prompts templates snippets reuse insert saved',
         run: () => openPromptLibrary()
       },

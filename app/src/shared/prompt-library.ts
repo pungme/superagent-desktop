@@ -74,6 +74,11 @@ export function suggestName(text: string): string {
   return (cut || clean.slice(0, 60)).replace(/[.,;:\s]+$/, '') + '…'
 }
 
+/** The text as it is kept: no empty lines round it, the first line's own indentation as written. */
+export function tidyText(text: string): string {
+  return text.replace(/^(?:[^\S\n]*\n)+/, '').trimEnd()
+}
+
 /** Why this cannot be saved, in words for the person, or null. */
 export function promptProblem(p: PromptInput): string | null {
   if (!p.text.trim()) return 'Write the prompt first.'
@@ -111,9 +116,46 @@ export function searchLibrary(list: readonly LibraryPrompt[], query: string): Li
 
 /**
  * A blank to fill in: [subject]. Not a markdown link ([text](url), [text][ref], [ref]: url), a
- * checkbox ([ ], [x]) or a number ([1]): it starts with a letter and is at least two characters.
+ * checkbox ([ ], [x]), a number ([1]) or a wiki link ([[note]]): it starts with a letter and is at
+ * least two characters. Brackets that belong to code are left out too (`isCode`): a prompt with a
+ * piece of code or a log in it must not take Tab. When in doubt it is not a blank, except for the
+ * ways people do write them ([name], [COMPANY NAME], [city, country or region]).
  */
-const BLANK = /(?<![\]\w!])\[(\p{L}[^[\]\n]{1,59})\](?![([:])/gu
+const BLANK = /(?<![\]\w!)}$\\&<[])\[(\p{L}[^[\]\n]{1,59})\](?![([:\]])/gu
+/** ``` or ~~~ blocks and `inline` code. */
+const CODE = /^[ \t]*(```|~~~)[^\n]*\n[\s\S]*?^[ \t]*\1|`[^`\n]+`/gm
+/** Log levels, type names and marks, as they are written; "[error]" in small letters may be a blank. */
+const NOT_BLANK = new Set([
+  ...(
+    'ERROR ERR WARN WARNING INFO DEBUG TRACE FATAL CRITICAL NOTICE VERBOSE OK FAIL FAILED PASS PASSED SKIP SKIPPED ' +
+    'TODO FIXME WIP String Int Integer Bool Boolean Float Double Character Any Void ' +
+    'string str int bool boolean void null nil undefined true false sic y/n Y/n y/N yes/no ' +
+    'dependencies devDependencies dev-dependencies build-dependencies'
+  ).split(' '),
+  'skip ci',
+  'ci skip',
+  'no ci'
+])
+/** A line of code: a declaration, or one that ends the way only code does. */
+const CODE_LINE =
+  /^\s*(?:(?:export|public|private|static|async) )*(?:const|let|var|val|func|function|def|fn)\s+(?:[\w$]+\s*[=(:<]|[[{].*=)|^\s*return\b.*;\s*$|[=(].*;\s*$|\)\s*=>/
+/** A line of a log: it starts with a time. */
+const LOG_LINE = /^\W{0,2}(?:\d{4}-\d\d-\d\d[T ])?\d{1,2}:\d\d:\d\d/
+
+/** `name` in brackets, on `line`, with `next` the line under it: code, a log or config, not a blank. */
+function isCode(name: string, line: string, next: string): boolean {
+  if (NOT_BLANK.has(name)) return true
+  if (/^(?:data|aria)-[\w-]+$/.test(name)) return true
+  // [count, setCount] is a list in code; [city, country or region] is a person's words.
+  if (/^[\w$]+(?:\s*,\s*[\w$.]+)+,?$/.test(name)) return true
+  // A section of a config file: alone on its line, with "key = value" under it.
+  if (
+    line.trim() === `[${name}]` &&
+    (/^\w+(?:\.[\w-]+)+$/.test(name) || /^\s*["\w.-]+\s*=/.test(next))
+  )
+    return true
+  return CODE_LINE.test(line) || LOG_LINE.test(line)
+}
 
 export interface Blank {
   start: number
@@ -124,12 +166,21 @@ export interface Blank {
 }
 
 export function blanksIn(text: string): Blank[] {
-  return [...text.matchAll(BLANK)].map((m) => ({
-    start: m.index,
-    end: m.index + m[0].length,
-    raw: m[0],
-    name: m[1].trim()
-  }))
+  if (!text.includes('[')) return []
+  const code = [...text.matchAll(CODE)].map((m) => [m.index, m.index + m[0].length])
+  const out: Blank[] = []
+  for (const m of text.matchAll(BLANK)) {
+    const start = m.index
+    const end = start + m[0].length
+    const name = m[1].trim()
+    if (code.some(([a, b]) => start >= a && end <= b)) continue
+    const from = text.lastIndexOf('\n', start) + 1
+    const stop = text.indexOf('\n', end)
+    const line = text.slice(from, stop < 0 ? undefined : stop)
+    const after = stop < 0 ? '' : text.slice(stop + 1, stop + 200).split('\n', 1)[0]
+    if (!isCode(name, line, after)) out.push({ start, end, raw: m[0], name })
+  }
+  return out
 }
 
 /** The different blanks' names, in order. */
@@ -174,7 +225,7 @@ export function placePrompt(
  * name attached agents, which belong to that one message.
  */
 export function promptFromMessage(text: string): string {
-  return text.replace(/(^|\n)📎 [^\n]*\s*$/u, '').trim()
+  return tidyText(text.replace(/(^|\n)📎 [^\n]*\s*$/u, ''))
 }
 
 /** Ours, to start from. Plain, useful in any project, and two show what a blank is. */
