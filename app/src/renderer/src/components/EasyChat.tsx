@@ -754,7 +754,7 @@ interface EasyChatProps {
   conductorMain?: boolean
   /** What the empty message box says instead of "Message Claude…". */
   hint?: string
-  /** The same in a narrow column, where the box holds a word. */
+  /** The same in a very narrow column, where the box holds a word. */
   hintShort?: string
   /** Main says this chat's agent is at work, on a turn this view did not start (an app being built). */
   working?: boolean
@@ -2927,6 +2927,8 @@ export const EasyChat = memo(function EasyChat({
   // The full placeholder lists the affordances, which wraps and clips in a
   // narrow chat column; below this width only the short form fits on one line.
   const [narrowComposer, setNarrowComposer] = useState(false)
+  // Too narrow even for a short sentence beside the icons (an app's chat in a small window).
+  const [tinyComposer, setTinyComposer] = useState(false)
   const [pendingImages, setPendingImages] = useState<PendingImage[]>([])
   /**
    * Screenshots taken since you last looked, offered above the composer of the
@@ -6361,6 +6363,7 @@ export const EasyChat = memo(function EasyChat({
     const ro = new ResizeObserver((entries) => {
       const w = entries[0]?.contentRect.width ?? 0
       setNarrowComposer(w > 0 && w < 400)
+      setTinyComposer(w > 0 && w < 150)
       // A different width wraps the text differently.
       fitInput(el)
     })
@@ -9503,7 +9506,7 @@ export const EasyChat = memo(function EasyChat({
             placeholder={
               ready || suspended || restarting
                 ? hint
-                  ? narrowComposer
+                  ? tinyComposer
                     ? (hintShort ?? hint)
                     : hint
                   : narrowComposer || appleChat

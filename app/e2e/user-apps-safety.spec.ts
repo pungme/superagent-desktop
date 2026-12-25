@@ -350,22 +350,27 @@ test('no clipboard, print window or font list; its own files still work; an empt
   }
 })
 
-test('the message box beside an app keeps its words on one line at 960', async () => {
+test('the message box beside an app keeps its words on one line, clear of the icons', async () => {
   test.setTimeout(120_000)
   const { r, app, page } = await start()
   try {
     const { id } = await made(r, app, page)
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(960, 900))
-    await page.waitForTimeout(500)
-    for (const t of ['light', 'dark'] as const) {
+    for (const [w, t, words] of [
+      [1440, 'light', 'Change this app…'],
+      [1200, 'light', /^(Change this app|Edit)…$/],
+      [1100, 'light', /^(Change this app|Edit)…$/],
+      [960, 'light', 'Edit…'],
+      [960, 'dark', 'Edit…']
+    ] as const) {
+      await app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setSize(w, 900), w)
       await app.evaluate(({ nativeTheme }, t) => (nativeTheme.themeSource = t), t)
       await page.evaluate((t) => localStorage.setItem('cove.theme', t), t)
       await page.reload()
       await page.locator(`.uapp-row[data-app-id="${id}"]`).click()
       const box = page.locator('.uapp-desk textarea.easy-input:visible')
-      await expect(box).toHaveAttribute('placeholder', 'Edit…')
+      await expect(box).toHaveAttribute('placeholder', words)
       await page.waitForTimeout(600)
-      if (SHOTS) await shoot(app, page, id, join(SHOTS, `6-960-${t}.png`))
+      if (SHOTS && w === 960) await shoot(app, page, id, join(SHOTS, `6-960-${t}.png`))
       expect((await box.boundingBox())!.height).toBeLessThan(50)
       // The words end before the first icon.
       const over = await box.evaluate((el: HTMLTextAreaElement) => {
@@ -378,7 +383,7 @@ test('the message box beside an app keeps its words on one line at 960', async (
           .filter((r) => r.width && r.left > left)
         return left + c.measureText(el.placeholder).width - Math.min(...icons.map((r) => r.left))
       })
-      expect(over, 'words under an icon').toBeLessThan(0)
+      expect(over, `words under an icon at ${w}`).toBeLessThan(0)
     }
   } finally {
     await app.close()
