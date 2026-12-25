@@ -49,7 +49,12 @@ export class EventTails<T extends TailRow> {
     private families: Record<string, TailFamily<T>>,
     /** The chat's highest seq in the store, 0 when it has no events. */
     private lastSeq: (chatId: string) => number,
-    private maxChats = 400
+    /**
+     * More than a person's agents, open and closed: a list is walked from end to end, so with one chat
+     * too few for it each walk throws out what the next needs and nothing is ever kept (421 agents in
+     * one project met 400 on 2026-12-25). Most entries are a closed agent's last few words.
+     */
+    private maxChats = 3000
   ) {}
 
   /** One event was written (after it is in the store). */
@@ -78,6 +83,14 @@ export class EventTails<T extends TailRow> {
   }
   forgetAll(): void {
     this.kept.clear()
+  }
+
+  /** Like `get`, for a caller that keeps what it makes of the rows: a chat not held here stays so. */
+  glance(family: string, chatId: string, n: number): T[] {
+    if (this.kept.get(chatId)?.has(family)) return this.get(family, chatId, n)
+    const f = this.families[family]
+    const rows = f.read(chatId, n).reverse()
+    return f.shape ? f.shape(rows) : rows
   }
 
   /** The last `n` rows of a family, oldest first. A copy each time: callers may reverse or splice it. */

@@ -3831,10 +3831,10 @@ function messageCount(chatId: string): number {
 
 /**
  * After a start, what the first list needs from each agent's history (its message count and last
- * words) is read ahead, one agent at a time with room between: read all at once it held the window
- * ~250 ms in the middle of the first message sent.
+ * words) is read ahead, a few milliseconds at a time with room between: read all at once it held the
+ * window ~600 ms in the middle of the first message sent or the first question looked at.
  */
-export function readAheadSessions(gapMs = 20): void {
+export function readAheadSessions(sliceMs = 8, gapMs = 20): void {
   let agents: { chatId: string; open: boolean }[]
   try {
     agents = (
@@ -3851,13 +3851,17 @@ export function readAheadSessions(gapMs = 20): void {
     return // no store in this run
   }
   const next = (): void => {
-    const agent = agents.shift()
-    if (!agent) return
+    const until = performance.now() + sliceMs
     try {
-      messageCount(agent.chatId)
-      recentChatTexts(agent.chatId, 8)
-      // As far back as the asks are read (asks.ts).
-      if (agent.open) tailChatTexts(agent.chatId, 300)
+      do {
+        const agent = agents.shift()
+        if (!agent) return
+        messageCount(agent.chatId)
+        recentChatTexts(agent.chatId, 8)
+        // The open ones' are kept, as far back as the asks are read (asks.ts).
+        if (agent.open) tailChatTexts(agent.chatId, 300)
+        asksInChat(agent.chatId)
+      } while (performance.now() < until)
     } catch {
       return // the store is gone (quitting)
     }

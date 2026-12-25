@@ -985,6 +985,11 @@ export function tailChatTexts(chatId: string, n: number): ChatEventRow[] {
   return tails.get('texts', chatId, n)
 }
 
+/** The same rows for a caller that keeps its own answer (asks.ts): a closed agent's are not held on to. */
+export function glanceChatTexts(chatId: string, n: number): ChatEventRow[] {
+  return tails.glance('texts', chatId, n)
+}
+
 /** A chat's unsent text, or '' when its composer is empty. */
 export function chatDraft(chatId: string): string {
   return (

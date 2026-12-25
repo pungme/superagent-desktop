@@ -84,6 +84,25 @@ describe('EventTails', () => {
     expect(reads()).toBe(4)
   })
 
+  it('a glance says the same as get, and keeps nothing for a chat it did not hold', () => {
+    const { add, tails, reads } = setup()
+    for (const k of ['user', 'tool', 'assistant', 'user']) add('a', k)
+    expect(seqs(tails.glance('text', 'a', 2))).toEqual([3, 4])
+    expect(seqs(tails.glance('text', 'a', 2))).toEqual([3, 4])
+    expect(reads()).toBe(2)
+    expect(seqs(tails.get('text', 'a', 2))).toEqual([3, 4])
+    add('a', 'user')
+    expect(seqs(tails.glance('text', 'a', 2))).toEqual([4, 5])
+    expect(reads()).toBe(3)
+  })
+
+  it('a list of 450 agents walked again and again is read once', () => {
+    const { add, tails, reads } = setup()
+    for (let i = 0; i < 450; i++) add(`c${i}`, 'user')
+    for (let walk = 0; walk < 3; walk++) for (let i = 0; i < 450; i++) tails.get('text', `c${i}`, 8)
+    expect(reads()).toBe(450)
+  })
+
   it('hands out a copy, shapes the rows without touching them, and keeps only so many chats', () => {
     const { add, tails, reads } = setup(2)
     for (const c of ['a', 'b', 'c']) add(c, 'user')
