@@ -115,6 +115,7 @@ import {
   failedVerdictAt,
   findingsSentTo,
   firstEventAt,
+  reviewerBriefText,
   reviewOfChat,
   setReview,
   setReviewOf,
@@ -278,7 +279,7 @@ import { PendingApprovals } from './pending-approvals'
 import { accountForChat, isLimitReply, listAccounts, setFollowProbe } from './accounts'
 import { setAttachmentSink } from './attachment-log'
 import { judgeIdle } from '../shared/conductor-keepgoing'
-import { projectRepos, refreshShip, shipOf, shipStale } from './ship-facts'
+import { ownRepos, projectRepos, refreshShip, shipOf, shipStale } from './ship-facts'
 import { refreshUnreleased, unreleasedOf } from './release-overview'
 import { unreleasedBlock } from '../shared/release-overview'
 import {
@@ -309,6 +310,8 @@ import {
   closeAskNotice,
   closeQuestion,
   closeAnywayConfirm,
+  closeSeveralQuestion,
+  openFindingsNext,
   isNotFinishedNote,
   KEPT_NEXT,
   reviewerHeldNext,
@@ -363,7 +366,7 @@ import {
   type AgentEdits,
   type ReviewInfo
 } from '../shared/conductor-review'
-import { replacedWhy, reviewOutcome } from '../shared/review-words'
+import { briefRereviews, replacedWhy, reviewOutcome } from '../shared/review-words'
 import { matchHeld, sameBrief, startHeldHint, type HeldAgent } from '../shared/held-spawn'
 import {
   isRecent,
@@ -868,20 +871,42 @@ export function personAskedCloseNow(mainChatId: string, now = Date.now()): boole
   return closeAskStanding(personMessages(mainChatId), now)
 }
 
-/**
- * The person's tap on "Close anyway" for this agent (shared/close-picks.ts), or null. A new order to
- * the agent after the tap makes it another agent's work than the one they answered about.
- */
-function closePickOf(mainChatId: string, s: Pick<SessionRow, 'chatId' | 'ticket'>): ClosePick | null {
-  if (s.ticket == null) return null
-  const pick = closePicks(mainWords(mainChatId), Date.now())
-    .filter((p) => p.agents.has(s.ticket!))
-    .pop()
-  if (!pick) return null
-  return closeRows(s.chatId).some((r) => r.from === 'person' && r.at > pick.at) ? null : pick
+/** The close questions the tools built, with the agents each one is about (shared/close-picks.ts). */
+const CLOSE_ASKS_KEY = 'conductor.closeAsks:'
+function closeAsksOf(mainChatId: string): CloseAskRecord[] {
+  try {
+    return JSON.parse(kvGet(CLOSE_ASKS_KEY + mainChatId) || '[]') as CloseAskRecord[]
+  } catch {
+    return []
+  }
+}
+function recordCloseAsk(mainChatId: string, question: string, yes: string, agents: (number | null)[]): void {
+  const named = agents.filter((n): n is number => n != null)
+  // An agent without a number could not be told from the others: no record, so no go.
+  if (!named.length || named.length !== agents.length) return
+  const all = [...closeAsksOf(mainChatId).filter((r) => r.question !== question), { question, yes, agents: named, at: Date.now() }]
+  kvSet(CLOSE_ASKS_KEY + mainChatId, JSON.stringify(all.slice(-40)))
 }
 
-/** A chat's messages for `closePicks`; Superagent's own notices are nobody's words. */
+const tapsIn = (mainChatId: string): CloseTaps =>
+  closeTaps(mainWords(mainChatId), Date.now(), {
+    records: closeAsksOf(mainChatId),
+    clicked: (spec) => askLedger.answeredRecord(mainChatId, spec, 0)
+  })
+
+/**
+ * Did the person tap "Close anyway" for this agent? A new order to the agent after the tap makes its
+ * work another than the one they answered about.
+ */
+function closeTapped(mainChatId: string, s: Pick<SessionRow, 'chatId' | 'ticket'>): boolean {
+  if (s.ticket == null) return false
+  const pick = tapsIn(mainChatId)
+    .picks.filter((p) => p.agents.has(s.ticket!))
+    .pop()
+  return !!pick && !closeRows(s.chatId).some((r) => r.from === 'person' && r.at > pick.at)
+}
+
+/** A chat's messages for `closeTaps`; Superagent's own notices are nobody's words. */
 function closeRows(chatId: string): (CloseRow & { via?: string })[] {
   const out: (CloseRow & { via?: string })[] = []
   for (const e of tailChatTexts(chatId, 200)) {
@@ -916,19 +941,26 @@ const mainWords = (mainChatId: string): CloseRow[] =>
   )
 
 /**
- * Asked to close in words that are not a tap about other, named agents: "Close it" on a question about
- * #262 is no go for #300.
+ * Asked to close this agent in typed words. A tap on a question never counts here (`closeTaps` says what
+ * it closes: "Close nothing" and "Close the others, keep #5" are taps too), and words that name other
+ * agents are no go for this one.
  */
-function personAskedCloseUnnamed(mainChatId: string): boolean {
-  const named = new Set(
-    closePicks(mainWords(mainChatId), Date.now())
-      .filter((p) => p.agents.size)
-      .map((p) => p.at)
-  )
+function askedToCloseInWords(mainChatId: string, ticket: number | null): boolean {
+  const { taps } = tapsIn(mainChatId)
   return closeAskStanding(
-    personMessages(mainChatId).filter((m) => !named.has(m.ts)),
+    personMessages(mainChatId).filter((m) => !taps.has(m.ts) && !wordsLeaveOut(m.text, ticket)),
     Date.now()
   )
+}
+
+/** Asked in typed words to close THIS agent, by its number ("close #281"). */
+function namedInWords(mainChatId: string, ticket: number | null): boolean {
+  if (ticket == null) return false
+  const { taps } = tapsIn(mainChatId)
+  const about = personMessages(mainChatId).filter(
+    (m) => !taps.has(m.ts) && m.text.includes('#') && !wordsLeaveOut(m.text, ticket)
+  )
+  return closeAskStanding(about, Date.now())
 }
 
 /**
@@ -973,21 +1005,45 @@ export function agentSeenAt(
  * is in (`r` is Done). Null when the review still matters.
  */
 function reviewedGone(r: SessionRow, rows: SessionRow[]): string | undefined {
-  const newer = rows.find(
-    (x) =>
-      x.chatId !== r.chatId &&
-      x.reviewOf === r.reviewOf &&
-      !!x.reviewOf &&
-      (x.ticket ?? 0) > (r.ticket ?? 0) &&
-      x.saved?.state === 'done'
-  )
+  const failed = reviewOutcome(r.saved?.why) === 'fail'
+  // A failed review is replaced only by a re-review of the same points: another reviewer with another
+  // brief says nothing about what this one found.
+  const newer = failed
+    ? replacedBy(r, r.saved?.why, rows)
+    : rows.find(
+        (x) =>
+          x.chatId !== r.chatId &&
+          x.reviewOf === r.reviewOf &&
+          !!x.reviewOf &&
+          (x.ticket ?? 0) > (r.ticket ?? 0) &&
+          x.saved?.state === 'done'
+      )
   if (newer) return 'a newer review replaced it'
   if (!r.reviewOf || r.reviewOf === 'main') return undefined
   const author = rows.find((x) => x.chatId === r.reviewOf)
   if (!author) return 'its author is gone'
   if (author.closedAt != null) return 'its author is closed'
-  if (author.saved?.state === 'done' && statusOfRow(author).state === 'done') return 'it landed'
+  if (author.saved?.state === 'done' && statusOfRow(author).state === 'done') {
+    if (!failed) return 'it landed'
+    // "Done" alone is not enough after a fail: its commits have to be on main.
+    // Not read yet counts as no: `unmerged` is 0 then too.
+    const ship = shipOf(author.chatId)
+    const repos = ownRepos(getChat(author.chatId)?.cwd ?? null)
+    const landed = repos.length ? repos.every((p) => cachedGit(p, 60_000).unmerged === 0) : !!ship?.words
+    if (ship && ship.unmerged === 0 && landed) return 'it landed'
+  }
   return undefined
+}
+
+/**
+ * The author whose work still has the problems a failed review found: that reviewer stays open (2026-12-25:
+ * once its author's commits no longer held it, a failed review nobody had acted on closed by itself after
+ * two minutes, and its red card with it). Null for a passed review, or when nobody is known to fix it.
+ */
+function openFindings(r: SessionRow, rows: SessionRow[]): SessionRow | null {
+  if (r.closedAt != null || !isReviewerRow(r) || reviewOutcome(r.saved?.why) !== 'fail') return null
+  if (reviewedGone(r, rows)) return null
+  return rows.find((x) => x.chatId === r.reviewOf) ?? null
 }
 
 /** When its last report was written (its newest assistant message). */
@@ -1570,6 +1626,10 @@ async function askAboutUnsaved(chatId: string, workspaceId: string, s: CloseSett
   const name = r ? `"${r.title}"${r.ticket != null ? ` (#${r.ticket})` : ''}` : 'An agent'
   try {
     const { askFromDot } = await import('./companion/rpc')
+    const q = closeQuestion(name, why)
+    recordCloseAsk(main, q.question, q.options[1].label, [
+      (getDb().prepare('SELECT ticketNumber t FROM chats WHERE id = ?').get(chatId) as { t: number | null } | undefined)?.t ?? null
+    ])
     await askFromDot(main, closeAskNotice(name, why), [], 'superagent')
   } catch {
     // no agent process in this run
@@ -1623,6 +1683,7 @@ export async function autoCloseSweep(now = Date.now()): Promise<string[]> {
       const ship = shipOf(r.chatId)
       const doneAt = lastWordsTs(r.chatId)
       if (doneAt == null) continue
+      if (openFindings(r, rowsOfProject)) continue
       const d = autoCloseDecision({
         now,
         state: st.state,
@@ -1632,7 +1693,8 @@ export async function autoCloseSweep(now = Date.now()): Promise<string[]> {
         shipKnown: !!ship,
         unmerged: ship?.unmerged ?? 0,
         doneAt,
-        eager: true,
+        // A failed review with no author to land a fix goes once it was seen, or after a day.
+        eager: !(isReviewerRow(r) && reviewOutcome(r.saved?.why) === 'fail'),
         reportedAt: reportedAt.get(r.chatId) ?? null,
         // The same "seen" the close gate reads (agentSeenAt above).
         agentSeenAt: agentSeenAt(r.chatId, info.chatId, { ticket: r.ticket }, doneAt),
@@ -1728,6 +1790,7 @@ export async function tidyProject(
     if (isReviewerRow(r)) {
       const gone = reviewedGone(r, rows)
       const verdict = st.state === 'done'
+      if (openFindings(r, rows)) continue
       if ((verdict && (gone || opts.personAsked)) || (opts.personAsked && gone)) {
         if (await close(r)) out.closedReviewers++
       } else if (opts.personAsked && st.state === 'idle' && !gone) {
@@ -2169,6 +2232,8 @@ export interface ReviewRequest {
   criteria: string
   how?: string
   ui?: boolean
+  /** The failed review whose points this one checks again, by number. */
+  rereviewOf?: number
 }
 
 /**
@@ -2238,6 +2303,7 @@ export async function startReview(
   )
   const ticket = connectChat(db, r.workspaceId, chatId)
   setReviewOf(db, chatId, author ? author.chatId : 'main')
+  kvSet(REREVIEW_KEY + chatId, String(r.rereviewOf ?? 0))
   setChatCwd(chatId, wt.path)
   const reviewed = { reviewer: true, title: getChat(chatId)?.title ?? '', brief: '' }
   if (!pickAutoModel(chatId, info.chatId, reviewed)) pickSpawnModel(chatId, reviewed)
@@ -4066,10 +4132,23 @@ function sentBackTo(r: SessionRow, why: string | undefined): string | undefined 
 
 /**
  * "#281": the review that took a failed one's place, so its card stops showing open problems. Only on
- * evidence: the same author's work, reviewed by a reviewer that began after this verdict and gave its
- * own. That the author's work was merged or closed says nothing about a finding: the card stays as it is.
+ * evidence: a re-review of the same points that began after this verdict and gave its own. That the author's work was merged or closed says nothing about a finding: the card stays as it is.
  */
 const began = new Map<string, number | null>()
+/** Which failed review a reviewer looks at again: its number, 0 for a review of something else. */
+const REREVIEW_KEY = 'conductor.rereviewOf:'
+const reviewBriefs = new Map<string, string>()
+function rereviews(x: SessionRow, r: SessionRow, rows: SessionRow[]): boolean {
+  if (r.ticket == null) return false
+  const kept = kvGet(REREVIEW_KEY + x.chatId)
+  if (kept) return Number(kept) === r.ticket
+  // Started before that was written down: its own brief has to say so.
+  if (!reviewBriefs.has(x.chatId)) reviewBriefs.set(x.chatId, reviewerBriefText(getDb(), x.chatId))
+  const before = rows
+    .filter((y) => y.reviewOf === r.reviewOf && y.ticket != null && y.ticket < (x.ticket ?? 0))
+    .map((y) => y.ticket!)
+  return briefRereviews(reviewBriefs.get(x.chatId)!, r.ticket, before)
+}
 const failedAt = new Map<string, { at: number; ts: number | null }>()
 function replacedBy(r: SessionRow, why: string | undefined, rows: SessionRow[]): string | undefined {
   if (r.closedAt != null || !r.reviewOf || r.reviewOf === 'main' || reviewOutcome(why) !== 'fail')
@@ -4088,7 +4167,7 @@ function replacedBy(r: SessionRow, why: string | undefined, rows: SessionRow[]):
         const found = reviewOutcome(x.saved.why)
         if (!found || found === 'unclear') return false
         if (!began.has(x.chatId)) began.set(x.chatId, firstEventAt(getDb(), x.chatId))
-        return (began.get(x.chatId) ?? 0) > at
+        return (began.get(x.chatId) ?? 0) > at && rereviews(x, r, rows)
       })
       .sort((a, b) => (b.ticket ?? 0) - (a.ticket ?? 0))[0]
     return newer ? agentRef({ ...newer, key: keyOf(newer.chatId, newer.title) }) || undefined : undefined
@@ -6493,7 +6572,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
     'conductor_close_session',
     {
       description:
-        "Close a session, ONLY when the person asked for it (\"close it\", \"clean up\") or you are closing one they already looked at. A finished (Done / Ready to check) agent whose work is on main (no commits off main) with nothing open (no question, nothing running) is closed by this call at once, no waiting for the person to open its report: mark it done and close it yourself, a real-device check stays a to-do for the person. With commits NOT on main it is refused until the person has seen the report or their recent message asks to close or clean up; then pass `person_quote` (their words, verbatim). If its branch has commits not in the project's main branch, nothing is closed until you pass `how`: 'merge' (land them, then close), 'keep' (close, leave the branch as it is), or 'discard' (throw its changes away: only when the person said so). Ask the person which first. Stops its agent if it is working. Superagent settles its folder first (saves unsaved work, keeps pictures, clears temporary files); if it cannot tell whether something there matters, the agent is NOT closed and you get one yes/no to put to the person. A finished REVIEWER closes by itself: the commits in its copy are its author's, so never ask the person about closing one and never put reviewers into a question; a refusal's `Next:` says what you do instead, and you do not repeat the call. Pass `unsaved_ok: true` ONLY after the person picked \"Close it\" or \"Close anyway\" on that question. A question about several agents names each one by number (#262, #263): their \"Close anyway\" is the go for exactly the agents it names, and it is never asked twice.",
+        "Close a session, ONLY when the person asked for it (\"close it\", \"clean up\") or you are closing one they already looked at. A finished (Done / Ready to check) agent whose work is on main (no commits off main) with nothing open (no question, nothing running) is closed by this call at once, no waiting for the person to open its report: mark it done and close it yourself, a real-device check stays a to-do for the person. With commits NOT on main it is refused until the person has seen the report or their recent message asks to close or clean up; then pass `person_quote` (their words, verbatim). If its branch has commits not in the project's main branch, nothing is closed until you pass `how`: 'merge' (land them, then close), 'keep' (close, leave the branch as it is), or 'discard' (throw its changes away: only when the person said so). Ask the person which first. Stops its agent if it is working. Superagent settles its folder first (saves unsaved work, keeps pictures, clears temporary files); if it cannot tell whether something there matters, the agent is NOT closed and you get one yes/no to put to the person. A finished REVIEWER closes by itself: the commits in its copy are its author's, so never ask the person about closing one and never put reviewers into a question; a refusal's `Next:` says what you do instead, and you do not repeat the call. Pass `unsaved_ok: true` ONLY after the person picked \"Close it\" or \"Close anyway\" on that question. Several agents to ask about: get ONE question from conductor_ask_close and post it word for word. Their \"Close anyway\" is the go for exactly the agents that question was built for, and it is never asked twice; never write a close question yourself, it may count for nobody.",
       inputSchema: {
         ...sessionRef,
         how: z.enum(['merge', 'keep', 'discard']).optional(),
@@ -6517,11 +6596,15 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       const mainId = getConductor(getDb(), ws)?.chatId
       // Their "Close anyway" on a question that names this agent: it closes now, first time, and its
       // folder and branch stay as they are. Whatever else was passed, nothing is merged or thrown away.
-      const picked = mainId ? closePickOf(mainId, s) : null
+      const picked = !!mainId && closeTapped(mainId, s)
       if (picked) how = 'keep'
       // A reviewer with its verdict in: the commits in its copy are its author's, so they never hold it
       // open and `merge` has nothing of its own to land. What it really made itself is its own to settle:
       // the person is never asked about it (2026-12-25, 12 reviewers put to the person in one question).
+      // A failed review whose problems are still there stays, unless the person asked for this one by number.
+      const findings = picked ? null : openFindings(s, listSessions(getDb(), ws, { includeClosed: true }))
+      if (findings && !(mainId && namedInWords(mainId, s.ticket)))
+        return said(openFindingsNext(nameOf(s) || s.title, nameOf(findings) || findings.title), true, s.chatId)
       if (!picked && isReviewerRow(s) && statusOfRow(s).state === 'done' && !activeNow(s.chatId) && unsaved_ok !== true) {
         const held = chat?.cwd && existsSync(chat.cwd) ? await heldWork(s.chatId) : null
         // A merge the Conductor asked for lands what the reviewer itself committed, as before.
@@ -6552,7 +6635,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
             ? agentSeenAt(s.chatId, mainId, { ticket: s.ticket, key: keyOf(s.chatId, s.title) }, finishedAt)
             : seenOf(s.chatId),
           personAskedClose:
-            !!picked ||
+            picked ||
             onMainClean ||
             (!!mainId &&
               (personAskedCloseNow(mainId) || quotedByPerson(personMessages(mainId), person_quote, Date.now())))
@@ -6580,7 +6663,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         )
       // 2026-12-09: Main never closes an agent that still holds work of its own (edits, or commits not
       // on main) on its own say. `keep` and `discard` close it only after the person's own "Close it".
-      const personsGo = !!picked || (unsaved_ok === true && !!mainId && personAskedCloseUnnamed(mainId))
+      const personsGo = picked || (unsaved_ok === true && !!mainId && askedToCloseInWords(mainId, s.ticket))
       if (how === 'discard' && !personsGo)
         return said(
           `Not closed: discard throws the work away, so it needs the person's own "Close it" first.`,
@@ -6591,6 +6674,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         const held = await heldWork(s.chatId)
         if (held) {
           const q = closeAnywayConfirm(label, held.kind, held.reason)
+          if (mainId) recordCloseAsk(mainId, `${q.title} ${q.detail}`, q.close, [s.ticket])
           return said(
             `Not closed: ${held.words}. Next: ask the person exactly this, as an ask block, and only on "Close anyway" call this again with unsaved_ok: true:\n${JSON.stringify({ question: `${q.title} ${q.detail}`, multiple: false, options: [{ label: q.keep, hint: 'It stays open as Not finished' }, { label: q.close, hint: 'Its folder and branch stay for now' }] })}`,
             true,
@@ -6638,8 +6722,10 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         if (g.verdict !== 'close') {
           if (g.verdict === 'ask') {
             const why = (g.details.find((x) => x.startsWith('Why: '))?.slice(5) ?? 'unreadable') as AskWhy
+            const q = closeQuestion(label, why)
+            if (mainId) recordCloseAsk(mainId, q.question, q.options[1].label, [s.ticket])
             return said(
-              `Not closed: ${g.words} Next: ask the person exactly this, as an ask block, and only on "Close it" call this again with unsaved_ok: true:\n${JSON.stringify(closeQuestion(label, why))}`,
+              `Not closed: ${g.words} Next: ask the person exactly this, as an ask block, and only on "Close it" call this again with unsaved_ok: true:\n${JSON.stringify(q)}`,
               true,
               s.chatId
             )
@@ -6663,6 +6749,36 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       )
       refresh()
       return said(`Closed ${(nameOf(s) || s.title)}.`, false, s.chatId)
+    }
+  )
+
+  server.registerTool(
+    'conductor_ask_close',
+    {
+      description:
+        'Build ONE question for the person about closing several agents that hold unsaved or unmerged work (the ones conductor_close_session refused). Superagent writes down exactly which agents it is about, so "Close anyway" closes those and no others. Post the returned ask block word for word, and after the tap call conductor_close_session for each. Agents with nothing of their own and finished reviewers are left out: they need no question.',
+      inputSchema: { numbers: z.array(z.number().int()).min(1).max(40).describe('The agents, like [262, 263]') }
+    },
+    async ({ numbers }) => {
+      const mainId = getConductor(getDb(), ws)?.chatId
+      const rows = listSessions(getDb(), ws)
+      const asked: { ticket: number; name: string; kind: KeptKind }[] = []
+      const out: string[] = []
+      for (const n of [...new Set(numbers)]) {
+        const r = rows.find((x) => x.ticket === n)
+        if (!r) out.push(`#${n} is not an open agent`)
+        else if (isReviewerRow(r)) out.push(`#${n} is a reviewer and closes by itself`)
+        else {
+          const held = await heldWork(r.chatId)
+          if (held) asked.push({ ticket: n, name: nameOf(r), kind: held.kind })
+          else out.push(`#${n} holds nothing of its own: close it with conductor_close_session`)
+        }
+      }
+      const left = out.length ? `\nLeft out: ${out.join('; ')}.` : ''
+      if (!mainId || !asked.length) return said(`No question needed.${left}`)
+      const q = closeSeveralQuestion(asked)
+      recordCloseAsk(mainId, q.question, q.options[1].label, asked.map((a) => a.ticket))
+      return said(`Post exactly this and wait for the tap:\n\`\`\`ask\n${JSON.stringify({ question: q.question, multiple: false, options: q.options })}\n\`\`\`${left}`)
     }
   )
 
@@ -6710,6 +6826,13 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         claims: z.string().max(4000).optional().describe('What the author says it did'),
         criteria: z.string().min(1).max(4000).describe('What must be true for a pass'),
         how: z.string().max(2000).optional().describe('Anything specific to check or exercise'),
+        rereview_of: z
+          .number()
+          .int()
+          .optional()
+          .describe(
+            'The number of the failed review whose points this one checks again after the fixes: its verdict then takes that one\'s place. 0 when this review looks at something else (security after UI)'
+          ),
         ui: z
           .boolean()
           .optional()
@@ -6718,12 +6841,21 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           )
       }
     },
-    async ({ ticket, key, chatId, target, asked, claims, criteria, how, ui }) => {
+    async ({ ticket, key, chatId, target, asked, claims, criteria, how, ui, rereview_of }) => {
       let author: string | undefined
       if (target !== 'main') {
         const s = find({ ticket, key, chatId })
         if (!s) return notFound()
         author = s.chatId
+        const failed = listSessions(getDb(), ws).filter(
+          (x) => x.reviewOf === author && x.ticket != null && reviewOutcome(x.saved?.why) === 'fail'
+        )
+        if (failed.length && rereview_of !== 0 && !failed.some((x) => x.ticket === rereview_of))
+          return said(
+            `Not started: ${failed.map((x) => `#${x.ticket}`).join(', ')} found problems in this work. Call this again with rereview_of: ${failed[failed.length - 1].ticket} when the new review checks those points again, or rereview_of: 0 when it looks at something else.`,
+            true,
+            author
+          )
       }
       const r = await startReview({
         workspaceId: ws,
@@ -6732,7 +6864,8 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         claims: claims ?? '',
         criteria,
         how,
-        ui
+        ui,
+        rereviewOf: rereview_of ?? 0
       })
       return said(r.text, !r.ok, author)
     }
@@ -7609,7 +7742,7 @@ import {
   setRouting,
   type RemovedConductor
 } from './conductor-store'
-import { closePicks, type ClosePick, type CloseRow } from '../shared/close-picks'
+import { closeTaps, wordsLeaveOut, type CloseAskRecord, type CloseRow, type CloseTaps } from '../shared/close-picks'
 import { agentRef, type ConductorRouting, type MainBehind } from '../shared/conductor'
 import {
   FORMER_MAINS_KEY,

@@ -69,3 +69,28 @@ export function handsOverFindings(text: string, reviewerTicket: number | null): 
   const named = [...text.matchAll(/\breview(?:er)?\s*\(?#?(\d+)\b/gi)].map((m) => Number(m[1]))
   return !named.length || reviewerTicket == null || named.includes(reviewerTicket)
 }
+
+const AGAIN =
+  /\bthis is (?:the|a)(?: one)? re-?review\b|\bthe one re-?review\b|(?:^|[\n:.])\s*re-?review\b|\b(?:first|failed|previous) review'?s?'?s? (?:\w+ )?findings?\b|\bfindings? (?:of|from|in) the (?:first|failed|previous) review\b/i
+
+/**
+ * Does a later reviewer's brief say it looks at a failed review's points again? "This is the one re-review,
+ * after #262 returned FAIL", "All findings of review #271 are fixed". For reviews started before the
+ * Conductor wrote that down (`rereview_of`). It has to name the failed one, or be a re-review that names no
+ * other review and comes right after it. `earlier`: the reviews of the same work before this one. Unsure is
+ * no: the failed review then keeps its red card.
+ */
+export function briefRereviews(brief: string, failed: number, earlier: number[]): boolean {
+  const own = brief.split(/^HOW TO VERIFY/m)[0]
+  const n = `#${failed}\\b`
+  if (
+    new RegExp(
+      `${n}(?:'s findings?|[^.\\n#]{0,30}\\bfail(?:ed|s)?\\b)|\\bfail(?:ed)?\\b[^.\\n#]{0,12}${n}|\\b(?:findings?|points?) of (?:review(?:er)? )?${n}`,
+      'i'
+    ).test(own)
+  )
+    return true
+  if (!AGAIN.test(own)) return false
+  if (earlier.some((e) => new RegExp(`#${e}\\b`).test(own))) return new RegExp(n).test(own)
+  return failed === Math.max(...earlier)
+}

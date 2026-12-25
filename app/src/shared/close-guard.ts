@@ -192,9 +192,35 @@ export function closeAnywayConfirm(
   }
 }
 
+/**
+ * One question for several agents that hold unfinished work (conductor_ask_close). The tool writes down
+ * which agents it asks about; the numbers here are for the person to read.
+ */
+export function closeSeveralQuestion(held: { name: string; kind: KeptKind }[]): {
+  question: string
+  options: { label: string; hint: string }[]
+} {
+  const list = held.map((h) => `${h.name} (${h.kind === 'unsaved' ? 'unsaved work' : 'unmerged work'})`).join(', ')
+  return {
+    question:
+      held.length === 1
+        ? `Close ${list}? Its folder and branch stay for now; the clean-up deletes the folder after the days you set.`
+        : `Close these ${held.length} agents: ${list}? Their folders and branches stay for now; the clean-up deletes the folders after the days you set.`,
+    options: [
+      { label: held.length === 1 ? 'Keep it open' : 'Keep them open', hint: 'Nothing changes' },
+      { label: 'Close anyway', hint: 'Nothing is merged or thrown away' }
+    ]
+  }
+}
+
 /** What Main does when a close is refused and there is nothing for it or the person to decide. */
 export const KEPT_NEXT =
   'Next: nothing. Superagent looks again by itself and closes it when it can. Do not call this again for it and do not ask the person.'
+
+/** What Main does about a failed review whose problems are still there. Never a question for the person. */
+export function openFindingsNext(name: string, author: string): string {
+  return `Not closed: ${name} found problems and ${author} has not landed a fix. Next: nothing for ${name}; it closes by itself once ${author}'s work is on main or closed, or a re-review of the same points (conductor_review with rereview_of) took its place. Do not ask the person and do not call this again for it. If ${author} does not have the findings yet, send them.`
+}
 
 /** What Main does about a reviewer that holds something it made itself. Never a question for the person. */
 export function reviewerHeldNext(kind: KeptKind, name: string, author?: string): string {

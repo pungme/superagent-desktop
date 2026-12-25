@@ -554,6 +554,14 @@ export function firstEventAt(db: Db, chatId: string): number | null {
   return r?.ts ?? null
 }
 
+/** A reviewer's whole brief: the first message it got, or ''. */
+export function reviewerBriefText(db: Db, chatId: string): string {
+  const r = db
+    .prepare("SELECT data FROM chat_events WHERE chatId = ? AND kind = 'user' ORDER BY seq LIMIT 1")
+    .get(chatId) as { data: string } | undefined
+  return r ? eventText(r.data) : ''
+}
+
 /**
  * Whether the Conductor handed a reviewer's findings to the author after its failed verdict: read from
  * what is already kept (the reviewer's reply and the messages the author got, with their times).
