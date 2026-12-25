@@ -11,9 +11,9 @@ sweep missed the biggest things: shared simulators (20 to 60 GB each), an emulat
   carry one), so in a project a cache needs the tag AND a build folder's name (`buildFolder`: `.build`, `target`,
   `.pytest_cache`…), never `.superagent`, `.worktrees` or a worktree itself. A git repository anywhere inside refuses it
   (so a Swift `.build` with package checkouts always stays), a bare one too (HEAD, objects and refs side by side; package
-  managers' own caches may hold those). **A hand-written file in a tagged build folder can go**: nothing tells it from a
-  build's own output reliably, so it is not looked for; git-tracked files, open files and anything changed in the last
-  24 h do stop it. Nothing in the folder of an agent that is not done or closed
+  managers' own caches may hold those). **A project's build folder is never
+  cleared by itself, only asked about** (2026-12-25): a file written by hand may be in it, nothing tells that from the
+  build's own output, and such a file never goes without asking; the card and Settings say it goes too. Nothing in the folder of an agent that is not done or closed
   (`shared/held-folders.ts`, `main/held-folders.ts`; the project folder only while its chat works; the project's shared
   `.superagent` while any of its agents works). "Recently changed" looks
   all the way down (`lookInside`: 10 min for the person's click, 24 h for the agent).
@@ -23,7 +23,8 @@ sweep missed the biggest things: shared simulators (20 to 60 GB each), an emulat
   agent-reclaim.ts (`lsof`, `Judged.unknown`): nothing is stopped or offered on that look.
 - **Simulators** (`shared/sim-trim.ts` rules, `main/sim-trim.ts`, `main/sim-cleanup.ts`): a grown device holds rendered
   wallpaper previews (`PRBPosterExtensionDataStore`, `SnapshotCache.cachedb`) and system logs; only those go, moved to
-  `~/Library/Caches/SuperAgent/sim-trash` first. The shared ones are nearly always on, so waiting for "off" cleared nothing:
+  `~/Library/Caches/SuperAgent/sim-trash` first. Each path must really be where it seems, so no link is
+  followed out of the device. The shared ones are nearly always on, so waiting for "off" cleared nothing:
   a device of 8 GB or more is cleared right after the shutdown at the end of a turn, before its claim is let go
   (`releaseAtTurnEnd`). Only the looks and the move happen under the claim; the deleting comes after. The claim is then
   dropped only if this agent is still idle, did not use the device since, and nobody else is on it (review 2: a waiting
@@ -53,7 +54,7 @@ sweep missed the biggest things: shared simulators (20 to 60 GB each), an emulat
   `cleanup.mode`: auto / ask / off; unset = the card asks which, nothing starts). Haiku through
   `runClaudeRoutine(opts, only)`: no built-in tool, no other server, no settings; a run that lists any other tool is
   killed. It names only ids of this run, never a path or pid. `may: 'clear'` comes from `provable()` (package managers'
-  downloads, marked caches in agents' folders, a day unused) or the idle rules, checked again before each delete.
+  downloads, a day unused) or the idle rules, checked again before each delete.
   Everything else becomes ONE question with the code's names and sizes. No account or a failed run: the code works the
   same tools. A skip counts 7 days unless 20 GB more.
 - Both cards are fenced from agents working this window (`data-agent-off`, `.clean-card` in lib/agent-guard.ts): the yes is
