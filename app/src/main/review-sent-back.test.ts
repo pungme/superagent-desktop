@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3'
 import { describe, expect, it } from 'vitest'
-import { findingsSentTo } from './conductor-store'
+import { failedVerdictAt, findingsSentTo, firstEventAt } from './conductor-store'
 
 const H = 3_600_000
 function db(rows: [chat: string, ts: number, kind: string, data: object][]): Database.Database {
@@ -32,4 +32,14 @@ describe('sent back to the author', () => {
     expect(sent(db([verdict('pass'), m]))).toBe(false)
     expect(sent(db([m]))).toBe(false)
   })
+})
+
+it('when a review failed last, and when a chat began (which review took whose place)', () => {
+  const again: [string, number, string, object] = ['rev', 12 * H, 'assistant', { text: 'VERDICT: fail\nSUMMARY: y' }]
+  const d = db([verdict('fail'), again, verdict('pass')])
+  expect(failedVerdictAt(d, 'rev')).toBe(10 * H)
+  expect(failedVerdictAt(d, 'rev', 'last')).toBe(12 * H)
+  expect(failedVerdictAt(d, 'other')).toBeNull()
+  expect(firstEventAt(d, 'rev')).toBe(10 * H)
+  expect(firstEventAt(d, 'none')).toBeNull()
 })

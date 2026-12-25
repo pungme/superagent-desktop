@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { handsOverFindings, reviewOutcome, reviewWhy } from './review-words'
+import { briefRereviews, handsOverFindings, reviewOutcome, reviewWhy } from './review-words'
 import { agentStatus, judgeReviewer } from './conductor-state'
 import {
   groupOf,
+  isReviewed,
+  reviewFailed,
   sentBackLine,
   stateLabel,
   stateLabelShort,
@@ -84,4 +86,34 @@ describe('a message that hands the findings to the author (real ones)', () => {
     ['Re-review #369 failed, mainly because the branch no longer merges', 358],
     ['Merge into main failed, try again', 245]
   ])('not: %s', (text, n) => expect(handsOverFindings(text, n)).toBe(false))
+})
+
+describe('a failed review a newer one took the place of', () => {
+  const s = { status: 'idle' as const, state: 'done' as const, stateWhy: 'replaced by a newer review (#281)' }
+  it('is neither red nor said to be fixed', () => {
+    expect(stateLabel(s)).toBe('Replaced by a newer review')
+    expect(stateTip(s)).toContain('#281')
+    expect(reviewFailed(s)).toBe(false)
+    expect(isReviewed(s)).toBe(true)
+    expect(stateTone(s)).toBe('done rv-replaced')
+  })
+})
+
+describe('briefRereviews: a later review of the same points, never of something else', () => {
+  const how = '\n\nHOW TO VERIFY. Do all that apply'
+  it.each([
+    ['Commit 9e48f123, the one re-review after the failed review of 0e475630.', 279, [279]],
+    ['This is the one re-review, after #262 returned FAIL.', 262, [262]],
+    ["Re-review after fixes for reviewer #271's findings.", 271, [271]],
+    ['Every finding of #256 is fixed.', 256, [250, 256]],
+    ['Review #256 passed the Tasks-only version. This is the ONE re-review after a FAIL (#251).', 251, [251, 256]]
+  ])('yes: %s', (t, failed, earlier) => expect(briefRereviews(t + how, failed, earlier)).toBe(true))
+  it.each([
+    ['Security review: check the new endpoint for leaks.', 279, [279]],
+    ['Security only. The UI was looked at by #279; do not repeat it.', 279, [279]],
+    ['The re-review of the screens runs apart; look at the database only.', 279, [279]],
+    ["Re-review after fixes for reviewer #271's findings.", 270, [270, 271]],
+    ['This is the one re-review.', 270, [270, 271]],
+    ['Look at speed.\n\nHOW TO VERIFY. This is the one re-review', 279, [279]]
+  ])('no: %s', (t, failed, earlier) => expect(briefRereviews(t.includes('HOW') ? t : t + how, failed, earlier)).toBe(false))
 })

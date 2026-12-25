@@ -4,6 +4,7 @@ import {
   AUTO_CLOSE_GRACE_MS,
   autoCloseDecision,
   autoCloseNote,
+  autoCloseReviewsNote,
   type AutoCloseFacts
 } from './conductor-autoclose'
 
@@ -99,4 +100,17 @@ describe('a done-done agent closes only after the person saw it, or after 24 h',
       'Closed #207 Hide account chip on agent cards (done, in beta.87). A follow-up reopens it.'
     )
   })
+})
+
+it('several reviewers closed at one look are one line', () => {
+  expect(autoCloseReviewsNote([262, 263, null])).toBe(
+    'Closed 3 finished reviews: #262, #263. A follow-up reopens them.'
+  )
+})
+
+it('a failed review that nothing answered says so when it goes', () => {
+  expect(autoCloseNote({ ticket: 5, title: 'Review: Header', foundProblems: true })).toBe(
+    'Closed #5 Review: Header (its review found problems). A follow-up reopens it.'
+  )
+  expect(autoCloseReviewsNote([5, 6], [6])).toBe('Closed 2 finished reviews: #5, #6 (found problems). A follow-up reopens them.')
 })
