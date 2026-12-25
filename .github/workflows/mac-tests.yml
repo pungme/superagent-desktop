@@ -16,6 +16,9 @@ on:
       - ".github/actions/app-deps/**"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   # Only the newest push: it holds the older ones, and a release must not wait for a Mac runner.
   group: mac-tests-${{ github.ref }}

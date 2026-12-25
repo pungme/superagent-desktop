@@ -16,6 +16,8 @@
 - **Windows failures.** The unit tests do not gate there. `scripts/ci-new-failures.mjs` compares them with
   `scripts/windows-known-failures.txt` and warns about a new one (`--gate` would fail the job). A test made
   Windows-clean comes off the list.
-- **The modules cache** (`.github/actions/app-deps`) is keyed by the lockfile; the typecheck job always does a real `npm ci`.
+- **The modules cache** (`.github/actions/app-deps`) is keyed by the lockfile and package.json's postinstall
+  line. The typecheck job always runs `npm ci --ignore-scripts`, which fails when package.json and the lockfile disagree;
+  the install scripts run only when the cache has nothing for the key.
 
 Tests: `ci-new-failures.test.ts`.

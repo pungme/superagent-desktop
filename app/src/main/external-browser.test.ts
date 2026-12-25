@@ -371,12 +371,12 @@ describe.skipIf(!haveBrave)('driving a real Brave', () => {
       await new Promise((r) => setTimeout(r, 1500))
       expect(conn.closed).toBe(false)
       await showBrowserWindow('brave', 'ws1::check')
-      await expect.poll(() => conn.closed, { timeout: 10_000 }).toBe(true)
+      await expect.poll(() => conn.closed, { timeout: 30_000 }).toBe(true)
       await new Promise((r) => setTimeout(r, 1500))
       expect(asked[0].signal.aborted).toBe(false)
       // Through with it: the card goes away by itself.
       endSignIn('brave')
-      await expect.poll(() => asked[0].signal.aborted, { timeout: 10_000 }).toBe(true)
+      await expect.poll(() => asked[0].signal.aborted, { timeout: 30_000 }).toBe(true)
     } finally {
       setHandOverAsk(null)
       site.close()

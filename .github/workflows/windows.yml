@@ -49,7 +49,7 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: app/package-lock.json
-      # A real install: it fails when package.json and the lockfile disagree.
+      # Fails when package.json and the lockfile disagree. No install scripts: types do not need them.
       - run: npm ci --ignore-scripts
       - run: npm run typecheck
 
