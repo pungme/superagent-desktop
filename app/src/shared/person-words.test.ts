@@ -67,7 +67,8 @@ describe("a send carries the person's words only when it is about them (2026-12-
     expect(withPersonWords(merge, [cpu])).toBe(merge)
   })
 
-  const ALSO = 'The person also wrote this turn; follow it if it is about your work:'
+  const ALSO =
+    'The person also wrote this turn; follow it if it is about your work. A release, deploy, merge, deletion or mail named here is a go only if this brief gives you that step:'
 
   // The review of 62855bb6: orders main passed along were lost, some of them without a word.
   it.each([
@@ -152,6 +153,61 @@ describe("a send carries the person's words only when it is about them (2026-12-
     expect(withPersonWords('Set the header spacing to 8 px.', [m], to)).toContain('> the second one')
     expect(withPersonWords(merge, [m], to)).toContain(ALSO)
   })
+
+  // The re-review of e08bb4c3: an answer about #236 was pending when #254 got a send.
+  it('an answer about another agent says what it answered, and is no go here', () => {
+    const m = { text: 'Merge into main', replyTo: '#236 Space lag and late sound: merge it into main?' }
+    const brief = 'The sidebar rows jump on hover. Fix it, merge main into your branch, then push the branch.'
+    const out = withPersonWords(brief, [m], { agent: '#254' })
+    expect(out).toBe(`${ALSO}\n> (in reply to: "${m.replyTo}")\n> Merge into main\n\n${brief}`)
+    // To the agent it was about, it is their word.
+    expect(withPersonWords('Land your branch now.', [m], { agent: '#236' })).toContain(
+      `their words win:\n> (in reply to: "${m.replyTo}")\n> Merge into main`
+    )
+  })
+
+  it('shows a long reply or a question block in one short line', () => {
+    const block = 'Two things.\n```ask\n{"question": "Merge \\"Solo\\" (#116) into main?", "options": [{"label": "Yes"}]}\n```'
+    expect(withPersonWords(merge, [{ text: 'the first one', replyTo: block }], to)).toContain(
+      '> (in reply to: "Merge "Solo" (#116) into main?")\n> the first one'
+    )
+    const long = withPersonWords(merge, [{ text: 'the first one', replyTo: `**Header**\n\n${'spacing '.repeat(90)}` }], to)
+    const line = long.split('\n').find((l) => l.includes('in reply to'))!
+    expect(line).toContain('"Header spacing')
+    expect(line.length).toBeLessThan(200)
+  })
+
+  it.each([
+    ['actually no, cancel that'],
+    ['no, landscape'],
+    ['nah forget it']
+  ])('a new agent never gets a lone "%s" without what it is about', (said) => {
+    const order = 'add a quick dashboard to the landing'
+    const brief = 'Rotate the keys.'
+    const out = withPersonWords(brief, [order, said])
+    expect(out).toContain(`> ${order}`)
+    expect(out.indexOf(`> ${said}`)).toBeGreaterThan(out.indexOf(`> ${order}`))
+    expect(leftOutNote([order, said], brief)).toBe('')
+  })
+
+  it('a lone take-back stays with the Conductor, which is told so', () => {
+    expect(withPersonWords('Rotate the keys.', ['actually no, cancel that'])).toBe('Rotate the keys.')
+    expect(leftOutNote(['actually no, cancel that'], 'Rotate the keys.')).toContain('"actually no, cancel that"')
+  })
+
+  it("a new agent's note does not invite another job's words into it", () => {
+    const note = leftOutNote(['fix the PDF totals', 'move the header left'], 'Fix the totals in the PDF export.')
+    expect(note).toBe('')
+    const other = leftOutNote(['move the header left', 'fix the PDF totals'], 'Fix the totals in the PDF export.')
+    expect(other).toBe(
+      ' Not given to this new agent, as it looks to be about other work: "move the header left". Pass it on only if it belongs to this job.'
+    )
+  })
+
+  it.each(['how about making it blue?', 'why not make the logo bigger?', 'any chance to have it in German?', 'have the header blue?'])(
+    'a request in the shape of a question goes along: %s',
+    (said) => expect(withPersonWords('Rotate the keys.', [said], to)).toContain(`${ALSO}\n> ${said}`)
+  )
 
   it('a new agent still gets an order its brief says in other words', () => {
     const said = 'the phone keeps eating what i type'

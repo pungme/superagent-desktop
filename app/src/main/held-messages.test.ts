@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { h, tools, db, closed, finished, sweepTwice } from '../test/close-paths-project'
+import { h, tools, db, said, closed, finished, sweepTwice } from '../test/close-paths-project'
 
 /**
  * What is held while the Mac is busy is never lost, through the Conductor's own tools and the sweeps:
@@ -48,6 +48,17 @@ describe('spawns while the Mac is busy', () => {
     // Each starts with its own brief.
     for (const q of tools.spawnQueue.held('w1')) await tools.spawnQueue.release(q.chatId)
     expect(h.sent.map((s) => jobs.findIndex(([, task]) => s.text.includes(task)))).toEqual([0, 1, 2])
+  })
+
+  it.each([true, false])("the answer names the person's messages the new agent did not get (held: %s)", async (held) => {
+    busy(held)
+    said('main', 'move the header left', Date.now(), 'user')
+    said('main', 'fix the PDF totals', Date.now(), 'user')
+    const out = await call('conductor_spawn_session', {
+      title: 'PDF totals', task: 'Fix the totals in the PDF export.', role: 'builder', newTopic: 'its own job'
+    })
+    expect(out).toMatch(held ? /^Queued/ : /^Started/)
+    expect(out).toContain('Not given to this new agent, as it looks to be about other work: "move the header left".')
   })
 })
 

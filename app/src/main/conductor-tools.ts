@@ -5323,11 +5323,12 @@ export function guardDelegation(
     const to = target ? { agent: targetRef } : {}
     out = withPersonWords(text, pending, to)
     leftOut = leftOutNote(pending, text, to)
-    const words = pending.map((m) => m.text).join('\n')
-    if (isReleaseWork(`${text}\n${words}`)) hidden.push(ACCEPTANCE_BRIEF)
+    // The brief and the words about this send; a release named for another agent is not this one's.
+    const topic = [text, ...pickPersonWords(pending, text, to)].join('\n')
+    if (isReleaseWork(topic)) hidden.push(ACCEPTANCE_BRIEF)
     const ws = conductorOfMain(getDb(), mainChatId)?.workspaceId
     if (ws) {
-      const d = decisionsOnTopic(recall(getDb(), ws, { limit: 500 }), [text, ...pickPersonWords(pending, text, to)].join('\n'))
+      const d = decisionsOnTopic(recall(getDb(), ws, { limit: 500 }), topic)
       if (d) hidden.push(d)
     }
   } catch {
@@ -6208,7 +6209,8 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       // send there, a weaker one is refused with the candidates for Main to decide.
       const routed = await routeFirst({ chatId: c.chatId, workspaceId: c.workspaceId, rawTask, title: title ?? '', images, startNow, newTopic })
       if (routed.result) return routed.result
-      const piledLine = routed.note
+      // Said once in the answer: the agent it piled on, and the person's messages this one did not get.
+      const spawnNotes = routed.note + (guarded.leftOut ?? '')
       const chatId = createChat(c.workspaceId)
       markPendingBranch(chatId)
       // A research / review agent that only reads starts in the project's checkout and gets its
@@ -6271,7 +6273,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
               : queuedReceipt(label, sample, ahead)) +
               ' ' +
               startHeldHint(ticket != null ? `ticket ${ticket}` : `chatId "${chatId}"`) +
-              piledLine,
+              spawnNotes,
             false,
             chatId
           )
@@ -6288,7 +6290,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           chatId
         )
       return said(
-        `Started ${spawnName || 'a session'} (id ${chatId})${picturesNote(sent)}. Its agent is on it.${role === 'reviewer' ? FULL_REVIEW_HINT : ''}${piledLine}`,
+        `Started ${spawnName || 'a session'} (id ${chatId})${picturesNote(sent)}. Its agent is on it.${role === 'reviewer' ? FULL_REVIEW_HINT : ''}${spawnNotes}`,
         false,
         chatId
       )

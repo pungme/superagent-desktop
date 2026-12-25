@@ -63,12 +63,18 @@ const sameWord = (a: string, b: string): boolean => {
 
 /** 'yes', 'no', or 'open': it names no topic of its own ("fix it now", or a script this cannot read). */
 export function isAbout(message: string, brief: string): 'yes' | 'no' | 'open' {
+  const a = overlap(message, brief)
+  return a === 'everyday' ? 'yes' : a
+}
+
+/** The same, told apart: 'everyday' shares only words of everyday work ("merge", "main"). */
+function overlap(message: string, brief: string): 'yes' | 'everyday' | 'no' | 'open' {
   const mine = topicWords(message)
   if (!mine.length) return 'open'
   const theirs = topicWords(brief)
   const shared = mine.filter((w) => theirs.some((t) => sameWord(w, t)))
   if (shared.some((w) => !EVERYDAY.has(w))) return 'yes'
-  return shared.length >= 2 || (shared.length > 0 && shared.length === mine.length) ? 'yes' : 'no'
+  return shared.length >= 2 || (shared.length > 0 && shared.length === mine.length) ? 'everyday' : 'no'
 }
 
 const ASKS =
@@ -84,6 +90,7 @@ const isQuestion = (m: string): boolean => {
   return (
     parts.length > 0 &&
     parts.every((s) => ASKS.test(s) && /\?[?!]*$/.test(s)) &&
+    !/^(?:how about|what about|why not|any chance|have (?:the|it|this|that|a)\b)/i.test(m.trim()) &&
     !/\b(?:can|could|would|will|won't|can't|why don't|why not)\s+(?:you|u|we|it|this|that)\b|\b(?:please|pls|plz)\b|\b(?:don't|do not|must|should|instead)\b/i.test(m)
   )
 }
@@ -101,18 +108,26 @@ export interface SendTo {
 
 export interface SortedWords {
   /** About this send: quoted on top, and they win over the brief. */
-  own: string[]
+  own: PersonWord[]
   /** Looks to be about something else, but it may be an order for this agent: passed along as just that. */
-  also: string[]
+  also: PersonWord[]
   /** Not passed along; Main is told each one. */
-  out: string[]
+  out: PersonWord[]
 }
+
+/** Only takes back what was said before ("actually no, cancel that"): alone it says nothing to a new agent. */
+const TAKES_BACK =
+  /^(?:(?:actually|no+|nope|nah|nein|wait|sorry|oh|hmm|ok|and|but|please|pls|just)[\s,.!]+)*(?:actually no+|no wait|nah|wait|doch nicht|abbrechen|stopp|lass (?:es|das)|(?:cancel|revert|undo|scratch|forget|never ?mind|nvm|leave|skip|stop|drop|don'?t do|do not do)(?: (?:about )?(?:that|it|this|them|those|everything|all|the last(?: one)?))?)(?:[\s,.!]+(?:please|pls|again|now|then|alone|thanks))*[\s.!]*$/i
+/** Goes on from the message before it: "no, landscape", "actually make it blue". */
+const GOES_ON = /^(?:actually|no+|nope|nah|nein|wait|sorry|instead)\b/i
 
 /**
  * What the person wrote this turn, sorted for one send. The words cannot always tell what an order is
  * about ("no, revert that please", "do NOT touch the database!!"), so on a follow-up only a question
  * that is not about the send stays out. A new agent gets its own job's words, not those of the jobs
- * named before it; when none match (the brief may say it in other words) it gets the latest order.
+ * named before it; when none match (the brief may say it in other words) it gets the latest order, with
+ * the one that order takes back or corrects; a take-back with nothing before it goes to no new agent.
+ * A short answer is about what it replies to, whatever words it shares ("Merge into main", about #236).
  * What was written after a message about this send may take it back ("actually no, cancel that") and is
  * never left out. Bare acknowledgements count for nothing. Oldest first.
  */
@@ -123,27 +138,41 @@ export function sortPersonWords(messages: (string | PersonWord)[], brief: string
     .map((m) => ({ text: m.text.trim(), replyTo: m.replyTo }))
     .filter((m) => m.text && !BARE.test(m.text))
     .map((m) => {
-      const a = isAbout(m.text, about)
-      return { text: m.text, a: a !== 'yes' && m.replyTo && isAbout(m.replyTo, about) === 'yes' ? 'yes' : a }
+      const a = overlap(m.text, about)
+      if (a === 'yes' || !m.replyTo) return { ...m, a: a === 'everyday' ? 'yes' : a }
+      const r = overlap(m.replyTo, about)
+      if (r === 'open') return { ...m, a: a === 'everyday' ? 'yes' : a }
+      // "#236 …: merge it into main?" names its own subject: sharing "merge" and "main" is not enough.
+      const named = topicWords(m.replyTo).some((w) => !EVERYDAY.has(w))
+      return { ...m, a: r === 'everyday' ? (named ? 'no' : 'yes') : r }
     })
   const first = all.findIndex((x) => x.a === 'yes')
+  // A new agent whose brief matches nothing: the latest order, back to the one it corrects.
+  const latest = new Set<number>()
+  if (to.agent === undefined && first < 0)
+    for (let i = all.length - 1; i >= 0; i--) {
+      if (isQuestion(all[i].text)) continue
+      latest.add(i)
+      if (all[i].replyTo || !(TAKES_BACK.test(all[i].text) || GOES_ON.test(all[i].text))) break
+    }
+  if ([...latest].every((i) => TAKES_BACK.test(all[i].text) && !all[i].replyTo)) latest.clear()
   // Nothing names another topic: all of it is about the one thing they are talking about.
-  const noTopic = all.every((x) => x.a === 'open')
-  const latestOrder = all.map((x) => !isQuestion(x.text)).lastIndexOf(true)
+  const noTopic = all.every((x) => x.a === 'open') && (to.agent !== undefined || latest.size > 0 || all.every((x) => isQuestion(x.text)))
   const res: SortedWords = { own: [], also: [], out: [] }
   all.forEach((x, i) => {
+    const m: PersonWord = x.replyTo ? { text: x.text, replyTo: x.replyTo } : { text: x.text }
     const after = first >= 0 && i > first
-    if (x.a === 'yes' || noTopic || (after && x.a === 'open')) res.own.push(x.text)
-    else if (after) res.also.push(x.text)
-    else if (to.agent !== undefined) (x.a === 'no' && isQuestion(x.text) ? res.out : res.also).push(x.text)
-    else (first < 0 && i === latestOrder ? res.own : res.out).push(x.text)
+    if (x.a === 'yes' || noTopic || (after && x.a === 'open')) res.own.push(m)
+    else if (after) res.also.push(m)
+    else if (to.agent !== undefined) (x.a === 'no' && isQuestion(x.text) ? res.out : res.also).push(m)
+    else (latest.has(i) ? res.own : res.out).push(m)
   })
   return res
 }
 
 /** The messages that are about this send (`sortPersonWords`). */
 export function pickPersonWords(messages: (string | PersonWord)[], brief: string, to: SendTo = {}): string[] {
-  return sortPersonWords(messages, brief, to).own
+  return sortPersonWords(messages, brief, to).own.map((m) => m.text)
 }
 
 /**
@@ -160,10 +189,18 @@ export function priorityChange(words: string): string | null {
   return m ? m[0] : null
 }
 
-/** One message's words, trimmed to a block quote. */
-function quoted(m: string, max: number): string {
-  const t = m.length > max ? `${m.slice(0, max)}…` : m
-  return t
+/** What a message replied to, in one short line (of a question block, its question). */
+function repliedTo(text: string): string {
+  const q = /"question"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(text)?.[1].replace(/\\(.)/g, '$1')
+  const t = (q ?? text.replace(/```[\s\S]*?(?:```|$)/g, ' ')).replace(/[*_`>#]*(?<!\S)[*_`>]+|[*_`]+/g, '').replace(/\s+/g, ' ').trim()
+  return t.length > 160 ? `${t.slice(0, 159)}…` : t
+}
+
+/** One message's words, trimmed to a block quote, under what it replied to. */
+function quoted(m: PersonWord, max: number): string {
+  const t = m.text.length > max ? `${m.text.slice(0, max)}…` : m.text
+  const reply = m.replyTo ? repliedTo(m.replyTo) : ''
+  return `${reply ? `(in reply to: "${reply}")\n` : ''}${t}`
     .split('\n')
     .map((l) => `> ${l}`)
     .join('\n')
@@ -177,14 +214,15 @@ function quoted(m: string, max: number): string {
 export function withPersonWords(brief: string, personMessages: (string | PersonWord)[], to: SendTo = {}): string {
   const { own, also } = sortPersonWords(personMessages, brief, to)
   const have = norm(brief)
-  const fresh = (ms: string[]): string[] => ms.filter((m) => m.length < 12 || !have.includes(norm(m).slice(0, 200)))
+  const fresh = (ms: PersonWord[]): PersonWord[] =>
+    ms.filter((m) => m.text.length < 12 || !have.includes(norm(m.text).slice(0, 200)))
   let used = 0
   // Past the budget a message is cut short, never left out.
-  const block = (ms: string[]): string =>
+  const block = (ms: PersonWord[]): string =>
     ms
       .map((m) => {
         const max = used >= MAX_ALL ? MAX_LATE : MAX_EACH
-        used += Math.min(m.length, max)
+        used += Math.min(m.text.length, max)
         return quoted(m, max)
       })
       .join('\n')
@@ -196,17 +234,24 @@ export function withPersonWords(brief: string, personMessages: (string | PersonW
       `The person's own words (verbatim). If this brief and their words differ, their words win:\n${block(mine)}`
     )
   if (others.length) top.push(`${ALSO_WROTE}\n${block(others)}`)
-  return withPriority([...top, brief].join('\n\n'), own)
+  return withPriority([...top, brief].join('\n\n'), own.map((m) => m.text))
 }
 
-/** Over messages that may be meant for another agent: no "their words win", no priority. */
-export const ALSO_WROTE = 'The person also wrote this turn; follow it if it is about your work:'
+/**
+ * Over messages that may be meant for another agent: no "their words win", no priority, and no go. "Merge
+ * into main", an answer about #236, was pending when #254 with work of its own got a send.
+ */
+export const ALSO_WROTE =
+  'The person also wrote this turn; follow it if it is about your work. A release, deploy, merge, deletion or mail named here is a go only if this brief gives you that step:'
 
 /** For Main: every message of the person that did not go along with a send, so it can pass one on. */
-export function leftOutNote(personMessages: (string | PersonWord)[], brief: string, to: SendTo): string {
-  const out = sortPersonWords(personMessages, brief, to).out.map((m) => m.replace(/\s+/g, ' '))
+export function leftOutNote(personMessages: (string | PersonWord)[], brief: string, to: SendTo = {}): string {
+  const out = sortPersonWords(personMessages, brief, to).out.map((m) => m.text.replace(/\s+/g, ' '))
   if (!out.length) return ''
   const list = out.map((m) => `"${m.length > 80 ? `${m.slice(0, 79)}…` : m}"`).join(', ')
+  // A new agent: most of these name another job of the same turn, which must not go to it as well.
+  if (to.agent === undefined)
+    return ` Not given to this new agent, as it looks to be about other work: ${list}. Pass it on only if it belongs to this job.`
   return out.length === 1
     ? ` The person's message ${list} was not passed along: it does not look to be about this. If it is, send their words on.`
     : ` These messages of the person were not passed along, they do not look to be about this: ${list}. If one is, send their words on.`

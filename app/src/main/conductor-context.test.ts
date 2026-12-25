@@ -223,6 +223,16 @@ describe('delegating never smuggles in state changes the person did not ask for'
     expect(r.ok && r.hidden).toContain('Acceptance check (required before you report success)')
   })
 
+  it('a merge answered about another agent brings no release instructions (#236 and #254, 2026-12-22)', () => {
+    const about236 = '#236 Space lag and late sound: merge it into main?'
+    h.said = [{ text: 'Merge into main', replyTo: { role: 'assistant', text: about236 } }]
+    const r = guardDelegation('main', 'The sidebar rows jump on hover. Fix it and push your branch.', 'wk', '#254')
+    expect(r.ok && r.text).toContain(`is a go only if this brief gives you that step:\n> (in reply to: "${about236}")\n> Merge into main`)
+    expect(r.ok && r.hidden).not.toContain('Acceptance check')
+    const own = guardDelegation('main', 'Go ahead with the space lag fix.', 'wk', '#236')
+    expect(own.ok && own.hidden).toContain('Acceptance check')
+  })
+
   it('an unrelated question to the Conductor does not ride on a send to an agent (#593, 2026-12-25)', () => {
     h.said = ['What use so much cpu right now?']
     const note = 'Merge main into your branch, run your targeted tests, push.'
