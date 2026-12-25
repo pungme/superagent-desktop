@@ -104,15 +104,19 @@ export function closePicks(rows: CloseRow[], now: number): ClosePick[] {
     const chosen = spec.options.filter((o) => optionPick(said, spec).includes(o.label))
     const asked = agentsToClose(spec.question ?? '')
     const yes = chosen.filter((o) => closes(o.label))
-    if (yes.length !== chosen.length) {
+    const others = chosen.filter((o) => !closes(o.label))
+    if (!yes.length || others.some((o) => /\b(?:keep|leave|not|none)\b/i.test(o.label))) {
       // Another answer about these agents ("Keep them open") replaces the earlier one.
       const about = new Set([...asked, ...spec.options.flatMap((o) => [...agentsToClose(o.label)])])
       for (const p of picks) for (const n of about) p.agents.delete(n)
-      if (!yes.length) continue
+      continue
     }
-    // An option that names agents closes those, not everything in the question.
+    // An option that names agents closes those, not everything in the question. Picked beside another
+    // thing ("Close anyway, Release to TestFlight") it still counts, but not for agents that one names.
     const own = yes.flatMap((o) => [...agentsToClose(o.label)])
-    picks.push({ at: r.at, text: r.text, agents: own.length ? new Set(own) : yes.length === chosen.length ? asked : new Set() })
+    const agents = new Set(own.length ? own : asked)
+    for (const o of others) for (const n of agentsToClose(o.label)) agents.delete(n)
+    picks.push({ at: r.at, text: r.text, agents })
   }
   return picks.filter((p) => now - p.at <= CLOSE_ASK_WINDOW_MS)
 }

@@ -3,10 +3,10 @@ import { agentsToClose, closePicks, type CloseRow } from './close-picks'
 
 const NOW = 1_800_000_000_000
 const nums = (t: string): number[] => [...agentsToClose(t)].sort((a, b) => a - b)
-const ask = (question: string, labels: string[], ago: number): CloseRow => ({
+const ask = (question: string, labels: string[], ago: number, multiple = false): CloseRow => ({
   from: 'main',
   at: NOW - ago,
-  text: `Hm.\n\n\`\`\`ask\n${JSON.stringify({ question, options: labels.map((label) => ({ label })) })}\n\`\`\``
+  text: `Hm.\n\n\`\`\`ask\n${JSON.stringify({ question, multiple, options: labels.map((label) => ({ label })) })}\n\`\`\``
 })
 const me = (text: string, ago: number, replyTo?: string): CloseRow => ({ from: 'person', text, at: NOW - ago, replyTo })
 const got = (rows: CloseRow[]): number[][] => closePicks(rows, NOW).map((p) => [...p.agents].sort((a, b) => a - b))
@@ -31,6 +31,19 @@ describe('closePicks', () => {
   it('a tap is the go for the agents of its own question', () => {
     expect(got([ask('Close #1 and #2?', L, 9000), me('Close anyway', 8000)])).toEqual([[1, 2]])
     expect(got([ask('Close #1 and #2?', ['Keep', 'Close #1 only'], 9000), me('Close #1 only', 8000)])).toEqual([[1]])
+  })
+  it('the real question of 2026-12-25: several buttons may be picked together', () => {
+    const q = ask(
+      "Close the 12 reviews (#262, #263, #265, #267, #269, #271, #272, #278 to #282), and release what's now on main?",
+      ['Close anyway', 'Release to TestFlight', 'Keep the reviews open'],
+      9000,
+      true
+    )
+    const all = [262, 263, 265, 267, 269, 271, 272, 278, 279, 280, 281, 282]
+    expect(got([q, me('Close anyway', 8000)])).toEqual([all])
+    expect(got([q, me('Close anyway, Release to TestFlight', 8000)])).toEqual([all])
+    expect(got([q, me('Release to TestFlight', 8000)])).toEqual([])
+    expect(got([q, me('Close anyway, Keep the reviews open', 8000)])).toEqual([])
   })
   it('the quoted question wins over a newer one with the same button', () => {
     const rows = [ask('Close #1?', L, 9000), ask('Close #2?', L, 8000)]
