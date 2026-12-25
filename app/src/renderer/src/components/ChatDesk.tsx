@@ -1975,6 +1975,7 @@ export const ChatDesk = memo(function ChatDesk({
                   floating={floating}
                   conductorMain={isMain}
                   hint={uapp ? 'Change this app…' : undefined}
+                  hintShort="Edit…"
                   working={uapp?.working}
                   onNeedsYou={uapp ? setChatAsks : undefined}
                 />

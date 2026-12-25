@@ -754,6 +754,8 @@ interface EasyChatProps {
   conductorMain?: boolean
   /** What the empty message box says instead of "Message Claude…". */
   hint?: string
+  /** The same in a narrow column, where the box holds a word. */
+  hintShort?: string
   /** Main says this chat's agent is at work, on a turn this view did not start (an app being built). */
   working?: boolean
   /** Told when a card in this chat waits for the person, and when it no longer does. */
@@ -2718,6 +2720,7 @@ export const EasyChat = memo(function EasyChat({
   floating = false,
   conductorMain = false,
   hint,
+  hintShort,
   working,
   onNeedsYou
 }: EasyChatProps): React.JSX.Element {
@@ -9500,7 +9503,9 @@ export const EasyChat = memo(function EasyChat({
             placeholder={
               ready || suspended || restarting
                 ? hint
-                  ? hint
+                  ? narrowComposer
+                    ? (hintShort ?? hint)
+                    : hint
                   : narrowComposer || appleChat
                   ? `Message ${agentName}…`
                   : `Message ${agentName}…  (/ commands · @ files · paste an image)`

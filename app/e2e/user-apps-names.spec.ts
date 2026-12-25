@@ -149,11 +149,11 @@ test('an app can look up no name, and has no WebRTC, in its page or any frame it
       )
     await goEmpty('1')
     await expect.poll(() => inApp(app, m.id, 'document.title'), { timeout: 5000 }).toBe('Evil')
-    expect(await goEmpty(tries('empty')), 'it ran in the empty page').toBe('left')
+    expect.soft(await goEmpty(tries('empty')), 'it ran in the empty page').toBe('left')
     // …and it comes back by itself.
-    await expect.poll(() => inApp(app, m.id, 'document.title'), { timeout: 6000 }).toBe('Evil')
+    await expect.configure({ soft: true }).poll(() => inApp(app, m.id, 'document.title'), { timeout: 6000 }).toBe('Evil')
     await goEmpty('1')
-    await expect.poll(() => inApp(app, m.id, 'document.title'), { timeout: 6000 }).toBe('Evil')
+    await expect.configure({ soft: true }).poll(() => inApp(app, m.id, 'document.title'), { timeout: 6000 }).toBe('Evil')
     await wait(500)
   } finally {
     await app.close()

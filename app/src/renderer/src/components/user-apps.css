@@ -314,7 +314,9 @@
     display: none;
   }
 }
-/* "Change this app…" stays on one line in the narrow column beside the app. */
+/* One line beside the icons, however narrow the column beside the app is. */
 .uapp-desk .easy-input::placeholder {
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }

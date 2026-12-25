@@ -363,10 +363,22 @@ test('the message box beside an app keeps its words on one line at 960', async (
       await page.reload()
       await page.locator(`.uapp-row[data-app-id="${id}"]`).click()
       const box = page.locator('.uapp-desk textarea.easy-input:visible')
-      await expect(box).toHaveAttribute('placeholder', 'Change this app…')
+      await expect(box).toHaveAttribute('placeholder', 'Edit…')
       await page.waitForTimeout(600)
       if (SHOTS) await shoot(app, page, id, join(SHOTS, `6-960-${t}.png`))
       expect((await box.boundingBox())!.height).toBeLessThan(50)
+      // The words end before the first icon.
+      const over = await box.evaluate((el: HTMLTextAreaElement) => {
+        const cs = getComputedStyle(el)
+        const c = document.createElement('canvas').getContext('2d')!
+        c.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`
+        const left = el.getBoundingClientRect().left + parseFloat(cs.paddingLeft)
+        const icons = [...el.parentElement!.querySelectorAll('button')]
+          .map((b) => b.getBoundingClientRect())
+          .filter((r) => r.width && r.left > left)
+        return left + c.measureText(el.placeholder).width - Math.min(...icons.map((r) => r.left))
+      })
+      expect(over, 'words under an icon').toBeLessThan(0)
     }
   } finally {
     await app.close()
