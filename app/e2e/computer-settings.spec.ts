@@ -1,7 +1,20 @@
-import { test, expect, _electron as electron, type Page } from '@playwright/test'
+import {
+  test,
+  expect,
+  _electron as electron,
+  type ElectronApplication,
+  type Page
+} from '@playwright/test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+
+/** Computer use is beta only, so these run with COVE_E2E_DOT, which opens the menu-bar panel too. */
+async function mainWindow(app: ElectronApplication): Promise<Page> {
+  const main = (): Page | undefined => app.windows().find((p) => /index\.html$/.test(p.url()))
+  await expect.poll(() => !!main(), { timeout: 20_000 }).toBe(true)
+  return main()!
+}
 
 /**
  * Two ways to hold computer use closer, both off until asked for: every step
@@ -15,10 +28,16 @@ test('ask-before-each-step and only-the-allowed-apps can be turned on, and stay 
   writeFileSync(join(proj, 'README.md'), '# x\n')
   const app = await electron.launch({
     args: [join(__dirname, '..', 'out', 'main', 'index.js')],
-    env: { ...process.env, COVE_USER_DATA: data, COVE_E2E_PROJECT: proj, NODE_ENV: 'production' }
+    env: {
+      ...process.env,
+      COVE_USER_DATA: data,
+      COVE_E2E_PROJECT: proj,
+      COVE_E2E_DOT: '1',
+      NODE_ENV: 'production'
+    }
   })
   try {
-    const page = await app.firstWindow()
+    const page = await mainWindow(app)
     await page.waitForLoadState('domcontentloaded')
     await page.evaluate(() => {
       localStorage.setItem('cove.onboarded', '1')
@@ -74,10 +93,7 @@ test('the switch follows computer use being turned on and off outside Settings',
     env: { ...process.env, COVE_USER_DATA: data, COVE_E2E_DOT: '1', NODE_ENV: 'production' }
   })
   try {
-    // The menu-bar panel is a second window.
-    const main = (): Page | undefined => app.windows().find((p) => /index\.html$/.test(p.url()))
-    await expect.poll(() => !!main(), { timeout: 20_000 }).toBe(true)
-    const page = main()!
+    const page = await mainWindow(app)
     await page.waitForLoadState('domcontentloaded')
     await page.evaluate(() => {
       localStorage.setItem('cove.onboarded', '1')

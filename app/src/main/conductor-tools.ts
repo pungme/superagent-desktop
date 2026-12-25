@@ -5728,7 +5728,7 @@ function settledAskOf(chatId: string): { spec: ChoiceSpec; at: number; now: stri
   }
 }
 
-/** manifestFor, after git has answered for every session (what an agent's tool call gets). */
+/** A project's sessions in short, after git has answered for each (what an agent's tool call gets). */
 export async function manifestForFresh(info: ConductorInfo): Promise<string> {
   const ws = getWorkspace(info.workspaceId)
   return buildManifest({
