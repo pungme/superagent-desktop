@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { settingMark } from '../lib/settings-index'
+import { SettingIcon } from './SettingRow'
 import type { LoginMeta } from '../../../preload'
 import { KeysSettings } from './KeysSettings'
 import { newLoginSite, setNewLoginSite } from '../lib/new-login-site'
@@ -145,6 +147,7 @@ export function LoginsSettings({
       {ready && guard.rolledBackAt !== null && (
         <div className="settings-row" data-testid="logins-rolled-back">
           <div className="settings-label">
+            <SettingIcon name="history" />
             <strong>An older copy of your saved logins was put back</strong>
             <span>
               Something replaced the logins file with an earlier version. Your logins are kept, but
@@ -156,6 +159,7 @@ export function LoginsSettings({
       {ready && !guard.guarded && (
         <div className="settings-row" data-testid="logins-unguarded">
           <div className="settings-label">
+            <SettingIcon name="shield" />
             <strong>Agents ask every time</strong>
             <span>
               Superagent can’t keep its check in the Keychain on this Mac, so it can’t tell an older
@@ -168,13 +172,14 @@ export function LoginsSettings({
       {!ready && (
         <div className="settings-row">
           <div className="settings-label">
+            <SettingIcon name="key" />
             <strong>The Keychain key isn’t available yet</strong>
             <span>Saved logins open once macOS unlocks it.</span>
           </div>
         </div>
       )}
 
-      <div className="settings-group-label logins-head">
+      <div className="settings-group-label logins-head" {...settingMark('logins.saved')}>
         <span>Saved logins</span>
         {!draft && ready && (
           <button
@@ -323,6 +328,7 @@ export function LoginsSettings({
       {logins && logins.length === 0 && !draft && ready && (
         <div className="settings-row">
           <div className="settings-label">
+            <SettingIcon name="key" />
             <strong>No saved logins yet</strong>
             <span>
               Add one here, or sign in by hand in a chat’s browser and accept the offer to save it.
@@ -422,10 +428,13 @@ export function LoginsSettings({
 
       {neverSave.length > 0 && (
         <>
-          <div className="settings-group-label">Never offered to save</div>
+          <div className="settings-group-label" {...settingMark('logins.never')}>
+            Never offered to save
+          </div>
           {neverSave.map((o) => (
             <div className="settings-row" key={o}>
               <div className="settings-label">
+                <SettingIcon name="ban" />
                 <strong>{host(o)}</strong>
               </div>
               <button

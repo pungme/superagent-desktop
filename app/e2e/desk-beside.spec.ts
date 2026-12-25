@@ -105,6 +105,18 @@ test('⌥-click and "Open beside" open a second pane next to the tab', async () 
     await btn(page, 'browser').click()
     await expect.poll(() => lit(page)).toEqual(['browser'])
     expect(await cards(page)).toEqual({ main: 'browser', beside: null, tree: false })
+    // The open tab is the only button with a box, and says so to a screen reader (the look itself:
+    // desk-tabs-look-real.spec.ts).
+    const boxed = (): Promise<string[]> =>
+      bar(page)
+        .locator('[data-tab]:not(:hover)')
+        .evaluateAll((els) =>
+          els
+            .filter((e) => getComputedStyle(e).backgroundColor !== 'rgba(0, 0, 0, 0)')
+            .map((e) => `${e.getAttribute('aria-label')} ${e.getAttribute('aria-pressed')}`)
+        )
+    await btn(page, 'term').hover()
+    await expect.poll(boxed).toEqual(['Browser true'])
 
     // ⌥-click Terminal: the terminal opens beside the page, lit with an outline.
     await btn(page, 'term').click({ modifiers: ['Alt'] })

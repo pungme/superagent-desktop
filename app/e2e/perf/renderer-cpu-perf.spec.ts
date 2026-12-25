@@ -34,7 +34,7 @@ const MINUTES = Number(process.env.RCPU_MINUTES || 20)
 const WINDOW_S = Number(process.env.RCPU_WINDOW_S || 30)
 const OUT = process.env.RCPU_OUT
 /** Really on screen, so the window paints: a quiet run's window is never shown and skips style,
- *  layout and paint for frames nobody sees. Nearly transparent, click-through and on top (an
+ *  layout and paint for frames nobody sees. Fully transparent, click-through and on top (an
  *  occluded window stops painting too), so it does not get in the way of whoever uses the Mac. */
 const VISIBLE = process.env.RCPU_VISIBLE === '1'
 
@@ -254,7 +254,7 @@ test('window renderer CPU and memory: agents streaming for a long run', async ()
         w.setSize(1440, 900)
         w.webContents.setBackgroundThrottling(false)
         if (visible) {
-          w.setOpacity(0.02)
+          w.setOpacity(0)
           w.setIgnoreMouseEvents(true)
           w.setAlwaysOnTop(true, 'floating')
           // quiet.ts turns BrowserWindow's show off; the base class's still works.
@@ -468,7 +468,7 @@ test('scroll-driven timelines: window CPU with and without them', async () => {
         w.setSize(1440, 900)
         w.webContents.setBackgroundThrottling(false)
         if (visible) {
-          w.setOpacity(0.02)
+          w.setOpacity(0)
           w.setIgnoreMouseEvents(true)
           w.setAlwaysOnTop(true, 'floating')
           BaseWindow.prototype.showInactive.call(w)
