@@ -37,6 +37,9 @@ const leftOver = (page: Page, ws: string): Promise<string[]> =>
     for (const e of desks)
       if (!e.closest(`.workspace-host[data-ws="${id}"]`))
         out.push(`chat ${e.getAttribute('data-desk')}`)
+    // The agents list on its own too, wherever in the page it is drawn.
+    for (const e of document.querySelectorAll('[data-testid=conductor-panel], .cd-tree .cr'))
+      if (!e.closest(`.workspace-host[data-ws="${id}"]`) && drawn(e)) out.push('an agents list')
     // One Main, and at most the opened agent docked beside it.
     if (desks.filter((e) => !e.classList.contains('docked')).length > 1)
       out.push('two chats at once')
@@ -113,7 +116,9 @@ test('nothing of the chat you left stays in the page, with animations stalled', 
     // The check sees a chat left in the page, even at 1 %.
     const other = page.locator(`.workspace-host[data-ws="${ids[0]}"]`)
     await other.evaluate((e: HTMLElement) => (e.style.cssText += 'display:flex;opacity:0.01'))
-    expect((await leftOver(page, ids[2])).length).toBeGreaterThan(0)
+    expect(await leftOver(page, ids[2])).toEqual(
+      expect.arrayContaining([`project ${ids[0]}`, 'an agents list'])
+    )
     await other.evaluate((e: HTMLElement) => {
       e.style.display = 'none'
       e.style.opacity = ''
