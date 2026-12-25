@@ -442,7 +442,11 @@ export type ClientFrame =
       device: string
       token: string
       app: string
-      /** What this phone understands beyond the base protocol: 'chats-delta', 'rekey', 'direct'. Absent from older apps. */
+      /**
+       * What this phone understands beyond the base protocol: 'chats-delta', 'rekey', 'direct'. Absent from older apps.
+       * 'send-only': the share sheet. It sends what was shared and leaves, so its welcome carries no
+       * projects and no chats (half a megabyte on a big Mac) and nothing else but answers follows.
+       */
       caps?: string[]
     }
   | { t: 'pair'; device: { id: string; name: string; model: string; pushToken?: string } }

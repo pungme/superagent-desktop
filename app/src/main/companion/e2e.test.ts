@@ -1066,6 +1066,43 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     }
   })
 
+  it('the share sheet: a welcome without projects and chats, then answers only; its photo runs once', async () => {
+    const sheet = new FakePhone(secret)
+    const app = new FakePhone(secret)
+    await app.connect()
+    app.send({ t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/2.0', caps: ['chats-delta'] })
+    const full = await app.until((f) => f.t === 'welcome')
+    if (full.t !== 'welcome') throw new Error('unreachable')
+    expect(full.chats.length).toBeGreaterThan(0)
+    await sheet.connect()
+    const before = h.sent.length
+    const photo = (id: string): object => ({
+      t: 'req',
+      id,
+      method: 'chat.send',
+      params: { chatId: 'c1', text: 'look', localId: 'share-1', images: [{ mediaType: 'image/jpeg', data: 'AAAA' }] }
+    })
+    // Said right behind the hello, before the welcome came back.
+    sheet.send({ t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/2.0', caps: ['send-only'] })
+    sheet.send(photo('s1'))
+    const heard: string[] = []
+    await sheet.until((f) => {
+      heard.push(f.t)
+      if (f.t === 'welcome') expect({ tree: f.tree, chats: f.chats }).toEqual({ tree: [], chats: [] })
+      return f.t === 'res'
+    })
+    // The app, opened next, still holds it and sends it again under the same id.
+    app.send(photo('a1'))
+    expect(await app.until((f) => f.t === 'res')).toMatchObject({ id: 'a1', ok: true })
+    // Whatever the Mac tells every phone does not go to the sheet.
+    sheet.send({ t: 'ping' })
+    await sheet.until((f) => (heard.push(f.t), f.t === 'pong'))
+    expect(heard).toEqual(['welcome', 'res', 'pong'])
+    expect(h.sent.length - before).toBe(1)
+    sheet.ws.close()
+    app.ws.close()
+  })
+
   // ---- the same Wi-Fi link (direct-server.ts) ----
   const hello = (extra: object = {}): object => ({
     t: 'hello',

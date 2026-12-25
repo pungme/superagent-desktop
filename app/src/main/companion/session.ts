@@ -57,6 +57,8 @@ const TEXT_EVERY_MS = 100
 const TEXT_PER_SECOND = 30
 /** With more than this waiting, text waits too, and goes out joined later. It is never left out. */
 const TEXT_QUEUE = 40
+/** All a share sheet is told, after its welcome. */
+const SEND_ONLY_HEARS: ReadonlySet<ServerFrame['t']> = new Set(['res', 'pong', 'bye'])
 /** Chats streaming text now, over every phone. */
 let textStreams = 0
 /** Asks for one chat's catch-up are counted over this long... */
@@ -151,11 +153,22 @@ export class ClientConn {
     return this.relay.bufferedAmount
   }
 
+  /**
+   * The share sheet's link: it sends one thing and leaves. On 2026-12-25 its photo sat unsent, and it
+   * said this Mac was offline, while 497 KB of projects and chats it never reads went out ahead of
+   * everything through a slow upload.
+   */
+  private sendOnly = false
+
   /** The phone's hello said whether it can come straight to us on the same Wi-Fi; null before one. */
   takesDirect: boolean | null = null
 
   send(frame: ServerFrame): void {
     if (this.closed || !this.sealer) return
+    if (this.sendOnly) {
+      if (frame.t === 'welcome') frame = { ...frame, tree: [], chats: [] }
+      else if (!SEND_ONLY_HEARS.has(frame.t)) return
+    }
     if (frame.t === 'delta') return this.addText(frame.chatId, frame.text)
     // The chat was emptied while it was being caught up: what was read of it is no longer so.
     if (frame.t === 'reset') {
@@ -472,6 +485,7 @@ export class ClientConn {
     if (frame.t === 'hello') {
       this.chatsDelta = Array.isArray(frame.caps) && frame.caps.includes('chats-delta')
       this.takesDirect = Array.isArray(frame.caps) && frame.caps.includes('direct')
+      this.sendOnly = Array.isArray(frame.caps) && frame.caps.includes('send-only')
       if (frame.v !== PROTOCOL_VERSION) {
         connLog(
           `conn ${this.id}: ${this.deviceId} hello with protocol ${frame.v} (${frame.app ?? '?'}): bye version`
