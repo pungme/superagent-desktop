@@ -1,18 +1,8 @@
 import { useState } from 'react'
 import type { UserApp } from '../../../shared/user-apps'
-import { showLocalMenu } from '../lib/local-menu'
-import { askNewApp, deleteApp, openApp, undoApp, useUserApps } from '../lib/user-apps'
+import { appMenu, askNewApp, openApp, useUserApps } from '../lib/user-apps'
 import { useStore } from '../state'
 import { AppTile } from './AppTile'
-
-/** What can be done with an app, wherever it is right-clicked or its ··· is pressed. */
-export function appMenu(app: UserApp, x: number, y: number, rename: () => void): void {
-  showLocalMenu(x, y, [
-    { label: 'Rename…', run: rename },
-    { label: 'Undo last change', enabled: app.undo > 0, run: () => void undoApp(app.id) },
-    { label: 'Move to Trash…', run: () => void deleteApp(app) }
-  ])
-}
 
 /** An app's name being typed; Return keeps it, Esc does not. */
 export function AppName({ app, done, className }: { app: UserApp; done: () => void; className: string }): React.JSX.Element {

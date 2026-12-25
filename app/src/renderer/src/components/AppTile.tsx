@@ -25,10 +25,21 @@ const PATHS: Record<AppIcon, string> = {
 }
 
 /** An app's small coloured tile: the sidebar, its bar, ⌘K. */
-export function AppTile({ app }: { app: Pick<UserApp, 'icon' | 'color'> }): React.JSX.Element {
+export function AppTile({
+  app,
+  size
+}: {
+  app: Pick<UserApp, 'icon' | 'color'>
+  size?: number
+}): React.JSX.Element {
+  const box = size ? { width: size, height: size, borderRadius: size * 0.27 } : null
   return (
-    <span className="uapp-tile" style={{ background: APP_COLORS[app.color] }} aria-hidden="true">
-      <svg viewBox="0 0 24 24">
+    <span
+      className="uapp-tile"
+      style={{ background: APP_COLORS[app.color], ...box }}
+      aria-hidden="true"
+    >
+      <svg viewBox="0 0 24 24" style={size ? { width: size * 0.64, height: size * 0.64 } : undefined}>
         <path d={PATHS[app.icon]} />
       </svg>
     </span>

@@ -24,9 +24,13 @@ Say what an app should do (Apps → New app…, ⌘K, or in any chat) and an age
   app (`shared/user-apps-ask.ts`); apps_delete always asks; both on the Auto-allow floor. `apps_check` runs on a copy of the data.
 - Window: `lib/user-apps.ts` (its own small store), AppsSection, NewAppSheet, AppPane (box for the native view, a still under
   overlays), user-apps.css. In ChatDesk `uapp` = the conversation belongs to an app: the app is the desk, nothing else opens there.
+- In a split window under `MINI_BELOW` the app has the window to itself (`appFills`); Change shows its chat there with the app
+  as the mini. Header, mini and the Splits row show the app's own tile (`AppTile size`).
+- One open app (`e2e/perf/user-apps-open-perf.spec.ts`, 2026-12-25): untouched adds 0 to a 0.6 % window; scrolling without a
+  stop plus two presses a second 12 %.
 - Privileged schemes can be registered once: `registerPdfScheme()` does both.
 - Not built: mail and other data, network, links out, downloads, schedule, iPhone, sharing.
 
 Tests: `main/user-app-files.test.ts`, `shared/user-apps.test.ts`, `e2e/user-apps.spec.ts` (confinement with a control that
-does get out; restart, change, Undo), `e2e/user-apps-window.spec.ts`, `e2e/user-apps-real.spec.ts` (pictures),
+does get out; restart, change, Undo), `e2e/user-apps-window.spec.ts`, `e2e/user-apps-split.spec.ts`, `e2e/user-apps-real.spec.ts` (pictures),
 `e2e/user-apps-live.spec.ts` (CLAUDE_LIVE=1, a real agent). `shoot` in `e2e/_user-apps.ts` lays the native view over a page picture.

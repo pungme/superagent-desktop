@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { useStore } from '../state'
 import { useProjectIcon } from '../hooks/useProjectIcon'
 import { ProjectIcon } from './ProjectIcon'
+import { AppTile } from './AppTile'
+import { appOfChat, useUserApps } from '../lib/user-apps'
 import type { Workspace } from '../../../preload'
 import { layoutRects, type Split } from '../lib/split'
 
@@ -27,6 +29,7 @@ function SplitThumb({
   sp: Split
   wsOf: (id: string) => Workspace | undefined
 }): React.JSX.Element {
+  const apps = useUserApps((s) => s.apps)
   // Laid out on a window-shaped canvas, scaled down to the thumbnail, then
   // pulled apart by the gap wherever two windows meet.
   const W = 1320
@@ -53,13 +56,18 @@ function SplitThumb({
         const c = cells[i]
         if (!c) return null
         const ws = wsOf(t.ws)
+        const uapp = appOfChat(apps, t.chat)
         return (
           <span
             key={`${t.ws}:${t.chat}`}
             className="split-thumb-cell"
             style={{ left: c.left, top: c.top, width: c.width, height: c.height }}
           >
-            {ws && <TileIcon ws={ws} size={size} />}
+            {uapp ? (
+              <AppTile app={uapp} size={size} />
+            ) : (
+              ws && <TileIcon ws={ws} size={size} />
+            )}
           </span>
         )
       })}

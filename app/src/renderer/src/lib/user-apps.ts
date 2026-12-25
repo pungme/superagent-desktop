@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type { UserApp } from '../../../shared/user-apps'
+import { showLocalMenu } from './local-menu'
 import { useStore } from '../state'
 
 /** The person's own apps, as this window knows them (main/user-apps.ts keeps them). */
@@ -62,6 +63,15 @@ export async function deleteApp(app: UserApp): Promise<void> {
   const s = useStore.getState()
   // It was on screen: back to the project behind it, not an archived chat with no app.
   if (home && s.overlay === 'chats' && s.activeChatId[home.workspaceId] === app.chatId) s.setOverlay(null)
+}
+
+/** What can be done with an app, wherever it is right-clicked or its ··· is pressed. */
+export function appMenu(app: UserApp, x: number, y: number, rename: () => void): void {
+  showLocalMenu(x, y, [
+    { label: 'Rename…', run: rename },
+    { label: 'Undo last change', enabled: app.undo > 0, run: () => void undoApp(app.id) },
+    { label: 'Move to Trash…', run: () => void deleteApp(app) }
+  ])
 }
 
 /** Once, when the window starts. Returns the way to stop. */

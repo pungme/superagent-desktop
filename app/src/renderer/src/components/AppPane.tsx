@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { UserApp } from '../../../shared/user-apps'
-import { appBack, setAppSolo, undoApp, useUserApps } from '../lib/user-apps'
+import { appBack, appMenu, setAppSolo, undoApp, useUserApps } from '../lib/user-apps'
 import { useStore } from '../state'
-import { AppName, appMenu } from './AppsSection'
+import { AppName } from './AppsSection'
 import { AppTile } from './AppTile'
 
 /**
@@ -125,8 +125,18 @@ export function AppBar({ app }: { app: UserApp }): React.JSX.Element {
 }
 
 /** Undo, reload, ··· and Change: in the app's bar, and in its window's header in a split. */
-export function AppActions({ app, onRename }: { app: UserApp; onRename?: () => void }): React.JSX.Element {
-  const solo = useUserApps((s) => !!s.solo[app.id])
+export function AppActions({
+  app,
+  onRename,
+  chat
+}: {
+  app: UserApp
+  onRename?: () => void
+  /** A narrow window of a split keeps its own answer to "is the chat showing". */
+  chat?: { on: boolean; set: (on: boolean) => void }
+}): React.JSX.Element {
+  const folded = useUserApps((s) => !!s.solo[app.id])
+  const solo = chat ? !chat.on : folded
   const { working } = app
   return (
     <>
@@ -169,12 +179,12 @@ export function AppActions({ app, onRename }: { app: UserApp; onRename?: () => v
           </svg>
         </button>
       )}
-      {onRename && (
+      {(onRename || chat) && (
         <button
           className={`uapp-act uapp-change ${solo ? '' : 'on'}`}
           aria-pressed={!solo}
           title={solo ? 'Show the chat that changes this app' : 'Hide the chat'}
-          onClick={() => setAppSolo(app.id, !solo)}
+          onClick={() => (chat ? chat.set(solo) : setAppSolo(app.id, !solo))}
         >
           <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">
             <path d="M8 2.8c-3.2 0-5.8 2.1-5.8 4.8 0 1.3.6 2.4 1.6 3.3l-.6 2.5 2.7-1.2c.7.2 1.4.3 2.1.3 3.2 0 5.8-2.2 5.8-4.9S11.2 2.8 8 2.8z" />

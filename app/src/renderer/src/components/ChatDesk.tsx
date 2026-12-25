@@ -1,3 +1,4 @@
+import { AppTile } from './AppTile'
 import { AppActions, AppBar, AppPane } from './AppPane'
 import { appOfChat, useUserApps } from '../lib/user-apps'
 import { cmdKey, ctrlKey } from '../lib/platform'
@@ -459,7 +460,11 @@ export const ChatDesk = memo(function ChatDesk({
   // A window of a split too narrow for the pane beside the chat: the page or
   // simulator becomes a mini inside this window instead (MiniPane), the page
   // scaled from desktop width. ⤢ makes the window full size, where it docks.
-  const mini = miniWanted && paneOpen
+  // An app has such a window to itself (its own chat beside another one would leave it a corner);
+  // Change shows the chat there, with the app as the mini.
+  const [tileChat, setTileChat] = useState(false)
+  const appFills = !!uapp && miniWanted && !tileChat
+  const mini = miniWanted && paneOpen && !appFills
   const [miniShows, setMiniShows] = useState<'surface' | 'sim'>('sim')
 
   // Snip-to-attach lives on the panes themselves now: the browser and the
@@ -895,7 +900,7 @@ export const ChatDesk = memo(function ChatDesk({
   const setSplitOrient = useStore((s) => s.setSplitOrient)
   const inSplit = !!tile && tile.count > 1
   // An app folded to itself: its conversation is hidden, still mounted (its agent lives there).
-  const appSolo = !!uapp && appChatOff && !inSplit
+  const appSolo = appFills || (!!uapp && appChatOff && !inSplit)
   // Browser first: with the page on the desk, it takes the whole desk and the
   // chat floats over it (main/float-chat.ts). Only on the window you are in, and
   // not in a split, where each window already has its page and chat side by side.
@@ -1312,7 +1317,11 @@ export const ChatDesk = memo(function ChatDesk({
             {tile.index + 1}
           </span>
           <span className="tile-project-icon" title={ws.name}>
-            <ProjectIcon icon={projectIcon} kind={ws.kind} size={18} />
+            {uapp ? (
+              <AppTile app={uapp} size={18} />
+            ) : (
+              <ProjectIcon icon={projectIcon} kind={ws.kind} size={18} />
+            )}
           </span>
           <span
             className="tile-name"
@@ -1320,7 +1329,7 @@ export const ChatDesk = memo(function ChatDesk({
             onPointerDown={(e) => chatId && onGripPointerDown(e, { ws: ws.id, chat: chatId })}
           >
             <span className="tile-chat">{activeChat?.title || 'New chat'}</span>
-            <span className="tile-project">{ws.name}</span>
+            <span className="tile-project">{uapp ? 'App' : ws.name}</span>
           </span>
           {/* Holding ⌘: which key goes here. */}
           <span className="tile-hint" aria-hidden="true">
@@ -1330,7 +1339,10 @@ export const ChatDesk = memo(function ChatDesk({
             {/* The chat's own ⋯ menu lands here (EasyChat, through a portal). */}
             <span className="toolbar-chat-slot" data-chat-slot={chatId ?? ws.id} />
             {uapp ? (
-              <AppActions app={uapp} />
+              <AppActions
+                app={uapp}
+                chat={miniWanted ? { on: tileChat, set: setTileChat } : undefined}
+              />
             ) : (
               <>
             {ws.kind !== 'browser' && (
@@ -2019,6 +2031,7 @@ export const ChatDesk = memo(function ChatDesk({
           kind={simOpen && !uapp && (!surface || boardOpen || miniShows === 'sim') ? 'sim' : 'surface'}
           both={!!surface && simOpen && !boardOpen && !uapp}
           onlyPane={!!uapp}
+          mark={uapp && <AppTile app={uapp} size={16} />}
           onShow={setMiniShows}
           surfaceLabel={
             uapp
@@ -2101,6 +2114,7 @@ function MiniPane({
   kind,
   both,
   onlyPane = false,
+  mark,
   onShow,
   surfaceLabel,
   onBig,
@@ -2114,6 +2128,8 @@ function MiniPane({
   both: boolean
   /** The pane is what this window is for: it can be made small, not closed. */
   onlyPane?: boolean
+  /** The surface's own icon, instead of the browser's globe (an app). */
+  mark?: React.ReactNode
   onShow: (k: 'surface' | 'sim') => void
   surfaceLabel: string
   onBig: () => void
@@ -2220,7 +2236,7 @@ function MiniPane({
         <path d="M7 12.6h2" />
       </svg>
     ) : (
-      <svg viewBox="0 0 16 16" aria-hidden="true">
+      mark || <svg viewBox="0 0 16 16" aria-hidden="true">
         <circle cx="8" cy="8" r="6.2" />
         <path d="M1.8 8h12.4M8 1.8c1.8 1.7 2.7 3.8 2.7 6.2S9.8 12.5 8 14.2C6.2 12.5 5.3 10.4 5.3 8S6.2 3.5 8 1.8z" />
       </svg>
