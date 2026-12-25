@@ -5260,8 +5260,10 @@ export function guardDelegation(
   mainChatId: string,
   text: string,
   /** The agent it goes to, for a follow-up: a verification brief it already had is not sent again. */
-  target?: string
-): { ok: true; text: string; hidden: string } | { ok: false; why: string } {
+  target?: string,
+  /** How the person may call that agent ("#593 WD-231"): naming it makes their message about it. */
+  targetRef = ''
+): { ok: true; text: string; hidden: string; leftOut?: string } | { ok: false; why: string } {
   const compared = (() => {
     try {
       return personMessagesOf(mainChatId)
@@ -5296,21 +5298,25 @@ export function guardDelegation(
   // (2026-12-10: briefs Main wrote had softened, reordered or widened what the person said). A
   // release carries how its success is read, and the person's saved decisions on the topic ride
   // along, so the agent re-reads them instead of acting on its own reading.
+  // Only words that are about this send: with an unrelated question on top the agent left its work for it.
   let out = text
+  let leftOut = ''
   try {
-    const pending = pendingPersonMessages(mainChatId).map((m) => m.text)
-    out = withPersonWords(text, pending)
-    const words = pending.join('\n')
+    const pending = pendingPersonMessages(mainChatId)
+    const to = target ? { agent: targetRef } : {}
+    out = withPersonWords(text, pending, to)
+    leftOut = leftOutNote(pending, text, to)
+    const words = pending.map((m) => m.text).join('\n')
     if (isReleaseWork(`${text}\n${words}`)) hidden.push(ACCEPTANCE_BRIEF)
     const ws = conductorOfMain(getDb(), mainChatId)?.workspaceId
     if (ws) {
-      const d = decisionsOnTopic(recall(getDb(), ws, { limit: 500 }), `${text}\n${words}`)
+      const d = decisionsOnTopic(recall(getDb(), ws, { limit: 500 }), leftOut ? text : `${text}\n${words}`)
       if (d) hidden.push(d)
     }
   } catch {
     // no store (a unit test, quitting): the brief goes as it is
   }
-  return { ok: true, text: out, hidden: hidden.join('\n\n') }
+  return { ok: true, text: out, hidden: hidden.join('\n\n'), ...(leftOut ? { leftOut } : {}) }
 }
 
 /** kv: this agent was given the verification brief (hidden, so its transcript does not say). */
@@ -5972,8 +5978,9 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
     sendNow: boolean | undefined,
     redirect = ''
   ): Promise<Result> => {
-    const guarded = guardDelegation(now().chatId, rawText, s.chatId)
+    const guarded = guardDelegation(now().chatId, rawText, s.chatId, `#${s.ticket ?? ''} ${nameOf(s) ?? ''}`)
     if (!guarded.ok) return said(guarded.why, true)
+    const leftOut = guarded.leftOut ?? ''
     const text = guarded.text
     queueHidden(s.chatId, guarded.hidden)
     // The ceiling and the Mac's room count sends too: a message that would start an idle agent
@@ -5996,7 +6003,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         const label = s.ticket != null ? ticketLabel(s.ticket) : s.title
         return said(
           `Queued: ${room.why}. Your message to ${label} is held and goes by itself when that clears. ${redirect ? `${redirect} ` : ''}` +
-            'Tell the person in one short line only if they are waiting on it; pass now: true only if they want it sent anyway.',
+            `Tell the person in one short line only if they are waiting on it; pass now: true only if they want it sent anyway.${leftOut}`,
           false,
           s.chatId
         )
@@ -6014,7 +6021,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
     const sent = await deliverRouted(s.chatId, text, images)
     if (sent.ok) cue(ws, s.chatId, 'send')
     return sent.ok
-      ? said(`Sent to ${(nameOf(s) || s.title)}${picturesNote(sent)}.${redirect ? ` ${redirect}` : ''}`, false, s.chatId)
+      ? said(`Sent to ${(nameOf(s) || s.title)}${picturesNote(sent)}.${redirect ? ` ${redirect}` : ''}${leftOut}`, false, s.chatId)
       : said(`Not sent: ${sent.error}`, true, s.chatId)
   }
 
@@ -7943,6 +7950,7 @@ import {
   ACCEPTANCE_BRIEF,
   decisionsOnTopic,
   isReleaseWork,
+  leftOutNote,
   overlapNote,
   overlappingDecisions,
   withPersonWords

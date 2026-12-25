@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   decisionsOnTopic,
   isReleaseWork,
+  leftOutNote,
   overlappingDecisions,
   pickPersonWords,
   priorityChange,
@@ -51,6 +52,54 @@ describe('the person\'s own words lead the brief', () => {
   it('an ordinary request is not a priority change', () => {
     expect(priorityChange('status of 231?')).toBeNull()
     expect(withPersonWords('Report.', ['status of 231?']).startsWith('PRIORITY')).toBe(false)
+  })
+})
+
+describe("a send carries the person's words only when it is about them (2026-12-25, #593)", () => {
+  const cpu = 'What use so much cpu right now?'
+  const merge = 'Merge note: origin/main moved (8315813d). Merge main into your branch, run your targeted tests, push. Do not release.'
+  const to = { agent: '#593' }
+
+  it('an unrelated question stays with the Conductor, which is told so', () => {
+    expect(withPersonWords(merge, [cpu], to)).toBe(merge)
+    expect(leftOutNote([cpu], merge, to)).toContain('"What use so much cpu right now?" was not passed along')
+    // Nor on top of an unrelated new agent's brief.
+    expect(withPersonWords(merge, [cpu])).toBe(merge)
+  })
+
+  it('an unrelated order stays out too: "their words win" would make it a go', () => {
+    expect(withPersonWords(merge, ['can u release beta please'], to)).toBe(merge)
+  })
+
+  it.each([
+    ['the same question to the agent that looks at it', cpu, 'Find out which process has the CPU at 100%.'],
+    ['a priority change', 'stop the log analysis, fix the login page first of all', 'Fix the login page now.'],
+    ['the agent by its number', 'tell 593 to hurry, right now', 'Please finish the last step.'],
+    ['a ticket by its bare number', 'look at 231', 'Check what is built for WD-231.'],
+    ['words with other endings', 'my messages vanish on the phone', 'Never lose a message when a send fails.'],
+    ['everyday words only', 'merge it to main', 'Merge to main now, the checks are green.'],
+    ['no topic of its own', 'do it again, properly!!', 'Redo the header spacing.'],
+    ['a script this cannot split', 'แก้ให้หน่อย', 'Fix the header spacing.']
+  ])('%s: passed on', (_n, said, brief) => {
+    expect(withPersonWords(brief, [said], to)).toContain(`> ${said}`)
+    expect(leftOutNote([said], brief, to)).toBe('')
+  })
+
+  it('a short answer is about what it replies to', () => {
+    const m = { text: 'the second one, but smaller', replyTo: 'Which header spacing do you want?' }
+    expect(withPersonWords('Set the header spacing to 8 px.', [m], to)).toContain('> the second one')
+    expect(withPersonWords(merge, [m], to)).toBe(merge)
+  })
+
+  it('a new agent still gets an order its brief says in other words', () => {
+    const said = 'the phone keeps eating what i type'
+    expect(withPersonWords('Never lose text when a send fails on iOS.', [said])).toContain(`> ${said}`)
+  })
+
+  it('"right now" in a question is not a priority change; in an order it is', () => {
+    expect(priorityChange(cpu)).toBeNull()
+    expect(priorityChange('fix the login page right now')).toBe('right now')
+    expect(priorityChange('can you do this first?')).toBe('do this first')
   })
 })
 

@@ -223,6 +223,17 @@ describe('delegating never smuggles in state changes the person did not ask for'
     expect(r.ok && r.hidden).toContain('Acceptance check (required before you report success)')
   })
 
+  it('an unrelated question to the Conductor does not ride on a send to an agent (#593, 2026-12-25)', () => {
+    h.said = ['What use so much cpu right now?']
+    const note = 'Merge main into your branch, run your targeted tests, push.'
+    const r = guardDelegation('main', note, 'wk', '#593')
+    expect(r.ok && r.text).toBe(note)
+    expect(r.ok && r.leftOut).toContain('was not passed along')
+    const about = guardDelegation('main', 'Look at what uses the CPU on this Mac.', 'wk', '#593')
+    expect(about.ok && about.text).toContain('> What use so much cpu right now?')
+    expect(about.ok && about.leftOut).toBeUndefined()
+  })
+
   it('gives UI work the real-data verification brief hidden, never in the visible text', () => {
     h.said = ['redesign the sidebar']
     const r = guardDelegation('main', 'Redesign the sidebar rows.')
