@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { settingMark } from '../lib/settings-index'
 import {
   CLOUD_BIN,
   CLOUD_NAME,
@@ -48,7 +49,11 @@ export function CloudConnections(): React.JSX.Element {
     }
   }, [])
   return (
-    <div className="cloud-connections" data-testid="cloud-connections">
+    <div
+      className="cloud-connections"
+      data-testid="cloud-connections"
+      {...settingMark('connections.cloud')}
+    >
       <div className="cloud-heading">
         <strong>Cloud command-line tools</strong>
         <button className="settings-agent-btn ghost" onClick={() => void refresh()}>
