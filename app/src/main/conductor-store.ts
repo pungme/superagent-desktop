@@ -682,20 +682,20 @@ export function recall(
   opts: { query?: string; kind?: MemoryKind; limit?: number } = {}
 ): MemoryEntry[] {
   ensureMemory(db)
+  // The kind is asked for in the SQL: the sweeps want a few promises, not every saved text read.
   const rows = db
     .prepare(
-      'SELECT key, kind, text, updatedAt FROM conductor_memory WHERE workspaceId = ? ORDER BY updatedAt DESC'
+      `SELECT key, kind, text, updatedAt FROM conductor_memory WHERE workspaceId = ?${opts.kind ? ' AND kind = ?' : ''} ORDER BY updatedAt DESC`
     )
-    .all(workspaceId) as MemoryEntry[]
+    .all(...(opts.kind ? [workspaceId, opts.kind] : [workspaceId])) as MemoryEntry[]
   const words = (opts.query ?? '')
     .toLowerCase()
     .split(/\W+/)
     .filter((w) => w.length > 1)
   const hit = rows.filter(
     (r) =>
-      (!opts.kind || r.kind === opts.kind) &&
-      (words.length === 0 ||
-        words.some((w) => r.key.toLowerCase().includes(w) || r.text.toLowerCase().includes(w)))
+      words.length === 0 ||
+      words.some((w) => r.key.toLowerCase().includes(w) || r.text.toLowerCase().includes(w))
   )
   return hit.slice(0, opts.limit ?? 20)
 }

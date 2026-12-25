@@ -3836,12 +3836,13 @@ function messageCount(chatId: string): number {
  */
 export function readAheadSessions(sliceMs = 8, gapMs = 20): void {
   let agents: { chatId: string; open: boolean }[]
+  let mains: typeof agents
   try {
-    agents = (
-      getDb().prepare('SELECT id FROM workspaces WHERE conductorChatId IS NOT NULL').all() as {
-        id: string
-      }[]
-    ).flatMap((w) =>
+    const ws = getDb()
+      .prepare('SELECT id, conductorChatId AS main FROM workspaces WHERE conductorChatId IS NOT NULL')
+      .all() as { id: string; main: string }[]
+    mains = ws.map((w) => ({ chatId: w.main, open: true }))
+    agents = ws.flatMap((w) =>
       listSessions(getDb(), w.id, { includeClosed: true }).map((r) => ({
         chatId: r.chatId,
         open: r.closedAt == null
@@ -3867,8 +3868,10 @@ export function readAheadSessions(sliceMs = 8, gapMs = 20): void {
     }
     setTimeout(next, gapMs).unref?.()
   }
-  // The ones still open first: they are what is asked for.
+  // The ones still open first: they are what is asked for. Before them each project's own chat, which
+  // every look at an agent reads too (person-wait.ts).
   agents.sort((a, b) => Number(b.open) - Number(a.open))
+  agents.unshift(...mains)
   next()
 }
 
