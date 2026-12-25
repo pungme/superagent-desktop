@@ -1,7 +1,7 @@
 import { lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, type Dirent } from 'fs'
 import { lstat, readdir, rm } from 'fs/promises'
 import { homedir } from 'os'
-import { join, sep } from 'path'
+import { join, relative, sep } from 'path'
 
 /**
  * The part of a simulator that iOS makes again by itself, and taking it out (shared/sim-trim.ts has the
@@ -42,8 +42,10 @@ function dirs(path: string): string[] {
 export function trimmable(udid: string, root = devicesRoot()): string[] {
   if (!UDID.test(udid)) return []
   const data = join(root, udid, 'data')
+  let real: string
   try {
-    if (realpathSync(data) !== join(realpathSync(root), udid, 'data')) return []
+    real = join(realpathSync(root), udid, 'data')
+    if (realpathSync(data) !== real) return []
   } catch {
     return []
   }
@@ -61,7 +63,14 @@ export function trimmable(udid: string, root = devicesRoot()): string[] {
     for (const e of readdirSync(dir, { withFileTypes: true }))
       if (e.isFile() && e.name.endsWith('.tracev3')) out.push(join(dir, e.name))
   }
-  return out
+  // A link anywhere on the way ("var", "Library") leads out of the device: each must really be where it seems.
+  return out.filter((p) => {
+    try {
+      return realpathSync(p) === join(real, relative(data, p))
+    } catch {
+      return false
+    }
+  })
 }
 
 /** Moves them out of the device; the folder they are now in, or null when there was nothing. */

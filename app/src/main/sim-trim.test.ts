@@ -58,6 +58,19 @@ describe('what is cleared inside a simulator', () => {
     expect([existsSync(out), existsSync(join(trash, 'left'))]).toEqual([true, false])
   })
 
+  it('follows no link on the way to the logs or the previews either', () => {
+    const outside = join(root, 'elsewhere')
+    const logs = ['db', 'diagnostics', 'Persist']
+    const poster = POSTER.slice(1)
+    for (const d of [logs, [...poster, 'descriptors', 'A1', 'versions', '2', 'scratch', 'SnapshotCache.cachedb']]) mkdirSync(join(outside, ...d), { recursive: true })
+    writeFileSync(join(outside, ...logs, '0001.tracev3'), 'x')
+    symlinkSync(outside, join(data, 'var'))
+    symlinkSync(outside, join(data, 'Library'))
+    expect(trimmable(U, devices())).toEqual([])
+    expect(takeOut(U, devices(), join(root, 'trash'))).toBeNull()
+    expect(existsSync(join(outside, ...logs, '0001.tracev3'))).toBe(true)
+  })
+
   it('follows no link out of the device, and takes only a real UDID', () => {
     const outside = join(root, 'outside', 'versions', '1', ...CACHE)
     mkdirSync(outside, { recursive: true })
