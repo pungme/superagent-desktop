@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { digitOf, SHORTCUT_SHEET, stepClamped, stepIn } from './shortcut-sheet'
-import { APP_SHORTCUTS, clashOf, comboOf } from './shortcuts'
+import { APP_SHORTCUTS, acceleratorOf, clashOf, comboOf } from './shortcuts'
 
 describe('the shortcut set', () => {
   it('gives every app shortcut its own chord', () => {
@@ -24,6 +24,17 @@ describe('the shortcut set', () => {
     expect(of('shortcuts')).toBe('cmd+/')
     // ⌘? is macOS's Help search: the sheet is on ⌘/, not ⌘⇧/.
     expect(APP_SHORTCUTS.some((s) => comboOf(s.accelerator) === 'cmd+shift+/')).toBe(false)
+  })
+  it('has the prompt library on Ctrl+Shift+P where Ctrl+P is "earlier message"', () => {
+    expect(comboOf(acceleratorOf('prompts', true))).toBe('cmd+p')
+    expect(comboOf(acceleratorOf('prompts', false))).toBe('ctrl+shift+p')
+    // Choosing another key says so, on each system for its own chord.
+    expect(clashOf('Command+P')?.who).toBe('Prompt library')
+    expect(clashOf('Control+Shift+P', 'sidebar', false)?.who).toBe('Prompt library')
+    expect(clashOf('Control+P', 'sidebar', false)).toBeNull()
+    expect(clashOf('Control+K', 'sidebar', false)?.who).toBe('Command palette')
+    const row = SHORTCUT_SHEET.flatMap((s) => s.items).find((i) => /^Prompt library/.test(i.label))
+    expect(row?.other).toEqual([['Ctrl', 'Shift', 'P']])
   })
   it('lists every section with keys and words', () => {
     expect(SHORTCUT_SHEET.map((s) => s.title)).toContain('Conductor')

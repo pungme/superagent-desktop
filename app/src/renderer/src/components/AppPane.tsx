@@ -100,7 +100,9 @@ export function AppPane({ app, visible }: { app: UserApp; visible: boolean }): R
   )
 }
 
-const UNSAVED = 'Not saved yet, trying again. Is the disk full?'
+const UNSAVED = 'Not saved yet, trying again. Free some disk space before you quit.'
+const KEPT =
+  'Superagent asks before another chat looks inside an app. An agent that can run commands on your Mac could still find the file, as it could any other file of yours. The agent that builds this app can read what you keep in it: be careful with text from strangers.'
 
 /** An app's own bar: whose page this is, and what can be done to it. */
 export function AppBar({ app }: { app: UserApp }): React.JSX.Element {
@@ -117,7 +119,7 @@ export function AppBar({ app }: { app: UserApp }): React.JSX.Element {
           {app.name}
         </span>
       )}
-      <span className={`uapp-where${app.unsaved ? ' unsaved' : ''}`} role="status">
+      <span className={`uapp-where${app.unsaved ? ' unsaved' : ''}`} role="status" title={app.unsaved ? UNSAVED : KEPT}>
         {app.unsaved ? UNSAVED : note ?? (working ? (app.empty ? 'Being built…' : 'Being changed…') : 'Saved on this Mac')}
       </span>
       <div className="workspace-toolbar-spacer" />

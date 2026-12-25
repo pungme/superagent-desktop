@@ -16784,6 +16784,9 @@ html:not(.platform-win):not(.platform-linux)
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.easy-step-waiting.easy-sent {
+  display: block;
+}
 .easy-step-waiting-why {
   display: block;
   margin-top: 2px;

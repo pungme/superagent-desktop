@@ -38,12 +38,18 @@ Say what an app should do (Apps → New app…, ⌘K, or in any chat) and an age
   hands it to EasyChat (`working`) and the chat shows its working line.
 - `rig()` launches with `colorScheme: null`: Playwright otherwise makes every page light, the app's too.
 - Tools `apps_*` (`main/user-apps-tools.ts`). apps_create asks with a card unless the person's latest message opens with an
-  unmistakable request (`shared/user-apps-ask.ts`: "make me an app…"), once per message, and not after reading web or mail.
+  unmistakable request (`shared/user-apps-ask.ts`: "make me an app…", not "an app icon" or "an app store listing"), once per message, and not after reading web or mail.
   An agent's brief is marked as one (`via: 'agent'`, `briefFrom`; the chat says "From an agent").
 - What an app keeps is for its own chat. From another chat of the same workspace check, undo and change ask first; a chat
   of another workspace does not find it. What a page says is prefixed as untrusted, and another chat's turn is tainted by it.
   Agents' file tools and shell are kept out of the apps folder (`shared/user-app-guard.ts`): a list of known ways, only for
   agents with the hook (Claude, Antigravity), not a sandbox.
+  Say it as it is, nowhere stronger: "Superagent asks before another chat looks inside an app. An agent that can run commands
+  on your Mac could still find the file, as it could any other file of yours." "The agent that builds an app can read what you
+  keep in it. Be careful with text from strangers." "If an app says Not saved, free some space before you quit."
+- The app's OWN agent is not made to ask more after it read its app: in real runs agents changed the app with small scripts
+  (`python3 - <<E`) right after `apps_check`, which the injection check cannot judge, so ordinary changes would ask.
+- Entries still unsaved when Superagent quits on a full disk are lost. A question at quit is wanted before a stable release.
 - Window: `lib/user-apps.ts` (its own small store), AppsSection, NewAppSheet, AppPane (box for the native view, a still under
   overlays), user-apps.css. In ChatDesk `uapp` = the conversation belongs to an app: the app is the desk, nothing else opens there.
 - In a split window under `MINI_BELOW` the app has the window to itself (`appFills`); Change shows its chat there with the app

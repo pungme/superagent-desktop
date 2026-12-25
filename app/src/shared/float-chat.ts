@@ -44,9 +44,14 @@ export type FloatAction =
   | { type: 'focus-app' }
   /** How much of the page's right side the open chat takes: the page moves over by it (0: none). */
   | { type: 'inset'; px: number }
+  /** What is typed in the floating chat's line, asked for with 'take' (the prompt library). */
+  | { type: 'draft'; text: string }
 
-/** From the menu: open the box (⌘J), the whole chat (⌘⇧J), or back to the mark. */
-export type FloatCommand = 'toggle' | 'full' | 'close'
+/**
+ * From the menu: open the box (⌘J), the whole chat (⌘⇧J), or back to the mark. From the app's page:
+ * say what is typed ('take'), and it is in the message box now, so let go of it ('taken').
+ */
+export type FloatCommand = 'toggle' | 'full' | 'close' | 'take' | 'taken'
 
 /** The open card's width: what it starts at, and how far it can be dragged. */
 export const CARD_W = { initial: 470, min: 360, max: 760 }

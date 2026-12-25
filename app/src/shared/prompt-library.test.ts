@@ -3,6 +3,7 @@ import {
   EXAMPLES,
   MAX_TEXT,
   blankNames,
+  blanksIn,
   nextBlank,
   placePrompt,
   promptFromMessage,
@@ -13,7 +14,12 @@ import {
   type LibraryPrompt
 } from './prompt-library'
 
-const p = (id: string, name: string, text = name, more: Partial<LibraryPrompt> = {}): LibraryPrompt => ({
+const p = (
+  id: string,
+  name: string,
+  text = name,
+  more: Partial<LibraryPrompt> = {}
+): LibraryPrompt => ({
   id,
   name,
   text,
@@ -28,7 +34,9 @@ const put = (value: string, caret: number, text: string): string => {
 
 describe('a suggested name', () => {
   it('is the first line with words, without markup, cut at a sentence', () => {
-    expect(suggestName('\n---\n## **Review** the last change.\nmore')).toBe('Review the last change')
+    expect(suggestName('\n---\n## **Review** the last change.\nmore')).toBe(
+      'Review the last change'
+    )
     expect(suggestName('Check the site. Then fix it.')).toBe('Check the site')
     expect(suggestName('1. First thing to do')).toBe('First thing to do')
   })
@@ -81,12 +89,56 @@ describe('blanks', () => {
       'subject',
       'who reads it'
     ])
-    const same = ['COMPANY NAME', 'name', 'city, country or region', "the reader's job", 'what happens']
+    const same = [
+      'COMPANY NAME',
+      'name',
+      'city, country or region',
+      "the reader's job",
+      'what happens'
+    ]
     for (const n of same) expect(blankNames(`Write to [${n}] now.`)).toEqual([n])
     expect(blankNames('Subject: [subject]\nTone: "[tone]"')).toEqual(['subject', 'tone'])
     expect(blankNames('[subject]\n\nWrite about it.')).toEqual(['subject'])
     expect(blankNames('Let me know about [subject].')).toEqual(['subject'])
     for (const e of EXAMPLES) if (e.text.includes('[')) expect(blankNames(e.text)).not.toEqual([])
+  })
+  it('may be a list of words or stand before a colon; code lists and link definitions may not', () => {
+    expect(blankNames('Write to [name, email].')).toEqual(['name, email'])
+    expect(blankNames('For [name, company, city]')).toEqual(['name, company, city'])
+    expect(blankNames('Tone for [page]: friendly')).toEqual(['page'])
+    expect(blankNames('[page]: what is wrong with it')).toEqual(['page'])
+    const none = [
+      'It uses [count, setCount] and [user_id, name].',
+      'Swap [a, b] here.',
+      'rows = [name, email]',
+      'send([name, email])',
+      '[first, second] = pair()',
+      '[name, email].map(trim)',
+      'A pair [String, Int] or a map [String: Int]',
+      '[key: string]: unknown',
+      '[ERROR]: it broke',
+      '[docs]: https://x.y',
+      '[docs]: <https://x.y>',
+      '[docs]: ../readme.md',
+      'const o = { [key]: 1 }',
+      '  [key]: value,'
+    ]
+    for (const text of none) expect([text, blankNames(text)]).toEqual([text, []])
+  })
+  it('are found at once in huge text, whatever is in it', () => {
+    const huge: Record<string, string> = {
+      'one line of blanks': 'x = (a [what happens] '.repeat(9000),
+      'one line of brackets and equals': '=([ab] '.repeat(28_000),
+      'blanks beside inline code': '`x` [ab] '.repeat(22_000),
+      'const and equals': 'const {' + '= [ab] '.repeat(28_000),
+      'open brackets': '['.repeat(200_000),
+      fences: '```\n[ab]\n~~~\n'.repeat(15_000)
+    }
+    for (const [what, text] of Object.entries(huge)) {
+      const t = performance.now()
+      blanksIn(text)
+      expect([what, performance.now() - t < 400]).toEqual([what, true])
+    }
   })
   it('are walked in order, round the end and back, only the ones the prompt had', () => {
     const v = 'mine [note] A [one] B [two]'

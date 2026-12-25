@@ -11,9 +11,14 @@
 const THING =
   '(?:apps?|dash ?board|tracker|planner|calculator|widget|timer|checklist|log ?book|(?:mini|little|small)[- ]?tool)'
 const HELLO = '(?:(?:hey|hi|hello|ok|okay|so|now|please|pls|superagent|claude)[,!]?\\s+)*'
-const A = "\\s+(?:an?|another|one)\\s+(?:[\\w'-]+\\s+){0,4}?"
-const MAKE = `(?:(?:can|could|would|will) you\\s+(?:please\\s+)?)?(?:make|build|create)\\s+(?:me|us)${A}${THING}\\b`
-const WANT = `I(?:'d| would)?\\s+(?:want|need|like)${A}app\\b`
+// What kind of app, in a few words; "an icon for my app" and "a list of apps" ask for something else.
+const A =
+  "\\s+(?:an?|another|one)\\s+(?:(?!(?:for|of|to|from|in|on|with|about|that|and|or|my|your|our|the|this|an?)\\s)[\\w'-]+\\s+){0,4}?"
+// The thing ends the request or is told more about: not "an app icon", "an app store listing".
+const END =
+  '(?=\\s*$|\\s*[,:;(]|\\s+[-–—]\\s|\\s+(?:for|that|to|which|where|with|from|about|like|please|called|named|showing)\\b)'
+const MAKE = `(?:(?:can|could|would|will) you\\s+(?:please\\s+)?)?(?:make|build|create)\\s+(?:me|us)${A}${THING}${END}`
+const WANT = `I(?:'d| would)?\\s+(?:want|need|like)${A}app${END}`
 const ASK = new RegExp(`^\\s*${HELLO}(?:${MAKE}|${WANT})`, 'i')
 const NOT = /\b(?:not|never|without|instead|\w+n['’]t)\b/i
 const CODE =

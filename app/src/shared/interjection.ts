@@ -29,18 +29,3 @@ export function interjectionNote(provider: string | null | undefined): string {
 export const READ_LINE = 'Your message was read. No answer yet'
 /** The agent makes room in a full conversation first (about a minute); nothing is read meanwhile. */
 export const MAKING_ROOM_LINE = 'Making room first, then your message'
-
-/** What to say about the person's newest message, or null: answered, or its step's row says it. */
-export function sentLine(o: {
-  /** When it was sent; null when it has been answered. */
-  openSince: number | null
-  /** Sent while the agent worked. */
-  midWork: boolean
-  /** When the newest model request began. */
-  requestAt: number
-  compacting: boolean
-}): string | null {
-  if (o.openSince === null) return null
-  if (o.requestAt > o.openSince) return o.midWork ? READ_LINE : null
-  return o.compacting ? MAKING_ROOM_LINE : null
-}

@@ -44,9 +44,15 @@ export function appDataVerdict(
   if (!SHELL.test(tool) || typeof o.command !== 'string') return null
   let text = o.command.replace(/\\(.)/g, '$1').replace(/['"]/g, '').toLowerCase()
   if (own) text = text.split(own).join('OWN')
-  // "…/SuperAgent/apps", however the way there is written (~, $HOME, a variable for the first part).
-  const tail = root.split('/').slice(-2).join('/')
-  if (text.includes(tail)) return APP_DATA_HINT
+  // "…/Application Support/SuperAgent/apps", however the way there is written; not some project's own
+  // "superagent/apps". With a variable or a wildcard for the first part, spelled just as it is on disk.
+  const end = (at: string, n: number): string =>
+    at.split('/').slice(-n).map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('/') + '(?![\\w.-])'
+  if (new RegExp(end(root, 3)).test(text)) return APP_DATA_HINT
+  const asTyped = o.command.replace(/\\(.)/g, '$1').replace(/['"]/g, '')
+  if (new RegExp(`(?:\\$\\{?\\w+\\}?|[*?\\]][^\\s/]*)/${end(plain(at.root), 2)}`).test(asTyped)) return APP_DATA_HINT
+  // From the folder above it.
+  if (inside(cwd, root.split('/').slice(0, -2).join('/')) && new RegExp(end(root, 2)).test(text)) return APP_DATA_HINT
   // Up and out of its own folder, or out of any app's.
   if (/(?:^|[\s=<(/])(?:OWN)?(?:\/?\.\.\/)+(?:data\.json|history\b|[a-z0-9]{12}\b|\*)/.test(text) && (own || inside(cwd, root)))
     return APP_DATA_HINT

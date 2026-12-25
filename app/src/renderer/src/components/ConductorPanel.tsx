@@ -1152,11 +1152,6 @@ export function ConductorPanel({
   })
   // The wires on whole device pixels (lib/wire-snap.ts).
   useWireSnap(treeRef, live)
-  // Height of the tree, so the light on the spine runs its whole length.
-  useLayoutEffect(() => {
-    const t = treeRef.current
-    if (t) t.style.setProperty('--tree-h', `${t.offsetHeight}px`)
-  })
   if (state === undefined) return <div className="cd" />
   if (state === null)
     return (

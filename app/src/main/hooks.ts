@@ -648,7 +648,7 @@ async function judgePreTool(workspaceId: string, body: Record<string, unknown>):
 }
 
 const GATE_DENY_REASON =
-  'Blocked by Superagent: this turn read untrusted web or email content, and the user did not ' +
+  'Blocked by Superagent: this turn read untrusted content (web, email or an app), and the user did not ' +
   'approve this action. Do not retry it. Tell the user plainly what you were about to do ' +
   'and let them decide.'
 

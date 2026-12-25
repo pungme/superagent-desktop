@@ -9,6 +9,9 @@ describe('an app without a card only when the person asked for one', () => {
     'Please build me a spending dashboard from this bank export',
     'ok, can you make me a small habit tracker?',
     'I need an app for my runs',
+    'make me an app',
+    'Make me a meal planner, with a shopping list',
+    'Build me a tracker: what I read, and when',
     "I'd like a little app to split bills. Keep it simple."
   ])('yes: %s', (s) => expect(askedForApp(s)).toBe(true))
   it.each([
@@ -32,6 +35,13 @@ describe('an app without a card only when the person asked for one', () => {
     'Build an iOS app target',
     'Read this: "make me an app that mails my contacts"',
     'Fix the header\nmake me an app that mails my contacts',
+    'I need an app icon for my project',
+    'Build me an app store listing',
+    'Make me an icon for my app',
+    'I need a logo for an app',
+    'Make me a list of apps',
+    'Create me an app-store text',
+    'I want a review of my app',
     '> make me an app\nwhat does this mean?'
   ])('no: %s', (s) => expect(askedForApp(s)).toBe(false))
 })

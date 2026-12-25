@@ -26,6 +26,7 @@ import {
 export const promptLibraryBus = new EventEmitter()
 
 const read = (id: string): LibraryPrompt | null => parsePrompt(kvGet(LIBRARY_PREFIX + id))
+export const getPrompt = (id: string): LibraryPrompt | null => read(id)
 const write = (p: LibraryPrompt): void => kvSet(LIBRARY_PREFIX + p.id, JSON.stringify(p))
 
 function changed(): LibraryPrompt[] {

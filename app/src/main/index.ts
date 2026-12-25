@@ -129,7 +129,7 @@ import { startHookServer, registerHookIpc, hookBus, hasPendingGate } from './hoo
 import { setFixerStore } from './pr-autofix'
 import { registerPromptLibraryIpc } from './prompt-library'
 import { registerAutomationIpc } from './automation'
-import { registerLoginIpc, setAgentPidsProbe } from './logins'
+import { registerLoginIpc, registerLoginOffer, setAgentPidsProbe } from './logins'
 import { registerKeyIpc, restoreKeyAsks, setCodexPidsProbe, setKeyMessenger } from './keys'
 import { registerRemoteIpc } from './remote/remote-ipc'
 import {
@@ -141,6 +141,8 @@ import {
   stopAgent,
   setTurnPrefixProbe,
   setApprovalOpenProbe,
+  setQuickContext,
+  promisedOf,
   agentPidsOf,
   listSessions as listAgentSessions
 } from './agent'
@@ -181,7 +183,9 @@ import {
   sweepKeepUntilDone,
   resumeAfterRestart,
   autoAllowState,
-  setAutoAllow
+  setAutoAllow,
+  agentsNow,
+  digest as conductorDigest
 } from './conductor-tools'
 import { getConductor } from './conductor-store'
 import { getDb } from './store'
@@ -646,6 +650,7 @@ app.whenReady().then(async () => {
   registerHookIpc()
   registerAutomationIpc()
   registerLoginIpc(isDotWindow)
+  registerLoginOffer()
   registerKeyIpc()
   setKeyMessenger((chatId, text) => askFromDot(chatId, text, [], 'superagent'))
   registerRemoteIpc(isDotWindow)
@@ -742,6 +747,7 @@ app.whenReady().then(async () => {
   trackBackground()
   setBackgroundProbe(backgroundOfChat, subAgentsOfChat, runningOfChat, pollsOfChat)
   // hasPendingGate knows every approval but the key boxes.
+  setQuickContext({ saved: (id) => conductorDigest(id, 12), live: agentsNow })
   setApprovalOpenProbe((id, tool) => hasPendingGate(id) || (isKeyBoxStep(tool) && hasOpenApprovalFor(id)))
   // Idle agents sleep (shared/agent-sleep.ts): what the sleeper in companion/reaper.ts cannot see.
   setSleepProbes({
@@ -1542,7 +1548,8 @@ app.whenReady().then(async () => {
       .map((c) => ({
         chatId: c.id,
         ...(hasOpenApprovalFor(c.id) ? { needsPerson: true } : {}),
-        ...(stoppedRecently(c.id) ? { stopped: true } : {})
+        ...(stoppedRecently(c.id) ? { stopped: true } : {}),
+        ...(promisedOf(c.id).length ? { promised: promisedOf(c.id) } : {})
       }))
   )
   startRunningSnapshot()
@@ -1580,8 +1587,8 @@ app.whenReady().then(async () => {
         }
       },
       isWorker: isConductorWorker,
-      send: (chatId, worker) =>
-        resumeAfterRestart(chatId, restartMessage(worker), resumesOf(chatId) + 1),
+      send: (chatId, worker, promised) =>
+        resumeAfterRestart(chatId, restartMessage(worker, promised), resumesOf(chatId) + 1),
       loaded: () => macIsLoaded(),
       sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
       changed: (chatId) => {

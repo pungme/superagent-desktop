@@ -59,6 +59,7 @@ vi.mock('../simulator', () => bus(['simBus']))
 vi.mock('../hooks', () => bus(['hookBus']))
 vi.mock('../loops', () => bus(['loopsBus']))
 vi.mock('../saved-prompts', () => bus(['savedPromptsBus']))
+vi.mock('../prompt-library', () => bus(['promptLibraryBus']))
 vi.mock('./pairing', () => bus(['pairingBus']))
 vi.mock('./devices', () => h.nothing({ listDevices: () => [] }))
 vi.mock('./push-digest', () =>

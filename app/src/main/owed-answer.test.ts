@@ -17,7 +17,7 @@ describe('which updates are words for the person', () => {
   it('nothing asked, or answered already: narration stays narration', () => {
     const o = new OwedAnswer()
     expect(o.event(update('m1'))).toBe(false)
-    o.asked(false)
+    o.asked(false, 'a')
     expect(o.event(update('m2'))).toBe(true)
     o.event(stepDone)
     expect(o.event(update('m3'))).toBe(false)
@@ -26,7 +26,7 @@ describe('which updates are words for the person', () => {
   it('asked mid-work: what was being said then is no answer, the first words after the step are', () => {
     const o = new OwedAnswer()
     o.event(call('m1'))
-    o.asked(true)
+    o.asked(true, 'a')
     expect(o.event(update('m1'))).toBe(false)
     o.event(stepDone)
     expect(o.event(update('m1'))).toBe(false) // the rest of the same message
@@ -41,7 +41,7 @@ describe('which updates are words for the person', () => {
 
   it('a short answer pays too', () => {
     const o = new OwedAnswer()
-    o.asked(false)
+    o.asked(false, 'a')
     o.event(text('m1'))
     expect(o.event(update('m2'))).toBe(false)
   })
@@ -49,9 +49,9 @@ describe('which updates are words for the person', () => {
   it('a second question while the first is being answered has its own answer coming', () => {
     const o = new OwedAnswer()
     o.event(call('m1'))
-    o.asked(true)
+    o.asked(true, 'a')
     o.event(stepDone)
-    o.asked(true)
+    o.asked(true, 'b')
     expect(o.event(update('m2'))).toBe(true)
     o.event(stepDone)
     expect(o.event(update('m3'))).toBe(true)
@@ -60,10 +60,10 @@ describe('which updates are words for the person', () => {
 
   it('a turn that ended well owes nothing; one that failed, or was cut, still does', () => {
     const o = new OwedAnswer()
-    o.asked(false)
+    o.asked(false, 'a')
     o.event(ended())
     expect(o.event(update('m1'))).toBe(false)
-    o.asked(false)
+    o.asked(false, 'a')
     o.event(ended(true))
     o.newRun()
     expect(o.event(update('m2'))).toBe(true)
@@ -72,8 +72,31 @@ describe('which updates are words for the person', () => {
   it('unread when the turn ends: the next turn reads it', () => {
     const o = new OwedAnswer()
     o.event(call('m1'))
-    o.asked(true)
+    o.asked(true, 'a')
     o.event(ended())
     expect(o.event(update('m2'))).toBe(true)
+  })
+  // Re-review of aa267f3c: one quick answer paid for everything sent before it.
+  it('answered on the side: that message is paid, the order before it still gets its words', () => {
+    const o = new OwedAnswer()
+    o.event(call('m1'))
+    o.asked(true, 'order')
+    o.asked(true, 'question')
+    o.paid('question')
+    expect([o.open('order'), o.open('question')]).toEqual([true, false])
+    o.event(stepDone)
+    expect(o.event(update('m2'))).toBe(true)
+    expect(o.open('order')).toBe(false)
+  })
+  it('a picture sent before it counts as unseen until read, and while room is made until it is answered', () => {
+    const o = new OwedAnswer()
+    o.event(call('m1'))
+    o.asked(true, 'picture', true)
+    o.asked(true, 'question')
+    expect([o.unseenBefore('question', false), o.unseenBefore('picture', false)]).toEqual([true, false])
+    o.event(stepDone)
+    expect([o.unseenBefore('question', false), o.unseenBefore('question', true)]).toEqual([false, true])
+    o.event(text('m2'))
+    expect(o.unseenBefore('question', true)).toBe(false)
   })
 })

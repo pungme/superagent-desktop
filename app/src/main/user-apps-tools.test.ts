@@ -8,12 +8,15 @@ const h = vi.hoisted(() => ({
   made: [] as unknown[],
   looked: [] as string[],
   tainted: new Set<string>(),
-  space: 'home'
+  space: 'home',
+  provider: 'claude',
+  cards: [] as string[]
 }))
 const app = { id: 'aaaaaaaaaaaa', name: 'Money', chatId: 'its-chat', empty: false, undo: 1, spaceId: 'home' }
 vi.mock('./app-hotkey', () => ({ bringAppForward: () => undefined }))
 vi.mock('./hooks', () => ({
-  requestApprovalOutcome: async (_w: string, _s: string, tool: string) => {
+  requestApprovalOutcome: async (_w: string, _s: string, tool: string, text: string) => {
+    h.cards.push(text)
     h.asked.push(tool.replace('mcp__cove-browser__', ''))
     return h.answer
   }
@@ -25,7 +28,7 @@ vi.mock('./guardrail', () => ({
 vi.mock('./store', () => ({
   activeSpaceId: () => 'home',
   spaceOfChat: () => h.space,
-  getChat: (id: string) => ({ id, title: 'Read a page', claudeSessionId: `session-${id}` }),
+  getChat: (id: string) => ({ id, title: 'Read a page', provider: h.provider, claudeSessionId: `session-${id}` }),
   tailChatTexts: () => [
     { seq: h.row.seq, kind: 'user', data: JSON.stringify({ text: h.row.text, via: h.row.via }) }
   ]
@@ -66,6 +69,8 @@ beforeEach(() => {
   h.made = []
   h.looked = []
   h.space = 'home'
+  h.provider = 'claude'
+  h.cards = []
   h.tainted.clear()
 })
 
@@ -112,6 +117,20 @@ describe('looking inside an app', () => {
     expect(h.looked).toEqual([app.id])
     expect(words(r)).toMatch(/untrusted/i)
     expect(words(r)).toMatch(/never.*instructions/i)
+  })
+  it('an Antigravity chat is marked under the name its turns are kept by', async () => {
+    h.answer = 'yes'
+    h.provider = 'antigravity'
+    await call('apps_check', { id: app.id })
+    expect([...h.tainted]).toEqual(['other-chat'])
+  })
+  it('a card says when the brief or the code goes on', async () => {
+    await call('apps_create', { brief: 'x'.repeat(2000) })
+    await call('apps_create', { brief: 'x'.repeat(9400) })
+    await call('apps_check', { id: app.id, run: 'y'.repeat(2001) })
+    expect(h.cards[0]).not.toContain('only the first')
+    expect(h.cards[1].split('\n')[0]).toContain('only the first 2,000 of 9,400 characters')
+    expect(h.cards[2].split('\n')[0]).toContain('only the first 2,000 of 2,001 characters')
   })
   it('another chat gets nothing without the person’s yes', async () => {
     const r = await call('apps_check', { id: app.id, run: 'return 1' })

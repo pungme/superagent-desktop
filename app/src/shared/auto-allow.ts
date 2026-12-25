@@ -50,7 +50,7 @@ export function heldReason(
   opts: { macOnly?: boolean; login?: boolean } = {}
 ): string | null {
   if (kind === 'guardrail')
-    return 'This agent just read web or email content, so Superagent checks what it does next. Auto-allow never skips that check.'
+    return 'This agent just read web or email content, or an app, so Superagent checks what it does next. Auto-allow never skips that check.'
   if (kind !== 'permission' && kind !== 'login')
     return "This is Superagent's own question, not a command prompt. Auto-allow does not answer it."
   const f = autoAllowFloor(toolName, { ...opts, login: opts.login || kind === 'login' })

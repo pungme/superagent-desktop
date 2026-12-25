@@ -81,7 +81,7 @@ export function PromptLibraryHost({
     }
     const inserting = (): void => cb.current.onInsert()
     const inserted = (e: Event): void => {
-      const { prompt, how } = (e as CustomEvent<InsertResult>).detail
+      const { prompt, how, chat } = (e as CustomEvent<InsertResult>).detail
       if (how === 'none')
         say({ text: `No chat is open here, so “${prompt.name}” is copied. Paste it in any chat.` })
       else if (how === 'beside')
@@ -89,10 +89,13 @@ export function PromptLibraryHost({
           text: `The chat is beside the page again, so you can see “${prompt.name}”.`,
           act: { label: 'Float it', run: () => useStore.getState().setBrowserFirst(true) }
         })
-      else if (how === 'busy')
+      else if (how === 'busy' || how === 'away')
         say({
-          text: `The message box is busy, so “${prompt.name}” is not in it yet.`,
-          act: { label: 'Try again', run: () => insertFromLibrary(prompt) }
+          text:
+            how === 'busy'
+              ? `The message box is busy, so “${prompt.name}” is not in it yet.`
+              : `“${prompt.name}” is not in yet: open the chat it was for, then try again.`,
+          act: { label: 'Try again', run: () => insertFromLibrary(prompt, chat) }
         })
     }
     window.addEventListener(OPEN_LIBRARY, show)

@@ -112,9 +112,41 @@ Measured (`.superagent/slow-answers-2/`, `wait.py` on a data_copy, `ask.cjs` + `
   once per step; a refusal changes nothing. The cut stays at 30 s. One look does one thing (`stepRule`): with both due, the cut was
   swallowed by the move under way and never came again. "Answer now", ⌘↩ and the 30 s rule wait for a move under way, then go on.
 - **A compaction** (about 370k tokens, over a minute) holds everything. It cannot be hurried from here; the chat says so.
-- `sentLine`: "Your message was read. No answer yet" only once a model request began after it (`status: requesting`), "Making room first, then
-  your message" during `status: compacting`, which a result, a stop and an exit end too (no `status` says so).
 - The state block is not worth shrinking for speed: an idle question with no tool calls had words after 4 s (median, real chats).
 Tests: `shared/progress-update.test.ts`, `shared/interjection.test.ts`, `shared/queued-interrupt.test.ts`, `main/owed-answer.test.ts`,
 `main/transcript.test.ts`, `main/agent-interrupt.test.ts`,
 `e2e/answer-mid-work.spec.ts` (COVE_PERF_DATA, ANS_SHOTS).
+
+## A Conductor is never silent, and answers beside its turn (2026-12-25, "stuck not telling you what's happening")
+
+"do you need cloudflare account?" fell wholly inside a compaction (401k to 71k tokens, 173 s) and the chat said only "Working 89s":
+the CLI says `status: requesting` and `status: compacting` in one breath and the first won; and the window had joined a running turn,
+of which main told it nothing. The message before it, from the phone, waited 562 s: the 8 s move lived in a window nobody had open.
+- **Main owns what a turn is doing** (`shared/turn-phase.ts` `TurnPhase`, IPC `agent:phase`). The window asks once a second while it has
+  something to say (`components/WaitingLine.tsx`) and keeps no copy. `waitingLine` never returns nothing, except when the step's own row
+  says it; main silent for 3 s is said too. Compacting wins over requesting; `api_retry` is "No connection to the model".
+- **A view that opens on a running turn** asks once and takes over the turn, its open steps and since when (`joining` in EasyChat). An
+  unattached Conductor chat is "working" when main says so (`mainTurn`): only agents have a published status.
+- **The quick reply** (`main/quick-reply.ts`, words in `shared/quick-reply.ts`): the live process's own `side_question` control request
+  (whole conversation, about a second, the turn goes on). A compaction holds that back, so then, or after 8 s, a tool-less one-shot on
+  the saved conversation is asked too. Main chats only, the person's own typed words only, never with a picture or a file (not seen
+  on the side), nor behind one the agent has not looked at (`OwedAnswer.unseenBefore`); a reply takes its quote along. A message that
+  began the turn costs nothing, unless that turn makes room before it has said anything, at its start or some steps in: then only the one-shot.
+- **It answers one message, by id**: the window's id goes to main with the send (`msgId`, `origin.localId`) and comes back on the event
+  (`superagent_quick_for`). Only that message leaves the "waits for this step" row and only that one is paid in `OwedAnswer`: an order
+  sent before it keeps its row, its Answer now, its move after 8 s and its cut after 30 s (a later quick answer once cleared them all).
+- **"Got it" survives a restart**: orders told so and not begun (`promisedOf`) are in the running snapshot and named in the restart message.
+- **Only a Claude CLI on this Mac** (`localClaude`). A conversation with Codex, Antigravity, Apple's model or a remote machine is never
+  given to Claude, and nobody speaks in its name. Those also never say when they read: their line is "Sent. No answer yet" (`readUnknown`).
+- **It cannot claim anything**: the model says ANSWER, ORDER, UNSURE or NOTHING ("thanks!", nothing shown); only an answer is shown in its words, the others get fixed lines.
+- **Never twice**: the unread message is taken back (`cancel_async_message`) and sent again with a note of what was said, everything sent
+  after it too, in order (`resendWith`). Read already: the turn's own words win; only in a compaction or a step is the reply shown and
+  the turn told (`tell`), and it says `[quiet]`. A cut or an ended step meanwhile (`stepsEnded`) drops the reply. A run that
+  takes over gets the message with the same note (`forTakeover`), also when the process dies between taking back and writing. An order that began the
+  turn gets no "Got it" unless that turn began with making room.
+- With no window on the chat, main moves the shell step after 8 s (`moveForPhone`).
+Measured with a real Claude: `.superagent/slow-answers-3/` (`ask.cjs`, `ask3.cjs`, `out.txt`, `out2.txt`, `cost.py`). A side question rereads the
+whole conversation from the cache. The person's Conductors hold 239k tokens on average before a message sent mid-turn (90th percentile
+356k), so one costs about $0.05 at list price on Opus 5.6 ($0.08 at 400k), and a day about 20M cached tokens, $4.30 (58M when every
+message was asked on the side; the 140k and 11M said earlier were a test conversation's size).
+Tests: `shared/turn-phase.test.ts`, `shared/quick-reply.test.ts`, `main/quick-reply.test.ts`, `main/agent-interrupt.test.ts`, `e2e/answer-mid-work.spec.ts`.

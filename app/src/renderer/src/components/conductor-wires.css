@@ -34,6 +34,12 @@
     --ww: 1.5px;
   }
 }
+/* Read only by the tree itself: not inherited, so a new value does not restyle every card in it. */
+@property --snap-x {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
 .cd-tree.cards {
   /* Opaque (the lists' own --wire is a translucent grey, which darkens where two pieces meet). */
   --wire: color-mix(in srgb, #7f7f7f 62%, var(--bg-content));

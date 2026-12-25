@@ -30,7 +30,9 @@ export default defineConfig({
         // page of an app made here gets (its own data).
         input: {
           index: resolve('src/preload/index.ts'),
+          // login-offer: the saved-login offer above a page (main/login-hand.ts).
           pane: resolve('src/preload/pane.ts'),
+          'login-offer': resolve('src/preload/login-offer.ts'),
           'user-app': resolve('src/preload/user-app.ts')
         }
       }

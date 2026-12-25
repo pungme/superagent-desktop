@@ -10,9 +10,10 @@ import { progressUpdates } from '../shared/progress-update'
  * else (was the message taken up, or must the next run be given it again).
  */
 export class OwedAnswer {
-  /** A message the agent has not been given yet, and one it has: both at once when a second comes meanwhile. */
-  private unread = false
-  private read = false
+  /** The messages without words yet, in the order sent. `read`: the agent has it. `shows`: a picture or a file is part of it. */
+  private owing = new Map<string, { read: boolean; shows: boolean }>()
+  /** How often words of the turn paid. */
+  answers = 0
   /** The message being said, or said last. */
   private saying?: string
   /** Being said when the owed message could first be read: no answer to it. */
@@ -21,9 +22,28 @@ export class OwedAnswer {
   private paidBy?: string
 
   /** `midTurn`: it is read only once a step has come back. */
-  asked(midTurn: boolean): void {
-    this.unread = true
+  asked(midTurn: boolean, id: string, shows = false): void {
+    this.owing.set(id, { read: false, shows })
     if (!midTurn) this.readable()
+  }
+
+  /** A quick reply answered this one (shared/quick-reply.ts); the others still wait. */
+  paid(id: string): void {
+    this.owing.delete(id)
+  }
+
+  /** Whether this message still waits for words. */
+  open(id: string): boolean {
+    return this.owing.has(id)
+  }
+
+  /** A picture or a file sent before this message that the agent has not looked at. Making room, it may have none in sight. */
+  unseenBefore(id: string, makingRoom: boolean): boolean {
+    for (const [at, m] of this.owing) {
+      if (at === id) return false
+      if (m.shows && (makingRoom || !m.read)) return true
+    }
+    return false
   }
 
   /** Another run took the chat over: whatever it is given, it reads at its start. */
@@ -39,7 +59,7 @@ export class OwedAnswer {
     const parts = Array.isArray(message?.content) ? (message.content as { type?: string; text?: unknown }[]) : []
     if (e.type === 'result') {
       // A turn that ended well has said what it had to say; one that failed or was cut has not.
-      if (e.is_error !== true) this.read = false
+      if (e.is_error !== true) this.settle()
       this.readable()
       return false
     }
@@ -53,18 +73,24 @@ export class OwedAnswer {
     const words =
       progressUpdates(e).length > 0 || parts.some((p) => p.type === 'text' && typeof p.text === 'string' && !!p.text.trim())
     if (!words) return false
-    if (this.read && (id === undefined || id !== this.before)) {
-      this.read = false
+    if ([...this.owing.values()].some((m) => m.read) && (id === undefined || id !== this.before)) {
+      this.settle()
+      this.answers++
       this.paidBy = id
       return true
     }
     return id !== undefined && id === this.paidBy
   }
 
+  /** What it has read is answered. */
+  private settle(): void {
+    for (const [id, m] of this.owing) if (m.read) this.owing.delete(id)
+  }
+
   private readable(): void {
-    if (!this.unread) return
-    this.unread = false
-    this.read = true
+    const unread = [...this.owing.values()].filter((m) => !m.read)
+    if (!unread.length) return
+    for (const m of unread) m.read = true
     this.before = this.saying
   }
 }
