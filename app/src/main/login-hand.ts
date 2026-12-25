@@ -32,7 +32,7 @@ import {
   letGo,
   type Hold
 } from './login-hold'
-import { echoForms, holdsEcho, PAGE_TEXT_JS } from './login-echo'
+import { formsIn, PAGE_TEXT_JS, saysAgain, stateHolds, type PageText } from './login-echo'
 import { raiseOverlays } from './overlay-stack'
 import { setNativeRefusedRegion } from './self-guard'
 import { workspaceIdFromPane } from './util'
@@ -634,9 +634,13 @@ async function pick(c: Current, loginId: string): Promise<void> {
       isSealed(paneId)
     )
       return
+    // What of the password the page says anyway ("welcome") tells nothing afterwards.
+    const known = withPassword ? await knownBefore(wc, login.password) : []
+    // The wait was short, but an agent may have started in it.
+    if (agentActingNear(paneId) || touched() || computerActing() || isSealed(paneId)) return
     // Closed to agents before the password is in the page, not after.
     // For a user name alone too: the login may not be one this chat's project may use.
-    beginHold(paneId, wc, login, origin, withPassword)
+    beginHold(paneId, wc, login, origin, withPassword, known)
     const a = await ask(target.frame, 'logins:fill', {
       doc: target.doc,
       origin,
@@ -675,8 +679,14 @@ interface HandHold extends Hold {
   /** Looking whether the page that came after repeats the password; counts up to call an older look off. */
   look: number
   looking: Promise<void> | null
-  /** Places in the page's history that repeated it. */
-  echoes: Set<number>
+  /** Forms of the password the page said before it was filled: only a field holding one counts. */
+  known: Set<string>
+  /** Places in the history of the filled page, and of pages that repeated the password. */
+  places: Set<number>
+  /** The filled document is gone: what comes now is another page. */
+  left: boolean
+  /** The person wrote something here that is not part of signing in: never load over it. */
+  typed: boolean
   ending: boolean
   stop: () => void
 }
@@ -685,7 +695,16 @@ const LEFT_MS = Number(
   (process.env.COVE_USER_DATA && !app.isPackaged && process.env.COVE_E2E_HOLD_MS) || 120_000
 )
 /** What counts as the person at work in the page: a mouse passing over it does not. */
-const AT_WORK = ['mouseDown', 'rawKeyDown', 'keyDown', 'char', 'touchStart', 'gestureTap']
+const AT_WORK = [
+  'mouseDown',
+  'mouseWheel',
+  'gestureScrollBegin',
+  'rawKeyDown',
+  'keyDown',
+  'char',
+  'touchStart',
+  'gestureTap'
+]
 
 const sha = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex')
 const inTime = <T>(p: Promise<T>, ms: number, late: T): Promise<T> =>
@@ -712,7 +731,8 @@ function beginHold(
   wc: WebContents,
   login: LoginRecord,
   origin: string,
-  withPassword: boolean
+  withPassword: boolean,
+  known: string[]
 ): void {
   const base = basePaneOf(paneId)
   let h = holdsOf(base).find((x) => x.wc === wc && x.origin === origin && !x.ending)
@@ -729,7 +749,10 @@ function beginHold(
       touchedAt: 0,
       look: 0,
       looking: null,
-      echoes: new Set(),
+      known: new Set(),
+      places: new Set(),
+      left: false,
+      typed: false,
       ending: false,
       stop: () => {}
     }
@@ -742,13 +765,23 @@ function beginHold(
     // The top page became another document: the one that was filled is gone with its frames.
     const onMoved = (): void => {
       born = birth()
+      made.left = true
+      made.typed = false
       const n = ++made.look
       const looking = lookAfter(made, n).finally(() => {
         if (made.look === n) made.looking = null
       })
       made.looking = looking
     }
-    const onGone = (): void => void endHold(made)
+    // Chromium keeps a page's fields with its place in the history. One document can have
+    // several: its own in-page steps, and those of the frames in it.
+    const onStep = (): void => {
+      if (!made.left) made.places.add(wc.navigationHistory.getActiveIndex())
+    }
+    const onFrame = (_e: unknown, _u: string, _c: number, _s: string, main: boolean): void => {
+      if (!main) onStep()
+    }
+    const onGone = (): void => endHold(made)
     // The browser's own "cannot be reached" page is another document too, but not a did-navigate.
     const onFailed = (_e: unknown, code: number, _d: string, _u: string, main: boolean): void => {
       if (!main || code === -3) return
@@ -767,13 +800,15 @@ function beginHold(
       wc.removeListener('input-event', onInput)
       wc.removeListener('did-navigate', onMoved)
       wc.removeListener('did-fail-load', onFailed)
-      wc.removeListener('render-process-gone', onGone)
+      wc.removeListener('did-navigate-in-page', onStep)
+      wc.removeListener('did-frame-navigate', onFrame)
       wc.removeListener('destroyed', onGone)
     }
     wc.on('input-event', onInput)
     wc.on('did-navigate', onMoved)
     wc.on('did-fail-load', onFailed)
-    wc.on('render-process-gone', onGone)
+    wc.on('did-navigate-in-page', onStep)
+    wc.on('did-frame-navigate', onFrame)
     wc.once('destroyed', onGone)
     h = made
     holdPage(base, h)
@@ -781,7 +816,10 @@ function beginHold(
   // A look still under way judged a page without this password in it.
   h.look++
   h.looking = null
+  h.left = false
+  h.places.add(wc.navigationHistory.getActiveIndex())
   h.touchedAt = Date.now()
+  for (const f of known) h.known.add(f)
   h.hashes.add(sha(login.username))
   if (withPassword) {
     h.given.set(login.id, { ...login })
@@ -789,27 +827,41 @@ function beginHold(
   }
 }
 
-/** Some frame of the page has the password in it, plain, encoded or backwards. Not answering counts. */
-async function repeats(h: HandHold): Promise<boolean> {
-  const forms = [...h.given.values()].flatMap((l) => echoForms(l.password))
-  if (!forms.length || h.wc.isDestroyed()) return false
-  const found = await Promise.all(
-    h.wc.mainFrame.framesInSubtree.map(async (f) => {
-      const text = await inTime<unknown>(
+/** What each frame says now; null for one that does not answer. */
+async function pageTexts(wc: WebContents, ms: number): Promise<(PageText | null)[]> {
+  if (wc.isDestroyed()) return []
+  const all = await Promise.all(
+    wc.mainFrame.framesInSubtree.map(async (f) => {
+      const said = await inTime<unknown>(
         (async () => f.executeJavaScript(PAGE_TEXT_JS))(),
-        3000,
+        ms,
         null
       )
-      if (typeof text === 'string') return holdsEcho(text, forms)
-      return !h.wc.isDestroyed() && !f.isDestroyed() && !f.detached
+      if (said) return said as PageText
+      return wc.isDestroyed() || f.isDestroyed() || f.detached ? undefined : null
     })
   )
-  return found.includes(true)
+  return all.filter((t) => t !== undefined)
+}
+
+async function knownBefore(wc: WebContents, password: string): Promise<string[]> {
+  const texts = await pageTexts(wc, 1000)
+  return texts.flatMap((t) => (t ? formsIn(t.text, password) : []))
+}
+
+/** Some frame of the page says the password: plain, encoded or backwards. Not answering counts. */
+async function repeats(h: HandHold): Promise<boolean> {
+  if (!h.given.size) return false
+  const texts = await pageTexts(h.wc, 3000)
+  return texts.some(
+    (t) => !t || [...h.given.values()].some((l) => saysAgain(t, l.password, h.known))
+  )
 }
 
 /** The next page: let go once it has loaded and does not repeat the password; else it is held as well. */
 async function lookAfter(h: HandHold, n: number): Promise<void> {
   const { wc } = h
+  // A newer page (also the filled one, gone back to) calls this off, up to the very end.
   const stale = (): boolean => h.look !== n || h.ending || wc.isDestroyed()
   for (const until = Date.now() + 15_000; !stale() && Date.now() < until;) {
     await wait(100)
@@ -818,48 +870,56 @@ async function lookAfter(h: HandHold, n: number): Promise<void> {
   if (stale()) return
   const bad = await repeats(h)
   if (stale()) return
-  if (bad) return void h.echoes.add(wc.navigationHistory.getActiveIndex())
-  await endHold(h)
+  if (bad) return void h.places.add(wc.navigationHistory.getActiveIndex())
+  await wait(150)
+  await inTime(sweep(h), 3000, undefined)
+  // Refused while the browser is on its way to one of them: wait where that goes.
+  while (!stale() && !forgetPlaces(h)) await wait(200)
+  if (!stale()) endHold(h)
 }
 
-async function endHold(h: HandHold): Promise<void> {
+/**
+ * Take the filled page out of the history: going back to it would put the name, and a password
+ * that was shown ("Show password" makes it a text field), into its fields again. False: not now.
+ */
+function forgetPlaces(h: HandHold): boolean {
+  const past = h.wc.navigationHistory
+  // Wherever else the browser kept the password with a page.
+  past.getAllEntries().forEach((e, i) => {
+    if ([...h.given.values()].some((l) => stateHolds(e.pageState, l.password))) h.places.add(i)
+  })
+  for (const i of [...h.places].sort((a, b) => b - a)) {
+    // The page on screen now took that place over: it has been looked at.
+    if (i < past.length() && i !== past.getActiveIndex() && !past.removeEntryAtIndex(i))
+      return false
+    h.places.delete(i)
+  }
+  return true
+}
+
+/** At once: nothing may come between the last look and letting go. */
+function endHold(h: HandHold): void {
   if (h.ending) return
   h.ending = true
   h.stop()
-  try {
-    if (h.given.size) {
-      if (!h.wc.isDestroyed()) {
-        await wait(150)
-        await inTime(sweep(h), 3000, undefined)
-      }
-      if (!h.wc.isDestroyed()) {
-        // Going back must not bring a page up again that repeated it.
-        const past = h.wc.navigationHistory
-        for (const i of [...h.echoes].sort((a, b) => b - a))
-          if (i !== past.getActiveIndex()) past.removeEntryAtIndex(i)
-      }
-      const origins = [...new Set([...h.given.values()].flatMap((l) => l.origins))]
-      const cache = (): void =>
-        void h.session.clearData({ dataTypes: ['cache'], origins }).catch(() => {})
-      cache()
-      setTimeout(cache, 4000).unref?.()
-      for (const login of h.given.values())
-        deps?.checkDisk(
-          {
-            storageRoots: () => (h.session.storagePath ? [h.session.storagePath] : []),
-            flushStorage: async () => h.session.flushStorageData()
-          },
-          login,
-          h.origin,
-          h.paneId
-        )
-    }
-  } catch {
-    // the page went away meanwhile
-  } finally {
-    dropRecordedSince(h.base, h.since)
-    letGo(h.base, h)
-  }
+  dropRecordedSince(h.base, h.since)
+  letGo(h.base, h)
+  if (!h.given.size) return
+  const origins = [...new Set([...h.given.values()].flatMap((l) => l.origins))]
+  const cache = (): void =>
+    void h.session.clearData({ dataTypes: ['cache'], origins }).catch(() => {})
+  cache()
+  setTimeout(cache, 4000).unref?.()
+  for (const login of h.given.values())
+    deps?.checkDisk(
+      {
+        storageRoots: () => (h.session.storagePath ? [h.session.storagePath] : []),
+        flushStorage: async () => h.session.flushStorageData()
+      },
+      login,
+      h.origin,
+      h.paneId
+    )
 }
 
 /** An agent wants this chat's browser: each page the person left alone is emptied, loaded fresh, let go. */
@@ -887,7 +947,8 @@ async function settleOne(h: HandHold): Promise<void> {
   const tabs = chatTabs(h.base)
   const closed = tabs.length > 0 && !tabs.some((t) => t.id === h.paneId)
   if (!held() || filling.has(h.paneId)) return
-  if (!closed && Date.now() - h.touchedAt < LEFT_MS) return
+  // Never over something the person wrote here: they go on themselves first.
+  if (!closed && (h.typed || Date.now() - h.touchedAt < LEFT_MS)) return
   if (!h.wc.isDestroyed())
     for (const frame of h.wc.mainFrame.framesInSubtree)
       if (frame.origin === h.origin)
@@ -897,7 +958,7 @@ async function settleOne(h: HandHold): Promise<void> {
   // It would not leave (nothing came, or nobody answered), or says the password again: an empty page.
   if (held() && !h.wc.isDestroyed() && (await loadFresh(h.paneId, h.wc, 'about:blank')))
     await looked()
-  // A page that hangs even then goes with its process ('render-process-gone' ends the hold).
+  // A page that hangs even then goes with its process; the app loads it again, and that is looked at.
   if (held() && !h.wc.isDestroyed()) h.wc.forcefullyCrashRenderer()
 }
 
@@ -922,6 +983,10 @@ export function registerLoginHand(d: Deps): void {
   ipcMain.on('logins:answer', (e, a: Answer) => {
     const w = typeof a?.id === 'string' ? waiting.get(a.id) : undefined
     if (w && e.senderFrame === w.frame) w.done(a)
+  })
+  ipcMain.on('logins:typed', (e) => {
+    for (const all of heldPages.values())
+      for (const h of all as Set<HandHold>) if (h.wc === e.sender) h.typed = true
   })
   ipcMain.on('login-offer:do', onDo)
   ipcMain.on('login-offer:ready', (e) => {

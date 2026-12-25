@@ -52,9 +52,17 @@ Superagent fills the page itself and answers only "Signed in" or why not.
     chat is, every `computer_*` tool is. Storage keys holding the password are removed meanwhile. It ends
     when the top page became another document that has loaded and does not say the password back
     (`main/login-echo.ts`: plain, URL-encoded, JSON, base64, hex, HTML-escaped, each reversed, in every
-    frame's text, attributes and fields); a page that did is also taken out of the history. Left alone for
-    2 min (keys and presses count, mouse moves do not), or its tab closed, the page is emptied and loaded
-    fresh when an agent asks; if nothing comes (204, a download) or it says the password again: about:blank.
+    frame's text, attributes and fields; a plain word, or what the page said before the fill, only as the
+    value of a field). Left alone for 2 min (keys, presses and the wheel count, mouse moves do not), or its
+    tab closed, the page is emptied and loaded fresh when an agent asks; if nothing comes (204, a download) or it says the password again: about:blank.
+    A page the person has written in (outside its sign-in fields) is never loaded over: it stays held
+    until they go on.
+  - **Going back**: Chromium keeps a page's field values with its place in the history, a password too once
+    "Show password" made it a text field, and puts them back on `history.back()`. So before the hold ends
+    the filled page's places (every in-page and frame step) leave the history, with any other entry whose
+    page state has the password; last, in one go with letting go. Second layer: the filled field gets
+    `autocomplete="off"`. The person's Back therefore skips the sign-in page.
+  - While a pop-up opened by the page is open, Electron starts no preload in the page's frames: no offer there.
   - What the hold cannot see: a site that shows the password later than its first loaded page (added by a
     script afterwards, on a later page, in an answer to a request the agent makes), or changed some other
     way. Tools' text still goes through `scrubForAgent` (plain and encoded forms, not reversed).

@@ -66,7 +66,7 @@ const words = (el: HTMLInputElement): string =>
   [el.name, el.id, el.placeholder, el.getAttribute('aria-label'), ac(el)].join(' ').toLowerCase()
 const isPay = (el: HTMLInputElement): boolean =>
   /(^|\s)cc-/.test(ac(el)) || /card.?num|cvc|cvv|iban/.test(words(el))
-const isCode = (el: HTMLInputElement): boolean =>
+export const isCode = (el: HTMLInputElement): boolean =>
   ac(el).includes('one-time-code') ||
   /(^|[^a-z])(otp|totp|2fa|mfa|one.?time)([^a-z]|$)/.test(words(el))
 
