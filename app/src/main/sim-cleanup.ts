@@ -436,6 +436,9 @@ export async function makeRoomForBoot(udid: string, chatId?: string): Promise<st
     for (;;) {
       last = await roomOnce(udid, chatId)
       if (!last.over) break
+      // Room to spare: the wait only put off a boot that came anyway. Of 182 in four days 17 ended early, and
+      // 256 agents lost the device they were waiting to start (2026-12-25).
+      if (loadSample().busy !== true && !shortForWarm(macMemory())) break
       // Past the cap: wait like an iOS build does (the gate's view lists it), re-checking as other
       // agents' simulators go idle; after maxWaitMs it boots anyway.
       if (Date.now() - started >= LOAD_POLICY.maxWaitMs || process.env.VITEST) break

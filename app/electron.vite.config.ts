@@ -13,6 +13,7 @@ export default defineConfig({
           index: resolve('src/main/boot.ts'),
           app: resolve('src/main/index.ts'),
           'transcript-worker': resolve('src/main/transcript-worker.ts'),
+          'store-read-worker': resolve('src/main/store-read-worker.ts'),
           'git-read-worker': resolve('src/main/git-read-worker.ts'),
           'sim-input-worker': resolve('src/main/sim-input-worker.ts')
         },

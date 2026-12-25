@@ -1374,7 +1374,7 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         if (!p.success) return fail('bad-params', p.error.message)
         return {
           ok: true,
-          result: searchChats(p.data.query, p.data.limit ?? 30).filter(
+          result: (await searchChats(p.data.query, p.data.limit ?? 30)).filter(
             (h) => h.workspaceId !== DESKTOP_WORKSPACE_ID
           )
         }

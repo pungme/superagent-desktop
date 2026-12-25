@@ -114,7 +114,7 @@ beforeEach(() => {
   writeFileSync(join(project, 'notes.md'), 'the project’s own notes\n')
 })
 afterEach(() => {
-  rmSync(tmp, { recursive: true, force: true })
+  rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   for (const k of Object.keys(env)) {
     if (saved[k] === undefined) delete process.env[k]
     else process.env[k] = saved[k]

@@ -153,3 +153,13 @@
 - **The opened agent's chat is moved by hand during the slide** (`SessionInspector.tsx` `useDock`): the store hears only
   the end. The half-second check compares with where the desk is drawn too, not only with the store: with no frames
   during the slide (window behind another app) it stayed 28 px beside its card. Test `e2e/dock-frames-stop.spec.ts`.
+- **Reads that go through every conversation run in a thread** (2026-12-25, win hunt). Statistics (`getDashboard`),
+  storage by project, the chat search and `chatsMentioning` live in `main/store-reads.ts` and are asked through
+  `store-reader.ts` (`readStore`): a worker with a read-only connection, let go after a minute, the same read in
+  main when it dies or was never built. They held main for 1.1 to 1.9 s (search 0.2 s), now 3 to 111 ms. A new read
+  over all of `chat_events` or `chat_data` goes into `READS` there. `e2e/store-reads-real.spec.ts` (COVE_PERF_DATA,
+  READS_OUT, COVE_APP_OUT) measures how long main stands still.
+- **A background build's slot ends with the build** (`shared/bg-ends.ts`, `heavy-gate.ts` `taskEnded`): it was kept until
+  the agent's turn ended or its 20 minute lease ran out, 15 minutes on average, with others waiting.
+- **Kept message pictures are tidied once per 400** (`companion/attachments.ts` PRUNE_SLACK): at its cap the folder's
+  4,000 files were looked up for every picture an agent saw.

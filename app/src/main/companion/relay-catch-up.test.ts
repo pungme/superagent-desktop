@@ -199,9 +199,9 @@ async function again(): Promise<void> {
   say({ t: 'hello', v: 1, device: 'iphone', token: 't', app: 'ios/1', caps: [] })
   await vi.waitFor(() => expect(phone.got.some((f) => f.t === 'welcome')).toBe(true))
 }
-const textOf = (chatId: string, from = 0): string =>
+const textOf = (chatId: string, from = 0, to?: number): string =>
   phone.got
-    .slice(from)
+    .slice(from, to)
     .flatMap((f) => (f.t === 'delta' && f.chatId === chatId ? [f.text] : []))
     .join('')
 
@@ -219,7 +219,6 @@ it('a catch-up completes while text streams, here and in another chat, and no le
       }
   }, 50) // 120 pieces a second
   await new Promise((r) => setTimeout(r, 500))
-  const before = textOf('c')
   say({ t: 'subscribe', chatId: 'c', afterSeq: 0 })
   await vi.waitFor(() => expect(phone.got.some((f) => f.t === 'draft')).toBe(true), {
     timeout: 9000,
@@ -234,9 +233,11 @@ it('a catch-up completes while text streams, here and in another chat, and no le
   expect(phone.got.filter((f) => f.t === 'event')).toHaveLength(400)
   expect(lost).toBe(0)
   expect(textOf('other')).toBe(said.other)
-  // The caught-up chat's text came after its older messages, which would have wiped it.
+  // The caught-up chat's text came after its older messages, which would have wiped it. What was on its
+  // way while the phone asked came before the first of them: counted up to there, not up to the asking.
+  const first = phone.got.findIndex((f) => f.t === 'event')
   const last = phone.got.findLastIndex((f) => f.t === 'event')
-  expect(before + textOf('c', last)).toBe(said.c)
+  expect(textOf('c', 0, first) + textOf('c', last)).toBe(said.c)
 }, 20_000)
 
 it('text goes out before the event that follows it, and the first of it at once', async () => {

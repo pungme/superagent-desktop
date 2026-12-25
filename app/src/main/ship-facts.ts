@@ -242,6 +242,11 @@ export function refreshShip(
     .finally(() => running.delete(chatId))
 }
 
+/** Tests: how many agents are being read right now. */
+export function shipsBeingRead(): number {
+  return running.size
+}
+
 /** Tests. */
 export function resetShipCache(): void {
   cache.clear()

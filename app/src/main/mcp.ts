@@ -33,6 +33,7 @@ import {
   isMirroring,
   keepSimulatorHidden,
   sendSimInput,
+  touchSimulator,
   simulatorScreenPoint,
   noteSimulatorOpen,
   chatHoldingSimulator,
@@ -48,7 +49,7 @@ import {
 import { withoutStealingFocus } from './browser'
 import { waitForPersonToPause } from './keyboard-owner'
 import { shutDownAllSimulators, deleteSimulatorsWithConsent, makeRoomForBoot } from './sim-cleanup'
-import { waitForSimulator } from './sim-handoff'
+import { reservationOver, reserveSimulator, simulatorWentOn, waitForSimulator } from './sim-handoff'
 import { starting } from './sim-gate'
 import { deviceWord } from '../shared/sim-handoff'
 import { recordFileHandover } from './companion/log'
@@ -426,8 +427,13 @@ function buildServer(
    */
   const ownSim = async (
     like?: string,
-    family?: 'iphone' | 'ipad'
+    family?: 'iphone' | 'ipad',
+    /** Only looking: a device someone holds is an answer, not a wait. */
+    wait = true
   ): Promise<{ udid: string; note?: string } | { error: string }> => {
+    touchSimulator(CHAT_ID)
+    const lost = await simulatorWentOn(CHAT_ID)
+    if (lost && !like) return { error: lost }
     const mine = simulatorsByChat().get(CHAT_ID ?? '')
     if (mine && !like && !chatAheadOnSimulator(mine, CHAT_ID)) return { udid: mine }
     // Outside a conversation there is no one to tell apart: what the pane shows.
@@ -445,6 +451,10 @@ function buildServer(
     // The pool's device of that kind is held: take it over from a holder that runs nothing, or wait in a
     // visible queue for one that works or runs a test (shared/sim-handoff.ts). Never a bare "occupied".
     let handoffNote = ''
+    if (!wait && choice && 'busy' in choice)
+      return {
+        error: `None is yours yet: the ${deviceWord(choice.busy.name)} simulator is in use. sim_boot with a UDID puts you in line for it.`
+      }
     for (let tries = 0; choice && 'busy' in choice && tries < 3; tries++) {
       const r = await waitForSimulator(CHAT_ID, choice.busy)
       if (!r.took) return { error: r.text }
@@ -485,15 +495,19 @@ function buildServer(
       name = choice.use.name
     }
     if (!('use' in choice) || choice.use.state !== 'Booted') {
-      // At most two booted across all agents: this waits for room like an iOS build does.
-      await makeRoomForBoot(udid, CHAT_ID ?? undefined)
-      // Switched off, it was free to take while this agent waited for room.
-      if (chatAheadOnSimulator(udid, CHAT_ID)) return { error: TOOK_MEANWHILE }
+      // Its own from here on: switched off, it was free to take while this agent waited for room.
+      if (!reserveSimulator(CHAT_ID, udid) || chatAheadOnSimulator(udid, CHAT_ID))
+        return { error: TOOK_MEANWHILE }
+      try {
+        // At most one booted across all agents: on a busy Mac this waits for room like an iOS build does.
+        await makeRoomForBoot(udid, CHAT_ID ?? undefined)
+        await starting(udid, () => simctl(['boot', udid])).catch((e) => {
+          if (!String(e).includes('current state: Booted')) throw e
+        })
+      } finally {
+        reservationOver(CHAT_ID, udid)
+      }
     }
-    if (!('use' in choice) || choice.use.state !== 'Booted')
-      await starting(udid, () => simctl(['boot', udid])).catch((e) => {
-        if (!String(e).includes('current state: Booted')) throw e
-      })
     const other = choice.insteadOf
     const holder = other ? chatHoldingSimulator(other.udid, CHAT_ID) : null
     broadcastToWindows('app:open-simulator', {
@@ -527,12 +541,14 @@ function buildServer(
     async () => {
       // Listing is what an agent does before it builds, so this is where the
       // conversation gets a device of its own, before a UDID is chosen.
-      const own = await ownSim().catch(() => null)
+      // It never waits for one: until 2026-12-25 a list took two minutes when all were in use.
+      const own = await ownSim(undefined, undefined, false).catch(() => null)
       const out = await simctl(['list', 'devices', 'available', '--json'])
       const data = JSON.parse(out) as {
         devices: Record<string, { name: string; udid: string; state: string }[]>
       }
-      const lines: string[] = own && 'note' in own && own.note ? [own.note, ''] : []
+      const said = own && ('error' in own ? own.error : own.note)
+      const lines: string[] = said ? [said, ''] : []
       for (const [runtime, devs] of Object.entries(data.devices)) {
         for (const d of devs) {
           // Who has this device matters now that each conversation can hold its
@@ -557,7 +573,7 @@ function buildServer(
       } else {
         lines.push(
           '',
-          'This conversation has not chosen a simulator. Any sim_* tool gives it one of its own: a booted device nobody else is using, or, when the booted one is in use by another conversation, a second device of the same model. sim_boot with a UDID picks a particular one.'
+          'This conversation has not chosen a simulator. sim_boot with a UDID gives it that one; when another conversation is using it, you are put in line and get a message when it is yours.'
         )
       }
       return { content: [{ type: 'text', text: lines.join('\n') || 'No simulators available.' }] }
@@ -608,26 +624,31 @@ function buildServer(
     'sim_boot',
     {
       description:
-        "Boot an iOS Simulator by UDID (from sim_list_devices) and show it in Superagent's own simulator pane, where the user is watching. Do NOT open Apple's Simulator app for this — the pane is the point. A device another agent holds goes to this one at once when that agent runs nothing; when it works or runs a test this call waits in a queue (never takes it) and the reply says who holds it. Pass share: true only when the user wants both conversations on the very same device.",
+        "Boot an iOS Simulator by UDID (from sim_list_devices) and show it in Superagent's own simulator pane, where the user is watching. Do NOT open Apple's Simulator app for this — the pane is the point. A device another agent holds goes to this one at once when that agent runs nothing; when it works or runs a test this call waits (never takes it); if that is not enough you keep your place in line and get a message when it is yours, so never call it again just to wait. Pass share: true only when the user wants both conversations on the very same device.",
       inputSchema: { udid: z.string(), share: z.boolean().optional() }
     },
     async ({ udid: asked, share }) => {
       let udid = asked
       let swapped = ''
       if (share) allowSharedSimulator(CHAT_ID)
-      else if (chatHoldingSimulator(asked, CHAT_ID)) {
+      else if (chatHoldingSimulator(asked, CHAT_ID) || !reserveSimulator(CHAT_ID, asked)) {
         const own = await ownSim(asked)
         if ('error' in own) return { isError: true, content: [{ type: 'text', text: own.error }] }
         udid = own.udid
         swapped = own.note ?? ''
       }
-      // At most two booted (sim-idle.ts): an idle agent's simulator makes room first.
-      const crowded = await makeRoomForBoot(udid, CHAT_ID ?? undefined)
-      if (!share && chatAheadOnSimulator(udid, CHAT_ID))
+      if (!share && (!reserveSimulator(CHAT_ID, udid) || chatAheadOnSimulator(udid, CHAT_ID)))
         return { isError: true, content: [{ type: 'text', text: TOOK_MEANWHILE }] }
-      await starting(udid, () => simctl(['boot', udid])).catch((e) => {
-        if (!String(e).includes('current state: Booted')) throw e
-      })
+      let crowded = ''
+      try {
+        // One booted at a time (sim-idle.ts): an idle agent's simulator makes room first.
+        crowded = await makeRoomForBoot(udid, CHAT_ID ?? undefined)
+        await starting(udid, () => simctl(['boot', udid])).catch((e) => {
+          if (!String(e).includes('current state: Booted')) throw e
+        })
+      } finally {
+        if (!share) reservationOver(CHAT_ID, udid)
+      }
       // Deliberately NOT `open -a Simulator`: that put a second, separate
       // window on screen showing a different device from the one in the pane,
       // which is where the user is actually looking.
