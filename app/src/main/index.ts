@@ -146,6 +146,7 @@ import {
 import { noteUserMessage } from './browser-ask'
 import { registerLoops, restoreLoopsAfterUpdate, saveLoopsForUpdate } from './loops'
 import { allowQuit, flushAllTranscripts } from './transcripts'
+import { startGitReads } from './git-read'
 import { killAllOneShots } from './kill-tree'
 import {
   startCompanionLog,
@@ -540,6 +541,9 @@ function createWindow(): BrowserWindow {
 function saidInChat(chatId: string, role: 'user' | 'assistant', text: string): void {
   appendChatEvent(chatId, role, { kind: role, text })
 }
+
+// Reads of git start in a worker, not on this thread (git-read.ts).
+startGitReads(join(__dirname, 'git-read-worker.js'))
 
 app.whenReady().then(async () => {
   handlePdfScheme()

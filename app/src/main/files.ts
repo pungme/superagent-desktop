@@ -9,6 +9,7 @@ import { pdfViewUrl } from './pdf-scheme'
 const PDF_VIEW_MAX_BYTES = 250 * 1024 * 1024
 import type { WirePdfInfo } from '../shared/companion-protocol'
 import { execFile, execFileSync } from 'child_process'
+import { execGit } from './git-read'
 import {
   readdirSync,
   lstatSync,
@@ -888,7 +889,7 @@ export function removeWorktree(
 
 export function listWorktrees(projectPath: string): Promise<WorktreeRow[]> {
   return new Promise((resolve) => {
-    execFile(
+    execGit(
       'git',
       ['worktree', 'list', '--porcelain'],
       { cwd: projectPath, maxBuffer: 4 * 1024 * 1024 },
@@ -948,7 +949,7 @@ export async function cleanableWorktrees(projectPath: string): Promise<string[]>
 /** One git command, never throwing: the exit code and everything it printed. */
 function git(args: string[], cwd: string): Promise<{ code: number; out: string }> {
   return new Promise((resolve) =>
-    execFile('git', args, { cwd, maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) =>
+    execGit('git', args, { cwd, maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) =>
       resolve({
         code: err ? ((err as { code?: number }).code ?? 1) : 0,
         out: (stdout || '') + (stderr || '')
