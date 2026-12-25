@@ -28,7 +28,6 @@ vi.mock('electron', () => ({
   systemPreferences: {},
   shell: {}
 }))
-vi.mock('./browser', () => ({ agentIsDriving: () => false }))
 vi.mock('./sim-view', () => ({
   registerSimViewIpc: () => undefined,
   detachAllSimViews: () => undefined,
@@ -50,7 +49,12 @@ vi.mock('child_process', async (original) => ({
     if (cmd === 'osascript') scripts.push(args.join('\n'))
     if (cmd === 'xcrun' && args.includes('list'))
       done(null, { stdout: JSON.stringify(DEVICES), stderr: '' })
-    else if (cmd === 'osascript' || cmd === 'open' || args.includes('boot') || args.includes('shutdown'))
+    else if (
+      cmd === 'osascript' ||
+      cmd === 'open' ||
+      args.includes('boot') ||
+      args.includes('shutdown')
+    )
       done(null, { stdout: '', stderr: '' })
     else done(new Error('not in this test'))
   }

@@ -41,17 +41,14 @@ function cornerShareOfWidth(width: number, height: number): number {
 }
 
 /**
- * An iOS Simulator inside the app, beside the chat. Two ways to get it there:
+ * An iOS Simulator inside the app, beside the chat: the device's screen
+ * embedded as a native layer (main/sim-view.ts), or streamed into the pane where
+ * that cannot load. The stream prefers native/simfb, which reads the framebuffer
+ * straight out of CoreSimulator (~20fps while anything is moving, no
+ * permissions), and falls back to simctl screenshots (~2fps).
  *
- *   mirror  the device streamed into the pane. Main prefers native/simfb, which
- *           reads the framebuffer straight out of CoreSimulator (~20fps while
- *           anything is moving, no permissions), and falls back to simctl
- *           screenshots (~2fps) if that helper isn't available.
- *   attach  Apple's window parked on top of the pane. Native speed and real
- *           touch, but it floats above the app rather than living inside it.
- *
- * Gestures go through baguette in every mode, and force an immediate grab in
- * mirror mode so the picture answers a touch straight away. Every iOS version
+ * Gestures go through baguette, and force an immediate grab while streaming so
+ * the picture answers a touch straight away. Every iOS version
  * accepts them — see the note on `tappable`.
  */
 export function SimulatorPane({

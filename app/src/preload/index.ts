@@ -1006,12 +1006,6 @@ export interface CoveApi {
   ) => () => void
   /** The device stopped answering (shut down, or wedged). */
   onSimGone: (udid: string, cb: () => void) => () => void
-  /** Attach mode: park Apple's real Simulator window over the pane. */
-  simAttachReady: () => Promise<{ trusted: boolean }>
-  simAttachRequest: () => Promise<{ trusted: boolean }>
-  simAttachSettings: () => Promise<boolean>
-  /** Leaving attach for good: unpin the window so it stops floating on top. */
-  simAttachRelease: () => Promise<boolean>
   /** The user asked for Apple's Simulator window — open it and stop hiding it. */
   simOpenApp: (udid: string) => Promise<boolean>
   /** Which way the device is actually turned (worked out from its screen). */
@@ -1023,18 +1017,6 @@ export interface CoveApi {
     udid: string,
     angle: number
   ) => Promise<{ ok: boolean; error?: string; lit?: string | null }>
-  simAttach: (
-    udid: string,
-    rect: { x: number; y: number; width: number; height: number }
-  ) => Promise<{ ok: boolean; error?: string }>
-  simAttachMove: (rect: {
-    x: number
-    y: number
-    width: number
-    height: number
-  }) => Promise<{ ok: boolean; error?: string }>
-  simAttachHide: () => Promise<boolean>
-  simAttachShow: () => Promise<boolean>
   /**
    * Interrupt even mid-tool-call (signal, not stdin). Resolves when it's stopped.
    * `takingOver`: the work goes on with a new message (`message`, when there is one): what was sent
@@ -2590,18 +2572,10 @@ const cove: CoveApi = {
   onSimFrame: (udid, cb) =>
     subscribe(`sim:frame:${udid}`, (f) => cb(f as { url: string; width: number; height: number })),
   onSimGone: (udid, cb) => subscribe(`sim:gone:${udid}`, () => cb()),
-  simAttachReady: () => ipcRenderer.invoke('sim:attach-ready'),
-  simAttachRequest: () => ipcRenderer.invoke('sim:attach-request'),
-  simAttachSettings: () => ipcRenderer.invoke('sim:attach-settings'),
-  simAttachRelease: () => ipcRenderer.invoke('sim:attach-release'),
   simOpenApp: (udid) => ipcRenderer.invoke('sim:open-app', udid),
   simOrientation: (udid) => ipcRenderer.invoke('sim:orientation', udid),
   simScreens: (udid) => ipcRenderer.invoke('sim:screens', udid),
   simFold: (udid, angle) => ipcRenderer.invoke('sim:fold', udid, angle),
-  simAttach: (udid, rect) => ipcRenderer.invoke('sim:attach', udid, rect),
-  simAttachMove: (rect) => ipcRenderer.invoke('sim:attach-move', rect),
-  simAttachHide: () => ipcRenderer.invoke('sim:attach-hide'),
-  simAttachShow: () => ipcRenderer.invoke('sim:attach-show'),
   agentHardInterrupt: (id, takingOver, message, about) =>
     ipcRenderer.invoke('agent:hard-interrupt', id, takingOver, message, about),
   agentEndStep: (id, about) => ipcRenderer.invoke('agent:end-step', id, about),

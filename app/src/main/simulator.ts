@@ -10,8 +10,7 @@ import { assignFromPool, madeByAgents, slotOf } from '../shared/sim-pool'
 import { createdSims, stockNames } from './sim-created'
 import { detachAllSimViews, isViewing, registerSimViewIpc } from './sim-view'
 import { registerSimDeviceMenu, stopAllRecordings } from './sim-device-menu'
-import { agentIsDriving } from './browser'
-import { app, ipcMain, BrowserWindow, nativeImage, systemPreferences, shell } from 'electron'
+import { app, ipcMain, BrowserWindow, nativeImage } from 'electron'
 import { execFile, spawn, ChildProcessWithoutNullStreams, ChildProcessByStdio } from 'child_process'
 import type { Readable } from 'stream'
 import { promisify } from 'util'
@@ -87,14 +86,6 @@ interface Stream {
 }
 
 const streams = new Map<string, Stream>()
-/**
- * "Stay On Top" is a toggle we can set but not read, so it is clicked at most
- * once per attach — and, crucially, clicked back off when we let the window go.
- * Leaving it set meant every Simulator window floated over everything for the
- * rest of the session, long after the user had returned to the in-app mirror.
- */
-let pinnedOnce = false
-
 /**
  * Whether Apple's Simulator window is allowed on screen.
  *
@@ -213,59 +204,6 @@ export function keepSimulatorHidden(udid?: string): void {
   }
 }
 
-/** Which app is in front — the answer decides whether hiding would be rude. */
-async function frontmostApp(): Promise<string> {
-  try {
-    const { stdout } = await run(
-      'osascript',
-      [
-        '-e',
-        'tell application "System Events" to get name of first process whose frontmost is true'
-      ],
-      { timeout: 4000 }
-    )
-    return stdout.trim()
-  } catch {
-    return ''
-  }
-}
-
-/**
- * Put "Stay On Top" back the way we found it.
- *
- * macOS only enables an app's menus while it is frontmost, so the click cannot
- * land from the background — the item reads `enabled:false` and nothing
- * happens. Simulator therefore has to come forward for a moment, and
- * Superagent takes the focus straight back.
- */
-async function unpinSimulator(): Promise<void> {
-  if (!pinnedOnce) return
-  pinnedOnce = false
-  await osascript([
-    '-e',
-    `tell application "Simulator" to activate
-     delay 0.35
-     tell application "System Events" to tell process "Simulator"
-       try
-         set mi to menu item "Stay On Top" of menu 1 of menu bar item "Window" of menu bar 1
-         set mark to value of attribute "AXMenuItemMarkChar" of mi
-         if mark is not missing value and mark is not "" then click mi
-       end try
-     end tell`
-  ]).catch(() => {})
-  // You clicked a button in Superagent, so Superagent is where you should still
-  // be — bringing Simulator forward was our doing, not yours.
-  //
-  // Unless nobody clicked anything. When an agent drives this, the person is in
-  // some other app entirely and has no idea Superagent is involved, so showing
-  // the window is the app jumping in front of them — the thing the focus guard
-  // exists to prevent, done by the app to itself, where the activation policy
-  // cannot intervene.
-  if (agentIsDriving()) return
-  const win = BrowserWindow.getAllWindows()[0]
-  if (win && !win.isDestroyed()) win.show()
-}
-
 /**
  * A long-lived `baguette input` per device. Spawning a process per gesture cost
  * 200-400ms before anything reached the device, which is most of why tapping
@@ -356,9 +294,6 @@ export function stopAllSimInput(): void {
   stopAllHid()
   stopAllRecordings()
   detachAllSimViews()
-  // Never leave Apple's Simulator pinned above every other window once we are
-  // gone — we set that, so we take it back.
-  void unpinSimulator()
 }
 
 function sendGesture(
@@ -1496,62 +1431,6 @@ function nudge(udid: string): void {
 }
 
 /**
- * "Attach" mode: instead of mirroring frames, put Apple's own Simulator window
- * exactly over the pane. Nothing is streamed, so it runs at native speed with
- * real touch and keyboard — the honest answer to "can't we just put the
- * simulator in there?".
- *
- * macOS has no supported way to reparent another application's window into
- * ours, so this is the closest legitimate thing: move and size the real window
- * to the pane's rectangle and keep it there. It needs Accessibility permission
- * (the same grant window managers ask for), and the window floats above ours
- * rather than being clipped by it — so the pane hides it when it scrolls away
- * or the app goes to the back.
- */
-async function osa(script: string): Promise<string> {
-  const { stdout } = await osascript(['-e', script])
-  return stdout.trim()
-}
-
-async function moveSimulatorWindow(rect: {
-  x: number
-  y: number
-  width: number
-  height: number
-}): Promise<{ ok: boolean; error?: string }> {
-  // Three steps, not one script: the window keeps the device's aspect ratio, so
-  // asking for a box gives back a different one, and reading that back inside
-  // the same script returns the size we asked for rather than the size it took
-  // (measured — the device then sat hard against the left edge instead of
-  // centred). Set, read, then place using what it actually became.
-  const win = 'tell application "System Events" to tell process "Simulator" to'
-  try {
-    const exists = await osa(
-      'tell application "System Events" to if exists process "Simulator" then return "y"'
-    )
-    if (exists !== 'y') return { ok: false, error: 'no-process' }
-    await osa(
-      `${win} set size of window 1 to {${Math.round(rect.width)}, ${Math.round(rect.height)}}`
-    )
-    // The resize settles a beat after the call returns; reading immediately
-    // gives back the size we asked for rather than the one it took.
-    await new Promise((r) => setTimeout(r, 250))
-    const got = await osa(`${win} get size of window 1`)
-    const [w, h] = got.split(',').map((n) => Number(n.trim()))
-    const x = Math.round(rect.x + (rect.width - (w || rect.width)) / 2)
-    const y = Math.round(rect.y + (rect.height - (h || rect.height)) / 2)
-    await osa(`${win} set position of window 1 to {${x}, ${y}}`)
-    return { ok: true }
-  } catch (err) {
-    const msg = String(err)
-    // -1719 is the permission refusal; everything else is a real failure.
-    if (/1719/.test(msg)) return { ok: false, error: 'no-accessibility' }
-    if (/window 1/.test(msg)) return { ok: false, error: 'no-window' }
-    return { ok: false, error: msg.slice(0, 160) }
-  }
-}
-
-/**
  * A card's picture without touching the main thread: simctl writes the screenshot, `sips` (a child
  * process) shrinks it, main only reads ~8 KB. The full-size decode+resize grabFrame does costs ~100 ms of
  * main-thread CPU per grab, which is fine for a pane at 2 fps and wrong for cards on a 17-agent list.
@@ -1700,103 +1579,12 @@ export function registerSimulatorIpc(): void {
       }
     }
   })
-  ipcMain.handle('sim:attach-ready', () => ({
-    trusted: systemPreferences.isTrustedAccessibilityClient(false)
-  }))
-  ipcMain.handle('sim:attach-request', () => ({
-    // Passing true makes macOS show its own "grant access" dialog once.
-    trusted: systemPreferences.isTrustedAccessibilityClient(true)
-  }))
-  ipcMain.handle('sim:attach-settings', () => {
-    void shell.openExternal(
-      'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility'
-    )
-    return true
-  })
-  ipcMain.handle(
-    'sim:attach',
-    async (_e, udid: string, rect: { x: number; y: number; width: number; height: number }) => {
-      // Attach mode IS the user asking for Apple's window.
-      windowAskedFor.add(udid.toUpperCase())
-      // Bring up Apple's Simulator showing this device, then park its window.
-      await run('open', ['-a', 'Simulator', '--args', '-CurrentDeviceUDID', udid], {
-        timeout: 20_000
-      }).catch(() => {})
-      // Once per run: the menu item doesn't expose its checked state through
-      // accessibility (it always reads `missing value`), so clicking it on
-      // every attach would toggle it back off half the time.
-      if (!pinnedOnce) {
-        pinnedOnce = true
-        // Two Simulator settings make an attached window behave: "Stay On Top"
-        // (otherwise clicking back into Superagent to type sends the device
-        // behind our window and the pane looks empty) and bezels off.
-        await osascript([
-          '-e',
-          `tell application "System Events" to tell process "Simulator"
-           try
-             set mi to menu item "Stay On Top" of menu 1 of menu bar item "Window" of menu bar 1
-             set mark to value of attribute "AXMenuItemMarkChar" of mi
-             if mark is missing value or mark is "" then click mi
-           end try
-         end tell`
-        ]).catch(() => {})
-      }
-      // Device bezels carry a large minimum window size — with them on, the
-      // window refuses to shrink into a pane (measured: 972px tall against a
-      // 682px pane). Off, the same window fits happily, and the pane's own
-      // frame reads better than a second one inside it.
-      await osascript([
-        '-e',
-        `tell application "System Events" to tell process "Simulator"
-           try
-             set mi to menu item "Show Device Bezels" of menu 1 of menu bar item "Window" of menu bar 1
-             set mark to value of attribute "AXMenuItemMarkChar" of mi
-             if mark is not missing value and mark is not "" then click mi
-           end try
-         end tell`
-      ]).catch(() => {})
-      // The window needs a moment to exist before it can be positioned.
-      for (let i = 0; i < 12; i++) {
-        const res = await moveSimulatorWindow(rect)
-        if (res.ok) return res
-        if (res.error === 'no-accessibility') return res
-        await new Promise((r) => setTimeout(r, 700))
-      }
-      return { ok: false, error: 'window-never-appeared' }
-    }
-  )
-  ipcMain.handle('sim:attach-move', (_e, rect) => moveSimulatorWindow(rect))
-  ipcMain.handle('sim:attach-hide', async () => {
-    // Not when the device itself is what you just clicked. We hide on our own
-    // blur, and tapping the parked window blurs us — so this used to snatch
-    // away the very thing being tapped and put it straight back, which is the
-    // flicker on every single interaction.
-    if ((await frontmostApp()) === 'Simulator') return true
-    // Hiding beats un-pinning: a window told to stay on top would otherwise
-    // float over whatever the user switches to.
-    await osascript([
-      '-e',
-      'tell application "System Events" to set visible of process "Simulator" to false'
-    ]).catch(() => {})
-    return true
-  })
-  /**
-   * Done with the parked window for good — as opposed to hiding it while the
-   * user is in another app. Drops "Stay On Top" so a Simulator opened later,
-   * or left running beside the in-app mirror, stops floating over everything.
-   */
-  ipcMain.handle('sim:attach-release', async () => {
-    await unpinSimulator()
-    windowAskedFor.clear()
-    void hideSimulatorApp(currentUdid ?? undefined)
-    return true
-  })
-  /** The user explicitly asked for Apple's Simulator — stand aside and show it. */
   ipcMain.handle('sim:orientation', (_e, udid: string) => detectOrientation(udid))
   ipcMain.handle('sim:screens', (_e, udid: string) => simulatorScreens(String(udid)))
   ipcMain.handle('sim:fold', (_e, udid: string, angle: number) =>
     foldSimulator(String(udid), Number(angle))
   )
+  /** The user explicitly asked for Apple's Simulator — stand aside and show it. */
   ipcMain.handle('sim:open-app', async (_e, udid: string) => {
     // Stop the mirror's keep-hidden logic from putting it away again.
     windowAskedFor.add(String(udid).toUpperCase())
@@ -1849,14 +1637,6 @@ export function registerSimulatorIpc(): void {
     ]).catch(() => {})
     return true
   })
-  ipcMain.handle('sim:attach-show', async () => {
-    await osascript([
-      '-e',
-      'tell application "System Events" to set visible of process "Simulator" to true'
-    ]).catch(() => {})
-    return true
-  })
-
   /**
    * The live view's frame source: Chromium's own window capture, which is
    * ScreenCaptureKit underneath on this macOS. It keeps producing frames for a
