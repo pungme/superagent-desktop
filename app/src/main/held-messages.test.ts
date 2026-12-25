@@ -9,11 +9,16 @@ import { h, tools, db, said, closed, finished, sweepTwice } from '../test/close-
 type Out = { content: { text: string }[]; isError?: boolean }
 const server = new Map<string, (i: unknown) => Promise<Out>>()
 const call = async (name: string, input: unknown): Promise<string> => (await server.get(name)!(input)).content[0].text
-/** "Mac under memory pressure (warn)", as it was on 2026-12-23. */
-const busy = (on: boolean): void => {
-  if (on) Object.assign(process.env, { COVE_E2E_FREEMEM: '6400', COVE_E2E_MEMPRESSURE: '2' })
-  else for (const k of ['COVE_E2E_FREEMEM', 'COVE_E2E_MEMPRESSURE']) delete process.env[k]
-}
+/**
+ * "Mac under memory pressure (warn)", as it was on 2026-12-23; else plenty. The load is always a stand-in (a
+ * file that is not there reads as calm): CI's own, 21 on 3 cores, held a spawn that was to start.
+ */
+const busy = (on: boolean): void =>
+  void Object.assign(process.env, {
+    COVE_E2E_LOAD: '/nowhere/load',
+    COVE_E2E_FREEMEM: on ? '6400' : '64000',
+    COVE_E2E_MEMPRESSURE: on ? '2' : '1'
+  })
 const ticketOf = (id: string): number =>
   (db().prepare('SELECT ticketNumber AS t FROM chats WHERE id = ?').get(id) as { t: number }).t
 /** Its folder holds nothing of its own: the sweep would close it. */
@@ -29,7 +34,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   for (const q of tools.spawnQueue.held()) tools.spawnQueue.drop(q.chatId)
-  busy(false)
+  for (const k of ['COVE_E2E_LOAD', 'COVE_E2E_FREEMEM', 'COVE_E2E_MEMPRESSURE']) delete process.env[k]
 })
 
 describe('spawns while the Mac is busy', () => {
