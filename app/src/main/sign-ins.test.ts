@@ -87,17 +87,21 @@ describe.skipIf(!haveBrave)('bringing sign-ins over in a real Brave', () => {
     try {
       await ensureRunning('brave')
       const done = signInYourself('brave', 'about:blank')
-      await new Promise((r) => setTimeout(r, 1500))
-      // Google checks for remote control at sign-in: this copy must have none.
-      const args = execSync(
-        `ps -axo args | grep -- '--user-data-dir=${profileDir('brave')}' | grep -v grep || true`
-      )
-        .toString()
-        .split('\n')
-        .filter((l) => !l.includes('--type='))
-        .join('\n')
-      expect(args).toContain(profileDir('brave'))
-      expect(args).not.toContain('remote-debugging')
+      // Google checks for remote control at sign-in: this copy must have none. The agent's own copy quits
+      // first, which takes a loaded Mac longer than any fixed pause.
+      const args = (): string =>
+        execSync(
+          `ps -axo args | grep -- '--user-data-dir=${profileDir('brave')}' | grep -v grep || true`
+        )
+          .toString()
+          .split('\n')
+          .filter((l) => !l.includes('--type='))
+          .join('\n')
+      await expect
+        .poll(() => args().includes(profileDir('brave')) && !args().includes('remote-debugging'), {
+          timeout: 30_000
+        })
+        .toBe(true)
       await expect(ensureRunning('brave')).rejects.toThrow(/signing in/)
       endSignIn('brave')
       await done
@@ -105,6 +109,7 @@ describe.skipIf(!haveBrave)('bringing sign-ins over in a real Brave', () => {
       const conn = await ensureRunning('brave')
       expect(conn.closed).toBe(false)
     } finally {
+      endSignIn('brave')
       await stopBrowser('brave')
     }
   }, 60_000)
@@ -151,6 +156,7 @@ describe.skipIf(!haveBrave)('bringing sign-ins over in a real Brave', () => {
       endSignIn('brave')
       await expect.poll(running, { timeout: 15_000 }).toBe('agent')
     } finally {
+      endSignIn('brave')
       await stopBrowser('brave')
     }
   }, 60_000)

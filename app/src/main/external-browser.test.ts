@@ -219,9 +219,11 @@ describe.skipIf(!haveBrave)('driving a real Brave', () => {
 
       // The tab is closed (by the user, say): the next step opens a fresh one.
       await page.close()
-      await new Promise((r) => setTimeout(r, 500))
+      // Until the browser has said so, the pane still has its old tab.
+      await expect
+        .poll(async () => (await externalPage('ws1::chat1', 'brave')) !== page, { timeout: 15_000 })
+        .toBe(true)
       const again = await externalPage('ws1::chat1', 'brave')
-      expect(again).not.toBe(page)
       await again.loadURL('data:text/html,<title>Again</title>')
       expect(await again.executeJavaScript('document.title')).toBe('Again')
 
@@ -230,7 +232,7 @@ describe.skipIf(!haveBrave)('driving a real Brave', () => {
       const exited = new Promise((r) => conn.proc.once('exit', r))
       ;(conn.proc.stdio[3] as import('stream').Writable).destroy()
       ;(conn.proc.stdio[4] as import('stream').Readable).destroy()
-      await Promise.race([exited, new Promise((r) => setTimeout(r, 8000))])
+      await Promise.race([exited, new Promise((r) => setTimeout(r, 30_000))])
       expect(conn.proc.exitCode !== null || conn.proc.signalCode !== null).toBe(true)
     } finally {
       closeExternalBrowsers()

@@ -4,7 +4,7 @@ name: Mac tests
 
 on:
   push:
-    branches: [main, make-change-own-branch-6]
+    branches: [main]
     paths:
       - "app/**"
       - "!app/notes*.md"
