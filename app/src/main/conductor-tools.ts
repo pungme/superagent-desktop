@@ -869,6 +869,69 @@ export function personAskedCloseNow(mainChatId: string, now = Date.now()): boole
 }
 
 /**
+ * The person's tap on "Close anyway" for this agent (shared/close-picks.ts), or null. A new order to
+ * the agent after the tap makes it another agent's work than the one they answered about.
+ */
+function closePickOf(mainChatId: string, s: Pick<SessionRow, 'chatId' | 'ticket'>): ClosePick | null {
+  if (s.ticket == null) return null
+  const pick = closePicks(mainWords(mainChatId), Date.now())
+    .filter((p) => p.agents.has(s.ticket!))
+    .pop()
+  if (!pick) return null
+  return closeRows(s.chatId).some((r) => r.from === 'person' && r.at > pick.at) ? null : pick
+}
+
+/** A chat's messages for `closePicks`; Superagent's own notices are nobody's words. */
+function closeRows(chatId: string): (CloseRow & { via?: string })[] {
+  const out: (CloseRow & { via?: string })[] = []
+  for (const e of tailChatTexts(chatId, 200)) {
+    try {
+      const d = JSON.parse(e.data) as {
+        kind?: string
+        text?: string
+        source?: string
+        via?: string
+        replyTo?: { text?: string }
+      }
+      if (!d.text || (d.kind !== 'user' && d.kind !== 'assistant')) continue
+      if (d.kind === 'user' && (d.source === 'superagent' || /^\s*\[Superagent\]/.test(d.text))) continue
+      out.push({
+        from: d.kind === 'user' ? 'person' : 'main',
+        text: d.text,
+        at: e.ts,
+        ...(d.replyTo?.text ? { replyTo: d.replyTo.text } : {}),
+        ...(d.via ? { via: d.via } : {})
+      })
+    } catch {
+      // skip
+    }
+  }
+  return out
+}
+
+/** Main's chat: a message another Conductor sent is not the person. */
+const mainWords = (mainChatId: string): CloseRow[] =>
+  closeRows(mainChatId).filter(
+    (r) => r.from === 'main' || (r.via !== 'conductor' && !/^\s*\[(?:Conductor|From the .+ Conductor)\]/.test(r.text))
+  )
+
+/**
+ * Asked to close in words that are not a tap about other, named agents: "Close it" on a question about
+ * #262 is no go for #300.
+ */
+function personAskedCloseUnnamed(mainChatId: string): boolean {
+  const named = new Set(
+    closePicks(mainWords(mainChatId), Date.now())
+      .filter((p) => p.agents.size)
+      .map((p) => p.at)
+  )
+  return closeAskStanding(
+    personMessages(mainChatId).filter((m) => !named.has(m.ts)),
+    Date.now()
+  )
+}
+
+/**
  * When the person last saw this agent's report, or null: they opened the agent / kept its card open /
  * wrote to it (its own mark), wrote to Main about it after it finished (its #number or key), or looked
  * at Main after the Conductor's report of it was there.
@@ -6430,14 +6493,14 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
     'conductor_close_session',
     {
       description:
-        "Close a session, ONLY when the person asked for it (\"close it\", \"clean up\") or you are closing one they already looked at. A finished (Done / Ready to check) agent whose work is on main (no commits off main) with nothing open (no question, nothing running) is closed by this call at once, no waiting for the person to open its report: mark it done and close it yourself, a real-device check stays a to-do for the person. With commits NOT on main it is refused until the person has seen the report or their recent message asks to close or clean up; then pass `person_quote` (their words, verbatim). If its branch has commits not in the project's main branch, nothing is closed until you pass `how`: 'merge' (land them, then close), 'keep' (close, leave the branch as it is), or 'discard' (throw its changes away: only when the person said so). Ask the person which first. Stops its agent if it is working. Superagent settles its folder first (saves unsaved work, keeps pictures, clears temporary files); if it cannot tell whether something there matters, the agent is NOT closed and you get one yes/no to put to the person. A finished REVIEWER closes by itself: the commits in its copy are its author's, so never ask the person about closing one and never put reviewers into a question; a refusal's `Next:` says what you do instead, and you do not repeat the call. Pass `unsaved_ok: true` ONLY after the person picked \"Close it\" on that question.",
+        "Close a session, ONLY when the person asked for it (\"close it\", \"clean up\") or you are closing one they already looked at. A finished (Done / Ready to check) agent whose work is on main (no commits off main) with nothing open (no question, nothing running) is closed by this call at once, no waiting for the person to open its report: mark it done and close it yourself, a real-device check stays a to-do for the person. With commits NOT on main it is refused until the person has seen the report or their recent message asks to close or clean up; then pass `person_quote` (their words, verbatim). If its branch has commits not in the project's main branch, nothing is closed until you pass `how`: 'merge' (land them, then close), 'keep' (close, leave the branch as it is), or 'discard' (throw its changes away: only when the person said so). Ask the person which first. Stops its agent if it is working. Superagent settles its folder first (saves unsaved work, keeps pictures, clears temporary files); if it cannot tell whether something there matters, the agent is NOT closed and you get one yes/no to put to the person. A finished REVIEWER closes by itself: the commits in its copy are its author's, so never ask the person about closing one and never put reviewers into a question; a refusal's `Next:` says what you do instead, and you do not repeat the call. Pass `unsaved_ok: true` ONLY after the person picked \"Close it\" or \"Close anyway\" on that question. A question about several agents names each one by number (#262, #263): their \"Close anyway\" is the go for exactly the agents it names, and it is never asked twice.",
       inputSchema: {
         ...sessionRef,
         how: z.enum(['merge', 'keep', 'discard']).optional(),
         unsaved_ok: z
           .boolean()
           .optional()
-          .describe('true only when the person answered "Close it" to the unsaved-work question just now'),
+          .describe('true only when the person answered "Close it" or "Close anyway" to the unsaved-work question just now'),
         person_quote: z
           .string()
           .optional()
@@ -6451,10 +6514,15 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       if (!s) return notFound()
       const chat = getChat(s.chatId)
       let git: Awaited<ReturnType<typeof freshGit>> = chat?.cwd ? await freshGit(chat.cwd) : {}
+      const mainId = getConductor(getDb(), ws)?.chatId
+      // Their "Close anyway" on a question that names this agent: it closes now, first time, and its
+      // folder and branch stay as they are. Whatever else was passed, nothing is merged or thrown away.
+      const picked = mainId ? closePickOf(mainId, s) : null
+      if (picked) how = 'keep'
       // A reviewer with its verdict in: the commits in its copy are its author's, so they never hold it
       // open and `merge` has nothing of its own to land. What it really made itself is its own to settle:
       // the person is never asked about it (2026-12-25, 12 reviewers put to the person in one question).
-      if (isReviewerRow(s) && statusOfRow(s).state === 'done' && !activeNow(s.chatId) && unsaved_ok !== true) {
+      if (!picked && isReviewerRow(s) && statusOfRow(s).state === 'done' && !activeNow(s.chatId) && unsaved_ok !== true) {
         const held = chat?.cwd && existsSync(chat.cwd) ? await heldWork(s.chatId) : null
         // A merge the Conductor asked for lands what the reviewer itself committed, as before.
         if (held && how !== 'merge') {
@@ -6474,7 +6542,6 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       // A finished agent whose work is NOT on main and which the person has not seen is not closed by Main
       // (the #228 incident). 2026-12-13 ("conductor should be more proactive"): work on main with nothing open
       // closes without waiting for a look, and the person's ask (pattern or verbatim quote) lifts it for all.
-      const mainId = getConductor(getDb(), ws)?.chatId
       const finishedAt = lastWordsTs(s.chatId)
       const onMainClean = git.unmerged === 0 && !activeNow(s.chatId) && pendingAskOf(s.chatId) === undefined
       const seen = mayCloseNow(
@@ -6485,6 +6552,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
             ? agentSeenAt(s.chatId, mainId, { ticket: s.ticket, key: keyOf(s.chatId, s.title) }, finishedAt)
             : seenOf(s.chatId),
           personAskedClose:
+            !!picked ||
             onMainClean ||
             (!!mainId &&
               (personAskedCloseNow(mainId) || quotedByPerson(personMessages(mainId), person_quote, Date.now())))
@@ -6512,7 +6580,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         )
       // 2026-12-09: Main never closes an agent that still holds work of its own (edits, or commits not
       // on main) on its own say. `keep` and `discard` close it only after the person's own "Close it".
-      const personsGo = unsaved_ok === true && !!mainId && personAskedCloseNow(mainId)
+      const personsGo = !!picked || (unsaved_ok === true && !!mainId && personAskedCloseUnnamed(mainId))
       if (how === 'discard' && !personsGo)
         return said(
           `Not closed: discard throws the work away, so it needs the person's own "Close it" first.`,
@@ -7541,6 +7609,7 @@ import {
   setRouting,
   type RemovedConductor
 } from './conductor-store'
+import { closePicks, type ClosePick, type CloseRow } from '../shared/close-picks'
 import { agentRef, type ConductorRouting, type MainBehind } from '../shared/conductor'
 import {
   FORMER_MAINS_KEY,

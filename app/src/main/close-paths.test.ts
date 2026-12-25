@@ -52,6 +52,7 @@ vi.mock('./store', () => ({
   markPendingBranch: () => undefined,
   setChatTitle: () => undefined,
   tailChatEvents: (id: string) => [...(h.events.get(id) ?? [])],
+  tailChatTexts: (id: string) => [...(h.events.get(id) ?? [])],
   openCards: () => [],
   kvGet: (k: string) => h.kv.get(k),
   kvSet: (k: string, v: string) => void h.kv.set(k, v),
@@ -423,6 +424,81 @@ describe('a finished reviewer that made nothing itself (2026-12-25, 14 refused c
     expect(out.content[0].text).toMatch(/was told to save or discard/)
     await new Promise((r) => setTimeout(r, 50))
     expect(h.sent.map((s) => s.chatId)).toEqual([id])
+    expect(closed(id)).toBe(false)
+  })
+})
+
+describe('the person picked "Close anyway" for named agents (2026-12-25, asked twice, refused twice)', { timeout: 90_000 }, () => {
+  const server = new Map<string, (i: unknown) => Promise<{ content: { text: string }[]; isError?: boolean }>>()
+  beforeEach(() => {
+    server.clear()
+    tools.registerConductorTools(
+      { registerTool: (n: string, _d: unknown, fn: never) => void server.set(n, fn) } as never,
+      { chatId: 'main' }
+    )
+  })
+  const num = (id: string): number =>
+    (db().prepare('SELECT ticketNumber AS t FROM chats WHERE id = ?').get(id) as { t: number }).t
+  const close = async (id: string, extra = {}): Promise<{ text: string; isError?: boolean }> => {
+    const r = await server.get('conductor_close_session')!({ ticket: num(id), ...extra })
+    return { text: r.content[0].text, isError: r.isError }
+  }
+  /** What Main sent after the pick, word for word. */
+  const asMain = { how: 'keep', unsaved_ok: true, person_quote: 'Close anyway' }
+  const ask = (question: string, ts: number, labels = ['Keep them open', 'Close anyway']): void =>
+    said('main', `One thing:\n\n\`\`\`ask\n${JSON.stringify({ question, multiple: false, options: labels.map((label) => ({ label })) })}\n\`\`\``, ts)
+  const kept = (name: string): void => {
+    expect(git(h.proj, 'log', '-1', '--format=%s', name).trim()).toBe('work not on main')
+    expect(existsSync(join(h.proj, '.worktrees', name, 'b.txt'))).toBe(true)
+  }
+
+  it('refused, asked, picked: the same call closes it the first time, and only the agents named', async () => {
+    const [a, b, other] = ['pick-a', 'pick-b', 'pick-other'].map((n) => finished(n, ahead))
+    const now = Date.now()
+    said('main', 'close the finished ones', now - 60 * 60_000, 'user')
+    for (const id of [a, b]) expect((await close(id, { how: 'keep' })).isError).toBe(true)
+    ask(`Close both old agents (#${num(a)}, #${num(b)})? Their folders and branches stay.`, now - 9_000)
+    said('main', 'Close anyway', now - 8_000, 'user')
+    // What the person really wrote twelve seconds later: a question, not a change of mind.
+    said('main', 'U sure no problems left to fix with all the agents?', now - 7_000, 'user')
+    expect((await close(a, asMain)).text).toMatch(/^Closed/)
+    // Also without the flag, and `discard` never throws the work away on this answer.
+    expect((await close(b, { how: 'discard' })).text).toMatch(/^Closed/)
+    kept('pick-a')
+    kept('pick-b')
+    expect((await close(other, asMain)).text).toMatch(/^Not closed/)
+    expect(closed(other)).toBe(false)
+  })
+
+  it('one pick covers all 12 agents of the question, reviewers and a range included', async () => {
+    const ids = Array.from({ length: 12 }, (_, i) => (i % 2 ? finished : reviewer)(`many-${i}`, i % 3 ? ahead : edits))
+    const n = ids.map(num)
+    const now = Date.now()
+    ask(`Close all 12 (${n.slice(0, 8).map((x) => `#${x}`).join(', ')} and #${n[8]} to #${n[11]})?`, now - 9_000)
+    said('main', 'Close anyway', now - 8_000, 'user')
+    const out: string[] = []
+    for (const id of ids) out.push((await close(id, asMain)).text)
+    expect(out.filter((t) => !/^Closed/.test(t))).toEqual([])
+    expect(ids.every(closed)).toBe(true)
+    kept('many-1')
+    expect(readFileSync(join(h.proj, '.worktrees', 'many-0', 'a.txt'), 'utf8')).toBe('edited, never committed\n')
+    expect(h.sent).toEqual([])
+  })
+
+  it('is no go after a new order to the agent, after "keep it open", or on "Keep them open"', async () => {
+    const id = finished('pick-void', ahead)
+    const now = Date.now()
+    ask(`Close #${num(id)}?`, now - 9_000)
+    said('main', 'Keep them open', now - 8_000, 'user')
+    expect((await close(id, asMain)).isError).toBe(true)
+    ask(`Close #${num(id)}?`, now - 7_000)
+    said('main', 'Close anyway', now - 6_000, 'user')
+    said('main', 'wait, keep it open', now - 5_000, 'user')
+    expect((await close(id, asMain)).isError).toBe(true)
+    ask(`Close #${num(id)}?`, now - 4_000)
+    said('main', 'Close anyway', now - 3_000, 'user')
+    said(id, 'Please also fix the footer', now - 2_000, 'user')
+    expect((await close(id, asMain)).isError).toBe(true)
     expect(closed(id)).toBe(false)
   })
 })
