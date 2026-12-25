@@ -1,12 +1,21 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webFrame } from 'electron'
 import { firefoxUserAgent, isSignInHost } from '../shared/sign-in-identity'
+import {
+  deepActive,
+  formTarget,
+  pathOf,
+  setField,
+  signInFields,
+  type SignInFields
+} from './login-fields'
 
 /**
  * The browser pane's preload: on Google's sign-in pages, the page sees a
  * Firefox — see shared/sign-in-identity.ts for why. Runs in the page's own
- * world before any of its scripts, and does nothing on any other site.
+ * world before any of its scripts, and does nothing on any other site. Top
+ * document only (this file also runs in frames, for the saved logins below).
  */
-if (isSignInHost(location.hostname)) {
+if (window.top === window && isSignInHost(location.hostname)) {
   const ua = firefoxUserAgent()
   contextBridge.executeInMainWorld({
     func: (userAgent: string) => {
@@ -33,14 +42,15 @@ if (isSignInHost(location.hostname)) {
 }
 
 /**
- * "Save this login?" (main/logins.ts). The person signing in by hand: a real
- * (isTrusted) submit, Enter in a password field or click on a button, in the
- * page's top document, with a password typed. This runs in the preload's own
- * isolated world, so neither the page nor an agent's script can call it, and a
- * page's own synthetic events are not trusted ones. Main checks the rest (the
- * frame, the site, that no agent is acting).
+ * Saved logins for the person at the page (main/logins.ts, main/login-hand.ts), in
+ * the top document and in frames: Apple's sign-in is a frame of idmsa.apple.com.
+ * This runs in the preload's own isolated world, so neither the page nor an
+ * agent's script can call it, and a page's own synthetic events are not trusted
+ * ones. Nothing is decided here: main reads the frame's real origin from the
+ * browser and judges the frame, the site and whether an agent is acting.
  */
-if (window.top === window) {
+if (location.protocol === 'https:' || location.protocol === 'http:') {
+  // --- "Save this login?": a real (isTrusted) submit, Enter or click on a button ---
   let sentFor = ''
   const passwordField = (from: Element | null): HTMLInputElement | null => {
     const form = from?.closest('form')
@@ -54,14 +64,22 @@ if (window.top === window) {
   const userFor = (pw: HTMLInputElement): string => {
     const scope: ParentNode = pw.form ?? document
     const fields = [
-      ...scope.querySelectorAll<HTMLInputElement>('input[type=email], input[type=text], input[type=tel], input:not([type])')
+      ...scope.querySelectorAll<HTMLInputElement>(
+        'input[type=email], input[type=text], input[type=tel], input:not([type])'
+      )
     ].filter((el) => el.value && el.compareDocumentPosition(pw) & Node.DOCUMENT_POSITION_FOLLOWING)
     return fields.length ? fields[fields.length - 1].value : ''
   }
   const offer = (from: Element | null): void => {
     const pw = passwordField(from)
-    if (!pw) return
-    const key = `${location.origin}|${pw.value.length}|${userFor(pw)}`
+    if (!pw) {
+      // The first of two steps: main keeps the name for the password that follows.
+      const f = signInFields(null)
+      if (f?.sure && f.user?.value && !f.pass)
+        ipcRenderer.send('logins:step-user', { username: f.user.value })
+      return
+    }
+    const key = `${userFor(pw)}\n${pw.value}`
     if (key === sentFor) return
     sentFor = key
     ipcRenderer.send('logins:capture', { username: userFor(pw), password: pw.value })
@@ -77,16 +95,119 @@ if (window.top === window) {
     'keydown',
     (e) => {
       const t = e.target as HTMLInputElement | null
-      if (e.isTrusted && e.key === 'Enter' && t?.type === 'password') offer(t)
+      if (e.isTrusted && e.key === 'Enter' && t instanceof HTMLInputElement) offer(t)
     },
     true
   )
   document.addEventListener(
     'click',
     (e) => {
-      const t = (e.target as Element | null)?.closest('button, input[type=submit], [role=button]')
+      const t = (e.target as Element | null)?.closest?.('button, input[type=submit], [role=button]')
       if (e.isTrusted && t) offer(t)
     },
     true
+  )
+
+  // --- The offer at the field: say which sign-in field the person is in, and where ---
+  /** This document, so main never fills a later one that took the frame over. */
+  const doc = crypto.randomUUID()
+  let at: HTMLInputElement | null = null
+  let last = ''
+  let watch: ReturnType<typeof setInterval> | null = null
+  const kindOf = (f: SignInFields | null): 'user' | 'pass' | 'both' | null =>
+    !f ? null : f.pass && f.user ? 'both' : f.pass ? 'pass' : 'user'
+
+  const leave = (): void => {
+    if (!at) return
+    at = null
+    last = ''
+    if (watch) clearInterval(watch)
+    watch = null
+    ipcRenderer.send('logins:field', null)
+  }
+  const tell = (asked = false): void => {
+    const el = at
+    if (!el) return
+    if (!el.isConnected || deepActive() !== el) return leave()
+    const f = signInFields(el)
+    if (!f || (el !== f.user && el !== f.pass)) return leave()
+    const r = el.getBoundingClientRect()
+    const say = {
+      doc,
+      kind: kindOf(f),
+      sure: f.sure,
+      typed: el.value.length > 0,
+      rect: { x: r.x, y: r.y, width: r.width, height: r.height }
+    }
+    const now = JSON.stringify(say)
+    if (now === last && !asked) return
+    last = now
+    ipcRenderer.send('logins:field', { ...say, asked })
+  }
+  const enter = (t: EventTarget | null | undefined, asked: boolean): void => {
+    const el = t instanceof HTMLInputElement ? t : null
+    if (!el || !['text', 'email', 'tel', 'password', ''].includes(el.type)) return leave()
+    at = el
+    tell(asked)
+    if (at && !watch) watch = setInterval(tell, 250)
+  }
+  document.addEventListener(
+    'focusin',
+    (e) => {
+      if (e.isTrusted) enter(e.composedPath()[0], false)
+    },
+    true
+  )
+  // The person's own press on the field opens the list; anywhere else closes it.
+  document.addEventListener(
+    'pointerdown',
+    (e) => {
+      if (!e.isTrusted) return
+      const el = e.composedPath()[0]
+      ipcRenderer.send('logins:pressed')
+      if (el instanceof HTMLInputElement) setTimeout(() => enter(el, true), 0)
+    },
+    true
+  )
+  document.addEventListener('input', (e) => e.isTrusted && tell(), true)
+  addEventListener('scroll', () => tell(), { capture: true, passive: true })
+  addEventListener('resize', () => tell())
+
+  /** Main asks where the frame with this token sits in this document. */
+  ipcRenderer.on('logins:where', (_e, q: { id: string; token: string }) => {
+    for (const el of document.querySelectorAll('iframe, frame')) {
+      const path = pathOf(el)
+      if (!path || webFrame.getFrameForSelector(path)?.frameToken !== q.token) continue
+      const r = el.getBoundingClientRect()
+      const s = getComputedStyle(el)
+      return ipcRenderer.send('logins:answer', {
+        id: q.id,
+        x: r.x + el.clientLeft + parseFloat(s.paddingLeft),
+        y: r.y + el.clientTop + parseFloat(s.paddingTop)
+      })
+    }
+    ipcRenderer.send('logins:answer', { id: q.id })
+  })
+  /** What is here to fill now, and where its form sends it. Reads no value. */
+  ipcRenderer.on('logins:check', (_e, q: { id: string }) => {
+    const f = signInFields(at)
+    ipcRenderer.send('logins:answer', {
+      id: q.id,
+      doc,
+      kind: kindOf(f),
+      ...(f ? formTarget(f) : {})
+    })
+  })
+  /** The person chose a login: only in this very document, on this very origin. */
+  ipcRenderer.on(
+    'logins:fill',
+    (_e, q: { id: string; doc: string; origin: string; username: string; password?: string }) => {
+      const f = q.doc === doc && q.origin === location.origin ? signInFields(at) : null
+      let ok = !!f
+      if (f?.user && q.username) ok = setField(f.user, q.username)
+      if (f && q.password !== undefined) ok = !!f.pass && setField(f.pass, q.password) && ok
+      ;(f?.pass ?? f?.user)?.focus()
+      ipcRenderer.send('logins:answer', { id: q.id, ok })
+    }
   )
 }

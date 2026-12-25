@@ -28,7 +28,9 @@ export default defineConfig({
         // preload (the Firefox identity on Google's sign-in pages).
         input: {
           index: resolve('src/preload/index.ts'),
-          pane: resolve('src/preload/pane.ts')
+          // login-offer: the saved-login offer above a page (main/login-hand.ts).
+          pane: resolve('src/preload/pane.ts'),
+          'login-offer': resolve('src/preload/login-offer.ts')
         }
       }
     }

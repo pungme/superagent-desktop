@@ -67,6 +67,7 @@ import { StartScreen } from './components/StartScreen'
 import { CommandPalette } from './components/CommandPalette'
 import { ArchiveToast } from './components/ArchiveToast'
 import { PdfModal } from './components/PdfModal'
+import { setNewLoginSite } from './lib/new-login-site'
 import { useStore, useOverlayLock, keepChatChanges, keepErrorText, SHOT_TTL_MS, ACCENTS, type Accent } from './state'
 
 const SIDEBAR_MIN = 200
@@ -975,7 +976,16 @@ function App(): React.JSX.Element {
       setSettingsOpen(true)
     }
     window.addEventListener('cove:open-settings', openSettings)
-    return () => window.removeEventListener('cove:open-settings', openSettings)
+    // "Add login…" / "Manage" at a sign-in field in the browser (main/login-hand.ts).
+    const off = window.cove.onLoginsOpenSettings?.(({ site }) => {
+      setNewLoginSite(site ?? null)
+      setSettingsInitialSection('logins')
+      setSettingsOpen(true)
+    })
+    return () => {
+      off?.()
+      window.removeEventListener('cove:open-settings', openSettings)
+    }
   }, [])
 
   // A file dropped anywhere but the chat's drop zone would otherwise navigate the

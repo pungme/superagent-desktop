@@ -1058,6 +1058,9 @@ export function createBrowserPane(window: BrowserWindow, id: string, partition: 
       partition,
       contextIsolation: true,
       nodeIntegration: false,
+      // The pane's preload in frames too (sign-in forms in a frame, preload/pane.ts); it
+      // gives the page nothing, and no Node: nodeIntegration stays off.
+      nodeIntegrationInSubFrames: true,
       sandbox: true
     }
   })
@@ -1292,7 +1295,13 @@ export function ensureOffscreenPane(window: BrowserWindow, id: string, partition
   if (panes.has(id)) return
   // Identity is left honest (see the note by applyBrowserIdentity) — no header rewrite.
   const view = new WebContentsView({
-    webPreferences: { partition, contextIsolation: true, nodeIntegration: false, sandbox: true }
+    webPreferences: {
+      partition,
+      contextIsolation: true,
+      nodeIntegration: false,
+      nodeIntegrationInSubFrames: true, // as createBrowserPane
+      sandbox: true
+    }
   })
   wirePdfSaveBack(view.webContents.session)
   view.setBackgroundColor('#ffffff')
@@ -1586,6 +1595,14 @@ export function getPaneWebContents(id: string): Electron.WebContents | undefined
   const pane = panes.get(id) ?? wakePane(id)
   if (pane) touchPane(id)
   return livePage(pane) ?? undefined
+}
+
+/** The pane as it is now, for the offer drawn over it (login-hand.ts). Never wakes or makes one. */
+export function paneForOffer(
+  id: string
+): { view: WebContentsView; window: BrowserWindow; visible: boolean } | null {
+  const pane = panes.get(id)
+  return pane && livePage(pane) ? pane : null
 }
 
 /** Which pane a page's webContents is (the Save-this-login offer asks: logins.ts). */

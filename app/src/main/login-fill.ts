@@ -237,7 +237,7 @@ export function forgetJs(keys: { where: string; key: string }[]): string {
  * sessionStorage, a readable cookie) would hand it to the agent's next script.
  * Those keys are removed; how many is returned for the audit line.
  */
-async function forgetStored(page: FillPage, password: string): Promise<number> {
+export async function forgetStored(page: Pick<FillPage, 'run'>, password: string): Promise<number> {
   const forms = secretForms(password)
   if (!forms.length) return 0
   const entries = ((await page.run(STORAGE_JS).catch(() => [])) ?? []) as {

@@ -128,7 +128,7 @@ import { isKeyBoxStep } from '../shared/queued-interrupt'
 import { startHookServer, registerHookIpc, hookBus, hasPendingGate } from './hooks'
 import { setFixerStore } from './pr-autofix'
 import { registerAutomationIpc } from './automation'
-import { registerLoginIpc, setAgentPidsProbe } from './logins'
+import { registerLoginIpc, registerLoginOffer, setAgentPidsProbe } from './logins'
 import { registerKeyIpc, restoreKeyAsks, setCodexPidsProbe, setKeyMessenger } from './keys'
 import { registerRemoteIpc } from './remote/remote-ipc'
 import {
@@ -639,6 +639,7 @@ app.whenReady().then(async () => {
   registerHookIpc()
   registerAutomationIpc()
   registerLoginIpc(isDotWindow)
+  registerLoginOffer()
   registerKeyIpc()
   setKeyMessenger((chatId, text) => askFromDot(chatId, text, [], 'superagent'))
   registerRemoteIpc(isDotWindow)

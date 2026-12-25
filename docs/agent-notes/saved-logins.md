@@ -29,8 +29,28 @@ Superagent fills the page itself and answers only "Signed in" or why not.
   and the site's HTTP cache is cleared (now and 4 s later). Every MCP tool's text and errors go through
   `scrubForAgent` (`scrubOutputs` in mcp.ts): saved secrets in raw, URL/form-encoded, JSON and base64
   forms, and 2FA codes typed in the last 90 s.
-- **Save offer**: the pane preload sees a trusted submit with a password in the top frame
-  (`logins:capture`), never while an agent acts or the pane is sealed; offered in that chat for 10 min.
+- **Save offer**: the pane preload sees a trusted submit with a password in the top page or in a frame
+  the frame rule below allows (`logins:capture`), never while an agent acts or the pane is sealed; offered
+  in that chat for 10 min, under the origin of the frame that held the form. A user name given on an
+  earlier step is remembered for 5 min.
+- **Offer for the person** (2026-12-25, "why is it not asking to do password autofill?"; `main/login-hand.ts`,
+  `shared/login-offer.ts`, `preload/login-offer.ts` the small view, `preload/login-fields.ts` finding the
+  form): someone signing in by hand gets a key at the field, the accounts under it, "Add login…" when
+  nothing is saved. They pick, it fills, they press Sign in. It is a view of its own above the page: the
+  page cannot read, call up or press it, and it knows user names, never a password. It lists every login
+  saved for the site; project scope still governs agents only.
+  - **Frame rule** (`offerSite`): matched against the exact origin of the frame that holds the form, as the
+    browser reports it. Every page around it must be the same site: same last two host labels AND the same
+    renderer process (Chromium keeps two registrable domains apart by the public suffix list, so
+    alice/bob.github.io fail). So idmsa.apple.com inside appstoreconnect.apple.com is allowed; another
+    company's frame, or a real form inside a foreign page, is not. Sandboxed, srcdoc, data: and http never.
+  - **Agents**: hidden for 30 s after any browser tool in that chat or any `computer_*` tool, and while
+    sealed. If a tool touched the page since our last load, it is loaded fresh (popups closed) before the
+    fill. Computer use may not press it (`setNativeRefusedRegion`).
+  - **The hold** (`main/login-hold.ts`): from the fill until the top page navigates, browser tools on that
+    chat, `sign_in` and every `computer_*` tool are refused, and storage keys holding the password are
+    removed. Left alone for 2 min, the page is emptied and loaded fresh when an agent asks for it.
+  - Not covered: sign-in popups, the person's own browser, forms in shadow DOM, 2FA codes.
 - Prompt: agents call `logins_list` then `sign_in`, never ask for a password in chat or write one to a
   file (no credentials.md); passkeys, captchas, texted codes and payment details go to browser_ask_user.
 - **Only the chat's own agent process** (`peer-pid.ts`): the tool address and its token sit in config
@@ -65,3 +85,6 @@ Superagent fills the page itself and answers only "Signed in" or why not.
   a sign-in while the agent hammers every tool, popup, SPA, beforeunload, DevTools, page-bound grant,
   hand sign-in offer, then a grep of userData and the app's output for every secret in every form;
   SHOTS=<dir>); real data `e2e/logins-real.spec.ts` (COVE_PERF_DATA, LOGINS_SHOTS, LOGINS_PROJECT).
+  The person's offer: `shared/login-offer.test.ts`, `main/login-hold.test.ts`, `e2e/logins-hand.spec.ts` (planted
+  frames, agents against the offer and the filled page; SHOTS), `e2e/logins-hand-real.spec.ts` (data copy and
+  Apple's public page, nothing filled; COVE_PERF_DATA, HAND_SHOTS).

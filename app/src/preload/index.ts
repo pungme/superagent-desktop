@@ -818,6 +818,8 @@ export interface CoveApi {
   onKeysChanged: (cb: () => void) => () => void
   /** "Save this login?" after the person signed in by hand in a chat's browser. */
   onLoginOffer: (cb: (o: LoginOffer) => void) => () => void
+  /** The offer at a sign-in field asks for Settings → Logins; `site` = add one for it. */
+  onLoginsOpenSettings: (cb: (o: { site?: string }) => void) => () => void
   onLoginOfferGone: (cb: (offerId: string) => void) => () => void
   loginOfferAnswer: (
     offerId: string,
@@ -2621,6 +2623,8 @@ const cove: CoveApi = {
   onKeysChanged: (cb) => subscribe('keys:changed', () => cb()),
   onLoginsChanged: (cb) => subscribe('logins:changed', () => cb()),
   onLoginOffer: (cb) => subscribe('logins:offer', (o) => cb(o as LoginOffer)),
+  onLoginsOpenSettings: (cb) =>
+    subscribe('logins:open-settings', (o) => cb((o ?? {}) as { site?: string })),
   onLoginOfferGone: (cb) => subscribe('logins:offer-gone', (id) => cb(id as string)),
   loginOfferAnswer: (offerId, action, scope) =>
     ipcRenderer.invoke('logins:offer-answer', offerId, action, scope),

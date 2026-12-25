@@ -154,8 +154,8 @@
   gap: 8px;
 }
 
-/* The offer in a chat, above the message box. Like every .easy-guard card it is
-   white in both themes, so its ink is fixed too (theme colours went white on white). */
+/* The offer in a chat, above the message box. Like every .easy-guard card its
+   colours are fixed and go dark by prefers-color-scheme, not by the theme's variables. */
 .login-offer .login-offer-user {
   font-weight: 600;
   color: #18181b;
@@ -169,6 +169,17 @@
   background: #fff;
   color: #18181b;
   color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  .login-offer .login-offer-user {
+    color: #e4e4e7;
+  }
+  .login-offer-scope {
+    border-color: #3a3a3e;
+    background: #232327;
+    color: #e4e4e7;
+    color-scheme: dark;
+  }
 }
 
 .logins-chip.warn {

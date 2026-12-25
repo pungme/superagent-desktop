@@ -16,6 +16,8 @@ import {
   unsealPane
 } from './automation'
 import { paneIdOfWebContents } from './browser'
+import { registerLoginHand, siteOfFrame } from './login-hand'
+import { HELD_MESSAGE, isHeld } from './login-hold'
 import { callerAllowed } from './peer-pid'
 import { findOnDisk } from './login-disk'
 import { requestLoginApproval } from './hooks'
@@ -24,7 +26,6 @@ import {
   askLine,
   auditLine,
   inScope,
-  normalizeOrigin,
   originAllowed,
   originOf,
   pageKey,
@@ -310,6 +311,7 @@ export function registerLoginTools(
         )
       if (busy.has(ctx.basePane))
         return text('A sign-in is already running in this chat. Wait for it.')
+      if (isHeld(ctx.basePane)) return text(HELD_MESSAGE)
       busy.add(ctx.basePane)
       try {
         const pane = ctx.pane()
@@ -342,6 +344,8 @@ export function registerLoginTools(
           return text(
             'Not signed in: developer tools are open in this browser, and they would keep what is typed. Ask the person to close them, or hand the sign-in over with browser_ask_user.'
           )
+        // The person filled one here themselves while this waited for their yes.
+        if (isHeld(ctx.basePane)) return text(HELD_MESSAGE)
         sealPane(ctx.basePane)
         let out: FillOutcome
         const page = await loginPage(pane)
@@ -397,12 +401,12 @@ const DISK_CHECK_MS = Number(
  * the chat says so.
  */
 async function checkDisk(
-  page: Awaited<ReturnType<typeof loginPage>>,
+  page: Pick<Awaited<ReturnType<typeof loginPage>>, 'storageRoots' | 'flushStorage'>,
   id: string,
   name: string,
   password: string,
   origin: string,
-  chatId: string
+  chatId: string | null
 ): Promise<void> {
   await new Promise((r) => setTimeout(r, DISK_CHECK_MS))
   try {
@@ -441,9 +445,27 @@ function chatOfPane(paneId: string): { workspaceId: string; chatId: string | nul
   return { workspaceId: ws, chatId: chat ?? null }
 }
 
+/** The user name typed in the first of two steps, per pane, for the password that follows. */
+const stepUsers = new Map<string, { origin: string; username: string; at: number }>()
+const STEP_MS = 5 * 60_000
+function stepUser(paneId: string, origin: string): string {
+  const s = stepUsers.get(paneId)
+  return s && s.origin === origin && Date.now() - s.at < STEP_MS ? s.username : ''
+}
+function noteStepUser(e: Electron.IpcMainEvent, raw: unknown): void {
+  const site = siteOfFrame(e.senderFrame)
+  const paneId = paneIdOfWebContents(e.sender)
+  if (!site.ok || !paneId || agentActing(paneId) || isSealed(paneId)) return
+  const username = (raw as { username?: unknown } | null)?.username
+  if (typeof username !== 'string' || !username) return
+  stepUsers.set(paneId, { origin: site.origin, username: username.slice(0, 300), at: Date.now() })
+}
+
 /**
  * The person signed in by hand in the built-in browser (the pane's preload saw
- * a real submit with a password in the top document). Offered in that chat;
+ * a real submit with a password). In a frame too, when everything around it is the
+ * same site (shared/login-offer.ts); the site named and saved is the frame's own
+ * origin, read from the browser. Offered in that chat;
  * the password stays here, in memory, until they answer or 10 minutes pass.
  * Never while an agent acts on the page or Superagent itself is filling it.
  */
@@ -451,15 +473,16 @@ export function captureLogin(
   e: Pick<Electron.IpcMainEvent, 'sender' | 'senderFrame'>,
   raw: unknown
 ): void {
-  const frame = e.senderFrame
-  if (!frame || frame !== e.sender.mainFrame) return
+  const site = siteOfFrame(e.senderFrame)
+  if (!site.ok) return
   const paneId = paneIdOfWebContents(e.sender)
   if (!paneId) return
   if (agentActing(paneId) || isSealed(paneId)) return
-  const origin = normalizeOrigin(frame.url)
-  if (!origin || originOf(frame.url) !== origin) return
+  const origin = site.origin
   const d = raw as { username?: unknown; password?: unknown }
-  const username = typeof d?.username === 'string' ? d.username.slice(0, 300) : ''
+  const typed = typeof d?.username === 'string' ? d.username.slice(0, 300) : ''
+  // Two steps: the name was typed on the page before this one.
+  const username = typed || stepUser(paneId, origin)
   const password = typeof d?.password === 'string' ? d.password : ''
   if (!password || password.length > 1000) return
   if (!vault().ready() || vault().neverSave().includes(origin)) return
@@ -608,6 +631,17 @@ export function registerLoginIpc(isDot: (w: BrowserWindow) => boolean): void {
   )
   // From a page's preload (pane.ts), not the window: checked in captureLogin.
   ipcMain.on('logins:capture', (e, data) => captureLogin(e, data))
+  ipcMain.on('logins:step-user', (e, data) => noteStepUser(e, data))
   // Load once the key can be had, so the scrub knows the secrets from the first tool call.
   void app.whenReady().then(() => vault().ready())
+}
+
+/** The saved logins offered to the person at a sign-in field (login-hand.ts). */
+export function registerLoginOffer(): void {
+  registerLoginHand({
+    vault,
+    changed,
+    checkDisk: (page, login, origin, paneId) =>
+      void checkDisk(page, login.id, login.name, login.password, origin, chatOfPane(paneId).chatId)
+  })
 }

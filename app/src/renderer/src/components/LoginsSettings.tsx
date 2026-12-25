@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { LoginMeta } from '../../../preload'
 import { KeysSettings } from './KeysSettings'
+import { newLoginSite, setNewLoginSite } from '../lib/new-login-site'
 import '../assets/logins.css'
 
 /**
@@ -64,7 +65,12 @@ export function LoginsSettings({
   const [logins, setLogins] = useState<LoginMeta[] | null>(null)
   const [neverSave, setNeverSave] = useState<string[]>([])
   const [projects, setProjects] = useState<{ id: string; name: string }[]>([])
-  const [draft, setDraft] = useState<Draft | null>(null)
+  // Opened from a sign-in page with nothing saved: the form is there, for that site.
+  const [draft, setDraft] = useState<Draft | null>(() => {
+    const site = newLoginSite()
+    return site ? { ...blank(activeWorkspaceId), name: host(site), sites: site } : null
+  })
+  useEffect(() => setNewLoginSite(null), [])
   const [error, setError] = useState('')
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
   // "Last used 3 min ago" is measured from when the list was read.
@@ -439,7 +445,7 @@ export function LoginsSettings({
       <p className="settings-group-note">
         Passkeys, captchas, texted or emailed codes and payment details are never filled: the agent
         hands those to you. A login is never filled on another site, without https, or in a frame
-        from elsewhere.
+        from elsewhere. In the browser, click a sign-in field to fill one yourself.
       </p>
     </div>
   )
