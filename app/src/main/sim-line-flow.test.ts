@@ -30,6 +30,11 @@ vi.mock('./simulator', () => ({
   listDevices: async () => [{ udid: PHONE, name: 'iPhone 17', state: 'Booted' }],
   noteSimulatorOpen: () => undefined,
   simForChat: (c: string) => w.owners.latestOf(c),
+  simulatorsByChat: () => new Map(w.owners.entries().map(([u, o]) => [o.chatId, u])),
+  chatHoldingSimulator: (u: string, not?: string) => [w.owners.ownerOf(u)].find((c) => c && c !== not) ?? null,
+  knownDeviceNames: () => new Map(),
+  noteSimulatorUsed: () => undefined,
+  touchSimulator: () => undefined,
   releaseSimulatorClaims: (u: string) => {
     w.owners.forgetDevice(u)
     w.released(u)
@@ -72,6 +77,7 @@ import {
   UNTOLD_MS,
   waitForSimulator
 } from './sim-handoff'
+import { simulatorBeforeShell } from './sim-guard'
 
 const phone = { udid: PHONE, name: 'iPhone 17' }
 let t = 0
@@ -269,6 +275,22 @@ describe('the line for a simulator', () => {
     expect([owner(), told.map((x) => x[0])]).toEqual(['a', ['a']])
     expect(await simulatorWentOn('holder')).toMatch(/iPhone simulator went to a: you had not used it for 10 minutes/)
     expect(await simulatorWentOn('holder')).toBeNull()
+  })
+
+  it('the agent that lost it is told before a script that hides the device id runs, once', async () => {
+    const bash = (command: string, chat = 'holder'): Promise<string | null> =>
+      simulatorBeforeShell('Bash', { command }, chat)
+    await queued('a')
+    expect(await bash('./ios-run.sh')).toBeNull()
+    later(UNUSED_MS)
+    await pumpLine()
+    expect(owner()).toBe('a')
+    expect(await bash('git status')).toBeNull()
+    expect(await bash('./ios-run.sh', 'a')).toBeNull()
+    expect(await bash('./ios-run.sh')).toMatch(/^Not run: The iPhone simulator went to a: .*run it again as it is\.$/)
+    expect(await bash('./ios-run.sh')).toBeNull()
+    // Naming the device is refused as before, however often.
+    for (let i = 0; i < 2; i++) expect(await bash(`xcrun simctl install ${PHONE} x.app`)).toMatch(/in use by "a"/)
   })
 
   it('used in between, or waited for by nobody: it stays', async () => {

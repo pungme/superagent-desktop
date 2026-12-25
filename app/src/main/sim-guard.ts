@@ -1,4 +1,5 @@
 import { getChat } from './store'
+import { simulatorWentOn } from './sim-handoff'
 import {
   chatHoldingSimulator,
   knownDeviceNames,
@@ -123,14 +124,21 @@ export function simShellVerdict(command: string, who: SimHolders): string | null
 }
 
 /** Called before a shell tool runs; null lets it through. */
-export function simulatorBeforeShell(
+export async function simulatorBeforeShell(
   toolName: string,
   input: unknown,
   chatId: string | null | undefined
-): string | null {
+): Promise<string | null> {
   if (toolName !== 'Bash' || !chatId) return null
   const command = (input as { command?: unknown } | null)?.command
   if (typeof command !== 'string' || !command) return null
+  // Its device went to the next in line meanwhile: said once, before a script that holds the UDID itself
+  // (`./ios-run.sh`) installs over that agent's app. What it runs after that is its own call.
+  if (MAY_DRIVE.test(command)) {
+    const lost = await simulatorWentOn(chatId)
+    if (lost)
+      return `Not run: ${lost} If this command does not touch that simulator, run it again as it is.`
+  }
   const verdict = simShellVerdict(command, {
     mine: simulatorsByChat().get(chatId) ?? null,
     names: knownDeviceNames(),

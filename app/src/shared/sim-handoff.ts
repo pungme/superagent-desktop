@@ -88,7 +88,7 @@ export function waitGaveUp(device: string, holder: string, k: HolderKind, second
   return `Waited ${seconds} s for the ${deviceWord(device)} simulator, still ${holderPhrase(k)} at ${holder}. Superagent keeps one iPhone, one iPad Pro and one iPhone Duo and never takes a simulator from an agent that works or runs a test. Do other work and try again, or use a different kind of device.`
 }
 
-/** What an agent reads at its next simulator call after its unused device went on. */
+/** What an agent reads at its next simulator call or shell command after its unused device went on. */
 export function wentOnText(device: string, udid: string, to: string): string {
   return `The ${deviceWord(device)} simulator went to ${to}: you had not used it for ${Math.round(UNUSED_MS / 60_000)} minutes and it was waited for. Call sim_boot with ${udid} to get in line for it again; your app may have to be installed again.`
 }
