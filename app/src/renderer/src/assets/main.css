@@ -2687,11 +2687,35 @@ html:not(.platform-win):not(.platform-linux)
   background: var(--accent-soft);
   color: var(--accent);
 }
-/* The pane opened beside the tab (⌥-click): lit with an outline instead of a fill, so the tab on
-   screen stays the one that reads as selected. */
-.toolbar-btn.on.beside {
+/* Files, Todo, Terminal, Browser are the desk's tabs, so they look like the app's other tabs: only
+   the one on screen has a box, the rest are bare glyphs ("it should be clear to the user which one is
+   currently selected"). With a box on every button the selected one was 2% darker than its
+   neighbours, and a hovered neighbour darker still. Hover stays well under the selected fill. */
+.toolbar-btn[data-tab] {
   background: transparent;
-  box-shadow: inset 0 0 0 1.2px var(--accent-soft);
+}
+.toolbar-btn[data-tab]:hover {
+  background: var(--hover);
+}
+.toolbar-btn[data-tab].on {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+}
+.toolbar-btn[data-tab].on .toolbar-ic {
+  stroke-width: 1.6;
+}
+/* The pane opened beside the tab (⌥-click): open too, so a full-strength glyph in a clear outline;
+   the fill stays with the tab. */
+.toolbar-btn[data-tab].on.beside {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.toolbar-btn[data-tab].on.beside:hover {
+  background: var(--hover);
+}
+.toolbar-btn[data-tab]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 /* ---------- Mode switch (Easy / Terminal) ---------- */
@@ -22498,8 +22522,6 @@ html.platform-win .easy-lightbox.gallery {
     padding: 14px 8px;
     align-items: center;
   }
-  .settings-nav .settings-search,
-  .settings-nav .settings-search-none,
   .settings-nav-label {
     display: none;
   }
