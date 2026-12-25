@@ -133,7 +133,7 @@ A reply holds only a picture's path. `keepReplyImages` (files.ts) copies every p
 the moment `companion/log.ts` records it, into `<userData>/attachments/shown/` (`shown-images.ts`):
 a JPEG at most 1600 px wide, with a `.src` note of its path. `files:thumbnail`, the phone's
 `files.read` (`phoneFilePath`) and `conductor.image` use the copy once the file has gone (worktree
-cleanup, an agent's own cleanup, /tmp). The size cap only removes copies whose file still exists.
+cleanup, an agent's own cleanup, /tmp); the window's pictures are made by `thumbnail.ts`, outside the main process. The size cap only removes copies whose file still exists.
 Neither file nor copy: `files:thumbnail` answers `{ missing: true }` and the chat shows "Picture no
 longer on disk". The brief (`SCRATCH_PROMPT`) tells agents to keep reported screenshots in
 `.superagent/`. Real data: `e2e/reply-pictures-survive-real.spec.ts` (COVE_PERF_DATA, REPLY_SHOTS,

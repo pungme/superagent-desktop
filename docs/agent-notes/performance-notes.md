@@ -142,3 +142,11 @@
   `execGit`; its list of read commands decides, anything that writes is started directly as before.
 - **No whole-list read of agents' histories in one go.** After a start `readAheadSessions` reads them one agent at a
   time. Ask "has any" with the highest seq, never `COUNT(*)`; read a project-wide thing once per sweep, not per agent.
+- **Clicks: read everything, then write, and never measure in a MutationObserver (2026-12-25, "clicks took 110-330 ms,
+  one open agent to another 1.2-1.5 s").** With a Conductor's full list on screen one layout costs 20 to 60 ms, and
+  each click paid for two to four: `lib/wire-snap.ts` wrote `--snap-x` and read again, `lib/list-fade.ts` alternated
+  per card, `--tree-h` was set on the whole tree (every card inherits it), and `overlay-guard.ts` measured the panes in
+  its observer, between React's commit and the other effects. Now reads come first, spine values sit on `.cd-spine`,
+  and the guard looks in the next frame, before it is drawn. The agent-to-agent pause was `files:thumbnail`: every
+  picture in the replies decoded and encoded twice in main; `main/thumbnail.ts` has `sips` do it (three at a time;
+  nativeImage only as fallback). `e2e/perf/click-perf.spec.ts` with PERF_CLICK_PROFILE shows who forces a layout.
