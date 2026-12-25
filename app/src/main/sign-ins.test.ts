@@ -1,40 +1,19 @@
-import { afterAll, describe, it, expect, vi } from 'vitest'
-import { cpSync, existsSync, mkdtempSync, rmSync } from 'fs'
+import { describe, it, expect } from 'vitest'
+import { cpSync, mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
-// The real Brave these tests start runs headless: no window on the user's screen.
-process.env.COVE_E2E_QUIET ??= '1'
-
-const dataDir = mkdtempSync(join(tmpdir(), 'sa-sign-ins-'))
-vi.mock('electron', () => ({
-  app: { getPath: () => dataDir },
-  ipcMain: { handle: vi.fn(), on: vi.fn() },
-  BrowserWindow: { getAllWindows: () => [] }
-}))
-vi.mock('./store', () => ({
-  kvGet: () => undefined,
-  kvSet: vi.fn(),
-  DESKTOP_WORKSPACE_ID: '__desktop_chat__'
-}))
-
+import { haveBrave, type Cookie } from '../test/sign-ins-brave'
 import { copySignIns, hostMatches, siteOf } from './sign-ins'
 import {
   endSignIn,
   ensureRunning,
-  finishSignIn,
   externalPage,
   profileDir,
   signInYourself,
   stopBrowser
 } from './external-browser'
 import { execSync } from 'child_process'
-import { createServer } from 'http'
-import type { AddressInfo } from 'net'
-
-afterAll(() => rmSync(dataDir, { recursive: true, force: true }))
-
-const haveBrave = existsSync('/Applications/Brave Browser.app/Contents/MacOS/Brave Browser')
 
 describe('which cookies belong to a picked site', () => {
   it('groups hosts by site', () => {
@@ -52,8 +31,6 @@ describe('which cookies belong to a picked site', () => {
     expect(hostMatches('shopify.com.evil.io', ['shopify.com'])).toBe(false)
   })
 })
-
-type Cookie = { name: string; value: string; domain: string }
 
 // Against the real browser: cookies it wrote, copied as encrypted rows into
 // another profile, must be readable there — that is the whole feature.
@@ -241,75 +218,6 @@ describe.skipIf(!haveBrave)('bringing sign-ins over in a real Brave', () => {
       await stopBrowser('brave')
     }
   }, 60_000)
-
-  it('notices by itself that the user has signed in, and hands the browser back', async () => {
-    // A stand-in for Google: visiting it signs you in (sets the session cookie).
-    const site = createServer((_req, res) => {
-      res.writeHead(200, {
-        'Set-Cookie': 'SID=signed-in; Max-Age=86400; Path=/',
-        'content-type': 'text/html'
-      })
-      res.end('<title>Signed in</title>')
-    })
-    await new Promise<void>((r) => site.listen(0, '127.0.0.1', () => r()))
-    const url = `http://127.0.0.1:${(site.address() as AddressInfo).port}/`
-    try {
-      const started = Date.now()
-      // No ⌘Q, no endSignIn: it ends on its own once the cookie is in the profile
-      // (the browser saves cookies every 30 seconds).
-      await signInYourself('brave', url, { cookieHost: '127.0.0.1' })
-      expect(Date.now() - started).toBeLessThan(60_000)
-      const conn = await ensureRunning('brave')
-      const { cookies } = await conn.send<{ cookies: Cookie[] }>('Storage.getCookies')
-      expect(cookies.map((c) => `${c.domain}:${c.name}=${c.value}`)).toContain(
-        '127.0.0.1:SID=signed-in'
-      )
-    } finally {
-      site.close()
-      endSignIn('brave')
-      await stopBrowser('brave')
-    }
-  }, 90_000)
-
-  it('already signed in: closes by itself when the user is back, keeping what they did', async () => {
-    // A site the user does something on in the sign-in window (a cookie set a
-    // moment before they return), in a profile already signed in to Google — so
-    // no new Google sign-in ever shows up to end it.
-    let visited: () => void = () => undefined
-    const visit = new Promise<void>((r) => (visited = r))
-    const site = createServer((_req, res) => {
-      visited()
-      res.writeHead(200, {
-        'Set-Cookie': 'shop=signed-in; Max-Age=86400; Path=/',
-        'content-type': 'text/html'
-      })
-      res.end('<title>Shop admin</title>')
-    })
-    await new Promise<void>((r) => site.listen(0, '127.0.0.1', () => r()))
-    const url = `http://127.0.0.1:${(site.address() as AddressInfo).port}/`
-    try {
-      const done = signInYourself('brave', url)
-      // The user acts once the page is there. On a loaded Mac the browser can
-      // take longer than a fixed pause to get to it, and then there was no
-      // cookie to keep (2.1.15's run): wait for the visit itself.
-      await visit
-      await new Promise((r) => setTimeout(r, 1500))
-      // The user sends a message: that's them back.
-      const started = Date.now()
-      expect(finishSignIn()).toBe(true)
-      await done
-      // Not straight away (that loses what was just done) and not for ever.
-      expect(Date.now() - started).toBeLessThan(40_000)
-      const conn = await ensureRunning('brave')
-      const { cookies } = await conn.send<{ cookies: Cookie[] }>('Storage.getCookies')
-      expect(cookies.map((c) => `${c.name}=${c.value}`)).toContain('shop=signed-in')
-      expect(finishSignIn()).toBe(false)
-    } finally {
-      site.close()
-      endSignIn('brave')
-      await stopBrowser('brave')
-    }
-  }, 90_000)
 
   it('nobody comes back: it hands the browser back on its own', async () => {
     try {

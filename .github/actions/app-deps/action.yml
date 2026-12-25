@@ -1,0 +1,23 @@
+# Node and the app's node_modules. `npm ci` takes about 4 minutes on a Windows runner (unpacking, then
+# building the native modules), and the result only depends on the lockfile: it is kept and unpacked
+# instead. A new lockfile installs from scratch, as before.
+#
+# The key leaves out package.json (its version changes with every release). That a package.json and its
+# lockfile agree is still checked on every push: the typecheck job always runs a real `npm ci`.
+name: App dependencies
+description: Node 22 and app/node_modules, from the cache when the lockfile did not change
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+    - id: modules
+      uses: actions/cache@v4
+      with:
+        path: app/node_modules
+        key: app-modules-${{ runner.os }}-${{ runner.arch }}-node22-${{ hashFiles('app/package-lock.json', 'app/.npmrc', 'app/scripts/fix-node-pty.mjs') }}
+    - if: steps.modules.outputs.cache-hit != 'true'
+      shell: bash
+      working-directory: app
+      run: npm ci

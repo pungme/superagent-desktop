@@ -188,6 +188,16 @@ async function choose(text: string): Promise<void> {
   await win.waitForTimeout(500)
   await offerPage()!.getByTestId('login-choice').filter({ hasText: text }).click()
 }
+/**
+ * Allow the sign-in an agent asked for. The card comes when the app has looked at the page, which on a
+ * loaded Mac takes as long as it takes: waited for until it is there or the agent was answered without it.
+ */
+async function allowOnce(asked: Promise<string>): Promise<void> {
+  const once = win.getByTestId('login-once')
+  const early = await Promise.race([once.waitFor({ timeout: 60_000 }).then(() => null), asked])
+  if (early !== null) throw new Error(`No card: sign_in was answered with "${early}"`)
+  await once.click()
+}
 const save = (name: string, origin: string, username: string, password: string): Promise<unknown> =>
   win.evaluate((l) => window.cove.loginsSave({ ...l, scope: 'global' as const }), {
     name,
@@ -1055,7 +1065,7 @@ test('a button elsewhere on the page that sends the form away: not filled, for t
     expect(await p.locator('input[type=password]').inputValue()).toBe('')
     const n = got.length
     const asked = rpc('sign_in', { login: 'Acme' })
-    await win.getByTestId('login-once').click({ timeout: 15_000 })
+    await allowOnce(asked)
     expect(await asked).toContain("not one of this login's sites")
     expect(got.length).toBe(n)
   }

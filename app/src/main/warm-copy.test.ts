@@ -30,7 +30,7 @@ beforeEach(() => {
   commit(proj, 'a.txt', 'one')
   git(proj, 'push', '-q', '-u', 'origin', 'main')
 })
-afterEach(() => rmSync(tmp, { recursive: true, force: true }))
+afterEach(() => rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
 
 /** An agent copy on its own branch, cut from main now. */
 function copy(name: string): string {
