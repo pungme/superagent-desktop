@@ -25,16 +25,16 @@
   background: var(--active);
   color: var(--text-primary);
 }
-.easy-input-box:has(.easy-prompts) .easy-attach.easy-save-later,
-.easy-input-box[data-tall]:has(.easy-prompts) .easy-attach.easy-save-later {
+.easy-input-row .easy-input-box .easy-attach.easy-save-later {
   right: 102px;
 }
-.easy-input-box:not([data-tall]):has(.easy-prompts) .easy-input,
-.easy-input-box:not([data-tall]):has(.easy-prompts) .easy-input-mirror {
+.easy-input-box:not([data-tall]) .easy-input,
+.easy-input-box:not([data-tall]) .easy-input-mirror {
   padding-right: 106px;
 }
-.easy-input-box:not([data-tall]):has(.easy-save-later):has(.easy-prompts) .easy-input,
-.easy-input-box:not([data-tall]):has(.easy-save-later):has(.easy-prompts) .easy-input-mirror {
+/* One class more than main.css's rule for the same state, whichever loads first. */
+.easy-input-row .easy-input-box:not([data-tall]):has(.easy-save-later) .easy-input,
+.easy-input-row .easy-input-box:not([data-tall]):has(.easy-save-later) .easy-input-mirror {
   padding-right: 138px;
 }
 
@@ -136,6 +136,10 @@
   font-family: inherit;
   font-size: 11px;
   color: var(--text-secondary);
+}
+
+.plib-keep kbd {
+  margin-left: auto;
 }
 
 .plib-body {

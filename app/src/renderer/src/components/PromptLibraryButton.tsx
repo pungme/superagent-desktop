@@ -1,24 +1,20 @@
-import { useEffect, useRef, type RefObject } from 'react'
+import { memo, useEffect, type RefObject } from 'react'
 import { openPromptLibrary } from '../lib/prompt-library'
 import { registerBox, setBox } from '../lib/prompt-insert'
 import './prompt-library.css'
 
 /** In the message box, beside Attach: the prompt library (⌘P). */
-export function PromptLibraryButton({
+export const PromptLibraryButton = memo(function PromptLibraryButton({
   box,
   text
 }: {
   box: RefObject<HTMLTextAreaElement | null>
-  /** What is typed, with @mentions as whole paths. */
+  /** What is typed, with @mentions as whole paths. The same function every render. */
   text: () => string
 }): React.JSX.Element {
-  const now = useRef(text)
   useEffect(() => {
-    now.current = text
-  })
-  useEffect(() => {
-    if (box.current) registerBox(box.current, () => now.current())
-  }, [box])
+    if (box.current) registerBox(box.current, text)
+  }, [box, text])
   return (
     <button
       type="button"
@@ -37,7 +33,7 @@ export function PromptLibraryButton({
       <LibraryGlyph />
     </button>
   )
-}
+})
 
 /** Books on a shelf: kept, unlike the bookmark of Save for later. */
 export function LibraryGlyph({ size = 15 }: { size?: number }): React.JSX.Element {

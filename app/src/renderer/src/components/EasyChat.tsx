@@ -4129,6 +4129,8 @@ export const EasyChat = memo(function EasyChat({
   const inputNowRef = useRef(input)
   inputNowRef.current = input
   const draftText = (text: string): string => composed(text)
+  // For the prompt library: one function for the life of the chat, so typing never re-renders its button.
+  const boxAsSent = useCallback(() => expandMentions(inputNowRef.current, mentionMap), [mentionMap])
 
   // Save for later (⌘S): what is being written is set aside for this chat, the
   // box is cleared for another prompt, and "N saved" above the box brings it back.
@@ -9661,7 +9663,7 @@ export const EasyChat = memo(function EasyChat({
               </svg>
             </button>
           )}
-          <PromptLibraryButton box={inputRef} text={() => expandMentions(inputNowRef.current, mentionMap)} />
+          <PromptLibraryButton box={inputRef} text={boxAsSent} />
           <button
             className="easy-attach"
             onClick={() => fileInputRef.current?.click()}

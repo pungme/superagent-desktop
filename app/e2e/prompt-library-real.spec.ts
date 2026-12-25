@@ -243,7 +243,15 @@ test('real data: the prompt library, empty to full, wide and narrow', async () =
     await expect(panel.locator('.plib-preview')).toBeHidden()
     await expect(panel.getByRole('button', { name: 'Delete' })).toBeInViewport()
     await expect(panel.getByRole('button', { name: /^Insert/ })).toBeInViewport()
-    await shots('17-zoomed')
+    if (OUT) {
+      // The window's own picture: Playwright's is cut off when the page is zoomed.
+      const png = await app.evaluate(async ({ BrowserWindow }) =>
+        (await BrowserWindow.getAllWindows()[0].webContents.capturePage())
+          .toPNG()
+          .toString('base64')
+      )
+      writeFileSync(join(OUT, '17-zoomed-dark.png'), Buffer.from(png, 'base64'))
+    }
   } finally {
     console.log('REPORT\n' + report.join('\n'))
     await app.close().catch(() => undefined)
