@@ -56,7 +56,7 @@ beforeEach(() => {
   put(author, 'b.txt', 'two\n')
   rev = cut('review-x', 'author')
 })
-afterEach(() => rmSync(root, { recursive: true, force: true }))
+afterEach(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
 
 describe('commits a reviewer only checked out do not hold it open', () => {
   it.each([

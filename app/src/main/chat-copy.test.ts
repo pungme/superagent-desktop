@@ -123,7 +123,7 @@ beforeEach(() => {
   workspaces.clear()
 })
 afterEach(() => {
-  rmSync(root, { recursive: true, force: true })
+  rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   for (const k of Object.keys(env)) {
     if (saved[k] === undefined) delete process.env[k]
     else process.env[k] = saved[k]

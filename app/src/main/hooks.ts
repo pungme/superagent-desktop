@@ -602,7 +602,7 @@ async function judgePreTool(workspaceId: string, body: Record<string, unknown>):
   const crowded = backgroundCapBeforeTool(toolName, body.tool_input, chatId)
   if (crowded) return DENY_JSON(crowded)
   // Its shell stays off another conversation's simulator (sim-guard.ts).
-  const sim = simulatorBeforeShell(toolName, body.tool_input, chatId)
+  const sim = await simulatorBeforeShell(toolName, body.tool_input, chatId)
   if (sim) return DENY_JSON(sim)
   // Nor is it a second way to the mouse, the keyboard or the screen (computer-guard.ts).
   const hands = computerBeforeShell(toolName, body.tool_input)
@@ -696,7 +696,7 @@ async function decideAntigravityTool(
   if (live) return agyDecision('deny', live)
   const kept = userAppBeforeTool(call.name, call.input, chatId, undefined)
   if (kept) return agyDecision('deny', kept)
-  const sim = simulatorBeforeShell(call.name, call.input, chatId)
+  const sim = await simulatorBeforeShell(call.name, call.input, chatId)
   if (sim) return agyDecision('deny', sim)
   const hands = computerBeforeShell(call.name, call.input)
   if (hands) return agyDecision('deny', hands)

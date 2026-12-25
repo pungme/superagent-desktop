@@ -303,6 +303,14 @@ export function agentPidsOf(chatId: string, only?: AgentProvider): number[] {
   return out
 }
 
+/** A tool call is open or background work runs. Only Claude says so for certain: any other agent counts as running. */
+export function runsSomething(chatId: string): boolean {
+  for (const s of sessions.values())
+    if (s.chatId === chatId && (s.provider !== 'claude' || s.calls.list().length > 0 || (s.background ?? 0) > 0))
+      return true
+  return false
+}
+
 export function listSessions(): AgentSessionInfo[] {
   return [...sessions.values()].map((s) => ({
     id: s.id,
