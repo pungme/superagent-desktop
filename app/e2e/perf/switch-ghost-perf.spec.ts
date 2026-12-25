@@ -27,7 +27,7 @@ import type { AddressInfo } from 'net'
  * and dark, with each read of a Conductor held 400 ms in main (as slow as the worst one measured): the
  * window's own screencast frames and the pages that were in the window at each moment, stacked into
  * strips by scripts/_ghost-strips.py.
- * The window is really on screen so it paints, nearly transparent and click-through.
+ * The window is really on screen so it paints, fully transparent and click-through.
  */
 const DATA = process.env.COVE_PERF_DATA
 const RUNS = Number(process.env.GHOST_RUNS || 10)
@@ -242,6 +242,7 @@ test('switching Conductors: the old page leaves with the view', async () => {
     await page.evaluate(() => {
       localStorage.setItem('cove.onboarded', '1')
       localStorage.setItem('cove.connectionsOffered', '1')
+      localStorage.setItem('cove.sidebarCollapsed', '0') // the copy may have it folded
       localStorage.setItem('cove.e2e', '1')
     })
     const winId = await ev(app, ({ BrowserWindow, BaseWindow }) => {
@@ -255,7 +256,7 @@ test('switching Conductors: the old page leaves with the view', async () => {
       app,
       ({ BrowserWindow, BaseWindow }, id) => {
         const w = BrowserWindow.fromId(id)!
-        w.setOpacity(0.02)
+        w.setOpacity(0)
         w.setIgnoreMouseEvents(true)
         w.setAlwaysOnTop(true, 'floating')
         BaseWindow.prototype.showInactive.call(w)

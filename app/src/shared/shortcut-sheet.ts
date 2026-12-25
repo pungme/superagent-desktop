@@ -151,7 +151,7 @@ export const SHORTCUT_SHEET: readonly SheetSection[] = [
       { keys: [['⌘', '⇧', 'N']], label: 'New group' },
       { keys: [['⌥', '⌘', '⇧', 'N']], label: 'New incognito chat' },
       { keys: [['⌘', 'K']], label: 'Command palette: search chats and actions' },
-      { keys: [['⌘', 'F']], label: 'Find', when: 'agents in the Conductor, chats elsewhere' },
+      { keys: [['⌘', 'F']], label: 'Find', when: 'agents in the Conductor, settings in Settings, chats elsewhere' },
       { keys: [['↑'], ['↓']], label: 'Walk the sessions', when: 'in the sidebar' }
     ]
   },

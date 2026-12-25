@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { settingMark } from '../lib/settings-index'
 import type { Account } from '../../../preload'
 import { fmtTokens } from '../lib/format-tokens'
 import { AccountUsage } from './AccountUsage'
@@ -397,7 +398,10 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
         )}
 
         <div className="stats-block">
-          <div className="settings-group-label settings-stats-label">
+          <div
+            className="settings-group-label settings-stats-label"
+            {...settingMark('stats.tokens')}
+          >
             <StatHead icon="chart">
               Tokens processed
               {!hasTokens && <span className="dash-note"> · counting from today</span>}
@@ -455,7 +459,7 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
         </div>
       </div>
 
-      <div className="settings-group-label settings-stats-label">
+      <div className="settings-group-label settings-stats-label" {...settingMark('stats.plan')}>
         <StatHead icon="gauge">Plan usage</StatHead>
         <button className="settings-stats-link" onClick={onOpenAgents}>
           Accounts in Agents

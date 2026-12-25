@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import { settingMark } from '../lib/settings-index'
+import { SettingIcon } from './SettingRow'
 import type { KeyMeta } from '../../../shared/keys'
 
 /**
@@ -27,10 +29,13 @@ export function KeysSettings({
   }, [])
   return (
     <div data-testid="keys-settings" data-agent-off="">
-      <div className="settings-group-label">Keys</div>
+      <div className="settings-group-label" {...settingMark('logins.keys')}>
+        Keys
+      </div>
       {keys.length === 0 && (
         <div className="settings-row">
           <div className="settings-label">
+            <SettingIcon name="key" />
             <strong>No keys yet</strong>
             <span>
               When an agent needs an API key or a kubeconfig, a box opens in its chat. What you
@@ -42,6 +47,7 @@ export function KeysSettings({
       {keys.map((k) => (
         <div className="settings-row logins-row" key={k.id} data-testid="key-row">
           <div className="settings-label logins-label">
+            <SettingIcon name="key" />
             <strong>
               {k.name}
               {k.shape !== 'one line' && <span className="logins-chip quiet">{k.shape}</span>}
