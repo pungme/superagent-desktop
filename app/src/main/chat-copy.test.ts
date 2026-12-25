@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { execFileSync } from 'child_process'
+import { execFileSync, spawn } from 'child_process'
+import { EventEmitter, once } from 'events'
 import {
   existsSync,
   lstatSync,
@@ -64,6 +65,7 @@ import {
   setMetaPath
 } from './repo-set'
 import { copyBeforeWrite, writesFiles } from './copy-on-write'
+import { shrinkAfter, startCopyShrink, whatRuns, type ShrinkWiring } from './copy-shrink'
 import { lazyState, markLazyCopy } from './lazy-copy'
 
 // Real git, in a throwaway folder. Everything here is about what ends up on
@@ -724,6 +726,9 @@ describe('projectMemoryDir', () => {
   })
 })
 
+/** Nothing runs on the Mac, and the agent stays away. */
+const quiet = { inUse: async () => ({ cwds: ['/'], commands: ['/sbin/launchd'] }), stop: () => false }
+
 describe('shrinking a copy', () => {
   it('puts back as links the repos a chat has a worktree of and never changed', async () => {
     const api = repo('api')
@@ -742,7 +747,7 @@ describe('shrinking a copy', () => {
     git(docs, 'add', '-A')
     git(docs, 'commit', '-q', '-m', 'elsewhere')
 
-    expect(await shrinkCopy(dir)).toEqual({ linked: ['docs'], kept: ['api', 'web'] })
+    expect(await shrinkCopy(dir, quiet)).toMatchObject({ linked: ['docs'], kept: ['api', 'web'] })
     expect(isLink(join(dir, 'docs'))).toBe(true)
     expect(branches(docs)).toEqual(['main'])
     expect(git(docs, 'worktree', 'list').split('\n')).toHaveLength(1)
@@ -755,10 +760,196 @@ describe('shrinking a copy', () => {
     const bare = (await createWorktreeSet(root, { newBranch: 'other', autoName: true }))!.path
     await change(bare, 'docs')
     rmSync(setMetaPath(bare))
-    expect(await shrinkCopy(bare)).toEqual({ linked: ['docs'], kept: [] })
+    expect(await shrinkCopy(bare, quiet)).toMatchObject({ linked: ['docs'], kept: [] })
     expect(setBranch(bare)).toEqual({ branch: 'other', autoName: true })
     await change(bare, 'docs')
     expect(git(join(bare, 'docs'), 'symbolic-ref', '--short', 'HEAD')).toBe('other')
+  })
+})
+
+describe('shrinking a copy keeps', () => {
+  /** A copy with a worktree of api, just cut, in a repo with a .gitignore. */
+  async function copy(): Promise<{ dir: string; api: string; wt: string }> {
+    const api = repo('api', { 'a.ts': 'a\n', '.gitignore': '.env\n*.log\n.superagent/\nnode_modules\n' })
+    const dir = (await createWorktreeSet(root, { newBranch: 'x', autoName: true }))!.path
+    await change(dir, 'api')
+    return { dir, api, wt: join(dir, 'api') }
+  }
+  const cases: [string, string, (wt: string, api: string) => void][] = [
+    ['a changed file', 'unsaved files', (wt) => writeFileSync(join(wt, 'a.ts'), 'b\n')],
+    ['an untracked file', 'unsaved files', (wt) => writeFileSync(join(wt, 'new.ts'), 'b')],
+    [
+      'an untracked file git is set not to show',
+      'unsaved files',
+      (wt, api) => {
+        git(api, 'config', 'status.showUntrackedFiles', 'no')
+        writeFileSync(join(wt, 'new.ts'), 'b')
+      }
+    ],
+    ['an ignored .env', 'ignored files', (wt) => writeFileSync(join(wt, '.env'), 'KEY=1')],
+    [
+      'a .superagent folder',
+      '.superagent',
+      (wt) => {
+        mkdirSync(join(wt, '.superagent'))
+        writeFileSync(join(wt, '.superagent', 'notes.md'), 'n')
+      }
+    ],
+    [
+      'an install of its own',
+      'node_modules',
+      (wt) => {
+        mkdirSync(join(wt, 'node_modules'))
+        writeFileSync(join(wt, 'node_modules', 'x.js'), '')
+      }
+    ],
+    [
+      'a change hidden from git',
+      'hidden',
+      (wt) => {
+        git(wt, 'update-index', '--assume-unchanged', 'a.ts')
+        writeFileSync(join(wt, 'a.ts'), 'hidden\n')
+      }
+    ],
+    ['a commit', 'under way', (wt) => git(wt, 'commit', '-q', '--allow-empty', '-m', 'wip')],
+    [
+      'a commit taken back, now only in its log',
+      'git was used',
+      (wt) => {
+        git(wt, 'commit', '-q', '--allow-empty', '-m', 'wip')
+        git(wt, 'reset', '-q', '--hard', 'HEAD~1')
+        rmSync(join(git(wt, 'rev-parse', '--absolute-git-dir'), 'COMMIT_EDITMSG'), { force: true })
+      }
+    ],
+    [
+      'a stash made there',
+      'git was used',
+      (wt) => {
+        writeFileSync(join(wt, 'a.ts'), 'stashed\n')
+        git(wt, 'stash')
+      }
+    ],
+    [
+      'a stash on its branch made without a trace in its log',
+      'stash',
+      (wt, api) => {
+        const i = git(api, 'commit-tree', '-p', 'HEAD', '-m', 'index', 'HEAD^{tree}')
+        const c = git(api, 'commit-tree', '-p', 'HEAD', '-p', i, '-m', 'On x: kept', 'HEAD^{tree}')
+        git(api, 'stash', 'store', '-m', 'On x: kept', c)
+        expect(existsSync(wt)).toBe(true)
+      }
+    ],
+    ['a branch checked out there', 'git was used', (wt) => git(wt, 'checkout', '-q', '-b', 'mine')],
+    ['no branch at all', 'no branch', (wt) => git(wt, 'checkout', '-q', '--detach')],
+    [
+      'a branch that was pushed',
+      'pushed',
+      (wt, api) => git(api, 'update-ref', 'refs/remotes/origin/x', git(wt, 'rev-parse', 'HEAD'))
+    ],
+    [
+      'a commit the project itself moved away from',
+      'nowhere else',
+      (_wt, api) => git(api, 'commit', '-q', '--amend', '--allow-empty', '-m', 'other')
+    ],
+    ['a worktree locked by hand', 'under way', (wt, api) => git(api, 'worktree', 'lock', wt)],
+    [
+      'one whose log is gone',
+      'could not be read',
+      (wt) => rmSync(join(git(wt, 'rev-parse', '--absolute-git-dir'), 'logs', 'HEAD'))
+    ]
+  ]
+  it.each(cases)('%s', async (_name, why, change) => {
+    const { dir, wt, api } = await copy()
+    change(wt, api)
+    const r = await shrinkCopy(dir, quiet)
+    expect(r).toMatchObject({ linked: [], kept: ['api'] })
+    expect(r.why.api).toContain(why)
+    expect(isLink(wt)).toBe(false)
+    expect(existsSync(join(wt, 'a.ts'))).toBe(true)
+  })
+
+  it('one a process works in, was started from, or that could not be looked at', async () => {
+    const { dir, wt } = await copy()
+    const uses: [Awaited<ReturnType<typeof quiet.inUse>> | null, string][] = [
+      [{ cwds: [join(wt, 'src')], commands: ['x'] }, 'a process'],
+      [{ cwds: ['/'], commands: [`node ${wt}/server.js`] }, 'a process'],
+      [null, 'could not see']
+    ]
+    for (const [use, why] of uses) {
+      const r = await shrinkCopy(dir, { ...quiet, inUse: async () => use })
+      expect(r.why.api).toContain(why)
+      expect(isLink(wt)).toBe(false)
+    }
+    expect((await shrinkCopy(dir, { ...quiet, stop: () => true })).kept).toEqual(['api'])
+    // A neighbour whose name starts the same is not in it.
+    const next = { cwds: [`${wt}-old`], commands: [`node ${wt}-old/server.js`] }
+    expect((await shrinkCopy(dir, { ...quiet, inUse: async () => next })).linked).toEqual(['api'])
+  })
+
+  it('but not one that is as it was cut: renamed with its chat, built in, its branch gone with it', async () => {
+    const { dir, wt, api } = await copy()
+    await renameCopy(dir, 'add-login')
+    writeFileSync(join(wt, 'run.log'), 'log')
+    expect(await shrinkCopy(dir, quiet)).toEqual({ linked: ['api'], kept: [], why: {} })
+    expect(isLink(wt)).toBe(true)
+    expect(branches(api)).toEqual(['main'])
+    await change(dir, 'api')
+    expect(branches(api)).toEqual(['add-login', 'main'])
+  })
+})
+
+describe('when an agent has finished', () => {
+  const wiring = (over: Partial<ShrinkWiring> = {}): ShrinkWiring => ({
+    cwdOf: (id) => chats.get(id)?.cwd,
+    running: () => [],
+    chatCwds: () => [...chats.values()].flatMap((c) => (c.cwd ? [c.cwd] : [])),
+    log: () => undefined,
+    inUse: quiet.inUse,
+    afterMs: 0,
+    ...over
+  })
+
+  it('its untouched worktrees become links again, seen with the real lsof and ps', async () => {
+    repo('api')
+    const web = repo('web')
+    const dir = (await createWorktreeSet(root, { newBranch: 'x', autoName: true }))!.path
+    await change(dir, 'api', 'web')
+    writeFileSync(join(dir, 'api', 'new.ts'), 'work')
+    chats.set('c', { cwd: dir })
+    const server = spawn('sleep', ['60'], { cwd: join(dir, 'web') })
+    const lines: string[] = []
+    const w = wiring({ inUse: whatRuns, log: (l) => void lines.push(l) })
+    try {
+      expect((await shrinkAfter('c', w))!.why.web).toBe('a process is in it')
+    } finally {
+      const gone = once(server, 'exit')
+      server.kill()
+      await gone
+    }
+    const bus = new EventEmitter()
+    startCopyShrink(bus, w)
+    bus.emit('exit', { chatId: 'c' })
+    await vi.waitFor(() => expect(isLink(join(dir, 'web'))).toBe(true), { timeout: 15_000 })
+    expect(isLink(join(dir, 'api'))).toBe(false)
+    await vi.waitFor(() => expect(lines.at(-1)).toContain('linked again web; kept api (unsaved files)'))
+    expect(branches(web)).toEqual(['main'])
+  }, 30_000)
+
+  it('leaves a copy with a running agent, or a chat in one of its worktrees, alone', async () => {
+    repo('api')
+    const dir = (await createWorktreeSet(root, { newBranch: 'x', autoName: true }))!.path
+    await change(dir, 'api')
+    chats.set('c', { cwd: dir })
+    expect(await shrinkAfter('c', wiring({ running: () => ['c'] }))).toBeNull()
+    chats.set('d', { cwd: join(dir, 'api') })
+    expect(await shrinkAfter('c', wiring())).toBeNull()
+    expect(isLink(join(dir, 'api'))).toBe(false)
+    chats.delete('d')
+    expect((await shrinkAfter('c', wiring()))!.linked).toEqual(['api'])
+    // The project folder itself, or a chat with none, is nothing to shrink.
+    chats.set('e', { cwd: root })
+    expect(await shrinkAfter('e', wiring())).toBeNull()
+    expect(await shrinkAfter('nobody', wiring())).toBeNull()
   })
 })
 

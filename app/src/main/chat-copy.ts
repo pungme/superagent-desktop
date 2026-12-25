@@ -5,20 +5,22 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  readFileSync,
   readdirSync,
+  realpathSync,
   renameSync,
   rmSync,
   unlinkSync
 } from 'fs'
-import { basename, dirname, extname, join } from 'path'
+import { basename, dirname, extname, join, sep } from 'path'
 import {
   branchSlugFromMessage,
   createWorktree,
   gitBranch,
+  gitDirFast,
   gitSubrepos,
   isAutoNamed,
   mergeWorktree,
-  readWorktreeBase,
   removeWorktree,
   renameWorktreeBranch,
   worktreeStatus,
@@ -199,7 +201,11 @@ const cutting = new Map<string, Promise<unknown>>()
  * an agent calls before a command that writes. Asking again is free.
  */
 export function cutRepo(setPath: string, name: string): Promise<CutResult> {
-  const next = (cutting.get(setPath) ?? Promise.resolve()).then(() => cutRepoNow(setPath, name))
+  return inTurn(setPath, () => cutRepoNow(setPath, name))
+}
+
+function inTurn<T>(setPath: string, work: () => Promise<T>): Promise<T> {
+  const next = (cutting.get(setPath) ?? Promise.resolve()).then(work)
   const settled = next.catch(() => undefined)
   cutting.set(setPath, settled)
   void settled.then(() => {
@@ -278,45 +284,186 @@ async function cutRepoNow(setPath: string, name: string): Promise<CutResult> {
   return { ok: true, path: made.path, branch: made.branch, fresh: true }
 }
 
+/** What runs on this Mac: the folders processes work in, and their command lines. */
+export interface InUse {
+  cwds: string[]
+  commands: string[]
+}
+
+export interface ShrinkDeps {
+  /** Null when it could not look: then nothing goes. */
+  inUse: () => Promise<InUse | null>
+  /** The agent is back, or another chat works in this copy: stop where it is. */
+  stop: () => boolean
+}
+
+/** What a worktree's own git folder holds when nothing but Superagent's cut made it. */
+const FRESH_GIT_FILES = new Set(
+  'HEAD ORIG_HEAD FETCH_HEAD commondir gitdir index logs refs superagent-base superagent-autoname'.split(' ')
+)
+
 /**
- * Put back as links the repos a copy has a worktree of but never changed: no
- * commit of its own, nothing unsaved. A copy made before repos were cut on
- * demand has a worktree of every repo in the project; this is what takes the
- * eighteen it did not need away again. A repo with anything in it is left.
+ * Why a worktree must stay, or null when it is exactly as it was cut: nothing saved or unsaved in it,
+ * nothing ever done with git in it, nothing that would be lost with it. Whatever git cannot say, or
+ * says in a way not known here, is a reason to stay.
  */
-export async function shrinkCopy(setPath: string): Promise<{ linked: string[]; kept: string[] }> {
-  const linked: string[] = []
-  const kept: string[] = []
-  if (!isRepoSet(setPath)) return { linked, kept }
-  const members = setMembers(setPath)
-  if (members.length === 0) return { linked, kept }
+async function touched(m: SetMember): Promise<string | null> {
+  const read = (...args: string[]): Promise<{ code: number; out: string }> =>
+    git(['--no-optional-locks', ...args], m.path)
+  const top = await read('rev-parse', '--show-toplevel')
+  if (top.code !== 0 || !samePlace(top.out.trim(), m.path)) return 'not a worktree of its own'
+  const branch = await read('symbolic-ref', '--short', 'HEAD')
+  const head = await read('rev-parse', 'HEAD')
+  if (branch.code !== 0 || head.code !== 0) return 'no branch checked out'
+  const name = branch.out.trim()
+  const sha = head.out.trim()
+
+  const status = await read('status', '--porcelain', '--untracked-files=all', '--ignore-submodules=none')
+  if (status.code !== 0 || status.out.trim() !== '') return 'unsaved files'
+  // Files git was told not to look at would hide a change from it.
+  const index = await read('ls-files', '-v')
+  if (index.code !== 0 || index.out.split('\n').some((l) => l && !l.startsWith('H ')))
+    return 'files hidden from git'
+  const ignored = await read('ls-files', '--others', '--ignored', '--exclude-standard', '--directory')
+  if (ignored.code !== 0) return 'git could not list its ignored files'
+  for (const path of ignored.out.split('\n').filter(Boolean)) {
+    const parts = path.replace(/\/+$/, '').split('/')
+    if (parts.includes('.superagent')) return 'a .superagent folder'
+    if (parts.includes('node_modules') && !lstatSync(join(m.path, path.replace(/\/+$/, ''))).isSymbolicLink())
+      return 'its own node_modules'
+  }
+  const { unsavedFiles } = await import('./conductor-cleanup-core')
+  const unsaved = await unsavedFiles(m.path)
+  if (unsaved === null || unsaved.length > 0) return 'ignored files that are saved nowhere else'
+
+  // Every commit, checkout, reset, merge and stash moves HEAD and leaves a line here.
+  const dir = gitDirFast(m.path)
+  if (readdirSync(dir).some((f) => !FRESH_GIT_FILES.has(f))) return 'git work under way'
+  if (hasFiles(join(dir, 'refs')) || readdirSync(join(dir, 'logs')).some((f) => f !== 'HEAD'))
+    return 'references of its own'
+  const log = readFileSync(join(dir, 'logs', 'HEAD'), 'utf8').split('\n').filter(Boolean)
+  const zero = '0'.repeat(sha.length)
+  const fresh = log.every((line, i) => {
+    const [from, to] = line.split(' ')
+    const why = line.split('\t')[1] ?? ''
+    if (i === 0) return from === zero && to === sha && !why
+    // `git worktree add` fills the new folder with a reset; a later one is somebody's (a stash).
+    if (i === 1 && why === 'reset: moving to HEAD') return from === sha && to === sha
+    return why.startsWith('Branch: renamed ')
+  })
+  if (!log.length || !fresh) return 'git was used in it'
+
+  // Its commit is on another branch too, and nobody pushed or follows this one.
+  const others = await read('for-each-ref', '--contains', sha, '--format=%(refname)', 'refs/heads', 'refs/remotes')
+  if (others.code !== 0) return 'git could not say where its commit is'
+  const refs = others.out.split('\n').filter(Boolean)
+  if (refs.some((r) => r.startsWith('refs/remotes/') && r.endsWith(`/${name}`))) return 'its branch was pushed'
+  if (!refs.some((r) => r !== `refs/heads/${name}`)) return 'commits that are nowhere else'
+  const upstream = await read('for-each-ref', '--format=%(upstream)', `refs/heads/${name}`)
+  if (upstream.code !== 0 || upstream.out.trim()) return 'its branch follows another'
+
+  // The stash is one list for all worktrees; an entry says which branch it was made on.
+  const stashes = await read('stash', 'list', '--format=%gs')
+  if (stashes.code !== 0) return 'git could not list the stash'
+  for (const line of stashes.out.split('\n').filter(Boolean)) {
+    const on = /^(?:WIP on|On) (.+?): /.exec(line)?.[1]
+    if (!on || on === name || on === '(no branch)') return 'a stash that may be from here'
+  }
+  return null
+}
+
+const samePlace = (a: string, b: string): boolean => {
+  try {
+    return realpathSync(a) === realpathSync(b)
+  } catch {
+    return false
+  }
+}
+const hasFiles = (dir: string): boolean =>
+  existsSync(dir) &&
+  readdirSync(dir, { withFileTypes: true }).some((e) => !e.isDirectory() || hasFiles(join(dir, e.name)))
+
+/** Whether a process works in this folder or was started with a path in it. */
+function processIn(path: string, use: InUse): boolean {
+  let places: string[]
+  try {
+    places = [path, realpathSync(path)]
+  } catch {
+    return true
+  }
+  return places.some(
+    (p) =>
+      use.cwds.some((c) => c === p || c.startsWith(p + sep)) ||
+      use.commands.some((c) => c.split(p).slice(1).some((after) => !/^[\w.-]/.test(after)))
+  )
+}
+
+export interface Shrunk {
+  linked: string[]
+  kept: string[]
+  /** Why each kept one stayed, by name. */
+  why: Record<string, string>
+}
+
+/**
+ * Put back as links the repos a copy has a worktree of but never changed. Run when an agent has
+ * finished (copy-shrink.ts): a command that only looked like a write left it a worktree and a branch.
+ * A worktree goes only when `touched` finds nothing and no process is in it, and git itself is asked
+ * without --force, so it refuses one that changed meanwhile. Everything else is kept as it is.
+ */
+export function shrinkCopy(setPath: string, deps: ShrinkDeps): Promise<Shrunk> {
+  return inTurn(setPath, () => shrinkCopyNow(setPath, deps))
+}
+
+async function shrinkCopyNow(setPath: string, deps: ShrinkDeps): Promise<Shrunk> {
+  const out: Shrunk = { linked: [], kept: [], why: {} }
+  const keep = (m: SetMember, why: string): void => {
+    out.kept.push(m.name)
+    out.why[m.name] = why
+  }
+  if (!isRepoSet(setPath)) return out
+  const clean: SetMember[] = []
+  for (const m of setMembers(setPath)) {
+    const why = await touched(m).catch(() => 'could not be read')
+    if (why) keep(m, why)
+    else clean.push(m)
+  }
+  if (!clean.length) return out
+  const use = await deps.inUse().catch(() => null)
   // Before the first one goes: a copy with no worktree left has only this to
   // say which branch the next one belongs on.
   if (!readSetMeta(setPath)) writeSetMeta(setPath, setBranch(setPath))
-  for (const m of members) {
-    const status = await git(['status', '--porcelain'], m.path)
-    const base = (await readWorktreeBase(m.path)) ?? gitBranch(m.repo)
-    const ahead = base ? await git(['rev-list', '--count', `${base}..HEAD`], m.path) : null
-    // Untouched only when git says so outright; anything unclear is kept.
-    const untouched =
-      status.code === 0 &&
-      status.out.trim() === '' &&
-      ahead !== null &&
-      ahead.code === 0 &&
-      ahead.out.trim() === '0'
-    if (!untouched || !(await removeWorktree(m.repo, m.path)) || existsSync(m.path)) {
-      kept.push(m.name)
-      continue
-    }
-    try {
-      linkPath(m.repo, m.path)
-      linked.push(m.name)
-    } catch (err) {
-      console.log(`[worktree] could not link ${m.name} back into ${setPath}:`, err)
+  for (const m of clean) {
+    if (!use) keep(m, 'could not see what runs here')
+    else if (processIn(m.path, use)) keep(m, 'a process is in it')
+    else if (deps.stop()) keep(m, 'in use again')
+    else {
+      const why = await relink(m)
+      if (why) keep(m, why)
+      else out.linked.push(m.name)
     }
   }
-  if (linked.length) broadcastToWindows('projects:changed', {})
-  return { linked, kept }
+  if (out.linked.length) broadcastToWindows('projects:changed', {})
+  return out
+}
+
+/** Swap one untouched worktree for a link to its repo. Says why when it is still a worktree. */
+async function relink(m: SetMember): Promise<string | null> {
+  const branch = gitBranch(m.path)
+  const head = await git(['rev-parse', 'HEAD'], m.path)
+  if (!branch || head.code !== 0) return 'no branch checked out'
+  if ((await git(['worktree', 'remove', m.path], m.repo)).code !== 0) return 'git would not remove it'
+  try {
+    linkPath(m.repo, m.path)
+  } catch (err) {
+    console.log(`[worktree] could not link ${m.name} back at ${m.path}:`, err)
+    await git(['worktree', 'add', m.path, branch], m.repo)
+    return 'could not be linked'
+  }
+  // Only the branch as it was cut; one that moved since is somebody's.
+  const now = await git(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], m.repo)
+  if (now.code === 0 && now.out.trim() === head.out.trim()) await git(['branch', '-D', branch], m.repo)
+  return null
 }
 
 /**

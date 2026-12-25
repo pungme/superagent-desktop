@@ -1,0 +1,230 @@
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
+import { execFileSync } from 'child_process'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+
+vi.mock('electron', () => ({
+  ipcMain: { handle: () => undefined, on: () => undefined },
+  shell: {},
+  nativeImage: {},
+  BrowserWindow: { getAllWindows: () => [] }
+}))
+vi.mock('./store', () => ({}))
+vi.mock('./util', () => ({ broadcastToWindows: () => undefined }))
+
+import { reposWritten } from './copy-on-write'
+
+/**
+ * Which repos a shell command gives a chat its own worktree of. A project of three repos (api, web,
+ * docs) and a chat's copy that links to all three; every command starts in the copy's top folder, or
+ * in api when the row says so. $ROOT is the project, $T a scratch folder outside it holding `into-web`,
+ * a link into web. Nothing is run: the commands are only read.
+ */
+let base: string
+let root: string
+let set: string
+let scratch: string
+
+beforeAll(() => {
+  base = realpathSync(mkdtempSync(join(tmpdir(), 'sa-gate-')))
+  root = join(base, 'project')
+  scratch = join(base, 'scratch')
+  set = join(root, '.worktrees', 'wt-1')
+  mkdirSync(set, { recursive: true })
+  mkdirSync(scratch)
+  for (const name of ['api', 'web', 'docs']) {
+    mkdirSync(join(root, name, 'src'), { recursive: true })
+    execFileSync('git', ['init', '-q'], { cwd: join(root, name) })
+    writeFileSync(join(root, name, 'package.json'), '{}')
+    symlinkSync(join(root, name), join(set, name))
+  }
+  symlinkSync(join(root, 'web'), join(scratch, 'into-web'))
+})
+afterAll(() => rmSync(base, { recursive: true, force: true }))
+
+/** [command, the repos it writes to, where it starts] */
+type Row = [string, string, string?]
+
+const copiesNothing: Row[] = [
+  // The audit's examples (bug B3).
+  ['git -C api archive HEAD | tar x -C $T', ''],
+  ['mkdir -p $T/a && git -C api archive HEAD | tar x -C $T/a', ''],
+  ['git -C api archive HEAD | tar x -C $T && git -C web archive HEAD | tar x -C $T', ''],
+  ['git log > $T/log.txt', '', 'api'],
+  ["awk '$1 > 5' api/data.txt", ''],
+  ['git -C api log | tee $T/o', ''],
+  ['git tag -l', '', 'api'],
+  ['git stash list', '', 'api'],
+  // Git that only reads.
+  ['git tag', '', 'api'],
+  ['git tag --contains HEAD', '', 'api'],
+  ["git -C api tag -l 'v2.*' --sort=-creatordate | head -3", ''],
+  ['git stash show -p stash@{0}', '', 'api'],
+  ['git worktree list --porcelain', '', 'api'],
+  ['git branch -a --merged main', '', 'api'],
+  ['git --no-pager -c color.ui=false log --oneline -5 -- package.json', '', 'api'],
+  ['git log --format="%h > %s" -3', '', 'api'],
+  ['git log --grep="git commit" -5', '', 'api'],
+  ['git show HEAD:src/a.ts > $T/a.ts; diff $T/a.ts src/a.ts', '', 'api'],
+  ['git fetch origin && git log HEAD..origin/main --oneline', '', 'api'],
+  ['git config --get user.name; git remote -v; git reflog -3', '', 'api'],
+  ['git archive -o $T/api.tar HEAD', '', 'api'],
+  // Writes that stay in scratch.
+  ['mkdir -p $T/out && cp api/package.json $T/out/', ''],
+  ['S=$T/lab; mkdir -p $S && git -C api show HEAD:x > $S/x', ''],
+  ['D=$(mktemp -d) && git -C api archive HEAD | tar x -C "$D"', ''],
+  ["cat > $T/note.md <<'EOF'\nrm -rf api && git -C web commit\nEOF", ''],
+  ['cd $T && git init -q && touch a && git add a && git commit -qm x', '', 'api'],
+  ['rm -rf $T/old', '', 'api'],
+  ['find $T -name "*.log" -delete', '', 'api'],
+  ["find api/src -name '*.ts' -exec grep -l foo {} +", ''],
+  ["sed -i '' 's/a/b/' $T/note.md", '', 'api'],
+  ['curl -s https://example.com -o $T/page.html', '', 'api'],
+  // Looking around.
+  ['cd api && ls -la && cat package.json | head -5', ''],
+  ["sed -n '1,40p' api/src/a.ts", ''],
+  ['grep -rn "rm -rf" api web | wc -l', ''],
+  ['for f in api web; do git -C $f status --short; done', ''],
+  ['if [ -f api/package.json ]; then echo yes; else echo no; fi', ''],
+  ['[[ a > b ]] && echo later', '', 'api'],
+  ["ls api | xargs -I{} grep -c '' api/{}", ''],
+  [
+    'cat api/package.json | python3 -c \'import json,sys; print(json.load(sys.stdin)["name"])\'',
+    ''
+  ],
+  ['node -p "require(\'./package.json\').version"', '', 'api'],
+  ['npm test 2>&1 | tail -5', '', 'api'],
+  ['npx tsc --noEmit -p . && npx vitest run src/a.test.ts', '', 'api'],
+  ['echo done # rm -rf api', '', 'api']
+]
+
+const onlyWhereItWrites: Row[] = [
+  ['git -C api log --oneline -3 && git -C web commit -am x', 'web'],
+  ['git -C web commit -am x; git -C api status', 'web'],
+  ['cat api/package.json > web/package.json', 'web'],
+  ['cp api/src/a.ts web/src/', 'web'],
+  ['cd api && git log -1 && cd ../web && touch x', 'web'],
+  ['(cd web && npm install) && cat api/package.json', 'web'],
+  ['diff api/a docs/a > web/diff.txt', 'web'],
+  ['rsync -a api/src/ web/src/', 'web'],
+  ['git -C api archive HEAD | tar x -C web/vendor', 'web'],
+  ['mv api/a.ts web/a.ts', 'api web']
+]
+
+const stillWrites: Row[] = [
+  // Plain.
+  ['git commit -am wip', 'api', 'api'],
+  ['npm install', 'api', 'api'],
+  ['cd docs && echo hi > notes.txt', 'docs'],
+  ['git tag v1', 'api', 'api'],
+  ['git tag -d v1', 'api', 'api'],
+  ['git branch new-one', 'api', 'api'],
+  ['git stash', 'api', 'api'],
+  ['git stash pop', 'api', 'api'],
+  ['git worktree add $T/wt', 'api', 'api'],
+  ['rm -rf api', 'api'],
+  ['echo x > $ROOT/api/x', 'api'],
+  ['\\rm api/a; "touch" api/b', 'api'],
+  ['timeout 5 env A=1 rm api/a.ts', 'api'],
+  ['if ! rm api/a.ts; then echo no; fi', 'api'],
+  ['{ echo x; } > api/x', 'api'],
+  ['exec 3>api/x', 'api'],
+  // A write after a read, on one line.
+  ['git -C api log -1; git -C api reset --hard HEAD~1', 'api'],
+  ['git stash list && git stash drop', 'api', 'api'],
+  ['git log > $T/log.txt && git checkout -b x', 'api', 'api'],
+  // Inside another command.
+  ['echo $(git -C api checkout -b x)', 'api'],
+  ['echo "now `rm api/a.ts`"', 'api'],
+  ['echo "$(cd web && git commit -am x)" > $T/o', 'web'],
+  ['cat <(touch api/x)', 'api'],
+  ['cat <<EOF > $T/o\n$(rm api/a.ts)\nEOF', 'api'],
+  ["bash -c 'cd api && git commit -am x'", 'api'],
+  ["sh -c 'rm -rf api/dist'", 'api'],
+  ["bash <<'EOF'\nrm api/a.ts\nEOF", 'api'],
+  ['eval "rm api/a.ts"', 'api'],
+  ['git log | tee >(cat > api/x)', 'api'],
+  ['git -C api show HEAD:gen.sh | sh', 'api'],
+  ["find api -exec sh -c 'rm $1' _ {} \\;", 'api'],
+  // Handed its files.
+  ['find api -name "*.orig" | xargs rm', 'api'],
+  ['ls api | xargs -I{} mv api/{} web/', 'api web'],
+  ['git -C api ls-files | xargs sed -i "" "s/a/b/"', 'api'],
+  ['find api -name "*.log" -delete', 'api'],
+  ['find . -name "*.log" -delete', 'api', 'api'],
+  ['find api -name "*.ts" -exec sed -i "" "s/a/b/" {} +', 'api'],
+  ['find $T -type f -exec cp {} api/ \\;', 'api'],
+  ['echo api web | xargs -n1 -I{} git -C {} commit -am x', 'api web'],
+  ["ls api | xargs -I% sh -c 'echo > web/%'", 'api web'],
+  // Editors.
+  ["sed -i '' 's/a/b/' api/src/a.ts", 'api'],
+  ["sed -Ei.bak 's/a/b/' api/src/a.ts", 'api'],
+  ["sed -n 's/a/b/w api/out.txt' docs/a", 'api docs'],
+  ['perl -pi -e "s/a/b/" api/src/a.ts', 'api'],
+  ['awk \'{ print $1 > "api/out.txt" }\' $T/in', 'api'],
+  ['awk \'BEGIN { system("rm api/a") }\'', 'api'],
+  // Where to is in a name.
+  ['OUT=api/out.txt; echo hi > $OUT', 'api'],
+  ['D=api; echo hi > "$D/out.txt"', 'api'],
+  ['false && S=$T; echo hi > "${S}api/x"', 'api'],
+  ['S=$T; for r in a b; do echo x > $S/x; S=api; done', 'api'],
+  ['F=$(cat which.txt); echo hi > "$F"', 'api', 'api'],
+  ['for r in api web; do (cd $r && git commit -am x); done', 'api web'],
+  ['for r in api web; do echo x > $r/x; done', 'api web'],
+  ['touch api/{a,b}.ts', 'api'],
+  ["sed -i '' 's/1/2/' */package.json", 'api docs web'],
+  // Scripts and programs it cannot see into.
+  ['./scripts/gen.sh', 'api', 'api'],
+  ['bash scripts/gen.sh', 'api', 'api'],
+  ['node gen.js', 'api', 'api'],
+  ['python3 tools/gen.py --out api', 'api'],
+  ["python3 -c \"open('api/x','w').write('1')\"", 'api'],
+  ["python3 - <<'EOF'\nfrom pathlib import Path\nPath('api/x').touch()\nEOF", 'api'],
+  ["node -e \"require('fs').writeFileSync('api/x','1')\"", 'api'],
+  ['npm run generate', 'api', 'api'],
+  ['npx prettier --write src', 'api', 'api'],
+  ['npx eslint --fix src', 'api', 'api'],
+  ['make', 'api', 'api'],
+  ['frobnicate api/src', 'api'],
+  // Copying in.
+  ['echo x | tee api/x', 'api'],
+  ['echo x | tee $T/o api/x', 'api'],
+  ['echo x | tee -a $T/o > api/x', 'api'],
+  ['curl -s https://example.com -o api/page.html', 'api'],
+  ['curl -sLO https://example.com/a.tgz', 'api', 'api'],
+  ['tar xzf $T/a.tgz', 'api', 'api'],
+  ['unzip $T/a.zip -d api', 'api'],
+  ['git log --output=api/log.txt', 'api'],
+  // Through a link, or somewhere other than it looks.
+  ['echo x > $T/into-web/x', 'web'],
+  ['rm -rf $T/into-web/src', 'web'],
+  ['tar x -C $T/into-web < $T/a.tar', 'web'],
+  ['ln -s $ROOT/docs $T/new && echo x > $T/new/x', 'docs'],
+  ['echo x > $T/../project/docs/x', 'docs'],
+  ['cd $T/nowhere; rm -rf src', 'api', 'api'],
+  ['cd $T/into-web && touch x', 'web'],
+  // Syntax it does not follow.
+  ['f() { rm "$1"; }; f api/a.ts', 'api'],
+  ['case x in x) rm api/a.ts;; esac', 'api'],
+  ['echo "never closed; rm api/a.ts', 'api'],
+  ["git -c alias.x='!rm a' x", 'api', 'api'],
+  ['GIT_DIR=$ROOT/web/.git git commit -m x', 'web'],
+  ['git --git-dir=$ROOT/web/.git --work-tree=web checkout .', 'web']
+]
+
+/** The command as an agent would write it: with the real paths in it. */
+const real = (s: string): string => s.replaceAll('$ROOT', root).replace(/\$T(?![A-Za-z])/g, scratch)
+
+describe.each([
+  ['copies nothing', copiesNothing],
+  ['copies only the repo it writes to', onlyWhereItWrites],
+  ['still counts as a write', stillWrites]
+])('a command that %s', (_name, rows) => {
+  it.each(rows)('%s → %s', (command, repos, from) => {
+    const cwd = from ? join(set, from) : set
+    expect(reposWritten(set, real(command), cwd).join(' ')).toBe(repos)
+    // A shell that stepped through the link says it is in the project's own folder.
+    if (from) expect(reposWritten(set, real(command), join(root, from)).join(' ')).toBe(repos)
+  })
+})

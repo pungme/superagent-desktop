@@ -228,6 +228,8 @@ import { registerUserApps } from './user-apps'
 
 registerPdfScheme()
 import { registerImageSaveIpc } from './image-save'
+import { startCopyShrink } from './copy-shrink'
+import { cleanupMode } from '../shared/conductor-cleanup'
 import { registerChatCopyIpc, copyStatus, setChatCutProbe } from './chat-copy'
 import {
   registerSimulatorIpc,
@@ -690,6 +692,20 @@ app.whenReady().then(async () => {
   registerConductorCleanupIpc()
   // An agent whose folder was cleaned up gets a fresh one on its next message: the Conductor says so.
   setChatCutProbe(freshFolderCut)
+  // A finished agent's untouched worktrees become links again. Never on a copy of real data: its
+  // chats point at real folders.
+  if (cleanupMode(process.env, app.isPackaged).mode === 'on')
+    startCopyShrink(agentBus, {
+      cwdOf: (id) => getChat(id)?.cwd,
+      running: () => listAgentSessions().flatMap((s) => (s.chatId ? [s.chatId] : [])),
+      chatCwds: () =>
+        (
+          getDb().prepare("SELECT cwd FROM chats WHERE cwd IS NOT NULL AND cwd <> ''").all() as {
+            cwd: string
+          }[]
+        ).map((r) => r.cwd),
+      log: healthLog
+    })
   setCleanupProbes({ cardInfo: cleanupCardInfo, poke: pokeFolderCleanup, rule: cleanupRuleNow })
   // Nothing automatic closes an agent with unsaved work: its folder is settled first (close-guard).
   setCloseGuardWrite(closeGuardMayWrite)

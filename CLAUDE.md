@@ -274,3 +274,13 @@ Most notes live in `docs/agent-notes/`, one file per topic, moved there word for
 - **Cleaning up the Mac** → `docs/agent-notes/cleaning-up-the-mac.md` (7 KB). Grown simulators, forgotten emulators, other apps' caches, and the clean-up agent (Automatic / Ask me first / Off), limited in code. Files: shared/sim-trim.ts, shared/big-procs.ts, main/big-caches.ts, main/disk-biggest.ts, main/cleanup-agent.ts, cleanup-agent-core.ts, CleanupCard.tsx.
 - **Apps people make in Superagent** → `docs/agent-notes/user-apps.md` (6 KB). Apps in the sidebar: an agent builds a small page beside its chat, run in a locked view with its own data and Undo. Files: main/user-app-view.ts, main/user-app-lock.ts, main/user-app-files.ts, main/user-apps.ts, main/user-apps-tools.ts, preload/user-app.ts, lib/user-apps.ts, AppPane.tsx, e2e/user-apps.spec.ts.
 - **The prompt library** → `docs/agent-notes/prompt-library.md` (2 KB). ⌘P: prompts kept to use again in every project; inserted, never sent; [blanks] with Tab. Files: shared/prompt-library.ts, main/prompt-library.ts, PromptLibrary.tsx, lib/prompt-insert.ts, e2e/prompt-library.spec.ts.
+
+## Which shell commands give a chat its own worktree (2026-12-25, audit bug B3)
+
+`main/shell-writes.ts` (words from `shell-lex.ts`) says where a command writes before it runs: known paths, or unclear.
+`copy-on-write.ts` `reposWritten` cuts only the linked repos those paths are in (links followed); an unclear command cuts
+the repo it runs in and those it names. **Unclear counts as a write**: a new program goes in a list only when it cannot
+write with the options allowed there. When an agent's process has ended, `copy-shrink.ts` turns worktrees it never touched
+back into links; `chat-copy.ts` `touched` lists what keeps one, and anything git cannot say keeps it. Off in test runs and
+with COVE_PERF_DATA. Lines `copy … linked again … kept …` in memory.log. Tests: `shell-writes.test.ts` (the table),
+`chat-copy.test.ts`.
