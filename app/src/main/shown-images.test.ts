@@ -121,16 +121,25 @@ describe.runIf(process.platform === 'darwin')('copies made beside the main threa
   it('a screenshot taken again while the first waits its turn never shows the old picture', async () => {
     const shot = join(src, 'again.png')
     writeFileSync(shot, Buffer.from(PNG, 'base64'))
+    execFileSync('/usr/bin/sips', ['-z', '4', '2000', shot])
     // Others ahead of it in the queue: it is converted after the new one was written.
     const busy = [1, 2, 3, 4, 5].map((n) => {
       const p = join(src, `ahead${n}.png`)
       writeFileSync(p, Buffer.from(PNG, 'base64'))
       return keepShownImageAside(p, 1)
     })
-    const cloned = (): Promise<void> => new Promise((r) => setTimeout(r, 15))
-    await cloned()
     const first = keepShownImageAside(shot, statSync(shot).mtimeMs)
-    await cloned()
+    // Its clone is the one with the size of the shot; seen, not guessed by time (a busy Mac is slow).
+    const size = statSync(shot).size
+    await vi.waitFor(
+      () =>
+        expect(
+          readdirSync(dir()).filter(
+            (n) => n.endsWith('-src') && statSync(join(dir(), n)).size === size
+          )
+        ).not.toEqual([]),
+      { timeout: 4000, interval: 2 }
+    )
     writeFileSync(shot, Buffer.from(PNG, 'base64'))
     expect(await first).toBe(true)
     await Promise.all(busy)
