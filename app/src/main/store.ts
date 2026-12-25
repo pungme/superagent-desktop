@@ -13,7 +13,7 @@ import {
   type ArchivedChat,
   type ArchivedProject
 } from './chat-archive'
-import { TailCache } from '../shared/tail-cache'
+import { EventTails } from '../shared/tail-cache'
 import { linkPath } from './platform-shell'
 import {
   initTranscripts,
@@ -907,34 +907,68 @@ export interface ChatEventRow {
 }
 
 /**
- * The tail reads below are asked for every agent every few seconds (asks, states, the nudge gate), and
- * with 65 agents they scanned each chat's log again each time: 1.6 s of every 3.3 s of main's CPU on the
- * person's Mac (profile 2026-12-16 09:42). A chat's tail only changes when an event is written, so a
- * read is kept until then (writes are all in this file: append, clear). Also dropped after a minute,
- * for a chat deleted through its row's cascade.
+ * The newest events of each chat, read once and kept current by appendChatEvent (shared/tail-cache.ts
+ * says why). Three families, each with its SQL and the same rule in words for a new event:
+ * `events` (all), `texts` (what was said, plus agent_status calls), `words` (assistant and user rows as
+ * they are). Old cleanup lines (shared/housekeeping-event.ts) are not what anybody said: left out of
+ * the first two.
  */
-const tails = new TailCache<ChatEventRow>()
-const touchTail = (chatId: string): void => tails.touch(chatId)
-const cachedTail = (key: string, chatId: string, read: () => ChatEventRow[]): ChatEventRow[] =>
-  tails.get(key, chatId, read)
+const isCleanup = (r: ChatEventRow): boolean =>
+  r.kind === 'assistant' && r.data.includes('"id":"cleanup-')
+const isWords = (r: ChatEventRow): boolean => r.kind === 'assistant' || r.kind === 'user'
+const tailRead =
+  (where: string) =>
+  (chatId: string, n: number): ChatEventRow[] =>
+    stmt(
+      `SELECT chatId, seq, ts, kind, data FROM chat_events WHERE chatId = ? AND ${where} ORDER BY seq DESC LIMIT ?`
+    ).all(chatId, n) as ChatEventRow[]
+const NOT_CLEANUP = `NOT (kind = 'assistant' AND instr(data, '"id":"cleanup-') > 0)`
+const tails = new EventTails<ChatEventRow>(
+  {
+    events: {
+      read: tailRead(NOT_CLEANUP),
+      has: (r) => !isCleanup(r),
+      // A worker's agent_status call is read as its turn's last reply (shared/agent-status.ts).
+      shape: foldStatusRows
+    },
+    texts: {
+      read: tailRead(
+        `(kind IN ('assistant', 'user') OR (kind = 'tool' AND instr(data, '"agentStatus"') > 0)) AND ${NOT_CLEANUP}`
+      ),
+      has: (r) =>
+        (isWords(r) || (r.kind === 'tool' && r.data.includes('"agentStatus"'))) && !isCleanup(r),
+      // Folded too: the ask card, the state and the nudge gate read the call first, the words as a fallback.
+      shape: foldStatusRows
+    },
+    words: { read: tailRead(`kind IN ('assistant', 'user')`), has: isWords }
+  },
+  (chatId) =>
+    (
+      stmt('SELECT COALESCE(MAX(seq), 0) AS s FROM chat_events WHERE chatId = ?').get(chatId) as {
+        s: number
+      }
+    ).s
+)
 
 /** Append one event; returns its seq. Serialised per chat by the transaction. */
 export function appendChatEvent(chatId: string, kind: string, data: unknown): number {
-  const run = db.transaction((): number => {
-    const row = db
-      .prepare('SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM chat_events WHERE chatId = ?')
-      .get(chatId) as { seq: number }
-    db.prepare('INSERT INTO chat_events (chatId, seq, ts, kind, data) VALUES (?, ?, ?, ?, ?)').run(
+  const run = db.transaction((): ChatEventRow => {
+    const { seq } = stmt(
+      'SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM chat_events WHERE chatId = ?'
+    ).get(chatId) as { seq: number }
+    const row = { chatId, seq, ts: Date.now(), kind, data: JSON.stringify(data) }
+    stmt('INSERT INTO chat_events (chatId, seq, ts, kind, data) VALUES (?, ?, ?, ?, ?)').run(
       chatId,
-      row.seq,
-      Date.now(),
+      seq,
+      row.ts,
       kind,
-      JSON.stringify(data)
+      row.data
     )
-    touchTail(chatId)
-    return row.seq
+    return row
   })
-  return run()
+  const row = run()
+  tails.append(chatId, row)
+  return row.seq
 }
 
 export function listChatEvents(chatId: string, afterSeq: number, limit = 500): ChatEventRow[] {
@@ -947,17 +981,7 @@ export function listChatEvents(chatId: string, afterSeq: number, limit = 500): C
 
 /** The last `n` events of a chat, oldest first: for a glance at where it is, never the whole log. */
 export function tailChatEvents(chatId: string, n: number): ChatEventRow[] {
-  return cachedTail(`e|${chatId}|${n}`, chatId, () => readTailEvents(chatId, n))
-}
-function readTailEvents(chatId: string, n: number): ChatEventRow[] {
-  const rows = db
-    .prepare(
-      // Old cleanup lines (shared/housekeeping-event.ts) are not what anybody said: left out.
-      `SELECT chatId, seq, ts, kind, data FROM chat_events WHERE chatId = ? AND NOT (kind = 'assistant' AND instr(data, '"id":"cleanup-') > 0) ORDER BY seq DESC LIMIT ?`
-    )
-    .all(chatId, n) as ChatEventRow[]
-  // A worker's agent_status call is read as its turn's last reply (shared/agent-status.ts).
-  return foldStatusRows(rows.reverse())
+  return tails.get('events', chatId, n)
 }
 
 /**
@@ -966,17 +990,12 @@ function readTailEvents(chatId: string, n: number): ChatEventRow[] {
  * busy agent's last sentence is not pushed out by its tool calls.
  */
 export function tailChatTexts(chatId: string, n: number): ChatEventRow[] {
-  return cachedTail(`t|${chatId}|${n}`, chatId, () => readTailTexts(chatId, n))
+  return tails.get('texts', chatId, n)
 }
-function readTailTexts(chatId: string, n: number): ChatEventRow[] {
-  const rows = db
-    .prepare(
-      "SELECT chatId, seq, ts, kind, data FROM chat_events WHERE chatId = ? AND (kind IN ('assistant', 'user') OR (kind = 'tool' AND instr(data, '\"agentStatus\"') > 0)) AND NOT (kind = 'assistant' AND instr(data, '\"id\":\"cleanup-') > 0) ORDER BY seq DESC LIMIT ?"
-    )
-    .all(chatId, n) as ChatEventRow[]
-  // A worker's agent_status call is folded into its turn's last reply (shared/agent-status.ts):
-  // the ask card, the state and the nudge gate read the call first, the words as a fallback.
-  return foldStatusRows(rows.reverse())
+
+/** The same rows for a caller that keeps its own answer (asks.ts): a closed agent's are not held on to. */
+export function glanceChatTexts(chatId: string, n: number): ChatEventRow[] {
+  return tails.glance('texts', chatId, n)
 }
 
 /** A chat's unsent text, or '' when its composer is empty. */
@@ -1100,7 +1119,9 @@ function sentLog(chatId: string): SentMessage[] {
   return rows.flatMap(({ seq, ts, data }) => {
     const e = JSON.parse(data)
     if (e.from !== 'desktop' || e.source || e.via) return []
-    return [{ seq, ts, id: e.id, text: e.text ?? '', imageCount: e.images?.length, replyTo: e.replyTo }]
+    return [
+      { seq, ts, id: e.id, text: e.text ?? '', imageCount: e.images?.length, replyTo: e.replyTo }
+    ]
   })
 }
 
@@ -1467,18 +1488,16 @@ export function agentSaidInChat(chatId: string, text: string): boolean {
 
 /** The texts of the last few messages of a chat (newest first), for finding the pictures in them. */
 export function recentChatTexts(chatId: string, n: number): string[] {
-  const rows = db
-    .prepare(
-      "SELECT data FROM chat_events WHERE chatId = ? AND kind IN ('assistant', 'user') ORDER BY seq DESC LIMIT ?"
-    )
-    .all(chatId, n) as { data: string }[]
-  return rows.map((r) => {
-    try {
-      return String((JSON.parse(r.data) as { text?: string }).text ?? '')
-    } catch {
-      return ''
-    }
-  })
+  return tails
+    .get('words', chatId, n)
+    .reverse()
+    .map((r) => {
+      try {
+        return String((JSON.parse(r.data) as { text?: string }).text ?? '')
+      } catch {
+        return ''
+      }
+    })
 }
 
 /** The last thing said in a chat, from the companion log, for list rows. */
@@ -1506,11 +1525,7 @@ export function firstUserText(chatId: string): string | null {
 export function lastChatPreview(chatId: string): string | null {
   // The newest few, so a notice reads as its line and a quiet check-in is not the last words
   // (shared/quiet-turns.ts).
-  const rows = (
-    stmt(
-      "SELECT kind, ts, data FROM chat_events WHERE chatId = ? AND kind IN ('assistant', 'user') ORDER BY seq DESC LIMIT 24"
-    ).all(chatId) as { kind: string; ts: number; data: string }[]
-  ).reverse()
+  const rows = tails.get('words', chatId, 24)
   const view = rows.map((r): QuietRow => {
     try {
       const d = JSON.parse(r.data) as { text?: string; source?: string }
@@ -1558,12 +1573,12 @@ export function clearChat(chatId: string): void {
   const now = Date.now()
   db.transaction(() => {
     db.prepare('DELETE FROM chat_events WHERE chatId = ?').run(chatId)
-    touchTail(chatId)
     db.prepare('DELETE FROM chat_data WHERE id = ?').run(chatId)
     db.prepare(
       "UPDATE chats SET data = '[]', claudeSessionId = NULL, agentSessions = NULL, updatedAt = ? WHERE id = ?"
     ).run(now, chatId)
   })()
+  tails.forget(chatId)
   tellCleared([chatId])
 }
 
@@ -1579,7 +1594,6 @@ export function clearWorkspaceChats(workspaceId: string): string[] {
     db.prepare(
       'DELETE FROM chat_events WHERE chatId IN (SELECT id FROM chats WHERE workspaceId = ?)'
     ).run(workspaceId)
-    tails.touchAll()
     db.prepare(
       'DELETE FROM chat_data WHERE id IN (SELECT id FROM chats WHERE workspaceId = ?)'
     ).run(workspaceId)
@@ -1588,6 +1602,7 @@ export function clearWorkspaceChats(workspaceId: string): string[] {
     ).run(now, workspaceId)
   })()
   for (const id of ids) void transcriptRequest('clear', id).catch(console.error)
+  tails.forgetAll()
   tellCleared(ids)
   return ids
 }

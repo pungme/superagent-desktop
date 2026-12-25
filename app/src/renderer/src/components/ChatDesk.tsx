@@ -666,6 +666,7 @@ export const ChatDesk = memo(function ChatDesk({
     onClick: (e: React.MouseEvent) => void
     onContextMenu: (e: React.MouseEvent) => void
     'data-tab': DeskTab
+    'aria-label': string
   } => ({
     onClick: (e) => (e.altKey ? pickBeside(t) : pickTab(t)),
     onContextMenu: (e) => {
@@ -682,7 +683,9 @@ export const ChatDesk = memo(function ChatDesk({
         }
       ])
     },
-    'data-tab': t
+    'data-tab': t,
+    // The label inside goes away on a narrow desk; the name must not.
+    'aria-label': name
   })
   const agentRevealAt = useStore((s) => s.agentRevealAt[deskKey] ?? 0)
   const prevTabs = useRef<{ key: string; open: DeskTabsOpen; file: string | null } | null>(null)
@@ -1350,9 +1353,9 @@ export const ChatDesk = memo(function ChatDesk({
               <>
             {ws.kind !== 'browser' && (
               <button
-                className={`toolbar-btn toolbar-icon ${tabCls('files', filesOpen)}`}
+                className={`toolbar-btn toolbar-icon ${tabCls('files', tabsOpen.files)}`}
                 {...tabProps('files', 'Files')}
-                aria-pressed={filesOpen}
+                aria-pressed={tabsOpen.files}
                 title="Files · ⌥-click: open beside"
                 aria-label="Files"
               >
@@ -1461,9 +1464,9 @@ export const ChatDesk = memo(function ChatDesk({
           {/* Leads the toolbar because the pane it opens is the leftmost column. */}
           {ws.kind !== 'browser' && !plain && (
             <button
-              className={`toolbar-btn toolbar-icon tile-files-btn ${tabCls('files', filesOpen)}`}
+              className={`toolbar-btn toolbar-icon tile-files-btn ${tabCls('files', tabsOpen.files)}`}
               {...tabProps('files', 'Files')}
-              aria-pressed={filesOpen}
+              aria-pressed={tabsOpen.files}
               title="Files · ⌥-click: open beside"
             >
               <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">

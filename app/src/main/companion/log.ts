@@ -22,7 +22,6 @@ import {
   appendChatEvent,
   isIncognitoChat,
   appendChatItems,
-  chatEventCount,
   chatEventTs,
   lastChatEventSeq,
   listChatEvents,
@@ -225,7 +224,8 @@ const backfilled = new Set<string>()
 function ensureBackfilled(chatId: string): void {
   if (backfilled.has(chatId)) return
   backfilled.add(chatId)
-  if (chatEventCount(chatId) > 0) return
+  // Has it any event? The highest seq says so from the index; a COUNT walked the whole history.
+  if (lastChatEventSeq(chatId) > 0) return
   const items = loadChatItems(chatId) as LegacyItem[]
   for (const data of projectLegacyItems(items)) {
     const seq = appendChatEvent(chatId, data.kind, data)
@@ -391,7 +391,8 @@ export function startCompanionLog(): void {
       if (named.length) {
         const base = chatCwd(chatId) ?? (workspaceId ? getWorkspacePath(workspaceId) : undefined)
         setImmediate(() => {
-          for (const e of named) if (e.data.kind === 'assistant') keepReplyImages(e.data.text, base)
+          for (const e of named)
+            if (e.data.kind === 'assistant') void keepReplyImages(e.data.text, base)
         })
       }
       // No window is showing this chat: keep the desktop transcript in step,

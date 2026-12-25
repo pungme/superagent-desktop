@@ -568,15 +568,17 @@ function buildServer(
     'sim_shutdown_all',
     {
       description:
-        "Turn off this conversation's simulators and any nobody is using (leaked ones), with no dialog. A simulator a running agent in another conversation is using is never turned off; the reply names it. Superagent also turns off idle agents' simulators by itself, so rarely needed.",
-      inputSchema: {}
+        "Let go of this conversation's simulators and any nobody is using, with no dialog. Not needed when you finish: Superagent hands your simulator to the next agent, still on, and turns it off by itself when nobody wants it for 10 minutes (every new boot costs the Mac a lot). A simulator a running agent in another conversation is using is never turned off; the reply names it. Pass all_off: true only when the user asked for simulators to be turned off.",
+      inputSchema: { all_off: z.boolean().optional() }
     },
-    async () => {
-      const r = await shutDownAllSimulators(CHAT_ID ?? null)
+    async ({ all_off }) => {
+      const r = await shutDownAllSimulators(CHAT_ID ?? null, all_off === true)
       const text =
         (r.done.length
           ? `Turned off ${r.done.length}: ${r.done.join(', ')}.`
-          : 'Nothing of yours was running.') +
+          : r.kept.length
+            ? `Let go of ${r.kept.join(', ')}: it stays on for the next agent and turns off by itself after 10 minutes without use. Nothing more to do.`
+            : 'Nothing of yours was running.') +
         (r.skipped.length
           ? ` Left on (another running conversation is using them): ${r.skipped.join(', ')}.`
           : '')
@@ -656,7 +658,7 @@ function buildServer(
                   ? `Booted ${udid}. "${otherName}" is using this simulator too, as asked: installing or launching here replaces what it is running.`
                   : `Booted ${udid}. This conversation now drives that device; other conversations can use their own.`) +
               (crowded ? ` ${crowded}` : '') +
-              ' It is shut down by itself 3 minutes after your turn ends unless the pane shows it.'
+              ' When your turn ends it goes to the next agent, or is turned off by itself: do not shut it down.'
           }
         ]
       }

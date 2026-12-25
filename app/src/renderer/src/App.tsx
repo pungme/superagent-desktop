@@ -68,6 +68,7 @@ import { CommandPalette } from './components/CommandPalette'
 import { NewAppSheet } from './components/NewAppSheet'
 import { startUserApps, useUserApps } from './lib/user-apps'
 import './components/user-apps.css'
+import { PromptLibraryHost } from './components/PromptLibrary'
 import { ArchiveToast } from './components/ArchiveToast'
 import { PdfModal } from './components/PdfModal'
 import { useStore, useOverlayLock, keepChatChanges, keepErrorText, SHOT_TTL_MS, ACCENTS, type Accent } from './state'
@@ -1278,6 +1279,10 @@ function App(): React.JSX.Element {
       {intro}
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
       {askingApp && <NewAppSheet />}
+      <PromptLibraryHost
+        onOpen={() => setPaletteOpen(false)}
+        onInsert={() => setSettingsOpen(false)}
+      />
       <ArchiveToast />
       <PdfModal />
       {sheetOpen && <ShortcutSheet onClose={() => setSheetOpen(false)} />}

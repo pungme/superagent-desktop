@@ -49,6 +49,9 @@ import {
   type SubActivity
 } from '../../../shared/subagent-activity'
 import { SavedPromptsBar } from './SavedPrompts'
+import { LibraryGlyph, PromptLibraryButton } from './PromptLibraryButton'
+import { openPromptLibrary } from '../lib/prompt-library'
+import { promptFromMessage } from '../../../shared/prompt-library'
 import { floatStatus, plainText } from '../../../shared/float-chat'
 import { allOutText, formatReset, switchNote } from '../../../shared/account-limits'
 import { groupModelOptions, modelPillLabel } from '../../../shared/model-groups'
@@ -191,8 +194,11 @@ import {
   STOPPED_EARLY,
   receiptVerdicts,
   collapseReceipts,
+  foldRefusals,
+  refusalReason,
   receiptBrief,
   type ReceiptMerge,
+  type RefusalFold,
   routingTool,
   type ReceiptOutcome,
   type ReceiptVerdict
@@ -367,6 +373,8 @@ interface ToolCall {
   redirected?: boolean
   /** What its receipt shows; worked out per transcript in toRows, never stored. */
   verdict?: ReceiptVerdict
+  /** The refused closes of its turn it speaks for (foldRefusals); worked out in toRows, never stored. */
+  refusals?: RefusalFold
   /** A worker's agent_status call (shared/agent-status.ts): never a row, its ask is a question. */
   agentStatus?: AgentStatusCall
 }
@@ -505,10 +513,10 @@ function needsLines(el: HTMLTextAreaElement): boolean {
   if (!measure) return false
   const cs = getComputedStyle(el)
   measure.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`
-  // The single-line box: 12px on the left, 74px kept clear for attach and mic
+  // The single-line box: 12px on the left, 106px kept clear for the prompt library, attach and mic
   // (and 32 more for Save for later, shown once something is typed).
   const save = el.parentElement?.querySelector('.easy-save-later') ? 32 : 0
-  return measure.measureText(el.value).width > el.clientWidth - 86 - save
+  return measure.measureText(el.value).width > el.clientWidth - 118 - save
 }
 
 function fitInput(el: HTMLTextAreaElement): void {
@@ -1542,7 +1550,8 @@ function MoveMenu({
 function mergedReceipt(
   t: ToolCall,
   verdict: ToolCall['verdict'],
-  merge: ReceiptMerge | undefined
+  merge: ReceiptMerge | undefined,
+  refusals?: RefusalFold
 ): ToolCall {
   const pics = t.route ? withRouteImages(t.route) : undefined
   const route = pics
@@ -1553,7 +1562,8 @@ function mergedReceipt(
     verdict,
     route,
     ...(merge?.ref ? { ref: { ...t.ref, ...merge.ref } } : {}),
-    ...(merge?.queued === false ? { queued: false } : {})
+    ...(merge?.queued === false ? { queued: false } : {}),
+    refusals
   }
 }
 
@@ -1618,10 +1628,22 @@ const NOT_DONE: Record<string, string> = {
 
 function FailedReceipt({ tool: t }: { tool: ToolCall }): React.JSX.Element {
   const ref = t.ref ?? {}
+  const many = t.refusals
+  if (many)
+    return (
+      <span className="easy-receipt failed folded" title={many.detail} data-testid="receipt-refusals">
+        <span className="easy-receipt-head">
+          <span className="easy-receipt-word">Not closed</span>
+          <span className="easy-receipt-title">{many.names.join(', ')}</span>
+        </span>
+        {many.why && <ReceiptPreview text={many.why} />}
+      </span>
+    )
   const what = ref.title || (ref.ticket != null ? `#${ref.ticket}` : '')
-  const why = plainWhy(t.why)
+  const said = plainWhy(t.why)
+  const why = routingTool(t.name) === 'conductor_close_session' ? refusalReason(said) : said
   // Whether it went out is not known then: "Not sent" would claim it.
-  const word = why === STOPPED_EARLY ? 'Stopped' : (NOT_DONE[routingTool(t.name) ?? ''] ?? 'Not done')
+  const word = said === STOPPED_EARLY ? 'Stopped' : (NOT_DONE[routingTool(t.name) ?? ''] ?? 'Not done')
   return (
     <span className="easy-receipt failed" title={why || t.detail} data-testid="receipt-failed">
       <span className="easy-receipt-head">
@@ -1897,7 +1919,9 @@ function toRows(items: Item[]): Row[] {
     if (it.kind === 'msg' && it.msg.role === 'user' && !it.msg.system) turn++
     return it.kind === 'tool' ? [{ ...it.tool, turn }] : []
   })
-  const { verdicts, merges } = collapseReceipts(steps, receiptVerdicts(steps))
+  const collapsed = collapseReceipts(steps, receiptVerdicts(steps))
+  const { merges } = collapsed
+  const { verdicts, folds } = foldRefusals(steps, collapsed.verdicts)
   const runTarget = (): Row | undefined => {
     let i = rows.length - 1
     while (i >= 0 && rows[i].kind === 'thinking') i--
@@ -1930,7 +1954,7 @@ function toRows(items: Item[]): Row[] {
           ? {
               kind: 'tool',
               tool: verdicts.has(it.tool.id)
-                ? mergedReceipt(it.tool, verdicts.get(it.tool.id), merges.get(it.tool.id))
+                ? mergedReceipt(it.tool, verdicts.get(it.tool.id), merges.get(it.tool.id), folds.get(it.tool.id))
                 : it.tool
             }
           : it.kind === 'diff'
@@ -2550,6 +2574,25 @@ const MessageRow = memo(function MessageRow({
           Edit
         </button>
       )}
+      {msg.role === 'user' &&
+        !msg.system &&
+        msg.via !== 'conductor' &&
+        !loopSplit?.note &&
+        !!msg.text.trim() &&
+        msg.text.trim() !== AUTO_PROMPT && (
+          <button
+            className="easy-msg-keep"
+            title="Save as prompt, to use it again"
+            aria-label="Save as prompt"
+            onClick={() =>
+              openPromptLibrary({
+                save: promptFromMessage(leadingAgentRefs(handover?.body ?? msg.text).rest)
+              })
+            }
+          >
+            <LibraryGlyph size={13} />
+          </button>
+        )}
       {(at !== null || (isAssistant && !msg.streaming && !!msg.tokens)) && (
         <span className="easy-msg-meta">
           {isAssistant && !msg.streaming && !!msg.tokens && (
@@ -4134,6 +4177,8 @@ export const EasyChat = memo(function EasyChat({
   const inputNowRef = useRef(input)
   inputNowRef.current = input
   const draftText = (text: string): string => composed(text)
+  // For the prompt library: one function for the life of the chat, so typing never re-renders its button.
+  const boxAsSent = useCallback(() => expandMentions(inputNowRef.current, mentionMap), [mentionMap])
 
   // Save for later (⌘S): what is being written is set aside for this chat, the
   // box is cleared for another prompt, and "N saved" above the box brings it back.
@@ -8556,6 +8601,8 @@ export const EasyChat = memo(function EasyChat({
       }`}
       data-chat-view={chatId}
       data-conductor-main={conductorMain ? '' : undefined}
+      data-selected={focused ? '' : undefined}
+      data-floating={floating ? '' : undefined}
       onDragOver={(e) => {
         // Allow the drop (default would block it); the window effect shows the hint.
         if (e.dataTransfer.types.includes('Files') || e.dataTransfer.types.includes(CARD_MIME))
@@ -9449,6 +9496,7 @@ export const EasyChat = memo(function EasyChat({
             }`}
             value={dictatingInto(input, dictateAtRef.current, dictation.partial)}
             readOnly={!!dictation.partial}
+            data-dictating={dictation.state === 'idle' ? undefined : ''}
             placeholder={
               ready || suspended || restarting
                 ? hint
@@ -9671,6 +9719,7 @@ export const EasyChat = memo(function EasyChat({
               </svg>
             </button>
           )}
+          <PromptLibraryButton box={inputRef} text={boxAsSent} />
           <button
             className="easy-attach"
             onClick={() => fileInputRef.current?.click()}

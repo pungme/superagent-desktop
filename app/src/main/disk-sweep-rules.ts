@@ -1,4 +1,5 @@
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, type Stats } from 'fs'
+import { lstat, readdir } from 'fs/promises'
 import { basename, dirname, join, sep } from 'path'
 
 /**
@@ -244,20 +245,30 @@ export const RUNAWAY_LOG_BYTES = 1024 ** 3
  * inside node_modules, .git or .superagent, never through a link. The caller asks git whether each is
  * ignored and then empties it (truncate, not delete: the writer keeps its handle and carries on).
  */
-export function runawayLogs(dir: string, depth = 2, min = RUNAWAY_LOG_BYTES): string[] {
+export async function runawayLogs(
+  dir: string,
+  depth = 2,
+  min = RUNAWAY_LOG_BYTES
+): Promise<string[]> {
   const out: string[] = []
-  const walk = (d: string, left: number): void => {
-    for (const name of safeList(d)) {
+  // Async, and only `.log` files are looked at: every ten minutes this reads every project and agent
+  // folder (222 of them on the person's Mac), and a synchronous lstat of every file held main 0.5-0.9 s.
+  const walk = async (d: string, left: number): Promise<void> => {
+    const entries = await readdir(d, { withFileTypes: true }).catch(() => [])
+    for (const e of entries) {
+      const name = e.name
       if (name === 'node_modules' || name === '.git' || name === '.superagent') continue
       const path = join(d, name)
-      const st = safeLstat(path)
-      if (!st || st.isSymbolicLink()) continue
-      // Real bytes, not the apparent size: an emptied file still being written is sparse.
-      if (st.isFile() && /\.log$/i.test(name) && st.blocks * 512 >= min) out.push(path)
-      else if (st.isDirectory() && left > 0) walk(path, left - 1)
+      if (e.isDirectory()) {
+        if (left > 0) await walk(path, left - 1)
+      } else if (e.isFile() && /\.log$/i.test(name)) {
+        const st = await lstat(path).catch(() => null)
+        // Real bytes, not the apparent size: an emptied file still being written is sparse.
+        if (st?.isFile() && st.blocks * 512 >= min) out.push(path)
+      }
     }
   }
-  walk(dir, depth)
+  await walk(dir, depth)
   return out
 }
 

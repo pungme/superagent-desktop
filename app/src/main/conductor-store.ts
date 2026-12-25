@@ -536,17 +536,38 @@ export function setReviewOf(db: Db, chatId: string, target: string | null): void
   db.prepare('UPDATE chats SET conductorReviewOf = ? WHERE id = ?').run(target, chatId)
 }
 
-/**
- * Whether the Conductor handed a reviewer's findings to the author after its failed verdict: read from
- * what is already kept (the reviewer's reply and the messages the author got, with their times).
- */
-export function findingsSentTo(db: Db, reviewer: string, author: string, ticket: number | null): boolean {
+/** When a reviewer first (or last) gave a failed verdict; null when it gave none. */
+export function failedVerdictAt(db: Db, reviewer: string, which: 'first' | 'last' = 'first'): number | null {
   const said = db
     .prepare(
       "SELECT ts, data FROM chat_events WHERE chatId = ? AND kind = 'assistant' AND data LIKE '%VERDICT%' ORDER BY seq"
     )
     .all(reviewer) as { ts: number; data: string }[]
-  const at = said.find((r) => parseVerdict(eventText(r.data))?.verdict === 'fail')?.ts
+  if (which === 'last') said.reverse()
+  return said.find((r) => parseVerdict(eventText(r.data))?.verdict === 'fail')?.ts ?? null
+}
+
+/** When a chat's first message was kept; null when it has none. */
+export function firstEventAt(db: Db, chatId: string): number | null {
+  const r = db.prepare('SELECT ts FROM chat_events WHERE chatId = ? ORDER BY seq LIMIT 1').get(chatId) as
+    { ts: number } | undefined
+  return r?.ts ?? null
+}
+
+/** A reviewer's whole brief: the first message it got, or ''. */
+export function reviewerBriefText(db: Db, chatId: string): string {
+  const r = db
+    .prepare("SELECT data FROM chat_events WHERE chatId = ? AND kind = 'user' ORDER BY seq LIMIT 1")
+    .get(chatId) as { data: string } | undefined
+  return r ? eventText(r.data) : ''
+}
+
+/**
+ * Whether the Conductor handed a reviewer's findings to the author after its failed verdict: read from
+ * what is already kept (the reviewer's reply and the messages the author got, with their times).
+ */
+export function findingsSentTo(db: Db, reviewer: string, author: string, ticket: number | null): boolean {
+  const at = failedVerdictAt(db, reviewer)
   if (at == null) return false
   const got = db
     .prepare(
@@ -682,20 +703,20 @@ export function recall(
   opts: { query?: string; kind?: MemoryKind; limit?: number } = {}
 ): MemoryEntry[] {
   ensureMemory(db)
+  // The kind is asked for in the SQL: the sweeps want a few promises, not every saved text read.
   const rows = db
     .prepare(
-      'SELECT key, kind, text, updatedAt FROM conductor_memory WHERE workspaceId = ? ORDER BY updatedAt DESC'
+      `SELECT key, kind, text, updatedAt FROM conductor_memory WHERE workspaceId = ?${opts.kind ? ' AND kind = ?' : ''} ORDER BY updatedAt DESC`
     )
-    .all(workspaceId) as MemoryEntry[]
+    .all(...(opts.kind ? [workspaceId, opts.kind] : [workspaceId])) as MemoryEntry[]
   const words = (opts.query ?? '')
     .toLowerCase()
     .split(/\W+/)
     .filter((w) => w.length > 1)
   const hit = rows.filter(
     (r) =>
-      (!opts.kind || r.kind === opts.kind) &&
-      (words.length === 0 ||
-        words.some((w) => r.key.toLowerCase().includes(w) || r.text.toLowerCase().includes(w)))
+      words.length === 0 ||
+      words.some((w) => r.key.toLowerCase().includes(w) || r.text.toLowerCase().includes(w))
   )
   return hit.slice(0, opts.limit ?? 20)
 }

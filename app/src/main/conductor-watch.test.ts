@@ -12,6 +12,7 @@ vi.mock('electron', () => ({ ipcMain: { handle: () => undefined } }))
 vi.mock('./util', () => ({ broadcastToWindows: (c: string) => h.sent.push(c) }))
 vi.mock('./prompts', () => ({ setConductorProbe: () => undefined }))
 vi.mock('./store', () => ({
+  onChatsCleared: () => undefined,
   getDb: () => h.db,
   getChat: () => ({ cwd: null }),
   getWorkspace: () => ({ name: 'proj', path: '/tmp' }),
