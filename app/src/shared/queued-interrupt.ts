@@ -34,6 +34,25 @@ export function shouldAutoInterrupt(o: {
   )
 }
 
+/**
+ * What one look at the waiting step does: move it, end it, or nothing. Never two things: asked to move
+ * and to end in one pass, the end was swallowed by the move under way and never came again (review 1 of
+ * 278ac9a8: a step that began after 30 s of waiting). Ending it asks it to move first anyway (`answerNow`).
+ */
+export function stepRule(o: {
+  conductorMain: boolean
+  waitedMs: number
+  waiting: number
+  stepMs: number
+  name: string
+  moveTried: boolean
+  cutFired: boolean
+}): 'move' | 'cut' | null {
+  if (mayCutStep(o.name) && shouldAutoInterrupt({ ...o, fired: o.cutFired })) return 'cut'
+  if (!o.cutFired && shouldMoveEarly({ ...o, tried: o.moveTried })) return 'move'
+  return null
+}
+
 /** A step gets this long before the rule looks at it: most end by themselves. */
 const STEP_GRACE_MS = 5000
 

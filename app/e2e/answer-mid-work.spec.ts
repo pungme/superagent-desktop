@@ -1,4 +1,4 @@
-import { test, expect, _electron as electron, type Page } from '@playwright/test'
+import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
@@ -16,6 +16,10 @@ const PROJECT = process.env.ANS_PROJECT ?? 'opencrew'
 const APP_OUT = process.env.COVE_APP_OUT ?? join(__dirname, '..', 'out')
 const ANSWER =
   "Omit takes a shot off the schedule and keeps it in the list, and Restore brings it back, while Optional means you'll shoot it only if there's time. I'm finishing the clearer Hide button next."
+
+/** Said to itself, with nothing asked: small and grey, as it always was. */
+const CHATTER =
+  'The tests pass with the new label. The old icon is still used in the shot list and in the print view, so I look at both of those next, and only then at the spacing around the button on a narrow window.'
 
 const FAKE = `#!${process.execPath}
 const fs = require('fs')
@@ -39,17 +43,22 @@ const step = async (command, ms) => {
   status('requesting')
 }
 const ANSWER = ${JSON.stringify(ANSWER)}
+const CHATTER = ${JSON.stringify(CHATTER)}
+const narrate = (id, words) => {
+  ev({ type: 'message_start', message: { id } })
+  ev({ type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '', signature: '' } })
+  for (const p of words.match(/.{1,40}/g)) ev({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: p } })
+  ev({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: '\\n\\n' } })
+  out({ type: 'assistant', message: { id, role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'thinking', thinking: words + '\\n\\n', signature: 's' }] }, narration_block_indexes: [0], thinking_display: 'updates' })
+  ev({ type: 'content_block_stop', index: 0 })
+}
 const job = async () => {
   status('requesting')
   await step('npm run seed', 4000)
   await wait(4000)
-  ev({ type: 'message_start', message: { id: 'ans' } })
-  ev({ type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '', signature: '' } })
-  for (const p of ANSWER.match(/.{1,40}/g)) ev({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: p } })
-  ev({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: '\\n\\n' } })
-  out({ type: 'assistant', message: { id: 'ans', role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'thinking', thinking: ANSWER + '\\n\\n', signature: 's' }] }, narration_block_indexes: [0], thinking_display: 'updates' })
-  ev({ type: 'content_block_stop', index: 0 })
+  narrate('ans', ANSWER)
   await step('npm test', 5000)
+  narrate('chat', CHATTER)
   status('compacting')
   while (!asked) await wait(100)
   await wait(6000)
@@ -61,17 +70,40 @@ const job = async () => {
   out({ type: 'result', subtype: 'success', is_error: false, result: 'ok', duration_api_ms: 900 })
 }
 out({ type: 'system', subtype: 'init', model: 'claude-opus-5-6', tools: [] })
+const call = (id, name, input) => out({ type: 'assistant', message: { id: 'm-calls', role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'tool_use', id, name, input }] } })
+const back = (id, content) => out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content }] } })
+const long = () => call('long', 'Bash', { command: 'npm run build' })
 let buf = ''
 process.stdin.on('data', (c) => {
   buf += c
   let nl
   while ((nl = buf.indexOf('\\n')) >= 0) {
     const m = JSON.parse(buf.slice(0, nl)); buf = buf.slice(nl + 1)
+    if (m.type === 'control_request' && m.request.subtype === 'initialize')
+      out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: {} } })
+    // It never moves, as while it waits for a build slot; said after FAKE_MOVE_MS.
+    if (m.type === 'control_request' && m.request.subtype === 'background_tasks') {
+      fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify('MOVE ' + m.request.tool_use_id) + '\\n')
+      setTimeout(() => out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { backgrounded: false } } }), Number(process.env.FAKE_MOVE_MS || 0))
+    }
     if (m.type !== 'user') continue
     const text = [].concat(m.message.content).map((p) => p.text || p).join('')
     fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(text) + '\\n')
     if (text.endsWith('bro answer me')) asked = true
     if (text.endsWith('clearer Hide button')) void job()
+    if (text.endsWith('BUILD it')) long()
+    if (text.endsWith('COMPACT now')) status('compacting')
+    if (text.endsWith('SEED it')) { status('requesting'); void step('npm run seed', 7000) }
+    // An order that answers after 36 s, and a build made in the same message: it starts only then.
+    if (text.endsWith('ORDER, then build')) {
+      call('order', 'mcp__cove-browser__conductor_send_to_session', { ticket: 149, text: 'Keep only the iOS part going.' })
+      long()
+      setTimeout(() => back('order', 'Sent to #149. [agent:c-149]'), 36000)
+    }
+    if (r >= 0 && text.includes('the date')) {
+      out({ type: 'assistant', message: { id: 'date', role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'text', text: 'It is Wednesday.' }] } })
+      out({ type: 'result', subtype: 'success', is_error: false, result: 'ok', duration_api_ms: 950 })
+    }
   }
 })
 `
@@ -86,8 +118,8 @@ async function shoot(page: Page, name: string): Promise<void> {
   }
 }
 
-test('an answer between two steps is a message, and a message without one says where it stands', async () => {
-  test.setTimeout(100_000)
+type Ctx = { page: Page; app: ElectronApplication; say: (text: string, key?: string) => Promise<void>; sent: () => string[] }
+async function conductor(env: Record<string, string>, run: (c: Ctx) => Promise<void>): Promise<void> {
   const tmp = mkdtempSync(join(tmpdir(), 'cove-ans-'))
   const [data, proj, home] = ['data', 'proj', 'home'].map((d) => join(tmp, d))
   for (const d of [data, proj, join(home, '.claude')]) mkdirSync(d, { recursive: true })
@@ -120,6 +152,7 @@ test('an answer between two steps is a message, and a message without one says w
       COVE_E2E_AGY_BIN: '/usr/bin/false',
       FAKE_LOG: join(tmp, 'log'),
       HOME: home,
+      ...env,
       NODE_ENV: 'production'
     }
   })
@@ -138,10 +171,19 @@ test('an answer between two steps is a message, and a message without one says w
     const row = page.getByTestId('sidebar-conductor-row')
     await (DATA ? row.filter({ hasText: PROJECT }) : row).first().locator('.sidebar-conductor-name').click()
     const input = page.locator('textarea.easy-input:visible').first()
-    const say = async (text: string): Promise<void> => {
+    const say = async (text: string, key = 'Enter'): Promise<void> => {
       await input.fill(text)
-      await input.press('Enter')
+      await input.press(key)
     }
+    await run({ page, app, say, sent: () => readFileSync(join(tmp, 'log'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as string) })
+  } finally {
+    await app.close()
+  }
+}
+
+test('an answer between two steps is a message, and a message without one says where it stands', async () => {
+  test.setTimeout(120_000)
+  await conductor({}, async ({ page, say, sent }) => {
     const line = page.locator('[data-testid="sent-line"]:visible')
     await say('Make a clearer Hide button')
     await expect(page.locator('.easy-step-now:visible, .easy-thinking:visible').first()).toBeVisible({ timeout: 30_000 })
@@ -163,16 +205,96 @@ test('an answer between two steps is a message, and a message without one says w
     await expect(page.locator('.easy-msg:visible', { hasText: 'Omit takes a shot off the schedule' })).toHaveCount(1)
     await expect(page.locator('.easy-thought:visible', { hasText: 'Omit takes' })).toHaveCount(0)
     await expect(line).toHaveCount(0)
+    // What it says to itself after that is not a message.
+    await expect(page.locator('.easy-thought:visible', { hasText: 'The tests pass' })).toHaveCount(1, { timeout: 15_000 })
+    await expect(page.locator('.easy-msg:visible', { hasText: 'The tests pass' })).toHaveCount(0)
+    await shoot(page, 'narration')
     // Sent while the CLI makes room: said as that, not as read.
-    await page.waitForTimeout(6000)
+    await page.waitForTimeout(500)
     await say('bro answer me')
-    await expect(line).toContainText('Making room in this long conversation first', { timeout: 10_000 })
+    await expect(line).toContainText('Making room first, then your message', { timeout: 10_000 })
+    // Whole, with its time, in the Conductor's normal column.
+    expect(await line.locator('span').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await expect(line).toHaveText(/ · \d+s$/)
     await shoot(page, 'making-room')
     await expect(page.locator('.easy-msg:visible', { hasText: 'The Hide button is clearer now.' })).toHaveCount(1, { timeout: 15_000 })
     await expect(line).toHaveCount(0)
-    const sent = readFileSync(join(tmp, 'log'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as string)
-    expect(sent.find((t) => t.includes('whatis omit'))).toMatch(/Reply to it FIRST/)
-  } finally {
-    await app.close()
-  }
+    expect(sent().find((t) => t.includes('whatis omit'))).toMatch(/Reply to it FIRST/)
+    // The same from the saved chat.
+    await page.waitForTimeout(1500)
+    await page.reload()
+    await expect(page.locator('.easy-msg:visible', { hasText: 'Omit takes a shot off the schedule' })).toHaveCount(1, { timeout: 30_000 })
+    await expect(page.locator('.easy-msg:visible', { hasText: 'The tests pass' })).toHaveCount(0)
+  })
+})
+
+const paused = (page: Page): ReturnType<Page['locator']> =>
+  page.locator('[data-testid="system-notice"]:visible').filter({ hasText: 'Paused what it was doing to answer you.' })
+const answered = (page: Page): ReturnType<Page['locator']> => page.locator('.easy-msg:visible', { hasText: 'It is Wednesday.' })
+
+// Review 1, major 1: the 8 s move and the 30 s cut came due in one pass, and the cut counted as done without running.
+test('a step that starts after 30 s of waiting and cannot move is still cut', async () => {
+  test.setTimeout(120_000)
+  await conductor({}, async ({ page, say, sent }) => {
+    await say('ORDER, then build')
+    await expect(page.locator('.easy-step-now:visible').first()).toBeVisible({ timeout: 30_000 })
+    await say('and the date?')
+    await expect(paused(page)).toHaveCount(1, { timeout: 60_000 })
+    await expect(answered(page)).toHaveCount(1, { timeout: 15_000 })
+    // It was asked to move before it was ended.
+    expect(sent()).toContain('MOVE long')
+  })
+})
+
+for (const how of ['button', 'cmd-enter'] as const)
+  test(`asked for an answer now while the step is asked to move: it still gives one (${how})`, async () => {
+    test.setTimeout(100_000)
+    await conductor({ FAKE_MOVE_MS: '2500' }, async ({ page, say, sent }) => {
+      await say('BUILD it')
+      await expect(page.locator('.easy-step-now:visible').first()).toContainText('npm run build', { timeout: 30_000 })
+      await say('and the date?')
+      await expect.poll(() => sent().filter((t) => t.startsWith('MOVE')).length, { timeout: 15_000 }).toBe(1)
+      const at = Date.now()
+      if (how === 'button') await page.getByRole('button', { name: 'Answer now' }).click()
+      else await say('the date, please', 'Meta+Enter')
+      await expect(paused(page)).toHaveCount(1, { timeout: 14_000 })
+      await expect(answered(page)).toHaveCount(1, { timeout: 15_000 })
+      console.log(how, 'answered after', Date.now() - at, 'ms')
+    })
+  })
+
+test('stopped while it makes room: the next message does not say it still does', async () => {
+  test.setTimeout(120_000)
+  await conductor({}, async ({ page, say }) => {
+    const line = page.locator('[data-testid="sent-line"]:visible')
+    await say('COMPACT now')
+    await expect(line).toContainText('Making room', { timeout: 30_000 })
+    await page.locator('textarea.easy-input:visible').first().press('Meta+.')
+    await expect(page.locator('[data-testid="system-notice"]:visible').filter({ hasText: 'Stopped.' })).toHaveCount(1, { timeout: 15_000 })
+    await say('BUILD it')
+    await expect(page.locator('.easy-step-now:visible').first()).toContainText('npm run build', { timeout: 30_000 })
+    await expect(line).toHaveCount(0)
+  })
+})
+
+test('a message sent from the phone mid-work says when it was read', async () => {
+  test.setTimeout(120_000)
+  await conductor({}, async ({ page, app, say }) => {
+    // As main tells the window (agent.ts `announceSend`); the phone itself is not part of this.
+    await app.evaluate(({ BrowserWindow }) => {
+      const wc = BrowserWindow.getAllWindows()[0].webContents
+      const send = wc.send.bind(wc)
+      wc.send = (ch: string, ...rest: unknown[]): void => {
+        if (ch.startsWith('agent:event:')) (globalThis as { agentUp?: string }).agentUp = ch.slice('agent:event:'.length)
+        send(ch, ...rest)
+      }
+    })
+    await say('SEED it')
+    await expect(page.locator('.easy-step-now:visible').first()).toContainText('npm run seed', { timeout: 30_000 })
+    await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0].webContents.send(`agent:user:${(globalThis as { agentUp?: string }).agentUp}`, { id: 'u-phone', text: 'and from the phone?' })
+    )
+    await expect(page.locator('.easy-step-waiting:visible')).toContainText('waits for this step')
+    await expect(page.locator('[data-testid="sent-line"]:visible')).toContainText('Your message was read. No answer yet', { timeout: 12_000 })
+  })
 })

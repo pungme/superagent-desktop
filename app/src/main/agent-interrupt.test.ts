@@ -5,6 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { interjectionNote } from '../shared/interjection'
+import { answersPerson, progressUpdates } from '../shared/progress-update'
 import type { AgentBackend, SessionHost } from './agent-backend'
 
 interface Proc {
@@ -265,6 +266,32 @@ describe.each(['claude', 'codex', 'antigravity'] as const)('%s: an interrupt of 
     expect(asked).toBe(interjectionNote(provider) + 'whatis omit?')
     expect([notice, pick]).toEqual(['NOTICE', 'Yes, do it'])
     expect(said).toContain('whatis omit?')
+  })
+
+  it('only an update that answers the person is marked as words, for the window and the log alike', async () => {
+    const id = await working(window_)
+    const log: Record<string, unknown>[] = []
+    const onEvent = ({ event }: { event: Record<string, unknown> }): number => log.push(event)
+    agentBus.on('event', onEvent)
+    const { host } = state.procs[0]
+    const update = (m: string): void =>
+      host.event({ type: 'assistant', narration_block_indexes: [0], message: { id: m, content: [{ type: 'thinking', thinking: m }] } })
+    const step = (): void => host.event({ type: 'user', message: { content: [{ type: 'tool_result' }] } })
+    host.event({ type: 'assistant', message: { id: 'm0', content: [{ type: 'text', text: 'On it.' }] } })
+    update('chatter 1')
+    sendToAgent(id, 'NOTICE', [], { from: 'ios', source: 'superagent' })
+    sendToAgent(id, 'From the Conductor', [], { from: 'ios', via: 'conductor' })
+    step()
+    update('chatter 2')
+    sendToAgent(id, 'whatis omit?', [], { from: 'ios' })
+    step()
+    update('the answer')
+    step()
+    update('chatter 3')
+    agentBus.off('event', onEvent)
+    const words = (events: Record<string, unknown>[]): string[] => events.filter(answersPerson).flatMap(progressUpdates)
+    expect(words(log)).toEqual(['the answer'])
+    expect(words(sent.filter(([ch]) => ch.startsWith('agent:event:')).map(([, e]) => e as Record<string, unknown>))).toEqual(['the answer'])
   })
 
   it('stopped from the phone: the window showing the chat is told, and starts nothing', async () => {

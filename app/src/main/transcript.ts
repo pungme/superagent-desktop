@@ -3,7 +3,7 @@ import type { DiffHunk, WireEventData, TaskInfo } from '../shared/companion-prot
 import { friendlyFailure } from '../shared/network-failure'
 import { isTodosTool, parseTodosCall } from '../shared/agent-todos'
 import { isStatusTool, parseStatusCall, withoutProtocol } from '../shared/agent-status'
-import { isProgressUpdate } from '../shared/progress-update'
+import { answersPerson, isProgressUpdate } from '../shared/progress-update'
 import { withoutAgentNudge } from '../shared/agent-nudge'
 
 /**
@@ -35,6 +35,8 @@ const NO_OUTPUT: Projection = { persist: [] }
 
 export class TranscriptProjector {
   private emitted = new Set<string>()
+  /** Row ids given out: two rows with one id are one row to every reader. */
+  private rows = new Set<string>()
   /** Text streamed so far for the block the CLI is currently writing. */
   private streamed = ''
   /** Input + cache tokens of the newest request — the live context size. */
@@ -152,6 +154,15 @@ export class TranscriptProjector {
     const out: WireEventData[] = []
     content.forEach((block, i) => {
       const key = `${msgId}:${i}:${block.type}`
+      // The CLI sends one block per event, so `i` is 0 for each: a second update of one message is told
+      // apart by its words, and every row gets an id of its own.
+      const rowId = (): string => {
+        const base = `${msgId}-${i}`
+        let id = base
+        for (let n = 2; this.rows.has(id); n++) id = `${base}.${n}`
+        this.rows.add(id)
+        return id
+      }
       if (block.type === 'text') {
         // The phone shows what the window shows: no CLI nudge (agent-nudge.ts).
         const text = withoutAgentNudge(typeof block.text === 'string' ? block.text : '')
@@ -160,17 +171,19 @@ export class TranscriptProjector {
         out.push(
           isApiError
             ? { kind: 'notice', text: friendlyFailure(text) ?? text }
-            : { kind: 'assistant', id: `${msgId}-${i}`, text }
+            : { kind: 'assistant', id: rowId(), text }
         )
       } else if (block.type === 'thinking') {
         const text = typeof block.thinking === 'string' ? block.thinking : ''
-        if (!text.trim() || this.emitted.has(key)) return
-        this.emitted.add(key)
-        // Words for the person that Claude sends as thinking (shared/progress-update.ts).
+        const update = isProgressUpdate(raw, i)
+        const seen = update ? `${key}:${text.trim()}` : key
+        if (!text.trim() || this.emitted.has(seen)) return
+        this.emitted.add(seen)
+        // An answer that Claude sends as thinking (shared/progress-update.ts).
         out.push(
-          isProgressUpdate(raw, i)
-            ? { kind: 'assistant', id: `${msgId}-${i}`, text: text.trim() }
-            : { kind: 'thinking', id: `${msgId}-${i}`, text }
+          update && answersPerson(raw)
+            ? { kind: 'assistant', id: rowId(), text: text.trim() }
+            : { kind: 'thinking', id: rowId(), text }
         )
       } else if (block.type === 'tool_use') {
         const id = typeof block.id === 'string' ? block.id : `${msgId}-${i}`

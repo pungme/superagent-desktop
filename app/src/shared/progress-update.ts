@@ -24,3 +24,12 @@ export function progressUpdates(event: Record<string, unknown>): string[] {
   if (!Array.isArray(content)) return []
   return content.flatMap((b, i) => (isProgressUpdate(event, i) ? [(b as { thinking: string }).thinking.trim()] : []))
 }
+
+/**
+ * Main puts this on an event whose updates come while a message of the person has no answer yet
+ * (main/owed-answer.ts): those are drawn as messages, in the window, the saved log and the phone. Every
+ * other update stays the small grey text it was. One mark, so the three cannot disagree.
+ */
+const ANSWERS = 'superagent_answers'
+export const markAnswers = (event: Record<string, unknown>): void => void (event[ANSWERS] = true)
+export const answersPerson = (event: Record<string, unknown>): boolean => event[ANSWERS] === true

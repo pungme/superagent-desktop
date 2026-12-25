@@ -11,7 +11,8 @@ import {
   isKeyBoxStep,
   pauseLineOf,
   shouldAutoInterrupt,
-  shouldMoveEarly
+  shouldMoveEarly,
+  stepRule
 } from './queued-interrupt'
 
 const base = { conductorMain: true, waitedMs: MAIN_AUTO_INTERRUPT_MS, waiting: 12, fired: false }
@@ -112,5 +113,16 @@ describe('a step moves to the background long before it would be cut', () => {
     expect(shouldMoveEarly({ ...o, tried: true })).toBe(false)
     expect(shouldMoveEarly({ ...o, conductorMain: false })).toBe(false)
     expect(shouldAutoInterrupt({ ...base, waitedMs: 8000 })).toBe(false)
+  })
+  it('both due at once: the step is ended, which asks it to move first; never two things in one look', () => {
+    const o = { conductorMain: true, waiting: 1, name: 'Bash', moveTried: false, cutFired: false }
+    // It began behind another call, or the window slept: 5 s old when the message has waited 33 s.
+    expect(stepRule({ ...o, waitedMs: 33_000, stepMs: 5000 })).toBe('cut')
+    expect(stepRule({ ...o, waitedMs: 33_000, stepMs: 5000, cutFired: true })).toBeNull()
+    expect(stepRule({ ...o, waitedMs: 8000, stepMs: 8000 })).toBe('move')
+    expect(stepRule({ ...o, waitedMs: 9000, stepMs: 9000, moveTried: true })).toBeNull()
+    expect(stepRule({ ...o, waitedMs: 30_000, stepMs: 30_000, moveTried: true })).toBe('cut')
+    expect(stepRule({ ...o, waitedMs: 33_000, stepMs: 4000 })).toBeNull()
+    expect(stepRule({ ...o, name: 'AskUserQuestion', waitedMs: 33_000, stepMs: 33_000, moveTried: true })).toBeNull()
   })
 })

@@ -8,6 +8,7 @@ import {
   conductorRoute,
   userDisplayText
 } from './transcript'
+import { markAnswers } from '../shared/progress-update'
 
 const init = { type: 'system', subtype: 'init', session_id: 'sess-1', model: 'claude-fable-5' }
 const delta = (text: string): Record<string, unknown> => ({
@@ -27,13 +28,34 @@ describe('TranscriptProjector', () => {
     ])
   })
 
-  it('a progress update is words for the phone and the log, reasoning stays thinking', () => {
+  const update = (thinking: string, extra = {}): Record<string, unknown> => ({
+    ...assistant([{ type: 'thinking', thinking }]),
+    narration_block_indexes: [0],
+    thinking_display: 'updates',
+    ...extra
+  })
+  const answer = (thinking: string): Record<string, unknown> => {
+    const e = update(thinking)
+    markAnswers(e)
+    return e
+  }
+
+  it('an update that answers the person is words for the phone and the log; any other stays thinking', () => {
+    const said = 'Omit cuts a shot from the schedule.\n\n'
+    expect(new TranscriptProjector().project(answer(said)).persist).toEqual([{ kind: 'assistant', id: 'msg-1-0', text: said.trim() }])
+    expect(new TranscriptProjector().project(update(said)).persist).toEqual([{ kind: 'thinking', id: 'msg-1-0', text: said }])
+    const reasoning = assistant([{ type: 'thinking', thinking: said }])
+    markAnswers(reasoning)
+    expect(new TranscriptProjector().project(reasoning).persist[0].kind).toBe('thinking')
+  })
+
+  it('one message sent block by block: every update and the text keep a row of their own', () => {
     const p = new TranscriptProjector()
-    const said = { type: 'thinking', thinking: 'Omit cuts a shot from the schedule.\n\n' }
-    expect(p.project({ ...assistant([said]), narration_block_indexes: [0], thinking_display: 'updates' }).persist).toEqual([
-      { kind: 'assistant', id: 'msg-1-0', text: 'Omit cuts a shot from the schedule.' }
-    ])
-    expect(new TranscriptProjector().project(assistant([said])).persist[0].kind).toBe('thinking')
+    const text = assistant([{ type: 'text', text: 'Third.' }])
+    const rows = [answer('First.'), answer('Second.'), update('Aside.'), text, answer('First.'), text].flatMap((e) => p.project(e).persist)
+    expect(rows.map((r) => (r as { text: string }).text)).toEqual(['First.', 'Second.', 'Aside.', 'Third.'])
+    expect(new Set(rows.map((r) => (r as { id: string }).id)).size).toBe(4)
+    expect(toLegacyItems(rows)).toHaveLength(4)
   })
 
   it('passes Codex model choices to companion devices', () => {
