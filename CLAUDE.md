@@ -126,6 +126,10 @@ SIM_HANDOFF_NAMES / SIM_HANDOFF_OUT for real names from a data_copy clone).
 `siminput` / `simfb`, greps and waiting loops do not count; an unknown program given the UDID counts only while the device is on.
 A device that is off and unused goes even from an agent mid-turn, and so does one whose agent waits for the asker's device.
 `siminput` exits by itself when its device shuts down. Tests: `shared/sim-commands.test.ts`, `main/sim-handoff-holder.test.ts`.
+2026-12-25: a real line (`shared/sim-line.ts`). An agent that got no device keeps its place after the call ends (kv `sim.line`, 6 h)
+and is told when it is its turn; the device is promised to it for 5 minutes. `sim_list_devices` never waits. **A device its
+agent has not touched for ten minutes goes to the next in line** (`UNUSED_MS`), also mid-turn, never while a test runs on it.
+Tests: `shared/sim-line.test.ts`, `main/sim-line-flow.test.ts`.
 
 ## Pictures in replies are kept (2026-12-03)
 
