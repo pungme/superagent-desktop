@@ -34,6 +34,8 @@ import {
 export type Write =
   /** A file or folder it writes, absolute, links not followed yet. */
   | { path: string }
+  /** The same, by way of a link this command makes itself (`through`: the path as it was given). */
+  | { path: string; through: string }
   /** The name itself is removed or replaced: if it is a link, what it points at stays as it is. */
   | { entry: string }
   /** Copied with the links in it kept as links (a / at the end: this one itself is followed). */
@@ -85,7 +87,7 @@ const WRITING_NAME =
   /(?:^|[:._-])(?:fix|write|update|upgrade|gen|generate|codegen|scaffold|format|fmt|install|uninstall|add|remove|migrate|makemigrations|init|sync|bump|release|clean)(?:$|[:._=-])/
 const namedToWrite = (name: string): boolean =>
   WRITING_NAME.test(name) && !/(?:^|[:._-])(?:check|dry)(?:\.\w+)?$/.test(name)
-const ONLY_LOOKS = /^(?:--check|--dry-run|--dry|--diff|--list|--help|--version|-h)$/
+const ONLY_LOOKS = /^(?:--?(?:check|dry-run|diff|list|help|version)|--dry|-h)$/
 /** Change the files they are given, or make some. */
 const FORMATTERS = set(
   'black isort swiftformat xcodegen protoc patch autopep8 clang-format gofmt rubocop'
@@ -147,6 +149,8 @@ function codeWrites(lang: Lang, code: string): boolean {
   if (lang !== 'python') return CODE_WRITES[lang].test(code)
   // Opened without a mode, or with 'r', a file is only read.
   const c = code
+    // An import by itself does nothing; `as` gives it a name not looked for below.
+    .replace(/(^|[;\n])\s*import\s+(?![^;\n]*\sas\s)[\w., ]+/g, '$1')
     .replace(/\bsys\.std(?:out|err)\.write\b/g, '')
     .replace(
       /\bopen\(\s*[\w.'"/[\]{}~ -]+(?:,\s*['"]rb?t?['"]\s*)?(?:,\s*(?:encoding|errors|newline)\s*=\s*['"][\w-]*['"]\s*)*\)/g,
@@ -208,11 +212,51 @@ class Follow {
   private wroteInBlock = false
   /** Writes that make a link: the only ones that cannot go through it. */
   private linking = 0
+  /** Links it makes: where, to what, and which writes come after (all of them, in a loop). */
+  private readonly made: { at: string; to: string; own: [number, number]; loop: boolean }[] = []
 
   constructor(
     private readonly whole: string,
     private readonly cwd: string
   ) {}
+
+  /** Its writes that go through a link it makes: that is not there yet to be followed. */
+  through(): Write[] {
+    const out: Write[] = []
+    for (const { at, to, own, loop } of this.made) {
+      const go = (path: string, itself: boolean): void => {
+        const p = resolve(path)
+        if (p.startsWith(at + sep) || (itself && p === at))
+          out.push({ path: to + p.slice(at.length), through: p })
+      }
+      this.writes.forEach((w, i) => {
+        if (i < own[1] && (i >= own[0] || !loop)) return
+        if ('path' in w) go(w.path, true)
+        else if ('entry' in w) go(w.entry, false)
+        else if ('text' in w) {
+          w.dirs.forEach((d) => go(d, true))
+          if (w.text.includes(at + sep)) go(at, true)
+        }
+      })
+    }
+    return out
+  }
+
+  /** A link to `source` made at `to`, or in it when that is a folder. */
+  private makes(source: string, to: string, own: [number, number], st: State): void {
+    const dest = resolve(to)
+    const inside =
+      /\/\.?$/.test(to) ||
+      isDir(dest) ||
+      this.writes
+        .slice(0, own[0])
+        .some((w) => 'path' in w && (resolve(w.path) + sep).startsWith(dest + sep))
+    const at = inside ? join(dest, basename(source)) : dest
+    const loop = st.block > 0
+    this.made.push({ at, to: source, own, loop })
+    // Round a loop, what was written there before may have been through the link.
+    if (inside && loop && !isDir(dest)) this.made.push({ at: dest, to: source, own, loop })
+  }
 
   result(): Write[] {
     const linkedFirst = this.linking > 0 && this.writes.length > this.linking
@@ -289,8 +333,9 @@ class Follow {
       try {
         this.run(code, { ...this.copy(st), vars: new Map() }, depth + 1)
       } catch (e) {
-        // Too much of a program to follow: what was read so far counts.
         if (!(e instanceof Unclear)) throw e
+        // Too much of a program to follow: what it looks like decides, its comments aside.
+        if (LOOKS_LIKE_A_WRITE.test(code.replace(/^\s*#.*$/gm, ''))) this.unclear(st, args)
       }
     }
     this.unknown(st, args)
@@ -677,9 +722,19 @@ class Follow {
     }
     if (/^(?:cp|install|ditto|rsync|ln)$/.test(name)) return this.copies(name, args, free, st)
     // The last thing named is what they make; zip names it first.
-    if (/^(?:ffmpeg|magick|convert|split)$/.test(name) && free.length > 1)
+    if (/^(?:ffmpeg|magick|convert)$/.test(name) && free.length > 1)
       return this.file(free[free.length - 1], st)
     if (name === 'zip') return free.length ? this.file(free[0], st) : undefined
+    if (name === 'split' || name === 'csplit') {
+      const valued = name === 'split' ? /^-[abClnp]$/ : /^-[fnbk]$/
+      const named = free.filter((a) => !valued.test(rest[rest.indexOf(a) - 1]?.text ?? ''))
+      const prefix = name === 'split' ? named[1] : after(/^-f$/)
+      return prefix ? this.file(prefix, st) : this.here(st)
+    }
+    if (/^(?:n?vim?|gvim)$/.test(name)) {
+      const saves = /(?:^\+?|[|\s])(?:w|wa|wq|wqa|x|xa|up|update)!?(?:[\s|]|$)/
+      return has(saves) ? unclear() : undefined
+    }
     if (/^(?:ed|ex)$/.test(name) || name.startsWith('create-')) return unclear()
     if (/^(?:uv|poetry|bundle|pipenv)$/.test(name) && /^(?:run|exec)$/.test(text[0] ?? ''))
       return again(rest.slice(1))
@@ -726,13 +781,18 @@ class Follow {
     }
     if (name === 'sqlite3') {
       const sql = [...free.slice(1).map((a) => a.text ?? a.raw), ...stdin.map((x) => x ?? '?')]
+      // What it is handed through a pipe or a file is at most in the command around it.
+      if (!sql.length) sql.push(`select; ${this.whole}`)
+      for (const x of sql)
+        for (const m of x.matchAll(/\bvacuum\s+into\s+['"]([^'"]+)['"]/gi))
+          this.file(known(m[1]), st)
       const other = /writefile|\battach\b|(?:^|\n)\s*\.(?:output|once|backup|save|clone|excel)/i
       if (sql.some((x) => other.test(x))) return unclear()
       const looks =
         /^\s*(?:select|with|explain|values|pragma\s+[\w.()'"]+\s*;?\s*$|\.(?:schema|tables|dump|headers|mode|indexes|dbinfo))/i
       const changes =
-        /\b(?:insert\s+(?:or\s+\w+\s+)?into|update\s+\S+\s+set|delete\s+from|create|drop|alter|replace\s+into|vacuum|reindex)\b/i
-      return sql.every((x) => looks.test(x) && !changes.test(x))
+        /\b(?:insert\s+(?:or\s+\w+\s+)?into|update\s+\S+\s+set|delete\s+from|create|drop|alter|replace\s+into|vacuum(?!\s+into)|reindex)\b/i
+      return sql.every((x) => (looks.test(x) || /^\s*vacuum\s+into/i.test(x)) && !changes.test(x))
         ? undefined
         : this.file(free[0], st)
     }
@@ -796,8 +856,10 @@ class Follow {
       if (text[n + 1] === 'venv') return this.file(rest[n + 2], st)
       return text[n + 1] === 'json.tool' ? undefined : again(rest.slice(n + 1))
     }
-    // perl -pi edits the files it is given.
-    if (lang === 'other' && text.slice(0, n + 1).some((x) => /^-[a-zA-Z]*i/.test(x)))
+    // perl -pi edits the files it is given; the i may also come after the -e program.
+    const inPlace = /^-[a-zA-HJ-Z0-9]*i/
+    const options = codeFlag.test(text[n] ?? '') ? text : text.slice(0, n)
+    if (lang === 'other' && options.some((x) => inPlace.test(x)))
       return this.unclear(st, [...args, UNKNOWN])
     let code: string | null = null
     if (n < rest.length && codeFlag.test(text[n]))
@@ -844,10 +906,47 @@ class Follow {
         if (to.text !== null && !to.glob && f.text !== null && !f.glob)
           this.file({ ...to, text: `${to.text}/${basename(f.text)}` }, st)
     }
-    if (name === 'ln') this.linking += this.writes.length - from
+    const own: [number, number] = [from, this.writes.length]
+    if (name === 'ln') this.linking += own[1] - own[0]
+    const dests = to && !to.glob && !away ? (this.paths(to, st) ?? []) : []
+    if (name === 'ln')
+      for (const f of sources) {
+        if (f.text === null || f.glob) continue
+        const symbolic = flags.some((x) => /^-\w*s|^--symbolic$/.test(x))
+        for (const d of dests) {
+          // A symbolic link's own text is read from the folder it is in.
+          const folder = isDir(d) ? d : dirname(resolve(d))
+          const from =
+            symbolic && !isAbsolute(f.text) && !f.tilde ? [join(folder, f.text)] : this.paths(f, st)
+          for (const p of from ?? []) this.makes(p, d, own, st)
+        }
+      }
     const kept = away ? 'none' : linksKept(name, flags)
-    if (kept !== 'none')
-      for (const f of sources) if (!this.linksIn(f, st, kept)) this.unclear(st, [f])
+    if (kept === 'none') return
+    for (const f of sources) {
+      if (!this.linksIn(f, st, kept)) this.unclear(st, [f])
+      if (f.glob) continue
+      for (const p of this.paths(f, st) ?? [])
+        for (const link of linkTargets(kept === 'inside' ? `${p}/` : p))
+          for (const d of dests) this.copied(p, link, name, d, own, st)
+    }
+  }
+
+  /** A link in (or at) a copied source is at the same place in the copy. */
+  private copied(
+    source: string,
+    link: string,
+    name: string,
+    to: string,
+    own: [number, number],
+    st: State
+  ): void {
+    const src = resolve(source)
+    const below = resolve(link).slice(src.length)
+    // `.` and `api/` copied by ditto or rsync are the folder's content, never the folder.
+    const content = name === 'ditto' || basename(src) !== basename(source)
+    const places = content ? [resolve(to)] : [resolve(to), join(to, basename(src))]
+    for (const at of places) this.made.push({ at: at + below, to: link, own, loop: st.block > 0 })
   }
 
   /** Something is copied with its links kept; false when what cannot be told. */
@@ -1214,12 +1313,12 @@ export function writesOf(command: string, cwd: string): Write[] {
       maybe: new Set(),
       block: 0
     })
-    return follow.result()
+    return [...follow.result(), ...follow.through()]
   } catch {
     // Not followed to the end: what it looks like decides.
     return LOOKS_LIKE_A_WRITE.test(command)
-      ? [...follow.writes, anywhere(command, cwd)]
-      : follow.writes
+      ? [...follow.writes, ...follow.through(), anywhere(command, cwd)]
+      : [...follow.writes, ...follow.through()]
   }
 }
 

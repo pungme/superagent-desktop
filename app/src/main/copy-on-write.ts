@@ -89,8 +89,8 @@ function reposReached(
   const linked = new Set<string>()
   const past = new Map<string, string>()
   const all = (): void => names.forEach((n) => linked.add(n))
-  const add = (path: string): void => {
-    const outside = !roots.some((r) => within(r, resolve(path)))
+  const add = (path: string, given = path): void => {
+    const outside = !roots.some((r) => within(r, resolve(given)))
     for (const p of placesOf(path)) {
       const base = roots.find((r) => within(r, p))
       const at = repoAt(setPath, base ? root + p.slice(base.length) : p)
@@ -99,17 +99,17 @@ function reposReached(
     }
   }
   for (const w of writesOf(command, resolve(cwd))) {
-    if ('path' in w) add(w.path)
+    if ('path' in w) add(w.path, 'through' in w ? w.through : w.path)
     else if ('entry' in w) {
       // In the chat's own folder the link stands for the repo.
       const own = sets.some((r) => within(r, resolve(w.entry)))
       add(own ? w.entry : `${dirname(w.entry)}/.`)
     } else if ('links' in w) {
       if (placesOf(w.links).some((p) => sets.some((r) => within(p, r)))) all()
-      linkTargets(w.links).forEach(add)
+      linkTargets(w.links).forEach((p) => add(p))
     } else {
-      w.dirs.forEach(add)
-      pathsNamed(w.text).forEach(add)
+      w.dirs.forEach((d) => add(d))
+      pathsNamed(w.text).forEach((p) => add(p))
       const named = names.filter((n) => namesRepo(w.text, n))
       named.forEach((n) => linked.add(n))
       const top = w.dirs.some((d) => sets.includes(resolve(d)))

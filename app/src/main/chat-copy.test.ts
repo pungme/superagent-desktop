@@ -1163,7 +1163,15 @@ describe('a change about to happen', () => {
         `rm -rf ${out}/early/src`,
         `cd ${out}/early && git commit --allow-empty -m x`,
         `echo x > ${out}/early/src/a.ts`,
-        `F=$(cat x); rm "${out}/early/$F"`
+        `F=$(cat x); rm "${out}/early/$F"`,
+        // The link is made by the command itself.
+        `ln -s ${api} ${out}/l && touch ${out}/l/x`,
+        `mkdir -p ${out}/d && ln -s ${api} ${out}/d && touch ${out}/d/api/x`,
+        `ln -s ${api} ${out}/l; cd ${out}/l && git commit --allow-empty -m x`,
+        `ln -s ${api}/src/a.ts ${out}/a && echo x > ${out}/a`,
+        `ln -s ${api} ${out}/l; F=$(cat x); rm "${out}/l/$F"`,
+        `cp -R ${out}/early ${out}/e2 && rm -rf ${out}/e2/src`,
+        `for i in 1 2; do echo $i > ${out}/l/x; ln -s ${api} ${out}/l; done`
       ]) {
         const held = await ask(command)
         expect(held, command).toContain('shared checkout')
@@ -1172,6 +1180,14 @@ describe('a change about to happen', () => {
       }
       expect(await ask(`cat ${out}/early/src/a.ts > ${out}/a.ts`)).toBeNull()
       expect(await ask(`rm ${out}/early`)).toBeNull()
+      for (const command of [
+        `ln -s ${api} ${out}/l && ls ${out}/l && rm ${out}/l`,
+        `mkdir -p ${out}/d && ln -s ${api} ${out}/d && touch ${out}/d/note`,
+        `touch ${out}/l; ln -s ${api} ${out}/k`,
+        `ln -s ${dir}/api ${out}/own && touch ${out}/own/x`,
+        `cp -R ${dir}/api/src ${out}/src && touch ${out}/src/x`
+      ])
+        expect(await ask(command), command).toBeNull()
       // The project's own folder is not a way round: agents land their work there.
       expect(await ask(`git -C ${api} merge x`)).toBeNull()
     } finally {

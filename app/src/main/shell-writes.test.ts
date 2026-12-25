@@ -48,6 +48,14 @@ beforeAll(() => {
     '#!/bin/bash\nset -e\ngit log -3\nnpm test\n'
   )
   writeFileSync(join(root, 'api', 'scripts', 'quiet.sh'), '#!/bin/bash\ncd "$1"\nrm -rf dist\n')
+  const scripts = {
+    function: 'make_it() {\n  touch made.txt\n}\nmake_it\n',
+    case: 'case "$1" in\n  a) echo 1 > made.txt ;;\nesac\n',
+    array: 'all=(a b)\nfor f in "${all[@]}"; do rm "$f"; done\n',
+    asks: '# rm -rf would be wrong here\nsay() {\n  echo "$1" >&2\n}\nsay "$(git log -1)" > /dev/null\n'
+  }
+  for (const [name, text] of Object.entries(scripts))
+    writeFileSync(join(root, 'api', 'scripts', `${name}.sh`), `#!/bin/bash\n${text}`)
 })
 afterAll(() => rmSync(base, { recursive: true, force: true }))
 
@@ -221,6 +229,13 @@ const stillWrites: Row[] = [
 
 const readsOrTests: Row[] = [
   ['make', '', 'api'],
+  ['bash scripts/asks.sh', '', 'api'],
+  ['terraform fmt -check', '', 'api'],
+  ['python3 -c "import json, subprocess; print(1)"', '', 'api'],
+  ["echo 'select 1' | sqlite3 api/x.db", ''],
+  ['sqlite3 api/a.db "vacuum into \'$T/b.db\'"', ''],
+  ['split -b 1m api/a $T/part; csplit -f $T/p api/a /x/', ''],
+  ['vim --version; perl -Ilib -ne "print" a', '', 'api'],
   ['uv run pytest -q; zip -r $T/a.zip .; arch', '', 'api'],
   ['frobnicate api/src', ''],
   ['docker ps -a; docker logs web --tail 20; aws s3 ls', ''],
@@ -282,6 +297,18 @@ const showsThatItWrites: Row[] = [
   ['zip -r api/a.zip src', 'api'],
   ['bundle exec rake db:migrate', 'api', 'api'],
   ['npx create-next-app web/new', 'web'],
+  // A script it cannot follow to the end, but whose text plainly writes.
+  ['bash scripts/function.sh', 'api', 'api'],
+  ['./scripts/case.sh', 'api', 'api'],
+  ['source scripts/array.sh', 'api', 'api'],
+  ["echo 'create table t(a)' | sqlite3 api/x.db", 'api'],
+  ['sqlite3 $T/a.db "vacuum into \'docs/x\'"', 'docs'],
+  ['split -b 1m $T/a', 'api', 'api'],
+  ['split $T/a web/part', 'web'],
+  ['csplit $T/a /x/', 'api', 'api'],
+  ["vim -es -c '%s/a/b/' -c wq api/a.ts", 'api'],
+  ["perl -pe 's/a/b/' -i api/a.ts", 'api'],
+  ['python3 -c "import subprocess as s; s.run([\'x\'])"', 'api', 'api'],
   // Git that writes in a second repo too.
   ['git -C api worktree add ../web/x', 'api web'],
   ['git -C api checkout-index -a --prefix=$ROOT/web/', 'api web'],
