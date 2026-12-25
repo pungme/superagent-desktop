@@ -49,6 +49,9 @@ import {
   type SubActivity
 } from '../../../shared/subagent-activity'
 import { SavedPromptsBar } from './SavedPrompts'
+import { LibraryGlyph, PromptLibraryButton } from './PromptLibraryButton'
+import { openPromptLibrary } from '../lib/prompt-library'
+import { promptFromMessage } from '../../../shared/prompt-library'
 import { floatStatus, plainText } from '../../../shared/float-chat'
 import { allOutText, formatReset, switchNote } from '../../../shared/account-limits'
 import { groupModelOptions, modelPillLabel } from '../../../shared/model-groups'
@@ -505,10 +508,10 @@ function needsLines(el: HTMLTextAreaElement): boolean {
   if (!measure) return false
   const cs = getComputedStyle(el)
   measure.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`
-  // The single-line box: 12px on the left, 74px kept clear for attach and mic
+  // The single-line box: 12px on the left, 106px kept clear for the prompt library, attach and mic
   // (and 32 more for Save for later, shown once something is typed).
   const save = el.parentElement?.querySelector('.easy-save-later') ? 32 : 0
-  return measure.measureText(el.value).width > el.clientWidth - 86 - save
+  return measure.measureText(el.value).width > el.clientWidth - 118 - save
 }
 
 function fitInput(el: HTMLTextAreaElement): void {
@@ -2533,6 +2536,25 @@ const MessageRow = memo(function MessageRow({
           Edit
         </button>
       )}
+      {msg.role === 'user' &&
+        !msg.system &&
+        msg.via !== 'conductor' &&
+        !loopSplit?.note &&
+        !!msg.text.trim() &&
+        msg.text.trim() !== AUTO_PROMPT && (
+          <button
+            className="easy-msg-keep"
+            title="Save as prompt, to use it again"
+            aria-label="Save as prompt"
+            onClick={() =>
+              openPromptLibrary({
+                save: promptFromMessage(leadingAgentRefs(handover?.body ?? msg.text).rest)
+              })
+            }
+          >
+            <LibraryGlyph size={13} />
+          </button>
+        )}
       {(at !== null || (isAssistant && !msg.streaming && !!msg.tokens)) && (
         <span className="easy-msg-meta">
           {isAssistant && !msg.streaming && !!msg.tokens && (
@@ -9639,6 +9661,7 @@ export const EasyChat = memo(function EasyChat({
               </svg>
             </button>
           )}
+          <PromptLibraryButton box={inputRef} text={() => expandMentions(inputNowRef.current, mentionMap)} />
           <button
             className="easy-attach"
             onClick={() => fileInputRef.current?.click()}

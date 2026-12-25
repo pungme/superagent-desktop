@@ -126,6 +126,12 @@ export const SHORTCUT_SHEET: readonly SheetSection[] = [
         when: 'in the message box, Conductor too'
       },
       { keys: [['⌘', 'S']], label: 'Set the message aside', when: 'in the message box' },
+      { keys: [['⌘', 'P']], label: 'Prompt library: insert, save and edit prompts' },
+      {
+        keys: [['⇥'], ['⇧', '⇥']],
+        label: 'Next / previous [blank]',
+        when: 'after inserting a prompt that has some'
+      },
       { keys: [['⌘', '⇧', 'A']], label: 'Attach the latest screenshots' },
       { keys: [['⌘', '⇧', 'S']], label: 'Snip the browser or simulator' },
       { keys: [['⌥', 'Space']], label: 'Hold to dictate' }

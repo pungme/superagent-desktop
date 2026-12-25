@@ -313,6 +313,11 @@ export function buildMenu(): void {
           registerAccelerator: false,
           click: () => send('menu:newest')
         },
+        {
+          label: 'Prompt Library…',
+          accelerator: 'CmdOrCtrl+P',
+          click: () => send('menu:prompts')
+        },
         { label: 'Stop Agent', accelerator: 'CmdOrCtrl+.', click: () => send('menu:stop') }
       ]
     },
