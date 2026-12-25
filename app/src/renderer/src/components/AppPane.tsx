@@ -157,7 +157,7 @@ export function AppActions({ app, onRename }: { app: UserApp; onRename?: () => v
         <button
           className="uapp-act"
           title="Rename or delete"
-          aria-label="More"
+          aria-label="App menu"
           aria-haspopup="menu"
           onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect()

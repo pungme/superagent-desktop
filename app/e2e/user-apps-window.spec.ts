@@ -75,7 +75,7 @@ test('from the sidebar: ask, watch it built, fold the chat, undo, rename, find, 
         )
         .toBeLessThanOrEqual(1)
     await fits()
-    await page.getByRole('button', { name: 'More' }).click()
+    await page.getByRole('button', { name: 'App menu' }).click()
     await expect.poll(where).toBeNull()
     await page.keyboard.press('Escape')
     await fits()
@@ -113,10 +113,14 @@ test('from the sidebar: ask, watch it built, fold the chat, undo, rename, find, 
     // Another place takes the page off screen; ⌘K brings the app back.
     await page.getByTestId('sidebar-routines').click()
     await expect.poll(where).toBeNull()
-    await page.keyboard.press('Meta+k')
-    await page.locator('.cmdk-input, [class*=cmdk] input').first().fill('freez')
+    // ⌘K itself is a native menu key, which a test cannot press: its message to the window is sent.
+    await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0].webContents.send('menu:command-palette')
+    )
+    const find = page.locator('.cmdk-input')
+    await find.fill('freez')
     await expect(page.locator('.cmdk-section').first()).toContainText('Freezer')
-    await page.locator('[class*=cmdk] input').first().press('Enter')
+    await find.press('Enter')
     await fits()
 
     // To the Trash, with its files, under its own name.
