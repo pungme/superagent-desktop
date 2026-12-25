@@ -1,4 +1,12 @@
-import { existsSync, readdirSync, realpathSync, statSync } from 'fs'
+import {
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  statSync
+} from 'fs'
 import { homedir, tmpdir } from 'os'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'path'
 import {
@@ -14,18 +22,22 @@ import {
 /**
  * Where a shell command writes, read from its text before it runs (copy-on-write.ts asks).
  *
- * This guards the checkouts every conversation shares, so it only says "nothing" about a command it
- * could follow to the end: each program is one it knows to only read with these options, and each
- * file written is a path it can name. Everything else is unclear, and unclear counts as a write: a
- * program or script it does not know, a value it cannot work out, syntax it does not follow.
+ * It follows the command: a program it knows only reads with these options, or writes a path it can
+ * name, or writes somewhere it cannot name (`unclear`: anywhere it runs in or names). A program it
+ * does not know is not taken for a writer unless the command shows it (`unknown`): most commands
+ * read or test, and a worktree for each of them is what this is here to avoid.
  *
  * It reads honest commands; it is not a wall against one written to get past it. Not seen: a hard
- * link into a repo, a git hook or configured helper that writes, an option hidden in a value that is
- * only known when it runs.
+ * link into a repo, a git hook or configured helper that writes, what a script in a language other
+ * than the shell's does, an option hidden in a value that is only known when it runs.
  */
 export type Write =
   /** A file or folder it writes, absolute, links not followed yet. */
   | { path: string }
+  /** The name itself is removed or replaced: if it is a link, what it points at stays as it is. */
+  | { entry: string }
+  /** Copied with the links in it kept as links (a / at the end: this one itself is followed). */
+  | { links: string }
   /** It may write anywhere it runs in (`dirs`) or names (`text`). */
   | { text: string; dirs: string[] }
 
@@ -42,15 +54,18 @@ const READERS = set(
     'basename dirname realpath readlink which type whereis whoami id date uname hostname ps pgrep pkill kill killall lsof ' +
     'sleep seq jq md5 md5sum shasum sha1sum sha256sum cksum od hexdump strings column fold fmt paste rev tac expand uptime ' +
     'sw_vers printenv locale mdls mdfind otool top vm_stat man less more bat ag ack wait exit return break continue : ' +
-    'set shift nproc arch tput clear ffprobe identify open host dig nslookup ping ssh getconf ulimit umask zcat bc expr ' +
-    'factor cal jobs disown hash history gcloud az kubectl mktemp pbcopy pbpaste'
+    'set shift nproc tput clear ffprobe identify open host dig nslookup ping ssh getconf ulimit umask zcat bc expr ' +
+    'factor cal jobs disown hash history say psql mysql redis-cli docker podman kubectl gcloud az aws ' +
+    'brew vercel firebase supabase eas watchman codex claude nvm fnm rbenv pyenv volta mktemp pbcopy pbpaste'
 )
 /** Change what a name means in the shell itself. */
 const NAMING = set(
   'export read unset declare typeset local readonly mapfile readarray getopts let integer float'
 )
 /** Every path they are given is written. */
-const WRITERS = set('rm rmdir unlink mkdir touch chmod chown chgrp truncate shred mv mkfifo tee')
+const WRITERS = set(
+  'rm rmdir unlink mkdir touch chmod chown chgrp chflags truncate shred mv mkfifo tee sponge'
+)
 const SHELLS = set('bash sh zsh dash ksh')
 const BIN_DIRS =
   /^(?:\/usr)?(?:\/local)?\/s?bin$|^\/opt\/homebrew\/bin$|(?:^|\/)node_modules\/\.bin$/
@@ -65,17 +80,33 @@ const GIT_READS = set(
 )
 const GIT_LIST_FLAG =
   /^(?:-[lnair]|-n\d+|-vv?|-q|--(?:list|all|remotes|verbose|quiet|show-current|column|no-column|color|no-color|ignore-case|contains|no-contains|merged|no-merged|points-at|sort|format|abbrev|no-abbrev|omit-empty)(?:=.*)?)$/
-/** Settings given with `-c` that only change how git prints. Others may name a program to run. */
-const GIT_PLAIN_SETTING =
-  /^(?:color\.|core\.quote[pP]ath=|user\.|log\.|advice\.|commit\.gpgsign=|diff\.(?:renames|algorithm|context)=|pager\.\w+=false$|core\.pager=(?:cat)?$|core\.fsmonitor=false$)/
+/** What things that write are called: a script gen.sh, `x generate`, `npm run format`. */
+const WRITING_NAME =
+  /(?:^|[:._-])(?:fix|write|update|upgrade|gen|generate|codegen|scaffold|format|fmt|install|uninstall|add|remove|migrate|makemigrations|init|sync|bump|release|clean)(?:$|[:._=-])/
+const namedToWrite = (name: string): boolean =>
+  WRITING_NAME.test(name) && !/(?:^|[:._-])(?:check|dry)(?:\.\w+)?$/.test(name)
+const ONLY_LOOKS = /^(?:--check|--dry-run|--dry|--diff|--list|--help|--version|-h)$/
+/** Change the files they are given, or make some. */
+const FORMATTERS = set(
+  'black isort swiftformat xcodegen protoc patch autopep8 clang-format gofmt rubocop'
+)
 
-const PACKAGE_SCRIPT =
-  /^(?:test|tests|unit|e2e|vitest|typecheck|type-check|types|tsc|lint|check|build|dev|start|serve|preview|bench|verify|validate)(?:[:_-].*)?$/
-const CHANGES =
-  /(?:^|[:_-])(?:fix|write|update|gen|generate|format|release|deploy|publish|bump|sync)(?:$|[:_=-])/
+/** What a write looks like in a text that is not followed word by word. */
+const LOOKS_LIKE_A_WRITE = new RegExp(
+  [
+    String.raw`\bgit\b(?:\s+-[cC]\s+\S+)*\s+(?:add|am|apply|branch\s+-[dDmMcC]|checkout|cherry-pick|clean|commit|merge|mv|pull|rebase|reset|restore|revert|rm|stash|switch|worktree\s+(?:add|remove))(?![\w-])`,
+    String.raw`(?:^|[\s;&|({"'\x60])(?:rm|mv|cp|mkdir|touch|tee|chmod|ln|patch|truncate)\s`,
+    String.raw`\bsed\s+(?:-[a-zA-Z]*\s+)*-[a-zA-Z]*i|\bperl\s+-[a-zA-Z]*i`,
+    String.raw`\b(?:npm|pnpm|yarn|bun)\s+(?:install|i|ci|add|remove|uninstall|update|upgrade|dedupe)\b`,
+    String.raw`\b(?:pip3?|uv)\s+(?:install|sync|add)\b`,
+    String.raw`\b(?:bundle|pod|cargo|go)\s+(?:install|update|add|get|mod\s+tidy)\b`,
+    String.raw`(?:^|[^0-9&<>=-])>>?(?![&>(=])\s*(?!\/dev\/|\/tmp\/)\S`
+  ].join('|'),
+  'm'
+)
+
 const CHECKERS = set('vitest jest playwright pytest eslint prettier ruff mypy stylelint biome')
-const CHECKER_WRITES =
-  /^(?:-u|-w|-o.*|--update.*|--fix.*|--write|--output.*|--report-file.*|codegen|install|format|init)$/
+const CHECKER_WRITES = /^(?:-u|--update.*|--fix.*|--write|codegen|install|format|init)$/
 
 /** An awk program that writes or runs something. A `>` before any print only compares. */
 function awkWrites(program: string): boolean {
@@ -97,38 +128,31 @@ function sedOnlyEdits(script: string): boolean {
   return true
 }
 
-type Lang = 'python' | 'node' | 'other'
-const PY_MODULES =
-  /^(?:json|sys|re|collections|math|datetime|time|csv|itertools|functools|statistics|textwrap|base64|hashlib|html|string|random|decimal|typing|struct|glob|difflib|unicodedata|urllib(?:\.\w+)*|xml(?:\.\w+)*|plistlib|tomllib)$/
-const CODE_WRITES =
-  /writ|appendFile|unlink|remove|rename|mkdir|makedirs|rmdir|rmtree|\brm|copy|\bcp|move|link|touch|chmod|chown|truncate|utime|subprocess|popen|\bos\b|shutil|pathlib|\bPath\b|exec|spawn|fork|system|child_process|require|import|eval|compile|getattr|globals|modules|Function|__|sqlite|save|dump\s*\(|\bto_|\bopen|Bun|Deno|extract|urlretrieve/i
+/** A sed command that writes a file or runs a program. */
+const sedWrites = (script: string): boolean =>
+  !sedOnlyEdits(script) &&
+  /(?:^|[;\n{}!\d$/|#,'"])\s*[wWe](?:\s|$)|[/|#,][gpiI\d]*[we](?:[\s;'"]|$)/.test(script)
 
-/** Whether a program given on the command line does more than read and print, as far as can be told. */
+type Lang = 'python' | 'node' | 'other'
+const CODE_WRITES: Record<Lang, RegExp> = {
+  python:
+    /\bopen\s*\(|write_(?:text|bytes)|\.write\(|unlink|\bremove\(|\brename|\.replace\([^,)]*\)|mkdir|makedirs|rmdir|shutil|touch|symlink|chmod|truncate|subprocess|os\.system|popen|\bexec\(|\beval\(|to_(?:csv|json|excel|parquet)|\.save\(|\bdump\(|extractall|urlretrieve|\.commit\(|executescript/,
+  node: /writeFile|appendFile|createWriteStream|copyFile|cpSync|\brm(?:Sync|dir\w*)?\s*\(|unlink|rename|mkdir|mkdtemp|child_process|execSync|spawn|truncate|symlink|\blink(?:Sync)?\(|chmod|utimes|openSync|(?:Bun|Deno)\.write|\beval\(/,
+  other:
+    /\bopen\s*\(|\bopen\s+(?:my|[A-Z])|\bsystem\b|\bunlink\b|\brename\b|mkdir|rmdir|`|%x|\bexec\b|\bqx\b|FileUtils|File\.(?:write|open|delete|rename)|IO\.write/
+}
+
+/** Whether a program given on the command line shows that it writes files or runs something. */
 function codeWrites(lang: Lang, code: string): boolean {
-  let c = code
-  if (lang === 'python') {
-    let known = true
-    c = c.replace(
-      /(^|[;\n])\s*(?:import\s+([\w., ]+)|from\s+([\w.]+)\s+import\s+[\w*, ]+)/g,
-      (_m, before: string, many?: string, one?: string) => {
-        const modules = one ? [one] : (many ?? '').split(',').map((n) => n.trim().split(/\s+/)[0])
-        if (!modules.every((n) => PY_MODULES.test(n))) known = false
-        return before
-      }
+  if (lang !== 'python') return CODE_WRITES[lang].test(code)
+  // Opened without a mode, or with 'r', a file is only read.
+  const c = code
+    .replace(/\bsys\.std(?:out|err)\.write\b/g, '')
+    .replace(
+      /\bopen\(\s*[\w.'"/[\]{}~ -]+(?:,\s*['"]rb?t?['"]\s*)?(?:,\s*(?:encoding|errors|newline)\s*=\s*['"][\w-]*['"]\s*)*\)/g,
+      ''
     )
-    if (!known) return true
-    c = c
-      .replace(/\bsys\.stdout\.write\b/g, '')
-      .replace(/\bopen\(\s*[\w.'"/[\]-]+\s*(?:,\s*encoding\s*=\s*['"][\w-]+['"]\s*)?\)/g, '')
-  } else if (lang === 'node') {
-    c = c
-      .replace(
-        /\brequire\(\s*(['"])(?:[^'"]+\.json|(?:node:)?(?:fs|path|util|url|crypto|assert))\1\s*\)/g,
-        ''
-      )
-      .replace(/\bprocess\.stdout\.write\b/g, '')
-  } else if (/[`>|]/.test(c)) return true
-  return CODE_WRITES.test(c)
+  return CODE_WRITES.python.test(c)
 }
 
 // --- Following a command ------------------------------------------------------------------------
@@ -216,6 +240,69 @@ class Follow {
     )
   }
 
+  /** Files named by an option such as `--out dir`. */
+  private outputs(args: Arg[], st: State): void {
+    for (let n = 1; n < args.length; n++) {
+      const m = /^(--out(?:put)?(?:-?(?:dir|file|Dir|File))?|--dest|-o)(?:=([\s\S]*))?$/.exec(
+        args[n].text ?? args[n].raw
+      )
+      if (!m) continue
+      const to = m[2] === undefined ? args[n + 1] : args[n].text === null ? UNKNOWN : known(m[2])
+      // `-o json` says how to print.
+      const how = /^(?:json\S*|ya?ml|text|table|wide|name|tsv|csv|plain|pretty)$/
+      if (to && !how.test(to.text ?? '')) this.file(to, st)
+    }
+  }
+
+  /** A program we do not know: what it was given may still show that it writes. */
+  private unknown(st: State, args: Arg[]): void {
+    const text = args.map((a) => a.text ?? a.raw)
+    if (LOOKS_LIKE_A_WRITE.test(text.join(' '))) return this.unclear(st, args)
+    this.outputs(args, st)
+    if (text.some((x) => ONLY_LOOKS.test(x))) return
+    const verbs = text
+      .slice(1)
+      .filter((x) => !x.startsWith('-'))
+      .slice(0, 2)
+    if (
+      text.some((x) => /^--(?:write|fix|in-place|update-snapshots?)(?:=|$)/.test(x)) ||
+      verbs.some((x) => !/\/|\.\w+$/.test(x) && namedToWrite(x))
+    )
+      this.unclear(st, args)
+  }
+
+  /**
+   * A script by its path (`args[0]`). A shell script is read and followed; of another only the name
+   * is known. One this same command wrote is not there to be read yet.
+   */
+  private script(args: Arg[], st: State, depth: number): void {
+    const places = args[0].glob ? null : this.paths(args[0], st)
+    if (!places) return this.unknown(st, args)
+    const wrote = (p: string): boolean =>
+      this.writes.some((w) => 'path' in w && resolve(w.path) === resolve(p))
+    if (places.some(wrote)) return this.unclear(st, [...args, UNKNOWN])
+    if (namedToWrite(basename(places[0])) && !args.some((a) => ONLY_LOOKS.test(a.text ?? '')))
+      return this.unclear(st, args)
+    for (const p of places) {
+      const code = shellScript(p)
+      if (code === null) continue
+      try {
+        this.run(code, { ...this.copy(st), vars: new Map() }, depth + 1)
+      } catch (e) {
+        // Too much of a program to follow: what was read so far counts.
+        if (!(e instanceof Unclear)) throw e
+      }
+    }
+    this.unknown(st, args)
+  }
+
+  /** Text that is run as a command. Not known in full: what can be seen of it decides. */
+  private code(a: Arg | undefined, st: State, depth: number): void {
+    if (!a) return
+    if (a.text !== null) this.run(a.text, st, depth + 1)
+    else if (LOOKS_LIKE_A_WRITE.test(a.raw)) this.unclear(st, [UNKNOWN])
+  }
+
   private here(st: State): void {
     if (!st.dirs) this.unclear(st, [])
     else for (const d of st.dirs) this.add({ path: d }, st)
@@ -233,20 +320,21 @@ class Follow {
     return st.dirs ? st.dirs.map((d) => `${d}/${t}`) : null
   }
 
-  private file(a: Arg | undefined, st: State): void {
+  /** `itself`: a link given here is what is written, not what it points at. */
+  private file(a: Arg | undefined, st: State, itself = false): void {
     if (!a) return this.unclear(st, [UNKNOWN])
     if (a.text === '' || a.text === '-') return
     if (a.text && /^\/dev\/(?:null|stdout|stderr|tty|fd\/\d+)$/.test(a.text)) return
     const at = this.paths(a, st)
     if (!at) return this.unclear(st, [a])
     for (const p of at) {
-      if (a.glob) this.pattern(p, a, st)
-      else this.add({ path: p }, st)
+      if (a.glob) this.pattern(p, a, st, itself)
+      else this.add(itself ? { entry: p } : { path: p }, st)
     }
   }
 
   /** A pattern is known as far as the folder it starts from; below that it may go through a link. */
-  private pattern(p: string, a: Arg, st: State): void {
+  private pattern(p: string, a: Arg, st: State, itself: boolean): void {
     const parts = p.split('/')
     const own = parts.length - a.text!.split('/').length
     const n = parts.findIndex((x, i) => i >= Math.max(0, own) && /[*?[{]/.test(x))
@@ -260,7 +348,12 @@ class Follow {
     try {
       for (const e of readdirSync(base, { withFileTypes: true }))
         if ((e.isSymbolicLink() || (deeper.length && e.isDirectory())) && fits(rest[0], e.name))
-          this.add({ path: join(base, e.name, ...below) }, st)
+          this.add(
+            itself && !deeper.length
+              ? { entry: join(base, e.name) }
+              : { path: join(base, e.name, ...below) },
+            st
+          )
     } catch {
       // not there yet: nothing in it to go through
     }
@@ -398,12 +491,14 @@ class Follow {
       return
     }
     const args = words.map((w) => this.value(w, st))
-    if (assigned.some(([n, v]) => bringsProgram(n, v))) return this.unclear(st, [...args, UNKNOWN])
-    this.program(args, st, depth, holds, stdin)
+    if (assigned.some(([n]) => movesGit(n)))
+      this.program(args, { ...this.copy(st), dirs: null }, depth, holds, stdin)
+    else this.program(args, st, depth, holds, stdin)
   }
 
   private assign(name: string, v: string | null, st: State, holds: Holds): void {
     if (st.block > 0) this.movedInBlock = true
+    if (movesGit(name)) st.dirs = st.otherwise = null
     // `S=~/x` is expanded by the shell; not worth following.
     const keep = st.block === 0 && holds !== 'no' && v !== null && !v.includes('~')
     st.vars.set(name, keep ? v : null)
@@ -443,9 +538,11 @@ class Follow {
     if (depth > MAX_DEPTH) throw new Unclear()
     const given = args[0].text
     const unclear = (): void => this.unclear(st, args)
-    if (!given || args[0].glob || args[0].tilde || given.startsWith('=')) return unclear()
+    const unknown = (): void => this.unknown(st, args)
+    if (args[0].tilde) return this.script(args, st, depth)
+    if (!given || args[0].glob || given.startsWith('=')) return unknown()
     // A program given by its path is one of the system's, or a script of somebody's.
-    if (given.includes('/') && !BIN_DIRS.test(dirname(given))) return unclear()
+    if (given.includes('/') && !BIN_DIRS.test(dirname(given))) return this.script(args, st, depth)
     const name = basename(given)
     const rest = args.slice(1)
     const text = rest.map((a) => a.text ?? '')
@@ -461,7 +558,12 @@ class Follow {
 
     if (READERS.has(name)) {
       if (name === 'diff' && has(/^--output/)) return unclear()
-      if (name === 'kubectl' && text.includes('cp')) return unclear()
+      if (/^(?:docker|podman|kubectl|aws)$/.test(name)) {
+        // `docker cp`, `aws s3 cp`: to a file here, unless the second one is over there.
+        const n = free.findIndex((a, i) => i < 3 && /^(?:cp|sync|mv)$/.test(a.text ?? ''))
+        const to = n < 0 ? undefined : free[n + 2]
+        if (to && !/^(?:s3:|[\w./-]+:)/.test(to.text ?? '')) this.file(to, st)
+      }
       return
     }
     if (name === 'cd' || name === 'pushd') return this.cd(args, st, holds)
@@ -474,7 +576,24 @@ class Follow {
       if (text[0] === '-v') this.assign(text[1], null, st, holds)
       return
     }
-    if (/^(?:setopt|unsetopt|shopt|unalias)$/.test(name)) return
+    if (/^(?:setopt|unsetopt|shopt|unalias|enable)$/.test(name)) return
+    if (name === 'alias')
+      return rest.some((a) => LOOKS_LIKE_A_WRITE.test((a.text ?? a.raw).replace(/^[^=]*=/, '')))
+        ? unclear()
+        : undefined
+    if (name === 'eval') {
+      const text = rest.some((a) => a.text === null) ? null : rest.map((a) => a.text).join(' ')
+      return this.code({ ...UNKNOWN, text, raw: rest.map((a) => a.raw).join(' ') }, st, depth)
+    }
+    if (name === 'trap')
+      return /^-/.test(text[0] ?? '') ? undefined : this.code(rest[0], this.copy(st), depth)
+    if (name === 'source' || name === '.') {
+      // A shell's own set-up (nvm, a Python environment, a .env) changes no files.
+      const setUp = /(?:^|\/)(?:nvm\.sh|activate|env|\.env[\w.-]*|\.\w*(?:rc|profile|zshenv))["']?$/
+      return !rest.length || setUp.test(rest[0].text ?? rest[0].raw)
+        ? undefined
+        : this.script(rest, st, depth)
+    }
     if (NAMING.has(name)) {
       for (const a of rest) {
         const m = /^([A-Za-z_]\w*)(?:=([\s\S]*))?$/.exec(a.text ?? /^\w+/.exec(a.raw)?.[0] ?? '')
@@ -485,7 +604,7 @@ class Follow {
     }
 
     // Programs that run another.
-    if (/^(?:nohup|exec|builtin|noglob|command|caffeinate|time|stdbuf)$/.test(name)) {
+    if (/^(?:nohup|exec|builtin|noglob|command|caffeinate|time|stdbuf|arch)$/.test(name)) {
       if (name === 'command' && /^-[vV]$/.test(text[0] ?? '')) return
       const n = text.findIndex((x) => !x.startsWith('-'))
       return again(n < 0 ? [] : rest.slice(n))
@@ -497,11 +616,11 @@ class Follow {
         else if (
           !/^-(?:n?-?\d+|[inEH]|-preserve-status|-foreground|[ks]\S+|-signal=\S+)$/.test(text[n])
         )
-          return unclear()
+          return unknown()
       }
       if (name.endsWith('timeout')) n++
       for (let m; name === 'env' && (m = /^(\w+)=(.*)$/s.exec(text[n] ?? '')); n++)
-        if (bringsProgram(m[1], m[2])) return unclear()
+        if (movesGit(m[1])) st = { ...this.copy(st), dirs: null }
       return again(rest.slice(n))
     }
     if (name === 'xargs') {
@@ -513,42 +632,61 @@ class Follow {
       }
       if (n >= rest.length) return
       // What it is handed is only known when it runs.
-      const filled = rest.slice(n).map((a) => (mark && a.text?.includes(mark) ? UNKNOWN : a))
+      const filled = rest
+        .slice(n)
+        .map((a) => (mark && a.text?.includes(mark) ? { ...a, text: null } : a))
       return again([...filled, UNKNOWN])
     }
     if (SHELLS.has(name)) return this.shell(args, st, depth, stdin)
     if (/^(?:python[\d.]*|node|perl|ruby)$/.test(name))
-      return this.interpreter(name, args, st, stdin)
+      return this.interpreter(name, args, st, depth, stdin, again)
 
     if (name === 'git') return this.git(args, st)
     if (/^(?:npm|pnpm|yarn|bun|npx|bunx|pnpx)$/.test(name))
       return this.packages(name, args, st, again)
-    if (name === 'tsc') return has(/^--(?:noEmit|version|showConfig|help)$/) ? undefined : unclear()
-    if (CHECKERS.has(name)) return has(CHECKER_WRITES) ? unclear() : undefined
+    if (CHECKERS.has(name)) {
+      const looks = has(/^--(?:check|diff|help|version)$/) && !has(/^--(?:write|fix)/)
+      if (!looks && (has(CHECKER_WRITES) || (name === 'prettier' && has(/^-w$/)))) return unclear()
+      return /^(?:jest|pytest)$/.test(name) ? undefined : this.outputs(args, st)
+    }
+    if (FORMATTERS.has(name)) {
+      if (has(ONLY_LOOKS)) return
+      if (/^(?:gofmt|clang-format|autopep8)$/.test(name) && !has(/^(?:-w|-i|--in-place)$/)) return
+      return name === 'rubocop' && !has(/^(?:-[aAx]|--auto.*)$/) ? undefined : unclear()
+    }
     // Builds go to their own output folder, as before: a copy of the repo would only make them cold.
     if (name === 'xcodebuild') return
-    if (name === 'swift' || name === 'cargo')
-      return /^(?:build|test|check|clippy|tree|metadata|--version)$/.test(text[0] ?? '') &&
-        !has(/^--fix/)
-        ? undefined
-        : unclear()
-    if (name === 'go')
-      return /^(?:test|vet|list|version)$/.test(text[0] ?? '') ? undefined : unclear()
-    if (name === 'xcrun')
-      return text[0] !== 'simctl' ? again(rest) : text[1] === 'io' ? unclear() : undefined
-    if (name === 'gh') {
+    if (name === 'xcrun') {
+      if (text[0] !== 'simctl') return again(rest)
+      // simctl io <device> <what> <file>
+      return text[1] === 'io' && free.length > 4 ? this.file(free[free.length - 1], st) : undefined
+    }
+    if (name === 'gh' || name === 'glab') {
       const local = /^(?:checkout|co|clone|sync|fork|download|develop|merge|extension|alias)$/
-      return free.slice(0, 2).some((a) => a.text === null || local.test(a.text))
-        ? unclear()
-        : undefined
+      return free.slice(0, 2).some((a) => local.test(a.text ?? '')) ? unclear() : undefined
     }
 
     if (WRITERS.has(name)) {
-      const mode = /^ch(?:mod|own|grp)$/.test(name) && !has(/^--reference/)
-      for (const a of mode ? free.slice(1) : free) this.file(a, st)
+      if (/^ch(?:mod|own|grp|flags)$/.test(name)) return this.modes(rest, st)
+      // Removing or moving a link leaves what it points at, unless the path goes on past it.
+      free.forEach((a, i) => {
+        const gone = name === 'mv' ? i < free.length - 1 : /^(?:rm|unlink)$/.test(name)
+        this.file(a, st, gone && !/(?:^|\/)\.{0,2}$/.test(a.text ?? ''))
+      })
       return
     }
     if (/^(?:cp|install|ditto|rsync|ln)$/.test(name)) return this.copies(name, args, free, st)
+    // The last thing named is what they make; zip names it first.
+    if (/^(?:ffmpeg|magick|convert|split)$/.test(name) && free.length > 1)
+      return this.file(free[free.length - 1], st)
+    if (name === 'zip') return free.length ? this.file(free[0], st) : undefined
+    if (/^(?:ed|ex)$/.test(name) || name.startsWith('create-')) return unclear()
+    if (/^(?:uv|poetry|bundle|pipenv)$/.test(name) && /^(?:run|exec)$/.test(text[0] ?? ''))
+      return again(rest.slice(1))
+    if (name === 'scp') {
+      const to = free[free.length - 1]
+      return to && !/^[\w.@-]+:/.test(to.text ?? '') ? this.file(to, st) : undefined
+    }
     if (name === 'dd') {
       const to = text.find((x) => x.startsWith('of='))
       if (rest.some((a) => a.text === null)) return unclear()
@@ -560,10 +698,10 @@ class Follow {
       let n = 0
       for (; /^-./.test(text[n] ?? ''); n++) {
         if (/^-[Fv]$/.test(text[n])) n++
-        else if (!/^-[Fv]/.test(text[n])) return unclear()
+        else if (text[n] === '-f') return
+        else if (/^-i/.test(text[n])) return unclear()
       }
-      const program = rest[n]?.text
-      return typeof program !== 'string' || awkWrites(program) ? unclear() : undefined
+      return awkWrites(rest[n]?.text ?? rest[n]?.raw ?? '') ? unclear() : undefined
     }
     if (name === 'sort' || name === 'tree') {
       if (has(/^(?:-[a-zA-Z]*o.+|--output=)/)) return unclear()
@@ -571,21 +709,32 @@ class Follow {
       return to ? this.file(to, st) : undefined
     }
     if (name === 'uniq' || name === 'xxd') return free.length > 1 ? unclear() : undefined
-    if (name === 'rg') return has(/^--pre/) ? unclear() : undefined
-    if (name === 'fd') return has(/^(?:-[a-zA-Z]*[xX]|--exec)/) ? unclear() : undefined
-    if (name === 'plutil') return /^-(?:p|lint)$/.test(text[0] ?? '') ? undefined : unclear()
-    if (name === 'defaults')
-      return /^(?:read|find|domains)/.test(text[0] ?? '') ? undefined : unclear()
+    if (name === 'rg' || name === 'defaults') return
+    if (name === 'fd') {
+      const n = text.findIndex((x) => /^(?:-[a-zA-Z]*[xX]|--exec(?:-batch)?)$/.test(x))
+      return n < 0 ? undefined : again([...rest.slice(n + 1), UNKNOWN])
+    }
+    if (name === 'plutil') {
+      if (!has(/^-(?:convert|insert|replace|remove|create|extract)$/)) return
+      const to = after(/^-o$/)
+      return to ? this.file(to, st) : unclear()
+    }
     if (name === 'sips') {
       if (text.every((x) => !x.startsWith('-') || /^(?:-g|--getProperty)$/.test(x))) return
       const to = after(/^(?:-o|--out)$/)
       return to ? this.file(to, st) : unclear()
     }
     if (name === 'sqlite3') {
-      const sql = free.slice(1)
-      const plain = (a: Arg): boolean =>
-        a.text !== null && !/(?:^|\n)\s*\.|attach|writefile|vacuum|load_ext/i.test(a.text)
-      return sql.length && sql.every(plain) ? this.file(free[0], st) : unclear()
+      const sql = [...free.slice(1).map((a) => a.text ?? a.raw), ...stdin.map((x) => x ?? '?')]
+      const other = /writefile|\battach\b|(?:^|\n)\s*\.(?:output|once|backup|save|clone|excel)/i
+      if (sql.some((x) => other.test(x))) return unclear()
+      const looks =
+        /^\s*(?:select|with|explain|values|pragma\s+[\w.()'"]+\s*;?\s*$|\.(?:schema|tables|dump|headers|mode|indexes|dbinfo))/i
+      const changes =
+        /\b(?:insert\s+(?:or\s+\w+\s+)?into|update\s+\S+\s+set|delete\s+from|create|drop|alter|replace\s+into|vacuum|reindex)\b/i
+      return sql.every((x) => looks.test(x) && !changes.test(x))
+        ? undefined
+        : this.file(free[0], st)
     }
     if (name === 'tar') return this.tar(args, st)
     if (name === 'unzip') {
@@ -593,76 +742,134 @@ class Follow {
       const to = after(/^-d$/)
       return to ? this.file(to, st) : this.here(st)
     }
-    if (name === 'gzip' || name === 'gunzip')
-      return has(/^-[a-z]*c/) || !free.length ? undefined : unclear()
+    if (name === 'gzip' || name === 'gunzip') {
+      if (!has(/^-[a-z]*[clt]/)) for (const a of free) this.file(a, st)
+      return
+    }
     if (name === 'curl') return this.curl(args, st)
     if (name === 'wget') {
       const to = after(/^-[a-zA-Z]*O$/) ?? after(/^-P$/)
       return to ? this.file(to, st) : unclear()
     }
-    unclear()
+    unknown()
   }
 
-  /** `bash -c '…'`, or a script on its input: followed like the rest. A script file is not opened. */
+  /** `bash -c '…'`, or a script on its input: followed like the rest. */
   private shell(args: Arg[], st: State, depth: number, stdin: (string | null)[]): void {
     const text = args.slice(1).map((a) => a.text ?? '')
     let n = 0
-    while (/^-./.test(text[n] ?? '') && !/^-[a-z]*c$/.test(text[n])) n++
+    while (/^-./.test(text[n] ?? '') && !/^-[a-z]*c$/.test(text[n]))
+      n += /^-[a-z]*o$/.test(text[n]) ? 2 : 1
     const flags = text.slice(0, n)
     if (/^--(?:version|help)$/.test(flags[0] ?? '') || flags.includes('-n')) return
-    const given =
-      n < text.length ? (/^-[a-z]*c$/.test(text[n]) ? args[n + 2]?.text : null) : stdin[0]
-    if (typeof given !== 'string' || stdin.length > 1) return this.unclear(st, [...args, UNKNOWN])
     // It does not see this shell's own names.
-    this.run(given, { ...this.copy(st), vars: new Map(), block: st.block }, depth + 1)
+    const inside: State = { ...this.copy(st), vars: new Map() }
+    if (n < text.length) {
+      if (/^-[a-z]*c$/.test(text[n])) this.code(args[n + 2], inside, depth)
+      else this.script(args.slice(n + 1), st, depth)
+    } else if (typeof stdin[0] === 'string' && stdin.length === 1)
+      this.run(stdin[0], inside, depth + 1)
+    // What comes through a pipe is a script nobody has seen.
+    else this.unclear(st, [...args, UNKNOWN])
   }
 
-  private interpreter(name: string, args: Arg[], st: State, stdin: (string | null)[]): void {
+  private interpreter(
+    name: string,
+    args: Arg[],
+    st: State,
+    depth: number,
+    stdin: (string | null)[],
+    again: (a: Arg[]) => void
+  ): void {
     const rest = args.slice(1)
     const text = rest.map((a) => a.text ?? '')
     const lang: Lang = name.startsWith('python') ? 'python' : name === 'node' ? 'node' : 'other'
-    if (rest.length === 1 && /^(?:--version|-V|-v|--help|-h)$/.test(text[0])) return
-    if (lang === 'node' && /^--(?:check|test)$/.test(text[0] ?? '')) return
-    if (lang === 'python' && text[0] === '-m' && text[1] === 'json.tool' && rest.length <= 3) return
+    if (lang === 'node' && /^(?:--check|-c)$/.test(text[0] ?? '')) return
     const codeFlag = {
       python: /^-[a-zA-Z]*c$/,
       node: /^(?:-[pe]+|--eval|--print)$/,
       other: /^-[a-zA-Z]*[eE]$/
     }[lang]
     let n = 0
-    while (/^-./.test(text[n] ?? '') && !codeFlag.test(text[n])) n++
-    const flags = text.slice(0, n + 1)
-    const code =
-      n < rest.length && codeFlag.test(text[n])
-        ? rest[n + 1]?.text
-        : (n === rest.length || text[n] === '-') && stdin.length === 1
-          ? stdin[0]
-          : null
-    // Loads something else first, or edits the files it is given.
-    const more = flags.some(
-      (x) =>
-        /^(?:-r|-m|-M|--require|--import|--loader)/.test(x) ||
-        (lang === 'other' && /^-[a-zA-Z]*i/.test(x))
-    )
-    if (typeof code !== 'string' || more || codeWrites(lang, code))
-      this.unclear(st, [...args, UNKNOWN])
+    for (; /^-./.test(text[n] ?? '') && !codeFlag.test(text[n]); n++) {
+      if (lang !== 'python' || text[n] !== '-m') continue
+      if (text[n + 1] === 'venv') return this.file(rest[n + 2], st)
+      return text[n + 1] === 'json.tool' ? undefined : again(rest.slice(n + 1))
+    }
+    // perl -pi edits the files it is given.
+    if (lang === 'other' && text.slice(0, n + 1).some((x) => /^-[a-zA-Z]*i/.test(x)))
+      return this.unclear(st, [...args, UNKNOWN])
+    let code: string | null = null
+    if (n < rest.length && codeFlag.test(text[n]))
+      code = rest[n + 1]?.text ?? rest[n + 1]?.raw ?? ''
+    else if (n < rest.length ? text[n] !== '-' : n > 0 && !stdin.length) {
+      if (n < rest.length) this.script(rest.slice(n), st, depth)
+      return
+    } else if (stdin.length) code = stdin[0] ?? this.whole
+    // Through a pipe: a program nobody has seen.
+    if (code === null || codeWrites(lang, code)) this.unclear(st, [...args, UNKNOWN])
+  }
+
+  private modes(rest: Arg[], st: State): void {
+    // The first word that is no option is the mode or owner, even one with a dash: `chmod -x file`.
+    let mode = rest.some((a) => a.text?.startsWith('--reference'))
+    for (const a of rest) {
+      if (a.text !== null && /^(?:-[RfhvHLPc]+|--.*)$/.test(a.text)) continue
+      if (mode) this.file(a, st)
+      mode = true
+    }
   }
 
   private copies(name: string, args: Arg[], free: Arg[], st: State): void {
     const elsewhere =
       /^(?:-t|--target-directory|--remove-source|--log-file|--write-batch|--backup-dir|--temp-dir|--partial-dir)/
     const from = this.writes.length
+    const flags = args.flatMap((a) => (a.text?.startsWith('-') ? [a.text] : []))
+    if (name === 'rsync') {
+      const valued =
+        /^(?:--(?:exclude|include|filter|exclude-from|include-from|files-from|rsh|chmod|max-size|min-size)|-[ef])$/
+      free = free.filter((a) => !valued.test(args[args.indexOf(a) - 1]?.text ?? ''))
+    }
+    const to = free[free.length - 1]
+    const sources = free.slice(0, -1)
+    // `ln -sfn` replaces a link that is there; without the n it writes in what that points at.
+    const itself = name === 'ln' && flags.some((x) => /^-\w*[nh]/.test(x))
+    const away = name === 'rsync' && /^[\w.@-]+:/.test(to?.text ?? '')
     if (free.length < 2 || args.some((a) => a.text && elsewhere.test(a.text)))
       this.unclear(st, args)
-    else {
-      const to = free[free.length - 1]
-      this.file(to, st)
+    else if (!away) {
+      this.file(to, st, itself)
       // Into a folder it writes the names it brings, and one of those may be a link already.
-      for (const f of free.slice(0, -1))
+      for (const f of itself ? [] : sources)
         if (to.text !== null && !to.glob && f.text !== null && !f.glob)
           this.file({ ...to, text: `${to.text}/${basename(f.text)}` }, st)
     }
     if (name === 'ln') this.linking += this.writes.length - from
+    const kept = away ? 'none' : linksKept(name, flags)
+    if (kept !== 'none')
+      for (const f of sources) if (!this.linksIn(f, st, kept)) this.unclear(st, [f])
+  }
+
+  /** Something is copied with its links kept; false when what cannot be told. */
+  private linksIn(a: Arg, st: State, kept: 'inside' | 'all'): boolean {
+    const at = this.paths(a, st)
+    for (const p of at ?? []) {
+      if (!a.glob) {
+        this.add({ links: kept === 'inside' ? `${p}/` : p }, st)
+        continue
+      }
+      const parts = p.split('/')
+      const n = parts.findIndex((x) => /[*?[{]/.test(x))
+      const base = parts.slice(0, n).join('/') || '/'
+      try {
+        for (const e of readdirSync(base))
+          if (fits(parts[n], e))
+            this.add({ links: [join(base, e), ...parts.slice(n + 1)].join('/') }, st)
+      } catch {
+        // nothing there to copy
+      }
+    }
+    return at !== null
   }
 
   private sed(args: Arg[], st: State): void {
@@ -670,29 +877,25 @@ class Follow {
     const scripts: string[] = []
     const files: Arg[] = []
     let inPlace = false
-    let wantsScript = !rest.some((a) => /^(?:-[nErsulz]*e|--expression)/.test(a.text ?? ''))
+    let wantsScript = !rest.some((a) =>
+      /^(?:-[nErsulz]*[ef]|--expression|--file)/.test(a.text ?? '')
+    )
     for (let n = 0; n < rest.length; n++) {
       const x = rest[n].text
       if (x === '') continue
       if (x === null || !/^-./.test(x)) {
-        if (!wantsScript) files.push(rest[n])
-        else if (x === null) return this.unclear(st, args)
-        else {
-          scripts.push(x)
-          wantsScript = false
-        }
+        if (wantsScript) scripts.push(x ?? rest[n].raw)
+        else files.push(rest[n])
+        wantsScript = false
       } else if (/^(?:-[nErsulz]*e|--expression)$/.test(x)) {
-        const s = rest[++n]?.text
-        if (typeof s !== 'string') return this.unclear(st, args)
-        scripts.push(s)
-      } else if (/^(?:-[nErsulz]*i|--in-place)/.test(x)) inPlace = true
-      else if (!/^(?:-[nErsulz]+|--quiet|--silent|--regexp-extended)$/.test(x))
-        return this.unclear(st, args)
+        n++
+        scripts.push(rest[n]?.text ?? rest[n]?.raw ?? '')
+      } else if (/^(?:-[nErsulz]*f|--file)$/.test(x)) n++
+      else if (/^(?:-[nErsulz]*i|--in-place)/.test(x)) inPlace = true
+      else if (x.startsWith('--expression=')) scripts.push(x.slice(13))
     }
-    if (!scripts.length || !scripts.every(sedOnlyEdits)) return this.unclear(st, args)
-    if (!inPlace) return
-    if (!files.length) return this.unclear(st, args)
-    for (const f of files) this.file(f, st)
+    if (scripts.some(sedWrites) || (inPlace && !files.length)) return this.unclear(st, args)
+    if (inPlace) for (const f of files) this.file(f, st)
   }
 
   private git(args: Arg[], st: State): void {
@@ -706,7 +909,8 @@ class Follow {
         const to = args[++n]
         at = { ...at, dirs: to && !to.glob ? this.paths(to, at) : null }
       } else if (o === '-c') {
-        if (!GIT_PLAIN_SETTING.test(args[++n]?.text ?? '')) return this.unclear(at, args)
+        // An alias may be any command.
+        if (/^alias\./.test(args[++n]?.text ?? '')) return this.unclear(at, args)
       } else if (/^--(?:git-dir|work-tree)(?:=|$)/.test(o)) {
         elsewhere = true
         if (!o.includes('=')) n++
@@ -781,12 +985,26 @@ class Follow {
         : writes()
     }
     if (
-      verb === 'clone' &&
-      free.length === 2 &&
+      /^(?:clone|init)$/.test(verb) &&
       !flags.some((x) => /^(?:-c|--(?:separate-git-dir|template|config))/.test(x))
+    ) {
+      const valued = /^(?:-[bojub]|--(?:depth|branch|origin|jobs|filter|initial-branch|reference))$/
+      const named = rest.filter(
+        (a, i) => !a.text?.startsWith('-') && !valued.test(text[i - 1] ?? '')
+      )
+      const to = named[verb === 'clone' ? 1 : 0]
+      if (to) return this.file(to, at)
+    }
+    // These also write where they are told to, which may be another repo.
+    if (
+      (verb === 'worktree' && /^(?:add|move)$/.test(sub)) ||
+      (verb === 'bundle' && sub === 'create') ||
+      /^(?:format-patch|checkout-index)$/.test(verb)
     )
-      return this.file(free[1], at)
-    if (verb === 'init' && free.length === 1 && !flags.length) return this.file(free[0], at)
+      for (const a of rest) {
+        const to = a.text?.startsWith('-') ? known(/^-[\w-]+=(.*)$/.exec(a.text)?.[1] ?? '') : a
+        if (to.text === null || to.text.includes('/')) this.file(to, at)
+      }
     writes()
   }
 
@@ -802,34 +1020,35 @@ class Follow {
         at = { ...at, dirs: to && !to.glob ? this.paths(to, at) : null }
         continue
       }
+      if (sub < 0 && /^(?:--filter|-F|-w|--workspace)$/.test(x)) {
+        rest.push(args[n], args[++n] ?? UNKNOWN)
+        continue
+      }
       if (sub < 0 && !x.startsWith('-')) sub = rest.length
       rest.push(args[n])
     }
     const text = rest.map((a) => a.text ?? '')
     const unclear = (): void => this.unclear(at, args)
-    if (sub < 0) return /^(?:-v|--version|--help)$/.test(text[0] ?? '') ? undefined : unclear()
-    if (rest[sub].text === null) return unclear()
+    // yarn alone installs.
+    if (sub < 0) return name === 'yarn' && !rest.length ? unclear() : undefined
+    if (name === 'yarn' && text[sub] === 'workspace') sub += 2
+    if (typeof rest[sub]?.text !== 'string') return this.unknown(at, args)
     if (runner || /^(?:exec|x|dlx)$/.test(text[sub])) {
-      const before = text.slice(0, sub)
-      if (at !== st || before.some((x) => !/^(?:--no-install|--no|-y|--yes)$/.test(x)))
-        return unclear()
+      if (at !== st) return this.unknown(at, args)
       const run = rest.slice(runner ? sub : sub + 1)
       return again(run[0]?.text === '--' ? run.slice(1) : run)
     }
-    if (text.some((x) => /^-u$|^--(?:fix|write|update)/.test(x))) return unclear()
+    if (text.some((x) => ONLY_LOOKS.test(x))) return
+    const installs =
+      /^(?:install|i|ci|add|remove|rm|uninstall|un|update|up|upgrade|dedupe|prune|link|unlink|init|create|pack|version|patch|rebuild|import)$/
+    const script = /^(?:run|run-script)$/.test(text[sub]) ? (text[sub + 1] ?? '') : text[sub]
     if (
-      /^(?:ls|list|view|info|show|outdated|why|explain|root|bin|prefix|help|search|ping|whoami)$/.test(
-        text[sub]
-      )
+      text.some((x) => /^-u$|^--(?:fix|write|update)/.test(x)) ||
+      installs.test(text[sub]) ||
+      (text[sub] === 'audit' ? text.includes('fix') : namedToWrite(script))
     )
-      return
-    if (text[sub] === 'audit') return text.includes('fix') ? unclear() : undefined
-    const run = /^(?:run|run-script)$/.test(text[sub])
-    if (run && sub + 1 >= rest.length) return
-    const script = run ? rest[sub + 1].text : text[sub]
-    if (script === 't' || (script !== null && PACKAGE_SCRIPT.test(script) && !CHANGES.test(script)))
-      return
-    unclear()
+      return unclear()
+    this.outputs(args, at)
   }
 
   private find(args: Arg[], st: State, again: (a: Arg[]) => void): void {
@@ -866,26 +1085,47 @@ class Follow {
     let mode = ''
     let file: Arg | undefined
     let dir: Arg | undefined
+    let follows = false
+    const from: Arg[] = []
     for (let n = 0; n < rest.length; n++) {
       const x = rest[n].text
       if (x === null) {
         if (n === 0) return this.unclear(st, args)
+        from.push(rest[n])
       } else if (/^--(?:strip-components|exclude)(?:=|$)/.test(x)) {
         if (!x.includes('=')) n++
-      } else if (x.startsWith('--')) return this.unclear(st, args)
-      else if (n === 0 || /^-./.test(x)) {
+      } else if (x === '--dereference') follows = true
+      else if (/^--no-/.test(x)) continue
+      else if (x.startsWith('--')) return this.unclear(st, args)
+      else if (n > 0 && !x.startsWith('-')) {
+        const below = dir && !x.startsWith('/')
+        from.push(
+          below
+            ? {
+                ...rest[n],
+                tilde: dir!.tilde,
+                text: dir!.text === null ? null : `${dir!.text}/${x}`
+              }
+            : rest[n]
+        )
+      } else {
         const letters = x.replace(/^-/, '')
-        if (!/^[xctvzjJkmpfCOh]+$/.test(letters)) return this.unclear(st, args)
+        if (!/^[xctvzjJkmpfCOhLP]+$/.test(letters)) return this.unclear(st, args)
         for (const c of letters) {
           if (c === 'f') file = rest[++n] ?? UNKNOWN
           else if (c === 'C') dir = rest[++n] ?? UNKNOWN
           else if (c === 'O') mode = 't'
+          else if (/[hL]/.test(c)) follows = true
           else if (/[xct]/.test(c)) mode ||= c
         }
       }
     }
     if (mode === 't') return
-    if (mode === 'c') return file && this.file(file, st)
+    if (mode === 'c') {
+      if (file) this.file(file, st)
+      if (!follows) for (const f of from) this.linksIn(f, st, 'all')
+      return
+    }
     if (mode !== 'x') return this.unclear(st, args)
     return dir ? this.file(dir, st) : this.here(st)
   }
@@ -917,12 +1157,44 @@ class Follow {
   }
 }
 
-/** A name set for a command that makes it run or load something else. */
-function bringsProgram(name: string, value: string | null): boolean {
-  if (/^GIT_(?:PAGER|OPTIONAL_LOCKS|TERMINAL_PROMPT)$/.test(name)) return false
-  if (name === 'GIT_EDITOR' && value === 'true') return false
-  if (/^PYTHON(?:IOENCODING|UNBUFFERED|DONTWRITEBYTECODE)$/.test(name)) return false
-  return /^(?:GIT_|LD_|DYLD_|BASH_ENV$|ENV$|NODE_OPTIONS$|PERL5|PYTHON|RUBYOPT$)/.test(name)
+/** A name that points git at another folder than the one it runs in. */
+const movesGit = (name: string): boolean => /^GIT_(?:DIR|WORK_TREE|INDEX_FILE)$/.test(name)
+
+/** The text of a shell script; null when it is not one, or too long to be a small one. */
+function shellScript(path: string): string | null {
+  try {
+    if (/^(?:gradlew|mvnw)$/.test(basename(path)) || path.includes('/node_modules/')) return null
+    const st = statSync(path)
+    if (!st.isFile() || st.size > MAX_LENGTH) return null
+    const text = readFileSync(path, 'utf8')
+    return /^#!.*\b(?:ba|z|da|k)?sh\b/.test(text) || /\.(?:ba|z)?sh$/.test(path) ? text : null
+  } catch {
+    return null
+  }
+}
+
+/** How a copy with these options treats links; measured on macOS with its own tools. */
+function linksKept(name: string, flags: string[]): 'none' | 'inside' | 'all' {
+  const letters = flags.flatMap((x) => (/^-\w/.test(x) ? x.slice(1).split('') : []))
+  const has = (c: string): boolean => letters.includes(c)
+  if (name === 'ditto') return 'inside'
+  if (name === 'rsync')
+    return (has('a') || has('l') || flags.some((x) => /^--(?:archive|links)$/.test(x))) &&
+      !has('L') &&
+      !flags.includes('--copy-links')
+      ? 'all'
+      : 'none'
+  // The last of these three wins; -r follows links on a Mac and keeps them elsewhere.
+  const says = letters.filter((c) => 'LPH'.includes(c)).pop()
+  if (name !== 'cp' || says === 'L' || flags.includes('--dereference')) return 'none'
+  const keeps =
+    has('R') ||
+    has('a') ||
+    has('d') ||
+    has('P') ||
+    (has('r') && process.platform !== 'darwin') ||
+    flags.some((x) => /^--(?:archive|recursive|no-dereference)$/.test(x))
+  return !keeps ? 'none' : says === 'H' ? 'inside' : 'all'
 }
 
 /** The whole command, unclear: where it runs (the folder a leading `cd` goes to) and all it names. */
@@ -931,7 +1203,7 @@ function anywhere(command: string, cwd: string): Write {
   return { text: command, dirs: [m ? resolve(cwd, m[1].replace(/^["']|["']$/g, '')) : cwd] }
 }
 
-/** Where this command writes. Empty only when it was followed to the end and writes nothing. */
+/** Where this command writes, as far as its text shows. */
 export function writesOf(command: string, cwd: string): Write[] {
   const follow = new Follow(command, cwd)
   try {
@@ -944,7 +1216,10 @@ export function writesOf(command: string, cwd: string): Write[] {
     })
     return follow.result()
   } catch {
-    return [...follow.writes, anywhere(command, cwd)]
+    // Not followed to the end: what it looks like decides.
+    return LOOKS_LIKE_A_WRITE.test(command)
+      ? [...follow.writes, anywhere(command, cwd)]
+      : follow.writes
   }
 }
 
@@ -972,6 +1247,38 @@ function followed(path: string): string {
 export function placesOf(path: string): string[] {
   const plain = resolve(path)
   return process.platform === 'win32' ? [plain] : uniq([plain, followed(path), followed(plain)])
+}
+
+/** What the links in a copied file or folder point at (`links` of a Write), three folders deep. */
+export function linkTargets(source: string): string[] {
+  const out: string[] = []
+  let left = 5000
+  const top = resolve(source)
+  const look = (at: string, depth: number): void => {
+    for (const e of readdirSync(at, { withFileTypes: true })) {
+      if (left-- <= 0) return
+      const p = join(at, e.name)
+      if (e.isSymbolicLink()) {
+        const to = readlinkSync(p)
+        // One that points at something else in the same copy points into the copy afterwards.
+        const inside = !isAbsolute(to) && resolve(at, to).startsWith(top + sep)
+        if (!inside) out.push(p)
+      } else if (e.isDirectory() && depth < 3 && !/^(?:node_modules|\.git)$/.test(e.name)) {
+        try {
+          look(p, depth + 1)
+        } catch {
+          // not ours to read
+        }
+      }
+    }
+  }
+  try {
+    if (!/\/\.?$/.test(source) && lstatSync(source).isSymbolicLink()) return [source]
+    if (statSync(source).isDirectory()) look(source, 0)
+  } catch {
+    // nothing there to copy
+  }
+  return out
 }
 
 /** Scratch space: a file here belongs to no checkout, unless a link leads into one. */

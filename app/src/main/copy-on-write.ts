@@ -1,9 +1,9 @@
-import { relative, resolve, sep } from 'path'
+import { dirname, relative, resolve, sep } from 'path'
 import { cutChatBranch, cutRepo } from './chat-copy'
 import { gitBranch } from './files'
 import { lazyState } from './lazy-copy'
 import { getChat, getWorkspace, takePendingBranch } from './store'
-import { isScratch, placesOf, writesOf } from './shell-writes'
+import { isScratch, linkTargets, placesOf, writesOf, type Write } from './shell-writes'
 import { linkedRepos, repoAt, repoSetOf, repoSetRoot, setMembers } from './repo-set'
 
 /**
@@ -38,11 +38,22 @@ const cutNote = (name: string, branch: string, path: string): string =>
 
 /**
  * Whether a shell command changes files outside scratch space (/tmp), as far as can be told from its
- * text (shell-writes.ts). Unclear counts as a write; the agent is asked to call `work_on_repo` first
- * all the same, for what no text shows.
+ * text (shell-writes.ts). A write it cannot place counts; a program it does not know does not, unless
+ * the command shows that it writes. The agent is asked to call `work_on_repo` first all the same, for
+ * what no text shows.
  */
 export function writesFiles(command: string, cwd: string = sep): boolean {
-  return writesOf(command, cwd).some((w) => !('path' in w) || !isScratch(w.path))
+  return writesOf(command, cwd).some((w) => {
+    const at = touchedBy(w)
+    return at === null || at.some((p) => !isScratch(p))
+  })
+}
+
+/** The places a write changes, or lets a later one change; null when it cannot be placed. */
+function touchedBy(w: Write): string[] | null {
+  if ('path' in w) return [w.path]
+  if ('entry' in w) return [dirname(w.entry)]
+  return 'links' in w ? linkTargets(w.links) : null
 }
 
 const within = (dir: string, path: string): boolean => path === dir || path.startsWith(dir + sep)
@@ -50,34 +61,67 @@ const within = (dir: string, path: string): boolean => path === dir || path.star
 /** Whether a text names a repo as a path component: `cd api`, `api/src/x.ts`, `…/project/api`. */
 function namesRepo(text: string, name: string): boolean {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return new RegExp(`(?:^|[\\s"'\`=/(:,{}])${escaped}(?:$|[\\s"'\`/;&|),}:])`, 'm').test(text)
+  return new RegExp(`(?:^|[\\s"'\`=/(:,{}<>;&|])${escaped}(?:$|[\\s"'\`/;&|),}:])`, 'm').test(text)
 }
 
+/** Absolute paths in a text, for a command whose own writes cannot be placed. */
+const pathsNamed = (text: string): string[] =>
+  [...text.matchAll(/(?:^|[\s"'=:(])(\/[\w@%+.,/-]+)/g)].map((m) => m[1])
+
+/** An unclear command in the folder that holds the repos, which goes through what it finds there. */
+const goesThroughAll = (text: string): boolean =>
+  /(?:^|[\s"'(])(?:\.\/)?\*|\b(?:xargs|while|find)\b|\$\(\s*(?:ls|find)\b/.test(text)
+
 /**
- * The linked repos a shell command writes to: the ones its files are in. Where that is unclear, the
- * one it runs in and any it names.
+ * The repos a shell command writes to: the ones its files are in. Where that is unclear, the one it
+ * runs in and any it names. `linked`: still a link in this copy. `past`: this copy has its own
+ * worktree, and the command goes round it to the shared checkout through a link outside the project.
  */
-export function reposWritten(setPath: string, command: string, cwd: string): string[] {
-  const linked = linkedRepos(setPath)
-  if (linked.length === 0) return []
+function reposReached(
+  setPath: string,
+  command: string,
+  cwd: string
+): { linked: string[]; past: Map<string, string> } {
+  const names = linkedRepos(setPath)
   const root = repoSetRoot(setPath)
   const roots = placesOf(root)
-  const out = new Set<string>()
+  const sets = placesOf(setPath)
+  const linked = new Set<string>()
+  const past = new Map<string, string>()
+  const all = (): void => names.forEach((n) => linked.add(n))
   const add = (path: string): void => {
+    const outside = !roots.some((r) => within(r, resolve(path)))
     for (const p of placesOf(path)) {
       const base = roots.find((r) => within(r, p))
       const at = repoAt(setPath, base ? root + p.slice(base.length) : p)
-      if (at?.state === 'linked') out.add(at.name)
+      if (at?.state === 'linked') linked.add(at.name)
+      else if (at?.viaOriginal && outside) past.set(at.name, at.inCopy)
     }
   }
   for (const w of writesOf(command, resolve(cwd))) {
     if ('path' in w) add(w.path)
-    else {
+    else if ('entry' in w) {
+      // In the chat's own folder the link stands for the repo.
+      const own = sets.some((r) => within(r, resolve(w.entry)))
+      add(own ? w.entry : `${dirname(w.entry)}/.`)
+    } else if ('links' in w) {
+      if (placesOf(w.links).some((p) => sets.some((r) => within(p, r)))) all()
+      linkTargets(w.links).forEach(add)
+    } else {
       w.dirs.forEach(add)
-      for (const name of linked) if (namesRepo(w.text, name)) out.add(name)
+      pathsNamed(w.text).forEach(add)
+      const named = names.filter((n) => namesRepo(w.text, n))
+      named.forEach((n) => linked.add(n))
+      const top = w.dirs.some((d) => sets.includes(resolve(d)))
+      if (top && !named.length && goesThroughAll(w.text)) all()
     }
   }
-  return [...out].sort()
+  return { linked: [...linked].sort(), past }
+}
+
+/** The linked repos a shell command writes to, which get a worktree before it runs. */
+export function reposWritten(setPath: string, command: string, cwd: string): string[] {
+  return linkedRepos(setPath).length ? reposReached(setPath, command, cwd).linked : []
 }
 
 /**
@@ -123,8 +167,16 @@ export async function copyBeforeWrite(
   if (toolName === 'Bash') {
     const command = str(args.command)
     if (!command) return null
+    const { linked, past } = reposReached(setPath, command, cwd)
+    if (past.size) {
+      const where = [...past].map(([name, path]) => `\`${name}\` (make the change at ${path})`)
+      return (
+        `This command would change a shared checkout through a link outside the project: ` +
+        `${where.join(', ')}. This conversation has its own copy: use that path instead.`
+      )
+    }
     const done: string[] = []
-    for (const name of reposWritten(setPath, command, cwd)) {
+    for (const name of linked) {
       const cut = await cutRepo(setPath, name)
       if (cut.ok && cut.fresh) done.push(cutNote(name, cut.branch, cut.path))
     }
@@ -179,8 +231,8 @@ function checkoutWrite(
     return null
   }
   for (const w of writesOf(command, runsIn)) {
-    if ('path' in w) {
-      const at = inside(w.path)
+    if (!('text' in w)) {
+      const at = (touchedBy(w) ?? []).map(inside).find((p) => p !== null)
       if (at) return at
       continue
     }

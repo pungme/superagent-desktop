@@ -14,6 +14,7 @@ vi.mock('./store', () => ({}))
 vi.mock('./util', () => ({ broadcastToWindows: () => undefined }))
 
 import { reposWritten } from './copy-on-write'
+import everyday from './fixtures/everyday-commands.json'
 
 /**
  * Which repos a shell command gives a chat its own worktree of. A project of three repos (api, web,
@@ -40,6 +41,13 @@ beforeAll(() => {
     symlinkSync(join(root, name), join(set, name))
   }
   symlinkSync(join(root, 'web'), join(scratch, 'into-web'))
+  // Scripts of the project's own: one only looks, one writes and does not say so in its name.
+  mkdirSync(join(root, 'api', 'scripts'))
+  writeFileSync(
+    join(root, 'api', 'scripts', 'look.sh'),
+    '#!/bin/bash\nset -e\ngit log -3\nnpm test\n'
+  )
+  writeFileSync(join(root, 'api', 'scripts', 'quiet.sh'), '#!/bin/bash\ncd "$1"\nrm -rf dist\n')
 })
 afterAll(() => rmSync(base, { recursive: true, force: true }))
 
@@ -185,8 +193,6 @@ const stillWrites: Row[] = [
   ['npm run generate', 'api', 'api'],
   ['npx prettier --write src', 'api', 'api'],
   ['npx eslint --fix src', 'api', 'api'],
-  ['make', 'api', 'api'],
-  ['frobnicate api/src', 'api'],
   // Copying in.
   ['echo x | tee api/x', 'api'],
   ['echo x | tee $T/o api/x', 'api'],
@@ -213,13 +219,126 @@ const stillWrites: Row[] = [
   ['git --git-dir=$ROOT/web/.git --work-tree=web checkout .', 'web']
 ]
 
+const readsOrTests: Row[] = [
+  ['make', '', 'api'],
+  ['uv run pytest -q; zip -r $T/a.zip .; arch', '', 'api'],
+  ['frobnicate api/src', ''],
+  ['docker ps -a; docker logs web --tail 20; aws s3 ls', ''],
+  ["psql -c 'select 1'; brew list; shellcheck api/x.sh", ''],
+  ['source ~/.nvm/nvm.sh && npm test', '', 'api'],
+  ['. .venv/bin/activate && python3 -m pytest -q', '', 'api'],
+  ['export NODE_OPTIONS=--max-old-space-size=4096; npm run build', '', 'api'],
+  ['NODE_OPTIONS=--trace-warnings npx vitest run src/a.test.ts', '', 'api'],
+  ['pnpm --filter web test', ''],
+  ['npm run format:check && npx prettier --check src', '', 'api'],
+  ['./gradlew test', '', 'api'],
+  ['bash scripts/look.sh', '', 'api'],
+  ['node scripts/check.js --json > $T/o.json', '', 'api'],
+  ['python3 -c "import yaml; print(open(\'api/a.yml\').read())"', ''],
+  ['eval "$(ssh-agent -s)"', '', 'api'],
+  ['sqlite3 -readonly api/a.db "select count(*) from t"', ''],
+  ['docker cp web:/app/log.txt $T/log.txt', '', 'api'],
+  ['kubectl get pods -o yaml', '', 'api'],
+  ['npx tsc -p tsconfig.json --outDir $T/out', '', 'api'],
+  ['case $x in a) git log;; esac', '', 'api'],
+  ['black --check src; gofmt -l .; npm pack --dry-run', '', 'api'],
+  ['rsync -a api/dist/ host.example:/srv/', ''],
+  ['git clone -q --depth 1 https://example.com/a.git $T/a', '', 'api']
+]
+
+const showsThatItWrites: Row[] = [
+  // Must-fix 2 of the review of 2026-12-25: a mode that starts with a dash.
+  ['chmod -x gen.sh', 'api', 'api'],
+  ['chmod -w api/a.ts', 'api'],
+  ['chmod -R -x api/src', 'api'],
+  ['chmod -rw api/a.ts', 'api'],
+  ['chmod -h -x api/a.ts', 'api'],
+  ['ls api | xargs chmod -x', 'api'],
+  ['chmod --reference=docs/a api/a.ts', 'api'],
+  // A program it does not know, which says so itself.
+  ['frobnicate --write api/src', 'api'],
+  ['frobnicate generate', 'api', 'api'],
+  ['frobnicate build --out web/dist', 'web'],
+  ['npx openapi-typescript $T/x.yml -o api/types.ts', 'api'],
+  ['npm run release:notes', 'api', 'api'],
+  ['npm install spell-check', 'api', 'api'],
+  ['npm --prefix api run gen', 'api'],
+  ['black src', 'api', 'api'],
+  ['patch -p1 < $T/x.diff', 'api', 'api'],
+  ['pod install', 'api', 'api'],
+  ['python3 -m pip install -r requirements.txt', 'api', 'api'],
+  ['docker cp web:/app/log.txt api/log.txt', 'api'],
+  ['aws s3 cp s3://b/x docs/x', 'docs'],
+  ['sqlite3 api/a.db "delete from t"', 'api'],
+  ['sqlite3 api/a.db "select 1; drop table t"', 'api'],
+  ['bash api/scripts/quiet.sh web', 'api web'],
+  ["trap 'rm -rf api/dist' EXIT", 'api'],
+  ['NODE_OPTIONS=x rm api/a.ts', 'api'],
+  ['arch -arm64 npm install', 'api', 'api'],
+  ['export GIT_DIR=api/.git; git commit -am x', 'api'],
+  ["alias g='git commit'; g -m x", 'api', 'api'],
+  ['perl -e \'open(F,">api/x"); print F 1\'', 'api'],
+  ['jq . api/a.json | sponge api/a.json', 'api'],
+  ['zip -r api/a.zip src', 'api'],
+  ['bundle exec rake db:migrate', 'api', 'api'],
+  ['npx create-next-app web/new', 'web'],
+  // Git that writes in a second repo too.
+  ['git -C api worktree add ../web/x', 'api web'],
+  ['git -C api checkout-index -a --prefix=$ROOT/web/', 'api web'],
+  ['git -C api format-patch -1 -o ../web/out', 'api web'],
+  ['git -C api bundle create ../web/a.bundle HEAD', 'api web'],
+  ['git -C api init ../web/sub', 'web'],
+  // From the top folder, through whatever is there.
+  ['for d in */; do rm $d/x; done', 'api docs web'],
+  ['ls | xargs -I{} touch {}/x', 'api docs web']
+]
+
+/** Must-fix 1: in the chat's folder `api` is a link, and a copy that keeps it is the shared checkout. */
+const keepsLinks: Row[] = [
+  ['cp -R api $T/try', 'api'],
+  ['cp -a api $T/try', 'api'],
+  ['cp -pR api $T/try', 'api'],
+  ['cp -RP api $T/try', 'api'],
+  ['cp -Rf . $T/try', 'api docs web'],
+  ['cp -RH . $T/try', 'api docs web'],
+  ['cp -R a* $T/try', 'api'],
+  ['cp -R $ROOT/.worktrees $T/try', 'api docs web'],
+  ['cd $T && cp -R $ROOT/.worktrees/wt-1/web try', 'web'],
+  ['cp -R $T $T/../more', 'web'],
+  ['ditto . $T/try', 'api docs web'],
+  ['rsync -a ./ $T/try/', 'api docs web'],
+  ['rsync -a api $T/try/', 'api'],
+  ['tar cf $T/a.tar api', 'api'],
+  ['tar cf - . | tar xf - -C $T', 'api docs web'],
+  ['tar -C $ROOT/.worktrees/wt-1 -czf $T/a.tgz docs', 'docs']
+]
+/** These copy the files (measured on macOS). */
+const copiesFiles: Row[] = [
+  ['cp -RL api $T/try', ''],
+  ['cp -R api/ $T/try', ''],
+  ['cp -RH api $T/try', ''],
+  ['ditto api $T/try', ''],
+  ['rsync -a --exclude node_modules api/ $T/try', ''],
+  ['rsync -aL ./ $T/try', ''],
+  ['tar chf $T/a.tar api', ''],
+  ['cp -R src $T/try', '', 'api'],
+  // The link itself goes, not what it points at.
+  ['rm $T/into-web', '', 'api'],
+  ['rm -rf $T/into-web', '', 'api'],
+  ['mv $T/into-web $T/other', '', 'api']
+]
+
 /** The command as an agent would write it: with the real paths in it. */
 const real = (s: string): string => s.replaceAll('$ROOT', root).replace(/\$T(?![A-Za-z])/g, scratch)
 
 describe.each([
   ['copies nothing', copiesNothing],
   ['copies only the repo it writes to', onlyWhereItWrites],
-  ['still counts as a write', stillWrites]
+  ['still counts as a write', stillWrites],
+  ['reads or tests, by a program it may not know', readsOrTests],
+  ['shows that it writes', showsThatItWrites],
+  ['copies links to the shared checkouts', keepsLinks],
+  ['copies files, or only takes a link away', copiesFiles]
 ])('a command that %s', (_name, rows) => {
   it.each(rows)('%s → %s', (command, repos, from) => {
     const cwd = from ? join(set, from) : set
@@ -227,4 +346,13 @@ describe.each([
     // A shell that stepped through the link says it is in the project's own folder.
     if (from) expect(reposWritten(set, real(command), join(root, from)).join(' ')).toBe(repos)
   })
+})
+
+// The 191 everyday commands of the review of 2026-12-25.
+it('gives no worktree for everyday commands, but for the one that generates', () => {
+  const made = (everyday as [string, string][])
+    .filter(([command, from]) => reposWritten(set, real(command), join(set, from)).length)
+    .map(([command]) => command)
+  expect(everyday).toHaveLength(191)
+  expect(made).toEqual(['npm --prefix api run gen'])
 })

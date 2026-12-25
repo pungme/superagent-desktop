@@ -302,12 +302,18 @@ const FRESH_GIT_FILES = new Set(
   'HEAD ORIG_HEAD FETCH_HEAD commondir gitdir index logs refs superagent-base superagent-autoname'.split(' ')
 )
 
+/** A worktree with nothing in it but what was cut: its branch, still at this commit. */
+interface AsCut {
+  branch: string
+  sha: string
+}
+
 /**
- * Why a worktree must stay, or null when it is exactly as it was cut: nothing saved or unsaved in it,
+ * Why a worktree must stay, or where it stands when it is exactly as it was cut: nothing saved or unsaved in it,
  * nothing ever done with git in it, nothing that would be lost with it. Whatever git cannot say, or
  * says in a way not known here, is a reason to stay.
  */
-async function touched(m: SetMember): Promise<string | null> {
+async function touched(m: SetMember): Promise<string | AsCut> {
   const read = (...args: string[]): Promise<{ code: number; out: string }> =>
     git(['--no-optional-locks', ...args], m.path)
   const top = await read('rev-parse', '--show-toplevel')
@@ -327,10 +333,13 @@ async function touched(m: SetMember): Promise<string | null> {
   const ignored = await read('ls-files', '--others', '--ignored', '--exclude-standard', '--directory')
   if (ignored.code !== 0) return 'git could not list its ignored files'
   for (const path of ignored.out.split('\n').filter(Boolean)) {
-    const parts = path.replace(/\/+$/, '').split('/')
-    if (parts.includes('.superagent')) return 'a .superagent folder'
-    if (parts.includes('node_modules') && !lstatSync(join(m.path, path.replace(/\/+$/, ''))).isSymbolicLink())
-      return 'its own node_modules'
+    const at = path.replace(/\/+$/, '')
+    // What Superagent put there with the cut (links, build-cache.ts); a report or a build is work.
+    const ours =
+      /(?:^|\/)(?:\.DS_Store|[^/]+\.tsbuildinfo)$|(?:^|\/)\.cache\/tsc(?:\/|$)/.test(at) ||
+      (basename(at) === '.cache' && readdirSync(join(m.path, at)).every((f) => f === 'tsc'))
+    if (!ours && !lstatSync(join(m.path, at)).isSymbolicLink())
+      return `ignored files of its own (${at})`
   }
   const { unsavedFiles } = await import('./conductor-cleanup-core')
   const unsaved = await unsavedFiles(m.path)
@@ -369,7 +378,7 @@ async function touched(m: SetMember): Promise<string | null> {
     const on = /^(?:WIP on|On) (.+?): /.exec(line)?.[1]
     if (!on || on === name || on === '(no branch)') return 'a stash that may be from here'
   }
-  return null
+  return { branch: name, sha }
 }
 
 const samePlace = (a: string, b: string): boolean => {
@@ -409,7 +418,8 @@ export interface Shrunk {
  * Put back as links the repos a copy has a worktree of but never changed. Run when an agent has
  * finished (copy-shrink.ts): a command that only looked like a write left it a worktree and a branch.
  * A worktree goes only when `touched` finds nothing and no process is in it, and git itself is asked
- * without --force, so it refuses one that changed meanwhile. Everything else is kept as it is.
+ * without --force. It is looked at twice, the second time right before it goes: the first look at
+ * every repo and the look at what runs take a while, and work may be done meanwhile. Everything else is kept as it is.
  */
 export function shrinkCopy(setPath: string, deps: ShrinkDeps): Promise<Shrunk> {
   return inTurn(setPath, () => shrinkCopyNow(setPath, deps))
@@ -422,23 +432,23 @@ async function shrinkCopyNow(setPath: string, deps: ShrinkDeps): Promise<Shrunk>
     out.why[m.name] = why
   }
   if (!isRepoSet(setPath)) return out
-  const clean: SetMember[] = []
+  const clean: [SetMember, AsCut][] = []
   for (const m of setMembers(setPath)) {
-    const why = await touched(m).catch(() => 'could not be read')
-    if (why) keep(m, why)
-    else clean.push(m)
+    const found = await touched(m).catch(() => 'could not be read')
+    if (typeof found === 'string') keep(m, found)
+    else clean.push([m, found])
   }
   if (!clean.length) return out
   const use = await deps.inUse().catch(() => null)
   // Before the first one goes: a copy with no worktree left has only this to
   // say which branch the next one belongs on.
   if (!readSetMeta(setPath)) writeSetMeta(setPath, setBranch(setPath))
-  for (const m of clean) {
+  for (const [m, first] of clean) {
     if (!use) keep(m, 'could not see what runs here')
     else if (processIn(m.path, use)) keep(m, 'a process is in it')
     else if (deps.stop()) keep(m, 'in use again')
     else {
-      const why = await relink(m)
+      const why = await relink(m, first)
       if (why) keep(m, why)
       else out.linked.push(m.name)
     }
@@ -448,11 +458,19 @@ async function shrinkCopyNow(setPath: string, deps: ShrinkDeps): Promise<Shrunk>
 }
 
 /** Swap one untouched worktree for a link to its repo. Says why when it is still a worktree. */
-async function relink(m: SetMember): Promise<string | null> {
-  const branch = gitBranch(m.path)
-  const head = await git(['rev-parse', 'HEAD'], m.path)
-  if (!branch || head.code !== 0) return 'no branch checked out'
-  if ((await git(['worktree', 'remove', m.path], m.repo)).code !== 0) return 'git would not remove it'
+async function relink(m: SetMember, first: AsCut): Promise<string | null> {
+  const now = await touched(m).catch(() => 'could not be read')
+  if (typeof now === 'string') return now
+  const { branch, sha } = first
+  if (now.branch !== branch || now.sha !== sha) return 'it changed meanwhile'
+  if ((await git(['worktree', 'remove', m.path], m.repo)).code !== 0) {
+    // It may have failed half-way: files gone, and no worktree any more by git's own account.
+    if ((await git(['rev-parse', '--git-dir'], m.path)).code === 0 && existsSync(join(m.path, '.git')))
+      return 'git would not remove it'
+    // What it could not take stays beside the link.
+    if (existsSync(m.path)) renameSync(m.path, freeName(`${m.path}-left-over`))
+    await git(['worktree', 'remove', '--force', m.path], m.repo)
+  }
   try {
     linkPath(m.repo, m.path)
   } catch (err) {
@@ -460,10 +478,19 @@ async function relink(m: SetMember): Promise<string | null> {
     await git(['worktree', 'add', m.path, branch], m.repo)
     return 'could not be linked'
   }
-  // Only the branch as it was cut; one that moved since is somebody's.
-  const now = await git(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], m.repo)
-  if (now.code === 0 && now.out.trim() === head.out.trim()) await git(['branch', '-D', branch], m.repo)
+  // Only the branch as it was cut, in one step with the check; one that moved since is somebody's.
+  const used = await git(['worktree', 'list', '--porcelain'], m.repo)
+  if (used.code === 0 && !used.out.split('\n').includes(`branch refs/heads/${branch}`)) {
+    const gone = await git(['update-ref', '-d', `refs/heads/${branch}`, sha], m.repo)
+    if (gone.code === 0) await git(['config', '--remove-section', `branch.${branch}`], m.repo)
+  }
   return null
+}
+
+const freeName = (path: string): string => {
+  let at = path
+  for (let n = 2; existsSync(at); n++) at = `${path}-${n}`
+  return at
 }
 
 /**
