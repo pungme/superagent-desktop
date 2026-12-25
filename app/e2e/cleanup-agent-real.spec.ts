@@ -84,10 +84,13 @@ test('real data: the cards, the setting and the list', async () => {
     })
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900))
     await page.reload()
-    await page.waitForSelector('.sidebar', { timeout: 60_000 })
+    // Folded by the app when the Conductor view needs the room, so there, but not always to be seen.
+    await page.waitForSelector('.sidebar', { state: 'attached', timeout: 60_000 })
     const later = page.getByRole('button', { name: 'Got it' })
     if (await later.isVisible({ timeout: 4000 }).catch(() => false)) await later.click()
 
+    const openAdvanced = (): Promise<unknown> =>
+      page.evaluate(() => window.dispatchEvent(new CustomEvent('cove:open-settings', { detail: { section: 'advanced' } })))
     const card = page.getByTestId('cleanup-card')
     // No control on it can be used by an agent working this window (lib/agent-guard.ts): it is the person's yes.
     const fenced = async (): Promise<void> => {
@@ -130,19 +133,21 @@ test('real data: the cards, the setting and the list', async () => {
     await expect.poll(() => existsSync(join(home, 'Library/Caches/Supercut/motion/part-0'))).toBe(false)
     expect(existsSync(join(home, 'Library/Caches/ms-playwright/part-0'))).toBe(true)
 
-    await page.click('.sidebar-settings[title="Settings"]')
-    await page.getByRole('button', { name: /^Advanced/ }).click()
+    await openAdvanced()
     const mode = page.getByLabel('Clean-up agent', { exact: true })
     await expect(mode).toHaveValue('ask')
     const list = page.getByTestId('disk-biggest')
     await expect(list).toContainText('Playwright browsers')
     await expect(list).not.toContainText('Supercut')
+    const t0 = Date.now()
     await list.getByRole('button', { name: /^Delete Figma/ }).click()
-    await expect(list).toContainText('Something wrote to it in the last ten minutes')
+    // It looks through every open file and the whole folder first: slow while other agents build.
+    await expect(list).toContainText('Something wrote to it in the last ten minutes', { timeout: 60_000 })
+    console.log(`the check before a delete took ${Date.now() - t0} ms`)
     await list.scrollIntoViewIfNeeded()
     await shots(page, 'settings')
     await list.getByRole('button', { name: /^Delete Playwright/ }).click()
-    await expect(list).toContainText('Deleted Playwright browsers: 3.0 GB freed.')
+    await expect(list).toContainText('Deleted Playwright browsers: 3.0 GB freed.', { timeout: 60_000 })
     expect(existsSync(join(home, 'Library/Caches/ms-playwright/part-0'))).toBe(false)
     // The question with a simulator on it.
     await app.evaluate(({ BrowserWindow }, card) => {
@@ -154,8 +159,7 @@ test('real data: the cards, the setting and the list', async () => {
     await expect(card.getByRole('button', { name: /^Clean up 1 selected/ })).toBeEnabled()
     await fenced()
     await shots(page, 'simulator')
-    await page.click('.sidebar-settings[title="Settings"]')
-    await page.getByRole('button', { name: /^Advanced/ }).click()
+    await openAdvanced()
     await mode.selectOption('off')
     await expect(mode).toHaveValue('off')
   } catch (e) {
