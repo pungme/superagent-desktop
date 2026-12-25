@@ -163,3 +163,9 @@
   the agent's turn ended or its 20 minute lease ran out, 15 minutes on average, with others waiting.
 - **Kept message pictures are tidied once per 400** (`companion/attachments.ts` PRUNE_SLACK): at its cap the folder's
   4,000 files were looked up for every picture an agent saw.
+- **The old transcripts are counted once** (`main/old-counts.ts`, 2026-12-25). Statistics takes only counts and times
+  from `chat_data` (230 MB), kept in `chat_counts`. Triggers in the store give a transcript a new `rev` on every
+  insert, change and delete; counts are kept and used only for the `rev` they were made from. Change what
+  `countTranscript` counts: raise `COUNT_RULES`. The thread may only read, so it hands new counts to main, which keeps
+  them. The events are read in one walk instead of three. Tests `main/old-counts.test.ts`; times: `store-reads-real.spec.ts`
+  with READS_FIRST=1.
