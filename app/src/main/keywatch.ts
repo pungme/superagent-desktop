@@ -22,6 +22,8 @@ type StartOpts = {
   onVerdict: (v: Exclude<TakeoverVerdict, null>) => void
   /** The helper died without being asked to: whether it was started again. */
   onLost?: (restarted: boolean) => void
+  /** The helper is listening (also after a restart). */
+  onReady?: () => void
   /** For a test: how to start it, and the clock. */
   spawnFn?: typeof spawn
   now?: () => number
@@ -58,6 +60,7 @@ function launch(opts: StartOpts): void {
     if (line === 'ready') {
       ready = true
       state = 'on'
+      opts.onReady?.()
       return
     }
     if (line.startsWith('{')) {

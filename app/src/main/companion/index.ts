@@ -498,9 +498,6 @@ export function startCompanion(): void {
   )
   pairingBus.on('changed', broadcastState)
   pairingBus.on('request', broadcastState)
-  pairingBus.on('request', (r: { device: unknown; code: string }) => {
-    broadcastToWindows('companion:pairing-request', { device: r.device, code: r.code })
-  })
 
   // Sleep/wake and network changes: reconnect promptly instead of waiting out a backoff.
   powerMonitor.on('resume', () => {

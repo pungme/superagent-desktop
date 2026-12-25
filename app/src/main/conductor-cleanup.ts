@@ -472,7 +472,6 @@ function postLines(r: RunResult): string[] {
 export async function runCleanup(days: number, only: string[] | null): Promise<RunResult | null> {
   if (running || days <= 0 || off()) return null
   running = true
-  broadcastToWindows('conductor:cleanup-running', { running: true })
   try {
     const s0 = read()
     const all = await applyCleanup(getDb(), days, deps(), only, new Set(s0.exempt))
@@ -492,7 +491,6 @@ export async function runCleanup(days: number, only: string[] | null): Promise<R
     return r
   } finally {
     running = false
-    broadcastToWindows('conductor:cleanup-running', { running: false })
   }
 }
 
