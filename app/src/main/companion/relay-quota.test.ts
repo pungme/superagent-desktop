@@ -29,7 +29,9 @@ vi.mock('ws', async () => {
         this.readyState = 3
         this.emit('close', code, Buffer.from(why))
       }
-      ping(): void {}
+      ping(): void {
+        // the stand-in never answers one
+      }
       close(): void {
         this.readyState = 3
       }
