@@ -93,3 +93,7 @@
 - Not done: IPv6-only networks, Windows, a Mac on a VPN that captures the local network (relay in each case).
 - Tests: `direct-link.test.ts`, `e2e.test.ts` ("same Wi-Fi"), iOS `DirectLinkTests`; numbers:
   `scripts/phone-link-bench.mjs <relay url | direct>` (`WIFI_RTT_MS`).
+
+## The relay is closed for the day (2026-12-25)
+
+Close code 4413 (`CLOSE_QUOTA` in relay-client.ts): the Mac waits instead of redialling every 30 s. `quotaWaitMs`: right after midnight UTC, or a look every half hour (a plan bought elsewhere, a clock that differs), every minute for 20 minutes after Plus checkout opens. Wake and unlock (`kick()`) do not cut it short; Reconnect in Settings (`kick(true)`) does. Tests: `companion/relay-quota.test.ts` (a stand-in socket).

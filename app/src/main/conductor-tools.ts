@@ -1547,6 +1547,17 @@ export async function heldWork(
 }
 
 /**
+ * A message to an agent that already did work, held until the Mac has room. 2026-12-23: review
+ * corrections were held for #623 and #620, both Done; they closed before the load dropped, and closing
+ * throws a held message away. A brief held for an agent that never started is not one: Main may close that.
+ */
+function heldFollowUp(chatId: string): boolean {
+  return spawnQueue.isHeld(chatId) && lastWordsTs(chatId) != null
+}
+const HELD_MESSAGE_WAITS =
+  'A message to it is held until the Mac has room, and closing it would lose that message. It goes by itself; conductor_start_held sends it now.'
+
+/**
  * The ONE gate every automatic close goes through (the finish sweep, the heartbeat tidy,
  * conductor_tidy, Main's conductor_close_session): the agent's folder is settled first
  * (close-guard-core.ts) and it closes only when nothing would be lost. When it cannot tell, it stays
@@ -1582,6 +1593,7 @@ export async function closeIfSafe(
   if (!row) return keep('It is gone.')
   if (row.closedAt != null) return { verdict: 'close', words: 'Already closed.', details: [], acted: false }
   if (activeNow(chatId)) return keep('It is still working.')
+  if (heldFollowUp(chatId)) return keep(HELD_MESSAGE_WAITS)
   const last = unsettledAt.get(chatId)
   // Not looked at again yet: the answer is the reason it was kept for, never just "looked at it".
   if (!opts.fresh && last && now - last.at < RECHECK_AFTER_MS) return { ...last.was, acted: false }
@@ -1607,6 +1619,7 @@ export async function closeIfSafe(
     | undefined
   if (!after || after.c != null) return s
   if (activeNow(chatId)) return keep('It started working again.')
+  if (heldFollowUp(chatId)) return keep(HELD_MESSAGE_WAITS)
   if (s.verdict === 'close') {
     unsettledAt.delete(chatId)
     if (s.acted) {
@@ -4824,6 +4837,9 @@ async function startHeld(chatId: string, workspaceId: string): Promise<void> {
   if (!task) return
   const row = getChat(chatId)
   if (!row || !conductorOfWorker(getDb(), chatId)) return
+  // Closed meanwhile without its message being dropped (forgetHeld): the message is work for it.
+  if (listSessions(getDb(), workspaceId, { includeClosed: true }).some((r) => r.chatId === chatId && r.closedAt != null))
+    reopenSession(getDb(), chatId)
   changed(workspaceId)
   cue(workspaceId, chatId, 'spawn')
   const { askFromDot } = await import('./companion/rpc')
@@ -6859,6 +6875,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       // 2026-12-09: Main never closes an agent that still holds work of its own (edits, or commits not
       // on main) on its own say. `keep` and `discard` close it only after the person's own "Close it".
       const personsGo = !!picked || typedGo
+      if (!personsGo && heldFollowUp(s.chatId)) return said(`Not closed: ${HELD_MESSAGE_WAITS}`, true, s.chatId)
       if (how === 'discard' && !personsGo)
         return said(
           `Not closed: discard throws the work away, so it needs the person's own "Close it" first.`,
