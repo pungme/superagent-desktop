@@ -13,6 +13,7 @@ import {
   leftoverStale,
   LEFTOVER_IDLE_MS,
   recentTouch,
+  recentTouchAsync,
   reposIn,
   rescueCopies,
   rescueVerdict,
@@ -461,7 +462,7 @@ async function sweepLeftovers(now: number, ps: string): Promise<{ bytes: number;
           const path = join(repo, rel)
           const st = lstatSync(path, { throwIfNoEntry: false })
           if (!st?.isDirectory() || st.isSymbolicLink()) continue
-          if (now - recentTouch(path, 2) < LEFTOVER_IDLE_MS) continue
+          if (now - (await recentTouchAsync(path, 2)) < LEFTOVER_IDLE_MS) continue
           // Git must say it is ignored: then it is not work.
           if ((await sh('/usr/bin/git', ['check-ignore', '-q', rel], repo)).code !== 0) continue
           await remove(path, [wt], () => true)
@@ -469,7 +470,7 @@ async function sweepLeftovers(now: number, ps: string): Promise<{ bytes: number;
       }
     }
     // 3. Rescue copies.
-    const copies = rescueCopies(project)
+    const copies = await rescueCopies(project)
     if (!copies.length) continue
     sizeOf.push(join(project, '.superagent', 'from-agents'))
     let branches: string[] | null | undefined
@@ -570,7 +571,7 @@ async function emptyRunawayLogs(): Promise<number> {
     }
   }
   for (const dir of new Set(dirs)) {
-    for (const log of runawayLogs(dir)) {
+    for (const log of await runawayLogs(dir)) {
       // Only what git ignores: never a tracked file, never a folder outside git.
       if (
         (await sh('/usr/bin/git', ['check-ignore', '-q', basename(log)], dirname(log))).code !== 0
