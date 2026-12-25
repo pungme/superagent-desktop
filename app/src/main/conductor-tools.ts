@@ -6175,7 +6175,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       // A held agent is started in place: a spawn that only asks to start it ("Start the held brief
       // for #166 now"), or repeats its title or brief, promotes it instead of making a twin.
       const held = matchHeld(
-        { task: rawTask, title: cleanTitle((title ?? '').trim(), project.name) },
+        { task: rawTask, title: cleanTitle((title ?? '').trim(), project.name), newTopic },
         heldAgentsOf(c.workspaceId)
       )
       if (held?.kind === 'not-held')

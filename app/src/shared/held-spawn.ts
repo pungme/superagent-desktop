@@ -7,6 +7,8 @@
  * receipts, a wasted number, and a stub as #167's task. Now such a spawn promotes #166 itself.
  */
 
+import { withoutRole } from './conductor-roles'
+
 /** A held agent as the spawn tool sees it. */
 export interface HeldAgent {
   chatId: string
@@ -40,14 +42,31 @@ const norm = (s: string): string =>
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim()
 
-/** The same brief, give or take spacing, punctuation and a sentence added or dropped at the end. */
+/** The task itself: without what Superagent puts in front of briefs (the role's method, the person's words). */
+const taskOf = (brief: string): string =>
+  norm(
+    withoutRole(
+      brief
+        .replace(/^\s*PRIORITY CHANGE from the person:[^\n]*\n+/, '')
+        .replace(/^\s*The person's own words \(verbatim\)[^\n]*\n(?:>[^\n]*(?:\n|$))+\s*/, '')
+    )
+  )
+
+/**
+ * The same brief, give or take spacing, punctuation and a sentence added or dropped at the end.
+ * Compared as a whole: the first 200 characters are the role's method in every builder's brief, so on
+ * 2026-12-25 four different jobs were taken for the held #661 and lost.
+ */
 export function sameBrief(a: string, b: string): boolean {
-  const x = norm(a)
-  const y = norm(b)
+  const x = taskOf(a)
+  const y = taskOf(b)
   if (!x || !y) return false
   if (x === y) return true
-  const head = Math.min(200, x.length, y.length)
-  return head >= 80 && x.slice(0, head) === y.slice(0, head)
+  const [short, long] = x.length <= y.length ? [x, y] : [y, x]
+  if (short.length < 80) return false
+  let same = 0
+  while (same < short.length && short[same] === long[same]) same++
+  return same >= long.length * 0.7
 }
 
 export type HeldMatch =
@@ -57,10 +76,11 @@ export type HeldMatch =
 
 /**
  * Which held agent a new spawn really is: the one its stub brief names, else one with the same
- * title or the same brief. Null: a genuinely new agent.
+ * title or the same brief. Null: a genuinely new agent. `newTopic` (the Conductor says it is a
+ * different job) makes a new one even under the same title; only the very same task stays one agent.
  */
 export function matchHeld(
-  spawn: { task: string; title: string },
+  spawn: { task: string; title: string; newTopic?: string },
   held: HeldAgent[]
 ): HeldMatch | null {
   const ref = startHeldRef(spawn.task)
@@ -69,7 +89,7 @@ export function matchHeld(
     return agent ? { kind: 'held', agent, stub: true } : { kind: 'not-held', ticket: ref }
   }
   const title = norm(spawn.title)
-  const byTitle = title ? held.find((h) => norm(h.title) === title) : undefined
+  const byTitle = title && !spawn.newTopic?.trim() ? held.find((h) => norm(h.title) === title) : undefined
   const agent = byTitle ?? held.find((h) => sameBrief(h.brief, spawn.task))
   return agent ? { kind: 'held', agent, stub: false } : null
 }
