@@ -1,8 +1,8 @@
 /**
  * Handing a simulator from one agent to the next (the rules and words are shared/sim-handoff.ts).
  *
- *  - `releaseAtTurnEnd`: an agent's turn ended and nothing runs on its simulator: shut it down and let go of
- *    the claim at once (not after 3 minutes, not after 30). A pane that still shows it keeps it booted.
+ *  - `releaseAtTurnEnd`: an agent's turn ended and nothing runs on its simulator: let go of the claim at once
+ *    (not after 3 minutes, not after 30). One stays on for the next agent (sim-warm.ts), else it is shut down. A pane that still shows it keeps it booted.
  *  - `waitForSimulator`: another agent wants a device that is held. A holder that runs nothing hands it
  *    over; a working one or one running a test makes the asker wait in a visible queue (the Mac popover and
  *    Conductor cards show the wait; the line is also recorded for the Conductor's state block).
@@ -26,6 +26,7 @@ import {
   clearSimWaiting,
   idleRulesOn,
   isAgentBusy,
+  leaveWarm,
   namedByCommands,
   noteSimWaiting,
   scanSimulators,
@@ -231,6 +232,10 @@ export async function releaseAtTurnEnd(chatId: string): Promise<string[]> {
     const d = devices.find((x) => x.udid.toUpperCase() === udid.toUpperCase())
     if (!d) continue
     if (isMirroring(udid)) continue
+    if (d.state === 'Booted' && leaveWarm(d.udid, chatId, devices)) {
+      out.push(udid)
+      continue
+    }
     if (d.state === 'Booted')
       await shutDown(d.udid, 'its agent finished a turn and runs nothing on it', devices)
     // The one moment it is surely off and nobody else's: before it is handed on, or a device used all day
