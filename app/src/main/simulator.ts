@@ -102,13 +102,17 @@ let pinnedOnce = false
  * destination launches Simulator.app on its own, so building an app puts a
  * window on screen that the user never asked for — usually showing a different
  * device from the one in the pane. While the pane is mirroring we put it away
- * again. The user can still ask for it, and then this stands aside.
+ * again.
+ *
+ * The user can still ask for it (the pane's "open in Apple's Simulator"), and
+ * then this stands aside, for that device only and until they are back in the
+ * pane: the ask ends when the device goes off or its pane is closed. It used to
+ * be one switch for every device that nothing turned off again, so one click
+ * let every window of every later build stay on screen until a restart.
  */
-let simulatorWindowAllowed = false
-
-export function allowSimulatorWindow(): void {
-  simulatorWindowAllowed = true
-}
+const windowAskedFor = new Set<string>()
+const askedForWindow = (udid: string): boolean => windowAskedFor.has(udid.toUpperCase())
+const windowAskOver = (udid: string): void => void windowAskedFor.delete(udid.toUpperCase())
 
 /**
  * Off any real display — far enough that no window manager or multi-monitor
@@ -142,6 +146,21 @@ async function simulatorWindows(udid: string | undefined): Promise<string> {
 }
 
 /**
+ * The windows a hide may move: never one the user asked for. "iPhone 17" is also
+ * in the title "iPhone 17 Pro", so those are left out by name. Null: none.
+ */
+async function windowsToHide(udid: string | undefined): Promise<string | null> {
+  const target = await simulatorWindows(udid)
+  if (!windowAskedFor.size) return target
+  if (target === 'windows') return null
+  const asked = (await listDevices()).filter((d) => askedForWindow(d.udid))
+  return (
+    target +
+    asked.map((d) => ` and name does not contain "${escapeForAppleScript(d.name)}"`).join('')
+  )
+}
+
+/**
  * Put Apple's Simulator out of sight — it is not what the user is watching.
  *
  * This used to be `set visible of process "Simulator" to false`: the
@@ -156,8 +175,9 @@ async function simulatorWindows(udid: string | undefined): Promise<string> {
  * still keeping it out of the way.
  */
 async function hideSimulatorApp(udid?: string): Promise<void> {
-  if (simulatorWindowAllowed) return
-  const target = await simulatorWindows(udid)
+  if (udid && askedForWindow(udid)) return
+  const target = await windowsToHide(udid)
+  if (!target) return
   await osascript([
     '-e',
     `tell application "System Events" to if exists process "Simulator" then tell process "Simulator" to repeat with w in (${target})
@@ -183,11 +203,10 @@ async function restoreSimulatorWindowPosition(udid?: string): Promise<void> {
  * after it starts, so one hide at the end of a tool call misses it.
  */
 export function keepSimulatorHidden(udid?: string): void {
-  if (simulatorWindowAllowed) return
   void hideSimulatorApp(udid)
   for (const delay of [1500, 4000, 8000]) {
     setTimeout(() => {
-      if (!simulatorWindowAllowed && (nativeStreams.size > 0 || streams.size > 0)) {
+      if (nativeStreams.size > 0 || streams.size > 0) {
         void hideSimulatorApp(udid)
       }
     }, delay)
@@ -813,6 +832,7 @@ export function noteSimulatorOpen(chatId: string | null | undefined, udid: strin
 }
 
 export function noteSimulatorClosed(udid: string): void {
+  windowAskOver(udid)
   for (const [chatId, id] of simByChat) {
     if (id !== udid) continue
     simByChat.delete(chatId)
@@ -851,6 +871,7 @@ export function onSimulatorReleased(fn: (udid: string) => void): void {
 export function noteSimulatorClosedForChat(chatId: string): void {
   const udid = simByChat.get(chatId)
   if (!udid) return
+  windowAskOver(udid)
   simByChat.delete(chatId)
   simClaim.delete(chatId)
   simShared.delete(chatId)
@@ -1696,7 +1717,7 @@ export function registerSimulatorIpc(): void {
     'sim:attach',
     async (_e, udid: string, rect: { x: number; y: number; width: number; height: number }) => {
       // Attach mode IS the user asking for Apple's window.
-      simulatorWindowAllowed = true
+      windowAskedFor.add(udid.toUpperCase())
       // Bring up Apple's Simulator showing this device, then park its window.
       await run('open', ['-a', 'Simulator', '--args', '-CurrentDeviceUDID', udid], {
         timeout: 20_000
@@ -1766,7 +1787,7 @@ export function registerSimulatorIpc(): void {
    */
   ipcMain.handle('sim:attach-release', async () => {
     await unpinSimulator()
-    simulatorWindowAllowed = false
+    windowAskedFor.clear()
     void hideSimulatorApp(currentUdid ?? undefined)
     return true
   })
@@ -1778,7 +1799,7 @@ export function registerSimulatorIpc(): void {
   )
   ipcMain.handle('sim:open-app', async (_e, udid: string) => {
     // Stop the mirror's keep-hidden logic from putting it away again.
-    simulatorWindowAllowed = true
+    windowAskedFor.add(String(udid).toUpperCase())
     // Boot first, or Simulator comes up on "No devices" — ignore "already booted".
     await starting(udid, () => run('xcrun', ['simctl', 'boot', udid], { timeout: 30_000 })).catch(() => {})
     // Xcode 27 has no Simulator app: Device Hub replaced it, and `open -a
@@ -1850,6 +1871,7 @@ export function registerSimulatorIpc(): void {
   })
   ipcMain.handle('sim:shutdown', async (_e, udid: string) => {
     await run('xcrun', ['simctl', 'shutdown', udid], { timeout: 30_000 }).catch(() => {})
+    windowAskOver(udid)
     stopStream(udid)
     return true
   })
