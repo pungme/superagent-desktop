@@ -17,9 +17,6 @@
 [data-theme='dark'] .cd-pill.waiting {
   color: #5fd0dc;
 }
-.cd-grp.waiting .cd-grp-dot {
-  border-color: var(--agent-waiting);
-}
 
 /* An opened agent (AgentFleet) */
 .oa-pill.waiting {
@@ -30,11 +27,6 @@
 }
 .of-tip-step.waiting i {
   background: var(--agent-waiting);
-}
-
-/* The dot rail beside the browser (ConductorMiniRail) */
-.cd-dot.waiting {
-  border-color: var(--agent-waiting);
 }
 
 /* Waiting is calm: an hourglass in the pill, and a slow breath on the dots (never the blink of
@@ -283,10 +275,6 @@
 }
 [data-theme='dark'] .cd-pill.ready {
   color: #a99ff8;
-}
-.cd-grp.ready .cd-grp-dot,
-.cd-dot.ready {
-  border-color: var(--agent-ready);
 }
 .oa-pill.ready {
   --sc: var(--agent-ready);

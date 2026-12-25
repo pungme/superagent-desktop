@@ -110,31 +110,6 @@
   border-radius: 50%;
   background: #f0a840;
 }
-
-/* Main's banner: the text and the command take the row, the buttons stay at its top right. */
-.cd-esc.has-what {
-  align-items: flex-start;
-}
-.cd-esc.has-what .cd-esc-text {
-  display: block;
-  -webkit-line-clamp: unset;
-  overflow: visible;
-}
-/* The opened agent: the ask between the header and the transcript. */
-.cd-insp-approval {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 8px 10px;
-  margin: 8px 0 4px;
-  padding: 10px 12px;
-  border-radius: 11px;
-  border: 1px solid rgba(224, 145, 47, 0.35);
-  background: rgba(224, 145, 47, 0.1);
-}
-.cd-insp-approval .cr-ask-btns {
-  margin-left: auto;
-}
 :root[data-theme='light'] .apx-careful {
   border-color: rgba(176, 102, 10, 0.45);
   background: rgba(224, 145, 47, 0.14);

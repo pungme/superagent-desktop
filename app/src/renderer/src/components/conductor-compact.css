@@ -33,13 +33,6 @@
 .split-side-chat.cd-beside {
   min-width: min(300px, 75%);
 }
-/* Its needs-you cards wrap their buttons under the words in a narrow chat. */
-.split-side-chat.cd-beside .cd-esc {
-  flex-wrap: wrap;
-}
-.split-side-chat.cd-beside .cd-esc-text {
-  min-width: 140px;
-}
 
 /* Pull from main is for the full view; here it would wrap into a wall of text. */
 .cd-compact-col .cd-behind {
@@ -212,16 +205,6 @@
 }
 .cr-sub .cr-img-dot {
   flex: none;
-}
-.cr-num {
-  flex: none;
-  padding: 0 5px;
-  border-radius: 5px;
-  background: rgba(127, 127, 127, 0.13);
-  color: var(--text-tertiary);
-  font-size: 10.5px;
-  font-variant-numeric: tabular-nums;
-  line-height: 15px;
 }
 .cd-tree.cards.compact .cr.needs-you .cr-sub .cr-line {
   color: #d08a1c;

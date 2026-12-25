@@ -186,22 +186,6 @@
     animation-iteration-count: 1 !important;
   }
 }
-.tour-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
-  border-radius: 9px;
-  border: 1px solid var(--border-strong);
-  color: var(--text-primary);
-  cursor: pointer;
-}
-.tour-switch input {
-  width: 15px;
-  height: 15px;
-  margin: 0;
-  accent-color: var(--text-primary);
-}
 
 /* The last page: the keys worth knowing, as a plain list. */
 .tour-keys {

@@ -163,8 +163,6 @@ body,
 .easy-tool,
 .toolbar-btn,
 .mode-switch,
-.settings-panel,
-.skills-panel,
 .browser-address,
 .easy-input {
   transition:
@@ -1363,31 +1361,11 @@ button {
 .sidebar-branch.nested {
   padding-left: 22px;
 }
-.sidebar-branch-tag {
-  flex: none;
-  margin-left: auto;
-  font-size: 9.5px;
-  color: var(--text-tertiary);
-  background: var(--hover);
-  border-radius: 999px;
-  padding: 1px 6px;
-}
 .sidebar-branch-name.muted {
   color: var(--text-tertiary);
 }
 .sidebar-branch.new {
   color: var(--text-tertiary);
-}
-.sidebar-branch-input {
-  width: 100%;
-  padding: 3px 8px 3px 10px;
-  border: 1px solid var(--border);
-  background: var(--bg-panel);
-  border-radius: 6px;
-  color: var(--text-primary);
-  font-size: 11.5px;
-  font-family: inherit;
-  outline: none;
 }
 
 .routine-tree-run {
@@ -1543,8 +1521,7 @@ button {
   animation: routine-pulse 1.2s ease-in-out infinite;
 }
 
-.group-empty,
-.sidebar-add-group {
+.group-empty {
   border: none;
   background: none;
   color: var(--text-secondary);
@@ -1554,8 +1531,7 @@ button {
   width: 100%;
 }
 
-.group-empty:hover,
-.sidebar-add-group:hover {
+.group-empty:hover {
   background: var(--hover);
   color: var(--text-primary);
 }
@@ -2027,20 +2003,6 @@ button {
   }
 }
 
-.port-chip {
-  font-size: 10px;
-  font-variant-numeric: tabular-nums;
-  color: var(--accent);
-  background: var(--accent-soft);
-  padding: 1px 5px;
-  border-radius: 5px;
-  flex-shrink: 0;
-}
-
-.port-chip:hover {
-  background: var(--accent-soft);
-}
-
 /* ---------- Content ---------- */
 
 /* Arc-style: the main content floats as a rounded card, inset from the window
@@ -2211,16 +2173,6 @@ html:not(.platform-win):not(.platform-linux)
 }
 .toolbar-chat-slot:empty {
   display: none;
-}
-.toolbar-images {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.toolbar-images em {
-  font-style: normal;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-secondary);
 }
 
 .workspace-toolbar button {
@@ -5326,12 +5278,6 @@ html:not(.platform-win):not(.platform-linux)
   border-radius: 1.5px;
   background: var(--accent-fg);
 }
-
-.computer-menu-mark {
-  font-size: 11px;
-  color: var(--text-secondary);
-  padding-right: 8px;
-}
 .computer-menu {
   position: relative;
 }
@@ -5685,19 +5631,6 @@ html:not(.platform-win):not(.platform-linux)
   50% {
     opacity: 1;
   }
-}
-.board-row-working {
-  margin-left: 7px;
-  padding: 1px 6px;
-  border-radius: 5px;
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  color: var(--accent);
-  font-size: 9.5px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  vertical-align: 1px;
-  white-space: nowrap;
 }
 @media (prefers-reduced-motion: reduce) {
   .board-row.working .board-row-dot {
@@ -6665,45 +6598,6 @@ html:not(.platform-win):not(.platform-linux)
   background: rgba(0, 0, 0, 0.3);
   display: flex;
   justify-content: flex-end;
-}
-
-.skills-panel {
-  width: 340px;
-  height: 100%;
-  background: var(--bg-panel);
-  border-left: 1px solid rgba(255, 255, 255, 0.1);
-  display: flex;
-  flex-direction: column;
-  animation: slide-in 0.18s ease;
-  box-shadow: -10px 0 40px var(--shadow);
-}
-
-@keyframes slide-in {
-  from {
-    transform: translateX(100%);
-  }
-}
-
-.skills-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 16px 16px 10px;
-  font-weight: 600;
-  font-size: 15px;
-}
-
-.skills-close {
-  border: none;
-  background: none;
-  color: var(--text-secondary);
-  font-size: 20px;
-  line-height: 1;
-  width: 24px;
-}
-
-.skills-close:hover {
-  color: var(--text-primary);
 }
 
 .skills-list {
@@ -8641,9 +8535,6 @@ html:not(.platform-win):not(.platform-linux)
   font-weight: 700;
   color: var(--text-primary);
 }
-.mde-h3 {
-  font-weight: 600;
-}
 .mde-strong {
   font-weight: 700;
 }
@@ -9200,25 +9091,6 @@ html:not(.platform-win):not(.platform-linux)
   border-radius: 10px;
   padding: 12px 14px;
 }
-
-.dash-view {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-.dash-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 6px 24px 12px;
-}
-.dash-head h2 {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-}
 .dash-close {
   border: none;
   background: none;
@@ -9239,52 +9111,6 @@ html:not(.platform-win):not(.platform-linux)
   max-width: 860px;
   width: 100%;
   align-self: center;
-}
-.dash-empty {
-  color: var(--text-tertiary);
-  font-size: 12.5px;
-  padding: 8px 0;
-}
-/* Most of these are a single line; the failure state also carries a button. */
-.dash-empty p {
-  margin: 0 0 8px;
-}
-.dash-stats {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-  gap: 10px;
-  margin-bottom: 22px;
-}
-.dash-stat {
-  background: var(--bg-panel);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.dash-stat-n {
-  font-size: 24px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-.dash-stat-l {
-  font-size: 11px;
-  color: var(--text-secondary);
-}
-.dash-section {
-  margin-bottom: 24px;
-  background: var(--bg-panel);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 14px 16px;
-}
-.dash-section h3 {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-secondary);
-  margin: 0 0 10px;
 }
 .dash-spark {
   display: flex;
@@ -9372,15 +9198,6 @@ html:not(.platform-win):not(.platform-linux)
   z-index: 30;
   box-shadow: 0 4px 14px var(--shadow);
 }
-
-.dash-cols {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 16px;
-}
-.dash-cols .dash-section {
-  margin-bottom: 24px;
-}
 .dash-tok-row {
   display: flex;
   gap: 22px;
@@ -9427,36 +9244,6 @@ html:not(.platform-win):not(.platform-linux)
 .dash-note {
   font-weight: 400;
   color: var(--text-tertiary);
-}
-.dash-section-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 10px;
-}
-.dash-section-head h3 {
-  margin: 0;
-}
-.dash-range {
-  display: flex;
-  gap: 2px;
-  background: var(--hover);
-  border-radius: 7px;
-  padding: 2px;
-}
-.dash-range-btn {
-  border: none;
-  background: none;
-  color: var(--text-secondary);
-  font-size: 11px;
-  font-weight: 600;
-  padding: 3px 9px;
-  border-radius: 5px;
-}
-.dash-range-btn.active {
-  background: var(--bg-panel);
-  color: var(--text-primary);
-  box-shadow: 0 1px 3px var(--shadow);
 }
 
 /* Pinned band above the transcript (tasks panel, dev-server strip). Only pads
@@ -9595,17 +9382,6 @@ html:not(.platform-win):not(.platform-linux)
   width: 44px;
   text-align: right;
   color: var(--text-secondary);
-  font-variant-numeric: tabular-nums;
-}
-.dash-totals {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
-  gap: 8px 16px;
-  font-size: 12.5px;
-  color: var(--text-secondary);
-}
-.dash-totals b {
-  color: var(--text-primary);
   font-variant-numeric: tabular-nums;
 }
 .dash-since {
@@ -10007,8 +9783,7 @@ html:not(.platform-win):not(.platform-linux)
   font-size: 12px;
   color: var(--text-secondary);
 }
-.sim-retry,
-.dash-retry {
+.sim-retry {
   border: 1px solid var(--border);
   background: none;
   color: var(--text-primary);
@@ -10274,26 +10049,6 @@ html:not(.platform-win):not(.platform-linux)
   max-height: 100%;
 }
 
-/* Back out of a folder. Sits with the menu titles, since that is where "where
-   am I" belongs on a desktop. */
-.computer-up {
-  border: none;
-  background: none;
-  color: var(--text-secondary);
-  font-size: 12.5px;
-  padding: 3px 8px;
-  border-radius: 6px;
-  cursor: pointer;
-  max-width: 220px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.computer-up:hover {
-  background: var(--hover);
-  color: var(--text-primary);
-}
-
 /* A picture shows itself. Fitted rather than filled, so a wide screenshot and
    a tall one both sit on the same baseline as the emoji they replace. */
 .computer-file-thumb {
@@ -10352,17 +10107,6 @@ html:not(.platform-win):not(.platform-linux)
 /* Selected, the way a picked icon looks before you open it. */
 .computer-icon.selected {
   background: color-mix(in srgb, var(--accent) 22%, transparent);
-}
-.computer-icon-glyph {
-  width: 34px;
-  height: 34px;
-  display: grid;
-  place-items: center;
-  color: var(--text-secondary);
-}
-.computer-icon-glyph svg {
-  width: 30px;
-  height: 30px;
 }
 .computer-icon-name {
   max-width: 100%;
@@ -10735,9 +10479,6 @@ html:not(.platform-win):not(.platform-linux)
 }
 .section-embedded > * {
   max-width: none;
-}
-.dash-view.embedded {
-  padding-top: 4px;
 }
 .desktop-app-empty {
   padding: 28px 20px;
@@ -11188,16 +10929,10 @@ html:not(.platform-win):not(.platform-linux)
 
 /* Dashboard entry pinned above everything in the sidebar. */
 /* Chats, plain: fills the content area like the Computer host does. */
-.chats-host,
-.chats-view {
+.chats-host {
   flex: 1;
   min-height: 0;
   display: flex;
-}
-.chats-view-empty {
-  align-items: center;
-  justify-content: center;
-  color: var(--text-tertiary);
 }
 .phone-error,
 .settings-label .phone-error {
@@ -11222,31 +10957,6 @@ html:not(.platform-win):not(.platform-linux)
 }
 .sidebar-dash-row:hover {
   background: var(--hover);
-  color: var(--text-primary);
-}
-/* The Chats row with its compose button riding on its right edge. Always
-   visible, not hover-only: it's the quickest way to start any conversation,
-   so it shouldn't need finding. */
-.sidebar-dash-wrap {
-  position: relative;
-}
-.sidebar-dash-new {
-  position: absolute;
-  top: 2px;
-  right: 10px;
-  bottom: 8px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  padding: 0;
-  border: none;
-  border-radius: 6px;
-  background: none;
-  color: var(--text-tertiary);
-}
-.sidebar-dash-new:hover {
-  background: var(--active, var(--hover));
   color: var(--text-primary);
 }
 /* Selected reads the same here as it does on a project row — these take the
@@ -11308,16 +11018,6 @@ html:not(.platform-win):not(.platform-linux)
   100% {
     transform: translateX(250%);
   }
-}
-
-.browser-corner-fill {
-  position: absolute;
-  width: 10px;
-  height: 10px;
-  z-index: 0;
-  pointer-events: none;
-  /* Cross-fade colour changes so a navigation doesn't pop the corners. */
-  transition: background-color 0.18s ease;
 }
 
 /* The last few pixels of a pane that fills a rounded window: DOM, because a
@@ -11564,19 +11264,6 @@ html:not(.platform-win):not(.platform-linux)
 }
 
 /* ---------- Settings ---------- */
-
-.settings-panel {
-  width: 420px;
-  max-width: 90%;
-  margin: auto;
-  align-self: center;
-  background: var(--bg-panel);
-  border-radius: 14px;
-  overflow: hidden;
-  box-shadow: 0 20px 60px var(--shadow);
-  display: flex;
-  flex-direction: column;
-}
 
 .skills-overlay:has(.settings-panel) {
   align-items: center;
@@ -11988,10 +11675,6 @@ html:not(.platform-win):not(.platform-linux)
   gap: 6px;
 }
 
-.settings-body {
-  padding: 8px 16px;
-}
-
 /* A row is a line in a card. Rows that follow one another join into one card —
    the first rounds the top, the last rounds the bottom — and anything else
    between two rows (a label, a block of its own) ends one card and starts the
@@ -12051,17 +11734,6 @@ html:not(.platform-win):not(.platform-linux)
   box-shadow:
     0 0 0 1px var(--border),
     0 1px 2px var(--shadow, rgba(0, 0, 0, 0.08));
-}
-
-.settings-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 12px 16px;
-  border-top: 1px solid var(--border);
-  font-size: 11px;
-  color: var(--text-tertiary);
 }
 
 .settings-update-check {
@@ -12142,79 +11814,6 @@ html:not(.platform-win):not(.platform-linux)
   -webkit-app-region: drag;
   /* A card taller than a small window scrolls rather than losing its ends. */
   overflow-y: auto;
-}
-
-.onboarding-card {
-  margin: auto;
-  width: 560px;
-  max-width: 90%;
-  padding: 40px 36px;
-  text-align: center;
-  -webkit-app-region: no-drag;
-}
-
-/* The tile settles first, then the dot lands — two beats rather than one, so it
-   reads as the mark assembling instead of a panel fading in. */
-.onboarding-logo {
-  margin-bottom: 14px;
-  line-height: 0;
-  animation: logo-in 0.5s cubic-bezier(0.32, 0.72, 0, 1) both;
-}
-
-.onboarding-logo-dot {
-  transform-origin: 48px 48px;
-  animation: logo-dot-in 0.44s cubic-bezier(0.34, 1.4, 0.5, 1) 0.16s both;
-}
-
-@keyframes logo-in {
-  from {
-    opacity: 0;
-    transform: translateY(8px) scale(0.94);
-  }
-}
-
-@keyframes logo-dot-in {
-  from {
-    opacity: 0;
-    transform: scale(0.4);
-  }
-}
-
-/* Respect the system setting: show the finished mark, skip the motion. */
-@media (prefers-reduced-motion: reduce) {
-  .onboarding-logo,
-  .onboarding-logo-dot {
-    animation: none;
-  }
-}
-
-.onboarding-card h1 {
-  font-size: 26px;
-  font-weight: 600;
-  letter-spacing: -0.3px;
-}
-
-.onboarding-sub {
-  color: var(--text-secondary);
-  margin-top: 6px;
-  margin-bottom: 16px;
-}
-
-.onboarding-intro {
-  color: var(--text-secondary);
-  font-size: 13.5px;
-  line-height: 1.55;
-  max-width: 42ch;
-  margin: 0 auto 26px;
-}
-.onboarding-intro a {
-  color: var(--text-primary);
-  white-space: nowrap;
-  text-decoration: none;
-  border-bottom: 1px solid var(--border-strong);
-}
-.onboarding-intro a:hover {
-  border-bottom-color: var(--text-primary);
 }
 
 /* One row per agent, joined into a single card: which one, what plan it runs
@@ -12328,19 +11927,6 @@ html:not(.platform-win):not(.platform-linux)
   justify-content: center;
 }
 
-.onboarding-recheck {
-  border: none;
-  background: var(--hover);
-  color: var(--text-primary);
-  padding: 10px 20px;
-  border-radius: 9px;
-  font-size: 13px;
-}
-
-.onboarding-recheck:hover:not(:disabled) {
-  background: var(--active);
-}
-
 .onboarding-continue {
   border: none;
   background: var(--accent);
@@ -12374,22 +11960,6 @@ html:not(.platform-win):not(.platform-linux)
   display: flex;
   align-items: center;
   justify-content: center;
-}
-
-.empty-state-inner {
-  text-align: center;
-  max-width: 320px;
-}
-
-.empty-state-inner h1 {
-  font-size: 22px;
-  font-weight: 600;
-  margin-bottom: 8px;
-}
-
-.empty-state-inner p {
-  color: var(--text-secondary);
-  line-height: 1.5;
 }
 
 /* The filename chip when a local document (PDF/image) is open in the pane. Caps
@@ -12475,12 +12045,6 @@ html:not(.platform-win):not(.platform-linux)
      a resizable Computer window. Narrow-width rules key off @container below. */
   container-type: inline-size;
 }
-.cal-main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
 .cal-head {
   display: flex;
   align-items: center;
@@ -12509,12 +12073,6 @@ html:not(.platform-win):not(.platform-linux)
 .cal-nav button:hover {
   background: var(--hover);
   color: var(--text-primary);
-}
-.cal-month {
-  font-size: 16px;
-  font-weight: 650;
-  min-width: 160px;
-  text-align: center;
 }
 .cal-head-actions {
   display: flex;
@@ -12663,79 +12221,6 @@ html:not(.platform-win):not(.platform-linux)
   height: 6px;
   border-radius: 999px;
   flex-shrink: 0;
-}
-
-/* Right rail: the selected day's agenda. */
-.cal-side {
-  width: 220px;
-  flex-shrink: 0;
-  border-left: 1px solid var(--border);
-  display: flex;
-  flex-direction: column;
-}
-.cal-side-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 14px 14px 8px;
-}
-.cal-side-add {
-  border: none;
-  background: none;
-  color: var(--text-secondary);
-  font-size: 18px;
-  line-height: 1;
-  padding: 0 6px;
-  border-radius: 6px;
-  cursor: pointer;
-}
-.cal-side-add:hover {
-  background: var(--hover);
-  color: var(--text-primary);
-}
-.cal-side-empty {
-  padding: 8px 14px;
-  color: var(--text-tertiary);
-  font-size: 12px;
-}
-.cal-agenda {
-  overflow-y: auto;
-  padding: 0 8px 12px;
-}
-.cal-agenda-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  border: none;
-  background: none;
-  color: var(--text-primary);
-  font: inherit;
-  text-align: left;
-  padding: 6px 6px;
-  border-radius: 7px;
-  cursor: pointer;
-}
-.cal-agenda-row:hover {
-  background: var(--hover);
-}
-.cal-agenda-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-.cal-agenda-time {
-  font-size: 11px;
-  color: var(--text-tertiary);
-  font-variant-numeric: tabular-nums;
-  flex-shrink: 0;
-  width: 82px;
-}
-.cal-agenda-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* Event editor modal. */
@@ -14035,18 +13520,6 @@ html:not(.platform-win):not(.platform-linux)
   color: var(--text-primary);
 }
 
-/* Chats as a drop target: dragging a conversation here takes it out of its
-   project. Only lit while a conversation is actually in hand — a row that
-   highlights for a project being reordered is a promise it can't keep. */
-.sidebar-dash-wrap.droppable .sidebar-dash-row {
-  box-shadow: inset 0 0 0 1px var(--border-strong);
-}
-.sidebar-dash-wrap.over .sidebar-dash-row {
-  background: var(--accent-soft);
-  box-shadow: inset 0 0 0 1.5px var(--accent);
-  color: var(--text-primary);
-}
-
 /* Projects that belong to no group: no header, just the rows — and a drop
    target, so dragging one out of a group is the same gesture as dragging it
    into another. */
@@ -14164,9 +13637,6 @@ html:not(.platform-win):not(.platform-linux)
   gap: 8px;
   padding: 8px 10px;
   border-bottom: 1px solid var(--border);
-}
-.external-pane-badge {
-  flex: 0 0 auto;
 }
 .external-pane-url {
   flex: 1;
@@ -14573,14 +14043,6 @@ html:not(.platform-win):not(.platform-linux)
   border-radius: 12px;
   background: var(--bg-panel);
 }
-.settings-accounts-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 26px;
-  font-size: 13px;
-  color: var(--text-primary);
-}
 .settings-accounts-list {
   list-style: none;
   margin: 10px 0 0;
@@ -14616,9 +14078,6 @@ html:not(.platform-win):not(.platform-linux)
   color: var(--danger, #d64545);
   background: color-mix(in srgb, var(--danger, #d64545) 14%, transparent);
 }
-.settings-account-top .settings-account-remove {
-  margin-left: auto;
-}
 .settings-account-name {
   flex: 1 1 auto;
   min-width: 0;
@@ -14628,23 +14087,6 @@ html:not(.platform-win):not(.platform-linux)
   font-size: 13px;
   font-weight: 500;
   color: var(--text-primary);
-}
-.settings-account-state {
-  font-size: 11px;
-  color: var(--text-tertiary);
-}
-.settings-account.limited .settings-account-state {
-  color: var(--warning, #c98a1b);
-}
-.settings-account-remove {
-  border: none;
-  background: none;
-  color: var(--text-tertiary);
-  font-size: 11px;
-  cursor: pointer;
-}
-.settings-account-remove:hover {
-  color: var(--danger, #d64545);
 }
 .settings-accounts-add {
   margin-top: 8px;
@@ -14679,14 +14121,6 @@ html:not(.platform-win):not(.platform-linux)
 .easy-limit .easy-guard-shield {
   filter: none;
 }
-
-.settings-account-who {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
 .settings-account-detail {
   font-size: 11px;
   color: var(--text-tertiary);
@@ -14694,13 +14128,9 @@ html:not(.platform-win):not(.platform-linux)
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.settings-account.needs-auth .settings-account-state,
 .settings-account.needs-auth .settings-account-detail {
   color: var(--danger, #d64545);
   white-space: normal;
-}
-.settings-accounts-foot {
-  padding: 2px 0 18px;
 }
 /* How much of each allowance is used: one row per window, in a grid whose
    columns line up across every account in the card. */
@@ -14934,45 +14364,6 @@ html:not(.platform-win):not(.platform-linux)
 }
 .repo-tree-list .routine-tree-row::before {
   display: none;
-}
-
-/* While the first launch checks for Claude and Codex. */
-.onboarding-waiting {
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 18px;
-  color: var(--text-tertiary);
-  font-size: 13px;
-}
-.onboarding-waiting-mark {
-  width: 56px;
-  height: 56px;
-  border-radius: 14px;
-  background: linear-gradient(180deg, #34353b 0%, #1d1e22 45%, #131417 100%);
-  display: grid;
-  place-items: center;
-  animation: onboarding-breathe 1.6s ease-in-out infinite;
-}
-.onboarding-waiting-mark span {
-  width: 19px;
-  height: 19px;
-  border-radius: 5px;
-  background: linear-gradient(180deg, #fbfbfc 0%, #e6e6ea 100%);
-}
-@keyframes onboarding-breathe {
-  0%,
-  100% {
-    transform: scale(1);
-  }
-  50% {
-    transform: scale(1.06);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .onboarding-waiting-mark {
-    animation: none;
-  }
 }
 
 /* The sidebar takes the keyboard for ↑/↓ between sessions; no focus ring. */
@@ -15795,14 +15186,6 @@ html:not(.platform-win):not(.platform-linux)
   background: var(--split-focus);
 }
 /* Holding ⌘: the numbers grow so ⌘1–4 can be read off the screen. */
-
-.tile-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  margin-left: 2px;
-  flex-shrink: 0;
-}
 /* The header follows the window's width, not the screen's. What it never
    loses: the number, the project's icon and the chat's name. */
 .tile-project-icon {
@@ -16230,8 +15613,7 @@ html:not(.platform-win):not(.platform-linux)
 }
 /* A browser shown as a mini: the page alone, fitted from desktop width. */
 .chat-browser-tabs.mini .cbt-strip,
-.browser-pane.mini .browser-toolbar,
-.browser-pane.mini .browser-snip-dock {
+.browser-pane.mini .browser-toolbar {
   display: none;
 }
 
@@ -18519,50 +17901,10 @@ button.easy-run-agent {
   flex-direction: column;
   gap: 3px;
 }
-.cd-top {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-.cd-ticket {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--text-secondary);
-  font-variant-numeric: tabular-nums;
-}
 .cd-title {
   font-size: 13px;
   font-weight: 600;
   color: var(--text-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.cd-state {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11.5px;
-  color: var(--text-secondary);
-  white-space: nowrap;
-}
-.cd-state i {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #8b8f99;
-}
-.cd-state.working i {
-  background: #5b8def;
-}
-.cd-state.needs-you i {
-  background: #e0912f;
-}
-.cd-sub {
-  font-size: 11.5px;
-  color: var(--text-tertiary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -18591,15 +17933,6 @@ button.easy-run-agent {
 .cd-row.here {
   background: var(--hover);
 }
-.cd-peek-btn {
-  all: unset;
-  cursor: pointer;
-  width: 14px;
-  font-size: 10px;
-  line-height: 18px;
-  color: var(--text-tertiary);
-  text-align: center;
-}
 .cd-peek {
   margin: 6px 0 2px;
   max-height: 220px;
@@ -18615,36 +17948,6 @@ button.easy-run-agent {
   border-radius: 8px;
   padding: 8px 10px;
   cursor: text;
-}
-.cd-ask {
-  margin-top: 4px;
-  padding: 7px 9px;
-  border-radius: 8px;
-  background: rgba(224, 145, 47, 0.12);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  cursor: default;
-}
-.cd-ask-text {
-  font-size: 11.5px;
-  color: var(--text-secondary);
-  white-space: pre-wrap;
-  max-height: 64px;
-  overflow: hidden;
-}
-.cd-ask-btns {
-  display: flex;
-  gap: 12px;
-  font-size: 12px;
-  font-weight: 600;
-}
-.cd-ask-btns [role='button'] {
-  cursor: pointer;
-  color: var(--text-primary);
-}
-.cd-ask-btns [role='button']:hover {
-  text-decoration: underline;
 }
 
 /* Main's connectors: a trunk down the left of the sessions and a curved branch into each. */
@@ -18711,52 +18014,6 @@ button.easy-run-agent {
   position: relative;
 }
 
-/* Inside Main: sessions waiting on you (components/ConductorEscalations.tsx). */
-.cd-escalations {
-  margin: 8px 12px 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.cd-esc {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 10px;
-  border-radius: 10px;
-  background: rgba(224, 145, 47, 0.13);
-  border: 1px solid rgba(224, 145, 47, 0.35);
-  font-size: 12.5px;
-}
-.cd-esc-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  color: var(--text-primary);
-}
-.cd-esc-btns {
-  display: flex;
-  gap: 8px;
-  flex: none;
-}
-.cd-esc-btns button {
-  font: inherit;
-  font-weight: 600;
-  padding: 3px 12px;
-  border-radius: 999px;
-  border: 1px solid var(--border-strong);
-  background: var(--accent);
-  color: var(--accent-fg);
-  cursor: pointer;
-}
-.cd-esc-btns button:last-child {
-  background: transparent;
-  color: var(--text-primary);
-}
 .cd-row:not(.last)::after {
   bottom: -1px;
 }
@@ -18909,118 +18166,12 @@ button.easy-run-agent {
   font-size: 12px;
   font-weight: 600;
 }
-.cd-filters {
-  display: inline-flex;
-  gap: 2px;
-}
-.cd-filters button {
-  border: 0;
-  background: transparent;
-  color: var(--text-tertiary);
-  padding: 3px 8px;
-  border-radius: 7px;
-  font-size: 12px;
-}
-.cd-filters button.on {
-  background: var(--bg-hover, rgba(127, 127, 127, 0.18));
-  color: var(--text-primary);
-}
 .cd-connect-pop {
   margin: 0 0 10px;
   padding: 8px;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--bg-panel);
-}
-.cd-cards {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding-left: 84px;
-}
-/* The trunk from Main, and a curve into each card. */
-.cd-cards::before {
-  display: none;
-  content: '';
-  position: absolute;
-  left: 3px;
-  top: 14px;
-  bottom: 34px;
-  width: 1px;
-  background: var(--border);
-}
-.cd-card {
-  position: relative;
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  background: var(--bg-panel);
-  transition: border-color 0.12s;
-}
-.cd-card::before {
-  display: none;
-  content: '';
-  position: absolute;
-  left: -13px;
-  top: 20px;
-  width: 13px;
-  height: 10px;
-  border-left: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
-  border-bottom-left-radius: 9px;
-  transform: translateY(-10px);
-}
-.cd-card:hover {
-  border-color: var(--text-tertiary);
-}
-.cd-card.here {
-  border-color: var(--text-secondary);
-}
-.cd-card.needs-you {
-  border-color: rgba(240, 180, 41, 0.55);
-}
-.cd-card-open {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  width: 100%;
-  padding: 12px 14px 10px;
-  border: 0;
-  background: transparent;
-  color: var(--text-primary);
-  text-align: left;
-  font: inherit;
-  cursor: pointer;
-}
-.cd-card .cd-top {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.cd-card .cd-title {
-  flex: 1;
-  min-width: 0;
-  font-size: 14px;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.cd-summary {
-  font-size: 12.5px;
-  line-height: 1.4;
-  color: var(--text-secondary);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.cd-foot {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 11.5px;
-  color: var(--text-tertiary);
 }
 .cd-branch {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -19033,24 +18184,6 @@ button.easy-run-agent {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.cd-when {
-  margin-left: auto;
-}
-.cd-card .cd-actions {
-  position: absolute;
-  right: 10px;
-  bottom: 7px;
-  display: flex;
-  gap: 4px;
-  padding-left: 12px;
-  background: var(--bg-panel);
-  opacity: 0;
-  transition: opacity 0.12s;
-}
-.cd-card:hover .cd-actions,
-.cd-card:focus-within .cd-actions {
-  opacity: 1;
 }
 
 /* Sidebar: the Conductors you have started (rows share .sidebar-item). */
@@ -19071,65 +18204,6 @@ button.easy-run-agent {
 .sidebar-conductor-count.busy {
   color: #3ecf8e;
 }
-
-/* Main spawning a session: the node at the top of the trunk pulses, a spark runs down to where
-   the new card will sit, the branch lights up, and the card unfolds out of the trunk. */
-.cd-mainnode {
-  position: absolute;
-  left: -1px;
-  top: 6px;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--text-tertiary);
-}
-.cd-cards.spawning .cd-mainnode {
-  background: #3ecf8e;
-  animation: cd-node 0.9s ease-out 2;
-}
-@keyframes cd-node {
-  0% {
-    box-shadow: 0 0 0 0 rgba(62, 207, 142, 0.7);
-  }
-  100% {
-    box-shadow: 0 0 0 12px rgba(62, 207, 142, 0);
-  }
-}
-.cd-spark {
-  position: absolute;
-  left: 0;
-  top: 10px;
-  width: 7px;
-  height: 7px;
-  margin-left: -3px;
-  border-radius: 50%;
-  background: #3ecf8e;
-  box-shadow:
-    0 0 10px 3px rgba(62, 207, 142, 0.75),
-    0 -14px 12px -2px rgba(62, 207, 142, 0.35);
-  opacity: 0;
-  animation: cd-spark 0.85s cubic-bezier(0.4, 0, 0.2, 1) 0.15s forwards;
-  pointer-events: none;
-}
-@keyframes cd-spark {
-  0% {
-    transform: translateY(0);
-    opacity: 0;
-  }
-  15% {
-    opacity: 1;
-  }
-  85% {
-    opacity: 1;
-  }
-  100% {
-    transform: translateY(calc(var(--to) - 10px));
-    opacity: 0;
-  }
-}
-.cd-card.fresh {
-  animation: cd-spawn 0.75s cubic-bezier(0.2, 0.8, 0.2, 1) 0.55s both;
-}
 @keyframes cd-spawn {
   0% {
     opacity: 0;
@@ -19148,24 +18222,11 @@ button.easy-run-agent {
     box-shadow: 0 0 0 0 rgba(62, 207, 142, 0);
   }
 }
-.cd-card.fresh::before {
-  animation: cd-branch 1.4s ease-out 0.4s both;
-}
 @keyframes cd-branch {
   0%,
   60% {
     border-color: #3ecf8e;
     filter: drop-shadow(0 0 3px rgba(62, 207, 142, 0.8));
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .cd-spark {
-    display: none;
-  }
-  .cd-card.fresh,
-  .cd-card.fresh::before,
-  .cd-cards.spawning .cd-mainnode {
-    animation: none;
   }
 }
 
@@ -19186,70 +18247,6 @@ button.easy-run-agent {
   padding: 18px 22px;
   height: 100%;
   overflow-y: auto;
-}
-.cd-here {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-.cd-here i {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #3ecf8e;
-}
-
-/* Curved wires from Main's edge to each session card (the mockup's connectors). */
-.cd-wires {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 86px;
-  height: 100%;
-  overflow: visible;
-  pointer-events: none;
-}
-.cd-wire {
-  fill: none;
-  stroke: var(--border);
-  stroke-width: 1.4;
-  transition:
-    stroke 0.15s,
-    stroke-width 0.15s;
-}
-.cd-wire.working {
-  stroke: rgba(62, 207, 142, 0.7);
-}
-.cd-wire.needs-you {
-  stroke: #f0b429;
-  stroke-dasharray: 4 3;
-}
-.cd-wire.hot {
-  stroke: var(--text-secondary);
-  stroke-width: 2;
-}
-.cd-wire.fresh {
-  stroke: #3ecf8e;
-  stroke-width: 2;
-  stroke-dasharray: 60;
-  stroke-dashoffset: 60;
-  animation: cd-wire-draw 0.7s ease-out 0.1s forwards;
-}
-@keyframes cd-wire-draw {
-  to {
-    stroke-dashoffset: 0;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .cd-wire.fresh {
-    animation: none;
-    stroke-dashoffset: 0;
-  }
 }
 
 /* Main's routing receipts (✦ New session · Fix the header). */
@@ -19644,22 +18641,10 @@ button.easy-run-agent {
     opacity: 0.35;
   }
 }
-.cd-card.picked {
-  border-color: #f08a24;
-  box-shadow: 0 0 0 1px #f08a24;
-}
-.cd-wire.picked {
-  stroke: #f08a24;
-  stroke-width: 2;
-  stroke-dasharray: 4 3;
-}
 .cd-branch {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-}
-.cd-card .cd-summary {
-  -webkit-line-clamp: 1;
 }
 .cd-list .cd-listhead .cd-h2 {
   margin-right: auto;
@@ -19754,19 +18739,9 @@ button.easy-run-agent {
   font-size: 11px;
   text-align: center;
 }
-.cd-esc-key {
-  font-size: 11px;
-  padding: 1px 6px;
-  border-radius: 5px;
-  background: var(--bg-hover, rgba(127, 127, 127, 0.16));
-}
 /* Cards white on a quieter column, as the mockup has them. */
 .split-main.conductor .split-side.desk .desk-card {
   background: var(--bg-panel);
-}
-.split-main.conductor .cd-card {
-  background: var(--bg-content);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
 }
 
 /* The Auto / loop chip sits inside the person's bubble: in the bubble's own colour, never dark on dark. */
@@ -19904,13 +18879,6 @@ button.easy-run-agent {
 }
 .split-main.conductor .cd-hint {
   margin: 8px 12px 8px 22px;
-}
-.split-main.conductor .cd-mainnode {
-  left: -6px;
-  width: 11px;
-  height: 11px;
-  background: var(--text-secondary);
-  box-shadow: 0 0 0 4px rgba(127, 127, 127, 0.18);
 }
 
 /* The session inspector (components/SessionInspector.tsx): header buttons, title, transcript, box. */
@@ -20085,56 +19053,6 @@ button.easy-run-agent {
     rgba(127, 127, 127, 0.4) calc(100% - 36px),
     transparent
   );
-}
-.cd-grp {
-  position: relative;
-  margin-bottom: 6px;
-}
-.cd-grp-head {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 22px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.6px;
-  cursor: default;
-}
-.cd-grp-head em {
-  font-style: normal;
-  font-weight: 500;
-  color: var(--text-tertiary);
-}
-.cd-grp-head svg {
-  color: var(--text-tertiary);
-}
-.cd-grp-dot {
-  position: absolute;
-  left: -19px;
-  top: 50%;
-  width: 7px;
-  height: 7px;
-  margin-top: -3.5px;
-  border-radius: 50%;
-  background: var(--bg-panel, #fff);
-  border: 1.5px solid var(--text-tertiary);
-  box-sizing: border-box;
-}
-.cd-grp.needs-you .cd-grp-dot {
-  border-color: #e0912f;
-}
-.cd-grp.working .cd-grp-dot {
-  border-color: #5b8def;
-}
-.cd-grp.done .cd-grp-dot {
-  border-color: #3ecf8e;
 }
 
 .cr {
@@ -20403,7 +19321,6 @@ button.easy-run-agent {
   margin: 0;
   line-height: 1.5;
 }
-.cr-agents,
 .cr-files {
   margin: 0;
   padding-left: 16px;
@@ -20412,10 +19329,6 @@ button.easy-run-agent {
 .cr-files {
   font-family: var(--mono, ui-monospace, Menlo, monospace);
   font-size: 11px;
-}
-.cr-msgs {
-  font-size: 11px;
-  color: var(--text-tertiary);
 }
 
 /* Row actions: quiet icon buttons, right-aligned on row 1. Shown for the card the pointer rests on
@@ -20529,38 +19442,6 @@ button.easy-run-agent {
   border-radius: 10px;
   background: rgba(224, 145, 47, 0.1);
 }
-.cr-ask-line {
-  flex: 1 1 100%;
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--text-primary);
-}
-.cr-ask-toggle {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: 11.5px;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-  cursor: default;
-}
-.cr-ask-cmd {
-  flex: 1 1 100%;
-  max-height: 140px;
-  margin: 0;
-  padding: 7px 9px;
-  overflow: auto;
-  border-radius: 7px;
-  background: var(--bg-panel);
-  border: 1px solid var(--border);
-  font-family: var(--mono, ui-monospace, Menlo, monospace);
-  font-size: 11px;
-  line-height: 1.45;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
 .cr-ask-btns {
   display: flex;
   gap: 6px;
@@ -20657,13 +19538,6 @@ button.easy-run-agent {
 }
 .cr-top .cr-icon {
   align-self: center;
-}
-
-/* An agent's number, as the Conductor says it (#106): small and quiet. */
-.cd-num {
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-tertiary);
 }
 
 /* Pictures an agent sent: a thumbnail strip under its row's line (Conductor). */
@@ -21425,17 +20299,6 @@ body.cd-resizing * {
   display: flex;
   gap: 8px;
 }
-.kbd-line {
-  display: flex;
-  justify-content: space-between;
-  padding: 6px 2px;
-  font-size: 12.5px;
-  color: var(--text-secondary);
-}
-.kbd-line kbd {
-  font: inherit;
-  color: var(--text-primary);
-}
 
 /* ── Agent questions: an ```ask block shown in the agent inspector and on an agent's card ── */
 .cr-question {
@@ -21985,7 +20848,6 @@ body.cd-resizing * {
 }
 .cc-card button.cc-link,
 .cc-preview button.cc-link,
-.cc-line button.cc-link,
 .cc-closed-tools button.cc-link {
   font: inherit;
   font-size: 12px;
@@ -21997,9 +20859,7 @@ body.cd-resizing * {
 }
 .cc-card button.cc-link:hover,
 .cc-preview button.cc-link:hover,
-.cc-line button.cc-link:hover,
-.cc-closed-tools button.cc-link:hover,
-.cc-folders button.cc-link:hover {
+.cc-closed-tools button.cc-link:hover {
   color: var(--text-primary);
 }
 .cc-change {
@@ -22041,46 +20901,6 @@ body.cd-resizing * {
 }
 .cc-closed-tools button.cc-link {
   padding: 4px 0;
-}
-.cc-line {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin: 8px 12px 0;
-  padding: 6px 10px;
-  border-radius: 10px;
-  font-size: 12px;
-  color: var(--text-secondary);
-  border: 1px solid var(--border);
-}
-.cc-folders {
-  margin: 4px 0 8px;
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-.cc-folders.compact {
-  padding: 0 2px;
-}
-.cc-folders-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.cc-folders-row b {
-  color: var(--text-primary);
-  font-weight: 600;
-  margin-right: 4px;
-}
-.cc-folders button.cc-link {
-  font: inherit;
-  font-size: 12px;
-  border: none;
-  background: transparent;
-  padding: 2px 4px;
-  color: var(--text-tertiary);
-  cursor: pointer;
 }
 
 /* ===== Lightbox gallery: side arrows, "3 / 12" and the file name (components/ChatImages.tsx Lightbox) ===== */
@@ -22798,48 +21618,6 @@ button.pane-source.switchable:hover {
   background: var(--hover);
 }
 
-/* The sidebar before anything exists: one action, one quiet alternative. Gone the moment a
-   project, tab, group or chat exists (see useNothingYet). */
-.sidebar-welcome {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 6px;
-  margin: 14px 8px 0;
-}
-.sidebar-welcome-primary {
-  padding: 7px 12px;
-  border: none;
-  border-radius: 9px;
-  background: var(--accent);
-  color: var(--accent-fg);
-  font-size: 13px;
-  font-weight: 500;
-}
-.sidebar-welcome-primary:hover {
-  opacity: 0.9;
-}
-.sidebar-welcome-hint {
-  margin: 0;
-  padding: 0 4px;
-  font-size: 11.5px;
-  line-height: 1.4;
-  color: var(--text-tertiary);
-  text-align: center;
-}
-.sidebar-welcome-link {
-  padding: 4px 6px;
-  border: none;
-  border-radius: 7px;
-  background: none;
-  color: var(--text-secondary);
-  font-size: 12px;
-}
-.sidebar-welcome-link:hover {
-  background: var(--hover);
-  color: var(--text-primary);
-}
-
 /* Cloud command-line tools (AWS, Google Cloud, Azure), under Mail in Connections. */
 .cloud-connections {
   margin-top: 14px;
@@ -22997,28 +21775,6 @@ html.platform-win .app.sidebar-collapsed .content-titlebar {
   color: var(--text-primary);
   font-size: 15px;
   margin-bottom: 6px;
-}
-/* Someone with chats but no project yet (see `light` in Sidebar): secondary icons show on hover,
-   and Projects is one quiet line. Never applies once a project, tab or group exists. */
-.sidebar-chats-head.light .group-add.on-hover,
-.sidebar-light-projects .group-add.on-hover {
-  opacity: 0;
-  transition: opacity 120ms ease;
-}
-.sidebar-chats-head.light:hover .group-add.on-hover,
-.sidebar-chats-head.light:focus-within .group-add.on-hover,
-.sidebar-light-projects:hover .group-add.on-hover,
-.sidebar-light-projects:focus-within .group-add.on-hover {
-  opacity: 1;
-}
-.sidebar-light-projects {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding-right: 10px;
-}
-.sidebar-light-projects .sidebar-flat-add {
-  flex: 1;
 }
 
 /* An agent card in hand over the Conductor (lib/agent-chips): the message box is where it lands.

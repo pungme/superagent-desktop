@@ -64,37 +64,6 @@
   color: var(--ap-done);
 }
 
-/* Around a 28px fleet chip: 3px outside it, same rounded square. */
-.ap-ring {
-  position: absolute;
-  inset: -3px;
-  width: calc(100% + 6px);
-  height: calc(100% + 6px);
-  pointer-events: none;
-  overflow: visible;
-}
-.ap-ring rect {
-  fill: none;
-  stroke-width: 2;
-}
-.ap-ring-bg {
-  stroke: var(--ap-track);
-}
-.ap-ring-fg {
-  stroke: var(--ap-sure);
-  stroke-linecap: round;
-  transition: stroke-dasharray 0.6s cubic-bezier(0.2, 0.7, 0.2, 1);
-}
-.ap-ring.approx .ap-ring-fg {
-  stroke: color-mix(in srgb, var(--ap-sure) 55%, transparent);
-}
-.ap-ring.ask .ap-ring-fg {
-  stroke: var(--ap-ask);
-}
-.ap-ring.done .ap-ring-fg {
-  stroke: var(--ap-done);
-}
-
 /* The opened agent's header: the bar sits on its bottom edge like a card's. */
 .oa-card .ap-edge::before,
 .oa-card .ap-fill {
@@ -102,8 +71,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ap-fill,
-  .ap-ring-fg {
+  .ap-fill {
     transition: none;
   }
 }
