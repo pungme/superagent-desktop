@@ -124,6 +124,7 @@ import {
   setKeepRunNote,
   setKeepUntilDone
 } from './conductor-store'
+import { heldIsStale } from './held-orders'
 import {
   closeSession,
   conductorOfMain,
@@ -4564,8 +4565,8 @@ export function restoreHeldSpawns(): number {
     for (const [k, v] of kvByPrefix(HELD_KEY)) {
       const chatId = k.slice(HELD_KEY.length)
       const info = conductorOfWorker(getDb(), chatId)
-      const held = JSON.parse(v) as { since?: number }
-      if (!info) {
+      const held = JSON.parse(v) as { since?: number; task?: string }
+      if (!info || heldIsStale(getDb(), chatId, held)) {
         kvDel(k)
         continue
       }
