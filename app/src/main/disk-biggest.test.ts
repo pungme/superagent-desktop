@@ -98,10 +98,18 @@ describe('the probes of the 2026-12-24 review', () => {
   }
   beforeEach(() => void (h.projects = [{ name: 'proj', path: join(home, 'proj') }]))
 
-  it('clears a quiet build folder in a finished agent’s copy (so the refusals below mean something)', async () => {
-    const dir = build('.worktrees', 'wt-1', '.build')
-    expect(await clear(dir)).toHaveProperty('freed')
-    expect(existsSync(join(dir, 'f'))).toBe(false)
+  it('never clears a build folder by itself, for a hand-written file may be in it; the person’s click does', async () => {
+    for (const at of [['.superagent', 'page', 'target'], ['.worktrees', 'wt-1', '.build']]) {
+      const dir = build(...at)
+      writeFileSync(join(dir, 'notes.md'), 'by hand')
+      const then = (Date.now() - 3 * DAY) / 1000
+      for (const p of [join(dir, 'notes.md'), dir]) utimesSync(p, then, then)
+      expect(await clear(dir)).toEqual({ refused: 'only the person may decide this one' })
+      expect(existsSync(join(dir, 'notes.md'))).toBe(true)
+      // So the refusals below mean something.
+      expect((await deleteBigCache(list(dir, join(home, 'proj')))).ok).toBe(true)
+      expect(existsSync(join(dir, 'f'))).toBe(false)
+    }
   })
   it('keeps a tagged .superagent with a report in it, and a tagged folder with an ordinary name', async () => {
     await kept(build('.superagent'))

@@ -119,10 +119,10 @@ describe('deleting one, on the person’s click', () => {
 
 describe('what the clean-up agent may clear without asking', () => {
   const DAY = 24 * 3_600_000
-  const may = (path: string, root: string, ago = 2 * DAY): boolean => provable({ path, root, touchedAt: NOW - ago }, home, NOW)
+  const may = (path: string, ago = 2 * DAY): boolean => provable({ path, touchedAt: NOW - ago }, home, NOW)
   it('a package manager’s downloads, unused for a day', () => {
-    expect(may(folder('.npm', '_cacache'), join(home, '.npm'))).toBe(true)
-    expect(may(folder('.npm', '_cacache'), join(home, '.npm'), DAY / 2)).toBe(false)
+    expect(may(folder('.npm', '_cacache'))).toBe(true)
+    expect(may(folder('.npm', '_cacache'), DAY / 2)).toBe(false)
   })
   it('a tag alone proves nothing: never .superagent, .worktrees or a copy’s root, for the agent or the person', async () => {
     const root = join(home, 'proj')
@@ -130,7 +130,7 @@ describe('what the clean-up agent may clear without asking', () => {
     for (const rel of no) {
       const dir = folder('proj', ...rel)
       writeFileSync(join(dir, 'CACHEDIR.TAG'), TAG)
-      expect(may(dir, root), rel.join('/')).toBe(false)
+      expect(may(dir), rel.join('/')).toBe(false)
       expect(cacheRefusal({ path: dir, root }, home, LSOF, QUIET, [])?.why, rel.join('/')).toBe('not-a-cache')
     }
     expect(await taggedIn(root)).toEqual([])
@@ -138,18 +138,15 @@ describe('what the clean-up agent may clear without asking', () => {
   it('never another app’s cache, not even a marked one, nor a tool’s browsers', () => {
     const app = folder('Library', 'Caches', 'Supercut', 'motion')
     writeFileSync(join(app, 'CACHEDIR.TAG'), TAG)
-    expect(may(app, lib)).toBe(false)
-    expect(may(folder('Library', 'Caches', 'ms-playwright'), lib)).toBe(false)
+    expect(may(app)).toBe(false)
+    expect(may(folder('Library', 'Caches', 'ms-playwright'))).toBe(false)
   })
-  it('in a project only a marked folder where only agents work', () => {
-    const root = join(home, 'proj')
-    const theirs = folder('proj', '.worktrees', 'wt-1', '.build')
-    expect(may(theirs, root)).toBe(false)
-    writeFileSync(join(theirs, 'CACHEDIR.TAG'), TAG)
-    expect(may(theirs, root)).toBe(true)
-    const own = folder('proj', '.build')
-    writeFileSync(join(own, 'CACHEDIR.TAG'), TAG)
-    expect(may(own, root)).toBe(false)
+  it('never a build folder in a project, marked or not, wherever it is', () => {
+    for (const rel of [['.superagent', 'page', 'target'], ['.worktrees', 'wt-1', '.build'], ['.build']]) {
+      const dir = folder('proj', ...rel)
+      writeFileSync(join(dir, 'CACHEDIR.TAG'), TAG)
+      expect(may(dir), rel.join('/')).toBe(false)
+    }
   })
 })
 

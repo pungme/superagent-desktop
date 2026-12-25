@@ -23,7 +23,7 @@ import {
 import { accountEnv, listAccounts, markLimited } from './accounts'
 import { agentBus } from './agent'
 import { looseProcesses, memoryShort, stopLoose } from './agent-reclaim'
-import { provable } from './big-caches'
+import { cacheRoots, provable } from './big-caches'
 import { runClaudeRoutine } from './claude/routine'
 import { createCleanupRun, type CleanupResult, type CleanupRun } from './cleanup-agent-core'
 import { CLEANUP_MODE_KEY, cleanupMode } from './cleanup-mode'
@@ -100,7 +100,10 @@ export async function cleanupThings(): Promise<CleanupThing[]> {
       bytes: c.bytes,
       kind: 'cache',
       title: c.title,
-      detail: `a cache of ${c.app}, ${days(c.touchedAt)}`,
+      // In a project it is a build folder: say that a file put there by hand goes too.
+      detail: cacheRoots(home).includes(c.root)
+        ? `a cache of ${c.app}, ${days(c.touchedAt)}`
+        : `a build folder of ${c.app}, ${days(c.touchedAt)}; anything saved in it by hand goes too`,
       may: provable(c, home, now) ? 'clear' : 'ask'
     }))
   for (const s of await oldSupport(now))

@@ -56,7 +56,7 @@ const GB = 1024 ** 3
 const cache = (id: string, provable: boolean) => ({
   id, path: process.cwd(), root: '/x', app: id, title: id, bytes: 9 * GB, touchedAt: 0, tagged: false, provable
 })
-vi.mock('./big-caches', () => ({ provable: (c: { provable: boolean }) => c.provable }))
+vi.mock('./big-caches', () => ({ cacheRoots: () => ['/x'], provable: (c: { provable: boolean }) => c.provable }))
 const settle = (): Promise<void> => vi.waitFor(() => expect(cleanupView().running).toBe(false))
 
 beforeEach(() => {

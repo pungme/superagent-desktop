@@ -215,7 +215,9 @@ export async function measureBiggest(now = Date.now()): Promise<Biggest | null> 
       id: c.id,
       kind: 'cache',
       title: c.title,
-      detail: `cache · last changed ${ago(now - c.touchedAt)}`,
+      detail: cacheRoots(home).includes(c.root)
+        ? `cache · last changed ${ago(now - c.touchedAt)}`
+        : `build folder, with anything saved in it by hand · last changed ${ago(now - c.touchedAt)}`,
       bytes: c.bytes,
       canDelete: true,
       path: c.path
@@ -267,7 +269,6 @@ export async function clearProvable(id: string): Promise<{ freed: number } | { r
   if (!home || !known || !c) return { refused: 'no longer on the list' }
   if (!provable({ ...c, touchedAt: recentTouch(c.path, 3, 4000) }, home, Date.now()))
     return { refused: 'only the person may decide this one' }
-  if (!cacheRoots(home).includes(c.root) && (await tracked(c.path))) return { refused: 'git keeps files in it' }
   const inside = await lookInside(c.path, PROVABLE_IDLE_MS / 60_000)
   const refused = cacheRefusal(c, home, await openFiles(), inside, heldNow())
   if (refused) return { refused: refusalText(refused, c.title) }
