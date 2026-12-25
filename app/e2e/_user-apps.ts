@@ -30,10 +30,12 @@ process.stdin.on('data', (c) => {
     if (m.type !== 'user') continue
     const text = [].concat(m.message.content).map((p) => p.text || p).join('')
     fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ text, cwd: process.cwd() }) + '\\n')
-    const page = (/page:([a-z0-9]+)/.exec(text) || [])[1]
+    // FAKE_MAP: [[words, page, answer], …] for a run whose words are looked at.
+    const known = JSON.parse(process.env.FAKE_MAP || '[]').find((k) => text.includes(k[0]))
+    const page = known ? known[1] : (/page:([a-z0-9]+)/.exec(text) || [])[1]
     setTimeout(() => {
       if (page && path.basename(process.cwd()) === 'files') fs.copyFileSync(path.join(process.env.FAKE_PAGES, page + '.html'), 'index.html')
-      out({ type: 'assistant', message: { id: 'a' + Math.random(), role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'text', text: process.env.FAKE_SAYS || 'It is ready, beside this chat.' }] } })
+      out({ type: 'assistant', message: { id: 'a' + Math.random(), role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'text', text: known ? known[2] : 'It is ready, beside this chat.' }] } })
       out({ type: 'result', subtype: 'success', is_error: false, result: 'done', duration_api_ms: (ms += 900) })
     }, Number(process.env.FAKE_MS || 600))
   }
@@ -76,6 +78,8 @@ export function rig(): Rig {
       const entry = join(__dirname, '..', 'out', 'main', 'quiet-launch.cjs')
       copyFileSync(join(__dirname, 'quiet-launch.cjs'), entry)
       const app = await electron.launch({
+        // Playwright makes every page light unless told not to; an app must follow Superagent's own.
+        colorScheme: null,
         args: ['--use-mock-keychain', '--password-store=basic', entry],
         env: {
           ...(process.env as Record<string, string>),
@@ -132,6 +136,10 @@ export async function shoot(app: ElectronApplication, page: Page, id: string | n
       (c as Electron.WebContentsView).webContents?.getURL().startsWith(`sa-app://${id}/`)
     ) as Electron.WebContentsView | undefined
     if (!v) return null
+    // A hidden window draws nothing new by itself: what is captured must be the page as it is now.
+    v.webContents.setBackgroundThrottling(false)
+    v.webContents.invalidate()
+    await new Promise((r) => setTimeout(r, 800))
     const img = await v.webContents.capturePage(undefined, { stayHidden: true })
     return { png: img.toPNG().toString('base64'), b: v.getBounds(), w: w.getContentBounds().width }
   }, id)

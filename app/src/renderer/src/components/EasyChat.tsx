@@ -746,6 +746,8 @@ interface EasyChatProps {
   conductorMain?: boolean
   /** What the empty message box says instead of "Message Claude…". */
   hint?: string
+  /** Main says this chat's agent is at work, on a turn this view did not start (an app being built). */
+  working?: boolean
   /** Where the chat sits relative to the pane, and how to flip it. */
 }
 
@@ -2659,7 +2661,8 @@ export const EasyChat = memo(function EasyChat({
   slotKey,
   floating = false,
   conductorMain = false,
-  hint
+  hint,
+  working
 }: EasyChatProps): React.JSX.Element {
   // Keys, paste, dictation and commands: the focused chat only (see the prop).
   const focused = focusedProp ?? visible
@@ -6157,7 +6160,8 @@ export const EasyChat = memo(function EasyChat({
     closed: false,
     approval: !!myGuardrailAsk || myKeyAsks.length > 0,
     ask: false,
-    generating,
+    // `working`: main started this turn (an app being built), and this view has not joined it.
+    generating: generating || !!working,
     background: bgTasks.length + bgAgents,
     subAgents: bgAgents,
     polls: bgTasks.map((t) => pollOf({ description: t.description, command: t.command })).filter((p): p is Poll => !!p)

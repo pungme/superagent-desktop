@@ -88,6 +88,8 @@ body{margin:0;padding:34px 32px;font:14px -apple-system,system-ui;color:var(--t)
 @keyframes p{50%{opacity:.45}}@media(prefers-reduced-motion:reduce){.b{animation:none}}
 .r{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:26px}</style>${body}`
 /** Before the page is written: the shape of an app, not a blank or an error. */
+/** Apps whose window still shows the outline below: no page of theirs has been drawn yet. */
+const outline = new Set<string>()
 const BUILDING = page(
   `<title>Building</title><div class="b" style="width:220px;height:24px"></div><div class="b" style="width:340px;height:12px;margin-top:14px;max-width:100%"></div><div class="r"><div class="b" style="height:190px"></div><div class="b" style="height:190px"></div></div><div class="b" style="height:150px;margin-top:16px"></div>`
 )
@@ -114,8 +116,12 @@ function lockedSession(id: string): Promise<Session> {
       const r = readAppFile(p.files, id, req.url)
       const start = req.url === own || req.url.split(/[?#]/)[0] === `${own}index.html`
       if (start && listSource(p.files).over) return say(200, TOO_BIG, 'text/html; charset=utf-8')
+      if (start) outline.delete(id)
       if (r.ok) return say(200, r.body, r.type)
-      if (start && r.status === 404) return say(200, BUILDING, 'text/html; charset=utf-8')
+      if (start && r.status === 404) {
+        outline.add(id)
+        return say(200, BUILDING, 'text/html; charset=utf-8')
+      }
       return say(r.status, r.why)
     })
     ses.webRequest.onBeforeRequest((d, cb) => {
@@ -230,8 +236,12 @@ function sourceChanged(l: Live): void {
   clearTimeout(l.reload)
   l.reload = setTimeout(() => {
     if (!live.has(l.id) || l.view.webContents.isDestroyed()) return
-    if (!l.shown || !l.window.isFocused()) l.stale = true
-    else l.view.webContents.reload()
+    const wc = l.view.webContents
+    if (l.shown && l.window.isFocused()) wc.reload()
+    // Its first page: nothing in use to lose, and an outline beside "it is ready" reads as broken.
+    else if (l.shown && outline.has(l.id))
+      void withoutStealingFocus(() => wc.loadURL(`${APP_SCHEME}://${l.id}/index.html`).catch(() => undefined))
+    else l.stale = true
   }, 250)
 }
 function freshen(l: Live): void {

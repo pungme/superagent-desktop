@@ -19,7 +19,7 @@ const apps = (page: Page): ReturnType<typeof window.cove.userApps.list> =>
 /** Until its agent has started and then finished; returns the seconds it took. */
 async function turn(page: Page, max = 420_000): Promise<number> {
   const t = Date.now()
-  const status = page.locator('.uapp-where')
+  const status = page.locator('.uapp-where:visible')
   await expect(status).toContainText(/Being/, { timeout: 60_000 })
   await expect(status).not.toContainText(/Being/, { timeout: max })
   return Math.round((Date.now() - t) / 1000)
@@ -39,7 +39,8 @@ test('a real agent makes, changes and keeps an app', async () => {
     const ask = page.getByTestId('new-app-sheet').locator('textarea')
     await ask.fill('Keep a list of what’s in the freezer, with dates, and tell me what to use up first.')
     await ask.press('Enter')
-    await page.locator('.easy-run-group, .easy-steps, .easy-assistant').first().waitFor({ timeout: 120_000 }).catch(() => undefined)
+    await expect(page.locator('.easy-thinking:visible')).toHaveCount(1, { timeout: 20_000 })
+    await page.waitForTimeout(3000)
     await shoot(app, page, (await apps(page))[0]?.id ?? null, join(OUT!, '0-building.png'))
     const built = await turn(page)
     const [a] = await apps(page)
@@ -92,26 +93,40 @@ test('a real agent makes, changes and keeps an app', async () => {
     expect(String(await inApp(app, a.id, read))).toContain('Pea soup')
     await shoot(app, page, a.id, join(OUT!, '4-undone.png'))
     say({ step: 'undone' })
+  } finally {
+    await page!.screenshot({ path: join(OUT!, 'last.png') }).catch(() => undefined)
+    writeFileSync(join(OUT!, 'where.txt'), r.data)
+    cpSync(join(r.data, 'apps'), join(OUT!, 'apps'), { recursive: true })
+    await app!.close()
+  }
+})
 
+test('a real agent makes an app asked for in an ordinary chat', async () => {
+  test.setTimeout(12 * 60_000)
+  mkdirSync(OUT!, { recursive: true })
+  const r = rig()
+  const { app, page } = await r.launch({ HOME: homedir(), COVE_E2E_CLAUDE_BIN: '' })
+  const composer = (): ReturnType<Page['locator']> => page.locator('textarea.easy-input:visible').first()
+  try {
     // Asked for in an ordinary chat: made without a card, opened by itself.
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('cove:new-chat')))
-    await expect(page.getByTestId('app-pane')).toBeHidden()
+    await expect(page.locator('[data-testid=app-pane]:visible')).toHaveCount(0)
     await expect(composer()).toBeEnabled({ timeout: 60_000 })
     await composer().fill('Make me a little app that splits a restaurant bill with a tip.')
     await composer().press('Enter')
-    await expect.poll(async () => (await apps(page)).length, { timeout: 180_000 }).toBe(2)
-    await expect(page.getByTestId('app-pane')).toBeVisible({ timeout: 30_000 })
+    await expect.poll(async () => (await apps(page)).length, { timeout: 180_000 }).toBe(1)
+    await expect(page.locator('[data-testid=app-pane]:visible')).toHaveCount(1, { timeout: 30_000 })
     const second = await turn(page)
-    const b = (await apps(page)).find((x) => x.id !== a.id)!
+    const b = (await apps(page))[0]
     await app.evaluate(({ app: e }) => e.emit('browser-window-focus'))
     await page.waitForTimeout(1200)
     say({ step: 'from a chat', seconds: second, name: b.name, icon: b.icon, empty: b.empty })
     await shoot(app, page, b.id, join(OUT!, '5-from-a-chat.png'))
     expect(b.empty).toBe(false)
   } finally {
-    await page!.screenshot({ path: join(OUT!, 'last.png') }).catch(() => undefined)
-    writeFileSync(join(OUT!, 'where.txt'), r.data)
-    cpSync(join(r.data, 'apps'), join(OUT!, 'apps'), { recursive: true })
+    await page!.screenshot({ path: join(OUT!, 'last-chat.png') }).catch(() => undefined)
+    writeFileSync(join(OUT!, 'where-chat.txt'), r.data)
+    cpSync(join(r.data, 'apps'), join(OUT!, 'apps-chat'), { recursive: true })
     await app!.close()
   }
 })

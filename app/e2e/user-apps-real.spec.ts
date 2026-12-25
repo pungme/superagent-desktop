@@ -1,8 +1,8 @@
-import { test } from '@playwright/test'
+import { expect, test } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { rig, shoot } from './_user-apps'
+import { inApp, rig, shoot } from './_user-apps'
 
 /**
  * The approved mockups' screens in the real app on a clone of real data, light and dark:
@@ -26,7 +26,21 @@ test('the sidebar, the sheet and an app open, on real data', async () => {
   db(`update chats set provider='claude', cwd=case when cwd is null then null else '${scratch}' end; update workspaces set path='${scratch}'`)
   copyFileSync(PAGE!, join(r.pages, 'spending.html'))
   for (const n of ['habits', 'lisbon']) writeFileSync(join(r.pages, `${n}.html`), `<title>${n}</title><h1>${n}</h1>`)
-  const env = { COVE_E2E_FAKE_WORKING: '1' }
+  const words = {
+    habits: 'Track my habits, one tick a day.',
+    lisbon: 'Plan our trip to Lisbon, day by day.',
+    spending: 'Make me a spending dashboard from this bank export.',
+    more: 'Also show what I spend without rent.'
+  }
+  const env = {
+    COVE_E2E_FAKE_WORKING: '1',
+    FAKE_MAP: JSON.stringify([
+      [words.habits, 'habits', 'Your habits are ready.'],
+      [words.lisbon, 'lisbon', 'Your trip is ready.'],
+      [words.spending, 'spending', 'Your dashboard is ready. It’s in your sidebar under Apps, as **Spending**.'],
+      [words.more, 'spendingb', 'Added it next to Left over: **€3,212** since September.']
+    ])
+  }
   let { app, page } = await r.launch(env)
   const names: [string, string, string, string][] = [
     ['habits', 'Habits', 'check', 'green'],
@@ -35,7 +49,7 @@ test('the sidebar, the sheet and an app open, on real data', async () => {
   ]
   const ids: string[] = []
   for (const [p, name] of names) {
-    const m = await page.evaluate((b) => window.cove.userApps.make(b), `Make me a dashboard from this bank export. page:${p}`)
+    const m = await page.evaluate((b) => window.cove.userApps.make(b), words[p as keyof typeof words])
     ids.push(m!.id)
     await page.evaluate(([id, n]) => window.cove.userApps.rename(id, n), [m!.id, name])
     await page.waitForTimeout(6000)
@@ -43,7 +57,7 @@ test('the sidebar, the sheet and an app open, on real data', async () => {
   // One change, so there is one to undo.
   const composer = page.locator('textarea.easy-input:visible').first()
   writeFileSync(join(r.pages, 'spendingb.html'), execFileSync('cat', [PAGE!], { encoding: 'utf8' }) + '\n')
-  await composer.fill('Also show what I spend without rent. page:spendingb')
+  await composer.fill(words.more)
   await composer.press('Enter')
   await page.waitForTimeout(5000)
   await app.close()
@@ -79,6 +93,8 @@ test('the sidebar, the sheet and an app open, on real data', async () => {
       await page.getByRole('button', { name: 'Cancel' }).click()
       await page.locator(`.uapp-row[data-app-id="${ids[2]}"]`).click()
       await page.waitForTimeout(4000)
+      // The app follows Superagent's own light or dark, not only the Mac's.
+      expect(await inApp(app, ids[2], `matchMedia('(prefers-color-scheme: dark)').matches`)).toBe(t === 'dark')
       await shoot(app, page, ids[2], join(SHOTS!, `3-app-open-${t}.png`))
     }
   } finally {

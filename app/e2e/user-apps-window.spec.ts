@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { rig } from './_user-apps'
+import { inApp, rig } from './_user-apps'
 
 /** An app's life in the window, with a stand-in agent that writes the page a message names. */
 const PAGE = (title: string): string =>
@@ -14,7 +14,7 @@ test('from the sidebar: ask, watch it built, fold the chat, undo, rename, find, 
   writeFileSync(join(r.pages, 'two.html'), PAGE('Two'))
   const trashed = join(r.tmp, 'trash')
   mkdirSync(trashed)
-  const { app, page } = await r.launch()
+  const { app, page } = await r.launch({ FAKE_MS: '2500' })
   try {
     // The Trash is never the person's: a delete goes to a scratch folder, and is answered yes.
     await app.evaluate(({ shell, dialog }, to) => {
@@ -49,7 +49,13 @@ test('from the sidebar: ask, watch it built, fold the chat, undo, rename, find, 
     await expect(page.locator('.sidebar-chat-row')).toHaveCount(0)
     const [a] = await page.evaluate(() => window.cove.userApps.list())
     const source = join(r.data, 'apps', a.id, 'files', 'index.html')
+    // The chat says it is at work, though main started the turn; it stops when the turn ends.
+    const thinking = page.locator('.easy-thinking:visible')
+    await expect(thinking).toHaveCount(1)
     await expect.poll(() => existsSync(source), { timeout: 30_000 }).toBe(true)
+    // The first page takes the outline's place by itself: this window is never the one in front.
+    await expect.poll(() => inApp(app, a.id, 'document.title')).toBe('One')
+    await expect(thinking).toHaveCount(0)
 
     await expect(bar).toContainText('Saved on this Mac', { timeout: 30_000 })
 
