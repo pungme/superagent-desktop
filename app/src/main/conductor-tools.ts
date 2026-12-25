@@ -2452,6 +2452,8 @@ let watcher: Watcher | null = null
 
 /** The open agents of a project as the watches need them: cheap, no previews or images. */
 function watchAgentsOf(workspaceId: string, withGit: boolean): WatchAgent[] {
+  // Read once for the whole list: per agent it went through the project's saved memory each time.
+  let promises: Promise_[] | undefined
   return listSessions(getDb(), workspaceId).map((r) => {
     const git = withGit ? cachedGit(getChat(r.chatId)?.cwd ?? null, 60_000) : undefined
     const { state, why } = statusOfRow(r, git?.unmerged)
@@ -2463,7 +2465,10 @@ function watchAgentsOf(workspaceId: string, withGit: boolean): WatchAgent[] {
     if (watchable) {
       try {
         tracked =
-          promisesWaitingOn(openPromises(workspaceId), { ticket: r.ticket ?? null, chatId: r.chatId }).length > 0 ||
+          promisesWaitingOn((promises ??= openPromises(workspaceId)), {
+            ticket: r.ticket ?? null,
+            chatId: r.chatId
+          }).length > 0 ||
           readWait({ kvGet }, r.chatId) != null
         needsPerson =
           approvals.has(r.chatId) || pendingAskOf(r.chatId) !== undefined || waitsOnPerson(r.chatId) !== null
