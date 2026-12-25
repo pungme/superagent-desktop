@@ -9,7 +9,7 @@ import { type ChoiceSpec } from '../shared/ask-block'
 import { askThread, type AskVia, type ThreadRow } from '../shared/ask-link'
 import { createAskLedger, type AskInChat, type AskRequest, type LedgerData } from './ask-ledger'
 import { conductorOfMain, conductorOfWorker, listSessions } from './conductor-store'
-import { getDb, kvGet, kvSet, glanceChatTexts, lastChatEventSeq } from './store'
+import { getDb, kvGet, kvSet, glanceChatTexts, lastChatEventSeq, onChatsCleared } from './store'
 import { broadcastToWindows } from './util'
 
 const KV = 'askLedger'
@@ -175,6 +175,8 @@ export function askRequest(v: unknown): AskRequest | null {
 const VIA: AskVia[] = ['card', 'chat', 'conductor', 'phone']
 
 export function registerAskIpc(): void {
+  // An emptied chat counts its events from 1 again, maybe up to the number kept here before anyone looks.
+  onChatsCleared((chatIds) => chatIds.forEach(forgetAsksOf))
   ipcMain.handle('asks:views', (_e, reqs: unknown) => {
     if (!Array.isArray(reqs)) return []
     return reqs.slice(0, 200).map((r) => {
