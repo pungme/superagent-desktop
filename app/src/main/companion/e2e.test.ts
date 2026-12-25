@@ -180,6 +180,7 @@ vi.mock('../store', () => ({
   moveChatToWorkspace: () => false,
   kvSet: (k: string, v: string) => h.kv.set(k, v),
   kvDel: (k: string) => h.kv.delete(k),
+  kvByPrefix: (p: string) => new Map([...h.kv].filter(([k]) => k.startsWith(p))),
   listCalendarEvents: () => [],
   openCards: () => [],
   isPendingBranch: (id: string) => h.kv.get(`pendingBranch:${id}`) === '1',
@@ -781,6 +782,44 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     phone.ws.close()
   })
 
+  it('the prompt library: read, added to and edited from the phone; an older app hears nothing of it', async () => {
+    const hello = { t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/0.1' }
+    const old = new FakePhone(secret)
+    await old.connect()
+    old.send(hello)
+    expect(await old.until((f) => f.t === 'welcome')).toMatchObject({
+      machine: { promptLibrary: 1 }
+    })
+    const phone = new FakePhone(secret)
+    await phone.connect()
+    phone.send({ ...hello, caps: ['prompts'] })
+    await phone.until((f) => f.t === 'welcome')
+    const ask = async (method: string, params: unknown): Promise<Record<string, never>> => {
+      const id = `${method}-${Math.random()}`
+      phone.send({ t: 'req', id, method, params })
+      const f = await phone.until((x) => x.t === 'res' && x.id === id)
+      expect(f).toMatchObject({ ok: true })
+      return (f as { result: Record<string, never> }).result
+    }
+    const { prompt } = await ask('prompts.save', { name: '', text: 'Greet [name] kindly' })
+    const told = await phone.until((f) => f.t === 'prompts')
+    const list = await ask('prompts.list', {})
+    expect(list).toMatchObject({ rev: (told as { rev: string }).rev })
+    expect(list.prompts[0]).toMatchObject({ text: 'Greet [name] kindly', blanks: ['[name]'] })
+    expect(await ask('prompts.list', { have: list.rev })).toEqual({ rev: list.rev, same: true })
+    const { id, updatedAt } = prompt as { id: string; updatedAt: number }
+    await ask('prompts.save', { id, base: updatedAt, name: 'Greeting', text: 'Greet [name]' })
+    await phone.until((f) => f.t === 'prompts')
+    expect(JSON.parse(h.kv.get(`promptLibrary.item:${id}`)!)).toMatchObject({ name: 'Greeting' })
+    old.send({ t: 'ping' })
+    await old.until((f) => {
+      expect(f.t).not.toBe('prompts')
+      return f.t === 'pong'
+    })
+    phone.ws.close()
+    old.ws.close()
+  })
+
   it('lists the skills the Mac can run, claude.ai ones included', async () => {
     const phone = new FakePhone(secret)
     await phone.connect()
@@ -1255,8 +1294,20 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     revokePhone('iphone-1')
     // What happens on the Mac from now on is not told to it, and what it says is not heard.
     const before = h.sent.length
-    h.agentBus.emit('user', { id: 's', chatId: 'c1', workspaceId: 'w1', text: 'secret', images: [], from: 'desktop' })
-    near.send({ t: 'req', id: 'z', method: 'chat.send', params: { chatId: 'c1', text: 'still me' } })
+    h.agentBus.emit('user', {
+      id: 's',
+      chatId: 'c1',
+      workspaceId: 'w1',
+      text: 'secret',
+      images: [],
+      from: 'desktop'
+    })
+    near.send({
+      t: 'req',
+      id: 'z',
+      method: 'chat.send',
+      params: { chatId: 'c1', text: 'still me' }
+    })
     await near.closed
     expect(near.inbox).toEqual([])
     expect(h.sent.length).toBe(before)
