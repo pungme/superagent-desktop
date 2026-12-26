@@ -23,6 +23,8 @@ export interface FindingCheck {
   fixedIn?: string
   file?: string
   quote?: string
+  /** The fix took the quoted line out (else it put it in). */
+  gone?: boolean
   evidence: string
   /** Full hash of the revision the checker looked at. */
   revision: string
@@ -39,21 +41,48 @@ export interface ReviewCheck {
   findings: Finding[]
   /** Every check ever recorded, oldest first; the last one of a finding counts. */
   checks: FindingCheck[]
-  /** Every fix was on main when last looked at. */
+  /** Every fix has reached main. */
   onMain: boolean
+  /** The reviewed work itself is on main: only then may a settled review go away. */
+  workOnMain: boolean
+  /** What was checked is all the author has now, fixes included: only then is its card cleared. */
+  authorHas: boolean
 }
 
-const FINDING = /^[\s>*_`]*(?:[-•]|\d+[.)])?[\s*_`]*\[(blocker|major|minor)\][\s*_`]*(.*)$/i
+const LEVELS = ['blocker', 'major', 'minor'] as const
+const START = String.raw`^[\s>*_\`#|-]*(?:[•–]\s*)?(?:(?:finding|issue|problem|f)?\s*#?\d+\s*[.):-]*)?[\s*_\`:-]*`
+/** "[major]", "[blocker, security]", "(Blocker)" in front of the text. */
+const TAGGED = new RegExp(START + String.raw`[[(]([^\])]*\b(?:blocker|major|minor)\b[^\])]*)[\])][\s*_\`:–—-]*(.*)$`, 'i')
+/** "**Blocker** a.ts:1 …", "Major: …", "### Minor – …". */
+const LABELLED = new RegExp(START + String.raw`(blocker|major|minor)(?:\s+(?:finding|issue|problem|bug))?(?:\s*(?:\*\*|__|\`)[\s:–—-]*|\s*[:–—]\s*[*_]*\s*|\s+-\s+)(\S.*)$`, 'i')
+const NUMBERS: Record<string, number> = { two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 }
 
-/** The tagged findings after the last VERDICT line, in order. None when the review listed none that way. */
-export function parseFindings(report: string): Finding[] {
-  const at = [...report.matchAll(/^[\s>*_`#-]*VERDICT\s*:/gim)].pop()?.index ?? 0
-  const out: Finding[] = []
-  for (const line of report.slice(at).split('\n')) {
-    const m = FINDING.exec(line)
-    if (m) out.push({ n: out.length + 1, level: m[1].toLowerCase() as FindingLevel, text: m[2].trim() })
+/**
+ * Every tagged finding of the report, also above its VERDICT line, in order. `unread` holds the lines that
+ * name a blocker or a major which is not among them: with any of those the list cannot be trusted, and a
+ * "resolved" made from it could hide the worst one.
+ */
+export function readFindings(report: string): { findings: Finding[]; unread: string[] } {
+  const findings: Finding[] = []
+  const rest: string[] = []
+  for (const line of report.split('\n')) {
+    const m = TAGGED.exec(line) ?? LABELLED.exec(line)
+    const text = m?.[2].trim()
+    if (m && text) findings.push({ n: findings.length + 1, level: LEVELS.find((l) => m[1].toLowerCase().includes(l))!, text })
+    else rest.push(line)
   }
-  return out
+  const count = (l: string): number => findings.filter((f) => f.level === l).length
+  const unread = rest.filter((line) => {
+    // "found no blocker or major" names none.
+    const said = line.replace(/\b(?:no|zero|0|without(?: any)?)\s+(?:(?:new|other|more|further|open)\s+)?(?:blockers?|majors?)(?:\s*(?:,|\/|or|nor|and)\s*(?:(?:no|other)\s+)?(?:blockers?|majors?))*\b/gi, '')
+    // A tag inside a line, or a heading with its findings below it untagged.
+    if (/\[[^\]]*\b(?:blocker|major)\b[^\]]*\]/i.test(said) || /^[\s>*_`#-]*(?:blocker|major)s?(?:\s+(?:findings?|issues?|problems?))?[\s*_`:]*$/i.test(said)) return true
+    // Prose ("fails on one major problem"): fine when the list has as many of them.
+    for (const m of said.matchAll(/(?:\b(two|three|four|five|six|seven|eight|nine|ten|\d+)\s+(?:\w+\s+){0,2}?)?\b(blocker|major)s?\b/gi))
+      if (count(m[2].toLowerCase()) < Math.max(1, NUMBERS[m[1]?.toLowerCase()] ?? (Number(m[1]) || 1))) return true
+    return false
+  })
+  return { findings, unread: unread.map((l) => l.trim()) }
 }
 
 /** The check that counts for each finding. */

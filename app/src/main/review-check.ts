@@ -1,10 +1,10 @@
 /**
- * Recording that a failed review's findings were checked (shared/review-check.ts). A claim is not enough:
- * the fix has to be a real commit made after the reviewed revision, the revision that was checked has to
- * hold it, and the quoted line has to be one that commit put in or took out. Whoever wrote the reviewed
- * work, or the fix, cannot clear it.
+ * Recording that a failed review's findings were checked (shared/review-check.ts). A claim is not enough,
+ * and neither is history: a rebase or a squash makes old commits look new, so contents are compared. The
+ * quoted line has to stand differently in the reviewed revision than after the fix. Whoever wrote the
+ * reviewed work, or the fix, cannot clear it. A question git cannot answer is a refusal, never a yes.
  */
-import { squeeze, type CheckResult, type Finding, type FindingCheck, type ReviewCheck } from '../shared/review-check'
+import { checkTotals, latestChecks, squeeze, type CheckResult, type Finding, type FindingCheck, type ReviewCheck } from '../shared/review-check'
 
 export type Git = (args: string[]) => Promise<string | null>
 
@@ -22,14 +22,14 @@ export interface CheckRequest {
   /** The project's main ("origin/main"). */
   main: string
   record: ReviewCheck
-  /** When the reviewer started; stands in for the reviewed revision when that is not known. */
-  reviewStartedAt: number | null
   revision: string
   by: string
   /** The checker wrote the work that was reviewed. */
   isAuthor: boolean
   /** Commits the checker made itself (its worktree's own log). */
   ownCommits: Set<string>
+  /** Where the author's branch stands now; null when unknown, 'none' when the review was of main itself. */
+  author: string | null
   items: CheckInput[]
   now: number
 }
@@ -37,27 +37,127 @@ export interface CheckRequest {
 const HASH = /^[0-9a-f]{7,40}$/i
 /** What a checker may quote: long enough to mean one place. */
 export const MIN_QUOTE = 12
+/** Dismissing a blocker or a major has no commit to show for it: it takes a reason in full. */
+export const MIN_REASON = 80
+
+/** Git gave no answer (a missing commit, a timeout): never read as a yes or a no. */
+class GitSilent extends Error {}
+async function ask(git: Git, args: string[]): Promise<string> {
+  const out = await git(args)
+  if (out === null) throw new GitSilent(`git could not answer (${args.join(' ').slice(0, 120)})`)
+  return out
+}
 
 async function commitOf(git: Git, ref: string): Promise<string | null> {
-  return HASH.test(ref) ? git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]) : null
+  return HASH.test(ref) ? (await git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])) || null : null
 }
 const contains = async (git: Git, rev: string, commit: string): Promise<boolean> =>
-  (await git(['merge-base', '--is-ancestor', commit, rev])) !== null
+  (await ask(git, ['rev-list', '--max-count=1', commit, `^${rev}`])) === ''
 
-const has = async (git: Git, rev: string, file: string, quote: string): Promise<boolean> =>
-  squeeze((await git(['show', `${rev}:${file}`])) ?? '').includes(squeeze(quote))
-
-export const fixesOnMain = async (git: Git, main: string, c: ReviewCheck): Promise<boolean> => {
-  const last = new Map(c.checks.map((x) => [x.n, x]))
-  for (const x of last.values()) if (x.fixedIn && x.result === 'fixed' && !(await contains(git, main, x.fixedIn))) return false
-  return true
+/** `rev` has everything `commit` brings: in its history, or squashed or rebased (merging it would change nothing). */
+async function includes(git: Git, rev: string, commit: string): Promise<boolean> {
+  if (await contains(git, rev, commit)) return true
+  const merged = await git(['merge-tree', '--write-tree', rev, commit]) // null: a conflict, so not the same
+  return !!merged && merged.split('\n')[0] === (await ask(git, ['rev-parse', `${rev}^{tree}`]))
 }
+
+/** The file's object at a revision; null when it has no such file there. */
+async function blobOf(git: Git, rev: string, file: string): Promise<string | null> {
+  const m = /^\d+ blob ([0-9a-f]+)\t/.exec(await ask(git, ['ls-tree', '--full-tree', rev, '--', file]))
+  return m ? m[1] : null
+}
+async function has(git: Git, rev: string, file: string, quote: string): Promise<boolean> {
+  const blob = await blobOf(git, rev, file)
+  return !!blob && squeeze(await ask(git, ['cat-file', 'blob', blob])).includes(squeeze(quote))
+}
+
+/** The checker's own commits that changed this file (against every parent: a merge only passes work on). */
+async function ownChanges(git: Git, own: Set<string>, file: string): Promise<{ commit: string; parents: string[] }[]> {
+  const out: { commit: string; parents: string[] }[] = []
+  for (const c of own) {
+    if (!(await commitOf(git, c))) continue // git has thrown it away: nothing holds it any more
+    const parents = (await ask(git, ['rev-list', '--parents', '--max-count=1', c])).split(' ').slice(1)
+    const blob = await blobOf(git, c, file)
+    let changed = true
+    for (const p of parents) if ((await blobOf(git, p, file)) === blob) changed = false
+    if (changed && (blob || parents.length)) out.push({ commit: c, parents })
+  }
+  return out
+}
+
+/** Whether the line stands after the fix the way a check says: there, or gone. */
+const stands = async (git: Git, rev: string, x: FindingCheck): Promise<boolean> =>
+  (await has(git, rev, x.file!, x.quote!)) === !x.gone
+
+/** Main has the fixed content, and got it from this work (a line main never had is not "fixed on main"). */
+async function onMain(git: Git, main: string, reviewed: string, x: FindingCheck): Promise<boolean> {
+  if (!(await stands(git, main, x))) return false
+  if (await includes(git, main, x.fixedIn!)) return true
+  const base = await ask(git, ['merge-base', main, reviewed])
+  return !x.gone && !(await stands(git, base, x))
+}
+
+const sure = async (q: Promise<boolean>): Promise<boolean> => {
+  try {
+    return await q
+  } catch (e) {
+    if (e instanceof GitSilent) return false
+    throw e
+  }
+}
+
+export type Standing = Pick<ReviewCheck, 'onMain' | 'workOnMain' | 'authorHas'>
+/**
+ * Where the checked fixes stand now. On main once is on main (later work may move the line on); the author's
+ * side is asked anew each time, because a new commit there is work nobody checked.
+ */
+export async function standing(git: Git, main: () => Promise<string>, c: ReviewCheck, author: string | null): Promise<Standing> {
+  const answered = [...latestChecks(c).values()].filter((x) => x.result !== 'open')
+  const fixed = answered.filter((x) => x.result === 'fixed')
+  const out: Standing = { onMain: c.onMain, workOnMain: c.workOnMain, authorHas: author === 'none' }
+  if (!c.onMain || !c.workOnMain) {
+    const m = await main()
+    out.onMain = await sure(
+      (async () => {
+        for (const x of fixed) if (!(await onMain(git, m, c.reviewed!, x))) return false
+        return answered.length > 0
+      })()
+    )
+    out.workOnMain =
+      author === 'none' ||
+      (!!c.reviewed && (await sure(includes(git, m, c.reviewed)))) ||
+      (!!author && (await sure(includes(git, m, author))))
+  }
+  if (author && author !== 'none')
+    out.authorHas = await sure(
+      (async () => {
+        if (!checkTotals(c).resolved) return false
+        for (const x of answered) if (!(await includes(git, x.revision, author)) || !(await stands(git, author, x))) return false
+        return true
+      })()
+    )
+  return out
+}
+
+/** The file a finding names ("Sources/EditorModel.swift:5344"), by its last part; null when it names none. */
+const filesNamed = (text: string): string[] =>
+  [...text.matchAll(/[\w@+./-]*[\w@+-]\.[a-z]\w{0,9}(?=:\d)/gi)].map((m) => m[0].split('/').pop()!.toLowerCase())
 
 /** The record with these checks added, or why it was refused (then nothing is recorded). */
 export async function addChecks(r: CheckRequest): Promise<{ ok: true; record: ReviewCheck } | { ok: false; why: string[] }> {
+  try {
+    return await judge(r)
+  } catch (e) {
+    if (e instanceof GitSilent) return { ok: false, why: [`${e.message}, so nothing can be shown; try again`] }
+    throw e
+  }
+}
+
+async function judge(r: CheckRequest): Promise<{ ok: true; record: ReviewCheck } | { ok: false; why: string[] }> {
   const { git, record } = r
   const revision = await commitOf(git, r.revision)
   if (!revision) return { ok: false, why: [`revision ${r.revision} is not a commit of this project`] }
+  const reviewed = record.reviewed ? await commitOf(git, record.reviewed) : null
   const why: string[] = []
   const add: FindingCheck[] = []
   for (const i of r.items) {
@@ -76,39 +176,61 @@ export async function addChecks(r: CheckRequest): Promise<{ ok: true; record: Re
       no('the agent whose work was reviewed cannot clear it; another agent or the Conductor has to look')
       continue
     }
-    const file = i.file?.trim() ?? ''
+    if (!reviewed) {
+      no('the version that was reviewed is not known or no longer in git, so nothing can be compared with it; it takes a new review (conductor_review with rereview_of)')
+      continue
+    }
+    const file = i.file?.trim().replace(/^\.\//, '') ?? ''
     const quote = i.quote?.trim() ?? ''
     if (!file || squeeze(quote).length < MIN_QUOTE) {
       no(`give the file and a quote of its code (at least ${MIN_QUOTE} characters)`)
       continue
     }
+    const then = await has(git, reviewed, file, quote)
+    const now = await has(git, revision, file, quote)
+    const own = await ownChanges(git, r.ownCommits, file)
     if (i.result === 'not_a_problem') {
-      if (await has(git, revision, file, quote)) add.push({ ...base, file, quote })
-      else no(`${file} at ${revision.slice(0, 8)} does not contain that quote`)
+      const named = filesNamed(finding.text)
+      if (own.length) no(`${r.by} changed ${file} itself (${own[0].commit.slice(0, 8)}); somebody else has to judge this`)
+      else if (!now) no(`${file} at ${revision.slice(0, 8)} does not contain that quote`)
+      else if (!then) no(`that quote was not in ${file} when it was reviewed (${reviewed.slice(0, 8)}); if a change settled it, record it as fixed`)
+      else if (finding.level !== 'minor' && named.length && !named.includes(file.split('/').pop()!.toLowerCase()))
+        no(`it is about ${named[0]}; quote the code there`)
+      else if (finding.level !== 'minor' && base.evidence.length < MIN_REASON)
+        no(`a ${finding.level} is only dismissed with a full reason (at least ${MIN_REASON} characters): what you ran or read, and why the reviewer was wrong`)
+      else add.push({ ...base, file, quote })
       continue
     }
     const fix = await commitOf(git, i.fixed_in ?? '')
     if (!fix) no(`fixed_in ${i.fixed_in ?? '(missing)'} is not a commit of this project`)
     else if (r.ownCommits.has(fix)) no(`${r.by} made ${fix.slice(0, 8)} itself; somebody else has to check that fix`)
     else if (!(await contains(git, revision, fix))) no(`${revision.slice(0, 8)} does not contain ${fix.slice(0, 8)}`)
-    else if (
-      record.reviewed
-        ? await contains(git, record.reviewed, fix)
-        : Number(await git(['show', '-s', '--format=%ct', fix])) * 1000 < (r.reviewStartedAt ?? 0)
-    )
-      no(`${fix.slice(0, 8)} was already there when the review found the problem`)
+    else if (await contains(git, reviewed, fix)) no(`${fix.slice(0, 8)} was already there when the review found the problem`)
     else {
-      const [after, before, now] = await Promise.all([
-        has(git, fix, file, quote),
-        has(git, `${fix}^`, file, quote),
-        has(git, revision, file, quote)
-      ])
-      if (after === before) no(`${fix.slice(0, 8)} neither added nor removed that line in ${file}`)
+      const parent = await commitOf(git, (await git(['rev-parse', '--verify', '--quiet', `${fix}^1`])) ?? '')
+      if (!parent) {
+        no(`${fix.slice(0, 8)} has no commit before it to compare with`)
+        continue
+      }
+      const after = await has(git, fix, file, quote)
+      if (after === (await has(git, parent, file, quote))) no(`${fix.slice(0, 8)} neither added nor removed that line in ${file}`)
+      else if (after === then)
+        no(`that line was ${then ? 'already' : 'not'} in ${file} when it was reviewed (${reviewed.slice(0, 8)}): it is the work that was reviewed, not a fix`)
       else if (now !== after) no(`that change to ${file} is no longer in ${revision.slice(0, 8)}`)
-      else add.push({ ...base, fixedIn: fix, file, quote })
+      else {
+        let mine: string | null = null
+        for (const c of own) {
+          if ((await has(git, c.commit, file, quote)) !== after) continue
+          const before = await Promise.all(c.parents.map((p) => has(git, p, file, quote)))
+          if (!before.includes(after)) mine = c.commit
+        }
+        // The same change under another commit id: squashed or rebased since.
+        if (mine) no(`${r.by} made that change itself (${mine.slice(0, 8)}); somebody else has to check it`)
+        else add.push({ ...base, fixedIn: fix, file, quote, ...(after ? {} : { gone: true }) })
+      }
     }
   }
   if (why.length) return { ok: false, why }
-  const next = { ...record, checks: [...record.checks, ...add] }
-  return { ok: true, record: { ...next, onMain: await fixesOnMain(git, r.main, next) } }
+  const next = { ...record, checks: [...record.checks, ...add], onMain: false, workOnMain: false }
+  return { ok: true, record: { ...next, ...(await standing(git, async () => r.main, next, r.author)) } }
 }

@@ -1,20 +1,32 @@
 import { describe, expect, it } from 'vitest'
-import { checkLine, checkTotals, parseFindings, type ReviewCheck } from './review-check'
+import { checkLine, checkTotals, readFindings, type ReviewCheck } from './review-check'
 
 const rec = (levels: string[], done: Record<number, 'fixed' | 'not_a_problem' | 'open'>, onMain = true): ReviewCheck => ({
   verdictAt: 1,
   reviewed: null,
-  findings: parseFindings('VERDICT: fail\nFINDINGS:\n' + levels.map((l) => `[${l}] x.ts:1 bad`).join('\n')),
+  findings: readFindings('VERDICT: fail\nFINDINGS:\n' + levels.map((l) => `[${l}] x.ts:1 bad`).join('\n')).findings,
   checks: Object.entries(done).map(([n, result]) => ({
     n: Number(n), result, evidence: 'e', revision: 'b'.repeat(40), by: '#9', at: 1, ...(result === 'fixed' ? { fixedIn: 'a'.repeat(40) } : {})
   })),
-  onMain
+  onMain,
+  workOnMain: onMain,
+  authorHas: false
 })
 
 describe('review checks', () => {
-  it('reads the findings after the last verdict, whatever the bullets', () => {
-    const f = parseFindings('VERDICT: fail\n[major] old\n\nVERDICT: fail\nFINDINGS:\n- **[Blocker]** a.ts:1 x\n2. `[minor]` b.ts:2 y\nnone of [major] this')
-    expect(f.map((x) => [x.n, x.level])).toEqual([[1, 'blocker'], [2, 'minor']])
+  const read = (t: string): string[] => readFindings(t).findings.map((f) => `${f.level} ${f.text}`)
+  it('reads every way a reviewer tags a finding, also above the verdict', () => {
+    for (const tag of ['[blocker]', '- **[Blocker]**', '2. `[blocker]`', '### [blocker]', '[blocker, security]', '**Blocker**', '**Blocker:**', 'Blocker:', 'F1 [blocker]', '#### Finding 3: [Blocker]', '(blocker)', '- Blocker —', '**[security / blocker]**'])
+      expect([tag, ...read(`${tag} a.ts:1 data is lost\nVERDICT: fail\nFINDINGS:\n[minor] b.ts:2 a name`)]).toEqual([tag, 'blocker a.ts:1 data is lost', 'minor b.ts:2 a name'])
+  })
+  it('says which lines name a blocker or major it could not read', () => {
+    const list = '\nVERDICT: fail\nFINDINGS:\n[major] a.ts:1 wrong\n[minor] b.ts:2 a name'
+    const unread = (t: string): number => readFindings(t + list).unread.length
+    for (const t of ['**Blockers**', '### Major findings', 'a.ts:4 loses data [blocker]', '| 1 | Double credit (blocker) | open |', 'It fails on two major problems.', 'There is a blocker in the mailer.'])
+      expect([t, unread(t)]).toEqual([t, 1])
+    // Said in passing, and the list has it; or none of them.
+    for (const t of ['It fails on one major problem.', 'I found no blocker there.', 'No blockers or majors in the rest.', 'See the major finding.'])
+      expect([t, unread(t)]).toEqual([t, 0])
   })
   it('is resolved only when nothing that failed the review is left', () => {
     expect(checkTotals(rec(['major', 'minor'], { 1: 'fixed' }))).toMatchObject({ resolved: true, settled: false, openMinor: 1 })

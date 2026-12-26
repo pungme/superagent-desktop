@@ -42,22 +42,23 @@ export interface ReviewInfo {
 /** One review, and at most one re-review after fixes. A reviewer is never reviewed. */
 export const MAX_REVIEWS = 2
 
-export const reviewChip = (r: ReviewInfo | undefined | null): string | null =>
-  !r
-    ? null
-    : r.state === 'reviewing'
-      ? 'reviewing'
-      : r.state === 'verified'
-        ? r.verdict === 'pass-with-notes'
-          ? 'verified · notes'
-          : 'verified'
-        : r.state === 'needs-fixes'
-          ? r.resolved
-            ? r.minorOpen
-              ? `${r.minorOpen} minor open`
-              : 'fixes checked'
-            : 'needs fixes'
-          : 'review unclear'
+/**
+ * A failed review its author has answered, as it is sent. Phones from before `resolved` read only the state:
+ * with nothing left open it says "verified" there too; with minor points open they keep "needs fixes".
+ */
+export const clearedReview = (r: ReviewInfo, minorOpen: number): ReviewInfo => ({
+  ...r,
+  resolved: true,
+  ...(minorOpen ? { minorOpen } : { state: 'verified' as const })
+})
+
+export function reviewChip(r: ReviewInfo | undefined | null): string | null {
+  if (!r) return null
+  if (r.resolved) return r.minorOpen ? `${r.minorOpen} minor open` : 'fixes checked'
+  if (r.state === 'reviewing') return 'reviewing'
+  if (r.state === 'verified') return r.verdict === 'pass-with-notes' ? 'verified · notes' : 'verified'
+  return r.state === 'needs-fixes' ? 'needs fixes' : 'review unclear'
+}
 
 // ---- when to review ---------------------------------------------------------------------------
 
