@@ -8,6 +8,7 @@ import { EventEmitter } from 'events'
 import { join } from 'path'
 import { is } from '@electron-toolkit/utils'
 import {
+  activeSpaceId,
   createChat,
   DESKTOP_WORKSPACE_ID,
   ensureDesktopWorkspace,
@@ -799,6 +800,8 @@ export function registerDot(): void {
     // change it. A question about "this error" is about the screen of the
     // moment it was typed, not the one three seconds later.
     const prior = into && watched.has(into) ? getChat(into) : undefined
+    // The same for the workspace: a new chat belongs to the one it was asked in.
+    const space = activeSpaceId()
     const seen = await glanceForDot(prior?.id ?? 'dot')
     const shot = seen ? [seen] : []
     // A follow-up: the same conversation, so it knows what was just said. Sent
@@ -812,7 +815,7 @@ export function registerDot(): void {
     const wsId =
       workspaceId === DESKTOP_WORKSPACE_ID ? ensureDesktopWorkspace().workspaceId : workspaceId
     if (!getWorkspace(wsId)) return { ok: false as const, error: 'That project is gone.' }
-    const chatId = createChat(wsId)
+    const chatId = createChat(wsId, undefined, false, space)
     // A project chat gets its own branch the moment it is about to change code.
     if (wsId !== DESKTOP_WORKSPACE_ID) markPendingBranch(chatId)
     watched.add(chatId)

@@ -1185,7 +1185,13 @@ export interface CoveApi {
   chatMove: (chatId: string, toIndex: number) => Promise<boolean>
   /** Messages mentioning `query` across every conversation, newest first. */
   chatSearch: (query: string, limit?: number) => Promise<ChatSearchHit[]>
-  chatCreate: (workspaceId: string, cwd?: string, incognito?: boolean) => Promise<string>
+  /** `spaceId`: the workspace (Space) a loose chat was started in; without it, the one on screen. */
+  chatCreate: (
+    workspaceId: string,
+    cwd?: string,
+    incognito?: boolean,
+    spaceId?: string
+  ) => Promise<string>
   /** Move a conversation to another workspace — Chats, to take it out of its project. */
   chatMoveToWorkspace: (chatId: string, toWorkspaceId: string) => Promise<boolean>
   /** Put a chat in another workspace (Space): same as the chat menu's Move to Workspace. */
@@ -2742,8 +2748,8 @@ const cove: CoveApi = {
   favoritesSweep: () => ipcRenderer.invoke('favorites:sweep'),
   chatMove: (chatId, toIndex) => ipcRenderer.invoke('chat:move', chatId, toIndex),
   chatSearch: (query, limit) => ipcRenderer.invoke('chat:search', query, limit),
-  chatCreate: (workspaceId, cwd, incognito) =>
-    ipcRenderer.invoke('chat:create', workspaceId, cwd, incognito),
+  chatCreate: (workspaceId, cwd, incognito, spaceId) =>
+    ipcRenderer.invoke('chat:create', workspaceId, cwd, incognito, spaceId),
   chatMoveToSpace: (chatId, spaceId) => ipcRenderer.invoke('chat:move-to-space', chatId, spaceId),
   chatMoveToWorkspace: (chatId, toWorkspaceId) =>
     ipcRenderer.invoke('chat:move-to-workspace', chatId, toWorkspaceId),

@@ -110,7 +110,12 @@ function chatOf(a: AppRow): string {
     if (chat.archivedAt != null) archiveChats([chat.id], false)
     return chat.id
   }
-  const chatId = createChat(ensureDesktopWorkspace().workspaceId, pathsOf(a.id).files)
+  const chatId = createChat(
+    ensureDesktopWorkspace().workspaceId,
+    pathsOf(a.id).files,
+    false,
+    a.spaceId ?? undefined
+  )
   setChatTitle(chatId, a.name)
   kvSet(`agentTitle.by:${chatId}`, 'person')
   setAppRow(getDb(), a.id, { chatId })

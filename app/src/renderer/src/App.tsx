@@ -72,7 +72,7 @@ import { PromptLibraryHost } from './components/PromptLibrary'
 import { ArchiveToast } from './components/ArchiveToast'
 import { PdfModal } from './components/PdfModal'
 import { setNewLoginSite } from './lib/new-login-site'
-import { useStore, useOverlayLock, keepChatChanges, keepErrorText, SHOT_TTL_MS, ACCENTS, type Accent } from './state'
+import { useStore, spaceOnScreen, useOverlayLock, keepChatChanges, keepErrorText, SHOT_TTL_MS, ACCENTS, type Accent } from './state'
 
 const SIDEBAR_MIN = 200
 const SIDEBAR_MAX = 460
@@ -672,17 +672,21 @@ function App(): React.JSX.Element {
     // A conversation that belongs to no project: straight into Chats with a
     // fresh one open, rather than open Chats, then find its + New chat.
     const newChatInChats = async (incognito = false, prompt?: string): Promise<void> => {
+      // The workspace it was asked for in, read before anything is waited for: a switch in that
+      // moment must not take the chat along ("it create a new chat in another workspace").
+      const space = spaceOnScreen()
       const home = await window.cove.desktopChatHome?.()
       if (!home) return
-      show('chats')
-      await useStore.getState().newChat(home.workspaceId, { incognito })
+      // Switched away already: the chat is made where it was asked for, this page stays as it is.
+      if (spaceOnScreen() === space) show('chats')
+      const chatId = await useStore.getState().newChat(home.workspaceId, { incognito, space })
       // A starter from the start screen: sent once the new chat's composer is up.
       if (prompt)
         setTimeout(
           () =>
             window.dispatchEvent(
               new CustomEvent('cove:work-on', {
-                detail: { workspaceId: home.workspaceId, text: prompt }
+                detail: { workspaceId: home.workspaceId, chatId, text: prompt }
               })
             ),
           600

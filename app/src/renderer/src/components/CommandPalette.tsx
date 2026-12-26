@@ -404,7 +404,10 @@ export function CommandPalette({
       const isProject = !isChatHomeWorkspace(workspaceId)
       if (isProject) await revealWorkspace(workspaceId)
       else {
-        await window.cove.spacesSwitch(spaceId).catch(() => undefined)
+        await useStore
+          .getState()
+          .switchSpace(spaceId)
+          .catch(() => undefined)
         await useStore.getState().refresh()
       }
       const store = useStore.getState()

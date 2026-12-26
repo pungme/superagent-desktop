@@ -287,7 +287,7 @@ export function WorkspaceSwitcher({
                       title={s.name}
                       onClick={async () => {
                         close()
-                        if (!on) setSt(await window.cove.spacesSwitch(s.id))
+                        if (!on) setSt(await useStore.getState().switchSpace(s.id))
                       }}
                     >
                       <SpaceBadge icon={iconOf(s.id)} name={s.name} size={22} />

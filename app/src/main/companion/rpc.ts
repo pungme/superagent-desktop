@@ -27,6 +27,7 @@ import {
   kvGet,
   listCards,
   createChat,
+  spaceOfChat,
   deleteChat,
   setChatTitle,
   kvSet,
@@ -235,7 +236,12 @@ const backgroundStop = z.object({ chatId: z.string().min(1), toolUseId: z.string
 // branch. Anything else is a new conversation and gets its own copy on its
 // first message. Older phones send neither, and a phone's "+ New chat" is the
 // common case, so absent means new.
-const chatCreate = z.object({ workspaceId: z.string().min(1), root: z.boolean().optional() })
+// `spaceId`: the workspace the phone shows, which is its own choice, not the Mac's. Absent from an older phone.
+const chatCreate = z.object({
+  workspaceId: z.string().min(1),
+  root: z.boolean().optional(),
+  spaceId: z.string().optional()
+})
 const skillsList = z.object({
   provider: z.enum(['claude', 'codex', 'antigravity']).optional(),
   workspaceId: z.string().min(1).optional()
@@ -527,12 +533,13 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         const p = chatCreate.safeParse(params)
         if (!p.success) return fail('bad-params', p.error.message)
         if (!getWorkspace(p.data.workspaceId)) return fail('not-found', 'no such project')
-        const id = createChat(p.data.workspaceId)
+        const id = createChat(p.data.workspaceId, undefined, false, p.data.spaceId)
         if (!p.data.root) markPendingBranch(id)
         // Every phone (and the desktop sidebar) learns about the new row now.
         broadcastToWindows('projects:changed', {})
         pushChats()
-        return { ok: true, result: { chatId: id } }
+        // `spaceId` says where it went; its absence tells the phone of a Mac that ignores the ask.
+        return { ok: true, result: { chatId: id, spaceId: spaceOfChat(id) } }
       }
       // Duplicate a conversation (transcript, agent, model; pinned when it is).
       case 'chat.duplicate': {

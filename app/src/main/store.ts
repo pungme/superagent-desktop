@@ -1722,8 +1722,24 @@ export function getChatIdBySession(sessionId: string): string | undefined {
   return row?.id
 }
 
-/** A new, empty chat at the end of a project's list. Returns its id. */
-export function createChat(workspaceId: string, cwd?: string, incognito = false): string {
+/** The workspace (Space) a new chat was asked for in; the one on screen when none, or a deleted one, is named. */
+function spaceForNewChat(asked: unknown): string {
+  return typeof asked === 'string' && listSpaces().some((s) => s.id === asked)
+    ? asked
+    : activeSpaceId()
+}
+
+/**
+ * A new, empty chat at the end of a project's list. Returns its id. A loose chat belongs to `spaceId`,
+ * the workspace it was asked for in: name it whenever that may no longer be the one on screen (the
+ * phone shows its own, and a switch can come while something is awaited).
+ */
+export function createChat(
+  workspaceId: string,
+  cwd?: string,
+  incognito = false,
+  spaceId?: string
+): string {
   const id = randomUUID()
   const next =
     ((
@@ -1748,7 +1764,7 @@ export function createChat(workspaceId: string, cwd?: string, incognito = false)
     cwd ?? null,
     toProvider(kvGet('cove.provider')),
     incognito ? 1 : 0,
-    activeSpaceId()
+    spaceForNewChat(spaceId)
   )
   return id
 }
@@ -2688,8 +2704,8 @@ function registerStoreIpcTail(): void {
   })
   ipcMain.handle('events:dashboard', (_e, rangeDays?: number) => getDashboard(rangeDays))
 
-  ipcMain.handle('chat:create', (_e, workspaceId: string, cwd?: string, incognito?: boolean) => {
-    if (incognito === true) return createChat(String(workspaceId), cwd, true)
+  ipcMain.handle('chat:create', (_e, workspaceId: string, cwd?: string, incognito?: boolean, spaceId?: string) => {
+    if (incognito === true) return createChat(String(workspaceId), cwd, true, spaceId)
     const id = randomUUID()
     const next =
       ((
@@ -2699,7 +2715,7 @@ function registerStoreIpcTail(): void {
       )?.p ?? -1) + 1
     db.prepare(
       'INSERT INTO chats (id, workspaceId, title, claudeSessionId, position, updatedAt, data, cwd, spaceId) VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, ?)'
-    ).run(id, workspaceId, next, Date.now(), '[]', cwd ?? null, activeSpaceId())
+    ).run(id, workspaceId, next, Date.now(), '[]', cwd ?? null, spaceForNewChat(spaceId))
     return id
   })
   /**

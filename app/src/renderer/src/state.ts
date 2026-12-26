@@ -14,7 +14,7 @@ import {
 } from './lib/split'
 import { useEffect } from 'react'
 import { defaultChat } from './lib/default-chat'
-import type { TreeGroup, Routine, Chat, GuardrailAsk, Workspace } from '../../preload'
+import type { TreeGroup, Routine, Chat, GuardrailAsk, SpacesState, Workspace } from '../../preload'
 import { toProvider, type AgentProvider } from '../../shared/agent-provider'
 import { announceAnswered, onAnswered } from './lib/permission-answered'
 import { inWorktree, worktreeProject } from '../../shared/worktree-path'
@@ -546,7 +546,13 @@ interface CoveState {
    * New conversation. On a git repo this ALSO creates a private worktree —
    * a chat is a checkout — falling back to a plain chat if git refuses.
    */
-  newChat: (workspaceId: string, opts?: { incognito?: boolean }) => Promise<void>
+  /** `space`: the workspace it was asked for in, when something was awaited since. Returns the chat's id. */
+  newChat: (
+    workspaceId: string,
+    opts?: { incognito?: boolean; space?: string | null }
+  ) => Promise<string>
+  /** Show another workspace (Space). */
+  switchSpace: (spaceId: string) => Promise<SpacesState>
   /**
    * Cut the branch a pending chat has been waiting for, named from its opening
    * message, and return the directory the agent must run in. null when there is
@@ -878,6 +884,18 @@ const initialSplits = savedSplits()
 // tree: it must not count as "gone" when projects are pruned, and while the
 // Chats page is open it is the workspace on screen.
 let chatHomeId: string | null = null
+
+/**
+ * The workspace (Space) picked last, until the window has read something newer than the switch (main
+ * can switch too). `done`: main has switched to it.
+ */
+let chosenSpace: { id: string; done: boolean } | null = null
+/**
+ * The workspace a click belongs to: the one just picked, even while the window still draws the one
+ * before (its projects and chats take a moment), else the one drawn.
+ */
+export const spaceOnScreen = (): string | null => chosenSpace?.id ?? useStore.getState().space
+
 if (typeof window !== 'undefined')
   void window.cove?.desktopChatHome?.().then((h) => {
     if (h) chatHomeId = h.workspaceId
@@ -1345,7 +1363,22 @@ export const useStore = create<CoveState>((set, get) => ({
     set({ model: m })
   },
 
+  switchSpace: async (spaceId) => {
+    const mine = { id: spaceId, done: false }
+    chosenSpace = mine
+    try {
+      const st = await window.cove.spacesSwitch(spaceId)
+      mine.done = true
+      if (chosenSpace === mine && st.active !== spaceId) chosenSpace = null
+      return st
+    } catch (e) {
+      if (chosenSpace === mine) chosenSpace = null
+      throw e
+    }
+  },
   refresh: async () => {
+    // A choice main already knows of: what this read answers is newer than it.
+    const known = chosenSpace?.done ? chosenSpace : null
     const [fresh, parkedNow] = await Promise.all([
       window.cove.storeTree(),
       window.cove.storeParked?.().catch(() => null) ?? Promise.resolve(null)
@@ -1361,6 +1394,7 @@ export const useStore = create<CoveState>((set, get) => ({
     const space = parkedNow?.space ?? null
     if (tree !== get().tree || parked !== get().parked || space !== get().space)
       set({ tree, parked, space })
+    if (known && chosenSpace === known) chosenSpace = null
     const active = get().activeWorkspaceId
     const allIds = tree.flatMap((g) => g.workspaces.map((w) => w.id))
     if (!active || !allIds.includes(active)) {
@@ -1776,6 +1810,7 @@ export const useStore = create<CoveState>((set, get) => ({
     }
   },
   newChat: async (workspaceId, opts) => {
+    const space = opts?.space !== undefined ? opts.space : spaceOnScreen()
     // A branch costs a directory, a git ref and a row in your sidebar, and until
     // you have said anything there is nothing to name it after. So a new chat is
     // only a conversation; the branch is cut on the first message, named from
@@ -1785,7 +1820,7 @@ export const useStore = create<CoveState>((set, get) => ({
       .tree.flatMap((g) => g.workspaces)
       .find((w) => w.id === workspaceId)
     const incognito = opts?.incognito === true
-    const id = await window.cove.chatCreate(workspaceId, undefined, incognito)
+    const id = await window.cove.chatCreate(workspaceId, undefined, incognito, space ?? undefined)
     // A repo, or a folder of them: either way there is something to cut a copy
     // of, and main decides which (chat-copy.ts). Not for an incognito chat: it
     // is meant to leave nothing behind, and a branch is something left behind.
@@ -1802,11 +1837,28 @@ export const useStore = create<CoveState>((set, get) => ({
       }
     }
     const list = await window.cove.chatList(workspaceId)
-    set((s) => ({
-      chats: { ...s.chats, [workspaceId]: list },
-      activeChatId: { ...s.activeChatId, [workspaceId]: id }
-    }))
+    if (spaceOnScreen() === space && list.some((c) => c.id === id)) {
+      set((s) => ({
+        chats: { ...s.chats, [workspaceId]: list },
+        activeChatId: { ...s.activeChatId, [workspaceId]: id }
+      }))
+    } else {
+      // Another workspace came on screen meanwhile: its list and its open chat stay as they are.
+      // This one is the chat to come back to where it was started.
+      try {
+        if (space) localStorage.setItem(`activeChat:${space}:${workspaceId}`, id)
+      } catch {
+        /* no storage: the newest chat opens there instead */
+      }
+      // Away and back again: the list read above may be the other workspace's.
+      if (spaceOnScreen() === space) {
+        await get().refreshChats()
+        if (get().space === space && get().chats[workspaceId]?.some((c) => c.id === id))
+          get().selectChat(workspaceId, id)
+      }
+    }
     window.dispatchEvent(new CustomEvent('cove:workspace-idle', { detail: { workspaceId } }))
+    return id
   },
   materializeBranch: async (workspaceId, chatId, hint) => {
     // Called once, immediately before the agent starts. Claim the flag FIRST:

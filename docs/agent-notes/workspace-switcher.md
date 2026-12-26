@@ -18,3 +18,16 @@ circles, last at the sidebar's foot; the foot (`.sidebar-dock`) now holds usage 
   On the Mac `appIconPicture` in the store (a 96px `iconThumb`, null = the original): `applySavedIcon` sets it at start,
   Settings on every change, `iconOf` puts it over main's `SUPERAGENT_MARK`. The Mac keeps sending the original to phones; a
   phone draws its own icon. Real data: `e2e/workspace-app-icon-real.spec.ts` (COVE_PERF_DATA, WS_SHOTS).
+
+## A new chat belongs to the workspace it was started in (2026-12-26)
+
+"when new normal chat in a different workspace, it create a new chat in another workspace". A chat with no project
+(`__desktop_chat__`) carries its own `chats.spaceId`, and main used to fill in whatever workspace the Mac showed when the row
+was written: wrong for a phone showing another one (every time), and for a switch while the chat was being made.
+
+- Whoever makes one says where: `createChat(ws, cwd, incognito, spaceId)`, IPC `chat:create`, the phone's `chat.create`
+  `{spaceId}` (answered with `spaceId`; none back = an older Mac, and the phone moves the chat). Unknown or missing: the Mac's own.
+- In the window read it with `spaceOnScreen()` BEFORE the first await: the workspace just picked (`switchSpace`), even while the
+  one before is still drawn. Switch through `switchSpace`, never `cove.spacesSwitch` directly.
+- `newChat` answers late: when another workspace is on screen by then, its list and open chat are left alone.
+- `e2e/new-chat-workspace-real.spec.ts` (COVE_PERF_DATA, NCW_SHOTS): 8 orders of New chat and switching with slowed IPC, and a phone.

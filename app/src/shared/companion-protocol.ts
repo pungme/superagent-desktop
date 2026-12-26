@@ -624,6 +624,11 @@ export type RpcMethod =
   | 'chat.loop'
   | 'chat.queueSend'
   | 'chat.cancelQueuedSend'
+  /**
+   * `{workspaceId, root?, spaceId?}`: a new chat. `spaceId` is the workspace the phone shows, where a chat
+   * with no project goes (without it, or a deleted one: the Mac's own). Answers `{chatId, spaceId}`; a Mac
+   * from before answers no `spaceId`, and the phone then moves the chat (`chat.moveSpace`).
+   */
   | 'chat.create'
   | 'chat.setAgent'
   | 'chat.rename'
