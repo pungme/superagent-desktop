@@ -29,6 +29,8 @@ const h = vi.hoisted(() => {
     cleared: [] as ((ids: string[]) => void)[],
     drafts: new Map<string, string>(),
     kv: new Map<string, string>(),
+    /** conductor-cleanup's door for the phone, set by the test that uses it. */
+    bulk: {} as typeof import('../conductor-cleanup').bulkForPhone,
     devices: new Map<
       string,
       {
@@ -340,6 +342,7 @@ vi.mock('../chat-duplicate', () => ({
   duplicateChat: async (id: string) =>
     id === 'c1' ? { workspaceId: 'w1', chatId: 'c-copy' } : null
 }))
+vi.mock('../conductor-cleanup', () => ({ bulkForPhone: h.bulk }))
 vi.mock('../routines', () => ({ listRoutines: () => [], runRoutine: async () => {} }))
 vi.mock('../files', () => ({
   gitBranch: () => 'main',
@@ -406,11 +409,15 @@ import { logBus, startCompanionLog } from './log'
 import {
   companionBus,
   companionState,
+  linkBulkDelete,
   revokePhone,
   setDirectOn,
   startCompanion,
   stopCompanion
 } from './index'
+import { BulkAsks } from '../conductor-bulk-asks'
+import type { BulkItem } from '../../shared/conductor-bulk-delete'
+import { createBulkFlow } from '../conductor-bulk-flow'
 import { _setLanForTests } from './direct-server'
 import { DirectPhone } from './direct-phone.testkit'
 import { startPairing, decidePairing, pairingBus } from './pairing'
@@ -818,6 +825,138 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     })
     phone.ws.close()
     old.ws.close()
+  })
+
+  it('deleting agents: the phone sees the question, answers it, and undoes it; an older app hears nothing', async () => {
+    const applied: string[][] = []
+    const toWindows: string[] = []
+    const row = (chatId: string, outcome: 'go' | 'tick' | 'refuse'): BulkItem => ({
+      chatId,
+      workspaceId: 'w1',
+      ticket: null,
+      title: chatId,
+      closedAt: 1,
+      outcome,
+      hasFolder: false
+    })
+    let tell: ReturnType<typeof linkBulkDelete> = () => {}
+    const asks = new BulkAsks({
+      windows: (_c, p) => void toWindows.push((p as { type?: string }).type ?? 'ask'),
+      phones: (e) => tell(e),
+      over: () => {}
+    })
+    const flow = createBulkFlow({
+      plan: async () => ({
+        items: [row('safe', 'go'), row('work', 'tick'), row('kept', 'tick'), row('busy', 'refuse')],
+        missing: []
+      }),
+      ask: (r) => asks.ask(r),
+      apply: async (_w, ids) => {
+        applied.push(ids)
+        return { removed: ids.map((chatId) => ({ chatId, workspaceId: 'w1', title: chatId })), kept: [] }
+      },
+      announce: (e) => asks.event(e),
+      undoMs: 300
+    })
+    Object.assign(h.bulk, {
+      state: () => asks.snapshot(),
+      triage: (requestId: string) => {
+        asks.triage({
+          type: 'done',
+          requestId,
+          items: [
+            { chatId: 'work', verdict: 'ask', words: 'Saved first.', details: ['a.ts'] },
+            { chatId: 'kept', verdict: 'keep', words: 'Still working.', details: [] }
+          ]
+        })
+        return true
+      },
+      answer: (id: string, ids: string[] | null) => asks.answer(id, ids),
+      undo: (id: string) => flow.undo(id)
+    })
+    tell = linkBulkDelete(() => asks.snapshot())
+
+    const hello = { t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/0.1' }
+    const old = new FakePhone(secret)
+    await old.connect()
+    old.send(hello)
+    await old.until((f) => f.t === 'welcome')
+    const phone = new FakePhone(secret)
+    await phone.connect()
+    phone.send({ ...hello, caps: ['bulk-delete'] })
+    expect(await phone.until((f) => f.t === 'welcome')).toMatchObject({ machine: { conductor: 15 } })
+    const event = async (type: string): Promise<Record<string, never>> => {
+      const f = await phone.until((x) => x.t === 'bulkDelete' && x.event.type === type)
+      return (f as unknown as { event: Record<string, never> }).event
+    }
+    const call = async (params: unknown): Promise<unknown> => {
+      const id = `b-${Math.random()}`
+      phone.send({ t: 'req', id, method: 'conductor.bulkDelete', params })
+      const f = await phone.until((x) => x.t === 'res' && x.id === id)
+      return (f as { result?: unknown }).result ?? (f as { error?: { code: string } }).error?.code
+    }
+    // Nothing is open: the phone is told so, and drops what it held from before.
+    expect(await event('state')).toMatchObject({ asks: [], undo: [] })
+
+    // The Conductor asks; the phone shows it, has the work saved, says yes, and undoes it.
+    const first = flow.start('w1', { kind: 'closed' })
+    const ask = (await event('ask')).ask as { requestId: string; items: unknown[] }
+    expect(ask.items).toHaveLength(4)
+    expect(await call({ answer: ask.requestId, ids: ['work'] })).toEqual({ answer: 'checking' })
+    phone.send({
+      t: 'req',
+      id: 'tri',
+      method: 'conductor.bulkDelete',
+      params: { triage: ask.requestId }
+    })
+    expect((await event('sorted')).items).toHaveLength(2)
+    phone.send({
+      t: 'req',
+      id: 'yes',
+      method: 'conductor.bulkDelete',
+      params: { answer: ask.requestId, ids: ['work', 'kept', 'busy', 'not-in-it'] }
+    })
+    expect(await event('settled')).toMatchObject({ how: 'confirmed' })
+    const undo = (await event('pending')).undo as { batchId: string; ids: string[] }
+    expect(undo.ids).toEqual(['safe', 'work'])
+    expect(await call({ undo: undo.batchId })).toEqual({ ok: true })
+    expect(await first).toMatch(/undid/)
+    expect(applied).toEqual([])
+    // The Mac's windows heard the same, so its dialog closed.
+    expect(toWindows).toEqual(['ask', 'done', 'settled', 'pending', 'done'])
+
+    // Cancelled on the Mac: the phone's copy closes and its late answer changes nothing.
+    const second = flow.start('w1', { kind: 'closed' })
+    const again = (await event('ask')).ask as { requestId: string }
+    asks.answer(again.requestId, null)
+    expect(await event('settled')).toMatchObject({ how: 'cancelled' })
+    expect(await call({ answer: again.requestId, ids: [] })).toEqual({ answer: 'gone' })
+    expect(await second).toMatch(/did not confirm/)
+    expect(applied).toEqual([])
+
+    // A phone that connects while it is open sees it, and Cancel there cancels it on the Mac.
+    const third = flow.start('w1', { kind: 'closed' })
+    const late = new FakePhone(secret)
+    await late.connect()
+    late.send({ ...hello, caps: ['bulk-delete'] })
+    const state = await late.until((f) => f.t === 'bulkDelete')
+    const open = (state as unknown as { event: { asks: { requestId: string }[] } }).event.asks
+    expect(open).toHaveLength(1)
+    late.send({
+      t: 'req',
+      id: 'no',
+      method: 'conductor.bulkDelete',
+      params: { answer: open[0].requestId, ids: null }
+    })
+    expect(await third).toMatch(/did not confirm/)
+    expect(await call({ answer: 5 })).toBe('bad-params')
+
+    old.send({ t: 'ping' })
+    await old.until((f) => {
+      expect(f.t).not.toBe('bulkDelete')
+      return f.t === 'pong'
+    })
+    for (const p of [phone, old, late]) p.ws.close()
   })
 
   it('lists the skills the Mac can run, claude.ai ones included', async () => {

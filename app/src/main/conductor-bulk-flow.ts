@@ -67,6 +67,7 @@ export interface FlowDeps {
     workspaceId: string
     filter: BulkFilter
     plan: BulkPlan
+    by?: 'agent'
   }) => Promise<string[] | null>
   apply: (
     workspaceId: string,
@@ -92,7 +93,7 @@ export interface FlowDeps {
 
 export interface BulkFlow {
   /** Runs one request to its end and says what happened, in a line for the Conductor. */
-  start: (workspaceId: string, filter: BulkFilter) => Promise<string>
+  start: (workspaceId: string, filter: BulkFilter, by?: 'agent') => Promise<string>
   /**
    * One agent's Delete from its card. Answers at once (the Undo window runs on); `choice` is the
    * person's answer to the unmerged question.
@@ -161,10 +162,17 @@ export function createBulkFlow(d: FlowDeps): BulkFlow {
   const confirmThenRun = async (
     workspaceId: string,
     filter: BulkFilter,
-    plan: BulkPlan
+    plan: BulkPlan,
+    by?: 'agent'
   ): Promise<string> => {
     const requestId = `bulk-${Date.now().toString(36)}-${++seq}`
-    const ticked = await d.ask({ requestId, workspaceId, filter, plan })
+    const ticked = await d.ask({
+      requestId,
+      workspaceId,
+      filter,
+      plan,
+      ...(by ? { by } : {})
+    })
     if (ticked === null) return 'The person did not confirm: nothing was deleted.'
     const force = new Set(ticked)
     const ids = willGo(plan, force).map((i) => i.chatId)
@@ -173,13 +181,13 @@ export function createBulkFlow(d: FlowDeps): BulkFlow {
     return run(workspaceId, `${requestId}-b`, ids, force, undefined, one)
   }
 
-  const start = async (workspaceId: string, filter: BulkFilter): Promise<string> => {
+  const start = async (workspaceId: string, filter: BulkFilter, by?: 'agent'): Promise<string> => {
     const plan = await d.plan(workspaceId, filter)
     const missing = plan.missing.length ? ` (no agent #${plan.missing.join(', #')})` : ''
     if (!plan.items.length) return `Nothing to delete: no agent matches${missing}.`
     if (!plan.items.some((i) => i.outcome !== 'refuse'))
       return `Nothing deleted: every agent that matches is running${missing}.`
-    return confirmThenRun(workspaceId, filter, plan)
+    return confirmThenRun(workspaceId, filter, plan, by)
   }
 
   const quietly = (p: Promise<unknown>): void => void p.catch(() => undefined)

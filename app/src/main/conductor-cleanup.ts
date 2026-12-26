@@ -9,12 +9,13 @@ import { deleteChat, getChat, getDb, getWorkspace, kvGet, kvSet, markPendingBran
 import { forgetGit, freshGit } from './session-git'
 import {
   createBulkFlow,
-  ASK_TIMEOUT_MS,
   type BulkFlow,
   type OneChoice,
   type OneResult
 } from './conductor-bulk-flow'
-import type { BulkFilter, BulkPlan } from '../shared/conductor-bulk-delete'
+import type { BulkFilter } from '../shared/conductor-bulk-delete'
+import type { WireBulkEvent } from '../shared/companion-protocol'
+import { BulkAsks } from './conductor-bulk-asks'
 import { triageAgents } from './conductor-triage-core'
 import { lostWords, type TriageItem } from '../shared/conductor-triage'
 import { broadcastToWindows } from './util'
@@ -1070,18 +1071,36 @@ export function parseBulkFilter(raw: unknown): BulkFilter | null {
   return null
 }
 
-const bulkAsks = new Map<string, (ticked: string[] | null) => void>()
-/** What each open confirmation was asked about, and what "sort these out" found (per request). */
-const bulkPlans = new Map<string, { ws: string; plan: BulkPlan }>()
+/** The open confirmations, in every window and on every phone (conductor-bulk-asks.ts). */
+let tellPhones: (e: WireBulkEvent) => void = () => {}
+const bulkAsks = new BulkAsks({
+  windows: (channel, payload) => broadcastToWindows(channel, payload),
+  phones: (e) => tellPhones(e),
+  over: (requestId) => endTriage(requestId)
+})
 const triageRuns = new Map<string, { aborted: boolean }>()
-const triaged = new Map<string, TriageItem[]>()
+
+/** Where the phones hear about a delete that waits for the person (companion/index.ts). */
+export function setBulkPhones(fn: (e: WireBulkEvent) => void): void {
+  tellPhones = fn
+}
+
+/** The phone's side of the same confirmation: what is open, the check, the answer and the Undo. */
+export const bulkForPhone = {
+  state: () => bulkAsks.snapshot(),
+  triage: (requestId: string): boolean => {
+    if (!bulkAsks.get(requestId)) return false
+    startTriage(requestId)
+    return true
+  },
+  answer: (requestId: string, ticked: string[] | null) => bulkAsks.answer(requestId, ticked),
+  undo: (batchId: string): boolean => bulkFlow().undo(batchId)
+}
 
 function endTriage(requestId: string): void {
   const run = triageRuns.get(requestId)
   if (run) run.aborted = true
   triageRuns.delete(requestId)
-  triaged.delete(requestId)
-  bulkPlans.delete(requestId)
 }
 
 /**
@@ -1090,8 +1109,13 @@ function endTriage(requestId: string): void {
  * instance reads but writes nothing (`write: false`).
  */
 export function startTriage(requestId: string): boolean {
-  const e = bulkPlans.get(requestId)
-  if (!e || triageRuns.has(requestId)) return false
+  const e = bulkAsks.get(requestId)
+  if (!e) return false
+  if (triageRuns.has(requestId)) {
+    // Another place (a window, a phone) started it: this one only needs to know where it stands.
+    bulkAsks.repeat(requestId)
+    return false
+  }
   const sig = { aborted: false }
   triageRuns.set(requestId, sig)
   const ids = e.plan.items.filter((i) => i.outcome === 'tick').map((i) => i.chatId)
@@ -1100,12 +1124,13 @@ export function startTriage(requestId: string): boolean {
     let items: TriageItem[] = []
     let failed = false
     try {
-      items = await triageAgents(getDb(), e.ws, ids, bulkDeps(), {
+      items = await triageAgents(getDb(), e.workspaceId, ids, bulkDeps(), {
         write,
         signal: sig,
         pauseMs: app.isPackaged ? 0 : Number(process.env.COVE_E2E_TRIAGE_MS) || 0,
-        onProgress: (done, total) =>
-          broadcastToWindows('conductor:triage-event', { type: 'progress', requestId, done, total })
+        onProgress: (done, total) => {
+          if (!sig.aborted) bulkAsks.triage({ type: 'progress', requestId, done, total })
+        }
       })
     } catch (err) {
       failed = true
@@ -1122,12 +1147,11 @@ export function startTriage(requestId: string): boolean {
           words: lostWords(['its folder: could not be checked, so nothing was saved']),
           details: []
         })
-    triaged.set(requestId, items)
     const c = (v: string): number => items.filter((i) => i.verdict === v).length
     logLine(
       `triage: ${c('clear')} cleared, ${c('ask')} to ask, ${c('keep')} kept (${write ? 'saved' : 'read only'})`
     )
-    broadcastToWindows('conductor:triage-event', {
+    bulkAsks.triage({
       type: 'done',
       requestId,
       items,
@@ -1151,31 +1175,7 @@ let flow: BulkFlow | null = null
 function bulkFlow(): BulkFlow {
   return (flow ??= createBulkFlow({
     plan: (ws, filter) => planBulk(getDb(), ws, filter, bulkDeps(), new Set(read().exempt)),
-    ask: (req) =>
-      new Promise((resolve) => {
-        const t = setTimeout(() => {
-          bulkAsks.delete(req.requestId)
-          endTriage(req.requestId)
-          resolve(null)
-        }, ASK_TIMEOUT_MS)
-        bulkPlans.set(req.requestId, { ws: req.workspaceId, plan: req.plan })
-        bulkAsks.set(req.requestId, (ticked) => {
-          clearTimeout(t)
-          bulkAsks.delete(req.requestId)
-          // After "sort these out", only what it settled (cleared, or asked and answered yes) may
-          // go: a window cannot tick an agent the helper kept.
-          const found = triaged.get(req.requestId)
-          const ok = found
-            ? new Set(found.filter((i) => i.verdict !== 'keep').map((i) => i.chatId))
-            : null
-          const tick = new Set(
-            req.plan.items.filter((i) => i.outcome === 'tick').map((i) => i.chatId)
-          )
-          endTriage(req.requestId)
-          resolve(ticked && ok ? ticked.filter((id) => !tick.has(id) || ok.has(id)) : ticked)
-        })
-        broadcastToWindows('conductor:bulk-ask', req)
-      }),
+    ask: (req) => bulkAsks.ask(req),
     apply: async (ws, ids, force, keepFolder) => {
       const r = await applyBulk(getDb(), ws, ids, force, bulkDeps(), keepFolder)
       for (const x of r.removed) logLine(`bulk delete: ${x.title} (${x.chatId})`)
@@ -1232,15 +1232,22 @@ function bulkFlow(): BulkFlow {
       return { ok: false, why: `${why} Nothing was merged or deleted.` }
     },
     announce: (e) => {
-      broadcastToWindows('conductor:bulk-event', e)
+      bulkAsks.event(e)
       if (e.type === 'done') changedAll([e.workspaceId])
     }
   }))
 }
 
-/** Starts one delete request and says, when it is over, what happened (for the Conductor's tool). */
-export function startBulkDelete(workspaceId: string, filter: BulkFilter): Promise<string> {
-  return bulkFlow().start(workspaceId, filter)
+/**
+ * Starts one delete request and says, when it is over, what happened. `by: 'agent'` when the
+ * Conductor's tool asks (the person may be away: their phone gets a push), else the person did.
+ */
+export function startBulkDelete(
+  workspaceId: string,
+  filter: BulkFilter,
+  by?: 'agent'
+): Promise<string> {
+  return bulkFlow().start(workspaceId, filter, by)
 }
 
 export function registerConductorCleanupIpc(): void {
@@ -1297,9 +1304,8 @@ export function registerConductorCleanupIpc(): void {
     typeof requestId === 'string' ? startTriage(requestId) : false
   )
   ipcMain.handle('conductor:bulk-answer', (_e, requestId: unknown, ticked: unknown) => {
-    const done = bulkAsks.get(String(requestId))
-    done?.(Array.isArray(ticked) ? ticked.map(String) : null)
-    return !!done
+    const r = bulkAsks.answer(String(requestId), Array.isArray(ticked) ? ticked.map(String) : null)
+    return r === 'ok'
   })
   ipcMain.handle('conductor:bulk-undo', (_e, batchId: unknown) => bulkFlow().undo(String(batchId)))
   ipcMain.handle('conductor:folders', () => foldersView())

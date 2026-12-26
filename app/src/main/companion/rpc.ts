@@ -274,6 +274,17 @@ const conductorEnable = z.object({
   adopt: z.array(z.string()).max(200).optional()
 })
 const conductorMessages = z.object({ chatId: z.string().min(1) })
+const conductorBulkDelete = z.union([
+  z.object({ triage: z.string().min(1).max(100) }).strict(),
+  z
+    .object({
+      answer: z.string().min(1).max(100),
+      // null = Cancel. Main cuts the ids to what the question listed.
+      ids: z.array(z.string().max(100)).max(5000).nullable()
+    })
+    .strict(),
+  z.object({ undo: z.string().min(1).max(100) }).strict()
+])
 const conductorSeen = z.object({ chatId: z.string().min(1) })
 const conductorGroup = z.object({
   workspaceId: z.string().min(1),
@@ -698,6 +709,17 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         return preview
           ? { ok: true, result: preview }
           : fail('not-found', 'no Conductor in this project')
+      }
+      case 'conductor.bulkDelete': {
+        const p = conductorBulkDelete.safeParse(params)
+        if (!p.success) return fail('bad-params', p.error.message)
+        const { bulkForPhone } = await import('../conductor-cleanup')
+        const a = p.data
+        if ('triage' in a) return { ok: true, result: { ok: bulkForPhone.triage(a.triage) } }
+        if ('undo' in a) return { ok: true, result: { ok: bulkForPhone.undo(a.undo) } }
+        // 'gone': answered on the Mac or another phone, or it ran out. 'checking': its work is not
+        // saved yet. Either way nothing is deleted by this answer, and the phone says so.
+        return { ok: true, result: { answer: bulkForPhone.answer(a.answer, a.ids) } }
       }
       case 'conductor.remove': {
         const p = conductorGet.safeParse(params)

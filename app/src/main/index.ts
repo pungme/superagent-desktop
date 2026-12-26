@@ -23,6 +23,8 @@ import {
   freshFolderCut,
   pokeFolderCleanup,
   startBulkDelete,
+  bulkForPhone,
+  setBulkPhones,
   registerConductorCleanupIpc,
   startConductorCleanup,
   stopConductorCleanup
@@ -198,6 +200,7 @@ import {
   stopCompanion,
   registerCompanionIpc,
   companionBus,
+  linkBulkDelete,
   pushChats
 } from './companion'
 import { startTray, refreshTray } from './tray'
@@ -713,7 +716,9 @@ app.whenReady().then(async () => {
     const { response } = await dialog.showMessageBox(win, opts)
     return response === 1
   })
-  setBulkDeleteProbe(startBulkDelete)
+  setBulkDeleteProbe((ws, filter) => startBulkDelete(ws, filter, 'agent'))
+  // The same question on every phone, answered there or here (conductor-bulk-asks.ts).
+  setBulkPhones(linkBulkDelete(bulkForPhone.state))
   // Main gets the Conductor's state and its memory index in front of every message.
   setTurnPrefixProbe(conductorTurnPrefix)
   // A compacted Main gets its state in full again and one quiet line (shared/conductor-slash.ts).

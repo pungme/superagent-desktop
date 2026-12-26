@@ -10,6 +10,9 @@
  * payloads), so this module must stay free of Electron and Node imports.
  */
 
+import type { BulkSettled } from './conductor-bulk-delete'
+import type { TriageItem } from './conductor-triage'
+
 export const PROTOCOL_VERSION = 1
 
 // --- Events: the per-chat, append-only, sequence-numbered log ---------------
@@ -219,7 +222,10 @@ export interface WireSpace {
    * What it wears in the switcher: the project picture most of its projects share, else letters.
    * Neutral (Default) carries its letters too, unique among the workspaces; absent from older Macs.
    */
-  icon: { kind: 'neutral'; text?: string } | { kind: 'letters'; text: string; color: string } | { kind: 'image'; dataUri: string }
+  icon:
+    | { kind: 'neutral'; text?: string }
+    | { kind: 'letters'; text: string; color: string }
+    | { kind: 'image'; dataUri: string }
 }
 
 /** `fs.dirs`: one folder on the Mac, for picking a project. */
@@ -453,9 +459,63 @@ export interface WireMachine {
    * 14 = `selfAnswer` in the Conductor's state and `conductor.selfAnswer {workspaceId, on?}` answering
    * `{on}`: the per-Conductor "Answers: Off / Obvious" (main/self-answer-setting.ts), read (no `on`) or set
    * from the phone's composer pill and Settings; a set tells every window (2026-12-21).
+   * 15 = the delete confirmation on the phone (2026-12-26, main/conductor-bulk-asks.ts): the
+   * `bulkDelete` frame (hello cap 'bulk-delete') and `conductor.bulkDelete` with one of
+   * {triage: requestId} | {answer: requestId, ids: [chatId] | null} | {undo: batchId}.
    */
   conductor?: number
 }
+
+/** The "Delete 31 closed agents?" confirmation as the phone draws it (main/conductor-bulk-asks.ts). */
+export interface WireBulkAsk {
+  requestId: string
+  workspaceId: string
+  /** BulkFilter's kind: it words the title. */
+  filter: 'closed' | 'closed-before' | 'numbers' | 'chats'
+  /** The Conductor asked for it, not the person's own click. */
+  by?: 'agent'
+  items: {
+    chatId: string
+    ticket: number | null
+    title: string
+    closedAt: number | null
+    outcome: 'go' | 'tick' | 'refuse'
+    flag?: string
+  }[]
+  missing: number[]
+  projectEdits?: { count: number; files: string[]; beforeAgents: boolean }
+  /** Where the check stands: how far, or what it found for every `tick` agent. */
+  progress?: { done: number; total: number }
+  sorted?: TriageItem[]
+  failed?: boolean
+}
+
+/** A confirmed delete that can still be undone; `ms` from now. */
+export interface WireBulkUndo {
+  batchId: string
+  workspaceId: string
+  ids: string[]
+  ms: number
+  label?: string
+}
+
+export type WireBulkEvent =
+  /** Everything open now (after hello); replaces what the phone held. */
+  | { type: 'state'; asks: WireBulkAsk[]; undo: WireBulkUndo[] }
+  | { type: 'ask'; ask: WireBulkAsk }
+  | { type: 'progress'; requestId: string; done: number; total: number }
+  | { type: 'sorted'; requestId: string; items: TriageItem[]; failed?: boolean }
+  | BulkSettled
+  | { type: 'pending'; undo: WireBulkUndo }
+  | {
+      type: 'done'
+      batchId: string
+      workspaceId: string
+      undone: boolean
+      removed: number
+      kept: number
+      label?: string
+    }
 
 // --- Frames: what travels over the (encrypted) socket -----------------------
 
@@ -548,6 +608,8 @@ export type ServerFrame =
   | { t: 'prompts'; rev: string }
   /** Remote control: a piece of the Mac's screen, while a session is running. */
   | { t: 'screen'; frame: WireScreenFrame }
+  /** A delete of agents that waits for the person, for phones whose hello said 'bulk-delete'. */
+  | { t: 'bulkDelete'; event: WireBulkEvent }
   | { t: 'res'; id: string; ok: true; result?: unknown }
   | { t: 'res'; id: string; ok: false; error: { code: RpcErrorCode; message: string } }
   | { t: 'pong' }
@@ -638,6 +700,7 @@ export type RpcMethod =
   | 'conductor.agent'
   | 'conductor.enable'
   | 'conductor.removePreview'
+  | 'conductor.bulkDelete'
   | 'conductor.remove'
   | 'conductor.restore'
   | 'conductor.messages'

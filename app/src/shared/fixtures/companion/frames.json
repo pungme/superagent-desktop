@@ -196,6 +196,145 @@
         "jpeg": "",
         "cursor": null
       }
+    },
+    {
+      "t": "bulkDelete",
+      "event": {
+        "type": "state",
+        "asks": [
+          {
+            "requestId": "bulk-1",
+            "workspaceId": "w1",
+            "filter": "closed",
+            "by": "agent",
+            "items": [
+              {
+                "chatId": "a",
+                "ticket": 101,
+                "title": "WD-284 Tighten the hero copy",
+                "closedAt": 1756400000000,
+                "outcome": "go"
+              },
+              {
+                "chatId": "b",
+                "ticket": 102,
+                "title": "Darken the footer",
+                "closedAt": null,
+                "outcome": "tick",
+                "flag": "2 commits not on main"
+              },
+              {
+                "chatId": "c",
+                "ticket": null,
+                "title": "Slow search",
+                "closedAt": 1756400000000,
+                "outcome": "refuse",
+                "flag": "still running"
+              }
+            ],
+            "missing": [
+              7
+            ],
+            "projectEdits": {
+              "count": 9,
+              "files": [
+                "app/a.ts"
+              ],
+              "beforeAgents": true
+            },
+            "progress": {
+              "done": 0,
+              "total": 1
+            }
+          }
+        ],
+        "undo": [
+          {
+            "batchId": "bulk-0-b",
+            "workspaceId": "w1",
+            "ids": [
+              "z"
+            ],
+            "ms": 5200,
+            "label": "Old landing"
+          }
+        ]
+      }
+    },
+    {
+      "t": "bulkDelete",
+      "event": {
+        "type": "ask",
+        "ask": {
+          "requestId": "bulk-2",
+          "workspaceId": "w1",
+          "filter": "numbers",
+          "items": [],
+          "missing": []
+        }
+      }
+    },
+    {
+      "t": "bulkDelete",
+      "event": {
+        "type": "progress",
+        "requestId": "bulk-1",
+        "done": 0,
+        "total": 1
+      }
+    },
+    {
+      "t": "bulkDelete",
+      "event": {
+        "type": "sorted",
+        "requestId": "bulk-1",
+        "items": [
+          {
+            "chatId": "b",
+            "verdict": "ask",
+            "words": "It made 2 files that never reached your main code. Saved first on the branch rescue/102-darken, so nothing is lost.",
+            "details": [
+              "footer.css"
+            ],
+            "recommend": "delete"
+          }
+        ]
+      }
+    },
+    {
+      "t": "bulkDelete",
+      "event": {
+        "type": "settled",
+        "requestId": "bulk-1",
+        "workspaceId": "w1",
+        "how": "confirmed"
+      }
+    },
+    {
+      "t": "bulkDelete",
+      "event": {
+        "type": "pending",
+        "undo": {
+          "batchId": "bulk-1-b",
+          "workspaceId": "w1",
+          "ids": [
+            "a",
+            "b"
+          ],
+          "ms": 8000
+        }
+      }
+    },
+    {
+      "t": "bulkDelete",
+      "event": {
+        "type": "done",
+        "batchId": "bulk-1-b",
+        "workspaceId": "w1",
+        "undone": false,
+        "removed": 2,
+        "kept": 0
+      }
     }
   ],
   "events": [

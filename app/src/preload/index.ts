@@ -19,7 +19,7 @@ import type {
   ConductorFoldersView,
   FolderChoice
 } from '../shared/conductor-cleanup'
-import type { BulkAsk, BulkFilter } from '../shared/conductor-bulk-delete'
+import type { BulkAsk, BulkFilter, BulkSettled } from '../shared/conductor-bulk-delete'
 import type { BulkEvent } from '../main/conductor-bulk-flow'
 import type { TriageEvent } from '../shared/conductor-triage'
 import type { Contact, FieldDef } from '../shared/contacts'
@@ -2184,7 +2184,7 @@ export interface CoveApi {
     choice?: import('../main/conductor-bulk-flow').OneChoice
   ) => Promise<import('../main/conductor-bulk-flow').OneResult>
   onConductorBulkAsk: (cb: (p: BulkAsk) => void) => () => void
-  onConductorBulkEvent: (cb: (e: BulkEvent) => void) => () => void
+  onConductorBulkEvent: (cb: (e: BulkEvent | BulkSettled) => void) => () => void
   /** Saves the Conductors' order (project ids, first to last): sidebar, ⌥⌘↑/↓, ⌘1–9, the phone. */
   conductorReorder: (ids: string[]) => Promise<boolean>
   onConductorChanged: (cb: (p: { workspaceId: string }) => void) => () => void
@@ -3262,7 +3262,8 @@ const cove: CoveApi = {
   conductorDeleteOne: (ws, chatId, choice) =>
     ipcRenderer.invoke('conductor:delete-one', ws, chatId, choice),
   onConductorBulkAsk: (cb) => subscribe('conductor:bulk-ask', (p) => cb(p as BulkAsk)),
-  onConductorBulkEvent: (cb) => subscribe('conductor:bulk-event', (p) => cb(p as BulkEvent)),
+  onConductorBulkEvent: (cb) =>
+    subscribe('conductor:bulk-event', (p) => cb(p as BulkEvent | BulkSettled)),
   onConductorChanged: (cb) =>
     subscribe('conductor:changed', (p) => cb(p as { workspaceId: string })),
   onConductorCue: (cb) =>
