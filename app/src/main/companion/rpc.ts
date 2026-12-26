@@ -105,6 +105,7 @@ import { browserInputParams, deliverBrowserInput } from './browser-input'
 import { openSimulators, simStill, deviceLabel, sendSimInput } from '../simulator'
 import { listWorktrees } from '../files'
 import { copyKind, cutChatBranch, removeCopy } from '../chat-copy'
+import { deleteChatFromPhone } from './chat-delete'
 import { clearLazyCopy, lazyState, snapshotSharedFolder } from '../lazy-copy'
 import { refreshKeptCopy } from '../warm-copy'
 import { nativeImage, BrowserWindow } from 'electron'
@@ -227,6 +228,10 @@ const chatArchive = z.object({
 })
 const chatReorderPinned = z.object({ chatIds: z.array(z.string().min(1)).max(500) })
 const chatId = z.object({ chatId: z.string().min(1) })
+const chatDelete = z.object({
+  chatId: z.string().min(1),
+  changes: z.enum(['ask', 'keep', 'throw']).optional()
+})
 const chatLoop = z.object({ chatId: z.string().min(1), text: z.string().min(1).max(20_000) })
 const chatQueueSend = z.object({ chatId: z.string().min(1), text: z.string().min(1).max(200_000) })
 const chatCancelQueuedSend = z.object({ chatId: z.string().min(1), id: z.string().min(1) })
@@ -591,11 +596,19 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         return { ok: true }
       }
       case 'chat.delete': {
-        const p = chatId.safeParse(params)
+        const p = chatDelete.safeParse(params)
         if (!p.success) return fail('bad-params', p.error.message)
         if (!getChat(p.data.chatId)) return fail('not-found', 'no such chat')
-        await deleteChatFully(p.data.chatId, 'phone: chat deleted')
-        return { ok: true }
+        const r = await deleteChatFromPhone(p.data.chatId, p.data.changes, {
+          chat: getChat,
+          stop: (id, why) => {
+            const s = findSessionByChat(id)
+            if (s) stopAgent(s.id, why)
+          },
+          remove: deleteChatFully
+        })
+        if ('refused' in r) return fail('unavailable', r.refused)
+        return { ok: true, result: r }
       }
       case 'chat.pin': {
         const p = chatPin.safeParse(params)

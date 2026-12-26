@@ -72,7 +72,8 @@ import { PromptLibraryHost } from './components/PromptLibrary'
 import { ArchiveToast } from './components/ArchiveToast'
 import { PdfModal } from './components/PdfModal'
 import { setNewLoginSite } from './lib/new-login-site'
-import { useStore, useOverlayLock, keepChatChanges, keepErrorText, SHOT_TTL_MS, ACCENTS, type Accent } from './state'
+import { keepErrorText } from '../../shared/keep-words'
+import { useStore, useOverlayLock, keepChatChanges, SHOT_TTL_MS, ACCENTS, type Accent } from './state'
 
 const SIDEBAR_MIN = 200
 const SIDEBAR_MAX = 460

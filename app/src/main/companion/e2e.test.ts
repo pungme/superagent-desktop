@@ -30,6 +30,10 @@ const h = vi.hoisted(() => {
     drafts: new Map<string, string>(),
     kv: new Map<string, string>(),
     /** conductor-cleanup's door for the phone, set by the test that uses it. */
+    removedCopies: [] as string[],
+    unkept: 'none' as 'none' | 'changes' | 'unknown',
+    merges: 0,
+    mergeAnswer: { ok: true, committed: true } as { ok: boolean; reason?: string; committed?: boolean },
     bulk: {} as typeof import('../conductor-cleanup').bulkForPhone,
     devices: new Map<
       string,
@@ -359,7 +363,16 @@ vi.mock('../chat-copy', () => ({
     if (h.cutTo) h.chatCwd.set(chatId, h.cutTo)
     return h.cutTo
   },
-  removeCopy: async () => true
+  removeCopy: async (_project: string, path: string) => {
+    h.removedCopies.push(path)
+    return true
+  },
+  // What the copy holds: the real answers are in chat-delete.test.ts, on real repos.
+  unkeptWork: async () => ({ state: h.unkept, repos: [] }),
+  mergeCopy: async () => {
+    h.merges++
+    return h.mergeAnswer
+  }
 }))
 
 // Identity: a fixed Ed25519 key, no disk.
@@ -884,7 +897,7 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     const phone = new FakePhone(secret)
     await phone.connect()
     phone.send({ ...hello, caps: ['bulk-delete'] })
-    expect(await phone.until((f) => f.t === 'welcome')).toMatchObject({ machine: { conductor: 15 } })
+    expect(await phone.until((f) => f.t === 'welcome')).toMatchObject({ machine: { conductor: 16 } })
     const event = async (type: string): Promise<Record<string, never>> => {
       const f = await phone.until((x) => x.t === 'bulkDelete' && x.event.type === type)
       return (f as unknown as { event: Record<string, never> }).event
@@ -974,6 +987,54 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     expect(await phone.until((f) => f.t === 'res')).toMatchObject({
       result: [{ name: 'pdf' }, { name: 'mine-codex' }]
     })
+    phone.ws.close()
+  })
+
+  it('a chat with changes that were not kept is deleted only with an answer', async () => {
+    const phone = new FakePhone(secret)
+    await phone.connect()
+    phone.send({ t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/0.1' })
+    await phone.until((f) => f.t === 'welcome')
+    const del = async (more: object): Promise<unknown> => {
+      const id = `d-${Math.random()}`
+      phone.send({ t: 'req', id, method: 'chat.delete', params: { chatId: 'c1', ...more } })
+      return phone.until((f) => f.t === 'res' && f.id === id)
+    }
+    const copy = '/tmp/proj/.worktrees/fix-login'
+    h.chatCwd.set('c1', copy)
+    h.unkept = 'changes'
+    h.removedCopies.length = 0
+    h.merges = 0
+    const stopped = [...h.stopped]
+    try {
+      // An older phone sends no answer: refused, in words it can show as they are.
+      expect(await del({})).toMatchObject({
+        ok: false,
+        error: { code: 'unavailable', message: expect.stringContaining("haven't kept") }
+      })
+      expect(await del({ changes: 'later' })).toMatchObject({ error: { code: 'bad-params' } })
+      expect(await del({ changes: 'ask' })).toMatchObject({
+        ok: true,
+        result: { deleted: false, unkept: { readable: true, repos: [] } }
+      })
+      // Asking is not an answer: its agent works on.
+      expect(h.stopped).toEqual(stopped)
+      h.mergeAnswer = { ok: false, reason: 'conflict' }
+      expect(await del({ changes: 'keep' })).toMatchObject({
+        result: { deleted: false, notKept: expect.stringContaining('clash') }
+      })
+      expect(h.removedCopies).toEqual([])
+      h.mergeAnswer = { ok: true, committed: true }
+      expect(await del({ changes: 'keep' })).toMatchObject({ result: { deleted: true } })
+      expect(h.merges).toBe(2)
+      expect(await del({ changes: 'throw' })).toMatchObject({ result: { deleted: true } })
+      expect(h.merges).toBe(2)
+      expect(h.removedCopies).toEqual([copy, copy])
+    } finally {
+      h.chatCwd.delete('c1')
+      h.unkept = 'none'
+      h.stopped.splice(0, h.stopped.length, ...stopped)
+    }
     phone.ws.close()
   })
 

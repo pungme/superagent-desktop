@@ -12,6 +12,7 @@ import { execFile, execFileSync } from 'child_process'
 import { execGit } from './git-read'
 import {
   readdirSync,
+  realpathSync,
   lstatSync,
   readFileSync,
   writeFileSync,
@@ -1043,6 +1044,38 @@ export async function worktreeStatus(
     dirty,
     ahead: ahead.code === 0 ? Number(ahead.out.trim()) || 0 : 0
   }
+}
+
+/**
+ * The same question asked where "I could not tell" must not read as "nothing there": worktreeStatus
+ * answers clean when git fails, and a folder that lost its .git answers for the project around it.
+ * A folder that is gone holds nothing (removing it leaves its branch alone).
+ */
+export async function worktreeUnkept(
+  projectPath: string,
+  wtPath: string
+): Promise<'none' | 'changes' | 'unknown'> {
+  if (!existsSync(wtPath)) return 'none'
+  const top = await git(['rev-parse', '--show-toplevel'], wtPath)
+  try {
+    if (top.code !== 0 || realpathSync(top.out.trim()) !== realpathSync(wtPath)) {
+      // No worktree: only links to the project, or files nobody can judge.
+      const own = readdirSync(wtPath, { withFileTypes: true }).some(
+        (e) => !e.isSymbolicLink() && e.name !== '.DS_Store'
+      )
+      return own ? 'unknown' : 'none'
+    }
+  } catch {
+    return 'unknown'
+  }
+  const st = await git(['status', '--porcelain'], wtPath)
+  if (st.code !== 0) return 'unknown'
+  if (st.out.trim()) return 'changes'
+  const base = (await readWorktreeBase(wtPath)) ?? gitBranch(projectPath)
+  if (!base) return 'unknown'
+  const ahead = await git(['rev-list', '--count', `${base}..HEAD`], wtPath)
+  if (ahead.code !== 0) return 'unknown'
+  return ahead.out.trim() === '0' ? 'none' : 'changes'
 }
 
 /** Where unsaved work set aside for a Keep is held until it is back in place. */

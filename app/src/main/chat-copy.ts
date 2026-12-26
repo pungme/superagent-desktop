@@ -22,6 +22,7 @@ import {
   removeWorktree,
   renameWorktreeBranch,
   worktreeStatus,
+  worktreeUnkept,
   type MergeResult,
   type SubRepo
 } from './files'
@@ -463,6 +464,28 @@ export async function copyStatus(projectPath: string, wtPath: string): Promise<C
     ahead: each.reduce((n, s) => n + s.ahead, 0),
     repos
   }
+}
+
+/**
+ * Whether removing this copy would lose something, for a delete that must not guess: 'unknown' when
+ * any part of it cannot be read. `repos` names the changed ones in a folder of repos.
+ */
+export async function unkeptWork(
+  projectPath: string,
+  wtPath: string
+): Promise<{ state: 'none' | 'changes' | 'unknown'; repos: string[] }> {
+  if (!existsSync(wtPath)) return { state: 'none', repos: [] }
+  if (!isRepoSet(wtPath)) return { state: await worktreeUnkept(projectPath, wtPath), repos: [] }
+  try {
+    readdirSync(wtPath)
+  } catch {
+    return { state: 'unknown', repos: [] }
+  }
+  const members = setMembers(wtPath)
+  const each = await Promise.all(members.map((m) => worktreeUnkept(m.repo, m.path)))
+  const repos = members.filter((_, i) => each[i] === 'changes').map((m) => m.name)
+  if (each.includes('unknown')) return { state: 'unknown', repos }
+  return { state: repos.length || looseEntries(wtPath).length ? 'changes' : 'none', repos }
 }
 
 export type CopyMergeResult =

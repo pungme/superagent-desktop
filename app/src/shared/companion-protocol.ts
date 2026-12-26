@@ -462,6 +462,10 @@ export interface WireMachine {
    * 15 = the delete confirmation on the phone (2026-12-26, main/conductor-bulk-asks.ts): the
    * `bulkDelete` frame (hello cap 'bulk-delete') and `conductor.bulkDelete` with one of
    * {triage: requestId} | {answer: requestId, ids: [chatId] | null} | {undo: batchId}.
+   * 16 = `chat.delete {chatId, changes?: 'ask' | 'keep' | 'throw'}` answering ChatDeleteResult
+   * (2026-12-26, main/companion/chat-delete.ts): a chat with changes that were not kept is deleted
+   * only with 'keep' or 'throw'. Without `changes` (an older phone) it is refused in words. A Mac
+   * below 16 ignores `changes` and deletes: the phone must warn before it sends anything.
    */
   conductor?: number
 }
@@ -797,6 +801,14 @@ export type RpcMethod =
   | 'skills.list'
 
 export type RpcErrorCode = 'bad-params' | 'not-found' | 'gone' | 'unavailable' | 'internal'
+
+export interface ChatDeleteResult {
+  deleted: boolean
+  /** Its copy holds work that was not kept; ask. `readable: false`: the Mac could not tell. */
+  unkept?: { readable: boolean; repos: string[] }
+  /** Keep did not go through, in words. The chat and its copy are still there. */
+  notKept?: string
+}
 
 export interface ChatSendParams {
   chatId: string

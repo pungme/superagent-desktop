@@ -97,3 +97,15 @@
 ## The relay is closed for the day (2026-12-25)
 
 Close code 4413 (`CLOSE_QUOTA` in relay-client.ts): the Mac waits instead of redialling every 30 s. `quotaWaitMs`: right after midnight UTC, or a look every half hour (a plan bought elsewhere, a clock that differs), every minute for 20 minutes after Plus checkout opens. Wake and unlock (`kick()`) do not cut it short; Reconnect in Settings (`kick(true)`) does. Tests: `companion/relay-quota.test.ts` (a stand-in socket).
+
+## Deleting a chat with changes that were not kept (2026-12-26)
+
+`chat.delete` took the chat's copy of the project with it and said nothing. The rule is on the Mac now
+(`companion/chat-delete.ts`, `machine.conductor: 16`): `changes: 'ask'` deletes only when there is nothing to lose, else
+answers `unkept`; `'keep'` runs `mergeCopy` first and deletes only when that worked (`notKept` says why not, in the
+window's words, `shared/keep-words.ts`); `'throw'` deletes. Without `changes` (an older phone) such a chat is refused in words.
+"Cannot tell" is not "nothing": `unkeptWork` / `worktreeUnkept` answer `unknown` when git fails, where `copyStatus` says
+clean, and an unknown copy is never merged from (git would answer for the project around it and commit there).
+A Mac below 16 ignores `changes` and deletes, so the phone warns before it sends anything (`ChangesQuestion.mustWarn`).
+Tests: `companion/chat-delete.test.ts` (real repos), `companion/e2e.test.ts`, iOS `ChatDeleteTests`, `ChatDeleteUITests`.
+Not covered: `app_delete_chat` (its approval says the changes go), and the window itself, which still uses `copyStatus`.
