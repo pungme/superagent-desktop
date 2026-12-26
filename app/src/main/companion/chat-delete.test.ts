@@ -3,8 +3,10 @@ import { execFileSync } from 'child_process'
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -235,6 +237,21 @@ describe('a chat with its own worktree', () => {
     expect(readFileSync(join(root, 'late.txt'), 'utf8')).toBe('late\n')
   })
 
+  it('the same lines written again meanwhile: the next Keep says an earlier Keep can be why', async () => {
+    writeFileSync(join(copy, 'a.txt'), 'changed\n')
+    // Its own words: made in the same second with the same ones, both commits would be one and the same.
+    git(copy, 'commit', '-qam', 'by the agent')
+    const hook = join(root, '.git', 'hooks', 'pre-commit')
+    writeFileSync(hook, `#!/bin/sh\n[ "$(pwd -P)" = "${root}" ] && echo more >> "${copy}/a.txt"\nexit 0\n`)
+    chmodSync(hook, 0o755)
+    expect(await ask('keep')).toMatchObject({ notKept: expect.stringContaining('More was written') })
+    expect(await ask('keep')).toEqual({
+      deleted: false,
+      notKept: expect.stringContaining('or by an earlier Keep from this chat')
+    })
+    expect(readFileSync(join(copy, 'a.txt'), 'utf8')).toBe('changed\nmore\n')
+  })
+
   it("the window's Keep leaves a copy that was written to meanwhile", async () => {
     writeFileSync(join(copy, 'a.txt'), 'changed\n')
     const hook = join(root, '.git', 'hooks', 'pre-commit')
@@ -316,6 +333,49 @@ describe('a chat with its own worktree', () => {
       expect(git(root, 'status', '--porcelain')).toBe('')
     }
   )
+
+  // `/.env` is ignored at the top only, so the saved one, deeper down, needs a rule of its own.
+  it.each(['a linked worktree', 'without info/exclude'])(
+    'what was saved is not a new file for git (project folder: %s)',
+    async (kind) => {
+      writeFileSync(join(root, '.gitignore'), '/.env\n/.worktrees/\n')
+      git(root, 'add', '-A')
+      git(root, 'commit', '-q', '-m', 'ignore')
+      let project = root
+      if (kind === 'a linked worktree') {
+        project = join(root, 'linked')
+        git(root, 'worktree', 'add', '-q', '-b', 'linked', project)
+        expect(lstatSync(join(project, '.git')).isFile()).toBe(true)
+      } else rmSync(join(root, '.git', 'info', 'exclude'), { force: true })
+      const made = await createWorktree(project, { newBranch: 'superagent/env' })
+      copy = (made as { path: string }).path
+      // As a project whose .superagent git was never told to ignore.
+      if (kind !== 'a linked worktree')
+        rmSync(join(root, '.git', 'info', 'exclude'), { force: true })
+      writeFileSync(join(copy, '.env'), 'SECRET=1\n')
+      expect(await ask('ask')).toEqual({ deleted: true })
+      const held = join(project, '.superagent', 'from-agents', `${basename(copy)}-unsaved`, '.env')
+      expect(readFileSync(held, 'utf8')).toBe('SECRET=1\n')
+      expect(git(project, 'status', '--porcelain', '-uall')).not.toContain('.superagent')
+      git(project, 'add', '-A')
+      expect(git(project, 'diff', '--cached', '--name-only')).not.toContain('.env')
+    }
+  )
+
+  it('over the limit nothing is deleted, and no half copy is left, however often', async () => {
+    writeFileSync(join(root, '.git', 'info', 'exclude'), '.superagent/\ndata/\n')
+    mkdirSync(join(copy, 'data'))
+    for (let i = 0; i <= 5000; i++) writeFileSync(join(copy, 'data', `${i}.txt`), '')
+    // Somebody else's, with the name this try would have used.
+    const other = join(from(), `${basename(copy)}-unsaved`)
+    mkdirSync(other, { recursive: true })
+    writeFileSync(join(other, 'theirs'), 'x')
+    for (let i = 0; i < 2; i++)
+      expect(await ask('ask')).toMatchObject({ deleted: false, unkept: { readable: false } })
+    expect(readdirSync(from())).toEqual([basename(other)])
+    expect(readdirSync(other)).toEqual(['theirs'])
+    expect(readdirSync(join(copy, 'data'))).toHaveLength(5001)
+  })
 
   it.each(['ask', 'keep'] as const)(
     'and nothing is deleted when they cannot be (%s)',
@@ -461,6 +521,19 @@ describe('a chat in a folder of repos', () => {
       notKept: expect.stringContaining('More was written')
     })
     expect(readFileSync(join(copy, 'api', 'late.txt'), 'utf8')).toBe('late\n')
+  })
+
+  it('one of them over the limit: nothing of the others is copied either', async () => {
+    for (const n of ['api', 'web']) await cutRepo(copy, n)
+    const [first, second] = ['api', 'web'].map((n) => join(copy, n))
+    for (const n of ['api', 'web'])
+      writeFileSync(join(root, n, '.git', 'info', 'exclude'), '.env\ndata/\n')
+    writeFileSync(join(first, '.env'), 'A=1\n')
+    mkdirSync(join(second, 'data'))
+    for (let i = 0; i <= 5000; i++) writeFileSync(join(second, 'data', `${i}.txt`), '')
+    expect(await ask('ask')).toMatchObject({ deleted: false })
+    expect(existsSync(join(root, '.superagent', 'from-agents'))).toBe(false)
+    expect(readFileSync(join(first, '.env'), 'utf8')).toBe('A=1\n')
   })
 
   it('a file beside the repos counts too', async () => {

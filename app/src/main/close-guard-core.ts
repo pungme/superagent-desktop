@@ -7,6 +7,7 @@ import { isRepoSet, setMembers } from './repo-set'
 import { trackChild } from './cleanup-children'
 import {
   isMerged,
+  ignoreFromAgents,
   keepOutOfGit,
   looseUnsaved,
   real,
@@ -308,7 +309,9 @@ async function copyIgnored(
   ignored: string[],
   rescueDir: string,
   label: string,
-  wholeOnly = false
+  wholeOnly = false,
+  /** false: only see that it can be done, within the limits. */
+  write = true
 ): Promise<number> {
   const main = await mainCheckoutOf(path)
   const dest = join(rescueDir, label)
@@ -318,6 +321,7 @@ async function copyIgnored(
   const first = async (): Promise<void> => {
     if (noted) return
     noted = true
+    ignoreFromAgents(t.projectPath)
     await mkdir(rescueDir, { recursive: true, mode: 0o700 })
     keepOutOfGit(t.projectPath)
     await writeFile(
@@ -327,10 +331,10 @@ async function copyIgnored(
   }
   for (const rel of ignored) {
     if (!safeRel(rel.replace(/\/+$/, ''))) continue
-    const r = await saveIgnored(path, rel.replace(/\/+$/, ''), main, dest, true, budget, first, wholeOnly)
+    const r = await saveIgnored(path, rel.replace(/\/+$/, ''), main, dest, write, budget, first, wholeOnly)
     if (r === 'copied') copied++
   }
-  if (!(await writeSavedMarker(path, ignored))) throw new CannotTell('save-failed')
+  if (write && !(await writeSavedMarker(path, ignored))) throw new CannotTell('save-failed')
   return copied
 }
 
@@ -348,11 +352,13 @@ export async function saveIgnoredFiles(
     let rescueDir = join(t.projectPath, '.superagent', 'from-agents', `${basename(t.cwd)}-unsaved`)
     // An earlier copy of the same name may have left its own there.
     for (let i = 2; existsSync(rescueDir); i++) rescueDir = rescueDir.replace(/(-unsaved)(-\d+)?$/, `$1-${i}`)
-    for (const m of members) {
-      const ignored = await ignoredOf(m.path)
-      if (ignored.length)
-        await copyIgnored({ ...t, ticket: null }, m.path, ignored, rescueDir, m.name, true)
-    }
+    // All of them are counted before the first is written, so a try over the limit leaves no half copy.
+    const found: { path: string; name: string; ignored: string[] }[] = []
+    for (const m of members) found.push({ ...m, ignored: await ignoredOf(m.path) })
+    for (const write of [false, true])
+      for (const m of found)
+        if (m.ignored.length)
+          await copyIgnored({ ...t, ticket: null }, m.path, m.ignored, rescueDir, m.name, true, write)
     return true
   } catch (e) {
     console.error('[chat-delete] could not save the ignored files of', t.cwd, e)

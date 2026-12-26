@@ -2,6 +2,7 @@ import { pendingFromEvents } from './pending-person-messages'
 import { apiReachable } from './net-probe'
 import { defaultBranch, failedLog, forgetPr, ghReady, prFacts, registerFixerFromBrief } from './pr-autofix'
 import { MAX_PR_WATCHES, refuseWatch } from '../shared/pr-autofix'
+import { mergeWords } from '../shared/keep-words'
 import { randomUUID } from 'node:crypto'
 import { authWaitBus, authWaitOf, type AuthWait } from './auth-waits'
 import { SIGN_IN_LABEL, authMainNotice, signInExpiredText } from '../shared/auth-expired'
@@ -6901,9 +6902,12 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         const r = await whileMerging(ws, () =>
           mergeCopy(wsRow.path, chat.cwd!, s.title || 'Conductor session')
         )
-        if (!r.ok && r.reason !== 'nothing')
-          return said(`Could not merge it (${r.reason}). Nothing was closed.`, true)
         forgetGit(chat.cwd)
+        if (!r.ok && r.reason !== 'nothing')
+          return said(
+            `${mergeWords(r) ?? `Could not merge it (${r.reason}).`} Nothing was closed.`,
+            true
+          )
       }
       if (isGenerating(s.chatId)) {
         const { stopFromDot } = await import('./companion/rpc')
@@ -7400,9 +7404,14 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       const r = await whileMerging(ws, () =>
         mergeCopy(wsRow.path, chat.cwd!, s.title || 'Conductor session')
       )
-      if (!r.ok && r.reason !== 'nothing')
-        return said(`Could not merge ${label} (${r.reason}).`, true)
-      refresh()
+      if (r.ok || r.reason === 'nothing' || r.reason === 'late') refresh()
+      if (!r.ok && r.reason !== 'nothing') {
+        const words = mergeWords(r)
+        return said(
+          words ? `${label}: ${words}` : `Could not merge ${label} (${r.reason}).`,
+          true
+        )
+      }
       return said(`Merged ${label} into the main branch. The session stays open.`, false, s.chatId)
     }
   )
@@ -8284,8 +8293,9 @@ export async function conductorMergeFor(
   if (!((await freshGit(chat.cwd)).unmerged ?? 0)) return { ok: false, error: 'nothing to merge' }
   const { mergeCopy } = await import('./chat-copy')
   const r = await mergeCopy(wsRow.path, chat.cwd, chat.title || 'Conductor session')
-  if (!r.ok && r.reason !== 'nothing') return { ok: false, error: String(r.reason) }
-  changed(workspaceId)
+  if (r.ok || r.reason === 'nothing' || r.reason === 'late') changed(workspaceId)
+  if (!r.ok && r.reason !== 'nothing')
+    return { ok: false, error: mergeWords(r) ?? String(r.reason) }
   return { ok: true }
 }
 

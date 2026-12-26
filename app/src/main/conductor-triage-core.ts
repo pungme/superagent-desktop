@@ -9,6 +9,7 @@ import {
   bulkCandidates,
   bulkContext,
   isMerged,
+  ignoreFromAgents,
   keepOutOfGit,
   lookBulk,
   looseUnsaved,
@@ -325,6 +326,7 @@ async function saveMember(
     found.folder = rescueDir
     if (noted || !opts.write) return
     noted = true
+    ignoreFromAgents(c.projectPath)
     await mkdir(rescueDir, { recursive: true, mode: 0o700 })
     keepOutOfGit(c.projectPath)
     await writeFile(
@@ -449,6 +451,7 @@ async function saveAgent(c: BulkCandidate, opts: TriageOptions): Promise<{ found
       noteDest: async () => {
         found.folder = rescueDir
         if (!opts.write) return
+        ignoreFromAgents(c.projectPath)
         await mkdir(rescueDir, { recursive: true, mode: 0o700 })
         keepOutOfGit(c.projectPath)
       }

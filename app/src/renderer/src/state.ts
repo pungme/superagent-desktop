@@ -15,7 +15,7 @@ import {
 import { useEffect } from 'react'
 import { defaultChat } from './lib/default-chat'
 import type { TreeGroup, Routine, Chat, GuardrailAsk, Workspace } from '../../preload'
-import { keepErrorText } from '../../shared/keep-words'
+import { clashWords, keepErrorText } from '../../shared/keep-words'
 import { toProvider, type AgentProvider } from '../../shared/agent-provider'
 import { announceAnswered, onAnswered } from './lib/permission-answered'
 import { inWorktree, worktreeProject } from '../../shared/worktree-path'
@@ -2335,7 +2335,7 @@ export async function keepChatChanges(workspaceId: string, chatId: string): Prom
     return
   }
   const ask = window.confirm(
-    `These changes clash with something already in ${res.repo ?? 'the project'}.\n\n` +
+    `${clashWords(res.repo ?? 'the project')}\n\n` +
       'Nothing has been changed. Shall the agent in this chat sort it out for you?'
   )
   if (!ask) return

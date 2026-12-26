@@ -111,6 +111,7 @@ Before the copy goes, without Throw away: the agent and all it runs has exited (
 nothing is deleted); messages for the chat are held (`whileDeleting` / `deleteSettled`) and go on if it stays; the copy is
 judged again after the merge (`copyUnchanged`: HEAD is the merged commit, nothing new); ignored files are saved to
 `.superagent/from-agents` as the Conductor's clean-up does, never what can be rebuilt.
+That folder holds a `.gitignore` of `*` (`ignoreFromAgents`), written before anything is saved: `.git/info/exclude` can be missing.
 A repo inside the copy is refused by name before any commit (`strandedRepos`, reason `nested`): git keeps a pointer, not its
 files. A submodule is fine while its edits, commits and branches are on its remote; its git folder goes with the worktree.
 Both are in `mergeWorktree`, so the window's Keep and the Conductor's merge have them too (`late`: it landed, more came).
