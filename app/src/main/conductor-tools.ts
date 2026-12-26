@@ -1546,6 +1546,17 @@ export async function heldWork(
 }
 
 /**
+ * A message to an agent that already did work, held until the Mac has room. 2026-12-23: review
+ * corrections were held for #623 and #620, both Done; they closed before the load dropped, and closing
+ * throws a held message away. A brief held for an agent that never started is not one: Main may close that.
+ */
+function heldFollowUp(chatId: string): boolean {
+  return spawnQueue.isHeld(chatId) && lastWordsTs(chatId) != null
+}
+const HELD_MESSAGE_WAITS =
+  'A message to it is held until the Mac has room, and closing it would lose that message. It goes by itself; conductor_start_held sends it now.'
+
+/**
  * The ONE gate every automatic close goes through (the finish sweep, the heartbeat tidy,
  * conductor_tidy, Main's conductor_close_session): the agent's folder is settled first
  * (close-guard-core.ts) and it closes only when nothing would be lost. When it cannot tell, it stays
@@ -1581,6 +1592,7 @@ export async function closeIfSafe(
   if (!row) return keep('It is gone.')
   if (row.closedAt != null) return { verdict: 'close', words: 'Already closed.', details: [], acted: false }
   if (activeNow(chatId)) return keep('It is still working.')
+  if (heldFollowUp(chatId)) return keep(HELD_MESSAGE_WAITS)
   const last = unsettledAt.get(chatId)
   // Not looked at again yet: the answer is the reason it was kept for, never just "looked at it".
   if (!opts.fresh && last && now - last.at < RECHECK_AFTER_MS) return { ...last.was, acted: false }
@@ -1606,6 +1618,7 @@ export async function closeIfSafe(
     | undefined
   if (!after || after.c != null) return s
   if (activeNow(chatId)) return keep('It started working again.')
+  if (heldFollowUp(chatId)) return keep(HELD_MESSAGE_WAITS)
   if (s.verdict === 'close') {
     unsettledAt.delete(chatId)
     if (s.acted) {
@@ -4823,6 +4836,9 @@ async function startHeld(chatId: string, workspaceId: string): Promise<void> {
   if (!task) return
   const row = getChat(chatId)
   if (!row || !conductorOfWorker(getDb(), chatId)) return
+  // Closed meanwhile without its message being dropped (forgetHeld): the message is work for it.
+  if (listSessions(getDb(), workspaceId, { includeClosed: true }).some((r) => r.chatId === chatId && r.closedAt != null))
+    reopenSession(getDb(), chatId)
   changed(workspaceId)
   cue(workspaceId, chatId, 'spawn')
   const { askFromDot } = await import('./companion/rpc')
@@ -5259,8 +5275,10 @@ export function guardDelegation(
   mainChatId: string,
   text: string,
   /** The agent it goes to, for a follow-up: a verification brief it already had is not sent again. */
-  target?: string
-): { ok: true; text: string; hidden: string } | { ok: false; why: string } {
+  target?: string,
+  /** How the person may call that agent ("#593 WD-231"): naming it makes their message about it. */
+  targetRef = ''
+): { ok: true; text: string; hidden: string; leftOut?: string } | { ok: false; why: string } {
   const compared = (() => {
     try {
       return personMessagesOf(mainChatId)
@@ -5295,21 +5313,27 @@ export function guardDelegation(
   // (2026-12-10: briefs Main wrote had softened, reordered or widened what the person said). A
   // release carries how its success is read, and the person's saved decisions on the topic ride
   // along, so the agent re-reads them instead of acting on its own reading.
+  // Words that are not about this send never come as an order: with an unrelated question on top the
+  // agent left its work for it (sortPersonWords).
   let out = text
+  let leftOut = ''
   try {
-    const pending = pendingPersonMessages(mainChatId).map((m) => m.text)
-    out = withPersonWords(text, pending)
-    const words = pending.join('\n')
-    if (isReleaseWork(`${text}\n${words}`)) hidden.push(ACCEPTANCE_BRIEF)
+    const pending = pendingPersonMessages(mainChatId)
+    const to = target ? { agent: targetRef } : {}
+    out = withPersonWords(text, pending, to)
+    leftOut = leftOutNote(pending, text, to)
+    // The brief and the words about this send; a release named for another agent is not this one's.
+    const topic = [text, ...pickPersonWords(pending, text, to)].join('\n')
+    if (isReleaseWork(topic)) hidden.push(ACCEPTANCE_BRIEF)
     const ws = conductorOfMain(getDb(), mainChatId)?.workspaceId
     if (ws) {
-      const d = decisionsOnTopic(recall(getDb(), ws, { limit: 500 }), `${text}\n${words}`)
+      const d = decisionsOnTopic(recall(getDb(), ws, { limit: 500 }), topic)
       if (d) hidden.push(d)
     }
   } catch {
     // no store (a unit test, quitting): the brief goes as it is
   }
-  return { ok: true, text: out, hidden: hidden.join('\n\n') }
+  return { ok: true, text: out, hidden: hidden.join('\n\n'), ...(leftOut ? { leftOut } : {}) }
 }
 
 /** kv: this agent was given the verification brief (hidden, so its transcript does not say). */
@@ -5969,8 +5993,9 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
     sendNow: boolean | undefined,
     redirect = ''
   ): Promise<Result> => {
-    const guarded = guardDelegation(now().chatId, rawText, s.chatId)
+    const guarded = guardDelegation(now().chatId, rawText, s.chatId, `#${s.ticket ?? ''} ${nameOf(s) ?? ''}`)
     if (!guarded.ok) return said(guarded.why, true)
+    const leftOut = guarded.leftOut ?? ''
     const text = guarded.text
     queueHidden(s.chatId, guarded.hidden)
     // The ceiling and the Mac's room count sends too: a message that would start an idle agent
@@ -5993,7 +6018,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         const label = s.ticket != null ? ticketLabel(s.ticket) : s.title
         return said(
           `Queued: ${room.why}. Your message to ${label} is held and goes by itself when that clears. ${redirect ? `${redirect} ` : ''}` +
-            'Tell the person in one short line only if they are waiting on it; pass now: true only if they want it sent anyway.',
+            `Tell the person in one short line only if they are waiting on it; pass now: true only if they want it sent anyway.${leftOut}`,
           false,
           s.chatId
         )
@@ -6011,7 +6036,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
     const sent = await deliverRouted(s.chatId, text, images)
     if (sent.ok) cue(ws, s.chatId, 'send')
     return sent.ok
-      ? said(`Sent to ${(nameOf(s) || s.title)}${picturesNote(sent)}.${redirect ? ` ${redirect}` : ''}`, false, s.chatId)
+      ? said(`Sent to ${(nameOf(s) || s.title)}${picturesNote(sent)}.${redirect ? ` ${redirect}` : ''}${leftOut}`, false, s.chatId)
       : said(`Not sent: ${sent.error}`, true, s.chatId)
   }
 
@@ -6165,7 +6190,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       // A held agent is started in place: a spawn that only asks to start it ("Start the held brief
       // for #166 now"), or repeats its title or brief, promotes it instead of making a twin.
       const held = matchHeld(
-        { task: rawTask, title: cleanTitle((title ?? '').trim(), project.name) },
+        { task: rawTask, title: cleanTitle((title ?? '').trim(), project.name), newTopic },
         heldAgentsOf(c.workspaceId)
       )
       if (held?.kind === 'not-held')
@@ -6181,7 +6206,8 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       // send there, a weaker one is refused with the candidates for Main to decide.
       const routed = await routeFirst({ chatId: c.chatId, workspaceId: c.workspaceId, rawTask, title: title ?? '', images, startNow, newTopic })
       if (routed.result) return routed.result
-      const piledLine = routed.note
+      // Said once in the answer: the agent it piled on, and the person's messages this one did not get.
+      const spawnNotes = routed.note + (guarded.leftOut ?? '')
       const chatId = createChat(c.workspaceId)
       markPendingBranch(chatId)
       // A research / review agent that only reads starts in the project's checkout and gets its
@@ -6244,7 +6270,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
               : queuedReceipt(label, sample, ahead)) +
               ' ' +
               startHeldHint(ticket != null ? `ticket ${ticket}` : `chatId "${chatId}"`) +
-              piledLine,
+              spawnNotes,
             false,
             chatId
           )
@@ -6261,7 +6287,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           chatId
         )
       return said(
-        `Started ${spawnName || 'a session'} (id ${chatId})${picturesNote(sent)}. Its agent is on it.${role === 'reviewer' ? FULL_REVIEW_HINT : ''}${piledLine}`,
+        `Started ${spawnName || 'a session'} (id ${chatId})${picturesNote(sent)}. Its agent is on it.${role === 'reviewer' ? FULL_REVIEW_HINT : ''}${spawnNotes}`,
         false,
         chatId
       )
@@ -6849,6 +6875,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       // 2026-12-09: Main never closes an agent that still holds work of its own (edits, or commits not
       // on main) on its own say. `keep` and `discard` close it only after the person's own "Close it".
       const personsGo = !!picked || typedGo
+      if (!personsGo && heldFollowUp(s.chatId)) return said(`Not closed: ${HELD_MESSAGE_WAITS}`, true, s.chatId)
       if (how === 'discard' && !personsGo)
         return said(
           `Not closed: discard throws the work away, so it needs the person's own "Close it" first.`,
@@ -7940,7 +7967,9 @@ import {
   ACCEPTANCE_BRIEF,
   decisionsOnTopic,
   isReleaseWork,
+  leftOutNote,
   overlapNote,
+  pickPersonWords,
   overlappingDecisions,
   withPersonWords
 } from '../shared/person-words'
