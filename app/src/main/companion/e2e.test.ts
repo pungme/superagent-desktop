@@ -54,6 +54,8 @@ const h = vi.hoisted(() => {
       localId?: string
       replyTo?: { role: string; text: string }
     }[],
+    /** The agent takes no message with this id. */
+    refuse: '' as string,
     /** The opening message of every chat a branch was cut for, in order. */
     branchCuts: [] as string[],
     /** Where the next branch cut puts its copy; null: no copy (no repo here). */
@@ -283,7 +285,7 @@ vi.mock('../agent', () => ({
     origin: { from: string; localId?: string; replyTo?: { role: string; text: string } }
   ) => {
     const s = h.sessions.get(id)
-    if (!s) return false
+    if (!s || (h.refuse && origin.localId === h.refuse)) return false
     h.sent.push({ id, text, from: origin.from, localId: origin.localId, replyTo: origin.replyTo })
     h.agentBus.emit('user', {
       id,
@@ -943,6 +945,37 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     await phone.until((f) => f.t === 'res' && (f as { id?: string }).id === 'x2')
     expect(h.sent.filter((s) => s.localId === 'L-race')).toHaveLength(1)
     expect(h.sent.length).toBe(before + 1)
+    phone.ws.close()
+  })
+
+  // The second copy used to hear "duplicate" at once. When the first then failed, the phone had
+  // let go of the words and nobody had them.
+  it('a second copy hears what became of the first, also when that one fails', async () => {
+    const phone = new FakePhone(secret)
+    await phone.connect()
+    phone.send({ t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/0.1' })
+    await phone.until((f) => f.t === 'welcome')
+    h.refuse = 'L-refused'
+    const send = (id: string): void =>
+      phone.send({
+        t: 'req',
+        id,
+        method: 'chat.send',
+        params: { chatId: 'c1', text: 'refused', localId: 'L-refused' }
+      })
+    send('y1')
+    send('y2')
+    const both = [
+      await phone.until((f) => f.t === 'res' && (f as { id?: string }).id === 'y1'),
+      await phone.until((f) => f.t === 'res' && (f as { id?: string }).id === 'y2')
+    ]
+    expect(both.map((r) => (r as { ok?: boolean }).ok)).toEqual([false, false])
+    // Try again: it goes, once.
+    h.refuse = ''
+    send('y3')
+    const again = await phone.until((f) => f.t === 'res' && (f as { id?: string }).id === 'y3')
+    expect(again).toMatchObject({ ok: true })
+    expect(h.sent.filter((s) => s.localId === 'L-refused')).toHaveLength(1)
     phone.ws.close()
   })
 

@@ -1985,19 +1985,24 @@ async function sendToChat(
       return { ok: true, result: { queued: true } }
     }
   }
-  if (
-    p.localId &&
-    (seenSendIds.has(p.localId) || sendingIds.has(p.localId) || inLog(chat.id, p.localId))
-  ) {
-    // Already accepted (or being accepted right now); the phone just never heard the ack, or
-    // its link dropped mid-send and it sent again under the same id. Say yes, do nothing.
+  // The first copy is still on its way in: answer with what becomes of it. A yes at once was wrong
+  // when that one then failed: the phone let go of the words and nobody had them.
+  const first = p.localId ? sendingIds.get(p.localId) : undefined
+  if (first) {
+    const r = await first
+    return r.ok ? { ok: true, result: { duplicate: true } } : r
+  }
+  if (p.localId && (seenSendIds.has(p.localId) || inLog(chat.id, p.localId))) {
+    // Already accepted; the phone just never heard the ack. Say yes, do nothing.
     return { ok: true, result: { duplicate: true } }
   }
-  if (p.localId) sendingIds.add(p.localId)
+  const sending = sendToChatOnce(chat, p)
+  if (!p.localId) return await sending
+  sendingIds.set(p.localId, sending)
   try {
-    return await sendToChatOnce(chat, p)
+    return await sending
   } finally {
-    if (p.localId) sendingIds.delete(p.localId)
+    sendingIds.delete(p.localId)
   }
 }
 
@@ -2006,7 +2011,7 @@ async function sendToChat(
  * starting its agent or cutting its branch: without this both went to the agent. The log check
  * covers a resend after this Mac restarted (seenSendIds is memory only).
  */
-const sendingIds = new Set<string>()
+const sendingIds = new Map<string, Promise<Awaited<RpcResult>>>()
 function inLog(chatId: string, localId: string): boolean {
   try {
     return tailChatTexts(chatId, 60).some((r) => {
