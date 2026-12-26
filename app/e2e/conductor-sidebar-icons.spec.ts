@@ -234,11 +234,21 @@ for (const count of [1, 4, 12]) {
         const line = rows.nth(1).getByTestId('sidebar-conductor-count')
         expect(await line.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true)
         await take('sidebar-icons-4-narrow-dark.png', true, 200)
-        // Narrow: "Needs you" stays whole, the agent's title is what gets the ellipsis.
+        // Narrow: "Needs you" stays whole; each count after it shows whole or not at all.
         await expect(line).toHaveClass(/ask/)
-        expect(
-          await line.locator('.sc-what').evaluate((e) => getComputedStyle(e).textOverflow)
-        ).toBe('ellipsis')
+        const label = line.locator('.sc-label')
+        await expect(label).toHaveText('Needs you')
+        expect(await label.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true)
+        expect(await label.evaluate((e) => getComputedStyle(e).textOverflow)).toBe('ellipsis')
+        const cut = await line.evaluate((e) => {
+          const box = e.getBoundingClientRect()
+          return [...e.querySelectorAll('.sc-rest')].filter((c) => {
+            const b = c.getBoundingClientRect()
+            const onFirstRow = b.top < box.bottom - 1
+            return onFirstRow && (b.right > box.right + 1 || b.bottom > box.bottom + 1)
+          }).length
+        })
+        expect(cut).toBe(0)
       }
       if (count === 12) await take('sidebar-icons-12-narrow-light.png', false, 200)
       // Whatever the width, the line never spills: it fits or ends in an ellipsis.

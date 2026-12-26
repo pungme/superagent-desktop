@@ -28,6 +28,13 @@ let mainId = ''
 const shownPanel = (page: Page): Locator =>
   page.locator('[data-testid=conductor-panel]:visible')
 
+/** The Active / Closed filter: segments in a wide view, a menu in a narrow one. */
+async function pickFilter(page: Page, which: 'active' | 'closed'): Promise<void> {
+  const menu = shownPanel(page).getByTestId('conductor-filter-menu')
+  if (await menu.isVisible()) await menu.selectOption(which)
+  else await shownPanel(page).getByTestId(`conductor-filter-${which}`).click()
+}
+
 async function tool(
   name: string,
   args: Record<string, unknown> = {},
@@ -225,7 +232,15 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
     const crow = page.getByTestId('sidebar-conductor-row')
     await expect(crow).toHaveCount(1)
     await expect(crow).toContainText('e2e-project')
-    await expect(page.locator('.sidebar')).not.toContainText('Pricing page')
+    // Recents lists every recent session, a Conductor's agents too; nothing else in the sidebar does.
+    await expect(page.getByTestId('sidebar-recents')).toContainText('Pricing page')
+    const besidesRecents = await page.locator('.sidebar').evaluate((el) => {
+      const copy = el.cloneNode(true) as HTMLElement
+      copy.querySelector('[data-testid="sidebar-recents"]')!.remove()
+      return copy.textContent ?? ''
+    })
+    expect(besidesRecents).toContain('e2e-project')
+    expect(besidesRecents).not.toContain('Pricing page')
 
     // Peek shows a session's latest messages under its card.
     await panel.getByTestId('conductor-session').first().hover()
@@ -279,7 +294,8 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
 
       .getByTestId('conductor-inspector-back')
       .click()
-    await page.getByTestId('conductor-escalations').getByRole('button', { name: 'Allow' }).click()
+    // (Allow, not "Auto-allow all" beside it.)
+    await page.getByTestId('conductor-escalations').getByRole('button', { name: /^Allow/ }).click()
     expect(await asked3).toContain('allow')
     await expect(page.getByTestId('conductor-escalations')).toHaveCount(0)
     // The side panel is per conversation: bring Sessions back on Main for what follows.
@@ -304,10 +320,10 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
     await panel.getByTestId('conductor-session').first().hover()
     await panel.getByRole('button', { name: 'Close', exact: true }).first().click()
     await expect(panel.getByTestId('conductor-session')).toHaveCount(1)
-    await panel.getByTestId('conductor-filter-closed').click()
+    await pickFilter(page, 'closed')
     await panel.getByTestId('conductor-session').first().hover()
     await panel.getByRole('button', { name: 'Reopen' }).click()
-    await panel.getByTestId('conductor-filter-active').click()
+    await pickFilter(page, 'active')
     await expect(panel.getByTestId('conductor-session')).toHaveCount(2)
 
     // Main spawns another: its row appears (fresh) and settles after a moment.
@@ -652,8 +668,23 @@ test('conductor: each session gets its own worktree, and closing one with unmerg
     const refused = await tool('conductor_close_session', { ticket: 101 }).catch((e) => String(e))
     expect(refused).toContain('not in the main branch')
     expect(await tool('conductor_list_sessions')).toContain('#101')
-    // Merged and kept open: the commit lands on main, and the session stays in the list.
-    expect(await tool('conductor_merge_session', { ticket: 101 })).toContain('stays open')
+    // Merged and kept open: the commit lands on main, and the session stays in the list. A merge is
+    // refused while the agent is still on its first turn: ask again until it is done, then judge the
+    // first real answer.
+    const mergeWhenDone = async (ticket: number): Promise<string> => {
+      let answer = ''
+      await expect
+        .poll(
+          async () => {
+            answer = await tool('conductor_merge_session', { ticket }).catch((e) => String(e))
+            return answer
+          },
+          { timeout: 20_000 }
+        )
+        .not.toContain('is still working')
+      return answer
+    }
+    expect(await mergeWhenDone(101)).toContain('stays open')
     expect(git(proj, 'log', '--oneline', 'main')).toContain('Fix the header')
     expect(await tool('conductor_list_sessions')).toContain('#101')
     expect(await tool('conductor_list_sessions')).not.toContain('1 unmerged')
@@ -666,15 +697,32 @@ test('conductor: each session gets its own worktree, and closing one with unmerg
     git(b, 'add', '.')
     git(b, 'commit', '-qm', 'Another header')
     const mainBefore = git(proj, 'rev-parse', 'main').trim()
-    const conflict = await tool('conductor_merge_session', { ticket: 102 }).catch((e) => String(e))
+    const conflict = await mergeWhenDone(102)
     expect(conflict).toContain('Could not merge')
     expect(git(proj, 'rev-parse', 'main').trim()).toBe(mainBefore)
     expect(readFileSync(join(proj, 'header.txt'), 'utf8')).toBe('fixed\n')
     expect(await tool('conductor_list_sessions')).toContain('#102')
-    // Closed keeping its branch: the work is still there to sort out by hand.
-    expect(await tool('conductor_close_session', { ticket: 102, how: 'keep' })).toContain(
-      'Closed #102'
-    )
+    // It holds work that is not on main, so Main cannot close it on its own say, not even by claiming
+    // the person said yes: it gets the question to ask, and #102 stays.
+    for (const claim of [{}, { unsaved_ok: true }]) {
+      const held = await tool('conductor_close_session', { ticket: 102, how: 'keep', ...claim })
+      expect(held).toContain('Not closed')
+      expect(held).toContain('unmerged work')
+      expect(held).toContain('Close anyway')
+    }
+    expect(await tool('conductor_list_sessions')).toContain('#102')
+    // The person says it in Main. Closed keeping its branch: the work is still there to sort out by hand.
+    await page.getByTestId('sidebar-conductor-row').first().locator('.sidebar-conductor-name').click()
+    const input = page.locator('textarea.easy-input:visible').first()
+    await input.fill('Yes, close #102 anyway.')
+    await input.press('Enter')
+    await expect
+      .poll(() => readFileSync(log, 'utf8'), { timeout: 20_000 })
+      .toContain('Yes, close #102 anyway.')
+    expect(
+      await tool('conductor_close_session', { ticket: 102, how: 'keep', unsaved_ok: true })
+    ).toContain('Closed #102')
+    expect(await tool('conductor_list_sessions')).not.toContain('#102')
     expect(git(proj, 'branch', '--list')).toContain(branchB)
     // Closed, but still known: its record keeps the task and says how it ended.
     const kept = await tool('conductor_recall', { query: 'Pricing' })
