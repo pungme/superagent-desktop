@@ -207,12 +207,7 @@ export class ClientConn {
     // The whole chat list is the biggest frame we send and goes out on every agent state change;
     // send only what changed, or nothing when it is the list this phone already holds.
     if (frame.t === 'chats') {
-      const { plan, next } = planChats(
-        this.chatsBase,
-        frame.chats,
-        stringifyForPhone,
-        this.chatsDelta
-      )
+      const { plan, next } = planChats(this.chatsBase, frame.chats, stringifyForPhone, this.chatsDelta)
       this.chatsBase = next
       if (plan.kind === 'skip') return
       if (plan.kind === 'delta') frame = { t: 'chatsDelta', chats: plan.changed }

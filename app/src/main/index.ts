@@ -40,8 +40,7 @@ import { registerMailIpc } from './mail'
 import { registerCloudIpc } from './cloud-cli'
 import { registerLidAwakeIpc, releaseLidAwake } from './lid-awake'
 import { QUIET } from './quiet'
-import {
-  webContents,
+import { webContents,
   app,
   shell,
   BrowserWindow,
@@ -759,9 +758,7 @@ app.whenReady().then(async () => {
   setBackgroundProbe(backgroundOfChat, subAgentsOfChat, runningOfChat, pollsOfChat)
   // hasPendingGate knows every approval but the key boxes.
   setQuickContext({ saved: (id) => conductorDigest(id, 12), live: agentsNow })
-  setApprovalOpenProbe(
-    (id, tool) => hasPendingGate(id) || (isKeyBoxStep(tool) && hasOpenApprovalFor(id))
-  )
+  setApprovalOpenProbe((id, tool) => hasPendingGate(id) || (isKeyBoxStep(tool) && hasOpenApprovalFor(id)))
   // Idle agents sleep (shared/agent-sleep.ts): what the sleeper in companion/reaper.ts cannot see.
   setSleepProbes({
     setting: () => kvGet(SLEEP_KEY),
@@ -982,14 +979,8 @@ app.whenReady().then(async () => {
     // done, idle for 5 min, closed or killed; the cards and the Mac popover say how much.
     const { shutDownSimulatorsOf, releaseStaleClaims, bootWaiting, bootedByChat, bootedCount } =
       await import('./sim-cleanup')
-    const {
-      startSimHandoff,
-      simHoldLines,
-      freeSimulatorOf,
-      registerSimFloatIpc,
-      startSimLine,
-      afterRelease
-    } = await import('./sim-handoff')
+    const { startSimHandoff, simHoldLines, freeSimulatorOf, registerSimFloatIpc, startSimLine, afterRelease } =
+      await import('./sim-handoff')
     startSimHandoff(agentBus)
     // The line for a simulator: kept across restarts, and the next agent is told when it is its turn.
     startSimLine({
@@ -1011,13 +1002,7 @@ app.whenReady().then(async () => {
         return n
       },
       tell: (chatId, text) => askFromDot(chatId, text, [], 'superagent'),
-      openPorts: () =>
-        localPorts(
-          webContents
-            .getAllWebContents()
-            .filter((w) => !w.isDestroyed())
-            .map((w) => w.getURL())
-        )
+      openPorts: () => localPorts(webContents.getAllWebContents().filter((w) => !w.isDestroyed()).map((w) => w.getURL()))
     })
     setReclaimInfo({
       freedOf: (id) => reclaim?.freedOf(id) ?? null,
@@ -1114,7 +1099,9 @@ app.whenReady().then(async () => {
   ipcMain.handle('project:archived-list', () => archivedProjects())
   // Archive or bring back chats (store.ts archiveChats); the Archived view's list.
   ipcMain.handle('chat:archive', (_e, chatIds: unknown, archived: unknown) =>
-    Array.isArray(chatIds) ? archiveChats(chatIds.map(String).slice(0, 500), Boolean(archived)) : []
+    Array.isArray(chatIds)
+      ? archiveChats(chatIds.map(String).slice(0, 500), Boolean(archived))
+      : []
   )
   ipcMain.handle('chat:archived-list', () => archivedChats())
   ipcMain.handle('chat:reorder-pinned', (_e, chatIds: string[]) => {
@@ -1938,8 +1925,10 @@ async function resolveProjectIcon(
     return run
   }
 }
-ipcMain.handle('project:icon', (_e, workspaceId: string, path: string, force?: boolean) =>
-  resolveProjectIcon(workspaceId, path, force)
+ipcMain.handle(
+  'project:icon',
+  (_e, workspaceId: string, path: string, force?: boolean) =>
+    resolveProjectIcon(workspaceId, path, force)
 )
 
 /** The picture each workspace (Space) wears in the picker, from its projects' own pictures

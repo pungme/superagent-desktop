@@ -35,11 +35,7 @@ const h = vi.hoisted(() => {
     merges: 0,
     queued: [] as { id: string; text: string }[],
     mergeGate: null as Promise<void> | null,
-    mergeAnswer: { ok: true, committed: true } as {
-      ok: boolean
-      reason?: string
-      committed?: boolean
-    },
+    mergeAnswer: { ok: true, committed: true } as { ok: boolean; reason?: string; committed?: boolean },
     bulk: {} as typeof import('../conductor-cleanup').bulkForPhone,
     devices: new Map<
       string,
@@ -878,10 +874,7 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
       ask: (r) => asks.ask(r),
       apply: async (_w, ids) => {
         applied.push(ids)
-        return {
-          removed: ids.map((chatId) => ({ chatId, workspaceId: 'w1', title: chatId })),
-          kept: []
-        }
+        return { removed: ids.map((chatId) => ({ chatId, workspaceId: 'w1', title: chatId })), kept: [] }
       },
       announce: (e) => asks.event(e),
       undoMs: 300
@@ -912,9 +905,7 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     const phone = new FakePhone(secret)
     await phone.connect()
     phone.send({ ...hello, caps: ['bulk-delete'] })
-    expect(await phone.until((f) => f.t === 'welcome')).toMatchObject({
-      machine: { conductor: 16 }
-    })
+    expect(await phone.until((f) => f.t === 'welcome')).toMatchObject({ machine: { conductor: 16 } })
     const event = async (type: string): Promise<Record<string, never>> => {
       const f = await phone.until((x) => x.t === 'bulkDelete' && x.event.type === type)
       return (f as unknown as { event: Record<string, never> }).event
@@ -1077,22 +1068,11 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
         expect(mine()).toBe(false)
         const before = h.sent.length
         if (how === 'sent meanwhile')
-          phone.send({
-            t: 'req',
-            id: 'hs',
-            method: 'chat.send',
-            params: { chatId: 'c1', text: how }
-          })
+          phone.send({ t: 'req', id: 'hs', method: 'chat.send', params: { chatId: 'c1', text: how } })
         else {
           // The stopped agent's exit ends its turn, which is when queued messages go out.
           h.queued.push({ id: 'q-held', text: how })
-          const gone = {
-            id: 's-gone',
-            chatId: 'c1',
-            workspaceId: 'w1',
-            code: null,
-            deliberate: true
-          }
+          const gone = { id: 's-gone', chatId: 'c1', workspaceId: 'w1', code: null, deliberate: true }
           h.agentBus.emit('user', { ...gone, text: 'x', images: [], from: 'ios' })
           h.agentBus.emit('exit', gone)
         }
@@ -1397,12 +1377,7 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
       t: 'req',
       id,
       method: 'chat.send',
-      params: {
-        chatId: 'c1',
-        text: 'look',
-        localId: 'share-1',
-        images: [{ mediaType: 'image/jpeg', data: 'AAAA' }]
-      }
+      params: { chatId: 'c1', text: 'look', localId: 'share-1', images: [{ mediaType: 'image/jpeg', data: 'AAAA' }] }
     })
     // Said right behind the hello, before the welcome came back.
     sheet.send({ t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/2.0', caps: ['send-only'] })
@@ -1410,8 +1385,7 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     const heard: string[] = []
     await sheet.until((f) => {
       heard.push(f.t)
-      if (f.t === 'welcome')
-        expect({ tree: f.tree, chats: f.chats }).toEqual({ tree: [], chats: [] })
+      if (f.t === 'welcome') expect({ tree: f.tree, chats: f.chats }).toEqual({ tree: [], chats: [] })
       return f.t === 'res'
     })
     // The app, opened next, still holds it and sends it again under the same id.

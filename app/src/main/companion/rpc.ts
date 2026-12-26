@@ -677,8 +677,7 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         const ct = await import('../conductor-tools')
         const { conductorOfWorker } = await import('../conductor-store')
         const d = p.data
-        if (d.action !== 'startNow' && !conductorOfWorker(getDb(), d.chatId))
-          return fail('not-found', 'not an agent')
+        if (d.action !== 'startNow' && !conductorOfWorker(getDb(), d.chatId)) return fail('not-found', 'not an agent')
         let ok = false
         if (d.action === 'mark') {
           ct.setHandState(d.chatId, d.state ?? 'idle', 'person', d.note?.trim() || undefined)
@@ -695,16 +694,13 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
           ok = gate.skip(d.chatId)
         }
         ct.conductorChanged(d.workspaceId)
-        return ok
-          ? { ok: true, result: {} }
-          : fail('unavailable', 'that did not apply to this agent now')
+        return ok ? { ok: true, result: {} } : fail('unavailable', 'that did not apply to this agent now')
       }
       case 'conductor.autoAllow': {
         const p = conductorAutoAllow.safeParse(params)
         if (!p.success) return fail('bad-params', p.error.message)
         const { conductorStateFor, setAutoAllow } = await import('../conductor-tools')
-        if (!conductorStateFor(p.data.workspaceId))
-          return fail('not-found', 'no Conductor in this project')
+        if (!conductorStateFor(p.data.workspaceId)) return fail('not-found', 'no Conductor in this project')
         return { ok: true, result: await setAutoAllow(p.data.workspaceId, p.data.on, p.data.keep) }
       }
       case 'conductor.selfAnswer': {
@@ -713,9 +709,7 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         if (!p.success) return fail('bad-params', p.error.message)
         const { setConductorSelfAnswer } = await import('../conductor-tools')
         const on = setConductorSelfAnswer(p.data.workspaceId, p.data.on)
-        return on === null
-          ? fail('not-found', 'no Conductor in this project')
-          : { ok: true, result: { on } }
+        return on === null ? fail('not-found', 'no Conductor in this project') : { ok: true, result: { on } }
       }
       case 'conductor.enable': {
         const p = conductorEnable.safeParse(params)
@@ -1478,9 +1472,7 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         const p = projectLook.safeParse(params)
         if (!p.success) return fail('bad-params', p.error.message)
         const { setProjectLook, undoLook } = await import('../project-look-ipc')
-        const res = p.data.undo
-          ? undoLook(p.data.id)
-          : setProjectLook(p.data.id, { icon: p.data.icon ?? null })
+        const res = p.data.undo ? undoLook(p.data.id) : setProjectLook(p.data.id, { icon: p.data.icon ?? null })
         if (!res.ok) return fail(getWorkspace(p.data.id) ? 'bad-params' : 'not-found', res.why)
         return { ok: true, result: { tree: listTree() } }
       }
@@ -2247,7 +2239,8 @@ export async function deleteChatFully(chatId: string, why: string): Promise<bool
   if (!dying) return false
   const s = findSessionByChat(chatId)
   if (s) stopAgent(s.id, why)
-  if (dying.cwd && inWorktree(dying.cwd)) await removeCopy(worktreeProject(dying.cwd), dying.cwd)
+  if (dying.cwd && inWorktree(dying.cwd))
+    await removeCopy(worktreeProject(dying.cwd), dying.cwd)
   deleteChat(chatId)
   broadcastToWindows('projects:changed', {})
   pushChats()
@@ -2264,14 +2257,7 @@ export async function askFromDot(
   // Every send of the Conductor's is its own words, never the person asking for their browser
   // (browser-ask.ts): the brief that merely says "my browser" used to count and sent agents to Brave.
   noteConductorSend(chatId, text)
-  const r = await sendToChat({
-    chatId,
-    text,
-    images,
-    glance: images.length > 0,
-    source,
-    ...(via ? { via } : {})
-  })
+  const r = await sendToChat({ chatId, text, images, glance: images.length > 0, source, ...(via ? { via } : {}) })
   return r.ok ? { ok: true } : { ok: false, error: r.error.message }
 }
 
@@ -2286,12 +2272,7 @@ export async function sendFromCard(
   images: { mediaType: string; data: string }[] = [],
   via?: 'conductor' | 'agent'
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const r = await sendToChat({
-    chatId,
-    text,
-    ...(images.length ? { images } : {}),
-    ...(via ? { via } : {})
-  })
+  const r = await sendToChat({ chatId, text, ...(images.length ? { images } : {}), ...(via ? { via } : {}) })
   return r.ok ? { ok: true } : { ok: false, error: r.error.message }
 }
 

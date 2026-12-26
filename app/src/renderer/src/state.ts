@@ -558,7 +558,14 @@ interface CoveState {
     | { ok: true; committed: boolean; repos?: string[] }
     | {
         ok: false
-        reason: 'not-worktree' | 'base-dirty' | 'nothing' | 'conflict' | 'error' | 'nested' | 'late'
+        reason:
+          | 'not-worktree'
+          | 'base-dirty'
+          | 'nothing'
+          | 'conflict'
+          | 'error'
+          | 'nested'
+          | 'late'
         detail?: string
         repo?: string
         kept?: string[]
@@ -2430,7 +2437,6 @@ useStore.subscribe((st, prev) => {
 
 // The Conductor set the app's default model (conductor_set_model, scope app): the default every
 // chat that never picked one runs on, kept where the window keeps it.
-if (typeof window !== 'undefined')
-  window.cove?.onDefaultModelChanged?.((m) => {
-    if (useStore.getState().model !== m) useStore.getState().setModel(m)
-  })
+if (typeof window !== "undefined") window.cove?.onDefaultModelChanged?.((m) => {
+  if (useStore.getState().model !== m) useStore.getState().setModel(m)
+})
