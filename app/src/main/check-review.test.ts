@@ -55,7 +55,12 @@ describe('checking the findings of a failed review', { timeout: 90_000 }, () => 
       commit(d, 'the work')
     })
     other = finished('other', () => undefined)
-    review = finished('review', (d) => void git(d, 'reset', '-q', '--hard', 'author'))
+    // Cut on the author's branch, as the app does it.
+    review = finished('review', (d) => {
+      git(h.proj, 'worktree', 'remove', '--force', d)
+      git(h.proj, 'branch', '-q', '-D', 'review')
+      git(h.proj, 'worktree', 'add', '-q', '-b', 'review', d, 'author')
+    })
     db().prepare("UPDATE chats SET title = 'Review: the work', conductorReviewOf = ?, conductorStateWhy = 'verdict: fail' WHERE id = ?").run(author, review)
     db().prepare('UPDATE chats SET conductorReview = ? WHERE id = ?').run(
       JSON.stringify({ state: 'needs-fixes', verdict: 'fail', rounds: 1, reviewerChatId: review, target: 'branch', signature: '', at: 1 }),
@@ -246,6 +251,8 @@ describe('checking the findings of a failed review', { timeout: 90_000 }, () => 
     h.kv.set(`conductor.reviewedRev:${review}`, 'd'.repeat(40))
     expect(await say(other, sha, [major(sha)])).toMatch(/not known or no longer in git/)
     // Never written down, and its copy moved since it was cut: not known.
+    git(wt('review'), 'reset', '-q', '--hard', 'main')
+    git(wt('review'), 'reset', '-q', '--hard', reviewed)
     h.kv.delete(`conductor.reviewedRev:${review}`)
     expect(await say(other, sha, [major(sha)])).toMatch(/not known or no longer in git/)
     h.kv.set(`conductor.reviewedRev:${review}`, reviewed)
@@ -383,5 +390,137 @@ describe('checking the findings of a failed review', { timeout: 90_000 }, () => 
     const out = await agent(other)({ review: no(review) })
     h.proj = one
     expect([out.isError, out.content[0].text]).toEqual([true, expect.stringMatching(/one git repository, and this one holds several/)])
+  })
+
+  // ---- the re-review of 45146a3d (#670) ----
+
+  describe("the author's card after the check", () => {
+    const why = 'Read every use of the name in this file and ran the import: it is the same one everywhere, so nothing is confusing here'
+    const settle = async (sha: string): Promise<void> =>
+      void expect(await say(other, sha, [major(sha), blocker(sha), { n: 3, result: 'not_a_problem', file: 'a.txt', quote: 'name of the row', evidence: why }])).toMatch(/^Recorded/)
+    /** A minute later: the look at git runs beside the list, so give it time, also when nothing should change. */
+    const chipLater = async (): Promise<string | null> => {
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 61_000 })
+      await card(author)
+      await new Promise((r) => setTimeout(r, 1_500))
+      return reviewChip((await card(author)).review)
+    }
+    const mainMoves = (file: string, text = 'somebody else\n'): void => {
+      writeFileSync(join(h.proj, file), text)
+      commit(h.proj, `other work in ${file}`)
+    }
+    const write = (file: string, text: string): void => writeFileSync(join(wt('author'), file), text)
+
+    for (const how of ['merge', 'rebase'] as const)
+      for (const land of ['merge', 'squash'] as const)
+        it(`stays cleared when main comes in by ${how}, and once all has landed by ${land}`, async () => {
+          await settle(fix())
+          expect(reviewChip((await card(author)).review)).toBe('fixes checked')
+          mainMoves('b.txt')
+          gitAs(wt('author'), how, '-q', ...(how === 'merge' ? ['--no-edit'] : []), 'main')
+          expect(await chipLater()).toBe('fixes checked')
+          if (land === 'squash') squash('author')
+          else git(h.proj, 'merge', '-q', '--ff-only', 'author')
+          // Main goes on, over the very lines; the author takes that in too.
+          expect(await chipLater()).toBe('fixes checked')
+          mainMoves('a.txt', 'sum = everything\nkeep it all\nname of the row\n')
+          expect(await chipLater()).toBe('fixes checked')
+          if (land === 'merge') {
+            gitAs(wt('author'), 'merge', '-q', '--no-edit', 'main')
+            expect(await chipLater()).toBe('fixes checked')
+          }
+          await sweepTwice()
+          expect(closed(review)).toBe(true)
+          expect(await chipLater()).toBe('fixes checked')
+        })
+
+    it('a new commit of its own keeps it from clearing, also under a merge of main, until that is on main too', async () => {
+      await settle(fix())
+      write('c.txt', 'nobody has looked at this\n')
+      commit(wt('author'), 'one more thing')
+      expect(await chipLater()).toBe('needs fixes')
+      mainMoves('b.txt')
+      gitAs(wt('author'), 'merge', '-q', '--no-edit', 'main')
+      expect(await chipLater()).toBe('needs fixes')
+      squash('author')
+      expect(await chipLater()).toBe('fixes checked')
+    })
+
+    it('a merge of main that undoes the fix, or carries an edit of its own, does not clear it', async () => {
+      const sha = fix()
+      await settle(sha)
+      mainMoves('b.txt')
+      const merge = (file: string, text: string): void => {
+        git(wt('author'), 'reset', '-q', '--hard', sha)
+        gitAs(wt('author'), 'merge', '-q', '--no-commit', '--no-ff', 'main')
+        write(file, text)
+        commit(wt('author'), 'merge main')
+      }
+      merge('a.txt', 'total = one\nlose the data at once\nname of the row\n')
+      expect(await chipLater()).toBe('needs fixes')
+      merge('c.txt', 'slipped in\n')
+      expect(await chipLater()).toBe('needs fixes')
+      // A conflict settled the wrong way.
+      git(wt('author'), 'reset', '-q', '--hard', sha)
+      mainMoves('a.txt', 'total = none\nlose the data at once\nname of the row\n')
+      expect(() => gitAs(wt('author'), 'merge', '-q', 'main')).toThrow()
+      write('a.txt', 'total = none\nlose the data at once\nname of the row\n')
+      commit(wt('author'), 'merge main')
+      expect(await chipLater()).toBe('needs fixes')
+      git(wt('author'), 'reset', '-q', '--hard', sha)
+      expect(await chipLater()).toBe('fixes checked')
+    })
+
+    it('unsaved changes in its copy keep it from clearing', async () => {
+      const sha = fix()
+      await settle(sha)
+      // Undone, not committed: the file reads like the project's own checkout again.
+      write('a.txt', 'a\n')
+      expect(await chipLater()).toBe('needs fixes')
+      git(wt('author'), 'checkout', '-q', '--', 'a.txt')
+      expect(await chipLater()).toBe('fixes checked')
+      write('new.txt', 'not committed\n')
+      expect(await chipLater()).toBe('needs fixes')
+      expect(await say(other, sha, [major(sha)])).toContain('unsaved changes')
+    })
+
+    it('when the review is closed already, new work of its author can still be checked', async () => {
+      const sha = fix()
+      await settle(sha)
+      write('c.txt', 'one more line\n')
+      commit(wt('author'), 'more')
+      expect(await chipLater()).toBe('needs fixes')
+      db().prepare('UPDATE chats SET conductorClosedAt = 1 WHERE id = ?').run(review)
+      const now = head(wt('author'))
+      const at = (f: object): object => ({ ...f, fixed_in: sha })
+      expect(await say(other, now, [at(major(sha)), at(blocker(sha)), { n: 3, result: 'not_a_problem', file: 'a.txt', quote: 'name of the row', evidence: why }])).toMatch(/^Recorded/)
+      expect(await chipLater()).toBe('fixes checked')
+    })
+  })
+
+  it('says where to check a deletion that was squashed with the work, and takes the joined lines', async () => {
+    writeFileSync(join(wt('author'), 'a.txt'), 'total = one\nname of the row\n')
+    commit(wt('author'), 'take the line out')
+    const landed = squash('author')
+    expect(await say(other, landed, [asFix(landed, BUG)])).toMatch(/squashed together with the reviewed work: check it at the commit on the branch, or quote the lines around the gap/)
+    expect(await say(other, landed, [asFix(landed, 'total = one\nname of the row')])).toMatch(/^Recorded/)
+  })
+
+  it('a checker that rebased did not make the commit it rebased onto', async () => {
+    const sha = fix()
+    git(h.proj, 'merge', '-q', '--ff-only', 'author')
+    writeFileSync(join(wt('other'), 'd.txt'), 'its own work\n')
+    commit(wt('other'), 'own')
+    gitAs(wt('other'), 'rebase', '-q', 'main')
+    expect(await say(other, sha, [blocker(sha)])).toMatch(/^Recorded/)
+  })
+
+  it('a major fixed in another file than the finding names takes a full reason', async () => {
+    writeFileSync(join(wt('author'), 'c.txt'), 'data is saved before anything else\n')
+    commit(wt('author'), 'fix it elsewhere')
+    const sha = head(wt('author'))
+    const f = { ...asFix(sha, 'data is saved before anything else'), file: 'c.txt' }
+    expect(await say(other, sha, [f])).toMatch(/it is about a\.txt, not c\.txt; for a blocker fixed somewhere else, say in full/)
+    expect(await say(other, sha, [{ ...f, evidence: 'The import now saves through c.txt first; killed the app in between twice and the row was there both times' }])).toMatch(/^Recorded/)
   })
 })

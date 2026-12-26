@@ -22,7 +22,7 @@ describe('review checks', () => {
   it('says which lines name a blocker or major it could not read', () => {
     const list = '\nVERDICT: fail\nFINDINGS:\n[major] a.ts:1 wrong\n[minor] b.ts:2 a name'
     const unread = (t: string): number => readFindings(t + list).unread.length
-    for (const t of ['**Blockers**', '### Major findings', 'a.ts:4 loses data [blocker]', '| 1 | Double credit (blocker) | open |', 'It fails on two major problems.', 'There is a blocker in the mailer.'])
+    for (const t of ['**Blockers**', '### Major findings', 'a.ts:4 loses data [blocker]', 'a.ts:4 a name [minor]', '| 1 | Double credit (blocker) | open |', 'It fails on two major problems.', 'There is a blocker in the mailer.'])
       expect([t, unread(t)]).toEqual([t, 1])
     // Said in passing, and the list has it; or none of them.
     for (const t of ['It fails on one major problem.', 'I found no blocker there.', 'No blockers or majors in the rest.', 'See the major finding.'])

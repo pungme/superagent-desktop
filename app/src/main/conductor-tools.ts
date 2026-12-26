@@ -327,7 +327,7 @@ import {
   type AskWhy,
   type CloseSettle
 } from '../shared/close-guard'
-import { settleForClose } from './close-guard-core'
+import { ownWork, settleForClose } from './close-guard-core'
 import { finishLineLine, finishLineMessage, shouldTellFinishLine } from '../shared/finish-line'
 import {
   agentStatus,
@@ -376,7 +376,7 @@ import {
 } from '../shared/conductor-review'
 import { briefRereviews, minorOpenWhy, replacedWhy, RESOLVED_WHY, reviewOutcome } from '../shared/review-words'
 import { CHECK_RESULTS, checkLine, checkTotals, describeCheck, readFindings, type ReviewCheck } from '../shared/review-check'
-import { addChecks, standing, type CheckInput, type Git } from './review-check'
+import { addChecks, standing, type CheckInput, type Git, type Standing } from './review-check'
 import { matchHeld, sameBrief, startHeldHint, type HeldAgent } from '../shared/held-spawn'
 import {
   isRecent,
@@ -4356,10 +4356,25 @@ function authorCleared(chatId: string | null | undefined): boolean {
   return !!c && c.authorHas && checkTotals(c).resolved
 }
 /** What the author of a reviewed work has committed by now ('none': main itself was reviewed). */
-async function authorHead(r: Pick<SessionRow, 'reviewOf'>): Promise<string | null> {
+const authorCwd = (r: ReviewOfRow): string | null => (r.reviewOf && r.reviewOf !== 'main' ? (getChat(r.reviewOf)?.cwd ?? null) : null)
+async function authorHead(r: ReviewOfRow): Promise<string | null> {
   if (r.reviewOf === 'main') return 'none'
-  const cwd = r.reviewOf ? getChat(r.reviewOf)?.cwd : null
+  const cwd = authorCwd(r)
   return cwd ? gitOut(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']) : null
+}
+type ReviewOfRow = Pick<SessionRow, 'chatId' | 'reviewOf'>
+/** Unsaved changes in the author's copy: Keep would commit them, and nobody has looked at them. */
+async function authorUnsaved(r: ReviewOfRow, c: ReviewCheck): Promise<boolean> {
+  const cwd = authorCwd(r)
+  if (!cwd || !existsSync(cwd)) return false
+  // A checked file counts even when it now reads like the project's own (an undone fix does); others as in a close.
+  const files = [...new Set(c.checks.flatMap((x) => (x.file ? [x.file] : [])))]
+  if (files.length && (await gitOut(cwd, ['status', '--porcelain', '--', ...files.map((f) => `:(top,literal)${f}`)])) !== '') return true
+  return (await ownWork(cwd)).files > 0
+}
+async function standingNow(path: string, r: ReviewOfRow, c: ReviewCheck, main: () => Promise<string>): Promise<Standing> {
+  const now = await standing(gitIn(path), main, c, await authorHead(r))
+  return now.authorHas && (await authorUnsaved(r, c)) ? { ...now, authorHas: false } : now
 }
 
 /** A file can be large: more room than gitOut. */
@@ -4374,14 +4389,14 @@ const gitIn =
 
 /** Checked fixes: look now and then whether they reached main, and whether the author's work still has them. */
 const landingLooked = new Map<string, number>()
-function lookIfLanded(ws: string, r: Pick<SessionRow, 'chatId' | 'reviewOf'>, c: ReviewCheck): void {
+function lookIfLanded(ws: string, r: ReviewOfRow, c: ReviewCheck): void {
   if (!c.checks.length || Date.now() - (landingLooked.get(r.chatId) ?? 0) < 60_000) return
   landingLooked.set(r.chatId, Date.now())
   const path = getWorkspace(ws)?.path
   if (!path) return
   void (async () => {
-    const now = await standing(gitIn(path), () => mainRefOf(path), c, await authorHead(r))
-    if (now.onMain === c.onMain && now.workOnMain === c.workOnMain && now.authorHas === c.authorHas) return
+    const now = await standingNow(path, r, c, () => mainRefOf(path))
+    if (now.onMain === c.onMain && now.workOnMain === c.workOnMain && now.authorHas === c.authorHas && now.authorLanded === c.authorLanded) return
     const all = reviewChecksOf(r.chatId)
     const last = all.at(-1)
     // Checked again meanwhile: the next look takes that one.
@@ -4445,7 +4460,10 @@ async function checkReview(
   const r = rows.find((x) => x.ticket === i.review)
   if (!r?.reviewOf) return said(`#${i.review} is not a review of this project.`, true)
   const name = `#${i.review}`
-  if (r.closedAt != null) return said(`${name} is closed: its card is gone, there is nothing to change.`, true)
+  // Closed, its author's card may still say "needs fixes" because of it.
+  const author = rows.find((x) => x.chatId === r.reviewOf)
+  if (r.closedAt != null && !(author?.closedAt == null && author?.review?.state === 'needs-fixes' && author.review.reviewerChatId === r.chatId))
+    return said(`${name} is closed: its card is gone, there is nothing to change.`, true)
   const verdict = reviewOutcome(r.saved?.why) === 'fail' ? failedVerdict(db, r.chatId) : null
   if (!verdict) return said(`${name} has no failed verdict to check.`, true)
   const git = gitIn(project.path)
@@ -4455,7 +4473,7 @@ async function checkReview(
     const { findings, unread } = readFindings(verdict.text)
     if (unread.length)
       return said(
-        `${name} cannot be checked point by point: its report names a blocker or major outside its list of findings, so one could be missed. Use conductor_review with rereview_of: ${i.review}. The lines:\n${unread.slice(0, 5).map((l) => `> ${l.slice(0, 200)}`).join('\n')}`,
+        `${name} cannot be checked point by point: its report names a finding outside its list, so one could be missed. Use conductor_review with rereview_of: ${i.review}. The lines:\n${unread.slice(0, 5).map((l) => `> ${l.slice(0, 200)}`).join('\n')}`,
         true
       )
     if (!findings.length)
@@ -4479,7 +4497,8 @@ async function checkReview(
   const cwd = checker ? getChat(checker.chatId)?.cwd : null
   if (cwd)
     for (const l of ((await gitOut(cwd, ['reflog', 'show', '--format=%H %gs', 'HEAD'])) ?? '').split('\n'))
-      if (/^\w+ (?:commit|cherry-pick|rebase|revert)\b/.test(l)) ownCommits.add(l.split(' ')[0])
+      // "rebase (start)" and "(finish)" only name where the branch went: main's own commit, somebody else's work.
+      if (/^\w+ (?:commit|cherry-pick|revert|rebase(?: -\w+)*(?::| \((?!start|finish|abort)))/.test(l)) ownCommits.add(l.split(' ')[0])
   const out = await addChecks({
     git,
     main: await mainRefOf(project.path),
@@ -4493,6 +4512,7 @@ async function checkReview(
     now: Date.now()
   })
   if (!out.ok) return said(`Nothing recorded for ${name}:\n- ${out.why.join('\n- ')}`, true)
+  if (out.record.authorHas && (await authorUnsaved(r, out.record))) out.record.authorHas = false
   // Another check may have been recorded while git was asked: keep both.
   const all = reviewChecksOf(r.chatId)
   const same = all.at(-1)?.verdictAt === verdict.ts ? all.pop()! : null
@@ -4512,7 +4532,7 @@ async function checkReview(
   const t = checkTotals(next)
   return said(
     `Recorded. ${name}'s card now says "${t.settled ? 'problems resolved' : t.resolved ? `${t.openMinor} minor point${t.openMinor === 1 ? '' : 's'} open` : 'problems found'}": ${checkLine(next)}.${
-      t.resolved && !next.authorHas ? ' The author\'s own card still says "needs fixes": its branch does not hold these fixes, or has newer work than the revision you looked at.' : ''
+      t.resolved && !next.authorHas ? ' The author\'s own card still says "needs fixes": its branch does not hold these fixes, or has newer work of its own (or unsaved changes) that you did not look at.' : ''
     }${
       t.settled ? '' : ` Still open:\n${describeCheck(name, { ...next, findings: next.findings.filter((f) => (next.checks.filter((c) => c.n === f.n).at(-1)?.result ?? 'open') === 'open') }).split('\n').slice(1).join('\n')}`
     }`
@@ -4809,6 +4829,11 @@ function sessionsOfNow(info: ConductorInfo, includeClosed: boolean): ConductorSe
     // Its verdict stays "fail" in the store; a check of the findings only changes what the card says now.
     const check =
       !newer && state.state === 'done' && reviewOutcome(state.stateWhy) === 'fail' ? reviewCheckOf(r.chatId) : null
+    // The author's card outlives the review: it is looked at for as long as it is open itself.
+    if (r.closedAt == null && r.review?.state === 'needs-fixes' && r.review.reviewerChatId && r.review.reviewerChatId !== r.chatId) {
+      const mine = reviewCheckOf(r.review.reviewerChatId)
+      if (mine) lookIfLanded(info.workspaceId, { chatId: r.review.reviewerChatId, reviewOf: r.chatId }, mine)
+    }
     if (newer) state.stateWhy = replacedWhy(newer)
     else if (check) {
       lookIfLanded(info.workspaceId, r, check)

@@ -47,6 +47,8 @@ export interface ReviewCheck {
   workOnMain: boolean
   /** What was checked is all the author has now, fixes included: only then is its card cleared. */
   authorHas: boolean
+  /** The author's commit that was on main with everything settled: that far it owes nothing, whatever main does next. */
+  authorLanded?: string
 }
 
 const LEVELS = ['blocker', 'major', 'minor'] as const
@@ -59,7 +61,7 @@ const NUMBERS: Record<string, number> = { two: 2, three: 3, four: 4, five: 5, si
 
 /**
  * Every tagged finding of the report, also above its VERDICT line, in order. `unread` holds the lines that
- * name a blocker or a major which is not among them: with any of those the list cannot be trusted, and a
+ * name a blocker or a major, or carry any tag, and are not among them: with any of those the list cannot be trusted, and a
  * "resolved" made from it could hide the worst one.
  */
 export function readFindings(report: string): { findings: Finding[]; unread: string[] } {
@@ -76,7 +78,7 @@ export function readFindings(report: string): { findings: Finding[]; unread: str
     // "found no blocker or major" names none.
     const said = line.replace(/\b(?:no|zero|0|without(?: any)?)\s+(?:(?:new|other|more|further|open)\s+)?(?:blockers?|majors?)(?:\s*(?:,|\/|or|nor|and)\s*(?:(?:no|other)\s+)?(?:blockers?|majors?))*\b/gi, '')
     // A tag inside a line, or a heading with its findings below it untagged.
-    if (/\[[^\]]*\b(?:blocker|major)\b[^\]]*\]/i.test(said) || /^[\s>*_`#-]*(?:blocker|major)s?(?:\s+(?:findings?|issues?|problems?))?[\s*_`:]*$/i.test(said)) return true
+    if (/\[[^\]]*\b(?:blocker|major|minor)\b[^\]]*\]/i.test(said) || /^[\s>*_`#-]*(?:blocker|major)s?(?:\s+(?:findings?|issues?|problems?))?[\s*_`:]*$/i.test(said)) return true
     // Prose ("fails on one major problem"): fine when the list has as many of them.
     for (const m of said.matchAll(/(?:\b(two|three|four|five|six|seven|eight|nine|ten|\d+)\s+(?:\w+\s+){0,2}?)?\b(blocker|major)s?\b/gi))
       if (count(m[2].toLowerCase()) < Math.max(1, NUMBERS[m[1]?.toLowerCase()] ?? (Number(m[1]) || 1))) return true

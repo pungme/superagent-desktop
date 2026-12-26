@@ -289,12 +289,25 @@ exit 0
     await shots('author-has-it')
     expect([(await cards())[281].status, (await cards())[284].status]).toEqual(['idle', 'idle'])
 
+    // Main goes on and #275 takes it in: that is nobody's unchecked work, its card stays clear.
+    writeFileSync(join(proj, 'NOTES.md'), 'from somebody else\n')
+    git(proj, 'add', '-A')
+    git(proj, 'commit', '-q', '-m', 'Other work on main')
+    git(cwd[275], 'merge', '-q', '--no-edit', 'main')
+    await page.waitForTimeout(65_000)
+    await cards()
+    await page.waitForTimeout(5_000)
+    expect((await cards())[275]).toMatchObject({ review: 'verified', resolved: true })
+    await shots('author-took-main')
+
     await dump('after')
     // The fix lands: #281 has nothing open and closes by itself; #284 keeps its two open points in sight.
-    git(proj, 'merge', '-q', '--ff-only', 'work')
+    git(proj, 'merge', '-q', '--no-edit', 'work')
     await expect.poll(async () => { const c = await cards(); return c[281]?.status ?? 'closed' }, { timeout: 240_000, intervals: [3_000] }).toBe('closed')
     await page.waitForTimeout(35_000)
     expect((await cards())[284]).toMatchObject({ status: 'idle', why: 'review has 2 minor points open', check: `1 of 3 fixed in ${fixed.slice(0, 8)} · checked by #278` })
+    const done = (await cards())[275]
+    if (done) expect(done).toMatchObject({ review: 'verified', resolved: true })
     await shots('landed')
   } finally {
     await app.close().catch(() => undefined)

@@ -106,17 +106,36 @@ const sure = async (q: Promise<boolean>): Promise<boolean> => {
   }
 }
 
-export type Standing = Pick<ReviewCheck, 'onMain' | 'workOnMain' | 'authorHas'>
+/**
+ * Everything in `head` was looked at in `seen`, but for what main brought in: `head` is what git itself makes of
+ * `seen` and the main it holds. A conflict somebody settled by hand, or an edit slipped into a merge, is not.
+ */
+async function onlyMainNew(git: Git, main: string, seen: string, head: string): Promise<boolean> {
+  if (await includes(git, seen, head)) return true
+  const base = await ask(git, ['merge-base', main, head])
+  if (await contains(git, seen, base)) return false // no newer main in it: what is new is the author's
+  const merged = await git(['merge-tree', '--write-tree', seen, base])
+  if (!merged) return false
+  const tree = merged.split('\n')[0]
+  // A commit nobody points to, only to compare with; git clears it away.
+  const both = await ask(git, ['-c', 'user.name=Superagent', '-c', 'user.email=review@localhost', 'commit-tree', tree, '-p', seen, '-p', base, '-m', 'compare'])
+  return includes(git, both, head)
+}
+
+export type Standing = Pick<ReviewCheck, 'onMain' | 'workOnMain' | 'authorHas' | 'authorLanded'>
 /**
  * Where the checked fixes stand now. On main once is on main (later work may move the line on); the author's
- * side is asked anew each time, because a new commit there is work nobody checked.
+ * side is asked anew each time: a new commit of its own is work nobody checked, until it is on main. What main
+ * brought into its branch is not its work, and with everything on main it owes nothing.
  */
 export async function standing(git: Git, main: () => Promise<string>, c: ReviewCheck, author: string | null): Promise<Standing> {
   const answered = [...latestChecks(c).values()].filter((x) => x.result !== 'open')
   const fixed = answered.filter((x) => x.result === 'fixed')
-  const out: Standing = { onMain: c.onMain, workOnMain: c.workOnMain, authorHas: author === 'none' }
+  const out: Standing = { onMain: c.onMain, workOnMain: c.workOnMain, authorHas: author === 'none', authorLanded: c.authorLanded }
+  let ref: string | null = null
+  const mainNow = async (): Promise<string> => (ref ??= await main())
   if (!c.onMain || !c.workOnMain) {
-    const m = await main()
+    const m = await mainNow()
     out.onMain = await sure(
       (async () => {
         for (const x of fixed) if (!(await onMain(git, m, c.reviewed!, x))) return false
@@ -128,11 +147,22 @@ export async function standing(git: Git, main: () => Promise<string>, c: ReviewC
       (!!c.reviewed && (await sure(includes(git, m, c.reviewed)))) ||
       (!!author && (await sure(includes(git, m, author))))
   }
-  if (author && author !== 'none')
+  if (author && author !== 'none' && checkTotals(c).resolved)
     out.authorHas = await sure(
       (async () => {
-        if (!checkTotals(c).resolved) return false
-        for (const x of answered) if (!(await includes(git, x.revision, author)) || !(await stands(git, author, x))) return false
+        if (author === c.authorLanded) return true
+        const m = await mainNow()
+        if (out.onMain && out.workOnMain && (await includes(git, m, author))) {
+          out.authorLanded = author
+          return true
+        }
+        const base = await ask(git, ['merge-base', m, author])
+        for (const x of answered) {
+          // Gone from the author's branch: only main itself may have moved the line on, after the fix landed.
+          if (!(await stands(git, author, x)) && !(out.onMain && !(await stands(git, base, x)))) return false
+          if (await onlyMainNew(git, m, x.revision, author)) continue
+          if (!c.authorLanded || !(await onlyMainNew(git, m, c.authorLanded, author))) return false
+        }
         return true
       })()
     )
@@ -186,15 +216,16 @@ async function judge(r: CheckRequest): Promise<{ ok: true; record: ReviewCheck }
       no(`give the file and a quote of its code (at least ${MIN_QUOTE} characters)`)
       continue
     }
+    const named = filesNamed(finding.text)
+    const elsewhere = named.length > 0 && !named.includes(file.split('/').pop()!.toLowerCase())
     const then = await has(git, reviewed, file, quote)
     const now = await has(git, revision, file, quote)
     const own = await ownChanges(git, r.ownCommits, file)
     if (i.result === 'not_a_problem') {
-      const named = filesNamed(finding.text)
       if (own.length) no(`${r.by} changed ${file} itself (${own[0].commit.slice(0, 8)}); somebody else has to judge this`)
       else if (!now) no(`${file} at ${revision.slice(0, 8)} does not contain that quote`)
       else if (!then) no(`that quote was not in ${file} when it was reviewed (${reviewed.slice(0, 8)}); if a change settled it, record it as fixed`)
-      else if (finding.level !== 'minor' && named.length && !named.includes(file.split('/').pop()!.toLowerCase()))
+      else if (finding.level !== 'minor' && elsewhere)
         no(`it is about ${named[0]}; quote the code there`)
       else if (finding.level !== 'minor' && base.evidence.length < MIN_REASON)
         no(`a ${finding.level} is only dismissed with a full reason (at least ${MIN_REASON} characters): what you ran or read, and why the reviewer was wrong`)
@@ -213,10 +244,19 @@ async function judge(r: CheckRequest): Promise<{ ok: true; record: ReviewCheck }
         continue
       }
       const after = await has(git, fix, file, quote)
-      if (after === (await has(git, parent, file, quote))) no(`${fix.slice(0, 8)} neither added nor removed that line in ${file}`)
+      if (after === (await has(git, parent, file, quote))) 
+        no(
+          `${fix.slice(0, 8)} neither added nor removed that line in ${file}${
+            then && !now
+              ? '. It is gone since the review, so the fix that took it out was probably squashed together with the reviewed work: check it at the commit on the branch, or quote the lines around the gap as they join now'
+              : ''
+          }`
+        )
       else if (after === then)
         no(`that line was ${then ? 'already' : 'not'} in ${file} when it was reviewed (${reviewed.slice(0, 8)}): it is the work that was reviewed, not a fix`)
       else if (now !== after) no(`that change to ${file} is no longer in ${revision.slice(0, 8)}`)
+      else if (finding.level !== 'minor' && elsewhere && base.evidence.length < MIN_REASON)
+        no(`it is about ${named[0]}, not ${file}; for a ${finding.level} fixed somewhere else, say in full how that change settles it (at least ${MIN_REASON} characters)`)
       else {
         let mine: string | null = null
         for (const c of own) {
