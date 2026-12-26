@@ -553,6 +553,8 @@ interface CoveState {
   ) => Promise<string>
   /** Show another workspace (Space). */
   switchSpace: (spaceId: string) => Promise<SpacesState>
+  /** Make a workspace (Space) and show it. */
+  createSpace: (name: string) => Promise<SpacesState>
   /**
    * Cut the branch a pending chat has been waiting for, named from its opening
    * message, and return the directory the agent must run in. null when there is
@@ -895,6 +897,21 @@ let chosenSpace: { id: string; done: boolean } | null = null
  * before (its projects and chats take a moment), else the one drawn.
  */
 export const spaceOnScreen = (): string | null => chosenSpace?.id ?? useStore.getState().space
+
+/** Every switch the window asks for goes through here, so `spaceOnScreen` knows it from the click on. */
+async function choose(id: string, go: () => Promise<SpacesState>): Promise<SpacesState> {
+  const mine = { id, done: false }
+  chosenSpace = mine
+  try {
+    const st = await go()
+    mine.done = true
+    if (chosenSpace === mine && st.active !== id) chosenSpace = null
+    return st
+  } catch (e) {
+    if (chosenSpace === mine) chosenSpace = null
+    throw e
+  }
+}
 
 if (typeof window !== 'undefined')
   void window.cove?.desktopChatHome?.().then((h) => {
@@ -1363,18 +1380,11 @@ export const useStore = create<CoveState>((set, get) => ({
     set({ model: m })
   },
 
-  switchSpace: async (spaceId) => {
-    const mine = { id: spaceId, done: false }
-    chosenSpace = mine
-    try {
-      const st = await window.cove.spacesSwitch(spaceId)
-      mine.done = true
-      if (chosenSpace === mine && st.active !== spaceId) chosenSpace = null
-      return st
-    } catch (e) {
-      if (chosenSpace === mine) chosenSpace = null
-      throw e
-    }
+  switchSpace: (spaceId) => choose(spaceId, () => window.cove.spacesSwitch(spaceId)),
+  createSpace: (name) => {
+    // Its id is chosen here: a New chat pressed before main has answered already belongs to it.
+    const id = crypto.randomUUID()
+    return choose(id, () => window.cove.spacesCreate(name, true, id))
   },
   refresh: async () => {
     // A choice main already knows of: what this read answers is newer than it.

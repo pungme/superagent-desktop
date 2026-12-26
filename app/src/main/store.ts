@@ -752,8 +752,14 @@ export function setActiveSpace(id: string): boolean {
   return true
 }
 
-export function createSpace(name: string): string {
-  const id = randomUUID()
+/** `asked`: the id a window chose, so it can name the workspace before this has answered. */
+export function createSpace(name: string, asked?: unknown): string {
+  const id =
+    typeof asked === 'string' &&
+    /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(asked) &&
+    !listSpaces().some((s) => s.id === asked)
+      ? asked
+      : randomUUID()
   db.prepare('INSERT INTO spaces (id, name, position) VALUES (?, ?, ?)').run(
     id,
     name.trim() || 'New workspace',
@@ -2385,8 +2391,8 @@ export async function registerStoreIpc(): Promise<void> {
         .filter((w) => !shown.has(w.id))
     }
   })
-  ipcMain.handle('spaces:create', (_e, name: string, andSwitch?: boolean) => {
-    const id = createSpace(String(name ?? ''))
+  ipcMain.handle('spaces:create', (_e, name: string, andSwitch?: boolean, asked?: string) => {
+    const id = createSpace(String(name ?? ''), asked)
     if (andSwitch) setActiveSpace(id)
     return { ...spacesChanged(), id }
   })

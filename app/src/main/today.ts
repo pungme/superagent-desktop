@@ -8,6 +8,7 @@ import {
   kvGet,
   kvSet,
   listCalendarEvents,
+  loadChatItems,
   setChatTitle,
   DESKTOP_WORKSPACE_ID,
   ensureDesktopWorkspace,
@@ -113,7 +114,22 @@ export async function handCard(cardId: string): Promise<Sent> {
   return sent
 }
 
+/** The start screen's words, for a chat no window shows (lib/send-first.ts). Never a second message. */
+export async function sendFirstMessage(
+  chatId: string,
+  text: string
+): Promise<{ ok: boolean; error?: string }> {
+  if (!text.trim()) return { ok: false, error: 'Nothing to send.' }
+  if (!getChat(chatId)) return { ok: false, error: 'That chat is gone.' }
+  if (loadChatItems(chatId).length) return { ok: false, error: 'That chat has started already.' }
+  const { sendFromCard } = await import('./companion/rpc')
+  return sendFromCard(chatId, text)
+}
+
 export function registerTodayIpc(): void {
+  ipcMain.handle('chat:send-first', (_e, chatId: string, text: string) =>
+    sendFirstMessage(String(chatId), String(text ?? ''))
+  )
   ipcMain.handle('today:cards', () => openCards())
   ipcMain.handle('today:ask', (_e, text: string) => todayAsk(String(text ?? '')))
   ipcMain.handle('today:hand', (_e, cardId: string) => handCard(String(cardId)))

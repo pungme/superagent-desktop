@@ -4303,13 +4303,8 @@ export const EasyChat = memo(function EasyChat({
    */
   useEffect(() => {
     const onWorkOn = (e: Event): void => {
-      const detail = (e as CustomEvent).detail as {
-        workspaceId: string
-        text: string
-        chatId?: string
-      }
+      const detail = (e as CustomEvent).detail as { workspaceId: string; text: string }
       if (detail.workspaceId !== workspaceId || !focused) return
-      if (detail.chatId && detail.chatId !== chatId) return
       setAtBottom(true)
       submitRef.current?.(detail.text, [], { files: [], reply: null, keepComposer: true })
     }

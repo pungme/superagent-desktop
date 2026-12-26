@@ -153,7 +153,7 @@ export function WorkspaceSwitcher({
   const commit = async (): Promise<void> => {
     const n = name.trim()
     if (edit === 'new') {
-      if (n) setSt(await window.cove.spacesCreate(n, true))
+      if (n) setSt(await useStore.getState().createSpace(n))
     } else if (edit && n) {
       setSt(await window.cove.spacesRename(edit, n))
     }

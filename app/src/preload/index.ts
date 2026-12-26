@@ -161,6 +161,8 @@ export interface Workspace {
   browserUrl: string | null
   lastSessionId: string | null
   kind: 'app' | 'browser'
+  /** The workspace (Space) it is filed in. */
+  spaceId?: string | null
 }
 
 /** A person's workspace (work, hobby…); `active` is the one on screen. */
@@ -1074,7 +1076,12 @@ export interface CoveApi {
   spacesList: () => Promise<SpacesState>
   /** The icon each workspace wears, by id (shared/space-icon.ts). */
   spacesIcons: () => Promise<Record<string, SpaceIcon>>
-  spacesCreate: (name: string, andSwitch?: boolean) => Promise<SpacesState & { id: string }>
+  /** `id`: a UUID of the caller's for it, so it can be named before the answer (store `createSpace`). */
+  spacesCreate: (
+    name: string,
+    andSwitch?: boolean,
+    id?: string
+  ) => Promise<SpacesState & { id: string }>
   spacesRename: (id: string, name: string) => Promise<SpacesState>
   spacesDelete: (id: string) => Promise<SpacesState>
   spacesSwitch: (id: string) => Promise<SpacesState>
@@ -1192,6 +1199,8 @@ export interface CoveApi {
     incognito?: boolean,
     spaceId?: string
   ) => Promise<string>
+  /** The person's first message to a chat that is not on screen; refused once it has any. */
+  chatSendFirst: (chatId: string, text: string) => Promise<{ ok: boolean; error?: string }>
   /** Move a conversation to another workspace — Chats, to take it out of its project. */
   chatMoveToWorkspace: (chatId: string, toWorkspaceId: string) => Promise<boolean>
   /** Put a chat in another workspace (Space): same as the chat menu's Move to Workspace. */
@@ -2690,7 +2699,8 @@ const cove: CoveApi = {
   storeParked: () => ipcRenderer.invoke('store:parked'),
   spacesList: () => ipcRenderer.invoke('spaces:list'),
   spacesIcons: () => ipcRenderer.invoke('spaces:icons'),
-  spacesCreate: (name, andSwitch) => ipcRenderer.invoke('spaces:create', name, andSwitch),
+  spacesCreate: (name, andSwitch, id) =>
+    ipcRenderer.invoke('spaces:create', name, andSwitch, id),
   spacesRename: (id, name) => ipcRenderer.invoke('spaces:rename', id, name),
   spacesDelete: (id) => ipcRenderer.invoke('spaces:delete', id),
   spacesSwitch: (id) => ipcRenderer.invoke('spaces:switch', id),
@@ -2750,6 +2760,7 @@ const cove: CoveApi = {
   chatSearch: (query, limit) => ipcRenderer.invoke('chat:search', query, limit),
   chatCreate: (workspaceId, cwd, incognito, spaceId) =>
     ipcRenderer.invoke('chat:create', workspaceId, cwd, incognito, spaceId),
+  chatSendFirst: (chatId, text) => ipcRenderer.invoke('chat:send-first', chatId, text),
   chatMoveToSpace: (chatId, spaceId) => ipcRenderer.invoke('chat:move-to-space', chatId, spaceId),
   chatMoveToWorkspace: (chatId, toWorkspaceId) =>
     ipcRenderer.invoke('chat:move-to-workspace', chatId, toWorkspaceId),

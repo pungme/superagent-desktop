@@ -72,6 +72,7 @@ import { PromptLibraryHost } from './components/PromptLibrary'
 import { ArchiveToast } from './components/ArchiveToast'
 import { PdfModal } from './components/PdfModal'
 import { setNewLoginSite } from './lib/new-login-site'
+import { sendFirst } from './lib/send-first'
 import { useStore, spaceOnScreen, useOverlayLock, keepChatChanges, keepErrorText, SHOT_TTL_MS, ACCENTS, type Accent } from './state'
 
 const SIDEBAR_MIN = 200
@@ -680,17 +681,8 @@ function App(): React.JSX.Element {
       // Switched away already: the chat is made where it was asked for, this page stays as it is.
       if (spaceOnScreen() === space) show('chats')
       const chatId = await useStore.getState().newChat(home.workspaceId, { incognito, space })
-      // A starter from the start screen: sent once the new chat's composer is up.
-      if (prompt)
-        setTimeout(
-          () =>
-            window.dispatchEvent(
-              new CustomEvent('cove:work-on', {
-                detail: { workspaceId: home.workspaceId, chatId, text: prompt }
-              })
-            ),
-          600
-        )
+      // A starter from the start screen: it goes to this chat, also when the person has moved on.
+      if (prompt) sendFirst(chatId, prompt)
     }
     const onNewChat = (e: Event): void => {
       const d = (e as CustomEvent<{ incognito?: boolean; prompt?: string } | undefined>).detail
