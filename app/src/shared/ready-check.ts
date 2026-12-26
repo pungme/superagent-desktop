@@ -207,6 +207,4 @@ export function failedCheckText(failed: string, checked?: string): string {
  */
 export const SELF_VERIFY_RULE =
   'Verify your own work before you report: run the tests for what you changed, open the real result (screens in light and dark with real-shaped data, the live URL, git) and look at it yourself. ' +
-  'Never end with "nobody has looked yet", "not visually verified" or "please check" for something you could check: check it. ' +
-  'ready_to_check (READY TO CHECK) is only for what truly needs a person: a real physical device, a sign-in or credentials, a payment, or a release / merge / deploy go; name that one thing. ' +
-  'The Conductor checks every Ready to check report and sends it back when it fails.'
+  'Never end with "nobody has looked yet", "not visually verified" or "please check" for something you could check: check it.'

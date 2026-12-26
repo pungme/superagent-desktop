@@ -27,5 +27,6 @@ export function parseTodosCall(input: unknown): { text: string; status: string }
   return out.length ? out : undefined
 }
 
+/** The one to-do rule a worker gets: prompts.ts leaves its own (TaskCreate, Codex's plan) out when this is there. */
 export const TODOS_TOOL_RULE =
-  'Keep a to-do list with the agent_todos tool: at the start of your work call it with every step you plan (items: text + status pending | doing | done), and call it again with the whole list each time a step starts or finishes, so the person sees "3 of 7 done" on your card. Exactly one item is doing at a time. Add steps you find on the way; do not delete finished ones. If you have no agent_todos tool, keep a TodoWrite or TaskCreate list instead.'
+  'Keep a to-do list with the agent_todos tool: at the start of your work call it with every step you plan (items: text + status pending | doing | done), and call it again with the whole list each time a step starts or finishes, so the person sees "3 of 7 done" on your card. Exactly one item is doing at a time. Add steps you find on the way; do not delete finished ones. If you have no agent_todos tool, keep the task list you do have, or end each reply with one line "Progress: <done>/<total> steps".'
