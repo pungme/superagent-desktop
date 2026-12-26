@@ -34,6 +34,8 @@ export interface ReviewInfo {
   promise?: string
   /** A failed review whose findings somebody else checked and found gone (shared/review-check.ts). Set as it is sent, never stored. */
   resolved?: boolean
+  /** With `resolved`: minor points of it that are still open. */
+  minorOpen?: number
   at: number
 }
 
@@ -51,7 +53,9 @@ export const reviewChip = (r: ReviewInfo | undefined | null): string | null =>
           : 'verified'
         : r.state === 'needs-fixes'
           ? r.resolved
-            ? 'fixes checked'
+            ? r.minorOpen
+              ? `${r.minorOpen} minor open`
+              : 'fixes checked'
             : 'needs fixes'
           : 'review unclear'
 

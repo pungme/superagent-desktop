@@ -17,7 +17,8 @@ describe('review checks', () => {
     expect(f.map((x) => [x.n, x.level])).toEqual([[1, 'blocker'], [2, 'minor']])
   })
   it('is resolved only when nothing that failed the review is left', () => {
-    expect(checkTotals(rec(['major', 'minor'], { 1: 'fixed' })).resolved).toBe(true)
+    expect(checkTotals(rec(['major', 'minor'], { 1: 'fixed' }))).toMatchObject({ resolved: true, settled: false, openMinor: 1 })
+    expect(checkTotals(rec(['major', 'minor'], { 1: 'fixed', 2: 'not_a_problem' })).settled).toBe(true)
     expect(checkTotals(rec(['major', 'major'], { 1: 'fixed' })).resolved).toBe(false)
     expect(checkTotals(rec(['major'], {})).resolved).toBe(false)
     expect(checkTotals(rec(['minor', 'minor'], { 1: 'fixed' })).resolved).toBe(false)

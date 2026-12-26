@@ -68,8 +68,10 @@ export interface CheckTotals {
   /** Blockers and majors nobody has shown to be gone. */
   openSevere: number
   openMinor: number
-  /** Nothing that failed the review is left. Minor points alone never fail one, so they may stay open. */
+  /** Nothing that failed the review is left: no blocker or major. Minor points may still be open. */
   resolved: boolean
+  /** Every finding has an answer: only then may a card say "problems resolved". */
+  settled: boolean
 }
 
 export function checkTotals(c: ReviewCheck): CheckTotals {
@@ -77,7 +79,7 @@ export function checkTotals(c: ReviewCheck): CheckTotals {
   const open = c.findings.filter((f) => (last.get(f.n)?.result ?? 'open') === 'open')
   const severe = c.findings.some((f) => f.level !== 'minor')
   const openSevere = open.filter((f) => f.level !== 'minor').length
-  const settled = c.findings.length - open.length
+  const answered = c.findings.length - open.length
   return {
     total: c.findings.length,
     fixed: c.findings.flatMap((f) => (last.get(f.n)?.result === 'fixed' ? [last.get(f.n)!] : [])),
@@ -85,7 +87,8 @@ export function checkTotals(c: ReviewCheck): CheckTotals {
     openSevere,
     openMinor: open.length - openSevere,
     // A fail that lists only minor points: all of them have to be settled.
-    resolved: settled > 0 && (severe ? openSevere === 0 : open.length === 0)
+    resolved: answered > 0 && (severe ? openSevere === 0 : open.length === 0),
+    settled: answered > 0 && open.length === 0
   }
 }
 
@@ -104,7 +107,8 @@ export function checkLine(c: ReviewCheck): string | undefined {
       ? `${t.openSevere ? `${t.fixed.length} fixed` : t.total === 1 ? 'fixed' : `${t.fixed.length} of ${t.total} fixed`} in ${shas.length > 2 ? `${shas.length} commits` : shas.join(' and ')}${c.onMain ? '' : ', not on main yet'}`
       : '',
     t.dismissed ? `${t.dismissed} not a problem` : '',
-    t.openMinor ? `${t.openMinor} minor still open` : '',
+    // With only minor points left the label itself says how many.
+    t.openMinor && !t.resolved ? `${t.openMinor} minor still open` : '',
     `checked by ${by.join(' and ')}`
   ]
     .filter(Boolean)

@@ -315,6 +315,7 @@ import {
   closeAnywayConfirm,
   closeSeveralQuestion,
   openFindingsNext,
+  openPointsNext,
   reviewerStuckNext,
   reviewerStuckNotice,
   type HoldingAgent,
@@ -372,7 +373,7 @@ import {
   type AgentEdits,
   type ReviewInfo
 } from '../shared/conductor-review'
-import { briefRereviews, replacedWhy, RESOLVED_WHY, reviewOutcome } from '../shared/review-words'
+import { briefRereviews, minorOpenWhy, replacedWhy, RESOLVED_WHY, reviewOutcome } from '../shared/review-words'
 import { CHECK_RESULTS, checkLine, checkTotals, describeCheck, parseFindings, type ReviewCheck } from '../shared/review-check'
 import { addChecks, fixesOnMain, type CheckInput, type Git } from './review-check'
 import { matchHeld, sameBrief, startHeldHint, type HeldAgent } from '../shared/held-spawn'
@@ -1090,7 +1091,9 @@ function reviewedGone(r: SessionRow, rows: SessionRow[]): string | undefined {
   if (newer) return 'a newer review replaced it'
   // Resolved on a branch: the card stays, saying so, until the fix is on main.
   const check = failed ? reviewCheckOf(r.chatId) : null
-  if (check && checkTotals(check).resolved && check.onMain) return 'its problems are fixed on main'
+  if (check && checkTotals(check).settled && check.onMain) return 'its problems are fixed on main'
+  // Somebody looked and something is still open: whatever its author does, that stays in sight.
+  if (check && hasOpenPoints(check)) return undefined
   if (!r.reviewOf || r.reviewOf === 'main') return undefined
   const author = rows.find((x) => x.chatId === r.reviewOf)
   if (!author) return 'its author is gone'
@@ -1127,7 +1130,19 @@ function openFindings(r: SessionRow, rows: SessionRow[]): SessionRow | null {
  * or the review (and its red card) would go with it at the next look.
  */
 const hasOpenFindings = (author: SessionRow, rows: SessionRow[]): boolean =>
-  rows.some((r) => r.reviewOf === author.chatId && openFindings(r, rows)?.chatId === author.chatId)
+  rows.some((r) => {
+    if (r.reviewOf !== author.chatId || !openFindings(r, rows)) return false
+    // Only minor points left and the fixes on main: the review keeps them in sight, its author may go.
+    const check = reviewCheckOf(r.chatId)
+    return !(check?.onMain && checkTotals(check).resolved)
+  })
+
+/** An open review somebody checked, with points still open: nothing automatic closes it. */
+const pointsOpenOn = (r: SessionRow): ReviewCheck | null => {
+  if (r.closedAt != null || !r.reviewOf || reviewOutcome(r.saved?.why) !== 'fail') return null
+  const check = reviewCheckOf(r.chatId)
+  return check && hasOpenPoints(check) ? check : null
+}
 
 /** When its last report was written (its newest assistant message). */
 function lastWordsTs(chatId: string): number | null {
@@ -1781,6 +1796,7 @@ export async function autoCloseSweep(now = Date.now()): Promise<string[]> {
       const doneAt = lastWordsTs(r.chatId)
       if (doneAt == null) continue
       if (openFindings(r, rowsOfProject) || hasOpenFindings(r, rowsOfProject)) continue
+      if (pointsOpenOn(r) && !reviewedGone(r, rowsOfProject)) continue
       const gone = isReviewerRow(r) ? reviewedGone(r, rowsOfProject) : undefined
       const d = autoCloseDecision({
         now,
@@ -1894,7 +1910,7 @@ export async function tidyProject(
     if (isReviewerRow(r)) {
       const gone = reviewedGone(r, rows)
       const verdict = st.state === 'done'
-      if (openFindings(r, rows)) continue
+      if (openFindings(r, rows) || (pointsOpenOn(r) && !gone)) continue
       if ((verdict && (gone || opts.personAsked)) || (opts.personAsked && gone)) {
         if (await close(r)) out.closedReviewers++
       } else if (opts.personAsked && st.state === 'idle' && !gone) {
@@ -4327,6 +4343,7 @@ function reviewCheckOf(chatId: string): ReviewCheck | null {
   const last = reviewChecksOf(chatId).at(-1)
   return last && last.verdictAt === verdictFailedAt(chatId) ? last : null
 }
+const hasOpenPoints = (c: ReviewCheck): boolean => c.checks.length > 0 && !checkTotals(c).settled
 function reviewerResolved(chatId: string | null | undefined): boolean {
   const c = chatId ? reviewCheckOf(chatId) : null
   return !!c && checkTotals(c).resolved
@@ -4393,7 +4410,7 @@ const CHECK_REVIEW_FIELDS = {
     .describe('What you found for each finding. Leave out to get the list')
 }
 const CHECK_REVIEW_WORDS =
-  "A review card says \"problems found\" and the problems may be fixed since: call this with `review` alone to get its numbered findings, look at each one in the current code yourself, then call it again with `revision` and `findings`. Superagent verifies the commits and the quoted code, keeps who checked what, and the card changes by itself: \"problems resolved\" when no blocker or major is left, otherwise how many are still open. The original verdict is kept. An author saying \"fixed\" is not a check, and whoever wrote the reviewed work or the fix cannot clear it. A finding that is still there: record it as open."
+  "A review card says \"problems found\" and the problems may be fixed since: call this with `review` alone to get its numbered findings, look at each one in the current code yourself, then call it again with `revision` and `findings`. Superagent verifies the commits and the quoted code, keeps who checked what, and the card changes by itself: \"problems resolved\" only when every finding is answered, \"2 minor points open\" when just those are left, otherwise how many are still open. The original verdict is kept. An author saying \"fixed\" is not a check, and whoever wrote the reviewed work or the fix cannot clear it. A finding that is still there: record it as open."
 
 /** Record a check of a failed review's findings, by an agent or by Main itself. */
 async function checkReview(
@@ -4461,8 +4478,8 @@ async function checkReview(
   changed(ws)
   const t = checkTotals(next)
   return said(
-    `Recorded. ${name}'s card now says "${t.resolved ? 'problems resolved' : 'problems found'}": ${checkLine(next)}.${
-      t.resolved ? '' : ` Still open:\n${describeCheck(name, { ...next, findings: next.findings.filter((f) => (next.checks.filter((c) => c.n === f.n).at(-1)?.result ?? 'open') === 'open') }).split('\n').slice(1).join('\n')}`
+    `Recorded. ${name}'s card now says "${t.settled ? 'problems resolved' : t.resolved ? `${t.openMinor} minor point${t.openMinor === 1 ? '' : 's'} open` : 'problems found'}": ${checkLine(next)}.${
+      t.settled ? '' : ` Still open:\n${describeCheck(name, { ...next, findings: next.findings.filter((f) => (next.checks.filter((c) => c.n === f.n).at(-1)?.result ?? 'open') === 'open') }).split('\n').slice(1).join('\n')}`
     }`
   )
 }
@@ -4760,7 +4777,9 @@ function sessionsOfNow(info: ConductorInfo, includeClosed: boolean): ConductorSe
     if (newer) state.stateWhy = replacedWhy(newer)
     else if (check) {
       lookIfLanded(info.workspaceId, r.chatId, check)
-      if (checkTotals(check).resolved) state.stateWhy = RESOLVED_WHY
+      const t = checkTotals(check)
+      if (t.settled) state.stateWhy = RESOLVED_WHY
+      else if (t.resolved) state.stateWhy = minorOpenWhy(t.openMinor)
     }
     return {
       chatId: r.chatId,
@@ -4818,7 +4837,7 @@ function sessionsOfNow(info: ConductorInfo, includeClosed: boolean): ConductorSe
       // A check of the combined result keeps its state on the reviewer's own row.
       review:
         r.review?.state === 'needs-fixes' && reviewerResolved(r.review.reviewerChatId)
-          ? { ...r.review, resolved: true }
+          ? { ...r.review, resolved: true, minorOpen: checkTotals(reviewCheckOf(r.review.reviewerChatId!)!).openMinor || undefined }
           : (r.review ?? undefined),
       reviewCheck: check ? checkLine(check) : undefined,
       sentBackTo: state.state === 'done' ? sentBackTo(r, state.stateWhy) : undefined,
@@ -7003,7 +7022,11 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       // the person is never asked about it (2026-12-25, 12 reviewers put to the person in one question).
       // A failed review whose problems are still there stays, unless the person asked for this one by number.
       const findings = picked ? null : openFindings(s, listSessions(getDb(), ws, { includeClosed: true }))
-      if (findings && !(mainId && namedInWords(mainId, s.ticket)))
+      const byNumber = !!mainId && namedInWords(mainId, s.ticket)
+      const points = picked || byNumber ? null : pointsOpenOn(s)
+      if (points && (findings || !reviewedGone(s, listSessions(getDb(), ws, { includeClosed: true }))))
+        return said(openPointsNext(nameOf(s) || s.title, checkLine(points) ?? ''), true, s.chatId)
+      if (findings && !byNumber)
         return said(openFindingsNext(nameOf(s) || s.title, nameOf(findings) || findings.title), true, s.chatId)
       // (Also while it works, for example on tidying the files it was just told about.)
       const typedGo = unsaved_ok === true && !!mainId && askedToCloseInWords(mainId, s.ticket)

@@ -255,6 +255,11 @@ export function openFindingsNext(name: string, author: string): string {
   return `Not closed: ${name} found problems and ${author} has not landed a fix. Next: nothing for ${name}; it closes by itself once ${author}'s work is on main or closed, or a re-review of the same points (conductor_review with rereview_of) took its place. Do not ask the person and do not call this again for it. If ${author} does not have the findings yet, send them; if they are fixed already, check each one in the code and record it with conductor_check_review.`
 }
 
+/** What Main does about a review somebody checked that still has open points. Never a question for the person. */
+export function openPointsNext(name: string, line: string): string {
+  return `Not closed: ${name} still has open findings: ${line}. Next: get each open one fixed or show that it is not a problem, and record it with conductor_check_review (call it with the review's number alone for the list); ${name} closes by itself once none is left and the fixes are on main. Do not ask the person and do not call this again for it.`
+}
+
 /** What Main does about a reviewer that holds something it made itself. Never a question for the person. */
 export function reviewerHeldNext(kind: KeptKind, name: string, author?: string): string {
   return kind === 'unsaved'

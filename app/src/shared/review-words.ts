@@ -20,6 +20,11 @@ const REPLACED = /^replaced by a newer review(?: \(.+\))?$/i
 export const replacedWhy = (by: string): string => `replaced by a newer review (${by})`
 export const isReplaced = (why: string | undefined | null): boolean => REPLACED.test((why ?? '').trim())
 
+/** Its blockers and majors are gone, but minor points are still open: the card says how many, never "resolved". */
+export const minorOpenWhy = (n: number): string => `review has ${n} minor point${n === 1 ? '' : 's'} open`
+const MINOR_OPEN = /^review has (\d+ minor points? open)$/i
+export const isMinorOpen = (why: string | undefined | null): boolean => MINOR_OPEN.test((why ?? '').trim())
+
 /**
  * A failed review whose findings somebody else checked one by one and found gone (shared/review-check.ts).
  * The verdict itself stays "fail"; the card's line says what was found and where it was fixed.
@@ -60,6 +65,8 @@ export function reviewedLabel(why: string | undefined | null): string | null {
   // Short enough for a pill; which review it was is on the card's line and in the tooltip.
   if (isReplaced(why)) return 'Replaced by a newer review'
   if (isResolved(why)) return 'Reviewed · problems resolved'
+  const minor = MINOR_OPEN.exec((why ?? '').trim())
+  if (minor) return `Reviewed · ${minor[1].toLowerCase()}`
   const o = reviewOutcome(why)
   return o ? LABEL[o] : null
 }

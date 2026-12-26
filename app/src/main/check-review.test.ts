@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { h, tools, git, commit, db, closed, said, finished } from '../test/close-paths-project'
+import { h, tools, git, commit, db, closed, said, finished, sweepTwice } from '../test/close-paths-project'
 import { sentBackLine, stateLabel, stateTone, type ConductorSession } from '../shared/conductor'
 import { reviewChip } from '../shared/conductor-review'
 
@@ -76,15 +76,16 @@ describe('checking the findings of a failed review', { timeout: 90_000 }, () => 
     const out = await check({ review: no(review), revision: sha, findings: [major(sha), blocker(sha)] })
     expect(out.isError).toBeFalsy()
     const s = await card()
-    expect(stateLabel(s)).toBe('Reviewed · problems resolved')
-    expect(stateTone(s)).toBe('done')
+    // The minor point nobody settled is in the label itself: never a plain "resolved", never a pass's green.
+    expect(stateLabel(s)).toBe('Reviewed · 1 minor point open')
+    expect(stateTone(s)).toBe('done rv-replaced')
     expect(sentBackLine(s)).toBe(
-      `2 of 3 fixed in ${sha.slice(0, 8)}, not on main yet · 1 minor still open · checked by #${no(other)}`
+      `2 of 3 fixed in ${sha.slice(0, 8)}, not on main yet · checked by #${no(other)}`
     )
     expect(db().prepare('SELECT conductorStateWhy AS w FROM chats WHERE id = ?').get(review)).toEqual({ w: 'verdict: fail' })
     // The author's card stops saying it owes fixes, and says why.
     const a = await card(author)
-    expect(reviewChip(a.review)).toBe('fixes checked')
+    expect(reviewChip(a.review)).toBe('1 minor open')
     expect(a.review).toMatchObject({ state: 'needs-fixes', verdict: 'fail' })
     // Not on main: neither the card nor the review goes away by itself.
     await tools.autoCloseSweep()
@@ -102,7 +103,7 @@ describe('checking the findings of a failed review', { timeout: 90_000 }, () => 
     expect(sentBackLine(s)).toContain('1 fixed in')
     expect(sentBackLine(s)).toContain('1 of 3 still open')
     await checkMain({ review: no(review), revision: sha, findings: [blocker(sha)] })
-    expect(stateLabel(await card())).toBe('Reviewed · problems resolved')
+    expect(stateLabel(await card())).toBe('Reviewed · 1 minor point open')
     expect(sentBackLine(await card())).toContain(`checked by #${no(other)} and the Conductor`)
     // Found again later: red again.
     await checkMain({ review: no(review), revision: sha, findings: [open] })
@@ -163,8 +164,36 @@ describe('checking the findings of a failed review', { timeout: 90_000 }, () => 
     expect(stateLabel(await card())).toBe('Reviewed · problems found')
     git(h.proj, 'merge', '-q', '--ff-only', 'author')
     await agent(other)({ review: no(review), revision: sha, findings: all })
-    expect(sentBackLine(await card())).toMatch(/2 of 3 fixed in [0-9a-f]{8} · 1 minor/)
+    expect(sentBackLine(await card())).toMatch(/2 of 3 fixed in [0-9a-f]{8} · checked/)
+    // Landed, but one point is open: the card stays and says so, also once its author is closed, and Main
+    // cannot tidy it away.
+    await sweepTwice()
+    await sweepTwice()
+    db().prepare('UPDATE chats SET conductorClosedAt = 1 WHERE id = ?').run(author)
+    await sweepTwice()
+    await tools.tidyProject('w1', { personAsked: true })
+    const refused = await main.get('conductor_close_session')!({ ticket: no(review) })
+    expect(refused.content[0].text).toMatch(/still has open findings: 2 of 3 fixed.*conductor_check_review/)
+    expect(closed(review)).toBe(false)
+    expect(stateLabel(await card())).toBe('Reviewed · 1 minor point open')
+    // The last one settled: plainly resolved, and it closes by itself.
+    await agent(other)({
+      review: no(review),
+      revision: sha,
+      findings: [{ n: 3, result: 'not_a_problem', file: 'a.txt', quote: 'save the data first', evidence: 'The name is used the same way in the whole file' }]
+    })
+    expect(stateLabel(await card())).toBe('Reviewed · problems resolved')
+    expect(stateTone(await card())).toBe('done')
     await tools.autoCloseSweep()
     expect(closed(review)).toBe(true)
+  })
+
+  it('a review with only minor points left does not hold its author open', async () => {
+    const sha = fix()
+    git(h.proj, 'merge', '-q', '--ff-only', 'author')
+    await agent(other)({ review: no(review), revision: sha, findings: [major(sha), blocker(sha)] })
+    await sweepTwice()
+    await sweepTwice(Date.now() + 11 * 60_000)
+    expect([closed(author), closed(review)]).toEqual([true, false])
   })
 })
