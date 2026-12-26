@@ -33,6 +33,7 @@ const h = vi.hoisted(() => {
     removedCopies: [] as string[],
     unkept: 'none' as 'none' | 'changes' | 'unknown',
     merges: 0,
+    queued: [] as { id: string; text: string }[],
     mergeGate: null as Promise<void> | null,
     mergeAnswer: { ok: true, committed: true } as { ok: boolean; reason?: string; committed?: boolean },
     bulk: {} as typeof import('../conductor-cleanup').bulkForPhone,
@@ -196,6 +197,7 @@ vi.mock('../store', () => ({
   listCards: () => [],
   createChat: () => 'c-new',
   deleteChat: () => undefined,
+  takeQueuedSends: () => h.queued.splice(0),
   setChatTitle: () => undefined,
   setChatSession: () => undefined,
   lastChatPreview: () => null,
@@ -1044,44 +1046,55 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     phone.ws.close()
   })
 
-  it('a message sent while Keep runs starts nothing in the copy, and goes when the chat stays', async () => {
-    const phone = new FakePhone(secret)
-    await phone.connect()
-    phone.send({ t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/0.1' })
-    await phone.until((f) => f.t === 'welcome')
-    const copy = '/tmp/proj/.worktrees/fix-login'
-    h.chatCwd.set('c1', copy)
-    h.unkept = 'changes'
-    h.mergeAnswer = { ok: false, reason: 'conflict' }
-    let open = (): void => {}
-    h.mergeGate = new Promise<void>((r) => (open = r))
-    const merges = h.merges
-    const stopped = [...h.stopped]
-    try {
-      phone.send({ t: 'req', id: 'hk', method: 'chat.delete', params: { chatId: 'c1', changes: 'keep' } })
-      await vi.waitFor(() => expect(h.merges).toBe(merges + 1))
-      expect([...h.sessions.values()].some((s) => s.chatId === 'c1')).toBe(false)
-      const before = h.sent.length
-      phone.send({ t: 'req', id: 'hs', method: 'chat.send', params: { chatId: 'c1', text: 'and this' } })
-      await new Promise((r) => setTimeout(r, 300))
-      expect(h.sent.length).toBe(before)
-      expect([...h.sessions.values()].some((s) => s.chatId === 'c1')).toBe(false)
-      open()
-      expect(await phone.until((f) => f.t === 'res' && f.id === 'hk')).toMatchObject({
-        result: { deleted: false, notKept: expect.any(String) }
-      })
-      expect(await phone.until((f) => f.t === 'res' && f.id === 'hs')).toMatchObject({ ok: true })
-      expect(h.sent.at(-1)).toMatchObject({ text: 'and this' })
-    } finally {
-      open()
-      h.mergeGate = null
-      h.mergeAnswer = { ok: true, committed: true }
-      h.chatCwd.delete('c1')
-      h.unkept = 'none'
-      h.stopped.splice(0, h.stopped.length, ...stopped)
+  it.each(['queued before', 'sent meanwhile'])(
+    'a message %s starts nothing in the copy while Keep runs, and goes when the chat stays',
+    async (how) => {
+      const phone = new FakePhone(secret)
+      await phone.connect()
+      phone.send({ t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/0.1' })
+      await phone.until((f) => f.t === 'welcome')
+      h.chatCwd.set('c1', '/tmp/proj/.worktrees/fix-login')
+      h.unkept = 'changes'
+      h.mergeAnswer = { ok: false, reason: 'conflict' }
+      let open = (): void => {}
+      h.mergeGate = new Promise<void>((r) => (open = r))
+      const merges = h.merges
+      const stopped = [...h.stopped]
+      const mine = (): boolean => [...h.sessions.values()].some((s) => s.chatId === 'c1')
+      const keep = { chatId: 'c1', changes: 'keep' }
+      try {
+        phone.send({ t: 'req', id: 'hk', method: 'chat.delete', params: keep })
+        await vi.waitFor(() => expect(h.merges).toBe(merges + 1))
+        expect(mine()).toBe(false)
+        const before = h.sent.length
+        if (how === 'sent meanwhile')
+          phone.send({ t: 'req', id: 'hs', method: 'chat.send', params: { chatId: 'c1', text: how } })
+        else {
+          // The stopped agent's exit ends its turn, which is when queued messages go out.
+          h.queued.push({ id: 'q-held', text: how })
+          const gone = { id: 's-gone', chatId: 'c1', workspaceId: 'w1', code: null, deliberate: true }
+          h.agentBus.emit('user', { ...gone, text: 'x', images: [], from: 'ios' })
+          h.agentBus.emit('exit', gone)
+        }
+        await new Promise((r) => setTimeout(r, 300))
+        expect(h.sent.length).toBe(before)
+        expect(mine()).toBe(false)
+        open()
+        expect(await phone.until((f) => f.t === 'res' && f.id === 'hk')).toMatchObject({
+          result: { deleted: false, notKept: expect.any(String) }
+        })
+        await vi.waitFor(() => expect(h.sent.slice(before).map((s) => s.text)).toEqual([how]))
+      } finally {
+        open()
+        h.mergeGate = null
+        h.mergeAnswer = { ok: true, committed: true }
+        h.chatCwd.delete('c1')
+        h.unkept = 'none'
+        h.stopped.splice(0, h.stopped.length, ...stopped)
+      }
+      phone.ws.close()
     }
-    phone.ws.close()
-  })
+  )
 
   it('the phone can duplicate a conversation', async () => {
     const phone = new FakePhone(secret)
