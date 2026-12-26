@@ -1075,7 +1075,10 @@ export async function worktreeUnkept(
   if (st.code !== 0) return 'unknown'
   const base = (await readWorktreeBase(wtPath)) ?? gitBranch(projectPath)
   // Gone is not unreadable: there is nothing to compare with, nor to keep onto, and that can be said.
-  if (base && (await git(['rev-parse', '--verify', '--quiet', `${base}^{commit}`], wtPath)).code !== 0)
+  if (
+    base &&
+    (await git(['rev-parse', '--verify', '--quiet', `${base}^{commit}`], wtPath)).code !== 0
+  )
     return (await git(['rev-parse', '--verify', '--quiet', 'HEAD'], wtPath)).code === 0
       ? { baseGone: base }
       : 'unknown'
@@ -1119,7 +1122,8 @@ export async function strandedRepos(wtPath: string): Promise<string[] | null> {
   if (!links.length) return out
   const known = new Set(
     (
-      (await gitList(['config', '-z', '-f', '.gitmodules', '--get-regexp', '\\.path$'], wtPath)) ?? []
+      (await gitList(['config', '-z', '-f', '.gitmodules', '--get-regexp', '\\.path$'], wtPath)) ??
+      []
     ).map((l) => l.slice(l.indexOf('\n') + 1))
   )
   const base = await readWorktreeBase(wtPath)
@@ -1135,17 +1139,32 @@ export async function strandedRepos(wtPath: string): Promise<string[] | null> {
 }
 
 /** Whether a submodule holds edits, commits or a stash that no remote of it has. */
-async function submoduleAtRisk(wtPath: string, path: string, base: string | null): Promise<boolean> {
+async function submoduleAtRisk(
+  wtPath: string,
+  path: string,
+  base: string | null
+): Promise<boolean> {
   const sub = join(wtPath, path)
   const st = await git([...STATUS, '--ignore-submodules=all'], sub)
   if (st.code !== 0 || st.out.trim()) return true
   // The commit the project already points at came from somewhere, also in a shallow clone whose
   // remote branches do not reach it.
-  const at = base ? await git(['rev-parse', '--verify', '--quiet', `${base}:${path}`], wtPath) : null
+  const at = base
+    ? await git(['rev-parse', '--verify', '--quiet', `${base}:${path}`], wtPath)
+    : null
   const had = at?.code === 0 ? at.out.trim() : ''
   const not = had && (await git(['cat-file', '-e', `${had}^{commit}`], sub)).code === 0 ? [had] : []
   const own = await git(
-    ['rev-list', '--count', 'HEAD', '--branches', '--glob=refs/stash', '--not', '--remotes', ...not],
+    [
+      'rev-list',
+      '--count',
+      'HEAD',
+      '--branches',
+      '--glob=refs/stash',
+      '--not',
+      '--remotes',
+      ...not
+    ],
     sub
   )
   return own.code !== 0 || own.out.trim() !== '0'
@@ -1158,9 +1177,7 @@ export async function changedSince(wtPath: string, tip: string): Promise<boolean
     git(['rev-parse', 'HEAD'], wtPath),
     strandedRepos(wtPath)
   ])
-  return (
-    st.code !== 0 || !!st.out.trim() || head.out.trim() !== tip || !inside || inside.length > 0
-  )
+  return st.code !== 0 || !!st.out.trim() || head.out.trim() !== tip || !inside || inside.length > 0
 }
 
 /** Where unsaved work set aside for a Keep is held until it is back in place. */

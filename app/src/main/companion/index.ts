@@ -432,7 +432,13 @@ export function startCompanion(): void {
       if (a.kind === 'key') {
         if (a.again) return
         if (chatId) record(chatId, { kind: 'notice', text: `${KEY_PHONE_LINE}. ${a.preview}.` })
-        notifyPhones('approval', { workspaceId: a.workspaceId, chatId, detail: a.preview, login: true, line: KEY_PHONE_LINE })
+        notifyPhones('approval', {
+          workspaceId: a.workspaceId,
+          chatId,
+          detail: a.preview,
+          login: true,
+          line: KEY_PHONE_LINE
+        })
         return
       }
       // A saved login's ask is the Mac's alone: the phone hears of it as a line with
@@ -442,7 +448,9 @@ export function startCompanion(): void {
         if (chatId)
           record(chatId, {
             kind: 'notice',
-            text: line ? `${line}. ${describeApproval(a.preview, a.toolName).line}` : loginPhoneNotice(a.preview)
+            text: line
+              ? `${line}. ${describeApproval(a.preview, a.toolName).line}`
+              : loginPhoneNotice(a.preview)
           })
         notifyPhones('approval', {
           workspaceId: a.workspaceId,
@@ -455,7 +463,9 @@ export function startCompanion(): void {
       }
       // A browser handoff's preview is its reason, not a tool call: leave it as it is.
       const words =
-        a.kind === 'browser' || a.kind === 'handoff' ? null : describeApproval(a.preview, a.toolName)
+        a.kind === 'browser' || a.kind === 'handoff'
+          ? null
+          : describeApproval(a.preview, a.toolName)
       if (chatId) {
         approvalChats.set(a.requestId, chatId)
         record(chatId, {

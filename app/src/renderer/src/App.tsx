@@ -73,7 +73,14 @@ import { ArchiveToast } from './components/ArchiveToast'
 import { PdfModal } from './components/PdfModal'
 import { setNewLoginSite } from './lib/new-login-site'
 import { keepErrorText } from '../../shared/keep-words'
-import { useStore, useOverlayLock, keepChatChanges, SHOT_TTL_MS, ACCENTS, type Accent } from './state'
+import {
+  useStore,
+  useOverlayLock,
+  keepChatChanges,
+  SHOT_TTL_MS,
+  ACCENTS,
+  type Accent
+} from './state'
 
 const SIDEBAR_MIN = 200
 const SIDEBAR_MAX = 460
@@ -470,29 +477,32 @@ function App(): React.JSX.Element {
     // Shorter in a test run (e2e/revisit-theme-real.spec.ts sets these before reloading).
     const keepMs = Number(localStorage.getItem('cove.mountKeepMs')) || undefined
     const keepRecent = localStorage.getItem('cove.mountKeepRecent')
-    const t = window.setInterval(() => {
-      const st = useStore.getState()
-      const active = st.activeWorkspaceId ?? undefined
-      if (active) shownAtRef.current[active] = Date.now()
-      const pinned = new Set<string>(st.split?.tiles.map((x) => x.ws) ?? [])
-      const busy = new Set(busyKey(st).split(',').filter(Boolean))
-      if (busy.size)
-        for (const [ws, list] of Object.entries(st.chats))
-          if (list?.some((c) => busy.has(c.id))) pinned.add(ws)
-      setOpened((o) => {
-        const keep = projectsToKeep(o, {
-          active,
-          pinned,
-          shownAt: shownAtRef.current,
-          now: Date.now(),
-          keepMs,
-          keepRecent: keepRecent === null ? undefined : Number(keepRecent)
+    const t = window.setInterval(
+      () => {
+        const st = useStore.getState()
+        const active = st.activeWorkspaceId ?? undefined
+        if (active) shownAtRef.current[active] = Date.now()
+        const pinned = new Set<string>(st.split?.tiles.map((x) => x.ws) ?? [])
+        const busy = new Set(busyKey(st).split(',').filter(Boolean))
+        if (busy.size)
+          for (const [ws, list] of Object.entries(st.chats))
+            if (list?.some((c) => busy.has(c.id))) pinned.add(ws)
+        setOpened((o) => {
+          const keep = projectsToKeep(o, {
+            active,
+            pinned,
+            shownAt: shownAtRef.current,
+            now: Date.now(),
+            keepMs,
+            keepRecent: keepRecent === null ? undefined : Number(keepRecent)
+          })
+          if (keep.length === o.length) return o
+          for (const id of o) if (!keep.includes(id)) forgetWarm(id)
+          return keep
         })
-        if (keep.length === o.length) return o
-        for (const id of o) if (!keep.includes(id)) forgetWarm(id)
-        return keep
-      })
-    }, Math.min(MOUNT_KEEP_TICK_MS, keepMs ?? MOUNT_KEEP_TICK_MS))
+      },
+      Math.min(MOUNT_KEEP_TICK_MS, keepMs ?? MOUNT_KEEP_TICK_MS)
+    )
     return () => window.clearInterval(t)
   }, [])
   // Projects the sidebar warms (lib/prewarm.ts): mounted hidden so a first click is a warm switch.
@@ -752,7 +762,8 @@ function App(): React.JSX.Element {
     // Asked for by an agent (app_set_setting theme): the store's own setTheme, as Settings does.
     const offTheme = window.cove.onAppSetTheme?.(({ theme }) => useStore.getState().setTheme(theme))
     const offAccent = window.cove.onAppSetAccent?.(({ accent }) => {
-      if ((ACCENTS as readonly string[]).includes(accent)) useStore.getState().setAccent(accent as Accent)
+      if ((ACCENTS as readonly string[]).includes(accent))
+        useStore.getState().setAccent(accent as Accent)
     })
     // Only these preferences, as Settings writes them (localStorage mirrors to kv).
     const offPref = window.cove.onAppSetPref?.(({ key, value }) => {

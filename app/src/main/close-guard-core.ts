@@ -80,7 +80,15 @@ function git(
         { timeout: GIT_TIMEOUT, maxBuffer },
         (err, out, stderr) => {
           const code = err ? (typeof err.code === 'number' ? err.code : null) : 0
-          res({ code, out: out ?? '', err: String(stderr ?? '').trim().split('\n').slice(-2).join(' ') })
+          res({
+            code,
+            out: out ?? '',
+            err: String(stderr ?? '')
+              .trim()
+              .split('\n')
+              .slice(-2)
+              .join(' ')
+          })
         }
       )
     )
@@ -163,7 +171,9 @@ async function look(path: string, reviewer = false): Promise<Look> {
   const m = await isMerged(path)
   if (m === null) throw new CannotTell('unreadable')
   const merged =
-    m || (reviewer && !(await hasOwnCommits(path, await basesOf(path)))) || (await contentOnMain(path))
+    m ||
+    (reviewer && !(await hasOwnCommits(path, await basesOf(path)))) ||
+    (await contentOnMain(path))
   return { tracked, untracked, ignored, merged }
 }
 
@@ -175,8 +185,11 @@ async function sameFile(a: string, b: string): Promise<boolean> {
     const sa = lstatSync(a)
     const sb = lstatSync(b)
     if (sa.isSymbolicLink() || sb.isSymbolicLink())
-      return sa.isSymbolicLink() && sb.isSymbolicLink() && (await readlink(a)) === (await readlink(b))
-    if (!sa.isFile() || !sb.isFile() || sa.size !== sb.size || sa.size > 32 * 1024 * 1024) return false
+      return (
+        sa.isSymbolicLink() && sb.isSymbolicLink() && (await readlink(a)) === (await readlink(b))
+      )
+    if (!sa.isFile() || !sb.isFile() || sa.size !== sb.size || sa.size > 32 * 1024 * 1024)
+      return false
     const [x, y] = await Promise.all([readFile(a), readFile(b)])
     return x.equals(y)
   } catch {
@@ -286,7 +299,15 @@ export async function ownWork(
     for (const rel of l.ignored) {
       if (!safeRel(rel.replace(/\/+$/, ''))) continue
       try {
-        const r = await saveIgnored(path, rel.replace(/\/+$/, ''), main, '', false, budget, async () => undefined)
+        const r = await saveIgnored(
+          path,
+          rel.replace(/\/+$/, ''),
+          main,
+          '',
+          false,
+          budget,
+          async () => undefined
+        )
         if (r === 'copied') files++
       } catch {
         files++
@@ -327,7 +348,16 @@ async function copyIgnored(
   }
   for (const rel of ignored) {
     if (!safeRel(rel.replace(/\/+$/, ''))) continue
-    const r = await saveIgnored(path, rel.replace(/\/+$/, ''), main, dest, true, budget, first, wholeOnly)
+    const r = await saveIgnored(
+      path,
+      rel.replace(/\/+$/, ''),
+      main,
+      dest,
+      true,
+      budget,
+      first,
+      wholeOnly
+    )
     if (r === 'copied') copied++
   }
   if (!(await writeSavedMarker(path, ignored))) throw new CannotTell('save-failed')
@@ -347,7 +377,8 @@ export async function saveIgnoredFiles(
     const members = set ? setMembers(t.cwd) : [{ name: '', path: t.cwd }]
     let rescueDir = join(t.projectPath, '.superagent', 'from-agents', `${basename(t.cwd)}-unsaved`)
     // An earlier copy of the same name may have left its own there.
-    for (let i = 2; existsSync(rescueDir); i++) rescueDir = rescueDir.replace(/(-unsaved)(-\d+)?$/, `$1-${i}`)
+    for (let i = 2; existsSync(rescueDir); i++)
+      rescueDir = rescueDir.replace(/(-unsaved)(-\d+)?$/, `$1-${i}`)
     for (const m of members) {
       const ignored = await ignoredOf(m.path)
       if (ignored.length)
@@ -450,7 +481,8 @@ async function settleMember(
   // Judged again: anything still unsaved means it could not be settled.
   const again = await look(path)
   const leftover = again.untracked.filter((u) => !u.split('/').includes('.superagent'))
-  if (again.tracked.length || leftover.length || again.ignored.length) throw new CannotTell('left-dirty')
+  if (again.tracked.length || leftover.length || again.ignored.length)
+    throw new CannotTell('left-dirty')
 }
 
 /**
@@ -538,7 +570,6 @@ export async function settleForClose(t: CloseTarget, opts: CloseOptions): Promis
   return ok(settledWords(tally), tally.details, tally.acted)
 }
 
-
 /** The strict look over all repos of a folder: 'keep' with the words when real work of its own is left. */
 async function keptWork(
   members: { name: string; path: string }[],
@@ -557,7 +588,10 @@ async function keptWork(
   return {
     verdict: 'keep',
     kept: kind,
-    kinds: [...(unsaved.length ? (['unsaved'] as const) : []), ...(unmerged.length ? (['unmerged'] as const) : [])],
+    kinds: [
+      ...(unsaved.length ? (['unsaved'] as const) : []),
+      ...(unmerged.length ? (['unmerged'] as const) : [])
+    ],
     words: notFinishedWords(kind, keptReason(kind, repos)),
     details: repos.map((r) => `${kind}: ${r.name || 'folder'}${r.n ? ` (${r.n} files)` : ''}`),
     acted: false

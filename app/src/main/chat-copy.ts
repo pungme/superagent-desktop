@@ -1,15 +1,7 @@
 import { linkPath } from './platform-shell'
 import { ipcMain } from 'electron'
 import { execFile } from 'child_process'
-import {
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readdirSync,
-  renameSync,
-  rmSync,
-  unlinkSync
-} from 'fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync, unlinkSync } from 'fs'
 import { basename, dirname, extname, join } from 'path'
 import {
   branchSlugFromMessage,
@@ -235,9 +227,7 @@ export function chatCopies(cwd: string): { copies: ChatCopy[]; linked: number } 
       linked: linkedRepos(cwd).length
     }
   return {
-    copies: [
-      { name: basename(worktreeProject(cwd)), branch: gitBranch(cwd) ?? '', path: cwd }
-    ],
+    copies: [{ name: basename(worktreeProject(cwd)), branch: gitBranch(cwd) ?? '', path: cwd }],
     linked: 0
   }
 }
@@ -479,10 +469,7 @@ export interface UnkeptWork {
  * Whether removing this copy would lose something, for a delete that must not guess: 'unknown' when
  * any part of it cannot be read. `repos` names the changed ones in a folder of repos.
  */
-export async function unkeptWork(
-  projectPath: string,
-  wtPath: string
-): Promise<UnkeptWork> {
+export async function unkeptWork(projectPath: string, wtPath: string): Promise<UnkeptWork> {
   if (!existsSync(wtPath)) return { state: 'none', repos: [] }
   if (!isRepoSet(wtPath)) {
     const one = await worktreeUnkept(projectPath, wtPath)

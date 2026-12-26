@@ -740,14 +740,7 @@ export interface CoveApi {
     | { ok: true; committed: boolean; repos?: string[] }
     | {
         ok: false
-        reason:
-          | 'not-worktree'
-          | 'base-dirty'
-          | 'nothing'
-          | 'conflict'
-          | 'error'
-          | 'nested'
-          | 'late'
+        reason: 'not-worktree' | 'base-dirty' | 'nothing' | 'conflict' | 'error' | 'nested' | 'late'
         detail?: string
         /** The repo that refused, in a folder of them. */
         repo?: string
@@ -1059,7 +1052,10 @@ export interface CoveApi {
   agentPhase: (chatId: string) => Promise<import('../shared/turn-phase').PhaseInfo | null>
   agentBackgroundStep: (id: string, toolUseId: string, why: CutWhy) => Promise<boolean>
   /** End only the step, never the background work (`background`: what the window sees of it). See EndStep. */
-  agentEndStep: (id: string, about: { why: CutWhy; step?: string; tool?: string; background?: number }) => Promise<EndStep>
+  agentEndStep: (
+    id: string,
+    about: { why: CutWhy; step?: string; tool?: string; background?: number }
+  ) => Promise<EndStep>
   onBrowserActivity: (cb: (workspaceId: string) => void) => () => void
   onBrowserRequestOpen: (cb: (workspaceId: string) => void) => () => void
   // Show the themed "new tab" empty state in a blank pane (no URL yet).
@@ -2613,7 +2609,8 @@ const cove: CoveApi = {
     ipcRenderer.invoke('agent:hard-interrupt', id, takingOver, message, about),
   agentEndStep: (id, about) => ipcRenderer.invoke('agent:end-step', id, about),
   agentPhase: (chatId) => ipcRenderer.invoke('agent:phase', chatId),
-  agentBackgroundStep: (id, toolUseId, why) => ipcRenderer.invoke('agent:background-step', id, toolUseId, why),
+  agentBackgroundStep: (id, toolUseId, why) =>
+    ipcRenderer.invoke('agent:background-step', id, toolUseId, why),
   onBrowserActivity: (cb) => subscribe('browser:activity', (id) => cb(id as string)),
   onBrowserRequestOpen: (cb) => subscribe('browser:request-open', (id) => cb(id as string)),
   browserShowEmpty: (id) => ipcRenderer.send('browser:show-empty', id),
