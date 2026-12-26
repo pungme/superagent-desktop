@@ -25,8 +25,7 @@ let mainId = ''
  * The agents list on screen. The desk keeps its other one (the compact column) mounted but hidden, so
  * a page-wide lookup finds everything in it twice.
  */
-const shownPanel = (page: Page): Locator =>
-  page.locator('[data-testid=conductor-panel]:visible')
+const shownPanel = (page: Page): Locator => page.locator('[data-testid=conductor-panel]:visible')
 
 /** The Active / Closed filter: segments in a wide view, a menu in a narrow one. */
 async function pickFilter(page: Page, which: 'active' | 'closed'): Promise<void> {
@@ -150,8 +149,14 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
     // The way in: the Conductor section under Routines opens Main as the Conductor view.
     await page.reload()
     await page.waitForSelector('.sidebar', { timeout: 20_000 })
-    await page.getByTestId('sidebar-conductor-row').first().locator('.sidebar-conductor-name').click()
-    await expect(shownPanel(page).getByTestId('conductor-main-here')).toBeVisible({ timeout: 10_000 })
+    await page
+      .getByTestId('sidebar-conductor-row')
+      .first()
+      .locator('.sidebar-conductor-name')
+      .click()
+    await expect(shownPanel(page).getByTestId('conductor-main-here')).toBeVisible({
+      timeout: 10_000
+    })
     // The window's sidebar is macOS vibrancy, which a page capture cannot see (it comes out black
     // or white): give captures a solid stand-in so they look like the app.
     if (process.env.SHOT)
@@ -195,8 +200,14 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
     // The way in: the Conductor section under Routines opens Main as the Conductor view.
     await page.reload()
     await page.waitForSelector('.sidebar', { timeout: 20_000 })
-    await page.getByTestId('sidebar-conductor-row').first().locator('.sidebar-conductor-name').click()
-    await expect(shownPanel(page).getByTestId('conductor-main-here')).toBeVisible({ timeout: 10_000 })
+    await page
+      .getByTestId('sidebar-conductor-row')
+      .first()
+      .locator('.sidebar-conductor-name')
+      .click()
+    await expect(shownPanel(page).getByTestId('conductor-main-here')).toBeVisible({
+      timeout: 10_000
+    })
     // The window's sidebar is macOS vibrancy, which a page capture cannot see (it comes out black
     // or white): give captures a solid stand-in so they look like the app.
     if (process.env.SHOT)
@@ -295,7 +306,10 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
       .getByTestId('conductor-inspector-back')
       .click()
     // (Allow, not "Auto-allow all" beside it.)
-    await page.getByTestId('conductor-escalations').getByRole('button', { name: /^Allow/ }).click()
+    await page
+      .getByTestId('conductor-escalations')
+      .getByRole('button', { name: /^Allow/ })
+      .click()
     expect(await asked3).toContain('allow')
     await expect(page.getByTestId('conductor-escalations')).toHaveCount(0)
     // The side panel is per conversation: bring Sessions back on Main for what follows.
@@ -455,8 +469,14 @@ test('conductor: Main starts a worker, which gets its brief and leaves a summary
     ).toContain('Remembered')
     expect(await tool('conductor_recall', { query: 'deleted' })).toContain('t800_campaigns')
     // Every message to Main carries the Conductor state, with the memory index in it.
-    await page.getByTestId('sidebar-conductor-row').first().locator('.sidebar-conductor-name').click()
-    await expect(shownPanel(page).getByTestId('conductor-main-here')).toBeVisible({ timeout: 10_000 })
+    await page
+      .getByTestId('sidebar-conductor-row')
+      .first()
+      .locator('.sidebar-conductor-name')
+      .click()
+    await expect(shownPanel(page).getByTestId('conductor-main-here')).toBeVisible({
+      timeout: 10_000
+    })
     // The window's sidebar is macOS vibrancy, which a page capture cannot see (it comes out black
     // or white): give captures a solid stand-in so they look like the app.
     if (process.env.SHOT)
@@ -712,7 +732,11 @@ test('conductor: each session gets its own worktree, and closing one with unmerg
     }
     expect(await tool('conductor_list_sessions')).toContain('#102')
     // The person says it in Main. Closed keeping its branch: the work is still there to sort out by hand.
-    await page.getByTestId('sidebar-conductor-row').first().locator('.sidebar-conductor-name').click()
+    await page
+      .getByTestId('sidebar-conductor-row')
+      .first()
+      .locator('.sidebar-conductor-name')
+      .click()
     const input = page.locator('textarea.easy-input:visible').first()
     await input.fill('Yes, close #102 anyway.')
     await input.press('Enter')
