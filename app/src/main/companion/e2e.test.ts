@@ -33,6 +33,7 @@ const h = vi.hoisted(() => {
     removedCopies: [] as string[],
     unkept: 'none' as 'none' | 'changes' | 'unknown',
     merges: 0,
+    mergeGate: null as Promise<void> | null,
     mergeAnswer: { ok: true, committed: true } as { ok: boolean; reason?: string; committed?: boolean },
     bulk: {} as typeof import('../conductor-cleanup').bulkForPhone,
     devices: new Map<
@@ -302,6 +303,7 @@ vi.mock('../agent', () => ({
     })
     return true
   },
+  agentPidsOf: () => [],
   hardInterruptAgent: async () => true,
   stopAgent: (id: string) => {
     h.stopped.push(id)
@@ -353,6 +355,8 @@ vi.mock('../files', () => ({
   gitSubrepos: () => [],
   listWorktrees: async () => []
 }))
+// Saving ignored files, on real repos: chat-delete.test.ts.
+vi.mock('../close-guard-core', () => ({ saveIgnoredFiles: async () => true }))
 vi.mock('../chat-copy', () => ({
   copyKind: () => 'repo',
   // The first message cuts a branch on a real project. Here there is no repo to
@@ -369,8 +373,10 @@ vi.mock('../chat-copy', () => ({
   },
   // What the copy holds: the real answers are in chat-delete.test.ts, on real repos.
   unkeptWork: async () => ({ state: h.unkept, repos: [] }),
+  copyUnchanged: async () => true,
   mergeCopy: async () => {
     h.merges++
+    await h.mergeGate
     return h.mergeAnswer
   }
 }))
@@ -1031,6 +1037,45 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
       expect(h.merges).toBe(2)
       expect(h.removedCopies).toEqual([copy, copy])
     } finally {
+      h.chatCwd.delete('c1')
+      h.unkept = 'none'
+      h.stopped.splice(0, h.stopped.length, ...stopped)
+    }
+    phone.ws.close()
+  })
+
+  it('a message sent while Keep runs starts nothing in the copy, and goes when the chat stays', async () => {
+    const phone = new FakePhone(secret)
+    await phone.connect()
+    phone.send({ t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/0.1' })
+    await phone.until((f) => f.t === 'welcome')
+    const copy = '/tmp/proj/.worktrees/fix-login'
+    h.chatCwd.set('c1', copy)
+    h.unkept = 'changes'
+    h.mergeAnswer = { ok: false, reason: 'conflict' }
+    let open = (): void => {}
+    h.mergeGate = new Promise<void>((r) => (open = r))
+    const merges = h.merges
+    const stopped = [...h.stopped]
+    try {
+      phone.send({ t: 'req', id: 'hk', method: 'chat.delete', params: { chatId: 'c1', changes: 'keep' } })
+      await vi.waitFor(() => expect(h.merges).toBe(merges + 1))
+      expect([...h.sessions.values()].some((s) => s.chatId === 'c1')).toBe(false)
+      const before = h.sent.length
+      phone.send({ t: 'req', id: 'hs', method: 'chat.send', params: { chatId: 'c1', text: 'and this' } })
+      await new Promise((r) => setTimeout(r, 300))
+      expect(h.sent.length).toBe(before)
+      expect([...h.sessions.values()].some((s) => s.chatId === 'c1')).toBe(false)
+      open()
+      expect(await phone.until((f) => f.t === 'res' && f.id === 'hk')).toMatchObject({
+        result: { deleted: false, notKept: expect.any(String) }
+      })
+      expect(await phone.until((f) => f.t === 'res' && f.id === 'hs')).toMatchObject({ ok: true })
+      expect(h.sent.at(-1)).toMatchObject({ text: 'and this' })
+    } finally {
+      open()
+      h.mergeGate = null
+      h.mergeAnswer = { ok: true, committed: true }
       h.chatCwd.delete('c1')
       h.unkept = 'none'
       h.stopped.splice(0, h.stopped.length, ...stopped)

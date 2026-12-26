@@ -106,6 +106,13 @@ answers `unkept`; `'keep'` runs `mergeCopy` first and deletes only when that wor
 window's words, `shared/keep-words.ts`); `'throw'` deletes. Without `changes` (an older phone) such a chat is refused in words.
 "Cannot tell" is not "nothing": `unkeptWork` / `worktreeUnkept` answer `unknown` when git fails, where `copyStatus` says
 clean, and an unknown copy is never merged from (git would answer for the project around it and commit there).
-A Mac below 16 ignores `changes` and deletes, so the phone warns before it sends anything (`ChangesQuestion.mustWarn`).
-Tests: `companion/chat-delete.test.ts` (real repos), `companion/e2e.test.ts`, iOS `ChatDeleteTests`, `ChatDeleteUITests`.
+A Mac below 16 ignores `changes` and deletes, so the phone warns before it sends anything, whatever its chat list says (`ChangesQuestion.mustWarn`).
+Before the copy goes, without Throw away: the agent and all it runs has exited (`chat-stop.ts` `stopAndWait`, 7 s, else
+nothing is deleted); messages for the chat are held (`whileDeleting` / `deleteSettled`) and go on if it stays; the copy is
+judged again after the merge (`copyUnchanged`: HEAD is the merged commit, nothing new); ignored files are saved to
+`.superagent/from-agents` as the Conductor's clean-up does, never what can be rebuilt.
+A repo inside the copy is refused by name before any commit (`strandedRepos`, reason `nested`): git keeps a pointer, not its
+files. A submodule is fine while its edits, commits and branches are on its remote; its git folder goes with the worktree.
+Both are in `mergeWorktree`, so the window's Keep and the Conductor's merge have them too (`late`: it landed, more came).
+Tests: `chat-stop.test.ts`, `companion/chat-delete.test.ts` (real repos), `companion/e2e.test.ts`, iOS `ChatDeleteTests`, `ChatDeleteUITests`.
 Not covered: `app_delete_chat` (its approval says the changes go), and the window itself, which still uses `copyStatus`.

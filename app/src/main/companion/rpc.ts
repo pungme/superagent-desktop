@@ -105,6 +105,7 @@ import { browserInputParams, deliverBrowserInput } from './browser-input'
 import { openSimulators, simStill, deviceLabel, sendSimInput } from '../simulator'
 import { listWorktrees } from '../files'
 import { copyKind, cutChatBranch, removeCopy } from '../chat-copy'
+import { deleteSettled, isBeingDeleted, stopAndWait } from '../chat-stop'
 import { deleteChatFromPhone } from './chat-delete'
 import { clearLazyCopy, lazyState, snapshotSharedFolder } from '../lazy-copy'
 import { refreshKeptCopy } from '../warm-copy'
@@ -112,6 +113,7 @@ import { nativeImage, BrowserWindow } from 'electron'
 import { statSync } from 'fs'
 import { extname, resolve, sep, join } from 'path'
 import {
+  agentPidsOf,
   markContextLost,
   startAgent,
   stopAgent,
@@ -601,10 +603,12 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         if (!getChat(p.data.chatId)) return fail('not-found', 'no such chat')
         const r = await deleteChatFromPhone(p.data.chatId, p.data.changes, {
           chat: getChat,
-          stop: (id, why) => {
-            const s = findSessionByChat(id)
-            if (s) stopAgent(s.id, why)
-          },
+          // Quiet: a window that shows the chat lets it sleep instead of starting its agent again.
+          stop: (id, why) =>
+            stopAndWait(id, agentPidsOf(id), () => {
+              const s = findSessionByChat(id)
+              if (s) stopAgent(s.id, why, { quiet: true })
+            }),
           remove: deleteChatFully
         })
         if ('refused' in r) return fail('unavailable', r.refused)
@@ -2002,6 +2006,8 @@ function noteSent(localId: string): void {
 async function sendToChat(
   p: ChatSendParams & { source?: 'superagent'; via?: 'conductor' | 'agent'; silent?: boolean }
 ): Promise<Awaited<RpcResult>> {
+  // Held while the chat is being deleted: it goes on if the chat stays, and finds it gone if not.
+  if (isBeingDeleted(p.chatId)) await deleteSettled(p.chatId)
   const chat = getChat(p.chatId)
   if (!chat) return fail('not-found', 'no such chat')
   // A slash command typed into a Conductor's box from the phone: /compact goes on bare (agent.ts);
@@ -2112,6 +2118,11 @@ async function sendToChatOnce(
   // A kept copy (an open Done agent keeps its warm folder) is brought up to date before the next
   // message when nothing can be lost: clean and fully merged into the up-to-date main (warm-copy.ts).
   if (chat.cwd && !isGenerating(chat.id)) await refreshKeptCopy(chat.cwd)
+  // The same hold for one that was on its way here (its copy being cut) when the delete began.
+  if (isBeingDeleted(chat.id)) {
+    await deleteSettled(chat.id)
+    if (!getChat(chat.id)) return fail('not-found', 'no such chat')
+  }
   let session = findSessionByChat(p.chatId)
   // A different model or mode than the running agent's: restart it on the
   // same session, exactly as the desktop does when its pickers change.
@@ -2300,9 +2311,13 @@ export function stoppedRecently(chatId: string, withinMs = 60_000): boolean {
 logBus.on('busy', ({ chatId }: { chatId?: string; workspaceId?: string }) => {
   if (!chatId || isGenerating(chatId)) return // a start, not a finish
   if (interruptedChats.delete(chatId)) return // stopped, not finished — leave it queued for next time
-  const rows = takeQueuedSends(chatId)
-  if (!rows.length) return
   void (async () => {
+    // Its agent may have been stopped for a delete: they stay queued until that is decided.
+    if (isBeingDeleted(chatId)) {
+      await deleteSettled(chatId)
+      if (isGenerating(chatId)) return // its next turn's end sends them
+    }
+    const rows = takeQueuedSends(chatId)
     // One at a time — sending the next before the first lands would let two
     // race into the branch-creation step `sendToChat` does for a chat's very
     // first message.

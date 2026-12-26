@@ -804,8 +804,9 @@ export type RpcErrorCode = 'bad-params' | 'not-found' | 'gone' | 'unavailable' |
 
 export interface ChatDeleteResult {
   deleted: boolean
-  /** Its copy holds work that was not kept; ask. `readable: false`: the Mac could not tell. */
-  unkept?: { readable: boolean; repos: string[] }
+  /** Its copy holds work that was not kept; ask. `readable: false`: the Mac could not tell, or could
+   *  not keep it; `why` says so in words where there is more to say. */
+  unkept?: { readable: boolean; repos: string[]; why?: string }
   /** Keep did not go through, in words. The chat and its copy are still there. */
   notKept?: string
 }

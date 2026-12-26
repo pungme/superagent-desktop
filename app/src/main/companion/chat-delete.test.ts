@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { execFileSync } from 'child_process'
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -10,7 +11,7 @@ import {
   writeFileSync
 } from 'fs'
 import { tmpdir } from 'os'
-import { join } from 'path'
+import { basename, dirname, join } from 'path'
 
 vi.mock('electron', () => ({
   ipcMain: { handle: () => undefined, on: () => undefined },
@@ -30,8 +31,8 @@ vi.mock('../store', () => ({
 }))
 vi.mock('../util', () => ({ broadcastToWindows: () => undefined }))
 
-import { createWorktreeSet, cutRepo, removeCopy } from '../chat-copy'
-import { createWorktree } from '../files'
+import { createWorktreeSet, cutRepo, mergeCopy, removeCopy } from '../chat-copy'
+import { createWorktree, mergeWorktree, worktreeStatus } from '../files'
 import { deleteChatFromPhone, UNKEPT_OLD_PHONE, type ChangesAnswer } from './chat-delete'
 
 // Real git in a throwaway folder: what matters is what is still on disk afterwards.
@@ -50,7 +51,8 @@ const git = (cwd: string, ...args: string[]): string =>
 let root: string
 let copy: string
 let deleted: string[]
-let onStop: () => void
+let onStop: () => void | boolean | Promise<void | boolean>
+let removals: number
 
 const repo = (dir: string): string => {
   mkdirSync(dir, { recursive: true })
@@ -63,9 +65,11 @@ const repo = (dir: string): string => {
 const ask = (answer?: ChangesAnswer): ReturnType<typeof deleteChatFromPhone> =>
   deleteChatFromPhone('c1', answer, {
     chat: () => ({ cwd: copy, title: 'Darken the footer' }),
-    stop: () => onStop(),
+    // Like the real one: true once the agent has exited.
+    stop: async () => (await onStop()) !== false,
     // What deleteChatFully does with the copy.
     remove: async (id) => {
+      removals++
       if (copy) await removeCopy(root, copy)
       deleted.push(id)
     }
@@ -75,6 +79,7 @@ beforeEach(async () => {
   Object.assign(process.env, env)
   root = realpathSync(mkdtempSync(join(tmpdir(), 'sa-phone-del-')))
   deleted = []
+  removals = 0
   onStop = () => {}
 })
 afterEach(() => {
@@ -159,12 +164,179 @@ describe('a chat with its own worktree', () => {
     expect(existsSync(join(copy, 'new.txt'))).toBe(true)
   })
 
-  it('a base branch that is gone is "cannot tell", not "nothing"', async () => {
+  it('a base branch that is gone is "cannot tell", not "nothing", and is named', async () => {
     git(copy, 'commit', '-q', '--allow-empty', '-m', 'x')
     git(root, 'checkout', '-q', '-b', 'other')
     git(root, 'branch', '-D', 'main')
-    expect(await ask('ask')).toEqual({ deleted: false, unkept: { readable: false, repos: [] } })
+    const says = expect.stringMatching(/started from, "main", no longer exists/)
+    expect(await ask('ask')).toEqual({
+      deleted: false,
+      unkept: { readable: false, repos: [], why: says }
+    })
+    expect(await ask('keep')).toEqual({ deleted: false, notKept: says })
+    expect(removals).toBe(0)
   })
+
+  it('Keep refuses a repository inside the copy, names it, and commits nothing', async () => {
+    writeFileSync(join(copy, 'new.txt'), 'work\n')
+    repo(join(copy, 'tool'))
+    writeFileSync(join(copy, 'tool', 'work.txt'), 'only here\n')
+    const head = git(copy, 'rev-parse', 'HEAD')
+    expect(await ask('ask')).toMatchObject({ deleted: false, unkept: { readable: true } })
+    expect(await ask('keep')).toEqual({
+      deleted: false,
+      notKept: expect.stringMatching(/^tool in this chat is a git repository of its own/)
+    })
+    expect(readFileSync(join(copy, 'tool', 'work.txt'), 'utf8')).toBe('only here\n')
+    expect(git(copy, 'rev-parse', 'HEAD')).toBe(head)
+    expect(git(copy, 'diff', '--cached', '--name-only')).toBe('')
+    expect(git(root, 'log', '--format=%s')).toBe('first')
+  })
+
+  it('also when the agent committed the pointer itself', async () => {
+    repo(join(copy, 'tool'))
+    git(copy, 'add', '-A')
+    git(copy, 'commit', '-q', '-m', 'tool')
+    expect(await ask('keep')).toMatchObject({ notKept: expect.stringContaining('tool') })
+    expect(existsSync(join(copy, 'tool', 'a.txt'))).toBe(true)
+  })
+
+  it("the window's Keep refuses it too", async () => {
+    repo(join(copy, 'tool'))
+    expect(await mergeCopy(root, copy, 'x')).toMatchObject({
+      ok: false,
+      reason: 'nested',
+      detail: 'tool'
+    })
+    expect(await mergeWorktree(root, copy, 'x', { dryRun: true })).toMatchObject({
+      reason: 'nested'
+    })
+    expect(existsSync(join(copy, 'tool', 'a.txt'))).toBe(true)
+    expect(git(copy, 'log', '--format=%s')).toBe('first')
+  })
+
+  it('work written while Keep commits survives, and the next Keep takes it', async () => {
+    writeFileSync(join(copy, 'a.txt'), 'changed\n')
+    const hook = join(root, '.git', 'hooks', 'pre-commit')
+    // Only for the commit in the project, as a process still running in the copy would.
+    writeFileSync(
+      hook,
+      `#!/bin/sh\n[ "$(pwd -P)" = "${root}" ] || exit 0\n[ -e "${root}/.git/did" ] && exit 0\ntouch "${root}/.git/did"\necho late > "${copy}/late.txt"\n`
+    )
+    chmodSync(hook, 0o755)
+    expect(await ask('keep')).toEqual({
+      deleted: false,
+      notKept: expect.stringContaining('More was written')
+    })
+    expect(removals).toBe(0)
+    expect(readFileSync(join(copy, 'late.txt'), 'utf8')).toBe('late\n')
+    expect(readFileSync(join(root, 'a.txt'), 'utf8')).toBe('changed\n')
+    expect(await ask('keep')).toEqual({ deleted: true })
+    expect(readFileSync(join(root, 'late.txt'), 'utf8')).toBe('late\n')
+  })
+
+  it("the window's Keep leaves a copy that was written to meanwhile", async () => {
+    writeFileSync(join(copy, 'a.txt'), 'changed\n')
+    const hook = join(root, '.git', 'hooks', 'pre-commit')
+    writeFileSync(
+      hook,
+      `#!/bin/sh\n[ "$(pwd -P)" = "${root}" ] || exit 0\necho more >> "${copy}/a.txt"\n`
+    )
+    chmodSync(hook, 0o755)
+    expect(await mergeCopy(root, copy, 'x')).toMatchObject({ ok: false, reason: 'late' })
+    expect(readFileSync(join(copy, 'a.txt'), 'utf8')).toBe('changed\nmore\n')
+  })
+
+  it('a stop that takes its time: no merge before it, and what it wrote last is kept', async () => {
+    writeFileSync(join(copy, 'new.txt'), 'work\n')
+    let merged = 'not looked'
+    onStop = async () => {
+      await new Promise((r) => setTimeout(r, 400))
+      merged = git(root, 'log', '--format=%s')
+      writeFileSync(join(copy, 'last.txt'), 'last words\n')
+    }
+    expect(await ask('keep')).toEqual({ deleted: true })
+    expect(merged).toBe('first')
+    expect(readFileSync(join(root, 'last.txt'), 'utf8')).toBe('last words\n')
+  })
+
+  it('a slow stop on the way with nothing to lose: what it wrote last is asked about', async () => {
+    onStop = async () => {
+      await new Promise((r) => setTimeout(r, 400))
+      writeFileSync(join(copy, 'last.txt'), 'last words\n')
+    }
+    expect(await ask('ask')).toMatchObject({ deleted: false, unkept: { readable: true } })
+    expect(readFileSync(join(copy, 'last.txt'), 'utf8')).toBe('last words\n')
+  })
+
+  it('an agent that will not stop: nothing is merged or deleted, and it says so', async () => {
+    onStop = () => false
+    expect(await ask('ask')).toEqual({
+      deleted: false,
+      notKept: expect.stringContaining('not stopped')
+    })
+    expect(await ask()).toEqual({ refused: expect.stringContaining('not stopped') })
+    writeFileSync(join(copy, 'new.txt'), 'work\n')
+    expect(await ask('keep')).toEqual({
+      deleted: false,
+      notKept: expect.stringContaining('not stopped')
+    })
+    expect(git(root, 'log', '--format=%s')).toBe('first')
+    expect(removals).toBe(0)
+  })
+
+  it('new files are seen where git is set to hide them', async () => {
+    git(root, 'config', 'status.showUntrackedFiles', 'no')
+    writeFileSync(join(copy, 'new.txt'), 'work\n')
+    expect((await worktreeStatus(root, copy)).dirty).toBe(true)
+    expect(await ask('ask')).toMatchObject({ deleted: false, unkept: { readable: true } })
+    expect(await ask('keep')).toEqual({ deleted: true })
+    expect(readFileSync(join(root, 'new.txt'), 'utf8')).toBe('work\n')
+  })
+
+  const ignoredWork = (): void => {
+    writeFileSync(join(root, '.git', 'info', 'exclude'), '.superagent/\n.env\nnode_modules/\n')
+    for (const d of ['.superagent', 'node_modules']) mkdirSync(join(copy, d))
+    writeFileSync(join(copy, '.superagent', 'mockup.html'), 'mockup\n')
+    writeFileSync(join(copy, '.env'), 'A=1\n')
+    writeFileSync(join(copy, 'node_modules', 'x.js'), 'x\n')
+  }
+  const from = (): string => join(root, '.superagent', 'from-agents')
+
+  it.each(['ask', 'keep'] as const)(
+    'ignored files are saved to the project first (%s)',
+    async (how) => {
+      ignoredWork()
+      if (how === 'keep') writeFileSync(join(copy, 'new.txt'), 'work\n')
+      expect(await ask(how)).toEqual({ deleted: true })
+      const slug = basename(copy)
+      expect(readFileSync(join(from(), slug, 'files', 'mockup.html'), 'utf8')).toBe('mockup\n')
+      expect(readFileSync(join(from(), `${slug}-unsaved`, '.env'), 'utf8')).toBe('A=1\n')
+      expect(existsSync(join(from(), `${slug}-unsaved`, 'node_modules'))).toBe(false)
+      expect(git(root, 'status', '--porcelain')).toBe('')
+    }
+  )
+
+  it.each(['ask', 'keep'] as const)(
+    'and nothing is deleted when they cannot be (%s)',
+    async (how) => {
+      ignoredWork()
+      if (how === 'keep') writeFileSync(join(copy, 'new.txt'), 'work\n')
+      // A file where the folder has to go.
+      mkdirSync(join(root, '.superagent'))
+      writeFileSync(from(), 'in the way')
+      const says = expect.stringContaining('files that git ignores')
+      expect(await ask(how)).toMatchObject(
+        how === 'keep'
+          ? { deleted: false, notKept: says }
+          : { deleted: false, unkept: { readable: false, why: says } }
+      )
+      expect(removals).toBe(0)
+      expect(
+        existsSync(join(copy, '.env')) && existsSync(join(copy, '.superagent', 'mockup.html'))
+      ).toBe(true)
+    }
+  )
 
   it('a second answer while the first is at work is turned away', async () => {
     writeFileSync(join(copy, 'new.txt'), 'work\n')
@@ -172,6 +344,74 @@ describe('a chat with its own worktree', () => {
     expect(a).toEqual({ deleted: true })
     expect(b).toHaveProperty('refused')
     expect(existsSync(join(root, 'new.txt'))).toBe(true)
+  })
+})
+
+describe('a chat in a project with a submodule', () => {
+  let remote: string
+  const inSub = (...a: string[]): string => git(join(copy, 'lib'), ...a)
+
+  beforeEach(async () => {
+    process.env.GIT_CONFIG_COUNT = '1'
+    process.env.GIT_CONFIG_KEY_0 = 'protocol.file.allow'
+    process.env.GIT_CONFIG_VALUE_0 = 'always'
+    remote = repo(join(root, 'remote'))
+    const project = root
+    root = repo(join(project, 'app'))
+    git(root, 'submodule', '--quiet', 'add', remote, 'lib')
+    git(root, 'commit', '-q', '-m', 'with lib')
+    copy = ((await createWorktree(root, { newBranch: 'superagent/lib' })) as { path: string }).path
+    git(copy, 'submodule', '--quiet', 'update', '--init')
+    expect(existsSync(join(copy, 'lib', 'a.txt'))).toBe(true)
+  })
+  afterEach(() => {
+    for (const k of ['GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0'])
+      delete process.env[k]
+    // The folder this suite made, one up from the project.
+    rmSync(dirname(root), { recursive: true, force: true })
+  })
+
+  it('goes at once when nothing is new in it', async () => {
+    expect(await ask('ask')).toEqual({ deleted: true })
+  })
+
+  it('Keep works with it there, also with a new commit of it that is pushed', async () => {
+    writeFileSync(join(copy, 'new.txt'), 'work\n')
+    git(remote, 'checkout', '-q', '-b', 'aside')
+    inSub('checkout', '-q', '-b', 'fix')
+    writeFileSync(join(copy, 'lib', 'a.txt'), 'two\n')
+    inSub('commit', '-qam', 'fix')
+    inSub('push', '-q', 'origin', 'fix')
+    const sha = inSub('rev-parse', 'HEAD')
+    expect(await ask('keep')).toEqual({ deleted: true })
+    expect(git(root, 'rev-parse', 'HEAD:lib')).toBe(sha)
+    expect(existsSync(join(root, 'new.txt'))).toBe(true)
+  })
+
+  it('a commit in it that was never pushed is not lost', async () => {
+    writeFileSync(join(copy, 'lib', 'a.txt'), 'two\n')
+    inSub('commit', '-qam', 'only here')
+    expect(await ask('keep')).toMatchObject({
+      deleted: false,
+      notKept: expect.stringMatching(/^lib in/)
+    })
+    expect(inSub('log', '-1', '--format=%s')).toBe('only here')
+  })
+
+  it('nor edits in it, nor a branch it is not on', async () => {
+    writeFileSync(join(copy, 'new.txt'), 'work\n')
+    writeFileSync(join(copy, 'lib', 'a.txt'), 'edited\n')
+    expect(await ask('keep')).toMatchObject({
+      deleted: false,
+      notKept: expect.stringMatching(/^lib in/)
+    })
+    inSub('checkout', '-q', '-b', 'side')
+    inSub('commit', '-qam', 'aside')
+    inSub('checkout', '-q', '--detach', 'origin/main')
+    rmSync(join(copy, 'new.txt'))
+    expect(git(copy, 'status', '--porcelain')).toBe('')
+    expect(await ask('ask')).toMatchObject({ deleted: false, unkept: { readable: true } })
+    expect(inSub('log', '-1', '--format=%s', 'side')).toBe('aside')
   })
 })
 
@@ -190,6 +430,37 @@ describe('a chat in a folder of repos', () => {
     expect(await ask('ask')).toEqual({ deleted: false, unkept: { readable: true, repos: ['web'] } })
     expect(await ask('keep')).toEqual({ deleted: true })
     expect(existsSync(join(root, 'web', 'new.txt'))).toBe(true)
+  })
+
+  it('a repository inside one of them stops all of them, before any is written to', async () => {
+    for (const n of ['api', 'web']) {
+      expect(await cutRepo(copy, n)).toMatchObject({ ok: true })
+      writeFileSync(join(copy, n, 'new.txt'), 'work\n')
+    }
+    repo(join(copy, 'web', 'tool'))
+    expect(await ask('keep')).toMatchObject({ notKept: expect.stringMatching(/^tool in web is/) })
+    for (const n of ['api', 'web']) {
+      expect(git(join(root, n), 'log', '--format=%s')).toBe('first')
+      expect(git(join(copy, n), 'log', '--format=%s')).toBe('first')
+    }
+    expect(existsSync(join(copy, 'web', 'tool', 'a.txt'))).toBe(true)
+  })
+
+  it('what is written in either while the second lands stays', async () => {
+    for (const n of ['api', 'web']) {
+      await cutRepo(copy, n)
+      writeFileSync(join(copy, n, 'new.txt'), 'work\n')
+    }
+    const hook = join(root, 'web', '.git', 'hooks', 'pre-commit')
+    writeFileSync(
+      hook,
+      `#!/bin/sh\n[ "$(pwd -P)" = "${join(root, 'web')}" ] && echo late > "${join(copy, 'api', 'late.txt')}"\nexit 0\n`
+    )
+    chmodSync(hook, 0o755)
+    expect(await ask('keep')).toMatchObject({
+      notKept: expect.stringContaining('More was written')
+    })
+    expect(readFileSync(join(copy, 'api', 'late.txt'), 'utf8')).toBe('late\n')
   })
 
   it('a file beside the repos counts too', async () => {

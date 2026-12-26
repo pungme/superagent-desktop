@@ -558,7 +558,14 @@ interface CoveState {
     | { ok: true; committed: boolean; repos?: string[] }
     | {
         ok: false
-        reason: 'not-worktree' | 'base-dirty' | 'nothing' | 'conflict' | 'error'
+        reason:
+          | 'not-worktree'
+          | 'base-dirty'
+          | 'nothing'
+          | 'conflict'
+          | 'error'
+          | 'nested'
+          | 'late'
         detail?: string
         repo?: string
         kept?: string[]

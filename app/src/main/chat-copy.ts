@@ -13,6 +13,7 @@ import {
 import { basename, dirname, extname, join } from 'path'
 import {
   branchSlugFromMessage,
+  changedSince,
   createWorktree,
   gitBranch,
   gitSubrepos,
@@ -21,6 +22,7 @@ import {
   readWorktreeBase,
   removeWorktree,
   renameWorktreeBranch,
+  strandedRepos,
   worktreeStatus,
   worktreeUnkept,
   type MergeResult,
@@ -466,6 +468,13 @@ export async function copyStatus(projectPath: string, wtPath: string): Promise<C
   }
 }
 
+export interface UnkeptWork {
+  state: 'none' | 'changes' | 'unknown'
+  repos: string[]
+  /** Why it is unknown, when that is all it is: the branch the copy was cut from no longer exists. */
+  baseGone?: string
+}
+
 /**
  * Whether removing this copy would lose something, for a delete that must not guess: 'unknown' when
  * any part of it cannot be read. `repos` names the changed ones in a folder of repos.
@@ -473,9 +482,14 @@ export async function copyStatus(projectPath: string, wtPath: string): Promise<C
 export async function unkeptWork(
   projectPath: string,
   wtPath: string
-): Promise<{ state: 'none' | 'changes' | 'unknown'; repos: string[] }> {
+): Promise<UnkeptWork> {
   if (!existsSync(wtPath)) return { state: 'none', repos: [] }
-  if (!isRepoSet(wtPath)) return { state: await worktreeUnkept(projectPath, wtPath), repos: [] }
+  if (!isRepoSet(wtPath)) {
+    const one = await worktreeUnkept(projectPath, wtPath)
+    return typeof one === 'string'
+      ? { state: one, repos: [] }
+      : { state: 'unknown', repos: [], baseGone: one.baseGone }
+  }
   try {
     readdirSync(wtPath)
   } catch {
@@ -485,15 +499,33 @@ export async function unkeptWork(
   const each = await Promise.all(members.map((m) => worktreeUnkept(m.repo, m.path)))
   const repos = members.filter((_, i) => each[i] === 'changes').map((m) => m.name)
   if (each.includes('unknown')) return { state: 'unknown', repos }
+  const gone = each.find((e) => typeof e === 'object')
+  if (typeof gone === 'object') return { state: 'unknown', repos, baseGone: gone.baseGone }
   return { state: repos.length || looseEntries(wtPath).length ? 'changes' : 'none', repos }
 }
 
+/** A worktree of the copy, and the commit of it that was merged (or was in the project already). */
+export interface Tip {
+  path: string
+  tip: string
+}
+
+/** Whether a copy holds exactly what was merged from it, so that removing it loses nothing. */
+export async function copyUnchanged(wtPath: string, tips: Tip[]): Promise<boolean> {
+  if (isRepoSet(wtPath)) {
+    if (looseEntries(wtPath).some((n) => n !== '.superagent')) return false
+    if (setMembers(wtPath).some((m) => !tips.some((t) => t.path === m.path))) return false
+  }
+  return !(await Promise.all(tips.map((t) => changedSince(t.path, t.tip)))).includes(true)
+}
+
 export type CopyMergeResult =
-  | { ok: true; committed: boolean; repos?: string[] }
+  | { ok: true; committed: boolean; repos?: string[]; tips?: Tip[] }
   | {
       ok: false
-      reason: 'not-worktree' | 'base-dirty' | 'nothing' | 'conflict' | 'error'
+      reason: Exclude<MergeResult, { ok: true }>['reason']
       detail?: string
+      tips?: Tip[]
       /** The repo that refused, for a copy of several. */
       repo?: string
       /** Repos whose changes had already landed when a later one failed. */
@@ -501,9 +533,10 @@ export type CopyMergeResult =
     }
 
 /** Put what a chat wrote beside the repos back beside the real ones. */
-function moveLooseHome(setPath: string): void {
+function moveLooseHome(setPath: string, but?: string): void {
   const root = repoSetRoot(setPath)
   for (const name of looseEntries(setPath)) {
+    if (name === but) continue
     try {
       const ext = extname(name)
       const stem = basename(name, ext)
@@ -525,13 +558,20 @@ function moveLooseHome(setPath: string): void {
  * of them can land — a clash in the third must not leave the first two merged
  * and the chat half-kept. A repo the chat never touched has no worktree, or one
  * with nothing to land, and is simply removed with the rest.
+ *
+ * `cleanup: false` lands it and leaves the copy: `tips` says what was merged, for copyUnchanged.
  */
 export async function mergeCopy(
   projectPath: string,
   wtPath: string,
-  message: string
+  message: string,
+  opts: { cleanup?: boolean } = {}
 ): Promise<CopyMergeResult> {
-  if (!isRepoSet(wtPath)) return mergeWorktree(projectPath, wtPath, message)
+  const cleanup = opts.cleanup ?? true
+  if (!isRepoSet(wtPath)) {
+    const { tip, ...r } = await mergeWorktree(projectPath, wtPath, message, { cleanup })
+    return cleanup || !tip ? r : { ...r, tips: [{ path: wtPath, tip }] }
+  }
   // No worktree is a chat that changed no repo. What it wrote beside them, if
   // anything, is still its work and still goes home below.
   const members = setMembers(wtPath)
@@ -542,21 +582,31 @@ export async function mergeCopy(
   ): Exclude<CopyMergeResult, { ok: true }> =>
     r.reason === 'not-worktree'
       ? { ok: false, reason: 'error', repo: m.name, detail: 'it is not on a branch.' }
-      : { ...r, repo: m.name }
+      : { ok: false, reason: r.reason, detail: r.detail, repo: m.name }
 
+  // Every repo first: the dry run below already commits loose edits, in the copy.
+  for (const m of members) {
+    const inside = await strandedRepos(m.path)
+    if (inside?.length)
+      return { ok: false, reason: 'nested', detail: inside.join(', '), repo: m.name }
+  }
+
+  const tips = new Map<string, string>()
   const landing: SetMember[] = []
   for (const m of members) {
     const r = await mergeWorktree(m.repo, m.path, message, { dryRun: true })
+    if (r.tip) tips.set(m.path, r.tip)
     if (r.ok) landing.push(m)
     else if (r.reason !== 'nothing') return refusal(m, r)
   }
   if (landing.length === 0 && looseEntries(wtPath).length === 0) {
-    return { ok: false, reason: 'nothing' }
+    return { ok: false, reason: 'nothing', ...(cleanup ? {} : { tips: tipList(tips) }) }
   }
 
   const kept: string[] = []
   for (const m of landing) {
     const r = await mergeWorktree(m.repo, m.path, message, { cleanup: false })
+    if (r.tip) tips.set(m.path, r.tip)
     if (r.ok) kept.push(m.name)
     // Asked a moment ago and it could: this is a commit hook, or the repo
     // changing underneath. Stop, leave the copy, and say how far it got — the
@@ -564,10 +614,17 @@ export async function mergeCopy(
     else if (r.reason !== 'nothing') return { ...refusal(m, r), kept }
   }
 
-  moveLooseHome(wtPath)
+  // Left in place, its .superagent is the caller's to save (rescueSuperagent).
+  moveLooseHome(wtPath, cleanup ? undefined : '.superagent')
+  if (!cleanup) return { ok: true, committed: true, repos: kept, tips: tipList(tips) }
+  if (looseEntries(wtPath).length || !(await copyUnchanged(wtPath, tipList(tips))))
+    return { ok: false, reason: 'late', kept }
   await removeCopy(projectPath, wtPath)
   return { ok: true, committed: true, repos: kept }
 }
+
+const tipList = (tips: Map<string, string>): Tip[] =>
+  [...tips].map(([path, tip]) => ({ path, tip }))
 
 /**
  * Rename a copy's branch to follow the chat's title — in every repo, to the

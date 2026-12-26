@@ -63,6 +63,7 @@ import {
   type RefuseReason
 } from '../shared/conductor-cleanup'
 import { worktreeRest } from '../shared/worktree-path'
+import { keepErrorText } from '../shared/keep-words'
 import { reapOrphanStubs } from './stub-reaper'
 
 /**
@@ -1221,6 +1222,8 @@ function bulkFlow(): BulkFlow {
         logLine(`card delete: merged ${chat.title} (${chatId})`)
         return { ok: true }
       }
+      if (r.reason === 'late' || r.reason === 'nested')
+        return { ok: false, why: keepErrorText(r.reason, r.detail, r) }
       const why =
         r.reason === 'conflict'
           ? 'Its changes conflict with main.'

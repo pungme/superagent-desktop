@@ -740,7 +740,14 @@ export interface CoveApi {
     | { ok: true; committed: boolean; repos?: string[] }
     | {
         ok: false
-        reason: 'not-worktree' | 'base-dirty' | 'nothing' | 'conflict' | 'error'
+        reason:
+          | 'not-worktree'
+          | 'base-dirty'
+          | 'nothing'
+          | 'conflict'
+          | 'error'
+          | 'nested'
+          | 'late'
         detail?: string
         /** The repo that refused, in a folder of them. */
         repo?: string

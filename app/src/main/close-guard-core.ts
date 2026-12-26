@@ -112,6 +112,27 @@ async function gitDir(path: string): Promise<string | null> {
   return isAbsolute(d) ? d : join(path, d)
 }
 
+/** Ignored files that are not rebuildable and not saved yet. */
+async function ignoredOf(path: string): Promise<string[]> {
+  const ign = await git(path, [
+    'ls-files',
+    '-z',
+    '--others',
+    '--ignored',
+    '--exclude-standard',
+    '--directory'
+  ])
+  if (ign.code !== 0) throw new CannotTell('unreadable')
+  const listed = unsavedIgnored(ign.out.split('\0').filter(Boolean))
+  const ignored = listed.length ? await undocumented(path, listed) : []
+  const saved = await savedMarker(path)
+  if (!saved) return ignored
+  return ignored.filter((p) => {
+    const k = p.replace(/\/+$/, '')
+    return !saved[k] || fingerprint(join(path, k)) !== saved[k]
+  })
+}
+
 /**
  * `reviewer`: commits the copy only stands on (its author's) are not its work (own-commits.ts), so
  * `merged` then means "no commits of its own are off main".
@@ -138,23 +159,7 @@ async function look(path: string, reviewer = false): Promise<Look> {
     if (xy === '??') untracked.push(rel)
     else if (xy !== '!!') tracked.push(rel)
   }
-  const ign = await git(path, [
-    'ls-files',
-    '-z',
-    '--others',
-    '--ignored',
-    '--exclude-standard',
-    '--directory'
-  ])
-  if (ign.code !== 0) throw new CannotTell('unreadable')
-  const listed = unsavedIgnored(ign.out.split('\0').filter(Boolean))
-  let ignored = listed.length ? await undocumented(path, listed) : []
-  const saved = await savedMarker(path)
-  if (saved)
-    ignored = ignored.filter((p) => {
-      const k = p.replace(/\/+$/, '')
-      return !saved[k] || fingerprint(join(path, k)) !== saved[k]
-    })
+  const ignored = await ignoredOf(path)
   const m = await isMerged(path)
   if (m === null) throw new CannotTell('unreadable')
   const merged =
@@ -187,13 +192,16 @@ async function saveIgnored(
   dest: string,
   write: boolean,
   budget: { files: number; bytes: number },
-  onFirstCopy: () => Promise<void>
+  onFirstCopy: () => Promise<void>,
+  /** Refuse a git repository in there, whose history this copy leaves out. */
+  wholeOnly = false
 ): Promise<'same' | 'copied'> {
   const walk = async (p: string, r: string): Promise<'same' | 'copied'> => {
     const s = lstatSync(p)
     if (s.isDirectory()) {
       let any: 'same' | 'copied' = 'same'
       for (const e of readdirSync(p)) {
+        if (e === '.git' && wholeOnly) throw new CannotTell('save-failed', `a repository in ${r}`)
         if (e === '.DS_Store' || e === '.git') continue
         if ((await walk(join(p, e), `${r}/${e}`)) === 'copied') any = 'copied'
       }
@@ -293,6 +301,65 @@ async function hasIdentity(path: string): Promise<boolean> {
   return r.code === 0 && !!r.out.trim()
 }
 
+/** Copies these ignored files into `<rescueDir>/<label>` unless the project has the same; how many. */
+async function copyIgnored(
+  t: Pick<CloseTarget, 'projectPath' | 'title' | 'ticket'>,
+  path: string,
+  ignored: string[],
+  rescueDir: string,
+  label: string,
+  wholeOnly = false
+): Promise<number> {
+  const main = await mainCheckoutOf(path)
+  const dest = join(rescueDir, label)
+  const budget = { files: 0, bytes: 0 }
+  let copied = 0
+  let noted = false
+  const first = async (): Promise<void> => {
+    if (noted) return
+    noted = true
+    await mkdir(rescueDir, { recursive: true, mode: 0o700 })
+    keepOutOfGit(t.projectPath)
+    await writeFile(
+      join(rescueDir, 'README.txt'),
+      `Saved by Superagent before the agent "${t.title}"${t.ticket != null ? ` (#${t.ticket})` : ''} was closed.\nFiles keep their folder layout. Nothing here is needed unless you want it back.\n`
+    )
+  }
+  for (const rel of ignored) {
+    if (!safeRel(rel.replace(/\/+$/, ''))) continue
+    const r = await saveIgnored(path, rel.replace(/\/+$/, ''), main, dest, true, budget, first, wholeOnly)
+    if (r === 'copied') copied++
+  }
+  if (!(await writeSavedMarker(path, ignored))) throw new CannotTell('save-failed')
+  return copied
+}
+
+/**
+ * The same save for a copy that is deleted from the phone (companion/chat-delete.ts): its ignored files
+ * (a .env, local data; never what can be rebuilt) go to the project's .superagent first. false: not all of
+ * them could be saved, so the copy must stay. Its .superagent moves with rescueSuperagent, not here.
+ */
+export async function saveIgnoredFiles(
+  t: Pick<CloseTarget, 'projectPath' | 'title'> & { cwd: string }
+): Promise<boolean> {
+  try {
+    const set = isRepoSet(t.cwd)
+    const members = set ? setMembers(t.cwd) : [{ name: '', path: t.cwd }]
+    let rescueDir = join(t.projectPath, '.superagent', 'from-agents', `${basename(t.cwd)}-unsaved`)
+    // An earlier copy of the same name may have left its own there.
+    for (let i = 2; existsSync(rescueDir); i++) rescueDir = rescueDir.replace(/(-unsaved)(-\d+)?$/, `$1-${i}`)
+    for (const m of members) {
+      const ignored = await ignoredOf(m.path)
+      if (ignored.length)
+        await copyIgnored({ ...t, ticket: null }, m.path, ignored, rescueDir, m.name, true)
+    }
+    return true
+  } catch (e) {
+    console.error('[chat-delete] could not save the ignored files of', t.cwd, e)
+    return false
+  }
+}
+
 async function settleMember(
   t: CloseTarget,
   label: string,
@@ -376,26 +443,7 @@ async function settleMember(
 
   // Settings and data files: the same as the project's, or a copy in the project's .superagent.
   if (l.ignored.length) {
-    const main = await mainCheckoutOf(path)
-    const dest = join(rescueDir, label)
-    const budget = { files: 0, bytes: 0 }
-    let noted = false
-    const first = async (): Promise<void> => {
-      if (noted) return
-      noted = true
-      await mkdir(rescueDir, { recursive: true, mode: 0o700 })
-      keepOutOfGit(t.projectPath)
-      await writeFile(
-        join(rescueDir, 'README.txt'),
-        `Saved by Superagent before the agent "${t.title}"${t.ticket != null ? ` (#${t.ticket})` : ''} was closed.\nFiles keep their folder layout. Nothing here is needed unless you want it back.\n`
-      )
-    }
-    for (const rel of l.ignored) {
-      if (!safeRel(rel.replace(/\/+$/, ''))) continue
-      const r = await saveIgnored(path, rel.replace(/\/+$/, ''), main, dest, true, budget, first)
-      if (r === 'copied') tally.copied++
-    }
-    if (!(await writeSavedMarker(path, l.ignored))) throw new CannotTell('save-failed')
+    tally.copied += await copyIgnored(t, path, l.ignored, rescueDir, label)
     if (tally.copied) tally.details.push(`Copies in ${rescueDir}`)
   }
 
