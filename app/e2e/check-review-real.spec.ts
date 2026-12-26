@@ -126,6 +126,9 @@ exit 0
      delete from conductor_watches; delete from routines; delete from queued_sends;`
   )
   for (const [n, d] of Object.entries(cwd)) sql(`update chats set cwd='${d}', conductorClosedAt=null where id='${idOf(Number(n))}'`)
+  // Every other open agent is closed in this copy: their questions would push the cards out of the pictures.
+  sql(`update chats set conductorClosedAt=1 where conductorClosedAt is null and ticketNumber is not null and id not in (${Object.keys(cwd).map((n) => `'${idOf(Number(n))}'`).join(',')})
+       and workspaceId=(select id from workspaces where name='supercut') and id <> (select conductorChatId from workspaces where name='supercut')`)
   // The re-review that took #284's place is left out: this is about a failed review nobody reviewed again.
   sql(`update chats set conductorReviewOf=null where id='${idOf(285)}'`)
   const ids = Object.fromEntries([275, 278, 279, 281, 283, 284].map((n) => [n, idOf(n)]))
@@ -275,9 +278,15 @@ exit 0
     // Two minor points nobody settled: said in the label, never plainly resolved.
     expect(after[284].why).toBe('review has 2 minor points open')
     expect(sql(`select conductorStateWhy from chats where ticketNumber in (281, 284) and conductorReviewOf in ('${ids[275]}','${ids[283]}')`)).toBe('verdict: fail\nverdict: fail')
+    // The fix is on `work` only: #275's own branch does not have it, so its card still owes it.
+    expect(after[275]).toMatchObject({ review: 'needs-fixes' })
+    expect(after[275].resolved).toBeUndefined()
     await shots('after')
+    git(cwd[275], 'merge', '-q', '--ff-only', 'work')
     // On a branch only: two sweeps pass and both cards are still there, saying so.
     await page.waitForTimeout(65_000)
+    await expect.poll(async () => (await cards())[275], { timeout: 90_000, intervals: [3_000] }).toMatchObject({ review: 'verified', resolved: true })
+    await shots('author-has-it')
     expect([(await cards())[281].status, (await cards())[284].status]).toEqual(['idle', 'idle'])
 
     await dump('after')
