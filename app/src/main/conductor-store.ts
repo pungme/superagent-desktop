@@ -538,13 +538,23 @@ export function setReviewOf(db: Db, chatId: string, target: string | null): void
 
 /** When a reviewer first (or last) gave a failed verdict; null when it gave none. */
 export function failedVerdictAt(db: Db, reviewer: string, which: 'first' | 'last' = 'first'): number | null {
+  return failedVerdict(db, reviewer, which)?.ts ?? null
+}
+
+/** That failed verdict's whole report. */
+export function failedVerdict(
+  db: Db,
+  reviewer: string,
+  which: 'first' | 'last' = 'last'
+): { ts: number; text: string } | null {
   const said = db
     .prepare(
       "SELECT ts, data FROM chat_events WHERE chatId = ? AND kind = 'assistant' AND data LIKE '%VERDICT%' ORDER BY seq"
     )
     .all(reviewer) as { ts: number; data: string }[]
   if (which === 'last') said.reverse()
-  return said.find((r) => parseVerdict(eventText(r.data))?.verdict === 'fail')?.ts ?? null
+  const hit = said.find((r) => parseVerdict(eventText(r.data))?.verdict === 'fail')
+  return hit ? { ts: hit.ts, text: eventText(hit.data) } : null
 }
 
 /** When a chat's first message was kept; null when it has none. */

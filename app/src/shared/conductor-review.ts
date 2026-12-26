@@ -32,6 +32,8 @@ export interface ReviewInfo {
   asked?: number
   /** The Conductor's promise to follow this review up (conductor_promise key). */
   promise?: string
+  /** A failed review whose findings somebody else checked and found gone (shared/review-check.ts). Set as it is sent, never stored. */
+  resolved?: boolean
   at: number
 }
 
@@ -48,7 +50,9 @@ export const reviewChip = (r: ReviewInfo | undefined | null): string | null =>
           ? 'verified · notes'
           : 'verified'
         : r.state === 'needs-fixes'
-          ? 'needs fixes'
+          ? r.resolved
+            ? 'fixes checked'
+            : 'needs fixes'
           : 'review unclear'
 
 // ---- when to review ---------------------------------------------------------------------------

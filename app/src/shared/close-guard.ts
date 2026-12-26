@@ -252,7 +252,7 @@ export const KEPT_NEXT =
 
 /** What Main does about a failed review whose problems are still there. Never a question for the person. */
 export function openFindingsNext(name: string, author: string): string {
-  return `Not closed: ${name} found problems and ${author} has not landed a fix. Next: nothing for ${name}; it closes by itself once ${author}'s work is on main or closed, or a re-review of the same points (conductor_review with rereview_of) took its place. Do not ask the person and do not call this again for it. If ${author} does not have the findings yet, send them.`
+  return `Not closed: ${name} found problems and ${author} has not landed a fix. Next: nothing for ${name}; it closes by itself once ${author}'s work is on main or closed, or a re-review of the same points (conductor_review with rereview_of) took its place. Do not ask the person and do not call this again for it. If ${author} does not have the findings yet, send them; if they are fixed already, check each one in the code and record it with conductor_check_review.`
 }
 
 /** What Main does about a reviewer that holds something it made itself. Never a question for the person. */

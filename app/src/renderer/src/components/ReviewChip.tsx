@@ -7,7 +7,7 @@ export function ReviewChip({ review }: { review?: ReviewInfo | null }): React.JS
   if (!review || !label) return null
   return (
     <span
-      className={`rv-chip ${review.state}`}
+      className={`rv-chip ${review.resolved ? 'verified' : review.state}`}
       data-testid="review-chip"
       data-state={review.state}
       title={review.summary ? review.summary.slice(0, 300) : label}

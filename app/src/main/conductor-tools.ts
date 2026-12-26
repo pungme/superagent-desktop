@@ -112,6 +112,7 @@ import {
   getReview,
   recall,
   remember,
+  failedVerdict,
   failedVerdictAt,
   findingsSentTo,
   firstEventAt,
@@ -371,7 +372,9 @@ import {
   type AgentEdits,
   type ReviewInfo
 } from '../shared/conductor-review'
-import { briefRereviews, replacedWhy, reviewOutcome } from '../shared/review-words'
+import { briefRereviews, replacedWhy, RESOLVED_WHY, reviewOutcome } from '../shared/review-words'
+import { CHECK_RESULTS, checkLine, checkTotals, describeCheck, parseFindings, type ReviewCheck } from '../shared/review-check'
+import { addChecks, fixesOnMain, type CheckInput, type Git } from './review-check'
 import { matchHeld, sameBrief, startHeldHint, type HeldAgent } from '../shared/held-spawn'
 import {
   isRecent,
@@ -609,7 +612,7 @@ function statusOfRow(
     saved: r.saved,
     waitOver: closed ? undefined : waitOver(r.chatId),
     reviewer: isReviewerRow(r),
-    review: r.review?.state ?? null,
+    review: r.review?.state === 'needs-fixes' && reviewerResolved(r.review.reviewerChatId) ? 'verified' : (r.review?.state ?? null),
     unmerged,
     ...(ship?.offMain ? { offMain: ship.offMain } : {}),
     ...(ship?.words ? { shipped: ship.words } : {}),
@@ -1085,6 +1088,9 @@ function reviewedGone(r: SessionRow, rows: SessionRow[]): string | undefined {
           x.saved?.state === 'done'
       )
   if (newer) return 'a newer review replaced it'
+  // Resolved on a branch: the card stays, saying so, until the fix is on main.
+  const check = failed ? reviewCheckOf(r.chatId) : null
+  if (check && checkTotals(check).resolved && check.onMain) return 'its problems are fixed on main'
   if (!r.reviewOf || r.reviewOf === 'main') return undefined
   const author = rows.find((x) => x.chatId === r.reviewOf)
   if (!author) return 'its author is gone'
@@ -1111,6 +1117,7 @@ function reviewedGone(r: SessionRow, rows: SessionRow[]): string | undefined {
  */
 function openFindings(r: SessionRow, rows: SessionRow[]): SessionRow | null {
   if (r.closedAt != null || !isReviewerRow(r) || reviewOutcome(r.saved?.why) !== 'fail') return null
+  // Also while its problems are resolved on a branch only (reviewedGone waits for main)
   if (reviewedGone(r, rows)) return null
   return rows.find((x) => x.chatId === r.reviewOf) ?? null
 }
@@ -1804,7 +1811,8 @@ export async function autoCloseSweep(now = Date.now()): Promise<string[]> {
       const auto = new Set<string>(JSON.parse(kvGet('conductor.autoClosed') || '[]') as string[])
       auto.add(r.chatId)
       kvSet('conductor.autoClosed', JSON.stringify([...auto].slice(-500)))
-      const foundProblems = !gone && isReviewerRow(r) && reviewOutcome(r.saved?.why) === 'fail'
+      const foundProblems =
+        !gone && isReviewerRow(r) && reviewOutcome(r.saved?.why) === 'fail' && !reviewerResolved(r.chatId)
       const line = autoCloseNote({
         foundProblems,
         ticket: r.ticket,
@@ -2400,6 +2408,8 @@ export async function startReview(
   const ticket = connectChat(db, r.workspaceId, chatId)
   setReviewOf(db, chatId, author ? author.chatId : 'main')
   kvSet(REREVIEW_KEY + chatId, String(r.rereviewOf ?? 0))
+  const looksAt = await gitOut(wt.path, ['rev-parse', 'HEAD'])
+  if (looksAt) kvSet(REVIEWED_REV_KEY + chatId, looksAt)
   setChatCwd(chatId, wt.path)
   const reviewed = { reviewer: true, title: getChat(chatId)?.title ?? '', brief: '' }
   if (!pickAutoModel(chatId, info.chatId, reviewed)) pickSpawnModel(chatId, reviewed)
@@ -4300,6 +4310,163 @@ function verdictFailedAt(chatId: string): number | null {
   return hit.ts
 }
 
+/** kv: the commit a reviewer was started on. */
+const REVIEWED_REV_KEY = 'conductor.reviewedRev:'
+/** kv: what later checks of a failed review showed (shared/review-check.ts), one record per failed verdict. */
+const REVIEW_CHECK_KEY = 'conductor.reviewChecks:'
+
+function reviewChecksOf(chatId: string): ReviewCheck[] {
+  try {
+    return JSON.parse(kvGet(REVIEW_CHECK_KEY + chatId) || '[]') as ReviewCheck[]
+  } catch {
+    return [] // the store is gone (quitting)
+  }
+}
+/** The checks of its LAST failed verdict: a reviewer that looked again and failed it again is asked anew. */
+function reviewCheckOf(chatId: string): ReviewCheck | null {
+  const last = reviewChecksOf(chatId).at(-1)
+  return last && last.verdictAt === verdictFailedAt(chatId) ? last : null
+}
+function reviewerResolved(chatId: string | null | undefined): boolean {
+  const c = chatId ? reviewCheckOf(chatId) : null
+  return !!c && checkTotals(c).resolved
+}
+
+/** A file can be large: more room than gitOut. */
+const gitIn =
+  (cwd: string): Git =>
+  (args) =>
+    new Promise((res) =>
+      execFile('git', ['-C', cwd, ...args], { encoding: 'utf8', timeout: 20_000, maxBuffer: 64 << 20 }, (err, out) =>
+        res(err ? null : out.trimEnd())
+      )
+    )
+
+/** Fixes checked on a branch: look now and then whether they reached main. */
+const landingLooked = new Map<string, number>()
+function lookIfLanded(ws: string, chatId: string, c: ReviewCheck): void {
+  if (c.onMain || Date.now() - (landingLooked.get(chatId) ?? 0) < 60_000) return
+  landingLooked.set(chatId, Date.now())
+  const path = getWorkspace(ws)?.path
+  if (!path) return
+  void (async () => {
+    if (!(await fixesOnMain(gitIn(path), await mainRefOf(path), c))) return
+    const all = reviewChecksOf(chatId)
+    const last = all.at(-1)
+    // Checked again meanwhile: the next look takes that one.
+    if (!last || last.verdictAt !== c.verdictAt || last.checks.length !== c.checks.length) return
+    kvSet(REVIEW_CHECK_KEY + chatId, JSON.stringify([...all.slice(0, -1), { ...last, onMain: true }]))
+    changed(ws)
+  })().catch(() => undefined)
+}
+
+const CHECK_REVIEW_FIELDS = {
+  review: z.number().int().describe('The number of the review that found problems, like 281'),
+  revision: z
+    .string()
+    .max(40)
+    .optional()
+    .describe('The commit you looked at (its hash, like git rev-parse origin/main). It has to hold the fixes'),
+  findings: z
+    .array(
+      z.object({
+        n: z.number().int().describe("The finding's number in the list this tool gives"),
+        result: z.enum(CHECK_RESULTS),
+        fixed_in: z.string().max(40).optional().describe('For fixed: the commit that fixed it'),
+        file: z.string().max(400).optional().describe('Path in the repository'),
+        quote: z
+          .string()
+          .max(400)
+          .optional()
+          .describe(
+            'For fixed: code that commit added to the file, or removed from it, copied exactly. For not_a_problem: the code that shows it'
+          ),
+        evidence: z
+          .string()
+          .min(20)
+          .max(600)
+          .describe('What you looked at or ran, and what it showed; not what the author said')
+      })
+    )
+    .max(60)
+    .optional()
+    .describe('What you found for each finding. Leave out to get the list')
+}
+const CHECK_REVIEW_WORDS =
+  "A review card says \"problems found\" and the problems may be fixed since: call this with `review` alone to get its numbered findings, look at each one in the current code yourself, then call it again with `revision` and `findings`. Superagent verifies the commits and the quoted code, keeps who checked what, and the card changes by itself: \"problems resolved\" when no blocker or major is left, otherwise how many are still open. The original verdict is kept. An author saying \"fixed\" is not a check, and whoever wrote the reviewed work or the fix cannot clear it. A finding that is still there: record it as open."
+
+/** Record a check of a failed review's findings, by an agent or by Main itself. */
+async function checkReview(
+  ws: string,
+  i: { review: number; revision?: string; findings?: CheckInput[] },
+  checker: SessionRow | null
+): Promise<Result> {
+  const db = getDb()
+  const rows = listSessions(db, ws, { includeClosed: true })
+  const r = rows.find((x) => x.ticket === i.review)
+  if (!r?.reviewOf) return said(`#${i.review} is not a review of this project.`, true)
+  const name = `#${i.review}`
+  if (r.closedAt != null) return said(`${name} is closed: its card is gone, there is nothing to change.`, true)
+  const verdict = reviewOutcome(r.saved?.why) === 'fail' ? failedVerdict(db, r.chatId) : null
+  if (!verdict) return said(`${name} has no failed verdict to check.`, true)
+  const project = getWorkspace(ws)
+  if (!project) return said('That project is gone.', true)
+  const git = gitIn(project.path)
+
+  let record = reviewChecksOf(r.chatId).at(-1)
+  if (!record || record.verdictAt !== verdict.ts) {
+    const findings = parseFindings(verdict.text)
+    if (!findings.length)
+      return said(
+        `${name} listed no findings as [blocker], [major] or [minor] lines, so they cannot be checked one by one. Use conductor_review with rereview_of: ${i.review}.`,
+        true
+      )
+    // Reviewers from before it was written down: where their own branch began.
+    const cwd = getChat(r.chatId)?.cwd
+    const branch = cwd ? await gitOut(cwd, ['rev-parse', '--abbrev-ref', 'HEAD']) : null
+    const log = cwd && branch ? await gitOut(cwd, ['reflog', 'show', '--format=%H', `refs/heads/${branch}`]) : null
+    const reviewed = kvGet(REVIEWED_REV_KEY + r.chatId) || log?.split('\n').pop() || null
+    record = { verdictAt: verdict.ts, reviewed, findings, checks: [], onMain: false }
+  }
+  if (!i.findings?.length) return said(describeCheck(name, record))
+  if (!i.revision) return said('Not recorded: give `revision`, the commit you looked at.', true)
+
+  const ownCommits = new Set<string>()
+  const cwd = checker ? getChat(checker.chatId)?.cwd : null
+  if (cwd)
+    for (const l of ((await gitOut(cwd, ['reflog', 'show', '--format=%H %gs', 'HEAD'])) ?? '').split('\n'))
+      if (/^\w+ (?:commit|cherry-pick|rebase|revert)\b/.test(l)) ownCommits.add(l.split(' ')[0])
+  const out = await addChecks({
+    git,
+    main: await mainRefOf(project.path),
+    record,
+    reviewStartedAt: firstEventAt(db, r.chatId),
+    revision: i.revision,
+    by: checker ? agentRef({ ...checker, key: keyOf(checker.chatId, checker.title) }) || 'an agent' : 'the Conductor',
+    isAuthor: !!checker && checker.chatId === r.reviewOf,
+    ownCommits,
+    items: i.findings,
+    now: Date.now()
+  })
+  if (!out.ok) return said(`Nothing recorded for ${name}:\n- ${out.why.join('\n- ')}`, true)
+  // Another check may have been recorded while git was asked: keep both.
+  const all = reviewChecksOf(r.chatId)
+  const same = all.at(-1)?.verdictAt === verdict.ts ? all.pop()! : null
+  const next: ReviewCheck = same
+    ? { ...out.record, checks: [...same.checks, ...out.record.checks.slice(record.checks.length)] }
+    : out.record
+  kvSet(REVIEW_CHECK_KEY + r.chatId, JSON.stringify([...all, next]))
+  landingLooked.delete(r.chatId)
+  failedAt.delete(r.chatId)
+  changed(ws)
+  const t = checkTotals(next)
+  return said(
+    `Recorded. ${name}'s card now says "${t.resolved ? 'problems resolved' : 'problems found'}": ${checkLine(next)}.${
+      t.resolved ? '' : ` Still open:\n${describeCheck(name, { ...next, findings: next.findings.filter((f) => (next.checks.filter((c) => c.n === f.n).at(-1)?.result ?? 'open') === 'open') }).split('\n').slice(1).join('\n')}`
+    }`
+  )
+}
+
 /**
  * "#281": the review that took a failed one's place, so its card stops showing open problems. Only on
  * evidence: a re-review of the same points that began after this verdict and gave its own. That the author's work was merged or closed says nothing about a finding: the card stays as it is.
@@ -4587,7 +4754,14 @@ function sessionsOfNow(info: ConductorInfo, includeClosed: boolean): ConductorSe
     const preview = summary ? undefined : latest
     const state = stateFields(r, git.unmerged)
     const newer = state.state === 'done' ? replacedBy(r, state.stateWhy, rows) : undefined
+    // Its verdict stays "fail" in the store; a check of the findings only changes what the card says now.
+    const check =
+      !newer && state.state === 'done' && reviewOutcome(state.stateWhy) === 'fail' ? reviewCheckOf(r.chatId) : null
     if (newer) state.stateWhy = replacedWhy(newer)
+    else if (check) {
+      lookIfLanded(info.workspaceId, r.chatId, check)
+      if (checkTotals(check).resolved) state.stateWhy = RESOLVED_WHY
+    }
     return {
       chatId: r.chatId,
       title: r.title,
@@ -4642,7 +4816,11 @@ function sessionsOfNow(info: ConductorInfo, includeClosed: boolean): ConductorSe
       account: accountNameOf(r.chatId),
       ...limitStateOf(r.chatId),
       // A check of the combined result keeps its state on the reviewer's own row.
-      review: r.review ?? undefined,
+      review:
+        r.review?.state === 'needs-fixes' && reviewerResolved(r.review.reviewerChatId)
+          ? { ...r.review, resolved: true }
+          : (r.review ?? undefined),
+      reviewCheck: check ? checkLine(check) : undefined,
       sentBackTo: state.state === 'done' ? sentBackTo(r, state.stateWhy) : undefined,
       // A closed card says when the cleanup removes it, or why it was kept.
       ...cardInfo(r.chatId, r.closedAt, r.updatedAt, cwd),
@@ -5827,6 +6005,7 @@ export function registerWorkerTools(server: McpServer, ctx: { chatId: string | n
   } catch {
     return
   }
+  registerCheckReview(server, ctx.chatId)
   server.registerTool(
     AGENT_TODOS_TOOL,
     {
@@ -5916,6 +6095,19 @@ export function registerWorkerTools(server: McpServer, ctx: { chatId: string | n
           ? 'Recorded: done. End your turn now; anything you do after this is a new step.'
           : `Recorded: ${call.state.replace(/_/g, ' ')}. End your turn now.`) + noList
       )
+    }
+  )
+}
+
+/** An agent's own way to write down what it checked. */
+function registerCheckReview(server: McpServer, chatId: string): void {
+  server.registerTool(
+    'agent_check_review',
+    { description: CHECK_REVIEW_WORDS, inputSchema: CHECK_REVIEW_FIELDS },
+    async (i) => {
+      const ws = conductorOfWorker(getDb(), chatId)?.workspaceId
+      const me = ws ? listSessions(getDb(), ws, { includeClosed: true }).find((x) => x.chatId === chatId) : undefined
+      return ws && me ? checkReview(ws, i, me) : said('This chat is not an agent of a project with a Conductor.', true)
     }
   )
 }
@@ -7060,7 +7252,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         if (!s) return notFound()
         author = s.chatId
         const failed = listSessions(getDb(), ws).filter(
-          (x) => x.reviewOf === author && x.ticket != null && reviewOutcome(x.saved?.why) === 'fail'
+          (x) => x.reviewOf === author && x.ticket != null && reviewOutcome(x.saved?.why) === 'fail' && !reviewerResolved(x.chatId)
         )
         if (failed.length && rereview_of !== 0 && !failed.some((x) => x.ticket === rereview_of))
           return said(
@@ -7080,6 +7272,22 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         rereviewOf: rereview_of ?? 0
       })
       return said(r.text, !r.ok, author)
+    }
+  )
+
+  server.registerTool(
+    'conductor_check_review',
+    {
+      description: `${CHECK_REVIEW_WORDS} Give \`checked_by\` when an agent did the looking and you write down its result (its author and the maker of a fix are refused); leave it out only when you read the code yourself.`,
+      inputSchema: {
+        ...CHECK_REVIEW_FIELDS,
+        checked_by: z.number().int().optional().describe('The number of the agent that checked, when it was not you')
+      }
+    },
+    async ({ checked_by, ...i }) => {
+      const checker = checked_by == null ? null : find({ ticket: checked_by })
+      if (checker === undefined) return notFound()
+      return checkReview(ws, i, checker)
     }
   )
 

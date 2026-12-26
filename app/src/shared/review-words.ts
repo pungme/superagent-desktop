@@ -20,6 +20,14 @@ const REPLACED = /^replaced by a newer review(?: \(.+\))?$/i
 export const replacedWhy = (by: string): string => `replaced by a newer review (${by})`
 export const isReplaced = (why: string | undefined | null): boolean => REPLACED.test((why ?? '').trim())
 
+/**
+ * A failed review whose findings somebody else checked one by one and found gone (shared/review-check.ts).
+ * The verdict itself stays "fail"; the card's line says what was found and where it was fixed.
+ */
+export const RESOLVED_WHY = 'review problems resolved'
+export const isResolved = (why: string | undefined | null): boolean =>
+  (why ?? '').trim().toLowerCase() === RESOLVED_WHY
+
 const WHY: Record<ReviewOutcome, string> = {
   pass: 'review passed',
   'pass-with-notes': 'review passed with notes',
@@ -51,6 +59,7 @@ export function reviewWhy(why: string): string {
 export function reviewedLabel(why: string | undefined | null): string | null {
   // Short enough for a pill; which review it was is on the card's line and in the tooltip.
   if (isReplaced(why)) return 'Replaced by a newer review'
+  if (isResolved(why)) return 'Reviewed · problems resolved'
   const o = reviewOutcome(why)
   return o ? LABEL[o] : null
 }
