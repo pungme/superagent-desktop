@@ -120,7 +120,7 @@ test('real data: ⌘K opens a Conductor and an agent of another workspace', asyn
     await expect(page.locator('.cmdk-panel')).toHaveCount(0)
     // The Conductor view is on screen: its agents list beside Main's chat.
     await expect(
-      page.locator('.cd-tree, .cd-compact-col, [data-testid=conductor-session]').first()
+      page.locator('.cd-tree, .cd-compact-col, [data-testid=conductor-session]').filter({ visible: true }).first()
     ).toBeVisible({ timeout: 10_000 })
     await page.waitForTimeout(800)
     await shoot('2-after-conductor-of-wepush-open')

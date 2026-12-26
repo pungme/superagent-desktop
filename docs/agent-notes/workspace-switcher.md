@@ -29,5 +29,8 @@ was written: wrong for a phone showing another one (every time), and for a switc
   `{spaceId}` (answered with `spaceId`; none back = an older Mac, and the phone moves the chat). Unknown or missing: the Mac's own.
 - In the window read it with `spaceOnScreen()` BEFORE the first await: the workspace just picked (`switchSpace`), even while the
   one before is still drawn. Switch through `switchSpace`, never `cove.spacesSwitch` directly.
+  Making a workspace is a switch too: `createSpace` (state.ts) chooses its id at the click, so it is known before main answers.
+- Words typed on the start screen go to the chat made for them (`lib/send-first.ts`): its own composer when it is on screen,
+  else main (`chat:send-first`, only into a chat with nothing in it), else that chat's draft. Never a broadcast without a chatId.
 - `newChat` answers late: when another workspace is on screen by then, its list and open chat are left alone.
 - `e2e/new-chat-workspace-real.spec.ts` (COVE_PERF_DATA, NCW_SHOTS): 8 orders of New chat and switching with slowed IPC, and a phone.
