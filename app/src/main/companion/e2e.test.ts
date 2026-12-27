@@ -914,7 +914,7 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     const phone = new FakePhone(secret)
     await phone.connect()
     phone.send({ ...hello, caps: ['bulk-delete'] })
-    expect(await phone.until((f) => f.t === 'welcome')).toMatchObject({ machine: { conductor: 16 } })
+    expect(await phone.until((f) => f.t === 'welcome')).toMatchObject({ machine: { conductor: 17 } })
     const event = async (type: string): Promise<Record<string, never>> => {
       const f = await phone.until((x) => x.t === 'bulkDelete' && x.event.type === type)
       return (f as unknown as { event: Record<string, never> }).event
@@ -1501,7 +1501,9 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     for (const [id, method, params] of [
       ['k1', 'approval.enroll', { key: 'AAAA' }],
       ['k2', 'approval.secure', { id: 'gate-x', approve: true, digest: 'd', sig: 's' }],
-      ['k3', 'approval.again', { id: 'gate-x' }]
+      ['k3', 'approval.again', { id: 'gate-x' }],
+      ['k5', 'macAsk.open', { kind: 'close', workspaceId: 'w1', chatId: 'c1' }],
+      ['k6', 'macAsk.answer', { id: 'mac-x', button: 'close' }]
     ] as const) {
       sheet.send({ t: 'req', id, method, params })
       expect(await sheet.until((f) => f.t === 'res')).toMatchObject({
@@ -1516,6 +1518,51 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     expect(gone).not.toMatchObject({ error: { code: 'unavailable' } })
     sheet.ws.close()
     app.ws.close()
+  })
+
+  it('the Mac’s clean-up question is on the phones that can show it, answered once, and an older app hears nothing', async () => {
+    const { linkMacAsks, macAsksChanged } = await import('./mac-asks-live')
+    const { tellMacAsks } = await import('./index')
+    let card: import('../../shared/cleanup-agent').CleanupCard | null = null
+    const answers: unknown[] = []
+    linkMacAsks(
+      {
+        cleanupCard: () => card,
+        answerCleanup: async (a: unknown) => {
+          answers.push(a)
+          card = null
+          return { text: 'Freed 6.0 GB.' }
+        },
+        oldAgents: () => null
+      } as never,
+      tellMacAsks
+    )
+    const old = new FakePhone(secret)
+    await old.connect()
+    old.send({ t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/2.0', caps: ['bulk-delete'] })
+    await old.until((f) => f.t === 'welcome')
+    const phone = new FakePhone(secret)
+    await phone.connect()
+    phone.send({ t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/2.0', caps: ['mac-asks'] })
+    type Asks = { asks: { id: string; items: unknown[] }[] }
+    const heard = async (): Promise<Asks> => (await phone.until((f) => f.t === 'macAsks')) as unknown as Asks
+    expect((await heard()).asks).toEqual([])
+    card = { type: 'question', items: [{ id: 'cache:1', kind: 'cache', title: 'Gradle', what: 'Build files.', detail: 'old', bytes: 6e9 }] }
+    macAsksChanged('clean-up')
+    const [ask] = (await heard()).asks
+    const say = async (id: string): Promise<unknown> => {
+      phone.send({ t: 'req', id, method: 'macAsk.answer', params: { id: ask.id, button: 'go', ids: ['cache:1'] } })
+      return phone.until((f) => f.t === 'res' && f.id === id)
+    }
+    expect(await say('m1')).toMatchObject({ ok: true, result: { text: 'Freed 6.0 GB.' } })
+    expect(await say('m2')).toMatchObject({ ok: false, error: { code: 'gone' } })
+    expect(answers).toEqual([{ type: 'question', ids: ['cache:1'] }])
+    const seen: string[] = []
+    old.send({ t: 'ping' })
+    await old.until((f) => (seen.push(f.t), f.t === 'pong'))
+    expect(seen).not.toContain('macAsks')
+    old.ws.close()
+    phone.ws.close()
   })
 
   // ---- the same Wi-Fi link (direct-server.ts) ----

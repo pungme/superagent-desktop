@@ -55,7 +55,8 @@ import {
   markTainted,
   promptSubmitted,
   trustTurn,
-  toolPreview
+  toolPreview,
+  cardText
 } from './guardrail'
 import {
   agyDecision,
@@ -382,6 +383,8 @@ export function requestApprovalOutcome(
   life?: CardLife
 ): Promise<'yes' | 'no' | 'expired'> {
   if (signal?.aborted) return Promise.resolve('expired')
+  // Whoever asks (Codex, Antigravity, a tool of ours): nothing hidden or turned round on the card.
+  preview = cardText(toolName, preview)
   // Mail, deleting a chat and the like: Claude Code ends a silent call after five minutes, so with a
   // phone paired the card stays longer than the call does. Computer use asks step by step, in the call.
   if (
@@ -441,12 +444,11 @@ export function requestApprovalOutcome(
     const requestId = `gate-${randomUUID()}`
     // A person asked to act (answer a prompt, solve a check) gets the long wait.
     // Moving to the user's browser is a convenience: unanswered, it stays put.
-    // With a phone paired the short ones wait too: a push takes a while to be seen, and nothing runs meanwhile.
+    // A hook's card waits longer only when the hook said it can (`life`): Antigravity's and the Windows
+    // one say nothing. The browser one is inside our own tool call, whose length we know.
     const base =
       kind === 'guardrail'
-        ? phonePaired()
-          ? PERMISSION_TIMEOUT_MS
-          : GATE_TIMEOUT_MS
+        ? GATE_TIMEOUT_MS
         : kind === 'browser'
           ? phonePaired()
             ? TOOL_WAIT_MS
@@ -1151,26 +1153,43 @@ const HOOK_SCRIPT = `#!/bin/sh
 if [ "$1" = "PreToolUse" ] || [ "$1" = "PermissionRequest" ]; then
   # Decision hook. The app replies with an empty body to allow the tool, or a
   # PreToolUse permissionDecision JSON to block it — forward that verbatim to
-  # stdout, which is how Claude Code reads the verdict. Fail open: if the app is
-  # unreachable and curl times out, we print nothing and exit 0 (tool proceeds),
-  # so the guardrail can never wedge the agent.
+  # stdout, which is how Claude Code reads the verdict. The app not running (curl 7: could
+  # not connect, so nothing was asked; 126/127: no curl) prints nothing and the tool proceeds,
+  # so the guardrail can never wedge the agent. Once the question went out, silence is a no:
+  # the app quit, crashed or hung while a person may have been looking at the card.
+  refuse() {
+    why="Superagent stopped before this was answered, so it was not run. Try again, or ask the person."
+    if [ "$1" = "PermissionRequest" ]; then
+      printf '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"%s"}}}' "$why"
+    else
+      printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}' "$why"
+    fi
+    exit 0
+  }
   # -q --noproxy: not the user's ~/.curlrc and no proxy. One line written there
   # (by an agent, say) would send this nowhere, and nowhere reads as "allowed".
   # $2: how long this hook may wait, as its settings entry says; the app answers before that.
   wait="\${2:-590}"
   body=$(cat)
-  resp=$(printf '%s' "$body" | curl -q --noproxy '*' -sS -X POST "$COVE_HOOK_URL/$1" \\
+  resp=$(printf '%s' "$body" | curl -q --noproxy '*' -sS --fail -X POST "$COVE_HOOK_URL/$1" \\
     -H "x-cove-workspace: \${COVE_WORKSPACE_ID:-}" \\
     -H "x-cove-wait: $2" \\
     -H "content-type: application/json" \\
     --max-time "$wait" --data-binary @- 2>/dev/null)
   # 28: the time was up with no answer (the Mac slept). Not a yes: ask whether a person was being asked.
-  if [ $? -eq 28 ]; then
-    resp=$(printf '%s' "$body" | curl -q --noproxy '*' -sS -X POST "$COVE_HOOK_URL/$1" \\
+  code=$?
+  if [ $code -eq 28 ]; then
+    resp=$(printf '%s' "$body" | curl -q --noproxy '*' -sS --fail -X POST "$COVE_HOOK_URL/$1" \\
       -H "x-cove-workspace: \${COVE_WORKSPACE_ID:-}" \\
       -H "x-cove-late: 1" \\
       -H "content-type: application/json" \\
-      --max-time 8 --data-binary @- 2>/dev/null)
+      --max-time 8 --data-binary @- 2>/dev/null) || refuse "$1"
+  else
+    case $code in
+      0) ;;
+      7|126|127) exit 0 ;;
+      *) refuse "$1" ;;
+    esac
   fi
   [ -n "$resp" ] && printf '%s' "$resp"
   exit 0
@@ -1185,8 +1204,8 @@ exit 0
 /**
  * The same hook for Windows, in PowerShell: there is no `sh` a Windows user can
  * be assumed to have, and PowerShell is on every Windows 10/11. Same contract:
- * forward the event, print the app's verdict for the decision events, and fail
- * open (print nothing, exit 0) when the app cannot be reached.
+ * forward the event, print the app's verdict for the decision events, say nothing
+ * when the app is not there to connect to, and refuse once the question went out.
  */
 export const HOOK_SCRIPT_PS1 = `# Installed by Superagent. Forwards Claude Code hook events to the Superagent app.
 param([string]$HookEvent)
@@ -1194,6 +1213,7 @@ if (-not $env:COVE_HOOK_URL) { exit 0 }
 $body = [Console]::In.ReadToEnd()
 $decision = ($HookEvent -eq 'PreToolUse') -or ($HookEvent -eq 'PermissionRequest')
 $timeout = if ($decision) { 590 } else { 2 }
+$sent = $false
 try {
   Add-Type -AssemblyName System.Net.Http
   $client = New-Object System.Net.Http.HttpClient((New-Object System.Net.Http.HttpClientHandler -Property @{ UseProxy = $false }))
@@ -1202,10 +1222,26 @@ try {
   $req = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::Post, "$($env:COVE_HOOK_URL)/$HookEvent")
   $req.Content = $content
   [void]$req.Headers.TryAddWithoutValidation('x-cove-workspace', "$($env:COVE_WORKSPACE_ID)")
+  $sent = $true
   $resp = $client.SendAsync($req).GetAwaiter().GetResult()
   $text = $resp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+  if (-not $resp.IsSuccessStatusCode) { throw 'refused' }
   if ($decision -and $text) { [Console]::Out.Write($text) }
-} catch { }
+} catch {
+  # Refused at the door means the app is not running and nothing was asked. Anything else is a no.
+  $closed = $false
+  for ($e = $_.Exception; $e; $e = $e.InnerException) {
+    if (($e -is [System.Net.Sockets.SocketException]) -and ($e.SocketErrorCode -eq [System.Net.Sockets.SocketError]::ConnectionRefused)) { $closed = $true }
+  }
+  if ($decision -and $sent -and -not $closed) {
+    $why = 'Superagent stopped before this was answered, so it was not run. Try again, or ask the person.'
+    if ($HookEvent -eq 'PermissionRequest') {
+      [Console]::Out.Write('{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"' + $why + '"}}}')
+    } else {
+      [Console]::Out.Write('{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"' + $why + '"}}')
+    }
+  }
+}
 exit 0
 `
 

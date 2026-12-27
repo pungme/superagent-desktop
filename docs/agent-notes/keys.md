@@ -69,6 +69,17 @@ An agent wrote `~/.curlrc` / `~/.kube/kuberc`, and a command the person had allo
   the card outlives the call: 15 minutes, then "Expired" with Show again (24 h, only if nothing changed). A late yes is kept in memory
   for 10 minutes, once, for the very same command; the agent gets a message to call again. Hook questions wait 29 minutes
   (`hookWait`): the hook says how long IT waits and the card always ends first, because a hook that gives up reads as "allowed".
-  The script asks again (`x-cove-late`) after its own time-out, and a held command is denied.
+  The script asks again (`x-cove-late`) after its own time-out, and a held command is denied. Without a word from the hook
+  (Antigravity, Windows, an older script) the injection check keeps its 2 minutes, phone or not; a permission has 580 s.
+- **A hook that lost the app says no** (review, 2026-12-27): once the question went out, a quit, a crash, a hang or an HTTP error
+  prints a deny, in `cove-hook.sh`, the PowerShell one and Antigravity's `curl`. Only "could not connect" (curl 7: the app is not
+  running, nothing was asked) lets the tool go on; Antigravity's asking modes refuse then too. The PowerShell script has not been
+  run on a Windows machine.
+- **A yes is for the files as they were** (`main/asked-files.ts`): the mark holds what the command's named files and folders contain
+  (scripts, `-f x.yaml`, `@body.json`, a project's package.json / Makefile …) and what an email's attachments contain. Changed while
+  the card was up, or before a late yes is used: asked anew. Not followed: what a script loads in its turn (the card says so).
+- **Stop takes the questions along** (`dropSecureAsks` on `interrupted` / `stopped-idle`): the open one, an unused yes, "Show again".
+- **Nothing hidden on a card**: `visible()` (keys, logins) and `cardText()` (every other card, in `requestApprovalOutcome`) spell out
+  whatever shows nothing, looks like a space or reorders text. Codex's commands are cut at 20,000 characters, and say so.
 - `shared/fixtures/companion/secure-answer.json` holds both apps to the same bytes. Tests: `secure-answer.test.ts`,
   `companion/secure-approvals.test.ts` (replay, other phone, changed command, expired, answered at the Mac, old app), `hook-wait.test.ts`.

@@ -23,6 +23,7 @@ import { isStatusTool } from '../../shared/agent-status'
 import { draftOf, saveDraft } from '../drafts'
 import { savePhoneDiagnostic } from './phone-diagnostics'
 import { connLog } from './conn-log'
+import { handleMacAskRpc, isMacAskMethod } from './mac-asks-live'
 import { handleSecureRpc, isSecureMethod } from './secure-approvals'
 import { handleRpc, listTree, listChats } from './rpc'
 import { openPanes } from '../browser'
@@ -167,6 +168,7 @@ export class ClientConn {
   takesPrompts = false
   /** Whether its app can show and answer the delete confirmation. */
   takesBulkDelete = false
+  takesMacAsks = false
 
   send(frame: ServerFrame): void {
     if (this.closed || !this.sealer) return
@@ -491,6 +493,7 @@ export class ClientConn {
       this.chatsDelta = Array.isArray(frame.caps) && frame.caps.includes('chats-delta')
       this.takesPrompts = Array.isArray(frame.caps) && frame.caps.includes('prompts')
       this.takesBulkDelete = Array.isArray(frame.caps) && frame.caps.includes('bulk-delete')
+      this.takesMacAsks = Array.isArray(frame.caps) && frame.caps.includes('mac-asks')
       this.takesDirect = Array.isArray(frame.caps) && frame.caps.includes('direct')
       this.sendOnly = Array.isArray(frame.caps) && frame.caps.includes('send-only')
       if (frame.v !== PROTOCOL_VERSION) {
@@ -656,6 +659,21 @@ export class ClientConn {
           )
           return
         }
+        if (isMacAskMethod(frame.method)) {
+          const r =
+            this.deviceId && this.helloDone && !this.sendOnly
+              ? await handleMacAskRpc(this.deviceId, frame.method, frame.params)
+              : {
+                  ok: false as const,
+                  error: { code: 'unavailable' as const, message: 'Open Superagent to answer this.' }
+                }
+          this.send(
+            r.ok
+              ? { t: 'res', id: frame.id, ok: true, result: r.result }
+              : { t: 'res', id: frame.id, ok: false, error: r.error }
+          )
+          return
+        }
         // Keys and logins: which phone answers is this connection's, never what the frame says. The
         // share sheet's link has no business there.
         if (isSecureMethod(frame.method)) {
@@ -696,7 +714,7 @@ export function machineInfo(): WireMachine {
     // "Control this Mac" from this and from nothing else.
     ...(remoteControlOn() ? { remoteControl: true } : {}),
     // The Conductor methods this build answers (see WireMachine.conductor).
-    conductor: 16,
+    conductor: 17,
     // The prompt library's methods (see WireMachine.promptLibrary).
     promptLibrary: 1,
     // Keys and saved logins can be answered from a phone (see WireMachine.approvals).

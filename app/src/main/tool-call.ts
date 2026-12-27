@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'async_hooks'
 import { createHash } from 'crypto'
 import { setAskOutliving, TOOL_WAIT_MS } from './hooks'
+import { attachmentMarks } from './asked-files'
 import { askSecure } from './secure-ask'
 
 /**
@@ -12,6 +13,8 @@ interface Call {
   chatId: string
   name: string
   mark: string
+  /** The question is about the same thing still (an attachment can change under it). */
+  still: () => boolean
   signal: AbortSignal
   /** Its question is still up: the answer says so, whatever the tool made of having no yes. */
   waiting?: boolean
@@ -22,6 +25,11 @@ type ToolAnswer = { content?: { type: string; text?: string }[]; isError?: boole
 
 const STILL_OPEN =
   "[Superagent] This was not refused: nobody has answered yet. The question stays open on the Mac and on the person's phone for 15 minutes in all. Tell the person in one line what waits for their yes, then carry on with what does not need it, or end your turn: Superagent sends you a message when they answer. Do not ask again before that."
+
+const markOf = (name: string, args: unknown): string =>
+  `tool ${name} ${createHash('sha256')
+    .update(JSON.stringify([args ?? null, attachmentMarks(args)]))
+    .digest('hex')}`
 
 /** `h`: what the MCP server handed the handler, (args, extra) or (extra). */
 export async function inToolCall(
@@ -36,7 +44,8 @@ export async function inToolCall(
   const call: Call = {
     chatId,
     name,
-    mark: `tool ${name} ${createHash('sha256').update(JSON.stringify(args) ?? '').digest('hex')}`,
+    mark: markOf(name, args),
+    still: () => markOf(name, args) === call.mark,
     signal
   }
   const out = (await current.run(call, run)) as ToolAnswer
@@ -57,7 +66,8 @@ setAskOutliving((q) => {
       open: (signal, life) =>
         q.open(signal, life).then((o) => (o === 'yes' ? 'once' : o === 'no' ? 'deny' : 'expired')),
       about: `this: ${q.preview.split('\n')[0].slice(0, 160)}`,
-      thenCall: `Call ${call.name} again with exactly the same arguments.`
+      thenCall: `Call ${call.name} again with exactly the same arguments.`,
+      still: call.still
     },
     call.signal,
     TOOL_WAIT_MS

@@ -24,6 +24,10 @@ import {
   pokeFolderCleanup,
   startBulkDelete,
   bulkForPhone,
+  answerFirstRun,
+  deleteOneAgent,
+  oldAgentsAsk,
+  setCleanupDays,
   setBulkPhones,
   registerConductorCleanupIpc,
   startConductorCleanup,
@@ -133,7 +137,9 @@ import { registerPromptLibraryIpc } from './prompt-library'
 import { registerAutomationIpc } from './automation'
 import { registerLoginIpc, registerLoginOffer, setAgentPidsProbe } from './logins'
 import { registerKeyIpc, restoreKeyAsks, setCodexPidsProbe, setKeyMessenger } from './keys'
-import { setSecureAskMessenger } from './secure-ask'
+import { linkMacAsks } from './companion/mac-asks-live'
+import { workMark } from './work-mark'
+import { dropSecureAsks, setSecureAskMessenger } from './secure-ask'
 import { registerRemoteIpc } from './remote/remote-ipc'
 import {
   registerAgentIpc,
@@ -193,7 +199,8 @@ import {
   autoAllowState,
   setAutoAllow,
   agentsNow,
-  digest as conductorDigest
+  digest as conductorDigest,
+  closeForPhone
 } from './conductor-tools'
 import { getConductor } from './conductor-store'
 import { getDb } from './store'
@@ -205,6 +212,7 @@ import {
   registerCompanionIpc,
   companionBus,
   linkBulkDelete,
+  tellMacAsks,
   pushChats
 } from './companion'
 import { startTray, refreshTray } from './tray'
@@ -319,7 +327,7 @@ registerPromptLinks()
 import { cleanerMayRunNow, registerDiskSweepIpc } from './disk-sweep'
 import { registerDiskBiggestIpc } from './disk-biggest'
 import { localPorts } from '../shared/agent-processes'
-import { registerCleanupAgentIpc } from './cleanup-agent'
+import { answerCleanup, cleanupView, registerCleanupAgentIpc } from './cleanup-agent'
 import { CAPTURE_BACKING_CSS, wantsCaptureBacking } from '../shared/capture-backing'
 
 // Must run before `ready`: it names the About panel, the menu's first submenu and
@@ -726,6 +734,20 @@ app.whenReady().then(async () => {
   setBulkDeleteProbe((ws, filter) => startBulkDelete(ws, filter, 'agent'))
   // The same question on every phone, answered there or here (conductor-bulk-asks.ts).
   setBulkPhones(linkBulkDelete(bulkForPhone.state))
+  // The Mac's other questions: closing or deleting an agent from the phone, and the clean-up cards.
+  linkMacAsks(
+    {
+      ...closeForPhone,
+      deleteOne: deleteOneAgent,
+      workMark: (chatId) => workMark(getChat(chatId)?.cwd),
+      cleanupCard: () => cleanupView().card,
+      answerCleanup,
+      oldAgents: oldAgentsAsk,
+      answerOldAgents: answerFirstRun,
+      setDays: setCleanupDays
+    },
+    tellMacAsks
+  )
   // Main gets the Conductor's state and its memory index in front of every message.
   setTurnPrefixProbe(conductorTurnPrefix)
   // A compacted Main gets its state in full again and one quiet line (shared/conductor-slash.ts).
@@ -755,10 +777,15 @@ app.whenReady().then(async () => {
   setStoppedProbe((id) => stoppedRecently(id), stoppedAtOf)
   // A cut that takes over goes on with a new message; any other is a Stop.
   agentBus.on('interrupted', (p: { chatId?: string; takingOver?: boolean }) => {
-    if (p.chatId && !p.takingOver) untilDoneStopped(p.chatId)
+    if (p.chatId && !p.takingOver) {
+      untilDoneStopped(p.chatId)
+      // Its open questions go too: a yes later would start the agent the person stopped.
+      dropSecureAsks(p.chatId)
+    }
   })
   // Stop with no agent running, and Stop while a "stop, and do this instead" was still ending.
   agentBus.on('stopped-idle', (p: { chatId: string; heard?: { on: boolean } }) => {
+    dropSecureAsks(p.chatId)
     if (untilDoneOf(p.chatId).on) {
       untilDoneStopped(p.chatId)
       if (p.heard) p.heard.on = true

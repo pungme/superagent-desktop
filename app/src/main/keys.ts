@@ -6,6 +6,7 @@ import { loadAll } from 'js-yaml'
 import { basename, delimiter, isAbsolute, join } from 'path'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
+import { changedSince, filesNamed } from './asked-files'
 import { askSecure, dropSecureAsks, QUESTION_MS } from './secure-ask'
 import { userShellPath } from './claude-cli'
 import { hiddenForms, hideForms, secretParts } from './key-hide'
@@ -622,7 +623,13 @@ export function registerKeyTools(
       const files = found.some((c) =>
         c.argv.slice(1).some((a) => agentDirs.some((d) => a.includes(d + '/')) || namesFile(a))
       )
-      const hash = commandHash(found, uses, cwd)
+      let hash: string, named: Map<string, string>
+      try {
+        named = filesNamed(found, cwd)
+        hash = commandHash(found, uses, cwd)
+      } catch (e) {
+        return text(`Not run: ${(e as Error).message}. Name the one file the command needs.`)
+      }
       const label = found
         .map((c) => commandLine([basename(c.path), ...c.argv.slice(1)]))
         .join(' ; ')
@@ -670,8 +677,10 @@ export function registerKeyTools(
         )
       }
       // What they said yes to is what runs: a program swapped while the card was open is another program.
-      if (commandHash(found, uses, cwd) !== hash)
-        return text('Not run: the program changed while the question was open. Call again.')
+      if (!same())
+        return text(
+          'Not run: the program changed while the question was open, or a file the command names or the key did. Call again.'
+        )
       if (extra.signal.aborted) return text('Not run: the call was cancelled.')
       const values = ids.map((id, i) => {
         const r = vault().find(ctx.workspaceId, uses[i].key)
@@ -686,6 +695,12 @@ export function registerKeyTools(
         if (left < 500 || extra.signal.aborted) {
           out.push('(not run: the time was up)')
           continue
+        }
+        // A step before this one had time to run: what the person saw named is still what is there.
+        const other = out.length > 1 ? changedSince(named) : null
+        if (other) {
+          out.push(`(not run: ${visible(other)} changed since the person said yes)`)
+          break
         }
         const r = await runWithKeys({
           path: c.path,

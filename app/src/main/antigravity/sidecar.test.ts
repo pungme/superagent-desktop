@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { execFileSync } from 'child_process'
+import { exec, execFileSync } from 'child_process'
+import { createServer } from 'http'
 import { existsSync, mkdtempSync, readFileSync, statSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -108,5 +109,19 @@ describe('the hook command', () => {
 
   it('gets out of the way on full access, where there is nothing to gate', () => {
     expect(unreachable('bypassPermissions')).toEqual({ decision: 'allow' })
+  })
+  // Review 2026-12-27: with a card up after a web page, an app that quit read as "allow" here.
+  it('refuses in every mode when Superagent went away after it was asked', async () => {
+    const server = createServer((req) => req.socket.destroy())
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+    const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/hook/s`
+    for (const mode of ['ask', 'bypassPermissions'] as const) {
+      const out = await new Promise<string>((done) => {
+        const p = exec(hookCommand(url, 'w1', mode), (_e, stdout) => done(stdout))
+        p.stdin?.end('{}')
+      })
+      expect(JSON.parse(out)).toMatchObject({ decision: 'deny' })
+    }
+    server.close()
   })
 })

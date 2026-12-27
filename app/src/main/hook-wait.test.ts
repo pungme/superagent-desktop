@@ -94,7 +94,8 @@ describe('a phone’s answer', () => {
 describe.skipIf(process.platform === 'win32')('the installed hook script', () => {
   let dir: string, url: string, server: Server
   let seen: { wait?: string; late?: string; body: string }[] = []
-  let first: 'answer' | 'hang' = 'answer'
+  let first: 'answer' | 'hang' | 'quit' | 'empty' | 'error' = 'answer'
+  let late: 'answer' | 'hang' | 'quit' = 'answer'
   const DENY = '{"deny":true}'
   beforeAll(async () => {
     dir = mkdtempSync(join(tmpdir(), 'sa-hook-'))
@@ -102,9 +103,13 @@ describe.skipIf(process.platform === 'win32')('the installed hook script', () =>
     server = createServer((req, res) => {
       let body = ''
       req.on('data', (d) => (body += d)).on('end', () => {
-        const late = req.headers['x-cove-late'] as string | undefined
-        seen.push({ wait: req.headers['x-cove-wait'] as string, late, body })
-        if (late || first === 'answer') res.end(DENY)
+        const isLate = req.headers['x-cove-late'] as string | undefined
+        seen.push({ wait: req.headers['x-cove-wait'] as string, late: isLate, body })
+        const how = isLate ? late : first
+        if (how === 'answer') res.end(DENY)
+        else if (how === 'empty') res.end('')
+        else if (how === 'error') res.writeHead(500).end()
+        else if (how === 'quit') req.socket.destroy()
       })
     })
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
@@ -115,9 +120,9 @@ describe.skipIf(process.platform === 'win32')('the installed hook script', () =>
     server.close()
     rmSync(dir, { recursive: true })
   })
-  const run = (args: string[]): Promise<string> =>
+  const run = (args: string[], to = url): Promise<string> =>
     new Promise((done) => {
-      const p = spawn('sh', [join(dir, 'hook.sh'), ...args], { env: { PATH: process.env.PATH, COVE_HOOK_URL: url } })
+      const p = spawn('sh', [join(dir, 'hook.sh'), ...args], { env: { PATH: process.env.PATH, COVE_HOOK_URL: to } })
       let out = ''
       p.stdout.on('data', (d) => (out += d))
       p.on('close', () => done(out))
@@ -136,5 +141,62 @@ describe.skipIf(process.platform === 'win32')('the installed hook script', () =>
     expect(await run(['PreToolUse', '1'])).toBe(DENY)
     expect(seen.map((s) => s.late)).toEqual([undefined, '1'])
     expect(seen[1].body).toBe('{"tool_use_id":"t1"}')
+  })
+  // Review 2026-12-27: the hook ended quietly here, and quietly reads as "allowed".
+  const refusedPre = (out: string): void =>
+    expect(JSON.parse(out).hookSpecificOutput).toMatchObject({ hookEventName: 'PreToolUse', permissionDecision: 'deny' })
+  it('the app quits or breaks while the card waits: a no, for both questions', async () => {
+    for (const how of ['quit', 'error'] as const) {
+      first = how
+      refusedPre(await run(['PreToolUse', '1790']))
+      expect(JSON.parse(await run(['PermissionRequest', '1790'])).hookSpecificOutput).toMatchObject({
+        hookEventName: 'PermissionRequest',
+        decision: { behavior: 'deny' }
+      })
+    }
+  })
+  it('out of time, and the question about it fails too: a no', async () => {
+    first = 'hang'
+    late = 'quit'
+    refusedPre(await run(['PreToolUse', '1']))
+    late = 'hang'
+    refusedPre(await run(['PreToolUse', '1']))
+    late = 'answer'
+  }, 20_000)
+  it('an empty answer is still a yes, and an app that is not running still stops nobody', async () => {
+    first = 'empty'
+    expect(await run(['PreToolUse', '1790'])).toBe('')
+    expect(await run(['PreToolUse', '1790'], 'http://127.0.0.1:1')).toBe('')
+  })
+})
+
+describe('the Windows script', () => {
+  // No PowerShell here to run it: only that the rule is in it.
+  const ps = hookScriptFor('win32').body
+  it('refuses on anything but "not running" once the question went out', () => {
+    expect(ps.indexOf('$sent = $true')).toBeLessThan(ps.indexOf('SendAsync'))
+    expect(ps).toContain('ConnectionRefused')
+    expect(ps).toContain('$decision -and $sent -and -not $closed')
+  })
+})
+
+describe('the injection check without a word from its hook (Antigravity, Windows)', () => {
+  it('ends after two minutes with a phone paired too, long before the hook gives up', async () => {
+    vi.useFakeTimers()
+    try {
+      setPhonePairedProbe(() => true)
+      let ends = 0
+      hookBus.on('approval', (c: { expiresAt: number }) => (ends = c.expiresAt))
+      const a = requestApproval('w', 's9', 'Bash', 'rm -rf x')
+      expect(ends - Date.now()).toBe(120_000)
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(await a).toBe(false)
+      const b = requestApproval('w', 's9', 'Bash', 'rm -rf x', 'guardrail', undefined, false, hookWait(String(HOOK_WAIT_S), true))
+      expect(ends - Date.now()).toBe(29 * 60_000)
+      resolveGate(h.cards.at(-1)!.requestId, false, false, 'desktop')
+      expect(await b).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

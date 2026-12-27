@@ -1,3 +1,5 @@
+import { openMacAsks } from './mac-asks-live'
+import type { WireMacAsk } from '../../shared/mac-asks'
 import { Notification, ipcMain, powerMonitor, powerSaveBlocker, shell } from 'electron'
 import { onPhoneAllowedMac, setPhonePairedProbe } from '../hooks'
 import { RelayClient } from './relay-client'
@@ -267,6 +269,7 @@ export function startCompanion(): void {
         (c) => {
           notePhone(c)
           if (c.takesBulkDelete && bulkState) c.send({ t: 'bulkDelete', event: bulkState() })
+          if (c.takesMacAsks) c.send({ t: 'macAsks', asks: openMacAsks() })
           updateKeepAwake()
           broadcastState()
         },
@@ -315,6 +318,7 @@ export function startCompanion(): void {
         (c) => {
           notePhone(c)
           if (c.takesBulkDelete && bulkState) c.send({ t: 'bulkDelete', event: bulkState() })
+          if (c.takesMacAsks) c.send({ t: 'macAsks', asks: openMacAsks() })
           updateKeepAwake()
           broadcastState()
         },
@@ -711,6 +715,11 @@ export function pushOpenFile(workspaceId: string, path: string, chatId: string |
   for (const c of conns.values()) {
     if (c.authenticated) c.send({ t: 'openFile', workspaceId, path, chatId })
   }
+}
+
+/** The Mac's clean-up questions to every phone that can show them (mac-asks.ts). */
+export function tellMacAsks(asks: WireMacAsk[]): void {
+  for (const c of conns.values()) if (c.authenticated && c.takesMacAsks) c.send({ t: 'macAsks', asks })
 }
 
 let bulkState: (() => WireBulkEvent) | null = null

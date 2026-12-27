@@ -10,6 +10,7 @@
  * payloads), so this module must stay free of Electron and Node imports.
  */
 
+import type { WireMacAsk } from './mac-asks'
 import type { BulkSettled } from './conductor-bulk-delete'
 import type { TriageItem } from './conductor-triage'
 
@@ -500,6 +501,10 @@ export interface WireMachine {
    * (2026-12-26, main/companion/chat-delete.ts): a chat with changes that were not kept is deleted
    * only with 'keep' or 'throw'. Without `changes` (an older phone) it is refused in words. A Mac
    * below 16 ignores `changes` and deletes: the phone must warn before it sends anything.
+   * 17 = the Mac's other questions on the phone (2026-12-27, main/companion/mac-asks.ts): the `macAsks`
+   * frame (hello cap 'mac-asks', all that are open), `macAsk.open {kind: 'close' | 'delete', workspaceId,
+   * chatId}` answering `{ask?, text?}` (neither: done), `macAsk.answer {id, button, ids?}` the same.
+   * `conductor.session` with 'close' stays as it was: an agent that holds work is refused.
    */
   conductor?: number
 }
@@ -648,6 +653,8 @@ export type ServerFrame =
   | { t: 'screen'; frame: WireScreenFrame }
   /** A delete of agents that waits for the person, for phones whose hello said 'bulk-delete'. */
   | { t: 'bulkDelete'; event: WireBulkEvent }
+  /** The clean-up questions open on the Mac, all of them, for phones whose hello said 'mac-asks'. */
+  | { t: 'macAsks'; asks: WireMacAsk[] }
   | { t: 'res'; id: string; ok: true; result?: unknown }
   | { t: 'res'; id: string; ok: false; error: { code: RpcErrorCode; message: string } }
   | { t: 'pong' }
@@ -768,6 +775,8 @@ export type RpcMethod =
   | 'approval.answer'
   | 'approval.enroll'
   | 'approval.secure'
+  | 'macAsk.open'
+  | 'macAsk.answer'
   | 'approval.again'
   | 'routines.list'
   | 'routines.runNow'

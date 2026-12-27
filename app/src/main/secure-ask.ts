@@ -130,13 +130,14 @@ export function askAgain(requestId: string, canSign: boolean): 'open' | 'gone' {
   return 'open'
 }
 
-/** The conversation is gone: its questions, its unused yes and what could come back go too. */
+/** The conversation is gone, or the person stopped its agent: its questions, its unused yes and what could come back go too. */
 export function dropSecureAsks(chatOrWorkspace: string): void {
   const of = (q: Question): boolean =>
     q.chatId === chatOrWorkspace || q.workspaceId === chatOrWorkspace
   for (const o of [...open.values()]) {
     if (!of(o.q)) continue
     grants.delete(keyOf(o.q))
+    open.delete(keyOf(o.q))
     o.ctl.abort()
   }
   for (const k of [...grants.keys()]) if (k.startsWith(`${chatOrWorkspace}\n`)) grants.delete(k)

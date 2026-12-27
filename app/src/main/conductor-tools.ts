@@ -1,3 +1,4 @@
+import { workMark } from './work-mark'
 import { pendingFromEvents } from './pending-person-messages'
 import { apiReachable } from './net-probe'
 import { defaultBranch, failedLog, forgetPr, ghReady, prFacts, registerFixerFromBrief } from './pr-autofix'
@@ -8703,6 +8704,34 @@ export function conductorEnableFor(workspaceId: string, adopt: string[]): Conduc
   return stateOf(workspaceId)
 }
 
+/** The same close as the Mac's card, for a phone that shows the Mac's own question (companion/mac-asks-live.ts). */
+export const closeForPhone = {
+  isAgent: (workspaceId: string, chatId: string): boolean =>
+    conductorOfWorker(getDb(), chatId)?.workspaceId === workspaceId,
+  held: async (
+    _workspaceId: string,
+    chatId: string
+  ): Promise<{ mark: string; words: ReturnType<typeof closeAnywayConfirm> } | null> => {
+    const held = await heldWork(chatId)
+    if (!held) return null
+    return {
+      mark: `${held.kind} ${held.reason} ${await workMark(getChat(chatId)?.cwd)}`,
+      words: closeAnywayConfirm(nameOfChat(chatId), held.kind, held.reason)
+    }
+  },
+  keepOpen: async (workspaceId: string, chatId: string): Promise<void> => {
+    const held = await heldWork(chatId)
+    if (held) markNotFinished(chatId, held.words)
+    changed(workspaceId)
+  },
+  close: (workspaceId: string, chatId: string): void => {
+    closeSession(getDb(), chatId)
+    void shutDownSimulatorsOf(chatId).catch(() => undefined)
+    forgetHeld(chatId)
+    changed(workspaceId)
+  }
+}
+
 /** Close, reopen, connect or disconnect a session, from the phone. */
 export async function conductorSessionAction(
   workspaceId: string,
@@ -8717,7 +8746,7 @@ export async function conductorSessionAction(
   } else {
     if (!conductorOfWorker(db, chatId)) return false
     if (action === 'close') {
-      // The phone cannot show the confirm: an agent that holds work stays open until it is closed on the Mac.
+      // An older app cannot show the confirm (newer ones: closeForPhone): an agent that holds work stays open.
       const held = await heldWork(chatId)
       if (held) {
         markNotFinished(chatId, held.words)

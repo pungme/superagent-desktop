@@ -18,6 +18,7 @@
  */
 
 import { isUntilDoneMessage } from '../shared/keep-until-done'
+import { visible } from '../shared/keys'
 import { UPLOAD_TOOL, uploadPreview } from './upload-approval'
 
 // MCP tools whose result is untrusted web or email text. Reading one taints the turn.
@@ -111,8 +112,29 @@ const cut = (t: string, max: number): string =>
     ? `${t.slice(0, max)}\n… ${t.length - max} more characters are not shown here.`
     : t
 
+const MAIL = /__mail_/
+
+/**
+ * A card's text with nothing hidden or turned round in it (security review, 2026-12-27: a right-to-left
+ * mark made a command read as another one). Lines and tabs stay. An email keeps what emoji are made of.
+ */
+export function cardText(toolName: string, text: string): string {
+  const mail = MAIL.test(toolName)
+  return (mail ? text.replace(/\r\n/g, '\n') : text)
+    .split(
+      mail
+        ? /([\n\t\u00a0]|(?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}0-9#*])\ufe0f|(?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}\ufe0f])\u200d(?=\p{Extended_Pictographic}))/u
+        : /([\n\t])/
+    )
+    .map((part, i) => (i % 2 ? part : visible(part)))
+    .join('')
+}
+
 /** A short, human-readable preview of what the gated tool would do. */
-export function toolPreview(toolName: string, input: unknown): string {
+export const toolPreview = (toolName: string, input: unknown): string =>
+  cardText(toolName, previewOf(toolName, input))
+
+function previewOf(toolName: string, input: unknown): string {
   const o = (input ?? {}) as Record<string, unknown>
   const s = (v: unknown): string => (typeof v === 'string' ? v : '')
   // The whole script (up to 20,000 characters): the approval shows a plain line from its first real
