@@ -127,3 +127,16 @@ works in a folder is `companion/chat-folders.ts`: real paths (links, capitals), 
 then `rescueSuperagent`. The splits (`cove.splits`) are written by the window and by main: `isSharedKey` makes the saved
 value win when a window starts, and `shared/split-merge.ts` joins a change made on both sides.
 Tests: `companion/chat-changes-review.test.ts` (the review's cases A to M), `shared/split-merge.test.ts`.
+
+**Which branch may be moved** (2026-12-27, re-review: a copy whose agent had run `git checkout main` had `main` rewound).
+`createWorktree` notes the branch a copy was made with and the commit it started at (`superagent-branch` in the
+worktree's gitdir, `main/copy-branch.ts`; null when the branch was there before); the app's renames go along, and a
+`git branch -m` is followed in git's log. Keep and Throw away ask `notItsBranch` for every part before anything else;
+a copy without the note passes only when git's log says branch and copy were made together. Unsure = refused.
+Nothing lands while the project folder is half way through a merge, or on a base that another folder has checked out
+(`cannotLand`: moving that ref makes the other folder undo the work). A copy another chat is in too is refused, idle or
+not. In a folder of repos `companion/loose-work.ts` reads what lies beside the repos file by file: a repository in it, at
+any depth, stops Throw away. `ignoredOf` and `saveSuperagents` (close-guard-core.ts) go into submodules.
+The phone's Keep and Merge put `.superagent/` in the project's `info/exclude` first (`keepOutOfCommit`); the Mac's own Keep
+(`mergeWorktree`, `git add -A`) does not yet, and still commits one git does not ignore.
+Tests: `companion/chat-changes-rereview.test.ts` (cases N to T2).

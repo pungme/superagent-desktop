@@ -113,7 +113,7 @@ const savedIn = (p: string): string[] => {
 const sha = (p: string, ref: string): string => git(p, 'rev-parse', ref)
 const gitDir = (wt: string): string => git(wt, 'rev-parse', '--absolute-git-dir')
 /** A copy from before the app noted which branch it was made with. */
-const forget = (wt: string): void => rmSync(join(gitDir(wt), 'superagent-branch'))
+const forget = (wt: string): void => rmSync(join(gitDir(wt), 'superagent-branch'), { force: true })
 /** Everything a refusal must leave as it was. */
 const state = (p: string, wt: string): string =>
   [
