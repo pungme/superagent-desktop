@@ -117,3 +117,20 @@ files. A submodule is fine while its edits, commits and branches are on its remo
 Both are in `mergeWorktree`, so the window's Keep and the Conductor's merge have them too (`late`: it landed, more came).
 Tests: `chat-stop.test.ts`, `companion/chat-delete.test.ts` (real repos), `companion/e2e.test.ts`, iOS `ChatDeleteTests`, `ChatDeleteUITests`.
 Not covered: `app_delete_chat` (its approval says the changes go), and the window itself, which still uses `copyStatus`.
+
+## This Mac's settings from the phone (2026-12-27, "i should be able to do everzthing from ipad or ios man")
+
+`mac.*` (`MacSettingsMethod` in shared/companion-protocol.ts; `companion/mac-settings-rpc.ts` loads
+`companion/mac-settings.ts`): notifications, calendar, routines, account order, lid and battery, busy-Mac limits, a waiting
+update, statistics, skills, connections (status only: no address, token or error text). Shown by the phone at
+`machine.packages.macSettings` >= 1.
+
+- The two notification switches live in kv `notify.done` / `notify.needsYou` (`main/notify-prefs.ts`), not in the window's
+  localStorage any more. A change from the phone sends `mac-settings:changed`; Settings re-reads.
+- The phone never makes the Mac open a password dialog: turning the lid setting on without its sudoers rule is refused
+  with `LID_AT_THE_MAC`. Turning it off removes that rule, so the phone warns first.
+- An add carries the phone's `key` (a repeat adds nothing twice); an edit carries `base` (updatedAt) and is refused
+  `gone` when the Mac's copy changed since.
+- Stand-ins for a test run (COVE_USER_DATA only): `COVE_E2E_LID=1`, `COVE_E2E_FAKE_UPDATE=<version>` (installing only
+  writes `fake-install.txt` in the data folder).
+- Tests: `companion/mac-settings-rpc.test.ts`; iOS `MacSettingsTests`, and `MacSettingsWalkUITests` (opt-in, against a paired test Mac).

@@ -587,6 +587,9 @@ export interface CoveApi {
   onDeskMenuAction: (cb: (p: { action: string; paths: string[] }) => void) => () => void
   /** Which agent events raise a native banner. */
   setNotifyPrefs: (prefs: { done?: boolean; needsYou?: boolean }) => void
+  notifyPrefs: () => Promise<{ done: boolean; needsYou: boolean }>
+  /** Notifications, power or the busy-Mac limits were changed from the phone: read them again. */
+  onMacSettingsChanged: (cb: () => void) => () => void
   /** Copy dropped files/folders into a project directory; returns created paths. */
   filesImport: (destDir: string, sources: string[]) => Promise<string[]>
   /** Tail of the latest assistant reply, for the done-notification body. */
@@ -2535,6 +2538,8 @@ const cove: CoveApi = {
   onDeskMenuAction: (cb) =>
     subscribe('desk:menu-action', (p) => cb(p as { action: string; paths: string[] })),
   setNotifyPrefs: (prefs) => ipcRenderer.send('notify:prefs', prefs),
+  notifyPrefs: () => ipcRenderer.invoke('notify:get'),
+  onMacSettingsChanged: (cb) => subscribe('mac-settings:changed', () => cb()),
   filesImport: (destDir, sources) => ipcRenderer.invoke('files:import', destDir, sources),
   eventsRecord: (kind, workspaceId, n) => ipcRenderer.send('events:record', kind, workspaceId, n),
   kvAll: () => ipcRenderer.invoke('kv:all'),

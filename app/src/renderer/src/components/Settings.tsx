@@ -2053,9 +2053,13 @@ export function Settings({
   const [hasLid, setHasLid] = useState(true)
   const [batteryFloor, setBatteryFloorState] = useState(20)
   useEffect(() => {
-    void window.cove.lidAwake?.().then((on) => setLidAwakeState(!!on))
+    const load = (): void => {
+      void window.cove.lidAwake?.().then((on) => setLidAwakeState(!!on))
+      void window.cove.batteryFloor?.().then((f) => setBatteryFloorState(f))
+    }
+    load()
     void window.cove.hasLid?.().then((yes) => setHasLid(yes !== false))
-    void window.cove.batteryFloor?.().then((f) => setBatteryFloorState(f))
+    return window.cove.onMacSettingsChanged?.(load)
   }, [])
   const toggleLidAwake = async (on: boolean): Promise<void> => {
     setLidAwakeError('')
@@ -2175,7 +2179,10 @@ export function Settings({
   useEffect(() => {
     if (section !== 'advanced') return
     let alive = true
-    void window.cove.governorSettings?.().then((g) => alive && setGov(g))
+    const limits = (): void =>
+      void window.cove.governorSettings?.().then((g) => alive && setGov(g))
+    limits()
+    const off = window.cove.onMacSettingsChanged?.(limits)
     void window.cove.governorLoad?.().then((m) => alive && setCores(m.cores))
     const cpu = (): void => {
       void window.cove.perfUsage?.().then((u) => alive && setUsage({ cpu: u.cpu }))
@@ -2185,6 +2192,7 @@ export function Settings({
     return () => {
       alive = false
       stop()
+      off?.()
     }
   }, [section])
   /** Measured on entering Advanced, not on every render — du walks gigabytes. */
@@ -2265,17 +2273,22 @@ export function Settings({
     }
   }
   const [devMode, setDevMode] = useState(localStorage.getItem('cove.devMode') === '1')
-  const [notifyDone, setNotifyDone] = useState(localStorage.getItem('cove.notifyDone') !== '0')
-  const [notifyNeedsYou, setNotifyNeedsYou] = useState(
-    localStorage.getItem('cove.notifyNeedsYou') !== '0'
-  )
+  const [notifyDone, setNotifyDone] = useState(true)
+  const [notifyNeedsYou, setNotifyNeedsYou] = useState(true)
+  useEffect(() => {
+    const load = (): void =>
+      void window.cove.notifyPrefs?.().then((p) => {
+        setNotifyDone(p.done)
+        setNotifyNeedsYou(p.needsYou)
+      })
+    load()
+    return window.cove.onMacSettingsChanged?.(load)
+  }, [])
   const toggleNotifyDone = (v: boolean): void => {
-    localStorage.setItem('cove.notifyDone', v ? '1' : '0')
     setNotifyDone(v)
     window.cove.setNotifyPrefs({ done: v })
   }
   const toggleNotifyNeedsYou = (v: boolean): void => {
-    localStorage.setItem('cove.notifyNeedsYou', v ? '1' : '0')
     setNotifyNeedsYou(v)
     window.cove.setNotifyPrefs({ needsYou: v })
   }

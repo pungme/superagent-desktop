@@ -1028,6 +1028,11 @@ export function priorityList(): Account[] {
   return rankAccounts(per, load().priority)
 }
 
+/** The person made that order themselves; false: each agent's accounts in turn. */
+export function usesOwnPriority(): boolean {
+  return !!load().priority?.length
+}
+
 /**
  * Put every account in one order across agents. Each agent's own order (and the
  * account its new chats start on) follows it. An empty list goes back to "each
@@ -2543,7 +2548,7 @@ export function registerAccountsIpc(): void {
     reorderAccounts(provider, ids)
   )
   ipcMain.handle('accounts:priority', () => ({
-    custom: !!load().priority?.length,
+    custom: usesOwnPriority(),
     list: priorityList()
   }))
   ipcMain.handle('accounts:set-priority', (_e, ids: string[]) =>
