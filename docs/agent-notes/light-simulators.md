@@ -11,7 +11,8 @@
   the Mac restarts, so it is written before each boot, through `onStarting` in `sim-gate.ts`: `starting()` for the app's
   own boots, `aboutToStart()` for an agent's `simctl boot`. Entries that are not ours are never changed (iOS writes
   `false` ones itself); ours are in kv `sim.light.mine`. Switch: Settings → Advanced → Keep simulators light (`sim.light`),
-  counts from the next boot. By hand: `xcrun simctl spawn <UDID> launchctl enable user/foreground/com.apple.PosterBoard`.
+  counts from the next boot. By hand (not tried here): `xcrun simctl spawn
+  <UDID> launchctl disable|enable user/foreground/com.apple.PosterBoard`, then restart the device.
 - **Only add a service no app under test can call.** Others (chronod = widgets, apsd = push, Siri, Health, Photos…)
   would save more and break what people test. Some wedge the device: nanoregistryd, sleepd, donotdisturbd, routined
   and others (list in MobAI-App/simslim `profiles_test.go`).
@@ -21,6 +22,8 @@
 - **Fewer boots** (`sim-warm.ts`): two finished agents' devices may stay on (ten minutes each), the second only with
   16 GB free. On 2026-12-27 17 of 33 shutdowns were "another one was left on after it", 8 of them wanted again within
   ten minutes.
+- **Tried, no help:** Reduce Motion (341 CPU-seconds in 170 s against 355 in 200 s stock on the iPhone 17, single runs).
+  The gallery off: 228 by hand, 277 with the real code (38 of them another agent's app launches; no poster process ran). With 38 more services off: 171, not built in (they include things apps use).
 - **Not worth changing:** a card's picture is 0.12 s of CPU every 3 s (4 % of a core), only for a card on screen.
 - Measure with `.superagent/sim-cpu/sample.py <UDID> <label> <seconds>` (`ps` once a second, per program). Use at least
   230 s, or the late burst is missed. Name the UDID in the shell command itself, so the simulator guard sees it.
