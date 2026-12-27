@@ -1402,6 +1402,7 @@ const RECEIPTS: Record<string, { mark: string; word: string; kind: string }> = {
   conductor_tidy: { mark: '✕', word: 'Tidied', kind: 'closed' },
   conductor_adopt_session: { mark: '↪', word: 'Connected', kind: 'sent' },
   conductor_rename_session: { mark: '✎', word: 'Renamed', kind: 'renamed' },
+  conductor_update_session: { mark: '✎', word: 'Updated', kind: 'updated' },
   conductor_reopen_session: { mark: '↺', word: 'Reopened', kind: 'new' }
 }
 
@@ -1619,6 +1620,7 @@ const NOT_DONE: Record<string, string> = {
   conductor_close_session: 'Not closed',
   conductor_adopt_session: 'Not connected',
   conductor_rename_session: 'Not renamed',
+  conductor_update_session: 'Not changed',
   conductor_reopen_session: 'Not reopened'
 }
 

@@ -37,6 +37,29 @@ export function setFavorite(db: Db, chatId: string, on: boolean, now = Date.now(
     ).run(FAV_NONE, chatId)
 }
 
+/** All that is kept about it: none / by hand / by itself, since when, and taken out by hand. */
+export interface FavoriteRow {
+  favorite: number
+  favoriteAt: number | null
+  favoriteOff: number
+}
+export function favoriteRow(db: Db, chatId: string): FavoriteRow | null {
+  return (
+    (db.prepare('SELECT favorite, favoriteAt, favoriteOff FROM chats WHERE id = ?').get(chatId) as
+      FavoriteRow | undefined) ?? null
+  )
+}
+
+/** Exactly as it was: one the sweep added stays the sweep's, and may go or come back by itself as before. */
+export function restoreFavorite(db: Db, chatId: string, was: FavoriteRow): void {
+  db.prepare('UPDATE chats SET favorite = ?, favoriteAt = ?, favoriteOff = ? WHERE id = ?').run(
+    was.favorite,
+    was.favoriteAt,
+    was.favoriteOff,
+    chatId
+  )
+}
+
 export function isFavorite(db: Db, chatId: string): boolean {
   const row = db.prepare('SELECT favorite FROM chats WHERE id = ?').get(chatId) as
     { favorite: number } | undefined
