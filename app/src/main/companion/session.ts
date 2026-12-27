@@ -24,7 +24,7 @@ import { isStatusTool } from '../../shared/agent-status'
 import { draftOf, saveDraft } from '../drafts'
 import { savePhoneDiagnostic } from './phone-diagnostics'
 import { connLog } from './conn-log'
-import { handleRpc, listTree, listChats } from './rpc'
+import { handleRpc, listTree, listChats, listSplits } from './rpc'
 import { openPanes } from '../browser'
 import { wireBrowser, notePhoneSeen } from './index'
 import { noteBattery, readWireBattery } from './battery'
@@ -204,11 +204,23 @@ export class ClientConn {
           }
         }
     }
-    if (frame.t === 'welcome') this.chatsBase = baseOf(frame.chats, stringifyForPhone)
+    if (frame.t === 'welcome') {
+      this.chatsBase = baseOf(frame.chats, stringifyForPhone)
+      this.splitsTold = JSON.stringify(listSplits())
+    }
     // The whole chat list is the biggest frame we send and goes out on every agent state change;
     // send only what changed, or nothing when it is the list this phone already holds.
     if (frame.t === 'chats') {
-      const { plan, next } = planChats(this.chatsBase, frame.chats, stringifyForPhone, this.chatsDelta)
+      // The phone asks for the splits after a chat list, so a changed split must not be skipped.
+      const splits = JSON.stringify(listSplits())
+      const { plan, next } = planChats(
+        this.chatsBase,
+        frame.chats,
+        stringifyForPhone,
+        this.chatsDelta,
+        splits !== this.splitsTold
+      )
+      this.splitsTold = splits
       this.chatsBase = next
       if (plan.kind === 'skip') return
       if (plan.kind === 'delta') frame = { t: 'chatsDelta', chats: plan.changed }
@@ -226,6 +238,8 @@ export class ClientConn {
 
   /** The chat list this phone holds, to send the next one as what changed. */
   private chatsBase: ChatsBase | null = null
+  /** The splits as they were when this phone was last told to ask for them. */
+  private splitsTold = '[]'
   /** The phone said it understands `chatsDelta`. */
   private chatsDelta = false
   /** What this phone's link cost the relay since the last log line, by frame kind. */
