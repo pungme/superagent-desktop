@@ -153,7 +153,14 @@ for (const part of ['conductor', 'chats'] as const)
       const main = page.locator('.easy-chat:visible').first()
       await expect(main.locator('textarea.easy-input')).toBeVisible({ timeout: 30_000 })
       await page.waitForTimeout(1500)
+      // The copy comes with whatever the person had open: a page beside Main leaves it 440px, folded.
+      const openTab = page.locator('[aria-label="Browser"].toolbar-btn.on:visible')
+      if (await openTab.count()) {
+        await openTab.first().click()
+        await page.waitForTimeout(1000)
+      }
       await shoot('conductor-wide', main)
+      await page.screenshot({ path: join(OUT!, `${tag}-conductor-window.png`) })
       if (BEFORE) {
         await size(1200, 800)
         await main.locator('.easy-input-agent').click()
@@ -346,10 +353,17 @@ for (const part of ['conductor', 'chats'] as const)
       )
       await page.keyboard.press('Escape')
       await expect(button).toHaveAttribute('aria-label', /Until done/)
+      // How wide Main is at a window width depends on the data (its agents' column, a pane), and under
+      // 928px of chat the row folds into the logo. The narrowest window that still shows the row is
+      // where room is short, so it is looked for, never assumed.
+      const unfolded: number[] = []
       for (const w of [2200, 1800, 1700, 1650, 1600]) {
         await size(w, 1000)
         await checkRow(main, `conductor ${w}, four on`)
+        if (await button.isVisible()) unfolded.push(w)
       }
+      expect(unfolded.length, 'a window width at which Main shows its row').toBeGreaterThan(0)
+      const tight = Math.min(...unfolded)
 
       // All five changed: what does not fit is counted, never cut or wrapped.
       await size(2200, 1000)
@@ -358,8 +372,9 @@ for (const part of ['conductor', 'chats'] as const)
       await button.click()
       await expect(panel).toHaveCount(0)
       await expect(button).toHaveAttribute('aria-label', /Auto routing, \w+/)
-      await size(1600, 1000)
-      await checkRow(main, 'conductor 1600, five on')
+      await size(tight, 1000)
+      await expect(button).toBeVisible()
+      await checkRow(main, `conductor ${tight}, five on`)
       await shoot('conductor-five', main)
       // Something else lands in the row (worktrees, a dev server): the end gives way to "+N".
       await main.locator('.easy-controls').evaluate((row) => {
@@ -369,7 +384,9 @@ for (const part of ['conductor', 'chats'] as const)
         row.append(d)
       })
       await expect(button).toContainText(/\+[1-4]/)
-      await checkRow(main, 'conductor 1600, five on, less room')
+      await expect(button).toBeVisible()
+      await checkRow(main, `conductor ${tight}, five on, less room`)
+      await shoot('conductor-five-less-room', main)
       await main.locator('#row-filler').evaluate((d) => d.remove())
       await expect(button).not.toContainText('+')
 

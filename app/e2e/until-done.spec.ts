@@ -19,6 +19,15 @@ if (args.includes('text')) { console.log('Header'); process.exit(0) }
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n')
 out({ type: 'system', subtype: 'init', session_id: 's-w', model: 'claude-opus-5-5', tools: [] })
 let buf = '', job = '', n = 0
+// Asks Superagent for a permission mid-turn, as Claude Code does, and waits for the verdict.
+const permission = async () => {
+  const res = await fetch(fs.readFileSync(process.env.MCP_URL_FILE, 'utf8') + '?' + fs.readFileSync(process.env.FAKE_LOG + '.chat', 'utf8'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'permission_prompt', arguments: { tool_name: 'Bash', input: { command: 'git push origin main' } } } })
+  })
+  return (await res.text()).includes('allow') ? 'allow' : 'deny'
+}
 process.stdin.on('data', (c) => {
   buf += c
   let nl
@@ -28,11 +37,20 @@ process.stdin.on('data', (c) => {
     if (msg.type !== 'user') continue
     const text = typeof msg.message.content === 'string' ? msg.message.content : msg.message.content.map((p) => p.text || '').join('')
     fs.appendFileSync(process.env.FAKE_LOG, text + '\\n---\\n')
-    const own = /\\b(STEPS|ASK|STUCK|LONG|PLAIN)\\b/.exec(text)
+    const own = /\\b(STEPS|ASK|STUCK|LONG|PLAIN|PUSH)\\b/.exec(text)
     if (own) { job = own[1]; n = 0 }
     n++
     const say = (t) => out({ type: 'assistant', message: { id: 'a' + Math.random(), role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: t }] } })
     const tool = () => out({ type: 'assistant', message: { id: 'u' + Math.random(), role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'tool_use', id: 'tu' + Math.random(), name: 'Read', input: { file_path: '/tmp/x' + n } }] } })
+    if (job === 'PUSH') {
+      say('The change is in. I will push it to main now.')
+      permission().then((v) => {
+        fs.appendFileSync(process.env.FAKE_LOG, 'VERDICT ' + v + '\\n---\\n')
+        say(v === 'allow' ? 'Pushed.\\n\\nDONE' : 'Permission denied, so nothing was pushed. Next I will push it once that is allowed.')
+        out({ type: 'result', subtype: 'success', is_error: false, result: 'ok' })
+      })
+      continue
+    }
     if (job === 'LONG') { say('Working on the long one.'); continue }
     if (job === 'STUCK') say('I am still looking at it.')
     else if (job === 'ASK') { tool(); say('Should the menu open on hover or on click?') }
@@ -44,7 +62,7 @@ process.stdin.on('data', (c) => {
 `
 
 test('Until done: off by default, on until DONE, stops with a reason, survives a restart', async () => {
-  test.setTimeout(150_000)
+  test.setTimeout(240_000)
   const dir = (n: string): string => mkdtempSync(join(tmpdir(), `cove-until-${n}-`))
   const [data, proj, fake, home] = [dir('data'), dir('proj'), dir('cli'), dir('home')]
   const log = join(fake, 'messages.log')
@@ -67,6 +85,8 @@ test('Until done: off by default, on until DONE, stops with a reason, survives a
         COVE_E2E_PROJECT: proj,
         COVE_E2E_CLAUDE_BIN: join(fake, 'claude'),
         COVE_E2E_KEEP_SCALE: '0.02',
+        COVE_E2E_MCP_URL_FILE: join(data, 'mcp-url.txt'),
+        MCP_URL_FILE: join(data, 'mcp-url.txt'),
         FAKE_LOG: log,
         HOME: home,
         NODE_ENV: 'production'
@@ -116,6 +136,26 @@ test('Until done: off by default, on until DONE, stops with a reason, survives a
     const state = (): Promise<{ on: boolean; count: number; note: string }> =>
       page.evaluate((id) => window.cove.untilDoneGet(id), chatId)
 
+    writeFileSync(
+      `${log}.chat`,
+      await page.evaluate(async (id) => {
+        const ws = (await window.cove.storeTree()).flatMap((g) => g.workspaces).find((w) => w.name === 'e2e-project')!
+        return new URLSearchParams({ ws: ws.id, chat: id }).toString()
+      }, chatId)
+    )
+    /** UNTIL_SHOTS: the settings panel (or the chat) at a state the run really reached, both themes. */
+    const shot = async (name: string, panel = true): Promise<void> => {
+      if (!process.env.UNTIL_SHOTS) return
+      mkdirSync(process.env.UNTIL_SHOTS, { recursive: true })
+      if (panel) await button().click()
+      for (const theme of ['light', 'dark']) {
+        await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme)
+        await page.waitForTimeout(300)
+        await page.screenshot({ path: join(process.env.UNTIL_SHOTS, `real-${name}-${theme}.png`) })
+      }
+      if (panel) await button().click()
+    }
+
     // Off by default: a turn that ends with work left is left alone.
     await open()
     expect(await state()).toMatchObject({ on: false, count: 0 })
@@ -140,6 +180,8 @@ test('Until done: off by default, on until DONE, stops with a reason, survives a
     await page.waitForTimeout(2500)
     expect(sentOn()).toBe(3)
 
+    await shot('1-done')
+
     // A question is the person's.
     await say('ASK about the menu')
     await expect
@@ -153,12 +195,16 @@ test('Until done: off by default, on until DONE, stops with a reason, survives a
     await page.waitForTimeout(2500)
     expect(sentOn()).toBe(3)
 
+    await shot('2-question')
+
     // No progress: three tries, then the reason.
     await say('STUCK on this')
     await expect
       .poll(async () => (await state()).note, { timeout: 30_000 })
       .toMatch(/^Stopped, no progress/)
     expect(sentOn()).toBe(6)
+
+    await shot('3-no-progress')
 
     // A restart keeps the switch and the reason, and does not try the stuck chat again.
     await app.close()
@@ -167,6 +213,24 @@ test('Until done: off by default, on until DONE, stops with a reason, survives a
     await page.waitForTimeout(12_000)
     expect(await state()).toMatchObject({ on: true, count: 3 })
     expect(sentOn()).toBe(6)
+
+    // A permission in the middle of a turn: the mode neither answers it nor sends anything on top, and
+    // a denial is not pushed past.
+    const verdicts = (): string[] => messages().filter((m) => m.startsWith('VERDICT'))
+    await say('PUSH the change')
+    const deny = page.getByRole('button', { name: /^(Deny|Don't allow|Decline)/ }).filter({ visible: true }).first()
+    await expect(deny).toBeVisible({ timeout: 15_000 })
+    await shot('4-permission', false)
+    await page.waitForTimeout(8000)
+    expect(verdicts()).toEqual([])
+    expect(sentOn()).toBe(6)
+    await deny.click()
+    await expect.poll(verdicts).toEqual(['VERDICT deny'])
+    await expect.poll(async () => (await state()).note).toMatch(/^Waiting for you/)
+    await page.waitForTimeout(4000)
+    expect(sentOn()).toBe(6)
+    expect(verdicts()).toHaveLength(1)
+    await shot('5-denied')
 
     // Stop: the switch goes off, says so, and nothing more is sent.
     await say('LONG one')
@@ -178,6 +242,15 @@ test('Until done: off by default, on until DONE, stops with a reason, survives a
     await page.waitForTimeout(3000)
     expect(sentOn()).toBe(6)
     await expect(button()).not.toContainText('Until done')
+
+    await shot('6-stopped')
+    // Stopped is stopped after a restart too: nothing starts it again.
+    await app.close()
+    ;({ app, page } = await launch())
+    await open()
+    await page.waitForTimeout(12_000)
+    expect(await state()).toMatchObject({ on: false })
+    expect(sentOn()).toBe(6)
 
     // Turned on in an idle chat that said there is more: carried on right away.
     await say('PLAIN again')
