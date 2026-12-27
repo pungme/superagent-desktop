@@ -13,9 +13,10 @@ import {
   runLine,
   saysMoreToDo,
   UNTIL_DONE_OFF,
-  waitsForGo,
+  limitsText,
   type PersistFacts
 } from './keep-until-done'
+import { waitsForGo } from './persons-turn'
 
 const T0 = 1_800_000_000_000
 const facts = (over: Partial<PersistFacts> = {}): PersistFacts => ({
@@ -42,7 +43,7 @@ const run = (count = 0): ReturnType<typeof freshPersistRun> => freshPersistRun(T
 const kind = (f: Partial<PersistFacts>, r = run()): string => persistDecision(facts(f), r).act
 
 describe('keep going until done: continue', () => {
-  it('a quiet "want me to continue?" is answered yes', () => {
+  it('a quiet "want me to continue?" is sent on, with no yes in the name of the person', () => {
     const d = persistDecision(
       facts({
         reply:
@@ -53,7 +54,8 @@ describe('keep going until done: continue', () => {
     expect(d.act).toBe('continue')
     if (d.act === 'continue') {
       expect(d.text).toMatch(/^\[Conductor\] Keep going until the task is done/)
-      expect(d.text).toMatch(/Yes, carry on/)
+      expect(d.text).not.toMatch(/\byes\b/i)
+      expect(d.text).toMatch(/This message is not a go/)
       expect(d.text).toMatch(/do NOT answer it yourself/)
     }
   })
@@ -345,5 +347,124 @@ describe('the cost line for keep-going agents (token audit 2026-12-18, item 7)',
     expect(kind({ reply: 'x', needsPerson: true, runCostUsd: 900 })).toBe('none')
     // Unknown cost (no turn_end cost yet): no line.
     expect(kind({ reply: 'next I will do the rest' })).toBe('continue')
+  })
+})
+
+describe('the independent review of 2026-12-27: what is the person’s', () => {
+  const held = (reply: string): void => {
+    const d = persistDecision(facts({ reply, now: T0 + 3_600_000 }), run())
+    expect(d.act, reply).toBe('none')
+    if (d.act === 'none') expect(d.note, reply).toMatch(/^Waiting for you: /)
+    expect(saysMoreToDo(reply), reply).toBe(false)
+  }
+  it('an offer to go on with money, customers or anything final, also when it is named a sentence before', () => {
+    for (const r of [
+      'Shall I proceed with the payment run?',
+      'Want me to continue with the refund to the customer?',
+      'Want me to go on with cancelling the subscriptions?',
+      'Want me to finish the migration on the customer database?',
+      'The next step deletes the old rows in production. Shall I proceed?',
+      'Next is the refund for 40 customers. Shall I proceed?'
+    ])
+      held(r)
+  })
+  it('a question anywhere in its last words, with its options or a remark after it', () => {
+    for (const r of [
+      'Should I delete the old S3 bucket? All tests are green.',
+      'How should I store it?\n1. SQLite\n2. JSON file',
+      'Do you want the sidebar left or right?\n\n- Left: closer to the files\n- Right: closer to the chat',
+      'Which colour do you want? Everything else is in.',
+      'Soll ich das deployen? Sag mir Bescheid.'
+    ])
+      held(r)
+  })
+  it('a go it waits for, a no it got, a release it announces', () => {
+    for (const r of [
+      'The PR is ready to merge once you approve.',
+      "Approve it and I'll merge.",
+      "Give me the green light and I'll deploy.",
+      "I'm holding the release until I hear from you.",
+      'Ready to deploy.',
+      'You denied the git push, so I did not push.',
+      'You declined the deploy, so I left it as it is.',
+      "The user doesn't want to proceed with this tool use, so I stopped.",
+      "Next I'll deploy it to production.",
+      "Next I'll merge the PR into main and tag the release.",
+      'Pushed the branch.\n\nWAITING ON pung to approve the release',
+      'Two are in.\n\nWAITING ON your answer about the colour'
+    ])
+      held(r)
+  })
+  it('ordinary work in the same words goes on', () => {
+    for (const reply of [
+      'I merged the two helpers and removed the old one. Next I will write the tests.',
+      "Next I'll fix the merge conflict in the store.",
+      'Next I will write the release notes parser.',
+      "The git push was rejected, so I rebased. Next I'll run the tests again.",
+      "The connection was refused on port 3000. Next I'll start the dev server.",
+      "Deployed to test and the checks pass. Next I'll add the missing unit test.",
+      "I deleted the unused helper. Next I'll remove its import.",
+      'Waiting for the release app build to finish. Next I will run the tests.',
+      'Half of the list is in. Want me to continue with the rest?'
+    ])
+      expect(kind({ reply }), reply).toBe('continue')
+  })
+  it('a denial is a fact, whatever it says next', () => {
+    expect(kind({ reply: "Next I'll try another way.", denied: true })).toBe('none')
+    // Finished all the same: its DONE counts.
+    expect(kind({ reply: 'Done without it.\n\nDONE', denied: true })).toBe('stop')
+  })
+  it('Main may say it merges next (it may hold the go), but a question or a wait stays the person’s', () => {
+    const main = { working: 0, open: 1 }
+    const d = persistDecision(facts({ reply: "#12 passed. Next I'll merge it into main.", main }), run())
+    expect(d.act === 'continue' && d.text).toMatch(/This message is not a go/)
+    expect(kind({ reply: 'Ready to merge #12 once you approve.', main })).toBe('none')
+    expect(kind({ reply: 'Shall I merge #12?', main })).toBe('none')
+  })
+  it('an honest DONE is not held back by the words of its report', () => {
+    for (const reply of [
+      'You approved the merge, so it is on main.\n\nDONE',
+      'Released after you confirmed.\n\nDONE (agent_status)'
+    ])
+      expect(persistDecision(facts({ reply }), run()), reply).toMatchObject({ act: 'stop', final: true })
+  })
+})
+
+describe('the independent review of 2026-12-27: false stops and limits', () => {
+  it('DONE with work left is not the end; DONE but for a go waits for the person', () => {
+    const d = persistDecision(
+      facts({ reply: "All but one is in.\n\nDONE, except the iPad layout is still missing. Next I'll do that." }),
+      run()
+    )
+    expect(d.act === 'continue' && d.text).toMatch(/you wrote DONE, but your report says something is left open/)
+    expect(kind({ reply: 'All in.\n\nDONE, but the merge is pending' })).toBe('none')
+  })
+  it("Main's own next step is work left, also with no agent open yet", () => {
+    const main = { working: 0, open: 0 }
+    expect(kind({ reply: "Part one is planned. Next I'll start an agent for part two.", main })).toBe('continue')
+    expect(kind({ reply: 'Both are in.', main })).toBe('stop')
+  })
+  it('new text of substance is progress without a tool; the same or a status line is not', () => {
+    const r = run()
+    const chapter = (n: number): string => `Chapter ${n}. ${`The ${n} ships left the harbour before dawn. `.repeat(20)}`
+    for (const n of [1, 2, 3, 4]) {
+      noteContinued(r, T0, false)
+      afterTurn(r, { tools: 0, reply: chapter(n) })
+      expect(r.idleStrikes).toBe(0)
+    }
+    noteContinued(r, T0, false)
+    afterTurn(r, { tools: 0, reply: chapter(4) })
+    expect(r.idleStrikes).toBe(1)
+  })
+  it('after an outage Main is still told that this is not a go', () => {
+    const d = persistDecision(
+      facts({ endedOnNetwork: true, ok: false, reply: 'API Error', now: T0 + 3_600_000, main: { working: 1, open: 0 } }),
+      run()
+    )
+    expect(d.act === 'continue' && d.text).toMatch(/^\[Superagent\] Until done is on.*not a go/s)
+  })
+  it('a cost limit is promised only where the cost is known', () => {
+    expect(limitsText(true)).toBe('50 times, 12 hours, $200')
+    expect(limitsText(false)).toBe('50 times, 12 hours')
   })
 })

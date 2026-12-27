@@ -513,8 +513,9 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         if (!p.success) return fail('bad-params', p.error.message)
         const s = findSessionByChat(p.data.chatId)
         if (!s) {
-          // Between two runs: what waited for the next one is taken back.
-          if (takeBackSends(p.data.chatId)) return { ok: true }
+          // Between two runs: what waited for the next one is taken back, "Until done" included.
+          const on = stoppedIdle(p.data.chatId)
+          if (takeBackSends(p.data.chatId) || on) return { ok: true }
           return fail('not-found', 'no running agent for this chat')
         }
         // Taking over is not "keep going": a message queued for after this
@@ -2011,7 +2012,7 @@ function noteSent(localId: string): void {
 }
 
 async function sendToChat(
-  p: ChatSendParams & { source?: 'superagent'; via?: 'conductor' | 'agent'; silent?: boolean }
+  p: ChatSendParams & { source?: 'superagent'; via?: 'conductor' | 'agent'; silent?: boolean; mayGo?: () => boolean }
 ): Promise<Awaited<RpcResult>> {
   // Held while the chat is being deleted: it goes on if the chat stays, and finds it gone if not.
   if (isBeingDeleted(p.chatId)) await deleteSettled(p.chatId)
@@ -2077,7 +2078,7 @@ function inLog(chatId: string, localId: string): boolean {
 
 async function sendToChatOnce(
   chat: NonNullable<ReturnType<typeof getChat>>,
-  p: ChatSendParams & { source?: 'superagent'; via?: 'conductor' | 'agent'; silent?: boolean }
+  p: ChatSendParams & { source?: 'superagent'; via?: 'conductor' | 'agent'; silent?: boolean; mayGo?: () => boolean }
 ): Promise<Awaited<RpcResult>> {
   // Superagent's own "go on" (keep-going, stall / restart / slot-free resumes, limit carry-ons)
   // never reaches an agent that waits on the person: an open ask block, a NEEDS YOU line, an open
@@ -2135,6 +2136,9 @@ async function sendToChatOnce(
     await deleteSettled(chat.id)
     if (!getChat(chat.id)) return fail('not-found', 'no such chat')
   }
+  // Taken back while the folder was brought up to date (a Stop, the person's own message): nothing
+  // below waits, so what passes here arrives.
+  if (p.mayGo && !p.mayGo()) return fail('unavailable', 'not sent: taken back')
   let session = findSessionByChat(p.chatId)
   // A different model or mode than the running agent's: restart it on the
   // same session, exactly as the desktop does when its pickers change.
@@ -2264,12 +2268,13 @@ export async function askFromDot(
   text: string,
   images: { mediaType: string; data: string }[] = [],
   source?: 'superagent',
-  via?: 'conductor' | 'agent'
+  via?: 'conductor' | 'agent',
+  mayGo?: () => boolean
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   // Every send of the Conductor's is its own words, never the person asking for their browser
   // (browser-ask.ts): the brief that merely says "my browser" used to count and sent agents to Brave.
   noteConductorSend(chatId, text)
-  const r = await sendToChat({ chatId, text, images, glance: images.length > 0, source, ...(via ? { via } : {}) })
+  const r = await sendToChat({ chatId, text, images, glance: images.length > 0, source, ...(via ? { via } : {}), ...(mayGo ? { mayGo } : {}) })
   return r.ok ? { ok: true } : { ok: false, error: r.error.message }
 }
 
@@ -2288,10 +2293,24 @@ export async function sendFromCard(
   return r.ok ? { ok: true } : { ok: false, error: r.error.message }
 }
 
+/**
+ * Stop in a chat with no running agent: "Until done" may be about to send it on, and nothing else
+ * would hear the Stop. True when the mode was on.
+ */
+function stoppedIdle(chatId: string): boolean {
+  const heard = { on: false }
+  agentBus.emit('stopped-idle', { chatId, heard })
+  if (heard.on) stoppedAt.set(chatId, Date.now())
+  return heard.on
+}
+
 /** The dot's Stop: the same interrupt the phone's is. */
 export async function stopFromDot(chatId: string): Promise<boolean> {
   const s = findSessionByChat(chatId)
-  if (!s) return takeBackSends(chatId)
+  if (!s) {
+    const on = stoppedIdle(chatId)
+    return takeBackSends(chatId) || on
+  }
   interruptedChats.add(chatId)
   stoppedAt.set(chatId, Date.now())
   await hardInterruptAgent(s.id, { why: 'dot' })

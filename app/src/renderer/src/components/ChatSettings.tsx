@@ -3,7 +3,7 @@ import type { BrowserChoice } from '../../../preload'
 import type { useBrowserSetting, useConductorSettings } from '../hooks/useChatSettings'
 import { namesThatFit, type ChatMode, type Notable } from '../lib/chat-settings'
 import {
-  LIMITS_TEXT,
+  limitsText,
   MAX_NO_PROGRESS,
   runLine,
   type UntilDoneState
@@ -132,6 +132,7 @@ export function ChatSettings({
   onPickMode,
   untilDone,
   onUntilDone,
+  costKnown,
   conductor,
   browser
 }: {
@@ -143,6 +144,8 @@ export function ChatSettings({
   onPickMode: (m: ChatMode) => void
   untilDone: UntilDoneState
   onUntilDone: (on: boolean) => void
+  /** The agent says what its turns cost (Claude), so the cost limit works here. */
+  costKnown: boolean
   conductor: ReturnType<typeof useConductorSettings>
   browser: ReturnType<typeof useBrowserSetting>
 }): React.JSX.Element {
@@ -329,7 +332,7 @@ export function ChatSettings({
                   conductor.routing
                     ? 'Carries on when its agents stop with work left'
                     : 'Sent on when it stops, until it says it is done'
-                }. At most ${LIMITS_TEXT} or ${MAX_NO_PROGRESS} tries with no progress. Questions, permissions, releases and merges wait for you`
+                }. At most ${limitsText(costKnown)} or ${MAX_NO_PROGRESS} tries with no progress. Questions, permissions, releases and merges wait for you`
               }
             ]}
           >

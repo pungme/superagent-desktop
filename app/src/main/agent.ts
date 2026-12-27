@@ -244,6 +244,7 @@ const agyFallbackTried = new Map<string, Set<string>>()
  *  - 'user'        { id, chatId, workspaceId, text, images, from, localId }
  *  - 'started'     { id, chatId, workspaceId }
  *  - 'interrupted' { chatId }                           a deliberate hard interrupt
+ *  - 'stopped-idle' { chatId, heard? }                  a Stop with nothing (more) to interrupt
  */
 export const agentBus = new EventEmitter()
 agentBus.setMaxListeners(50)
@@ -2578,6 +2579,8 @@ export function hardInterruptAgent(
   if (!session) return Promise.resolve(true)
   if (!by.takingOver && session.chatId) takeBackSends(session.chatId)
   if (running?.done) {
+    // The cut under way was "stop, and do this instead"; this one is a plain Stop.
+    if (!by.takingOver && !running.stopped && session.chatId) agentBus.emit('stopped-idle', { chatId: session.chatId })
     running.stopped = !by.takingOver
     return running.done
   }

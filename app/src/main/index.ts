@@ -186,6 +186,7 @@ import {
   restartRowFacts,
   isConductorWorker,
   sweepKeepUntilDone,
+  untilDoneOf,
   untilDoneStopped,
   resumeAfterRestart,
   autoAllowState,
@@ -751,6 +752,13 @@ app.whenReady().then(async () => {
   // A cut that takes over goes on with a new message; any other is a Stop.
   agentBus.on('interrupted', (p: { chatId?: string; takingOver?: boolean }) => {
     if (p.chatId && !p.takingOver) untilDoneStopped(p.chatId)
+  })
+  // Stop with no agent running, and Stop while a "stop, and do this instead" was still ending.
+  agentBus.on('stopped-idle', (p: { chatId: string; heard?: { on: boolean } }) => {
+    if (untilDoneOf(p.chatId).on) {
+      untilDoneStopped(p.chatId)
+      if (p.heard) p.heard.on = true
+    }
   })
   setLoopProbe((id) => loopFor(id)?.paused === false)
   // No background git fetch on battery (session-git.ts).

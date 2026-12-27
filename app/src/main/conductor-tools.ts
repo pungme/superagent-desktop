@@ -3113,6 +3113,7 @@ export function setKeepGoingUntilDone(chatId: string, on: boolean, carryOn = tru
       saysMoreToDo(afterLastReply(tailChatEvents(chatId, 120)).reply ?? ''))
   if (!setKeepUntilDone(db, chatId, on, on && now ? Date.now() : null)) return false
   if (on && now) persist?.kick(chatId)
+  else persist?.switched(chatId)
   untilDoneChanged(chatId)
   return true
 }
@@ -3403,10 +3404,10 @@ export function watchConductor(
   /** The agent_status call of each worker's running turn (its last one wins). */
   const turnStatus = new Map<string, AgentStatusCall>()
   // Keeps a session going when it goes idle early; the cap, loop stop and switch live there.
-  const send = async (chatId: string, text: string): Promise<{ ok: boolean }> => {
+  const send = async (chatId: string, text: string, mayGo?: () => boolean): Promise<{ ok: boolean }> => {
     const { askFromDot } = await import('./companion/rpc')
     // Everything Superagent says to an agent here is a notice, not the person: marked as such.
-    return askFromDot(chatId, text, [], 'superagent')
+    return askFromDot(chatId, text, [], 'superagent', undefined, mayGo)
   }
   // Agents still carrying a placeholder title from before ("WD-470 Check ticket") are named once.
   // A test instance only when its spec asks (COVE_E2E_RETITLE_MS), with its stand-in claude.
@@ -3538,8 +3539,8 @@ export function watchConductor(
       restart: (id) => restartKeepRun(getDb(), id),
       note: (id, note) => setKeepRunNote(getDb(), id, note)
     },
-    send: (chatId, text) =>
-      send(chatId, progress.unreadable(chatId) ? `${text} ${PROGRESS_ASK}` : text),
+    send: (chatId, text, mayGo) =>
+      send(chatId, progress.unreadable(chatId) ? `${text} ${PROGRESS_ASK}` : text, mayGo),
     stopped: (id) => stoppedProbe(id),
     stoppedAt: (id) => stoppedAtProbe(id),
     typing: (id) => typingProbe(id),
@@ -3985,8 +3986,13 @@ export function watchConductor(
     })
     touch(sessionId)
   }) as never)
-  hookBus.on('approval-end', (({ requestId }: { requestId: string }) => {
+  hookBus.on('approval-end', (({ requestId, outcome }: { requestId: string; outcome?: string }) => {
+    const tool = approvals.get(requestId)?.toolName ?? ''
     const chat = approvals.end(requestId)
+    // A no is a fact, whatever the agent says about it next. A prompt nobody answered counts too,
+    // but not a card of our own tools that simply went away ("use my browser?").
+    if (chat && (outcome === 'denied' || (outcome === 'expired' && !tool.startsWith('mcp__cove-browser__'))))
+      persist?.denied(chat)
     if (chat) touch(chat)
   }) as never)
 }

@@ -18,3 +18,19 @@
     (`saysMoreToDo`); else `keepRunStartedAt` is null and the run starts with the person's next message.
   - The finish check's scripts/check.sh stays for agents only. A draft in the box holds a continue back.
   - The reason and the limits show in the panel (`runLine`, `until-done-note`). e2e `until-done.spec.ts`.
+- **What the independent review found** (2026-12-27, verdict fail on `9394c488`): real goes, questions and denials were
+  pushed past, and a Stop could be lost. Now:
+  - `shared/persons-turn.ts` (`personsReason`) decides whose turn it is, and holds back when in doubt: any question in the
+    last 1,200 characters (not only the last one), any release / deploy / merge / mail / ticket / payment / deletion still to
+    come, "once you approve", a no. A continue never says yes; it says it is not a go. Only Main may *announce* such a step
+    (it may hold a saved go) and is told the same.
+  - A denied permission is a fact (`approval-end` → `persist.denied`), not a guess from the words; it holds until the
+    person writes, also after a restart (the note says "Waiting for you: …", which the sweep leaves alone).
+  - Stop is written down at once (`STOPPED_NOTE`), before the 3 s in which "do this instead" may come. It also takes back
+    a continue on its way (`mayGo`, asked in rpc.ts right before delivery), and is heard with no agent running and during
+    a takeover (`stopped-idle`).
+  - A run exists only from the person's message or a switch-on that looks at the chat (`keepRunStartedAt` null: nothing goes).
+  - DONE is read with `doneVerdict`: work left goes on, a go left waits for the person. New text of 400+ characters is
+    progress without a tool. The $200 limit is promised only for Claude (`limitsText`): no other agent reports its cost.
+  - Known and left: a message Main sends an agent starts a new run for that agent; after a `/loop` ends nothing looks again
+    until the next turn; "Missing: the login page tests" is held back for nothing.

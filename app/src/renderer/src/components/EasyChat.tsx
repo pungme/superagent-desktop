@@ -10140,6 +10140,7 @@ export const EasyChat = memo(function EasyChat({
           onPickMode={pickMode}
           untilDone={untilDone}
           onUntilDone={setUntilDone}
+          costKnown={provider === 'claude'}
           conductor={conductorSettings}
           browser={browserSetting}
         />

@@ -13,6 +13,8 @@ let stopped: boolean
 let lastReply: string
 let off: string[]
 let p: ReturnType<typeof createPersister>
+/** How long a continue takes to reach the agent (its folder is brought up to date first). */
+let delivery: number
 
 const base: PersistLive = {
   on: true,
@@ -40,6 +42,7 @@ beforeEach(() => {
   onIds = ['a', 'b']
   lastReply = ''
   off = []
+  delivery = 0
   p = createPersister({
     now: () => Date.now(),
     facts: () => live,
@@ -53,9 +56,11 @@ beforeEach(() => {
       },
       note: (_id, note) => void (store.note = note)
     },
-    send: async (_id, text) => {
+    send: async (_id, text, mayGo) => {
+      if (delivery) await new Promise((r) => setTimeout(r, delivery))
+      if (!mayGo()) return { ok: false }
       sent.push(text)
-      p.onEvent('a', { kind: 'user', text })
+      p.onEvent('a', { kind: 'user', text, source: 'superagent' })
       return { ok: true }
     },
     stopped: () => stopped,
@@ -213,7 +218,7 @@ describe('the cost line (token audit 2026-12-18, item 7)', () => {
       },
       send: async (_id, text) => {
         sent.push(text)
-        p.onEvent('a', { kind: 'user', text })
+        p.onEvent('a', { kind: 'user', text, source: 'superagent' })
         return { ok: true }
       },
       stopped: () => false,
@@ -354,6 +359,117 @@ describe('"Until done" in any chat', () => {
     await turn('Testing', false)
     await wait(10_000)
     expect(off).toEqual(['You stopped it'])
+    expect(sent).toHaveLength(1)
+  })
+})
+
+describe('the independent review of 2026-12-27: Stop, and what is on its way', () => {
+  const NEXT = 'Next I will do more.'
+
+  it('Stop, then a quit within the grace: the restart does not send it on, and the switch goes off', async () => {
+    onIds = ['a']
+    p.onEvent('a', { kind: 'tool' })
+    p.personStopped('a')
+    await wait(1_000)
+    p.stop() // the app quits; only the store is left
+    expect(store.note).toBe('Stopped by you')
+    lastReply = NEXT
+    const before = sent.length
+    p.sweep(0)
+    await wait(60 * 60_000)
+    expect(sent).toHaveLength(before)
+    expect(off).toEqual(['You stopped it'])
+  })
+
+  it('Stop just before its turn in the restart sweep counts', async () => {
+    onIds = ['x', 'a']
+    lastReply = NEXT
+    const only = live
+    p.sweep(8_000)
+    await wait(6_000)
+    const before = sent.length
+    p.personStopped('a')
+    await wait(60_000)
+    live = only
+    expect(off).toEqual(['You stopped it'])
+    expect(sent.length).toBe(before)
+  })
+
+  it('Stop, Off or a message of the person while a continue is on its way: it does not arrive', async () => {
+    delivery = 5_000
+    await turn(NEXT)
+    await wait(4_000)
+    p.personStopped('a')
+    await wait(60_000)
+    expect(sent).toHaveLength(0)
+    expect(off).toEqual(['You stopped it'])
+
+    p.kick('a')
+    await turn(NEXT)
+    await wait(4_000)
+    p.switched('a')
+    live = null
+    await wait(60_000)
+    expect(sent).toHaveLength(0)
+  })
+
+  it('the person writing while a continue is on its way starts a new run', async () => {
+    delivery = 5_000
+    store.count = 1
+    await turn(NEXT)
+    await wait(4_000)
+    p.onEvent('a', { kind: 'user', text: 'do the footer first' })
+    await wait(10_000)
+    expect(sent).toHaveLength(0)
+    expect(store.count).toBe(0)
+    await turn(NEXT)
+    await wait(10_000)
+    expect(sent).toHaveLength(1)
+    expect(store.count).toBe(1)
+  })
+
+  it('Stop, then On again: the old Stop does not switch it off', async () => {
+    stopped = true
+    stoppedAt = Date.now()
+    p.personStopped('a')
+    await wait(1_000)
+    lastReply = NEXT
+    p.kick('a')
+    await wait(5_000)
+    expect(sent).toHaveLength(1)
+    await turn('Step one is in. Next I will do step two.')
+    await wait(5_000)
+    expect(off).toEqual([])
+    expect(sent).toHaveLength(2)
+  })
+
+  it('on, but no run yet: a turn a notice started is not sent on', async () => {
+    store.startedAt = null
+    p.onEvent('a', { kind: 'user', text: '[Superagent] The build is out.', source: 'superagent' })
+    await turn(NEXT)
+    await wait(60 * 60_000)
+    expect(sent).toHaveLength(0)
+    p.onEvent('a', { kind: 'user', text: 'go on then' })
+    await turn(NEXT)
+    await wait(5_000)
+    expect(sent).toHaveLength(1)
+  })
+
+  it('a permission denied in the turn holds it until the person writes, also after a restart', async () => {
+    onIds = ['a']
+    p.onEvent('a', { kind: 'tool' })
+    p.denied('a')
+    await turn('I will try it another way. Next I will use the API.')
+    await wait(60 * 60_000)
+    expect(sent).toHaveLength(0)
+    expect(store.note).toBe('Waiting for you: you did not allow a step it asked for')
+    lastReply = 'I will try it another way. Next I will use the API.'
+    p.sweep(0)
+    await wait(60 * 60_000)
+    expect(sent).toHaveLength(0)
+    p.onEvent('a', { kind: 'user', text: 'fine, use the API' })
+    await turn('The API works. Next I will test it.')
+    await wait(5_000)
     expect(sent).toHaveLength(1)
   })
 })
