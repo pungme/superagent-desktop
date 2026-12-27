@@ -260,3 +260,19 @@ export function prunedSplits(list: Split[], alive: (t: SplitTile) => boolean): S
     })
     .filter((s) => s.tiles.length >= 2)
 }
+
+/**
+ * The split on screen after its list was changed from the iPad: the same one as it is now, the chat with the
+ * keys kept when it is still in it (`moved` when it is not), or none when it was taken apart.
+ */
+export function splitFrom(
+  was: Split | null,
+  splits: readonly Split[]
+): { split: Split | null; moved: boolean } {
+  const found = was && splits.find((x) => x.id === was.id)
+  if (!found) return { split: null, moved: false }
+  const here = was.tiles[was.focus]
+  const at = here ? tileIndex(found, here.ws, here.chat) : -1
+  const focus = at >= 0 ? at : Math.min(was.focus, found.tiles.length - 1)
+  return { split: { ...found, focus }, moved: at < 0 }
+}

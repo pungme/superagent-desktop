@@ -7,6 +7,7 @@ import {
   fits,
   newSplitId,
   parseSplits,
+  splitFrom,
   prunedSplits,
   tileIndex,
   withTile,
@@ -2461,14 +2462,10 @@ useStore.subscribe((st, prev) => {
 export function adoptSplits(raw: string): void {
   const st = useStore.getState()
   const splits = parseSplits(raw)
-  const was = st.split
-  const found = was ? splits.find((x) => x.id === was.id) : undefined
-  const here = was?.tiles[was.focus]
-  const at = found && here ? tileIndex(found, here.ws, here.chat) : -1
-  const split = found ? { ...found, focus: at >= 0 ? at : Math.min(found.focus, was!.focus) } : null
+  const { split, moved } = splitFrom(st.split, splits)
   persistSplits(splits, split)
   useStore.setState({ splits, split })
-  if (split && at < 0) st.focusTile(split.focus)
+  if (split && moved) st.focusTile(split.focus)
 }
 if (typeof window !== 'undefined') window.cove?.onSplitsChanged?.(adoptSplits)
 
