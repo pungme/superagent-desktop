@@ -1,3 +1,4 @@
+import { packageLevels } from './packages'
 import { ByteTally } from './byte-tally'
 import { baseOf, planChats, type ChatsBase } from './chats-delta'
 import { app } from 'electron'
@@ -670,6 +671,7 @@ export class ClientConn {
 }
 
 export function machineInfo(): WireMachine {
+  const packages = packageLevels()
   return {
     name: prettyHostname(),
     appVersion: app.getVersion(),
@@ -680,6 +682,8 @@ export function machineInfo(): WireMachine {
     // The Conductor methods this build answers (see WireMachine.conductor).
     conductor: 16,
     // The prompt library's methods (see WireMachine.promptLibrary).
-    promptLibrary: 1
+    promptLibrary: 1,
+    // The phone's work packages (see WireMachine.packages).
+    ...(packages ? { packages } : {})
   }
 }

@@ -378,6 +378,14 @@ export interface WireBattery {
   pluggedIn: boolean
 }
 
+export interface WirePackages {
+  agents?: number
+  history?: number
+  lists?: number
+  panels?: number
+  macSettings?: number
+}
+
 export interface WireMachine {
   name: string
   appVersion: string
@@ -397,6 +405,11 @@ export interface WireMachine {
    * `prompts.examples`. A phone with the hello cap 'prompts' hears `{t:'prompts', rev}` on a change.
    */
   promptLibrary?: number
+  /**
+   * What this Mac answers of each phone work package (main/companion/<name>-rpc.ts), each with a
+   * level of its own. A package at 0, or a Mac from before, is absent: the phone shows nothing of it.
+   */
+  packages?: WirePackages
   /**
    * The Conductor methods this Mac answers: 1 = get/routing/enable/messages/send/session/memory/merge,
    * 2 = also `conductor.overview` and `conductor.image`, and `route` on a Conductor receipt's tool event,
@@ -682,7 +695,67 @@ export interface WireWorktree {
   chatTitle?: string
 }
 
+/** A. Agents: run a whole Conductor from the phone (rows 3, 4, 5, 11, 12, 17, 18). Answered by main/companion/agents-rpc.ts; a name not answered yet is refused as unknown. */
+export type AgentsMethod =
+  | 'agents.details'
+  | 'agents.moveAccount'
+  | 'agents.mainStatus'
+  | 'agents.pullMain'
+  | 'agents.autoAllowRules'
+  | 'agents.autoAllowRule'
+
+/** B. Chat: nothing in a chat needs the Mac (rows 2, 7, 10, 25). Answered by main/companion/history-rpc.ts; a name not answered yet is refused as unknown. */
+export type HistoryMethod =
+  'history.before' | 'history.untilDone' | 'history.pins' | 'history.pin' | 'history.editResend'
+
+/** C. Lists and branches: tidy projects and chats from the phone (rows 6, 9, 28 to 31). Answered by main/companion/lists-rpc.ts; a name not answered yet is refused as unknown. */
+export type ListsMethod =
+  | 'lists.archiveProject'
+  | 'lists.changes'
+  | 'lists.keepChanges'
+  | 'lists.throwChanges'
+  | 'lists.reorder'
+  | 'lists.aheadBehind'
+  | 'lists.clearChat'
+  | 'lists.branchInfo'
+  | 'lists.deleteBranch'
+  | 'lists.saveSplit'
+
+/** D. Project panels: files, board, contacts, browser and simulator (rows 14, 15, 16, 20, 24). Answered by main/companion/panels-rpc.ts; a name not answered yet is refused as unknown. */
+export type PanelsMethod =
+  | 'panels.fileWrite'
+  | 'panels.contacts'
+  | 'panels.contactSave'
+  | 'panels.contactRemove'
+  | 'panels.cardRemove'
+  | 'panels.cardImages'
+  | 'panels.cardTags'
+  | 'panels.cardHand'
+  | 'panels.simStart'
+
+/** E. This Mac and your day: settings, statistics, calendar, routines (rows 8, 13, 19, 21, 22, 23, 26, 27). Answered by main/companion/mac-settings-rpc.ts; a name not answered yet is refused as unknown. */
+export type MacSettingsMethod =
+  | 'mac.notifications'
+  | 'mac.calendar'
+  | 'mac.calendarSave'
+  | 'mac.calendarRemove'
+  | 'mac.routineSave'
+  | 'mac.routineRemove'
+  | 'mac.routineRuns'
+  | 'mac.accountsOrder'
+  | 'mac.awake'
+  | 'mac.limits'
+  | 'mac.updateInstall'
+  | 'mac.statistics'
+  | 'mac.skills'
+  | 'mac.connections'
+
 export type RpcMethod =
+  | AgentsMethod
+  | HistoryMethod
+  | ListsMethod
+  | PanelsMethod
+  | MacSettingsMethod
   | 'tree.list'
   | 'chat.list'
   | 'chat.send'
