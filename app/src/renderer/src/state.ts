@@ -2459,9 +2459,11 @@ useStore.subscribe((st, prev) => {
  * The iPad made, changed or took apart a split: the window takes the list over. The one on screen follows,
  * and the chat you are in stays the one with the keys; taken apart, that chat stays open alone.
  */
-export function adoptSplits(raw: string): void {
+export function adoptSplits(raw: string, starting = false): void {
   const st = useStore.getState()
   const splits = parseSplits(raw)
+  // Before the projects are read: the split you were in is put back later (splitRestored), by its id.
+  if (starting) return useStore.setState({ splits })
   const { split, moved } = splitFrom(st.split, splits)
   persistSplits(splits, split)
   useStore.setState({ splits, split })

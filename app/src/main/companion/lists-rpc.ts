@@ -23,7 +23,7 @@ import {
 } from '../store'
 import { gitAheadBehind, gitBranch } from '../files'
 import { agentPidsOf, findSessionByChat, stopAgent } from '../agent'
-import { stopAndWait } from '../chat-stop'
+import { stopAndWait, whileDeleting } from '../chat-stop'
 import { broadcastToWindows } from '../util'
 import { inWorktree } from '../../shared/worktree-path'
 import { isGenerating, turnStopped } from './log'
@@ -36,6 +36,8 @@ import {
   mergeBranch,
   throwChanges
 } from './chat-changes'
+import { runsIn, sharesFolder } from './chat-folders'
+import { mergeTiles } from '../../shared/split-merge'
 import type { RpcResult } from './rpc'
 
 /**
@@ -55,9 +57,15 @@ const throwParams = z.object({ chatId: id, rev: z.string().min(1).max(100) })
 const moveProject = z.object({ workspaceId: id, groupId: id, before: id.nullable() })
 const moveGroup = z.object({ groupId: id, before: id.nullable() })
 const branchParam = z.object({ workspaceId: id, branch: z.string().min(1).max(300) })
+const branchMerge = branchParam.extend({ into: z.string().max(300).optional() })
 const branchDelete = branchParam.extend({ rev: z.string().min(1).max(100) })
-const splitSave = z.object({ id: id.optional(), chatIds: z.array(id).min(2).max(8) })
-const splitRemove = z.object({ id })
+const splitSave = z.object({
+  id: id.optional(),
+  chatIds: z.array(id).min(2).max(8),
+  /** The windows it had when the phone last heard of them: what else it has now was added on the Mac. */
+  was: z.array(id).max(8).optional()
+})
+const splitRemove = z.object({ id, was: z.array(id).max(8).optional() })
 
 const ok = (result: unknown = {}): RpcResult => ({ ok: true, result })
 const fail = (code: RpcErrorCode, message: string): RpcResult => ({
@@ -126,12 +134,15 @@ export function placeBefore(
   return at < 0 ? null : at
 }
 
-const norm = (v: string): string => v.replace(/\/+$/, '')
-/** The conversation that works in this folder. An incognito one is there, but not named. */
+/** The conversation that works in this folder or in one that holds it. An incognito one is there, but not named. */
 const chatIn = (path: string): { title: string | null } | undefined => {
-  const c = listAllChats().find((x) => x.cwd && norm(x.cwd) === norm(path))
+  const c = listAllChats().find((x) => x.cwd && sharesFolder(x.cwd, path))
   return c && { title: c.incognito === 1 ? 'A chat on the Mac' : c.title }
 }
+/** Another conversation that works right now in the copy this one is in. */
+const busyBeside = (chatId: string, cwd: string): boolean =>
+  listAllChats().some((x) => x.id !== chatId && x.cwd && busy(x.id) && sharesFolder(x.cwd, cwd))
+const BESIDE = 'Another chat works in the same copy. Wait until it is done, or stop it first.'
 
 const SPLITS = 'cove.splits'
 interface SavedSplit {
@@ -197,6 +208,7 @@ export async function listsRpc(method: string, params: unknown): Promise<RpcResu
       if (!own)
         return ok({ kept: false, why: "This chat doesn't have its own copy of the project." })
       if (busy(chat.id)) return ok({ kept: false, why: WORKING })
+      if (busyBeside(chat.id, own)) return ok({ kept: false, why: BESIDE })
       const r = await keepChanges(chat.id, own, chat.title)
       await changed()
       return ok(r)
@@ -209,6 +221,7 @@ export async function listsRpc(method: string, params: unknown): Promise<RpcResu
       if (!chat.cwd || !inWorktree(chat.cwd))
         return ok({ thrown: false, why: "This chat doesn't have its own copy of the project." })
       if (busy(chat.id)) return ok({ thrown: false, why: WORKING })
+      if (busyBeside(chat.id, chat.cwd)) return ok({ thrown: false, why: BESIDE })
       const r = await throwChanges(chat.id, chat.cwd, p.data.rev)
       await changed()
       return ok(r)
@@ -255,15 +268,23 @@ export async function listsRpc(method: string, params: unknown): Promise<RpcResu
       if (!p.success) return fail('bad-params', p.error.message)
       const chat = getChat(p.data.chatId)
       if (!chat) return fail('not-found', 'no such chat')
-      // Gone before the messages are, or its last line would be the first of the cleared chat.
-      const gone = await stopAndWait(chat.id, agentPidsOf(chat.id), () => {
-        const s = findSessionByChat(chat.id)
-        if (s) stopAgent(s.id, 'phone: chat cleared', { quiet: true })
+      // What is sent meanwhile waits, and starts the cleared chat.
+      const gone = await whileDeleting(chat.id, async () => {
+        // Gone before the messages are, or its last line would be the first of the cleared chat.
+        const stopped = await stopAndWait(chat.id, agentPidsOf(chat.id), () => {
+          const s = findSessionByChat(chat.id)
+          if (s) stopAgent(s.id, 'phone: chat cleared', { quiet: true })
+        })
+        if (stopped) {
+          clearChat(chat.id)
+          turnStopped(chat.id, chat.workspaceId)
+        }
+        return stopped
       })
+      if (gone === null)
+        return fail('unavailable', 'This chat is being changed right now. Nothing was cleared.')
       if (!gone)
         return fail('unavailable', 'Its agent did not stop. Nothing was cleared. Try again.')
-      clearChat(chat.id)
-      turnStopped(chat.id, chat.workspaceId)
       broadcastToWindows('chat:cleared', { chatId: chat.id, workspaceId: chat.workspaceId })
       await changed()
       return ok()
@@ -274,7 +295,7 @@ export async function listsRpc(method: string, params: unknown): Promise<RpcResu
       const p =
         method === 'lists.deleteBranch'
           ? branchDelete.safeParse(params)
-          : branchParam.safeParse(params)
+          : branchMerge.safeParse(params)
       if (!p.success) return fail('bad-params', p.error.message)
       const root = getWorkspace(p.data.workspaceId)?.path
       if (!root) return fail('not-found', 'no such project')
@@ -284,12 +305,19 @@ export async function listsRpc(method: string, params: unknown): Promise<RpcResu
       }
       const r =
         method === 'lists.mergeBranch'
-          ? await mergeBranch(root, p.data.branch, chatIn)
+          ? await mergeBranch(
+              root,
+              p.data.branch,
+              chatIn,
+              runsIn,
+              (p.data as z.infer<typeof branchMerge>).into
+            )
           : await deleteBranch(
               root,
               p.data.branch,
               (p.data as z.infer<typeof branchDelete>).rev,
-              chatIn
+              chatIn,
+              runsIn
             )
       await changed()
       return ok(r)
@@ -308,29 +336,32 @@ export async function listsRpc(method: string, params: unknown): Promise<RpcResu
       const was = p.data.id ? list.find((s) => s.id === p.data.id) : undefined
       // Taken apart on the Mac meanwhile: said, never quietly made again.
       if (p.data.id && !was) return ok({ gone: true })
-      const next: SavedSplit = was
-        ? {
-            ...was,
-            tiles,
-            focus: Math.min(Number(was.focus) || 0, tiles.length - 1),
-            fr: was.tiles.length === tiles.length ? (was.fr ?? null) : null
-          }
-        : {
-            id: `split-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
-            tiles,
-            focus: 0,
-            orient: 'row',
-            fr: null,
-            zoom: null
-          }
-      await putSplits(was ? list.map((s) => (s === was ? next : s)) : [next, ...list])
-      return ok({ id: next.id })
+      if (was) {
+        const now = mergeTiles(was, tiles, p.data.was)
+        // Together they are one window, or more than eight: the Mac's stays, and the phone takes that over.
+        if (!now) return fail('unavailable', 'The split changed on the Mac meanwhile.')
+        await putSplits(list.map((s) => (s === was ? { ...was, ...now } : s)))
+        return ok({ id: was.id, chatIds: now.tiles.map((t) => t.chat) })
+      }
+      const next: SavedSplit = {
+        id: `split-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+        tiles,
+        focus: 0,
+        orient: 'row',
+        fr: null,
+        zoom: null
+      }
+      await putSplits([next, ...list])
+      return ok({ id: next.id, chatIds: tiles.map((t) => t.chat) })
     }
     case 'lists.removeSplit': {
       const p = splitRemove.safeParse(params)
       if (!p.success) return fail('bad-params', p.error.message)
       const list = savedSplits()
-      const left = list.filter((s) => s.id !== p.data.id)
+      // A window opened on the Mac meanwhile: the phone took apart another split than this.
+      const known = (s: SavedSplit): boolean =>
+        !p.data.was || s.tiles.every((t) => p.data.was!.includes(t.chat))
+      const left = list.filter((s) => s.id !== p.data.id || !known(s))
       if (left.length !== list.length) await putSplits(left)
       return ok()
     }

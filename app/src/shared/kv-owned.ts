@@ -72,3 +72,9 @@ const OWNED = [
 export function isMainOwnedKey(key: string): boolean {
   return OWNED.some((k) => (k.endsWith('.') || k.endsWith(':') ? key.startsWith(k) : key === k))
 }
+
+/**
+ * What the window writes and main may change too, from the phone, also while no window is open: the saved
+ * splits (companion/lists-rpc.ts). For these the saved value wins over the window's copy when it starts.
+ */
+export const isSharedKey = (key: string): boolean => key === 'cove.splits'

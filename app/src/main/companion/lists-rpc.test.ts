@@ -4,7 +4,9 @@ const s = vi.hoisted(() => ({
   kv: {} as Record<string, string>,
   sent: [] as [string, unknown][],
   did: [] as unknown[][],
-  busy: false,
+  busy: false as boolean | string,
+  chats: [] as { id: string; cwd: string; title?: string }[],
+  lookup: undefined as undefined | ((path: string) => { title: string | null } | undefined),
   why: undefined as string | undefined
 }))
 
@@ -31,7 +33,7 @@ vi.mock('../store', () => ({
   isIncognitoChat: (id: string) => id === 'secret',
   kvGet: (k: string) => s.kv[k] ?? null,
   kvSet: (k: string, v: string) => (s.kv[k] = v),
-  listAllChats: () => [],
+  listAllChats: () => s.chats,
   moveGroupTo: (...a: unknown[]) => s.did.push(['group', ...a]),
   moveWorkspaceToGroup: (...a: unknown[]) => s.did.push(['project', ...a])
 }))
@@ -52,7 +54,7 @@ vi.mock('../chat-actions', () => ({
 }))
 vi.mock('./index', () => ({ pushChats: () => {}, pushTree: () => {} }))
 vi.mock('./log', () => ({
-  isGenerating: () => s.busy,
+  isGenerating: (id: string) => s.busy === true || s.busy === id,
   turnStopped: (id: string) => s.did.push(['idle', id])
 }))
 vi.mock('./reaper', () => ({ backgroundOfChat: () => 0, subAgentsOfChat: () => 0 }))
@@ -60,7 +62,10 @@ vi.mock('./chat-changes', () => ({
   chatChanges: async () => ({ state: 'changes', rev: 'r' }),
   keepChanges: async (...a: unknown[]) => (s.did.push(['keep', ...a]), { kept: true }),
   throwChanges: async (...a: unknown[]) => (s.did.push(['throw', ...a]), { thrown: true }),
-  branchLoss: async () => null,
+  branchLoss: async (_r: string, _b: string, chatIn: typeof s.lookup) => (
+    (s.lookup = chatIn),
+    null
+  ),
   deleteBranch: async () => ({ thrown: true }),
   mergeBranch: async () => ({ kept: true })
 }))
@@ -75,6 +80,7 @@ beforeEach(() => {
   s.sent = []
   s.did = []
   s.busy = false
+  s.chats = []
   s.why = undefined
 })
 
@@ -140,6 +146,17 @@ describe('keep and throw away', () => {
     })
     expect(s.did).toEqual([])
   })
+  it('neither runs while another chat works in the same copy', async () => {
+    s.chats = [{ id: 'beside', cwd: '/p/.worktrees/wt-a/web' }]
+    s.busy = 'beside'
+    expect(await listsRpc('lists.keepChanges', { chatId: 'own' })).toMatchObject({
+      result: { kept: false }
+    })
+    expect(await listsRpc('lists.throwChanges', { chatId: 'own', rev: 'r' })).toMatchObject({
+      result: { thrown: false }
+    })
+    expect(s.did).toEqual([])
+  })
   it("never on the project's own folder", async () => {
     expect(await listsRpc('lists.changes', { chatId: 'plain' })).toMatchObject({
       result: { state: 'none' }
@@ -155,6 +172,16 @@ describe('keep and throw away', () => {
     await listsRpc('lists.throwChanges', { chatId: 'own', rev: 'r' })
     expect(s.did).toEqual([['throw', 'own', '/p/.worktrees/wt-a', 'r']])
   })
+})
+
+it('a branch folder is matched to the chat that works in, above or below it', async () => {
+  s.chats = [
+    { id: 'x', cwd: '/p', title: 'In the project' },
+    { id: 'y', cwd: '/p/.worktrees/set/', title: 'Whole set' }
+  ]
+  await listsRpc('lists.branchInfo', { workspaceId: 'w1', branch: 'b' })
+  expect(s.lookup!('/p/.worktrees/set/web')).toEqual({ title: 'Whole set' })
+  expect(s.lookup!('/p/.worktrees/set-2')).toBeUndefined()
 })
 
 it('clearing a chat stops its agent first, ends its turn and tells the window', async () => {
@@ -191,6 +218,21 @@ describe('splits', () => {
     expect(
       await listsRpc('lists.saveSplit', { id: 'split-x', chatIds: ['plain', 'other'] })
     ).toEqual({ ok: true, result: { gone: true } })
+    expect(splits()).toEqual([])
+  })
+  it('a window opened on the Mac meanwhile stays, and the phone is told', async () => {
+    const made = await listsRpc('lists.saveSplit', { chatIds: ['plain', 'other'] })
+    const { id } = (made as { result: { id: string } }).result
+    const list = splits()
+    list[0].tiles.push({ ws: 'w1', chat: 'mac' } as never)
+    s.kv['cove.splits'] = JSON.stringify(list)
+    expect(
+      await listsRpc('lists.saveSplit', { id, chatIds: ['plain', 'own'], was: ['plain', 'other'] })
+    ).toEqual({ ok: true, result: { id, chatIds: ['plain', 'own', 'mac'] } })
+    expect(splits()[0].tiles.map((t) => t.chat)).toEqual(['plain', 'own', 'mac'])
+    await listsRpc('lists.removeSplit', { id, was: ['plain', 'own'] })
+    expect(splits()).toHaveLength(1)
+    await listsRpc('lists.removeSplit', { id, was: ['plain', 'own', 'mac'] })
     expect(splits()).toEqual([])
   })
   it('never holds an incognito chat', async () => {

@@ -766,6 +766,8 @@ export interface WireBranchLoss {
   rev: string
   /** It cannot be deleted, in words. */
   refused?: string
+  /** git did not answer, so the counts above are not to be shown; `refused` says why. */
+  unknown?: boolean
   /** `lists.mergeBranch` works on it. */
   canMerge?: boolean
 }
@@ -792,13 +794,14 @@ export type ListsMethod =
   | 'lists.clearChat'
   /** `{workspaceId, branch}` → `WireBranchLoss`: what deleting it would lose. */
   | 'lists.branchInfo'
-  /** `{workspaceId, branch}` → `WireKeepResult`: a branch with a folder and no chat, merged and removed. */
+  /** `{workspaceId, branch, into?}` → `WireKeepResult`, refused when it would land on another branch than `into`: a branch with a folder and no chat, merged and removed. */
   | 'lists.mergeBranch'
   /** `{workspaceId, branch, rev}` → `WireThrowResult`, `rev` from `lists.branchInfo`. */
   | 'lists.deleteBranch'
-  /** `{id?, chatIds}` → `{id}` | `{gone: true}`: a split's windows, new without an id. */
+  /** `{id?, chatIds, was?}` → `{id, chatIds}` | `{gone: true}`: a split's windows, new without an id. `was`: those the phone
+   *  knew of. What the Mac opened or closed since is kept, and `chatIds` in the answer is what the split holds now. */
   | 'lists.saveSplit'
-  /** `{id}`: the split is taken apart; its chats stay. */
+  /** `{id, was?}`: the split is taken apart; its chats stay. Not when it has a window that is not in `was`. */
   | 'lists.removeSplit'
 
 /** D. Project panels: files, board, contacts, browser and simulator (rows 14, 15, 16, 20, 24). Answered by main/companion/panels-rpc.ts; a name not answered yet is refused as unknown. */

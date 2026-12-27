@@ -1,14 +1,17 @@
 import { createHash } from 'crypto'
 import { existsSync, lstatSync, rmSync } from 'fs'
-import { join } from 'path'
+import { isAbsolute, join } from 'path'
 import { execGit } from '../git-read'
-import { mergeCopy, removeCopy, unkeptWork } from '../chat-copy'
+import { copyUnchanged, mergeCopy, removeCopy, unkeptWork } from '../chat-copy'
 import { whileDeleting } from '../chat-stop'
+import { saveIgnoredFiles } from '../close-guard-core'
+import { rescueSuperagent } from '../conductor-cleanup-core'
 import { changedSince, gitBranch, gitBranches, readWorktreeBase, strandedRepos } from '../files'
 import { isRepoSet, looseEntries, setMembers } from '../repo-set'
 import { isHomeBranch } from '../../shared/other-branches'
 import { keepErrorText } from '../../shared/keep-words'
-import { inWorktree, worktreeProject } from '../../shared/worktree-path'
+import { inWorktree, worktreeProject, worktreeRoot } from '../../shared/worktree-path'
+import { realFolder } from './chat-folders'
 import type {
   WireBranchLoss,
   WireChatChanges,
@@ -22,7 +25,9 @@ import type {
  * the branch it was cut from, so what it does next is again only what is new.
  *
  * Nothing is thrown away that the person was not shown: the phone sends back the `rev` it showed, and an
- * agent that wrote meanwhile makes it another one.
+ * agent that wrote meanwhile makes it another one. And nothing is thrown away on a guess: when git does not
+ * answer, the Mac says it can't tell and leaves everything where it is (2026-12-27, review of #684: a failed
+ * `git log` had read as "nothing is lost").
  */
 
 /** The most files named; the rest is a number. */
@@ -39,6 +44,25 @@ const git = (args: string[], cwd: string): Promise<{ code: number; out: string; 
       })
     )
   )
+
+/** The person's mockups and exports: never listed as the chat's work, and never thrown away with it. */
+const isKeepsake = (path: string): boolean => path.split('/').includes('.superagent')
+
+/** What a checkout is in the middle of, or null. undefined: git could not say. */
+async function halfway(path: string): Promise<'merge' | 'rebase' | null | undefined> {
+  const [dir, open] = await Promise.all([
+    git(['rev-parse', '--git-dir'], path),
+    git(['ls-files', '--unmerged', '-z'], path)
+  ])
+  if (dir.code !== 0 || open.code !== 0) return undefined
+  const at = dir.out.trim()
+  const has = (f: string): boolean => existsSync(join(isAbsolute(at) ? at : join(path, at), f))
+  if (has('rebase-merge') || has('rebase-apply')) return 'rebase'
+  return open.out || ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD'].some(has) ? 'merge' : null
+}
+
+const HALFWAY = (what: string, then: string): string =>
+  `This chat's copy is half way through a ${what}. Ask its agent to finish it, then ${then} again. Nothing was changed.`
 
 interface Part {
   /** The repo's folder name in a copy of several, else ''. */
@@ -83,11 +107,13 @@ export async function chatChanges(cwd: string): Promise<WireChatChanges> {
   const rev = createHash('sha256')
   let commits = 0
   let base: string | null = null
+  // One answer missing, and the list would be too short: then nobody may act on it.
+  let read = true
   for (const p of parts) {
     const from = await baseOf(p)
     base ??= from
-    const at = (await git(['rev-parse', 'HEAD'], p.path)).out.trim()
-    rev.update(JSON.stringify([p.name, from, at]))
+    const head = await git(['rev-parse', 'HEAD'], p.path)
+    rev.update(JSON.stringify([p.name, from, head.out.trim()]))
     const fork = from ? await git(['merge-base', from, 'HEAD'], p.path) : null
     const since = fork?.code === 0 ? fork.out.trim() : 'HEAD'
     const [diff, fresh, ahead] = await Promise.all([
@@ -95,12 +121,13 @@ export async function chatChanges(cwd: string): Promise<WireChatChanges> {
       git(['ls-files', '--others', '--exclude-standard', '-z'], p.path),
       git(['rev-list', '--count', `${since}..HEAD`], p.path)
     ])
+    if (fork?.code !== 0 || [head, diff, fresh, ahead].some((x) => x.code !== 0)) read = false
     commits += Number(ahead.out.trim()) || 0
     const here = [
       ...changesIn(diff.out),
       ...fresh.out
         .split('\0')
-        .filter(Boolean)
+        .filter((path) => path && !isKeepsake(path))
         .map((path): Change => ({ path, how: 'added' }))
     ]
     for (const c of here) {
@@ -109,27 +136,53 @@ export async function chatChanges(cwd: string): Promise<WireChatChanges> {
     }
   }
   if (isRepoSet(cwd))
-    for (const name of looseEntries(cwd)) {
+    for (const name of looseEntries(cwd).filter((n) => !isKeepsake(n))) {
       rev.update(JSON.stringify([name, stamp(join(cwd, name))]))
       files.push({ path: name, how: 'added' })
     }
+  const state = work.state === 'changes' && !read ? 'unknown' : work.state
   return {
     // Commits that change nothing against the project are nothing to keep, nor to lose.
-    state: work.state === 'changes' && !files.length && !commits ? 'none' : work.state,
+    state: state === 'changes' && !files.length && !commits ? 'none' : state,
     base,
     commits,
     files: files.slice(0, MAX_FILES),
     total: files.length,
     ...(work.repos.length ? { repos: work.repos } : {}),
     rev: rev.digest('hex').slice(0, 16),
-    ...(work.state === 'unknown'
+    ...(state === 'unknown'
       ? {
           why: work.baseGone
             ? `The branch this chat was started from, "${work.baseGone}", no longer exists, so the Mac can't tell what is new in the chat.`
-            : "The Mac couldn't read this chat's copy of the project."
+            : UNREADABLE
         }
       : {})
   }
+}
+
+const UNREADABLE = "The Mac couldn't read this chat's copy of the project."
+
+/**
+ * A merge saves loose files as a commit in the copy before it knows whether it lands. When it does not, that
+ * commit is taken back, so that "Nothing was changed" is true of the copy too.
+ */
+async function landing(
+  parts: { path: string }[],
+  merge: () => ReturnType<typeof mergeCopy>
+): ReturnType<typeof mergeCopy> {
+  const at = (path: string, ref: string): Promise<{ code: number; out: string }> =>
+    git(['rev-parse', '--verify', '--quiet', ref], path)
+  const before = await Promise.all(parts.map((p) => at(p.path, 'HEAD')))
+  const res = await merge()
+  if (res.ok || res.reason === 'nothing' || res.reason === 'late' || res.kept?.length) return res
+  for (const [i, p] of parts.entries()) {
+    const was = before[i]
+    if (was.code !== 0 || (await at(p.path, 'HEAD')).out === was.out) continue
+    const parent = await at(p.path, 'HEAD^')
+    if (parent.code === 0 && parent.out === was.out)
+      await git(['reset', '-q', was.out.trim()], p.path)
+  }
+  return res
 }
 
 const OTHER = "This chat's changes are already being kept, or the chat is being deleted."
@@ -143,11 +196,16 @@ export async function keepChanges(
   // Messages for the chat wait meanwhile, and go on in the same copy.
   const r = await whileDeleting(chatId, async (): Promise<WireKeepResult> => {
     const t = title?.trim()
-    const res = await mergeCopy(
-      worktreeProject(cwd),
-      cwd,
-      t && t !== 'New chat' ? t : 'Keep chat changes',
-      { cleanup: false }
+    // Conflict markers are not work to keep, and git would commit them as they stand.
+    for (const p of partsOf(cwd)) {
+      const mid = await halfway(p.path)
+      if (mid === undefined) return { kept: false, why: `${UNREADABLE} Nothing was changed.` }
+      if (mid) return { kept: false, why: HALFWAY(mid, 'keep') }
+    }
+    const res = await landing(partsOf(cwd), () =>
+      mergeCopy(worktreeProject(cwd), cwd, t && t !== 'New chat' ? t : 'Keep chat changes', {
+        cleanup: false
+      })
     )
     if (!res.ok && res.reason !== 'nothing')
       return {
@@ -190,6 +248,8 @@ export async function throwChanges(
         moved: true,
         why: 'This chat wrote more since you looked. Nothing was thrown away.'
       }
+    if (now.state === 'unknown')
+      return { thrown: false, why: `${now.why ?? UNREADABLE} Nothing was thrown away.` }
     const parts = partsOf(cwd)
     const to = new Map<string, string>()
     // Everything is asked first, so that it never goes halfway.
@@ -207,6 +267,13 @@ export async function throwChanges(
             now.why ??
             "The Mac couldn't read this chat's copy of the project. Nothing was thrown away."
         }
+      // Back to a branch from the middle of a rebase would leave the commits on neither.
+      const mid = await halfway(p.path)
+      if (mid === undefined || mid === 'rebase')
+        return {
+          thrown: false,
+          why: mid ? HALFWAY(mid, 'try') : `${UNREADABLE} Nothing was thrown away.`
+        }
       const inside = await strandedRepos(p.path)
       if (!inside || inside.length)
         return {
@@ -217,7 +284,8 @@ export async function throwChanges(
     }
     for (const p of parts) {
       const reset = await git(['reset', '--hard', to.get(p.path)!], p.path)
-      const clean = reset.code === 0 ? await git(['clean', '-fd'], p.path) : reset
+      const clean =
+        reset.code === 0 ? await git(['clean', '-fd', '-e', '.superagent'], p.path) : reset
       if (clean.code !== 0)
         return {
           thrown: false,
@@ -227,44 +295,138 @@ export async function throwChanges(
     if (isRepoSet(cwd))
       for (const name of looseEntries(cwd))
         // The person's mockups and exports; they go only with the chat, which moves them to the project.
-        if (name !== '.superagent') rmSync(join(cwd, name), { recursive: true, force: true })
+        if (!isKeepsake(name)) rmSync(join(cwd, name), { recursive: true, force: true })
     return { thrown: true }
   })
   return r ?? { thrown: false, why: OTHER }
+}
+
+/** The conversation that works in this folder, in one above it or in one below it, if any. */
+export type ChatIn = (path: string) => { title: string | null } | undefined
+/** Whether a program runs in this folder; null when the Mac could not say. */
+export type RunsIn = (path: string) => Promise<boolean | null>
+
+const cantTell = (branch: string, why: string): string =>
+  `${why}, so the Mac can't tell what would be lost with ${branch}. It is not deleted from here.`
+
+/** Whether git has this branch; null when git did not answer. */
+async function hasBranch(root: string, branch: string): Promise<boolean | null> {
+  const r = await git(['show-ref', '--verify', '--quiet', `refs/heads/${branch}`], root)
+  if (r.code === 0) return true
+  // 1 is also what a folder git cannot read answers.
+  return r.code === 1 && (await git(['rev-parse', '--git-dir'], root)).code === 0 ? false : null
+}
+
+/** Every way the folder is known: as git names it, as the project's own path spells it, and the copy it is in. */
+function spellings(root: string, folder: string): string[] {
+  const all = [folder]
+  const [real, home] = [realFolder(folder), realFolder(root)]
+  if (real.startsWith(`${home}/`)) all.push(root.replace(/\/+$/, '') + real.slice(home.length))
+  return [...new Set(all.flatMap((p) => [p, worktreeRoot(p) ?? p]))]
 }
 
 /** What deleting a branch would lose, and why it cannot be deleted when it cannot. */
 export async function branchLoss(
   root: string,
   branch: string,
-  /** The conversation that works in this folder, if any. */
-  chatIn: (path: string) => { title: string | null } | undefined
+  chatIn: ChatIn
 ): Promise<WireBranchLoss | null> {
   const row = (await gitBranches(root)).find((b) => b.name === branch)
-  if (!row) return null
-  const tip = (await git(['rev-parse', '--verify', `refs/heads/${branch}`], root)).out.trim()
+  if (!row) {
+    if ((await hasBranch(root, branch)) === false) return null
+    return nothingRead(branch, cantTell(branch, 'git did not answer'))
+  }
+  const at = await git(['rev-parse', '--verify', `refs/heads/${branch}`], root)
+  const tip = at.out.trim()
   const wt = row.worktree && existsSync(row.worktree) ? row.worktree : null
   const own = !!wt && !row.current && inWorktree(wt)
-  const base = (wt && own ? await readWorktreeBase(wt) : null) ?? (await homeOf(root, branch))
-  const only = base
-    ? await git(['log', '--format=%s', `refs/heads/${base}..${tip}`], root)
-    : await git(['log', '--format=%s', tip], root)
-  let subjects = only.out.split('\n').filter(Boolean)
-  // Squashed into the project already: its commits are "new", what they change is not.
-  if (base && subjects.length) {
-    const [merged, home] = await Promise.all([
-      git(['merge-tree', '--write-tree', `refs/heads/${base}`, tip], root),
-      git(['rev-parse', `refs/heads/${base}^{tree}`], root)
-    ])
-    if (merged.code === 0 && merged.out.split('\n')[0] === home.out.trim()) subjects = []
+  const chat = wt ? spellings(root, wt).map(chatIn).find(Boolean) : undefined
+  // Why it stays, the plainest reason first.
+  let refused = isHomeBranch(branch)
+    ? `${branch} is the project's main line. It is never deleted from here.`
+    : row.current
+      ? `The project folder is on ${branch}. Switch to another branch first.`
+      : chat
+        ? `“${chat.title || 'New chat'}” works on this branch. Throw its changes away or delete the chat instead.`
+        : wt && !own
+          ? `It is checked out in ${wt}, a folder Superagent did not make. Remove that folder yourself first.`
+          : at.code !== 0
+            ? cantTell(branch, 'git could not read it')
+            : undefined
+  const stays = (why: string): void => void (refused ??= why)
+  let unknown = false
+  const unread = (why: string): void => {
+    unknown = true
+    stays(cantTell(branch, why))
   }
-  const changed = wt
-    ? (await git(['status', '--porcelain', '--untracked-files=all', '-z'], wt)).out
-        .split('\0')
-        .filter(Boolean)
-    : []
-  const chat = wt ? chatIn(wt) : undefined
-  const rev = createHash('sha256').update(tip)
+
+  if (own) {
+    // Of a folder whose own .git is broken, git answers for the project around it.
+    const top = await git(['rev-parse', '--show-toplevel'], wt)
+    const on = await git(['symbolic-ref', '--quiet', '--short', 'HEAD'], wt)
+    const dir = await git(['rev-parse', '--git-dir'], wt)
+    const mid = await halfway(wt)
+    if (top.code !== 0 || dir.code !== 0 || realFolder(top.out.trim()) !== realFolder(wt))
+      unread('git could not read its folder')
+    else if (mid) stays(`Its folder is half way through a ${mid}. Finish that on the Mac first.`)
+    else if (mid === undefined || on.out.trim() !== branch)
+      unread('git could not say what its folder is on')
+    else if (existsSync(join(dir.out.trim(), 'locked')))
+      stays('Its folder is locked in git. Unlock it on the Mac first.')
+    const inside = await strandedRepos(wt)
+    if (!inside) unread('git could not list the files in its folder')
+    else if (inside.length)
+      stays(
+        `${inside[0]} in its folder is a git repository of its own, with work that is nowhere else. Move it out on the Mac first.`
+      )
+  }
+
+  // Without a note of where it was cut from, a merge lands where the project folder is now: say that one.
+  const noted = own ? await readWorktreeBase(wt) : null
+  const lands = own ? (noted ?? gitBranch(root)) : null
+  const base = lands ?? (await homeOf(root, branch))
+  const from = base
+    ? await git(['rev-parse', '--verify', '--quiet', `${base}^{commit}`], root)
+    : null
+  if (from && from.code !== 0) unread(`The branch it was started from, “${base}”, no longer exists`)
+  const only = await git(
+    ['log', '--format=%x00%s', from?.code === 0 ? `${from.out.trim()}..${tip}` : tip],
+    root
+  )
+  if (only.code !== 0) unread('git could not read its commits')
+  let subjects = only.out
+    .split('\0')
+    .slice(1)
+    .map((x) => x.trim() || '(no message)')
+  // Squashed into the project already: its commits are "new", what they change is not.
+  if (from?.code === 0 && subjects.length) {
+    const [merged, home] = await Promise.all([
+      git(['merge-tree', '--write-tree', from.out.trim(), tip], root),
+      git(['rev-parse', `${from.out.trim()}^{tree}`], root)
+    ])
+    if (merged.code === 0 && home.code === 0 && merged.out.split('\n')[0] === home.out.trim())
+      subjects = []
+  }
+  const status = wt
+    ? await git(
+        [
+          'status',
+          '--porcelain',
+          '--no-renames',
+          '--untracked-files=all',
+          '--ignore-submodules=none',
+          '-z'
+        ],
+        wt
+      )
+    : null
+  if (status && status.code !== 0) unread('git could not read its folder')
+  const changed = (status?.out ?? '')
+    .split('\0')
+    .filter(Boolean)
+    // Moved to the project before the folder goes.
+    .filter((l) => !(l.startsWith('??') && isKeepsake(l.slice(3))))
+  const rev = createHash('sha256').update(JSON.stringify([tip, base, subjects]))
   for (const line of changed) rev.update(line).update(stamp(join(wt!, line.slice(3))))
   return {
     branch,
@@ -274,18 +436,24 @@ export async function branchLoss(
     unsaved: changed.length,
     folder: wt,
     rev: rev.digest('hex').slice(0, 16),
-    ...(isHomeBranch(branch)
-      ? { refused: `${branch} is the project's main line. It is never deleted from here.` }
-      : row.current
-        ? { refused: `The project folder is on ${branch}. Switch to another branch first.` }
-        : chat
-          ? {
-              refused: `“${chat.title || 'New chat'}” works on this branch. Throw its changes away or delete the chat instead.`
-            }
-          : {}),
-    ...(own && !chat && base ? { canMerge: true } : {})
+    ...(refused ? { refused } : {}),
+    ...(unknown || at.code !== 0 ? { unknown: true } : {}),
+    // Only onto a branch that is there, and never over a reason to leave the folder alone.
+    ...(own && lands && !refused && (await hasBranch(root, lands)) ? { canMerge: true } : {})
   }
 }
+
+const nothingRead = (branch: string, refused: string): WireBranchLoss => ({
+  branch,
+  base: null,
+  commits: 0,
+  subjects: [],
+  unsaved: 0,
+  folder: null,
+  rev: '',
+  refused,
+  unknown: true
+})
 
 /** The project's main line, for a branch that does not say where it was cut from. */
 async function homeOf(root: string, not: string): Promise<string | null> {
@@ -295,46 +463,111 @@ async function homeOf(root: string, not: string): Promise<string | null> {
   )
 }
 
+const RUNS = 'Something still runs in its folder: an agent, a server or a terminal. Stop it first.'
+const RUNS_UNKNOWN = "The Mac couldn't tell whether something still runs in its folder. Try again."
+const UNSAVED =
+  "Its folder holds files that git ignores, such as settings or data, and the Mac couldn't save them to the project."
+
+/** Why the folder cannot go now, or null. */
+async function inUse(folder: string, runsIn: RunsIn): Promise<string | null> {
+  const r = await runsIn(folder)
+  return r === false ? null : r ? RUNS : RUNS_UNKNOWN
+}
+
+/**
+ * What git does not hold goes to the project's .superagent before the folder does, as when a chat is deleted
+ * (chat-delete.ts): ignored settings and data first, a copy; the mockups and exports last, a move, so only
+ * once the folder is sure to go. false: not all of it could be saved.
+ */
+const saveIgnored = (folder: string, branch: string): Promise<boolean> =>
+  saveIgnoredFiles({ cwd: folder, projectPath: worktreeProject(folder), title: branch })
+const saveKeepsakes = (folder: string): boolean =>
+  rescueSuperagent(folder, worktreeProject(folder)).ok
+
 /** Delete a branch with the folder it is checked out in, once the person has seen what goes (`rev`). */
 export async function deleteBranch(
   root: string,
   branch: string,
   rev: string,
-  chatIn: (path: string) => { title: string | null } | undefined
+  chatIn: ChatIn,
+  runsIn: RunsIn = async () => false
 ): Promise<WireThrowResult> {
   const now = await branchLoss(root, branch, chatIn)
   if (!now) return { thrown: true }
   if (now.refused) return { thrown: false, why: now.refused }
-  if (now.rev !== rev)
-    return {
-      thrown: false,
-      moved: true,
-      why: `${branch} changed since you looked. Nothing was deleted.`
-    }
-  if (now.folder) await removeCopy(root, now.folder)
-  // A folder that would not go keeps its branch; one that went may have left it (a branch git calls unmerged).
-  if (!now.folder || !existsSync(now.folder)) await git(['branch', '-D', branch], root)
-  const left = (await gitBranches(root)).some((b) => b.name === branch)
-  return left ? { thrown: false, why: `git could not delete ${branch}.` } : { thrown: true }
+  const moved: WireThrowResult = {
+    thrown: false,
+    moved: true,
+    why: `${branch} changed since you looked. Nothing was deleted.`
+  }
+  if (now.rev !== rev) return moved
+  if (now.folder) {
+    const why = await inUse(now.folder, runsIn)
+    if (why) return { thrown: false, why }
+    if (!(await saveIgnored(now.folder, branch)))
+      return { thrown: false, why: `${UNSAVED} Nothing was deleted.` }
+    // Looked at once more: the saving took its time, and a chat may have come to work here.
+    const last = await branchLoss(root, branch, chatIn)
+    if (last?.refused) return { thrown: false, why: last.refused }
+    if (last?.rev !== rev) return moved
+    if (!saveKeepsakes(now.folder)) return { thrown: false, why: `${UNSAVED} Nothing was deleted.` }
+    await removeCopy(root, now.folder)
+    if (existsSync(now.folder))
+      return { thrown: false, why: `git could not remove its folder, so ${branch} stays.` }
+  }
+  // A folder that went may have left its branch (one git calls unmerged). Only the commit that was shown.
+  const tip = await git(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], root)
+  const again = tip.code === 0 && !now.folder ? await branchLoss(root, branch, chatIn) : null
+  if (again && (again.refused || again.rev !== rev)) return moved
+  if (tip.code === 0) await git(['branch', '-D', '--', branch], root)
+  const left = await hasBranch(root, branch)
+  return left === false
+    ? { thrown: true }
+    : { thrown: false, why: `git could not delete ${branch}.` }
 }
 
 /** Merge a branch that has a folder but no conversation, then remove both: the Mac's "Merge into …". */
 export async function mergeBranch(
   root: string,
   branch: string,
-  chatIn: (path: string) => { title: string | null } | undefined
+  chatIn: ChatIn,
+  runsIn: RunsIn = async () => false,
+  /** The branch the person was told it lands on; another one now, and it is asked again. */
+  into?: string
 ): Promise<WireKeepResult> {
   const now = await branchLoss(root, branch, chatIn)
   if (!now?.canMerge || !now.folder)
     return { kept: false, why: now?.refused ?? `${branch} has no folder of its own to merge from.` }
-  const res = await mergeCopy(root, now.folder, branch)
-  if (res.ok) return { kept: true }
-  if (res.reason === 'nothing') return { kept: true, nothing: true }
-  if (res.reason === 'conflict')
+  if (into && now.base !== into)
+    return {
+      kept: false,
+      why: `It would now land on ${now.base}, not on ${into}. Nothing was changed.`
+    }
+  const folder = now.folder
+  const why = await inUse(folder, runsIn)
+  if (why) return { kept: false, why }
+  const res = await landing([{ path: folder }], () =>
+    mergeCopy(root, folder, branch, { cleanup: false })
+  )
+  if (!res.ok && res.reason === 'conflict')
     return {
       kept: false,
       clash: true,
       why: `${branch} clashes with what is already on ${now.base}: the same lines were changed on both. Nothing was changed.`
     }
-  return { kept: false, why: keepErrorText(res.reason, res.detail, res) }
+  if (!res.ok && res.reason !== 'nothing')
+    return { kept: false, why: keepErrorText(res.reason, res.detail, res) }
+  const done: WireKeepResult = res.ok ? { kept: true } : { kept: true, nothing: true }
+  // Its work is on the base now. The folder goes only when nothing else is in it.
+  const stays = (what: string): WireKeepResult => ({
+    kept: false,
+    why: `Its changes are on ${now.base}. ${what} The branch and its folder stay.`
+  })
+  if (!(await saveIgnored(folder, branch))) return stays(UNSAVED)
+  if (spellings(root, folder).some(chatIn)) return stays('A chat works in its folder now.')
+  if (!res.tips?.length || !(await copyUnchanged(folder, res.tips)))
+    return stays('More was written there meanwhile.')
+  if (!saveKeepsakes(folder)) return stays(UNSAVED)
+  await removeCopy(root, folder)
+  return existsSync(folder) ? stays('git could not remove its folder.') : done
 }
