@@ -22,10 +22,11 @@ import {
   moveWorkspaceToGroup
 } from '../store'
 import { gitAheadBehind, gitBranch } from '../files'
-import { findSessionByChat, stopAgent } from '../agent'
+import { agentPidsOf, findSessionByChat, stopAgent } from '../agent'
+import { stopAndWait } from '../chat-stop'
 import { broadcastToWindows } from '../util'
 import { inWorktree } from '../../shared/worktree-path'
-import { isGenerating } from './log'
+import { isGenerating, turnStopped } from './log'
 import { backgroundOfChat, subAgentsOfChat } from './reaper'
 import {
   branchLoss,
@@ -254,9 +255,15 @@ export async function listsRpc(method: string, params: unknown): Promise<RpcResu
       if (!p.success) return fail('bad-params', p.error.message)
       const chat = getChat(p.data.chatId)
       if (!chat) return fail('not-found', 'no such chat')
-      const s = findSessionByChat(chat.id)
-      if (s) stopAgent(s.id, 'phone: chat cleared')
+      // Gone before the messages are, or its last line would be the first of the cleared chat.
+      const gone = await stopAndWait(chat.id, agentPidsOf(chat.id), () => {
+        const s = findSessionByChat(chat.id)
+        if (s) stopAgent(s.id, 'phone: chat cleared', { quiet: true })
+      })
+      if (!gone)
+        return fail('unavailable', 'Its agent did not stop. Nothing was cleared. Try again.')
       clearChat(chat.id)
+      turnStopped(chat.id, chat.workspaceId)
       broadcastToWindows('chat:cleared', { chatId: chat.id, workspaceId: chat.workspaceId })
       await changed()
       return ok()

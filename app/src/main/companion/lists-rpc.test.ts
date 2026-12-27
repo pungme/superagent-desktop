@@ -37,6 +37,7 @@ vi.mock('../store', () => ({
 }))
 vi.mock('../files', () => ({ gitAheadBehind: async () => null, gitBranch: () => null }))
 vi.mock('../agent', () => ({
+  agentPidsOf: () => [],
   findSessionByChat: () => ({ id: 'agent' }),
   stopAgent: (id: string) => s.did.push(['stop', id])
 }))
@@ -50,7 +51,10 @@ vi.mock('../chat-actions', () => ({
   }
 }))
 vi.mock('./index', () => ({ pushChats: () => {}, pushTree: () => {} }))
-vi.mock('./log', () => ({ isGenerating: () => s.busy }))
+vi.mock('./log', () => ({
+  isGenerating: () => s.busy,
+  turnStopped: (id: string) => s.did.push(['idle', id])
+}))
 vi.mock('./reaper', () => ({ backgroundOfChat: () => 0, subAgentsOfChat: () => 0 }))
 vi.mock('./chat-changes', () => ({
   chatChanges: async () => ({ state: 'changes', rev: 'r' }),
@@ -153,11 +157,12 @@ describe('keep and throw away', () => {
   })
 })
 
-it('clearing a chat stops its agent first and tells the window', async () => {
+it('clearing a chat stops its agent first, ends its turn and tells the window', async () => {
   await listsRpc('lists.clearChat', { chatId: 'plain' })
   expect(s.did).toEqual([
     ['stop', 'agent'],
-    ['clear', 'plain']
+    ['clear', 'plain'],
+    ['idle', 'plain']
   ])
   expect(s.sent[0]).toEqual(['chat:cleared', { chatId: 'plain', workspaceId: 'w1' }])
 })
