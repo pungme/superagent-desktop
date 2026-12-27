@@ -26,18 +26,18 @@
   border: 1px solid var(--border-strong);
 }
 .cr-sim.is-portrait .cr-sim-screen {
-  width: 48px;
+  width: auto;
   height: 104px;
 }
 .cr-sim.is-landscape .cr-sim-screen {
   width: 120px;
-  height: 88px;
+  height: auto;
 }
 .cr-sim-screen img {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
 }
 .cr-sim-wait {
   display: block;
@@ -75,10 +75,10 @@
   margin: 2px 12px 8px;
 }
 .cr.slim > .cr-sim.is-portrait .cr-sim-screen {
-  width: 36px;
+  width: auto;
   height: 78px;
 }
 .cr.slim > .cr-sim.is-landscape .cr-sim-screen {
   width: 96px;
-  height: 70px;
+  height: auto;
 }
