@@ -11,7 +11,7 @@ const { default: worker, DownloadCounts } = await import(pathToFileURL(`${artifa
 const stored = new Map();
 const storage = { get: async k => structuredClone(stored.get(k)), put: async (k,v) => { stored.set(k,structuredClone(v)); }, transaction: async fn => fn(storage) };
 const object = new DownloadCounts({ storage });
-const auth = { Authorization: `Basic ${btoa('owner:made-up test password')}` };
+const auth = { Authorization: `Basic ${btoa('pungme:made-up test password')}` };
 const env = { COUNTS_PASSWORD: 'made-up test password', SIGN_INS: { limit: async () => ({ success: true }) }, COUNTS: { idFromName: n => n, get: () => object } };
 const request = (body, origin = 'https://superagent.computer') => new Request('https://counter/click', { method:'POST', headers:{Origin:origin}, body });
 const counts = async () => (await worker.fetch(new Request('https://counter/counts.json',{headers:auth}),env)).json();

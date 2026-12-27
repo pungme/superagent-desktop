@@ -1,7 +1,7 @@
 // Run only against the local Wrangler instance; never pollute live counters.
 import assert from 'node:assert/strict';
 const base = 'http://127.0.0.1:8789';
-const signIn = password => ({ headers: { Authorization: `Basic ${btoa(`owner:${password}`)}` } });
+const signIn = password => ({ headers: { Authorization: `Basic ${btoa(`pungme:${password}`)}` } });
 const counts = async () => (await fetch(`${base}/counts.json`, signIn('made-up'))).json();
 for (const path of ['/', '/counts.json']) {
   assert.equal((await fetch(base + path)).status, 401);

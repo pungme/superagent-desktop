@@ -33,7 +33,7 @@ There is no reset endpoint.
 ## Sign-in
 
 Everything except `POST /click` needs the owner's password, in the browser's own
-prompt (any user name). It exists only as the Worker secret `COUNTS_PASSWORD`;
+prompt (user name `pungme`). It exists only as the Worker secret `COUNTS_PASSWORD`;
 without that secret the totals are closed (503), never open. Tries are limited to
 20 a minute per network. Preview URLs are off. To change the password, pipe the
 new one into `npx wrangler@4 secret put COUNTS_PASSWORD --name superagent-downloads`

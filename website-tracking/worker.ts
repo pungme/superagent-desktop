@@ -20,18 +20,19 @@ const PRIVATE = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosnif
 function refuse(status: number, text: string, extra: Record<string, string> = {}): Response {
   return new Response(text, { status, headers: { ...PRIVATE, 'Content-Type': 'text/plain; charset=utf-8', ...extra } })
 }
-/** The password in a Basic sign-in (any user name), or null when there is none. */
-function givenPassword(request: Request): string | null {
+const OWNER = 'pungme'
+/** The user name (capitals do not matter) and password of a Basic sign-in as "name:password", or null when there is none. */
+function givenSignIn(request: Request): string | null {
   const match = /^Basic +([A-Za-z0-9+/=]+)$/i.exec(request.headers.get('Authorization') || '')
   if (!match) return null
   try {
     const pair = new TextDecoder().decode(Uint8Array.from(atob(match[1]!), c => c.charCodeAt(0)))
     const colon = pair.indexOf(':')
-    return colon < 0 ? null : pair.slice(colon + 1)
+    return colon < 0 ? null : pair.slice(0, colon).toLowerCase() + pair.slice(colon)
   } catch { return null }
 }
 /** Constant time: always compares two 32-byte digests in full, whatever the lengths. */
-async function samePassword(a: string, b: string): Promise<boolean> {
+async function same(a: string, b: string): Promise<boolean> {
   const digest = async (text: string) => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))
   const [x, y] = await Promise.all([digest(a), digest(b)])
   let difference = 0
@@ -56,12 +57,12 @@ async function gate(request: Request, env: Env): Promise<Response | null> {
   }
   if (!env.COUNTS_PASSWORD?.trim()) return refuse(503, 'sign-in is not set up')
   const ask = { 'WWW-Authenticate': 'Basic realm="Website download clicks", charset="UTF-8"' }
-  const given = givenPassword(request)
+  const given = givenSignIn(request)
   if (given === null) return refuse(401, 'sign-in needed', ask)
   // Every try counts, right or wrong, so guessing on does not help once the limit is reached.
   const { success } = await env.SIGN_INS.limit({ key: guesser(request.headers.get('CF-Connecting-IP') || 'unknown') })
   if (!success) return refuse(429, 'too many tries, wait a minute', { 'Retry-After': '60' })
-  return await samePassword(given, env.COUNTS_PASSWORD) ? null : refuse(401, 'sign-in needed', ask)
+  return await same(given, `${OWNER}:${env.COUNTS_PASSWORD}`) ? null : refuse(401, 'sign-in needed', ask)
 }
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {

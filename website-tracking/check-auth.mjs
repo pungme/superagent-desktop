@@ -12,7 +12,7 @@ const COUNTS = { idFromName: n => n, get: () => object };
 let allowed = true;
 const SIGN_INS = { limit: async () => ({ success: allowed }) };
 const env = { COUNTS, SIGN_INS, COUNTS_PASSWORD: PASSWORD };
-const basic = password => `Basic ${Buffer.from(`owner:${password}`).toString('base64')}`;
+const basic = (password, name = 'pungme') => `Basic ${Buffer.from(`${name}:${password}`).toString('base64')}`;
 const read = (path, authorization, e = env, method = 'GET', scheme = 'https') =>
   worker.fetch(new Request(`${scheme}://counter.example${path}`, { method, headers: authorization ? { Authorization: authorization } : {} }), e);
 async function refused(response, status) {
@@ -25,7 +25,7 @@ const paths = ['/', '/counts.json', '/counts.json/', '/mac:hero', '/anything'];
 for (const path of paths) {
   await refused(await read(path), 401);
   assert.match((await read(path)).headers.get('WWW-Authenticate'), /^Basic /);
-  for (const wrong of [basic('wrong'), basic(''), basic(`${PASSWORD}x`), basic(PASSWORD.slice(0, -1)), 'Basic !!!', 'Basic', `Bearer ${PASSWORD}`, `Basic ${btoa('no-colon')}`]) {
+  for (const wrong of [basic(PASSWORD, 'owner'), basic(PASSWORD, ''), basic('wrong'), basic(''), basic(`${PASSWORD}x`), basic(PASSWORD.slice(0, -1)), 'Basic !!!', 'Basic', `Bearer ${PASSWORD}`, `Basic ${btoa('no-colon')}`]) {
     await refused(await read(path, wrong), 401);
   }
   // No secret: closed for everyone, also for an empty password.
@@ -50,6 +50,7 @@ const page = await read('/', basic(PASSWORD));
 assert.equal(page.status, 200);
 assert.equal(page.headers.get('Cache-Control'), 'no-store');
 assert.match(await page.text(), /98765/);
+assert.equal((await read('/', basic(PASSWORD, 'Pungme'))).status, 200);
 const json = await read('/counts.json', basic(PASSWORD));
 assert.equal(json.headers.get('Cache-Control'), 'no-store');
 assert.equal((await json.json()).clicks['mac:hero'], 98765);
