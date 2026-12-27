@@ -40,6 +40,7 @@ import {
   writeSetMeta,
   type SetMember
 } from './repo-set'
+import { noteRenamed } from './copy-branch'
 import { removeMetaOf, removeShellFolder } from './leftover-folder'
 import { noteLazyCut } from './lazy-copy'
 import { chatIdByCwd, getChat, setChatCwd, takePendingBranch } from './store'
@@ -664,6 +665,7 @@ export async function renameCopy(
   for (const t of targets) {
     if (t.own === branch) continue
     if ((await git(['branch', '-m', t.own, branch], t.path)).code !== 0) ok = false
+    else await noteRenamed(t.path, t.own, branch)
   }
   // The repos cut after this are cut on the same name.
   if (ok && meta) writeSetMeta(wtPath, { ...meta, branch })

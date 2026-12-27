@@ -139,10 +139,16 @@ const chatIn = (path: string): { title: string | null } | undefined => {
   const c = listAllChats().find((x) => x.cwd && sharesFolder(x.cwd, path))
   return c && { title: c.incognito === 1 ? 'A chat on the Mac' : c.title }
 }
-/** Another conversation that works right now in the copy this one is in. */
-const busyBeside = (chatId: string, cwd: string): boolean =>
-  listAllChats().some((x) => x.id !== chatId && x.cwd && busy(x.id) && sharesFolder(x.cwd, cwd))
-const BESIDE = 'Another chat works in the same copy. Wait until it is done, or stop it first.'
+/**
+ * Why a copy that another conversation is in too stays as it is, or null: its files are not this chat's alone,
+ * and nobody can tell them apart, whether that one works right now or not.
+ */
+const beside = (chatId: string, cwd: string): string | null => {
+  const x = listAllChats().find((c) => c.id !== chatId && c.cwd && sharesFolder(c.cwd, cwd))
+  if (!x) return null
+  const name = x.incognito === 1 ? 'Another chat on the Mac' : `“${x.title || 'New chat'}”`
+  return `${name} is in the same copy, so its changes would go along. Nothing was changed. Ask the agent to commit or undo only its own part instead.`
+}
 
 const SPLITS = 'cove.splits'
 interface SavedSplit {
@@ -208,7 +214,8 @@ export async function listsRpc(method: string, params: unknown): Promise<RpcResu
       if (!own)
         return ok({ kept: false, why: "This chat doesn't have its own copy of the project." })
       if (busy(chat.id)) return ok({ kept: false, why: WORKING })
-      if (busyBeside(chat.id, own)) return ok({ kept: false, why: BESIDE })
+      const shared = beside(chat.id, own)
+      if (shared) return ok({ kept: false, why: shared })
       const r = await keepChanges(chat.id, own, chat.title)
       await changed()
       return ok(r)
@@ -221,7 +228,8 @@ export async function listsRpc(method: string, params: unknown): Promise<RpcResu
       if (!chat.cwd || !inWorktree(chat.cwd))
         return ok({ thrown: false, why: "This chat doesn't have its own copy of the project." })
       if (busy(chat.id)) return ok({ thrown: false, why: WORKING })
-      if (busyBeside(chat.id, chat.cwd)) return ok({ thrown: false, why: BESIDE })
+      const shared = beside(chat.id, chat.cwd)
+      if (shared) return ok({ thrown: false, why: shared })
       const r = await throwChanges(chat.id, chat.cwd, p.data.rev)
       await changed()
       return ok(r)

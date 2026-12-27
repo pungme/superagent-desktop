@@ -146,15 +146,17 @@ describe('keep and throw away', () => {
     })
     expect(s.did).toEqual([])
   })
-  it('neither runs while another chat works in the same copy', async () => {
-    s.chats = [{ id: 'beside', cwd: '/p/.worktrees/wt-a/web' }]
-    s.busy = 'beside'
-    expect(await listsRpc('lists.keepChanges', { chatId: 'own' })).toMatchObject({
-      result: { kept: false }
-    })
-    expect(await listsRpc('lists.throwChanges', { chatId: 'own', rev: 'r' })).toMatchObject({
-      result: { thrown: false }
-    })
+  it('neither runs when another chat is in the same copy, idle or not', async () => {
+    s.chats = [{ id: 'beside', cwd: '/p/.worktrees/wt-a/web', title: 'Beside' }]
+    for (const busy of ['beside', false] as const) {
+      s.busy = busy
+      expect(await listsRpc('lists.keepChanges', { chatId: 'own' })).toMatchObject({
+        result: { kept: false, why: expect.stringContaining('“Beside”') }
+      })
+      expect(await listsRpc('lists.throwChanges', { chatId: 'own', rev: 'r' })).toMatchObject({
+        result: { thrown: false }
+      })
+    }
     expect(s.did).toEqual([])
   })
   it("never on the project's own folder", async () => {

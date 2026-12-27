@@ -10,6 +10,7 @@ import {
   ignoreFromAgents,
   keepOutOfGit,
   looseUnsaved,
+  rescueSuperagent,
   real,
   savedMarker,
   undocumented,
@@ -113,8 +114,19 @@ async function gitDir(path: string): Promise<string | null> {
   return isAbsolute(d) ? d : join(path, d)
 }
 
-/** Ignored files that are not rebuildable and not saved yet. */
-async function ignoredOf(path: string): Promise<string[]> {
+/** Submodules that are checked out here: git answers for them only from inside. */
+async function submodulesOf(path: string): Promise<string[]> {
+  const index = await git(path, ['ls-files', '-s', '-z'])
+  if (index.code !== 0) throw new CannotTell('unreadable')
+  return index.out
+    .split('\0')
+    .filter((l) => l.startsWith('160000 '))
+    .map((l) => l.slice(l.indexOf('\t') + 1))
+    .filter((p) => existsSync(join(path, p, '.git')))
+}
+
+/** Ignored files that are not rebuildable, also those inside submodules (`lib/local.env`). */
+async function allIgnored(path: string): Promise<string[]> {
   const ign = await git(path, [
     'ls-files',
     '-z',
@@ -125,7 +137,15 @@ async function ignoredOf(path: string): Promise<string[]> {
   ])
   if (ign.code !== 0) throw new CannotTell('unreadable')
   const listed = unsavedIgnored(ign.out.split('\0').filter(Boolean))
-  const ignored = listed.length ? await undocumented(path, listed) : []
+  const out = listed.length ? await undocumented(path, listed) : []
+  for (const sub of await submodulesOf(path))
+    out.push(...(await allIgnored(join(path, sub))).map((p) => `${sub}/${p}`))
+  return out
+}
+
+/** Ignored files that are not rebuildable and not saved yet. */
+async function ignoredOf(path: string): Promise<string[]> {
+  const ignored = await allIgnored(path)
   const saved = await savedMarker(path)
   if (!saved) return ignored
   return ignored.filter((p) => {
@@ -362,6 +382,37 @@ export async function saveIgnoredFiles(
     return true
   } catch (e) {
     console.error('[chat-delete] could not save the ignored files of', t.cwd, e)
+    return false
+  }
+}
+
+/** Folders below a checkout, at any depth and in submodules too, that hold a `.superagent` git does not have. */
+async function keepsakesIn(path: string): Promise<string[]> {
+  const r = await git(path, ['ls-files', '-z', '--others', '--', ':(glob)**/.superagent/**'])
+  if (r.code !== 0) throw new CannotTell('unreadable')
+  const out = new Set<string>()
+  for (const f of r.out.split('\0').filter(Boolean)) {
+    const at = f.split('/').indexOf('.superagent')
+    out.add(f.split('/').slice(0, at).join('/'))
+  }
+  for (const sub of await submodulesOf(path))
+    for (const k of await keepsakesIn(join(path, sub))) out.add(k ? `${sub}/${k}` : sub)
+  return [...out]
+}
+
+/**
+ * Every `.superagent` of a copy that is about to go moves to the project (rescueSuperagent), those deeper
+ * than its own walk looks included. false: not all could be moved, so the copy must stay.
+ */
+export async function saveSuperagents(cwd: string, projectPath: string): Promise<boolean> {
+  try {
+    const members = isRepoSet(cwd) ? setMembers(cwd) : [{ name: '', path: cwd }]
+    const also: string[] = []
+    for (const m of members)
+      for (const k of await keepsakesIn(m.path)) also.push([m.name, k].filter(Boolean).join('/'))
+    return rescueSuperagent(cwd, projectPath, { also }).ok
+  } catch (e) {
+    console.error('[chat-delete] could not look for .superagent folders in', cwd, e)
     return false
   }
 }
