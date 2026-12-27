@@ -371,6 +371,7 @@ export class BrowserConnection {
     }
     incoming.on('close', end)
     proc.once('exit', end)
+    proc.once('error', end)
     ;(proc.stdio[3] as Writable).on('error', end)
   }
 
@@ -480,6 +481,8 @@ export async function signInYourself(
   const bin = executablePath(id)
   if (!bin) throw new Error(`${browserName(id)} isn't installed.`)
   if (signingIn.has(id)) return
+  const failure = startupFailures.get(id)
+  if (failure) throw failure
   // Claimed before the agent's copy is closed: an agent step landing in that
   // gap would otherwise start it again and take the profile back.
   signingIn.set(id, null)
@@ -623,11 +626,17 @@ export async function stopBrowser(id: BrowserId): Promise<boolean> {
  * choosing the browser) — see allowBrowserReopen. In a test run it is ignored.
  */
 const closedByUser = new Map<BrowserId, number>()
+const starting = new Map<BrowserId, Promise<BrowserConnection>>()
+const startupFailures = new Map<BrowserId, Error>()
+const readyConnections = new WeakSet<BrowserConnection>()
 
 /** The user is back and asking: agents may open their browser again. */
 export function allowBrowserReopen(id?: BrowserId): void {
-  if (id) closedByUser.delete(id)
-  else closedByUser.clear()
+  if (id) {
+    closedByUser.delete(id)
+    // An explicit browser choice can retry; an unrelated user message cannot.
+    startupFailures.delete(id)
+  } else closedByUser.clear()
 }
 
 function userClosedError(id: BrowserId): Error {
@@ -639,6 +648,20 @@ function userClosedError(id: BrowserId): Error {
 
 /** Start the browser with its Superagent profile (or reuse it), and return its connection. */
 export async function ensureRunning(id: BrowserId): Promise<BrowserConnection> {
+  const pending = starting.get(id)
+  if (pending) return pending
+  const failure = startupFailures.get(id)
+  if (failure) throw failure
+  const attempt = startBrowser(id)
+  starting.set(id, attempt)
+  try {
+    return await attempt
+  } finally {
+    starting.delete(id)
+  }
+}
+
+async function startBrowser(id: BrowserId): Promise<BrowserConnection> {
   const existing = running.get(id)
   if (existing && !existing.closed) {
     // Alive, but every window of it was closed by hand: it is closed, not waiting for a new tab.
@@ -652,7 +675,7 @@ export async function ensureRunning(id: BrowserId): Promise<BrowserConnection> {
       void stopBrowser(id).catch(() => undefined)
       throw userClosedError(id)
     }
-    return existing
+    return readyConnections.has(existing) ? existing : waitForBrowser(id, existing)
   }
   if (closedByUser.has(id) && process.env.COVE_E2E_QUIET !== '1') throw userClosedError(id)
   // The user is signing in (signInYourself): wait for them rather than fail —
@@ -702,21 +725,34 @@ export async function ensureRunning(id: BrowserId): Promise<BrowserConnection> {
       if (conn.hadTabs && process.env.COVE_E2E_QUIET !== '1') closedByUser.set(id, Date.now())
     }
   })
+  return waitForBrowser(id, conn)
+}
+
+async function waitForBrowser(id: BrowserId, conn: BrowserConnection): Promise<BrowserConnection> {
   // Ready when it answers. If this profile is already open in a copy of the
   // browser started some other way, ours hands over to it and exits at once.
+  let timer: ReturnType<typeof setTimeout> | undefined
   const ready = await Promise.race([
     conn.send('Browser.getVersion').then(
       () => true,
       () => false
     ),
-    new Promise<boolean>((r) => setTimeout(() => r(false), 15_000))
-  ])
+    new Promise<boolean>((r) => {
+      timer = setTimeout(() => r(false), 15_000)
+    })
+  ]).finally(() => clearTimeout(timer))
   if (!ready) {
-    proc.kill('SIGTERM')
-    throw new Error(
-      `${browserName(id)} didn't start with remote control. If it's already open with this profile, quit it and try again.`
+    // A native dialog may be holding startup. Leave the browser and its profile
+    // alone, and don't let tool retries launch it repeatedly if it exits.
+    const error = new Error(
+      `${browserName(id)} didn't answer during startup. Automatic retries are paused. ` +
+        'Ask the user to resolve any browser dialog, then explicitly choose this browser again. ' +
+        'Do not retry or switch browsers on their behalf without their go.'
     )
+    startupFailures.set(id, error)
+    throw error
   }
+  readyConnections.add(conn)
   watchTabs(id, conn)
   return conn
 }
