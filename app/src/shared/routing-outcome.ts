@@ -1,12 +1,12 @@
 /**
- * Whether a Conductor routing call (spawn, send, rename, close, merge, reopen, connect) happened,
+ * Whether a Conductor routing call (spawn, send, rename, update, close, merge, reopen, connect) happened,
  * read from its RESULT. Shared by the window (lib/conductor-receipts.ts) and main, which writes the
  * receipts of turns no window showed (main/legacy-routing.ts).
  */
 import { agentIdOf } from './conductor'
 
 const ROUTING =
-  /^mcp__[a-z0-9-]+__(conductor_(?:spawn|send_to|merge|close|adopt|rename|reopen)_session)$/i
+  /^mcp__[a-z0-9-]+__(conductor_(?:spawn|send_to|merge|close|adopt|rename|update|reopen)_session)$/i
 
 /** The routing tool a call is ("conductor_spawn_session"), or null for any other tool. */
 export function routingTool(name: string): string | null {

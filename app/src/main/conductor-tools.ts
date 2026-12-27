@@ -282,7 +282,8 @@ import { createFinishReporter, type FinishReporter } from './conductor-finish'
 import { finishKind, finishSig, reportableNow, type FinishItem } from '../shared/conductor-finish'
 import { PendingApprovals } from './pending-approvals'
 import { accountForChat, isLimitReply, listAccounts, pickedByHand, setFollowProbe } from './accounts'
-import { registerSessionFields, type Op } from './session-fields-tools'
+import { saidOfAnother } from '../shared/person-intent'
+import { KEEP_BY_HAND, registerSessionFields, type Op } from './session-fields-tools'
 import { setAttachmentSink } from './attachment-log'
 import { judgeIdle } from '../shared/conductor-keepgoing'
 import { ownRepos, projectRepos, refreshShip, shipOf, shipStale } from './ship-facts'
@@ -8124,10 +8125,16 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
       const person_confirmed =
         !!confirmedClaim &&
         !!mainChat &&
-        confirmedDoneByPerson(personMessages(mainChat), person_quote, Date.now())
+        confirmedDoneByPerson(personMessages(mainChat), person_quote, Date.now()) &&
+        // "mark #276 done" says nothing about this one.
+        !saidOfAnother(personMessages(mainChat), person_quote, Date.now(), {
+          ticket: s.ticket,
+          key: keyOf(s.chatId, s.title),
+          title: s.title
+        })
       if (state === 'done' && confirmedClaim && !person_confirmed)
         return said(
-          `Not marked done: person_confirmed needs person_quote, the person's own words (last 30 min, verbatim) saying it is finished. A question or "when it is done" is not that. Its card stays as it is.`,
+          `Not marked done: person_confirmed needs person_quote, the person's own words (last 30 min, verbatim) saying this agent is finished. A question, "when it is done" or words about another agent are not that. Its card stays as it is.`,
           true,
           s.chatId
         )
@@ -8174,7 +8181,7 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
       return row && card ? { row, card } : null
     },
     active: workingNow,
-    quoted: (q) => quotedByPerson(personMessages(ctx.chatId!), q, Date.now()),
+    personSaid: () => personMessages(ctx.chatId!),
     nameOf: ({ row }) => `${nameOf(row) || ''} "${row.title}"`.trim(),
     groups: () => groupsOf(ws),
     lastEvent: (chatId) => Math.max(0, ...tailChatEvents(chatId, 1).map((e) => e.ts)),
@@ -9176,6 +9183,7 @@ export function registerConductorIpc(): void {
   // Conductor keeps this session going (on) or leaves it alone (off).
   ipcMain.handle('conductor:set-keepgoing', (_e, ws: string, chatId: string, on: unknown) => {
     const ok = setKeepOff(getDb(), String(chatId), on === false)
+    if (ok) kvSet(KEEP_BY_HAND + String(chatId), String(Date.now()))
     if (ok) changed(String(ws))
     return ok
   })

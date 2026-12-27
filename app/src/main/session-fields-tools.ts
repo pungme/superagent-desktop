@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { agentMark, PICKABLE_TOPICS } from '../shared/conductor'
 import type { AgentGroup } from '../shared/agent-groups'
 import { TITLE_BY_KEY } from '../shared/agent-title'
+import { askedFor, type AskedField, type SaidMessage } from '../shared/person-intent'
 import { reviewedLabel } from '../shared/review-words'
 import {
   restoreSaved,
@@ -25,7 +26,8 @@ import {
   type Done,
   type Editable,
   type FieldDeps,
-  type Target
+  type Target,
+  type Value
 } from './session-fields'
 
 type Answer = { content: { type: 'text'; text: string }[]; isError?: boolean }
@@ -40,8 +42,8 @@ export interface FieldHost {
   target: (chatId: string) => Target | null
   /** Something of the agent runs now. */
   active: (chatId: string) => boolean
-  /** The person wrote these words here lately, and they are no "don't". */
-  quoted: (quote: string | undefined) => boolean
+  /** What the person wrote to the Conductor lately, oldest first or not. */
+  personSaid: () => SaidMessage[]
   nameOf: (t: Target) => string
   groups: () => AgentGroup[]
   /** When it last said or was told something: a mark from before that is not put back over it. */
@@ -66,6 +68,9 @@ export interface FieldHost {
   refresh: () => void
 }
 
+/** When the person last switched auto-continue themselves (ms). */
+export const KEEP_BY_HAND = 'conductor.keepByHand:'
+
 const STATES = ['done', 'later', 'waiting', 'needs-you', 'idle'] as const
 const fine: Done = { ok: true, text: '' }
 
@@ -82,16 +87,25 @@ export function editableFields(h: FieldHost): Record<string, Editable> {
     }
   }
   const id = (t: Target): string => t.row.chatId
-  /** The person's own setting: their recent words about this agent or this value lift it, a question never. */
-  const lifted = (t: Target, quote: string | undefined, words: RegExp): boolean =>
-    !!quote &&
-    !/\?/.test(quote) &&
-    h.quoted(quote) &&
-    (words.test(quote) ||
-      (t.row.ticket != null && new RegExp(`#?\\b${t.row.ticket}\\b`).test(quote)) ||
-      (!!t.card.key && quote.toUpperCase().includes(t.card.key.toUpperCase())))
-  const theirs = (what: string): string =>
-    `${what}: it is theirs. Change it only when they ask, with their own words in person_quote`
+  /**
+   * The person's own setting: only their order for exactly this agent, field and value lifts it, and once. What
+   * they set by hand after those words, and a change already made on them, stand.
+   */
+  const ordered = (t: Target, c: { value: Value; quote?: string }, field: AskedField): boolean => {
+    const agent = { ticket: t.row.ticket, key: t.card.key, title: t.row.title }
+    const said = askedFor(h.personSaid(), c.quote, Date.now(), agent, field, c.value)
+    if (!said) return false
+    const byHand =
+      field === 'state'
+        ? t.row.saved?.at
+        : field === 'auto_continue'
+          ? Number(h.kv.get(KEEP_BY_HAND + id(t)))
+          : 0
+    if ((byHand || 0) > said.ts) return false
+    return !editsOf(h.db(), id(t), 1000).some((e) => e.field === field && e.at >= said.ts)
+  }
+  const theirs = (what: string, t: Target, like: string): string =>
+    `${what}: it is theirs. Only their own order for exactly this lifts it, once, like "${like.replace('#', `#${t.row.ticket}`)}", verbatim in person_quote. Speaking of the agent is not an order`
   const save = (f: () => void): Done => {
     f()
     h.refresh()
@@ -105,9 +119,8 @@ export function editableFields(h: FieldHost): Record<string, Editable> {
       read: (t) => t.row.title || null,
       parse: text(80),
       held: (t, c) =>
-        h.kv.get(quietly(id(t))) === 'person' &&
-        !lifted(t, c.quote, /\b(?:re)?(?:name|title|call)/i)
-          ? theirs('the person gave this title')
+        h.kv.get(quietly(id(t))) === 'person' && !ordered(t, c, 'title')
+          ? theirs('the person gave this title', t, `rename # to ${c.value}`)
           : null,
       set: (t, c) => via('conductor_rename_session', { chatId: id(t), title: c.value }),
       snap: (t) => ({ title: t.row.title, by: h.kv.get(quietly(id(t))) ?? null }),
@@ -144,9 +157,8 @@ export function editableFields(h: FieldHost): Record<string, Editable> {
       held: (t, c) =>
         h.active(id(t))
           ? 'it is working now, and its state follows its turn. Stop it or wait for it to finish'
-          : t.row.saved?.by === 'person' &&
-              !lifted(t, c.quote, new RegExp(`\\b${String(c.value).replace('-', '[ -]')}\\b`, 'i'))
-            ? theirs('the person set this state by hand')
+          : t.row.saved?.by === 'person' && !ordered(t, c, 'state')
+            ? theirs('the person set this state by hand', t, `mark # ${c.value}`)
             : null,
       set: (t, c) =>
         via('conductor_mark_session', {
@@ -172,7 +184,7 @@ export function editableFields(h: FieldHost): Record<string, Editable> {
       held: (t, c) =>
         t.row.saved?.by !== 'conductor'
           ? t.row.saved?.by === 'person'
-            ? theirs('the person set this state and its note')
+            ? 'the person set this state and its note: they are theirs. When they order another state, change state and give the note with it'
             : 'a note stands beside a state set by hand, and this one is read from its report: change state and give the note with it'
           : reviewedLabel(String(c.value))
             ? "that is how a review's own outcome reads"
@@ -237,14 +249,17 @@ export function editableFields(h: FieldHost): Record<string, Editable> {
       read: (t) => !t.row.keepOff,
       parse: flag,
       held: (t, c) =>
-        c.value === true &&
-        t.row.keepOff &&
-        !lifted(t, c.quote, /\b(?:continue|keep|carry on|send)/i)
-          ? theirs('switched off, which is how the person leaves an agent alone')
+        c.value === true && t.row.keepOff && !ordered(t, c, 'auto_continue')
+          ? theirs(
+              'switched off, which is how the person leaves an agent alone',
+              t,
+              'turn auto-continue on for #'
+            )
           : null,
       set: (t, c) => save(() => void setKeepOff(h.db(), id(t), c.value === false)),
-      snap: (t) => t.row.keepOff,
-      restore: (t, was) => save(() => void setKeepOff(h.db(), id(t), was === true))
+      // With when the person last switched it: off, on and off again by them is not the off undo knows.
+      snap: (t) => ({ off: t.row.keepOff, person: h.kv.get(KEEP_BY_HAND + id(t)) ?? null }),
+      restore: (t, was) => save(() => void setKeepOff(h.db(), id(t), (was as { off: boolean }).off))
     },
     model: {
       takes:
@@ -353,7 +368,7 @@ export function registerSessionFields(server: McpServer, h: FieldHost): void {
     'conductor_update_session',
     {
       description:
-        "Correct any changeable datapoint of an agent's card, several at once: title, summary, icon, state, state_note, group, keep_going_until_done, auto_continue, model, account, pinned, favorite. conductor_session_fields shows the values and what cannot be changed (a review's verdict, git and build facts, permissions, closing) and why. Give expect (the value you saw) so nothing is overwritten that moved meanwhile. If one change is refused beforehand none is made. undo: <change number> puts one earlier change back, as long as nothing touched the field since. What the person set themselves is theirs: change it only with their words in person_quote.",
+        "Correct any changeable datapoint of an agent's card, several at once: title, summary, icon, state, state_note, group, keep_going_until_done, auto_continue, model, account, pinned, favorite. conductor_session_fields shows the values and what cannot be changed (a review's verdict, git and build facts, permissions, closing) and why. Give expect (the value you saw) so nothing is overwritten that moved meanwhile. If one change is refused beforehand none is made. undo: <change number> puts one earlier change back, as long as nothing touched the field since. What the person set themselves is theirs: only their order for exactly that agent, field and value (person_quote) changes it.",
       inputSchema: {
         ...ref,
         changes: z
@@ -386,7 +401,9 @@ export function registerSessionFields(server: McpServer, h: FieldHost): void {
           .string()
           .max(300)
           .optional()
-          .describe("The person's own words from the last 30 minutes, verbatim, that ask for this")
+          .describe(
+            'The person\'s own words from the last 30 minutes, verbatim, that order exactly this ("rename #142 to …"); a mention of the agent is no order'
+          )
       }
     },
     async (i) => {
@@ -407,11 +424,10 @@ export function registerSessionFields(server: McpServer, h: FieldHost): void {
         reason: i.reason,
         quote: i.person_quote
       })
-      return said(
-        `${h.nameOf(t)}\n${out.map((o) => `- ${o.line}`).join('\n')}`,
-        out.every((o) => !o.ok),
-        t.row.chatId
-      )
+      // All refused: the reason comes first, the chat's line already names the agent.
+      const none = out.every((o) => !o.ok)
+      const lines = out.map((o) => (out.length > 1 || !none ? `- ${o.line}` : o.line)).join('\n')
+      return said(none ? lines : `${h.nameOf(t)}\n${lines}`, none, t.row.chatId)
     }
   )
 }

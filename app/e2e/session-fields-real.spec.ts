@@ -17,6 +17,46 @@ test.skip(!DATA || !OUT, 'set COVE_PERF_DATA and FIELDS_SHOTS')
 const git = (cwd: string, ...a: string[]): string =>
   execFileSync('git', ['-C', cwd, '-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { encoding: 'utf8' }).trim()
 
+/**
+ * The Conductor's stand-in: it asks for one change through the app's own tool server, with the person's message as
+ * their words, and streams the call and its answer as the real CLI does.
+ */
+const FAKE = `#!${process.execPath}
+const fs = require('fs')
+const args = process.argv.slice(2)
+if (args[0] === '--version') { console.log('2.1.357 (Claude Code)'); process.exit(0) }
+if (args[0] === 'auth') { console.log(JSON.stringify({ loggedIn: true, email: 'e2e@example.com', subscriptionType: 'max' })); process.exit(0) }
+if (args[0] === 'mcp' || args[0] === 'update' || !args.includes('stream-json')) process.exit(0)
+const out = (o) => process.stdout.write(JSON.stringify({ session_id: 's-' + process.pid, ...o }) + '\\n')
+const said = (content) => out({ type: 'assistant', message: { id: 'a' + Math.random(), role: 'assistant', model: 'claude-opus-5-6', content } })
+out({ type: 'system', subtype: 'init', model: 'claude-opus-5-6', tools: [] })
+let buf = ''
+process.stdin.on('data', async (c) => {
+  buf += c
+  let nl
+  while ((nl = buf.indexOf('\\n')) >= 0) {
+    const m = JSON.parse(buf.slice(0, nl)); buf = buf.slice(nl + 1)
+    if (m.type === 'control_request') out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: {} } })
+    if (m.type !== 'user') continue
+    const text = [].concat(m.message.content).map((p) => p.text || p).join('')
+    const quote = (/275 is slow|rename #275 to Playhead in the cut/.exec(text) || [])[0]
+    if (quote) {
+      const id = 'tu' + Math.random()
+      const input = { ticket: 275, reason: 'the person asked', person_quote: quote, changes: [{ field: 'title', value: 'Playhead in the cut' }] }
+      said([{ type: 'tool_use', id, name: 'mcp__cove-browser__conductor_update_session', input }])
+      const raw = args[args.indexOf('--mcp-config') + 1]
+      const server = Object.values(JSON.parse(raw.trim().startsWith('{') ? raw : fs.readFileSync(raw, 'utf8')).mcpServers).find((x) => x.url)
+      const r = await fetch(server.url, { method: 'POST', headers: { ...server.headers, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'conductor_update_session', arguments: input } }) })
+      const t = await r.text()
+      const a = JSON.parse(t.startsWith('{') ? t : t.split('\\n').find((l) => l.startsWith('data: ')).slice(6)).result
+      out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: a.content[0].text, is_error: !!a.isError }] } })
+      said([{ type: 'text', text: a.isError ? 'You gave #275 its title, so I left it.' : 'Renamed as you asked.' }])
+    } else said([{ type: 'text', text: 'Nothing to do.' }])
+    out({ type: 'result', subtype: 'success', is_error: false, result: 'done', duration_api_ms: 900 })
+  }
+})
+`
+
 test('the Conductor corrects a card, is refused on facts, and undoes it', async () => {
   test.setTimeout(240_000)
   const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'cove-fields-')))
@@ -26,7 +66,7 @@ test('the Conductor corrects a card, is refused on facts, and undoes it', async 
   writeFileSync(join(home, '.claude.json'), '{}')
   for (const f of ['claude', 'codex', 'agy']) {
     const p = join(home, '.local', 'bin', f)
-    writeFileSync(p, '#!/bin/sh\n[ "$1" = --version ] && echo "2.1.314 (Claude Code)"\nexit 0\n')
+    writeFileSync(p, f === 'claude' ? FAKE : '#!/bin/sh\nexit 0\n')
     chmodSync(p, 0o755)
   }
   for (const f of ['cove.db', 'transcripts.sqlite']) execFileSync('cp', ['-c', join(DATA!, f), join(data, f)])
@@ -146,6 +186,25 @@ test('the Conductor corrects a card, is refused on facts, and undoes it', async 
     for (const k of ['title', 'summary', 'state', 'stateWhy', 'icon', 'group', 'hand']) expect([k, back[k]]).toEqual([k, was[k]])
     expect((await call('conductor_session_fields', { ticket: AUTHOR, fields: ['title'], history: true })).text).toMatch(/undone by/)
     await shots('undone')
+
+    // The person gave the title. Speaking of the agent changes nothing; their order for exactly this does.
+    execFileSync('/usr/bin/sqlite3', ['-cmd', '.timeout 5000', join(data, 'cove.db'), `insert or replace into kv (key, value) values ('agentTitle.by:${idOf(AUTHOR)}', 'person')`])
+    const box = page.locator('textarea.easy-input:visible').first()
+    const tell = async (text: string): Promise<void> => {
+      await box.fill(text)
+      await box.press('Enter')
+    }
+    await tell('275 is slow')
+    await expect(page.getByText('You gave #275 its title, so I left it.').last()).toBeVisible({ timeout: 40_000 })
+    expect((await card(AUTHOR)).title).toBe(was.title)
+    await expect(page.locator('.easy-receipt.failed:visible').last()).toContainText('Not changed')
+    await shots('mention')
+    await tell('rename #275 to Playhead in the cut')
+    await expect(page.getByText('Renamed as you asked.').last()).toBeVisible({ timeout: 40_000 })
+    expect((await card(AUTHOR)).title).toBe('Playhead in the cut')
+    await expect(page.locator('.easy-receipt.updated:visible').last()).toContainText('Updated')
+    await expect(page.locator('.easy-receipt.failed:visible').last()).toContainText('the person gave this title')
+    await shots('ordered')
   } finally {
     await app.close().catch(() => undefined)
     execFileSync('rm', ['-rf', tmp])

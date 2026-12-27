@@ -521,6 +521,9 @@ export async function undoEdit(
   if (editsOf(d.db, e.chatId, 1000).find((x) => x.id === id)?.undoneBy)
     return no('it was undone already')
   if (f.open && t.row.closedAt != null) return no(CLOSED)
+  // Undoing an undo sets a value anew: over the person's own setting it needs their order again.
+  const held = e.undoes ? f.held?.(t, { value: JSON.parse(e.oldValue) as Value }) : null
+  if (held) return no(held)
   if (!same(f.snap(t), JSON.parse(e.after)))
     return no(`it was changed or the agent worked since (it is ${show(f.read(t))} now)`)
   return {

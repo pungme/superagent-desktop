@@ -241,35 +241,140 @@ describe('the datapoints of an agent', () => {
     )
   })
 
-  it('leaves alone what the person set, without their words', async () => {
+  const theirs = (): void => {
     tools.setHandState(id, 'later', 'person', 'I do this one')
+    db()
+      .prepare('UPDATE chats SET conductorStateAt = ?, conductorKeepOff = 1 WHERE id = ?')
+      .run(Date.now() - 60_000, id)
     h.kv.set(`agentTitle.by:${id}`, 'person')
-    db().prepare('UPDATE chats SET conductorKeepOff = 1 WHERE id = ?').run(id)
+  }
+
+  it('what the person set stays, whatever else they said about the agent', async () => {
+    theirs()
     const before = row()
-    for (const [f, v] of [
-      ['state', 'waiting'],
-      ['state_note', 'x y'],
-      ['title', 'Better title'],
-      ['auto_continue', true]
-    ] as const) {
-      expect((await set(f, v)).text, f).toMatch(/it is theirs/)
+    const n = `#${ticket}`
+    const other = `#${ticket + 1}`
+    const words = [
+      `${ticket} is slow`,
+      `${n} is waiting on me`,
+      `${n} better title`,
+      `${n} waiting, rename and continue`,
+      `mark ${other} waiting`,
+      `rename ${other} to Better title`,
+      `turn auto-continue on for ${other}`,
+      `keep ${other} going, ${n} is slow`,
+      `rename ${n} to Another title`,
+      `mark ${n} done`,
+      `turn auto-continue off for ${n}`,
+      `rename ${n}`,
+      `don't mark ${n} waiting`,
+      `if it fails, mark ${n} waiting`,
+      `should I mark ${n} waiting?`,
+      `tell ${other} to rename x and mark ${n} waiting`
+    ]
+    for (const w of words) {
+      h.events.delete('main')
+      person(w)
+      for (const [f, v] of [
+        ['state', 'waiting'],
+        ['title', 'Better title'],
+        ['auto_continue', true]
+      ] as const)
+        expect((await set(f, v, {}, { person_quote: w })).text, `${w} / ${f}`).toMatch(
+          /it is theirs/
+        )
+    }
+    // Cut out of a condition, or never said.
+    for (const q of [`mark ${n} waiting`, `rename ${n} to Better title`]) {
+      h.events.delete('main')
+      person(`if it fails, ${q}`)
       expect(
-        (await set(f, v, {}, { person_quote: `#${ticket} is waiting, rename and continue` })).text,
-        f
+        (
+          await set(
+            q.startsWith('mark') ? 'state' : 'title',
+            q.startsWith('mark') ? 'waiting' : 'Better title',
+            {},
+            { person_quote: q }
+          )
+        ).text
+      ).toMatch(/it is theirs/)
+      h.events.delete('main')
+      expect(
+        (
+          await set(
+            q.startsWith('mark') ? 'state' : 'title',
+            q.startsWith('mark') ? 'waiting' : 'Better title',
+            {},
+            { person_quote: q }
+          )
+        ).text
       ).toMatch(/it is theirs/)
     }
-    person(`why is #${ticket} waiting?`)
-    expect(
-      (await set('state', 'waiting', {}, { person_quote: `why is #${ticket} waiting?` })).text
-    ).toMatch(/it is theirs/)
     expect(row()).toEqual(before)
-    person(`put #${ticket} to waiting please`)
+  })
+
+  it('their exact order lifts it, for that field only and once', async () => {
+    theirs()
+    const orders = [
+      ['state', 'waiting', `ok, mark #${ticket} as waiting please`],
+      ['title', 'Better title', `rename #${ticket} to "Better title"`],
+      ['auto_continue', true, `turn auto-continue back on for #${ticket}`]
+    ] as const
+    for (const [f, v, w] of orders) {
+      h.events.delete('main')
+      person(w)
+      for (const [g, x] of orders)
+        if (g !== f)
+          expect((await set(g, x, {}, { person_quote: w })).text, `${w} / ${g}`).toMatch(
+            /it is theirs/
+          )
+      const r = await set(f, v, {}, { person_quote: w })
+      expect(r.text, w).toMatch(/\(change \d+\)/)
+      // Put back to the person's own; the same words do not carry a second time, and neither does a redo.
+      const u = await update({ undo: changeNo(r.text) })
+      expect(u.isError, u.text).toBeUndefined()
+      expect((await set(f, v, {}, { person_quote: w })).text, `${w} again`).toMatch(/it is theirs/)
+      expect((await update({ undo: changeNo(u.text) })).text, `${w} redone`).toMatch(
+        /not undone: .*it is theirs/
+      )
+    }
+  })
+
+  it('what they did or wrote after the order comes first', async () => {
+    theirs()
+    const w = `mark #${ticket} waiting`
+    said('main', w, Date.now() - 30_000, 'user')
+    said('main', 'actually leave it', Date.now() - 20_000, 'user')
+    expect((await set('state', 'waiting', {}, { person_quote: w })).text).toMatch(/it is theirs/)
+    h.events.delete('main')
+    said('main', w, Date.now() - 30_000, 'user')
+    tools.setHandState(id, 'later', 'person')
+    expect((await set('state', 'waiting', {}, { person_quote: w })).text).toMatch(/it is theirs/)
+    db()
+      .prepare('UPDATE chats SET conductorStateAt = ? WHERE id = ?')
+      .run(Date.now() - 60_000, id)
+    expect((await set('state', 'waiting', {}, { person_quote: w })).text).toMatch(/→ "waiting"/)
+  })
+
+  it('"mark #276 done" does not finish another agent, through either tool', async () => {
+    said(id, 'The tests still fail, I go on tomorrow.', Date.now())
+    db()
+      .prepare("UPDATE chats SET conductorState = 'idle', conductorStateWhy = '' WHERE id = ?")
+      .run(id)
+    const w = `mark #${ticket + 1} done`
+    person(w)
+    expect((await set('state', 'done', {}, { person_quote: w })).isError).toBe(true)
     expect(
-      (await set('state', 'waiting', {}, { person_quote: `put #${ticket} to waiting please` })).text
-    ).toMatch(/→ "waiting"/)
-    // And back to the person's own mark, whole.
-    expect((await update({ undo: 1 })).isError).toBeUndefined()
-    expect(row()).toEqual(before)
+      (
+        await main.get('conductor_mark_session')!({
+          ticket,
+          state: 'done',
+          person_confirmed: true,
+          person_quote: w
+        })
+      ).isError
+    ).toBe(true)
+    expect(row().conductorState).toBe('idle')
   })
 
   it("a group of the person's stays theirs", async () => {
