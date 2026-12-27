@@ -35,7 +35,7 @@ vi.mock('../store', () => ({
   listCalendarEvents: () => s.events,
   getDashboard: async (days: number) => ({ days }),
   getWorkspace: (id: string) => (id === 'w1' ? { id, path: '/p' } : undefined),
-  listAllChats: () => [{ id: 'busy' }, { id: 'quiet' }]
+  listAllChats: () => [{ id: 'busy' }, { id: 'quiet', incognito: 1 }]
 }))
 vi.mock('../accounts', () => ({
   accountOrder: () => 'smart',
@@ -176,6 +176,19 @@ describe('calendar', () => {
     await ask('mac.calendarRemove', { id: a.id })
     expect(await ask('mac.calendarSave', { id: a.id, ...event })).toBe('gone')
   })
+  it("keeps an agent's own colour, takes no new one that is not hex", async () => {
+    s.events.push({ id: 'a1', ...event, color: 'blue', updatedAt: 7 })
+    const save = { id: 'a1', base: 7, ...event, color: 'blue', title: 'Later' }
+    expect(await ask('mac.calendarSave', { ...save, color: 'url(x)' })).toBe('bad-params')
+    expect(await ask('mac.calendarSave', save)).toMatchObject({ title: 'Later', color: 'blue' })
+    expect(await ask('mac.calendarSave', { key: 'c1', ...event, color: 'red' })).toBe('bad-params')
+  })
+  it('cuts a long title and long notes, never through an emoji', async () => {
+    const long = { title: `a${'🎉'.repeat(150)}`, notes: `a${'🎉'.repeat(3000)}` }
+    const e = (await ask('mac.calendarSave', { key: 'c2', ...event, ...long })) as typeof long
+    expect(e.title).toBe(`a${'🎉'.repeat(99)}`)
+    expect(e.notes).toBe(`a${'🎉'.repeat(1999)}`)
+  })
   it('refuses days that do not exist, an end before the start, and an event with no way to know it again', async () => {
     for (const wrong of [
       { start: '2026-02-31T09:00' },
@@ -222,7 +235,9 @@ describe('this Mac', () => {
     vi.useFakeTimers()
     expect(await ask('mac.updateInstall', { version: '2.2.0' })).toBe('unavailable')
     s.ready = '2.2.1'
-    expect(await ask('mac.update')).toEqual({ current: '2.1.36', ready: '2.2.1', working: 1 })
+    expect(await ask('mac.update')).toEqual({ current: '2.1.36', ready: '2.2.1', working: 1, routines: 0, incognito: 1 })
+    s.routines.push({ id: 'r', lastRunStatus: 'running' }, { id: 'q', lastRunStatus: 'ok' })
+    expect(await ask('mac.update')).toMatchObject({ routines: 1 })
     expect(await ask('mac.updateInstall', { version: '2.2.0' })).toBe('gone')
     vi.runAllTimers()
     expect(s.did).toEqual([])

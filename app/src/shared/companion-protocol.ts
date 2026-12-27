@@ -875,6 +875,10 @@ export interface WireUpdate {
   ready: string | null
   /** Chats at work now: the restart stops them, and they carry on after it. */
   working: number
+  /** Routines running now: the restart cuts the run off. */
+  routines?: number
+  /** Incognito chats, deleted when Superagent quits. A number only. */
+  incognito?: number
 }
 
 /** `mac.skillPrepare`: read and checked, nothing written yet. */

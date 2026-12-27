@@ -131,6 +131,10 @@ update, statistics, skills, connections (status only: no address, token or error
   with `LID_AT_THE_MAC`. Turning it off removes that rule, so the phone warns first.
 - An add carries the phone's `key` (a repeat adds nothing twice); an edit carries `base` (updatedAt) and is refused
   `gone` when the Mac's copy changed since.
+- An event's colour from the phone is hex, or the stored one unchanged (an agent may have written "blue"). Titles and
+  notes are cut like the Mac's own, never refused for length.
+- `mac.update` also counts running routines and incognito chats (a number only), which a restart ends; the phone's
+  question names them.
 - Stand-ins for a test run (COVE_USER_DATA only): `COVE_E2E_LID=1`, `COVE_E2E_FAKE_UPDATE=<version>` (installing only
   writes `fake-install.txt` in the data folder).
 - Tests: `companion/mac-settings-rpc.test.ts`; iOS `MacSettingsTests`, and `MacSettingsWalkUITests` (opt-in, against a paired test Mac).

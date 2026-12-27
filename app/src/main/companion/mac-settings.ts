@@ -91,17 +91,18 @@ const calendarSave = z
     id: id.optional(),
     base: z.number().optional(),
     key: id.optional(),
-    title: z.string().max(200),
+    // Cut like the Mac's own (200 and 4000), never refused for length: an emoji counts double here.
+    title: z.string().max(4000),
     start: when,
     end: when,
     allDay: z.boolean(),
-    notes: z.string().max(4000),
-    color: z
-      .string()
-      .regex(/^#[0-9a-fA-F]{6}$/)
-      .nullable()
+    notes: z.string().max(80_000),
+    color: z.string().max(200).nullable()
   })
   .refine((e) => (e.id || e.key) && e.start.includes('T') !== e.allDay && e.end.includes('T') !== e.allDay, 'an id or a key, and days or times')
+const HEX = /^#[0-9a-fA-F]{6}$/
+/** To `n`, never through the middle of an emoji. */
+const cut = (v: string, n: number): string => v.slice(0, n).replace(/[\uD800-\uDBFF]$/, '')
 const minutes = z.number().int().min(60).max(525_600)
 const routineSave = z.union([
   z.object({ id, prompt: z.string().max(50_000).optional(), intervalMinutes: minutes.optional() }),
@@ -204,10 +205,13 @@ function limitsNow(): WireLimits {
 function updateNow(): WireUpdate {
   const at = (chatId: string): boolean =>
     isGenerating(chatId) || backgroundOfChat(chatId) > 0 || subAgentsOfChat(chatId) > 0
+  const chats = listAllChats()
   return {
     current: app.getVersion(),
     ready: updateReadyVersion(),
-    working: listAllChats().filter((c) => at(c.id)).length
+    working: chats.filter((c) => at(c.id)).length,
+    routines: listRoutines().filter((r) => r.lastRunStatus === 'running').length,
+    incognito: chats.filter((c) => c.incognito).length
   }
 }
 
@@ -285,15 +289,20 @@ export async function answerMacSettings(method: string, params: unknown): Promis
       const p = calendarSave.safeParse(params)
       if (!p.success) return bad(p.error)
       const { id: given, key, base, ...event } = p.data
+      event.title = cut(event.title.trim(), 200)
+      event.notes = cut(event.notes, 4000)
       if (event.end < event.start) return fail('bad-params', 'It ends before it starts.')
       const target = given ?? made.get(key!)
+      const now = target ? listCalendarEvents().find((e) => e.id === target) : undefined
+      // An agent may have written "blue": that one is kept. A new one is a hex colour, as the phone's own are.
+      if (event.color !== null && !HEX.test(event.color) && (!target || (now && event.color !== now.color)))
+        return fail('bad-params', 'Pick one of the colours.')
       if (!target) {
         const added = addCalendarEvent(event)
         remember(key!, added.id)
         broadcastToWindows('calendar:changed')
         return ok(added)
       }
-      const now = listCalendarEvents().find((e) => e.id === target)
       if (!now) return fail('gone', 'This event was deleted on the Mac.')
       if (base !== undefined && now.updatedAt !== base)
         return fail('gone', 'This event was changed on the Mac meanwhile. Open it again to see it as it is now.')
