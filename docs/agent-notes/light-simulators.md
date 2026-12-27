@@ -8,7 +8,7 @@
   Superagent, `com.apple.PosterBoard` is switched off in that simulator's own list of disabled services,
   `/private/var/tmp/com.apple.CoreSimulator.SimDevice.<UDID>/disabled.plist` (launchd_sim runs on the Mac, reads it at
   boot and writes it on `launchctl disable`). No second boot, nothing in the device's data. The folder is emptied when
-  the Mac restarts, so it is written before each boot, through `onStarting` in `sim-gate.ts`: `starting()` for the app's
+  the Mac restarts, so it is written before each boot, through `onStarting` in `main/sim-gate.ts`: `starting()` for the app's
   own boots, `aboutToStart()` for an agent's `simctl boot`. Entries that are not ours are never changed (iOS writes
   `false` ones itself); ours are in kv `sim.light.mine`. Switch: Settings → Advanced → Keep simulators light (`sim.light`),
   counts from the next boot. By hand (not tried here): `xcrun simctl spawn
@@ -17,7 +17,7 @@
   would save more and break what people test. Some wedge the device: nanoregistryd, sleepd, donotdisturbd, routined
   and others (list in MobAI-App/simslim `profiles_test.go`).
 - **Log streams nobody reads.** A `log stream` whose reader died never notices when its filter matches nothing; one ran
-  for hours on 2026-12-27. `stopUnreadLogs` in `agent-reclaim.ts` stops one only on proof: its parent is launchd AND its
+  for hours on 2026-12-27. `stopUnreadLogs` in `main/agent-reclaim.ts` stops one only on proof: its parent is launchd AND its
   output pipe has no other end (`pipesNobodyReads`). One written to a file or read by anybody stays.
 - **Fewer boots** (`sim-warm.ts`): two finished agents' devices may stay on (ten minutes each), the second only with
   16 GB free. On 2026-12-27 17 of 33 shutdowns were "another one was left on after it", 8 of them wanted again within
