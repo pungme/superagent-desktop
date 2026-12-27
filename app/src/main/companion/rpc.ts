@@ -252,7 +252,8 @@ const chatCreate = z.object({
   // The same ask again (its answer was lost on the way): the chat already made for it, not another one.
   requestId: z.string().min(1).max(200).optional()
 })
-/** Chats made for a phone's `requestId`. Memory only: the phone keeps the chat's id once it has heard it. */
+/** Chats made for a phone's `requestId`, in that project and workspace: the same share aimed elsewhere is another
+ *  chat. Memory only: the phone keeps the chat's id once it has heard it. */
 const createdFor = new Map<string, string>()
 const skillsList = z.object({
   provider: z.enum(['claude', 'codex', 'antigravity']).optional(),
@@ -557,11 +558,13 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         const p = chatCreate.safeParse(params)
         if (!p.success) return fail('bad-params', p.error.message)
         if (!getWorkspace(p.data.workspaceId)) return fail('not-found', 'no such project')
-        const made = p.data.requestId ? createdFor.get(p.data.requestId) : undefined
+        const asked =
+          p.data.requestId && JSON.stringify([p.data.requestId, p.data.workspaceId, p.data.spaceId])
+        const made = asked ? createdFor.get(asked) : undefined
         if (made && getChat(made)) return { ok: true, result: { chatId: made, spaceId: spaceOfChat(made) } }
         const id = createChat(p.data.workspaceId, undefined, false, p.data.spaceId)
-        if (p.data.requestId) {
-          createdFor.set(p.data.requestId, id)
+        if (asked) {
+          createdFor.set(asked, id)
           if (createdFor.size > 500) createdFor.delete(createdFor.keys().next().value as string)
         }
         if (!p.data.root) markPendingBranch(id)
@@ -2012,10 +2015,14 @@ export function listChats(): WireChat[] {
  *
  * (This was removed once on a wrong call — a duplicate stored under one id was
  * read as a mere rendering glitch. It is not: the second store is this bug.)
+ *
+ * Of one chat: the same id sent to another chat is not a repeat. Answered as one, the phone said
+ * the words were in a chat that never got them.
  */
+const sendKey = (chatId: string, localId: string): string => `${chatId}\n${localId}`
 const seenSendIds = new Map<string, true>()
-function noteSent(localId: string): void {
-  seenSendIds.set(localId, true)
+function noteSent(chatId: string, localId: string): void {
+  seenSendIds.set(sendKey(chatId, localId), true)
   if (seenSendIds.size > 2000) {
     const oldest = seenSendIds.keys().next().value
     if (oldest) seenSendIds.delete(oldest)
@@ -2047,22 +2054,23 @@ async function sendToChat(
   }
   // The first copy is still on its way in: answer with what becomes of it. A yes at once was wrong
   // when that one then failed: the phone let go of the words and nobody had them.
-  const first = p.localId ? sendingIds.get(p.localId) : undefined
+  const key = p.localId ? sendKey(chat.id, p.localId) : undefined
+  const first = key ? sendingIds.get(key) : undefined
   if (first) {
     const r = await first
     return r.ok ? { ok: true, result: { duplicate: true } } : r
   }
-  if (p.localId && (seenSendIds.has(p.localId) || inLog(chat.id, p.localId))) {
+  if (key && p.localId && (seenSendIds.has(key) || inLog(chat.id, p.localId))) {
     // Already accepted; the phone just never heard the ack. Say yes, do nothing.
     return { ok: true, result: { duplicate: true } }
   }
   const sending = sendToChatOnce(chat, p)
-  if (!p.localId) return await sending
-  sendingIds.set(p.localId, sending)
+  if (!key) return await sending
+  sendingIds.set(key, sending)
   try {
     return await sending
   } finally {
-    sendingIds.delete(p.localId)
+    sendingIds.delete(key)
   }
 }
 
@@ -2224,7 +2232,7 @@ async function sendToChatOnce(
   })
   // Only a message that actually reached the agent counts as seen — recording a
   // failed send would make the legitimate retry look like a duplicate and eat it.
-  if (sent && p.localId) noteSent(p.localId)
+  if (sent && p.localId) noteSent(chat.id, p.localId)
   return sent
     ? { ok: true, result: { sessionId: session.id } }
     : fail('unavailable', 'agent not accepting input')

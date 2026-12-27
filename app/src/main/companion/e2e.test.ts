@@ -166,9 +166,9 @@ vi.mock('../store', () => ({
           }
         : undefined,
   getWorkspace: (id: string) =>
-    id === 'w1'
+    id === 'w1' || id === 'w2'
       ? {
-          id: 'w1',
+          id,
           groupId: 'g1',
           name: 'rowfill',
           path: '/tmp/rowfill',
@@ -1346,6 +1346,46 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     await ask('q4')
     await ask('q5')
     expect(h.created).toHaveLength(4)
+    phone.ws.close()
+  })
+
+  // A share whose first new chat failed is aimed at another project: it landed in the first one, and the phone said the second.
+  it('the same request for another project or workspace is another chat', async () => {
+    const phone = new FakePhone(secret)
+    await phone.connect()
+    phone.send({ t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/0.1' })
+    await phone.until((f) => f.t === 'welcome')
+    h.created.length = 0
+    const ask = async (id: string, workspaceId: string, spaceId?: string): Promise<unknown> => {
+      const params = { workspaceId, spaceId, requestId: 'share-moved' }
+      phone.send({ t: 'req', id, method: 'chat.create', params })
+      return phone.until((f) => f.t === 'res' && (f as { id: string }).id === id)
+    }
+    await ask('m1', 'w1')
+    await ask('m2', 'w2')
+    await ask('m3', 'w1', 'hobby')
+    await ask('m4', 'w1')
+    expect(h.created).toEqual(['w1', 'w2', 'w1'])
+    phone.ws.close()
+  })
+
+  // "I have that one" to a message for another chat made the phone say it was there.
+  it('a message id taken in one chat is not taken in another', async () => {
+    const phone = new FakePhone(secret)
+    await phone.connect()
+    phone.send({ t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/0.1' })
+    await phone.until((f) => f.t === 'welcome')
+    const send = async (id: string, chatId: string): Promise<unknown> => {
+      const params = { chatId, text: 'moved', localId: 'L-moved' }
+      phone.send({ t: 'req', id, method: 'chat.send', params })
+      return phone.until((f) => f.t === 'res' && (f as { id: string }).id === id)
+    }
+    expect(await send('v1', 'c1')).toMatchObject({ ok: true })
+    const other = (await send('v2', 'c-new')) as { ok: boolean; result?: { duplicate?: boolean } }
+    expect(other.ok).toBe(true)
+    expect(other.result?.duplicate).toBeUndefined()
+    expect(await send('v3', 'c-new')).toMatchObject({ result: { duplicate: true } })
+    expect(h.sent.filter((s) => s.localId === 'L-moved')).toHaveLength(2)
     phone.ws.close()
   })
 
