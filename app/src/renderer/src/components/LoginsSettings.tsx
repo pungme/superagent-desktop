@@ -5,6 +5,7 @@ import type { LoginMeta } from '../../../preload'
 import { KeysSettings } from './KeysSettings'
 import { newLoginSite, setNewLoginSite } from '../lib/new-login-site'
 import '../assets/logins.css'
+import { LoginProjectPicker, type LoginProject } from './LoginProjectPicker'
 
 /**
  * Settings → Logins: the sign-ins agents may use without seeing them. Add, edit,
@@ -66,7 +67,7 @@ export function LoginsSettings({
   })
   const [logins, setLogins] = useState<LoginMeta[] | null>(null)
   const [neverSave, setNeverSave] = useState<string[]>([])
-  const [projects, setProjects] = useState<{ id: string; name: string }[]>([])
+  const [projects, setProjects] = useState<LoginProject[]>([])
   // Opened from a sign-in page with nothing saved: the form is there, for that site.
   const [draft, setDraft] = useState<Draft | null>(() => {
     const site = newLoginSite()
@@ -84,7 +85,9 @@ export function LoginsSettings({
     setGuard(r.guard)
     setLogins(r.logins)
     setNeverSave(r.neverSave)
-    setProjects(tree.flatMap((g) => g.workspaces).map((w) => ({ id: w.id, name: w.name })))
+    setProjects(
+      tree.flatMap((g) => g.workspaces).map((w) => ({ id: w.id, name: w.name, path: w.path }))
+    )
     setNow(Date.now())
   }, [])
   useEffect(() => {
@@ -283,25 +286,11 @@ export function LoginsSettings({
                 </label>
               </div>
               {!draft.everywhere && (
-                <div className="logins-projects">
-                  {projects.map((p) => (
-                    <label key={p.id} className="logins-check">
-                      <input
-                        type="checkbox"
-                        checked={draft.projects.includes(p.id)}
-                        onChange={(e) =>
-                          setDraft({
-                            ...draft,
-                            projects: e.target.checked
-                              ? [...draft.projects, p.id]
-                              : draft.projects.filter((x) => x !== p.id)
-                          })
-                        }
-                      />
-                      {p.name}
-                    </label>
-                  ))}
-                </div>
+                <LoginProjectPicker
+                  projects={projects}
+                  selected={draft.projects}
+                  onChange={(ids) => setDraft({ ...draft, projects: ids })}
+                />
               )}
             </div>
           </div>
