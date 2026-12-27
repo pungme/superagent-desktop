@@ -538,3 +538,37 @@ describe('the second review of 2026-12-27', () => {
       expect(kind({ reply, main, ...at }), reply).toBe('none')
   })
 })
+
+describe('the third review of 2026-12-27', () => {
+  const at = { now: T0 + 3_600_000 }
+  const act = (reply: string, over: Partial<PersistFacts> = {}): string => kind({ reply, ...at, ...over })
+  it('"the user" is the person when it is waited for, and an app’s user when a feature is described', () => {
+    for (const r of [
+      'WAITING ON the user',
+      "WAITING ON the user's reply",
+      'WAITING ON the user to pick a colour',
+      'I stopped here until the user decides.',
+      'The user has not approved the release.',
+      "The user has not answered yet. Next I'll go with option A.",
+      'The push needs a go.',
+      "Next I'll run the release workflow.",
+      'Please approve the spec.\n\nWAITING ON CI',
+      'Tell me the port when you have it.\n\nWAITING ON CI',
+      'Why not use Postgres? It is faster.'
+    ])
+      expect(act(r), r).toBe('none')
+    expect(act("When the user approves the invite, the row turns green. Next I'll add the test.")).toBe('continue')
+    expect(act("When the user has not answered, the badge stays. Next I'll add the test.")).toBe('continue')
+  })
+  it('a finished Main is not asked again; one that says it acts now is', () => {
+    const main = { working: 0, open: 0 }
+    for (const r of ['Everything is on main now.', 'Nothing is running now.', 'Everything you asked for is merged now.', 'The setting is off now.', 'I will keep an eye on it.'])
+      expect(act(r, { main }), r).toBe('stop')
+    expect(act('#12 failed its check. Sending it back now.', { main })).toBe('continue')
+  })
+  it('an honest DONE line with "nothing" in it ends the run', () => {
+    for (const r of ['DONE (nothing pending)', 'DONE, nothing is missing', 'DONE: the waiting state now shows a spinner'])
+      expect(act(r), r).toBe('stop')
+    expect(act('DONE, except the iPad layout')).toBe('continue')
+  })
+})

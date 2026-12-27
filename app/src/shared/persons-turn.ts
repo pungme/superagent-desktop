@@ -40,7 +40,7 @@ const GO_ON =
 
 const isQuestion = (s: string): boolean => /[?？]["')\]]*$/.test(s)
 /** "Why did it fail? The mock was stale.": asked and answered by itself. */
-const RHETORICAL = /^(?:so |and |but )?(?:why|how come|what (?:caused|happened|went wrong|changed)|the (?:cause|reason|fix|result))\b/i
+const RHETORICAL = /^(?:so |and |but )?(?:why(?! not\b)|how come|what (?:caused|happened|went wrong|changed)|the (?:cause|reason|fix|result))\b/i
 
 /** The questions it leaves open: any in its last words, and one whose options are all that follows it. */
 function openQuestions(reply: string): string[] {
@@ -73,6 +73,7 @@ const SHIP_STEP = new RegExp(
     `|releas(?:e|ing)(?! (?:the |a |its |that )?(?:lock|mutex|memory|handles?|resources?|connections?|semaphore|slot|focus|port|pointer|buffer)\\b)${NOT_A_THING}` +
     // Not "merge these two functions".
     `|merg(?:e|ing)(?=\\s*(?:$|[.!?,;:]|(?:it|this|that|them|once|when|after|and|is|needs?|waits?|to|now|next)\\b(?! (?:two|three|\\w+s)\\b)|(?:\\w+ ){0,2}#?\\d|(?:(?:the|my|our|your|a|both) )?(?:\\w+ )?(?:prs?|mrs?|pull requests?|branch(?:es)?|fix|change|work|release)\\b|[^.?!]{0,60}\\b(?:into|to|onto) (?:main|master|prod|test|dev)\\b))` +
+    `|run(?:ning)? (?:the |a )?(?:release|deploy(?:ment)?|publish) (?:workflow|script|job|pipeline)` +
     `|ship(?:ping)? (?:it|this|that|them|the|a|to)|go(?:ing)? live|roll(?:ing)? (?:it |this |them )?out` +
     `|(?:push|land)(?:ing)? (?!on |in )[^.?!]{0,40}\\b(?:to|on|into|onto) (?:origin[ /])?(?:main|master|prod\\w*)|force[- ]push\\w*` +
     `|tag(?:ging)? (?:the|a|it|this)|cut(?:ting)? (?:[^.?!]{0,12} )?(?:beta|release|stable|version|v?\\d))(?:\\b|(?=\\W|$))`,
@@ -140,6 +141,10 @@ const FOR_THEM: RegExp[] = [
     'i'
   ),
   /\bonce you(?:'ve| have)\b/i,
+  // Claude often calls the person "the user". "When the user approves the invite, the row…" is about an app.
+  /\b(?:until|unless) the user (?:has |have )?(?:approv|confirm|decid|cho|pick|answer|repl|say|said|tell|told|allow)\w*/i,
+  /^(?!when\b|if\b|once\b|after\b).*\bthe user (?:has(?:n'?t| not)|did(?:n'?t| not)) (?:yet )?(?:answer|repl|approv|confirm|decid|cho|pick|allow|said|say)\w*/i,
+  /\bneeds? (?:a|the) go\b/i,
   /\bhear (?:back )?from you\b/i,
   /\b(?:green light|go-ahead|go ahead from|thumbs[- ]up)\b/i,
   /\b(?:needs?|requires?|awaiting|waiting (?:for|on)|pending|without)\b[^.?!]{0,30}\b(?:approval|sign-?off|permission|confirmation)\b/i,
@@ -156,9 +161,12 @@ const FOR_THEM: RegExp[] = [
 
 /** A "WAITING ON …" that only the person can end. */
 const WAIT_ON_THEM = new RegExp(
-  `\\b(?:${PERSON}|your|yours|approv\\w*|sign-?off|go-ahead|green light|permission|a (?:decision|go))\\b`,
+  `\\b(?:${PERSON}|the user|your|yours|approv\\w*|sign-?off|go-ahead|green light|permission|a (?:decision|go))\\b`,
   'i'
 )
+
+/** "Tell me when the fixes are on main", beside a wait on just that. */
+const TOLD_LATER = /\b(?:tell me|let me know) (?:when|once|as soon as)\b/i
 
 export const DENIED_WHY = 'you did not allow a step it asked for'
 
@@ -183,7 +191,7 @@ export function personsReason(
   // Any other question is the person's too, wherever it stands in its last words.
   if (openQuestions(f.reply).length && !onlyAsksToGoOn(f.reply)) return 'it asked you a question'
   // A wait it names itself (not on the person: read above) is what it stands on, not "tell me when".
-  if (line?.state === 'waiting') return null
-  if (s.some((x) => FOR_THEM.some((re) => re.test(x)))) return 'it says the next step is yours'
+  const words = line?.state === 'waiting' ? s.filter((x) => !TOLD_LATER.test(x)) : s
+  if (words.some((x) => FOR_THEM.some((re) => re.test(x)))) return 'it says the next step is yours'
   return null
 }

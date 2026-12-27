@@ -247,7 +247,7 @@ export function mainContinueMessage(why: string, open: number): string {
 const NEXT_OWN = /\b(?:(?:next|then|after that),? i(?:'ll| will| am going to|'m going to)|i(?:'ll| will) (?:now|next|then))\b/i
 /** What Main says it is about to do ("I will start the second agent.", "Sending it back now."). */
 const MAINS_NEXT =
-  /\bi(?:'ll| will|'m going to| am going to) (?!(?:be|wait|report|tell|let you|keep you|stay)\b)|\b\w+ing\b[^.?!]{0,60}\bnow\b/i
+  /\bi(?:'ll| will|'m going to| am going to) (?!(?:be|wait|report|tell|let you|keep|stay)\b)|(?:^|[.!?]\s+)(?!(?:every|no|any|some)thing\b)\w+ing\b[^.?!]{0,60}\bnow\b/i
 /** A step that is the person's, in the words of a report on what is left ("not merged yet"). */
 const LEFT_TO_THEM = /\b(?:deployed|merged|released|published|shipped|pushed|sent|paid|refunded|deleted|migrated|approv\w*|merge|go)\b/i
 
@@ -261,7 +261,7 @@ function openAfterDone(reply: string): { why: string; ready: boolean } | null {
   const lines = reply.replace(/[*_`>#]+/g, '').split('\n').map((l) => l.trim()).filter(Boolean)
   const at = lines.findLastIndex((l) => /^(?:status\s*[:-]\s*)?done\b/i.test(l))
   const rest = /^(?:status\s*[:-]\s*)?done\b[^a-z0-9]*(.*)$/i.exec(lines[at] ?? '')?.[1] ?? ''
-  if (/\b(?:except|but|apart from|other than|pending|not yet|missing|still (?:to|needs?|open|missing)|waiting|until)\b/i.test(rest))
+  if (!/\b(?:nothing|none|no)\b/i.test(rest) && /\b(?:except|but|apart from|other than|pending|not yet|missing|still (?:to|needs?|open|missing)|waiting (?:for|on)|until)\b/i.test(rest))
     return { why: rest.slice(0, 120), ready: false }
   const body = lines.filter((_, i) => i !== at).join(' ')
   if (NEXT_OWN.test(`${body.slice(-400)} ${rest}`)) return { why: 'its next step', ready: false }
