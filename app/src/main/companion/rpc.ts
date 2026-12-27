@@ -105,12 +105,15 @@ import { browserInputParams, deliverBrowserInput } from './browser-input'
 import { openSimulators, simStill, deviceLabel, sendSimInput } from '../simulator'
 import { listWorktrees } from '../files'
 import { copyKind, cutChatBranch, removeCopy } from '../chat-copy'
+import { deleteSettled, isBeingDeleted, stopAndWait } from '../chat-stop'
+import { deleteChatFromPhone } from './chat-delete'
 import { clearLazyCopy, lazyState, snapshotSharedFolder } from '../lazy-copy'
 import { refreshKeptCopy } from '../warm-copy'
 import { nativeImage, BrowserWindow } from 'electron'
 import { statSync } from 'fs'
 import { extname, resolve, sep, join } from 'path'
 import {
+  agentPidsOf,
   markContextLost,
   startAgent,
   stopAgent,
@@ -227,6 +230,10 @@ const chatArchive = z.object({
 })
 const chatReorderPinned = z.object({ chatIds: z.array(z.string().min(1)).max(500) })
 const chatId = z.object({ chatId: z.string().min(1) })
+const chatDelete = z.object({
+  chatId: z.string().min(1),
+  changes: z.enum(['ask', 'keep', 'throw']).optional()
+})
 const chatLoop = z.object({ chatId: z.string().min(1), text: z.string().min(1).max(20_000) })
 const chatQueueSend = z.object({ chatId: z.string().min(1), text: z.string().min(1).max(200_000) })
 const chatCancelQueuedSend = z.object({ chatId: z.string().min(1), id: z.string().min(1) })
@@ -274,6 +281,17 @@ const conductorEnable = z.object({
   adopt: z.array(z.string()).max(200).optional()
 })
 const conductorMessages = z.object({ chatId: z.string().min(1) })
+const conductorBulkDelete = z.union([
+  z.object({ triage: z.string().min(1).max(100) }).strict(),
+  z
+    .object({
+      answer: z.string().min(1).max(100),
+      // null = Cancel. Main cuts the ids to what the question listed.
+      ids: z.array(z.string().max(100)).max(5000).nullable()
+    })
+    .strict(),
+  z.object({ undo: z.string().min(1).max(100) }).strict()
+])
 const conductorSeen = z.object({ chatId: z.string().min(1) })
 const conductorGroup = z.object({
   workspaceId: z.string().min(1),
@@ -580,11 +598,21 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         return { ok: true }
       }
       case 'chat.delete': {
-        const p = chatId.safeParse(params)
+        const p = chatDelete.safeParse(params)
         if (!p.success) return fail('bad-params', p.error.message)
         if (!getChat(p.data.chatId)) return fail('not-found', 'no such chat')
-        await deleteChatFully(p.data.chatId, 'phone: chat deleted')
-        return { ok: true }
+        const r = await deleteChatFromPhone(p.data.chatId, p.data.changes, {
+          chat: getChat,
+          // Quiet: a window that shows the chat lets it sleep instead of starting its agent again.
+          stop: (id, why) =>
+            stopAndWait(id, agentPidsOf(id), () => {
+              const s = findSessionByChat(id)
+              if (s) stopAgent(s.id, why, { quiet: true })
+            }),
+          remove: deleteChatFully
+        })
+        if ('refused' in r) return fail('unavailable', r.refused)
+        return { ok: true, result: r }
       }
       case 'chat.pin': {
         const p = chatPin.safeParse(params)
@@ -698,6 +726,17 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         return preview
           ? { ok: true, result: preview }
           : fail('not-found', 'no Conductor in this project')
+      }
+      case 'conductor.bulkDelete': {
+        const p = conductorBulkDelete.safeParse(params)
+        if (!p.success) return fail('bad-params', p.error.message)
+        const { bulkForPhone } = await import('../conductor-cleanup')
+        const a = p.data
+        if ('triage' in a) return { ok: true, result: { ok: bulkForPhone.triage(a.triage) } }
+        if ('undo' in a) return { ok: true, result: { ok: bulkForPhone.undo(a.undo) } }
+        // 'gone': answered on the Mac or another phone, or it ran out. 'checking': its work is not
+        // saved yet. Either way nothing is deleted by this answer, and the phone says so.
+        return { ok: true, result: { answer: bulkForPhone.answer(a.answer, a.ids) } }
       }
       case 'conductor.remove': {
         const p = conductorGet.safeParse(params)
@@ -1967,6 +2006,8 @@ function noteSent(localId: string): void {
 async function sendToChat(
   p: ChatSendParams & { source?: 'superagent'; via?: 'conductor' | 'agent'; silent?: boolean }
 ): Promise<Awaited<RpcResult>> {
+  // Held while the chat is being deleted: it goes on if the chat stays, and finds it gone if not.
+  if (isBeingDeleted(p.chatId)) await deleteSettled(p.chatId)
   const chat = getChat(p.chatId)
   if (!chat) return fail('not-found', 'no such chat')
   // A slash command typed into a Conductor's box from the phone: /compact goes on bare (agent.ts);
@@ -2077,6 +2118,11 @@ async function sendToChatOnce(
   // A kept copy (an open Done agent keeps its warm folder) is brought up to date before the next
   // message when nothing can be lost: clean and fully merged into the up-to-date main (warm-copy.ts).
   if (chat.cwd && !isGenerating(chat.id)) await refreshKeptCopy(chat.cwd)
+  // The same hold for one that was on its way here (its copy being cut) when the delete began.
+  if (isBeingDeleted(chat.id)) {
+    await deleteSettled(chat.id)
+    if (!getChat(chat.id)) return fail('not-found', 'no such chat')
+  }
   let session = findSessionByChat(p.chatId)
   // A different model or mode than the running agent's: restart it on the
   // same session, exactly as the desktop does when its pickers change.
@@ -2265,9 +2311,13 @@ export function stoppedRecently(chatId: string, withinMs = 60_000): boolean {
 logBus.on('busy', ({ chatId }: { chatId?: string; workspaceId?: string }) => {
   if (!chatId || isGenerating(chatId)) return // a start, not a finish
   if (interruptedChats.delete(chatId)) return // stopped, not finished — leave it queued for next time
-  const rows = takeQueuedSends(chatId)
-  if (!rows.length) return
   void (async () => {
+    // Its agent may have been stopped for a delete: they stay queued until that is decided.
+    if (isBeingDeleted(chatId)) {
+      await deleteSettled(chatId)
+      if (isGenerating(chatId)) return // its next turn's end sends them
+    }
+    const rows = takeQueuedSends(chatId)
     // One at a time — sending the next before the first lands would let two
     // race into the branch-creation step `sendToChat` does for a chat's very
     // first message.

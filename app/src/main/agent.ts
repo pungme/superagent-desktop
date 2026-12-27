@@ -1,3 +1,4 @@
+import { isBeingDeleted, noteStopping } from './chat-stop'
 import { interjectionNote } from '../shared/interjection'
 import { startWithModelRecovery, type SessionStarter } from './model-recovery'
 import { Unanswered } from './unanswered'
@@ -521,6 +522,16 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
     }, 0)
     return id
   }
+  // Its copy of the project is being kept or removed (companion/chat-delete.ts): nothing may start in
+  // there now. The phone's sends wait before they get here; a window that asks tries again by itself.
+  if (isBeingDeleted(opts.chatId)) {
+    markDead(id, 1, 'This chat is being deleted from your phone.')
+    setTimeout(() => {
+      agentBus.emit('exit', { ...meta, code: 1 })
+      if (owner && !owner.isDestroyed()) owner.send(`agent:exit:${id}`, 1)
+    }, 0)
+    return id
+  }
   // One agent to a conversation. Whoever asks for a new one (the window
   // restarting it, a message from the phone, a loop) means it to take over, and
   // two on one conversation work in the same folder without knowing of each
@@ -632,6 +643,7 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
       // A deliberately stopped session whose backend retried on exit must never
       // be re-inserted into `sessions` as a zombie alongside its replacement.
       if (stoppedOnPurpose.has(id)) {
+        noteStopping(opts.chatId, backend.pid)
         backend.kill()
         return
       }
@@ -2586,6 +2598,7 @@ async function cutRun(
   session.killed = true // a deliberate interrupt is not a crash
   agentLog('interrupt', id, `chat=${chatId ?? '-'} why=${by.why ?? 'unspecified'}`)
   agentBus.emit('interrupted', { chatId })
+  noteStopping(chatId, session.backend.pid)
   const ended = await session.backend.hardInterrupt().catch(() => true)
   if (!ended) {
     session.killed = false
@@ -2629,6 +2642,7 @@ export function stopAgent(id: string, why = 'unspecified', opts: { quiet?: boole
     if (opts.quiet) quietStops.add(id)
     sessions.delete(id)
     forgetStuckSamples(id)
+    noteStopping(session.chatId, session.backend.pid)
     session.backend.kill()
   }
 }

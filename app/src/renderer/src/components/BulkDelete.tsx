@@ -15,7 +15,7 @@ import {
   type ProjectEdits
 } from '../../../shared/conductor-bulk-delete'
 import { titleWithoutKey, trackerKey } from '../../../shared/conductor'
-import type { BulkEvent, OneChoice } from '../../../main/conductor-bulk-flow'
+import type { OneChoice } from '../../../main/conductor-bulk-flow'
 import {
   DELETE_CHOOSE,
   DELETE_CLOSE,
@@ -599,8 +599,10 @@ export function BulkDeleteLayer(): React.JSX.Element | null {
       setAsks((q) => (q.some((x) => x.requestId === a.requestId) ? q : [...q, a]))
     )
     const batches = new Map<string, string[]>()
-    const offEv = window.cove.onConductorBulkEvent((e: BulkEvent) => {
-      if (e.type === 'pending') {
+    const offEv = window.cove.onConductorBulkEvent((e) => {
+      // Answered here, in another window or on the phone, or it ran out: this copy closes too.
+      if (e.type === 'settled') setAsks((q) => q.filter((x) => x.requestId !== e.requestId))
+      else if (e.type === 'pending') {
         batches.set(e.batchId, e.ids)
         hideAgents(e.ids)
         setToast({

@@ -58,7 +58,8 @@ import { loadedMachineId, machineId } from './identity'
 import { listChats, listTree, registerResendWithoutWindow } from './rpc'
 import { loopsBus } from '../loops'
 import { bindRemoteTransport } from '../remote-control'
-import type { WireEvent, WireBrowser } from '../../shared/companion-protocol'
+import type { WireBulkEvent, WireEvent, WireBrowser } from '../../shared/companion-protocol'
+import { bulkTitle } from '../../shared/conductor-bulk-delete'
 import { describeApproval } from '../../shared/approval-words'
 import { loginPhoneNotice } from '../../shared/logins'
 import { KEY_PHONE_LINE, KEY_USE_PHONE_LINE } from '../../shared/keys'
@@ -68,7 +69,7 @@ import { turnMoment, type ChatRole, type PushAsk } from '../../shared/push-diges
 import { afterLastReply } from '../../shared/conductor-state'
 import { createPushDigest, digestSender } from './push-digest'
 import { dropNotice, markDelivered, takeNotice } from '../push-intent'
-import { conductorOfMain, conductorOfWorker } from '../conductor-store'
+import { conductorOfMain, conductorOfWorker, getConductor } from '../conductor-store'
 
 /**
  * Wires the companion together: one relay connection, one ClientConn per
@@ -245,6 +246,7 @@ export function startCompanion(): void {
         relay,
         (c) => {
           notePhone(c)
+          if (c.takesBulkDelete && bulkState) c.send({ t: 'bulkDelete', event: bulkState() })
           updateKeepAwake()
           broadcastState()
         },
@@ -292,6 +294,7 @@ export function startCompanion(): void {
         o.link,
         (c) => {
           notePhone(c)
+          if (c.takesBulkDelete && bulkState) c.send({ t: 'bulkDelete', event: bulkState() })
           updateKeepAwake()
           broadcastState()
         },
@@ -673,6 +676,36 @@ function schedulePushChats(): void {
 export function pushOpenFile(workspaceId: string, path: string, chatId: string | null): void {
   for (const c of conns.values()) {
     if (c.authenticated) c.send({ t: 'openFile', workspaceId, path, chatId })
+  }
+}
+
+let bulkState: (() => WireBulkEvent) | null = null
+/** Questions a push told of, and the Conductor chat each push was for. */
+const bulkPushed = new Map<string, string>()
+
+/**
+ * "Delete 31 closed agents?" on the phone (conductor-bulk-asks.ts): `state` is what is open, sent to
+ * a phone when it connects; the function returned tells every phone what changes. A question the
+ * Conductor raised is also a push: the person may be away from the Mac, which is when it matters.
+ */
+export function linkBulkDelete(state: () => WireBulkEvent): (e: WireBulkEvent) => void {
+  bulkState = state
+  return (event) => {
+    for (const c of conns.values())
+      if (c.authenticated && c.takesBulkDelete) c.send({ t: 'bulkDelete', event })
+    if (event.type === 'ask' && event.ask.by === 'agent') {
+      const { items, filter, workspaceId, requestId } = event.ask
+      const chatId = getConductor(getDb(), workspaceId)?.chatId
+      if (!chatId) return
+      const n = items.filter((i) => i.outcome !== 'refuse').length
+      const line = items.length === 1 ? `Delete ${items[0].title}?` : bulkTitle(n, { kind: filter })
+      bulkPushed.set(requestId, chatId)
+      pushDigest.note(workspaceId, { kind: 'ask', chatId, line, at: Date.now() })
+    } else if (event.type === 'settled') {
+      const chatId = bulkPushed.get(event.requestId)
+      bulkPushed.delete(event.requestId)
+      if (chatId) pushDigest.answered(chatId)
+    }
   }
 }
 
