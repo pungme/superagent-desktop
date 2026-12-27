@@ -972,18 +972,24 @@ export function countWords(chatId: string, after: number, upTo: number): number 
  * one, and without these a count or the first words of a chat read every row of its history: with the
  * file not in the Mac's cache, one long chat held main for 0.9 to 3.2 s (2026-12-27). Built once, before
  * the window is there: 1 s on a store of 740,000 events, 5 s when all of it comes from the disk.
+ * Only a speed-up, so a failure (a full disk, a damaged page: building reads the whole table) must never
+ * stop the app from opening: every answer is the same without them, and the next start tries again.
  */
 function indexWords(d: Database.Database): void {
-  const has = d
-    .prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name IN ('chat_events_said', 'chat_events_words')")
-    .get() as { n: number }
-  if (has.n === 2) return
-  const t = Date.now()
-  d.exec(`
-    CREATE INDEX IF NOT EXISTS chat_events_said ON chat_events(chatId, seq) WHERE ${SAID};
-    CREATE INDEX IF NOT EXISTS chat_events_words ON chat_events(chatId, seq, kind) WHERE ${WORDS};
-  `)
-  if (Date.now() - t > 500) console.log(`[store] indexed what was said in ${Date.now() - t}ms`)
+  try {
+    const has = d
+      .prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name IN ('chat_events_said', 'chat_events_words')")
+      .get() as { n: number }
+    if (has.n === 2) return
+    const t = Date.now()
+    d.exec(`
+      CREATE INDEX IF NOT EXISTS chat_events_said ON chat_events(chatId, seq) WHERE ${SAID};
+      CREATE INDEX IF NOT EXISTS chat_events_words ON chat_events(chatId, seq, kind) WHERE ${WORDS};
+    `)
+    if (Date.now() - t > 500) healthLog(`store: indexed what was said in ${Date.now() - t}ms`)
+  } catch (e) {
+    healthLog(`store: no index of what was said, long chats read slower: ${(e as Error).message}`)
+  }
 }
 
 /** Append one event; returns its seq. Serialised per chat by the transaction. */

@@ -6,7 +6,8 @@ import { Worker } from 'node:worker_threads'
  * looks from a second thread WHILE main is stuck and writes the function main is in to memory.log.
  *
  * Costs a counter four times a second; V8's debugger is touched only during a stall. The worker writes
- * the log itself, so a hang that ends in a force quit is on record too.
+ * the log itself, so a hang that ends in a force quit is on record too (after STUCK_MS; without a name when
+ * main sits in one native call, a single long query say: V8 can only stop between JavaScript steps).
  */
 export interface StallWatchData {
   beat: SharedArrayBuffer
@@ -25,14 +26,21 @@ export const BEAT_MS = 250
 export const LOOK_MS = 200
 /** macOS shows the spinning ball after a few seconds; a second is already felt. */
 export const TRACE_STALL_MS = 1000
-/** Looks per stall: each holds main for a few milliseconds. */
+/**
+ * Looks per stall. Each holds main until the worker has read the stack: 2 to 30 ms, longer when the Mac is
+ * so busy that the worker is not run. A worker that dies lets main go at once.
+ */
 export const MAX_LOOKS = 6
+/** An answer that took this long came after a native call: the name is its caller, or what ran next. */
+export const LATE_MS = 250
 /** Still stuck after this: write what is known now, the person may force quit. */
 export const STUCK_MS = 10_000
 
 /** `buildShape index.js:120 < walk index.js:98`: innermost first, Node's own timers left out. */
 export function stackLine(frames: Frame[], depth = 7): string {
-  const own = frames.filter((f) => !/^(listOnTimeout|processTimers|processTicksAndRejections)$/.test(f.fn))
+  const own = frames.filter(
+    (f) => !/^(listOnTimeout|processTimers|processTicksAndRejections)$/.test(f.fn)
+  )
   return (own.length ? own : frames)
     .slice(0, depth)
     .map((f) => `${f.fn || '(anon)'}${f.file ? ` ${f.file}:${f.line}` : ''}`)
@@ -51,6 +59,8 @@ export class StallTracker {
   private looks = 0
   private lost = 0
   private told = false
+  /** A look main has not answered yet: it stays open, and no second one is asked for. */
+  private waiting = false
   private stacks = new Map<string, number>()
 
   constructor(
@@ -60,8 +70,13 @@ export class StallTracker {
     this.beatAt = this.tickAt = now
   }
 
-  add(frames: Frame[]): void {
-    const s = stackLine(frames)
+  add(frames: Frame[], waitedMs = 0): void {
+    this.waiting = false
+    const stack = stackLine(frames)
+    const s =
+      stack && waitedMs >= LATE_MS
+        ? `${stack} [late ${waitedMs}ms: a long native call, or the code after it]`
+        : stack
     if (s) this.stacks.set(s, (this.stacks.get(s) ?? 0) + 1)
   }
 
@@ -71,30 +86,38 @@ export class StallTracker {
     if (gap >= this.stallMs) this.lost += gap
     const held = now - this.beatAt
     if (beat !== this.beat) {
-      const line = this.beat >= 0 && this.stacks.size ? this.describe('stall-trace', held) : undefined
+      const line = this.beat >= 0 && this.looks ? this.describe('stall-trace', held) : undefined
       this.beat = beat
       this.beatAt = now
       this.looks = this.lost = 0
-      this.told = false
+      this.told = this.waiting = false
       this.stacks.clear()
       return line ? { line } : {}
     }
     // Before the first beat main is still starting.
     if (beat === 0 || held - this.lost < this.stallMs) return {}
-    if (!this.told && held - this.lost >= STUCK_MS && this.stacks.size) {
+    if (!this.told && held - this.lost >= STUCK_MS) {
       this.told = true
       return { line: this.describe('stall-trace (still stuck)', held) }
     }
     // The first ones close together, then rarer: a long hang is looked at all along its length.
-    if (this.looks >= MAX_LOOKS || held - this.lost < this.stallMs * 1.5 ** this.looks) return {}
+    if (
+      this.waiting ||
+      this.looks >= MAX_LOOKS ||
+      held - this.lost < this.stallMs * 1.5 ** this.looks
+    )
+      return {}
     this.looks++
+    this.waiting = true
     return { look: true }
   }
 
   private describe(what: string, held: number): string {
     const seen = [...this.stacks].sort((a, b) => b[1] - a[1])
     const slept = this.lost ? ` (all threads stopped for ${this.lost}ms of it)` : ''
-    return `${what} main~${held}ms${slept} in ${seen.map(([s, n]) => `${n}× ${s}`).join(' | ')}`
+    const where =
+      seen.map(([s, n]) => `${n}× ${s}`).join(' | ') || 'one native call, or outside JavaScript'
+    return `${what} main~${held}ms${slept} in ${where}`
   }
 }
 

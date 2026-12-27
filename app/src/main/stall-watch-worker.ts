@@ -15,45 +15,59 @@ const write = (line: string): void => {
   }
 }
 
-let looking = false
-function look(done: (frames: Frame[]) => void): void {
-  if (looking) return
-  looking = true
+/** Ends the look that is open, if any. Closing its session takes the pause back, and lets a paused main go. */
+let endLook: (() => void) | null = null
+
+function look(done: (frames: Frame[], waitedMs: number) => void): void {
+  if (endLook) return
+  const asked = Date.now()
   const s = new Session()
   const files = new Map<string, string>()
   const end = (): void => {
-    // Closing the session also lets main go on, whatever state it was in.
+    if (endLook === end) endLook = null
     try {
       s.disconnect()
     } catch {
       /* already closed */
     }
-    looking = false
   }
+  endLook = end
   try {
     s.connectToMainThread()
     s.on('Debugger.scriptParsed', (m) => files.set(m.params.scriptId, m.params.url))
     s.once('Debugger.paused', (m) => {
-      const frames = m.params.callFrames.map((f) => ({
-        fn: f.functionName,
-        file: (f.url || files.get(f.location.scriptId) || '').split('/').pop() ?? '',
-        line: f.location.lineNumber + 1
-      }))
-      end()
-      done(frames)
+      const waited = Date.now() - asked
+      let frames: Frame[] = []
+      try {
+        frames = m.params.callFrames.map((f) => ({
+          fn: f.functionName,
+          file: (f.url || files.get(f.location.scriptId) || '').split('/').pop() ?? '',
+          line: f.location.lineNumber + 1
+        }))
+      } finally {
+        end()
+      }
+      done(frames, waited)
     })
     s.post('Debugger.enable')
+    // Stays asked for until main answers: a long native call is named the moment it returns. Main beating
+    // again without an answer takes it back (below), so no pause waits for the next click.
     s.post('Debugger.pause')
-    // Main came back (or sits in one long system call): never leave a pause waiting for the next click.
-    setTimeout(() => looking && end(), LOOK_MS * 4).unref()
   } catch {
     end()
   }
 }
 
 const tracker = new StallTracker(stallMs, Date.now())
-setInterval(() => {
-  const step = tracker.tick(Atomics.load(cell, 0), Date.now())
-  if (step.line) write(step.line)
-  if (step.look) look((frames) => tracker.add(frames))
-}, Math.min(LOOK_MS, stallMs / 5))
+let seen = 0
+setInterval(
+  () => {
+    const now = Atomics.load(cell, 0)
+    if (now !== seen) endLook?.()
+    seen = now
+    const step = tracker.tick(now, Date.now())
+    if (step.line) write(step.line)
+    if (step.look) look((frames, waited) => tracker.add(frames, waited))
+  },
+  Math.min(LOOK_MS, stallMs / 5)
+)

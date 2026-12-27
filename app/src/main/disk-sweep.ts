@@ -214,7 +214,8 @@ export async function sweep(why: SweepNote['why'], aggressive: boolean): Promise
     ]
 
     // One look at a time, and main gets its turn between them: all of them in one go (hundreds of files,
-    // each looked up in the whole process list) held it 100-250 ms every ten minutes on a low disk.
+    // each looked up in the whole process list) held it 100-250 ms every ten minutes on a low disk. Each
+    // look but the simulator logs still reads its own folder in one go, so 8 ms is no bound on the whole.
     const breathe = (): Promise<void> => new Promise((r) => setImmediate(r))
     const jobs: Candidate[] = []
     for (const find of [
@@ -225,8 +226,9 @@ export async function sweep(why: SweepNote['why'], aggressive: boolean): Promise
       ...tmps.flatMap((t) => [() => tmpShotCandidates(t, uid), () => tmpCopyCandidates(t, uid)])
     ]) {
       await breathe()
+      const found = await find()
       let since = performance.now()
-      for (const c of find()) {
+      for (const c of found) {
         if (performance.now() - since > 8) {
           await breathe()
           since = performance.now()
