@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { markTitledByPerson } from '../shared/agent-title'
 import { PICKABLE_TOPICS } from '../shared/conductor'
+import { ensureFavoriteColumns, favoriteRow, setFavorite } from './favorites'
 import { db, finished, h, reviewer, said, tools } from '../test/close-paths-project'
 
 /**
@@ -11,6 +12,7 @@ import { db, finished, h, reviewer, said, tools } from '../test/close-paths-proj
 const acc = vi.hoisted(() => ({
   of: new Map<string, string>(),
   picked: new Set<string>(),
+  sets: 0,
   moves: [] as unknown[],
   fav: new Set<string>(),
   /** Set: the list of models, or the account's move, waits for it. */
@@ -28,7 +30,8 @@ vi.mock('./accounts', async (actual) => {
     ...(await actual<object>()),
     listAccounts: () => all,
     accountForChat: (_p: string, id: string) => all.find((a) => a.id === (acc.of.get(id) ?? 'a1')),
-    pickedByHand: (id: string) => acc.picked.has(id)
+    pickedByHand: (id: string) => acc.picked.has(id),
+    accountSets: () => acc.sets
   }
 })
 vi.mock('./account-move', () => ({
@@ -47,6 +50,7 @@ vi.mock('./account-move', () => ({
     acc.moves.push([id, to, o])
     if (!a) return { ok: false, error: `No account "${to}".` }
     atWrite(() => {
+      acc.sets++
       acc.of.set(id, a.id)
       if (o.auto) acc.picked.delete(id)
       else acc.picked.add(id)
@@ -62,13 +66,6 @@ vi.mock('./agent', () => ({
 vi.mock('./claude/models', () => ({
   getClaudeModels: async () => (acc.waiting++, await acc.wait, null)
 }))
-vi.mock('./favorites-schedule', () => ({
-  toggleFavorite: (id: string, on: boolean) =>
-    void (h.db as { prepare: (q: string) => { run: (...a: unknown[]) => void } })
-      .prepare('UPDATE chats SET favorite = ? WHERE id = ?')
-      .run(on ? 1 : 0, id)
-}))
-
 type Res = { isError?: boolean; content: { text: string }[] }
 type Call = (a: Record<string, unknown>) => Promise<Res>
 type Row = Record<string, unknown>
@@ -104,6 +101,7 @@ describe('the datapoints of an agent', () => {
     acc.wait = acc.onApply = null
     acc.waiting = 0
     id = finished('sums', () => undefined)
+    ensureFavoriteColumns(db())
     ticket = row().ticketNumber as number
     main.clear()
     tools.registerConductorTools(
@@ -220,18 +218,22 @@ describe('the datapoints of an agent', () => {
   })
 
   it('undo: once, only while nothing touched the field, and itself undoable', async () => {
-    const n = changeNo((await set('title', 'First name')).text)
+    let n = changeNo((await set('title', 'First name')).text)
     db().prepare("UPDATE chats SET title = 'By somebody else' WHERE id = ?").run(id)
     expect((await update({ undo: n })).text).toMatch(
       /not undone: it was changed or the agent worked since/
     )
     expect(row().title).toBe('By somebody else')
     db().prepare("UPDATE chats SET title = 'First name' WHERE id = ?").run(id)
+    // Back to the same words, but not untouched.
+    expect((await update({ undo: n })).text).toMatch(/not undone/)
+    const again = await set('title', 'Second name')
+    n = changeNo(again.text)
     const u = await update({ undo: n })
-    expect(row().title).toBe('sums')
+    expect(row().title).toBe('First name')
     expect((await update({ undo: n })).text).toMatch(/undone already/)
     await update({ undo: changeNo(u.text) })
-    expect(row().title).toBe('First name')
+    expect(row().title).toBe('Second name')
     expect((await update({ undo: 999 })).isError).toBe(true)
   })
 
@@ -505,7 +507,6 @@ describe('the datapoints of an agent', () => {
   it('a model picked by hand while a change waits stays, and is not written down as the change', async () => {
     const pick = (m: string): void => {
       db().prepare('UPDATE chats SET model = ? WHERE id = ?').run(m, id)
-      h.modelSets.set(id, (h.modelSets.get(id) ?? 0) + 1)
     }
     const change = (more: object = {}): object => ({
       changes: [{ field: 'model', value: 'sonnet', ...more }]
@@ -558,6 +559,103 @@ describe('the datapoints of an agent', () => {
     )
     expect(r.isError).toBe(true)
     expect([acc.of.get(id), acc.picked.has(id), edits()]).toEqual([undefined, true, n])
+  })
+
+  it('the same account picked again by hand while a move waits is a pick too', async () => {
+    acc.picked.add(id)
+    const move = { changes: [{ field: 'account', value: 'two@x', expect: 'one@x' }] }
+    // Away and back: everything reads as before, only the count tells.
+    const r = await during(move, () => void (acc.sets += 2))
+    expect(r.text).toMatch(/not changed. It was set to "one@x" meanwhile/)
+    expect(acc.of.get(id)).toBeUndefined()
+    const ok = await during(move, () => undefined)
+    acc.sets += 2
+    expect((await update({ undo: changeNo(ok.text) })).text).toMatch(/not undone/)
+    expect(acc.of.get(id)).toBe('a2')
+  })
+
+  it('a favorite goes back to what it was: whose, since when, and whether it may come back by itself', async () => {
+    for (const was of [
+      { favorite: 2, favoriteAt: 123456, favoriteOff: 0 }, // added by itself
+      { favorite: 1, favoriteAt: 99, favoriteOff: 0 }, // starred
+      { favorite: 0, favoriteAt: null, favoriteOff: 0 }, // never one
+      { favorite: 0, favoriteAt: null, favoriteOff: 1 } // taken out by hand
+    ]) {
+      db()
+        .prepare('UPDATE chats SET favorite = ?, favoriteAt = ?, favoriteOff = ? WHERE id = ?')
+        .run(was.favorite, was.favoriteAt, was.favoriteOff, id)
+      const r = await set('favorite', !was.favorite, { expect: !!was.favorite })
+      const made = favoriteRow(db(), id)
+      const u = await update({ undo: changeNo(r.text) })
+      expect(u.isError, u.text).toBeUndefined()
+      expect(favoriteRow(db(), id)).toEqual(was)
+      // The undo undone is exact as well.
+      await update({ undo: changeNo(u.text) })
+      expect(favoriteRow(db(), id)).toEqual(made)
+    }
+  })
+
+  it('a star set again by hand while the change waits stays', async () => {
+    await look({ history: true })
+    setFavorite(db(), id, true, 200)
+    // Not awaited: the change waits for its module, and the person stars it in the same moment.
+    const r = set('favorite', false, { expect: true })
+    setFavorite(db(), id, true, 200)
+    expect((await r).isError).toBe(true)
+    expect(favoriteRow(db(), id)).toEqual({ favorite: 1, favoriteAt: 200, favoriteOff: 0 })
+  })
+
+  it('undo gives way to a value the person set away and back, on every field', async () => {
+    const sql = (q: string, ...a: unknown[]): void =>
+      void db()
+        .prepare(q)
+        .run(...a, id)
+    const byHand: Record<string, [unknown, (v: boolean) => void]> = {
+      favorite: [false, (v) => setFavorite(db(), id, v)],
+      pinned: [false, (v) => sql('UPDATE chats SET pinned = ?, pinnedAt = NULL WHERE id = ?', +v)],
+      keep_going_until_done: [
+        true,
+        (v) => sql('UPDATE chats SET keepUntilDone = ? WHERE id = ?', +v)
+      ],
+      auto_continue: [false, (v) => sql('UPDATE chats SET conductorKeepOff = ? WHERE id = ?', +!v)],
+      model: [
+        'sonnet',
+        (v) => sql('UPDATE chats SET model = ? WHERE id = ?', v ? 'haiku' : 'sonnet')
+      ],
+      summary: [
+        'New',
+        (v) => sql('UPDATE chats SET conductorSummary = ? WHERE id = ?', v ? 'x' : 'New')
+      ],
+      icon: [
+        'bug',
+        (v) => sql('UPDATE chats SET conductorIcon = ? WHERE id = ?', v ? 'docs' : 'bug')
+      ],
+      group: [
+        'Release 5',
+        (v) =>
+          void tools.changeGroups(
+            'w1',
+            v
+              ? { kind: 'remove', members: [id] }
+              : { kind: 'create', name: 'Release 5', members: [id] },
+            'conductor'
+          )
+      ]
+    }
+    setFavorite(db(), id, true)
+    sql('UPDATE chats SET pinned = 1, pinnedAt = 5 WHERE id = ?')
+    for (const [field, [value, hand]] of Object.entries(byHand)) {
+      const r = await set(field, value)
+      const now = await look({ fields: [field] })
+      // Away from what the change made, and back to it.
+      const on = value === true
+      hand(!on)
+      hand(on)
+      expect(await look({ fields: [field] }), field).toBe(now)
+      const u = await update({ undo: changeNo(r.text) })
+      expect(u.text, field).toMatch(/not undone/)
+      expect(await look({ fields: [field] }), field).toBe(now)
+    }
   })
 
   it('"mark #276 done" does not finish another agent, through either tool', async () => {

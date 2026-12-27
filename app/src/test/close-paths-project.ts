@@ -22,12 +22,20 @@ const h = vi.hoisted(() => ({
   kv: new Map<string, string>(),
   events: new Map<string, Ev[]>(),
   proj: '',
-  modelSets: new Map<string, number>(),
+  /** Where the app would keep its files (accounts.json). */
+  userData: '',
   /** What the cached git reading says of a folder; nothing = not read yet. */
   git: new Map<string, { unmerged: number }>(),
   sent: [] as { chatId: string; text: string }[]
 }))
-vi.mock('electron', () => ({ ipcMain: { handle: (c: string, f: (...a: unknown[]) => unknown) => void h.ipc.set(c, f), on: () => undefined } }))
+vi.mock('electron', () => ({
+  app: { getPath: () => h.userData },
+  safeStorage: {
+    isEncryptionAvailable: () => true,
+    encryptString: (t: string) => Buffer.from(t, 'utf8'),
+    decryptString: (b: Buffer) => b.toString('utf8')
+  },
+  ipcMain: { handle: (c: string, f: (...a: unknown[]) => unknown) => void h.ipc.set(c, f), on: () => undefined } }))
 vi.mock('../main/session-git', () => ({
   cachedGit: (cwd: string) => h.git.get(cwd) ?? {},
   freshGit: async () => ({ branch: 'b', unmerged: 0 }),
@@ -54,11 +62,8 @@ vi.mock('../main/store', () => ({
   getChatProvider: () => 'claude',
   getChatModel: (id: string) =>
     ((h.db as Database.Database).prepare('SELECT model FROM chats WHERE id = ?').get(id) as { model: string | null }).model,
-  chatModelSets: (id: string) => h.modelSets.get(id) ?? 0,
-  setChatModel: (id: string, m: string | null) => {
-    h.modelSets.set(id, (h.modelSets.get(id) ?? 0) + 1)
-    ;(h.db as Database.Database).prepare('UPDATE chats SET model = ? WHERE id = ?').run(m, id)
-  },
+  setChatModel: (id: string, m: string | null) =>
+    void (h.db as Database.Database).prepare('UPDATE chats SET model = ? WHERE id = ?').run(m, id),
   setChatPinned: (id: string, on: boolean) =>
     void (h.db as Database.Database).prepare('UPDATE chats SET pinned = ?, pinnedAt = ? WHERE id = ?').run(on ? 1 : 0, on ? Date.now() : null, id),
   getWorkspace: () => ({ name: 'proj', path: h.proj }),

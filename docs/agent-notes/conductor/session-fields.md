@@ -32,7 +32,11 @@ Rules:
   closed, the person's own, and that nothing moved since the change was judged. An operation that waits before it writes (model:
   the list of models; account; favorite; their undo) takes the gate itself (`gateOf`, `viaLate`); one that writes at once is
   wrapped (`via`). A new `await` before the write in a wrapped operation needs `viaLate`. The record keeps the value read
-  right after the write, never what somebody set later. `chatModelSets` tells the same model picked again from one never touched.
+  right after the write, never what somebody set later.
+- "Untouched since" is counted, not compared: triggers on `chats` count every write to a field's columns in
+  `session_field_sets` (`COUNTED`), whoever writes and the same value too; accounts count in their file (`accountSets`), groups
+  in `changeGroups`. So a value set away and back by hand refuses a waiting change and an undo (#675). Raw SQL counts as well.
+- A favorite's undo puts back the whole row (`FavoriteRow`): by hand or added by the sweep, since when, taken out by hand.
 - In the chat: "Updated #275 …" only when it was, else "Not changed" with the reason (`routing-outcome.ts` has to know the tool).
 - `state` follows a running turn and is refused meanwhile. A closed agent takes title, summary, icon, group, pinned and
   favorite; the fields that steer it want it reopened first.

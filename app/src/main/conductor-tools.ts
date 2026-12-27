@@ -159,7 +159,6 @@ import {
   getChatModel,
   setChatPinned,
   setChatModel,
-  chatModelSets,
   getDb,
   getWorkspace,
   countWords,
@@ -283,8 +282,10 @@ import { restartPending } from './restart-resume'
 import { createFinishReporter, type FinishReporter } from './conductor-finish'
 import { finishKind, finishSig, reportableNow, type FinishItem } from '../shared/conductor-finish'
 import { PendingApprovals } from './pending-approvals'
-import { accountForChat, isLimitReply, listAccounts, pickedByHand, setFollowProbe } from './accounts'
+import { accountForChat, isLimitReply, listAccounts, pickedByHand, accountSets, setFollowProbe } from './accounts'
 import { saidOfAnother, tookBack } from '../shared/person-intent'
+import { countSet } from './session-fields'
+import { favoriteRow } from './favorites'
 import { gateOf, KEEP_BY_HAND, registerSessionFields, type Op } from './session-fields-tools'
 import { setAttachmentSink } from './attachment-log'
 import { judgeIdle } from '../shared/conductor-keepgoing'
@@ -5067,7 +5068,13 @@ export function changeGroups(
   const r = applyGroupAction(groupsOf(workspaceId), clean, by, () => randomUUID().slice(0, 8))
   if (!r.ok) return r
   const out = pruneGroups(r.groups, known)
+  const groupIn = (gs: AgentGroup[], id: string): string | undefined =>
+    gs.find((g) => g.members.includes(id))?.id
+  const named = 'members' in clean ? (clean.members ?? []) : []
+  const before = groupsOf(workspaceId)
   saveGroups(workspaceId, out)
+  for (const id of known)
+    if (named.includes(id) || groupIn(before, id) !== groupIn(out, id)) countSet(getDb(), id, 'group')
   broadcastToWindows('conductor:changed', { workspaceId })
   return { ...r, groups: out, group: r.group && out.find((g) => g.id === r.group!.id) }
 }
@@ -8272,7 +8279,7 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
     groups: () => groupsOf(ws),
     lastEvent: (chatId) => Math.max(0, ...tailChatEvents(chatId, 1).map((e) => e.ts)),
     model: (chatId) => getChatModel(chatId),
-    modelSets: (chatId) => chatModelSets(chatId),
+    accountSets: (chatId) => accountSets(chatId),
     account: (chatId) => {
       const p = getChatProvider(chatId)
       if (listAccounts(p).length < 2) return null
@@ -8299,6 +8306,11 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
       write: async (chatId, on, gate) => {
         const { toggleFavorite } = await import('./favorites-schedule')
         gate(() => toggleFavorite(chatId, on))
+      },
+      whole: (chatId) => favoriteRow(getDb(), chatId),
+      restore: async (chatId, was, gate) => {
+        const { putFavoriteBack } = await import('./favorites-schedule')
+        gate(() => putFavoriteBack(chatId, was))
       }
     },
     refresh

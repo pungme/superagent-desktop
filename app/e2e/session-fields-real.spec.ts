@@ -39,12 +39,15 @@ process.stdin.on('data', async (c) => {
     if (m.type === 'control_request') out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: {} } })
     if (m.type !== 'user') continue
     const text = [].concat(m.message.content).map((p) => p.text || p).join('')
-    const quote = (/275 is slow|rename #275 to Playhead in the cut|send the old order now|rename #275 to Sums/.exec(text) || [])[0]
+    // The last one: the app quotes earlier messages before this one.
+    const quote = (text.match(/275 is slow|rename #275 to Playhead in the cut|send the old order now|rename #275 to Sums|take #275 out of Favorites|undo change \\d+/g) || []).pop()
     if (quote) {
       // Delayed: the order of before, only now carried out.
       const order = quote === 'send the old order now' ? 'rename #275 to Playhead in the cut' : quote
       const id = 'tu' + Math.random()
       const input = { ticket: 275, reason: 'the person asked', person_quote: order, changes: [{ field: 'title', value: quote === 'rename #275 to Sums' ? 'Sums' : 'Playhead in the cut' }] }
+      if (quote.startsWith('take')) input.changes = [{ field: 'favorite', value: false, expect: true }]
+      if (quote.startsWith('undo')) { delete input.ticket; delete input.changes; input.undo = Number(quote.slice(12)) }
       said([{ type: 'tool_use', id, name: 'mcp__cove-browser__conductor_update_session', input }])
       const raw = args[args.indexOf('--mcp-config') + 1]
       const server = Object.values(JSON.parse(raw.trim().startsWith('{') ? raw : fs.readFileSync(raw, 'utf8')).mcpServers).find((x) => x.url)
@@ -52,7 +55,7 @@ process.stdin.on('data', async (c) => {
       const t = await r.text()
       const a = JSON.parse(t.startsWith('{') ? t : t.split('\\n').find((l) => l.startsWith('data: ')).slice(6)).result
       out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: a.content[0].text, is_error: !!a.isError }] } })
-      said([{ type: 'text', text: a.isError ? 'You gave #275 its title, so I left it.' : 'Renamed as you asked.' }])
+      said([{ type: 'text', text: input.undo || input.changes[0].field === 'favorite' ? a.content[0].text : a.isError ? 'You gave #275 its title, so I left it.' : 'Renamed as you asked.' }])
     } else said([{ type: 'text', text: 'Nothing to do.' }])
     out({ type: 'result', subtype: 'success', is_error: false, result: 'done', duration_api_ms: 900 })
   }
@@ -231,6 +234,33 @@ test('the Conductor corrects a card, is refused on facts, and undoes it', async 
     await expect(page.getByText('You gave #275 its title, so I left it.')).toHaveCount(3, { timeout: 40_000 })
     expect((await card(AUTHOR)).title).toBe('Playhead in the cut')
     await shots('taken-back')
+
+    // A favorite the daily sweep had added: undo makes it that again, not one starred by hand today.
+    const fav = (): string => sql(`select favorite, favoriteAt, favoriteOff from chats where id='${idOf(AUTHOR)}'`)
+    const at = Date.now() - 2 * 86_400_000
+    execFileSync('/usr/bin/sqlite3', ['-cmd', '.timeout 5000', join(data, 'cove.db'), `update chats set favorite=2, favoriteAt=${at}, favoriteOff=0 where id='${idOf(AUTHOR)}'`])
+    // An agent is listed under Favorites nowhere, so what the person sees of it is the Conductor's answer.
+    const answered = (t: string): Promise<void> => expect(page.getByText(t).last()).toBeVisible({ timeout: 40_000 })
+    const unstar = async (): Promise<number> => {
+      const before = Number(sql('select max(id) from session_edits'))
+      await tell('take #275 out of Favorites')
+      await expect.poll(() => Number(sql('select max(id) from session_edits')), { timeout: 40_000 }).toBeGreaterThan(before)
+      return Number(sql('select max(id) from session_edits'))
+    }
+    const first = await unstar()
+    expect(fav()).toBe('0||1')
+    await answered(`change ${first}`)
+    await shots('favorite-changed')
+    await tell(`undo change ${first}`)
+    await expect.poll(fav, { timeout: 40_000 }).toBe(`2|${at}|0`)
+    await shots('favorite-undone')
+    // Starred and taken out again by hand after the change: that is the person's, and undo leaves it.
+    const second = await unstar()
+    for (const on of [true, false]) await page.evaluate(([id, v]) => window.cove.chatSetFavorite(id as string, v as boolean), [idOf(AUTHOR), on] as const)
+    await tell(`undo change ${second}`)
+    await expect(page.getByText(`Change ${second} (favorite) not undone: it was changed`).last()).toBeVisible({ timeout: 40_000 })
+    await shots('favorite-left')
+    expect(fav()).toBe('0||1')
   } finally {
     await app.close().catch(() => undefined)
     execFileSync('rm', ['-rf', tmp])

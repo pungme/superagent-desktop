@@ -5,6 +5,7 @@ import { agentMark, PICKABLE_TOPICS } from '../shared/conductor'
 import type { AgentGroup } from '../shared/agent-groups'
 import { TITLE_BY_KEY, TITLE_BY_PERSON_AT_KEY } from '../shared/agent-title'
 import { askedFor, type AskedField, type SaidMessage } from '../shared/person-intent'
+import type { FavoriteRow } from './favorites'
 import { reviewedLabel } from '../shared/review-words'
 import {
   restoreSaved,
@@ -56,9 +57,9 @@ export interface FieldHost {
   /** When it last said or was told something: a mark from before that is not put back over it. */
   lastEvent: (chatId: string) => number
   model: (chatId: string) => string | null
-  /** Grows with every model set, the same one too. */
-  modelSets: (chatId: string) => number
   account: (chatId: string) => { id: string; name: string; picked: boolean } | null
+  /** How often its account was set, the same one too. */
+  accountSets: (chatId: string) => number
   moveAccountBack: (chatId: string, id: string, picked: boolean, gate: Gate) => Promise<Done>
   kv: {
     get: (k: string) => string | null | undefined
@@ -73,6 +74,9 @@ export interface FieldHost {
   favorite: {
     read: (chatId: string) => boolean
     write: (chatId: string, on: boolean, gate: Gate) => Promise<void>
+    /** Whose it is (starred by hand, added by itself, taken out by hand) and since when. */
+    whole: (chatId: string) => FavoriteRow | null
+    restore: (chatId: string, was: FavoriteRow, gate: Gate) => Promise<void>
   }
   refresh: () => void
 }
@@ -298,8 +302,6 @@ export function editableFields(h: FieldHost): Record<string, Editable> {
       parse: text(80),
       set: (t, c, gate) => viaLate(gate, 'conductor_set_model', { chatId: id(t), model: c.value }),
       snap: (t) => h.model(id(t)) || null,
-      // Picked again by hand while the list of models was fetched, also the same one: theirs.
-      touched: (t) => h.modelSets(id(t)),
       restore: (t, was, gate) =>
         viaLate(gate, 'conductor_set_model', {
           chatId: id(t),
@@ -317,6 +319,7 @@ export function editableFields(h: FieldHost): Record<string, Editable> {
         const a = h.account(id(t))
         return a ? { id: a.id, picked: a.picked } : null
       },
+      sets: (t) => h.accountSets(id(t)),
       restore: (t, was, gate) => {
         const w = was as { id: string; picked: boolean } | null
         return w
@@ -336,12 +339,15 @@ export function editableFields(h: FieldHost): Record<string, Editable> {
         )
     },
     favorite: {
-      takes: "true or false: in Favorites in the person's sidebar",
+      takes: "true or false: the chat's star (the sidebar's Favorites lists ordinary chats, never agents)",
       read: (t) => h.favorite.read(id(t)),
       parse: flag,
       set: async (t, c, gate) => (await h.favorite.write(id(t), c.value === true, gate), fine),
-      snap: (t) => h.favorite.read(id(t)),
-      restore: async (t, was, gate) => (await h.favorite.write(id(t), was === true, gate), fine)
+      snap: (t) => h.favorite.whole(id(t)),
+      restore: async (t, was, gate) => (
+        await h.favorite.restore(id(t), was as FavoriteRow, gate),
+        fine
+      )
     }
   }
 }

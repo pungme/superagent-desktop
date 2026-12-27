@@ -57,8 +57,8 @@ export interface Editable {
   /** Everything undo needs, and what tells that nothing changed since. */
   snap: (t: Target) => unknown
   restore: (t: Target, was: unknown, gate: Gate) => Promise<Done> | Done
-  /** Tells a value chosen anew from one never touched, while a change waits; not kept. */
-  touched?: (t: Target) => unknown
+  /** How often it was set, for a value the chats table does not hold (`COUNTED`). */
+  sets?: (t: Target) => number
 }
 
 export interface Fixed {
@@ -321,6 +321,37 @@ interface EditRow {
   undoes: number | null
 }
 
+/**
+ * Every write to one of these counts, whoever makes it and the same value too (triggers): switched off, on and
+ * off again by hand reads like the off a change left, and only the count tells. The state has its own time, the
+ * account's file its own count (accounts.ts), and groups are counted where they change (`countSet`).
+ */
+const COUNTED: Record<string, string[]> = {
+  title: ['title'],
+  summary: ['conductorSummary'],
+  icon: ['conductorIcon'],
+  keep_going_until_done: ['keepUntilDone'],
+  auto_continue: ['conductorKeepOff'],
+  model: ['model'],
+  pinned: ['pinned', 'pinnedAt'],
+  favorite: ['favorite', 'favoriteAt', 'favoriteOff']
+}
+const countUp = (chatId: string, field: string): string =>
+  `INSERT INTO session_field_sets (chatId, field, n) VALUES (${chatId}, ${field}, 1)
+   ON CONFLICT (chatId, field) DO UPDATE SET n = n + 1`
+
+/** A field kept outside the chats table was set for this agent. */
+export function countSet(db: Db, chatId: string, field: string): void {
+  log(db).prepare(countUp('?', '?')).run(chatId, field)
+}
+
+const setsOf = (db: Db, chatId: string, field: string): number =>
+  (
+    log(db)
+      .prepare('SELECT n FROM session_field_sets WHERE chatId = ? AND field = ?')
+      .get(chatId, field) as { n: number } | undefined
+  )?.n ?? 0
+
 const ready = new WeakSet<Db>()
 function log(db: Db): Db {
   if (!ready.has(db)) {
@@ -329,8 +360,20 @@ function log(db: Db): Db {
          id INTEGER PRIMARY KEY AUTOINCREMENT, chatId TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
          at INTEGER NOT NULL, field TEXT NOT NULL, oldValue TEXT NOT NULL, newValue TEXT NOT NULL,
          before TEXT NOT NULL, after TEXT NOT NULL, reason TEXT NOT NULL, undoes INTEGER);
-       CREATE INDEX IF NOT EXISTS idx_session_edits_chat ON session_edits(chatId, id);`
+       CREATE INDEX IF NOT EXISTS idx_session_edits_chat ON session_edits(chatId, id);
+       CREATE TABLE IF NOT EXISTS session_field_sets (
+         chatId TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE, field TEXT NOT NULL, n INTEGER NOT NULL,
+         PRIMARY KEY (chatId, field)) WITHOUT ROWID;`
     )
+    const have = new Set(
+      (db.prepare('PRAGMA table_info(chats)').all() as { name: string }[]).map((c) => c.name)
+    )
+    for (const [field, columns] of Object.entries(COUNTED))
+      if (columns.every((c) => have.has(c)))
+        db.exec(
+          `CREATE TRIGGER IF NOT EXISTS count_${field}_sets AFTER UPDATE OF ${columns.join(', ')} ON chats
+           BEGIN ${countUp('NEW.id', `'${field}'`)}; END`
+        )
     ready.add(db)
   }
   return db
@@ -407,8 +450,8 @@ function record(
   db: Db,
   chatId: string,
   field: string,
-  was: { v: Value; s: unknown },
-  is: { v: Value; s: unknown },
+  was: Look,
+  is: Look,
   reason: string,
   undoes: number | null
 ): number {
@@ -424,7 +467,7 @@ function record(
         JSON.stringify(was.v),
         JSON.stringify(is.v),
         JSON.stringify(was.s ?? null),
-        JSON.stringify(is.s ?? null),
+        JSON.stringify({ s: is.s ?? null, n: is.n }),
         reason.slice(0, 300),
         undoes
       ).lastInsertRowid
@@ -432,6 +475,15 @@ function record(
 }
 
 class Moved extends Error {}
+
+interface Look {
+  v: Value
+  s: unknown
+  /** How often it had been set. */
+  n: number
+}
+const sets = (d: FieldDeps, name: string, t: Target): number =>
+  setsOf(d.db, t.row.chatId, name) + (d.fields[name].sets?.(t) ?? 0)
 
 /**
  * One step. The write goes through a gate that looks again at that moment (`still`: why it may not be made any
@@ -449,16 +501,15 @@ async function step(
   const f = d.fields[name]
   const t = d.target(chatId)
   if (!t) return { ok: false, line: `${name}: that agent is gone.` }
-  const look = (x: Target): { v: Value; s: unknown } => ({ v: f.read(x), s: f.snap(x) })
+  const look = (x: Target): Look => ({ v: f.read(x), s: f.snap(x), n: sets(d, name, x) })
   const was = look(t)
-  const touched = f.touched?.(t)
-  let is: typeof was | null = null
+  let is: Look | null = null
   const gate: Gate = (write) => {
     const x = d.target(chatId)
     if (!x) throw new Moved(`${name}: that agent is gone.`)
     const no = still(x)
     if (no) throw new Moved(no)
-    if (!same(f.snap(x), was.s) || !same(f.touched?.(x), touched))
+    if (!same(f.snap(x), was.s) || sets(d, name, x) !== was.n)
       throw new Moved(
         `${name}: not changed. It was set to ${show(f.read(x))} meanwhile, and that stays: look again before you change it.`
       )
@@ -476,16 +527,17 @@ async function step(
   }
   const after = d.target(chatId)
   if (!after) return { ok: false, line: `${name}: that agent is gone.` }
-  const wrote = is as typeof was | null
+  const wrote = is as Look | null
   if (!wrote || same(was.s, wrote.s))
     return {
       ok: r.ok,
       line: r.ok ? `${name}: already ${show(f.read(after))}.` : `${name}: not changed. ${r.text}`
     }
   const id = record(d.db, chatId, name, was, wrote, reason, undoes)
-  const since = same(f.snap(after), wrote.s)
-    ? ''
-    : ` It was changed again since: ${show(f.read(after))}.`
+  const since =
+    same(f.snap(after), wrote.s) && sets(d, name, after) === wrote.n
+      ? ''
+      : ` It was changed again since: ${show(f.read(after))}.`
   return {
     ok: r.ok,
     line: `${name}: ${show(was.v)} → ${show(wrote.v)} (change ${id}).${r.ok ? '' : ` ${r.text}`}${since}`
@@ -566,7 +618,8 @@ export async function undoEdit(
   // Undoing an undo sets a value anew: over the person's own setting it needs their order again.
   const held = e.undoes ? f.held?.(t, { value: JSON.parse(e.oldValue) as Value }) : null
   if (held) return no(held)
-  if (!same(f.snap(t), JSON.parse(e.after)))
+  const left = JSON.parse(e.after) as { s: unknown; n: number }
+  if (!same(f.snap(t), left.s) || sets(d, e.field, t) !== left.n)
     return no(`it was changed or the agent worked since (it is ${show(f.read(t))} now)`)
   return {
     ...(await step(
