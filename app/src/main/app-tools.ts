@@ -12,6 +12,7 @@ import {
   addCalendarEvent,
   addCard,
   chatsMentioning,
+  activeSpaceId,
   createChat,
   DESKTOP_WORKSPACE_ID,
   ensureDesktopWorkspace,
@@ -225,6 +226,8 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
           true
         )
       if (revealSpaceOf(match.id)) spacesChanged()
+      // Before the wait for the person's yes: they may switch workspace meanwhile.
+      const space = activeSpaceId()
       const text = message?.trim()
       if (text) {
         const o = await mayMessage(`a new chat in ${match.name}`, text, extra.signal)
@@ -234,7 +237,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       const wsId =
         match.id === DESKTOP_WORKSPACE_ID ? ensureDesktopWorkspace().workspaceId : match.id
       if (!getWorkspace(wsId)) return said('That project is gone.', true)
-      const chatId = createChat(wsId)
+      const chatId = createChat(wsId, undefined, false, space)
       if (wsId !== DESKTOP_WORKSPACE_ID) markPendingBranch(chatId)
       broadcastToWindows('projects:changed', {})
       showChat(wsId, chatId)

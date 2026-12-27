@@ -8,6 +8,7 @@ import {
   setChatPinnedAfter,
   setChatProvider,
   setChatTitle,
+  spaceOfChat,
   DESKTOP_WORKSPACE_ID
 } from './store'
 import { markContextCopied } from './agent'
@@ -28,9 +29,11 @@ export async function duplicateChat(
 ): Promise<{ workspaceId: string; chatId: string } | null> {
   const source = getChat(sourceId)
   if (!source) return null
+  // The copy sits beside the original, whatever workspace is on screen by then.
+  const spaceId = spaceOfChat(sourceId)
   // What the window has not saved yet would be missing from the copy.
   await flushAllTranscripts(3000).catch(() => [])
-  const chatId = createChat(source.workspaceId)
+  const chatId = createChat(source.workspaceId, undefined, false, spaceId)
   if (source.workspaceId !== DESKTOP_WORKSPACE_ID) markPendingBranch(chatId)
   if (source.provider) setChatProvider(chatId, source.provider as never)
   copyChatModel(sourceId, chatId)
