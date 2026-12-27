@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { askedFor, saidOfAnother, type AskedField } from './person-intent'
+import { askedFor, saidOfAnother, tookBack, type AskedField } from './person-intent'
 
 const now = 1_800_000_000_000
 const agent = { ticket: 275, key: 'WD-299', title: 'Playhead freeze and backstep' }
@@ -81,6 +81,61 @@ describe("the person's own order for exactly one change", () => {
     expect(
       askedFor([{ text: w, ts: now - 31 * 60_000 }], w, now, agent, 'state', 'later')
     ).toBeNull()
+  })
+
+  it.each([
+    '. Actually leave it as it is.',
+    ', actually leave it',
+    ' and leave it',
+    '. Hmm, the old one was better',
+    '. Keep the current title',
+    '\nwait no',
+    '. On second thought it is fine',
+    '. #275 is fine as it is',
+    '. Rename #275 to Totals',
+    '. Or not?',
+    '... you know what, scrap that',
+    '. Lass es doch so',
+    '. thanks. undo that'
+  ])('is none any more when the message goes on: %s', (rest) => {
+    const w = 'rename #275 to Sums'
+    expect(asked(w + rest, 'title', 'Sums', w)).toBe(false)
+    expect(asked(w + rest, 'title', 'Sums')).toBe(false)
+  })
+
+  it.each([
+    '. Thanks!',
+    ', please. Then check the build',
+    ' and mark #275 later',
+    '. #276 is slow',
+    '\n- close #280',
+    '. Mark #276 done, thanks a lot'
+  ])('still is when the rest is about something else: %s', (rest) => {
+    const w = 'rename #275 to Sums'
+    expect(asked(w + rest, 'title', 'Sums', w)).toBe(true)
+  })
+
+  it('the last word counts: taken back in a later message, or ordered again', () => {
+    const w = 'rename #275 to Sums'
+    for (const l of ['hmm keep the old title', 'the build is slow, and never mind the title'])
+      expect(asked(w, 'title', 'Sums', w, [l]), l).toBe(false)
+    expect(asked(`Rename #275 to Totals. ${w}`, 'title', 'Sums', w)).toBe(true)
+    expect(asked(`${w}. Rename #275 to Totals`, 'title', 'Sums', w)).toBe(false)
+  })
+
+  it('finds words that take the quoted ones back', () => {
+    const back = (t: string, ...later: string[]): boolean =>
+      tookBack(
+        [t, ...later].map((text, i) => ({ text, ts: now + i - 10 })),
+        'mark it done',
+        now
+      )
+    expect([
+      back('mark it done. Actually leave it'),
+      back('mark it done', 'never mind'),
+      back('actually, mark it done. Thanks'),
+      back('mark it done', 'now the build')
+    ]).toEqual([true, true, false, false])
   })
 
   it('tells words about another agent', () => {

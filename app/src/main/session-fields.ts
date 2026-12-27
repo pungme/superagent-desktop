@@ -36,6 +36,13 @@ export interface Done {
   text: string
 }
 
+/**
+ * The write itself. An operation that waits first (a list of models, a module) hands its write in here: it runs
+ * only while everything is still as it was when the change was judged, else this throws and nothing is written.
+ * The value right after it is what the record keeps, so a change somebody makes later is never put down as this one.
+ */
+export type Gate = <R>(write: () => R) => R
+
 export interface Editable {
   /** What the value may be, for the list and for a refusal. */
   takes: string
@@ -46,10 +53,12 @@ export interface Editable {
   parse: (v: Value, t: Target) => { ok: true; value: Value } | { ok: false; why: string }
   /** Why it is not to be changed right now (it runs, it is the person's). */
   held?: (t: Target, c: { value: Value; quote?: string }) => string | null
-  set: (t: Target, c: Change & { quote?: string }) => Promise<Done> | Done
+  set: (t: Target, c: Change & { quote?: string }, gate: Gate) => Promise<Done> | Done
   /** Everything undo needs, and what tells that nothing changed since. */
   snap: (t: Target) => unknown
-  restore: (t: Target, was: unknown) => Promise<Done> | Done
+  restore: (t: Target, was: unknown, gate: Gate) => Promise<Done> | Done
+  /** Tells a value chosen anew from one never touched, while a change waits; not kept. */
+  touched?: (t: Target) => unknown
 }
 
 export interface Fixed {
@@ -422,37 +431,64 @@ function record(
   )
 }
 
-/** One step, with its value read back: what the answer and the record say is what is stored. */
+class Moved extends Error {}
+
+/**
+ * One step. The write goes through a gate that looks again at that moment (`still`: why it may not be made any
+ * more), and the value is read back right there: what the answer and the record say is what this change did.
+ */
 async function step(
   d: FieldDeps,
   chatId: string,
   name: string,
-  run: (t: Target) => Promise<Done> | Done,
+  run: (t: Target, gate: Gate) => Promise<Done> | Done,
   reason: string,
-  undoes: number | null
+  undoes: number | null,
+  still: (t: Target) => string | null
 ): Promise<Outcome> {
   const f = d.fields[name]
   const t = d.target(chatId)
   if (!t) return { ok: false, line: `${name}: that agent is gone.` }
-  const was = { v: f.read(t), s: f.snap(t) }
+  const look = (x: Target): { v: Value; s: unknown } => ({ v: f.read(x), s: f.snap(x) })
+  const was = look(t)
+  const touched = f.touched?.(t)
+  let is: typeof was | null = null
+  const gate: Gate = (write) => {
+    const x = d.target(chatId)
+    if (!x) throw new Moved(`${name}: that agent is gone.`)
+    const no = still(x)
+    if (no) throw new Moved(no)
+    if (!same(f.snap(x), was.s) || !same(f.touched?.(x), touched))
+      throw new Moved(
+        `${name}: not changed. It was set to ${show(f.read(x))} meanwhile, and that stays: look again before you change it.`
+      )
+    const r = write()
+    const y = d.target(chatId)
+    if (y) is = look(y)
+    return r
+  }
   let r: Done
   try {
-    r = await run(t)
+    r = await run(t, gate)
   } catch (e) {
+    if (e instanceof Moved) return { ok: false, line: e.message }
     r = { ok: false, text: e instanceof Error ? e.message : String(e) }
   }
   const after = d.target(chatId)
   if (!after) return { ok: false, line: `${name}: that agent is gone.` }
-  const is = { v: f.read(after), s: f.snap(after) }
-  if (same(was.s, is.s))
+  const wrote = is as typeof was | null
+  if (!wrote || same(was.s, wrote.s))
     return {
       ok: r.ok,
-      line: r.ok ? `${name}: already ${show(is.v)}.` : `${name}: not changed. ${r.text}`
+      line: r.ok ? `${name}: already ${show(f.read(after))}.` : `${name}: not changed. ${r.text}`
     }
-  const id = record(d.db, chatId, name, was, is, reason, undoes)
+  const id = record(d.db, chatId, name, was, wrote, reason, undoes)
+  const since = same(f.snap(after), wrote.s)
+    ? ''
+    : ` It was changed again since: ${show(f.read(after))}.`
   return {
     ok: r.ok,
-    line: `${name}: ${show(was.v)} → ${show(is.v)} (change ${id}).${r.ok ? '' : ` ${r.text}`}`
+    line: `${name}: ${show(was.v)} → ${show(wrote.v)} (change ${id}).${r.ok ? '' : ` ${r.text}`}${since}`
   }
 }
 
@@ -492,9 +528,15 @@ export async function changeFields(
           d,
           chatId,
           p.field,
-          (x) => d.fields[p.field].set(x, { ...changes[i], value: again.value, quote: o.quote }),
+          (x, gate) =>
+            d.fields[p.field].set(x, { ...changes[i], value: again.value, quote: o.quote }, gate),
           o.reason,
-          null
+          null,
+          // The same rules once more when it is written: the value expected, closed, the person's.
+          (x) => {
+            const j = judge(d, x, changes[i], o.quote)
+            return j.ok ? null : j.line
+          }
         )
       )
   }
@@ -527,7 +569,15 @@ export async function undoEdit(
   if (!same(f.snap(t), JSON.parse(e.after)))
     return no(`it was changed or the agent worked since (it is ${show(f.read(t))} now)`)
   return {
-    ...(await step(d, e.chatId, e.field, (x) => f.restore(x, JSON.parse(e.before)), reason, id)),
+    ...(await step(
+      d,
+      e.chatId,
+      e.field,
+      (x, gate) => f.restore(x, JSON.parse(e.before), gate),
+      reason,
+      id,
+      (x) => (f.open && x.row.closedAt != null ? no(CLOSED).line : null)
+    )),
     chatId: e.chatId
   }
 }

@@ -26,13 +26,20 @@ import {
   type Done,
   type Editable,
   type FieldDeps,
+  type Gate,
   type Target,
   type Value
 } from './session-fields'
 
 type Answer = { content: { type: 'text'; text: string }[]; isError?: boolean }
 /** A conductor_* handler, called from inside with the arguments its schema would have let through. */
-export type Op = (args: Record<string, unknown>) => Promise<Answer> | Answer
+export type Op = (
+  args: Record<string, unknown>,
+  from?: { atWrite: Gate }
+) => Promise<Answer> | Answer
+/** The gate a handler called from here writes through; called by the Conductor itself it just writes. */
+export const gateOf = (from: unknown): Gate =>
+  (from as { atWrite?: Gate } | undefined)?.atWrite ?? ((write) => write())
 
 export interface FieldHost {
   db: () => Database.Database
@@ -49,8 +56,10 @@ export interface FieldHost {
   /** When it last said or was told something: a mark from before that is not put back over it. */
   lastEvent: (chatId: string) => number
   model: (chatId: string) => string | null
+  /** Grows with every model set, the same one too. */
+  modelSets: (chatId: string) => number
   account: (chatId: string) => { id: string; name: string; picked: boolean } | null
-  moveAccountBack: (chatId: string, id: string, picked: boolean) => Promise<Done>
+  moveAccountBack: (chatId: string, id: string, picked: boolean, gate: Gate) => Promise<Done>
   kv: {
     get: (k: string) => string | null | undefined
     set: (k: string, v: string) => void
@@ -63,7 +72,7 @@ export interface FieldHost {
   }
   favorite: {
     read: (chatId: string) => boolean
-    write: (chatId: string, on: boolean) => Promise<void> | void
+    write: (chatId: string, on: boolean, gate: Gate) => Promise<void>
   }
   refresh: () => void
 }
@@ -76,8 +85,7 @@ const fine: Done = { ok: true, text: '' }
 
 /** The fields that can be changed. Each goes through the operation that already guards it. */
 export function editableFields(h: FieldHost): Record<string, Editable> {
-  const via = async (name: string, args: Record<string, unknown>): Promise<Done> => {
-    const r = await h.op(name)(args)
+  const told = (r: Answer): Done => {
     return {
       ok: !r.isError,
       text: r.content
@@ -86,6 +94,12 @@ export function editableFields(h: FieldHost): Record<string, Editable> {
         .replace(/\s*\[agent:[^\]]*\]/g, '')
     }
   }
+  /** An operation that writes at once, before it waits for anything. */
+  const via = async (gate: Gate, name: string, args: Record<string, unknown>): Promise<Done> =>
+    told(await gate(() => h.op(name)(args)))
+  /** One that waits first: it writes through the gate itself (`gateOf`). */
+  const viaLate = async (gate: Gate, name: string, args: Record<string, unknown>): Promise<Done> =>
+    told(await h.op(name)(args, { atWrite: gate }))
   const id = (t: Target): string => t.row.chatId
   /**
    * The person's own setting: only their order for exactly this agent, field and value lifts it, and once. What
@@ -108,8 +122,8 @@ export function editableFields(h: FieldHost): Record<string, Editable> {
   }
   const theirs = (what: string, t: Target, like: string): string =>
     `${what}: it is theirs. Only their own order for exactly this lifts it, once, like "${like.replace('#', `#${t.row.ticket}`)}", verbatim in person_quote. Speaking of the agent is not an order`
-  const save = (f: () => void): Done => {
-    f()
+  const save = (gate: Gate, f: () => void): Done => {
+    gate(f)
     h.refresh()
     return fine
   }
@@ -124,15 +138,15 @@ export function editableFields(h: FieldHost): Record<string, Editable> {
         h.kv.get(quietly(id(t))) === 'person' && !ordered(t, c, 'title')
           ? theirs('the person gave this title', t, `rename # to ${c.value}`)
           : null,
-      set: (t, c) => via('conductor_rename_session', { chatId: id(t), title: c.value }),
+      set: (t, c, gate) => via(gate, 'conductor_rename_session', { chatId: id(t), title: c.value }),
       // With the time of the person's last rename: renamed away and back by hand is not the same title.
       snap: (t) => ({
         title: t.row.title,
         by: h.kv.get(quietly(id(t))) ?? null,
         byPersonAt: h.kv.get(TITLE_BY_PERSON_AT_KEY + id(t)) ?? null
       }),
-      restore: (t, was) =>
-        save(() => {
+      restore: (t, was, gate) =>
+        save(gate, () => {
           const w = was as { title: string; by: string | null }
           h.setTitle(id(t), w.title)
           if (w.by) h.kv.set(quietly(id(t)), w.by)
@@ -144,17 +158,19 @@ export function editableFields(h: FieldHost): Record<string, Editable> {
         'one or two lines on where it stands, at most 400 characters; its next report writes a new one',
       read: (t) => t.row.summary || null,
       parse: text(400),
-      set: (t, c) => via('conductor_note_session', { chatId: id(t), summary: c.value }),
+      set: (t, c, gate) => via(gate, 'conductor_note_session', { chatId: id(t), summary: c.value }),
       snap: (t) => t.row.summary,
-      restore: (t, was) => save(() => setSummary(h.db(), id(t), was as string))
+      restore: (t, was, gate) => save(gate, () => setSummary(h.db(), id(t), was as string))
     },
     icon: {
       takes: `auto, or one of ${PICKABLE_TOPICS.join(', ')}`,
       read: (t) => t.row.icon ?? 'auto',
       parse: oneOf(['auto', ...PICKABLE_TOPICS]),
-      set: (t, c) => via('conductor_set_session_icon', { chatId: id(t), icon: c.value }),
+      set: (t, c, gate) =>
+        via(gate, 'conductor_set_session_icon', { chatId: id(t), icon: c.value }),
       snap: (t) => t.row.icon,
-      restore: (t, was) => save(() => setSessionIcon(h.db(), id(t), was as string | null))
+      restore: (t, was, gate) =>
+        save(gate, () => setSessionIcon(h.db(), id(t), was as string | null))
     },
     state: {
       takes: `${STATES.join(', ')}, with why and note as the words on its card; done needs its own finished report or the person's words (person_quote)`,
@@ -167,8 +183,8 @@ export function editableFields(h: FieldHost): Record<string, Editable> {
           : t.row.saved?.by === 'person' && !ordered(t, c, 'state')
             ? theirs('the person set this state by hand', t, `mark # ${c.value}`)
             : null,
-      set: (t, c) =>
-        via('conductor_mark_session', {
+      set: (t, c, gate) =>
+        via(gate, 'conductor_mark_session', {
           chatId: id(t),
           state: c.value,
           ...(c.why ? { why: c.why } : {}),
@@ -178,10 +194,12 @@ export function editableFields(h: FieldHost): Record<string, Editable> {
             : {})
         }),
       snap: (t) => ({ saved: t.row.saved, last: h.lastEvent(id(t)) }),
-      restore: (t, was) =>
+      restore: (t, was, gate) =>
         h.active(id(t))
           ? { ok: false, text: 'It is working now, and its state follows its turn.' }
-          : save(() => restoreSaved(h.db(), id(t), (was as { saved: SavedState | null }).saved))
+          : save(gate, () =>
+              restoreSaved(h.db(), id(t), (was as { saved: SavedState | null }).saved)
+            )
     },
     state_note: {
       takes: 'one line on the card beside a state set by hand, at most 140 characters',
@@ -196,10 +214,11 @@ export function editableFields(h: FieldHost): Record<string, Editable> {
           : reviewedLabel(String(c.value))
             ? "that is how a review's own outcome reads"
             : null,
-      set: (t, c) =>
-        save(() => restoreSaved(h.db(), id(t), { ...t.row.saved!, note: String(c.value) })),
+      set: (t, c, gate) =>
+        save(gate, () => restoreSaved(h.db(), id(t), { ...t.row.saved!, note: String(c.value) })),
       snap: (t) => t.row.saved,
-      restore: (t, was) => save(() => restoreSaved(h.db(), id(t), was as SavedState | null))
+      restore: (t, was, gate) =>
+        save(gate, () => restoreSaved(h.db(), id(t), was as SavedState | null))
     },
     group: {
       takes: 'the name of a group (made when it is new), or none',
@@ -217,10 +236,10 @@ export function editableFields(h: FieldHost): Record<string, Editable> {
             }
           : p
       },
-      set: (t, c) =>
+      set: (t, c, gate) =>
         c.value === null
-          ? via('conductor_group', { action: 'remove', agents: [`#${t.row.ticket}`] })
-          : via('conductor_group', {
+          ? via(gate, 'conductor_group', { action: 'remove', agents: [`#${t.row.ticket}`] })
+          : via(gate, 'conductor_group', {
               action: 'create',
               name: c.value,
               agents: [`#${t.row.ticket}`]
@@ -229,16 +248,16 @@ export function editableFields(h: FieldHost): Record<string, Editable> {
         const g = h.groups().find((x) => x.members.includes(id(t)))
         return g ? { name: g.name, icon: g.icon ?? null } : null
       },
-      restore: (t, was) => {
+      restore: (t, was, gate) => {
         const w = was as { name: string; icon: string | null } | null
         return w
-          ? via('conductor_group', {
+          ? via(gate, 'conductor_group', {
               action: 'create',
               name: w.name,
               ...(w.icon ? { icon: w.icon } : {}),
               agents: [`#${t.row.ticket}`]
             })
-          : via('conductor_group', { action: 'remove', agents: [`#${t.row.ticket}`] })
+          : via(gate, 'conductor_group', { action: 'remove', agents: [`#${t.row.ticket}`] })
       }
     },
     keep_going_until_done: {
@@ -246,9 +265,11 @@ export function editableFields(h: FieldHost): Record<string, Editable> {
       open: true,
       read: (t) => t.row.keepUntilDone,
       parse: flag,
-      set: (t, c) => via('conductor_keep_going_until_done', { chatId: id(t), on: c.value }),
+      set: (t, c, gate) =>
+        via(gate, 'conductor_keep_going_until_done', { chatId: id(t), on: c.value }),
       snap: (t) => t.row.keepUntilDone,
-      restore: (t, was) => via('conductor_keep_going_until_done', { chatId: id(t), on: was })
+      restore: (t, was, gate) =>
+        via(gate, 'conductor_keep_going_until_done', { chatId: id(t), on: was })
     },
     auto_continue: {
       takes: 'true or false: Superagent sends it on when it stops early',
@@ -263,10 +284,11 @@ export function editableFields(h: FieldHost): Record<string, Editable> {
               'turn auto-continue on for #'
             )
           : null,
-      set: (t, c) => save(() => void setKeepOff(h.db(), id(t), c.value === false)),
+      set: (t, c, gate) => save(gate, () => void setKeepOff(h.db(), id(t), c.value === false)),
       // With when the person last switched it: off, on and off again by them is not the off undo knows.
       snap: (t) => ({ off: t.row.keepOff, person: h.kv.get(KEEP_BY_HAND + id(t)) ?? null }),
-      restore: (t, was) => save(() => void setKeepOff(h.db(), id(t), (was as { off: boolean }).off))
+      restore: (t, was, gate) =>
+        save(gate, () => void setKeepOff(h.db(), id(t), (was as { off: boolean }).off))
     },
     model: {
       takes:
@@ -274,25 +296,31 @@ export function editableFields(h: FieldHost): Record<string, Editable> {
       open: true,
       read: (t) => h.model(id(t)) || 'default',
       parse: text(80),
-      set: (t, c) => via('conductor_set_model', { chatId: id(t), model: c.value }),
+      set: (t, c, gate) => viaLate(gate, 'conductor_set_model', { chatId: id(t), model: c.value }),
       snap: (t) => h.model(id(t)) || null,
-      restore: (t, was) =>
-        via('conductor_set_model', { chatId: id(t), model: (was as string | null) || 'default' })
+      // Picked again by hand while the list of models was fetched, also the same one: theirs.
+      touched: (t) => h.modelSets(id(t)),
+      restore: (t, was, gate) =>
+        viaLate(gate, 'conductor_set_model', {
+          chatId: id(t),
+          model: (was as string | null) || 'default'
+        })
     },
     account: {
       takes: 'the name or id of an account it can run on, or best; a running turn finishes first',
       open: true,
       read: (t) => h.account(id(t))?.name ?? null,
       parse: text(120),
-      set: (t, c) => via('conductor_set_account', { chatId: id(t), account: c.value }),
+      set: (t, c, gate) =>
+        viaLate(gate, 'conductor_set_account', { chatId: id(t), account: c.value }),
       snap: (t) => {
         const a = h.account(id(t))
         return a ? { id: a.id, picked: a.picked } : null
       },
-      restore: (t, was) => {
+      restore: (t, was, gate) => {
         const w = was as { id: string; picked: boolean } | null
         return w
-          ? h.moveAccountBack(id(t), w.id, w.picked)
+          ? h.moveAccountBack(id(t), w.id, w.picked, gate)
           : { ok: false, text: 'Its account before is not known.' }
       }
     },
@@ -300,10 +328,10 @@ export function editableFields(h: FieldHost): Record<string, Editable> {
       takes: "true or false: at the top of the person's sidebar",
       read: (t) => h.pin.read(id(t)).on,
       parse: flag,
-      set: (t, c) => save(() => h.pin.write(id(t), c.value === true)),
+      set: (t, c, gate) => save(gate, () => h.pin.write(id(t), c.value === true)),
       snap: (t) => h.pin.read(id(t)),
-      restore: (t, was) =>
-        save(() =>
+      restore: (t, was, gate) =>
+        save(gate, () =>
           h.pin.write(id(t), (was as { on: boolean }).on, (was as { at: number | null }).at)
         )
     },
@@ -311,9 +339,9 @@ export function editableFields(h: FieldHost): Record<string, Editable> {
       takes: "true or false: in Favorites in the person's sidebar",
       read: (t) => h.favorite.read(id(t)),
       parse: flag,
-      set: async (t, c) => (await h.favorite.write(id(t), c.value === true), fine),
+      set: async (t, c, gate) => (await h.favorite.write(id(t), c.value === true, gate), fine),
       snap: (t) => h.favorite.read(id(t)),
-      restore: async (t, was) => (await h.favorite.write(id(t), was === true), fine)
+      restore: async (t, was, gate) => (await h.favorite.write(id(t), was === true, gate), fine)
     }
   }
 }

@@ -1217,7 +1217,11 @@ export function getChatModel(chatId: string): string | null {
   return row?.model ?? null
 }
 
+/** How often a chat's model was set in this run, the same one too: tells a fresh pick from an old one. */
+const modelSets = new Map<string, number>()
+export const chatModelSets = (chatId: string): number => modelSets.get(chatId) ?? 0
 export function setChatModel(chatId: string, model: string | null): void {
+  modelSets.set(chatId, chatModelSets(chatId) + 1)
   const before = getChatModel(chatId)
   db.prepare('UPDATE chats SET model = ? WHERE id = ?').run(model || null, chatId)
   // Auto keeps what the chat ran before (one already under way stays on it), and its pick goes with it.

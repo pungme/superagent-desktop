@@ -159,6 +159,7 @@ import {
   getChatModel,
   setChatPinned,
   setChatModel,
+  chatModelSets,
   getDb,
   getWorkspace,
   firstUserText,
@@ -282,8 +283,8 @@ import { createFinishReporter, type FinishReporter } from './conductor-finish'
 import { finishKind, finishSig, reportableNow, type FinishItem } from '../shared/conductor-finish'
 import { PendingApprovals } from './pending-approvals'
 import { accountForChat, isLimitReply, listAccounts, pickedByHand, setFollowProbe } from './accounts'
-import { saidOfAnother } from '../shared/person-intent'
-import { KEEP_BY_HAND, registerSessionFields, type Op } from './session-fields-tools'
+import { saidOfAnother, tookBack } from '../shared/person-intent'
+import { gateOf, KEEP_BY_HAND, registerSessionFields, type Op } from './session-fields-tools'
 import { setAttachmentSink } from './attachment-log'
 import { judgeIdle } from '../shared/conductor-keepgoing'
 import { ownRepos, projectRepos, refreshShip, shipOf, shipStale } from './ship-facts'
@@ -7852,7 +7853,7 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
         all_limited: z.boolean().optional()
       }
     },
-    async ({ ticket, key, chatId, account, all_limited }) => {
+    async ({ ticket, key, chatId, account, all_limited }, from) => {
       const { moveChatToAccount, moveLimitedChats } = await import('./account-move')
       if (all_limited) {
         const ids = listSessions(getDb(), ws).map((r) => r.chatId)
@@ -7865,7 +7866,7 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
       }
       const s = find({ ticket, key, chatId })
       if (!s) return notFound()
-      const r = await moveChatToAccount(s.chatId, account, { busy: isGenerating(s.chatId) })
+      const r = await moveChatToAccount(s.chatId, account, { busy: isGenerating(s.chatId), atWrite: gateOf(from) })
       refresh()
       if (!r.ok) return said(r.error ?? 'Could not move it.', true)
       const label = (nameOf(s) || s.title)
@@ -7898,7 +7899,8 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
         scope: z.enum(['agents', 'app_default']).optional()
       }
     },
-    async ({ ticket, key, chatId, model, agents, all, scope }) => {
+    async ({ ticket, key, chatId, model, agents, all, scope }, from) => {
+      const atWrite = gateOf(from)
       const { setAgentModel, resolveDefaultModel, modelSetLine } = await import('./model-set')
       const modelsFor = async (p: 'claude' | 'codex' | 'antigravity') => {
         if (p === 'claude') {
@@ -7948,7 +7950,8 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
         providerOf: (id: string) => getChatProvider(id),
         modelsFor,
         getChatModel,
-        setChatModel,
+        // The list of models may have taken a while: looked at again when it is written.
+        setChatModel: (id: string, m: string | null) => atWrite(() => setChatModel(id, m)),
         busy: (id: string) => isGenerating(id),
         apply: applyModelChange
       }
@@ -8131,7 +8134,9 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
           ticket: s.ticket,
           key: keyOf(s.chatId, s.title),
           title: s.title
-        })
+        }) &&
+        // Nor "mark #275 done. Actually leave it."
+        !tookBack(personMessages(mainChat), person_quote, Date.now())
       if (state === 'done' && confirmedClaim && !person_confirmed)
         return said(
           `Not marked done: person_confirmed needs person_quote, the person's own words (last 30 min, verbatim) saying this agent is finished. A question, "when it is done" or words about another agent are not that. Its card stays as it is.`,
@@ -8186,15 +8191,16 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
     groups: () => groupsOf(ws),
     lastEvent: (chatId) => Math.max(0, ...tailChatEvents(chatId, 1).map((e) => e.ts)),
     model: (chatId) => getChatModel(chatId),
+    modelSets: (chatId) => chatModelSets(chatId),
     account: (chatId) => {
       const p = getChatProvider(chatId)
       if (listAccounts(p).length < 2) return null
       const a = accountForChat(p, chatId)
       return { id: a.id, name: a.name, picked: pickedByHand(chatId) }
     },
-    moveAccountBack: async (chatId, id, picked) => {
+    moveAccountBack: async (chatId, id, picked, gate) => {
       const { moveChatToAccount } = await import('./account-move')
-      const r = await moveChatToAccount(chatId, id, { resend: false, auto: !picked, busy: isGenerating(chatId) })
+      const r = await moveChatToAccount(chatId, id, { resend: false, auto: !picked, busy: isGenerating(chatId), atWrite: gate })
       refresh()
       return { ok: r.ok, text: r.error ?? '' }
     },
@@ -8209,7 +8215,10 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
     },
     favorite: {
       read: (chatId) => !!getChat(chatId)?.favorite,
-      write: async (chatId, on) => (await import('./favorites-schedule')).toggleFavorite(chatId, on)
+      write: async (chatId, on, gate) => {
+        const { toggleFavorite } = await import('./favorites-schedule')
+        gate(() => toggleFavorite(chatId, on))
+      }
     },
     refresh
   })

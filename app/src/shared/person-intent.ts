@@ -4,7 +4,8 @@
  *
  * Their words count only as an order that names the agent, the field and the value, in one sentence:
  * "rename #275 to Playhead after an edit", "mark WD-299 as waiting". A mention, a report, a question, a
- * condition ("when the build is through, …"), a refusal, or an order about another agent is none. What the
+ * condition ("when the build is through, …"), a refusal, or an order about another agent is none, and so is one
+ * followed by words that may take it back ("rename #275 to Sums. Actually leave it as it is."). What the
  * grammar below does not know is no order: the person is asked instead. Pure.
  */
 import { CLOSE_ASK_WINDOW_MS } from './conductor-close'
@@ -121,18 +122,66 @@ function orders(field: AskedField, value: unknown): RegExp[] {
   ]
 }
 
-/** Is there a sentence in it that orders this change, as it stands? */
-function says(text: string, a: AskedAgent, field: AskedField, value: unknown): boolean {
-  const worded = field === 'title' ? String(value) : undefined
-  const all = orders(field, value)
-  return sentences(signs(text, a, worded)).some(
-    (x) => !UNSURE.test(x) && all.some((r) => r.test(x))
-  )
-}
-
 /** They took it back without naming the agent. */
 const BACK =
   /^\s*(?:no\b|nope\b|wait\b|actually\b|forget (?:it|that)|never ?mind|leave (?:it|that|them)|undo\b|don'?t\b|stop\b)/i
+/** The same, wherever it stands in a message. */
+const TAKEN_BACK =
+  /\b(?:actually|never ?mind|on second thoughts?|changed my mind|as (?:it|that|they) (?:is|was|are|were)|(?:leave|forget|undo|revert|cancel|scrap|scratch|ignore|skip) (?:it|that|this|them|the)|hold (?:on|off)|(?:keep|leave|prefer|liked?) (?:the|its|my) (?:old|original|current|previous|first)|(?:old|original|current|previous) (?:title|name|state) (?:is|was|stays?))\b/i
+
+/** Words after an order that have nothing to do with it: thanks, … */
+const FILLER =
+  /^(?:(?:please|pls|plz|now|again|for now|thanks|thank you|thx|cheers|ok|okay|great|good|nice|perfect|cool|a lot|so much|very much)\s*)+$/i
+/** … or another order, which starts like this. */
+const OTHER_ORDER = new RegExp(
+  `^(?:[-*•][ \\t]*)?${LEAD}(?:rename|mark|move|put|set|change|switch|turn|close|pin|check|fix|start|run|tell|ask|look|open|merge|push|test|make|add|show|give|send|continue|review|find|write|update|build|deploy|release)\\b`,
+  'i'
+)
+/** It may speak of the change just ordered. */
+const MAY_MEAN_IT =
+  /\b(?:it|its|that|this|them|they|one|title|name|state|back|leave|keep|stay|undo|revert|cancel|actually|rather|old|original|current|previous)\b/i
+
+/** A part of the message is a different order for the same agent: "…, and mark #275 later". */
+function anotherOf(part: string, field: AskedField): boolean {
+  const others: [AskedField, unknown][] = [
+    ...Object.keys(STATE_WORDS).map((w): [AskedField, unknown] => ['state', w]),
+    ['auto_continue', true]
+  ]
+  return others.some(([f, v]) => f !== field && orders(f, v).some((r) => r.test(part)))
+}
+
+/**
+ * Nothing in what follows an order may take it back. The words for that have no end, so it is the other way
+ * round: only what is known to be about something else may follow. For the rest the person is asked again.
+ */
+const stands = (after: string, field: AskedField): boolean =>
+  after
+    .split(/[.!;\n,]+|(?=\?)|\b(?:and|then)\b/i)
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .every(
+      (p) =>
+        FILLER.test(p) ||
+        (!UNSURE.test(p) &&
+          !MAY_MEAN_IT.test(p) &&
+          (p.includes(T) ? anotherOf(p, field) : p.includes(O) || OTHER_ORDER.test(p)))
+    )
+
+/** Does it order this change, as it stands, with nothing after it that may take it back? The last such order counts. */
+function says(text: string, a: AskedAgent, field: AskedField, value: unknown): boolean {
+  const worded = field === 'title' ? String(value) : undefined
+  const all = orders(field, value)
+  const parts = sentences(signs(text, a, worded))
+  for (let i = parts.length - 1; i >= 0; i--) {
+    if (UNSURE.test(parts[i])) continue
+    const ends = all.flatMap((r) => r.exec(parts[i])?.[0].length ?? [])
+    if (ends.length)
+      return stands(parts[i].slice(Math.max(...ends)) + parts.slice(i + 1).join(''), field)
+  }
+  return false
+}
+
+const takesBack = (t: string): boolean => BACK.test(flat(t)) || TAKEN_BACK.test(flat(t))
 
 const oneLine = (t: string): string => t.toLowerCase().replace(/\s+/g, ' ').trim()
 
@@ -157,7 +206,7 @@ export function askedFor(
   for (let i = recent.length - 1; i >= 0; i--) {
     const m = recent[i]
     if (oneLine(m.text).includes(q) && says(m.text, agent, field, value)) return m
-    if (signs(m.text, agent).includes(T) || BACK.test(flat(m.text))) return null
+    if (signs(m.text, agent).includes(T) || takesBack(m.text)) return null
   }
   return null
 }
@@ -176,5 +225,21 @@ export function saidOfAnother(
   return (
     from.length > 0 &&
     from.every((m) => ((t) => t.includes(O) && !t.includes(T))(signs(m.text, agent)))
+  )
+}
+
+/** After the quoted words, in the same message or a later one, the person took them back. */
+export function tookBack(messages: SaidMessage[], quote: string | undefined, now: number): boolean {
+  const q = oneLine(quote ?? '')
+  const recent = messages
+    .filter((m) => now - m.ts <= CLOSE_ASK_WINDOW_MS && m.ts <= now)
+    .sort((x, y) => x.ts - y.ts)
+  const at = recent.findLastIndex((m) => q && oneLine(m.text).includes(q))
+  if (at < 0) return false
+  const said = oneLine(recent[at].text)
+  const rest = said.slice(said.lastIndexOf(q) + q.length)
+  return (
+    sentences(rest).some((x) => takesBack(x.replace(/^[\s,.!;-]+/, ''))) ||
+    recent.slice(at + 1).some((m) => takesBack(m.text))
   )
 }

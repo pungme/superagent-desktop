@@ -22,6 +22,7 @@ const h = vi.hoisted(() => ({
   kv: new Map<string, string>(),
   events: new Map<string, Ev[]>(),
   proj: '',
+  modelSets: new Map<string, number>(),
   /** What the cached git reading says of a folder; nothing = not read yet. */
   git: new Map<string, { unmerged: number }>(),
   sent: [] as { chatId: string; text: string }[]
@@ -53,8 +54,11 @@ vi.mock('../main/store', () => ({
   getChatProvider: () => 'claude',
   getChatModel: (id: string) =>
     ((h.db as Database.Database).prepare('SELECT model FROM chats WHERE id = ?').get(id) as { model: string | null }).model,
-  setChatModel: (id: string, m: string | null) =>
-    void (h.db as Database.Database).prepare('UPDATE chats SET model = ? WHERE id = ?').run(m, id),
+  chatModelSets: (id: string) => h.modelSets.get(id) ?? 0,
+  setChatModel: (id: string, m: string | null) => {
+    h.modelSets.set(id, (h.modelSets.get(id) ?? 0) + 1)
+    ;(h.db as Database.Database).prepare('UPDATE chats SET model = ? WHERE id = ?').run(m, id)
+  },
   setChatPinned: (id: string, on: boolean) =>
     void (h.db as Database.Database).prepare('UPDATE chats SET pinned = ?, pinnedAt = ? WHERE id = ?').run(on ? 1 : 0, on ? Date.now() : null, id),
   getWorkspace: () => ({ name: 'proj', path: h.proj }),

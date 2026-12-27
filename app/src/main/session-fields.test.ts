@@ -12,7 +12,12 @@ const acc = vi.hoisted(() => ({
   of: new Map<string, string>(),
   picked: new Set<string>(),
   moves: [] as unknown[],
-  fav: new Set<string>()
+  fav: new Set<string>(),
+  /** Set: the list of models, or the account's move, waits for it. */
+  wait: null as Promise<void> | null,
+  waiting: 0,
+  /** Runs right after a model was written. */
+  onApply: null as (() => void) | null
 }))
 vi.mock('./accounts', async (actual) => {
   const all = [
@@ -28,25 +33,35 @@ vi.mock('./accounts', async (actual) => {
 })
 vi.mock('./account-move', () => ({
   moveLimitedChats: async () => ({ moved: [] }),
-  moveChatToAccount: async (id: string, to: string, o: { auto?: boolean; resend?: boolean }) => {
+  moveChatToAccount: async (
+    id: string,
+    to: string,
+    { atWrite, ...o }: { auto?: boolean; resend?: boolean; atWrite: (f: () => void) => void }
+  ) => {
+    acc.waiting++
+    await acc.wait
     const a = [
       { id: 'a1', name: 'one@x' },
       { id: 'a2', name: 'two@x' }
     ].find((x) => x.id === to || x.name === to)
     acc.moves.push([id, to, o])
     if (!a) return { ok: false, error: `No account "${to}".` }
-    acc.of.set(id, a.id)
-    if (o.auto) acc.picked.delete(id)
-    else acc.picked.add(id)
+    atWrite(() => {
+      acc.of.set(id, a.id)
+      if (o.auto) acc.picked.delete(id)
+      else acc.picked.add(id)
+    })
     return { ok: true, account: a, how: 'next-turn', resent: false }
   }
 }))
 vi.mock('./agent', () => ({
-  applyModelChange: () => 'next-start',
+  applyModelChange: () => (acc.onApply?.(), 'next-start'),
   endedOnLimit: () => false,
   resumeAtFor: () => null
 }))
-vi.mock('./claude/models', () => ({ getClaudeModels: async () => null }))
+vi.mock('./claude/models', () => ({
+  getClaudeModels: async () => (acc.waiting++, await acc.wait, null)
+}))
 vi.mock('./favorites-schedule', () => ({
   toggleFavorite: (id: string, on: boolean) =>
     void (h.db as { prepare: (q: string) => { run: (...a: unknown[]) => void } })
@@ -86,6 +101,8 @@ describe('the datapoints of an agent', () => {
     acc.of.clear()
     acc.picked.clear()
     acc.moves.length = 0
+    acc.wait = acc.onApply = null
+    acc.waiting = 0
     id = finished('sums', () => undefined)
     ticket = row().ticketNumber as number
     main.clear()
@@ -430,6 +447,117 @@ describe('the datapoints of an agent', () => {
       /not undone: it was changed/
     )
     expect(row().title).toBe('Title A')
+  })
+
+  it('an order taken back in the same message changes nothing', async () => {
+    theirs()
+    const before = row()
+    const n = `#${ticket}`
+    for (const [f, v, q] of [
+      ['title', 'Sums', `rename ${n} to Sums`],
+      ['state', 'waiting', `mark ${n} waiting`],
+      ['auto_continue', true, `turn auto-continue on for ${n}`]
+    ] as const)
+      for (const back of [
+        '. Actually leave it as it is.',
+        ', actually leave it',
+        '. The old one was better'
+      ])
+        for (const quote of [q, q + back]) {
+          h.events.delete('main')
+          person(q + back)
+          expect((await set(f, v, {}, { person_quote: quote })).text, q + back).toMatch(
+            /it is theirs/
+          )
+        }
+    expect(row()).toEqual(before)
+    // "done" has a check of its own, for a state nobody set by hand.
+    said(id, 'The tests still fail, I go on tomorrow.', Date.now())
+    db()
+      .prepare(
+        "UPDATE chats SET conductorState = 'idle', conductorStateWhy = '', conductorStateBy = 'agent' WHERE id = ?"
+      )
+      .run(id)
+    h.events.delete('main')
+    person(`mark ${n} done. Actually leave it.`)
+    expect((await set('state', 'done', {}, { person_quote: `mark ${n} done` })).isError).toBe(true)
+    expect(row().conductorState).toBe('idle')
+  })
+
+  /** Starts a change that has to wait, lets `meanwhile` happen, then goes on. */
+  const during = async (
+    a: Record<string, unknown>,
+    meanwhile: () => void
+  ): Promise<Res & { text: string }> => {
+    let go = (): void => undefined
+    acc.wait = new Promise((r) => (go = r))
+    acc.waiting = 0
+    const r = update(a)
+    await vi.waitFor(() => expect(acc.waiting).toBe(1))
+    meanwhile()
+    go()
+    acc.wait = null
+    return r
+  }
+  const edits = (): number =>
+    (db().prepare('SELECT count(*) AS n FROM session_edits').get() as { n: number }).n
+
+  it('a model picked by hand while a change waits stays, and is not written down as the change', async () => {
+    const pick = (m: string): void => {
+      db().prepare('UPDATE chats SET model = ? WHERE id = ?').run(m, id)
+      h.modelSets.set(id, (h.modelSets.get(id) ?? 0) + 1)
+    }
+    const change = (more: object = {}): object => ({
+      changes: [{ field: 'model', value: 'sonnet', ...more }]
+    })
+    pick('opus[1m]')
+    await look({ history: true })
+    for (const more of [{ expect: 'opus[1m]' }, {}]) {
+      pick('opus[1m]')
+      const r = await during({ ...change(more) }, () => pick('haiku'))
+      expect(r.isError).toBe(true)
+      expect(r.text).toMatch(/haiku/)
+      expect([row().model, edits()]).toEqual(['haiku', 0])
+    }
+    // The same model picked again is a pick too.
+    pick('opus[1m]')
+    expect((await during({ ...change() }, () => pick('opus[1m]'))).isError).toBe(true)
+    expect([row().model, edits()]).toEqual(['opus[1m]', 0])
+    // Closed meanwhile: it steers a closed agent.
+    const shut = await during({ ...change() }, () =>
+      db().prepare('UPDATE chats SET conductorClosedAt = 1 WHERE id = ?').run(id)
+    )
+    expect(shut.text).toMatch(/it is closed/)
+    db().prepare('UPDATE chats SET conductorClosedAt = NULL WHERE id = ?').run(id)
+    // Nobody in between: made and recorded. Undo waits the same way.
+    const done = await during({ ...change({ expect: 'opus[1m]' }) }, () => undefined)
+    expect(done.text).toMatch(/"opus\[1m\]" → "sonnet" \(change/)
+    const back = await during({ undo: changeNo(done.text) }, () => pick('haiku'))
+    expect(back.isError).toBe(true)
+    expect([row().model, edits()]).toEqual(['haiku', 1])
+  })
+
+  it('a model picked right after the change is not put down as what the change made', async () => {
+    db().prepare("UPDATE chats SET model = 'opus[1m]' WHERE id = ?").run(id)
+    acc.onApply = () => void db().prepare("UPDATE chats SET model = 'haiku' WHERE id = ?").run(id)
+    const r = await set('model', 'sonnet')
+    expect(r.text).toMatch(
+      /"opus\[1m\]" → "sonnet" \(change \d+\)\. It was changed again since: "haiku"/
+    )
+    expect((await update({ undo: changeNo(r.text) })).text).toMatch(/not undone/)
+    expect(row().model).toBe('haiku')
+  })
+
+  it('an account picked by hand while a move waits stays', async () => {
+    const before = edits
+    await look({ history: true })
+    const n = before()
+    const r = await during(
+      { changes: [{ field: 'account', value: 'two@x', expect: 'one@x' }] },
+      () => acc.picked.add(id)
+    )
+    expect(r.isError).toBe(true)
+    expect([acc.of.get(id), acc.picked.has(id), edits()]).toEqual([undefined, true, n])
   })
 
   it('"mark #276 done" does not finish another agent, through either tool', async () => {

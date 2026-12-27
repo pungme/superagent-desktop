@@ -25,6 +25,14 @@ Rules:
   `agentTitle.byPersonAt:`): every place that takes the person's rename calls `markTitledByPerson` (shared/agent-title.ts: the
   window's `chat:update`, the phone's `chat.rename`, `app_rename_chat`); a new one has to as well. Redoing an undone change needs a new order. A group they made is
   never the Conductor's to rename or empty. `conductor_mark_session` does not take "mark #276 done" for another agent (`saidOfAnother`).
+- An order counts only when nothing after it in the same message may take it back ("rename #275 to Sums. Actually leave it as
+  it is.", #675's review): `stands` lets only thanks, words about another agent and other orders follow; anything else is asked
+  again. The "done" confirmation refuses words that were taken back too (`tookBack`).
+- Every write goes through a gate (`Gate`, `step` in main/session-fields.ts) that looks again right then: the expected value,
+  closed, the person's own, and that nothing moved since the change was judged. An operation that waits before it writes (model:
+  the list of models; account; favorite; their undo) takes the gate itself (`gateOf`, `viaLate`); one that writes at once is
+  wrapped (`via`). A new `await` before the write in a wrapped operation needs `viaLate`. The record keeps the value read
+  right after the write, never what somebody set later. `chatModelSets` tells the same model picked again from one never touched.
 - In the chat: "Updated #275 …" only when it was, else "Not changed" with the reason (`routing-outcome.ts` has to know the tool).
 - `state` follows a running turn and is refused meanwhile. A closed agent takes title, summary, icon, group, pinned and
   favorite; the fields that steer it want it reopened first.
