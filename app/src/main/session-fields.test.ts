@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { markTitledByPerson } from '../shared/agent-title'
 import { PICKABLE_TOPICS } from '../shared/conductor'
 import { db, finished, h, reviewer, said, tools } from '../test/close-paths-project'
 
@@ -354,6 +355,81 @@ describe('the datapoints of an agent', () => {
       .prepare('UPDATE chats SET conductorStateAt = ? WHERE id = ?')
       .run(Date.now() - 60_000, id)
     expect((await set('state', 'waiting', {}, { person_quote: w })).text).toMatch(/→ "waiting"/)
+  })
+
+  it('an order from before the person renamed it by hand no longer renames it', async () => {
+    const rename = (title: string, at: number): void => {
+      db().prepare('UPDATE chats SET title = ? WHERE id = ?').run(title, id)
+      markTitledByPerson((k, v) => void h.kv.set(k, v), id, at)
+    }
+    const now = Date.now()
+    const a = `rename #${ticket} to Title A`
+    said('main', a, now - 30_000, 'user')
+    rename('Title B', now - 20_000)
+    // The delayed A, with and without the value it expects to replace.
+    for (const more of [{}, { expect: 'Title B' }])
+      expect((await set('title', 'Title A', more, { person_quote: a })).text).toMatch(
+        /it is theirs/
+      )
+    expect(row().title).toBe('Title B')
+    // Said again after their rename, it counts.
+    said('main', a, now - 10_000, 'user')
+    const r = await set('title', 'Title A', {}, { person_quote: a })
+    expect(r.text).toMatch(/→ "Title A"/)
+    // Undone: B is theirs again, and the time of their rename still stands against the old order.
+    expect((await update({ undo: changeNo(r.text) })).isError).toBeUndefined()
+    expect(row().title).toBe('Title B')
+    expect((await set('title', 'Title A', {}, { person_quote: a })).text).toMatch(/it is theirs/)
+  })
+
+  it('undo stays off a title the person renamed away and back', async () => {
+    const at = Date.now()
+    const kv = (k: string, v: string): void => void h.kv.set(k, v)
+    const rename = (title: string, ts: number): void => {
+      db().prepare('UPDATE chats SET title = ? WHERE id = ?').run(title, id)
+      markTitledByPerson(kv, id, ts)
+    }
+    rename('Title B', at - 40_000)
+    const w = `rename #${ticket} to Title A`
+    said('main', w, at - 30_000, 'user')
+    const r = await set('title', 'Title A', {}, { person_quote: w })
+    const u = await update({ undo: changeNo(r.text) })
+    expect(u.isError, u.text).toBeUndefined()
+    // The title and whose it is read the same as right after the undo; only the time tells.
+    rename('Title C', at - 20_000)
+    rename('Title B', at - 10_000)
+    said('main', w, at - 5_000, 'user')
+    expect((await update({ undo: changeNo(u.text), person_quote: w })).text).toMatch(/not undone/)
+    expect(row().title).toBe('Title B')
+  })
+
+  it('nor a plain change the person renamed over, away and back', async () => {
+    const rename = (title: string, ts: number): void => {
+      db().prepare('UPDATE chats SET title = ? WHERE id = ?').run(title, id)
+      markTitledByPerson((k, v) => void h.kv.set(k, v), id, ts)
+    }
+    const at = Date.now()
+    rename('Title B', at - 40_000)
+    const w = `rename #${ticket} to Title A`
+    said('main', w, at - 5_000, 'user')
+    const s = await set('title', 'Title A', {}, { person_quote: w })
+    expect(s.text).toMatch(/→ "Title A"/)
+    rename('Title C', at + 1)
+    rename('Title A', at + 2)
+    expect((await update({ undo: changeNo(s.text) })).text).toMatch(/not undone: it was changed/)
+    expect(row().title).toBe('Title A')
+  })
+
+  it('nor a title the Conductor came back to after the person had renamed it', async () => {
+    const first = await set('title', 'Title A')
+    db().prepare('UPDATE chats SET title = ? WHERE id = ?').run('Title B', id)
+    markTitledByPerson((k, v) => void h.kv.set(k, v), id)
+    await main.get('conductor_rename_session')!({ ticket, title: 'Title A' })
+    // Title and whose it is read as the first change left them; only the time of their rename tells.
+    expect((await update({ undo: changeNo(first.text) })).text).toMatch(
+      /not undone: it was changed/
+    )
+    expect(row().title).toBe('Title A')
   })
 
   it('"mark #276 done" does not finish another agent, through either tool', async () => {

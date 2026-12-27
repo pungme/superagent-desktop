@@ -3,7 +3,7 @@ import type Database from 'better-sqlite3'
 import { z } from 'zod'
 import { agentMark, PICKABLE_TOPICS } from '../shared/conductor'
 import type { AgentGroup } from '../shared/agent-groups'
-import { TITLE_BY_KEY } from '../shared/agent-title'
+import { TITLE_BY_KEY, TITLE_BY_PERSON_AT_KEY } from '../shared/agent-title'
 import { askedFor, type AskedField, type SaidMessage } from '../shared/person-intent'
 import { reviewedLabel } from '../shared/review-words'
 import {
@@ -100,7 +100,9 @@ export function editableFields(h: FieldHost): Record<string, Editable> {
         ? t.row.saved?.at
         : field === 'auto_continue'
           ? Number(h.kv.get(KEEP_BY_HAND + id(t)))
-          : 0
+          : field === 'title'
+            ? Number(h.kv.get(TITLE_BY_PERSON_AT_KEY + id(t)))
+            : 0
     if ((byHand || 0) > said.ts) return false
     return !editsOf(h.db(), id(t), 1000).some((e) => e.field === field && e.at >= said.ts)
   }
@@ -123,7 +125,12 @@ export function editableFields(h: FieldHost): Record<string, Editable> {
           ? theirs('the person gave this title', t, `rename # to ${c.value}`)
           : null,
       set: (t, c) => via('conductor_rename_session', { chatId: id(t), title: c.value }),
-      snap: (t) => ({ title: t.row.title, by: h.kv.get(quietly(id(t))) ?? null }),
+      // With the time of the person's last rename: renamed away and back by hand is not the same title.
+      snap: (t) => ({
+        title: t.row.title,
+        by: h.kv.get(quietly(id(t))) ?? null,
+        byPersonAt: h.kv.get(TITLE_BY_PERSON_AT_KEY + id(t)) ?? null
+      }),
       restore: (t, was) =>
         save(() => {
           const w = was as { title: string; by: string | null }

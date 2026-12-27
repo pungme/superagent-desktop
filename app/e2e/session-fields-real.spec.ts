@@ -39,10 +39,12 @@ process.stdin.on('data', async (c) => {
     if (m.type === 'control_request') out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: {} } })
     if (m.type !== 'user') continue
     const text = [].concat(m.message.content).map((p) => p.text || p).join('')
-    const quote = (/275 is slow|rename #275 to Playhead in the cut/.exec(text) || [])[0]
+    const quote = (/275 is slow|rename #275 to Playhead in the cut|send the old order now/.exec(text) || [])[0]
     if (quote) {
+      // Delayed: the order of before, only now carried out.
+      const order = quote === 'send the old order now' ? 'rename #275 to Playhead in the cut' : quote
       const id = 'tu' + Math.random()
-      const input = { ticket: 275, reason: 'the person asked', person_quote: quote, changes: [{ field: 'title', value: 'Playhead in the cut' }] }
+      const input = { ticket: 275, reason: 'the person asked', person_quote: order, changes: [{ field: 'title', value: 'Playhead in the cut' }] }
       said([{ type: 'tool_use', id, name: 'mcp__cove-browser__conductor_update_session', input }])
       const raw = args[args.indexOf('--mcp-config') + 1]
       const server = Object.values(JSON.parse(raw.trim().startsWith('{') ? raw : fs.readFileSync(raw, 'utf8')).mcpServers).find((x) => x.url)
@@ -188,7 +190,9 @@ test('the Conductor corrects a card, is refused on facts, and undoes it', async 
     await shots('undone')
 
     // The person gave the title. Speaking of the agent changes nothing; their order for exactly this does.
-    execFileSync('/usr/bin/sqlite3', ['-cmd', '.timeout 5000', join(data, 'cove.db'), `insert or replace into kv (key, value) values ('agentTitle.by:${idOf(AUTHOR)}', 'person')`])
+    const byHand = (title: string): Promise<unknown> =>
+      page.evaluate(([id, t]) => window.cove.chatUpdate(id!, { title: t! }), [idOf(AUTHOR), title])
+    await byHand(String(was.title))
     const box = page.locator('textarea.easy-input:visible').first()
     const tell = async (text: string): Promise<void> => {
       await box.fill(text)
@@ -205,6 +209,22 @@ test('the Conductor corrects a card, is refused on facts, and undoes it', async 
     await expect(page.locator('.easy-receipt.updated:visible').last()).toContainText('Updated')
     await expect(page.locator('.easy-receipt.failed:visible').last()).toContainText('the person gave this title')
     await shots('ordered')
+
+    // Their order, then their own rename by hand, then the order again from a Conductor that is late: theirs stays.
+    const redo = (await call('conductor_session_fields', { ticket: AUTHOR, fields: ['title'], history: true })).text
+    await byHand('Timeline, named by hand')
+    await tell('send the old order now')
+    await expect(page.getByText('You gave #275 its title, so I left it.')).toHaveCount(2, { timeout: 40_000 })
+    expect((await card(AUTHOR)).title).toBe('Timeline, named by hand')
+    await expect(page.getByText('Timeline, named by hand').first()).toBeVisible({ timeout: 15_000 })
+    await shots('late')
+    // Away and back by hand to what the order had made of it: its undo is off.
+    await byHand('Playhead in the cut')
+    const last = Number(/^(\d+)\. /m.exec(redo)![1])
+    const undo = await call('conductor_update_session', { undo: last, reason: 'late undo' })
+    expect(undo.refused).toBe(true)
+    expect(undo.text).toContain('not undone')
+    await expect.poll(async () => (await card(AUTHOR)).title, { timeout: 15_000 }).toBe('Playhead in the cut')
   } finally {
     await app.close().catch(() => undefined)
     execFileSync('rm', ['-rf', tmp])

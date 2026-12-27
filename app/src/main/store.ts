@@ -13,6 +13,7 @@ import {
   type ArchivedChat,
   type ArchivedProject
 } from './chat-archive'
+import { markTitledByPerson } from '../shared/agent-title'
 import { EventTails } from '../shared/tail-cache'
 import { linkPath } from './platform-shell'
 import {
@@ -2784,7 +2785,7 @@ function registerStoreIpcTail(): void {
       }
       // A rename from the window (not its automatic naming) is the person's: never renamed for them.
       if ('title' in patch && !('onlyIfTitle' in patch) && patch.title)
-        kvSet(`agentTitle.by:${id}`, 'person')
+        markTitledByPerson(kvSet, id)
       // Moving to another agent: the one left keeps its session for later, and
       // one that ran this chat before gets its own back instead of nothing.
       if ('provider' in patch && patch.provider && getChat(id)) {

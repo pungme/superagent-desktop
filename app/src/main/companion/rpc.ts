@@ -9,6 +9,7 @@ import {
 import { addPersonWaitApprovalProbe, nudgeBlocked, pickOfOpenAsk } from '../person-wait'
 import { agentLog } from '../agent-log'
 import { listCalendarEvents, openCards, tailChatEvents, tailChatTexts } from '../store'
+import { markTitledByPerson } from '../../shared/agent-title'
 import { personWroteAfter } from '../../shared/push-digest'
 import { isSystemNotice } from '../../shared/system-notice'
 import { handCard, todayAsk as todayAsk_ } from '../today'
@@ -599,7 +600,7 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         if (!getChat(p.data.chatId)) return fail('not-found', 'no such chat')
         setChatTitle(p.data.chatId, p.data.title.trim())
         // The person renamed it from the phone: Superagent never renames it for them.
-        kvSet(`agentTitle.by:${p.data.chatId}`, 'person')
+        markTitledByPerson(kvSet, p.data.chatId)
         broadcastToWindows('projects:changed', {})
         pushChats()
         return { ok: true }

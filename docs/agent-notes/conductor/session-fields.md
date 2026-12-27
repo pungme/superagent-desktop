@@ -21,19 +21,21 @@ Rules:
   exactly this agent, field and value lifts it (`askedFor`, shared/person-intent.ts), verbatim in `person_quote`, from their last
   30 minutes, and once. "275 is slow" had been enough at first, because a mention counted. Mentions, questions, conditions, reports of
   what somebody said and orders about another agent are none; what the grammar does not know is none either. Something they wrote about
-  the agent, took back or set by hand afterwards comes first. Redoing an undone change needs a new order. A group they made is
+  the agent, took back or set by hand afterwards comes first. For a title that is the time of their last rename (kv
+  `agentTitle.byPersonAt:`): every place that takes the person's rename calls `markTitledByPerson` (shared/agent-title.ts: the
+  window's `chat:update`, the phone's `chat.rename`, `app_rename_chat`); a new one has to as well. Redoing an undone change needs a new order. A group they made is
   never the Conductor's to rename or empty. `conductor_mark_session` does not take "mark #276 done" for another agent (`saidOfAnother`).
 - In the chat: "Updated #275 …" only when it was, else "Not changed" with the reason (`routing-outcome.ts` has to know the tool).
 - `state` follows a running turn and is refused meanwhile. A closed agent takes title, summary, icon, group, pinned and
   favorite; the fields that steer it want it reopened first.
 - A new key on `ConductorSession` does not compile until `CARD_KEYS` says which field it belongs to.
 - The record is the table `session_edits` (goes with the agent). Undo compares a snapshot, not only the value: a title with who
-  gave it, a state with the time of the agent's last message, so an old mark never comes back over a later turn. An undo is a
+  gave it and when the person last renamed it (away and back by hand is not the same title), a state with the time of the agent's last message, so an old mark never comes back over a later turn. An undo is a
   change of its own and can be undone.
 
 Not recorded: changes made with the older single tools or by the person's own click. Main and other projects are out of reach.
 Undoing `keep_going_until_done` off → on starts a new run (count and clock from zero), as the switch does.
 A change of model or account made through undo restarts the agent as the first one did.
 
-Tests: `shared/person-intent.test.ts` (orders and what only looks like one), `main/session-fields.test.ts` (each field changed and put back; the ways round a guard). Real data, through the built
+Tests: `shared/person-intent.test.ts` (orders and what only looks like one), `main/session-fields.test.ts` (each field changed and put back; the ways round a guard), `main/title-by-hand.test.ts` (the three real rename handlers write the time). Real data, through the built
 app: `e2e/session-fields-real.spec.ts` (COVE_PERF_DATA, FIELDS_SHOTS).
