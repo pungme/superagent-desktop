@@ -13,6 +13,8 @@ import { markTitledByPerson } from '../../shared/agent-title'
 import { personWroteAfter } from '../../shared/push-digest'
 import { isSystemNotice } from '../../shared/system-notice'
 import { handCard, todayAsk as todayAsk_ } from '../today'
+import { isMoreLine, MORE_LINE_WORDS, todayCards } from './today-cards'
+import { boardForPhone, bodyFromPhone, CUT_WORDS, sentWhole } from './board-cards'
 import { duplicateChat } from '../chat-duplicate'
 import { discoverSkills } from '../skills'
 import { libraryRpc } from './library-rpc'
@@ -35,6 +37,7 @@ import {
   lastChatPreview,
   searchChats,
   addCard,
+  getCard,
   updateCard,
   moveCard,
   getWorkspacePath,
@@ -466,8 +469,10 @@ const dirsParams = z.object({ path: z.string().max(4000).optional() })
 
 /** How much of a text file a phone gets; the rest is marked truncated. */
 const PHONE_TEXT_BYTES = 400_000
-/** The largest picture a phone gets back, before base64 and the frame wrapper. */
-const PHONE_IMAGE_BYTES = 600_000
+/** And of its answer, under the relay's limit once sealed. */
+const PHONE_TEXT_WIRE_BYTES = 650_000
+/** The largest picture a phone gets back: base64 twice over, 540,000 bytes are 960,000 on the wire. */
+const PHONE_IMAGE_BYTES = 540_000
 /**
  * The mirror is a live STREAM, not a one-off picture: a frame a second to a
  * moving screen, shown on the phone in a thumb-wide column. A 600 KB frame
@@ -988,14 +993,19 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
           ok: true,
           result: {
             date: p.data.date,
-            events: listCalendarEvents(p.data.date, to),
-            cards: openCards()
+            // Of an event's notes the phone shows the first line.
+            events: listCalendarEvents(p.data.date, to).map((e) => ({
+              ...e,
+              notes: (e.notes ?? '').trimStart().split('\n', 1)[0].slice(0, 300)
+            })),
+            cards: todayCards(openCards())
           }
         }
       }
       case 'today.hand': {
         const p = todayHand.safeParse(params)
         if (!p.success) return fail('bad-params', p.error.message)
+        if (isMoreLine(p.data.cardId)) return fail('not-found', MORE_LINE_WORDS)
         const r = await handCard(p.data.cardId)
         if (!r.ok) return fail('unavailable', r.error)
         pushChats()
@@ -1055,7 +1065,7 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
       case 'board.list': {
         const p = boardList.safeParse(params)
         if (!p.success) return fail('bad-params', p.error.message)
-        return { ok: true, result: listCards(p.data.workspaceId) }
+        return { ok: true, result: boardForPhone(listCards(p.data.workspaceId)) }
       }
       case 'board.add': {
         const p = boardAdd.safeParse(params)
@@ -1072,17 +1082,26 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         const p = boardUpdate.safeParse(params)
         if (!p.success) return fail('bad-params', p.error.message)
         const { id, ...patch } = p.data
+        const now = patch.body === undefined ? undefined : getCard(id)
+        if (now && patch.body !== undefined) {
+          const body = bodyFromPhone(now, patch.body)
+          if (body === null) return fail('unavailable', CUT_WORDS)
+          patch.body = body
+        }
         const card = updateCard(id, patch)
         if (!card) return fail('not-found', 'no such card')
         broadcastToWindows('board:changed', { workspaceId: card.workspaceId })
+        sentWhole(card.id)
         return { ok: true, result: card }
       }
       case 'board.move': {
         const p = boardMove.safeParse(params)
         if (!p.success) return fail('bad-params', p.error.message)
+        if (isMoreLine(p.data.id)) return fail('not-found', MORE_LINE_WORDS)
         const card = moveCard(p.data.id, p.data.status, p.data.beforeId ?? null)
         if (!card) return fail('not-found', 'no such card')
         broadcastToWindows('board:changed', { workspaceId: card.workspaceId })
+        sentWhole(card.id)
         return { ok: true, result: card }
       }
       case 'routines.setEnabled': {
@@ -1688,14 +1707,11 @@ function readForPhone(abs: string, rel: string): WireFileContent {
   }
   const text = readTextFile(abs, 2 * 1024 * 1024)
   if (text === null) return { kind: 'binary', path: rel, size }
-  const truncated = Buffer.byteLength(text) > PHONE_TEXT_BYTES
-  return {
-    kind: 'text',
-    path: rel,
-    size,
-    text: truncated ? text.slice(0, PHONE_TEXT_BYTES) : text,
-    truncated
-  }
+  // Counted as it goes: accents, emoji and escapes take several bytes a character.
+  let shown = text.slice(0, PHONE_TEXT_BYTES)
+  while (Buffer.byteLength(JSON.stringify(shown)) > PHONE_TEXT_WIRE_BYTES)
+    shown = shown.slice(0, Math.floor(shown.length * 0.8))
+  return { kind: 'text', path: rel, size, text: shown, truncated: shown.length < text.length }
 }
 
 /**

@@ -3,6 +3,7 @@ import { baseOf, planChats, type ChatsBase } from './chats-delta'
 import { app } from 'electron'
 import { join } from 'path'
 import { stringifyForPhone } from './wire-json'
+import { DIRECT_FRAME_MAX, RELAY_FRAME_MAX, fitFrame } from './fit-frame'
 import { createHash } from 'crypto'
 import { Sealer, Opener, aadFor, probe, newToken, DeviceKeys } from './crypto'
 import { machineId } from './identity'
@@ -217,10 +218,15 @@ export class ClientConn {
 
   private write(frame: ServerFrame): void {
     if (!this.sealer) return
-    const wire = stringifyForPhone(frame)
-    const sealed = this.sealer.seal(wire)
-    this.bytes.add(frame.t, sealed.length)
-    this.relay.send(this.id, sealed)
+    // Never more than the way there takes: one message too big ends the link for good, as the phone
+    // comes back and asks for the same again (fit-frame.ts).
+    const { wires, note } = fitFrame(frame, this.direct ? DIRECT_FRAME_MAX : RELAY_FRAME_MAX)
+    if (note) connLog(`conn ${this.id}: ${note}`)
+    for (const wire of wires) {
+      const sealed = this.sealer.seal(wire)
+      this.bytes.add(frame.t, sealed.length)
+      this.relay.send(this.id, sealed)
+    }
   }
 
   /** The chat list this phone holds, to send the next one as what changed. */

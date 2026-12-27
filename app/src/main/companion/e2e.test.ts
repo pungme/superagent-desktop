@@ -34,6 +34,8 @@ const h = vi.hoisted(() => {
     unkept: 'none' as 'none' | 'changes' | 'unknown',
     merges: 0,
     queued: [] as { id: string; text: string }[],
+    /** Every open card of every board; also what any one board lists. */
+    cards: [] as Record<string, unknown>[],
     mergeGate: null as Promise<void> | null,
     mergeAnswer: { ok: true, committed: true } as { ok: boolean; reason?: string; committed?: boolean },
     bulk: {} as typeof import('../conductor-cleanup').bulkForPhone,
@@ -193,11 +195,14 @@ vi.mock('../store', () => ({
   kvDel: (k: string) => h.kv.delete(k),
   kvByPrefix: (p: string) => new Map([...h.kv].filter(([k]) => k.startsWith(p))),
   listCalendarEvents: () => [],
-  openCards: () => [],
+  openCards: () => h.cards,
   isPendingBranch: (id: string) => h.kv.get(`pendingBranch:${id}`) === '1',
   markPendingBranch: (id: string) => h.kv.set(`pendingBranch:${id}`, '1'),
   takePendingBranch: (id: string) => h.kv.delete(`pendingBranch:${id}`),
-  listCards: () => [],
+  listCards: () => h.cards,
+  getCard: (id: string) => h.cards.find((c) => c.id === id),
+  updateCard: (id: string, patch: object) =>
+    Object.assign(h.cards.find((c) => c.id === id)!, patch),
   createChat: (workspaceId: string) => (h.created.push(workspaceId), 'c-new'),
   spaceOfChat: () => 'default',
   deleteChat: () => undefined,
@@ -1917,6 +1922,69 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     expect(h.paneEvents.length).toBe(before)
     h.paneUrl = ''
     phone.ws.close()
+  })
+
+  it('thousands of long cards: Today and a Todo list fit, what cannot is refused, the link stays up', async () => {
+    const lost: unknown[] = []
+    const onLost = (s: { state: string }): void => void (s.state !== 'connected' && lost.push(s))
+    companionBus.on('state', () => onLost(companionState().relay))
+    const card = (i: number, body: string): Record<string, unknown> => ({
+      id: `card-${i}`,
+      workspaceId: `w${i % 9}`,
+      title: `Card ${i}`,
+      body,
+      status: 'todo',
+      chatId: null,
+      branch: null,
+      images: [],
+      tags: [],
+      position: i,
+      createdAt: 1,
+      updatedAt: 1
+    })
+    // What the App Store app says and asks; an older one says no caps at all.
+    for (const caps of [['chats-delta', 'bulk-delete', 'prompts'], undefined]) {
+      const phone = new FakePhone(secret)
+      await phone.connect()
+      phone.send({ t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/1.0.3', caps })
+      await phone.until((f) => f.t === 'welcome')
+      let n = 0
+      const ask = async (method: string, params: unknown): Promise<unknown> => {
+        const id = `big-${++n}`
+        phone.send({ t: 'req', id, method, params })
+        return phone.until((f) => f.t === 'res' && f.id === id)
+      }
+      h.cards = Array.from({ length: 5000 }, (_, i) => card(i, 'long '.repeat(800)))
+      const today = await ask('today.get', { date: '2026-12-28' })
+      expect(today).toMatchObject({ ok: true })
+      const cards = (today as { result: { cards: { title: string }[] } }).result.cards
+      expect(cards).toHaveLength(9 * 41)
+      expect(cards[40].title).toMatch(/^516 more, 556 in all/)
+
+      h.cards = Array.from({ length: 1000 }, (_, i) => card(i, 'long '.repeat(300)))
+      const board = await ask('board.list', { workspaceId: 'w1' })
+      expect((board as { result: unknown[] }).result).toHaveLength(1000)
+
+      // A card opened from that list and saved with a new title: its text on the Mac stays whole.
+      const got = (board as { result: { id: string; body: string }[] }).result[5]
+      expect(got.body.length).toBeLessThan(1500)
+      await ask('board.update', { id: got.id, title: 'Renamed', body: got.body })
+      expect(h.cards[5]).toMatchObject({ title: 'Renamed', body: 'long '.repeat(300) })
+
+      // Too many for one message even without their texts: said, not sent.
+      h.cards = Array.from({ length: 9000 }, (_, i) => card(i, ''))
+      expect(await ask('board.list', { workspaceId: 'w1' })).toMatchObject({
+        ok: false,
+        error: { code: 'unavailable', message: expect.stringMatching(/too big to send/) }
+      })
+      // The same connection still answers.
+      expect(await ask('chat.list', {})).toMatchObject({ ok: true })
+      expect(phone.ws.readyState).toBe(WebSocket.OPEN)
+      phone.ws.close()
+    }
+    h.cards = []
+    expect(lost).toEqual([])
+    expect(companionState().relay.state).toBe('connected')
   })
 
   it('phones kept by the relay when our link is replaced are asked to reconnect, then welcomed', async () => {
