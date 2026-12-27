@@ -47,7 +47,7 @@ for you" as a promise there). What an action really needs is decided where it ru
 
 | What | Where it is enforced | Holds in Full access |
 |---|---|---|
-| Commands and edits | the chat's Mode: `claude/session.ts` `--permission-mode` + `hooks.ts` `decidePermission` / `permission_prompt`; `codex/session.ts` `codexPermissions`; `antigravity/approvals.ts` `agyVerdict`. A Conductor's Auto-allow answers its agents' ordinary prompts (`autoAllowDecide`) | no, Full runs them |
+| Commands and edits | the chat's Mode: `claude/session.ts` `--permission-mode` + `hooks.ts` `decidePermission` / `permission_prompt`; `codex/session.ts` `codexPermissions`; `antigravity/approvals.ts` `agyVerdict`. A Conductor's Auto-allow answers its Claude agents' ordinary prompts (`autoAllowDecide`) | no, Full runs them |
 | Commands, edits, mail drafts and uploads after `browser_read_page`, the mail tools or another chat's app | `guardrail.ts` `gateDecision` (Claude, Antigravity; Codex has none). Pages read another way (WebFetch, curl, a screenshot) do not set it | yes (Auto-allow lets ordinary ones through) |
 | Sending mail with `mail_send` | `mail-tools.ts`, every single one | yes |
 | Saved logins, keys, computer use | their own consent; a login set to Always and computer use once allowed do not ask again | yes |

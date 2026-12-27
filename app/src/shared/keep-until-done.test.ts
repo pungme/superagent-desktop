@@ -581,6 +581,16 @@ describe('spotting is not guarding (2026-12-27, the Conductor’s check)', () =>
       "Next I'll post the announcement in Slack.",
       'I will announce it on LinkedIn.',
       "Next I'll share it in the #general channel.",
+      "Next I'll post it in #general.",
+      "Next I'll post the update to the #wepush-dev channel.",
+      "Next I'll post the update in the channel.",
+      "Next I'll post this in the marketing channel.",
+      "Next I'll post it to Teams.",
+      "Next I'll share the summary on Teams.",
+      "Next I'll post in the Teams channel.",
+      "Next I'll post the Slack message.",
+      "Next I'll post the link on our Facebook page.",
+      "Next I'll message Zoltan on Slack.",
       "Next I'll reply to Zoltan by mail."
     ]) {
       expect(kind({ reply, ...at }), reply).toBe('none')

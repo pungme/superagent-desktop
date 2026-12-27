@@ -19,7 +19,7 @@ export function lastSentences(reply: string, max = TAIL): string[] {
   const all = reply
     .replace(/```[\s\S]*?```/g, '\n')
     .split('\n')
-    .map((l) => l.replace(/[`*_>#]+/g, '').replace(/^\s*(?:[-•]|\d+[.)])\s+/, '').trim())
+    .map((l) => l.replace(/[`*_>]+|#+(?!\w)/g, '').replace(/^\s*(?:[-•]|\d+[.)])\s+/, '').trim())
     .flatMap((l) => l.split(/(?<=[.!?…]["')\]]?)\s+/))
     .map((l) => l.replace(/\s+/g, ' ').trim())
     .filter(Boolean)
@@ -83,11 +83,20 @@ const SHIP_STEP = new RegExp(
 /** Anything done to production, whatever the step is called ("run the deploy script against prod"). */
 const ON_PROD =
   /\b(?:on|to|in|into|onto|against|for) (?:the )?(?:live )?(?:prod|production)\b(?! (?:mrs?|prs?|branch(?:es)?|tags?|build|mode|bundle|config\w*|code|flag))/i
+/** Where other people read it: #general, Slack, a team's channel; not an IPC or audio channel. */
+const PLACE =
+  '#\\w[\\w-]*' +
+  `|(?:slack|discord|microsoft teams|twitter|linkedin|instagram|facebook|social media)${NOT_A_THING}` +
+  '|(?:facebook|linkedin|instagram) page' +
+  '|teams(?=\\s*(?:$|[.,;:!?)]|channel|chat|now|once|when|and))' +
+  '|(?:(?!(?:ipc|audio|video|event|message|data|port|side|update|release|beta|stable|notification|broadcast|colou?r|alpha|mock|test)\\b)#?[\\w-]+ )?channel' +
+  NOT_A_THING
 /** Words to people, money: never announced away, not by Main either. */
 const PEOPLE_STEP = new RegExp(
   `\\b(?:send(?:ing)? [^.?!]{0,30}\\b(?:mails?|e-?mails?|messages?|newsletters?|invoices?|reminders?)${NOT_A_THING}` +
     `|(?:e-?mail|message|notify|invite)(?:ing)? (?:(?:the|all|these|our|every) )*(?:\\d|customers?|creators?|users|people|everyone|clients?|advertisers?|subscribers?)` +
-    `|(?:post|announce|shar(?:e|ing))(?:ing)?\\b[^.?!]{0,40}\\b(?:in|on|to|via) (?:(?:the|our|your|their) )?(?:#[\\w-]+|(?:slack|discord|microsoft teams|twitter|linkedin|instagram|facebook|social media)${NOT_A_THING}|(?:team|general|public|company) channel)` +
+    `|(?:post|announce|message|shar(?:e|ing))(?:ing)?\\b[^.?!]{0,40}\\b(?:in|on|to|via) (?:(?:the|our|your|their|this) )?(?:${PLACE})` +
+    `|post(?:ing)? (?:the|an?|our|this) (?:slack|discord|teams|linkedin|facebook|instagram|twitter) (?:message|announcement|post|update)` +
     `|(?:post|share|publish)(?:ing)? (?:the|an|our|this) announcement|(?:post|announce|share)(?:ing)?\\b[^.?!]{0,30}\\bpublicly|tweet(?:ing)? (?:it|this|that|about)` +
     `|(?:reply|respond|writ(?:e|ing))(?:ing)? (?:back )?to [^.?!]{0,30}\\b(?:by|via|in|on) (?:mail|e-?mail|slack)(?!\\.\\w)${NOT_A_THING}` +
     `|(?:update|move|close|comment on)\\b[^.?!]{0,20}\\b(?:ticket|jira)` +
