@@ -1,9 +1,9 @@
 import { execFile } from 'child_process'
-import { Notification, ipcMain } from 'electron'
-import { existsSync, lstatSync, readdirSync, statSync } from 'fs'
-import { rm, statfs } from 'fs/promises'
+import { BrowserWindow, Notification, ipcMain } from 'electron'
+import { existsSync, lstatSync, readdirSync, statSync, statfsSync } from 'fs'
+import { rm, statfs, truncate } from 'fs/promises'
 import os from 'os'
-import { join } from 'path'
+import { basename, dirname, join } from 'path'
 import { listSessions } from './agent'
 import { kvGet, kvSet, getFullTree, listAllChats, agentFolderOwners } from './store'
 import { isRepoSet, setMembers } from './repo-set'
@@ -13,6 +13,7 @@ import {
   leftoverStale,
   LEFTOVER_IDLE_MS,
   recentTouch,
+  recentTouchAsync,
   reposIn,
   rescueCopies,
   rescueVerdict,
@@ -20,9 +21,17 @@ import {
   type RescueFacts
 } from './disk-sweep-leftovers'
 import { broadcastToWindows } from './util'
+import { lowDiskNotice } from '../shared/big-items'
+import { cleanHome, refreshBiggest } from './disk-biggest'
 import {
+  cleanerMayRun,
+  diskCritical,
   diskLow,
   diskRoomy,
+  ddInUse,
+  namedByProcess,
+  runawayLogs,
+  tmpCopyCandidates,
   dataCopyCandidates,
   pkgCacheCandidates,
   REGENERABLE,
@@ -47,6 +56,10 @@ import {
  * running and the Mac is not busy. "Clean now" skips the busy check, never the
  * running-build one.
  *
+ * Under 20 GB free (critical) any DerivedData folder idle 20 minutes goes; on low disk the spare
+ * copies go first after 20 minutes idle: one per project is kept, the others (one per worktree)
+ * and those whose project is gone are rebuilt on demand. Old leftovers in /tmp go too.
+ *
  * Only regenerable things: stale Xcode DerivedData folders, old simulator
  * logs, old screenshots in the temp folder, and node_modules / build folders
  * (git-ignored) of worktrees nobody works in. Never the app's database,
@@ -59,6 +72,7 @@ const NOTE_KEY = 'disk.lastNote'
 const TOTAL_KEY = 'disk.totalFreed'
 const LEFT_KEY = 'disk.lastLeftovers'
 const RESCUE_KEY = 'disk.rescueCopies'
+const NOTICE_KEY = 'disk.lowNotice'
 const CHECK_MS = 10 * 60_000
 const DAY = 24 * 3_600_000
 
@@ -105,6 +119,20 @@ async function diskNow(): Promise<{ free: number; total: number }> {
   }
 }
 
+/**
+ * For the other cleaners' busy gate (temp folder, store copies): true when they may run now, i.e. the
+ * Mac is not busy or the disk is low. Sync and cheap (one statfs).
+ */
+export function cleanerMayRunNow(busy: boolean): boolean {
+  if (!busy) return true
+  try {
+    const s = statfsSync(os.homedir())
+    return cleanerMayRun(busy, s.bavail * s.bsize, s.blocks * s.bsize)
+  } catch {
+    return false
+  }
+}
+
 async function freeBytes(): Promise<number> {
   return (await diskNow()).free
 }
@@ -137,7 +165,38 @@ export async function sweep(why: SweepNote['why'], aggressive: boolean): Promise
     kvSet(LEFT_KEY, String(now))
     if (why === 'leftovers') return finish(why, now, bytes, items)
 
-    const mode: SweepMode = { aggressive }
+    // Whole worktree folders: finished agents' (Done idle a day, or closed) and those no agent uses,
+    // only when clean with their commits on main; git's stale records pruned. Freed is read off the
+    // disk, like everything else here.
+    {
+      const before = await freeBytes()
+      const { worktreeSweep } = await import('./conductor-cleanup')
+      const r = await worktreeSweep(why === 'low-disk').catch(() => null)
+      if (r?.folders) {
+        const after = await freeBytes()
+        if (Number.isFinite(before) && Number.isFinite(after)) bytes += Math.max(0, after - before)
+        items += r.folders
+        logWorktrees(
+          r.folders,
+          Number.isFinite(before) && Number.isFinite(after) ? Math.max(0, after - before) : 0,
+          why
+        )
+      }
+    }
+
+    // The shared simulators that are free: what iOS makes again inside them (sim-trim.ts). The daily run
+    // leaves them to their own timer.
+    if (why !== 'daily') {
+      const { trimSimulators } = await import('./sim-cleanup')
+      const t = await trimSimulators(why === 'manual' ? 'manual' : 'low-disk').catch(() => null)
+      if (t?.names.length) {
+        bytes += t.freedBytes
+        items += t.names.length
+      }
+    }
+
+    // Under 20 GB free agents are minutes from ENOSPC: any DerivedData idle 20 minutes goes.
+    const mode: SweepMode = { aggressive, critical: diskCritical((await diskNow()).free) }
     const home = os.homedir()
     const dd = join(home, 'Library', 'Developer', 'Xcode', 'DerivedData')
     const simLogs = join(home, 'Library', 'Logs', 'CoreSimulator')
@@ -154,13 +213,32 @@ export async function sweep(why: SweepNote['why'], aggressive: boolean): Promise
       ...tmps
     ]
 
-    const jobs: Candidate[] = [
-      ...derivedDataCandidates(dd),
-      ...simLogCandidates(simLogs),
-      ...dataCopyCandidates(copies),
-      ...pkgCacheCandidates(home),
-      ...tmps.flatMap((t) => tmpShotCandidates(t, uid))
-    ]
+    // One look at a time, and main gets its turn between them: all of them in one go (hundreds of files,
+    // each looked up in the whole process list) held it 100-250 ms every ten minutes on a low disk. Each
+    // look but the simulator logs still reads its own folder in one go, so 8 ms is no bound on the whole.
+    const breathe = (): Promise<void> => new Promise((r) => setImmediate(r))
+    const jobs: Candidate[] = []
+    for (const find of [
+      () => derivedDataCandidates(dd),
+      () => simLogCandidates(simLogs),
+      () => dataCopyCandidates(copies),
+      () => pkgCacheCandidates(home),
+      ...tmps.flatMap((t) => [() => tmpShotCandidates(t, uid), () => tmpCopyCandidates(t, uid)])
+    ]) {
+      await breathe()
+      const found = await find()
+      let since = performance.now()
+      for (const c of found) {
+        if (performance.now() - since > 8) {
+          await breathe()
+          since = performance.now()
+        }
+        // Never what a running process works in: an xcodebuild of that project, a test on that copy.
+        if (c.kind === 'deriveddata' && ddInUse(c, state.ps)) continue
+        if (c.kind === 'tmp-copy' && namedByProcess(c.path, state.ps)) continue
+        jobs.push(c)
+      }
+    }
 
     // Worktrees of closed agents: only their git-ignored, rebuildable folders.
     const live = new Set(listSessions().map((s) => s.chatId))
@@ -222,6 +300,13 @@ export async function sweep(why: SweepNote['why'], aggressive: boolean): Promise
   }
 }
 
+/** One line in Superagent's log: how many worktree folders went and what that freed. */
+function logWorktrees(folders: number, freed: number, why: SweepNote['why']): void {
+  console.log(
+    `[disk-sweep] ${why}: removed ${folders} worktree folder${folders === 1 ? '' : 's'}, freed ${(freed / 1024 ** 3).toFixed(1)} GB`
+  )
+}
+
 function finish(
   why: SweepNote['why'],
   now: number,
@@ -233,14 +318,33 @@ function finish(
   const note: SweepNote = { at: now, bytes, items, why }
   kvSet(NOTE_KEY, JSON.stringify(note))
   broadcastToWindows('disk:swept', note)
-  // One quiet line when the disk was low, so nobody wonders where the space came from.
-  if (why === 'low-disk' && bytes > 1024 ** 3 && Notification.isSupported())
-    new Notification({
-      title: 'Superagent cleaned up',
-      body: `Freed ${(bytes / 1024 ** 3).toFixed(1)} GB of build junk because the disk was low.`,
-      silent: true
-    }).show()
   return note
+}
+
+/**
+ * After a low-disk sweep: one quiet notice, at most once a day, that says what holds the most room, freed
+ * something or not (it used to stay silent below 1 GB, just when the person was needed). A click opens the list.
+ */
+async function noticeLowDisk(freed: number): Promise<void> {
+  const d = await diskNow()
+  const stillLow = diskLow(d.free, d.total)
+  if (!stillLow && freed < 1024 ** 3) return
+  if (Date.now() - Number(kvGet(NOTICE_KEY) ?? 0) < DAY || !Notification.isSupported()) return
+  kvSet(NOTICE_KEY, String(Date.now()))
+  const items = (await refreshBiggest(true))?.items ?? []
+  const words = stillLow
+    ? lowDiskNotice(d.free, freed, items)
+    : {
+        title: 'Superagent cleaned up',
+        body: `Freed ${(freed / 1024 ** 3).toFixed(1)} GB of build junk because the disk was low.`
+      }
+  const n = new Notification({ ...words, silent: true })
+  n.on('click', () => {
+    const win = BrowserWindow.getAllWindows()[0]
+    win?.show()
+    broadcastToWindows('app:open-view', { view: 'settings', section: 'advanced' })
+  })
+  n.show()
 }
 
 // --- Left inside projects by agents ------------------------------------------------------------
@@ -369,7 +473,7 @@ async function sweepLeftovers(now: number, ps: string): Promise<{ bytes: number;
           const path = join(repo, rel)
           const st = lstatSync(path, { throwIfNoEntry: false })
           if (!st?.isDirectory() || st.isSymbolicLink()) continue
-          if (now - recentTouch(path, 2) < LEFTOVER_IDLE_MS) continue
+          if (now - (await recentTouchAsync(path, 2)) < LEFTOVER_IDLE_MS) continue
           // Git must say it is ignored: then it is not work.
           if ((await sh('/usr/bin/git', ['check-ignore', '-q', rel], repo)).code !== 0) continue
           await remove(path, [wt], () => true)
@@ -377,7 +481,7 @@ async function sweepLeftovers(now: number, ps: string): Promise<{ bytes: number;
       }
     }
     // 3. Rescue copies.
-    const copies = rescueCopies(project)
+    const copies = await rescueCopies(project)
     if (!copies.length) continue
     sizeOf.push(join(project, '.superagent', 'from-agents'))
     let branches: string[] | null | undefined
@@ -452,11 +556,59 @@ function refreshRescueSize(): void {
   void measureRescue(dirs, Date.now()).finally(() => (measuring = false))
 }
 
+async function keptList(): Promise<import('./conductor-cleanup').KeptWorktree[]> {
+  try {
+    return (await import('./conductor-cleanup')).keptWorktrees()
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Empties git-ignored `.log` files of 1 GB or more in every project and agent folder (two levels
+ * down, so a repo set's members too). Every tick, busy Mac or not: a looping emulator writes GBs a
+ * minute. Truncated, never deleted, so a process still writing keeps working.
+ */
+async function emptyRunawayLogs(): Promise<number> {
+  let freed = 0
+  const dirs: string[] = []
+  for (const ws of getFullTree().flatMap((g) => g.workspaces)) {
+    dirs.push(ws.path)
+    const base = join(ws.path, '.worktrees')
+    try {
+      for (const n of readdirSync(base)) dirs.push(join(base, n))
+    } catch {
+      // no worktrees
+    }
+  }
+  for (const dir of new Set(dirs)) {
+    for (const log of await runawayLogs(dir)) {
+      // Only what git ignores: never a tracked file, never a folder outside git.
+      if (
+        (await sh('/usr/bin/git', ['check-ignore', '-q', basename(log)], dirname(log))).code !== 0
+      )
+        continue
+      try {
+        const size = statSync(log).blocks * 512
+        await truncate(log, 0)
+        freed += size
+        console.log(`[disk-sweep] emptied runaway log ${log} (${(size / 1024 ** 3).toFixed(1)} GB)`)
+      } catch {
+        // gone or not ours
+      }
+    }
+  }
+  return freed
+}
+
 async function tick(): Promise<void> {
   if (!autoCleanEnabled()) return
+  await emptyRunawayLogs().catch(() => 0)
   const d = await diskNow()
   if (diskLow(d.free, d.total)) {
-    if (await sweep('low-disk', true)) return
+    const note = await sweep('low-disk', true)
+    await noticeLowDisk(note?.bytes ?? 0).catch(() => undefined)
+    if (note) return
   }
   const last = Number(kvGet(LAST_KEY) ?? 0)
   if (Date.now() - last >= DAY) {
@@ -476,6 +628,7 @@ export function registerDiskSweepIpc(): void {
       ...(await diskNow()),
       totalFreed: Number(kvGet(TOTAL_KEY) ?? 0),
       rescue: rescueSize(),
+      kept: await keptList(),
       last: ((): SweepNote | null => {
         try {
           return JSON.parse(kvGet(NOTE_KEY) ?? 'null')
@@ -488,10 +641,18 @@ export function registerDiskSweepIpc(): void {
   ipcMain.handle('disk:set-auto-clean', (_e, on: boolean) => setAutoClean(!!on))
   ipcMain.handle('disk:clean-now', async () => {
     const note = await sweep('manual', true)
-    return { note, skipped: note === null }
+    // What is left is measured behind the answer (sizes take a while) and sent as `disk:biggest`.
+    const measuring = cleanHome() !== null
+    void refreshBiggest(true)
+    return { note, skipped: note === null, measuring }
   })
   if (inert()) return
   // Let startup settle before the first look.
-  setTimeout(() => void tick(), 5 * 60_000).unref()
-  setInterval(() => void tick(), CHECK_MS).unref()
+  // The rules first, then a look at whether the clean-up agent has a reason to run (cleanup-agent.ts).
+  const round = (): void =>
+    void tick()
+      .then(async () => (await import('./cleanup-agent')).considerCleanupAgent())
+      .catch(() => undefined)
+  setTimeout(round, 5 * 60_000).unref()
+  setInterval(round, CHECK_MS).unref()
 }

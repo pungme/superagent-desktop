@@ -46,8 +46,9 @@ export const PROVIDER_BINARY: Record<AgentProvider, string> = {
  * other is not a bad setting, it is a CLI that refuses to start — which is how
  * a conversation on the wrong agent goes silent.
  */
+// `auto` is Superagent's own (shared/auto-model.ts): main turns it into one of these before a start.
 // Full ids too (claude-fable-5-1[1m]): the CLI's own picker hands some out.
-const CLAUDE_MODELS = /^(default|opus|sonnet|haiku|fable|mythos|claude-[\w.-]+)(\[[^\]]+\])?$/i
+const CLAUDE_MODELS = /^(default|auto|opus|sonnet|haiku|fable|mythos|claude-[\w.-]+)(\[[^\]]+\])?$/i
 // `agy models` slugs: gemini-3.8-flash-high, gpt-oss-120b-medium — and Anthropic
 // models it resells under versioned ids (claude-sonnet-4-6), which is why a
 // `claude-…` id is not proof of Claude Code. Its bare aliases (`opus`) are.
@@ -64,6 +65,9 @@ export function startModel(
   chatModel: string | undefined,
   appDefault: string | undefined
 ): string | undefined {
+  // Explicit Default is provider-local; it must not fall through to a global pick.
+  if (asked === 'default' || (!asked && chatModel === 'default'))
+    return provider === 'claude' ? 'default' : undefined
   if (asked) return modelBelongsTo(asked, provider) ? asked : undefined
   for (const m of [chatModel, appDefault]) if (m && modelBelongsTo(m, provider)) return m
   return undefined
@@ -72,9 +76,12 @@ export function startModel(
 export function modelBelongsTo(model: string | undefined, provider: AgentProvider): boolean {
   if (!model) return true
   const id = model.trim()
+  // Apple's models (shared/apple-chat.ts) run beside any agent: the chat talks to native/fm.
+  if (id === 'apple:on-device' || id === 'apple:pcc') return true
   if (provider === 'antigravity') return ANTIGRAVITY_MODELS.test(id)
   if (provider === 'claude') return CLAUDE_MODELS.test(id)
-  return !CLAUDE_MODELS.test(id) && !ANTIGRAVITY_MODELS.test(id)
+  if (provider === 'codex') return !CLAUDE_MODELS.test(id) && !ANTIGRAVITY_MODELS.test(id)
+  return false // A new backend must define its model policy before accepting a model.
 }
 
 /** Every backend exposes these product-level modes. Codex translates each one
@@ -90,4 +97,26 @@ export function modeBelongsTo(mode: string | undefined, _provider: AgentProvider
 /** Narrow an unknown (IPC payload, localStorage string, sqlite column) to a provider. */
 export function toProvider(value: unknown): AgentProvider {
   return value === 'codex' || value === 'antigravity' ? value : 'claude'
+}
+
+
+/** Final CLI boundary: resolve only against this provider's own model catalog.
+ * Claude's reserved `default` is supported even before its catalog is cached.
+ * Other backends must obtain a catalog before they can resume or compact.
+ */
+export function resolveProviderModel(
+  provider: AgentProvider,
+  requested: string | null | undefined,
+  models: readonly { id: string; isDefault?: boolean }[],
+  preferredDefault?: string
+): string {
+  const available = models.filter((m) => !m.id.startsWith('apple:'))
+    .map((m) => ({ ...m, id: m.id || (provider === 'claude' ? 'default' : '') }))
+    .filter((m) => !!m.id)
+  const explicit = requested && requested !== 'default' && available.find((m) => m.id === requested)
+  if (explicit) return explicit.id
+  if (provider === 'claude') return 'default'
+  const fallback = available.find((m) => m.id === preferredDefault) ?? available.find((m) => m.isDefault) ?? available[0]
+  if (fallback) return fallback.id
+  throw new Error(`Could not select an available ${PROVIDER_LABEL[provider]} model. Waiting for the provider model list; your conversation is preserved.`)
 }

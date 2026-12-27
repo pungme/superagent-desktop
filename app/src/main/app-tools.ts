@@ -5,13 +5,15 @@ import { bringAppForward } from './app-hotkey'
 import { dotOwns, switchDotProject } from './dot-link'
 import { allProjects } from './dot-projects'
 import { broadcastToWindows } from './util'
+import { markTitledByPerson } from '../shared/agent-title'
 import { findProject } from '../shared/find-project'
 import { rankChats, searchWords, type FindableChat } from '../shared/find-chat'
-import { requestApproval } from './hooks'
+import { requestApproval, requestApprovalOutcome } from './hooks'
 import {
   addCalendarEvent,
   addCard,
   chatsMentioning,
+  activeSpaceId,
   createChat,
   DESKTOP_WORKSPACE_ID,
   ensureDesktopWorkspace,
@@ -56,7 +58,7 @@ function ago(at: number, now = Date.now()): string {
  * chat, is the app's own window changing, not something to describe.
  */
 /** Every chat as something a description can be matched against. */
-function findable(words: string[]): (FindableChat & { running: boolean })[] {
+async function findable(words: string[]): Promise<(FindableChat & { running: boolean })[]> {
   const projects = new Map(allProjects().map((p) => [p.id, p.name]))
   const home = ensureDesktopWorkspace().workspaceId
   // What was said in each chat, a word at a time: which words, and one line.
@@ -64,12 +66,12 @@ function findable(words: string[]): (FindableChat & { running: boolean })[] {
   for (const w of words) {
     // Every chat that says it, however long ago; then a line to show for the
     // ones recent enough to have one to hand.
-    for (const chatId of chatsMentioning(w)) {
+    for (const chatId of await chatsMentioning(w)) {
       const s = said.get(chatId) ?? { words: new Set<string>(), snippet: '' }
       s.words.add(w)
       said.set(chatId, s)
     }
-    for (const hit of searchChats(w, 40)) {
+    for (const hit of await searchChats(w, 40)) {
       const s = said.get(hit.chatId)
       if (s && !s.snippet) s.snippet = hit.snippet
     }
@@ -164,7 +166,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       inputSchema: { query: z.string().min(1).max(300) }
     },
     async ({ query }) => {
-      const found = rankChats(findable(searchWords(query)), query)
+      const found = rankChats(await findable(searchWords(query)), query)
       return said(
         found.length
           ? found.map(chatLine).join('\n')
@@ -196,7 +198,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       inputSchema: {}
     },
     async () => {
-      const all = findable([]).filter((c) => c.id !== ctx.chatId)
+      const all = (await findable([])).filter((c) => c.id !== ctx.chatId)
       const running = all.filter((c) => c.running)
       const recent = [...all].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 8)
       return said(
@@ -209,13 +211,13 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
     'app_new_chat',
     {
       description:
-        'Start a new conversation in a project (or in "Computer" for one that belongs to no project) and show it. With `message`, that is sent as its first message, so its own agent starts on it: use this to hand a job to a project ("start a chat in wepush to run the e2e tests"). Sending a message asks the user first.',
+        'Start a new conversation in a project (or in "Computer" for one that belongs to no project) and show it. With `message`, that is sent as its first message, so its own agent starts on it: use this to hand a job to a project ("start a chat in wepush to run the e2e tests"). Sending a message asks the user first. A Conductor passing the person\'s message on to another project uses conductor_hand_to_project instead (that project\'s Conductor, no card).',
       inputSchema: {
         project: z.string().min(1).max(200),
         message: z.string().max(8000).optional()
       }
     },
-    async ({ project, message }) => {
+    async ({ project, message }, extra) => {
       const { match, candidates } = findProject(allProjects(), project)
       if (!match)
         return said(
@@ -225,13 +227,18 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
           true
         )
       if (revealSpaceOf(match.id)) spacesChanged()
+      // Before the wait for the person's yes: they may switch workspace meanwhile.
+      const space = activeSpaceId()
       const text = message?.trim()
-      if (text && !(await mayMessage(`a new chat in ${match.name}`, text)))
-        return said('The user did not allow that message. Do not send it another way.', true)
+      if (text) {
+        const o = await mayMessage(`a new chat in ${match.name}`, text, extra.signal)
+        if (extra.signal.aborted) return said('The new-chat request was cancelled. Nothing was sent; no permission is pending.', true)
+        if (o !== 'yes') return notAllowed(o, `new chat in ${match.name}`)
+      }
       const wsId =
         match.id === DESKTOP_WORKSPACE_ID ? ensureDesktopWorkspace().workspaceId : match.id
       if (!getWorkspace(wsId)) return said('That project is gone.', true)
-      const chatId = createChat(wsId)
+      const chatId = createChat(wsId, undefined, false, space)
       if (wsId !== DESKTOP_WORKSPACE_ID) markPendingBranch(chatId)
       broadcastToWindows('projects:changed', {})
       showChat(wsId, chatId)
@@ -248,14 +255,27 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
   )
 
   /** A message to another conversation's agent is the user speaking: they are asked. */
-  const mayMessage = (where: string, text: string): Promise<boolean> =>
-    requestApproval(
+  const mayMessage = (
+    where: string, text: string, signal?: AbortSignal
+  ): Promise<'yes' | 'no' | 'expired'> =>
+    requestApprovalOutcome(
       ctx.workspaceId,
       ctx.sessionId,
       'mcp__cove-browser__app_send_message',
       `Send to ${where}:\n${text.slice(0, 600)}`,
-      'permission'
+      'permission',
+      undefined,
+      false,
+      signal
     )
+  /** What the tool says when the card was not a yes. */
+  const notAllowed = (o: 'no' | 'expired', kind: string): Result =>
+    o === 'expired'
+      ? said(
+          `Nobody answered the card in 4 minutes, so nothing was sent and the card is gone. Tell the person in one line that the ${kind} waits for their OK, and try again once they say yes. A message about another project's work goes to its Conductor with conductor_hand_to_project instead, which needs no card.`,
+          true
+        )
+      : said('The user did not allow that message. Do not send it another way.', true)
 
   server.registerTool(
     'app_send_message',
@@ -264,12 +284,13 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
         'Send a message into another conversation, as the user would type it there, so that conversation\'s agent acts on it ("tell the wepush chat to rerun the tests"). The user is asked to allow each one. Not for this conversation itself.',
       inputSchema: { chatId: z.string().min(1).max(100), text: z.string().min(1).max(8000) }
     },
-    async ({ chatId, text }) => {
+    async ({ chatId, text }, extra) => {
       const chat = getChat(chatId)
       if (!chat) return said(`There is no conversation with the id "${chatId}".`, true)
       if (chatId === ctx.chatId) return said('That is this conversation: just answer here.', true)
-      if (!(await mayMessage(`"${chat.title ?? 'New chat'}"`, text.trim())))
-        return said('The user did not allow that message. Do not send it another way.', true)
+      const o = await mayMessage(`"${chat.title ?? 'New chat'}"`, text.trim(), extra.signal)
+      if (extra.signal.aborted) return said('The message request was cancelled. Nothing was sent; no permission is pending.', true)
+      if (o !== 'yes') return notAllowed(o, `message to "${chat.title ?? 'New chat'}"`)
       const { askFromDot } = await import('./companion/rpc')
       const sent = await askFromDot(chatId, text.trim())
       return sent.ok
@@ -310,7 +331,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       if (!getChat(chatId)) return said(`There is no conversation with the id "${chatId}".`, true)
       setChatTitle(chatId, title.trim())
       // Asked by the person (app_* tools act on their word): theirs, never renamed for them.
-      kvSet(`agentTitle.by:${chatId}`, 'person')
+      markTitledByPerson(kvSet, chatId)
       broadcastToWindows('projects:changed', {})
       return said(`Renamed to "${title.trim()}".`)
     }

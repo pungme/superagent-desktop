@@ -1,13 +1,29 @@
 # Windows: typecheck, unit tests, the app's main screens and flows, and the
-# installer, on a real Windows runner. Nothing is published from here: the
+# installer, on real Windows runners. Nothing is published from here: the
 # installer is a build artifact (SuperAgent-Setup.exe) to download from the run.
 # Releases still come from release.yml.
+#
+# The parts do not need each other, so they run side by side; the installer gets
+# its name (SuperAgent-Setup) only once all of them passed.
 name: Windows
 
 on:
   push:
     branches: [main]
-    paths: ["app/**", ".github/workflows/windows.yml"]
+    # Not for what a Windows run cannot see: release notes, and e2e specs that only run on a Mac.
+    # A spec added to a job below is added here too.
+    paths:
+      - "app/**"
+      - "!app/notes*.md"
+      - "!app/e2e/**"
+      - "app/e2e/windows-smoke.spec.ts"
+      - "app/e2e/onboarding.spec.ts"
+      - "app/e2e/onboarding-frame.spec.ts"
+      - "app/e2e/conductor-focus.spec.ts"
+      - "app/e2e/link-open.spec.ts"
+      - "app/e2e/global-teardown.ts"
+      - ".github/workflows/windows.yml"
+      - ".github/actions/app-deps/**"
   workflow_dispatch:
 
 concurrency:
@@ -17,32 +33,61 @@ concurrency:
   group: windows-${{ github.sha }}
   cancel-in-progress: false
 
+defaults:
+  run:
+    working-directory: app
+
 jobs:
-  windows:
-    runs-on: windows-latest
-    timeout-minutes: 75
-    defaults:
-      run:
-        working-directory: app
+  typecheck:
+    # The types are the same on every system; Linux starts and installs fastest.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: app/package-lock.json
+      # Fails when package.json and the lockfile disagree. No install scripts: types do not need them.
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
 
-      - run: npm ci
-
-      - name: Typecheck
-        run: npm run typecheck
-
+  unit:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/app-deps
       - name: Unit tests
         # Reported, not gating yet: tests written with Mac paths are being made
-        # OS-neutral. The junit file in the windows-results artifact lists them.
+        # OS-neutral. The next step says which failures are new.
         continue-on-error: true
-        run: npx vitest run --reporter=default --reporter=junit --outputFile.junit=win-results/vitest.xml
+        run: npx vitest run --shard=${{ matrix.shard }}/3 --reporter=default --reporter=junit --outputFile.junit=win-results/vitest.xml
+        env:
+          # The runner's work disk is several times faster than C: for thousands of small git folders.
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+      - name: Failures that are new
+        if: always()
+        run: node scripts/ci-new-failures.mjs win-results/vitest.xml scripts/windows-known-failures.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-unit-${{ matrix.shard }}
+          path: app/win-results/
+          if-no-files-found: ignore
+
+  e2e:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/app-deps
 
       - name: Build the app
         run: |
@@ -65,6 +110,27 @@ jobs:
         run: npx vitest run src/main/git-download-real.test.ts
         env:
           REAL_GIT_DOWNLOAD: "1"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-results
+          path: |
+            app/win-results/
+            app/test-results/
+          if-no-files-found: ignore
+
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/app-deps
+
+      - name: Build the app
+        run: |
+          npm run copy-ort
+          npx electron-vite build
 
       - name: Build the installer
         # Signed when WIN_CSC_LINK / WIN_CSC_KEY_PASSWORD are set (a code-signing
@@ -119,16 +185,36 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: windows-results
-          path: |
-            app/win-results/
-            app/test-results/
+          name: windows-installed-app
+          path: app/win-results/
           if-no-files-found: ignore
 
       - uses: actions/upload-artifact@v4
         with:
-          name: SuperAgent-Setup
+          name: unchecked-installer
+          retention-days: 1
+          # Already compressed.
+          compression-level: 0
           path: |
             app/dist/SuperAgent-Setup.exe
             app/dist/SuperAgent-Setup.exe.blockmap
             app/dist/latest.yml
+
+  checked-installer:
+    # As before: no SuperAgent-Setup to download from a run whose checks failed.
+    needs: [typecheck, unit, e2e, installer]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: unchecked-installer
+          path: installer
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SuperAgent-Setup
+          compression-level: 0
+          path: installer/

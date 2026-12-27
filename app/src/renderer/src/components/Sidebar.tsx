@@ -71,6 +71,8 @@ import { revealWorkspace } from '../lib/reveal-workspace'
 import { useConductorReorder } from './conductor-reorder'
 import '../assets/conductor-reorder.css'
 import '../assets/favorites.css'
+import { AppsSection } from './AppsSection'
+import { useUserApps } from '../lib/user-apps'
 import { KindIcon, ProjectIcon, ProjectTile } from './ProjectIcon'
 import { useProjectIcon } from '../hooks/useProjectIcon'
 import { UsageFooter } from './UsageFooter'
@@ -1915,8 +1917,10 @@ function ChatsSection(): React.JSX.Element {
     })
   const [editing, setEditing] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
-  // Pinned ones are already listed under Pinned.
+  // Pinned ones are already listed under Pinned, and an app's own under Apps.
+  const apps = useUserApps((s) => s.apps)
   const list = (chats ?? [])
+    .filter((c) => !apps.some((a) => a.chatId === c.id))
     .filter((c) => !c.pinned && (c.archivedAt == null || c.id === activeChatId))
     .sort((a, b) => b.updatedAt - a.updatedAt)
   const shown = all ? list : list.slice(0, CHATS_SHOWN)
@@ -2217,7 +2221,8 @@ function FavoritesSection(): React.JSX.Element | null {
                 onOpen={async () => {
                   // A chat of another workspace's project: switch to that workspace first
                   // (as ⌘K does), or setActive finds no such project and nothing opens.
-                  if (!project && c.workspaceId !== DESK_WORKSPACE) await revealWorkspace(c.workspaceId)
+                  if (!project && c.workspaceId !== DESK_WORKSPACE)
+                    await revealWorkspace(c.workspaceId)
                   const inTree = useStore
                     .getState()
                     .tree.some((g) => g.workspaces.some((w) => w.id === c.workspaceId))
@@ -3658,6 +3663,7 @@ export function Sidebar(): React.JSX.Element {
       onKeyDown={onSidebarKeyDown}
     >
       <div className="sidebar-drag-region" />
+      {/* Top left, like a profile (the person's pick, 2026-12-22). */}
       <WorkspaceSwitcher />
       <DndContext
         sensors={sensors}
@@ -3720,6 +3726,7 @@ export function Sidebar(): React.JSX.Element {
             )}
           </button>
           <RecentsSection />
+          <AppsSection />
           <ConductorSection />
           {/* Under Today: the fixed way in first, then what you made. */}
           <SplitsSection />
@@ -3821,22 +3828,27 @@ export function Sidebar(): React.JSX.Element {
           }}
         />
       )}
-      <div className="sidebar-footer">
-        <UsageFooter />
-        <button
-          className="sidebar-settings"
-          title="Settings"
-          onClick={() => window.dispatchEvent(new CustomEvent('cove:open-settings'))}
-        >
-          ⚙
-        </button>
-        <button
-          className="sidebar-settings"
-          title={`Hide sidebar (${sidebarKey.label})`}
-          onClick={() => window.dispatchEvent(new CustomEvent('cove:toggle-sidebar'))}
-        >
-          ⇤
-        </button>
+      {/* The sidebar's own sticky foot ("make the bottom part nicer… like its own nice sticky
+          bottom"): one calm panel with usage, Settings and hide. Always in reach, never scrolled away
+          with the list. */}
+      <div className="sidebar-dock" data-testid="sidebar-dock">
+        <div className="sidebar-footer">
+          <UsageFooter />
+          <button
+            className="sidebar-settings"
+            title="Settings"
+            onClick={() => window.dispatchEvent(new CustomEvent('cove:open-settings'))}
+          >
+            ⚙
+          </button>
+          <button
+            className="sidebar-settings"
+            title={`Hide sidebar (${sidebarKey.label})`}
+            onClick={() => window.dispatchEvent(new CustomEvent('cove:toggle-sidebar'))}
+          >
+            ⇤
+          </button>
+        </div>
       </div>
     </aside>
   )

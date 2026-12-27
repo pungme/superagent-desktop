@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useStore } from '../state'
+import { LOCAL_EVENT, LOCAL_TOKEN, type LocalItem } from '../lib/local-menu'
 
 /** What main sends (main/ctx-menu.ts): a plain description of a native-style menu. */
 interface Item {
@@ -33,6 +34,22 @@ export function ContextMenu(): React.JSX.Element | null {
     window.addEventListener('contextmenu', note, true)
     return () => window.removeEventListener('contextmenu', note, true)
   }, [])
+  // The actions of a menu built in the window (lib/local-menu.ts), by item id.
+  const localRuns = useRef<(() => void)[]>([])
+  useEffect(() => {
+    const on = (e: Event): void => {
+      const d = (e as CustomEvent<{ x: number; y: number; items: LocalItem[] }>).detail
+      localRuns.current = d.items.map((it) => it.run)
+      setMenu({
+        token: LOCAL_TOKEN,
+        x: d.x,
+        y: d.y,
+        items: d.items.map((it, id) => ({ id, label: it.label, enabled: it.enabled }))
+      })
+    }
+    window.addEventListener(LOCAL_EVENT, on)
+    return () => window.removeEventListener(LOCAL_EVENT, on)
+  }, [])
   useEffect(
     () =>
       window.cove.onCtxMenu((m) => {
@@ -50,12 +67,13 @@ export function ContextMenu(): React.JSX.Element | null {
   }, [menu, enterOverlay, exitOverlay])
 
   const close = (): void => {
-    if (menu) window.cove.closeCtxMenu()
+    if (menu && menu.token !== LOCAL_TOKEN) window.cove.closeCtxMenu()
     setMenu(null)
   }
   const pick = (id: number | undefined): void => {
     if (!menu || id == null) return
-    window.cove.pickCtxMenu(menu.token, id)
+    if (menu.token === LOCAL_TOKEN) localRuns.current[id]?.()
+    else window.cove.pickCtxMenu(menu.token, id)
     setMenu(null)
   }
 

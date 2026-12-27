@@ -1,6 +1,7 @@
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest'
 import { EventEmitter } from 'events'
 import { generateKeyPairSync, createPrivateKey, createPublicKey, sign, randomBytes } from 'crypto'
+import { existsSync, mkdirSync, statSync } from 'fs'
 import WebSocket from 'ws'
 
 interface RelayServer {
@@ -28,6 +29,14 @@ const h = vi.hoisted(() => {
     cleared: [] as ((ids: string[]) => void)[],
     drafts: new Map<string, string>(),
     kv: new Map<string, string>(),
+    /** conductor-cleanup's door for the phone, set by the test that uses it. */
+    removedCopies: [] as string[],
+    unkept: 'none' as 'none' | 'changes' | 'unknown',
+    merges: 0,
+    queued: [] as { id: string; text: string }[],
+    mergeGate: null as Promise<void> | null,
+    mergeAnswer: { ok: true, committed: true } as { ok: boolean; reason?: string; committed?: boolean },
+    bulk: {} as typeof import('../conductor-cleanup').bulkForPhone,
     devices: new Map<
       string,
       {
@@ -53,6 +62,8 @@ const h = vi.hoisted(() => {
       localId?: string
       replyTo?: { role: string; text: string }
     }[],
+    /** The agent takes no message with this id. */
+    refuse: '' as string,
     /** The opening message of every chat a branch was cut for, in order. */
     branchCuts: [] as string[],
     /** Where the next branch cut puts its copy; null: no copy (no repo here). */
@@ -179,6 +190,7 @@ vi.mock('../store', () => ({
   moveChatToWorkspace: () => false,
   kvSet: (k: string, v: string) => h.kv.set(k, v),
   kvDel: (k: string) => h.kv.delete(k),
+  kvByPrefix: (p: string) => new Map([...h.kv].filter(([k]) => k.startsWith(p))),
   listCalendarEvents: () => [],
   openCards: () => [],
   isPendingBranch: (id: string) => h.kv.get(`pendingBranch:${id}`) === '1',
@@ -187,6 +199,7 @@ vi.mock('../store', () => ({
   listCards: () => [],
   createChat: () => 'c-new',
   deleteChat: () => undefined,
+  takeQueuedSends: () => h.queued.splice(0),
   setChatTitle: () => undefined,
   setChatSession: () => undefined,
   lastChatPreview: () => null,
@@ -227,8 +240,14 @@ vi.mock('../store', () => ({
 
 vi.mock('./devices', async () => {
   const { deriveKeys } = await import('./crypto')
+  const { deriveDirectSecrets } = await import('./direct-crypto')
   const { machineId } = await import('./identity')
   return {
+    directPhones: () =>
+      [...h.devices.values()].map((d) => ({
+        id: d.id,
+        secrets: deriveDirectSecrets(d.secret, machineId())
+      })),
     listDevices: () =>
       [...h.devices.values()].map((d) => ({
         id: d.id,
@@ -248,8 +267,6 @@ vi.mock('./devices', async () => {
     touchDevice: () => undefined,
     setPushToken: () => undefined,
     tokenMatches: (id: string, token: string) => h.devices.get(id)?.token === token,
-    getDevice: (id: string) => h.devices.get(id),
-    deviceExpired: () => false,
     beginRekey: () => null,
     commitRekey: () => undefined,
     devicesWithPush: () => [],
@@ -277,7 +294,7 @@ vi.mock('../agent', () => ({
     origin: { from: string; localId?: string; replyTo?: { role: string; text: string } }
   ) => {
     const s = h.sessions.get(id)
-    if (!s) return false
+    if (!s || (h.refuse && origin.localId === h.refuse)) return false
     h.sent.push({ id, text, from: origin.from, localId: origin.localId, replyTo: origin.replyTo })
     h.agentBus.emit('user', {
       id,
@@ -290,6 +307,7 @@ vi.mock('../agent', () => ({
     })
     return true
   },
+  agentPidsOf: () => [],
   hardInterruptAgent: async () => true,
   stopAgent: (id: string) => {
     h.stopped.push(id)
@@ -334,12 +352,15 @@ vi.mock('../chat-duplicate', () => ({
   duplicateChat: async (id: string) =>
     id === 'c1' ? { workspaceId: 'w1', chatId: 'c-copy' } : null
 }))
+vi.mock('../conductor-cleanup', () => ({ bulkForPhone: h.bulk }))
 vi.mock('../routines', () => ({ listRoutines: () => [], runRoutine: async () => {} }))
 vi.mock('../files', () => ({
   gitBranch: () => 'main',
   gitSubrepos: () => [],
   listWorktrees: async () => []
 }))
+// Saving ignored files, on real repos: chat-delete.test.ts.
+vi.mock('../close-guard-core', () => ({ saveIgnoredFiles: async () => true }))
 vi.mock('../chat-copy', () => ({
   copyKind: () => 'repo',
   // The first message cuts a branch on a real project. Here there is no repo to
@@ -350,7 +371,18 @@ vi.mock('../chat-copy', () => ({
     if (h.cutTo) h.chatCwd.set(chatId, h.cutTo)
     return h.cutTo
   },
-  removeCopy: async () => true
+  removeCopy: async (_project: string, path: string) => {
+    h.removedCopies.push(path)
+    return true
+  },
+  // What the copy holds: the real answers are in chat-delete.test.ts, on real repos.
+  unkeptWork: async () => ({ state: h.unkept, repos: [] }),
+  copyUnchanged: async () => true,
+  mergeCopy: async () => {
+    h.merges++
+    await h.mergeGate
+    return h.mergeAnswer
+  }
 }))
 
 // Identity: a fixed Ed25519 key, no disk.
@@ -396,8 +428,21 @@ import {
   type PairPayload
 } from '../../shared/companion-protocol'
 import { machineId, signNonce } from './identity'
-import { startCompanionLog } from './log'
-import { startCompanion, stopCompanion, companionState } from './index'
+import { logBus, startCompanionLog } from './log'
+import {
+  companionBus,
+  companionState,
+  linkBulkDelete,
+  revokePhone,
+  setDirectOn,
+  startCompanion,
+  stopCompanion
+} from './index'
+import { BulkAsks } from '../conductor-bulk-asks'
+import type { BulkItem } from '../../shared/conductor-bulk-delete'
+import { createBulkFlow } from '../conductor-bulk-flow'
+import { _setLanForTests } from './direct-server'
+import { DirectPhone } from './direct-phone.testkit'
 import { startPairing, decidePairing, pairingBus } from './pairing'
 
 const server = startRelay(0)
@@ -405,6 +450,8 @@ const port = (): number => (server.address() as { port: number }).port
 
 /** A phone, as far as the Mac can tell. */
 class FakePhone {
+  /** Every phone a test connected: hung up after it. The relay takes three from one address. */
+  static live: WebSocket[] = []
   ws!: WebSocket
   sealer!: Sealer
   opener!: Opener
@@ -421,6 +468,7 @@ class FakePhone {
   }
   async connect(): Promise<void> {
     this.ws = new WebSocket(`ws://127.0.0.1:${port()}/c/${machineId()}`)
+    FakePhone.live.push(this.ws)
     this.ws.on('message', (d) => {
       const text = d.toString()
       if (text.startsWith('{')) return // relay's own {"t":"offline"} etc.
@@ -454,6 +502,7 @@ class FakePhone {
 }
 
 beforeAll(async () => {
+  _setLanForTests([{ address: '127.0.0.1', netmask: '255.0.0.0' }])
   h.kv.set('companion.relay', `ws://127.0.0.1:${port()}`)
   startCompanionLog()
   startCompanion()
@@ -461,6 +510,10 @@ beforeAll(async () => {
   // all. An install that never uses the companion never opens a socket.
   await new Promise((r) => setTimeout(r, 100))
   expect(companionState().relay.state).toBe('offline')
+})
+afterEach(async () => {
+  for (const ws of FakePhone.live.splice(0)) ws.close()
+  await new Promise((r) => setTimeout(r, 30))
 })
 afterAll(() => {
   stopCompanion()
@@ -759,6 +812,176 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     phone.ws.close()
   })
 
+  it('the prompt library: read, added to and edited from the phone; an older app hears nothing of it', async () => {
+    const hello = { t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/0.1' }
+    const old = new FakePhone(secret)
+    await old.connect()
+    old.send(hello)
+    expect(await old.until((f) => f.t === 'welcome')).toMatchObject({
+      machine: { promptLibrary: 1 }
+    })
+    const phone = new FakePhone(secret)
+    await phone.connect()
+    phone.send({ ...hello, caps: ['prompts'] })
+    await phone.until((f) => f.t === 'welcome')
+    const ask = async (method: string, params: unknown): Promise<Record<string, never>> => {
+      const id = `${method}-${Math.random()}`
+      phone.send({ t: 'req', id, method, params })
+      const f = await phone.until((x) => x.t === 'res' && x.id === id)
+      expect(f).toMatchObject({ ok: true })
+      return (f as { result: Record<string, never> }).result
+    }
+    const { prompt } = await ask('prompts.save', { name: '', text: 'Greet [name] kindly' })
+    const told = await phone.until((f) => f.t === 'prompts')
+    const list = await ask('prompts.list', {})
+    expect(list).toMatchObject({ rev: (told as { rev: string }).rev })
+    expect(list.prompts[0]).toMatchObject({ text: 'Greet [name] kindly', blanks: ['[name]'] })
+    expect(await ask('prompts.list', { have: list.rev })).toEqual({ rev: list.rev, same: true })
+    const { id, updatedAt } = prompt as { id: string; updatedAt: number }
+    await ask('prompts.save', { id, base: updatedAt, name: 'Greeting', text: 'Greet [name]' })
+    await phone.until((f) => f.t === 'prompts')
+    expect(JSON.parse(h.kv.get(`promptLibrary.item:${id}`)!)).toMatchObject({ name: 'Greeting' })
+    old.send({ t: 'ping' })
+    await old.until((f) => {
+      expect(f.t).not.toBe('prompts')
+      return f.t === 'pong'
+    })
+    phone.ws.close()
+    old.ws.close()
+  })
+
+  it('deleting agents: the phone sees the question, answers it, and undoes it; an older app hears nothing', async () => {
+    const applied: string[][] = []
+    const toWindows: string[] = []
+    const row = (chatId: string, outcome: 'go' | 'tick' | 'refuse'): BulkItem => ({
+      chatId,
+      workspaceId: 'w1',
+      ticket: null,
+      title: chatId,
+      closedAt: 1,
+      outcome,
+      hasFolder: false
+    })
+    let tell: ReturnType<typeof linkBulkDelete> = () => {}
+    const asks = new BulkAsks({
+      windows: (_c, p) => void toWindows.push((p as { type?: string }).type ?? 'ask'),
+      phones: (e) => tell(e),
+      over: () => {}
+    })
+    const flow = createBulkFlow({
+      plan: async () => ({
+        items: [row('safe', 'go'), row('work', 'tick'), row('kept', 'tick'), row('busy', 'refuse')],
+        missing: []
+      }),
+      ask: (r) => asks.ask(r),
+      apply: async (_w, ids) => {
+        applied.push(ids)
+        return { removed: ids.map((chatId) => ({ chatId, workspaceId: 'w1', title: chatId })), kept: [] }
+      },
+      announce: (e) => asks.event(e),
+      undoMs: 300
+    })
+    Object.assign(h.bulk, {
+      state: () => asks.snapshot(),
+      triage: (requestId: string) => {
+        asks.triage({
+          type: 'done',
+          requestId,
+          items: [
+            { chatId: 'work', verdict: 'ask', words: 'Saved first.', details: ['a.ts'] },
+            { chatId: 'kept', verdict: 'keep', words: 'Still working.', details: [] }
+          ]
+        })
+        return true
+      },
+      answer: (id: string, ids: string[] | null) => asks.answer(id, ids),
+      undo: (id: string) => flow.undo(id)
+    })
+    tell = linkBulkDelete(() => asks.snapshot())
+
+    const hello = { t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/0.1' }
+    const old = new FakePhone(secret)
+    await old.connect()
+    old.send(hello)
+    await old.until((f) => f.t === 'welcome')
+    const phone = new FakePhone(secret)
+    await phone.connect()
+    phone.send({ ...hello, caps: ['bulk-delete'] })
+    expect(await phone.until((f) => f.t === 'welcome')).toMatchObject({ machine: { conductor: 16 } })
+    const event = async (type: string): Promise<Record<string, never>> => {
+      const f = await phone.until((x) => x.t === 'bulkDelete' && x.event.type === type)
+      return (f as unknown as { event: Record<string, never> }).event
+    }
+    const call = async (params: unknown): Promise<unknown> => {
+      const id = `b-${Math.random()}`
+      phone.send({ t: 'req', id, method: 'conductor.bulkDelete', params })
+      const f = await phone.until((x) => x.t === 'res' && x.id === id)
+      return (f as { result?: unknown }).result ?? (f as { error?: { code: string } }).error?.code
+    }
+    // Nothing is open: the phone is told so, and drops what it held from before.
+    expect(await event('state')).toMatchObject({ asks: [], undo: [] })
+
+    // The Conductor asks; the phone shows it, has the work saved, says yes, and undoes it.
+    const first = flow.start('w1', { kind: 'closed' })
+    const ask = (await event('ask')).ask as { requestId: string; items: unknown[] }
+    expect(ask.items).toHaveLength(4)
+    expect(await call({ answer: ask.requestId, ids: ['work'] })).toEqual({ answer: 'checking' })
+    phone.send({
+      t: 'req',
+      id: 'tri',
+      method: 'conductor.bulkDelete',
+      params: { triage: ask.requestId }
+    })
+    expect((await event('sorted')).items).toHaveLength(2)
+    phone.send({
+      t: 'req',
+      id: 'yes',
+      method: 'conductor.bulkDelete',
+      params: { answer: ask.requestId, ids: ['work', 'kept', 'busy', 'not-in-it'] }
+    })
+    expect(await event('settled')).toMatchObject({ how: 'confirmed' })
+    const undo = (await event('pending')).undo as { batchId: string; ids: string[] }
+    expect(undo.ids).toEqual(['safe', 'work'])
+    expect(await call({ undo: undo.batchId })).toEqual({ ok: true })
+    expect(await first).toMatch(/undid/)
+    expect(applied).toEqual([])
+    // The Mac's windows heard the same, so its dialog closed.
+    expect(toWindows).toEqual(['ask', 'done', 'settled', 'pending', 'done'])
+
+    // Cancelled on the Mac: the phone's copy closes and its late answer changes nothing.
+    const second = flow.start('w1', { kind: 'closed' })
+    const again = (await event('ask')).ask as { requestId: string }
+    asks.answer(again.requestId, null)
+    expect(await event('settled')).toMatchObject({ how: 'cancelled' })
+    expect(await call({ answer: again.requestId, ids: [] })).toEqual({ answer: 'gone' })
+    expect(await second).toMatch(/did not confirm/)
+    expect(applied).toEqual([])
+
+    // A phone that connects while it is open sees it, and Cancel there cancels it on the Mac.
+    const third = flow.start('w1', { kind: 'closed' })
+    const late = new FakePhone(secret)
+    await late.connect()
+    late.send({ ...hello, caps: ['bulk-delete'] })
+    const state = await late.until((f) => f.t === 'bulkDelete')
+    const open = (state as unknown as { event: { asks: { requestId: string }[] } }).event.asks
+    expect(open).toHaveLength(1)
+    late.send({
+      t: 'req',
+      id: 'no',
+      method: 'conductor.bulkDelete',
+      params: { answer: open[0].requestId, ids: null }
+    })
+    expect(await third).toMatch(/did not confirm/)
+    expect(await call({ answer: 5 })).toBe('bad-params')
+
+    old.send({ t: 'ping' })
+    await old.until((f) => {
+      expect(f.t).not.toBe('bulkDelete')
+      return f.t === 'pong'
+    })
+    for (const p of [phone, old, late]) p.ws.close()
+  })
+
   it('lists the skills the Mac can run, claude.ai ones included', async () => {
     const phone = new FakePhone(secret)
     await phone.connect()
@@ -776,6 +999,104 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     })
     phone.ws.close()
   })
+
+  it('a chat with changes that were not kept is deleted only with an answer', async () => {
+    const phone = new FakePhone(secret)
+    await phone.connect()
+    phone.send({ t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/0.1' })
+    await phone.until((f) => f.t === 'welcome')
+    const del = async (more: object): Promise<unknown> => {
+      const id = `d-${Math.random()}`
+      phone.send({ t: 'req', id, method: 'chat.delete', params: { chatId: 'c1', ...more } })
+      return phone.until((f) => f.t === 'res' && f.id === id)
+    }
+    const copy = '/tmp/proj/.worktrees/fix-login'
+    h.chatCwd.set('c1', copy)
+    h.unkept = 'changes'
+    h.removedCopies.length = 0
+    h.merges = 0
+    const stopped = [...h.stopped]
+    try {
+      // An older phone sends no answer: refused, in words it can show as they are.
+      expect(await del({})).toMatchObject({
+        ok: false,
+        error: { code: 'unavailable', message: expect.stringContaining("haven't kept") }
+      })
+      expect(await del({ changes: 'later' })).toMatchObject({ error: { code: 'bad-params' } })
+      expect(await del({ changes: 'ask' })).toMatchObject({
+        ok: true,
+        result: { deleted: false, unkept: { readable: true, repos: [] } }
+      })
+      // Asking is not an answer: its agent works on.
+      expect(h.stopped).toEqual(stopped)
+      h.mergeAnswer = { ok: false, reason: 'conflict' }
+      expect(await del({ changes: 'keep' })).toMatchObject({
+        result: { deleted: false, notKept: expect.stringContaining('clash') }
+      })
+      expect(h.removedCopies).toEqual([])
+      h.mergeAnswer = { ok: true, committed: true }
+      expect(await del({ changes: 'keep' })).toMatchObject({ result: { deleted: true } })
+      expect(h.merges).toBe(2)
+      expect(await del({ changes: 'throw' })).toMatchObject({ result: { deleted: true } })
+      expect(h.merges).toBe(2)
+      expect(h.removedCopies).toEqual([copy, copy])
+    } finally {
+      h.chatCwd.delete('c1')
+      h.unkept = 'none'
+      h.stopped.splice(0, h.stopped.length, ...stopped)
+    }
+    phone.ws.close()
+  })
+
+  it.each(['queued before', 'sent meanwhile'])(
+    'a message %s starts nothing in the copy while Keep runs, and goes when the chat stays',
+    async (how) => {
+      const phone = new FakePhone(secret)
+      await phone.connect()
+      phone.send({ t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/0.1' })
+      await phone.until((f) => f.t === 'welcome')
+      h.chatCwd.set('c1', '/tmp/proj/.worktrees/fix-login')
+      h.unkept = 'changes'
+      h.mergeAnswer = { ok: false, reason: 'conflict' }
+      let open = (): void => {}
+      h.mergeGate = new Promise<void>((r) => (open = r))
+      const merges = h.merges
+      const stopped = [...h.stopped]
+      const mine = (): boolean => [...h.sessions.values()].some((s) => s.chatId === 'c1')
+      const keep = { chatId: 'c1', changes: 'keep' }
+      try {
+        phone.send({ t: 'req', id: 'hk', method: 'chat.delete', params: keep })
+        await vi.waitFor(() => expect(h.merges).toBe(merges + 1))
+        expect(mine()).toBe(false)
+        const before = h.sent.length
+        if (how === 'sent meanwhile')
+          phone.send({ t: 'req', id: 'hs', method: 'chat.send', params: { chatId: 'c1', text: how } })
+        else {
+          // The stopped agent's exit ends its turn, which is when queued messages go out.
+          h.queued.push({ id: 'q-held', text: how })
+          const gone = { id: 's-gone', chatId: 'c1', workspaceId: 'w1', code: null, deliberate: true }
+          h.agentBus.emit('user', { ...gone, text: 'x', images: [], from: 'ios' })
+          h.agentBus.emit('exit', gone)
+        }
+        await new Promise((r) => setTimeout(r, 300))
+        expect(h.sent.length).toBe(before)
+        expect(mine()).toBe(false)
+        open()
+        expect(await phone.until((f) => f.t === 'res' && f.id === 'hk')).toMatchObject({
+          result: { deleted: false, notKept: expect.any(String) }
+        })
+        await vi.waitFor(() => expect(h.sent.slice(before).map((s) => s.text)).toEqual([how]))
+      } finally {
+        open()
+        h.mergeGate = null
+        h.mergeAnswer = { ok: true, committed: true }
+        h.chatCwd.delete('c1')
+        h.unkept = 'none'
+        h.stopped.splice(0, h.stopped.length, ...stopped)
+      }
+      phone.ws.close()
+    }
+  )
 
   it('the phone can duplicate a conversation', async () => {
     const phone = new FakePhone(secret)
@@ -882,6 +1203,37 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     await phone.until((f) => f.t === 'res' && (f as { id?: string }).id === 'x2')
     expect(h.sent.filter((s) => s.localId === 'L-race')).toHaveLength(1)
     expect(h.sent.length).toBe(before + 1)
+    phone.ws.close()
+  })
+
+  // The second copy used to hear "duplicate" at once. When the first then failed, the phone had
+  // let go of the words and nobody had them.
+  it('a second copy hears what became of the first, also when that one fails', async () => {
+    const phone = new FakePhone(secret)
+    await phone.connect()
+    phone.send({ t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/0.1' })
+    await phone.until((f) => f.t === 'welcome')
+    h.refuse = 'L-refused'
+    const send = (id: string): void =>
+      phone.send({
+        t: 'req',
+        id,
+        method: 'chat.send',
+        params: { chatId: 'c1', text: 'refused', localId: 'L-refused' }
+      })
+    send('y1')
+    send('y2')
+    const both = [
+      await phone.until((f) => f.t === 'res' && (f as { id?: string }).id === 'y1'),
+      await phone.until((f) => f.t === 'res' && (f as { id?: string }).id === 'y2')
+    ]
+    expect(both.map((r) => (r as { ok?: boolean }).ok)).toEqual([false, false])
+    // Try again: it goes, once.
+    h.refuse = ''
+    send('y3')
+    const again = await phone.until((f) => f.t === 'res' && (f as { id?: string }).id === 'y3')
+    expect(again).toMatchObject({ ok: true })
+    expect(h.sent.filter((s) => s.localId === 'L-refused')).toHaveLength(1)
     phone.ws.close()
   })
 
@@ -1044,6 +1396,351 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     }
   })
 
+  it('the share sheet: a welcome without projects and chats, then answers only; its photo runs once', async () => {
+    const sheet = new FakePhone(secret)
+    const app = new FakePhone(secret)
+    await app.connect()
+    app.send({ t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/2.0', caps: ['chats-delta'] })
+    const full = await app.until((f) => f.t === 'welcome')
+    if (full.t !== 'welcome') throw new Error('unreachable')
+    expect(full.chats.length).toBeGreaterThan(0)
+    await sheet.connect()
+    const before = h.sent.length
+    const photo = (id: string): object => ({
+      t: 'req',
+      id,
+      method: 'chat.send',
+      params: { chatId: 'c1', text: 'look', localId: 'share-1', images: [{ mediaType: 'image/jpeg', data: 'AAAA' }] }
+    })
+    // Said right behind the hello, before the welcome came back.
+    sheet.send({ t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/2.0', caps: ['send-only'] })
+    sheet.send(photo('s1'))
+    const heard: string[] = []
+    await sheet.until((f) => {
+      heard.push(f.t)
+      if (f.t === 'welcome') expect({ tree: f.tree, chats: f.chats }).toEqual({ tree: [], chats: [] })
+      return f.t === 'res'
+    })
+    // The app, opened next, still holds it and sends it again under the same id.
+    app.send(photo('a1'))
+    expect(await app.until((f) => f.t === 'res')).toMatchObject({ id: 'a1', ok: true })
+    // Whatever the Mac tells every phone does not go to the sheet.
+    sheet.send({ t: 'ping' })
+    await sheet.until((f) => (heard.push(f.t), f.t === 'pong'))
+    expect(heard).toEqual(['welcome', 'res', 'pong'])
+    expect(h.sent.length - before).toBe(1)
+    sheet.ws.close()
+    app.ws.close()
+  })
+
+  // ---- the same Wi-Fi link (direct-server.ts) ----
+  const hello = (extra: object = {}): object => ({
+    t: 'hello',
+    v: 1,
+    device: 'iphone-1',
+    token,
+    app: 'ios/2.0',
+    caps: ['chats-delta', 'direct'],
+    ...extra
+  })
+  let at = { port: 0, hosts: [] as string[] }
+  const direct = (): DirectPhone => new DirectPhone(secret, machineId(), at.port)
+
+  it('same Wi-Fi: only a phone whose app can use it is told where, and only then is anything open', async () => {
+    const old = new FakePhone(secret)
+    await old.connect()
+    old.send(hello({ caps: ['chats-delta'] }))
+    await old.until((f) => f.t === 'welcome')
+    old.send({ t: 'ping' })
+    const got: string[] = []
+    await old.until((f) => (got.push(f.t), f.t === 'pong'))
+    expect(got).not.toContain('direct')
+    expect(h.kv.get('companion.direct.port')).toBeUndefined()
+
+    const phone = new FakePhone(secret)
+    await phone.connect()
+    phone.send(hello())
+    const f = await phone.until((x) => x.t === 'direct')
+    if (f.t !== 'direct') throw new Error('unreachable')
+    expect(f).toMatchObject({ v: 1, hosts: ['127.0.0.1'] })
+    expect(f.port).toBeGreaterThan(0)
+    // No name of the Mac or anything else in it.
+    expect(Object.keys(f).sort()).toEqual(['hosts', 'port', 't', 'v'])
+    at = f
+    old.ws.close()
+    phone.ws.close()
+  })
+
+  it('same Wi-Fi: welcomed, and a message cut off on one way and sent again on the other runs once', async () => {
+    const relayed = new FakePhone(secret)
+    await relayed.connect()
+    relayed.send(hello())
+    await relayed.until((f) => f.t === 'welcome')
+    const before = h.sent.length
+    const send = (id: string, localId: string, text: string): object => ({
+      t: 'req',
+      id,
+      method: 'chat.send',
+      params: { chatId: 'c1', text, localId }
+    })
+    // Sent through the relay; the phone moves before it hears the answer, and asks again.
+    relayed.send(send('r1', 'M-switch-1', 'one'))
+    const near = direct()
+    expect(await near.connect()).toBe(true)
+    near.send(hello())
+    expect((await near.until((f) => f.t === 'welcome')).t).toBe('welcome')
+    near.send(send('r1', 'M-switch-1', 'one'))
+    expect(await near.until((f) => f.t === 'res')).toMatchObject({ id: 'r1', ok: true })
+    relayed.ws.close()
+    // And back: the direct socket dies right after the send.
+    near.send(send('r2', 'M-switch-2', 'two'))
+    await new Promise((r) => setTimeout(r, 30))
+    near.socket.destroy()
+    const back = new FakePhone(secret)
+    await back.connect()
+    back.send(hello())
+    await back.until((f) => f.t === 'welcome')
+    back.send(send('r2', 'M-switch-2', 'two'))
+    expect(await back.until((f) => f.t === 'res')).toMatchObject({ id: 'r2', ok: true })
+    expect(h.sent.slice(before).map((s) => s.text)).toEqual(['one', 'two'])
+    // The chat's log has each once, in order, so the catch-up shows neither twice nor missing.
+    back.send({ t: 'subscribe', chatId: 'c1', afterSeq: 0 })
+    const seqs: number[] = []
+    const texts: string[] = []
+    await back.until((f) => {
+      if (f.t === 'event') {
+        seqs.push(f.event.seq)
+        if (f.event.data.kind === 'user') texts.push(f.event.data.text)
+      }
+      return f.t === 'draft'
+    })
+    expect(seqs).toEqual(seqs.map((_, i) => seqs[0] + i))
+    expect(texts.filter((t) => t === 'one' || t === 'two')).toEqual(['one', 'two'])
+    back.ws.close()
+  })
+
+  it('same Wi-Fi: streaming text and a long catch-up arrive, unpaced and whole', async () => {
+    // Both wait on how much is queued for the relay (relay-pacer.ts); a direct link has no such queue.
+    h.events.set(
+      'c-near',
+      Array.from({ length: 500 }, (_, i) => ({
+        seq: i + 1,
+        kind: 'user',
+        data: JSON.stringify({ kind: 'user', text: `m${i}` }),
+        ts: 1
+      }))
+    )
+    const near = direct()
+    expect(await near.connect()).toBe(true)
+    near.send(hello())
+    await near.until((f) => f.t === 'welcome')
+    near.send({ t: 'subscribe', chatId: 'c-near', afterSeq: 0 })
+    let events = 0
+    const t = Date.now()
+    await near.until((f) => (f.t === 'event' && events++, f.t === 'draft'))
+    expect(events).toBe(500)
+    // Through the relay's allowance this takes about 5 s.
+    expect(Date.now() - t).toBeLessThan(3000)
+    logBus.emit('delta', { chatId: 'c-near', text: 'Hel' })
+    logBus.emit('delta', { chatId: 'c-near', text: 'lo' })
+    let text = ''
+    await near.until((f) => (f.t === 'delta' && (text += f.text), text === 'Hello'))
+    near.socket.destroy()
+  })
+
+  it('same Wi-Fi: the relay going away does not touch it', async () => {
+    const near = direct()
+    expect(await near.connect()).toBe(true)
+    near.send(hello())
+    await near.until((f) => f.t === 'welcome')
+    const other = new WebSocket(`ws://127.0.0.1:${port()}/m/${machineId()}`)
+    other.on('message', (d) => {
+      const f = JSON.parse(d.toString()) as { t: string; nonce?: string }
+      if (f.t === 'challenge')
+        other.send(JSON.stringify({ t: 'auth', sig: signNonce(Buffer.from(f.nonce!, 'base64')) }))
+    })
+    for (let i = 0; i < 100 && companionState().relay.state === 'connected'; i++)
+      await new Promise((r) => setTimeout(r, 20))
+    expect(companionState().relay.state).not.toBe('connected')
+    near.send({ t: 'ping' })
+    expect((await near.until((f) => f.t === 'pong')).t).toBe('pong')
+    expect(companionState().connected).toEqual(['iphone-1'])
+    other.close()
+    near.socket.destroy()
+    for (let i = 0; i < 200 && companionState().relay.state !== 'connected'; i++)
+      await new Promise((r) => setTimeout(r, 20))
+  }, 15_000)
+
+  it('same Wi-Fi: nothing before a right hello, and a recording of a whole session does nothing', async () => {
+    // Knows the pairing secret, not the token: refused, as on the relay.
+    const bad = direct()
+    await bad.connect()
+    bad.send(hello({ token: 'nope' }))
+    expect(await bad.next()).toEqual({ t: 'bye', reason: 'unauthorized' })
+    await bad.closed
+    // Anything before hello: hung up on, and not acted on.
+    const before = h.sent.length
+    const eager = direct()
+    await eager.connect()
+    eager.send({
+      t: 'req',
+      id: 'x',
+      method: 'chat.send',
+      params: { chatId: 'c1', text: 'no hello', localId: 'M-eager' }
+    })
+    await eager.closed
+    expect(eager.inbox).toEqual([])
+    // Somebody records every byte the phone sent and plays it back.
+    const near = direct()
+    await near.connect()
+    near.send(hello())
+    await near.until((f) => f.t === 'welcome')
+    near.send({
+      t: 'req',
+      id: 'y',
+      method: 'chat.send',
+      params: { chatId: 'c1', text: 'recorded' }
+    })
+    await near.until((f) => f.t === 'res')
+    near.socket.destroy()
+    expect(h.sent.slice(before).map((s) => s.text)).toEqual(['recorded'])
+    const heard = await DirectPhone.replay(at.port, near.wrote)
+    // Its first message was good once: hung up on without a byte.
+    expect(heard.length).toBe(0)
+    expect(h.sent.slice(before).map((s) => s.text)).toEqual(['recorded'])
+  })
+
+  it('same Wi-Fi: a phone removed mid-session is cut off at once and cannot come back', async () => {
+    const near = direct()
+    await near.connect()
+    near.send(hello())
+    await near.until((f) => f.t === 'welcome')
+    near.send({ t: 'subscribe', chatId: 'c1', afterSeq: 0 })
+    await near.until((f) => f.t === 'draft')
+    near.inbox.length = 0
+    const kept = h.devices.get('iphone-1')!
+    revokePhone('iphone-1')
+    // What happens on the Mac from now on is not told to it, and what it says is not heard.
+    const before = h.sent.length
+    h.agentBus.emit('user', {
+      id: 's',
+      chatId: 'c1',
+      workspaceId: 'w1',
+      text: 'secret',
+      images: [],
+      from: 'desktop'
+    })
+    near.send({
+      t: 'req',
+      id: 'z',
+      method: 'chat.send',
+      params: { chatId: 'c1', text: 'still me' }
+    })
+    await near.closed
+    expect(near.inbox).toEqual([])
+    expect(h.sent.length).toBe(before)
+    // The last phone is gone: nothing listens.
+    expect(await direct().connect()).toBe(false)
+    // Another phone paired: it listens again, the removed one still gets not a byte.
+    h.devices.set('iphone-2', { ...kept, id: 'iphone-2', secret: randomBytes(32), token: 'other' })
+    h.kv.set('companion.direct.phones', '["iphone-2"]')
+    pairingBus.emit('changed')
+    await new Promise((r) => setTimeout(r, 100))
+    const again = direct()
+    expect(await again.connect()).toBe(false)
+    expect(again.raw.length).toBe(0)
+    const second = new DirectPhone(h.devices.get('iphone-2')!.secret, machineId(), at.port)
+    expect(await second.connect()).toBe(true)
+    second.socket.destroy()
+    // Put back for the tests that follow.
+    h.devices.delete('iphone-2')
+    h.devices.set('iphone-1', kept)
+    pairingBus.emit('changed')
+  })
+
+  it('same Wi-Fi: a caller that never makes a sealed frame leaves no trace, removal cuts it', async () => {
+    mkdirSync('/tmp/superagent-e2e', { recursive: true })
+    const opens = new FakePhone(secret)
+    await opens.connect()
+    opens.send(hello())
+    await opens.until((f) => f.t === 'direct' && f.port > 0)
+    opens.ws.close()
+    await new Promise((r) => setTimeout(r, 100))
+    const connected = vi.fn()
+    companionBus.on('state', connected)
+    const size = (): number => {
+      const f = '/tmp/superagent-e2e/companion.log'
+      return existsSync(f) ? statSync(f).size : 0
+    }
+    const before = size()
+    const junk = direct()
+    expect(await junk.connect()).toBe(true)
+    junk.write(DirectPhone.framed('x'.repeat(200)))
+    await junk.closed
+    const half = direct()
+    expect(await half.connect()).toBe(true)
+    await new Promise((r) => setTimeout(r, 50))
+    expect(connected).not.toHaveBeenCalled()
+    expect(size()).toBe(before)
+    companionBus.off('state', connected)
+    // Another phone keeps the listener up, so it is the removal that cuts this one.
+    const kept = h.devices.get('iphone-1')!
+    h.devices.set('iphone-2', { ...kept, id: 'iphone-2', secret: randomBytes(32), token: 'other' })
+    h.kv.set('companion.direct.phones', '["iphone-1","iphone-2"]')
+    const t = Date.now()
+    revokePhone('iphone-1')
+    await half.closed
+    expect(Date.now() - t).toBeLessThan(1000)
+    expect(half.inbox).toEqual([])
+    h.devices.set('iphone-1', kept)
+    h.devices.delete('iphone-2')
+    pairingBus.emit('changed')
+  })
+
+  it('same Wi-Fi: the switch closes it for a phone in use, which is told, and opens it again', async () => {
+    const relayed = new FakePhone(secret)
+    await relayed.connect()
+    relayed.send(hello())
+    await relayed.until((f) => f.t === 'direct' && f.port > 0)
+    const near = direct()
+    expect(await near.connect()).toBe(true)
+    near.send(hello())
+    await near.until((f) => f.t === 'welcome')
+    setDirectOn(false)
+    await near.closed
+    expect(companionState().directOn).toBe(false)
+    expect(await relayed.until((f) => f.t === 'direct')).toMatchObject({ port: 0, hosts: [] })
+    expect(await direct().connect()).toBe(false)
+    // Said again to one that arrives with an address from before.
+    const later = new FakePhone(secret)
+    await later.connect()
+    later.send(hello())
+    expect(await later.until((f) => f.t === 'direct')).toMatchObject({ port: 0, hosts: [] })
+    setDirectOn(true)
+    expect(await later.until((f) => f.t === 'direct')).toMatchObject({ hosts: ['127.0.0.1'] })
+    const again = direct()
+    expect(await again.connect()).toBe(true)
+    again.socket.destroy()
+  })
+
+  it('same Wi-Fi: an older app put back on the phone ends the listening', async () => {
+    const old = new FakePhone(secret)
+    await old.connect()
+    old.send(hello({ caps: ['chats-delta'] }))
+    await old.until((f) => f.t === 'welcome')
+    old.send({ t: 'ping' })
+    await old.until((f) => f.t === 'pong')
+    expect(h.kv.get('companion.direct.phones')).toBe('[]')
+    expect(await direct().connect()).toBe(false)
+    const now = new FakePhone(secret)
+    await now.connect()
+    now.send(hello())
+    await now.until((f) => f.t === 'direct' && f.port > 0)
+    const near = direct()
+    expect(await near.connect()).toBe(true)
+    near.socket.destroy()
+  })
+
   it('a phone that keeps asking for the same catch-up is not sent it every time', async () => {
     // A long conversation, read from the store (nothing of it in memory).
     h.events.set(
@@ -1078,7 +1775,8 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     await new Promise((r) => setTimeout(r, 1500))
     expect(events).toBeLessThan(5000)
     phone.ws.close()
-  })
+    // The relay takes 100 messages a second, so 1,200 events need about 15 s.
+  }, 30_000)
 
   it('the phone taps, scrolls and types into the conversation’s browser, and only there', async () => {
     // A phone that was never paired: its frames open with no device's key, so

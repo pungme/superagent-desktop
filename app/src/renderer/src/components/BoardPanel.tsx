@@ -1,3 +1,4 @@
+import { refocus } from '../lib/composer-autofocus'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { BoardCard } from '../../../preload'
 import { useEscapeClose } from '../hooks/useEscapeClose'
@@ -93,7 +94,7 @@ export function BoardPanel({
     if (!title) return
     await window.cove.boardAdd(workspaceId, title, { status: 'todo' })
     await refresh()
-    inputRef.current?.focus()
+    refocus(inputRef.current)
   }
 
   /** Move a card straight to a stage the user picked, no cycling through the rest. */

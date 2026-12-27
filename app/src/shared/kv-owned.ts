@@ -8,6 +8,12 @@
  * on. Main is the only writer of these; the mirror never reads or writes them.
  */
 const OWNED = [
+  // The prompt library, one row per prompt (main/prompt-library.ts).
+  'promptLibrary.',
+  // The PR auto-fix chats whose push guard is armed (main/pr-autofix.ts), kept across restarts.
+  'prAutofix.',
+  // What Auto picked for each chat, and what it ran before (main/auto-model.ts).
+  'model.auto.',
   'dot.enabled',
   'dot.hotkey',
   'dot.talkHotkey',
@@ -21,6 +27,10 @@ const OWNED = [
   // Cloud environments, which chat runs where, and each remote run's read offset (main/remote/).
   'remote.',
   'sim.',
+  // The disk clean-up's switch, figures and lists, and the clean-up agent's mode (main/disk-sweep.ts,
+  // disk-biggest.ts, cleanup-agent.ts): a stale copy written back could turn deleting on again.
+  'disk.',
+  'cleanup.',
   'cove.betaUpdates',
   'cove.partitions-merged',
   // Each conversation's browser (external-browser.ts). The window's copy used to be written back
@@ -33,13 +43,28 @@ const OWNED = [
   'projectLook.',
   // Who titled each agent and its automatic renames (shared/agent-title.ts).
   'agentTitle.',
-  // Whether the Conductor may answer low-risk asks itself (main/self-answer-setting.ts).
-  'conductor.selfAnswer',
-  // Which Conductors keep Auto-allow on across a restart (main/auto-allow.ts).
-  'conductor.autoAllowKeep',
-  // What each Conductor agent waits on (main/conductor-waits.ts). The window's copy was written
-  // back at every start, so WD-374 kept a 3 Dec wait "already happened" (2026-12-14).
-  'conductor.wait:',
+  // Everything the Conductor keeps, all written by main alone (the window's own keys are `cove.conductor.*`
+  // and `conductorHidden:`). Listed one by one, each missed key came back from the window's stale copy: a
+  // wait "already happened" (WD-374, 2026-12-14), and `conductor.held:` orders sent again to finished and
+  // closed agents after every restart, one of them nine times (2026-12-18 to 25).
+  'conductor.',
+  // Which CLAUDE.md / AGENTS.md files the lean-notes offer handed over (shared/agent-notes.ts).
+  'agentNotes.',
+  // The tests each agent is judged by, with their hashes (main/judged-tests.ts), and the finish
+  // check's switch for every Conductor agent (main/finish-check.ts).
+  'judged.tests:',
+  'finishCheck.allWorkers',
+  // Which chats ran when the app stopped, loops to go on after an update, and what each chat was last seen
+  // doing or owes (main/restart-resume.ts, loops.ts, conductor-tools.ts, lazy-copy.ts, asks.ts): a stale
+  // copy would resume or ask again.
+  'restartResume.',
+  'resumeAfterUpdate',
+  'loopsAfterUpdate',
+  'finishLine:',
+  'lazyCopy:',
+  'sharedSnap:',
+  'askLedger',
+  'closeGuard.',
   // The workspace (Space) on screen, remembered across restarts (main/store.ts).
   'space.active'
 ]

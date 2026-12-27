@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { settingMark } from '../lib/settings-index'
+import { SettingIcon } from './SettingRow'
 import type { LoginMeta } from '../../../preload'
+import { KeysSettings } from './KeysSettings'
+import { newLoginSite, setNewLoginSite } from '../lib/new-login-site'
 import '../assets/logins.css'
 
 /**
@@ -63,7 +67,12 @@ export function LoginsSettings({
   const [logins, setLogins] = useState<LoginMeta[] | null>(null)
   const [neverSave, setNeverSave] = useState<string[]>([])
   const [projects, setProjects] = useState<{ id: string; name: string }[]>([])
-  const [draft, setDraft] = useState<Draft | null>(null)
+  // Opened from a sign-in page with nothing saved: the form is there, for that site.
+  const [draft, setDraft] = useState<Draft | null>(() => {
+    const site = newLoginSite()
+    return site ? { ...blank(activeWorkspaceId), name: host(site), sites: site } : null
+  })
+  useEffect(() => setNewLoginSite(null), [])
   const [error, setError] = useState('')
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
   // "Last used 3 min ago" is measured from when the list was read.
@@ -138,6 +147,7 @@ export function LoginsSettings({
       {ready && guard.rolledBackAt !== null && (
         <div className="settings-row" data-testid="logins-rolled-back">
           <div className="settings-label">
+            <SettingIcon name="history" />
             <strong>An older copy of your saved logins was put back</strong>
             <span>
               Something replaced the logins file with an earlier version. Your logins are kept, but
@@ -149,6 +159,7 @@ export function LoginsSettings({
       {ready && !guard.guarded && (
         <div className="settings-row" data-testid="logins-unguarded">
           <div className="settings-label">
+            <SettingIcon name="shield" />
             <strong>Agents ask every time</strong>
             <span>
               Superagent can’t keep its check in the Keychain on this Mac, so it can’t tell an older
@@ -161,13 +172,14 @@ export function LoginsSettings({
       {!ready && (
         <div className="settings-row">
           <div className="settings-label">
+            <SettingIcon name="key" />
             <strong>The Keychain key isn’t available yet</strong>
             <span>Saved logins open once macOS unlocks it.</span>
           </div>
         </div>
       )}
 
-      <div className="settings-group-label logins-head">
+      <div className="settings-group-label logins-head" {...settingMark('logins.saved')}>
         <span>Saved logins</span>
         {!draft && ready && (
           <button
@@ -316,6 +328,7 @@ export function LoginsSettings({
       {logins && logins.length === 0 && !draft && ready && (
         <div className="settings-row">
           <div className="settings-label">
+            <SettingIcon name="key" />
             <strong>No saved logins yet</strong>
             <span>
               Add one here, or sign in by hand in a chat’s browser and accept the offer to save it.
@@ -415,10 +428,13 @@ export function LoginsSettings({
 
       {neverSave.length > 0 && (
         <>
-          <div className="settings-group-label">Never offered to save</div>
+          <div className="settings-group-label" {...settingMark('logins.never')}>
+            Never offered to save
+          </div>
           {neverSave.map((o) => (
             <div className="settings-row" key={o}>
               <div className="settings-label">
+                <SettingIcon name="ban" />
                 <strong>{host(o)}</strong>
               </div>
               <button
@@ -432,11 +448,13 @@ export function LoginsSettings({
         </>
       )}
 
+      <KeysSettings projectName={projectName} now={now} ago={ago} />
+
       <div className="settings-group-label">What stays yours</div>
       <p className="settings-group-note">
         Passkeys, captchas, texted or emailed codes and payment details are never filled: the agent
         hands those to you. A login is never filled on another site, without https, or in a frame
-        from elsewhere.
+        from elsewhere. In the browser, click a sign-in field to fill one yourself.
       </p>
     </div>
   )

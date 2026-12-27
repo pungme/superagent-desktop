@@ -1,0 +1,115 @@
+# Windows unit tests known to fail: written with Mac paths or tools. One "file > test name" a line.
+# A test made Windows-clean comes off. Checked by scripts/ci-new-failures.mjs in windows.yml.
+src/main/agent-agy-fallback.test.ts > Antigravity same-provider model fallback routing in agent.ts > bounds same-provider fallback hops even when many pools fail in a row
+src/main/agent-agy-fallback.test.ts > Antigravity same-provider model fallback routing in agent.ts > desktop silent resend delivers to the backend without logging a second user event
+src/main/agent-agy-fallback.test.ts > Antigravity same-provider model fallback routing in agent.ts > does NOT trigger pre-send fallback or respawn loop when sendToAgent runs before system/init on a newly spawned session
+src/main/agent-agy-fallback.test.ts > Antigravity same-provider model fallback routing in agent.ts > headless limit carry-on resends silently so iOS never gets a duplicate user bubble
+src/main/agent-agy-fallback.test.ts > Antigravity same-provider model fallback routing in agent.ts > never marks a pool limited or triggers fallback on context-window overflow or unrelated errors
+src/main/agent-agy-fallback.test.ts > Antigravity same-provider model fallback routing in agent.ts > passes the earliest exhausted-pool reset to reportLimit when all Antigravity pools are out
+src/main/agent-agy-fallback.test.ts > Antigravity same-provider model fallback routing in agent.ts > pre-routes an idle Antigravity session away from a known-exhausted pool without sending to the exhausted process
+src/main/agent-agy-fallback.test.ts > Antigravity same-provider model fallback routing in agent.ts > pre-routes an idle Antigravity session to reportLimit with the earliest reset when every pool is already exhausted
+src/main/agent-agy-fallback.test.ts > Antigravity same-provider model fallback routing in agent.ts > prefers remaining same-provider pool (Gemini -> Claude Opus 5.5) before cross-provider fallback, then falls through when all pools are exhausted
+src/main/agent-agy-fallback.test.ts > Antigravity same-provider model fallback routing in agent.ts > routes Codex model-credit exhaustion to account handling instead of restarting on a Claude model
+src/main/agent-agy-fallback.test.ts > Antigravity same-provider model fallback routing in agent.ts > still picks the earliest known pool reset even when cachedAgyModelIds is empty
+src/main/agent-auto-model.test.ts > a chat on Auto (shared/auto-model.ts) > a chat already under way keeps what it ran, and so does a Conductor
+src/main/agent-auto-model.test.ts > a chat on Auto (shared/auto-model.ts) > a failed review moves an agent up at its next message
+src/main/agent-auto-model.test.ts > a chat on Auto (shared/auto-model.ts) > a picked model is left alone, and is not on Auto
+src/main/agent-auto-model.test.ts > a chat on Auto (shared/auto-model.ts) > judges the first message when nothing was written at the start
+src/main/agent-auto-model.test.ts > a chat on Auto (shared/auto-model.ts) > starts on the model its first message calls for, never on "auto"
+src/main/agent-auto-model.test.ts > a chat on Auto (shared/auto-model.ts) > stays put on ordinary messages and moves up between turns when stuck
+src/main/agent-model-hold.test.ts > the model a chat on Default keeps (token audit 2026-12-18, item 1) > a cold cache (an hour idle) or a picked model goes back to the pick
+src/main/agent-model-hold.test.ts > the model a chat on Default keeps (token audit 2026-12-18, item 1) > a fallback mid-session is held with set_model once, and lifted after the hour between turns
+src/main/agent-model-hold.test.ts > the model a chat on Default keeps (token audit 2026-12-18, item 1) > a restart within the hour starts on the model its last run used, not on Default again
+src/main/agent-notes.test.ts > the Conductor keeps instruction files lean > finds notes at the root and one folder down, never in node_modules
+src/main/agent-notes.test.ts > the Conductor keeps instruction files lean > tells Main once to start a builder with the prepared brief, then not again
+src/main/agent-switch.test.ts > agent provider switch and stop guards > adopts an unowned session when the requested provider matches
+src/main/agent-switch.test.ts > agent provider switch and stop guards > does not adopt an unowned Claude session when the window switches the chat to Antigravity
+src/main/agent-switch.test.ts > agent provider switch and stop guards > kills and rejects a late host.ready() call from a deliberately stopped session
+src/main/app-tools-manage.test.ts > refusedProjectFolder > refuses the Library folder, which holds app data
+src/main/app-tools-manage.test.ts > refusedProjectFolder > refuses the whole disk, the home folder and system places
+src/main/big-caches.test.ts > deleting one, on the person’s click > allows a quiet cache, and empties it but keeps the folder
+src/main/big-caches.test.ts > deleting one, on the person’s click > in a project only what is marked, checked again at the click
+src/main/big-caches.test.ts > deleting one, on the person’s click > refuses one that is open, was just written to, or could not be checked
+src/main/chat-copy.test.ts > a copy of a folder of repos > is what a new chat is given, and is thrown away if the chat died meanwhile
+src/main/chat-copy.test.ts > projectMemoryDir > points an agent in a copy at the memory of the project, not of the copy
+src/main/claude/routine-only.test.ts > asks the CLI for no built-in tool, no other server and none of the person’s settings
+src/main/claude/routine-only.test.ts > ends a run that has any other tool
+src/main/cleanup-agent.test.ts > the clean-up agent’s three modes > Ask me first: Start runs it, and it still asks about the rest
+src/main/cleanup-agent.test.ts > the clean-up agent’s three modes > Ask me first: a question before it starts; Skip is remembered
+src/main/cleanup-agent.test.ts > the clean-up agent’s three modes > Automatic: runs, clears only the rebuildable one, asks about the other, says one line
+src/main/cleanup-agent.test.ts > the clean-up agent’s three modes > starts nothing before the person has chosen: it asks which they want
+src/main/cleanup-agent.test.ts > the person’s answer > Keep all deletes nothing, and it is not asked again
+src/main/cleanup-agent.test.ts > the person’s answer > deletes only what was ticked and was on the card
+src/main/close-paths-reviews.test.ts > a finished reviewer that made nothing itself (2026-12-25, 14 refused closes) > closes in the sweep, in the heartbeat tidy and by the tool, with no question for the person
+src/main/conductor-bulk-delete-core.test.ts > an agent in the project checkout (no folder of its own) > no snapshot and no session log: a name in its own record counts only for a file changed while it was around
+src/main/conductor-cleanup-core.test.ts > the fast layer: a finished agent loses its folder, keeps everything else > a commit landed by a rebase/cherry-pick counts as merged
+src/main/disk-biggest.test.ts > old iOS DeviceSupport folders > lists only version folders untouched for a month, and deletes only one of those
+src/main/disk-biggest.test.ts > the probes of the 2026-12-24 review > a list of open files that failed, was cut off or is not whole is no answer
+src/main/disk-biggest.test.ts > the probes of the 2026-12-24 review > does not even offer one in an agent’s folder or with a repository in it
+src/main/disk-biggest.test.ts > the probes of the 2026-12-24 review > keeps a build folder with a bare repository in it, but not a package manager’s own copies
+src/main/disk-biggest.test.ts > the probes of the 2026-12-24 review > keeps one written to deep down a moment ago
+src/main/disk-biggest.test.ts > the probes of the 2026-12-24 review > never clears a build folder by itself, for a hand-written file may be in it; the person’s click does
+src/main/disk-biggest.test.ts > the probes of the 2026-12-24 review > sees an open file in a folder with a non-ASCII name, without a locale of its own
+src/main/disk-biggest.test.ts > the probes of the 2026-12-24 review > sees an open file under names lsof escapes
+src/main/disk-biggest.test.ts > what the clean-up agent’s clear does > empties a package manager’s old downloads and keeps the folder
+src/main/disk-biggest.test.ts > what the clean-up agent’s clear does > refuses another app’s cache, which the person’s own click deletes
+src/main/disk-sweep-leftovers.test.ts > buildOutputIn > finds build output deep in .superagent, not inside it, not through links or .git
+src/main/disk-sweep-leftovers.test.ts > leftoverStale: 3 h idle and no process names it > a running xcodebuild that names it keeps it, absolute or relative
+src/main/disk-sweep-leftovers.test.ts > rescue copies > finds the git repos inside a copy, so unpushed commits can be checked
+src/main/disk-sweep-rules.test.ts > /tmp leftovers > old store copies go, fresh ones, system names and named-in-use ones stay
+src/main/disk-sweep-rules.test.ts > DerivedData > takes old project folders oldest first, not young ones or the module cache
+src/main/disk-sweep-rules.test.ts > DerivedData copies per worktree (ENOSPC 2026-12-21) > low disk takes the spare copies of a project after 20 minutes, keeps the newest
+src/main/disk-sweep-rules.test.ts > guards > safeToDelete: inside a root yes; the root, .superagent, the database, outside no
+src/main/disk-sweep-rules.test.ts > low disk by share and the new hogs > low disk takes a DerivedData folder a few hours old, never a busy one
+src/main/disk-sweep-rules.test.ts > runaway logs (Firestore emulator, 61 GB in an hour, 2026-12-22) > finds big .log files two levels down, never in node_modules, .git, .superagent or by size alone
+src/main/dot-speak.test.ts > the Dot speaking > speaks the cleaned answer, and says when it starts and ends
+src/main/dot-voice-warm.test.ts > the warm voice > an end from a cut-off earlier answer does not stop the one that replaced it
+src/main/dot-voice-warm.test.ts > the warm voice > is asked to speak, is speaking until its end, and a stop cuts it at once
+src/main/finish-check.test.ts > runCheck > passes, fails with output, and times out
+src/main/finish-check.test.ts > the Stop hook script, run by sh as Claude Code runs it > exits 0 and prints the systemMessage when it is let stop
+src/main/finish-check.test.ts > the Stop hook script, run by sh as Claude Code runs it > exits 2 with stderr when Superagent says so
+src/main/finish-check.test.ts > the Stop hook script, run by sh as Claude Code runs it > fails open: no Superagent, an app that is gone, or a garbled answer
+src/main/finish-check.test.ts > the Stop hook script, run by sh as Claude Code runs it > is a valid sh script and goes in --settings as a Stop hook with the 600 s limit
+src/main/git-read.test.ts > src/main/git-read.test.ts
+src/main/guardrail.test.ts > classifyTool > gates sending a file from this Mac to a page, once a page has been read
+src/main/judged-tests.test.ts > judged tests on disk > catches an edit, a removal and a new file in a judged folder, whatever made them
+src/main/key-files.test.ts > a variable: the rest of the file and its permissions stay, never open to others
+src/main/key-files.test.ts > git > a tracked file needs a yes, one git does not ignore is pointed out, an ignored one is quiet
+src/main/key-files.test.ts > where a key file goes > a new file in the home folder: full path, outside the project, for this account only
+src/main/key-files.test.ts > where a key file goes > shows where a link really leads, and refuses places a key has no business in
+src/main/key-run.test.ts > a yes holds for the same command, folder, way and program only
+src/main/key-run.test.ts > the command gets the key, the agent does not > puts a bare token into the file the program wants
+src/main/key-run.test.ts > the command gets the key, the agent does not > through a pipe: a path nobody else can open, and nothing on disk
+src/main/key-run.test.ts > the command gets the key, the agent does not > through a private file that is gone afterwards
+src/main/key-run.test.ts > the end of a command > a force quit ends the command and takes the key file away at once
+src/main/key-run.test.ts > the end of a command > stops one that takes too long, and what it started
+src/main/key-run.test.ts > what surrounds a command > is an empty home of its own and nothing of the app or the person
+src/main/keys.test.ts > the box > refuses its own data folder, and puts a chosen file in the Trash only when it is that key
+src/main/keys.test.ts > the main case: a prod kubeconfig for a read-only check > a program swapped while the question is open does not run
+src/main/keys.test.ts > the main case: a prod kubeconfig for a read-only check > box, paste, a yes, the check runs, and the key is nowhere but in the sealed file
+src/main/keys.test.ts > the main case: a prod kubeconfig for a read-only check > refuses a shell command posing as the agent, another chat, and programs that print
+src/main/keys.test.ts > the review: an agent tries to get the key > 1. a .curlrc adds no address and no trace file, in the home, CURL_HOME or the project
+src/main/keys.test.ts > the review: an agent tries to get the key > 1. an ordinary curl request still works, by a variable and by a pipe
+src/main/keys.test.ts > the review: an agent tries to get the key > 3. a template that starts a program is refused, however the word is written
+src/main/keys.test.ts > the review: an agent tries to get the key > 5. the card warns for tools that load the project, and for a kubectl plugin
+src/main/keys.test.ts > the review: an agent tries to get the key > 6. the real codex under an npm launcher may call; what it starts may not
+src/main/keys.test.ts > the review: an agent tries to get the key > the card quotes what the agent says it is for, as the agent's words
+src/main/real-path.test.ts > symlinks inside the project > real files inside stay ordinary, also ones that do not exist yet
+src/main/remote/remote-session.test.ts > startRemoteSession (ssh and tmux stand-ins) > a second Superagent start with the same record picks the running agent up where the first stopped
+src/main/remote/remote-session.test.ts > startRemoteSession (ssh and tmux stand-ins) > names a missing tmux and an unreachable host in words
+src/main/remote/remote-session.test.ts > startRemoteSession (ssh and tmux stand-ins) > starts the agent in the remote folder, streams both ways, and kill cleans up
+src/main/remote/remote-session.test.ts > startRemoteSession (ssh and tmux stand-ins) > survives the link dropping: reattaches, loses nothing, repeats nothing, delivers a message sent while down
+src/main/remote/remote-session.test.ts > startRemoteSession (ssh and tmux stand-ins) > tells the host when the agent itself ends, with its status
+src/main/sim-trim.test.ts > what is cleared inside a simulator > takes the wallpaper previews and the system log, and leaves everything else
+src/main/terminal-core.test.ts > node-pty itself (the real module, the Mac’s shell) > runs a login shell and echoes
+src/main/upload-approval.test.ts > the card for an upload > a frame upload is said in words, names the site and warns that it publishes
+src/main/upload-approval.test.ts > the card for an upload > counts every file, also those the list has no room for
+src/main/upload-approval.test.ts > the card for an upload > names the page's site and the button that will be pressed
+src/main/upload-approval.test.ts > the card for an upload > shows the real file behind a link and ".."
+src/main/user-app-files.test.ts > only plain files of its own folder are served > refuses links that lead out, to a file or through a folder
+src/renderer/src/lib/agent-guard-marks.test.ts > controls that answer or widen are marked for computer use > every renderer file that calls them carries data-agent-off, a fence or a sealed page
+src/shared/held-folders.test.ts > build folders by their name, never a copy called like one
+src/shared/held-folders.test.ts > folders agents hold > a chat in the project folder holds it while it works, but not the other copies under it
+src/shared/held-folders.test.ts > folders agents hold > a folder that contains an agent’s folder is held too
+src/shared/held-folders.test.ts > folders agents hold > a working or waiting agent holds everything in its copy; a done or closed one nothing
+src/shared/held-folders.test.ts > the shared .superagent of a project is in use while any of its agents works, and only then

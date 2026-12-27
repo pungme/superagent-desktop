@@ -1,3 +1,18 @@
+import { isBeingDeleted, noteStopping } from './chat-stop'
+import { interjectionNote } from '../shared/interjection'
+import { startWithModelRecovery, type SessionStarter } from './model-recovery'
+import { Unanswered } from './unanswered'
+import { OwedAnswer } from './owed-answer'
+import { noteActivity } from './restart-resume'
+import { markAnswers } from '../shared/progress-update'
+import { quickReply } from './quick-reply'
+import { TurnPhase, type PhaseInfo } from '../shared/turn-phase'
+import { pressureNow } from './health'
+import { PASSED_ON, namesFiles, quickNote, quickPassedOn, withQuickNote, type Quick } from '../shared/quick-reply'
+import { isNudge } from '../shared/system-notice'
+import { ACT_STEP_MAX_MS, MAIN_MOVE_MS, cutStepNote, isActingStep, type CutCall, type CutWhy, type EndStep } from '../shared/queued-interrupt'
+import { actingCall, forgetCallIds } from './acting-calls'
+import { OpenCalls } from './open-calls'
 import { ipcMain, WebContents } from 'electron'
 import { noteAttachments } from './attachment-log'
 import { broadcastToWindows } from './util'
@@ -24,11 +39,15 @@ import {
   isChatArchived,
   archiveChats,
   isProjectArchived,
-  archiveProject
+  archiveProject,
+  kvGet,
+  getChatModel
 } from './store'
 import type { LegacyItem } from './transcript'
-import { startClaudeSession, suggestTitleWithClaude } from './claude/session'
+import { askLeanClaude, runModelFor, startClaudeSession, suggestTitleWithClaude } from './claude/session'
 import { startRemoteSession } from './remote/remote-session'
+import { startAppleSession } from './apple/session'
+import { isAppleModel } from '../shared/apple-chat'
 import { remoteEnvs, sshBinary } from './remote/remote-ipc'
 import { appleTitle } from './apple-model'
 import {
@@ -54,6 +73,7 @@ import {
   onAuthRestored,
   type LimitNotice
 } from './accounts'
+import { forgetKeyProcess, recordKeyTurn } from './key-spend'
 import { isBareCompact } from '../shared/conductor-slash'
 import { accountWho, authRefreshedNote, authSwitchNote, signInExpiredText } from '../shared/auth-expired'
 import {
@@ -67,7 +87,21 @@ import {
 import { allOutText, limitCarryOn, switchNote, type CarryOn } from '../shared/account-limits'
 import { usageFromClaudeEvent } from './usage'
 import { connectorsAskedFor, knownConnectors } from './connectors'
-import { fallbackModelFor, modelFallbackFrom, modelFamily } from '../shared/model-fallback'
+import {
+  FALLBACK_PIN_MS,
+  fallbackModelFor,
+  modelFallbackFrom,
+  modelFamily,
+  pinAfterFallback,
+  pinOver,
+  heldModel,
+  holdAfterInit,
+  type FallbackPin,
+  type ModelHold
+} from '../shared/model-fallback'
+import { CHECK_LIFTED_KEY } from '../shared/spawn-model'
+import { isAutoModel } from '../shared/auto-model'
+import { noteAutoMessage, resolveAuto } from './auto-model'
 import { startCodexSession, suggestTitleWithCodex } from './codex/session'
 import { startAntigravitySession, suggestTitleWithAntigravity } from './antigravity/session'
 import {
@@ -144,6 +178,8 @@ interface AgentSession {
    * turn finishes where it started and the agent restarts on this account right after.
    */
   moveAfterTurn?: string
+  /** Its model was changed while a turn ran (conductor_set_model): restart on it after the turn. */
+  modelAfterTurn?: boolean
   /**
    * Its window let go of it mid-turn (the chat's view went away: a workspace switch, a project
    * closed, any UI change). The turn runs on, owned by main like a phone-run chat, and the process
@@ -155,9 +191,40 @@ interface AgentSession {
   provider?: AgentProvider
   /** The model this process is actually running (updated from `system/init`). */
   runningModel?: string
+  /** Held on the model the CLI fell back to, until `until` (shared/model-fallback.ts). */
+  fallbackPin?: FallbackPin
+  /** Sent to it and not answered yet: a message that takes over carries it along. */
+  unanswered: Unanswered<NextSend>
+  /** Whether the person still waits for words: which updates are drawn as messages. */
+  owed: OwedAnswer
+  /** The turn's calls without a result yet, in the order they run. */
+  calls: OpenCalls
+  /** A Claude CLI on this Mac: the only one that is asked anything on the side (`startQuick`). */
+  localClaude?: boolean
+  /** What it is doing right now, for the window (`agent:phase`). */
+  phase: TurnPhase
+  /** Written into the running turn, oldest first: what a quick reply may take back (`resendWith`). */
+  mid: MidSend[]
+  /** Quick replies of this turn: the conversation does not hold them yet. */
+  quicks: { question: string; response: string }[]
+  /** Quick replies one after the other; since when one is being looked for. */
+  quickLine?: Promise<unknown>
+  quickWaiting?: number
+  quickSince?: number
+  /** How often a step was ended to pass on what waited: that takes everything unread along. */
+  stepsEnded?: number
+  /** Background tasks and sub-agents alive in it, as its CLI says: they end with the process. */
+  background?: number
+  /** `endStep` is ending its step: what is sent meanwhile waits for that, in order. */
+  handing?: boolean
+  /** Started from Auto (shared/auto-model.ts): its pick is looked at again before each message. */
+  auto?: boolean
 }
 
 const sessions = new Map<string, AgentSession>()
+
+/** Per chat on Default: the model its last run used, while that cache is warm (shared/model-fallback.ts). */
+const modelHolds = new Map<string, ModelHold>()
 
 /**
  * Antigravity quota pools already exhausted & tried for a chat during the
@@ -177,6 +244,7 @@ const agyFallbackTried = new Map<string, Set<string>>()
  *  - 'user'        { id, chatId, workspaceId, text, images, from, localId }
  *  - 'started'     { id, chatId, workspaceId }
  *  - 'interrupted' { chatId }                           a deliberate hard interrupt
+ *  - 'stopped-idle' { chatId, heard? }                  a Stop with nothing (more) to interrupt
  */
 export const agentBus = new EventEmitter()
 agentBus.setMaxListeners(50)
@@ -196,6 +264,23 @@ export function findSessionByChat(chatId: string): AgentSessionInfo | undefined 
   return undefined
 }
 
+/**
+ * Switch a chat's running Claude session to another model without a restart (the CLI's `set_model`;
+ * null = the CLI's default). Used when a check agent that started on Sonnet is asked for a change
+ * (shared/spawn-model.ts). Nothing running: the next start reads the chat's stored pick.
+ */
+export function setLiveModel(chatId: string, model: string | null): boolean {
+  modelHolds.delete(chatId)
+  for (const s of sessions.values()) {
+    if (s.chatId !== chatId || s.provider !== 'claude' || !s.backend.setModel) continue
+    s.fallbackPin = undefined
+    s.opts = { ...s.opts, model: model ?? undefined }
+    agentLog('model-lift', s.id, `chat=${chatId} -> ${model ?? 'default'}`)
+    return s.backend.setModel(runModelFor(model ?? undefined, s.accountId))
+  }
+  return false
+}
+
 /** What a session was started with — to tell whether a requested change needs a restart. */
 export function getSessionOpts(id: string): AgentStartOptions | undefined {
   return sessions.get(id)?.opts
@@ -210,13 +295,22 @@ export function shellGapForChat(chatId: string): string | null {
 }
 
 /** The backend process ids of a conversation's live agents (agent-reclaim.ts records what runs under them). */
-export function agentPidsOf(chatId: string): number[] {
+export function agentPidsOf(chatId: string, only?: AgentProvider): number[] {
   const out: number[] = []
   for (const s of sessions.values()) {
+    if (only && s.provider !== only) continue
     const pid = s.chatId === chatId ? s.backend.pid : undefined
     if (typeof pid === 'number' && pid > 1) out.push(pid)
   }
   return out
+}
+
+/** A tool call is open or background work runs. Only Claude says so for certain: any other agent counts as running. */
+export function runsSomething(chatId: string): boolean {
+  for (const s of sessions.values())
+    if (s.chatId === chatId && (s.provider !== 'claude' || s.calls.list().length > 0 || (s.background ?? 0) > 0))
+      return true
+  return false
 }
 
 export function listSessions(): AgentSessionInfo[] {
@@ -429,6 +523,16 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
     }, 0)
     return id
   }
+  // Its copy of the project is being kept or removed (companion/chat-delete.ts): nothing may start in
+  // there now. The phone's sends wait before they get here; a window that asks tries again by itself.
+  if (isBeingDeleted(opts.chatId)) {
+    markDead(id, 1, 'This chat is being deleted from your phone.')
+    setTimeout(() => {
+      agentBus.emit('exit', { ...meta, code: 1 })
+      if (owner && !owner.isDestroyed()) owner.send(`agent:exit:${id}`, 1)
+    }, 0)
+    return id
+  }
   // One agent to a conversation. Whoever asks for a new one (the window
   // restarting it, a message from the phone, a loop) means it to take over, and
   // two on one conversation work in the same folder without knowing of each
@@ -436,6 +540,27 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
   if (opts.chatId) {
     for (const [running, s] of [...sessions])
       if (s.chatId === opts.chatId) stopAgent(running, 'replaced by a new agent for the same chat')
+  }
+  // A check agent lifted back to the usual model (shared/spawn-model.ts): a window that still holds
+  // the old Sonnet pick in its state must not start it on Sonnet again.
+  if (opts.chatId && opts.model && modelFamily(opts.model) === 'sonnet') {
+    try {
+      if (kvGet(CHECK_LIFTED_KEY + opts.chatId) && !getChatModel(opts.chatId))
+        opts = { ...opts, model: kvGet('cove.model') || undefined }
+    } catch {
+      // a store that cannot be read starts it as asked
+    }
+  }
+  // Auto is Superagent's word, not a model: from here on it is the one picked for this chat.
+  const auto = isAutoModel(opts.model)
+  if (auto) {
+    let picked: string | undefined
+    try {
+      picked = (opts.chatId && resolveAuto(opts.chatId)?.id) || undefined
+    } catch {
+      // a store that cannot be read starts it on Default
+    }
+    opts = { ...opts, model: picked }
   }
   const mcpConfig =
     opts.mcpConfigPath ||
@@ -497,13 +622,29 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
   /** Connectors this run has already offered to connect: once each. */
   const offered = new Set<string>()
   const limits = new LimitGate()
+  // A chat on Default starts on the model its last run used while that cache is warm
+  // (shared/model-fallback.ts `heldModel`); a picked model ends the hold.
+  const onDefault = !opts.model || opts.model === 'default'
+  let runOpts = opts
+  if (provider === 'claude' && opts.chatId) {
+    if (!onDefault) modelHolds.delete(opts.chatId)
+    else {
+      const held = heldModel(modelHolds.get(opts.chatId), Date.now())
+      if (held) {
+        runOpts = { ...opts, model: held }
+        agentLog('model-hold', id, `chat=${opts.chatId} starts on ${held} (its last run's, cache warm)`)
+      }
+    }
+  }
   let runningModel: string | null = opts.model ?? null
+  let localClaude = false
 
   const host: SessionHost = {
     ready(backend) {
       // A deliberately stopped session whose backend retried on exit must never
       // be re-inserted into `sessions` as a zombie alongside its replacement.
       if (stoppedOnPurpose.has(id)) {
+        noteStopping(opts.chatId, backend.pid)
         backend.kill()
         return
       }
@@ -523,17 +664,35 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
         opts,
         accountId: account.id,
         provider,
+        unanswered: new Unanswered(provider === 'claude'),
+        owed: owedAnswerOf(opts.chatId),
+        calls: new OpenCalls(),
+        localClaude,
+        phase: new TurnPhase(Date.now(), provider === 'claude' && !isAppleModel(opts.model)),
+        mid: [],
+        quicks: [],
+        ...(auto && provider === 'claude' ? { auto } : {}),
         ...(runningModel ? { runningModel } : {})
       })
+      if (opts.chatId) forgetCallIds(opts.chatId)
       agentBus.emit('started', meta)
       agentLog(
         'start',
         id,
-        `chat=${opts.chatId ?? '-'} by=${owner ? 'window' : 'main'} resume=${opts.resumeSessionId ?? '-'} account=${account.name}`
+        `chat=${opts.chatId ?? '-'} by=${owner ? 'window' : 'main'} resume=${opts.resumeSessionId ?? '-'} account=${account.name} model=${runOpts.model ?? '-'}`
       )
     },
     event(event) {
       const session = sessions.get(id)
+      session?.unanswered.event(event)
+      if (event && session?.owed.event(event)) markAnswers(event)
+      session?.calls.event(event)
+      if (session && event) {
+        session.phase.event(event, session.calls.list().length)
+        if (event.type === 'result' && !event.parent_tool_use_id) session.quicks = []
+      }
+      if (session && event?.type === 'system' && event.subtype === 'background_tasks_changed')
+        session.background = Array.isArray(event.tasks) ? event.tasks.length : 0
       if (event?.type === 'system' && event?.subtype === 'init') {
         if (session) session.lastInit = event
         // Not "the credentials work": init comes before the first request, and an expired
@@ -597,9 +756,16 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
       if (event?.type === 'system' && event.subtype === 'init' && typeof event.model === 'string') {
         runningModel = event.model
         if (session) session.runningModel = event.model
+        if (provider === 'claude' && opts.chatId && onDefault) {
+          const h = holdAfterInit(modelHolds.get(opts.chatId), event.model, Date.now())
+          if (h) modelHolds.set(opts.chatId, h)
+        }
         if (provider === 'antigravity' && !opts.model && !event.model_fallback)
           noteAgyDefaultModel(event.model)
       }
+      // An API key has no allowance windows: what its turns cost is counted instead.
+      if (account.kind === 'apikey' && event?.type === 'result')
+        recordKeyTurn(account.id, id, event as Record<string, unknown>)
       // Every Claude turn says how much of this account's allowance is used.
       const usage = usageFromClaudeEvent(event)
       if (usage) recordUsage(account.id, usage)
@@ -617,17 +783,33 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
       const fellBack = modelFallbackFrom(event)
       if (fellBack) {
         limits.fellBack()
-        agentBus.emit('model-fallback', { ...meta, ...fellBack })
+        // Hold the session there instead of letting the CLI try the first choice
+        // again next turn: every switch re-writes the conversation into the other
+        // model's cache. Back after FALLBACK_PIN_MS, a restart or the person's pick.
+        const held = sessions.get(id)
+        let pinnedMs: number | undefined
+        if (provider === 'claude' && held?.backend.setModel) {
+          const pin = pinAfterFallback(held.fallbackPin, fellBack, runModelFor(runOpts.model, account.id), Date.now())
+          if (pin && held.backend.setModel(pin.model)) {
+            held.fallbackPin = pin
+            pinnedMs = FALLBACK_PIN_MS
+            agentLog('model-pin', id, `chat=${opts.chatId ?? '-'} ${fellBack.original || '?'} -> ${pin.model} for ${FALLBACK_PIN_MS / 60_000}m`)
+          } else if (held.fallbackPin) pinnedMs = Math.max(0, held.fallbackPin.until - Date.now())
+        }
+        agentBus.emit('model-fallback', { ...meta, ...fellBack, ...(pinnedMs ? { pinnedMs } : {}) })
       }
       if (event?.type === 'result') {
         const ended = sessions.get(id)
         if (ended) ended.inTurn = false
+        const hold = opts.chatId ? modelHolds.get(opts.chatId) : undefined
+        if (hold && onDefault) hold.lastTurn = Date.now()
         const out = limits.result(event)
         // A clean turn clears any in-flight same-provider fallback chain for this chat.
         if (!out && !event.is_error && opts.chatId) agyFallbackTried.delete(opts.chatId)
         // Moved mid-run and the turn ended well: restart on the new account now. (A turn
         // that ended on a limit is carried on below by carryOnAfterLimit instead.)
         if (ended?.moveAfterTurn && !out) moveAtTurnEnd(id, ended.moveAfterTurn)
+        if (ended?.modelAfterTurn) modelAtTurnEnd(id)
         if (out)
           agentLog(
             'limit-acted',
@@ -696,7 +878,7 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
             // One model is out, not the account: remember it until the reset
             // (runModelFor starts chats on the next one down meanwhile) and
             // have the window restart this one on it and send again.
-            const until = markModelLimited(out.model, out.until)
+            const until = markModelLimited(out.model, out.until, account.id)
             const cutCarry = limitCarryOn(sessions.get(id)?.lastSend, canResume(opts.chatId))
             broadcastToWindows('accounts:model-limit', {
               chatId: opts.chatId,
@@ -799,6 +981,7 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
         id,
         `chat=${meta.chatId ?? '-'} code=${code} reason=${reason ?? '-'} asked=${stoppedOnPurpose.has(id) || !!session?.killed}`
       )
+      forgetKeyProcess(id)
       if (session?.killed) return
       // Refused before any result came (the CLI gave up at start): the same recovery.
       if (authSaid && !authActed && opts.chatId && session) {
@@ -831,7 +1014,11 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
     }
   }
 
-  const ctx: SessionContext = { mcpConfigPath: mcpConfig, env: accountEnv(account.id) }
+  const ctx: SessionContext = {
+    mcpConfigPath: mcpConfig,
+    env: accountEnv(account.id),
+    accountId: account.id
+  }
   // The one place the backends meet. Below this line nothing is shared: each
   // starter owns its own process, its own wire format and its own retry.
   // A chat pinned to a cloud environment runs there, in tmux, and survives this Mac sleeping
@@ -840,7 +1027,10 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
     provider === 'claude' && opts.chatId
       ? remoteEnvs.envForChat(opts.chatId, !conductorOfMain(getStoreDb(), opts.chatId))
       : null
-  if (remoteEnv && opts.chatId) {
+  // Apple's model picked in the menu (shared/apple-chat.ts): a plain chat on this Mac or Apple's
+  // Private Cloud Compute, whichever agent the chat is on, never a CLI.
+  if (isAppleModel(opts.model)) startAppleSession(opts, host)
+  else if (remoteEnv && opts.chatId) {
     const chatId = opts.chatId
     startRemoteSession(
       {
@@ -861,9 +1051,16 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
       },
       host
     )
-  } else if (provider === 'codex') startCodexSession(opts, ctx, host)
-  else if (provider === 'antigravity') startAntigravitySession(opts, ctx, host)
-  else startClaudeSession(opts, ctx, host)
+  } else {
+    // Every future provider must supply a starter here and uses the same repair boundary.
+    const starters: Record<AgentProvider, SessionStarter> = {
+      claude: startClaudeSession, codex: startCodexSession, antigravity: startAntigravitySession
+    }
+    localClaude = provider === 'claude'
+    startWithModelRecovery(starters[provider], provider === 'claude' ? runOpts : opts, ctx, host)
+  }
+  // What was sent while the run before this one was being interrupted.
+  if (opts.chatId) passOn(opts.chatId, 0)
   return id
 }
 
@@ -1228,6 +1425,51 @@ export function applyAccountMove(
   return s ? 'restarted' : 'next-turn'
 }
 
+/**
+ * A chat's model changed from outside its window (the Conductor's `conductor_set_model`), after
+ * `chats.model` was written: exactly what a pick in the header does. Every window hears the new
+ * model (the picker shows it); the agent restarts on it, resuming the same conversation: now when
+ * idle, after its turn when one is running (never cut off). Nothing running: the next start reads it.
+ */
+export function applyModelChange(
+  chatId: string,
+  model: string,
+  busy: boolean
+): 'restarted' | 'after-turn' | 'next-start' {
+  const s = sessionOfChat(chatId)
+  const owned = !!s?.owner && !s.owner.isDestroyed()
+  const restartNow = !!s && !busy
+  agentLog('model-change', (s?.id ?? chatId).slice(0, 8), `chat=${chatId} model=${model || 'default'} busy=${busy}`)
+  // The window restarts its own agent (`restart`), as pickModel does; it re-reads the model either way.
+  broadcastToWindows('chat:model-changed', { chatId, model, restart: owned && restartNow })
+  if (!s) return 'next-start'
+  if (busy) {
+    s.modelAfterTurn = true
+    return 'after-turn'
+  }
+  if (!owned) stopAgent(s.id, 'model changed')
+  return 'restarted'
+}
+
+/** The restart a mid-run model change waited for. */
+function modelAtTurnEnd(id: string): void {
+  const s = sessions.get(id)
+  if (!s) return
+  s.modelAfterTurn = undefined
+  setTimeout(() => {
+    const now = sessions.get(id)
+    if (!now || now.killed) return
+    if (now.inTurn) {
+      now.modelAfterTurn = true
+      return
+    }
+    agentLog('model-change', id, `chat=${now.chatId ?? '-'} at=turn-end`)
+    if (now.owner && !now.owner.isDestroyed())
+      broadcastToWindows('chat:model-changed', { chatId: now.chatId, model: null, restart: true })
+    else stopAgent(id, 'model changed at the end of its turn')
+  }, 600)
+}
+
 /** When each chat last tried its own account again after a refusal: once in ten minutes. */
 const authRetried = new Map<string, number>()
 const AUTH_RETRY_EVERY_MS = 10 * 60_000
@@ -1458,7 +1700,7 @@ export function sendToAgent(
     /** Sent by Superagent itself (a Conductor notice), not typed by the person: shown as a notice. */
     source?: 'superagent'
     /** Written by the Conductor and routed to this agent: shown as its own bubble, never as the person's. */
-    via?: 'conductor'
+    via?: 'conductor' | 'agent'
     /** Answers a question the agent asked (a choice, a card): never folded into a burst. */
     standalone?: boolean
     /**
@@ -1467,10 +1709,18 @@ export function sendToAgent(
      * recording a second user bubble or re-triggering user-spoke listeners.
      */
     silent?: boolean
+    /** Announced already (it waited for the next run, holdForNextRun): deliver it, show it once. */
+    announced?: boolean
+    /** Its quick reply is on screen: the note that says so, for the agent (shared/quick-reply.ts). */
+    quick?: string
+    /** That reply said it is taken up next: a restart must not lose it (promisedOf). */
+    promised?: boolean
   } = { from: 'desktop' }
 ): boolean {
-  const session = sessions.get(id)
-  if (!session || !session.backend.writable) return false
+  const live = sessions.get(id)
+  const cut = cutRuns.get(id)?.session ?? (live?.handing ? live : undefined)
+  const session = live ?? cut
+  if (!session || (!cut && !session.backend.writable)) return false
   // The person wrote something new to a chat waiting on a sign-in: that is what goes next, not
   // the message that was refused (a success would otherwise send both).
   if (session.chatId && origin.source !== 'superagent' && !origin.silent && authWaitOf(session.chatId))
@@ -1484,6 +1734,10 @@ export function sendToAgent(
     const ws = getChat(session.chatId)?.workspaceId
     if (ws && isProjectArchived(ws)) archiveProject(ws, false)
   }
+  if (cut) return holdForNextRun(cut, text, images, origin)
+  // What waited for this run was sent before this message: it is read first, or an old request
+  // would land after the correction that replaced it.
+  if (session.chatId && forNextRun.has(session.chatId) && !startingWith.has(session.chatId)) handOver(session)
   const outAcct = limitedAccountOf(session)
   // The person's own message to an account Superagent holds as out, with no other account to
   // move to: send it anyway (2026-12-18, "the app should be able to use the model when in using
@@ -1533,8 +1787,11 @@ export function sendToAgent(
     ? 'write-now'
     : decideFold({
         // A choice answer, a silent resend, a Conductor notice and a bare /compact each stand alone.
+        // What waited out an interrupt (announced) goes in as one message, whatever it is: see passOn.
         standalone:
-          !!origin.standalone || !!origin.silent || (origin.source === 'superagent' && !foldNotice) || isBareCompact(text),
+          isBareCompact(text) ||
+          (!origin.announced &&
+            (!!origin.standalone || !!origin.silent || (origin.source === 'superagent' && !foldNotice))),
         turnRunning,
         held: !!held,
         heldForMs: held ? Date.now() - held.firstAt : 0,
@@ -1550,44 +1807,18 @@ export function sendToAgent(
           midTurn: prior.midTurn
         }
       : { text, images, midTurn: turnRunning }
+  // The fallback pin ran out: back to the first choice before this message, between turns only.
+  if (!skipWrite && !turnRunning) unpinIfOver(session)
+  if (session.auto && !blocked && !origin.announced) autoBeforeSend(session, text, turnRunning, origin)
+  if (!skipWrite) session.phase.sent(turnRunning)
   if (!skipWrite) session.inTurn = true
-  const origText = text
-  // One id for the durable event, its saved thumbnails, and the live renderer
-  // notification. Previously the live path had no id at all, so an image sent
-  // from the iOS share sheet could not ask main for its thumbnail.
-  const messageId = origin.localId ?? `u-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-  if (origin.silent) {
-    // Re-delivering a prompt that is already in the transcript: mark the turn active
-    // without logging a duplicate user bubble or echoing it back to any device.
-    agentBus.emit('resend', {
-      id,
-      chatId: session.chatId,
-      workspaceId: session.workspaceId
-    })
-  } else {
-    // Announce before writing, so the log has the prompt ahead of any reply.
-    agentBus.emit('user', {
-      id,
-      chatId: session.chatId,
-      workspaceId: session.workspaceId,
-      text,
-      images: images.map((im) => ({ mediaType: im.mediaType, size: im.data.length })),
-      // The bytes ride along to the listener only so it can keep a thumbnail
-      // under the id it is about to mint. They do not go into the log.
-      raw: images,
-      from: origin.from,
-      localId: messageId,
-      replyTo: origin.replyTo,
-      ...(origin.source ? { source: origin.source } : {}),
-      ...(origin.via ? { via: origin.via } : {})
-    })
-    // A prompt from the phone also has to reach the window showing this chat.
-    if (origin.from !== 'desktop' || origin.notifyOwner) {
-      const o = session.owner
-      if (o && !o.isDestroyed())
-        o.send(`agent:user:${id}`, remoteUserMessage(messageId, text, images.length, origin.source, origin.via))
-    }
+  // A message of the person's own: not a notice, a Conductor's order, a silent retry or a /compact.
+  if (personTyped && !isBareCompact(text)) {
+    origin = { ...origin, localId: origin.localId ?? newMessageId() }
+    session.owed.asked(turnRunning, origin.localId!, images.length > 0 || namesFiles(text))
   }
+  const origText = text
+  announceSend(session, text, images, origin)
   // The account this session runs on is out (a "continue" typed after the limit, a
   // nudge, a message from the phone): move first and send it there, rather than
   // asking the same account again and getting the same limit line back.
@@ -1669,6 +1900,11 @@ export function sendToAgent(
   if (action !== 'write-now') text = stripInterjection(text)
   const bareCompact = isBareCompact(text)
   if (origin.replyTo && !bareCompact) text = replyPrefix(origin.replyTo) + text
+  // The window notes this itself; a message from the phone went in bare and was worked past. One whose
+  // quick reply is on screen already (`quick`) carries that instead.
+  if (origin.quick && action === 'write-now' && turnRunning && !bareCompact) text = withQuickNote(text, origin.quick)
+  else if (action === 'write-now' && turnRunning && origin.from !== 'desktop' && origin.source !== 'superagent' && (!origin.standalone || origin.replyTo) && !origin.silent && !bareCompact && origText.trim())
+    text = interjectionNote(session.provider) + text
   if (!bareCompact) text = takeRecap(session.chatId) + text
   // A message joining a held burst rides on the first one's state block.
   if (session.chatId && !bareCompact && action !== 'fold') {
@@ -1690,26 +1926,474 @@ export function sendToAgent(
       text = `${text}${text ? '\n\n' : ''}${imageNote(paths, !!origin.glance)}`
     }
   }
+  // The window's own retry is not a message of anybody's, and a command is never sent again.
+  const sent: NextSend | null =
+    bareCompact || (origin.silent && origin.from === 'desktop') ? null : { text: origText, images, origin }
   if (action === 'write-now') {
     flushHeld(id)
-    return session.backend.send(text, images, paths)
+    const took = writeTo(session, { text, images, paths, sent }, turnRunning)
+    if (took && sent) session.unanswered.add(sent, { opens: !turnRunning && !held })
+    if (took && sent && personTyped) startQuick(session, sent, turnRunning)
+    return took
   }
   if (action === 'flush-then-hold') flushHeld(id)
-  const part: FoldPart = { text, images, paths }
+  holdPart(session, { text, images, paths }, foldNotice, sent)
+  if (sent && personTyped) startQuick(session, sent, turnRunning)
+  return true
+}
+
+/** A message in the running turn, kept so it can be taken back while the agent has not read it. */
+interface MidSend {
+  uuid: string
+  text: string
+  images: AgentImage[]
+  paths: string[]
+  sent: NextSend | null
+}
+
+/** Write to the agent. Mid-turn the message can be taken back until it is read. */
+function writeTo(session: AgentSession, m: Omit<MidSend, 'uuid'>, midTurn: boolean): boolean {
+  const uuid = randomUUID()
+  if (!session.backend.send(m.text, m.images, m.paths, uuid)) return false
+  if (!midTurn) session.mid = []
+  else session.mid = [...session.mid, { ...m, uuid }].slice(-20)
+  return true
+}
+
+/** The end of a Conductor's saved conversation, and its agents now, handed in by index.ts. */
+let quickContext: { saved: (chatId: string) => string; live: (chatId: string) => string } | null = null
+export function setQuickContext(probe: typeof quickContext): void {
+  quickContext = probe
+}
+
+const isShell = (name: string | undefined): boolean => name === 'Bash'
+/**
+ * What the person writes to a Conductor is answered beside its turn (shared/quick-reply.ts), whoever sent it:
+ * the window or the phone, with a window open or none. The message itself goes in as always.
+ *
+ * Only by a Claude that runs on this Mac: a conversation with Codex, Antigravity, Apple's model or a remote
+ * machine is never given to anybody else, and nobody else speaks for it.
+ */
+function startQuick(session: AgentSession, sent: NextSend, midTurn: boolean): void {
+  const { id, chatId } = session
+  const { origin } = sent
+  if (!session.localClaude) return
+  // A press on a choice is no question, and a loop's round is not the person.
+  if (!chatId || !quickContext || origin.announced || origin.standalone || origin.notifyOwner || !sent.text.trim()) return
+  if (!isMainChat(chatId)) return
+  const at = Date.now()
+  const { stepsEnded } = session
+  const { answers } = session.owed
+  const mine = origin.localId ?? ''
+  /** The turn has read it: then the next words of the turn are its answer. */
+  let read = !midTurn
+  // Cut, stopped, or carried to another turn: whoever did that passes the message on.
+  const same = (): boolean => sessions.get(id) === session && !cutRuns.has(id) && session.stepsEnded === stepsEnded
+  if (midTurn) moveForPhone(session, at)
+  // What it shows is not seen on the side.
+  if (sent.images.length || namesFiles(sent.text)) return
+  const text = (origin.replyTo ? replyPrefix(origin.replyTo) : '') + stripInterjection(sent.text)
+  const newer = (): boolean => (session.quickWaiting ?? 1) > 1
+  const run = async (): Promise<void> => {
+    // A message that starts a turn is answered by the turn: a quick reply helps only when that makes room first,
+    // at its start or some steps in.
+    while (!midTurn && session.phase.phase !== 'compacting') {
+      if (!same() || !session.owed.open(mine) || newer() || !session.inTurn) return
+      await new Promise((r) => setTimeout(r, 200))
+    }
+    if (!same() || !session.owed.open(mine)) return
+    // "What is wrong here?" after a picture nobody has looked at yet: the side would be guessing.
+    if (session.owed.unseenBefore(mine, session.phase.phase === 'compacting')) return
+    session.quickSince = Date.now()
+    try {
+      const end = await quickReply({
+        message: text,
+        opens: !midTurn,
+        working: () => !midTurn && session.phase.callsFrom >= at,
+        live: () => [runsNow(session), quickContext!.live(chatId)].filter(Boolean).join('\n'),
+        saved: () => quickContext!.saved(chatId),
+        side: (q) => session.backend.sideQuestion?.(q, session.quicks.slice(-5)) ?? Promise.resolve(null),
+        oneShot: (p) => askLeanClaude(p, session.provider === 'claude' && session.accountId ? accountEnv(session.accountId) : {}),
+        state: () => ({ compacting: session.phase.phase === 'compacting', step: !!session.calls.running() }),
+        settled: () => !same() || !session.owed.open(mine) || (read && session.owed.answers > answers),
+        newer,
+        resend: async (note, shown) => {
+          const took = await resendWith(session, sent, note, shown)
+          read = !took
+          return took
+        },
+        tell: (note) => void writeTo(session, { text: note, images: [], paths: [], sent: null }, true),
+        show: (q, words) => showQuick(session, sent, q, words)
+      })
+      agentLog('quick-reply', id, `chat=${chatId} end=${end} ms=${Date.now() - at}`)
+    } finally {
+      session.quickSince = undefined
+    }
+  }
+  session.quickWaiting = (session.quickWaiting ?? 0) + 1
+  session.quickLine = (session.quickLine ?? Promise.resolve())
+    .then(run)
+    .catch(console.error)
+    .finally(() => (session.quickWaiting = (session.quickWaiting ?? 1) - 1))
+}
+
+/** The running step, in words for the side question. */
+function runsNow(session: AgentSession): string {
+  if (session.phase.phase === 'compacting') return 'The Conductor makes room in its full conversation (one to three minutes), then goes on.'
+  const at = session.calls.running()
+  return at ? `A step runs since ${Math.round((Date.now() - at.since) / 1000)} s, no result yet: ${at.what.slice(0, 300)}` : ''
+}
+
+/**
+ * Take the unread message back and send it again with what was already said, so it is never answered twice.
+ * What was sent after it is taken back first and follows it: nothing changes places. False: it was read.
+ */
+async function resendWith(session: AgentSession, sent: NextSend, note: string, shown: () => void): Promise<boolean> {
+  const { id } = session
+  const from = session.mid.findIndex((m) => m.sent === sent)
+  if (from < 0 || !session.backend.takeBack) return false
+  const ended = session.stepsEnded
+  const back: MidSend[] = []
+  // The newest first: if the agent starts to read in between, it has the older ones already.
+  for (const m of session.mid.slice(from).reverse()) {
+    if (!(await session.backend.takeBack(m.uuid).catch(() => false))) break
+    back.unshift(m)
+  }
+  const got = back[0]?.sent === sent
+  while (session.handing) await new Promise((r) => setTimeout(r, 50))
+  // Cut or ended meanwhile: whoever did that carries everything unread to the next run. Stopped: nobody does.
+  if (cutRuns.has(id) || session.killed || session.stepsEnded !== ended) return false
+  session.mid = session.mid.filter((m) => !back.includes(m))
+  if (got) shown()
+  const lost: NextSend[] = []
+  for (const m of back) {
+    // The turn may have ended while it was taken back: then this begins the next one.
+    const as = session.inTurn ? note : quickPassedOn(note)
+    const text = got && m.sent === sent ? withQuickNote(m.text, as) : m.text
+    if (!lost.length && sessions.get(id) === session && writeTo(session, { ...m, text }, true)) {
+      if (!session.inTurn) session.phase.sent(false)
+      session.inTurn = true
+    } else if (m.sent) lost.push(m.sent)
+  }
+  // The process died with nothing of these in it: they go to the next run, in order.
+  if (lost.length && session.chatId) {
+    for (const item of lost) session.unanswered.drop(item)
+    forNextRun.set(session.chatId, [...lost.map(forTakeover), ...(forNextRun.get(session.chatId) ?? [])])
+    passOn(session.chatId, WINDOW_RESTART_MS)
+  }
+  return got
+}
+
+/** The quick reply, as the Conductor's own words: in the window, the log and on the phone. */
+function showQuick(session: AgentSession, sent: NextSend, q: Quick, words: string): void {
+  // That message only: an order sent before it still waits, and still gets its own words.
+  if (q.kind === 'answer') session.owed.paid(sent.origin.localId ?? '')
+  else {
+    sent.origin.promised = true
+    noteActivity()
+  }
+  session.quicks.push({ question: sent.text.slice(0, 2000), response: words })
+  // A run that takes over is told the same.
+  sent.origin.quick = quickNote(q, words)
+  const event = {
+    type: 'assistant',
+    superagent_quick: q.kind,
+    superagent_quick_for: sent.origin.localId,
+    message: { id: `quick-${randomUUID()}`, role: 'assistant', content: [{ type: 'text', text: words }] }
+  }
+  agentBus.emit('event', { id: session.id, chatId: session.chatId, workspaceId: session.workspaceId, owned: !!session.owner, event })
+  const o = session.owner
+  if (o && !o.isDestroyed()) o.send(`agent:event:${session.id}`, event)
+}
+
+/** What a chat was told is taken up next and its agent has not begun: a restart hands it on (shared/restart-resume.ts). */
+export function promisedOf(chatId: string): string[] {
+  const s = sessionOfChat(chatId)
+  return [...(s?.unanswered.open().map((o) => o.item) ?? []), ...(forNextRun.get(chatId) ?? [])]
+    .filter((m) => m.origin.promised)
+    .map((m) => stripInterjection(m.text))
+}
+
+/** With no window on the chat nobody asks its step to give way (EasyChat StepWaiting): nine minutes on one test run. */
+function moveForPhone(session: AgentSession, at: number): void {
+  const { id } = session
+  setTimeout(() => {
+    const step = session.calls.running()
+    if (sessions.get(id) !== session || session.owner || !step || !isShell(step.name) || !session.unanswered.open().length) return
+    if (session.calls.list().length && Date.now() - at >= MAIN_MOVE_MS) void backgroundStep(id, step.id, 'early-move')
+  }, MAIN_MOVE_MS)
+}
+
+/** What the chat's agent does now, or null: it has no run. */
+export function phaseOf(chatId: string): PhaseInfo | null {
+  const s = sessionOfChat(chatId)
+  // One that is being replaced says nothing about the next.
+  if (!s || cutRuns.has(s.id)) return null
+  const p = pressureNow()
+  return {
+    phase: s.phase.phase,
+    since: s.phase.since,
+    requestAt: s.phase.requestAt,
+    calls: s.calls.list().slice(0, 20),
+    callsFrom: s.phase.callsFrom,
+    turnAt: s.phase.turnAt,
+    ...(s.phase.tellsRead ? {} : { readUnknown: true }),
+    inTurn: !!s.inTurn,
+    ...(s.phase.retry ? { retry: s.phase.retry } : {}),
+    ...(s.quickSince !== undefined ? { quickSince: s.quickSince } : {}),
+    ...(p === 'ok' ? {} : { pressure: p === 'overloaded' ? 'busy' : 'memory' })
+  }
+}
+
+/** Hold a message for the burst to finish (fold-sends.ts), joining what is held already. */
+function holdPart(session: AgentSession, part: FoldPart, notice: boolean, sent: NextSend | null): void {
+  const { id } = session
+  if (sent) session.unanswered.add({ ...sent, part }, { held: true })
   const cur = heldSends.get(id)
   if (cur) {
     cur.parts.push(part)
-    cur.notices = cur.notices && foldNotice
+    cur.notices = cur.notices && notice
     clearTimeout(cur.timer)
     cur.timer = setTimeout(() => flushHeld(id), windowsFor(cur.notices).windowMs)
   } else {
     heldSends.set(id, {
       parts: [part],
-      notices: foldNotice,
+      notices: notice,
       firstAt: Date.now(),
-      timer: setTimeout(() => flushHeld(id), windowsFor(foldNotice).windowMs)
+      timer: setTimeout(() => flushHeld(id), windowsFor(notice).windowMs)
     })
   }
+}
+
+const newMessageId = (): string => `u-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+
+type SendOrigin = NonNullable<Parameters<typeof sendToAgent>[3]>
+
+/** Tell the log and the window about a message, and mark the turn running. */
+function announceSend(session: AgentSession, text: string, images: AgentImage[], origin: SendOrigin): void {
+  const id = session.id
+  if (origin.silent || origin.announced) {
+    // Re-delivering a prompt that is already in the transcript: mark the turn active
+    // without logging a duplicate user bubble or echoing it back to any device.
+    agentBus.emit('resend', { id, chatId: session.chatId, workspaceId: session.workspaceId })
+    return
+  }
+  // One id for the durable event, its saved thumbnails, and the live renderer
+  // notification. Previously the live path had no id at all, so an image sent
+  // from the iOS share sheet could not ask main for its thumbnail.
+  const messageId = origin.localId ?? newMessageId()
+  // Announce before writing, so the log has the prompt ahead of any reply.
+  agentBus.emit('user', {
+    id,
+    chatId: session.chatId,
+    workspaceId: session.workspaceId,
+    text,
+    images: images.map((im) => ({ mediaType: im.mediaType, size: im.data.length })),
+    // The bytes ride along to the listener only so it can keep a thumbnail
+    // under the id it is about to mint. They do not go into the log.
+    raw: images,
+    from: origin.from,
+    localId: messageId,
+    replyTo: origin.replyTo,
+    ...(origin.source ? { source: origin.source } : {}),
+    ...(origin.via ? { via: origin.via } : {})
+  })
+  // A prompt from the phone also has to reach the window showing this chat.
+  if (origin.from !== 'desktop' || origin.notifyOwner) {
+    const o = session.owner
+    if (o && !o.isDestroyed())
+      o.send(`agent:user:${id}`, remoteUserMessage(messageId, text, images.length, origin.source, origin.via))
+  }
+}
+
+/**
+ * Runs a hard interrupt is ending, or ended moments ago (CUT_KEEP_MS: a send on its way to the old
+ * id still counts). Nothing may reach them: a message sent to a dying run was taken for a lost
+ * provider, which started a second process beside the chat's new one (2026-12-22).
+ */
+interface CutRun {
+  session: AgentSession
+  done?: Promise<boolean>
+  over: boolean
+  /** Stopped while a message was taking over: that message is taken back (the window asks). */
+  stopped?: boolean
+}
+const cutRuns = new Map<string, CutRun>()
+const CUT_KEEP_MS = 10_000
+/** How long a window gets to start its chat again before main delivers what waits by itself. */
+const WINDOW_RESTART_MS = 3000
+
+/** Per chat: what was sent while its run was being interrupted, for the next run, once. */
+interface NextSend {
+  text: string
+  images: AgentImage[]
+  origin: SendOrigin
+  /** Already dressed for the agent (a fold cut off before it was written): goes in as it is. */
+  part?: FoldPart
+  /** Superagent's word about the step that was cut (cutStepNote), not the person's. */
+  note?: boolean
+  /** How often a run refused it. */
+  refused?: number
+}
+const forNextRun = new Map<string, NextSend[]>()
+
+const isNudgeSend = (s: { text: string; origin: SendOrigin }): boolean =>
+  s.origin.source === 'superagent' && isNudge(s.text)
+
+function holdForNextRun(
+  session: AgentSession,
+  text: string,
+  images: AgentImage[],
+  origin: SendOrigin
+): boolean {
+  const chatId = session.chatId
+  // The window's own retry of the turn that was just cut: there is nothing to retry.
+  // Nor does a run that is being interrupted need a nudge to go on.
+  if (!chatId || (origin.silent && origin.from === 'desktop') || isNudgeSend({ text, origin })) return false
+  announceSend(session, text, images, origin)
+  agentLog('held-for-next', session.id, `chat=${chatId}`)
+  forNextRun.set(chatId, [...(forNextRun.get(chatId) ?? []), { text, images, origin }])
+  if (cutRuns.get(session.id)?.over) passOn(chatId, sessionOfChat(chatId) ? 0 : WINDOW_RESTART_MS)
+  return true
+}
+
+/**
+ * Said in front of a message the cut run had been given: the conversation holds it, unanswered. It
+ * must not order it done: "Answer it too" made Claude do the very work the person had just replaced.
+ */
+const STILL_OPEN = '[Sent before you were interrupted, not answered yet. A later message may replace it.]\n\n'
+
+/** As the next run is given it: with what a quick reply already said, so it is not answered a second time. */
+function forTakeover(item: NextSend): NextSend {
+  if (item.origin.source === 'superagent') return item
+  const { quick, ...origin } = item.origin
+  const text = stripInterjection(item.text)
+  if (text.startsWith(STILL_OPEN) || text.startsWith(PASSED_ON)) return { ...item, part: undefined, text }
+  return { ...item, origin, part: undefined, text: (quick ? quickPassedOn(quick) : STILL_OPEN) + text }
+}
+
+/** What an interrupted run leaves for the next one, ahead of anything sent since. */
+function leaveForNextRun(
+  session: AgentSession,
+  takingOver: boolean,
+  cutStep?: string | CutCall[],
+  open = session.unanswered.take()
+): void {
+  const { chatId } = session
+  if (!chatId) return
+  const left = open
+    // A plain Stop takes the person's words back; Superagent's own notices always go on.
+    .filter(({ item, held }) => takingOver || (held && item.origin.source === 'superagent'))
+    .filter(({ item }) => !isNudgeSend(item))
+    .map(({ item, held }) => {
+      if ((held && !item.origin.quick) || item.note || item.origin.source === 'superagent') return item
+      return forTakeover(item)
+    })
+  // Not as a notice of Superagent's: those go in alone, and this is one message with the person's words.
+  if (takingOver && cutStep)
+    left.unshift({ text: cutStepNote(cutStep), images: [], origin: { from: 'desktop' }, note: true })
+  // The run had these before anything that still waits was sent.
+  if (left.length) forNextRun.set(chatId, [...left, ...(forNextRun.get(chatId) ?? [])])
+}
+
+/** Stopped: what the person sent for the next run is taken back. True when something was. */
+export function takeBackSends(chatId: string): boolean {
+  const waiting = forNextRun.get(chatId) ?? []
+  const keep = waiting.filter((w) => w.origin.source === 'superagent')
+  if (keep.length) forNextRun.set(chatId, keep)
+  else forNextRun.delete(chatId)
+  return keep.length < waiting.length
+}
+
+/** Refused this often, the chat says so and the message waits for the next run, however it starts. */
+const REFUSED_MAX = 3
+
+/** These did not get in: they stay, first in line, and are tried again a few times. */
+function keepForNextRun(chatId: string, items: NextSend[]): void {
+  // The chat was deleted: nobody to deliver to, nobody to tell.
+  if (!getChat(chatId)) {
+    forNextRun.delete(chatId)
+    return
+  }
+  const refused = (items[0].refused ?? 0) + 1
+  forNextRun.set(chatId, [{ ...items[0], refused }, ...items.slice(1), ...(forNextRun.get(chatId) ?? [])])
+  if (refused < REFUSED_MAX) return passOn(chatId, WINDOW_RESTART_MS * refused)
+  if (refused > REFUSED_MAX) return
+  const text = 'Your message has not reached the agent yet. It goes in when the agent runs again; if you quit Superagent before that, send it again.'
+  agentBus.emit('carry-on', { chatId, text })
+  agentBus.emit('held', { chatId })
+  broadcastToWindows('chat:notice', { chatId, text })
+}
+
+/** Hand what waits to the chat's live run after `wait` ms; with none by then, start one. */
+function passOn(chatId: string, wait: number): void {
+  if (!forNextRun.has(chatId)) return
+  setTimeout(() => {
+    const waiting = forNextRun.get(chatId)
+    if (!waiting?.length) return
+    // Being interrupted again: the end of that one passes it on.
+    for (const c of cutRuns.values()) if (!c.over && c.session.chatId === chatId) return
+    const next = sessionOfChat(chatId)
+    // endStep hands it over itself, once the turn has ended.
+    if (next?.handing) return
+    if (next) {
+      handOver(next)
+      return
+    }
+    if (!resendWithoutWindow) return
+    // All of it is one message: with the older one alone, the agent did what the correction behind it
+    // had just replaced (2026-12-23, 5 of 5). Only a bare /compact goes in by itself.
+    const alone = waiting.findIndex((w) => isBareCompact(w.text))
+    const first = waiting.slice(0, alone < 0 ? undefined : Math.max(alone, 1))
+    const rest = waiting.slice(first.length)
+    if (rest.length) forNextRun.set(chatId, rest)
+    else forNextRun.delete(chatId)
+    const said = first
+      .map((w) => w.part?.text ?? (w.origin.replyTo ? replyPrefix(w.origin.replyTo) : '') + w.text)
+      .filter(Boolean)
+      .join('\n\n')
+    const source = first.every((w) => w.origin.source === 'superagent') ? 'superagent' : undefined
+    startingWith.add(chatId)
+    void resendWithoutWindow(chatId, said, first.flatMap((w) => w.images), source, true)
+      .catch(() => false)
+      .then((ok) => {
+        startingWith.delete(chatId)
+        if (ok) return passOn(chatId, 0)
+        agentLog('held-not-sent', chatId.slice(0, 8), `chat=${chatId}`)
+        // A notice of Superagent's is refused on purpose (the agent waits on the person).
+        if (source) passOn(chatId, 0)
+        else keepForNextRun(chatId, first)
+      })
+  }, wait)
+}
+
+/** Chats whose next run is being started with what waited: anything left follows it. */
+const startingWith = new Set<string>()
+
+/** Everything that waits for the chat goes to its run as one message, in the order it was sent. */
+function handOver(next: AgentSession): void {
+  const chatId = next.chatId!
+  const waiting = forNextRun.get(chatId) ?? []
+  forNextRun.delete(chatId)
+  for (const [i, w] of waiting.entries()) {
+    if (deliver(next, w)) continue
+    // It ended in this very moment: the rest waits for the run after it.
+    keepForNextRun(chatId, waiting.slice(i))
+    return
+  }
+}
+
+/** Give a waiting message to the run, without showing it a second time. False: it did not take it. */
+function deliver(next: AgentSession, w: NextSend): boolean {
+  const origin = { ...w.origin, announced: true }
+  if (!w.part) return sendToAgent(next.id, w.text, w.images, origin)
+  if (!next.backend.writable) return false
+  if (next.inTurn && !heldSends.has(next.id)) {
+    if (!writeTo(next, { ...w.part, sent: null }, true)) return false
+    next.unanswered.add({ ...w, part: undefined }, {})
+  } else holdPart(next, w.part, false, w)
+  next.inTurn = true
+  announceSend(next, w.text, w.images, origin)
   return true
 }
 
@@ -1721,6 +2405,15 @@ function isMainChat(chatId: string | undefined): boolean {
   } catch {
     return false
   }
+}
+
+/** Whether each chat's person is owed an answer. It outlives a run: one cut to answer them still owes it. */
+const owedAnswers = new Map<string, OwedAnswer>()
+function owedAnswerOf(chatId: string | undefined): OwedAnswer {
+  const owed = (chatId && owedAnswers.get(chatId)) || new OwedAnswer()
+  if (chatId) owedAnswers.set(chatId, owed)
+  owed.newRun()
+  return owed
 }
 
 /** Messages held for a burst to finish, per session (see fold-sends.ts). */
@@ -1737,7 +2430,41 @@ function flushHeld(id: string): void {
   heldSends.delete(id)
   const merged = mergeParts(h.parts)
   if (h.notices && h.parts.length > 1) merged.text = `${merged.text}\n\n${FOLDED_NOTICES_NOTE}`
-  sessions.get(id)?.backend.send(merged.text, merged.images, merged.paths)
+  const session = sessions.get(id)
+  session?.backend.send(merged.text, merged.images, merged.paths)
+  session?.unanswered.written()
+}
+
+/**
+ * A chat on Auto: judged on its first message when nothing was picked at the start; later messages can
+ * only move it up (stuck work). The switch waits for the turn to end, like every other one.
+ */
+function autoBeforeSend(
+  session: AgentSession,
+  text: string,
+  turnRunning: boolean,
+  origin: { source?: 'superagent'; silent?: boolean }
+): void {
+  const chatId = session.chatId
+  if (!chatId) return
+  try {
+    const later = !!session.lastInit || !!session.opts.resumeSessionId
+    const theirs = !origin.source && !origin.silent
+    const pick = (later && theirs && noteAutoMessage(chatId, text)) || resolveAuto(chatId, text)
+    if (pick && !turnRunning && pick.id !== (session.opts.model ?? ''))
+      setLiveModel(chatId, pick.id || null)
+  } catch {
+    // the pick is a saving, never a reason to lose the message
+  }
+}
+
+/** The fallback pin ran out: back to the first choice before this message, between turns only. */
+function unpinIfOver(session: AgentSession): void {
+  const pin = session.fallbackPin
+  if (!pin || !pinOver(pin, Date.now(), false)) return
+  session.fallbackPin = undefined
+  session.backend.setModel?.(pin.original)
+  agentLog('model-unpin', session.id, `chat=${session.chatId ?? '-'} back to ${pin.original}`)
 }
 
 /** Forget what is held without sending — the session is going away. */
@@ -1753,33 +2480,154 @@ export function interruptAgent(id: string): void {
   sessions.get(id)?.backend.interrupt()
 }
 
+interface CutBy {
+  window?: boolean
+  takingOver?: boolean
+  /** Who or what asked, for agents.log. */
+  why?: CutWhy
+  /** A Conductor's step that ends with it: it is told to take that up again. */
+  step?: string
+}
+
+/** Let the agent read what waits without ending its step: the step goes on in the background. */
+export async function backgroundStep(id: string, toolUseId: string, why: CutWhy): Promise<boolean> {
+  const session = sessions.get(id)
+  if (!session || cutRuns.has(id)) return false
+  flushHeld(id)
+  // Claude runs the calls of one turn one by one: only the first open one runs, and only that can move.
+  const running = session.calls.running()?.id ?? toolUseId
+  const moved = (await session.backend.backgroundStep?.(running).catch(() => false)) ?? false
+  agentLog('background-step', id, `chat=${session.chatId ?? '-'} why=${why} moved=${moved}`)
+  return moved
+}
+
+/** Whether the running step (`tool`) waits for the person's approval (a permission, a key, a send), handed in by index.ts. */
+let approvalOpen: (chatId: string, tool?: string) => boolean = () => false
+export function setApprovalOpenProbe(fn: typeof approvalOpen): void {
+  approvalOpen = fn
+}
+
+/** What a Conductor is told it lost: every call still open, and of an order to an agent whether it ran. */
+function cutCallsOf(session: AgentSession, step: string | undefined): string | CutCall[] | undefined {
+  // The window names a step only for a Conductor.
+  if (!step) return undefined
+  const open = session.calls.list()
+  if (!open.length) return step
+  return open.map((c) => ({ what: c.what, ...(isActingStep(c.name) ? actingCall(session.chatId, c.id) : {}) }))
+}
+
+/** How long the cut turn gets to report its end before what waits goes in anyway. */
+const STEP_END_MS = 2000
+
+/**
+ * A question must never end work that already runs in the background, and that work dies with the
+ * process (2026-12-23). So while there is any, only the step ends and the same process reads what
+ * waits, as one message; a CLI that cannot do that is left alone and the message waits.
+ */
+export async function endStep(
+  id: string,
+  about: { why: CutWhy; step?: string; tool?: string; background?: number }
+): Promise<EndStep> {
+  const session = sessions.get(id)
+  if (cutRuns.has(id) || session?.handing) return 'busy'
+  // Nothing of it runs any more: the window starts the chat again, as it always did.
+  if (!session) return 'end-run'
+  const { chatId } = session
+  // The person is being asked about this very step: it is not stuck, and nobody pressed anything.
+  if (about.why === '30s-rule' && chatId && approvalOpen(chatId, about.tool)) return 'approval'
+  // It is acting on an agent and finishes by itself; cut, Claude would take an order that went out for refused.
+  const at = session.calls.running()
+  // Not while it waits for the person's yes: then nothing has been sent, and a press may end it.
+  const asks = !!chatId && approvalOpen(chatId, at?.name)
+  if (at && !asks && isActingStep(at.name) && Date.now() - at.since < ACT_STEP_MAX_MS) return 'acting'
+  if (!session.background && !about.background) return 'end-run'
+  if (!chatId) return 'waits'
+  flushHeld(id)
+  // Read now: the failed result of the cut turn counts as an answer to them.
+  const open = session.unanswered.open()
+  // Before the step ends: the cut answers every open call.
+  const lost = cutCallsOf(session, about.step)
+  session.handing = true
+  const ended = (await session.backend.endStep?.().catch(() => false)) ?? false
+  agentLog('end-step', id, `chat=${chatId} why=${about.why} ended=${ended}`)
+  // Stopped meanwhile: that decides about everything that waited.
+  if (cutRuns.has(id) || sessions.get(id) !== session) return 'busy'
+  if (ended) {
+    session.unanswered.take()
+    session.stepsEnded = (session.stepsEnded ?? 0) + 1
+    session.mid = []
+    leaveForNextRun(session, true, lost, open)
+    for (const until = Date.now() + STEP_END_MS; session.inTurn && Date.now() < until; )
+      await new Promise((r) => setTimeout(r, 50))
+    if (cutRuns.has(id) || sessions.get(id) !== session) return 'busy'
+  }
+  session.handing = false
+  if (forNextRun.has(chatId)) handOver(session)
+  return ended ? 'ended' : 'waits'
+}
+
 /**
  * Interrupt that works even mid-tool-call, so a mid-turn message is never left
  * waiting on a step that will not finish for another quarter of an hour.
  */
-export async function hardInterruptAgent(id: string): Promise<boolean> {
-  const session = sessions.get(id)
-  if (!session) return true
+export function hardInterruptAgent(
+  id: string,
+  by: CutBy = {}
+): Promise<boolean> {
+  const running = cutRuns.get(id)
+  const session = running?.session ?? sessions.get(id)
+  if (!session) return Promise.resolve(true)
+  if (!by.takingOver && session.chatId) takeBackSends(session.chatId)
+  if (running?.done) {
+    // The cut under way was "stop, and do this instead"; this one is a plain Stop.
+    if (!by.takingOver && !running.stopped && session.chatId) agentBus.emit('stopped-idle', { chatId: session.chatId })
+    running.stopped = !by.takingOver
+    return running.done
+  }
+  const cut: CutRun = { session, over: false }
+  cutRuns.set(id, cut)
+  cut.done = cutRun(session, cut, by)
+  return cut.done
+}
+
+async function cutRun(
+  session: AgentSession,
+  cut: { over: boolean },
+  by: CutBy
+): Promise<boolean> {
+  const { id, chatId } = session
+  leaveForNextRun(session, !!by.takingOver, cutCallsOf(session, by.step))
   dropHeld(id)
   session.killed = true // a deliberate interrupt is not a crash
-  agentLog('interrupt', id, `chat=${session.chatId ?? '-'}`)
-  agentBus.emit('interrupted', { chatId: session.chatId })
-  const ended = await session.backend.hardInterrupt()
-  if (ended) {
-    sessions.delete(id)
-    forgetStuckSamples(id)
-    // The process's own exit was swallowed while `killed` was set, so nothing told the rest of
-    // the app that this session ended: a phone chat could stay "generating", its queued sends
-    // waiting for a stop that never came.
-    agentBus.emit('exit', {
-      id,
-      chatId: session.chatId,
-      workspaceId: session.workspaceId,
-      code: null,
-      deliberate: true
-    })
+  agentLog('interrupt', id, `chat=${chatId ?? '-'} why=${by.why ?? 'unspecified'}`)
+  agentBus.emit('interrupted', { chatId, takingOver: !!by.takingOver })
+  noteStopping(chatId, session.backend.pid)
+  const ended = await session.backend.hardInterrupt().catch(() => true)
+  if (!ended) {
+    session.killed = false
+    cutRuns.delete(id)
+    if (chatId) passOn(chatId, 0)
+    return false
   }
-  return ended
+  sessions.delete(id)
+  forgetStuckSamples(id)
+  forgetKeyProcess(id)
+  cut.over = true
+  setTimeout(() => cutRuns.delete(id), CUT_KEEP_MS).unref?.()
+  // The process's own exit was swallowed while `killed` was set, so nothing told the rest of
+  // the app that this session ended: a phone chat could stay "generating", its queued sends
+  // waiting for a stop that never came.
+  agentBus.emit('exit', { id, chatId, workspaceId: session.workspaceId, code: null, deliberate: true })
+  const o = session.owner && !session.owner.isDestroyed() ? session.owner : null
+  // Stopped from the phone or the dot: the window showing the chat lets it sleep (reason
+  // `stopped`), or its next message would go to a run that is gone.
+  if (o && !by.window) {
+    markDead(id, 0, 'stopped')
+    o.send(`agent:exit:${id}`, 0)
+  }
+  // A window that interrupted starts its chat again by itself; nobody else does.
+  if (chatId) passOn(chatId, o && by.window ? WINDOW_RESTART_MS : 0)
+  return true
 }
 
 /** Sessions stopAgent ended, until their process reports its exit. */
@@ -1797,6 +2645,7 @@ export function stopAgent(id: string, why = 'unspecified', opts: { quiet?: boole
     if (opts.quiet) quietStops.add(id)
     sessions.delete(id)
     forgetStuckSamples(id)
+    noteStopping(session.chatId, session.backend.pid)
     session.backend.kill()
   }
 }
@@ -1821,6 +2670,7 @@ export function releaseAgent(id: string, why = 'unspecified'): void {
 }
 
 export function killAllAgents(): void {
+  forNextRun.clear()
   for (const id of [...sessions.keys()]) stopAgent(id, 'the app is quitting')
 }
 
@@ -1879,7 +2729,7 @@ export function registerAgentIpc(): void {
     if (opts.chatId) {
       const wantProvider = opts.provider ?? safeChatProvider(opts.chatId)
       for (const s of sessions.values()) {
-        if (s.chatId === opts.chatId && !s.owner && s.provider === wantProvider) {
+        if (s.chatId === opts.chatId && !s.owner && !s.killed && s.provider === wantProvider) {
           adoptSession(s, e.sender)
           return s.id
         }
@@ -1906,8 +2756,9 @@ export function registerAgentIpc(): void {
       images?: AgentImage[],
       replyTo?: { role: 'user' | 'assistant'; text: string },
       standalone?: boolean,
-      silent?: boolean
-    ) => sendToAgent(id, text, images ?? [], { from: 'desktop', replyTo, standalone, silent })
+      silent?: boolean,
+      msgId?: string
+    ) => sendToAgent(id, text, images ?? [], { from: 'desktop', replyTo, standalone, silent, ...(msgId ? { localId: msgId } : {}) })
   )
   ipcMain.on('agent:interrupt', (_e, id: string) => interruptAgent(id))
   // A claude.ai connector was just connected from the chat's card: the agent
@@ -1924,5 +2775,28 @@ export function registerAgentIpc(): void {
   ipcMain.on('agent:release', (_e, id: string, why?: string) =>
     releaseAgent(id, `window: ${why ?? 'unspecified'}`)
   )
-  ipcMain.handle('agent:hard-interrupt', (_e, id: string) => hardInterruptAgent(id))
+  ipcMain.handle('agent:phase', (_e, chatId: string) => phaseOf(chatId))
+  ipcMain.handle('agent:background-step', (_e, id: string, toolUseId: string, why: CutWhy) =>
+    backgroundStep(id, toolUseId, why)
+  )
+  ipcMain.handle(
+    'agent:end-step',
+    (_e, id: string, about: { why: CutWhy; step?: string; tool?: string; background?: number }) => endStep(id, about)
+  )
+  ipcMain.handle(
+    'agent:hard-interrupt',
+    async (
+      _e,
+      id: string,
+      takingOver?: boolean,
+      message?: { text: string; images: AgentImage[] },
+      about?: { why?: CutWhy; step?: string }
+    ) => {
+      const ending = hardInterruptAgent(id, { ...about, window: true, takingOver: !!takingOver })
+      // Straight into the one queue for the next run, behind what was sent before it.
+      const took = !!message && sendToAgent(id, message.text, message.images)
+      await ending
+      return { stopped: !!cutRuns.get(id)?.stopped, took }
+    }
+  )
 }

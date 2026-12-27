@@ -55,6 +55,18 @@ describe('toModelOptions', () => {
     ])
   })
 
+  it('puts the version back in the name when the CLI only says it in the description (2.1.355)', () => {
+    expect(
+      toModelOptions([
+        { value: 'default', displayName: 'Default (recommended)', description: 'Opus 5.6 · For complex work' },
+        { value: 'sonnet', displayName: 'Sonnet', description: 'Sonnet 5.6 · Most efficient for simpler tasks' }
+      ])
+    ).toEqual([
+      { id: '', label: 'Default', hint: 'Opus 5.6 · For complex work' },
+      { id: 'sonnet', label: 'Sonnet 5.6', hint: 'Most efficient for simpler tasks' }
+    ])
+  })
+
   it('returns nothing for a malformed reply', () => {
     expect(toModelOptions(undefined)).toEqual([])
   })

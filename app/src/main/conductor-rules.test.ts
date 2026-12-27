@@ -10,7 +10,8 @@ import type { ConductorRule } from '../shared/conductor-rules'
 const h = vi.hoisted(() => ({
   db: null as unknown,
   probe: null as null | ((chatId?: string) => string),
-  broadcasts: [] as { channel: string; payload: unknown }[]
+  broadcasts: [] as { channel: string; payload: unknown }[],
+  kv: {} as Record<string, string>
 }))
 vi.mock('electron', () => ({ ipcMain: { handle: () => undefined } }))
 vi.mock('./session-git', () => ({
@@ -29,6 +30,10 @@ vi.mock('./prompts', () => ({
 }))
 vi.mock('./store', () => ({
   getDb: () => h.db,
+  kvGet: (k: string) => h.kv[k] ?? null,
+  kvSet: (k: string, v: string) => {
+    h.kv[k] = v
+  },
   getChat: () => ({ cwd: '/tmp/wt', title: 'x' }),
   getWorkspace: (id: string) =>
     id === 'w1'
@@ -296,5 +301,79 @@ describe('Settings and the phone', () => {
     expect(tools.conductorRuleAction({ action: 'remove', id: r.rule!.id }).ok).toBe(true)
     expect(tools.conductorRuleAction({ action: 'restore', id: r.rule!.id }).ok).toBe(true)
     expect(tools.conductorRulesFor('w1').map((x) => x.text)).toEqual(['Hi'])
+  })
+})
+
+describe('conductor_answer_ask with "answer obvious questions" off (the default, 2026-12-21)', () => {
+  it('offers only relay, never mentions answering for the person, and refuses self mode', async () => {
+    const defs = new Map<string, { description: string; inputSchema: Record<string, { safeParse: (v: unknown) => { success: boolean } }> }>()
+    const fns = new Map<string, ToolFn>()
+    const server = {
+      registerTool: (name: string, def: never, fn: ToolFn) => {
+        defs.set(name, def)
+        fns.set(name, fn)
+      },
+      tool: () => undefined
+    }
+    tools.registerConductorTools(server as never, { chatId: 'main' })
+    const def = defs.get('conductor_answer_ask')!
+    expect(def.inputSchema.mode.safeParse('relay').success).toBe(true)
+    expect(def.inputSchema.mode.safeParse('self').success).toBe(false)
+    expect(def.description).not.toMatch(/mode "self"|obvious/)
+    const out = await text(fns.get('conductor_answer_ask'), {
+      ticket: 101,
+      mode: 'self',
+      basis: { kind: 'obvious', ref: 'Leave it', reason: 'nothing to gain' }
+    })
+    expect(out).toMatch(/^Not answered: the person has not let the Conductor answer questions for them/)
+    // Main's own system prompt says nothing about answering for the person.
+    const prompt = h.probe!('main')
+    expect(prompt).not.toMatch(/mode "self"|basis kind "obvious"|answer an obvious/)
+    expect(prompt).toContain("Every open question an agent asks (an ask block) is the person's to answer")
+  })
+})
+
+describe('Answers is per Conductor', () => {
+  it("one project's Obvious does not reach another's Conductor; the old global key is not read", async () => {
+    const { selfAnswerOn, setSelfAnswer } = await import('./self-answer-setting')
+    h.kv['conductor.selfAnswer'] = '1'
+    expect(selfAnswerOn('w1')).toBe(false)
+    setSelfAnswer('w2', true)
+    expect(selfAnswerOn('w2')).toBe(true)
+    expect(selfAnswerOn('w1')).toBe(false)
+    // Main of w1 (the fixture's Conductor) still gets relay only and the no-deciding prompt.
+    const defs = new Map<string, { inputSchema: Record<string, { safeParse: (v: unknown) => { success: boolean } }> }>()
+    tools.registerConductorTools(
+      { registerTool: (n: string, d: never) => defs.set(n, d), tool: () => undefined } as never,
+      { chatId: 'main' }
+    )
+    expect(defs.get('conductor_answer_ask')!.inputSchema.mode.safeParse('self').success).toBe(false)
+    expect(h.probe!('main')).not.toMatch(/mode "self"/)
+    // Its own switch on: the tool offers self mode and the prompt carries the obvious-ask rules.
+    setSelfAnswer('w1', true)
+    const on = new Map<string, { inputSchema: Record<string, { safeParse: (v: unknown) => { success: boolean } }> }>()
+    tools.registerConductorTools(
+      { registerTool: (n: string, d: never) => on.set(n, d), tool: () => undefined } as never,
+      { chatId: 'main' }
+    )
+    expect(on.get('conductor_answer_ask')!.inputSchema.mode.safeParse('self').success).toBe(true)
+    expect(h.probe!('main')).toMatch(/basis kind "obvious"/)
+    h.kv = {}
+  })
+})
+
+describe('Answers from the phone (conductor.selfAnswer, level 14)', () => {
+  it('reads and sets the same per-Conductor value, tells every window, refuses a project without one', () => {
+    h.kv = {}
+    expect(tools.setConductorSelfAnswer('w1')).toBe(false)
+    expect(tools.setConductorSelfAnswer('w1', true)).toBe(true)
+    expect(h.kv['conductor.selfAnswer:w1']).toBe('1')
+    expect(h.broadcasts.some((b) => b.channel === 'conductor:changed')).toBe(true)
+    expect(tools.conductorStateFor('w1')?.selfAnswer).toBe(true)
+    expect(tools.setConductorSelfAnswer('w1', false)).toBe(false)
+    expect(tools.conductorStateFor('w1')?.selfAnswer).toBe(false)
+    expect(tools.setConductorSelfAnswer('nope', true)).toBeNull()
+    expect(h.kv['conductor.selfAnswer:nope']).toBeUndefined()
+    h.kv = {}
   })
 })

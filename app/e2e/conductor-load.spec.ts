@@ -157,9 +157,9 @@ test('conductor: a spawn on a busy Mac is queued, and starts once the load drops
     await expect(page.getByTestId('conductor-main-here')).toBeVisible({ timeout: 10_000 })
     // One status in the agents header; the numbers and the waiting agent are in its popover.
     const status = page.getByTestId('conductor-mac-busy')
-    // The whole line is its label; on a narrow header it shows a shorter form ("Busy · 1 waiting").
-    await expect(status).toHaveAttribute('aria-label', 'Mac busy · 1 agent waiting')
-    await expect(status).toHaveText(/^(Mac busy · 1 agent waiting|Busy · 1 waiting|Busy)$/, {
+    // The whole line is its label; on a narrow header it shows a shorter form ("Busy · 1 queued").
+    await expect(status).toHaveAttribute('aria-label', 'Mac busy · 1 queued')
+    await expect(status).toHaveText(/^(Mac busy · 1 queued|Busy · 1 queued|Busy)$/, {
       useInnerText: true
     })
     await status.click()
@@ -351,7 +351,7 @@ test('conductor: on a busy Mac a second heavy job waits for the build slot, and 
     const status = page.locator('.cd-list [data-testid="conductor-mac-busy"]')
     await expect(status).toHaveAttribute(
       'aria-label',
-      'Mac busy · 1 agent waiting · 1/1 build slots',
+      'Mac busy · 1 build waiting · 1/1 build slots',
       { timeout: 15_000 }
     )
     await expect(page.getByTestId('mac-load')).toHaveCount(0)

@@ -31,9 +31,9 @@ export const MAX_ELEMENTS = 200
 export const TEXT_WINDOW = 12000
 
 const LIB = String.raw`
-if (!window.__cove || window.__cove.v !== 4) window.__cove = (() => {
+if (!window.__cove || window.__cove.v !== 6) window.__cove = (() => {
   const SEL = ${JSON.stringify(INTERACTIVE_SELECTOR)};
-  const state = { v: 4, els: new Map(), files: [] };
+  const state = { v: 6, els: new Map(), files: [] };
   const view = (el) => el.ownerDocument.defaultView || window;
   const isVisible = (el) => {
     const r = el.getBoundingClientRect();
@@ -237,32 +237,127 @@ if (!window.__cove || window.__cove.v !== 4) window.__cove = (() => {
     el.dispatchEvent(new Event('change', { bubbles: true }));
     return { selected: opts.filter((o) => o.selected).map((o) => clean(o.text) || o.value) };
   };
-  // The file input a tool call means: one named by its place in the page's
-  // list of them, or by the element it is, or the only one there is.
-  state.fileInput = (pick) => {
+  const isFile = (el) => el.tagName === 'INPUT' && (el.getAttribute('type') || '').toLowerCase() === 'file';
+  const fileInputs = () => {
     const files = [];
-    walk(document, (el) => {
-      if (el.tagName === 'INPUT' && (el.getAttribute('type') || '').toLowerCase() === 'file') files.push(el);
-    });
-    if (pick.index !== undefined) {
-      const el = state.els.get(pick.index);
-      if (!el || !el.isConnected) return { error: 'not found' };
-      if (el.tagName === 'INPUT' && (el.getAttribute('type') || '').toLowerCase() === 'file') { state.upload = el; return { ok: true, multiple: el.multiple }; }
+    walk(document, (el) => { if (isFile(el)) files.push(el); });
+    return files;
+  };
+  const chose = (el) => { state.upload = el; return { ok: true, multiple: el.multiple }; };
+  const several = (files) => ({ error: 'several', count: files.length,
+    names: files.map((el, n) => n + ': ' + (labelOf(el) || el.name || el.id || el.getAttribute('accept') || 'no name').slice(0, 60)) });
+  // The file input a tool call means: one named by its place in the page's
+  // list of them, or by the element it is (or is the label of), or the only one there is.
+  state.fileInput = (pick) => {
+    const files = fileInputs();
+    if (pick.index !== undefined || pick.text) {
+      const el = state.find(pick);
+      if (!el) return { error: 'not found' };
+      if (isFile(el)) return chose(el);
       // A label or a styled button in front of the real input.
       const inside = el.querySelector && el.querySelector('input[type=file]');
-      const forId = el.tagName === 'LABEL' && el.htmlFor ? el.getRootNode().getElementById(el.htmlFor) : null;
-      const real = inside || forId;
-      if (real) { state.upload = real; return { ok: true, multiple: real.multiple }; }
+      const label = el.closest && el.closest('label');
+      const real = inside || (label && label.control && isFile(label.control) ? label.control : null);
+      if (real) return chose(real);
       return { error: 'not a file input', count: files.length };
     }
     if (pick.input !== undefined) {
       const el = files[pick.input];
       if (!el) return { error: 'no such input', count: files.length };
-      state.upload = el; return { ok: true, multiple: el.multiple };
+      return chose(el);
     }
-    if (files.length === 1) { state.upload = files[0]; return { ok: true, multiple: files[0].multiple }; }
-    return { error: files.length ? 'several' : 'none', count: files.length };
+    if (files.length === 1) return chose(files[0]);
+    return files.length ? several(files) : { error: 'none', count: 0 };
   };
+  // What a pick points at, for the approval card and before the press: a file field, a
+  // button (pressed, never dropped on), or an area.
+  state.aim = (pick) => {
+    let el = null;
+    if (pick.index !== undefined || pick.text) el = state.find(pick);
+    else if (pick.x !== undefined && pick.y !== undefined) {
+      let x = pick.x / (devicePixelRatio || 1), y = pick.y / (devicePixelRatio || 1);
+      for (let root = document; root; ) {
+        const hit = root.elementFromPoint(x, y);
+        if (!hit || hit === el) break;
+        el = hit;
+        root = el.shadowRoot;
+        if (!root && el.tagName === 'IFRAME') {
+          try { root = el.contentDocument; } catch (e) { root = null; }
+          const r = el.getBoundingClientRect();
+          if (root) { x -= r.x + el.clientLeft; y -= r.y + el.clientTop; }
+        }
+      }
+    } else if (pick.input !== undefined) el = fileInputs()[pick.input] || null;
+    if (!el) return null;
+    const c = (el.closest && el.closest(SEL)) || el;
+    const kind = isFile(c) ? 'field' : /^(BUTTON|A|INPUT|SUMMARY)$/.test(c.tagName) ? 'button' : 'area';
+    const name = labelOf(c) || clean(c.innerText || (kind === 'field' ? c.name || c.id : c.value) || c.textContent || '');
+    return { kind, name: String(name).slice(0, 200) };
+  };
+  // Before a press: which file inputs are there already. After it: the one it brought.
+  state.markFiles = () => { state.known = new WeakSet(fileInputs()); return true; };
+  state.newFile = () => {
+    if (!state.known) return { error: 'none' };
+    const files = fileInputs(), fresh = files.filter((el) => !state.known.has(el));
+    if (!fresh.length) return { error: 'none' };
+    return fresh.length === 1 ? chose(fresh[0]) : several(files);
+  };
+  // This window and those of the frames on its origin.
+  const windows = () => {
+    const all = [window];
+    walk(document, (el) => {
+      if (el.tagName !== 'IFRAME' && el.tagName !== 'FRAME') return;
+      try { if (el.contentDocument) all.push(el.contentWindow); } catch (e) {}
+    });
+    return all;
+  };
+  // showOpenFilePicker has no input for a tool to put files in. While an agent is
+  // pressing things it goes through one, which is then held like any other.
+  state.pickers = (on) => {
+    for (const w of windows()) {
+      if (!on) {
+        if (w.__covePicker) { w.showOpenFilePicker = w.__covePicker; delete w.__covePicker; }
+        continue;
+      }
+      if (w.__covePicker || typeof w.showOpenFilePicker !== 'function') continue;
+      const real = w.__covePicker = w.showOpenFilePicker;
+      w.showOpenFilePicker = function (opts) {
+        if (!w.__covePicker || !w.navigator.userActivation.isActive) return real.call(w, opts);
+        return new w.Promise((resolve, reject) => {
+          const i = w.document.createElement('input');
+          i.type = 'file';
+          i.multiple = !!(opts && opts.multiple);
+          i.addEventListener('change', () => resolve([...i.files].map((file) => {
+            const h = Object.create(w.FileSystemFileHandle.prototype);
+            const own = { kind: 'file', name: file.name, getFile: async () => file,
+              isSameEntry: async (o) => o === h, queryPermission: async () => 'granted', requestPermission: async () => 'granted',
+              createWritable: async () => { throw new w.DOMException('Read only', 'NotAllowedError'); } };
+            for (const k in own) Object.defineProperty(h, k, { value: own[k] });
+            return h;
+          })));
+          i.addEventListener('cancel', () => reject(new w.DOMException('The user aborted a request.', 'AbortError')));
+          i.click();
+        });
+      };
+    }
+    return true;
+  };
+  // While files are dragged over the page: did it take them? And a drop nobody
+  // takes must not make the browser open the file in place of the page.
+  state.dropWatch = (on) => {
+    if (state.dropOff) state.dropOff();
+    state.dropOff = null; state.dragged = null; state.dropped = false;
+    if (!on) return true;
+    const see = (e) => { state.dragged = e; };
+    const guard = (e) => e.preventDefault();
+    const got = (e) => { if (e.isTrusted) state.dropped = true; };
+    const all = windows();
+    for (const w of all) { w.addEventListener('dragover', see, true); w.addEventListener('drop', got, true); w.addEventListener('drop', guard); }
+    state.dropOff = () => { for (const w of all) { w.removeEventListener('dragover', see, true); w.removeEventListener('drop', got, true); w.removeEventListener('drop', guard); } };
+    return true;
+  };
+  // dropEffect says nothing here: it reads 'none' as well when the page never set it.
+  state.dropTaken = () => !!(state.dragged && state.dragged.defaultPrevented);
   state.scroll = (opts) => {
     let target = null;
     if (opts.index !== undefined || opts.text) {
@@ -328,8 +423,17 @@ export const locateJs = (target: Target): string =>
 export const selectJs = (target: Target, options: string[]): string =>
   call(`window.__cove.select(${JSON.stringify(target)}, ${JSON.stringify(options)})`)
 
-export const fileInputJs = (pick: { index?: number; input?: number }): string =>
+export const fileInputJs = (pick: Target & { input?: number }): string =>
   call(`window.__cove.fileInput(${JSON.stringify(pick)})`)
+
+export const markFilesJs = call('window.__cove.markFiles()')
+export const newFileJs = call('window.__cove.newFile()')
+export const pickersJs = (on: boolean): string => call(`window.__cove.pickers(${on})`)
+export const dropWatchJs = (on: boolean): string => call(`window.__cove.dropWatch(${on})`)
+export const droppedJs = call('!!window.__cove.dropped')
+export const aimJs = (pick: Target & { input?: number; x?: number; y?: number }): string =>
+  call(`window.__cove.aim(${JSON.stringify(pick)})`)
+export const dropTakenJs = call('window.__cove.dropTaken()')
 
 /** The element `fileInputJs` settled on, as an object a CDP call can take. */
 export const UPLOAD_TARGET_JS = 'window.__cove && window.__cove.upload'

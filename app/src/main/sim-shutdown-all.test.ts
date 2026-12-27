@@ -32,6 +32,7 @@ vi.mock('child_process', async () => {
 vi.mock('./store', () => ({ kvGet: () => null, kvSet: () => undefined, getChat: () => undefined }))
 vi.mock('./simulator', () => ({
   chatHoldingSimulator: () => null,
+  isMirroring: () => false,
   chatsOnSimulator: () => [],
   openSimulators: () => [],
   releaseSimulatorHelpers: (udid: string) => h.released.push(udid)
@@ -76,7 +77,7 @@ describe('shutDownAllSimulators', () => {
   it('never asks and turns off the running unowned devices', async () => {
     const r = await shutDownAllSimulators('me')
     expect(shutdowns()).toEqual(['A', 'C'])
-    expect(r).toEqual({ done: ['iPhone 17', 'iPad'], skipped: [] })
+    expect(r).toEqual({ done: ['iPhone 17', 'iPad'], skipped: [], kept: [] })
   })
 
   it('the person’s button still asks, and declining turns off nothing', async () => {

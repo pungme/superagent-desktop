@@ -8,7 +8,9 @@ import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
  *  - `--snap-x` on the tree moves the whole tree (spine, branches, cards) so the spine's left edge
  *    lands on a device pixel;
  *  - `--snap-y` on each card moves its branch's bend and its dot so the wire's top edge does.
- * It also measures where the spine ends (--spine-end: the last card's dot).
+ * It also measures where the spine ends (--spine-end: the last card's dot) and how far the light on
+ * it runs (--tree-h). Both are set on the spine, not on the tree: every card would inherit them, and
+ * each change would restyle the whole list (--snap-x is registered as not inherited for the same reason).
  * Measured on layout and when the tree or anything above it changes size, never on scroll:
  * scrolling moves whole device pixels, so the fraction does not change.
  */
@@ -25,7 +27,6 @@ export function snapWires(tree: HTMLElement): void {
   const oldX = v('--snap-x')
   const rawLeft = tree.getBoundingClientRect().left - box.left - oldX
   const x = off(rawLeft + v('--gut') - v('--lane'))
-  if (Math.abs(x - oldX) > 0.001) tree.style.setProperty('--snap-x', `${x.toFixed(3)}px`)
   const cards = [...tree.querySelectorAll<HTMLElement>(':scope > .cr')]
   // Where a card rests: a glide in flight (lib/card-motion.ts, a Web Animation of transform that
   // fires no event when it ends) is taken out, so the snap holds once the card lands.
@@ -34,29 +35,43 @@ export function snapWires(tree: HTMLElement): void {
     return t && t !== 'none' ? new DOMMatrixReadOnly(t).m42 : 0
   }
   // All reads first, then the writes (a write between reads would lay the page out again each
-  // time). --snap-y moves only the card's wire and dot, never its first row, so the reads hold.
+  // time: 20 to 40 ms with a full list, two or three times per click). --snap-x moves everything
+  // sideways only and --snap-y moves only the card's wire and dot, never its first row, so the
+  // reads hold.
   const ys = cards.map((card) => {
     const icon = card.querySelector<HTMLElement>('.cr-top > .cr-icon')
     if (!icon) return null
     const b = icon.getBoundingClientRect()
     return off(b.top - glide(card) - box.top + b.height / 2 - ww / 2)
   })
-  cards.forEach((card, i) => {
+  const snaps = cards.map((card, i) => {
     const y = ys[i]
     const cur = parseFloat(card.style.getPropertyValue('--snap-y')) || 0
-    if (y !== null && Math.abs(y - cur) > 0.001)
-      card.style.setProperty('--snap-y', `${y.toFixed(3)}px`)
+    return { cur, y: y !== null && Math.abs(y - cur) > 0.001 ? y : null }
   })
   // Where the spine ends: the last card's dot, after its snap (its branch curves off above it).
   const last = cards[cards.length - 1]
   const lastDot = last?.querySelector<HTMLElement>('.cr-dot')
+  let end = ''
   if (last && lastDot) {
     const d = lastDot.getBoundingClientRect()
-    const mid = d.top - glide(last) + d.height / 2
-    const end = `${(tree.getBoundingClientRect().bottom - mid).toFixed(3)}px`
-    if (tree.style.getPropertyValue('--spine-end') !== end)
-      tree.style.setProperty('--spine-end', end)
+    const { cur, y } = snaps[snaps.length - 1]
+    const mid = d.top - glide(last) + d.height / 2 + (y === null ? 0 : y - cur)
+    end = `${(tree.getBoundingClientRect().bottom - mid).toFixed(3)}px`
   }
+  const height = `${tree.offsetHeight}px`
+  const spine = tree.querySelector<HTMLElement>(':scope > .cd-spine')
+
+  if (Math.abs(x - oldX) > 0.001) tree.style.setProperty('--snap-x', `${x.toFixed(3)}px`)
+  cards.forEach((card, i) => {
+    const y = snaps[i].y
+    if (y !== null) card.style.setProperty('--snap-y', `${y.toFixed(3)}px`)
+  })
+  if (!spine) return
+  if (end && spine.style.getPropertyValue('--spine-end') !== end)
+    spine.style.setProperty('--spine-end', end)
+  if (spine.style.getPropertyValue('--tree-h') !== height)
+    spine.style.setProperty('--tree-h', height)
 }
 
 /** `live` false (a hidden view): nothing is measured; the first pass after it is shown does it. */

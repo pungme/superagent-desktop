@@ -124,7 +124,7 @@ export const SIGN_IN_REFUSED_MESSAGE =
   "tools paused. The way through is the user's own browser: call browser_use('yours') with " +
   "site: 'accounts.google.com'. It switches at once and the chat gets one quiet line; go to the " +
   'page again: they sign in there (browser_ask_user), and you carry on. Do not ask them to switch ' +
-  'the Browser pill, and do not retry in the built-in browser.'
+  'browsers themselves (Browser, behind the settings button), and do not retry in the built-in browser.'
 
 export const HANDS_OFF_MESSAGE =
   'The user is signing in to Google in the browser and has not finished. Google refuses sign-in ' +

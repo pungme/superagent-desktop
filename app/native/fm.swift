@@ -24,6 +24,7 @@
 
 import Foundation
 import FoundationModels
+import Security
 
 let out = FileHandle.standardOutput
 let outLock = NSLock()
@@ -47,7 +48,16 @@ func onDeviceStatus() -> String {
   }
 }
 
+// Fail closed before even constructing the model: an environment flag is not an entitlement.
+func pccEntitled() -> Bool {
+  guard let task = SecTaskCreateFromSelf(nil),
+        let value = SecTaskCopyValueForEntitlement(task, "com.apple.developer.private-cloud-compute" as CFString, nil)
+  else { return false }
+  return (value as? Bool) == true
+}
+
 func pccStatus() -> (String, String?) {
+  guard pccEntitled() else { return ("notEntitled", nil) }
 #if HAS_PCC
   if #available(macOS 27.0, iOS 27.0, *) {
     let m = PrivateCloudComputeLanguageModel()
@@ -110,7 +120,7 @@ func run(_ a: Ask, pcc: Bool, started: Date) async throws -> (String, Double) {
   let options = GenerationOptions(temperature: a.temperature, maximumResponseTokens: a.maxTokens)
   let session: LanguageModelSession
 #if HAS_PCC
-  if pcc, #available(macOS 27.0, iOS 27.0, *) {
+  if pcc, pccEntitled(), #available(macOS 27.0, iOS 27.0, *) {
     session = LanguageModelSession(model: PrivateCloudComputeLanguageModel(), instructions: a.instructions)
   } else {
     session = LanguageModelSession(model: SystemLanguageModel.default, instructions: a.instructions)

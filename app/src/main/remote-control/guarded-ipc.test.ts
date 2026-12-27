@@ -25,7 +25,7 @@ const trusted = (e: unknown): boolean => e === main
 describe('pairing channels', () => {
   const make = (): {
     f: ReturnType<typeof fakeIpc>
-    a: Record<'start' | 'cancel' | 'decide' | 'revoke' | 'setRelay', ReturnType<typeof vi.fn>>
+    a: Record<'start' | 'cancel' | 'decide' | 'revoke' | 'setRelay' | 'setDirect', ReturnType<typeof vi.fn>>
   } => {
     const f = fakeIpc()
     const a = {
@@ -33,7 +33,8 @@ describe('pairing channels', () => {
       cancel: vi.fn(),
       decide: vi.fn(),
       revoke: vi.fn(),
-      setRelay: vi.fn()
+      setRelay: vi.fn(),
+      setDirect: vi.fn()
     }
     registerPairingIpc(f.ipc, trusted, a)
     return { f, a }
@@ -47,6 +48,7 @@ describe('pairing channels', () => {
         'companion:pair-decide',
         'companion:pair-start',
         'companion:revoke',
+        'companion:set-direct',
         'companion:set-relay'
       ].sort()
     )
@@ -55,6 +57,8 @@ describe('pairing channels', () => {
     f.call('companion:pair-decide', main, true)
     f.call('companion:revoke', main, 'dev-1')
     f.call('companion:set-relay', main, 'wss://relay.example')
+    f.call('companion:set-direct', main, false)
+    expect(a.setDirect).toHaveBeenCalledWith(false)
     expect(a.cancel).toHaveBeenCalledOnce()
     expect(a.decide).toHaveBeenCalledWith(true)
     expect(a.revoke).toHaveBeenCalledWith('dev-1')
@@ -68,6 +72,7 @@ describe('pairing channels', () => {
     f.call('companion:pair-decide', intruder, true)
     f.call('companion:revoke', intruder, 'dev-1')
     f.call('companion:set-relay', intruder, 'wss://evil.example')
+    f.call('companion:set-direct', intruder, true)
     for (const fn of Object.values(a)) expect(fn).not.toHaveBeenCalled()
   })
 })

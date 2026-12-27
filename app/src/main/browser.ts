@@ -1,5 +1,15 @@
 import { raiseOverlays } from './overlay-stack'
-import { createPaneFocusKeeper } from './pane-focus-keeper'
+import { APP_PLACE } from './pane-key-guard'
+import {
+  giveKeyboard,
+  hasKeyboard,
+  logKeyboardWith,
+  personActedIn,
+  restoreKeyboard,
+  waitForPersonToPause,
+  watchPlace
+} from './keyboard-owner'
+import { detachWhenCaptured } from './capture-guard'
 import { clampToContent, paneIsStale, parkedBounds } from './pane-guard'
 import {
   isGoogleSignIn,
@@ -57,6 +67,7 @@ export function paneLog(event: string, id: string, detail = ''): void {
     /* logging must never break browsing */
   }
 }
+logKeyboardWith(paneLog)
 
 // A browser must tell one story about who it is. Its identity shows up in three
 // places — the UA string, the Sec-CH-UA request headers, and
@@ -184,9 +195,14 @@ function trackDocLoaded(id: string, wc: Electron.WebContents, emit: () => void):
   })
 }
 
-/** Report navigation on a pane, whether or not anything is showing it. */
-function watchPaneState(id: string, wc: Electron.WebContents, window?: BrowserWindow): void {
-  const send = (): void => emitPaneState(id, wc, window)
+/**
+ * Report navigation on a pane, whether or not anything is showing it. A hidden pane made for an
+ * agent (ensureBackgroundPane) is the one the window adopts when the person opens that chat, so
+ * it reports to its window too: it used to tell only the phone, and the adopted page's toolbar
+ * never heard a load start or end again (a spinner stuck on, an address that never changed).
+ */
+function watchPaneState(id: string, wc: Electron.WebContents): void {
+  const send = (): void => emitPaneState(id, wc, panes.get(id)?.window)
   wc.on('did-navigate', send)
   wc.on('did-navigate-in-page', send)
   wc.on('page-title-updated', send)
@@ -900,7 +916,7 @@ export function scaleToWindowPixels(b: BrowserBounds, zoom: number): BrowserBoun
   }
 }
 
-function toWindowPixels(win: BrowserWindow, b: BrowserBounds): BrowserBounds {
+export function toWindowPixels(win: BrowserWindow, b: BrowserBounds): BrowserBounds {
   return scaleToWindowPixels(b, win.webContents.getZoomFactor())
 }
 
@@ -915,12 +931,11 @@ export function releaseFocusGuard(): void {
     clearTimeout(guardTimer)
     guardTimer = null
   }
-  // Hand focus to the app's own renderer before lifting the policy: the queued
-  // activation belongs to the pane view's focus request, and giving focus
-  // elsewhere inside the window discards it (otherwise it fires the instant the
-  // policy allows, and we can only bounce it back — a visible flash).
-  const w = BrowserWindow.getAllWindows()[0]
-  if (w && !w.isDestroyed()) w.webContents.focus()
+  // Never `webContents.focus()` here. It used to focus the app's own page to swallow a queued
+  // activation, but on a Mac that also brings the window forward over the app the person is typing
+  // in (2.5 s after every burst of an agent's browser work), and took the keyboard from a page
+  // field they had just clicked. restoreKeyboard only acts in a window that already has focus.
+  for (const w of paneWindows()) restoreKeyboard(w)
   guardEndedAt = Date.now()
   paneLog('focus-guard', 'window', 'released')
   // A release triggered by the guarded work finishing — not by the user
@@ -934,8 +949,14 @@ export function releaseFocusGuard(): void {
   attachPanesOnReturn()
 }
 
-export async function withoutStealingFocus<T>(fn: () => Promise<T>): Promise<T> {
-  const win = BrowserWindow.getAllWindows()[0]
+/** The windows that show browser pages: never the dot, whichever window was made first. */
+function paneWindows(): BrowserWindow[] {
+  return [...new Set([...panes.values()].map((p) => p.window))].filter((w) => !w.isDestroyed())
+}
+
+export async function withoutStealingFocus<T>(fn: () => Promise<T>, paneId?: string): Promise<T> {
+  if (paneId) await waitForPersonToPause(paneId)
+  const win = paneWindows()[0] ?? BrowserWindow.getAllWindows()[0]
   // The user is looking right at the app — let it behave normally.
   const engage = !!win && !win.isDestroyed() && !win.isFocused()
   // The generation this call belongs to. If a hard release bumps it before our
@@ -1023,6 +1044,8 @@ function attachPaneView(pane: BrowserPane): void {
   pane.visible = true
   paneHiddenAt.delete(pane.id)
   touchPane(pane.id)
+  // The person was typing in this page when it was taken off screen.
+  if (hasKeyboard(pane.window, pane.id)) restoreKeyboard(pane.window)
 }
 
 export function createBrowserPane(window: BrowserWindow, id: string, partition: string): void {
@@ -1035,6 +1058,9 @@ export function createBrowserPane(window: BrowserWindow, id: string, partition: 
       partition,
       contextIsolation: true,
       nodeIntegration: false,
+      // The pane's preload in frames too (sign-in forms in a frame, preload/pane.ts); it
+      // gives the page nothing, and no Node: nodeIntegration stays off.
+      nodeIntegrationInSubFrames: true,
       sandbox: true
     }
   })
@@ -1059,26 +1085,7 @@ export function createBrowserPane(window: BrowserWindow, id: string, partition: 
     if (window.isDestroyed()) return
     emitPaneState(id, wc, window)
   }
-  // A page finishing its load takes the keyboard from the app's own window, so typing in a message
-  // box stops mid-sentence. Give it back unless the person touched the page (pane-focus-keeper.ts).
-  const keeper = createPaneFocusKeeper({
-    shellHasKeyboard: () =>
-      !window.isDestroyed() && window.isFocused() && window.webContents.isFocused(),
-    giveBack: () => {
-      if (!window.isDestroyed() && window.isFocused()) window.webContents.focus()
-    }
-  })
-  wc.on('did-start-loading', () => keeper.begin())
-  const settleKeyboard = (): void => {
-    // The page asks for the keyboard a moment after it finishes; look after that.
-    setTimeout(() => keeper.settle(), 60)
-  }
-  wc.on('did-stop-loading', settleKeyboard)
-  wc.on('did-finish-load', settleKeyboard)
-  wc.on('before-input-event', () => keeper.userTouchedPane())
-  ;(wc as unknown as NodeJS.EventEmitter).on('input-event', (_e: unknown, ev: { type?: string }) => {
-    if (ev?.type === 'mouseDown' || ev?.type === 'keyDown') keeper.userTouchedPane()
-  })
+  watchPlace(window, id, wc)
   wc.on('did-navigate', sendState)
   wc.on('did-navigate-in-page', sendState)
   // Google turned the sign-in away because the agent's debugger is attached:
@@ -1097,8 +1104,12 @@ export function createBrowserPane(window: BrowserWindow, id: string, partition: 
       // First refusal: Google also turns away a browser being driven. Take
       // the agent's hands off and try the sign-in once more.
       setHandsOff(id, true)
-      if (wc.debugger.isAttached()) wc.debugger.detach()
-      void wc.loadURL(signInRetryUrl(url)).catch(() => {})
+      // Let a mini-browser picture under way finish first: a detach in the middle of one leaves
+      // the page a thumbnail in the pane's corner (capture-guard.ts).
+      void detachWhenCaptured(wc.id, wc.debugger).then((clean) => {
+        if (!clean) paneLog('detach-cut-capture', id, 'google-sign-in')
+        if (!wc.isDestroyed()) void wc.loadURL(signInRetryUrl(url)).catch(() => {})
+      })
     } else if (isHandsOff(id) && !isGoogleSignIn(url)) {
       setHandsOff(id, false)
     }
@@ -1152,7 +1163,8 @@ export function createBrowserPane(window: BrowserWindow, id: string, partition: 
           parent: window,
           // A quiet test run (see quiet.ts) shows no windows; read here, not imported,
           // because quiet.ts touches Electron the moment it is loaded.
-          show: process.env.COVE_E2E_QUIET !== '1',
+          // Opened by an agent's click, it appears without taking the keyboard (below).
+          show: process.env.COVE_E2E_QUIET !== '1' && personActedIn(window, id),
           autoHideMenuBar: true,
           title: 'Sign in',
           webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true }
@@ -1167,6 +1179,7 @@ export function createBrowserPane(window: BrowserWindow, id: string, partition: 
     applyBrowserIdentity(child.webContents)
     child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     popups.add(child)
+    if (!child.isVisible() && process.env.COVE_E2E_QUIET !== '1') child.showInactive()
     child.once('closed', () => popups.delete(child))
   })
   wc.once('destroyed', () => {
@@ -1282,7 +1295,13 @@ export function ensureOffscreenPane(window: BrowserWindow, id: string, partition
   if (panes.has(id)) return
   // Identity is left honest (see the note by applyBrowserIdentity) — no header rewrite.
   const view = new WebContentsView({
-    webPreferences: { partition, contextIsolation: true, nodeIntegration: false, sandbox: true }
+    webPreferences: {
+      partition,
+      contextIsolation: true,
+      nodeIntegration: false,
+      nodeIntegrationInSubFrames: true, // as createBrowserPane
+      sandbox: true
+    }
   })
   wirePdfSaveBack(view.webContents.session)
   view.setBackgroundColor('#ffffff')
@@ -1292,6 +1311,8 @@ export function ensureOffscreenPane(window: BrowserWindow, id: string, partition
   touchPane(id)
   watchPaneState(id, view.webContents)
   wireBigEsc(id, view.webContents)
+  // The window shows this page too (the mini browser, the chat opened later): same rule.
+  watchPlace(window, id, view.webContents)
 }
 
 /**
@@ -1562,10 +1583,26 @@ function livePage(pane: BrowserPane | undefined): Electron.WebContents | null {
   return wc && !wc.isDestroyed() ? wc : null
 }
 
+/** Send a pane's current state to its window again. Never wakes a sleeping page. */
+function resendPaneState(id: string): void {
+  const pane = panes.get(id)
+  const wc = livePage(pane)
+  if (!pane || !wc || pane.window.isDestroyed()) return
+  emitPaneState(id, wc, pane.window)
+}
+
 export function getPaneWebContents(id: string): Electron.WebContents | undefined {
   const pane = panes.get(id) ?? wakePane(id)
   if (pane) touchPane(id)
   return livePage(pane) ?? undefined
+}
+
+/** The pane as it is now, for the offer drawn over it (login-hand.ts). Never wakes or makes one. */
+export function paneForOffer(
+  id: string
+): { view: WebContentsView; window: BrowserWindow; visible: boolean } | null {
+  const pane = panes.get(id)
+  return pane && livePage(pane) ? pane : null
 }
 
 /** Which pane a page's webContents is (the Save-this-login offer asks: logins.ts). */
@@ -1630,8 +1667,15 @@ export function registerBrowserIpc(): void {
     // back reports its live URL — the renderer uses that to leave the page alone
     // instead of re-navigating (which would reload it and lose any manual nav).
     // A genuinely fresh pane has loaded nothing yet and reports ''.
-    return getPaneWebContents(id)?.getURL() ?? ''
+    const wc = getPaneWebContents(id)
+    // The window (re)subscribed to this pane just before asking: hand it the truth now, or a
+    // toolbar that last heard "loading" keeps spinning on a page that loaded meanwhile.
+    resendPaneState(id)
+    return wc?.getURL() ?? ''
   })
+  // The toolbar asks again while it shows "loading", so one missed event cannot leave the
+  // spinner on for good (a quiet page sends nothing more once it is loaded).
+  ipcMain.on('browser:state-refresh', (_e, id: string) => resendPaneState(id))
   // Show the themed "new tab" page — the renderer calls this for a blank project
   // (no URL yet) so the pane isn't an empty white card.
   ipcMain.on('browser:show-empty', (_e, id: string) => {
@@ -1761,6 +1805,26 @@ export function registerBrowserIpc(): void {
     return buf
   })
 
+  /**
+   * Photograph the pane WITHOUT taking it down (2026-12-19, "why when click this, the browser
+   * flashes"). A small menu over the page (the browser picker, the address suggestions) can wait a
+   * frame or two to show: the renderer puts this still in place and only then asks
+   * `browser:freeze` to detach, so the page never blinks out between the live view and its picture.
+   */
+  ipcMain.handle('browser:still', async (_e, id: string) => {
+    const pane = panes.get(id)
+    if (!pane || pane.window.isDestroyed() || !pane.visible) return null
+    try {
+      const img = await Promise.race([
+        pane.view.webContents.capturePage(),
+        new Promise<null>((r) => setTimeout(() => r(null), 600))
+      ])
+      return img && !img.isEmpty() ? img.toJPEG(88) : null
+    } catch {
+      return null
+    }
+  })
+
   ipcMain.handle('browser:sample-corners', async (_e, id: string) => {
     const pane = panes.get(id)
     if (!pane || !pane.visible || pane.window.isDestroyed()) return null
@@ -1877,7 +1941,7 @@ export function registerBrowserIpc(): void {
   // shell so the overlay's own keys work.
   ipcMain.on('browser:focus-shell', (e) => {
     const w = BrowserWindow.fromWebContents(e.sender)
-    if (w && !w.isDestroyed()) w.webContents.focus()
+    if (w && !w.isDestroyed()) giveKeyboard(w, APP_PLACE)
   })
   // A visible pane's renderer says so about once a second (BrowserPane's
   // reconciler). Silence means the renderer lost track of it (a hide that never

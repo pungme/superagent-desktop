@@ -17,25 +17,6 @@
 .cd-list .cd-tree.cards:not(.compact) .cr-grp-label.idle {
   color: var(--text-tertiary);
 }
-.cd-list .cd-tree.cards .cr-grp-label.foldable {
-  cursor: pointer;
-  background: none;
-  border: 0;
-  padding: 0;
-  font: inherit;
-  text-align: left;
-  width: fit-content;
-}
-.cd-list .cd-tree.cards .cr-grp-label.foldable:hover,
-.cd-list .cd-tree.cards .cr-grp-label.foldable:focus-visible {
-  color: var(--text-secondary);
-}
-.cr-grp-label .cr-fold {
-  display: inline-block;
-  width: 10px;
-  font-size: 9px;
-  transform: translateY(-0.5px);
-}
 /* The two one-click actions of a stopped row, in the hover toolbar. */
 .cr-actions .cr-act.txt {
   width: auto;

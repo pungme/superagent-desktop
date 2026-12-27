@@ -1,0 +1,165 @@
+import { _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
+import { execFileSync } from 'node:child_process'
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+/**
+ * A quiet Superagent for the app specs. Its agent is a stand-in that writes the page the message
+ * names: "… page:notes" copies pages/notes.html to index.html in its working folder.
+ */
+const FAKE = `#!${process.execPath}
+const fs = require('fs'), path = require('path')
+const args = process.argv.slice(2)
+if (args[0] === '--version') { console.log('2.1.325 (Claude Code)'); process.exit(0) }
+if (args[0] === 'auth') { console.log(JSON.stringify({ loggedIn: true, email: 'e2e@example.com', subscriptionType: 'max' })); process.exit(0) }
+if (args[0] === 'mcp' || args[0] === 'update' || !args.includes('stream-json')) process.exit(0)
+const r = args.indexOf('--resume')
+const sid = r >= 0 ? args[r + 1] : 's-' + process.pid
+const out = (o) => process.stdout.write(JSON.stringify({ session_id: sid, ...o }) + '\\n')
+fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ start: true, cwd: process.cwd(), args }) + '\\n')
+out({ type: 'system', subtype: 'init', model: 'claude-opus-5-6', tools: [] })
+let buf = '', ms = 0
+process.on('SIGINT', () => process.exit(0))
+process.stdin.on('data', (c) => {
+  buf += c
+  let nl
+  while ((nl = buf.indexOf('\\n')) >= 0) {
+    const line = buf.slice(0, nl); buf = buf.slice(nl + 1)
+    let m; try { m = JSON.parse(line) } catch { continue }
+    if (m.type !== 'user') continue
+    const text = [].concat(m.message.content).map((p) => p.text || p).join('')
+    fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ text, cwd: process.cwd() }) + '\\n')
+    // FAKE_MAP: [[words, page, answer], …] for a run whose words are looked at.
+    const known = JSON.parse(process.env.FAKE_MAP || '[]').find((k) => text.includes(k[0]))
+    const page = known ? known[1] : (/page:([a-z0-9]+)/.exec(text) || [])[1]
+    setTimeout(() => {
+      if (page && path.basename(process.cwd()) === 'files') fs.copyFileSync(path.join(process.env.FAKE_PAGES, page + '.html'), 'index.html')
+      out({ type: 'assistant', message: { id: 'a' + Math.random(), role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'text', text: known ? known[2] : 'It is ready, beside this chat.' }] } })
+      out({ type: 'result', subtype: 'success', is_error: false, result: 'done', duration_api_ms: (ms += 900) })
+    }, Number(process.env.FAKE_MS || 600))
+  }
+})
+`
+
+export interface Rig {
+  tmp: string
+  data: string
+  pages: string
+  log: string
+  launch: (env?: Record<string, string>, args?: string[]) => Promise<{ app: ElectronApplication; page: Page }>
+}
+
+export function rig(): Rig {
+  const tmp = mkdtempSync(join(tmpdir(), 'cove-apps-'))
+  const [data, home, pages, proj] = ['data', 'home', 'pages', 'proj'].map((d) => join(tmp, d))
+  for (const d of [data, pages, proj, join(home, '.claude'), join(home, '.Trash')])
+    mkdirSync(d, { recursive: true })
+  writeFileSync(join(home, '.claude', 'settings.json'), '{}')
+  writeFileSync(join(home, '.claude.json'), '{}')
+  writeFileSync(join(proj, 'README.md'), '# e2e\n')
+  writeFileSync(join(tmp, 'claude'), FAKE)
+  chmodSync(join(tmp, 'claude'), 0o755)
+  // Every other agent is a stand-in that ends: a copy of real data must never wake a real one.
+  const bin = join(tmp, 'bin')
+  mkdirSync(bin)
+  for (const b of ['codex', 'agy', 'gemini']) {
+    writeFileSync(join(bin, b), '#!/bin/sh\nexit 1\n')
+    chmodSync(join(bin, b), 0o755)
+  }
+  const log = join(tmp, 'log')
+  writeFileSync(log, '')
+  return {
+    tmp,
+    data,
+    pages,
+    log,
+    launch: async (env = {}, args = []) => {
+      const entry = join(
+        process.env.COVE_APP_OUT ?? join(__dirname, '..', 'out'),
+        'main',
+        'quiet-launch.cjs'
+      )
+      copyFileSync(join(__dirname, 'quiet-launch.cjs'), entry)
+      const app = await electron.launch({
+        // Playwright makes every page light unless told not to; an app must follow Superagent's own.
+        colorScheme: null,
+        args: ['--use-mock-keychain', '--password-store=basic', ...args, entry],
+        env: {
+          ...(process.env as Record<string, string>),
+          PATH: `${bin}:${process.env.PATH}`,
+          COVE_E2E_QUIET: '1',
+          COVE_NO_GIT_FETCH: '1',
+          COVE_USER_DATA: data,
+          COVE_E2E_PROJECT: proj,
+          COVE_E2E_CLAUDE_BIN: join(tmp, 'claude'),
+          COVE_E2E_AGY_BIN: '/usr/bin/false',
+          FAKE_LOG: log,
+          FAKE_PAGES: pages,
+          HOME: home,
+          NODE_ENV: 'production',
+          ...env
+        }
+      })
+      const page = await app.firstWindow()
+      await page.waitForLoadState('domcontentloaded')
+      await page.evaluate(() => {
+        localStorage.setItem('cove.onboarded', '1')
+        localStorage.setItem('cove.sidebarCollapsed', '0')
+        localStorage.setItem('cove.connectionsOffered', '1')
+      })
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900))
+      await page.reload()
+      await page.waitForSelector('.sidebar', { timeout: 60_000 })
+      return { app, page }
+    }
+  }
+}
+
+/** Runs a script in an app's own page (its main world, as its own code would run). */
+export const inApp = (app: ElectronApplication, id: string, code: string): Promise<unknown> =>
+  app.evaluate(
+    async ({ webContents }, { id, code }) => {
+      const wc = webContents.getAllWebContents().find((w) => w.getURL().startsWith(`sa-app://${id}/`))
+      if (!wc) return '(not open)'
+      return wc.executeJavaScript(code, true).catch((e: Error) => `threw: ${e.message}`)
+    },
+    { id, code }
+  )
+
+/**
+ * The window as the person sees it: a page's own picture leaves out the native views above it, so
+ * the app's is taken from its view and laid over at its place.
+ */
+export async function shoot(app: ElectronApplication, page: Page, id: string | null, to: string): Promise<void> {
+  await page.screenshot({ path: to })
+  if (!id) return
+  const over = await app.evaluate(async ({ BrowserWindow }, id) => {
+    const w = BrowserWindow.getAllWindows()[0]
+    const v = w.contentView.children.find((c) =>
+      (c as Electron.WebContentsView).webContents?.getURL().startsWith(`sa-app://${id}/`)
+    ) as Electron.WebContentsView | undefined
+    if (!v) return null
+    // A hidden window draws nothing new by itself: what is captured must be the page as it is now.
+    v.webContents.setBackgroundThrottling(false)
+    v.webContents.invalidate()
+    await new Promise((r) => setTimeout(r, 800))
+    const img = await v.webContents.capturePage(undefined, { stayHidden: true })
+    return { png: img.toPNG().toString('base64'), b: v.getBounds(), w: w.getContentBounds().width }
+  }, id)
+  if (!over?.png) return
+  const layer = `${to}.layer.png`
+  writeFileSync(layer, Buffer.from(over.png, 'base64'))
+  execFileSync('/usr/bin/env', [
+    'python3',
+    '-c',
+    `import sys
+from PIL import Image
+a=Image.open(sys.argv[1]).convert('RGB'); l=Image.open(sys.argv[2]).convert('RGBA'); x,y,w,h,W=map(float,sys.argv[3:8]); k=a.width/W
+l=l.resize((round(w*k),round(h*k))); a.paste(l,(round(x*k),round(y*k)),l); a.save(sys.argv[1])`,
+    to,
+    layer,
+    ...[over.b.x, over.b.y, over.b.width, over.b.height, over.w].map(String)
+  ])
+  rmSync(layer)
+}

@@ -1,4 +1,5 @@
-import { execFile, spawn } from 'child_process'
+import { execFile } from 'child_process'
+import { execGit } from './git-read'
 import { statSync } from 'fs'
 import { basename, dirname, join, resolve } from 'path'
 
@@ -92,10 +93,10 @@ export function gitSpawnCount(): number {
 function git(cwd: string, args: string[]): Promise<string | null> {
   spawned++
   return new Promise((resolve) => {
-    execFile(
+    execGit(
       'git',
       ['-C', cwd, ...args],
-      { encoding: 'utf8', timeout: 8000, maxBuffer: 4 * 1024 * 1024, env: READ_ENV },
+      { timeout: 8000, maxBuffer: 4 * 1024 * 1024, env: READ_ENV },
       (err, out) => resolve(err ? null : out)
     )
   })
@@ -155,21 +156,13 @@ function gitInRaw(cwd: string, args: string[], input: string): Promise<string | 
 function gitIn(cwd: string, args: string[], input: string): Promise<string | null> {
   spawned++
   return new Promise((resolve) => {
-    const child = spawn('git', ['-C', cwd, ...args], {
-      stdio: ['pipe', 'pipe', 'ignore'],
-      env: READ_ENV
-    })
-    let out = ''
-    const timer = setTimeout(() => child.kill(), 15_000)
-    child.stdout.setEncoding('utf8')
-    child.stdout.on('data', (d: string) => (out += d))
-    child.on('error', () => resolve(null))
-    child.on('close', (code) => {
-      clearTimeout(timer)
-      resolve(code === 0 ? out : null)
-    })
-    child.stdin.on('error', () => undefined)
-    child.stdin.end(input)
+    execGit(
+      'git',
+      ['-C', cwd, ...args],
+      { timeout: 15_000, maxBuffer: 64 * 1024 * 1024, env: READ_ENV },
+      (err, out) => resolve(err ? null : out),
+      input
+    )
   })
 }
 

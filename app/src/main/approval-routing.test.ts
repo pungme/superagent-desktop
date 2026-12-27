@@ -125,3 +125,72 @@ it("a saved login's ask is answered at the Mac only: the phone can neither allow
   expect(resolveGate(id, true, false, 'desktop')).toBe(true)
   expect(await pending).toBe('once')
 })
+
+it('a card raised inside one of our tool calls gives up before the CLI aborts the call (300 s) and says it expired', async () => {
+  vi.useFakeTimers()
+  try {
+    const { requestApprovalOutcome, TOOL_WAIT_MS, insideToolCall } = await import('./hooks')
+    expect(TOOL_WAIT_MS).toBeLessThan(300_000)
+    expect(insideToolCall('mcp__cove-browser__app_send_message', 'permission', false)).toBe(true)
+    expect(insideToolCall('browser', 'handoff', false)).toBe(true)
+    // Claude Code's own permission prompt and other agents' asks keep the long wait.
+    expect(insideToolCall('Bash', 'permission', true)).toBe(false)
+    expect(insideToolCall('shell', 'permission', false)).toBe(false)
+    const pending = requestApprovalOutcome('ws', 'chat-1', 'mcp__cove-browser__app_send_message', 'Send', 'permission')
+    await vi.advanceTimersByTimeAsync(TOOL_WAIT_MS - 1000)
+    let done: string | null = null
+    void pending.then((o) => (done = o))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(done).toBeNull()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(await pending).toBe('expired')
+    // A plain no stays a no.
+    const no = requestApprovalOutcome('ws', 'chat-1', 'mcp__cove-browser__app_send_message', 'Send', 'permission')
+    const [, payload] = vi.mocked(broadcastToWindows).mock.calls.at(-1)!
+    resolveGate((payload as { requestId: string }).requestId, false, false, 'desktop')
+    expect(await no).toBe('no')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('cancelling an optional tool removes its permission and Needs-you source without granting it', async () => {
+  vi.useFakeTimers()
+  const { requestApprovalOutcome, hasPendingGate, hookBus, TOOL_WAIT_MS } = await import('./hooks')
+  const ended = vi.fn()
+  hookBus.on('approval-end', ended)
+  const controller = new AbortController()
+  try {
+    const pending = requestApprovalOutcome('ws', 'chat-1', 'mcp__cove-browser__app_send_message', 'Send', 'permission', undefined, false, controller.signal)
+    const [, payload] = vi.mocked(broadcastToWindows).mock.calls.at(-1)!
+    const id = (payload as { requestId: string }).requestId
+    expect(hasPendingGate('chat-1')).toBe(true)
+    controller.abort()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(hasPendingGate('chat-1')).toBe(false)
+    expect(await pending).toBe('expired')
+    expect(ended).toHaveBeenCalledExactlyOnceWith({ requestId: id, outcome: 'expired', by: 'desktop' })
+    expect(resolveGate(id, true, false, 'desktop')).toBe(false)
+    await vi.advanceTimersByTimeAsync(TOOL_WAIT_MS)
+    expect(ended).toHaveBeenCalledTimes(1)
+  } finally {
+    await vi.advanceTimersByTimeAsync(TOOL_WAIT_MS)
+    hookBus.off('approval-end', ended)
+    vi.useRealTimers()
+  }
+})
+
+it('a failed Codex turn becomes idle without a success or Needs-you notification', async () => {
+  const { reportAgentLifecycle, hookBus } = await import('./hooks')
+  const event = vi.fn()
+  hookBus.on('event', event)
+  try {
+    reportAgentLifecycle('TurnFailed', 'ws', { session_id: 'provider-session' })
+    expect(event).toHaveBeenCalledWith(expect.objectContaining({ event: 'TurnFailed', status: 'idle' }))
+    expect(vi.mocked(broadcastToWindows).mock.calls.at(-1)).toEqual([
+      'hook:event', expect.objectContaining({ event: 'TurnFailed', status: 'idle' })
+    ])
+  } finally {
+    hookBus.off('event', event)
+  }
+})

@@ -6,6 +6,7 @@ import type { RelayUsage } from '../../shared/relay-usage'
 import { connLog } from './conn-log'
 import { registerPairingIpc } from '../remote-control/guarded-ipc'
 import { ClientConn } from './session'
+import { DirectServer, type DirectOpen } from './direct-server'
 import { logBus, record, eventsAfter } from './log'
 import { draftBus } from '../drafts'
 import { keepAwakeSetting, shouldStayAwake } from './keep-awake'
@@ -21,13 +22,18 @@ import {
   getChatProvider,
   getWorkspace,
   setChatTitle,
+  tailChatEvents,
+  getDb,
   watchKv
 } from '../store'
 import { DEFAULT_PROVIDER, PROVIDER_LABEL, type AgentProvider } from '../../shared/agent-provider'
 import { broadcastToWindows } from '../util'
 import { watchBattery } from './battery'
+import { promptLibraryBus } from '../prompt-library'
+import { libraryRev } from './library-rpc'
 import { listSaved, noteSavedKey, savedPromptsBus } from '../saved-prompts'
-import { devicePushKey, listDevices, removeDevice } from './devices'
+import { DIRECT_VERSION } from './direct-crypto'
+import { devicePushKey, directPhones, listDevices, removeDevice } from './devices'
 import {
   startPairing,
   pendingPairing,
@@ -52,10 +58,18 @@ import { loadedMachineId, machineId } from './identity'
 import { listChats, listTree, registerResendWithoutWindow } from './rpc'
 import { loopsBus } from '../loops'
 import { bindRemoteTransport } from '../remote-control'
-import type { WireEvent, WireBrowser } from '../../shared/companion-protocol'
+import type { WireBulkEvent, WireEvent, WireBrowser } from '../../shared/companion-protocol'
+import { bulkTitle } from '../../shared/conductor-bulk-delete'
 import { describeApproval } from '../../shared/approval-words'
 import { loginPhoneNotice } from '../../shared/logins'
+import { KEY_PHONE_LINE, KEY_USE_PHONE_LINE } from '../../shared/keys'
 import { isWakeNotice, quietReply } from '../../shared/quiet-turns'
+import { isSystemNotice } from '../../shared/system-notice'
+import { turnMoment, type ChatRole, type PushAsk } from '../../shared/push-digest'
+import { afterLastReply } from '../../shared/conductor-state'
+import { createPushDigest, digestSender } from './push-digest'
+import { dropNotice, markDelivered, takeNotice } from '../push-intent'
+import { conductorOfMain, conductorOfWorker, getConductor } from '../conductor-store'
 
 /**
  * Wires the companion together: one relay connection, one ClientConn per
@@ -73,6 +87,82 @@ const relay = new RelayClient()
 /** How long a phone kept from our previous link has to say hello before it is asked to reconnect. */
 const RESUMED_HELLO_MS = 3000
 const conns = new Map<string, ClientConn>()
+
+/** The same-Wi-Fi link (direct-server.ts), up only while directWanted(). */
+const direct = new DirectServer({
+  machineId,
+  phones: () => directPhones(),
+  savedPort: () => Number(kvGet(DIRECT_PORT_KEY)) || 0,
+  savePort: (port) => kvSet(DIRECT_PORT_KEY, String(port)),
+  changed: () => {
+    for (const c of conns.values()) offerDirect(c)
+  }
+})
+const DIRECT_PORT_KEY = 'companion.direct.port'
+/** Settings → Phone, "Connect directly on the same Wi-Fi". On unless switched off here. */
+const DIRECT_ON_KEY = 'companion.direct.on'
+const directOn = (): boolean => kvGet(DIRECT_ON_KEY) !== '0'
+/** Phones whose app can use the direct link, as their hello said. */
+const DIRECT_PHONES_KEY = 'companion.direct.phones'
+
+function directCapable(): string[] {
+  try {
+    const ids = JSON.parse(kvGet(DIRECT_PHONES_KEY) || '[]') as unknown
+    return Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Listen only while a paired phone's app can use it: nobody without such a phone ever has the
+ * port open. Mac only for now (Windows asks about its firewall the moment anything listens).
+ */
+function directWanted(): boolean {
+  if (process.platform !== 'darwin' || !relayUp || !directOn()) return false
+  const paired = new Set(listDevices().map((d) => d.id))
+  return directCapable().some((id) => paired.has(id))
+}
+
+let directUp = false
+function syncDirect(): void {
+  const want = directWanted()
+  if (want === directUp) return
+  directUp = want
+  if (want) {
+    void direct.start().then(() => {
+      if (direct.offer) connLog(`same Wi-Fi: listening on ${direct.offer.hosts.length} address(es)`)
+    })
+  } else {
+    direct.stop()
+    connLog('same Wi-Fi: stopped listening')
+    // Those on the relay stop trying the address they were given.
+    for (const c of conns.values()) if (!c.direct) offerDirect(c)
+  }
+}
+
+/** Tell a phone where to find us on its own network; it decides whether that is where it is. */
+function offerDirect(c: ClientConn): void {
+  if (!c.authenticated || !c.takesDirect) return
+  c.send({ t: 'direct', ...(direct.offer ?? { v: DIRECT_VERSION, port: 0, hosts: [] }) })
+}
+
+/**
+ * A phone said hello: its app may be the first here that can use the direct link, or no longer one
+ * that can (an older version was put back). Before a hello (just paired) nothing is known.
+ */
+function notePhone(c: ClientConn): void {
+  if (c.takesDirect === null || !c.deviceId) return
+  const paired = new Set(listDevices().map((d) => d.id))
+  const known = directCapable()
+  const now = known.filter((id) => paired.has(id) && id !== c.deviceId)
+  if (c.takesDirect) now.push(c.deviceId)
+  if (now.length !== known.length || now.some((id) => !known.includes(id)))
+    kvSet(DIRECT_PHONES_KEY, JSON.stringify(now))
+  syncDirect()
+  // Switched off: said too, so a phone that kept an address from before lets go of it.
+  if (direct.offer || !directWanted()) offerDirect(c) // else `changed` tells it, once we listen
+}
 let blockerId: number | null = null
 
 export function relayUrl(): string {
@@ -90,7 +180,8 @@ export function startCompanion(): void {
         if (c.authenticated) c.send({ t: 'remote', remote: wire(c.id) })
     },
     alive: (connId) => !!conns.get(connId)?.authenticated,
-    backlog: () => relay.bufferedAmount
+    backlog: (connId) => conns.get(connId)?.backlog ?? 0,
+    direct: (connId) => !!conns.get(connId)?.direct
   })
   // The phone shows the Mac's splits: tell it when they change (it asks again
   // whenever the chat list is pushed).
@@ -102,6 +193,17 @@ export function startCompanion(): void {
   savedPromptsBus.on('changed', (chatId: string) => {
     const prompts = listSaved(chatId)
     for (const c of conns.values()) if (c.authenticated) c.send({ t: 'saved', chatId, prompts })
+  })
+  // The prompt library: a phone that shows it hears that there is a new version, and asks for it.
+  let telling: NodeJS.Timeout | null = null
+  promptLibraryBus.on('changed', () => {
+    telling ??= setTimeout(() => {
+      telling = null
+      const phones = [...conns.values()].filter((c) => c.authenticated && c.takesPrompts)
+      if (!phones.length) return
+      const rev = libraryRev()
+      for (const c of phones) c.send({ t: 'prompts', rev })
+    }, 250)
   })
   watchStatuses()
   startReaper()
@@ -142,7 +244,9 @@ export function startCompanion(): void {
       new ClientConn(
         conn,
         relay,
-        () => {
+        (c) => {
+          notePhone(c)
+          if (c.takesBulkDelete && bulkState) c.send({ t: 'bulkDelete', event: bulkState() })
           updateKeepAwake()
           broadcastState()
         },
@@ -155,7 +259,7 @@ export function startCompanion(): void {
       )
     )
   })
-  relay.on('msg', ({ conn, data }: { conn: string; data: string }) => {
+  const heard = ({ conn, data }: { conn: string; data: string }): void => {
     const c = conns.get(conn)
     // A throw in here (the keychain, the store) left the phone waiting for an answer that never
     // came. Say so and let it go: it reconnects.
@@ -163,18 +267,49 @@ export function startCompanion(): void {
       connLog(`conn ${conn}: ${e.name}: ${e.message}; closed`)
       c.close()
     })
-  })
-  relay.on('close', ({ conn }: { conn: string }) => {
+  }
+  relay.on('msg', heard)
+  const gone = ({ conn }: { conn: string }): void => {
     if (conns.has(conn)) connLog(`conn ${conn}: phone left`)
     conns.get(conn)?.dispose()
     conns.delete(conn)
-  })
+  }
+  relay.on('close', gone)
   relay.on('disconnected', () => {
-    connLog(`relay link lost (${relay.lastError || 'closed'}); ${conns.size} phone(s) dropped`)
-    for (const c of conns.values()) c.dispose()
-    conns.clear()
+    // A phone on the same Wi-Fi is not the relay's to lose.
+    const lost = [...conns.values()].filter((c) => !c.direct)
+    connLog(`relay link lost (${relay.lastError || 'closed'}); ${lost.length} phone(s) dropped`)
+    for (const c of lost) {
+      c.dispose()
+      conns.delete(c.id)
+    }
     updateKeepAwake()
   })
+  direct.on('open', (o: DirectOpen) => {
+    connLog(`conn ${o.conn}: ${o.deviceId} on the same Wi-Fi`)
+    conns.set(
+      o.conn,
+      new ClientConn(
+        o.conn,
+        o.link,
+        (c) => {
+          notePhone(c)
+          if (c.takesBulkDelete && bulkState) c.send({ t: 'bulkDelete', event: bulkState() })
+          updateKeepAwake()
+          broadcastState()
+        },
+        (c) => {
+          conns.delete(c.id)
+          updateKeepAwake()
+          broadcastState()
+        },
+        false,
+        o
+      )
+    )
+  })
+  direct.on('msg', heard)
+  direct.on('close', gone)
   relay.on('state', ({ state }: { state: string }) =>
     connLog(
       `relay ${state}${state !== 'connected' && relay.lastError ? `: ${relay.lastError}` : ''}`
@@ -188,10 +323,18 @@ export function startCompanion(): void {
   const wakeTurn = new Map<string, boolean>()
   // Fan-out: every phone subscribed to a chat hears its events.
   logBus.on('event', ({ event }: { event: WireEvent }) => {
-    if (event.data.kind === 'user') wakeTurn.set(event.chatId, isWakeNotice(event.data))
+    if (event.data.kind === 'user') {
+      wakeTurn.set(event.chatId, isWakeNotice(event.data))
+      // A new turn: a notice of the turn before is no longer news.
+      dropNotice(event.chatId)
+      // The person wrote here: what this chat asked or said is answered.
+      if (!isSystemNotice(event.data)) pushDigest.answered(event.chatId)
+    }
     for (const c of conns.values())
-      if (c.authenticated && c.subs.has(event.chatId) && !c.replaying(event.chatId))
-        c.send({ t: 'event', event })
+      if (c.authenticated && c.subs.has(event.chatId)) {
+        if (c.replaying(event.chatId)) c.heldBack(event)
+        else c.send({ t: 'event', event })
+      }
     // A chat's first event makes it "live"/renames it — keep the list fresh.
     if (event.data.kind === 'session' || event.data.kind === 'turn_end') schedulePushChats()
     if (event.data.kind === 'turn_end') void nameIfNeeded(event.chatId)
@@ -254,14 +397,17 @@ export function startCompanion(): void {
         if (c.authenticated) c.send({ t: 'status', workspaceId: e.workspaceId, status: e.status })
       updateKeepAwake()
       const chatId = e.sessionId ? chatForSession(e.sessionId) : undefined
-      // A heartbeat / watch answered with nothing for the person is not a notification either.
-      if (
-        e.event === 'Stop' &&
-        !quietReply(e.detail ?? '', !!chatId && wakeTurn.get(chatId) === true)
-      )
-        notifyPhones('done', { workspaceId: e.workspaceId, chatId, detail: e.detail })
-      if (e.event === 'Notification')
-        notifyPhones('needs-you', { workspaceId: e.workspaceId, chatId, detail: e.detail })
+      // A turn end is a push only when it is worth the person's attention, and a project's burst
+      // is one push (shared/push-digest.ts). The Notification hook no longer pushes: it only ever
+      // announced a permission prompt, which pushes as its own approval with Approve / Deny.
+      if (e.event === 'Stop' && chatId) {
+        const quiet = quietReply(e.detail ?? '', wakeTurn.get(chatId) === true)
+        const ws = e.workspaceId
+        // A beat later, so the turn's last reply and its agent_status call are in the log.
+        // The agent's own notify_person call of this turn, taken now (a new message drops it).
+        const notice = takeNotice(chatId)
+        setTimeout(() => noteTurnEnd(ws, chatId, quiet, notice), 1_500)
+      }
     }
   )
   // Approvals become log events, so a phone sees them live or on catch-up.
@@ -276,26 +422,40 @@ export function startCompanion(): void {
       sessionId: string
       toolName: string
       preview: string
-      kind?: 'guardrail' | 'permission' | 'handoff' | 'browser' | 'login'
+      kind?: 'guardrail' | 'permission' | 'handoff' | 'browser' | 'login' | 'key'
+      again?: boolean
       macOnly?: boolean
       expiresAt: number
     }) => {
       const chatId = chatForSession(a.sessionId)
+      // A key box (keys.ts): the phone hears that one is open, and nothing else. No key is ever typed there.
+      if (a.kind === 'key') {
+        if (a.again) return
+        if (chatId) record(chatId, { kind: 'notice', text: `${KEY_PHONE_LINE}. ${a.preview}.` })
+        notifyPhones('approval', { workspaceId: a.workspaceId, chatId, detail: a.preview, login: true, line: KEY_PHONE_LINE })
+        return
+      }
       // A saved login's ask is the Mac's alone: the phone hears of it as a line with
       // nothing to press (its approval card would offer an Allow it cannot give).
       if (a.kind === 'login') {
-        if (chatId) record(chatId, { kind: 'notice', text: loginPhoneNotice(a.preview) })
+        const line = a.toolName.endsWith('__run_with_key') ? KEY_USE_PHONE_LINE : undefined
+        if (chatId)
+          record(chatId, {
+            kind: 'notice',
+            text: line ? `${line}. ${describeApproval(a.preview, a.toolName).line}` : loginPhoneNotice(a.preview)
+          })
         notifyPhones('approval', {
           workspaceId: a.workspaceId,
           chatId,
-          detail: a.preview,
-          login: true
+          detail: line ? describeApproval(a.preview, a.toolName).line : a.preview,
+          login: true,
+          ...(line ? { line } : {})
         })
         return
       }
       // A browser handoff's preview is its reason, not a tool call: leave it as it is.
       const words =
-        a.kind === 'browser' || a.kind === 'handoff' ? null : describeApproval(a.preview)
+        a.kind === 'browser' || a.kind === 'handoff' ? null : describeApproval(a.preview, a.toolName)
       if (chatId) {
         approvalChats.set(a.requestId, chatId)
         record(chatId, {
@@ -348,6 +508,7 @@ export function startCompanion(): void {
   // Sleep/wake and network changes: reconnect promptly instead of waiting out a backoff.
   powerMonitor.on('resume', () => {
     connLog('mac woke: redialling the relay')
+    void direct.refresh()
     relay.kick()
   })
   powerMonitor.on('unlock-screen', () => {
@@ -389,11 +550,23 @@ function syncRelay(): void {
     relay.stop()
     broadcastState()
   }
+  syncDirect()
+}
+
+/** Remove a paired phone: its connections end now, by whichever way it came, and it cannot come back. */
+export function revokePhone(id: string): void {
+  removeDevice(id)
+  for (const c of [...conns.values()]) if (c.deviceId === id) c.close()
+  direct.recheck()
+  syncRelay()
+  broadcastState()
 }
 
 export function stopCompanion(): void {
   relayUp = false
   relay.stop()
+  directUp = false
+  direct.stop()
   for (const c of conns.values()) c.dispose()
   conns.clear()
   updateKeepAwake()
@@ -506,6 +679,36 @@ export function pushOpenFile(workspaceId: string, path: string, chatId: string |
   }
 }
 
+let bulkState: (() => WireBulkEvent) | null = null
+/** Questions a push told of, and the Conductor chat each push was for. */
+const bulkPushed = new Map<string, string>()
+
+/**
+ * "Delete 31 closed agents?" on the phone (conductor-bulk-asks.ts): `state` is what is open, sent to
+ * a phone when it connects; the function returned tells every phone what changes. A question the
+ * Conductor raised is also a push: the person may be away from the Mac, which is when it matters.
+ */
+export function linkBulkDelete(state: () => WireBulkEvent): (e: WireBulkEvent) => void {
+  bulkState = state
+  return (event) => {
+    for (const c of conns.values())
+      if (c.authenticated && c.takesBulkDelete) c.send({ t: 'bulkDelete', event })
+    if (event.type === 'ask' && event.ask.by === 'agent') {
+      const { items, filter, workspaceId, requestId } = event.ask
+      const chatId = getConductor(getDb(), workspaceId)?.chatId
+      if (!chatId) return
+      const n = items.filter((i) => i.outcome !== 'refuse').length
+      const line = items.length === 1 ? `Delete ${items[0].title}?` : bulkTitle(n, { kind: filter })
+      bulkPushed.set(requestId, chatId)
+      pushDigest.note(workspaceId, { kind: 'ask', chatId, line, at: Date.now() })
+    } else if (event.type === 'settled') {
+      const chatId = bulkPushed.get(event.requestId)
+      bulkPushed.delete(event.requestId)
+      if (chatId) pushDigest.answered(chatId)
+    }
+  }
+}
+
 /**
  * Stay awake while a phone is connected, or while any agent is working and a
  * phone is paired (it may be waiting on the result). Release otherwise.
@@ -545,6 +748,8 @@ export interface CompanionState {
   pairing: ReturnType<typeof pairingState>
   keepAwake: boolean
   keepAwakeAlways: boolean
+  /** The same-Wi-Fi switch; null where this Mac cannot do it (Windows for now). */
+  directOn: boolean | null
 }
 
 export function companionState(): CompanionState {
@@ -560,8 +765,16 @@ export function companionState(): CompanionState {
     connected: [...conns.values()].filter((c) => c.authenticated).map((c) => c.deviceId!),
     pairing: pairingState(),
     keepAwake: blockerId !== null,
-    keepAwakeAlways: keepAwakeAlways()
+    keepAwakeAlways: keepAwakeAlways(),
+    directOn: process.platform === 'darwin' ? directOn() : null
   }
+}
+
+/** The Settings switch. Off: nothing listens and phones there go to the relay, at once. */
+export function setDirectOn(on: boolean): void {
+  kvSet(DIRECT_ON_KEY, on ? '1' : '0')
+  syncDirect()
+  broadcastState()
 }
 
 function broadcastState(): void {
@@ -582,6 +795,69 @@ function safeProvider(chatId: string): AgentProvider {
   }
 }
 
+/** Who a chat is to its project: the Conductor, one of its agents, or a chat on its own. */
+function chatRole(chatId: string): ChatRole {
+  try {
+    const db = getDb()
+    if (conductorOfMain(db, chatId)) return 'conductor'
+    if (conductorOfWorker(db, chatId)) return 'worker'
+  } catch {
+    // a chat row that has gone reads as one on its own
+  }
+  return 'solo'
+}
+
+/** One project's push from everything the person has not seen yet (shared/push-digest.ts). */
+const pushDigest = createPushDigest({
+  send: digestSender({
+    notify: (workspaceId, p) =>
+      notifyPhones(p.kind, {
+        workspaceId,
+        chatId: p.chatId,
+        digest: { title: p.title, body: p.body, ...(p.ask ? { ask: p.ask } : {}) }
+      }),
+    // Only news a phone actually got counts as told (push-intent.ts repeat check).
+    delivered: (chatId, text) => markDelivered(chatId, text)
+  })
+})
+
+/** The phone is open: it saw what happened live. */
+export function notePhoneSeen(): void {
+  pushDigest.seen()
+}
+
+/** A chat's turn ended: note it for the project's next push when it is worth one. */
+function noteTurnEnd(
+  workspaceId: string,
+  chatId: string,
+  quiet: boolean,
+  notice: string | null
+): void {
+  try {
+    const role = chatRole(chatId)
+    if (role === 'worker') return
+    const rows = tailChatEvents(chatId, 80)
+    const { reply, after } = afterLastReply(rows)
+    if (after === 'a new message') return
+    const turn = turnMoment({ role, reply, quiet, notice })
+    if (!turn) return
+    // The question's own time rides with its buttons (the Mac refuses a button once the person
+    // wrote after it): the last reply's row.
+    const askAt = turn.ask ? [...rows].reverse().find((r) => r.kind === 'assistant')?.ts : undefined
+    const m = turn.ask
+      ? askAt !== undefined
+        ? { ...turn, ask: { ...turn.ask, at: askAt } }
+        : { kind: turn.kind, line: turn.line }
+      : turn
+    // A phone open right now saw the report live; only a question stays until it is answered.
+    if (m.kind === 'report' && [...conns.values()].some((c) => c.presenceActive)) return
+    const title = role === 'solo' ? getChat(chatId)?.title?.trim() : undefined
+    pushDigest.note(workspaceId, { ...m, chatId, about: title || undefined, at: Date.now() })
+  } catch {
+    // a push is a nudge: a chat that cannot be read sends none
+  }
+}
+
 function notifyPhones(
   kind: PushKind,
   e: {
@@ -591,18 +867,22 @@ function notifyPhones(
     detail?: string
     macOnly?: boolean
     login?: boolean
+    line?: string
+    digest?: { title: string; body: string; ask?: PushAsk }
   }
-): void {
+): boolean {
   const active = new Set(
     [...conns.values()].filter((c) => c.presenceActive && c.deviceId).map((c) => c.deviceId!)
   )
   const targets = pushTargets(kind, active)
-  if (!targets.length) return
+  if (!targets.length) return false
   // Name the agent the chat actually runs on, so a Codex turn doesn't arrive on
   // the phone announcing Claude.
   const agent = e.chatId ? PROVIDER_LABEL[safeProvider(e.chatId)] : undefined
   const plain = composePush({ kind, machineName: prettyHostname(), agent, ...e })
-  for (const t of targets) sendSealed(t, plain)
+  let sent = false
+  for (const t of targets) if (sendSealed(t, plain)) sent = true
+  return sent
 }
 
 /**
@@ -658,12 +938,8 @@ export function registerCompanionIpc(trusted: (e: Electron.IpcMainEvent) => bool
     start: () => startPairing(relayUrl()),
     cancel: () => cancelPairing(),
     decide: (accepted) => decidePairing(accepted),
-    revoke: (id) => {
-      removeDevice(id)
-      for (const c of conns.values()) if (c.deviceId === id) c.close()
-      syncRelay()
-      broadcastState()
-    },
+    revoke: revokePhone,
+    setDirect: setDirectOn,
     setRelay: (url) => {
       const clean = url.trim().replace(/\/+$/, '')
       kvSet(RELAY_KEY, clean === DEFAULT_RELAY ? '' : clean)
@@ -675,13 +951,14 @@ export function registerCompanionIpc(trusted: (e: Electron.IpcMainEvent) => bool
   ipcMain.handle('companion:plus-checkout', async () => {
     try {
       await shell.openExternal(await startPlusCheckout(loadedMachineId()))
+      relay.planMayChange()
       return { ok: true as const }
     } catch (e) {
       return { ok: false as const, error: (e as Error).message }
     }
   })
   ipcMain.on('companion:reconnect', () => {
-    if (relayUp) relay.kick()
+    if (relayUp) relay.kick(true)
     else syncRelay()
   })
   ipcMain.on('companion:set-keep-awake', (_e, always: boolean) => {

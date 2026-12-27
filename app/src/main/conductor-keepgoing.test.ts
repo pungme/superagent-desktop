@@ -180,3 +180,39 @@ describe('Conductor keeps a worker session going', () => {
     expect(sent).toEqual([])
   })
 })
+
+describe('what starts a new run', () => {
+  /** Different words each time, or the loop stop (not the cap) would end it. */
+  const names = 'home about pricing contact blog careers press legal docs help team shop'.split(' ')
+  const stopsAt = async (between: (i: number) => void): Promise<number> => {
+    keeper.onEvent('wk', { kind: 'user', text: 'Fix the header everywhere' })
+    for (let i = 0; i < names.length; i++) {
+      await turn(`Fixed the ${names[i]} page. Want me to continue with the other pages?`)
+      between(i)
+    }
+    return sent.length
+  }
+
+  it.each([
+    ['a stall resume', { text: '[Conductor] Continue from where you stopped: cut.', source: 'superagent' }],
+    ['a notice with no prefix', { text: 'The build you waited for is done.', source: 'superagent' }],
+    ['an older notice with no source', { text: '[Superagent] The simulator is free.' }],
+    ['a bare "continue" from the Conductor', { text: 'Yes, please continue.', via: 'conductor' }]
+  ])('%s does not: the cap still holds', async (_n, msg) => {
+    const n = await stopsAt((i) => {
+      if (i % 3 === 2) keeper.onEvent('wk', { kind: 'user', ...msg })
+    })
+    expect(n).toBe(6)
+    expect(toldMain.some((t) => t.includes('already sent it on 6 times'))).toBe(true)
+  })
+
+  it.each([
+    ['the person', { text: 'continue' }],
+    ['new work from the Conductor', { text: 'Now fix the footer too.', via: 'conductor' }]
+  ])('%s does', async (_n, msg) => {
+    const n = await stopsAt((i) => {
+      if (i === 5) keeper.onEvent('wk', { kind: 'user', ...msg })
+    })
+    expect(n).toBe(12)
+  })
+})

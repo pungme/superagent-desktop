@@ -33,6 +33,7 @@ const Onboarding = lazy(() =>
 import type { SettingsSection } from './components/Settings'
 const Settings = lazy(() => import('./components/Settings').then((m) => ({ default: m.Settings })))
 import { Sidebar } from './components/Sidebar'
+import { WorkspaceSwitcher } from './components/WorkspaceSwitcher'
 import { WorkspaceView, type WorkspaceTile } from './components/WorkspaceView'
 import { SplitLayer } from './components/SplitLayer'
 import { splitRects } from './lib/split'
@@ -64,9 +65,16 @@ import { REPLAY_TOUR_EVENT } from './tour/tour-keys'
 import { ComputerPanel } from './components/ComputerPanel'
 import { StartScreen } from './components/StartScreen'
 import { CommandPalette } from './components/CommandPalette'
+import { NewAppSheet } from './components/NewAppSheet'
+import { startUserApps, useUserApps } from './lib/user-apps'
+import './components/user-apps.css'
+import { PromptLibraryHost } from './components/PromptLibrary'
 import { ArchiveToast } from './components/ArchiveToast'
 import { PdfModal } from './components/PdfModal'
-import { useStore, useOverlayLock, keepChatChanges, keepErrorText, SHOT_TTL_MS, ACCENTS, type Accent } from './state'
+import { setNewLoginSite } from './lib/new-login-site'
+import { keepErrorText } from '../../shared/keep-words'
+import { sendFirst } from './lib/send-first'
+import { useStore, spaceOnScreen, useOverlayLock, keepChatChanges, SHOT_TTL_MS, ACCENTS, type Accent } from './state'
 
 const SIDEBAR_MIN = 200
 const SIDEBAR_MAX = 460
@@ -542,6 +550,9 @@ function App(): React.JSX.Element {
   if (homeWs && homeEverOpened) openedWorkspaces.push(homeWs)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  // Apps people made (Apps in the sidebar).
+  const askingApp = useUserApps((s) => s.asking)
+  useEffect(() => startUserApps(), [])
   // Keyboard Shortcuts (⌘/, ?, Help menu): the cheat sheet.
   const [sheetOpen, setSheetOpen] = useState(false)
   useAppShortcuts({
@@ -663,21 +674,16 @@ function App(): React.JSX.Element {
     // A conversation that belongs to no project: straight into Chats with a
     // fresh one open, rather than open Chats, then find its + New chat.
     const newChatInChats = async (incognito = false, prompt?: string): Promise<void> => {
+      // The workspace it was asked for in, read before anything is waited for: a switch in that
+      // moment must not take the chat along ("it create a new chat in another workspace").
+      const space = spaceOnScreen()
       const home = await window.cove.desktopChatHome?.()
       if (!home) return
-      show('chats')
-      await useStore.getState().newChat(home.workspaceId, { incognito })
-      // A starter from the start screen: sent once the new chat's composer is up.
-      if (prompt)
-        setTimeout(
-          () =>
-            window.dispatchEvent(
-              new CustomEvent('cove:work-on', {
-                detail: { workspaceId: home.workspaceId, text: prompt }
-              })
-            ),
-          600
-        )
+      // Switched away already: the chat is made where it was asked for, this page stays as it is.
+      if (spaceOnScreen() === space) show('chats')
+      const chatId = await useStore.getState().newChat(home.workspaceId, { incognito, space })
+      // A starter from the start screen: it goes to this chat, also when the person has moved on.
+      if (prompt) sendFirst(chatId, prompt)
     }
     const onNewChat = (e: Event): void => {
       const d = (e as CustomEvent<{ incognito?: boolean; prompt?: string } | undefined>).detail
@@ -974,7 +980,16 @@ function App(): React.JSX.Element {
       setSettingsOpen(true)
     }
     window.addEventListener('cove:open-settings', openSettings)
-    return () => window.removeEventListener('cove:open-settings', openSettings)
+    // "Add login…" / "Manage" at a sign-in field in the browser (main/login-hand.ts).
+    const off = window.cove.onLoginsOpenSettings?.(({ site }) => {
+      setNewLoginSite(site ?? null)
+      setSettingsInitialSection('logins')
+      setSettingsOpen(true)
+    })
+    return () => {
+      off?.()
+      window.removeEventListener('cove:open-settings', openSettings)
+    }
   }, [])
 
   // A file dropped anywhere but the chat's drop zone would otherwise navigate the
@@ -1137,6 +1152,8 @@ function App(): React.JSX.Element {
               ⇥
             </button>
           )}
+          {/* Which workspace this is, and the way to another, without the sidebar. */}
+          {(sidebarCollapsed || autoFold) && <WorkspaceSwitcher compact />}
         </div>
         <HookConsent />
         {/* Where the windows of a split start: just below whatever sits above them. */}
@@ -1268,6 +1285,11 @@ function App(): React.JSX.Element {
       <IntroSplash />
       {intro}
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
+      {askingApp && <NewAppSheet />}
+      <PromptLibraryHost
+        onOpen={() => setPaletteOpen(false)}
+        onInsert={() => setSettingsOpen(false)}
+      />
       <ArchiveToast />
       <PdfModal />
       {sheetOpen && <ShortcutSheet onClose={() => setSheetOpen(false)} />}

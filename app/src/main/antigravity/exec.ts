@@ -230,7 +230,8 @@ export function _resetAgyModelsForTests(): void {
  * The model line-up of the signed-in account, asked of the CLI and cached for
  * the app's life. Empty on any failure — the picker then offers Default alone.
  */
-export function agyModels(timeoutMs = 15_000): Promise<AgyModel[]> {
+export function agyModels(timeoutMs = 15_000, refresh = false): Promise<AgyModel[]> {
+  if (refresh) cachedModels = null
   if (cachedModels) return Promise.resolve(cachedModels)
   if (!inflight) {
     inflight = new Promise<AgyModel[]>((resolve) => {

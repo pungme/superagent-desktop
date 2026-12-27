@@ -649,6 +649,7 @@ const closedByUser = new Map<BrowserId, number>()
 const starting = new Map<BrowserId, Promise<BrowserConnection>>()
 const startupFailures = new Map<BrowserId, Error>()
 const readyConnections = new WeakSet<BrowserConnection>()
+const watchedConnections = new WeakSet<BrowserConnection>()
 /** Connections intentionally stopped to give the profile to the person. */
 const signInHandovers = new WeakSet<BrowserConnection>()
 
@@ -733,7 +734,9 @@ async function startBrowser(id: BrowserId): Promise<BrowserConnection> {
       `--user-data-dir=${profile}`,
       '--no-first-run',
       '--no-default-browser-check',
-      'about:blank'
+      // It starts with no window: one opened at launch comes to the front and takes the keyboard
+      // from whatever the person is typing in. openBehind makes the first one instead.
+      '--no-startup-window'
     ],
     { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], detached: true }
   )
@@ -751,16 +754,29 @@ async function startBrowser(id: BrowserId): Promise<BrowserConnection> {
 }
 
 async function waitForBrowser(id: BrowserId, conn: BrowserConnection): Promise<BrowserConnection> {
-  // Ready when it answers. If this profile is already open in a copy of the
+  // Ready when it answers and has its first tab: it starts with no window, so a
+  // dialog can still hold it, or it can quit, between the two. If this profile is already open in a copy of the
   // browser started some other way, ours hands over to it and exits at once.
   let timer: ReturnType<typeof setTimeout> | undefined
+  let gaveUp = false
+  const start = async (): Promise<boolean> => {
+    await conn.send('Browser.getVersion')
+    if (gaveUp) return false
+    if (!watchedConnections.has(conn)) {
+      watchedConnections.add(conn)
+      watchTabs(id, conn)
+    }
+    // A retry may find the tab an earlier attempt asked for.
+    if (!conn.tabs.size) await openBehind(conn)
+    return true
+  }
   const ready = await Promise.race([
-    conn.send('Browser.getVersion').then(
-      () => true,
-      () => false
-    ),
+    start().catch(() => false),
     new Promise<boolean>((r) => {
-      timer = setTimeout(() => r(false), 15_000)
+      timer = setTimeout(() => {
+        gaveUp = true
+        r(false)
+      }, 15_000)
     })
   ]).finally(() => clearTimeout(timer))
   if (!ready) {
@@ -779,8 +795,22 @@ async function waitForBrowser(id: BrowserId, conn: BrowserConnection): Promise<B
     throw error
   }
   readyConnections.add(conn)
-  watchTabs(id, conn)
   return conn
+}
+
+/**
+ * A blank tab for an agent, behind whatever the person is in: Chromium shows a window for a
+ * `background` target without activating it. Only showBrowserWindow brings one forward, and only
+ * because the person asked.
+ */
+async function openBehind(conn: BrowserConnection): Promise<string> {
+  const windows = [...conn.tabs.keys()].length
+  const { targetId } = await conn.send<{ targetId: string }>('Target.createTarget', {
+    url: 'about:blank',
+    background: true,
+    ...(windows ? {} : { newWindow: true })
+  })
+  return targetId
 }
 
 /**
@@ -821,10 +851,63 @@ function watchTabs(id: BrowserId, conn: BrowserConnection): void {
     if (now) refused.add(info.targetId)
     else refused.delete(info.targetId)
     if (now && !was && method === 'Target.targetInfoChanged')
-      void signInYourself(id, signInRetryUrl(url)).catch(() => undefined)
+      handOver(id, info.targetId, signInRetryUrl(url), 'Sign in')
     watchChallenge(id, conn, info.targetId, url, info.title ?? '')
   })
   conn.send('Target.setDiscoverTargets', { discover: true }).catch(() => undefined)
+}
+
+// --- A page only the person can get past ----------------------------------------
+//
+// The browser has to reopen without remote control, and a browser opening takes the keyboard. So
+// when it is an agent's page, the person is asked in the chat first and their "Open Brave" opens it
+// (showBrowserWindow). In a tab no agent holds they are already there: it opens at once.
+
+type SignInOpts = NonNullable<Parameters<typeof signInYourself>[2]>
+/** Shows the card; settles when it is answered or `signal` takes it away. */
+type HandOverAsk = (
+  paneId: string,
+  browser: string,
+  what: string,
+  signal: AbortSignal
+) => Promise<unknown>
+let askHandOver: HandOverAsk | null = null
+export function setHandOverAsk(fn: HandOverAsk | null): void {
+  askHandOver = fn
+}
+const waitingForPerson = new Map<BrowserId, () => void>()
+
+function handOver(
+  id: BrowserId,
+  targetId: string,
+  url: string,
+  what: string,
+  opts: SignInOpts = {}
+): void {
+  const pane = [...pages].find(([, p]) => p.targetId === targetId && !p.session.closed)?.[0]
+  if (!pane || !askHandOver) return void signInYourself(id, url, opts).catch(() => undefined)
+  if (waitingForPerson.has(id)) return
+  const over = new AbortController()
+  const open = (): void => {
+    waitingForPerson.delete(id)
+    void signInYourself(id, url, opts)
+      .catch(() => undefined)
+      .finally(() => over.abort())
+  }
+  waitingForPerson.set(id, open)
+  const name = browserName(id)
+  const closed = (answer: unknown): void => {
+    // Skipped, or nobody answered: nothing opens.
+    if (waitingForPerson.get(id) === open) waitingForPerson.delete(id)
+    // Only their Done closes the window; a card that ran out leaves them to it.
+    else if (answer === 'yes' && !over.signal.aborted) finishSignIn(id)
+  }
+  void askHandOver(
+    pane,
+    name,
+    `${what} in ${name}: a site turned the agent away. "Open ${name}" opens it for you without the agent, and the agent carries on once you are through.`,
+    over.signal
+  ).then(closed, closed)
 }
 
 // --- Cloudflare's "verify you are human" ---------------------------------------
@@ -875,10 +958,10 @@ function watchChallenge(
       if (conn.closed || !tab || !isCloudflareChallenge(tab.url, tab.title)) return
       if (Date.now() - (challengeHandedOver.get(`${id}:${host}`) ?? 0) < CHALLENGE_AGAIN_MS) return
       challengeHandedOver.set(`${id}:${host}`, Date.now())
-      void signInYourself(id, tab.url || site, {
+      handOver(id, targetId, tab.url || site, `Pass the "are you human" check on ${host}`, {
         cookieHost: host.replace(/^www\./, ''),
         cookieNames: CLOUDFLARE_COOKIE
-      }).catch(() => undefined)
+      })
     }, CHALLENGE_GRACE_MS)
   )
 }
@@ -914,9 +997,11 @@ export function closeExternalBrowsers(): void {
  * everyday one rather than the agent's. `open -a` is only the last resort.
  */
 export async function showBrowserWindow(id: BrowserId, paneId?: string): Promise<void> {
-  // Also called by an agent before its handoff question is answered. Merely
-  // presenting that question must neither authorize retry nor launch another copy.
+  // Showing a window never authorizes a retry by itself: the person's own actions
+  // (browsers:show, choosing the browser) call allowBrowserReopen before this.
   if (startupFailures.has(id)) return
+  const waiting = waitingForPerson.get(id)
+  if (waiting) return waiting()
   try {
     const page = paneId ? existingExternalPage(paneId) : undefined
     if (page) {
@@ -979,6 +1064,14 @@ export class CdpSession {
       if (sessionId === this.sessionId) listener(method, params)
     })
   }
+
+  /** The session of a frame attached from this one (`Target.setAutoAttach`). */
+  child(sessionId: string): CdpSession {
+    let c = this.children.get(sessionId)
+    if (!c) this.children.set(sessionId, (c = new CdpSession(this.conn, sessionId)))
+    return c
+  }
+  private children = new Map<string, CdpSession>()
 }
 
 /** One tab in the external browser, driven for one chat. */
@@ -1107,7 +1200,10 @@ async function attach(
   await Promise.all([
     session.send('Page.enable'),
     session.send('Runtime.enable'),
-    session.send('Network.enable')
+    session.send('Network.enable'),
+    // The tab sits behind others (openBehind): without this the page is told it is hidden and stops
+    // drawing. Only what the page is told; it takes no focus on the Mac.
+    session.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => undefined)
     // Nothing is injected into pages. Pipe control marks the browser as
     // automated (navigator.webdriver is true) and a human check is handed to
     // the person in a browser without remote control (watchTabs), not hidden.
@@ -1131,9 +1227,7 @@ export async function externalPage(paneId: string, id: BrowserId): Promise<Exter
   const blank = targetInfos.find(
     (t) => t.type === 'page' && t.url === 'about:blank' && !t.attached && !ours.has(t.targetId)
   )
-  const targetId =
-    blank?.targetId ??
-    (await conn.send<{ targetId: string }>('Target.createTarget', { url: 'about:blank' })).targetId
+  const targetId = blank?.targetId ?? (await openBehind(conn))
   return attach(paneId, id, conn, targetId)
 }
 
@@ -1269,9 +1363,7 @@ export async function openExternalTab(
   url?: string
 ): Promise<ExternalPage> {
   const conn = await ensureRunning(id)
-  const { targetId } = await conn.send<{ targetId: string }>('Target.createTarget', {
-    url: 'about:blank'
-  })
+  const targetId = await openBehind(conn)
   const page = await switchExternalTab(paneId, id, targetId)
   if (url) await page.loadURL(url)
   return page
@@ -1331,7 +1423,6 @@ async function startScreencast(paneId: string, page: ExternalPage, to: WebConten
     stopped = true
     off()
     page.session.send('Page.stopScreencast').catch(() => {})
-    page.session.send('Emulation.setFocusEmulationEnabled', { enabled: false }).catch(() => {})
   }
   watchers.set(paneId, { to, stop })
   await page.session.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {})

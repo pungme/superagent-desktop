@@ -1,12 +1,22 @@
 <p align="center">
-  <img src="docs/logo.png" width="112" alt="Superagent logo" />
+  <img src="docs/logo.png" width="96" alt="Superagent logo" />
 </p>
 
 <h1 align="center">Superagent</h1>
 
-<p align="center"><b>A home for your agent.</b></p>
+<p align="center"><b>One chat. A whole team of agents.</b></p>
 
-<p align="center">A free, open-source Mac and Windows app for <b>Claude Code</b>, <b>OpenAI Codex</b> and <b>Google Antigravity</b>: a desktop GUI where your AI coding agent works next to a real browser it drives, an iOS Simulator in the window, and your iPhone in the loop. One <b>Conductor</b> chat runs a whole team of agents in parallel, each on its own git branch. No API key: it runs on the subscription you already have.</p>
+<p align="center">Tell one chat what you want. A team of AI agents does the work side by side, checks it, and only asks you when it matters. Free and open source, for Mac and Windows, with an iPhone app. Runs <b>Claude Code</b>, <b>Codex</b> and <b>Antigravity</b> on the plan you already have.</p>
+
+<p align="center">
+  <a href="https://github.com/pungme/superagent-desktop/releases/latest/download/SuperAgent.dmg"><b>⬇ Download for Mac</b></a> ·
+  <a href="https://github.com/pungme/superagent-desktop/releases/download/windows-beta/SuperAgent-Setup.exe"><b>⬇ Download for Windows (beta)</b></a> ·
+  <a href="https://apps.apple.com/de/app/superagent-companion-app/id6806598776?l=en-GB"><b>Get the iPhone app</b></a> ·
+  <a href="https://superagent.computer/">Website</a>
+</p>
+
+<p align="center">Or from a terminal: <code>brew install --cask pungme/tap/superagent</code> (Mac) ·
+  <code>scoop bucket add pungme https://github.com/pungme/scoop-bucket; scoop install pungme/superagent</code> (Windows)</p>
 
 <p align="center">
   <a href="https://github.com/pungme/superagent-desktop/releases/latest"><img src="https://img.shields.io/github/v/release/pungme/superagent-desktop?label=release&color=1c1d1a" alt="Latest release"></a>
@@ -17,20 +27,64 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-1c1d1a" alt="MIT licensed"></a>
 </p>
 
-<p align="center">Works with <b>Claude Code</b>, <b>Codex</b> and <b>Antigravity</b> · switch per chat</p>
-
 <p align="center">
-  <a href="https://github.com/pungme/superagent-desktop/releases/latest/download/SuperAgent.dmg"><b>⬇ Download for Mac</b></a> ·
-  <a href="https://github.com/pungme/superagent-desktop/releases/download/windows-beta/SuperAgent-Setup.exe"><b>⬇ Download for Windows (beta)</b></a> ·
-  <a href="https://superagent.computer/">Website</a> ·
-  Apple Silicon or Windows 10/11 · free &amp; open source
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/readme/hero-dark.webp">
+    <img src="docs/readme/hero-light.webp" width="900" alt="Superagent on a Mac: one chat asked for an expense report, six slides and a parking permit renewal; three agents work on them, sorted into Needs you, Ready to check and Working. Beside it the iPhone app asks: Pay €36.00 for the 12-month permit?">
+  </picture>
 </p>
+
+## What it does for you
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+### A whole team, one conversation
+Say what you want in plain words: "Turn these receipts into one PDF." The Conductor splits it into jobs, gives each one its own agent, and keeps you posted.
+
+<img src="docs/shots/report-light-900.webp" alt="An agent made the November expense report: a one-page PDF with totals by category, open beside the chat.">
+</td>
+<td width="50%" valign="top">
+
+### It does the clicking
+Hand it the busywork in your browser. On sites you're signed in to, it reads, fills in forms and clicks through, then shows you what it did.
+
+<img src="docs/shots/form-light-900.webp" alt="Asked to renew the parking permit, the agent fills in the council's form in the browser beside the chat and stops before paying.">
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+### Slides and PDFs, ready to send
+Ask for six slides for Thursday and get a finished deck, not a draft to fix. Every agent says where it really is, so nothing reads "done" until it is.
+
+<img src="docs/shots/deck-light-900.webp" alt="An agent made six board slides for Thursday; the finished deck is open beside the chat.">
+</td>
+<td width="50%" valign="top">
+
+### Answer from your phone
+A question comes up while you're out. Tap an answer on your iPhone and the work carries on.
+
+<p align="center"><img src="docs/shots/phone-answer-light-300.webp" width="220" alt="The iPhone app: an agent asks whether to pay €36.00 for the 12-month parking permit, with Yes, pay and Not yet."></p>
+</td>
+</tr>
+<tr>
+<td colspan="2" valign="top">
+
+### Never stuck on a limit
+When one account runs out, the chat carries on with your next one, or moves to Codex or Gemini, in the same conversation. No API key needed: it uses the subscriptions you already pay for.
+</td>
+</tr>
+</table>
 
 <p align="center">
   <a href="https://github.com/pungme/superagent-desktop"><b>desktop</b></a> ·
   <a href="https://github.com/pungme/superagent-ios">iOS</a> ·
   <a href="https://github.com/pungme/superagent-relay">relay</a>
 </p>
+
+The rest of this page goes into detail: how the Conductor works, every feature, the architecture, privacy and how to build it yourself.
 
 ## Conductor: one chat runs the whole project
 
@@ -108,6 +162,19 @@ reads the models available to your account.
 <tr>
 <td width="46%" valign="top">
 
+**An agent that can use the browser.** Your agent drives the browser beside the chat: open a
+page, click, type, read it back. Not a hidden browser it describes to you
+second-hand — the one on your screen, with your logged-in session. You watch it
+work and can take over any time. Automation only ever happens in Superagent's
+own pane, never in your personal browser.
+
+</td>
+<td valign="top"><img src="docs/browser-view.png" alt="The agent driving the browser pane: a real page, a real session, a stop button"></td>
+</tr>
+
+<tr>
+<td width="46%" valign="top">
+
 **Build it and watch it, side by side.** The chat sits next to a real browser.
 Ask for a change and watch the page update in the same window — no alt-tabbing
 to find out whether it worked. Point it at a local dev server or any live site;
@@ -135,19 +202,6 @@ way, with up to four windows.
 
 </td>
 <td valign="top"><img src="docs/split-view.png" alt="Split view: four chats side by side in one window, three from projects and one loose chat, with the split saved as a row under Splits in the sidebar"></td>
-</tr>
-
-<tr>
-<td width="46%" valign="top">
-
-**An agent that can use the browser.** Your agent drives that same browser: open a
-page, click, type, read it back. Not a hidden browser it describes to you
-second-hand — the one on your screen, with your logged-in session. You watch it
-work and can take over any time. Automation only ever happens in Superagent's
-own pane, never in your personal browser.
-
-</td>
-<td valign="top"><img src="docs/browser-view.png" alt="The agent driving the browser pane: a real page, a real session, a stop button"></td>
 </tr>
 
 <tr>
@@ -250,6 +304,10 @@ source — see [its README](https://github.com/pungme/superagent-ios).
   you asked for. *Keep* folds its work back in as one change; *Throw away*
   deletes it. The project row keeps a conversation that works in the folder
   itself, for when that is what you want.
+- **Cloud environments: chats on your own server.** Add an SSH host in
+  Settings → Cloud and a chat runs there in tmux instead of on your Mac. It
+  picks up again after the Mac sleeps or the connection drops. There is no
+  hosted Superagent cloud: it is your Mac or your own server.
 - **A board the agent keeps.** Backlog, next, doing, done — per project, and
   Claude moves the cards as it works. Watch them move while you talk to it.
 - **A plan you can steer.** When the agent writes itself a to-do list, it shows
@@ -398,8 +456,9 @@ login. Superagent runs no server of its own in that path.
   <img src="docs/architecture-light.svg" width="100%" alt="Architecture: on your Mac, the Superagent app starts the Claude Code CLI, which edits your projects and talks to Anthropic with your own login; chat history and pairing keys stay on the Mac. The iPhone connects through a relay that forwards end-to-end encrypted frames; notifications go through the relay to Apple Push sealed the same way, with only a neutral alert readable.">
 </picture>
 
-The phone never runs an agent. It is a remote for the Mac, and it always goes
-through the relay, even on the same Wi-Fi. There is no direct local-network link.
+The phone never runs an agent. It is a remote for the Mac, and it meets
+the Mac at the relay. When both are on the same Wi-Fi it connects straight to the Mac
+instead, by itself, and goes back to the relay when it leaves.
 
 ### Why it's private
 
@@ -426,6 +485,13 @@ through the relay, even on the same Wi-Fi. There is no direct local-network link
   each direction derived by HKDF-SHA256. A counter in each nonce stops the relay from
   replaying or reordering them ([`companion/crypto.ts`](app/src/main/companion/crypto.ts),
   [`companion/pairing.ts`](app/src/main/companion/pairing.ts)).
+- **On the same Wi-Fi, nothing is announced.** The Mac tells your phone its local address
+  over the link they already have; there is no Bonjour and no name on the network. The port
+  is open only while a paired phone's app can use it, on private addresses only, and hangs up
+  on anyone who does not hold a paired phone's secret. Each connection makes keys of its own
+  (X25519 under the pairing secret), so a recording cannot be played back. You can switch it off
+  in Settings → Phone; your phone then always uses the relay
+  ([`direct-crypto.ts`](app/src/main/companion/direct-crypto.ts)).
 - **What the relay can see.** It cannot read messages, files or screenshots, and it has
   no database ([superagent-relay](https://github.com/pungme/superagent-relay)). It does
   see metadata: your Mac's id (a public key), the phones' IP addresses, when they connect

@@ -45,6 +45,7 @@ const { noteAttachments } = await import('./attachment-log')
 const { enableConductor, remember, connectChat } = await import('./conductor-store')
 const { promiseKey, formatPromise } = await import('../shared/conductor-promises')
 const { conductorPrompt } = await import('../shared/conductor')
+const { NO_SELF_ANSWER_RULE } = await import('../shared/awaits-person')
 
 beforeEach(() => {
   h.said = []
@@ -223,6 +224,27 @@ describe('delegating never smuggles in state changes the person did not ask for'
     expect(r.ok && r.hidden).toContain('Acceptance check (required before you report success)')
   })
 
+  it('a merge answered about another agent brings no release instructions (#236 and #254, 2026-12-22)', () => {
+    const about236 = '#236 Space lag and late sound: merge it into main?'
+    h.said = [{ text: 'Merge into main', replyTo: { role: 'assistant', text: about236 } }]
+    const r = guardDelegation('main', 'The sidebar rows jump on hover. Fix it and push your branch.', 'wk', '#254')
+    expect(r.ok && r.text).toContain(`is a go only if this brief gives you that step:\n> (in reply to: "${about236}")\n> Merge into main`)
+    expect(r.ok && r.hidden).not.toContain('Acceptance check')
+    const own = guardDelegation('main', 'Go ahead with the space lag fix.', 'wk', '#236')
+    expect(own.ok && own.hidden).toContain('Acceptance check')
+  })
+
+  it('an unrelated question to the Conductor does not ride on a send to an agent (#593, 2026-12-25)', () => {
+    h.said = ['What use so much cpu right now?']
+    const note = 'Merge main into your branch, run your targeted tests, push.'
+    const r = guardDelegation('main', note, 'wk', '#593')
+    expect(r.ok && r.text).toBe(note)
+    expect(r.ok && r.leftOut).toContain('was not passed along')
+    const about = guardDelegation('main', 'Look at what uses the CPU on this Mac.', 'wk', '#593')
+    expect(about.ok && about.text).toContain('> What use so much cpu right now?')
+    expect(about.ok && about.leftOut).toBeUndefined()
+  })
+
   it('gives UI work the real-data verification brief hidden, never in the visible text', () => {
     h.said = ['redesign the sidebar']
     const r = guardDelegation('main', 'Redesign the sidebar rows.')
@@ -247,7 +269,12 @@ describe('delegating never smuggles in state changes the person did not ask for'
     expect(p).toContain('one status line of its own')
     expect(p).toContain('Only an ask block reaches the person')
     expect(p).toContain('call the agent_status tool')
-    expect(p).toContain('Progress: keep a task list')
+    expect(p).toContain('Keep a to-do list with the agent_todos tool')
+    // One rule per subject: the to-do list once, the status once (the line only without the tool).
+    expect(p).not.toContain('TodoWrite')
+    expect(p.match(/nothing is left to do at all/g)).toHaveLength(1)
+    expect(p).toContain('Only if you have no agent_status tool, end your report with one status line')
+    expect(p.split(NO_SELF_ANSWER_RULE)).toHaveLength(2)
     expect(p).toContain('Checks: keep them light')
     // A worker whose running agent started without them (connected after it started): the next
     // message carries them in its hidden prefix, once.

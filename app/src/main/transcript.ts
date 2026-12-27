@@ -1,7 +1,9 @@
+import { plainWhy } from '../shared/routing-outcome'
 import type { DiffHunk, WireEventData, TaskInfo } from '../shared/companion-protocol'
 import { friendlyFailure } from '../shared/network-failure'
 import { isTodosTool, parseTodosCall } from '../shared/agent-todos'
 import { isStatusTool, parseStatusCall, withoutProtocol } from '../shared/agent-status'
+import { answersPerson, isProgressUpdate } from '../shared/progress-update'
 import { withoutAgentNudge } from '../shared/agent-nudge'
 
 /**
@@ -33,6 +35,8 @@ const NO_OUTPUT: Projection = { persist: [] }
 
 export class TranscriptProjector {
   private emitted = new Set<string>()
+  /** Row ids given out: two rows with one id are one row to every reader. */
+  private rows = new Set<string>()
   /** Text streamed so far for the block the CLI is currently writing. */
   private streamed = ''
   /** Input + cache tokens of the newest request — the live context size. */
@@ -40,6 +44,11 @@ export class TranscriptProjector {
 
   project(raw: Record<string, unknown>): Projection {
     const type = raw.type as string
+    if (type === 'system' && raw.subtype === 'model_recovery' && typeof raw.message === 'string') {
+      // Offline: the phone gets the first line and the back-online line, not every recount.
+      if (raw.offline === true && raw.update === true) return NO_OUTPUT
+      return { persist: [{ kind: 'notice', text: raw.message }] }
+    }
     if (type === 'system' && raw.subtype === 'init') {
       const sid = raw.session_id as string | undefined
       if (!sid) return NO_OUTPUT
@@ -91,15 +100,34 @@ export class TranscriptProjector {
           (usage.cache_creation_input_tokens ?? 0) +
           (usage.output_tokens ?? 0)
         : undefined
+      // What the turn added (fresh input, cache writes, replies) — the rest of `tokens` is the
+      // conversation re-read from cache at every step, which is why the total runs into billions.
+      const tokensNew = usage
+        ? (usage.input_tokens ?? 0) +
+          (usage.cache_creation_input_tokens ?? 0) +
+          (usage.output_tokens ?? 0)
+        : undefined
       this.streamed = ''
       return {
         persist: [
+          // A phone has no renderer stderr/result handler. Persist the provider's
+          // reason before the terminal event, otherwise it only sees the spinner
+          // stop. This is a notice, never an assistant answer to the user's ask.
+          ...(raw.is_error === true && typeof raw.result === 'string' && raw.result.trim()
+            ? [
+                {
+                  kind: 'notice' as const,
+                  text: `⚠ ${friendlyFailure(raw.result) ?? raw.result} Your message is still in this conversation. Check the error and retry.`
+                }
+              ]
+            : []),
           {
             kind: 'turn_end',
             ok: raw.is_error !== true,
             subtype: typeof raw.subtype === 'string' ? raw.subtype : 'success',
             ...(typeof raw.total_cost_usd === 'number' ? { costUsd: raw.total_cost_usd } : {}),
             ...(tokens ? { tokens } : {}),
+            ...(tokens && tokensNew !== undefined ? { tokensNew } : {}),
             ...(this.liveContext ? { contextTokens: this.liveContext } : {})
           }
         ]
@@ -126,19 +154,37 @@ export class TranscriptProjector {
     const out: WireEventData[] = []
     content.forEach((block, i) => {
       const key = `${msgId}:${i}:${block.type}`
+      // The CLI sends one block per event, so `i` is 0 for each: a second update of one message is told
+      // apart by its words, and every row gets an id of its own.
+      const rowId = (): string => {
+        const base = `${msgId}-${i}`
+        let id = base
+        for (let n = 2; this.rows.has(id); n++) id = `${base}.${n}`
+        this.rows.add(id)
+        return id
+      }
       if (block.type === 'text') {
         // The phone shows what the window shows: no CLI nudge (agent-nudge.ts).
         const text = withoutAgentNudge(typeof block.text === 'string' ? block.text : '')
         if (!text.trim() || this.emitted.has(key)) return
         this.emitted.add(key)
         out.push(
-          isApiError ? { kind: 'notice', text: friendlyFailure(text) ?? text } : { kind: 'assistant', id: `${msgId}-${i}`, text }
+          isApiError
+            ? { kind: 'notice', text: friendlyFailure(text) ?? text }
+            : { kind: 'assistant', id: rowId(), text }
         )
       } else if (block.type === 'thinking') {
         const text = typeof block.thinking === 'string' ? block.thinking : ''
-        if (!text.trim() || this.emitted.has(key)) return
-        this.emitted.add(key)
-        out.push({ kind: 'thinking', id: `${msgId}-${i}`, text })
+        const update = isProgressUpdate(raw, i)
+        const seen = update ? `${key}:${text.trim()}` : key
+        if (!text.trim() || this.emitted.has(seen)) return
+        this.emitted.add(seen)
+        // An answer that Claude sends as thinking (shared/progress-update.ts).
+        out.push(
+          update && answersPerson(raw)
+            ? { kind: 'assistant', id: rowId(), text: text.trim() }
+            : { kind: 'thinking', id: rowId(), text }
+        )
       } else if (block.type === 'tool_use') {
         const id = typeof block.id === 'string' ? block.id : `${msgId}-${i}`
         if (this.emitted.has(id)) return
@@ -183,7 +229,7 @@ export class TranscriptProjector {
         kind: 'tool_result',
         toolId: block.tool_use_id,
         ok: block.is_error !== true,
-        summary: clipKeepingAgent(resultText(block.content)),
+        summary: plainWhy(clipKeepingAgent(resultText(block.content))) ?? '',
         ...(pics.length
           ? { images: pics.map((p) => ({ mediaType: p.mediaType, size: base64Bytes(p.data) })) }
           : {})
@@ -268,7 +314,8 @@ export function conductorRoute(
   name: string,
   input: unknown
 ): { ticket?: number; chatId?: string; title?: string } | undefined {
-  if (!/^mcp__[a-z0-9-]+__conductor_(send_to|spawn|merge|close)_session$/i.test(name)) return undefined
+  if (!/^mcp__[a-z0-9-]+__conductor_(send_to|spawn|merge|close)_session$/i.test(name))
+    return undefined
   if (!input || typeof input !== 'object') return undefined
   const o = input as Record<string, unknown>
   const route: { ticket?: number; chatId?: string; title?: string } = {}
@@ -378,7 +425,7 @@ export type LegacyItem =
         /** Sent by Superagent itself (see shared/system-notice.ts). */
         source?: 'superagent'
         /** Written by the Conductor and routed to this agent (not the person). */
-        via?: 'conductor'
+        via?: 'conductor' | 'agent'
         images?: string[]
         /** Pictures whose bytes are not here: ask `chat:image` for them. */
         imageCount?: number

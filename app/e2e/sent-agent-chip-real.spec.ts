@@ -86,11 +86,20 @@ test('real data: a sent agent reference is a chip', async () => {
     await page.mouse.move(tb.x + tb.width / 2, tb.y + tb.height / 2, { steps: 12 })
     await page.waitForTimeout(250)
     await page.mouse.up()
-    await expect(main.getByTestId('agent-chip')).toHaveCount(1)
+    await expect(main.getByTestId('agent-attachment')).toHaveCount(1)
     await page.keyboard.type('what is this one doing?')
     await page.keyboard.press('Enter')
-    const sent = main.getByTestId('sent-agent-chip').last()
-    await expect(sent).toBeVisible({ timeout: 15_000 })
+    await expect(main.getByTestId('agent-attachment')).toHaveCount(0)
+    // Attached agents ride above the words in the bubble, as a row of chips.
+    const row = main.getByTestId('sent-agents').last()
+    await expect(row).toBeVisible({ timeout: 15_000 })
+    const sent = row.getByTestId('sent-agent-chip').first()
+    await expect(sent).toBeVisible()
+    const bubble = row.locator('xpath=..')
+    await expect(bubble).toContainText('what is this one doing?')
+    const rb = (await row.boundingBox())!
+    const words = (await bubble.boundingBox())!
+    expect(rb.y - words.y).toBeLessThan(20) // the chips lead the bubble
     console.log('CHIP', JSON.stringify(await sent.textContent()), await sent.getAttribute('data-chat'))
     await page.mouse.move(5, 5)
     for (const dark of [false, true]) {

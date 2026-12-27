@@ -46,7 +46,11 @@ export default defineConfig({
       'dist/**',
       ...(process.platform === 'win32' ? MAC_SHAPED : [])
     ],
-    globalSetup: ['./src/test/node-guard.ts'],
+    // A guard against a test that hangs, not a speed check: with real git on a loaded Mac, 5 s was a
+    // coin toss (own-commits, close-guard-core, windows-paths... each failed alone in some run).
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
+    globalSetup: ['./src/test/node-guard.ts', './src/test/git-fast.ts'],
     setupFiles: ['./src/test/setup.ts']
   }
 })

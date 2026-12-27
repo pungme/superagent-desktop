@@ -96,6 +96,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Where a file goes is never what gets cut. */
+.apx-mini.whole .apx-mini-t,
+.aps-text.whole {
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .apx-mini-dot {
   flex: none;
   width: 6px;

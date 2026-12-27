@@ -1,0 +1,152 @@
+# Interrupts of our own: one conversation, one process (2026-12-22, "why i got this a lot now?")
+
+A message during a long step cuts the run (`hardInterruptAgent`; a Conductor's Main does it by itself after 30 s,
+`shared/queued-interrupt.ts`). The CLI ends the cut turn with a failed result, then starts a turn from the messages queued
+in it, whose failed result comes with the SIGINT. The window expected one failed result: the second made it send a silent
+"continue" to the dying run, or say "hit an error … Send continue". That send made the recovery proxy take our own
+interrupt for a lost provider and start the process again, beside the window's new one.
+
+- `main/model-recovery.ts`: `hardInterrupt` is final. While `cutting` nothing goes in, nothing is retried, and the run says
+  one quiet result (`quietEnd`: `interrupted: true`, no `is_error`). After a soft `interrupt` the cut turn's failed result
+  is quiet too and what was sent since stays pending.
+- `main/agent.ts`: a send to a run in `cutRuns` (being cut, or cut in the last 10 s) is announced once and kept in
+  `forNextRun` for the chat's next run (`passOn`): the window's restart, or one main starts when no window does. The window's
+  own silent retry is dropped. Refused runs (3 tries): it stays queued and the chat says so once. A deleted chat drops it.
+- **A takeover carries what was never answered** (`main/unanswered.ts`, `leaveForNextRun`; 2026-12-23): a message sent inside
+  a step was taken up by the CLI on its way out, cut, and never answered, unless the takeover came from "Stop and answer",
+  which repeated it. Main now keeps what the agent has not spoken or acted on since it could read it, and sends it once with
+  the takeover, marked as unanswered. A message the agent had begun to work on is not sent again: it is in the conversation.
+- **One queue, in the order sent, the correction last** (`forNextRun`, `handOver`; 2026-12-23). The window hands its takeover
+  to main with the interrupt (`agentHardInterrupt(id, takingOver, message)` answers `{ stopped, took }`; the window keeps the
+  message only when neither). It had flushed the correction first and main the older message after it, marked "Answer it too":
+  a real Claude then did the replaced work (12 of 12 on two redirects; 0 of 12 with the older first and "A later message may
+  replace it"). Never send an older message after a newer one.
+- **All that waits is one message** (`passOn` without a window, `handOver` with one; only a bare /compact goes alone). With the
+  window closed during the interrupt the older message started the run alone, and a real Claude published what the correction
+  behind it had called off (5 of 5; 0 of 6 since). A notice between the two does not split them either.
+- Only "go on" wordings are nudges (`isNudge`, shared/system-notice.ts; tested on what the real writers write) and dropped on
+  a takeover. A failed check, "not finished off", a report asked for, news: those go along.
+- `takingOverRef` (EasyChat): while an interrupt with a message is ending the chat counts as working, or Esc and Stop did
+  nothing for about 2 s. ⌘↩ sends attached pictures and files too. `e2e/interrupt-stop-and-picture.spec.ts`.
+- A refused message is kept in memory only, and its line says so: it goes in when the agent runs again, not after a quit.
+- **A plain Stop takes back** what the person sent and is still waiting (`takeBackSends`), also from the phone or the dot during
+  a takeover (`stopped: true` tells the window to drop its own) and between two runs. Superagent's notices always go on.
+  A stop from the phone or the dot tells the window showing the chat (reason `stopped`).
+- Codex: `turn/interrupt` waits 3 s at most (`INTERRUPT_WAIT_MS`).
+- `EasyChat.tsx`: `cutIdRef` + `fromCutRun`: nothing the cut run still says is an error or worth a retry.
+
+## A question does not cost a Conductor its build (2026-12-23, "why does it says interrupted?")
+
+"fixed?" to a Conductor running a test build cut the build (the 30 s rule cut any step). Now `answerNow` (EasyChat; the 30 s
+rule, "Answer now", ⌘↩ in a Conductor) asks the CLI to move the step to the background: control request `background_tasks` with
+the step's `tool_use_id` (the SDK's `backgroundTasks`, Ctrl+B), `AgentBackend.backgroundStep`, IPC `agent:background-step`. It
+is read inside a step too; the message is read at once, the build runs on and its end wakes the agent. `backgrounded: false`,
+an error or 3 s of silence (an older CLI, Codex, Antigravity, a command still waiting for a build slot) falls back to the
+cut, with `cutStepNote` in ONE message with the person's words: answer, then start that step again. Never as a notice of
+Superagent's: those go in alone, and it was answered twice. If the step ended by itself while we asked, nothing is cut.
+Other chats keep "Stop and answer"; ⌘. and Stop still stop.
+
+**Work already in the background is never the price of a question** (2026-12-23, review 627: a build had been moved, then a
+question during a mail search cut the run, and the build died with the process). While anything runs in the background,
+`answerNow` (every chat) asks main's `endStep` instead of the cut: `AgentBackend.endStep` sends `interrupt` with
+`cancel_queued: true`, which ends the step and its turn only; main then sends all that waited as ONE message with
+`cutStepNote` to the same process (`session.handing` holds what is sent meanwhile). What the real CLI 2.1.357 does:
+a background shell survives a plain interrupt; a background agent is killed by it unless the client declared
+`perTaskStopAffordance` in an `initialize` control request, and only when that is the FIRST line it reads (on init, when the
+work starts, or right before the interrupt: killed, 9 of 9). So `claude/session.ts` writes it at every start; it changed
+nothing else (prompt, hooks, permission tool, start time). e2e stand-ins take any line for a message, so with
+COVE_E2E_CLAUDE_BIN it is written only with COVE_E2E_CLAUDE_DECLARE=1. A CLI that did not confirm it or lacks the capability
+`interrupt_cancel_queued_v1`, Codex and Antigravity: nothing is ended, the message waits and the row says why (`WAITS_LINE`).
+With nothing in the background the run is cut as before.
+A shell step refuses to move in its first seconds: asked again for `MOVE_RETRY_MS`. A step whose approval is open (any tool,
+`setApprovalOpenProbe`: the permission, key, login and send cards) is not touched by the 30 s rule, and gets its 30 s anew
+once it is answered. A key box stays open for hours, so it counts only while the step is `ask_for_key` itself (`isKeyBoxStep`).
+Lines (`pauseLineOf`): MOVED / PAUSED / STOPPED, drawn as quiet notice rows; the older "⏹ Interrupted" words are drawn so too.
+agents.log: `interrupt … why=`, `background-step … why= moved=` and `end-step … why= ended=` (30s-rule, answer-button, cmd-enter, stop, phone, dot).
+Tests: `e2e/conductor-answer-now.spec.ts` (CLAUDE_LIVE=1: a real Claude, a real build, a background shell and a background agent kept, Stop ending both; COVE_APP_OUT=<dir>: an older build).
+
+## An order to an agent is never lost, doubled or shown as a refusal (2026-12-24, "what is going on with the conductor")
+
+A Conductor made two calls in one message: a merge-and-deploy command, and `conductor_send_to_session` behind it. The person
+wrote, the 30 s rule cut the run, and the chat read "Not sent #149 The user doesn't want to proceed with this tool use…". Facts:
+- **Claude runs the calls of one message one by one**; the send never began (its result lacks "stopped while running"). The window
+  kept only the NEWEST call as the step, so `background_tasks` went to the waiting send, which cannot move, and the deploy was cut.
+  Now the first open call is the step (`main/open-calls.ts`, `openStepsRef` in EasyChat; main picks it whatever id the window
+  names). Moved, the calls behind it run by themselves (real CLI 2.1.358: the send went out 0.2 s later).
+- **A send under way cannot move** (`backgrounded: false`), and cut it still arrives: Superagent finishes the handler, Claude
+  reads "rejected". So a call that acts on an agent (`isActingStep`) is left to finish; `endStep` answers `acting`, up to 90 s.
+- **Cut all the same**, `cutStepNote` names every open call; `main/acting-calls.ts` (kept by `_meta['claudecode/toolUseId']`)
+  knows which orders ran: went through = do not repeat, failed = its error, never ran = do it again once, half known = look
+  at the agent first. **"Never ran" needs proof**: Codex and Antigravity send no call id, so no record there means nothing
+  (review 1: a merge that went through was told as "do it again"). It is said only when every MCP call of this run brought its id.
+  A plain Stop gives no note: Claude's own results say which call had begun.
+- **Words** (`plainWhy`, shared/routing-outcome.ts): the CLI's cut text becomes "It was stopped before it ran." or, cut while
+  running, no receipt at all. Old chats and old events for the phone too (`clipForPhone`). A real No has other words and stays.
+- "Answer now" / ⌘↩ on an order under way: the row says "Finishing the send first." (`finishingLine`). `app_send_message` and
+  `app_new_chat` are orders too. A sub-agent's calls are never the chat's step (`parent_tool_use_id`).
+- "The user doesn't want to take this action right now" and "[Request interrupted by user]" do not say who ended the call: the
+  receipt reads "Stopped · It was stopped before it finished."
+- A send waits for `refreshKeptCopy`: the repos of a folder are now fetched side by side (up to 43 s one after another).
+Tests: `main/open-calls.test.ts`, `main/acting-calls.test.ts`, `agent-interrupt.test.ts`, `conductor-receipts.test.ts`,
+`e2e/conductor-answer-now.spec.ts` ("order"), real data `e2e/cut-order-real.spec.ts` (COVE_PERF_DATA, CUT_SHOTS).
+
+Tests: `main/model-recovery.test.ts`, `main/unanswered.test.ts`, `main/agent-interrupt.test.ts` (counts processes and deliveries, three backends),
+`e2e/interrupt-one-process.spec.ts` (built app, stand-in claude; COVE_PERF_DATA for a real Conductor, INT_SHOTS; CLAUDE_LIVE=1 for a
+real Claude).
+
+## A question typed mid-work gets its answer in seconds, and it is seen (2026-12-25, "bro answer me")
+
+Measured (`.superagent/slow-answers-2/`, `wait.py` on a data_copy, `ask.cjs` + `sum.py` with a real Claude):
+- **The answer was there and was drawn as grey thinking.** On Opus 5.6 what Claude says between two steps is a `text` block only
+  up to a sentence or two; longer it is a "progress update", a `thinking` block with text, marked on the whole `assistant` event
+  (`narration_block_indexes`, `thinking_display: "updates"`). `shared/progress-update.ts` reads the mark. The whole event comes
+  BEFORE the block's end, so the window finds the grey row by its id, not its text.
+- **Only an answer becomes a message.** `main/owed-answer.ts` (one per chat, it outlives a cut run) knows whether a message of the
+  person has no words yet; only then main marks the event (`markAnswers`), once, before it goes to the window and the log, so chat,
+  log and phone cannot disagree. Words from a request begun before the message neither count nor pay. All other narration stays grey.
+  Limit: a short "let me look" pays; the answer after it is asked for just as short (then it is `text`, always shown).
+- **It worked on before it answered** (median 3 tool calls first): the note in front of a mid-work message said "act on it now".
+  `shared/interjection.ts` asks Claude for a short plain answer before the next tool call, for each waiting message, then to carry
+  on in the same turn. Codex and Antigravity keep their words. Main puts it in front of a phone message too.
+- **The step**: a Conductor's shell step is asked to move to the background after 8 s (`MAIN_MOVE_MS`, `early-move` in agents.log),
+  once per step; a refusal changes nothing. The cut stays at 30 s. One look does one thing (`stepRule`): with both due, the cut was
+  swallowed by the move under way and never came again. "Answer now", ⌘↩ and the 30 s rule wait for a move under way, then go on.
+- **A compaction** (about 370k tokens, over a minute) holds everything. It cannot be hurried from here; the chat says so.
+- The state block is not worth shrinking for speed: an idle question with no tool calls had words after 4 s (median, real chats).
+Tests: `shared/progress-update.test.ts`, `shared/interjection.test.ts`, `shared/queued-interrupt.test.ts`, `main/owed-answer.test.ts`,
+`main/transcript.test.ts`, `main/agent-interrupt.test.ts`,
+`e2e/answer-mid-work.spec.ts` (COVE_PERF_DATA, ANS_SHOTS).
+
+## A Conductor is never silent, and answers beside its turn (2026-12-25, "stuck not telling you what's happening")
+
+"do you need cloudflare account?" fell wholly inside a compaction (401k to 71k tokens, 173 s) and the chat said only "Working 89s":
+the CLI says `status: requesting` and `status: compacting` in one breath and the first won; and the window had joined a running turn,
+of which main told it nothing. The message before it, from the phone, waited 562 s: the 8 s move lived in a window nobody had open.
+- **Main owns what a turn is doing** (`shared/turn-phase.ts` `TurnPhase`, IPC `agent:phase`). The window asks once a second while it has
+  something to say (`components/WaitingLine.tsx`) and keeps no copy. `waitingLine` never returns nothing, except when the step's own row
+  says it; main silent for 3 s is said too. Compacting wins over requesting; `api_retry` is "No connection to the model".
+- **A view that opens on a running turn** asks once and takes over the turn, its open steps and since when (`joining` in EasyChat). An
+  unattached Conductor chat is "working" when main says so (`mainTurn`): only agents have a published status.
+- **The quick reply** (`main/quick-reply.ts`, words in `shared/quick-reply.ts`): the live process's own `side_question` control request
+  (whole conversation, about a second, the turn goes on). A compaction holds that back, so then, or after 8 s, a tool-less one-shot on
+  the saved conversation is asked too. Main chats only, the person's own typed words only, never with a picture or a file (not seen
+  on the side), nor behind one the agent has not looked at (`OwedAnswer.unseenBefore`); a reply takes its quote along. A message that
+  began the turn costs nothing, unless that turn makes room before it has said anything, at its start or some steps in: then only the one-shot.
+- **It answers one message, by id**: the window's id goes to main with the send (`msgId`, `origin.localId`) and comes back on the event
+  (`superagent_quick_for`). Only that message leaves the "waits for this step" row and only that one is paid in `OwedAnswer`: an order
+  sent before it keeps its row, its Answer now, its move after 8 s and its cut after 30 s (a later quick answer once cleared them all).
+- **"Got it" survives a restart**: orders told so and not begun (`promisedOf`) are in the running snapshot and named in the restart message.
+- **Only a Claude CLI on this Mac** (`localClaude`). A conversation with Codex, Antigravity, Apple's model or a remote machine is never
+  given to Claude, and nobody speaks in its name. Those also never say when they read: their line is "Sent. No answer yet" (`readUnknown`).
+- **It cannot claim anything**: the model says ANSWER, ORDER, UNSURE or NOTHING ("thanks!", nothing shown); only an answer is shown in its words, the others get fixed lines.
+- **Never twice**: the unread message is taken back (`cancel_async_message`) and sent again with a note of what was said, everything sent
+  after it too, in order (`resendWith`). Read already: the turn's own words win; only in a compaction or a step is the reply shown and
+  the turn told (`tell`), and it says `[quiet]`. A cut or an ended step meanwhile (`stepsEnded`) drops the reply. A run that
+  takes over gets the message with the same note (`forTakeover`), also when the process dies between taking back and writing. An order that began the
+  turn gets no "Got it" unless that turn began with making room.
+- With no window on the chat, main moves the shell step after 8 s (`moveForPhone`).
+Measured with a real Claude: `.superagent/slow-answers-3/` (`ask.cjs`, `ask3.cjs`, `out.txt`, `out2.txt`, `cost.py`). A side question rereads the
+whole conversation from the cache. The person's Conductors hold 239k tokens on average before a message sent mid-turn (90th percentile
+356k), so one costs about $0.05 at list price on Opus 5.6 ($0.08 at 400k), and a day about 20M cached tokens, $4.30 (58M when every
+message was asked on the side; the 140k and 11M said earlier were a test conversation's size).
+Tests: `shared/turn-phase.test.ts`, `shared/quick-reply.test.ts`, `main/quick-reply.test.ts`, `main/agent-interrupt.test.ts`, `e2e/answer-mid-work.spec.ts`.

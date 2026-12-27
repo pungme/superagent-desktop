@@ -4,14 +4,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 /**
- * The floating simulator: a small live preview that floats over the app, expands into a modal you can
+ * The floating simulator: a small live preview that floats over the app, expands into a floating panel you can
  * work the device in, and says who holds the device when it is busy. No real device: main is made to
  * stream fake frames (~20 fps) and to answer the busy-state question. 18 conversations are seeded so
  * the sidebar is real-shaped. SIMFLOAT_SHOTS=<dir> writes light and dark pictures; the numbers
  * (frame rate while moving it, renderer CPU idle) print as SIMFLOAT_METRICS lines.
  * The pointer used here is Playwright's, inside the app's own page; it never touches the real mouse.
  */
-test('floating simulator: preview, modal, busy, place, cost', async () => {
+test('floating simulator: preview, panel, busy, place, cost', async () => {
   test.setTimeout(180_000)
   const shots = process.env.SIMFLOAT_SHOTS
   if (shots) mkdirSync(shots, { recursive: true })
@@ -129,10 +129,10 @@ test('floating simulator: preview, modal, busy, place, cost', async () => {
     expect(Math.abs(b3.x - b2.x)).toBeLessThan(2)
     expect(Math.abs(b3.y - b2.y)).toBeLessThan(2)
 
-    // 3. click it: the modal. Esc or the shrink button brings it back.
+    // 3. click it: the floating panel (no backdrop). Esc (once worked in) or the shrink button brings it back.
     const t0 = Date.now()
     await float.locator('.sim-float-hit').click()
-    await expect(float).toHaveAttribute('data-mode', 'modal')
+    await expect(float).toHaveAttribute('data-mode', 'panel')
     const expandMs = Date.now() - t0
     const bm = (await float.boundingBox())!
     expect(bm.height).toBeGreaterThan(b3.height * 2)
@@ -140,13 +140,15 @@ test('floating simulator: preview, modal, busy, place, cost', async () => {
     await expect(float.locator('.sim-toolbar')).toBeVisible()
     for (const t of themes) {
       await setTheme(t)
-      await shot(`float-modal-${t}`)
+      await shot(`float-panel-${t}`)
     }
     await setTheme('dark')
+    await expect(window.locator('.sim-float-backdrop')).toHaveCount(0)
+    await float.locator('.sim-float-title').click()
     await window.keyboard.press('Escape')
     await expect(float).toHaveAttribute('data-mode', 'mini')
     await float.locator('[data-testid="sim-float-expand"]').click()
-    await expect(float).toHaveAttribute('data-mode', 'modal')
+    await expect(float).toHaveAttribute('data-mode', 'panel')
     await float.locator('[data-testid="sim-float-shrink"]').click()
     await expect(float).toHaveAttribute('data-mode', 'mini')
 
@@ -179,14 +181,16 @@ test('floating simulator: preview, modal, busy, place, cost', async () => {
     }
     await setTheme('dark')
     await busy.click()
-    await expect(float).toHaveAttribute('data-mode', 'modal')
+    await expect(float).toHaveAttribute('data-mode', 'panel')
     await expect(float.locator('.sim-float-free-row')).toHaveCount(2)
     for (const t of themes) {
       await setTheme(t)
-      await shot(`float-busy-modal-${t}`)
+      await shot(`float-busy-panel-${t}`)
     }
     await setTheme('dark')
+    await float.locator('.sim-float-title').click()
     await window.keyboard.press('Escape')
+    await expect(float).toHaveAttribute('data-mode', 'mini')
 
     // 5. cost. Back to a live device; frame rate while moving it, CPU idle.
     await app.evaluate(() => {

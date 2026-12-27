@@ -182,4 +182,11 @@ describe('resuming on start', () => {
     expect(await resumeFromSnapshot(null, d)).toEqual([])
     expect(d.sent).toEqual([])
   })
+
+  it('what was promised before the restart is handed to that chat, and only to it', async () => {
+    const got: unknown[] = []
+    const d = deps({ send: async (id, _w, promised) => (got.push([id, promised]), { ok: true }) })
+    await resumeFromSnapshot({ at: d.now(), clean: false, chats: [{ chatId: 'a', promised: ['stop the deploy'] }, { chatId: 'b' }] }, d)
+    expect(got).toEqual([['a', ['stop the deploy']], ['b', []]])
+  })
 })

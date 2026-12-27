@@ -4,12 +4,14 @@ import type Database from 'better-sqlite3'
 import {
   decide,
   freshRun,
+  isBareGoOn,
   judgeIdle,
   type KeepDecision,
   type KeepRun
 } from '../shared/conductor-keepgoing'
 import { bumpNudges, conductorOfWorker, setKeepNote } from './conductor-store'
 import { ticketLabel } from '../shared/conductor'
+import { isSystemNotice } from '../shared/system-notice'
 
 /**
  * "Conductor keeps worker sessions going": when a session's turn ends, wait a moment, and if the
@@ -36,6 +38,8 @@ export interface KeeperDeps {
   send: (chatId: string, text: string) => Promise<{ ok: boolean }>
   /** Say something to Main so it tells the person. */
   tellMain: (mainChatId: string, text: string) => Promise<{ ok: boolean }>
+  /** Settings → Conductor "Let the Conductor answer obvious questions for you" (off by default). */
+  selfAnswer?: (workspaceId: string) => boolean
   /** The session was stopped on purpose a moment ago. */
   stopped: (chatId: string) => boolean
   /** "Keep going until done" is on for it: that switch sends it on, not this keeper (keep-until-done.ts). */
@@ -64,6 +68,15 @@ export const LOAD_RETRY_MS = 60_000
 /** Ten minutes at most: a Mac that stays busy still gets its sessions kept going. */
 export const MAX_LOAD_WAITS = 10
 
+export interface KeeperEvent {
+  kind: string
+  text?: string
+  ok?: boolean
+  /** Who wrote a 'user' event: Superagent itself, or (`via`) the Conductor. */
+  source?: string
+  via?: string
+}
+
 interface Turn {
   reply: string
   tools: number
@@ -71,7 +84,7 @@ interface Turn {
 }
 
 export function createKeeper(deps: KeeperDeps): {
-  onEvent: (chatId: string, data: { kind: string; text?: string; ok?: boolean }) => void
+  onEvent: (chatId: string, data: KeeperEvent) => void
   /** Run the check for a finished turn at once (what the timer calls). */
   check: (chatId: string) => Promise<KeepDecision | null>
   /** It is about to look at (or just sent on) this session: shown as Waiting, not Done. */
@@ -185,7 +198,7 @@ export function createKeeper(deps: KeeperDeps): {
           .tellMain(
             info.chatId,
             `[Superagent] The session "${name}" went idle and Conductor did not send it on. ${note}. ` +
-              `Read its last lines first (conductor_inspect_session): if they show it carried on or the question no longer matters, do not relay anything and say where it stands in one line. If its last message ends with an ask block that is still open and really is the person's, relay that block as your own clickable ask block (see conductor_inspect_session for the options). Otherwise settle it yourself first, with checkable facts: a question about the code, a branch, a release or whether something exists is answered by looking (git fetch, conductor_check on_main / release, grep the repo or origin/main), then send the agent the answer with conductor_send_to_session; a question built on a stale checkout or a wrong premise is corrected, not relayed. Send it on with the person's own words or saved decisions, answer its question (conductor_answer_ask) when the answer is obvious and low-risk, restart or close it. Only what is truly the person's (a release, deploy, merge to main, destructive step, mail, ticket change, payment, credential, real ambiguity) goes to them, once, in one or two plain sentences and with an ask block. Say in ONE line what you did.${idleRepeatNote(times)}${toolingNote(turn.reply)}`
+              `Read its last lines first (conductor_inspect_session): if they show it carried on or the question no longer matters, do not relay anything and say where it stands in one line. If its last message ends with an ask block that is still open${deps.selfAnswer?.(info.workspaceId) ? " and really is the person's" : ''}, relay that block as your own clickable ask block (see conductor_inspect_session for the options). Otherwise settle it yourself first, with checkable facts: a question about the code, a branch, a release or whether something exists is answered by looking (git fetch, conductor_check on_main / release, grep the repo or origin/main), then send the agent the answer with conductor_send_to_session; a question built on a stale checkout or a wrong premise is corrected, not relayed. Send it on with the person's own words or saved decisions, ${deps.selfAnswer?.(info.workspaceId) ? 'answer its question (conductor_answer_ask) when the answer is obvious and low-risk, ' : ''}restart or close it. Only what is truly the person's (${deps.selfAnswer?.(info.workspaceId) ? '' : 'every question the agent asks them, '}a release, deploy, merge to main, destructive step, mail, ticket change, payment, credential, real ambiguity) goes to them, once, in one or two plain sentences and with an ask block. Say in ONE line what you did.${idleRepeatNote(times)}${toolingNote(turn.reply)}`
           )
           .catch(() => ({ ok: false }))
         if (said?.ok !== false) {
@@ -197,17 +210,19 @@ export function createKeeper(deps: KeeperDeps): {
     return decision
   }
 
-  function onEvent(chatId: string, data: { kind: string; text?: string; ok?: boolean }): void {
+  function onEvent(chatId: string, data: KeeperEvent): void {
     if (data.kind === 'user') {
-      // Our own nudge arrives as a user message too; anything else is the person (or Main) writing,
-      // which starts a new run with fresh limits.
-      const at = nudging.get(chatId)
       nudging.delete(chatId)
-      if (at !== undefined && Date.now() - at < 30_000) return
-      runs.delete(chatId)
+      // Only the person, or new work from the Conductor, starts a new run with fresh limits. Our own
+      // nudge, any other notice of Superagent's (a stall resume, a wait that ended) and a Conductor's
+      // bare "continue" carry the same run on: each of them used to reset the cap, so an agent that
+      // got one now and then was sent on for ever.
+      const sameRun =
+        isSystemNotice(data) || (data.via === 'conductor' && isBareGoOn(data.text ?? ''))
+      if (!sameRun) runs.delete(chatId)
       told.delete(chatId)
-      // The person (or Main) wrote: a check still pending for the last turn, or waiting out the
-      // Mac's load, is about a turn that is over. Dropped, so it cannot read or eat the new one.
+      // A new turn starts: a check still pending for the last one, or waiting out the Mac's load,
+      // is about a turn that is over. Dropped, so it cannot read or eat the new one.
       clearTimeout(timers.get(chatId))
       timers.delete(chatId)
       turns.delete(chatId)

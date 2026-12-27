@@ -15,9 +15,11 @@ const FLOOR = [
   /^mcp__cove-browser__computer_/,
   /^mcp__cove-browser__sign_in$/,
   /^mcp__cove-browser__logins_/,
+  /^mcp__cove-browser__(run_with_key|ask_for_key)$/,
   /^mcp__cove-browser__mail_send$/,
   /^mcp__cove-browser__browser_ask_user$/,
   /^mcp__cove-browser__app_(delete_chat|send_message|stop_chat)$/,
+  /^mcp__cove-browser__apps_(create|delete|check|undo|change)$/,
   /remote/i
 ]
 
@@ -26,6 +28,7 @@ export function autoAllowFloor(
   toolName: string,
   opts: { macOnly?: boolean; login?: boolean } = {}
 ): string | null {
+  if (/run_with_key|ask_for_key/.test(toolName)) return 'a key'
   if (opts.login) return 'a saved login'
   if (opts.macOnly) return 'only at the Mac'
   if (/^mcp__cove-browser__computer_/.test(toolName)) return 'computer use'
@@ -47,7 +50,7 @@ export function heldReason(
   opts: { macOnly?: boolean; login?: boolean } = {}
 ): string | null {
   if (kind === 'guardrail')
-    return 'This agent just read web or email content, so Superagent checks what it does next. Auto-allow never skips that check.'
+    return 'This agent just read web or email content, or an app, so Superagent checks what it does next. Auto-allow never skips that check.'
   if (kind !== 'permission' && kind !== 'login')
     return "This is Superagent's own question, not a command prompt. Auto-allow does not answer it."
   const f = autoAllowFloor(toolName, { ...opts, login: opts.login || kind === 'login' })

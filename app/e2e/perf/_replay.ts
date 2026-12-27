@@ -157,7 +157,8 @@ export async function ev<A, R>(
     try {
       return (await app.evaluate(fn as never, arg as never)) as R
     } catch (e) {
-      if (i >= 3 || !String(e).includes('garbage collected')) throw e
+      if (i >= 15 || !String(e).includes('garbage collected')) throw e
+      await new Promise((r) => setTimeout(r, 50))
     }
   }
 }

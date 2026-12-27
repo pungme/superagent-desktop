@@ -250,8 +250,8 @@
         a real browser on the sites you're already logged into, the files it's editing, and
         an iOS Simulator streamed straight into the window.</p>
       <p>It is not an AI of its own. It runs <b>Claude Code</b>, on the Claude subscription
-        you already pay for, entirely on your Mac. There is no Superagent server, no account
-        and no API key.</p>
+        you already pay for, and it works on your Mac. What it reads goes to Anthropic, never to
+        us. There is no Superagent account and no API key.</p>
       <div class="note"><b>The one-line version.</b>
         <p>You describe a thing; it gets built on your machine, on your accounts; you watch it
           happen in the pane next door.</p></div>
@@ -646,13 +646,13 @@ npm run dev</code></pre>
     <!-- ============ privacy ============ -->
     <section id="privacy">
       <h2>What leaves your Mac</h2>
-      <p>The honest answer, in full. There is no Superagent server, so there is nowhere for your
-        work to go but your own disk &mdash; and you don't have to take that on trust, because
-        every line is public.</p>
+      <p>The honest answer, in full. Your work is kept on your own disk, and no Superagent server
+        holds a copy. What your agent reads to do a job goes to the AI provider you chose, on your
+        own plan. You don't have to take that on trust, because every line is public.</p>
       <table class="t">
         <thead><tr><th>Connection</th><th>When</th></tr></thead>
         <tbody>
-          <tr><th>Claude Code &rarr; Anthropic</th><td>Its own connection, on your subscription. Nothing of ours in between and no second bill.</td></tr>
+          <tr><th>Your agent &rarr; its AI provider</th><td>Claude Code to Anthropic, Codex to OpenAI, Antigravity to Google. Its own connection, on your subscription. Nothing of ours in between and no second bill.</td></tr>
           <tr><th>Release check</th><td>This repo's releases, to see whether there's an update.</td></tr>
           <tr><th>The companion relay</th><td><b>Only once you pair a phone.</b> One outbound connection, ciphertext only.</td></tr>
           <tr><th>The dictation model</th><td><b>Once, the first time you hold &#8997; Space.</b> Whisper's weights come from Hugging Face and are cached on your Mac; the transcription itself never leaves it.</td></tr>
@@ -721,8 +721,8 @@ npm run dev</code></pre>
       <details class="qa"><summary>Will it touch my personal browser?</summary>
         <p>Never. Automation only happens in Superagent's own browser pane.</p></details>
       <details class="qa"><summary>Is my code sent anywhere?</summary>
-        <p>Only where Claude Code itself sends it, on your own subscription. There is no
-          Superagent server. See <a href="#privacy">what leaves your Mac</a>.</p></details>
+        <p>Only where Claude Code itself sends it, on your own subscription. No
+          Superagent server holds a copy. See <a href="#privacy">what leaves your Mac</a>.</p></details>
       <details class="qa"><summary>What does it cost?</summary>
         <p>Nothing. It's free and MIT-licensed. You pay Anthropic for Claude, as you already do.</p></details>
     </section>

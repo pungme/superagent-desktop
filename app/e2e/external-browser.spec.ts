@@ -256,17 +256,17 @@ test("one chat's browser is its own: another chat in the project stays where it 
 
 test('bringing sign-ins over copies only the sites you tick', async () => {
   await unfoldControls()
-  const pill = window.locator('.easy-control-btn:has(.easy-control-key:text-is("Browser"))').first()
-  await expect(pill.locator('.easy-control-val')).toHaveText('Brave')
+  const pill = window.getByTestId('chat-settings-button').filter({ visible: true })
+  await expect(pill).toHaveAttribute('aria-label', /Brave/)
   await pill.click()
   // Each browser shows its own app icon.
   await expect(
-    window.locator('.easy-control-item:has-text("Brave") img.easy-browser-icon')
+    window.locator('[data-testid=setting-browser] button:has-text("Brave") img').first()
   ).toBeVisible()
   await expect(
-    window.locator('.easy-control-item:has-text("Superagent") img.easy-browser-icon')
+    window.locator('[data-testid=setting-browser] button:has-text("Superagent") img')
   ).toBeVisible()
-  await window.locator('.easy-control-item:has-text("Bring sign-ins over")').click()
+  await window.getByRole('button', { name: 'Bring sign-ins over…' }).click()
   const dialog = window.getByRole('dialog', { name: 'Bring sign-ins over' })
   await expect(dialog.locator('.signins-row')).toHaveText(['bankfixture.test', 'shopfixture.test'])
   await dialog.getByText('shopfixture.test').click()
@@ -509,9 +509,9 @@ test('"Sign in yourself…" opens it without the agent and says what happens nex
   await window.evaluate((id) => window.cove.browsersSet(id, 'brave'), `${wsId}::${chatId}`)
   await tool('browser_navigate', { url: siteUrl })
   await unfoldControls()
-  const pill = window.locator('.easy-control-btn:has(.easy-control-key:text-is("Browser"))').first()
+  const pill = window.getByTestId('chat-settings-button').filter({ visible: true })
   await pill.click()
-  await window.locator('.easy-control-item:has-text("Sign in yourself")').click()
+  await window.getByRole('button', { name: 'Sign in yourself…' }).click()
   await expect(window.locator('.external-pane-signin')).toContainText('carries on by itself', {
     timeout: 10_000
   })

@@ -12,16 +12,11 @@
   contain: layout paint;
   color: var(--text-primary);
 }
-.sim-float.is-modal {
-  z-index: 70;
+/* The big panel floats too: no backdrop, the app behind it stays usable. */
+.sim-float.is-panel {
+  outline: none;
   border-radius: 16px;
-  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.5);
-}
-.sim-float-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 65;
-  background: rgba(0, 0, 0, 0.45);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.35), 0 0 0 0.5px rgba(0, 0, 0, 0.2);
 }
 .sim-float-head {
   display: flex;
@@ -34,10 +29,11 @@
   color: var(--text-secondary);
   user-select: none;
 }
-.sim-float.is-modal .sim-float-head {
-  cursor: default;
-  height: 34px !important;
+.sim-float.is-panel .sim-float-head {
   font-size: 12px;
+}
+.sim-float-head:active {
+  cursor: grabbing;
 }
 .sim-float-title {
   flex: 1;
@@ -61,7 +57,7 @@
   background: var(--border);
   color: var(--text-primary);
 }
-.sim-float.is-modal .sim-float-btn {
+.sim-float.is-panel .sim-float-btn {
   width: 26px;
   height: 26px;
   font-size: 14px;
@@ -104,7 +100,7 @@
   gap: 8px;
   cursor: zoom-in;
 }
-.sim-float.is-modal .sim-float-busy {
+.sim-float.is-panel .sim-float-busy {
   cursor: default;
   padding: 16px 22px 22px;
 }
@@ -152,4 +148,30 @@
 /* The streamed-picture badge is for the docked pane; over a 150px preview it only gets in the way. */
 .sim-float.is-mini .sim-streaming {
   display: none;
+}
+
+/* The panel's resize corner (lower left: the right edge stays where the person put it). */
+.sim-float-resize {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 18px;
+  height: 18px;
+  cursor: nesw-resize;
+  z-index: 2;
+}
+.sim-float-resize::after {
+  content: '';
+  position: absolute;
+  left: 5px;
+  bottom: 5px;
+  width: 7px;
+  height: 7px;
+  border-left: 1.5px solid var(--text-tertiary);
+  border-bottom: 1.5px solid var(--text-tertiary);
+  border-bottom-left-radius: 3px;
+  opacity: 0.7;
+}
+.sim-float-resize:hover::after {
+  opacity: 1;
 }

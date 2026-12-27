@@ -538,6 +538,36 @@ describe('while a session runs, and how it ends', () => {
     ended(a, 'phone-left')
   })
 
+  it('revoked mid-way: input still queued is never posted, and a picture being taken is not sent', async () => {
+    const a = make()
+    await a.begin()
+    const sent = a.w.frames.filter((f) => f.t === 'screen').length
+    let during = false
+    a.w.sceneAfterCapture = () => {
+      during = true
+      a.c.connGone('c1')
+    }
+    a.c.view(CALLER, { key: true })
+    await a.flush(3000)
+    expect(during).toBe(true)
+    expect(a.w.frames.filter((f) => f.t === 'screen')).toHaveLength(sent)
+    ended(a, 'phone-left')
+
+    const b = make()
+    await b.begin()
+    const moves = [0.2, 0.4, 0.6].map((x) =>
+      b.c.input(CALLER, [{ type: 'text', text: String(x) }]).then(
+        () => 'done',
+        () => 'refused'
+      )
+    )
+    b.c.connGone('c1')
+    const posted = b.w.calls.length
+    await b.flush(5000)
+    expect(await Promise.all(moves)).toEqual(['refused', 'refused', 'refused'])
+    expect(b.w.calls).toHaveLength(posted)
+  })
+
   it('ends after ten minutes without input, then has to be allowed at the Mac again', async () => {
     const t = make()
     await t.begin()

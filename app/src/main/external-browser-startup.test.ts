@@ -50,6 +50,13 @@ function browser(): FakeBrowser {
 function reply(proc: ReturnType<typeof browser>, id: number): void {
   proc.stdio[4]!.write(JSON.stringify({ id, result: {} }) + '\0')
 }
+/** Answer the version check `id`, then the tab watch and the first tab that follow it. */
+async function start(proc: ReturnType<typeof browser>, id: number): Promise<void> {
+  for (const n of [id, id + 1, id + 2]) {
+    reply(proc, n)
+    await vi.advanceTimersByTimeAsync(0)
+  }
+}
 
 beforeEach(() => {
   vi.resetModules()
@@ -79,7 +86,7 @@ describe('browser startup retry protection', () => {
     await Promise.resolve()
     expect(completed).toBe(0)
     expect(mocks.spawn).toHaveBeenCalledTimes(1)
-    reply(proc, 1)
+    await start(proc, 1)
     const connections = await Promise.all(attempts)
     expect(new Set(connections).size).toBe(1)
     expect(completed).toBe(20)
@@ -104,7 +111,7 @@ describe('browser startup retry protection', () => {
     expect(mocks.spawn).toHaveBeenCalledTimes(1)
     allowBrowserReopen('brave')
     const retry = ensureRunning('brave')
-    reply(proc, 2)
+    await start(proc, 2)
     await expect(retry).resolves.toBeDefined()
     expect(mocks.spawn).toHaveBeenCalledTimes(1)
   })
@@ -119,6 +126,27 @@ describe('browser startup retry protection', () => {
       proc.emit(event, event === 'error' ? new Error('spawn failed') : 1)
       await expect(first).rejects.toThrow('Automatic retries')
       await expect(ensureRunning('brave')).rejects.toThrow('Automatic retries')
+      expect(mocks.spawn).toHaveBeenCalledTimes(1)
+      expect(proc.kill).not.toHaveBeenCalled()
+    }
+  )
+})
+
+describe('first tab after startup', () => {
+  it.each(['stalls', 'exits'])(
+    'pauses retries when the browser answers, then %s before its first tab',
+    async (how) => {
+      const proc = browser()
+      mocks.spawn.mockReturnValue(proc)
+      const { ensureRunning } = await import('./external-browser')
+      const first = ensureRunning('brave').catch((e) => e)
+      reply(proc, 1)
+      await vi.advanceTimersByTimeAsync(0)
+      if (how === 'exits') proc.emit('exit', 1)
+      else await vi.advanceTimersByTimeAsync(15_000)
+      expect((await first).message).toContain('Automatic retries are paused')
+      for (let i = 0; i < 20; i++)
+        await expect(ensureRunning('brave')).rejects.toThrow('Automatic retries')
       expect(mocks.spawn).toHaveBeenCalledTimes(1)
       expect(proc.kill).not.toHaveBeenCalled()
     }
@@ -141,7 +169,7 @@ describe('reviewed startup recovery paths', () => {
     expect(mocks.execFile).not.toHaveBeenCalled()
     await switchBrowser('chat', 'brave', { userInitiated: true })
     const retry = ensureRunning('brave')
-    reply(proc, 2)
+    await start(proc, 2)
     await expect(retry).resolves.toBeDefined()
     expect(mocks.spawn).toHaveBeenCalledTimes(1)
   })
@@ -165,7 +193,7 @@ describe('reviewed startup recovery paths', () => {
     signIn.emit('exit', 0)
     await handover
     const retry = ensureRunning('brave')
-    reply(recovered, 1)
+    await start(recovered, 1)
     await expect(retry).resolves.toBeDefined()
     expect(mocks.spawn).toHaveBeenCalledTimes(3)
     expect(controlled.kill).not.toHaveBeenCalled()
@@ -207,7 +235,7 @@ describe('reviewed startup recovery paths', () => {
       const recovered = browser()
       mocks.spawn.mockReturnValueOnce(recovered)
       const retry = ensureRunning('brave')
-      reply(recovered, 1)
+      await start(recovered, 1)
       await expect(retry).resolves.toBeDefined()
     }
   )

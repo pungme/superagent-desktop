@@ -352,7 +352,12 @@ describe('#109 → #293: any message the person types after it takes the questio
 
   it('a pick typed right after the ask is an answer', () => {
     const t = askThread(rows({ kind: 'user', text: 'B: 27 columns', at: 2000 }))
-    expect(t[0]).toMatchObject({ closed: 'answer', answerText: 'B: 27 columns' })
+    expect(t[0]).toMatchObject({ closed: 'answer', answerText: 'B: 27 columns', closedAt: 2000 })
+  })
+
+  it('a closed question knows when it closed; an open one has no time', () => {
+    expect(askThread(rows({ kind: 'user', text: 'ok', at: 2500 }))[0].closedAt).toBe(2500)
+    expect(askThread(rows())[0].closedAt).toBeUndefined()
   })
 
   it('a new ask from the agent closes the old one; its DONE or "no need to choose" does too', () => {

@@ -1,7 +1,7 @@
 import { app, Menu, BrowserWindow, shell } from 'electron'
 import { sendFloatCommand } from './float-chat'
 import type { FloatCommand } from '../shared/float-chat'
-import { ALT_SIDEBAR_KEY, comboOf, sidebarKeyFrom } from '../shared/shortcuts'
+import { ALT_SIDEBAR_KEY, acceleratorOf, comboOf, sidebarKeyFrom } from '../shared/shortcuts'
 import { kvGet } from './store'
 
 /**
@@ -312,6 +312,11 @@ export function buildMenu(): void {
           accelerator: 'CmdOrCtrl+Down',
           registerAccelerator: false,
           click: () => send('menu:newest')
+        },
+        {
+          label: 'Prompt Library…',
+          accelerator: acceleratorOf('prompts', isMac),
+          click: () => send('menu:prompts')
         },
         { label: 'Stop Agent', accelerator: 'CmdOrCtrl+.', click: () => send('menu:stop') }
       ]

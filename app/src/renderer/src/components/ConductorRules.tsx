@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { settingMark, type SettingId } from '../lib/settings-index'
 import {
   EXAMPLE_RULES,
   GLOBAL_SCOPE,
@@ -146,6 +147,7 @@ export function ConductorRules({
           {sel && (
             <RuleList
               key={sel.id}
+              setting="conductor.project-rules"
               head={<ListHead title="This project" note="Wins over the shared rules" />}
               label={sel.name}
               scope={sel.id}
@@ -156,6 +158,7 @@ export function ConductorRules({
           )}
 
           <RuleList
+            setting="conductor.shared-rules"
             head={<ListHead title="Every project" note="All Conductors follow these" />}
             label="every project"
             scope={GLOBAL_SCOPE}
@@ -222,6 +225,7 @@ function ListHead({ title, note }: { title: string; note: string }): React.JSX.E
 type Act = (a: Parameters<typeof window.cove.conductorRuleAction>[0]) => Promise<void>
 
 function RuleList({
+  setting,
   head,
   label,
   scope,
@@ -230,6 +234,7 @@ function RuleList({
   onAct,
   onRemove
 }: {
+  setting: SettingId
   head: React.ReactNode
   label: string
   scope: string
@@ -262,7 +267,11 @@ function RuleList({
   }
 
   return (
-    <section className="crules-group" data-scope={scope || 'global'}>
+    <section
+      className="crules-group"
+      data-scope={scope || 'global'}
+      {...settingMark(setting)}
+    >
       <div className="crules-group-head">{head}</div>
       <div className="crules-card">
         {rules.map((r, i) => (

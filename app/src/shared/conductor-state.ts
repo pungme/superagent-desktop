@@ -45,6 +45,7 @@ export type ReplyState = 'needs-you' | 'waiting' | 'ready' | 'idle' | 'done' | '
 import { endsOnQuestion } from './ask-block'
 import { NO_SELF_ANSWER_RULE } from './awaits-person'
 import { parseVerdict } from './conductor-review'
+import { reviewWhy } from './review-words'
 import { isNotFinishedNote, NOT_FINISHED } from './close-guard'
 import { pollStillWhy, pollWhy, type Poll } from './bg-poll'
 
@@ -68,12 +69,8 @@ export const STATE_RULES_VERSION = 13
  * anything").
  */
 export const ASK_RULE =
-  'When you need a decision, a go or an answer from the person, end your message with an ```ask block (JSON: {"question": "...", "next": "what you will do once they choose, one line", "multiple": false, "options": [{"label": "...", "hint": "..."}]}) with 2-4 clickable options, the one you recommend first; the person can always type their own answer beside them. They answer from the Conductor list or their phone without opening your chat, so the question must say exactly what you want from them. Only an ask block reaches the person as something to answer: a question in plain text is not shown to them as one, and you wait for nothing. For a permission just run the tool: the person answers it on the approval card. When nothing needs them, ask nothing. If you hold the person\'s go for a release, do NOT ask about a small fix that release needs (a syntax slip, a missing brace, a re-run, a flaky test, a setting they already okayed): make the fix, carry on, and report it afterwards. Ask only for a new or second release, a change of scope, or anything destructive, mail, tickets, payments or credentials. ' +
+  'When you need a decision, a go or an answer from the person, end your message with an ```ask block (JSON: {"question": "...", "next": "what you will do once they choose, one line", "multiple": false, "options": [{"label": "...", "hint": "..."}]}) with 2-4 clickable options, the one you recommend first; the person can always type their own answer beside them. Give the same ask in your agent_status call. They answer from the Conductor list or their phone without opening your chat, so the question must say exactly what you want from them. Only an ask block reaches the person as something to answer: a question in plain text is not shown to them as one, and you wait for nothing. For a permission just run the tool: the person answers it on the approval card. When nothing needs them, ask nothing. If you hold the person\'s go for a release, do NOT ask about a small fix that release needs (a syntax slip, a missing brace, a re-run, a flaky test, a setting they already okayed): make the fix, carry on, and report it afterwards. Ask only for a new or second release, a change of scope, or anything destructive, mail, tickets, payments or credentials. ' +
   NO_SELF_ANSWER_RULE
-
-/** The line every worker is asked to end its report with. */
-export const STATUS_LINE_RULE =
-  'Done means nothing is left to do at all, not just that you finished the latest instruction: the work is checked, its commits are on main (or released / live when that was the task), no question, offer, follow-up or open item remains, nothing of yours still runs, and nothing waits on the person. Only then start your report with the word "Done" and end it with the line "DONE". Otherwise start with what is left, and end with one status line of its own, exactly one of: "READY TO CHECK: <what the person should look at or try>" (your side is finished but it needs their eyes: a screen to look at, a build to try on the phone, a device or posture you could not verify), "WAITING ON <what>" (CI, a build, a review, a deploy, someone\'s reply), or "NEEDS YOU: <what you need>" (a decision, a go, an answer, access; always with an ```ask block of its choices above it). Never write DONE while something still runs, is unchecked, unmerged or waits for a go.'
 
 function plain(text: string): string {
   return (
@@ -693,7 +690,8 @@ function agentStatusQuiet(
   savedWhy: string | undefined
 ): AgentStatus {
   // A reviewer's job is its verdict: once it has reported one it is Done, whatever its branch holds.
-  if (i.reviewer && saved === 'done') return { state: 'done', why: savedWhy || 'verdict' }
+  // The saved "verdict: fail" leaves in plain words (shared/review-words.ts), old rows too.
+  if (i.reviewer && saved === 'done') return { state: 'done', why: reviewWhy(savedWhy || 'verdict') }
   // It picked an option of its own question without the person (2026-12-01, #124): the row says
   // so until the next message, whatever its report claims.
   if (i.keepNote && /^answered its own question\b/i.test(i.keepNote))

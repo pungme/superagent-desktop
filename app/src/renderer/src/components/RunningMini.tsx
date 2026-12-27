@@ -132,7 +132,14 @@ function useLinger(items: RunningItem[]): { shown: RunningItem[]; on: boolean } 
 function useNow(items: RunningItem[]): number {
   const [now, setNow] = useState(0)
   useEffect(() => {
-    const f = requestAnimationFrame(() => setNow(Date.now()))
+    // Only a new clock when an age it shows would read differently: shown again (a hidden list's
+    // effects re-run) or re-rendered, the card is not drawn again for nothing.
+    const f = requestAnimationFrame(() => {
+      const t = Date.now()
+      setNow((p) =>
+        p && items.every((it) => runAge(it.startedAt, p) === runAge(it.startedAt, t)) ? p : t
+      )
+    })
     return () => cancelAnimationFrame(f)
   }, [items])
   return now

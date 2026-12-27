@@ -128,7 +128,7 @@ beforeEach(() => {
     "INSERT INTO chats (id, workspaceId, title, updatedAt) VALUES ('main', 'w1', 'Main', 1)"
   ).run()
 })
-afterEach(() => rmSync(root, { recursive: true, force: true }))
+afterEach(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
 
 const closed: BulkFilter = { kind: 'closed' }
 const plan = (f: BulkFilter = closed) => planBulk(db, 'w1', f, deps())

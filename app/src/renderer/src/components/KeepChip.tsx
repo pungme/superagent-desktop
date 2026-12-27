@@ -2,7 +2,7 @@ import { keepChip } from '../../../shared/keep-until-done'
 import type { ConductorSession } from '../../../shared/conductor'
 
 /**
- * "keeps going · 3": the agent has "Keep going until done" on and was sent on 3 times in this run
+ * "until done · 3": the agent has "Until done" on and was sent on 3 times in this run
  * (`keepChip` in shared/keep-until-done.ts). A run that hit its ceiling says so in the tooltip and
  * the chip turns amber.
  */
@@ -37,7 +37,7 @@ export function KeepChip({
         <path d="M2.5 8h9M8.5 4l4 4-4 4" />
         <path d="M13.5 3v10" />
       </svg>
-      {compact ? chip.label.replace('keeps going', '').replace(' · ', '') || 'on' : chip.label}
+      {compact ? chip.label.replace('until done', '').replace(' · ', '') || 'on' : chip.label}
     </span>
   )
 }

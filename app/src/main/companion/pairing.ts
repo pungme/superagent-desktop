@@ -40,6 +40,8 @@ interface Pending {
 }
 
 let pending: Pending | null = null
+/** Two different phones answered the last code, so neither was paired. Cleared by the next one. */
+let conflict = false
 
 export function pendingPairing(): Pending | null {
   if (pending && Date.now() > pending.expiresAt) cancelPairing()
@@ -64,6 +66,7 @@ export function startPairing(relay: string): {
     pairingBus.emit('changed')
     return { payload: live.payload, code: live.code, expiresAt: live.expiresAt }
   }
+  conflict = false
   const secret = newSecret()
   const m = machineId()
   const payload: PairPayload = {
@@ -96,13 +99,29 @@ export function cancelPairing(): void {
   pairingBus.emit('changed')
 }
 
-/** A phone proved it has the secret and wants in. The UI decides. */
+/**
+ * A phone proved it has the secret and wants in. The UI decides. Returns how to take the offer
+ * back (the phone's connection went), so Accept never approves a phone that has left.
+ *
+ * Both phones that read one QR show the same six digits, so the code cannot tell them apart: a
+ * second, different phone means somebody else read it. Neither is paired, and the person is told.
+ */
 export function offerPairing(
   device: PairingRequest['device'],
   onDecision: (accepted: boolean) => void
-): void {
-  if (!pending) return onDecision(false)
+): () => void {
+  const nothing = (): void => undefined
+  if (!pending) {
+    onDecision(false)
+    return nothing
+  }
   const p = pending
+  if (p.request && p.request.device.id !== device.id) {
+    conflict = true
+    cancelPairing()
+    onDecision(false)
+    return nothing
+  }
   let decided = false
   const request: PairingRequest = {
     device,
@@ -122,6 +141,12 @@ export function offerPairing(
   }
   p.request = request
   pairingBus.emit('request', request)
+  return () => {
+    if (decided || p.request !== request) return
+    decided = true
+    p.request = null
+    pairingBus.emit('changed')
+  }
 }
 
 export function decidePairing(accepted: boolean): void {
@@ -133,13 +158,14 @@ export function decidePairing(accepted: boolean): void {
 
 export function state(): {
   open: boolean
+  conflict?: boolean
   payload?: PairPayload
   code?: string
   expiresAt?: number
   request?: { device: PairingRequest['device'] }
 } {
   const p = pendingPairing()
-  if (!p) return { open: false }
+  if (!p) return conflict ? { open: false, conflict: true } : { open: false }
   return {
     open: true,
     payload: p.payload,

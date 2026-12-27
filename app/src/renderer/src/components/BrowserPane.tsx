@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { BrowserSourceMenu } from './BrowserSourceMenu'
+import { browsingHere, coverKind } from '../lib/pane-cover'
 import type { BrowserState } from '../../../preload'
 import { useStore } from '../state'
 import { interpretOmnibox, topHit } from '../lib/omnibox'
@@ -191,7 +192,8 @@ export function BrowserPane({
   // workspace), so read/toggle it by workspace, not the per-chat pane id.
   const reloadOnIdle = useStore((s) => s.reloadOnIdle[workspaceId] ?? true)
   const setReloadOnIdle = useStore((s) => s.setReloadOnIdle)
-  const browsing = useStore((s) => s.browsingWorkspaceId === workspaceId)
+  // This pane's own agent only (lib/pane-cover.ts), not any chat of the project.
+  const browsing = useStore((s) => browsingHere(s.browsingPaneId, paneId))
   const stopBrowsing = useStore((s) => s.stopBrowsing)
   const toggleBrowser = useStore((s) => s.toggleBrowser)
   const hostRef = useRef<HTMLDivElement>(null)
@@ -331,6 +333,14 @@ export function BrowserPane({
   // on it, with everything else dimmed. On release, crop that region out of the
   // freeze still and drop it into the composer.
   const [snipping, setSnipping] = useState(false)
+  // While the toolbar says "loading", check with main every couple of seconds: the spinner
+  // only ever changes on an event, and one that was missed (the pane re-subscribing mid-load,
+  // a quiet page that sends nothing more once loaded) left it spinning for good.
+  useEffect(() => {
+    if (!state.loading) return
+    const t = setInterval(() => window.cove.browserStateRefresh(paneId), 2000)
+    return () => clearInterval(t)
+  }, [state.loading, paneId])
   // A reload of an already-cached local page can finish in a couple of
   // milliseconds — well under a frame — so `state.loading` can flip true and
   // false again without React ever painting the spin, and a click reads as
@@ -573,15 +583,17 @@ export function BrowserPane({
   const focusedRef = useRef(false)
   const suggestSeqRef = useRef(0)
   const pendingNavRef = useRef<string | null>(null)
+  // The refs syncBounds reads are set in layout effects: the show/hide below runs in one, and must
+  // see this render's values.
   const visibleRef = useRef(visible)
-  useEffect(() => {
+  useLayoutEffect(() => {
     visibleRef.current = visible
   }, [visible])
 
   // An open slide-over/modal must not be covered by the native browser view.
   const overlayOpen = useStore((s) => s.overlayCount > 0)
   const overlayRef = useRef(overlayOpen)
-  useEffect(() => {
+  useLayoutEffect(() => {
     overlayRef.current = overlayOpen
   }, [overlayOpen])
 
@@ -619,7 +631,16 @@ export function BrowserPane({
     const H = Math.round(r.height)
     const emit = (b: { x: number; y: number; width: number; height: number }): void => {
       // Host-relative copy for the freeze-frame still (see the overlay effect).
-      setViewRect({ left: b.x - x0, top: b.y - y0, width: b.width, height: b.height })
+      const next = { left: b.x - x0, top: b.y - y0, width: b.width, height: b.height }
+      setViewRect((v) =>
+        v &&
+        v.left === next.left &&
+        v.top === next.top &&
+        v.width === next.width &&
+        v.height === next.height
+          ? v
+          : next
+      )
       // What the pane is actually pinned to, for the reconciler below.
       sentRectRef.current = { x: x0, y: y0, width: W, height: H }
       window.cove.browserSetBounds(paneId, b)
@@ -801,8 +822,17 @@ export function BrowserPane({
     return window.cove.onAppFocus?.((focused) => setAway(!focused))
   }, [])
 
-  const paneCovered = overlayOpen || suggestOpen || away || occluded || snipping
-  useEffect(() => {
+  // The browser picker's menu (BrowserSourceMenu): the pane's own, so it freezes gently.
+  const [menuOpen, setMenuOpen] = useState(false)
+  const cover = coverKind({
+    overlay: overlayOpen,
+    away,
+    occluded,
+    snipping,
+    menu: suggestOpen || menuOpen
+  })
+  const paneCovered = cover !== 'none'
+  useLayoutEffect(() => {
     coveredRef.current = paneCovered
   }, [paneCovered])
 
@@ -837,11 +867,19 @@ export function BrowserPane({
   // Show/hide the native view as this workspace becomes active/inactive or as an
   // HTML overlay opens/closes over it; re-sync when the dropdown opens/closes so
   // its top-clip is applied or removed.
-  useEffect(() => {
+  //
+  // In a layout effect, not a plain one: the page is a native view above all HTML and comes down by
+  // a message to main, which answers in order. Sent before anything the new view's own effects ask
+  // main for, it is not queued behind their reads (it was, and the last Conductor's page stood over
+  // the next one for as long as main took: "it show as ghost for a second"). The pane being left and
+  // the one being shown are in the same commit, so one page replaces the other.
+  useLayoutEffect(() => {
     if (visible && !paneCovered) syncBoundsSettled()
     else if (!visible) window.cove.browserHide(paneId)
     // The covered case is handled below, so the page can be frozen before it goes.
   }, [visible, paneCovered, paneId, syncBoundsSettled, positionKey])
+  // Closed, or another pane in its place: the same, before the next frame.
+  useLayoutEffect(() => () => window.cove.browserHide(paneId), [paneId])
 
   // Overlay opening: one IPC — main photographs the page and detaches the view
   // in the same handler, then the still stands in (~20 ms later). Detaching must
@@ -850,7 +888,37 @@ export function BrowserPane({
   useEffect(() => {
     if (!visible) return
     let cancelled = false
-    if (paneCovered) {
+    if (cover === 'gentle' && window.cove.browserStill) {
+      // Only the pane's own menu: picture first, view down after, so the page never blinks
+      // out (it did: the view went and the still landed a few frames later, a white flash).
+      const putUp = async (): Promise<void> => {
+        const shot = await Promise.race([
+          window.cove.browserStill(paneId).catch(() => null),
+          new Promise<null>((r) => setTimeout(() => r(null), 400))
+        ])
+        if (cancelled) return
+        if (shot && shot.length) {
+          const url = URL.createObjectURL(new Blob([new Uint8Array(shot)], { type: 'image/jpeg' }))
+          const img = new Image()
+          img.src = url
+          await img.decode().catch(() => undefined)
+          if (cancelled) {
+            URL.revokeObjectURL(url)
+            return
+          }
+          setFrozen((prev) => {
+            if (prev) URL.revokeObjectURL(prev)
+            return url
+          })
+          // Two frames: the still is painted before the view leaves.
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+          if (cancelled) return
+        }
+        // Detach (its own fresh still is not needed: the one above is up).
+        await window.cove.browserFreeze?.(paneId).catch(() => window.cove.browserHide(paneId))
+      }
+      void putUp()
+    } else if (paneCovered) {
       window.cove
         .browserFreeze?.(paneId)
         .then((shot) => {
@@ -875,8 +943,10 @@ export function BrowserPane({
       cancelled = true
     }
     // `frozen` is deliberately out of the deps: it's an output of this effect.
+    // `cover`, not just paneCovered: a modal opening over the picker's menu (gentle → hard)
+    // takes the page down at once instead of waiting for the gentle still.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paneCovered, visible, paneId])
+  }, [cover, visible, paneId])
 
   // Re-apply on mode change: reposition/zoom for the newly selected mode (leaving
   // a device mode drops its fit-to-pane zoom — see simZoomedRef in syncBounds).
@@ -950,7 +1020,6 @@ export function BrowserPane({
       offState()
       offCrash()
       offZoom()
-      window.cove.browserHide(paneId)
     }
   }, [paneId, partition, initialUrl, closable, syncBounds, syncBoundsSettled])
 
@@ -1204,7 +1273,7 @@ export function BrowserPane({
         data-testid="browser-toolbar"
       >
         {state.loading && <span className="browser-loadbar" />}
-        <BrowserSourceMenu paneId={paneId} live={false} />
+        <BrowserSourceMenu paneId={paneId} live={false} onOpenChange={setMenuOpen} />
         <button
           className="browser-nav-btn"
           disabled={!state.canGoBack}
@@ -1253,7 +1322,7 @@ export function BrowserPane({
         <div className="browser-omnibox">
           <input
             ref={inputRef}
-            className="browser-address"
+            className={`browser-address${browsing ? ' with-browsing' : ''}`}
             value={addressInput}
             placeholder="Search or enter a URL"
             spellCheck={false}
@@ -1281,6 +1350,18 @@ export function BrowserPane({
             }}
             onKeyDown={onAddressKeyDown}
           />
+          {/* In the bar, not over the page: the page is a native view above all HTML, so a pill
+              over it only ever showed when something took the page down (opening the browser
+              picker), looking as if the click had started an agent (2026-12-19). */}
+          {browsing && (
+            <div className="browsing-indicator" data-testid="browsing-indicator">
+              <span className="browsing-pulse" />
+              <span className="browsing-label">Claude is browsing…</span>
+              <button className="browsing-stop" onClick={stopBrowsing}>
+                Stop
+              </button>
+            </div>
+          )}
           {showSuggest && suggestions.length > 0 && (
             <div className="omnibox-suggest" ref={suggestRef}>
               {suggestions.map((s, idx) => (
@@ -1538,15 +1619,6 @@ export function BrowserPane({
               title="Cancel (Esc)"
             >
               ✕ Cancel
-            </button>
-          </div>
-        )}
-        {browsing && (
-          <div className="browsing-indicator">
-            <span className="browsing-pulse" />
-            Claude is browsing…
-            <button className="browsing-stop" onClick={stopBrowsing}>
-              Stop
             </button>
           </div>
         )}

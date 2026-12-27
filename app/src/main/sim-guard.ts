@@ -1,8 +1,10 @@
 import { getChat } from './store'
+import { simulatorWentOn } from './sim-handoff'
 import {
   chatHoldingSimulator,
   knownDeviceNames,
   noteSimulatorUsed,
+  touchSimulator,
   simulatorsByChat
 } from './simulator'
 
@@ -21,6 +23,7 @@ import {
  */
 
 const UDID = /\b[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\b/gi
+const MAY_DRIVE = /\b(?:simctl|xcodebuild|xcrun|maestro|fastlane|idb|baguette|sim\w*|make)\b|\.(?:sh|py|rb|mjs|cjs|js|swift)\b/i
 /** simctl verbs that only look. */
 const READS = /^(list|help|runtime|getenv|get_app_container|listapps|appinfo|diagnose|logverbose)$/
 
@@ -121,14 +124,21 @@ export function simShellVerdict(command: string, who: SimHolders): string | null
 }
 
 /** Called before a shell tool runs; null lets it through. */
-export function simulatorBeforeShell(
+export async function simulatorBeforeShell(
   toolName: string,
   input: unknown,
   chatId: string | null | undefined
-): string | null {
+): Promise<string | null> {
   if (toolName !== 'Bash' || !chatId) return null
   const command = (input as { command?: unknown } | null)?.command
   if (typeof command !== 'string' || !command) return null
+  // Its device went to the next in line meanwhile: said once, before a script that holds the UDID itself
+  // (`./ios-run.sh`) installs over that agent's app. What it runs after that is its own call.
+  if (MAY_DRIVE.test(command)) {
+    const lost = await simulatorWentOn(chatId)
+    if (lost)
+      return `Not run: ${lost} If this command does not touch that simulator, run it again as it is.`
+  }
   const verdict = simShellVerdict(command, {
     mine: simulatorsByChat().get(chatId) ?? null,
     names: knownDeviceNames(),
@@ -139,5 +149,7 @@ export function simulatorBeforeShell(
   })
   // Let through: whatever free device it names is this conversation's now.
   if (!verdict) for (const udid of command.match(UDID) ?? []) noteSimulatorUsed(chatId, udid)
+  // A script or a variable hides the UDID: anything that may drive a simulator counts as using its own.
+  if (!verdict && MAY_DRIVE.test(command)) touchSimulator(chatId)
   return verdict
 }

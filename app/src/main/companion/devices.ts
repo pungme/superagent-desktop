@@ -1,8 +1,11 @@
+import { timingSafeEqual } from 'crypto'
 import { connLog } from './conn-log'
 import { getDb } from '../store'
 import { protect, unprotect, machineId } from './identity'
 import { deriveKeys, hashToken, newSecret, DeviceKeys } from './crypto'
 import { derivePushKey } from './push-crypto'
+import { deriveDirectSecrets } from './direct-crypto'
+import type { KnownPhone } from './direct-server'
 
 /**
  * Phones paired with this Mac. Each has its own secret (so revoking one never
@@ -24,18 +27,8 @@ interface Row extends Device {
   tokenHash: string
 }
 
-/** A phone not heard from for this long has to pair again. */
-export const DEVICE_IDLE_MS = 90 * 24 * 3600_000
 /** A paired phone's secret is replaced after this long (and at its first hello after pairing). */
 export const ROTATE_EVERY_MS = 30 * 24 * 3600_000
-
-/** Whether a phone has sat unused past DEVICE_IDLE_MS (counted from its last hello, else from pairing). */
-export function deviceExpired(
-  d: { lastSeenAt: number | null; createdAt: number; rotatedAt?: number | null },
-  now = Date.now()
-): boolean {
-  return now - (d.lastSeenAt ?? d.rotatedAt ?? d.createdAt) > DEVICE_IDLE_MS
-}
 
 const keyCache = new Map<string, DeviceKeys>()
 const pushKeyCache = new Map<string, Buffer>()
@@ -147,6 +140,45 @@ export function allDeviceKeys(): { id: string; keys: DeviceKeys; next?: true }[]
   }
   return out
 }
+
+const directCache = new Map<string, { stored: string; phone: KnownPhone }>()
+/**
+ * Every paired phone's secrets for the direct link's handshake. Read from the table each time, so
+ * a phone removed (or paired anew) a moment ago is not among them; only the derivation is kept.
+ */
+export function directPhones(): KnownPhone[] {
+  const rows = getDb().prepare('SELECT id, secret, nextSecret FROM devices').all() as {
+    id: string
+    secret: Buffer
+    nextSecret?: Buffer | null
+  }[]
+  const out: KnownPhone[] = []
+  const live = new Set<string>()
+  for (const r of rows)
+    for (const [stored, next] of [
+      [r.secret, false],
+      [r.nextSecret, true]
+    ] as const) {
+      if (!stored) continue
+      const key = `${r.id}:${next}`
+      const print = stored.toString('base64')
+      let hit = directCache.get(key)
+      if (hit?.stored !== print) {
+        try {
+          const secrets = deriveDirectSecrets(unprotect(stored), machineId())
+          hit = { stored: print, phone: { id: r.id, secrets, ...(next ? { next: true } : {}) } }
+        } catch {
+          continue // its key would not open; allDeviceKeys has said so
+        }
+        directCache.set(key, hit)
+      }
+      live.add(key)
+      out.push(hit.phone)
+    }
+  for (const key of directCache.keys()) if (!live.has(key)) directCache.delete(key)
+  return out
+}
+
 /** Devices already reported as unreadable, so the log says it once. */
 const unreadable = new Set<string>()
 
@@ -174,21 +206,15 @@ export function devicePushKey(id: string): Buffer | null {
   return k
 }
 
+/** Compared in constant time: how long a wrong token takes says nothing about how close it was. */
 export function tokenMatches(id: string, token: string): boolean {
   const row = getDb().prepare('SELECT tokenHash FROM devices WHERE id = ?').get(id) as
     { tokenHash: string } | undefined
   if (!row) return false
   const a = Buffer.from(row.tokenHash, 'hex')
   const b = Buffer.from(hashToken(token), 'hex')
-  return a.length === b.length && a.equals(b)
-}
-
-export function getDevice(id: string): Device | undefined {
-  return getDb()
-    .prepare(
-      'SELECT id, name, model, pushToken, pushEnv, createdAt, lastSeenAt FROM devices WHERE id = ?'
-    )
-    .get(id) as Device | undefined
+  // timingSafeEqual throws on unequal lengths (a damaged row): that is simply no match.
+  return a.length === b.length && timingSafeEqual(a, b)
 }
 
 export function devicesWithPush(): Row[] {

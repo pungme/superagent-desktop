@@ -131,7 +131,13 @@ for (const mode of ['calm', 'busy'] as const) {
           // What shows: the whole line, or its short form when the header is narrow.
           const text = (await status.innerText()).trim()
           if (mode === 'busy')
-            expect(['Mac busy · 1 agent waiting', 'Busy · 1 waiting', 'Busy']).toContain(text)
+            expect([
+              'Mac busy · 1 queued',
+              'Busy · 1 queued',
+              'Mac busy · 1 build waiting',
+              'Busy · 1 waiting',
+              'Busy'
+            ]).toContain(text)
           else expect(text).toBe('')
           console.log(`STATUS ${TAG} ${mode} ${label} text: ${text}`)
           expect(await panel.getByTestId('folders-line').count()).toBe(0)

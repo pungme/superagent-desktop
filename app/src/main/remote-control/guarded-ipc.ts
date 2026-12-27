@@ -2,7 +2,7 @@ import { mayFlip, onlyTrusted, type Asker } from './switches'
 
 /**
  * The IPC channels that decide who may pair a phone, point the app at a relay,
- * remove a phone, or switch remote control on, registered here so that the sender
+ * remove a phone, open this Mac to phones on its Wi-Fi, or switch remote control on, registered here so that the sender
  * check is one thing in one place and a test with a fake `ipcMain` proves every
  * channel has it. Each is answered only for the main window's top frame
  * (`trusted`); anyone else gets nothing done (a handled call throws).
@@ -26,6 +26,7 @@ export function registerPairingIpc(
     decide(accepted: boolean): void
     revoke(id: string): void
     setRelay(url: string): void
+    setDirect(on: boolean): void
   }
 ): void {
   ipc.handle('companion:pair-start', (e: Asker) => {
@@ -40,6 +41,10 @@ export function registerPairingIpc(
   ipc.on('companion:pair-decide', onlyTrusted(trusted, a.decide))
   ipc.on('companion:revoke', onlyTrusted(trusted, a.revoke))
   ipc.on('companion:set-relay', onlyTrusted(trusted, a.setRelay))
+  ipc.on(
+    'companion:set-direct',
+    onlyTrusted(trusted, (on: boolean) => a.setDirect(on === true))
+  )
 }
 
 export function registerSwitchIpc<S>(

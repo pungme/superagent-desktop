@@ -6,7 +6,8 @@ import { spawn, ChildProcessWithoutNullStreams } from 'child_process'
 import { randomUUID } from 'crypto'
 import { StringDecoder } from 'node:string_decoder'
 import os from 'os'
-import { getHookUrl } from '../hooks'
+import { finishHookPath, getHookUrl } from '../hooks'
+import { finishHookSettings } from '../finish-check'
 import { getMcpUrl } from '../mcp'
 import { buildAppendedPrompt } from '../prompts'
 import { paneOpenPage } from '../chat-browser-tabs'
@@ -17,15 +18,20 @@ import { killProcessTree, killProcessTreeForSure, DETACH_FOR_TREE_KILL } from '.
 import { cachedClaudeModels } from './models'
 import { limitFromEvent, modelLimitedUntil, withAccountEnv } from '../accounts'
 import { fallbackModelFor, modelFamily } from '../../shared/model-fallback'
+import { isModelFailure } from '../../shared/model-failure'
+import { resolveProviderModel } from '../../shared/agent-provider'
+import { cacheTtlEnv } from '../../shared/cache-ttl'
 
 /**
  * The model to start a chat on: its pick, unless that model's allowance is
  * used up for now — then the next one down, until the reset. Default resolves
  * to Opus on the CLI's side, which is what its own fallback already is.
  */
-export function runModelFor(picked: string | undefined): string {
-  const model = picked || 'default'
-  if (modelLimitedUntil(modelFamily(model))) return fallbackModelFor(model) ?? model
+export function runModelFor(picked: string | undefined, accountId?: string | null): string {
+  const catalog = cachedClaudeModels() ?? []
+  const model = resolveProviderModel('claude', picked, catalog)
+  if (modelLimitedUntil(modelFamily(model), accountId))
+    return resolveProviderModel('claude', fallbackModelFor(model), catalog)
   return model
 }
 import type { AgentBackend, AgentStartOptions, SessionContext, SessionHost } from '../agent-backend'
@@ -55,7 +61,13 @@ import type { AgentBackend, AgentStartOptions, SessionContext, SessionHost } fro
  */
 export function buildAgentArgs(
   opts: AgentStartOptions,
-  ctx: { resume?: string | null; mcpConfig?: string } = {}
+  ctx: {
+    resume?: string | null
+    mcpConfig?: string
+    finishHook?: string | null
+    /** The account it runs on: a model's used-up allowance is that account's alone. */
+    accountId?: string | null
+  } = {}
 ): string[] {
   const args = [
     '-p',
@@ -82,7 +94,7 @@ export function buildAgentArgs(
   // Default is named, not left out: resuming a session with no --model keeps
   // whatever model it last ran on, so a chat once on Fable stayed on Fable
   // after the picker said Default.
-  const model = runModelFor(opts.model)
+  const model = runModelFor(opts.model, ctx.accountId)
   args.push('--model', model)
   // The next one down behind it, for a model that is overloaded or
   // unavailable. (A used-up allowance is Superagent's to handle: runModelFor.)
@@ -113,7 +125,13 @@ export function buildAgentArgs(
   // An agent in a copy of a folder of repos keeps the PROJECT's memory, not
   // one filed under the copy and deleted with it. See projectMemoryDir.
   const memoryDir = projectMemoryDir(opts.cwd)
-  if (memoryDir) args.push('--settings', JSON.stringify({ autoMemoryDirectory: memoryDir }))
+  // The finish check (main/finish-check.ts): a Stop hook that may send the agent back once it reports
+  // the work finished. Claude Code adds these hooks to the person's own; Superagent decides per call.
+  const settings: Record<string, unknown> = {
+    ...(memoryDir ? { autoMemoryDirectory: memoryDir } : {}),
+    ...(ctx.finishHook ? { hooks: finishHookSettings(ctx.finishHook) } : {})
+  }
+  if (Object.keys(settings).length) args.push('--settings', JSON.stringify(settings))
   // Hard stops: Cron* and ScheduleWakeup both work by asking whatever runs the
   // CLI to relaunch the process later — real for an interactive terminal, not
   // for a process Superagent spawned itself, so a wakeup would just never
@@ -128,14 +146,47 @@ export function buildAgentArgs(
   return args
 }
 
+/** Who waits for the CLI's answer to a control request, by request id. */
+type ControlReplies = Map<string, (r: { subtype?: string; response?: Record<string, unknown> }) => void>
+/** What this CLI said about itself, for `endStep`. */
+interface CliSays {
+  /** It took our `perTaskStopAffordance`: an interrupt spares background agents (without it, it kills them). */
+  spares: boolean
+  capabilities: string[]
+}
+/** The CLI answers a control request at once, also inside a step; an older one never does. */
+const CONTROL_WAIT_MS = 3000
+/** A side question is a model request of its own, and a compaction holds it back. */
+const SIDE_WAIT_MS = 30_000
+
 /**
  * The Claude Code backend: a long-lived `claude` reading stream-json on stdin.
  */
-function claudeBackend(proc: ChildProcessWithoutNullStreams, onEnd?: () => void): AgentBackend {
+function claudeBackend(
+  proc: ChildProcessWithoutNullStreams,
+  onEnd?: () => void,
+  accountId?: string,
+  replies: ControlReplies = new Map(),
+  says: CliSays = { spares: false, capabilities: [] }
+): AgentBackend {
   const write = (payload: Record<string, unknown>): boolean => {
     if (!proc.stdin.writable) return false
     proc.stdin.write(JSON.stringify(payload) + '\n')
     return true
+  }
+  /** The CLI's answer to a control request, or null: not written, or silence. */
+  const ask = (request: Record<string, unknown>, waitMs = CONTROL_WAIT_MS): Promise<Parameters<NonNullable<ReturnType<ControlReplies['get']>>>[0] | null> => {
+    const request_id = randomUUID()
+    return new Promise((resolve) => {
+      const done = (r: Parameters<typeof resolve>[0]): void => {
+        clearTimeout(timer)
+        replies.delete(request_id)
+        resolve(r)
+      }
+      const timer = setTimeout(() => done(null), waitMs)
+      replies.set(request_id, done)
+      if (!write({ type: 'control_request', request_id, request })) done(null)
+    })
   }
   const gone = async (ms: number): Promise<boolean> => {
     const until = Date.now() + ms
@@ -152,7 +203,7 @@ function claudeBackend(proc: ChildProcessWithoutNullStreams, onEnd?: () => void)
     get writable() {
       return proc.stdin.writable
     },
-    send(text, images) {
+    send(text, images, _paths, uuid) {
       const content = [
         ...images.map((im) => ({
           type: 'image',
@@ -160,7 +211,8 @@ function claudeBackend(proc: ChildProcessWithoutNullStreams, onEnd?: () => void)
         })),
         ...(text ? [{ type: 'text', text }] : [])
       ]
-      return write({ type: 'user', message: { role: 'user', content } })
+      // The uuid lets `endStep` take back what the CLI has not read yet.
+      return write({ type: 'user', uuid: uuid ?? randomUUID(), message: { role: 'user', content } })
     },
     interrupt() {
       write({
@@ -175,6 +227,36 @@ function claudeBackend(proc: ChildProcessWithoutNullStreams, onEnd?: () => void)
         type: 'control_request',
         request_id: randomUUID(),
         request: { subtype: 'mcp_reconnect', serverName }
+      })
+    },
+    // The SDK's backgroundTasks: Ctrl+B for one step. Read at once, also while the step runs.
+    async backgroundStep(toolUseId) {
+      const r = await ask({ subtype: 'background_tasks', tool_use_id: toolUseId })
+      return r?.subtype === 'success' && r.response?.backgrounded !== false
+    },
+    async takeBack(uuid) {
+      const r = await ask({ subtype: 'cancel_async_message', message_uuid: uuid })
+      return r?.subtype === 'success' && r.response?.cancelled === true
+    },
+    // `synthetic`: the CLI's own words for "no answer", not the model's.
+    async sideQuestion(question, history) {
+      const r = await ask({ subtype: 'side_question', question, history }, SIDE_WAIT_MS)
+      const said = r?.subtype === 'success' && r.response?.synthetic !== true ? r.response?.response : null
+      return typeof said === 'string' && said.trim() ? said : null
+    },
+    async endStep() {
+      if (!says.spares || !says.capabilities.includes('interrupt_cancel_queued_v1')) return false
+      const r = await ask({ subtype: 'interrupt', cancel_queued: true })
+      // Silence: it is written, so the CLI ends the step and drops what waited once it reads it.
+      return r ? r.subtype === 'success' : proc.stdin.writable
+    },
+    // The SDK's setModel: no `model` = the CLI's default. Answered by a fresh system/init.
+    setModel(model) {
+      const safe = runModelFor(model ?? undefined, accountId)
+      return write({
+        type: 'control_request',
+        request_id: randomUUID(),
+        request: { subtype: 'set_model', ...(safe !== 'default' ? { model: safe } : {}) }
       })
     },
     /**
@@ -222,12 +304,22 @@ export function startClaudeSession(
     // The chat's folder may have changed since its last run (a copy cut on its first write, a fresh
     // copy after a cleanup): put its transcript where this run's --resume looks (transcript-carry.ts).
     if (resume && opts.cwd) carryTranscript(resume, opts.cwd)
-    const args = promptAsFile(buildAgentArgs(opts, { resume, mcpConfig: ctx.mcpConfigPath }))
+    const args = promptAsFile(
+      buildAgentArgs(opts, {
+        resume,
+        mcpConfig: ctx.mcpConfigPath,
+        finishHook: finishHookPath(),
+        accountId: ctx.accountId
+      })
+    )
 
+    const accountEnv = withAccountEnv(process.env, ctx.env ?? {})
     const proc = spawn(findClaude(), args, {
       cwd: opts.cwd || os.homedir(),
       env: {
-        ...withAccountEnv(process.env, ctx.env ?? {}),
+        ...accountEnv,
+        // The one-hour prompt cache, also on an API key, usage credits and for sub-agents (shared/cache-ttl.ts).
+        ...cacheTtlEnv(accountEnv),
         COVE_HOOK_URL: getHookUrl(),
         COVE_MCP_URL: getMcpUrl(),
         // How to get real data without opening the live stores (shared/live-data-guard.ts).
@@ -245,11 +337,23 @@ export function startClaudeSession(
     }) as ChildProcessWithoutNullStreams
 
     lowerAgentPriority(proc.pid)
-    host.ready(claudeBackend(proc, () => (ended = true)))
-
+    const replies: ControlReplies = new Map()
+    const says: CliSays = { spares: false, capabilities: [] }
     // Writing to a claude that has already closed stdin throws EPIPE; without a
     // listener that becomes an unhandled 'error' and crashes the main process.
     proc.stdin.on('error', () => {})
+    // Must be the first line it reads: declared any later, the CLI ignores it (2.1.357, 9 of 9).
+    // Most e2e stand-ins take every line for a message; one that knows this one asks for it.
+    if (!process.env.COVE_E2E_CLAUDE_BIN || process.env.COVE_E2E_CLAUDE_DECLARE) {
+      const request_id = randomUUID()
+      replies.set(request_id, (r) => {
+        replies.delete(request_id)
+        says.spares = r.subtype === 'success'
+      })
+      const request = { subtype: 'initialize', perTaskStopAffordance: true }
+      proc.stdin.write(JSON.stringify({ type: 'control_request', request_id, request }) + '\n')
+    }
+    host.ready(claudeBackend(proc, () => (ended = true), ctx.accountId, replies, says))
 
     let buffer = ''
     // Where the search for the next newline starts: a long line (a tool result with a screenshot
@@ -267,6 +371,14 @@ export function startClaudeSession(
         if (!line) continue
         try {
           const event = JSON.parse(line)
+          if (event?.type === 'control_response') {
+            replies.get(event.response?.request_id)?.(event.response)
+            continue
+          }
+          // Where each message we stamped with a uuid stands: nobody here reads it.
+          if (event?.type === 'command_lifecycle') continue
+          if (event?.type === 'system' && event.subtype === 'init' && Array.isArray(event.capabilities))
+            says.capabilities = event.capabilities
           if (event?.type === 'system' && event?.subtype === 'init') {
             sawInit = true
             // Carry the CLI's own model line-up on init, the way Codex's does, so
@@ -296,19 +408,14 @@ export function startClaudeSession(
     // not 'exit'; without this handler that's an unhandled error on the child.
     proc.on('error', (err) => {
       console.error('[claude] spawn error:', err.message)
-      if (!ended && resume && !sawInit) {
-        host.resumeLost()
-        spawnProc(null)
-        return
-      }
-      host.exit(1)
+      host.exit(1, err.message)
     })
 
     proc.on('exit', (code) => {
       if (code && code !== 0 && stderr) console.error('[claude] exited', code, stderr.slice(0, 300))
-      if (!ended && resume && !sawInit) {
-        // The resume target was unavailable (claude exited before emitting
-        // anything) — retry once with a fresh session.
+      if (!ended && resume && !sawInit && /(?:session|conversation).{0,120}(?:not found|does not exist)|no conversation found/i.test(stderr) && !isModelFailure(stderr)) {
+        // Only a confirmed missing conversation permits fresh history. A
+        // network/model/auth failure must resume this same saved session.
         host.resumeLost()
         spawnProc(null)
         return
@@ -416,11 +523,27 @@ export function titleOneShotClaude(
 
 
 /**
+ * One answer from a fresh model that has only what the prompt holds, as fast as the CLI can: no MCP servers,
+ * hooks, settings or tools to load (1.9 s against 2.0-5.4 s with them, at load 35, 2026-12-25).
+ */
+export function askLeanClaude(prompt: string, account: Record<string, string> = {}, timeoutMs = 25_000): Promise<string | null> {
+  const args = ['--strict-mcp-config', '--setting-sources', '', '--tools', '', '--no-session-persistence', '--system-prompt', 'You answer short questions from the text you are given.']
+  const model = process.env.COVE_E2E_CLAUDE_BIN && !process.env.COVE_QUICK_MODEL ? undefined : 'sonnet'
+  return askOneShotClaude('', prompt, model, timeoutMs, { args, env: withAccountEnv(process.env, account) })
+}
+
+/**
  * A read-only side question (the Conductor's "btw"): one throwaway `claude -p` with every tool off, the
  * whole prompt on stdin, the full text answer back (null on a failure or after `timeoutMs`). It never
  * touches the agent it asks about: the context is only text the caller put in the prompt.
  */
-export function askOneShotClaude(cwd: string, prompt: string, model?: string, timeoutMs = 45_000): Promise<string | null> {
+export function askOneShotClaude(
+  cwd: string,
+  prompt: string,
+  model?: string,
+  timeoutMs = 45_000,
+  lean?: { args: string[]; env: NodeJS.ProcessEnv }
+): Promise<string | null> {
   return new Promise((resolve) => {
     const proc = spawn(
       findClaude(),
@@ -431,10 +554,9 @@ export function askOneShotClaude(cwd: string, prompt: string, model?: string, ti
         'text',
         '--max-turns',
         '1',
-        '--disallowedTools',
-        ...['Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'Task']
+        ...(lean?.args ?? ['--disallowedTools', 'Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'Task'])
       ],
-      { cwd: cwd || os.homedir(), env: process.env, shell: false }
+      { cwd: cwd || os.homedir(), env: lean?.env ?? process.env, shell: false }
     )
     proc.stdin.on('error', () => {})
     proc.stdin.end(prompt)

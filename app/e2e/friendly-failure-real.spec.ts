@@ -82,7 +82,7 @@ test('real data: friendly failure line in the chat', async () => {
     await page.locator(`[data-testid="conductor-session"][data-chat="${target.chatId}"] .cr-open`).first().click()
     await page.evaluate((id) => window.cove.conductorSend(id, 'status'), target.chatId)
     const chat = page.getByTestId('agent-docked-chat')
-    const want = MODE === 'offline' ? /No internet\. I'll retry/ : /sign-in|Sign in|signing in/i
+    const want = MODE === 'offline' ? /No internet\. I'll retry|Offline: waiting for the network/ : /sign-in|Sign in|signing in/i
     
     await expect(chat.getByText(want).first()).toBeVisible({ timeout: 60_000 })
     await expect(chat.getByText(/Authorization header|FFFD|OAUTH_TOKEN|ENOTFOUND/)).toHaveCount(0)

@@ -193,7 +193,8 @@ export interface EventRow {
 
 /** The status call a stored `tool` event carries, or null. */
 export function statusOfRow(r: Pick<EventRow, 'kind' | 'data'>): AgentStatusCall | null {
-  if (r.kind !== 'tool') return null
+  // Most tool rows carry none: not parsed to find that out.
+  if (r.kind !== 'tool' || !r.data.includes('"agentStatus"')) return null
   try {
     const d = JSON.parse(r.data) as { name?: string; agentStatus?: unknown }
     return isStatusTool(d.name) ? parseStatusCall(d.agentStatus) : null
@@ -278,7 +279,13 @@ export function foldStatusRows<R extends EventRow>(rows: R[]): R[] {
  * started before it had the tool) still ends with the line.
  */
 export const STATUS_TOOL_RULE =
-  'At the end of every turn, as your last step, call the agent_status tool: state done | needs_you | ready_to_check | waiting_on | working, a one-line summary, waiting_on for what you wait on, and for needs_you the ask (question, 2-4 options with a short hint each, the one you recommend first, multiple, next). Superagent reads where you stand from that call, never from your narration, so call it once per turn after your report, not in the middle of your work. Put the same ask block in your final message too, so the person sees the question in your chat. When a question you asked stops mattering (the person answered in words, what you found settles it, or you carried on without it), call agent_status with withdraw_ask: true (or a new ask, which replaces it) so Superagent closes it everywhere and nobody relays it again. If you have no agent_status tool, end your report with the status line instead.'
+  'At the end of every turn, as your last step, call the agent_status tool: once, after your report, with a one-line summary and the state. Superagent reads where you stand from that call, never from your narration. ' +
+  'done = nothing is left to do at all, not just that you finished the latest instruction: the work is checked, its commits are on main (or released / live when that was the task), no question, offer, follow-up or open item remains, nothing of yours still runs, and nothing waits on the person; only then start your report with the word "Done", otherwise start it with what is left. ' +
+  'ready_to_check = your side is finished and verified by you, and what is left truly needs a person: a real physical device, a sign-in or credentials, a payment, or a release / merge / deploy go (so work that waits for the go to land is this, not done); name that one thing. Never a screen or a test you could check yourself: the Conductor checks these reports and sends failures back. ' +
+  "needs_you = a decision, a go, an answer or access, always with the ask. waiting_on = CI, a build, a review, a deploy, someone's reply: say which. working = your turn ends while your own work still runs. " +
+  'Never done while something still runs, is unchecked, unmerged or waits for a go. ' +
+  'When a question you asked stops mattering (the person answered in words, what you found settles it, or you carried on without it), call it with withdraw_ask: true (or a new ask, which replaces it) so Superagent closes it everywhere and nobody relays it again. ' +
+  'Only if you have no agent_status tool, end your report with one status line of its own instead: "DONE", "READY TO CHECK: <the one thing only a person can do>", "WAITING ON <what>" or "NEEDS YOU: <what you need>".'
 
 /**
  * Paragraphs Superagent adds for an agent (protocol, never the person's words), by how they open.
@@ -294,7 +301,8 @@ const PROTOCOL_OPENERS: RegExp[] = [
   /^Verification \(required before you report done\): test with REAL-shaped data\b/,
   /^Do not change the ticket's status, tags, assignee, dates or description\.$/,
   /^At the end of every turn, as your last step, call the agent_status tool\b/,
-  /^Keep a to-do list with the agent_todos tool\b/
+  /^Keep a to-do list with the agent_todos tool\b/,
+  /^Verify your own work before you report\b/
 ]
 
 /** Whether this paragraph is Superagent's protocol for the agent. */

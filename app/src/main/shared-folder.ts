@@ -1,4 +1,4 @@
-import { execFile } from 'child_process'
+import { execGit } from './git-read'
 import { createReadStream, existsSync, lstatSync, readdirSync, statSync } from 'fs'
 import { homedir } from 'os'
 import { join, resolve } from 'path'
@@ -18,11 +18,10 @@ const GIT_TIMEOUT = 20_000
 function git(cwd: string, args: string[]): Promise<{ code: number | null; out: string }> {
   return new Promise((res) =>
     trackChild(
-      execFile(
+      execGit(
         'git',
         ['-C', cwd, ...args],
         {
-          encoding: 'utf8',
           timeout: GIT_TIMEOUT,
           maxBuffer: 16 * 1024 * 1024,
           env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' }

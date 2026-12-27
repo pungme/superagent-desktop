@@ -4,7 +4,7 @@
  *
  * The agent switches by itself when a site needs the person's sign-ins (no saved
  * login fits, the built-in pane is signed out) and leaves one quiet line in the
- * chat ("Switched to Brave for namecheap.com"); the Browser pill follows, and the
+ * chat ("Switched to Brave for namecheap.com"); the Browser setting follows, and the
  * person can switch back. Never "NEEDS YOU: switch the pill" (the person, 2026-12-12:
  * "agent should be able to switch the browser!"). Two things still keep it where it
  * is: the person said the page is open here in the pane, or said not to use their
@@ -154,7 +154,7 @@ export function switchedText(name: string): string {
   return (
     `Browser tools now drive ${name}, the user's own browser app, with a ` +
     'Superagent profile separate from their everyday one: they sign in there once, or use ' +
-    '"Bring sign-ins over…" in the Browser pill to copy chosen sites\' logins from their ' +
+    '"Bring sign-ins over…" in the Browser setting under the message box to copy chosen sites\' logins from their ' +
     'everyday browser. It opens on your next browser_navigate. Superagent already told the user in the chat; do not ask them to switch anything. When a page wants a login, ' +
     'captcha or 2FA, call browser_ask_user rather than asking in chat.'
   )

@@ -288,12 +288,12 @@ test('a token account signed in fully takes its place, chats and default include
 
 test('the sidebar names the default in one word', async () => {
   await window.click('main button:has-text("Done")')
-  await window.locator('.usage-footer-btn').hover()
+  await window.locator('.usage-footer-btn').click()
   await expect(
     window.locator('.usage-popover-row', { hasText: 'Campaigns' }).locator('.usage-popover-default')
   ).toHaveText('Default')
   await window.locator('.usage-popover').screenshot({ path: join(SHOTS, 'usage-popover.png') })
-  await window.mouse.move(700, 300)
+  await window.keyboard.press('Escape')
 })
 
 test('a turn that needed a connector puts a Connect card in the chat', async () => {

@@ -52,7 +52,9 @@ describe('no du over a whole worktree', () => {
       join(root, 'shared', 'conductor-cleanup.ts'),
       join(root, 'main', 'index.ts'),
       // The disk sweep's one figure: du of each project's .superagent/from-agents (rescue copies), never a worktree.
-      join(root, 'main', 'disk-sweep.ts')
+      join(root, 'main', 'disk-sweep.ts'),
+      // "Biggest things left": du of ~/Library/Caches, Xcode's folders and folders marked CACHEDIR.TAG, never a worktree.
+      join(root, 'main', 'disk-biggest.ts')
     ])
     const offenders: string[] = []
     for (const f of sources(root)) {

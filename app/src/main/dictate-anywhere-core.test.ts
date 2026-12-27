@@ -149,6 +149,18 @@ describe('dictate anywhere', () => {
     expect(log.said[0]).toMatch(/microphone/)
   })
 
+  it('is tied to the field it started in: moved to another one, nothing is typed', async () => {
+    const asked: unknown[][] = []
+    const { d, log } = rig(
+      { insert: async (...a) => (asked.push(a), { ok: false, why: 'field changed' }) },
+      { appName: 'Mail', role: 'AXTextArea', editable: true, pid: 42, field: '7@10,20', bundleId: 'com.apple.mail' }
+    )
+    await d.press()
+    await d.press()
+    expect(asked[0].slice(1)).toEqual([42, '7@10,20'])
+    expect(log.said.at(-1)).toMatch(/another field/)
+  })
+
   it('the person switched apps meanwhile: nothing typed, and it says why', async () => {
     const { d, log } = rig({ insert: async () => ({ ok: false, why: 'app changed' }) })
     await d.press()

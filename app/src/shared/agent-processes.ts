@@ -78,6 +78,26 @@ export function parseListeners(text: string): Map<number, number[]> {
   return out
 }
 
+export interface Connection {
+  pid: number
+  local: string
+  remote: string
+}
+
+/** `lsof -nP -iTCP -sTCP:ESTABLISHED -Fpn` → who is connected to what ("127.0.0.1:5000->127.0.0.1:8080"). */
+export function parseConnections(text: string): Connection[] {
+  const out: Connection[] = []
+  let pid = 0
+  for (const line of text.split('\n')) {
+    if (line.startsWith('p')) pid = parseInt(line.slice(1), 10) || 0
+    else if (line.startsWith('n') && pid) {
+      const [local, remote] = line.slice(1).split('->')
+      if (remote) out.push({ pid, local, remote })
+    }
+  }
+  return out
+}
+
 /** Remembers when each process last used CPU time, across samples. */
 export class IdleClock {
   private seen = new Map<string, { cpuSec: number; at: number }>()
@@ -285,6 +305,7 @@ const WORD: Partial<Record<LeftoverKind, [string, string]>> = {
   electron: ['Electron test app', 'Electron test apps'],
   playwright: ['Playwright browser', 'Playwright browsers'],
   watcher: ['watcher', 'watchers'],
+  emulator: ['test emulator', 'test emulators'],
   build: ['build process', 'build processes']
 }
 
@@ -315,4 +336,14 @@ export function stoppedNote(stopped: ListedProc[], idle = true): string | null {
 export function processLine(p: ListedProc): string {
   const age = ageWords(p.ageSec)
   return `${p.pid} ${p.owner}${p.folder ? ` · ${p.folder}` : ''} · ${p.kind} · up ${age} · ${p.cpu.toFixed(0)}% CPU · ${p.memMb} MB${p.ports.length ? ` · port ${p.ports.join(',')}` : ''}${p.flags.length ? ` · ${p.flags.join(', ')}` : ''} → ${p.verdict} · ${p.command.slice(0, 80)}`
+}
+
+/** The ports of pages on this Mac among these addresses. */
+export function localPorts(urls: string[]): Set<number> {
+  const out = new Set<number>()
+  for (const u of urls) {
+    const m = /^https?:\/\/(?:localhost|[\w-]+\.localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[::1?\]):(\d+)/i.exec(u)
+    if (m) out.add(Number(m[1]))
+  }
+  return out
 }

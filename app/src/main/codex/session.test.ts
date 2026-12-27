@@ -1,0 +1,215 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { EventEmitter } from 'events'
+import type { AgentBackend, SessionHost } from '../agent-backend'
+import { TranscriptProjector } from '../transcript'
+
+const state = vi.hoisted(() => ({
+  clients: [] as any[],
+  models: [{ id: 'gpt-test', isDefault: true, label: 'Codex', hint: '' }],
+  resumeError: null as Error | null
+}))
+vi.mock('electron', () => ({ app: { getVersion: () => 'test' } }))
+vi.mock('../external-browser', () => ({
+  browserFor: () => '',
+  browserScope: () => '',
+  browserName: () => ''
+}))
+vi.mock('../accounts', () => ({ limitFromCodexRateLimits: () => null, limitFromEvent: () => null }))
+vi.mock('../prompts', () => ({ buildAppendedPrompt: () => '' }))
+vi.mock('../chat-browser-tabs', () => ({ paneOpenPage: () => null }))
+vi.mock('../repo-set', () => ({ describeRepoSet: () => '' }))
+vi.mock('../mcp', () => ({ workspaceMcpUrl: () => '' }))
+vi.mock('../hooks', () => ({ requestApproval: vi.fn(), reportAgentLifecycle: vi.fn() }))
+vi.mock('../computer-guard', () => ({ computerShellVerdict: () => null }))
+vi.mock('./exec', () => ({ codexExec: vi.fn() }))
+vi.mock('./model-cache', () => ({ rememberCodexModels: vi.fn() }))
+vi.mock('./client', () => ({
+  CodexClient: class extends EventEmitter {
+    alive = true
+    start = vi.fn(async () => {})
+    modelList = vi.fn(async () => state.models)
+    threadResume = vi.fn(async () => {
+      if (state.resumeError) throw state.resumeError
+      return 'original-thread'
+    })
+    threadStart = vi.fn(async () => 'new-thread')
+    request = vi.fn(async () => ({ data: [] }))
+    turnStart = vi.fn(async () => 'turn-1')
+    turnSteer = vi.fn(async () => {})
+    turnInterrupt = vi.fn(async () => {})
+    stop = vi.fn()
+    constructor() {
+      super()
+      state.clients.push(this)
+    }
+  }
+}))
+import { startCodexSession } from './session'
+import { reportAgentLifecycle } from '../hooks'
+
+function run(model?: string) {
+  const events: Record<string, unknown>[] = []
+  let backend: AgentBackend
+  const host: SessionHost = {
+    ready: (b) => {
+      backend = b
+    },
+    event: (e) => events.push(e),
+    stderr: vi.fn(),
+    exit: vi.fn(),
+    resumeLost: vi.fn(),
+    limit: vi.fn()
+  }
+  startCodexSession(
+    { provider: 'codex', resumeSessionId: 'original-thread', model },
+    { env: {} },
+    host
+  )
+  // The actual phone send arrives while model/list and thread/resume are pending.
+  backend!.send('Why are you not answering? Keep the iOS TestFlight request.', [], ['/image.png'])
+  return { client: state.clients.at(-1), events, host, backend: backend! }
+}
+const settle = () => new Promise((resolve) => setImmediate(resolve))
+
+beforeEach(() => {
+  state.clients = []
+  state.models = [{ id: 'gpt-test', isDefault: true, label: 'Codex', hint: '' }]
+  state.resumeError = null
+})
+
+describe('Codex recovery after a provider/model switch', () => {
+  it.each([undefined, 'opus[1m]', 'fable', 'sonnet', 'default', 'claude-fable-5-1', 'unlisted-provider-model'])(
+    'pins a Codex model before resuming %s and keeps history and pending input',
+    async (model) => {
+      const { client, host } = run(model)
+      await settle()
+      expect(client.threadResume).toHaveBeenCalledWith(
+        'original-thread',
+        expect.objectContaining({ model: 'gpt-test' })
+      )
+      expect(client.threadStart).not.toHaveBeenCalled()
+      expect(host.resumeLost).not.toHaveBeenCalled()
+      expect(client.turnStart).toHaveBeenCalledExactlyOnceWith('original-thread', [
+        { type: 'localImage', path: '/image.png' },
+        {
+          type: 'text',
+          text: 'Why are you not answering? Keep the iOS TestFlight request.',
+          text_elements: []
+        }
+      ])
+    }
+  )
+
+  it('preserves two phone sends while resume is pending without racing two turn starts', async () => {
+    const { client, backend } = run()
+    backend.send('And keep the attachment request too.', [], [])
+    await settle()
+    expect(client.turnStart).toHaveBeenCalledTimes(1)
+    expect(client.turnSteer).toHaveBeenCalledWith('original-thread', 'turn-1', [
+      { type: 'text', text: 'And keep the attachment request too.', text_elements: [] }
+    ])
+  })
+
+  it('does not replace history when resume fails for a transient provider reason', async () => {
+    state.resumeError = new Error('Service unavailable')
+    const { client, host } = run()
+    await settle()
+    expect(client.threadStart).not.toHaveBeenCalled()
+    expect(host.resumeLost).not.toHaveBeenCalled()
+    expect(host.exit).toHaveBeenCalledWith(1, 'Service unavailable')
+    expect(client.stop).toHaveBeenCalledTimes(1)
+  })
+
+  it('still reports lost history when the saved thread really no longer exists', async () => {
+    state.resumeError = new Error('thread original-thread not found')
+    const { client, host } = run()
+    await settle()
+    expect(host.resumeLost).toHaveBeenCalledTimes(1)
+    expect(client.threadStart).toHaveBeenCalledTimes(1)
+    expect(client.turnStart).toHaveBeenCalledWith('new-thread', expect.any(Array))
+  })
+
+  it('does not resurrect a failed turn when turn/completed beats the turn/start response', async () => {
+    const { client, backend } = run()
+    client.turnStart.mockImplementationOnce(async () => {
+      client.emit('notification', 'turn/started', { turn: { id: 'fast' } })
+      client.emit('notification', 'turn/completed', {
+        turn: { id: 'fast', status: 'failed', error: { message: 'failed fast' } }
+      })
+      return 'fast'
+    })
+    await settle()
+    backend.send('Try my original request again.', [], [])
+    await settle()
+    expect(client.turnStart).toHaveBeenCalledTimes(2)
+    expect(client.turnSteer).not.toHaveBeenCalled()
+  })
+
+  it('keeps an explicit Codex model', async () => {
+    state.models.push({ id: 'gpt-custom', isDefault: false, label: 'Custom Codex', hint: '' })
+    const { client } = run('gpt-custom')
+    await settle()
+    expect(client.threadResume).toHaveBeenCalledWith(
+      'original-thread',
+      expect.objectContaining({ model: 'gpt-custom' })
+    )
+  })
+
+  it('fails truthfully instead of resuming an unknown saved model if the catalog is unavailable', async () => {
+    state.models = []
+    const { client, host } = run('fable')
+    await settle()
+    expect(client.threadResume).not.toHaveBeenCalled()
+    expect(client.threadStart).not.toHaveBeenCalled()
+    expect(host.exit).toHaveBeenCalledWith(
+      1,
+      expect.stringContaining('Waiting for the provider model list')
+    )
+  })
+
+  it('persists the captured compaction failure visibly, once, without retrying the user input', async () => {
+    const { client, events } = run()
+    await settle()
+    const error = {
+      message: `Error running remote compact task: {"type":"error","status":400,"error":{"message":"The 'fable' model is not supported when using Codex with a ChatGPT account.","code":"model_not_found"}}`
+    }
+    client.emit('notification', 'turn/started', { turn: { id: 'turn-1' } })
+    client.emit('notification', 'error', { error, willRetry: false })
+    client.emit('notification', 'turn/completed', {
+      turn: { id: 'turn-1', status: 'failed', error }
+    })
+    const projector = new TranscriptProjector()
+    const wire = events.flatMap((e) => projector.project(e).persist)
+    expect(wire.filter((e) => e.kind === 'turn_end')).toEqual([
+      { kind: 'turn_end', ok: false, subtype: 'error_during_execution' }
+    ])
+    expect(wire.filter((e) => e.kind === 'notice')).toEqual([
+      { kind: 'notice', text: expect.stringContaining(error.message) }
+    ])
+    expect(client.turnStart).toHaveBeenCalledTimes(1)
+    expect(reportAgentLifecycle).toHaveBeenLastCalledWith('TurnFailed', '', {
+      session_id: 'original-thread'
+    })
+    client.emit('notification', 'turn/started', { turn: { id: 'turn-2' } })
+    client.emit('notification', 'turn/completed', { turn: { id: 'turn-2', status: 'completed' } })
+    expect(events.at(-1)).toMatchObject({ type: 'result', is_error: false })
+  })
+})
+
+it('an interrupt does not wait for a server that never answers', async () => {
+  const { client, backend } = run()
+  await settle()
+  await settle()
+  client.turnInterrupt = vi.fn(() => new Promise(() => {}))
+  vi.useFakeTimers()
+  try {
+    let ended = false
+    void backend.hardInterrupt().then((e) => (ended = e))
+    expect(client.turnInterrupt).toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(ended).toBe(true)
+    expect(client.stop).toHaveBeenCalled()
+  } finally {
+    vi.useRealTimers()
+  }
+})

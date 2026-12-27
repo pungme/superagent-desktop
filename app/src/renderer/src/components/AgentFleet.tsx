@@ -7,13 +7,15 @@ import { NudgeChip } from './NudgeChip'
 import {
   agentTopic,
   groupOf,
+  isReviewed,
+  sentBackLine,
   stateLabel,
+  stateTone,
   nudgeChip,
   agentRef,
   titleWithoutKey,
   type AgentFilter,
-  type ConductorSession,
-  type SessionGroupKey
+  type ConductorSession
 } from '../../../shared/conductor'
 import { summaryLine } from '../../../shared/agent-images'
 import { useStore } from '../state'
@@ -103,7 +105,7 @@ export function AgentHeaderCard({
         data-status={g}
       >
         {lit && <i key={cueN} className="oa-bloom" aria-hidden="true" />}
-        <ProgressEdge progress={g === 'closed' ? undefined : session.progress} />
+        <ProgressEdge progress={g === 'closed' || isReviewed(session) ? undefined : session.progress} />
         <span className="oa-tile">
           <AgentIcon topic={agentTopic(session)} size={34} />
         </span>
@@ -113,13 +115,18 @@ export function AgentHeaderCard({
           </h3>
           <div className="oa-chips">
             <span
-              className={`oa-pill ${g}${slotPill(session) ? ' slot-wait' : ''}`}
+              className={`oa-pill ${stateTone(session)}${slotPill(session) ? ' slot-wait' : ''}`}
               data-testid="agent-status"
             >
               <i />
               {slotPill(session) ?? stateLabel(session)}
             </span>
             <AgentRef s={session} className="oa-ref" />
+            {session.status !== 'closed' && sentBackLine(session) && (
+              <span className="oa-sent-back" data-testid="agent-sent-back">
+                {sentBackLine(session)}
+              </span>
+            )}
             {session.branch && (
               <code className="cd-branch oa-chip oa-branch" title={session.branch}>
                 {session.branch}
@@ -131,7 +138,7 @@ export function AgentHeaderCard({
               {index >= 0 ? (
                 <>
                   {`Agent ${index + 1} of ${total} · `}
-                  {session.progress && (
+                  {session.progress && !isReviewed(session) && (
                     <>
                       <ProgressText progress={session.progress} words />
                       {' · '}
@@ -145,31 +152,52 @@ export function AgentHeaderCard({
             </span>
             <MacBusyLine load={load} chip />
           </div>
-          {session.status !== 'closed' && <OpenTodos items={session.progress?.items} />}
+          {session.status !== 'closed' && <OpenTodos chatId={session.chatId} items={session.progress?.items} />}
         </div>
       </header>
     </>
   )
 }
 
-/** The opened agent's own to-do list (agent_todos): "3 of 7 done · now …", the whole list on a click. */
-function OpenTodos({ items }: { items?: { text: string; status: string }[] }): React.JSX.Element | null {
+/** The opened agent's to-do progress (agent_todos): one quiet line, "▬ 3 of 7 done · now …". The list
+ *  is shown once: the chat's Tasks panel below has it whenever the chat holds the list (it was doubled
+ *  here); only when the panel is empty (the list came before the chat was opened) does a click here
+ *  unfold it. */
+function OpenTodos({
+  chatId,
+  items
+}: {
+  chatId: string
+  items?: { text: string; status: string }[]
+}): React.JSX.Element | null {
   const [open, setOpen] = useState(false)
+  const panelHasIt = useStore((st) => (st.todos[chatId]?.length ?? 0) > 0)
   if (!items?.length) return null
   const done = items.filter((t) => t.status === 'completed').length
   const now = items.find((t) => t.status === 'in_progress')
-  return (
-    <div className="oa-todos" data-testid="open-todos">
-      <button
-        type="button"
-        className="oa-todos-head"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-      >
+  const line = (
+    <>
+      <span className={`cr-todo-meter${done === items.length ? ' all' : ''}`}>
+        <span className="cr-bar">
+          <i style={{ width: `${(done / items.length) * 100}%` }} />
+        </span>
         <span className="oa-todos-n">
           {done} of {items.length} done
         </span>
-        {now && !open && <span className="oa-todos-now">· now: {now.text}</span>}
+      </span>
+      {now && !(open && !panelHasIt) && <span className="oa-todos-now">· now: {now.text}</span>}
+    </>
+  )
+  if (panelHasIt)
+    return (
+      <div className="oa-todos" data-testid="open-todos" title={`${done} of ${items.length} to-dos done`}>
+        {line}
+      </div>
+    )
+  return (
+    <div className="oa-todos" data-testid="open-todos">
+      <button type="button" className="oa-todos-head" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        {line}
         <span className="oa-todos-chev" aria-hidden>
           {open ? '▴' : '▾'}
         </span>
@@ -194,8 +222,9 @@ function tipStep(s: ConductorSession, doing: string | undefined): string {
   const g = groupOf(s)
   const state = PILL[g]
   const step = stepOf(s, doing)
-  const said = step.toLowerCase().startsWith(state.toLowerCase())
-  const progress = s.progress && g !== 'closed' ? progressWords(s.progress) : ''
+  // "Reviewed · problems found" is a finished review's whole state: never "Done · Reviewed · …".
+  const said = /^reviewed\b/i.test(step) || step.toLowerCase().startsWith(state.toLowerCase())
+  const progress = s.progress && g !== 'closed' && !isReviewed(s) ? progressWords(s.progress) : ''
   // "Working · ~78% done", "Waiting · not finished · ~40% done", "Done · Shipped the fix".
   return [said ? step : state, progress, said ? '' : step].filter(Boolean).join(' · ')
 }
@@ -213,7 +242,8 @@ function Tip({
   at: { x: number; y: number }
   title: string
   step: string
-  status: SessionGroupKey
+  /** Its colour class (`stateTone`). */
+  status: string
   /** The agent open below. */
   here?: boolean
   nudge?: { label: string; title: string; last?: string } | null
@@ -477,7 +507,7 @@ export function AgentFleetStrip({
           num={agentRef(tipOf) || undefined}
           step={tipStep(tipOf, busy[tipOf.chatId]?.doing)}
           here={tipOf.chatId === openId}
-          status={groupOf(tipOf)}
+          status={stateTone(tipOf)}
           nudge={nudgeChip(tipOf)}
         />
       )}

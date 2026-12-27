@@ -133,9 +133,13 @@ export class CodexTranslator {
   private lastUsage: Record<string, number> | null = null
   private contextWindow: number | null = null
   private planSeq = 0
+  private terminalError: { message?: string } | null = null
+  private turnEnded = false
 
   /** Reset the per-turn scratch state. Called when a turn starts. */
   startTurn(): void {
+    this.terminalError = null
+    this.turnEnded = false
     this.openText.clear()
     this.openThinking.clear()
     this.text.clear()
@@ -356,9 +360,11 @@ export class CodexTranslator {
   }
 
   private turnCompleted(params: Record<string, unknown>): StreamJsonEvent[] {
+    if (this.turnEnded) return []
+    this.turnEnded = true
     const turn = (params.turn as Record<string, unknown>) ?? {}
     const status = String(turn.status ?? 'completed')
-    const err = turn.error as { message?: string } | null
+    const err = (turn.error as { message?: string } | null) ?? this.terminalError
     const out: StreamJsonEvent[] = []
     // A turn can end with a block still open — an interrupt mid-sentence. Close
     // it, or the renderer leaves a message spinning forever.
@@ -422,14 +428,10 @@ export class CodexTranslator {
     // A retryable error is Codex telling us it is handling it; saying so in the
     // transcript would be noise for something the user never needed to know.
     if (params.willRetry) return []
-    return [
-      {
-        type: 'result',
-        subtype: 'error_during_execution',
-        is_error: true,
-        result: err?.message ?? 'Codex reported an error.'
-      }
-    ]
+    // Codex follows this notification with turn/completed. Retain the reason,
+    // but let that notification own the one terminal event (and final usage).
+    if (!this.turnEnded) this.terminalError = err ?? { message: 'Codex reported an error.' }
+    return []
   }
 
   // --- shapes -------------------------------------------------------------

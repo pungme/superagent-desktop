@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { withTurnEndTokens } from './token-sources'
+import { withTurnEndTokens, freshTokens } from './token-sources'
 import { finishesByProject, finishes } from './finished-work'
 
 describe('tokens: turn ends no event accounts for', () => {
@@ -46,5 +46,24 @@ describe('finished per project', () => {
       { ws: 'y', total: 2 },
       { ws: 'x', total: 1 }
     ])
+  })
+})
+
+describe('freshTokens', () => {
+  it('measures the new share only over turns that record it', () => {
+    const rows = [
+      { ts: 1000, d: 10, n: 1_000_000, fresh: 40_000 },
+      { ts: 2000, d: 9, n: 1_000_000, fresh: 30_000 },
+      { ts: 500, d: 1, n: 1_000_000, fresh: 50_000 }
+    ]
+    const f = freshTokens(rows, 10)
+    expect(f.today).toBe(40_000)
+    expect(f.week).toBe(70_000)
+    expect(f.month).toBe(120_000)
+    expect(f.share).toBeCloseTo(0.04)
+    expect(f.since).toBe(500)
+  })
+  it('says nothing when no turn recorded it yet', () => {
+    expect(freshTokens([], 10)).toEqual({ today: 0, week: 0, month: 0, share: null, since: null })
   })
 })

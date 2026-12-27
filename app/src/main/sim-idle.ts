@@ -6,7 +6,8 @@
  *  - an agent's simulator is shut down once its turn has ended and it has stayed idle for
  *    SIM_TURN_IDLE_MS (a new turn cancels that), unless a pane shows it or a command still
  *    running names it (an xcodebuild test the agent left in the background);
- *  - a closed or deleted conversation's simulators go at once;
+ *  - a finished, closed or deleted conversation lets go of its simulator at once; one stays on for the
+ *    next agent, ten minutes at most and only with memory to spare (sim-warm.ts);
  *  - no more than MAX_BOOTED are booted: before booting another, the least recently used one
  *    whose agent is not working and runs no test is shut down at once. If every owner is working it boots anyway, and says so.
  *
@@ -85,21 +86,8 @@ export function simulatorsOfChat(
   return booted.filter((u) => ownerOf(u) === chatId && !mirroring(u))
 }
 
-/**
- * The simulators a running command names, from `ps -Ao args` lines. A simulator's own
- * processes carry its UDID in their path (…/CoreSimulator/Devices/<UDID>/…) and do not count;
- * a test run (`xcodebuild … -destination id=<UDID>`, `simctl launch <UDID> …`) does.
- */
-export function simulatorsNamedByCommands(lines: string[], udids: string[]): Set<string> {
-  const out = new Set<string>()
-  const want = udids.map((u) => u.toUpperCase())
-  for (const raw of lines) {
-    const line = raw.toUpperCase()
-    if (line.includes('/CORESIMULATOR/DEVICES/') || line.includes('LAUNCHD_SIM')) continue
-    for (const u of want) if (line.includes(u)) out.add(u)
-  }
-  return out
-}
+/** The simulators running commands really use (shared/sim-commands.ts). */
+export { simulatorsNamedByCommands } from '../shared/sim-commands'
 
 /**
  * In use by someone: any conversation on it (its owner, or another sharing it) is mid-turn. Being the

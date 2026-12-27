@@ -380,3 +380,9 @@
 .settings-priority-list .settings-account-badge {
   color: var(--danger, #d64545);
 }
+/* An API key's spend (KeySpend): the cost is the number that matters, so it reads first. */
+.settings-key-cost {
+  color: var(--text-primary);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}

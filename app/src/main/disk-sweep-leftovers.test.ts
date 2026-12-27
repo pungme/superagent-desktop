@@ -20,6 +20,7 @@ import {
   reposIn,
   safeLeftoverDelete,
   usedByProcess,
+  type RescueCopy,
   type RescueFacts
 } from './disk-sweep-leftovers'
 
@@ -172,10 +173,10 @@ describe('rescue copies', () => {
     rescueBranches: [],
     unpushed: false
   }
-  const copy = (name: string, ageMs: number) => {
+  const copy = async (name: string, ageMs: number): Promise<RescueCopy> => {
     const p = make(join(dir, '.superagent', 'from-agents', name), ['README.txt'])
     ageAll(p, ageMs)
-    return rescueCopies(dir).find((c) => c.name === name)!
+    return (await rescueCopies(dir)).find((c) => c.name === name)!
   }
 
   it('names the worktree a copy came from', () => {
@@ -185,17 +186,17 @@ describe('rescue copies', () => {
     expect(copyBase('wt-mx27np9s-unsaved-2')).toBe('wt-mx27np9s')
   })
 
-  it('removes a closed agent’s copy after 14 days when its work is on main', () => {
-    expect(rescueVerdict(copy('wt-a-unsaved', 15 * DAY), closedOnMain, NOW)).toEqual({
+  it('removes a closed agent’s copy after 14 days when its work is on main', async () => {
+    expect(rescueVerdict(await copy('wt-a-unsaved', 15 * DAY), closedOnMain, NOW)).toEqual({
       remove: true
     })
   })
 
-  it('keeps it when young, open, live, unknown, unmerged or unpushed', () => {
-    const c = copy('wt-a', 15 * DAY)
-    const keep = (f: Partial<RescueFacts>, now = NOW) =>
+  it('keeps it when young, open, live, unknown, unmerged or unpushed', async () => {
+    const c = await copy('wt-a', 15 * DAY)
+    const keep = (f: Partial<RescueFacts>, now = NOW): ReturnType<typeof rescueVerdict> =>
       rescueVerdict(c, { ...closedOnMain, ...f }, now)
-    expect(rescueVerdict(copy('wt-b', 13 * DAY), closedOnMain, NOW)).toEqual({
+    expect(rescueVerdict(await copy('wt-b', 13 * DAY), closedOnMain, NOW)).toEqual({
       remove: false,
       why: 'young'
     })
@@ -225,11 +226,11 @@ describe('rescue copies', () => {
     })
   })
 
-  it('a new file in an old copy makes it young again', () => {
+  it('a new file in an old copy makes it young again', async () => {
     const p = make(join(dir, '.superagent', 'from-agents', 'wt-c'), ['files/a.png'])
     ageAll(p, 30 * DAY)
     writeFileSync(join(p, 'files', 'new.png'), 'x')
-    const c = rescueCopies(dir)[0]
+    const c = (await rescueCopies(dir))[0]
     expect(rescueVerdict(c, closedOnMain, NOW)).toEqual({ remove: false, why: 'young' })
   })
 

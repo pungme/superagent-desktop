@@ -1,0 +1,482 @@
+import type {
+  AgentBackend,
+  AgentImage,
+  AgentStartOptions,
+  SessionContext,
+  SessionHost
+} from './agent-backend'
+import {
+  backOnlineLine,
+  friendlyFailure,
+  isNetworkFailure,
+  offlineLine
+} from '../shared/network-failure'
+import { isModelFailure } from '../shared/model-failure'
+import { apiReachable } from './net-probe'
+
+let probe: () => Promise<boolean> = apiReachable
+/** Tests replace the reachability check. */
+export function setReachabilityProbe(fn: () => Promise<boolean>): void {
+  probe = fn
+}
+
+/** Seconds between reachability checks while offline: 2, 4, 8, 16, then every 30. */
+export function offlineProbeMs(checks: number): number {
+  return Math.min(30_000, 2000 * 2 ** Math.min(Math.max(0, checks), 4))
+}
+
+/** The text of an assistant event when all it says is the CLI's network error line. */
+function networkLine(event: Record<string, unknown>): string | null {
+  if (event.type !== 'assistant') return null
+  const content = (event.message as { content?: { type?: string; text?: string }[] } | undefined)
+    ?.content
+  if (!Array.isArray(content) || content.length === 0) return null
+  if (!content.every((part) => part.type === 'text')) return null
+  const text = content.map((part) => part.text ?? '').join('')
+  return isNetworkFailure(text) ? text : null
+}
+
+/**
+ * The result of a turn we cut ourselves: over, its usage kept, never an error. `is_error` is left
+ * out, so it is neither a failure nor proof that the account works.
+ */
+const quietEnd = (event: Record<string, unknown>): Record<string, unknown> => ({
+  ...event,
+  subtype: 'success',
+  is_error: undefined,
+  errors: undefined,
+  result: 'interrupted',
+  interrupted: true
+})
+
+/** The CLI has no such conversation (its history file is gone): resuming it can never work. */
+export function isMissingConversation(reason: unknown): boolean {
+  return typeof reason === 'string' && /no conversation found/i.test(reason)
+}
+
+/** Failed starts in a row with nothing to answer, after which the process stays down. */
+const IDLE_RETRIES = 5
+
+export type SessionStarter = (
+  opts: AgentStartOptions,
+  ctx: SessionContext,
+  host: SessionHost
+) => void
+
+/** One retry boundary for every CLI: only real limits finish a failed turn. */
+export function startWithModelRecovery(
+  start: SessionStarter,
+  opts: AgentStartOptions,
+  ctx: SessionContext,
+  host: SessionHost
+): void {
+  let backend: AgentBackend | undefined
+  let generation = 0
+  let stopped = false
+  let interrupted = false
+  /** hardInterrupt is ending the process: nothing goes in, and nothing it says is a failure. */
+  let cutting = false
+  let cutSaid = false
+  /** interrupt() cut a running turn: its failed result is still to come, and is no failure. */
+  let cutTurn = false
+  let attempts = 0
+  let retryTimer: ReturnType<typeof setTimeout> | undefined
+  let limitSeen = false
+  let announced = false
+  let repairModel = false
+  let resume = opts.resumeSessionId
+  let producedOutput = false
+  let hasReply = false
+  type Pending = { text: string; images: AgentImage[]; paths: string[]; uuid?: string }
+  let pending: Pending[] = []
+  const give = (b: AgentBackend, p: Pending): boolean =>
+    p.uuid ? b.send(p.text, p.images, p.paths, p.uuid) : b.send(p.text, p.images, p.paths)
+  // While the API is unreachable: one notice, rewritten in place with the count, and no relaunch
+  // until a cheap DNS check says the network is back (2026-12-22, ~30 identical error bubbles).
+  let offlineSince = 0
+  let offlineTries = 0
+  let offlineChecks = 0
+  let offlineNotice = ''
+  /** The CLI's "API Error: Can't reach…" line of the try in flight, held until its result. */
+  let held: Record<string, unknown> | undefined
+  const flushHeld = (): void => {
+    const h = held
+    held = undefined
+    if (h) host.event(h)
+  }
+  const sayOffline = (): void => {
+    const first = !offlineNotice
+    if (first) offlineNotice = `offline-${Date.now()}`
+    host.event({
+      type: 'system',
+      subtype: 'model_recovery',
+      offline: true,
+      noticeId: offlineNotice,
+      update: !first,
+      message: offlineLine(offlineTries)
+    })
+  }
+  const backOnline = (): void => {
+    if (!offlineSince) return
+    host.event({
+      type: 'system',
+      subtype: 'model_recovery',
+      offline: false,
+      noticeId: offlineNotice,
+      update: true,
+      message: backOnlineLine(offlineTries, Date.now() - offlineSince)
+    })
+    offlineSince = 0
+    offlineTries = 0
+    offlineChecks = 0
+    offlineNotice = ''
+  }
+  /** What both interrupts do: no retry of this turn, whatever happens to it. */
+  const endTurn = (): void => {
+    interrupted = true
+    pending = []
+    if (retryTimer) {
+      clearTimeout(retryTimer)
+      retryTimer = undefined
+      cutSaid = true
+      host.event(quietEnd({ type: 'result' }))
+    }
+    offlineSince = 0
+    offlineNotice = ''
+  }
+  const proxy: AgentBackend = {
+    get pid() {
+      return backend?.pid
+    },
+    get writable() {
+      return !stopped && !cutting && (backend?.writable ?? true)
+    },
+    send(text, images, paths, uuid) {
+      if (stopped || cutting) return false
+      interrupted = false
+      const entry: Pending = { text, images, paths, uuid }
+      pending.push(entry)
+      const accepted = backend ? give(backend, entry) : true
+      if (!backend && !retryTimer)
+        queueMicrotask(() => {
+          if (!stopped && !backend && pending.length)
+            launch({
+              ...opts,
+              resumeSessionId: resume,
+              ...(repairModel ? { model: 'default' } : {})
+            })
+        })
+      if (!accepted) pending = pending.filter((p) => p !== entry)
+      return accepted
+    },
+    interrupt() {
+      cutTurn ||= !!backend && (pending.length > 0 || producedOutput)
+      endTurn()
+      backend?.interrupt()
+    },
+    async endStep() {
+      if (stopped || cutting || !backend?.endStep) return false
+      const was = { cutTurn, interrupted }
+      // Set first: the failed result can come in the same breath as the answer.
+      cutTurn ||= pending.length > 0 || producedOutput
+      interrupted = true
+      const ended = await backend.endStep()
+      if (ended) pending = []
+      else ({ cutTurn, interrupted } = was)
+      return ended
+    },
+    async hardInterrupt() {
+      cutting = true
+      cutSaid = false
+      endTurn()
+      const ended = backend ? await backend.hardInterrupt() : true
+      // The conversation goes on in a new session: this one must never start a process again.
+      if (ended) stopped = true
+      cutting = false
+      return ended
+    },
+    kill() {
+      stopped = true
+      generation++
+      pending = []
+      if (retryTimer) clearTimeout(retryTimer)
+      backend?.kill()
+    },
+    reconnectMcp(name) {
+      return backend?.reconnectMcp?.(name) ?? false
+    },
+    async backgroundStep(toolUseId) {
+      if (stopped || cutting) return false
+      return (await backend?.backgroundStep?.(toolUseId)) ?? false
+    },
+    async takeBack(uuid) {
+      if (stopped || cutting || !backend) return false
+      const took = (await backend.takeBack?.(uuid)) ?? false
+      // A relaunch must not bring it back beside the one that replaces it.
+      if (took) pending = pending.filter((p) => p.uuid !== uuid)
+      return took
+    },
+    async sideQuestion(question, history) {
+      return stopped || cutting ? null : ((await backend?.sideQuestion?.(question, history)) ?? null)
+    },
+    setModel(model) {
+      const took = backend?.setModel?.(model) ?? false
+      // A relaunch (network, crash) starts on the model it runs now, not the one it was opened with.
+      if (took) {
+        opts = { ...opts, model: model ?? undefined }
+        repairModel = false
+      }
+      return took
+    }
+  }
+  const relaunch = (): void => {
+    if (!stopped)
+      launch({ ...opts, resumeSessionId: resume, ...(repairModel ? { model: 'default' } : {}) })
+  }
+  /** Look at the network every few seconds; relaunch the CLI only once it answers. */
+  const waitForNetwork = (): void => {
+    retryTimer = setTimeout(() => {
+      const gen = generation
+      void probe()
+        .catch(() => false)
+        .then((up) => {
+          if (stopped || interrupted || gen !== generation || !retryTimer) return
+          retryTimer = undefined
+          if (up) return relaunch()
+          offlineChecks++
+          waitForNetwork()
+        })
+    }, offlineProbeMs(offlineChecks))
+  }
+  const recover = (reason: unknown, networkHint = false): boolean => {
+    if (stopped || cutting || interrupted || limitSeen || isUsageStop(reason)) return false
+    if (networkHint || (typeof reason === 'string' && isNetworkFailure(reason))) {
+      generation++
+      const old = backend
+      backend = undefined
+      old?.kill()
+      offlineTries++
+      offlineSince ||= Date.now()
+      sayOffline()
+      if (producedOutput && resume && pending.length)
+        pending = [
+          {
+            text: 'Continue the pending user request from where you stopped. Do not repeat completed actions.',
+            images: [],
+            paths: []
+          }
+        ]
+      if (retryTimer) clearTimeout(retryTimer)
+      waitForNetwork()
+      return true
+    }
+    // Resumed again it fails the same way: four agents were started every 30 s for 41 hours (2026-12-23).
+    // The request goes to a new conversation instead, once, and the chat says its history was lost.
+    if (resume && !producedOutput && isMissingConversation(reason)) {
+      resume = undefined
+      host.resumeLost()
+      generation++
+      const old = backend
+      backend = undefined
+      old?.kill()
+      if (!pending.length) return false
+      queueMicrotask(relaunch)
+      return true
+    }
+    // Nobody waits for an answer: do not keep starting a process that dies each time.
+    if (!pending.length && attempts >= IDLE_RETRIES) return false
+    const badModel = isModelFailure(reason)
+    repairModel ||= badModel
+    const delay =
+      badModel && attempts === 0 ? 0 : Math.min(30_000, 1000 * 2 ** Math.min(attempts, 5))
+    attempts++
+    generation++ // Late exits/results from the old process must not end the replacement.
+    const old = backend
+    backend = undefined
+    old?.kill()
+    if (!announced) {
+      announced = true
+      const detail =
+        typeof reason === 'string'
+          ? (friendlyFailure(reason) ?? reason.slice(0, 500))
+          : 'Provider disconnected.'
+      host.event({
+        type: 'system',
+        subtype: 'model_recovery',
+        message: `${detail} ${badModel ? 'The provider rejected the model. Switching to its default.' : 'The provider could not finish the turn.'} Reconnecting automatically (retry delay capped at 30 seconds). Your request is kept. You can stop this turn at any time.`
+      })
+    }
+    // If tools or text already ran, continue the saved thread rather than repeating side effects.
+    if (producedOutput && resume && pending.length)
+      pending = [
+        {
+          text: 'Continue the pending user request from where you stopped. Do not repeat completed actions.',
+          images: [],
+          paths: []
+        }
+      ]
+    retryTimer = setTimeout(() => {
+      retryTimer = undefined
+      if (!stopped)
+        launch({ ...opts, resumeSessionId: resume, ...(repairModel ? { model: 'default' } : {}) })
+    }, delay)
+    return true
+  }
+  const launch = (next: AgentStartOptions): void => {
+    const own = ++generation
+    const live = () => !stopped && own === generation
+    try {
+      start(next, ctx, {
+        ready(b) {
+          if (!live()) {
+            b.kill()
+            return
+          }
+          backend = b
+          // The proxy remains registered; startup sends and messages during the repair retain order.
+          for (const p of pending) give(b, p)
+        },
+        event(event) {
+          if (!live()) return
+          if (
+            event.type === 'system' &&
+            event.subtype === 'init' &&
+            typeof event.session_id === 'string'
+          )
+            resume = event.session_id
+          if (cutting) {
+            // The run we are ending: its turn (and any queued one the CLI starts on its way out)
+            // reports an error. One quiet end goes through.
+            if (event.type === 'result') {
+              if (cutSaid) return
+              cutSaid = true
+              host.event(quietEnd(event))
+              return
+            }
+            const model = (event.message as { model?: string } | undefined)?.model
+            if (event.type === 'assistant' && model === '<synthetic>') return
+          }
+          const failed =
+            event.type === 'result' &&
+            (event.is_error || (event.subtype && event.subtype !== 'success'))
+          const reason = [event.result, ...(Array.isArray(event.errors) ? event.errors : [])]
+            .filter((r) => typeof r === 'string')
+            .join('; ')
+          // The CLI's network error line: held, and dropped when the try is retried.
+          if (networkLine(event) !== null) {
+            held = event
+            return
+          }
+          if (event.type === 'assistant') {
+            const content = (
+              event.message as { content?: { type?: string; text?: string }[] } | undefined
+            )?.content
+            hasReply ||=
+              Array.isArray(content) &&
+              content.some((part) => part.type === 'text' && !!part.text?.trim())
+          }
+          if (event.type === 'stream_event') {
+            const delta = (event.event as { delta?: { text?: string } } | undefined)?.delta
+            hasReply ||= !!delta?.text?.trim()
+          }
+          const compact =
+            pending.length > 0 && pending.every((p) => /^\/compact(?:\s|$)/.test(p.text))
+          const empty =
+            event.type === 'result' &&
+            !failed &&
+            pending.length > 0 &&
+            !hasReply &&
+            !(typeof event.result === 'string' && event.result.trim()) &&
+            !compact
+          const network = !!held || isNetworkFailure(reason)
+          if (event.type === 'result') {
+            const cut = cutTurn && (failed || empty) && !network
+            cutTurn = false
+            if (cut) {
+              // What was sent since the interrupt is still to be answered: it stays pending.
+              producedOutput = false
+              hasReply = false
+              host.event(quietEnd(event))
+              return
+            }
+          }
+          if (
+            (failed || empty) &&
+            recover(
+              empty && !network ? 'The provider ended the turn without a reply.' : reason,
+              network
+            )
+          ) {
+            held = undefined
+            return
+          }
+          flushHeld()
+          if (
+            event.type === 'assistant' ||
+            event.type === 'stream_event' ||
+            (event.type === 'system' && event.subtype === 'compact_boundary')
+          ) {
+            producedOutput = true
+            backOnline()
+          }
+          if (event.type === 'result' && !failed) backOnline()
+          if (event.type === 'result') {
+            pending = []
+            producedOutput = false
+            hasReply = false
+            attempts = 0
+            announced = false
+            limitSeen = false
+          }
+          host.event(event)
+        },
+        stderr(text) {
+          if (live() && !cutting) host.stderr(text)
+        },
+        exit(code, reason) {
+          if (!live()) return
+          const network = !!held
+          if (
+            (code !== 0 || pending.length > 0) &&
+            recover(reason ?? 'Provider disconnected before a reply', network)
+          ) {
+            held = undefined
+            return
+          }
+          flushHeld()
+          stopped = true
+          host.exit(code, reason)
+        },
+        resumeLost() {
+          if (live() && !cutting) host.resumeLost()
+        },
+        limit(limit) {
+          if (live() && !cutting) {
+            limitSeen = true
+            host.limit(limit)
+          }
+        },
+        usage(usage) {
+          if (live()) host.usage?.(usage)
+        }
+      })
+    } catch (error) {
+      if (live()) {
+        const reason = error instanceof Error ? error.message : String(error)
+        if (!recover(reason)) host.exit(1, reason)
+      }
+    }
+  }
+  host.ready(proxy)
+  launch(opts)
+}
+
+/** Provider-structured limit callbacks take precedence; text covers a failed compact's context limit. */
+export function isUsageStop(reason: unknown): boolean {
+  return (
+    typeof reason === 'string' &&
+    /(?:rate|usage|quota|token|context)[_ -]?(?:limit|exhausted)|insufficient_quota|context_length_exceeded|out of (?:tokens|credits)|too many tokens|maximum context length/i.test(
+      reason
+    )
+  )
+}

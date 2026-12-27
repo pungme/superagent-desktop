@@ -54,6 +54,12 @@ export function windowIdOf(win: BrowserWindow): number | null {
   return m ? Number(m[1]) : null
 }
 
+/** A native view of ours above a page that an agent never clicks, in screen points (login-hand.ts). */
+let nativeRegion: () => { x: number; y: number; width: number; height: number } | null = () => null
+export function setNativeRefusedRegion(fn: typeof nativeRegion): void {
+  nativeRegion = fn
+}
+
 /** Ask the main window about itself. Throws (a reason for the agent) when it cannot be asked. */
 export async function readScene(): Promise<SelfScene> {
   const win = getWindow()
@@ -73,7 +79,9 @@ export async function readScene(): Promise<SelfScene> {
   }
   const report = parseGuardReport(raw)
   if (!report)
-    throw new Error("Superagent's window could not say which parts are off limits, so nothing was done in it.")
+    throw new Error(
+      "Superagent's window could not say which parts are off limits, so nothing was done in it."
+    )
   const b = win.getContentBounds()
   const content = { x: b.x, y: b.y, w: b.width, h: b.height }
   // The page's zoom is what turns CSS pixels into points; the window reports its own, main checks it.
@@ -81,11 +89,13 @@ export async function readScene(): Promise<SelfScene> {
   const checked: GuardReport = { ...report, zoom: zoom > 0 ? zoom : report.zoom }
   // The close, minimise and zoom buttons sit inside the page's area on a hidden title bar: never.
   const trafficLights = { x: content.x, y: content.y, w: 100, h: 44 }
+  const n = nativeRegion()
+  const native = n ? [{ x: n.x - 3, y: n.y - 3, w: n.width + 6, h: n.height + 6 }] : []
   return {
     win,
     report: checked,
     content,
-    regions: [...screenRegions(checked, { x: content.x, y: content.y }), trafficLights],
+    regions: [...screenRegions(checked, { x: content.x, y: content.y }), trafficLights, ...native],
     windowId: windowIdOf(win)
   }
 }

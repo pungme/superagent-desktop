@@ -3,6 +3,7 @@ import { notifyPrefs } from '../hooks'
 import { getWorkspaceName } from '../store'
 import { LOGIN_PHONE_LINE } from '../../shared/logins'
 import { encryptedPayload, opaqueCollapseId, sealPush, type PushContent } from './push-crypto'
+import type { PushAsk } from '../../shared/push-digest'
 
 /**
  * What the Mac asks the relay to push, and when.
@@ -38,6 +39,13 @@ export interface PushEvent {
   macOnly?: boolean
   /** A saved login's ask: answered at the Mac only, yes or no. */
   login?: boolean
+  /** With it: its own title, when it is about a key and not a sign-in (shared/keys.ts). */
+  line?: string
+  /**
+   * A project's push (shared/push-digest.ts): its own title and sentence, one per project, the
+   * newest replacing the one before it on the lock screen.
+   */
+  digest?: { title: string; body: string; ask?: PushAsk }
 }
 
 /**
@@ -74,7 +82,7 @@ export function composePush(e: PushEvent): {
   switch (e.kind) {
     case 'approval':
       if (e.login) {
-        title = LOGIN_PHONE_LINE
+        title = e.line ?? LOGIN_PHONE_LINE
         body = e.detail
           ? `${e.detail.slice(0, 120)}. Only your Mac can answer it.`
           : 'Only your Mac can answer it.'
@@ -93,8 +101,8 @@ export function composePush(e: PushEvent): {
       category = 'APPROVAL'
       break
     case 'done':
-      title = `${agent} is done`
-      body = e.detail ? e.detail.slice(0, 140) : 'Tap to see what it did.'
+      title = e.digest?.title ?? `${agent} is done`
+      body = e.digest?.body ?? (e.detail ? e.detail.slice(0, 140) : `${agent} finished.`)
       category = 'DONE'
       break
     case 'test':
@@ -103,9 +111,12 @@ export function composePush(e: PushEvent): {
       category = 'DONE'
       break
     default:
-      title = `${agent} needs you`
-      body = e.detail ? e.detail.slice(0, 140) : 'The agent is waiting for your input.'
-      category = 'DONE'
+      title = e.digest?.title ?? `${agent} needs you`
+      body =
+        e.digest?.body ??
+        (e.detail ? e.detail.slice(0, 140) : 'The agent is waiting for your input.')
+      // ASK: the phone makes the question's own buttons (its notification extension).
+      category = e.digest?.ask && e.chatId ? 'ASK' : 'DONE'
   }
   return {
     payload: {
@@ -113,17 +124,23 @@ export function composePush(e: PushEvent): {
         alert: { title, subtitle: where, body },
         sound: 'default',
         category,
-        'thread-id': e.chatId ?? e.workspaceId ?? 'superagent',
+        // One thread per project: iOS stacks a project's pushes together (and the phone's
+        // communication intent keys the project's picture on it).
+        'thread-id': e.workspaceId ?? e.chatId ?? 'superagent',
         'interruption-level': e.kind === 'approval' ? 'time-sensitive' : 'active'
       },
       sa: {
         kind: e.kind,
         chatId: e.chatId ?? null,
         workspaceId: e.workspaceId ?? null,
-        approvalId: e.approvalId ?? null
+        approvalId: e.approvalId ?? null,
+        ...(e.kind === 'needs-you' && e.digest?.ask && e.chatId ? { ask: e.digest.ask } : {})
       }
     },
-    collapseId: e.approvalId ?? e.chatId ?? 'superagent'
+    // A project's push replaces its previous one; an approval stays its own (it has buttons).
+    collapseId:
+      e.approvalId ??
+      (e.digest && e.workspaceId ? `project:${e.workspaceId}` : (e.chatId ?? 'superagent'))
   }
 }
 
@@ -140,6 +157,7 @@ export function pushContent(payload: Record<string, unknown>): PushContent {
     chatId: string | null
     workspaceId: string | null
     approvalId: string | null
+    ask?: PushAsk
   }
   return {
     title: aps.alert.title,
@@ -151,7 +169,8 @@ export function pushContent(payload: Record<string, unknown>): PushContent {
     kind: sa.kind,
     chatId: sa.chatId,
     workspaceId: sa.workspaceId,
-    approvalId: sa.approvalId
+    approvalId: sa.approvalId,
+    ...(sa.ask ? { ask: sa.ask } : {})
   }
 }
 

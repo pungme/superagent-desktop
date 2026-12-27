@@ -220,7 +220,7 @@ test('the menus carry the new chords', async () => {
   expect(order.indexOf('Go')).toBeLessThan(order.indexOf('Window'))
 })
 
-test('⌘⇧C opens the Conductor; ↑/↓ walk the agents, never over typed text', async () => {
+test('⌘⇧C opens the Conductor; ↑/↓ walk the agents outside the box, ⌥↑/⌥↓ from it', async () => {
   test.setTimeout(90_000)
   await page.evaluate((id) => window.__store?.getState().setActive(id), A)
   await menu('menu:conductor')
@@ -229,14 +229,16 @@ test('⌘⇧C opens the Conductor; ↑/↓ walk the agents, never over typed tex
     .getByTestId('conductor-session')
     .evaluateAll((rows) => rows.map((r) => (r as HTMLElement).dataset.chat!))
 
-  // Message box empty and focused: the arrows walk the list.
+  // Message box focused, even empty: plain arrows are the box's (earlier messages), ⌥ arrows walk.
   await composer().click()
   await page.keyboard.press('ArrowDown')
+  await expect.poll(selected).toBeNull()
+  await page.keyboard.press('Alt+ArrowDown')
   await expect.poll(selected).toBe(order[0])
-  await page.keyboard.press('ArrowDown')
-  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Alt+ArrowDown')
+  await page.keyboard.press('Alt+ArrowDown')
   await expect.poll(selected).toBe(order[2])
-  await page.keyboard.press('ArrowUp')
+  await page.keyboard.press('Alt+ArrowUp')
   await expect.poll(selected).toBe(order[1])
   await shot('agents-selected')
 

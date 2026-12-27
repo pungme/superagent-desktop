@@ -3,6 +3,8 @@ import {
   agentScore,
   conductorLine,
   conductorScore,
+  conductorSectionScore,
+  CONDUCTOR_LEAD,
   needsYouAgents,
   searchAgents,
   type PaletteAgent,
@@ -133,5 +135,26 @@ describe('⌘K Conductors', () => {
     expect(conductorLine(wepush)).toEqual({ text: '1 needs you · 2 working', tone: 'needs-you' })
     expect(conductorLine(superagent)).toEqual({ text: '10 waiting', tone: 'quiet' })
     expect(conductorLine({ counts: {} }).text).toBe('No agents')
+  })
+
+  it('leads the sections when its name holds the query ("crew" → opencrew above "Crew United …")', () => {
+    const opencrew: PaletteConductor = {
+      workspaceId: 'ws-oc',
+      name: 'opencrew',
+      mainChatId: 'main-oc',
+      counts: {},
+      agents: [agent({ chatId: 'c119', title: 'Crew United Munich city check', ticket: 119 })]
+    }
+    const agentBest = agentScore(opencrew.agents[0], 'opencrew', 'crew')!
+    expect(conductorScore(opencrew, 'crew')!).toBeLessThan(agentBest)
+    expect(conductorSectionScore(opencrew, 'crew')).toBe(CONDUCTOR_LEAD)
+    expect(CONDUCTOR_LEAD).toBeGreaterThan(agentBest)
+    expect(conductorSectionScore(opencrew, 'conductor')).toBe(CONDUCTOR_LEAD)
+    // An agent picked by its id still comes first.
+    expect(agentScore(opencrew.agents[0], 'opencrew', '#119')!).toBeGreaterThan(CONDUCTOR_LEAD)
+    // A typo-only match keeps its plain score; no match stays none.
+    expect(conductorSectionScore(wepush, 'wepsh')).toBe(conductorScore(wepush, 'wepsh'))
+    expect(conductorSectionScore(wepush, 'wepsh')!).toBeLessThan(CONDUCTOR_LEAD)
+    expect(conductorSectionScore(wepush, 'zzz')).toBeNull()
   })
 })

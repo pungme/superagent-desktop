@@ -7,18 +7,25 @@ import { useEscapeClose } from '../hooks/useEscapeClose'
 import { holdPaletteFocus } from '../lib/palette-focus'
 import { MatchText } from './MatchText'
 import { fuzzyFilter, fuzzyScore } from '../lib/fuzzy'
-import { titleWithoutKey } from '../../../shared/conductor'
+import { stateTone, titleWithoutKey } from '../../../shared/conductor'
+import { reviewedLabel } from '../../../shared/review-words'
 import { STATE_WORD } from '../../../shared/conductor-state'
 import {
   agentScore,
   conductorLine,
   conductorScore,
+  conductorSectionScore,
   needsYouAgents,
   searchAgents,
   type AgentHit,
   type PaletteConductor
 } from '../../../shared/palette-conductor'
+import { askNewApp, openApp, useUserApps } from '../lib/user-apps'
+import { AppTile } from './AppTile'
+import type { UserApp } from '../../../shared/user-apps'
 import { allSaved, readSaved } from '../lib/saved-prompts'
+import { LIBRARY_KEYS, openPromptLibrary, insertFromLibrary, useLibrary } from '../lib/prompt-library'
+import { searchLibrary } from '../../../shared/prompt-library'
 import { ProjectIcon, ProjectTile } from './ProjectIcon'
 import { AgentIcon } from './AgentIcon'
 import { AgentRef, refColumn } from './AgentRef'
@@ -52,9 +59,13 @@ interface PaletteItem {
   /** A project, or a chat's project: shown with that project's icon, the
    *  same one the sidebar shows, so you can tell results apart at a glance. */
   workspace?: Workspace
+  /** An app the person made: shown with its own tile. */
+  app?: UserApp
   /** This lands you in a conversation: put the cursor in its composer, so the
    *  next thing you do is type, not click. */
   thenType?: boolean
+  /** What ↩ does, when it is not "Open". */
+  verb?: string
   run: () => void
   /** ⌘↩ on a chat: open it in a window beside the one on screen (split view). */
   beside?: () => void
@@ -393,7 +404,10 @@ export function CommandPalette({
       const isProject = !isChatHomeWorkspace(workspaceId)
       if (isProject) await revealWorkspace(workspaceId)
       else {
-        await window.cove.spacesSwitch(spaceId).catch(() => undefined)
+        await useStore
+          .getState()
+          .switchSpace(spaceId)
+          .catch(() => undefined)
         await useStore.getState().refresh()
       }
       const store = useStore.getState()
@@ -595,6 +609,29 @@ export function CommandPalette({
     [directory, conductorOf, currentWorkspace, wsById, tree]
   )
 
+  // The person's own apps, and the way to a new one.
+  const apps = useUserApps((s) => s.apps)
+  const appChats = useMemo(() => new Set(apps.map((a) => a.chatId)), [apps])
+  const appItems = useMemo<PaletteItem[]>(
+    () => [
+      ...apps.map((a) => ({
+        id: `app.${a.id}`,
+        label: a.name,
+        subtitle: 'App',
+        app: a,
+        run: () => openApp(a.id)
+      })),
+      {
+        id: 'app.new',
+        label: 'New app…',
+        subtitle: 'Say what it should do, and it is built for you',
+        keywords: 'make create build app tool',
+        run: askNewApp
+      }
+    ],
+    [apps]
+  )
+
   const navigateCommands = useMemo<PaletteItem[]>(() => {
     const items: PaletteItem[] = []
     if (currentWorkspace) {
@@ -643,6 +680,20 @@ export function CommandPalette({
         run: () =>
           window.dispatchEvent(new CustomEvent('cove:new-chat', { detail: { incognito: true } }))
       },
+      {
+        id: 'nav.prompts',
+        label: 'Prompt library',
+        shortcut: LIBRARY_KEYS,
+        keywords: 'prompts templates snippets reuse insert saved',
+        run: () => openPromptLibrary()
+      },
+      {
+        id: 'cmd.save-prompt',
+        label: 'Save message to the prompt library',
+        subtitle: 'Keeps what is in the message box, to use it again',
+        keywords: 'new add prompt template keep',
+        run: () => openPromptLibrary({ save: 'box' })
+      },
       { id: 'nav.skills', label: 'Skills', run: () => dispatch('cove:open-skills') },
       { id: 'nav.routines', label: 'Routines', run: () => dispatch('cove:open-routines') },
       { id: 'nav.computer', label: 'Computer', run: () => dispatch('cove:open-computer') },
@@ -673,7 +724,9 @@ export function CommandPalette({
     const listed = directory.length <= MAX_CONDUCTORS
     const chatEntries = allChats
       .filter(
-        (c) => !leading.has(c.id) && !(listed && mainChats.has(c.id)) && c.archivedAt == null
+        (c) =>
+          !appChats.has(c.id) &&
+          !leading.has(c.id) && !(listed && mainChats.has(c.id)) && c.archivedAt == null
       )
       .map((c) => {
         // An agent or a Conductor you were just in comes back as itself.
@@ -729,7 +782,8 @@ export function CommandPalette({
     conductorItem,
     needsYou,
     directory,
-    wsById
+    wsById,
+    appChats
   ])
 
   // Prompts set aside with ⌘S, in every chat: picking one opens its chat with
@@ -766,6 +820,23 @@ export function CommandPalette({
     })
   }, [open, allChats, wsById, openChat])
 
+  // The prompt library (every project): found by name or words, picking one puts it in the message
+  // box. Listed only for a search; the library itself is one row under Navigate.
+  const library = useLibrary(open)
+  const promptItems = useCallback(
+    (q: string): PaletteItem[] =>
+      searchLibrary(library, q)
+        .slice(0, 5)
+        .map((p) => ({
+          id: `prompt.${p.id}`,
+          label: p.name,
+          subtitle: 'Prompt',
+          verb: 'Insert',
+          run: () => insertFromLibrary(p)
+        })),
+    [library]
+  )
+
   // Everything else, for search — a project or chat you haven't touched recently
   // still has to be reachable by typing its name. Agents and Conductors have their own sections.
   const searchableItems = useMemo<PaletteItem[]>(() => {
@@ -779,7 +850,7 @@ export function CommandPalette({
       tile: projectTile(w.id)
     }))
     const chatItems = allChats
-      .filter((c) => !c.conductorParentId && !agentByChat.has(c.id) && !mainChats.has(c.id))
+      .filter((c) => !appChats.has(c.id) && !c.conductorParentId && !agentByChat.has(c.id) && !mainChats.has(c.id))
       .map((c) => ({
         id: `chat.${c.id}`,
         label: c.title || 'New chat',
@@ -819,6 +890,7 @@ export function CommandPalette({
         run: () => void openElsewhere(c.workspaceId, c.spaceId, c.id)
       }))
     return [
+      ...appItems,
       ...currentChatCommands,
       ...navigateCommands,
       ...conductorCommands,
@@ -829,6 +901,8 @@ export function CommandPalette({
       ...awayChats
     ]
   }, [
+    appItems,
+    appChats,
     elsewhere,
     parkedById,
     openElsewhere,
@@ -871,6 +945,7 @@ export function CommandPalette({
           title: 'Conductors',
           items: directory.slice(0, MAX_CONDUCTORS).map((c) => conductorItem(c, 'conductors'))
         },
+        { title: 'Apps', items: appItems.slice(-6) },
         { title: 'Saved for later', items: savedItems.slice(0, 5) },
         { title: 'Current chat', items: currentChatCommands },
         { title: 'Navigate', items: navigateCommands }
@@ -887,13 +962,17 @@ export function CommandPalette({
       0,
       MAX_RESULTS
     )
-    // The three main sections go in the order of their best match, so "settings" still leads
-    // with Settings and "discve" with the agent.
+    const prompts = promptItems(q)
+    // The main sections go in the order of their best match, so "settings" still leads
+    // with Settings and "discve" with the agent; a Conductor named in the query comes first.
     const best = (s: number | undefined): number => s ?? -Infinity
     const ranked = [
       {
         g: { title: 'Conductors', items: conductors.map((x) => conductorItem(x.c, 'conductors')) },
-        s: best(conductors[0]?.s)
+        // A Conductor whose name holds the query leads (conductorSectionScore).
+        s: best(
+          conductors[0] ? (conductorSectionScore(conductors[0].c, q) ?? undefined) : undefined
+        )
       },
       {
         g: { title: 'Agents', items: agents.map((h) => agentItem(h, 'agents')) },
@@ -906,6 +985,11 @@ export function CommandPalette({
       {
         g: { title: 'Results', items: rest },
         s: best(rest[0] ? plainScore(rest[0], q) : undefined)
+      },
+      {
+        // Named like the query: ranked with the rest. Found only by its text: after them.
+        g: { title: 'Prompts', items: prompts },
+        s: prompts[0]?.label.toLowerCase().includes(q.toLowerCase()) ? plainScore(prompts[0], q) : 0
       }
     ]
       .filter((x) => x.g.items.length > 0)
@@ -933,6 +1017,8 @@ export function CommandPalette({
     needsYou,
     recentItems,
     savedItems,
+    appItems,
+    promptItems,
     currentChatCommands,
     navigateCommands,
     searchableItems,
@@ -1110,6 +1196,7 @@ export function CommandPalette({
                       />
                     ) : (
                       <>
+                        {item.app && <AppTile app={item.app} />}
                         {item.workspace && <PaletteIcon ws={item.workspace} />}
                         <span className="cmdk-item-label">{item.label}</span>
                         {item.subtitle && (
@@ -1149,7 +1236,7 @@ function Footer({
       acts.push({ label: 'Send', keys: '↩', on: () => run(item), testid: 'cmdk-act-send' })
     else {
       acts.push({
-        label: 'Open',
+        label: item.verb ?? 'Open',
         keys: '↩',
         on: () => run(item),
         testid: 'cmdk-act-open'
@@ -1216,6 +1303,9 @@ function AgentRow({
   query: string
 }): React.JSX.Element {
   const a = hit.agent
+  const st = { status: 'idle' as const, state: a.state, stateWhy: a.why }
+  // A finished review says what it found ("Reviewed · problems found"), never a green Done.
+  const reviewed = a.state === 'done' ? reviewedLabel(a.why) : null
   return (
     <>
       <span className="cmdk-agent-icon">
@@ -1234,11 +1324,11 @@ function AgentRow({
         {hit.conductor.name}
       </span>
       <span
-        className={`cd-pill cmdk-state ${a.state}`}
-        title={a.why ? `${STATE_WORD[a.state]} · ${a.why}` : undefined}
+        className={`cd-pill cmdk-state ${stateTone(st)}`}
+        title={reviewed ?? (a.why ? `${STATE_WORD[a.state]} · ${a.why}` : undefined)}
       >
         <i />
-        {STATE_WORD[a.state]}
+        {reviewed ? 'Reviewed' : STATE_WORD[a.state]}
       </span>
     </>
   )

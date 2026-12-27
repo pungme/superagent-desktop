@@ -113,7 +113,9 @@ export function ConductorEscalations({
     box,
     act: (a: ApprovalAction) => {
       if (!cur) return
-      if (a === 'approve') answer(cur, true)
+      if (cur.approval.openOnly && (a === 'approve' || a === 'deny')) {
+        if (a === 'approve') inspect(cur)
+      } else if (a === 'approve') answer(cur, true)
       else if (a === 'deny') answer(cur, false)
       else if (a === 'inspect') inspect(cur)
       else step(a === 'next' ? 1 : -1)
@@ -160,7 +162,8 @@ export function ConductorEscalations({
         onOpen={(v) => setOpenFor(v ? cur.approval.requestId : null)}
         more={
           <>
-            <AutoAllowStripButton workspaceId={workspaceId} />
+            {/* Auto-allow never answers for a key. */}
+            {!cur.approval.openOnly && <AutoAllowStripButton workspaceId={workspaceId} />}
             {several ? (
               <button
                 className={`aps-more${list ? ' on' : ''}`}
@@ -182,6 +185,7 @@ export function ConductorEscalations({
             onAllow={() => answer(cur, true)}
             onDeny={() => answer(cur, false)}
             onInspect={() => inspect(cur)}
+            openOnly={cur.approval.openOnly}
             extra={cur.approval.turnTrust ? <TurnTrust onClick={() => answer(cur, true, true)} /> : undefined}
           />
         }
@@ -201,7 +205,7 @@ function Who({ s }: { s: Asking }): React.JSX.Element {
 }
 
 function Line({ s }: { s: Asking }): React.JSX.Element {
-  const words = humanApproval(s.approval.preview, s.approval.root)
+  const words = humanApproval(s.approval.preview, s.approval.toolName, s.approval.root)
   return <span className="aps-say">{words.line.replace(/^Wants/, 'wants')}</span>
 }
 
@@ -219,8 +223,8 @@ function Request({
   buttons: React.ReactNode
 }): React.JSX.Element {
   const words = useMemo(
-    () => humanApproval(s.approval.preview, s.approval.root),
-    [s.approval.preview, s.approval.root]
+    () => humanApproval(s.approval.preview, s.approval.toolName, s.approval.root),
+    [s.approval.preview, s.approval.toolName, s.approval.root]
   )
   const command = words.command?.trim()
   return (
@@ -233,7 +237,11 @@ function Request({
       {s.approval.held && <HeldNote held={s.approval.held} />}
       <div className="aps-row">
         <span className="aps-dot" aria-hidden />
-        <span className="aps-text" title={command || words.line} data-testid="approval-what">
+        <span
+          className={`aps-text${words.whole ? ' whole' : ''}`}
+          title={command || words.line}
+          data-testid="approval-what"
+        >
           <Who s={s} />{' '}
           <span className="aps-say" data-testid="approval-line">
             {words.line.replace(/^Wants/, 'wants')}

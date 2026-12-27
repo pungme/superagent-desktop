@@ -44,6 +44,14 @@ export function personAsksToClose(text: string): boolean {
   )
 }
 
+/** The person takes a close back: "don't close them", "keep it open", "leave them open". */
+export function takesCloseBack(text: string): boolean {
+  return (
+    new RegExp(NEGATED.source, 'i').test(text) ||
+    /\b(?:keep|leave)\s+(?:it|them|those|these|that|this|all|both|the|#\d+)\b[^.\n;?]{0,40}\b(?:open|alone)\b/i.test(text)
+  )
+}
+
 /**
  * Is a close or clean-up request of the person still standing? Not only their LATEST message: after
  * "check for me and mark down or close whatever" the next thing they wrote was "why is it about a person

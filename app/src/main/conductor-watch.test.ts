@@ -12,6 +12,7 @@ vi.mock('electron', () => ({ ipcMain: { handle: () => undefined } }))
 vi.mock('./util', () => ({ broadcastToWindows: (c: string) => h.sent.push(c) }))
 vi.mock('./prompts', () => ({ setConductorProbe: () => undefined }))
 vi.mock('./store', () => ({
+  onChatsCleared: () => undefined,
   getDb: () => h.db,
   getChat: () => ({ cwd: null }),
   getWorkspace: () => ({ name: 'proj', path: '/tmp' }),
@@ -67,7 +68,12 @@ describe('conductor: what the workers say without being asked', () => {
   })
 
   it('shows Needs you, and what it asks, until the approval is answered', () => {
-    hookBus.emit('approval', { requestId: 'r1', sessionId: 'wk', preview: 'Run: rm -rf build' })
+    hookBus.emit('approval', {
+      requestId: 'r1',
+      sessionId: 'wk',
+      toolName: 'Run',
+      preview: 'Run: rm -rf build'
+    })
     expect(sessions()[0].status).toBe('needs-you')
     expect(sessions()[0].approval).toMatchObject({ requestId: 'r1', preview: 'Run: rm -rf build' })
     expect(sessions()[0].approval).toMatchObject({

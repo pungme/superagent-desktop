@@ -115,9 +115,16 @@ export function judgeIdle(reply: string, opts: { hasOpenApproval?: boolean } = {
   return { kind: 'unsure' }
 }
 
+/** Nothing but "go on": it carries no new work, so it does not start a new run (see onEvent). */
+export function isBareGoOn(text: string): boolean {
+  return /^\s*(?:(?:yes|ok(?:ay)?|sure|please|and|just)[,.!]?\s+)*(?:continue|carry on|keep going|go on|go ahead|proceed|resume)(?:\s+(?:please|now|then|with (?:it|that|this|your (?:work|task))|where you (?:stopped|left off)|from (?:there|where you (?:stopped|left off))))*[\s.!]*$/i.test(
+    text
+  )
+}
+
 /** What Conductor remembers about one session between turns (in memory only). */
 export interface KeepRun {
-  /** Nudges since the person last wrote to the session. */
+  /** Nudges since the person, or the Conductor with new work, last wrote to the session. */
   nudges: number
   /** Nudged turns in a row that made no progress. */
   strikes: number

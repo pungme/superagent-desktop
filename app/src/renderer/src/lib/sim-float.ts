@@ -35,18 +35,61 @@ export function miniBox(aspect: { w: number; h: number } | null): { w: number; h
   return { w: Math.max(150, s.w + STAGE_PAD.x), h: s.h + STAGE_PAD.y + HEADER_H }
 }
 
-/** The expanded modal's outer box: the biggest screen that fits the window, header and toolbar included. */
-export function modalBox(
+/** The big panel's header (taller than the preview's: its buttons are bigger). */
+export const PANEL_HEAD_H = 34
+/** The smallest big panel: below this the toolbar and a phone's screen stop being usable. */
+export const PANEL_MIN_H = 360
+
+/**
+ * The big panel, sized by its height (the person drags its corner) and shaped like the device: the
+ * width follows the screen's proportions, so a resize never letterboxes the device. It floats: no
+ * backdrop, the app behind stays usable, so it is always kept inside the window.
+ */
+export function panelBox(
   aspect: { w: number; h: number } | null,
+  h: number,
   win: { w: number; h: number }
 ): { w: number; h: number } {
-  const chrome = { x: STAGE_PAD.x, y: STAGE_PAD.y + HEADER_H + TOOLBAR_H }
-  const availW = Math.max(200, win.w * 0.92 - chrome.x)
-  const availH = Math.max(300, win.h * 0.92 - chrome.y)
+  const chrome = { x: STAGE_PAD.x, y: STAGE_PAD.y + PANEL_HEAD_H + TOOLBAR_H }
   const a = aspect && aspect.w > 0 && aspect.h > 0 ? aspect : { w: 9, h: 19.5 }
-  const k = Math.min(availW / a.w, availH / a.h)
-  const s = { w: Math.round(a.w * k), h: Math.round(a.h * k) }
-  return { w: Math.max(320, s.w + chrome.x), h: s.h + chrome.y }
+  const maxH = Math.max(200, win.h - 8)
+  const maxW = Math.max(200, win.w - 8)
+  let outH = Math.min(maxH, Math.max(Math.min(PANEL_MIN_H, maxH), Number.isFinite(h) ? h : 0))
+  const screenW = (sh: number): number => Math.round(((sh - chrome.y) * a.w) / a.h)
+  let w = Math.max(320, screenW(outH) + chrome.x)
+  if (w > maxW) {
+    // A wide device (an iPad on its side): the window's width decides, the height follows.
+    w = maxW
+    outH = Math.round(((w - chrome.x) * a.h) / a.w + chrome.y)
+  }
+  return { w, h: Math.round(outH) }
+}
+
+export interface PanelPlace extends FloatPlace {
+  /** The panel's outer height; the width follows the device. */
+  h: number
+}
+
+/**
+ * Where the big panel first opens: the middle of the window (where the old modal was, so the person
+ * finds it), under the header, most of the window tall. From then on wherever they put it.
+ */
+export function defaultPanel(win: { w: number; h: number }): PanelPlace {
+  return {
+    right: Math.max(4, Math.round(win.w / 2 - 170)),
+    top: 48,
+    h: Math.round(Math.min(760, win.h * 0.84))
+  }
+}
+
+export function readPanel(raw: string | null, win: { w: number; h: number }): PanelPlace {
+  try {
+    const p = JSON.parse(raw || 'null') as PanelPlace | null
+    if (p && Number.isFinite(p.right) && Number.isFinite(p.top) && Number.isFinite(p.h)) return p
+  } catch {
+    /* fall through */
+  }
+  return defaultPanel(win)
 }
 
 /** Keep the box fully inside the window, whatever the window became since it was saved. */

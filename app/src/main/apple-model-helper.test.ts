@@ -50,6 +50,8 @@ describe.skipIf(!built)('native/fm', () => {
   it('answers status, then a title and a quick reply on-device, and falls back from PCC', async () => {
     const [ready, status] = await talk([{ t: 'status' }], (e) => e.t === 'status')
     expect(ready.t).toBe('ready')
+    const gated = await talk([{ t: 'status', pcc: true }], (e) => e.t === 'status')
+    expect(gated.at(-1)?.pcc).toBe('notEntitled')
     if (status.onDevice !== 'available') return // no Apple Intelligence on this Mac
     const evs = await talk(
       [

@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'child_process'
+import { execFileSync, spawn, type ChildProcess } from 'child_process'
 import { existsSync } from 'fs'
 import { join } from 'path'
 import { app } from 'electron'
@@ -39,7 +39,50 @@ let idleTimer: NodeJS.Timeout | null = null
 const STATUS_TTL = 10 * 60_000
 const IDLE_MS = 10 * 60_000
 
+const PCC_TEAM = 'TNNFV3EQZN'
+const PCC_ID = 'dev.superagent.app.fm'
+let localPcc: { path: string | null } | null = null
+
+/**
+ * A PCC-entitled helper installed on THIS Mac by native/install-pcc-helper.py (signed with the team's
+ * development profile, which lists the Mac): `<userData>/pcc/SuperagentFM.app`. The shipped Developer ID
+ * build has no PCC (Apple's profile for it carries none), so this is how a Mac registered on the team gets
+ * Apple's servers. Used only when its signature is valid and names our team, our identifier and the PCC
+ * entitlement: a binary dropped there by anything else is never started (it would run as Superagent's
+ * child). Checked once per run.
+ */
+function localPccHelper(): string | null {
+  if (localPcc) return localPcc.path
+  localPcc = { path: null }
+  try {
+    const bundle = join(app.getPath('userData'), 'pcc', 'SuperagentFM.app')
+    const bin = join(bundle, 'Contents', 'MacOS', 'fm')
+    if (!existsSync(bin)) return null
+    execFileSync('codesign', ['--verify', '--strict', bundle], { stdio: 'ignore', timeout: 10_000 })
+    // codesign -d writes its report to stderr.
+    const report = execFileSync('sh', ['-c', 'codesign -dv --verbose=2 "$1" 2>&1', 'sh', bundle], {
+      encoding: 'utf8',
+      timeout: 10_000
+    })
+    const ents = execFileSync('codesign', ['-d', '--entitlements', ':-', bundle], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 10_000
+    })
+    const ok =
+      report.includes(`Identifier=${PCC_ID}`) &&
+      report.includes(`TeamIdentifier=${PCC_TEAM}`) &&
+      /com\.apple\.developer\.private-cloud-compute<\/key>\s*<true\/>/.test(ents)
+    if (ok) localPcc = { path: bin }
+  } catch {
+    /* not signed as it must be: the bundled helper it is */
+  }
+  return localPcc.path
+}
+
 function helperPath(): string | null {
+  const local = localPccHelper()
+  if (local) return local
   const candidates = app.isPackaged
     ? [join(process.resourcesPath, 'fm')]
     : [join(__dirname, '../../native/fm'), join(process.cwd(), 'native/fm')]
@@ -50,10 +93,23 @@ function helperPath(): string | null {
 /**
  * Private Cloud Compute needs Apple's managed entitlement, which this Developer ID build does not
  * carry (measured 2026-12-17: every request fails, ModelManagerError 1046; iOS even ends the app).
- * The helper has the path; the app uses it only with COVE_APPLE_PCC=1 (for when Apple says yes).
+ * The helper checks its own signature for the entitlement before it touches PCC (`pccEntitled` in
+ * fm.swift) and answers `notEntitled` without it, so asking is safe and the menu can say so.
+ * COVE_APPLE_PCC=0 never asks at all.
  */
 function pccSwitchedOn(): boolean {
-  return process.env.COVE_APPLE_PCC === '1'
+  return process.env.COVE_APPLE_PCC !== '0'
+}
+
+/** Why Apple's models are not offered here, for the menu's words: switched off, or the platform. */
+export function appleWhyOff(): 'off' | 'platform' {
+  if (process.env.COVE_APPLE_MODEL === '0') return 'off'
+  try {
+    if (kvGet('apple.model') === '0') return 'off'
+  } catch {
+    /* store not open yet */
+  }
+  return 'platform'
 }
 
 /** Off where it cannot work or must not run; the person can turn it off with kv `apple.model` = '0'. */
@@ -188,6 +244,10 @@ export interface AppleAskOptions {
   temperature?: number
   timeoutMs?: number
   onText?: (soFar: string) => void
+  /** Stops the request (the helper cancels it); the answer is then null. */
+  signal?: AbortSignal
+  /** Why there is no answer, when the helper said (code: unavailable, guardrail, context, quota…). */
+  onError?: (code: string, message: string) => void
 }
 
 /** One answer from Apple's model, or null (unavailable, refused, too slow). Never throws. */
@@ -196,7 +256,7 @@ export async function appleAsk(
   opts: AppleAskOptions = {}
 ): Promise<AppleAnswer | null> {
   const s = await appleStatus()
-  if (!s || s.onDevice !== 'available') return null
+  if (!s) return null
   if (!(await ensure())) return null
   const id = ++nextId
   const wantPcc =
@@ -205,22 +265,48 @@ export async function appleAsk(
     !pccRefused &&
     s.pcc === 'available' &&
     s.quota !== 'reached'
+  if (!wantPcc && s.onDevice !== 'available') {
+    opts.onError?.('unavailable', `on-device ${s.onDevice}`)
+    return null
+  }
+  if (opts.signal?.aborted) return null
+  const requestedFallback =
+    opts.model !== 'pcc' || wantPcc
+      ? undefined
+      : !pccSwitchedOn()
+        ? 'pcc disabled'
+        : pccRefused
+          ? 'pcc refused for this run'
+          : s.pcc !== 'available'
+            ? `pcc ${s.pcc}`
+            : 'pcc quota reached'
   return new Promise<AppleAnswer | null>((resolve) => {
     const timer = setTimeout(() => {
       waiting.delete(id)
       streams.delete(id)
       write({ t: 'cancel', id })
+      opts.onError?.('timeout', 'no answer in time')
       resolve(null)
     }, opts.timeoutMs ?? 8000)
+    const onAbort = (): void => {
+      clearTimeout(timer)
+      waiting.delete(id)
+      streams.delete(id)
+      write({ t: 'cancel', id })
+      resolve(null)
+    }
+    opts.signal?.addEventListener('abort', onAbort, { once: true })
     waiting.set(id, (ev) => {
       clearTimeout(timer)
+      opts.signal?.removeEventListener('abort', onAbort)
       if (ev.t !== 'done') {
         if (ev.code === 'unavailable') status = null
+        opts.onError?.(String(ev.code ?? 'other'), String(ev.message ?? ''))
         return resolve(null)
       }
-      const fallback = typeof ev.fallback === 'string' ? ev.fallback : undefined
-      // A refusal that is not about load (no entitlement): stop asking PCC for this run.
-      if (fallback && /^pcc (?:other|unavailable|deviceNotEligible|osTooOld)/.test(fallback))
+      const fallback = typeof ev.fallback === 'string' ? ev.fallback : requestedFallback
+      // Only permanent eligibility failures disable PCC for this run; service failures can recover.
+      if (fallback && /^pcc (?:notEntitled|deviceNotEligible|osTooOld)/.test(fallback))
         pccRefused = true
       if (fallback && /^pcc quota/.test(fallback)) status = null
       resolve({

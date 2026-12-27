@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { Account } from '../../../preload'
 import { resetLabel } from '../../../shared/usage-reset'
+import { money, tokenCount } from '../../../shared/key-spend'
 
 /** "just now", "12 min ago", "3 h ago": how old the numbers are. */
 function ago(at: number, now: number): string {
@@ -62,6 +63,38 @@ export function AccountUsage({
           </span>
         )
       })}
+    </div>
+  )
+}
+
+/**
+ * An API key's spend (2026-12-18, "Can we show the usage of the api key as well?"): today and
+ * this month, counted from Superagent's own turns on it (main/key-spend.ts). Anthropic's own usage
+ * API needs an Admin key, so the Console stays the place for everything else run on the key.
+ */
+export function KeySpend({ spend }: { spend: NonNullable<Account['spend']> }): React.JSX.Element {
+  const col = (label: string, d: { tokens: number; costUsd: number; turns: number }) => (
+    <span className="settings-usage-window settings-key-spend" key={label}>
+      <span className="settings-usage-head">
+        <span className="settings-usage-label">{label}</span>
+        <span className="settings-usage-pct settings-key-cost">{money(d.costUsd)}</span>
+      </span>
+      <span className="settings-usage-reset">
+        {d.turns
+          ? `${tokenCount(d.tokens)} · ${d.turns} ${d.turns === 1 ? 'turn' : 'turns'}`
+          : 'Not used yet'}
+      </span>
+    </span>
+  )
+  return (
+    <div className="settings-account-usage" data-count={2} data-testid="key-spend">
+      {col('Today', spend.today)}
+      {col('This month', spend.month)}
+      <span className="settings-usage-credits">
+        Counted from Superagent’s runs on this key
+        {spend.since ? ` since ${new Date(spend.since + 'T12:00').toLocaleDateString()}` : ''}.
+        console.anthropic.com shows all use of it.
+      </span>
     </div>
   )
 }

@@ -4,7 +4,44 @@ vi.mock('./store', () => ({ DESKTOP_WORKSPACE_ID: '__desktop__' }))
 
 vi.mock('./mail', () => ({ mailConnected: vi.fn(() => false) }))
 
-import { buildAppendedPrompt, setComputerUseProbe } from './prompts'
+import { buildAppendedPrompt, setComputerUseProbe, setConductorProbe } from './prompts'
+import { NO_SELF_ANSWER_RULE } from '../shared/awaits-person'
+import { TODOS_TOOL_RULE } from '../shared/agent-todos'
+import { ASK_RULE } from '../shared/conductor-state'
+import { conductorPrompt } from '../shared/conductor'
+
+const times = (text: string, part: string): number => text.split(part).length - 1
+
+describe('one rule per subject (audit F1, 2026-12-25)', () => {
+  const briefing = (lead: string, provider: 'claude' | 'codex' | 'antigravity'): string => {
+    setConductorProbe(() => lead)
+    try {
+      return buildAppendedPrompt({ provider, chatId: 'c', workspaceId: 'w1' })
+    } finally {
+      setConductorProbe(() => '')
+    }
+  }
+  it.each(['claude', 'codex', 'antigravity'] as const)('%s: an agent of a Conductor', (provider) => {
+    const p = briefing([TODOS_TOOL_RULE, ASK_RULE].join('\n\n'), provider)
+    expect(p).toContain(TODOS_TOOL_RULE)
+    expect(p).not.toMatch(/TaskCreate|TodoWrite|your plan tool|say the steps up front/)
+    expect(p).not.toContain('just ask in prose')
+    expect(times(p, NO_SELF_ANSWER_RULE)).toBe(1)
+    expect(p).toContain('An answer can belong to an earlier question')
+  })
+  it('a Conductor: its own ask rule, and never answering for the person, once each', () => {
+    const p = briefing(conductorPrompt('auto'), 'claude')
+    expect(p).not.toContain('just ask in prose')
+    expect(times(p, NO_SELF_ANSWER_RULE)).toBe(1)
+    expect(p).toContain('TaskCreate')
+  })
+  it('any other chat keeps the general rules', () => {
+    const p = briefing('', 'claude')
+    expect(p).toContain('just ask in prose')
+    expect(p).toContain('TaskCreate')
+    expect(times(p, NO_SELF_ANSWER_RULE)).toBe(1)
+  })
+})
 
 describe('the background tasks rule', () => {
   it('tells every agent to dedupe, stop finished watchers and keep to the limit', () => {
@@ -41,7 +78,7 @@ describe('the browser briefing', () => {
     expect(browser).toContain('You switch browsers yourself')
     expect(browser).toContain("browser_use('yours', site: 'namecheap.com')")
     expect(browser).toContain('Switched to Brave for namecheap.com')
-    expect(browser).toContain('never ask the person to flip the Browser pill')
+    expect(browser).toContain('never ask the person to change Browser, behind the settings button')
     expect(browser).not.toContain('only when the user asks for their browser in words')
     expect(browser).not.toContain('Without their request browser_use does nothing')
     // Saved logins stay first, and passwords and payments stay with the person.
@@ -211,7 +248,7 @@ describe('the agent moves to the real browser itself', () => {
   it('names a login as the reason, and never leaves the switch to the person', () => {
     const p = buildAppendedPrompt({ provider: 'claude', workspaceId: 'w1', browser: 'Superagent' })
     expect(p).toContain("When a page needs the person's own sign-in")
-    expect(p).toContain('never ask the person to flip the Browser pill')
+    expect(p).toContain('never ask the person to change Browser, behind the settings button')
     expect(p).not.toContain('is never a reason: stay in the built-in browser')
   })
 })

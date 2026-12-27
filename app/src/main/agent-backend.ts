@@ -54,7 +54,14 @@ export interface AgentBackend {
    * (the caller saves them either way), for a backend that prefers file paths
    * to inline base64. False if the session is no longer accepting messages.
    */
-  send(text: string, images: AgentImage[], imagePaths: string[]): boolean
+  send(text: string, images: AgentImage[], imagePaths: string[], uuid?: string): boolean
+  /** Take back a message sent with this `uuid`. True: the agent never read it, and never will. Claude only. */
+  takeBack?(uuid: string): Promise<boolean>
+  /**
+   * A question to the running conversation, answered beside its turn and kept out of it: no tools, nothing
+   * in the turn changes (the CLI's /btw). Null: no answer in time. Held back during a compaction. Claude only.
+   */
+  sideQuestion?(question: string, history: { question: string; response: string }[]): Promise<string | null>
   /** Ask the current generation to stop, keeping the session and its context. */
   interrupt(): void
   /**
@@ -69,6 +76,23 @@ export interface AgentBackend {
    * connected), so the running session can use it. Claude only.
    */
   reconnectMcp?(serverName: string): boolean
+  /**
+   * Switch the running session's model without a restart (the CLI's `set_model`;
+   * null = its default). Claude only. Used to hold a session on the model it fell
+   * back to (shared/model-fallback.ts `pinAfterFallback`).
+   */
+  setModel?(model: string | null): boolean
+  /**
+   * Move the running step (a shell command, a sub-agent) to the background: it runs on, and the agent
+   * reads what waits now. False when that step cannot move. Claude only (its Ctrl+B).
+   */
+  backgroundStep?(toolUseId: string): Promise<boolean>
+  /**
+   * End the running step and the turn it is in, and nothing else: the process and its background work
+   * live on, and what waited unread is dropped here (the caller sends it again as one message). False:
+   * this CLI cannot promise that, and nothing was ended. Claude only.
+   */
+  endStep?(): Promise<boolean>
   readonly writable: boolean
   /**
    * The agent's own process, for the stuck-step watch (stuck-step.ts): what a
@@ -113,6 +137,8 @@ export interface SessionContext {
    * Claude token, a Codex home. Empty for the CLI's own login. See accounts.ts.
    */
   env?: Record<string, string>
+  /** The account the chat runs on (a model's used-up allowance is per account). */
+  accountId?: string
 }
 
 /**

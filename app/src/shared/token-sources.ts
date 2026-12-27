@@ -28,3 +28,41 @@ export function withTurnEndTokens(events: TokenRow[], turnEnds: TokenRow[]): Tok
   }
   return out
 }
+
+/**
+ * How much of the processed count is new. Since 2026-12-21 a turn end also records `tokensNew`
+ * (fresh input, cache writes, replies); the rest of its `tokens` is the conversation re-read from
+ * cache at every step, which is why "tokens processed" runs into billions (96 % cache reads on the
+ * person's Mac, 2026-12-20). Only turns that carry both figures count, so the share is measured,
+ * never guessed; `since` says from when.
+ */
+export type FreshRow = { d: number; n: number; fresh: number; ts: number }
+export interface FreshTokens {
+  today: number
+  week: number
+  month: number
+  /** Share of the processed tokens that were new, over the turns that record both (0..1). */
+  share: number | null
+  since: number | null
+}
+
+export function freshTokens(rows: FreshRow[], today: number): FreshTokens {
+  let since: number | null = null
+  let all = 0
+  let fresh = 0
+  const sum = (from: number): number =>
+    rows.reduce((t, r) => (r.d >= from && r.d <= today ? t + r.fresh : t), 0)
+  for (const r of rows) {
+    if (!(r.n > 0) || r.fresh < 0 || r.fresh > r.n) continue
+    all += r.n
+    fresh += r.fresh
+    if (since === null || r.ts < since) since = r.ts
+  }
+  return {
+    today: sum(today),
+    week: sum(today - 6),
+    month: sum(today - 29),
+    share: all > 0 ? fresh / all : null,
+    since
+  }
+}

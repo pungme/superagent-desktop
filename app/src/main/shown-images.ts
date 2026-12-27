@@ -1,5 +1,7 @@
-import { createHash } from 'crypto'
+import { execFile } from 'child_process'
+import { createHash, randomUUID } from 'crypto'
 import {
+  constants,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -8,7 +10,12 @@ import {
   unlinkSync,
   writeFileSync
 } from 'fs'
+import { copyFile, mkdir, readFile, rename, rm, stat, utimes, writeFile } from 'fs/promises'
+import { tmpdir } from 'os'
 import { join } from 'path'
+import { promisify } from 'util'
+
+const run = promisify(execFile)
 
 /**
  * A copy of each picture an agent showed from a file, so the reply still has
@@ -85,6 +92,108 @@ export function keepShownImage(path: string, fileMtimeMs: number, jpeg: () => Bu
   }
 }
 
+/** At most `limit` of these at once, in the order they came. */
+function lane(limit: number): <T>(job: () => Promise<T>) => Promise<T> {
+  let running = 0
+  const waiting: (() => void)[] = []
+  return async (job) => {
+    if (running >= limit) await new Promise<void>((go) => waiting.push(go))
+    else running++
+    try {
+      return await job()
+    } finally {
+      // The place goes straight to the next one, so nobody new slips in before it.
+      const next = waiting.shift()
+      if (next) next()
+      else running--
+    }
+  }
+}
+/** One conversion at a time: a reply with ten pictures does not start ten processes. */
+const inTheBackground = lane(1)
+/** Pictures somebody is looking at do not wait behind those. */
+const onScreen = lane(3)
+
+const SIPS = '/usr/bin/sips'
+const SIPS_OPTS = { timeout: 20_000 }
+
+/** `src` as a JPEG at most `width` wide, written to `out`, in a process of its own. */
+async function sipsJpeg(src: string, width: number, quality: number, out: string): Promise<void> {
+  const { stdout } = await run(SIPS, ['-g', 'pixelWidth', src], SIPS_OPTS)
+  const has = Number(/pixelWidth:\s*(\d+)/.exec(stdout)?.[1])
+  if (!has) throw new Error('not a picture')
+  const scale = has > width ? ['--resampleWidth', String(width)] : []
+  const jpeg = ['-s', 'format', 'jpeg', '-s', 'formatOptions', String(quality)]
+  await run(SIPS, [...scale, ...jpeg, src, '--out', out], SIPS_OPTS)
+}
+
+/**
+ * The bytes of a picture on screen, scaled beside the main thread: a JPEG at most `width` wide, or
+ * with `box` a PNG (its transparency kept) whose longest side is that. Null when it cannot be done
+ * this way; the caller may then do it the old way.
+ */
+export async function scaledAside(
+  src: string,
+  to: { width: number; quality: number } | { box: number }
+): Promise<Buffer | null> {
+  if (process.platform !== 'darwin') return null
+  const out = join(tmpdir(), `superagent-thumb-${randomUUID()}`)
+  try {
+    return await onScreen(async () => {
+      if ('box' in to)
+        await run(SIPS, ['-Z', String(to.box), '-s', 'format', 'png', src, '--out', out], SIPS_OPTS)
+      else await sipsJpeg(src, to.width, to.quality, out)
+      const made = await readFile(out)
+      return made.length ? made : null
+    })
+  } catch {
+    return null
+  } finally {
+    await rm(out, { force: true }).catch(() => undefined)
+  }
+}
+
+/**
+ * keepShownImage away from the main thread (keepReplyImages, and thumbnail.ts with `seen` for a
+ * picture somebody is waiting to see): macOS's `sips` scales and
+ * encodes it in a process of its own. Doing it here held the main thread 100 to 280 ms for each full
+ * Retina screenshot, while every window and agent waited (2026-12-25). The file is cloned first, at
+ * once, so an agent that deletes it a moment later does not take it away mid-conversion.
+ * False when no copy was made; the caller may then make it the old way.
+ */
+export async function keepShownImageAside(
+  path: string,
+  fileMtimeMs: number,
+  seen = false
+): Promise<boolean> {
+  const f = fileFor(path)
+  if (!f || process.platform !== 'darwin') return false
+  if (freshKeptShownImage(path, fileMtimeMs)) return true
+  const tmp = join(root, `.tmp-${randomUUID()}`)
+  // Neither ends in .jpg, or one left behind by a quit would count as a kept copy (sips looks inside).
+  const src = `${tmp}-src`
+  const out = `${tmp}-out.jpg_`
+  try {
+    await mkdir(root, { recursive: true })
+    // How old the picture in the clone is, for the copy: a screenshot taken again while this one waits
+    // its turn is newer than that, so the copy made from the old one never passes for it.
+    const taken = new Date(Math.ceil((await stat(path)).mtimeMs))
+    await copyFile(path, src, constants.COPYFILE_FICLONE)
+    await (seen ? onScreen : inTheBackground)(async () => {
+      await sipsJpeg(src, KEPT_WIDTH, 82, out)
+      await utimes(out, taken, taken)
+      await rename(out, f)
+      await writeFile(sourceNoteFor(f), path)
+    })
+    prune()
+    return true
+  } catch {
+    return false
+  } finally {
+    await Promise.all([rm(src, { force: true }), rm(out, { force: true })]).catch(() => undefined)
+  }
+}
+
 /** The kept copy of `path`, when the file itself can no longer be read. */
 export function keptShownImage(path: string): string | null {
   const f = fileFor(path)
@@ -112,7 +221,15 @@ export function freshKeptShownImage(path: string, fileMtimeMs: number): string |
  * no note (made before notes) counts as gone, so it stays too.
  */
 export function prune(max = MAX_FILES): void {
-  const copies = readdirSync(root).filter((n) => n.endsWith('.jpg'))
+  const all = readdirSync(root)
+  // A conversion the app quit in the middle of: nobody finishes it.
+  for (const n of all.filter((x) => x.startsWith('.tmp-')))
+    try {
+      if (Date.now() - statSync(join(root, n)).ctimeMs > 60 * 60_000) unlinkSync(join(root, n))
+    } catch {
+      // done meanwhile
+    }
+  const copies = all.filter((n) => n.endsWith('.jpg') && !n.startsWith('.tmp-'))
   if (copies.length <= max) return
   const aged = copies
     .map((n) => {

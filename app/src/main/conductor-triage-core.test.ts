@@ -104,7 +104,7 @@ beforeEach(() => {
     "INSERT INTO chats (id, workspaceId, title, updatedAt) VALUES ('main', 'w1', 'Main', 1)"
   ).run()
 })
-afterEach(() => rmSync(root, { recursive: true, force: true }))
+afterEach(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
 
 describe('commits that look unmerged', () => {
   it('a squash-merged branch is already on main: cleared, nothing saved', async () => {

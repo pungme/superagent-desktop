@@ -72,6 +72,7 @@ import {
   isContextOverflowError,
   pinChatAccount,
   pickChatAccount,
+  accountSets,
   removeAccount,
   reorderAccounts,
   recordUsage,
@@ -340,6 +341,19 @@ describe('accounts', () => {
     expect(() => addClaudeToken('Bad', 'sk-ant-api03-nope')).toThrow(/setup-token/)
   })
 
+  // 2026-12-18 "ive already added api key but its not there": a key added in Settings
+  // never reached the Account menu of a chat already open, which keeps its own list.
+  it('tells every open chat when a key is added or removed', () => {
+    h.broadcasts.length = 0
+    const key = addClaudeToken('claude api (songpush)', 'sk-ant-api03-' + 'k'.repeat(40))
+    expect(key.kind).toBe('apikey')
+    expect(h.broadcasts.map((b) => b.ch)).toEqual(['accounts:changed'])
+    expect(listAccounts('claude').map((a) => a.id)).toContain(key.id)
+    h.broadcasts.length = 0
+    removeAccount(key.id)
+    expect(h.broadcasts.map((b) => b.ch)).toEqual(['accounts:changed'])
+  })
+
   it('a chat runs on its own pick until that one is out, then the next with allowance', () => {
     const work = addClaudeToken('Work', TOKEN)
     pickChatAccount('c1', work.id)
@@ -392,6 +406,18 @@ describe('accounts', () => {
       const work = addClaudeToken('Work', TOKEN)
       markAuth(LOGIN_ID.claude, 'Invalid API key')
       expect(accountForChat('claude', 'c1').id).toBe(work.id)
+    })
+
+    it('counts every pick, away and back too, also over a restart', () => {
+      const work = addClaudeToken('Work', TOKEN)
+      pickChatAccount('c1', work.id)
+      const before = accountSets('c1')
+      pickChatAccount('c1', LOGIN_ID.claude)
+      pickChatAccount('c1', work.id)
+      pickChatAccount('c1', work.id)
+      _resetAccountsForTests()
+      expect(accountSets('c1')).toBe(before + 3)
+      expect(accountSets('c2')).toBe(0)
     })
 
     it('a pick survives a restart', () => {
@@ -657,12 +683,48 @@ describe('one model out, not the account', () => {
     })
   })
 
-  it('is remembered until the reset', () => {
+  it('is remembered per account until the reset', () => {
+    addClaudeToken('Work', TOKEN)
+    const [login, work] = listAccounts('claude')
+    expect(modelLimitedUntil('fable', work.id)).toBeNull()
+    markModelLimited('fable', Date.now() + 60_000, work.id)
+    expect(modelLimitedUntil('fable', work.id)).toBeGreaterThan(Date.now())
+    // Another account's Fable is its own (2026-12-21: one account's limit put every chat on Opus).
+    expect(modelLimitedUntil('fable', login.id)).toBeNull()
+    expect(modelLimitedUntil('opus', work.id)).toBeNull()
+    expect(modelLimitedUntil(null, work.id)).toBeNull()
     expect(modelLimitedUntil('fable')).toBeNull()
+  })
+
+  it('gives way to usage numbers read after it that show room left', () => {
+    addClaudeToken('Work', TOKEN)
+    const work = listAccounts('claude')[1]
+    markModelLimited('fable', Date.now() + 60_000, work.id)
+    const week = Date.now() + 86_400_000
+    // Read before the mark: still out.
+    recordUsage(work.id, {
+      windows: [{ label: 'Weekly Fable', percent: 0, resetsAt: week, model: 'fable' }],
+      at: Date.now() - 60_000
+    })
+    expect(modelLimitedUntil('fable', work.id)).toBeGreaterThan(Date.now())
+    // Read after it, Fable at 0%: the mark is over.
+    recordUsage(work.id, {
+      windows: [{ label: 'Weekly Fable', percent: 0, resetsAt: week, model: 'fable' }],
+      at: Date.now() + 1
+    })
+    expect(modelLimitedUntil('fable', work.id)).toBeNull()
+    // Its own window at 100%: out until that window starts over, mark or not.
+    recordUsage(work.id, {
+      windows: [{ label: 'Weekly Fable', percent: 100, resetsAt: week, model: 'fable' }],
+      at: Date.now() + 2
+    })
+    expect(modelLimitedUntil('fable', work.id)).toBe(week)
+  })
+
+  it('drops the old Mac-wide mark', () => {
     markModelLimited('fable', Date.now() + 60_000)
-    expect(modelLimitedUntil('fable')).toBeGreaterThan(Date.now())
-    expect(modelLimitedUntil('opus')).toBeNull()
-    expect(modelLimitedUntil(null)).toBeNull()
+    expect(modelLimitedUntil('fable', listAccounts('claude')[0].id)).toBeNull()
+    expect(modelLimitedUntil('fable')).toBeNull()
   })
 })
 

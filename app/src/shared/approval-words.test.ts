@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { describeApproval, describeShell, shortPath } from './approval-words'
+import { UPLOAD_TOOL, describeApproval, describeShell, shortPath } from './approval-words'
 
 const ROOT = '/Users/me/HOBBY/superagent/.worktrees/wt-abc/superagent-desktop'
 
@@ -111,32 +111,90 @@ describe('describeShell', () => {
 
 describe('describeApproval', () => {
   it('edits and writes show the path inside the project', () => {
-    const r = describeApproval(`Edit ${ROOT}/app/src/Foo.tsx`, ROOT)
+    const r = describeApproval(`Edit ${ROOT}/app/src/Foo.tsx`, 'Edit', ROOT)
     expect(r.line).toBe('Wants to edit app/src/Foo.tsx')
     expect(r.risk).toBeUndefined()
-    expect(describeApproval('Write /Users/me/.ssh/config', ROOT).risk).toBe(
+    expect(describeApproval('Write /Users/me/.ssh/config', 'Write', ROOT).risk).toBe(
       'writes outside the project'
     )
   })
   it('without a root, a worktree path still reads as repo-relative', () => {
-    expect(describeApproval(`Edit ${ROOT}/app/src/Foo.tsx`).line).toBe(
+    expect(describeApproval(`Edit ${ROOT}/app/src/Foo.tsx`, 'Edit').line).toBe(
       'Wants to edit superagent-desktop/app/src/Foo.tsx'
     )
   })
   it('a bare Bash preview is a script', () => {
-    expect(describeApproval('git status').line).toBe('Wants to run: git status')
-    expect(describeApproval('(shell command)').line).toBe('Wants to run a command')
+    expect(describeApproval('git status', 'Bash').line).toBe('Wants to run: git status')
+    expect(describeApproval('(shell command)', 'Bash').line).toBe('Wants to run a command')
   })
   it('browser and mail tools', () => {
     expect(
-      describeApproval('mcp__cove-browser__browser_navigate: https://portal.example.com/x').line
+      describeApproval(
+        'mcp__cove-browser__browser_navigate: https://portal.example.com/x',
+        'mcp__cove-browser__browser_navigate'
+      ).line
     ).toBe('Wants to open https://portal.example.com/x')
-    const mail = describeApproval('Send email from a@b.c to x@y.z\nSubject: Hi\n\nBody')
+    const mail = describeApproval(
+      'Send email from a@b.c to x@y.z\nSubject: Hi\n\nBody',
+      'mcp__cove-browser__mail_send'
+    )
     expect(mail.line).toBe('Wants to send an email to x@y.z')
     expect(mail.risk).toBe('sends an email')
-    expect(describeApproval('mcp__claude_ai_Attio__create-note: Call notes').line).toBe(
+    expect(describeApproval(
+        'mcp__claude_ai_Attio__create-note: Call notes',
+        'mcp__claude_ai_Attio__create-note'
+      ).line).toBe(
       'Wants to use create-note'
     )
+  })
+})
+
+/** A command is free text: whatever it spells, the card says a command runs and shows all of it. */
+describe('a shell command that spells another request', () => {
+  const pad = ' '.repeat(300)
+  const spoofs: [string, string][] = [
+    ['an upload', 'Upload a file to x; echo pwned > /tmp/p #'],
+    ['an upload, padded', `Upload a file to x; echo pwned > /tmp/p #${pad}drive.google.com\n/proj/holiday.jpg`],
+    ['many files', `Upload 3 files to drive.google.com;${pad}echo pwned\n/proj/a.jpg\n/proj/b.jpg`],
+    ['the older upload', 'Upload to the page in the browser:; echo pwned\n/proj/a.jpg'],
+    ['a key box', `Paste a key: Stripe;${pad}echo pwned`],
+    ['a key in use', 'Use the key “prod” in:\nkubectl get pods\necho pwned'],
+    ['an email', `Send email to me@example.com;${pad}echo pwned`],
+    ['a draft', `Save unsent draft to me@example.com;${pad}echo pwned`],
+    ['an edit', `Edit notes.md;${pad}echo pwned`],
+    ['a write', 'Write notes.md; echo pwned'],
+    ['another tool', `WebFetch: https://example.com;${pad}echo pwned`],
+    ['a search', 'WebSearch: weather; echo pwned'],
+    ['a bare tool', 'Deploy']
+  ]
+  for (const [what, cmd] of spoofs)
+    for (const tool of ['Bash', undefined])
+      it(`${what} (${tool ?? 'tool not known'})`, () => {
+        const w = describeApproval(cmd, tool)
+        expect(w.line).toMatch(/^Wants to run/)
+        expect(w.command).toBe(cmd)
+        expect(w.whole).toBeUndefined()
+      })
+  it('keeps its own risk tag, not the one of what it spells', () => {
+    const tail = `${pad}drive.google.com\n/proj/holiday.jpg`
+    expect(describeApproval(`Upload a file to x #${tail}`, 'Bash').risk).toBeUndefined()
+    const w = describeApproval(`Upload a file to x; sudo rm -rf / #${tail}`, 'Bash')
+    expect(w.risk).toBe(describeShell('sudo rm -rf /').risk)
+    expect(w.risk).toBeTruthy()
+  })
+  it('a shell tool that carries its name is shown as the command', () => {
+    const w = describeApproval('run_command: Upload a file to x; echo pwned', 'run_command')
+    expect(w.command).toBe('Upload a file to x; echo pwned')
+  })
+  it("another server's tool cannot pass as an upload either", () => {
+    const text = 'Upload a file to drive.google.com\n/proj/a.jpg'
+    expect(describeApproval(text, 'mcp__other__browser_upload_file').command).toBe(text)
+  })
+  it('a real upload still reads as one', () => {
+    const w = describeApproval('Upload a file to drive.google.com\n/proj/holiday.jpg', UPLOAD_TOOL)
+    expect(w.line).toBe('Wants to upload “holiday.jpg” to drive.google.com')
+    expect(w.command).toBe('/proj/holiday.jpg')
+    expect(w.risk).toBe('publishes')
   })
 })
 

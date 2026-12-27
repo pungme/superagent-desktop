@@ -17,6 +17,20 @@ export const showInactiveForReal = BrowserWindow.prototype.showInactive
 
 if (QUIET) {
   const noop = function (): void {}
+  // A perf spec needs a window that draws, so it shows one for real, through BaseWindow's own
+  // showInactive. Whatever it asks for, that window is fully transparent and lets clicks through
+  // (it draws all the same). They used to be 2 % opaque, on top of everything: a ghost of another
+  // Conductor over the person's own chat (2026-12-25, "theres a weird ghosting here?").
+  const setOpacity = BaseWindow.prototype.setOpacity
+  const showInactive = BaseWindow.prototype.showInactive
+  BaseWindow.prototype.setOpacity = function (): void {
+    setOpacity.call(this, 0)
+  }
+  BaseWindow.prototype.showInactive = function (): void {
+    setOpacity.call(this, 0)
+    this.setIgnoreMouseEvents(true)
+    showInactive.call(this)
+  }
   BrowserWindow.prototype.show = noop
   BrowserWindow.prototype.showInactive = noop
   BrowserWindow.prototype.focus = noop

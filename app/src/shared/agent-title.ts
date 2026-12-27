@@ -24,6 +24,21 @@ export type TitleBy = 'person' | 'conductor' | 'agent' | 'auto'
 /** kv key prefixes (main-owned, shared/kv-owned.ts). */
 export const TITLE_BY_KEY = 'agentTitle.by:'
 export const TITLE_AUTO_KEY = 'agentTitle.auto:'
+/** When the person last gave the title (ms). Stays when somebody else renames it or a change is undone. */
+export const TITLE_BY_PERSON_AT_KEY = 'agentTitle.byPersonAt:'
+
+/**
+ * The person renamed it by hand. Every place that takes their rename calls this: the title is theirs from
+ * then on, and an order they gave before it no longer renames it (main/session-fields-tools.ts).
+ */
+export function markTitledByPerson(
+  kvSet: (key: string, value: string) => void,
+  chatId: string,
+  at = Date.now()
+): void {
+  kvSet(TITLE_BY_KEY + chatId, 'person')
+  kvSet(TITLE_BY_PERSON_AT_KEY + chatId, String(at))
+}
 
 /** What is kept per agent about automatic renames. */
 export interface RetitleRecord {

@@ -46,6 +46,18 @@ export function isSystemNotice(m: { text?: string; source?: string }): boolean {
   return m.source === 'superagent' || PREFIX.test(m.text ?? '')
 }
 
+/**
+ * Superagent only telling an agent to go on ("[Conductor] Yes, continue…", a restart's resume). It
+ * carries nothing new, so it is pointless once the person has said something else. Only these wordings
+ * (conductor-keepgoing.ts, conductor-stall.ts, keep-until-done.ts, restart-resume.ts): everything else a
+ * Conductor sends (its check failed, work not finished off, a report asked for, news) must arrive.
+ */
+const GO_ON =
+  /^\s*\[Conductor\] (?:Yes, continue\b|Continue (?:with what you said comes next|from where you stopped)\b|Keep going until the task is done\b|If that question is one the task, the code or the docs settle\b)|^\s*\[Superagent\] Until done is on in this chat:/
+export function isNudge(text: string): boolean {
+  return RESTART_MARK.test(text) || GO_ON.test(text)
+}
+
 const num = (s?: string): number | undefined => (s ? Number(s) : undefined)
 const trimDot = (s: string): string => s.replace(/[.\s]+$/, '')
 const plural = (n: number, w: string): string => `${n} ${w}${n === 1 ? '' : 's'}`
@@ -62,6 +74,8 @@ export function describeNotice(text: string): NoticeView {
     return view({ kind: 'keep-going', label: 'told it what it waited for already happened' })
   if (/^\s*\[Conductor\] Still waiting on /.test(text))
     return view({ kind: 'keep-going', label: 'asked whether it still waits' })
+  if (/^\s*\[Conductor\] Keep going until the task is done|^\s*\[Superagent\] Until done is on in this chat/.test(text))
+    return view({ kind: 'keep-going', label: 'Until done: sent on, not finished yet' })
   if (/^\s*\[Conductor\] Continue from where you stopped/.test(text))
     return view({ kind: 'keep-going', label: 'resumed it after it stalled' })
   if (/^\s*\[Conductor\]/.test(text))

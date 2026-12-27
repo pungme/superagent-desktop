@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { isRedirectResult, outcomeOfResult, outcomeOf, receiptVerdicts, type ReceiptCall } from './conductor-receipts'
+import { isRedirectResult, plainWhy, outcomeOfResult, outcomeOf, receiptVerdicts, type ReceiptCall } from './conductor-receipts'
 
 const SPAWN = 'mcp__cove-browser__conductor_spawn_session'
 const SEND = 'mcp__cove-browser__conductor_send_to_session'
@@ -26,6 +26,59 @@ describe('outcomeOfResult', () => {
     const r = outcomeOfResult('Not sent: the agent is gone [agent:c9]', false)
     expect(r).toEqual({ outcome: 'failed', why: 'Not sent: the agent is gone' })
     expect(outcomeOfResult('Sent to #12. [agent:c9]', true).outcome).toBe('failed')
+  })
+})
+
+describe('a change to a card', () => {
+  const UPDATE = 'mcp__cove-browser__conductor_update_session'
+  it('reads as made only when it was (a refused one said "Updated")', () => {
+    const no = outcomeOfResult('#275 "Sums"\n- title: the person gave this title: it is theirs. [agent:c1]', true)
+    expect(no.outcome).toBe('failed')
+    const call = (outcome: 'ok' | 'failed'): ReceiptCall => ({ id: 'u', name: UPDATE, ref: { ticket: 275 }, outcome })
+    expect(receiptVerdicts([call('failed')]).get('u')).toBe('failed')
+    expect(shown([call('ok')])).toEqual(['u'])
+    // A later change that went through does not take the refusal back.
+    expect(receiptVerdicts([call('failed'), { ...call('ok'), id: 'v' }]).get('u')).toBe('failed')
+  })
+})
+
+describe('a call that was cut is not a refusal (2026-12-24, "Not sent #149 The user doesn\'t want to proceed…")', () => {
+  // Verbatim from the person's chat.
+  const RAW =
+    "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed."
+  const RAN = `${RAW} Correction to the text above: this call was stopped while running, not refused before it ran. It may have run in part or in full`
+  const saved = (why: string, id = 'a'): ReceiptCall => ({ id, name: SEND, ref: { ticket: 149 }, outcome: 'failed', why })
+
+  it('says it was stopped before it ran, live and in a chat saved with the raw text', () => {
+    expect(outcomeOfResult(RAW, true)).toEqual({ outcome: 'failed', why: 'It was stopped before it ran.' })
+    expect(plainWhy(saved(RAW).why)).toBe('It was stopped before it ran.')
+    expect(receiptVerdicts([saved(RAW)]).get('a')).toBe('failed')
+  })
+  it('shows nothing once it was sent after all, or when it was cut while running (it arrives)', () => {
+    const again: ReceiptCall = { id: 'b', name: SEND, ref: { ticket: 149, chatId: 'c' }, outcome: 'ok' }
+    expect([...receiptVerdicts([saved(RAW), again]).values()]).toEqual(['hide', 'show'])
+    expect(receiptVerdicts([saved(RAN)]).get('a')).toBe('hide')
+    expect(receiptVerdicts([{ ...saved(RAN), ...outcomeOfResult(RAN, true) }]).get('a')).toBe('hide')
+  })
+  it("Claude's other words: skipped never ran; the ones that do not say who ended it stay neutral", () => {
+    const skipped =
+      '[Tool call skipped: the turn ended to deliver the message that follows before this call ran. Nothing refused it; re-run it if still needed.]'
+    expect(plainWhy(skipped)).toBe('It was stopped before it ran.')
+    for (const w of [
+      "The user doesn't want to take this action right now. STOP what you are doing and wait for the user to tell you how to proceed.",
+      '[Request interrupted by user for tool use]'
+    ]) {
+      expect(outcomeOfResult(w, true)).toEqual({ outcome: 'failed', why: 'It was stopped before it finished.' })
+      expect(receiptVerdicts([saved(w)]).get('a')).toBe('failed')
+    }
+  })
+  it("the person's own No still reads as one", () => {
+    const no = 'The user declined this action in Superagent.'
+    const said = RAW.replace(/STOP.*/, 'To tell you how to proceed, the user said:\nnot this one')
+    for (const w of [no, said]) {
+      expect(outcomeOfResult(w, true)).toEqual({ outcome: 'failed', why: w })
+      expect(receiptVerdicts([saved(w)]).get('a')).toBe('failed')
+    }
   })
 })
 
@@ -155,5 +208,39 @@ describe('a spawn Superagent sent to the agent that had it (route-match, 2026-12
     expect(verdicts.get('a')).toBe('show')
     expect(verdicts.get('b')).toBe('show')
     expect(merges.size).toBe(0)
+  })
+})
+
+import { foldRefusals, refusalReason } from './conductor-receipts'
+
+describe('refused closes fold into one quiet line', () => {
+  const CLOSE = 'mcp__cove-browser__conductor_close_session'
+  const no = (id: string, ticket: number, why: string, turn = 1): ReceiptStep => ({
+    id, name: CLOSE, ref: { ticket }, outcome: 'failed', why, turn
+  })
+  const WHY =
+    'Not closed: Not finished: unmerged work (commits that are not on main yet: its folder). Ask the person exactly this, as an ask block, and only on "Close anyway" call this again'
+  const fold = (s: ReceiptStep[]): ReturnType<typeof foldRefusals> => foldRefusals(s, receiptVerdicts(s))
+
+  it('one turn of refusals is one line, an agent tried twice counts once', () => {
+    const { verdicts, folds } = fold([no('a', 280, WHY), no('b', 281, WHY), no('c', 280, WHY)])
+    expect([...verdicts.values()]).toEqual(['failed', 'hide', 'hide'])
+    expect(folds.get('a')).toEqual({
+      names: ['#280', '#281'],
+      why: 'unmerged work (commits that are not on main yet: its folder)',
+      detail:
+        '#280: unmerged work (commits that are not on main yet: its folder)\n#281: unmerged work (commits that are not on main yet: its folder)'
+    })
+  })
+  it('different reasons go to the tooltip; one refusal and other turns stay apart', () => {
+    expect(fold([no('a', 1, 'Not closed: It is still working.'), no('b', 2, WHY)]).folds.get('a')!.why).toBe('')
+    expect(fold([no('a', 1, WHY, 1), no('b', 2, WHY, 2)]).folds.size).toBe(0)
+  })
+  it('one that then closed is not told as refused', () => {
+    const { folds } = fold([no('a', 1, WHY), no('b', 2, WHY), { ...no('c', 1, ''), outcome: 'ok', ref: { ticket: 1 } }])
+    expect(folds.size).toBe(0)
+  })
+  it('what is meant for the Conductor stays out of the chat', () => {
+    expect(refusalReason('Not closed: It is still working. Next: nothing. Do not ask')).toBe('It is still working')
   })
 })

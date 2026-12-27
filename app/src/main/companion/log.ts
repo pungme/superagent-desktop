@@ -1,6 +1,8 @@
+import { plainWhy } from '../../shared/routing-outcome'
 import { EventEmitter } from 'events'
 import { fallbackNotice } from '../../shared/model-fallback'
 import { withoutProtocol } from '../../shared/agent-status'
+import { isHousekeepingEvent } from '../../shared/housekeeping-event'
 import { basename, extname, isAbsolute, relative } from 'path'
 import { statSync } from 'fs'
 import { agentBus, listSessions, getSessionOpts } from '../agent'
@@ -20,7 +22,6 @@ import {
   appendChatEvent,
   isIncognitoChat,
   appendChatItems,
-  chatEventCount,
   chatEventTs,
   lastChatEventSeq,
   listChatEvents,
@@ -133,6 +134,9 @@ const WIRE_TEXT_LIMIT = 60_000
  * app was killed opening the conversation. The window still shows all of it.
  */
 export function clipForPhone(e: WireEvent): WireEvent {
+  // An old cleanup line: kept in the numbering, drawn as nothing (the phone skips unknown kinds).
+  if (isHousekeepingEvent(e.data))
+    return { ...e, data: { kind: 'housekeeping' } as unknown as WireEventData }
   let d = e.data as { kind?: string; text?: unknown }
   // Superagent's protocol for the agent is never drawn as the person's words (older rows held it).
   if (d.kind === 'user' && typeof d.text === 'string') {
@@ -141,6 +145,11 @@ export function clipForPhone(e: WireEvent): WireEvent {
       e = { ...e, data: { ...(e.data as object), text: shown } as WireEventData }
       d = e.data as { kind?: string; text?: unknown }
     }
+  }
+  // Saved before 2026-12-25 with Claude's own words for a call that was cut (routing-outcome.ts).
+  if (e.data.kind === 'tool_result' && !e.data.ok) {
+    const summary = plainWhy(e.data.summary) ?? ''
+    return summary === e.data.summary ? e : { ...e, data: { ...e.data, summary } }
   }
   if (
     (d.kind === 'user' || d.kind === 'assistant' || d.kind === 'thinking') &&
@@ -215,7 +224,8 @@ const backfilled = new Set<string>()
 function ensureBackfilled(chatId: string): void {
   if (backfilled.has(chatId)) return
   backfilled.add(chatId)
-  if (chatEventCount(chatId) > 0) return
+  // Has it any event? The highest seq says so from the index; a COUNT walked the whole history.
+  if (lastChatEventSeq(chatId) > 0) return
   const items = loadChatItems(chatId) as LegacyItem[]
   for (const data of projectLegacyItems(items)) {
     const seq = appendChatEvent(chatId, data.kind, data)
@@ -381,7 +391,8 @@ export function startCompanionLog(): void {
       if (named.length) {
         const base = chatCwd(chatId) ?? (workspaceId ? getWorkspacePath(workspaceId) : undefined)
         setImmediate(() => {
-          for (const e of named) if (e.data.kind === 'assistant') keepReplyImages(e.data.text, base)
+          for (const e of named)
+            if (e.data.kind === 'assistant') void keepReplyImages(e.data.text, base)
         })
       }
       // No window is showing this chat: keep the desktop transcript in step,
@@ -431,7 +442,7 @@ export function startCompanionLog(): void {
       owned?: boolean
       replyTo?: { role: 'user' | 'assistant'; text: string }
       source?: 'superagent'
-      via?: 'conductor'
+      via?: 'conductor' | 'agent'
     }) => {
       if (!chatId) return
       setGenerating(chatId, workspaceId, true)
@@ -467,12 +478,18 @@ export function startCompanionLog(): void {
   const saidFallback = new Map<string, number>()
   agentBus.on(
     'model-fallback',
-    (f: { chatId?: string; original: string; fallback: string; trigger: string }) => {
+    (f: {
+      chatId?: string
+      original: string
+      fallback: string
+      trigger: string
+      pinnedMs?: number
+    }) => {
       if (!f.chatId) return
       const key = `${f.chatId}:${f.original}>${f.fallback}`
       if (Date.now() - (saidFallback.get(key) ?? 0) < 30 * 60_000) return
       saidFallback.set(key, Date.now())
-      record(f.chatId, { kind: 'notice', text: fallbackNotice(f) })
+      record(f.chatId, { kind: 'notice', text: fallbackNotice(f, f.pinnedMs) })
     }
   )
 

@@ -1,4 +1,7 @@
 // Before everything: what the released app will not be started with.
+import { setHandOverAsk } from './external-browser'
+import { requestApprovalOutcome } from './hooks'
+import { restoreKeyboard } from './keyboard-owner'
 import { registerTerminalIpc } from './terminal'
 import { setSelfWindow } from './self-guard'
 import { registerContactsIpc } from './contacts'
@@ -20,6 +23,8 @@ import {
   freshFolderCut,
   pokeFolderCleanup,
   startBulkDelete,
+  bulkForPhone,
+  setBulkPhones,
   registerConductorCleanupIpc,
   startConductorCleanup,
   stopConductorCleanup
@@ -35,7 +40,7 @@ import { registerMailIpc } from './mail'
 import { registerCloudIpc } from './cloud-cli'
 import { registerLidAwakeIpc, releaseLidAwake } from './lid-awake'
 import { QUIET } from './quiet'
-import {
+import { webContents,
   app,
   shell,
   BrowserWindow,
@@ -114,30 +119,41 @@ import {
   kvSet
 } from './store'
 import { detectProjectIcon, iconKvKey, DetectedIcon } from './project-icon'
-import { pickSpaceIcon, SpaceIcon } from '../shared/space-icon'
+import { distinctLetters, pickSpaceIcon, SpaceIcon } from '../shared/space-icon'
 import { imageFileToPng, registerProjectLookIpc, setProjectLook } from './project-look-ipc'
 import { isGenericIcon, okIconPng } from '../shared/project-icon-suggest'
 import { mergeLegacyPartitions, sweepMergedPartitions } from './session-merge'
 import { registerDesktopIpc } from './desktop'
 import { registerChatBrowserTabsIpc } from './chat-browser-tabs'
 import { registerDeskIpc } from './desk'
+import { isKeyBoxStep } from '../shared/queued-interrupt'
 import { startHookServer, registerHookIpc, hookBus, hasPendingGate } from './hooks'
+import { setFixerStore } from './pr-autofix'
+import { registerPromptLibraryIpc } from './prompt-library'
 import { registerAutomationIpc } from './automation'
-import { registerLoginIpc, setAgentPidsProbe } from './logins'
+import { registerLoginIpc, registerLoginOffer, setAgentPidsProbe } from './logins'
+import { registerKeyIpc, restoreKeyAsks, setCodexPidsProbe, setKeyMessenger } from './keys'
 import { registerRemoteIpc } from './remote/remote-ipc'
 import {
   registerAgentIpc,
   killAllAgents,
+  runsSomething,
   agentBus,
   findSessionByChat,
+  setLiveModel,
   stopAgent,
   setTurnPrefixProbe,
+  setApprovalOpenProbe,
+  setQuickContext,
+  promisedOf,
   agentPidsOf,
   listSessions as listAgentSessions
 } from './agent'
 import { noteUserMessage } from './browser-ask'
-import { registerLoops, restoreLoopsAfterUpdate, saveLoopsForUpdate } from './loops'
+import { loopFor, registerLoops, restoreLoopsAfterUpdate, saveLoopsForUpdate } from './loops'
 import { allowQuit, flushAllTranscripts } from './transcripts'
+import { startGitReads } from './git-read'
+import { startStoreReads } from './store-reader'
 import { killAllOneShots } from './kill-tree'
 import {
   startCompanionLog,
@@ -160,6 +176,8 @@ import {
   hasOpenApprovalFor,
   agentWaitsOnLoad,
   setLiveAgentProbe,
+  setLiveModelProbe,
+  setLoopProbe,
   setStoppedProbe,
   setTypingProbe,
   watchConductor,
@@ -168,9 +186,13 @@ import {
   restartRowFacts,
   isConductorWorker,
   sweepKeepUntilDone,
+  untilDoneOf,
+  untilDoneStopped,
   resumeAfterRestart,
   autoAllowState,
-  setAutoAllow
+  setAutoAllow,
+  agentsNow,
+  digest as conductorDigest
 } from './conductor-tools'
 import { getConductor } from './conductor-store'
 import { getDb } from './store'
@@ -181,6 +203,7 @@ import {
   stopCompanion,
   registerCompanionIpc,
   companionBus,
+  linkBulkDelete,
   pushChats
 } from './companion'
 import { startTray, refreshTray } from './tray'
@@ -209,6 +232,7 @@ import { watchScreenshots } from './screenshots'
 import { signInBus } from './google-signin'
 import { registerFilesIpc } from './files'
 import { registerPdfScheme, handlePdfScheme } from './pdf-scheme'
+import { registerUserApps } from './user-apps'
 
 registerPdfScheme()
 import { registerImageSaveIpc } from './image-save'
@@ -218,7 +242,8 @@ import {
   stopAllSimStreams,
   shutDownSimulatorsOnQuit,
   stopAllSimInput,
-  attachSimOwners
+  attachSimOwners,
+  onSimulatorReleased
 } from './simulator'
 import { chatHoldingSimulator, knownDeviceNames } from './simulator'
 import { setSimOwnerProbe } from './conductor-load'
@@ -243,6 +268,7 @@ import { agentLog } from './agent-log'
 import { startAutoUpdate, isUpdateDownloaded, installUpdateNow } from './updater'
 import { startMemoryWatch } from './memory-watch'
 import { startHealthWatch, healthLog } from './health'
+import { startStallWatch } from './stall-watch'
 import { buildDiagnostics } from './diagnostics'
 import { startCrashRelaunch } from './crash-relaunch'
 // Last: it reaches into the companion's send path, which has to be loaded first.
@@ -273,7 +299,7 @@ import {
   installStreamTestHook
 } from './computer-use'
 import { setComputerUseProbe } from './prompts'
-import { stopFromDot, stoppedRecently } from './companion/rpc'
+import { askFromDot, stopFromDot, stoppedAtOf, stoppedRecently } from './companion/rpc'
 import {
   backgroundOfChat,
   runningOfChat,
@@ -289,7 +315,11 @@ import { parsePsRows, runsOwnShell } from '../shared/agent-sleep'
 // superagent:// links, before ready: macOS hands the link that launched the app
 // over during launch (prompt-links.ts).
 registerPromptLinks()
-import { registerDiskSweepIpc } from './disk-sweep'
+import { cleanerMayRunNow, registerDiskSweepIpc } from './disk-sweep'
+import { registerDiskBiggestIpc } from './disk-biggest'
+import { localPorts } from '../shared/agent-processes'
+import { registerCleanupAgentIpc } from './cleanup-agent'
+import { CAPTURE_BACKING_CSS, wantsCaptureBacking } from '../shared/capture-backing'
 
 // Must run before `ready`: it names the About panel, the menu's first submenu and
 // the userData directory. Packaged builds also get this from electron-builder's
@@ -399,6 +429,8 @@ function createWindow(): BrowserWindow {
     // this is separately guarded to fire at most once per guard cycle, so it's
     // safe to run on every focus event rather than only the settled one.
     returnFocusToUser()
+    // A page taken out of the window while they were away lost the keyboard: put it back.
+    setTimeout(() => restoreKeyboard(mainWindow), 0)
     if (focusSettleTimer) clearTimeout(focusSettleTimer)
     focusSettleTimer = setTimeout(() => {
       focusSettleTimer = null
@@ -439,6 +471,12 @@ function createWindow(): BrowserWindow {
   // page assumed it was on screen and drew frames for nobody (37 % of a core, measured). Say how it
   // really is once the page has loaded. A quiet test run's window is never shown; its specs expect
   // the page to behave as on screen, so it says "visible" unless the perf budget asks for the truth.
+  // A test run's captures cannot see the sidebar's vibrancy: paint its tone underneath so they show
+  // what the screen does, not a black sidebar with solid white rows (shared/capture-backing.ts).
+  if (wantsCaptureBacking(process.platform, process.env))
+    mainWindow.webContents.on('dom-ready', () => {
+      if (!mainWindow.isDestroyed()) void mainWindow.webContents.insertCSS(CAPTURE_BACKING_CSS)
+    })
   mainWindow.webContents.on('did-finish-load', () => {
     if (mainWindow.isDestroyed()) return
     const pretend = QUIET && process.env.COVE_E2E_TRUE_SIGHT !== '1'
@@ -519,6 +557,11 @@ function createWindow(): BrowserWindow {
 function saidInChat(chatId: string, role: 'user' | 'assistant', text: string): void {
   appendChatEvent(chatId, role, { kind: role, text })
 }
+
+// Reads of git start in a worker, not on this thread (git-read.ts).
+startGitReads(join(__dirname, 'git-read-worker.js'))
+// The store's long reads (search, Statistics, storage) run in a thread too (store-reader.ts).
+startStoreReads(join(__dirname, 'store-read-worker.js'))
 
 app.whenReady().then(async () => {
   handlePdfScheme()
@@ -611,6 +654,7 @@ app.whenReady().then(async () => {
       return
     }
   }
+  registerPromptLibraryIpc()
   registerDesktopIpc()
   registerChatBrowserTabsIpc()
   registerDeskIpc()
@@ -618,9 +662,13 @@ app.whenReady().then(async () => {
   registerHookIpc()
   registerAutomationIpc()
   registerLoginIpc(isDotWindow)
+  registerLoginOffer()
+  registerKeyIpc()
+  setKeyMessenger((chatId, text) => askFromDot(chatId, text, [], 'superagent'))
   registerRemoteIpc(isDotWindow)
   registerTerminalIpc(isDotWindow)
   setAgentPidsProbe(agentPidsOf)
+  setCodexPidsProbe((chatId) => agentPidsOf(chatId, 'codex'))
   // The built-in pane took the agent's hands off for a Google sign-in (or Google
   // refused anyway): the pane says so.
   signInBus.on('changed', (paneId: string, on: boolean, refused: boolean) =>
@@ -630,12 +678,15 @@ app.whenReady().then(async () => {
   registerOnScreenIpc()
   startMemoryWatch()
   startHealthWatch()
+  startStallWatch(join(__dirname, 'stall-watch-worker.js'), join(app.getPath('userData'), 'memory.log'))
   startCrashRelaunch()
   registerLoops()
   // Must attach before any session starts: it is what the phone reads from.
   startCompanionLog()
   // Heavy jobs (builds, test suites, installs) share a few slots; results give them back.
   startGovernor(agentBus, { get: kvGet, set: kvSet })
+  // PR auto-fix chats armed before a restart keep their push guard (main/pr-autofix.ts).
+  setFixerStore({ get: kvGet, set: kvSet })
   // Heavy work an agent runs without a slot (a script's xcodebuild, a render) counts against the limits.
   setAgentRootsProbe(() => {
     const m = new Map<string, number[]>()
@@ -670,7 +721,9 @@ app.whenReady().then(async () => {
     const { response } = await dialog.showMessageBox(win, opts)
     return response === 1
   })
-  setBulkDeleteProbe(startBulkDelete)
+  setBulkDeleteProbe((ws, filter) => startBulkDelete(ws, filter, 'agent'))
+  // The same question on every phone, answered there or here (conductor-bulk-asks.ts).
+  setBulkPhones(linkBulkDelete(bulkForPhone.state))
   // Main gets the Conductor's state and its memory index in front of every message.
   setTurnPrefixProbe(conductorTurnPrefix)
   // A compacted Main gets its state in full again and one quiet line (shared/conductor-slash.ts).
@@ -683,6 +736,8 @@ app.whenReady().then(async () => {
   // Agents started while the Mac was busy are still held after a restart; booted simulators are
   // named and matched to their agent in Main's state block.
   restoreHeldSpawns()
+  // Key boxes left open when the app stopped are open again (main/keys.ts).
+  restoreKeyAsks()
   setSimOwnerProbe((udid) => {
     const chatId = chatHoldingSimulator(udid)
     if (!chatId) return null
@@ -695,7 +750,19 @@ app.whenReady().then(async () => {
   setGeneratingProbe(
     !app.isPackaged && process.env.COVE_E2E_FAKE_WORKING === '1' ? () => true : chatIsGenerating
   )
-  setStoppedProbe((id) => stoppedRecently(id))
+  setStoppedProbe((id) => stoppedRecently(id), stoppedAtOf)
+  // A cut that takes over goes on with a new message; any other is a Stop.
+  agentBus.on('interrupted', (p: { chatId?: string; takingOver?: boolean }) => {
+    if (p.chatId && !p.takingOver) untilDoneStopped(p.chatId)
+  })
+  // Stop with no agent running, and Stop while a "stop, and do this instead" was still ending.
+  agentBus.on('stopped-idle', (p: { chatId: string; heard?: { on: boolean } }) => {
+    if (untilDoneOf(p.chatId).on) {
+      untilDoneStopped(p.chatId)
+      if (p.heard) p.heard.on = true
+    }
+  })
+  setLoopProbe((id) => loopFor(id)?.paused === false)
   // No background git fetch on battery (session-git.ts).
   setBatteryProbe(() => powerMonitor.isOnBatteryPower())
   {
@@ -706,6 +773,9 @@ app.whenReady().then(async () => {
   }
   trackBackground()
   setBackgroundProbe(backgroundOfChat, subAgentsOfChat, runningOfChat, pollsOfChat)
+  // hasPendingGate knows every approval but the key boxes.
+  setQuickContext({ saved: (id) => conductorDigest(id, 12), live: agentsNow })
+  setApprovalOpenProbe((id, tool) => hasPendingGate(id) || (isKeyBoxStep(tool) && hasOpenApprovalFor(id)))
   // Idle agents sleep (shared/agent-sleep.ts): what the sleeper in companion/reaper.ts cannot see.
   setSleepProbes({
     setting: () => kvGet(SLEEP_KEY),
@@ -733,6 +803,7 @@ app.whenReady().then(async () => {
       : {})
   })
   setLiveAgentProbe((id) => findSessionByChat(id) !== undefined)
+  setLiveModelProbe((id, model) => setLiveModel(id, model))
   watchConductor(logBus, hookBus)
   // A sleeping Mac runs no timers: on wake the Conductor's watcher catches up at once, and agents
   // that stopped on the network are tried again (2026-12-11: a send died overnight, nobody looked).
@@ -761,6 +832,19 @@ app.whenReady().then(async () => {
     create: () => void createWindow(),
     wanted: allowUserFocus
   })
+  setHandOverAsk((pane, browser, what, signal) => {
+    const [ws, chat] = pane.split('::')
+    return requestApprovalOutcome(
+      ws,
+      chat ?? pane,
+      browser,
+      what,
+      'handoff',
+      undefined,
+      false,
+      signal
+    )
+  })
   registerComputerUseIpc()
   setComputerUseProbe(computerUseEnabled)
   setOwnSurfaceProbe(dotCovers)
@@ -780,6 +864,8 @@ app.whenReady().then(async () => {
   startRemoteControl()
   registerLidAwakeIpc()
   registerDiskSweepIpc()
+  registerDiskBiggestIpc()
+  registerCleanupAgentIpc((e) => fromMainWindow(e, isDotWindow))
   registerMailIpc()
   registerCloudIpc()
   registerClaudeModelsIpc()
@@ -812,6 +898,7 @@ app.whenReady().then(async () => {
   registerAccountsIpc()
   registerConnectorsIpc()
   registerDrafts()
+  registerUserApps()
   void watchScreenshots()
   registerFilesIpc()
   registerChatCopyIpc()
@@ -865,7 +952,7 @@ app.whenReady().then(async () => {
         return []
       }
     },
-    busy: () => loadSample().busy === true,
+    busy: () => !cleanerMayRunNow(loadSample().busy === true),
     log: healthLog
   })
   // Copies of the stores that agents leave under .superagent/ (and Xcode builds of agent folders that are
@@ -897,7 +984,7 @@ app.whenReady().then(async () => {
             closedAt: number | null
           }[]
       }),
-      busy: () => loadSample().busy === true,
+      busy: () => !cleanerMayRunNow(loadSample().busy === true),
       kv: { get: kvGet, set: kvSet },
       log: healthLog
     }
@@ -909,8 +996,18 @@ app.whenReady().then(async () => {
     // done, idle for 5 min, closed or killed; the cards and the Mac popover say how much.
     const { shutDownSimulatorsOf, releaseStaleClaims, bootWaiting, bootedByChat, bootedCount } =
       await import('./sim-cleanup')
-    const { startSimHandoff, simHoldLines, freeSimulatorOf, registerSimFloatIpc } = await import('./sim-handoff')
+    const { startSimHandoff, simHoldLines, freeSimulatorOf, registerSimFloatIpc, startSimLine, afterRelease } =
+      await import('./sim-handoff')
     startSimHandoff(agentBus)
+    // The line for a simulator: kept across restarts, and the next agent is told when it is its turn.
+    startSimLine({
+      load: () => kvGet('sim.line') ?? undefined,
+      save: (json) => kvSet('sim.line', json),
+      tell: (chatId, text) => askFromDot(chatId, text, [], 'superagent'),
+      stopped: stoppedRecently,
+      runs: runsSomething
+    })
+    onSimulatorReleased(afterRelease)
     registerSimFloatIpc()
     const reclaim = startReclaim(agentBus, {
       generating: chatIsGenerating,
@@ -920,7 +1017,9 @@ app.whenReady().then(async () => {
         // Finished, closed or killed: its claim on a simulator goes with the simulator.
         void releaseStaleClaims().catch(() => [])
         return n
-      }
+      },
+      tell: (chatId, text) => askFromDot(chatId, text, [], 'superagent'),
+      openPorts: () => localPorts(webContents.getAllWebContents().filter((w) => !w.isDestroyed()).map((w) => w.getURL()))
     })
     setReclaimInfo({
       freedOf: (id) => reclaim?.freedOf(id) ?? null,
@@ -1486,7 +1585,8 @@ app.whenReady().then(async () => {
       .map((c) => ({
         chatId: c.id,
         ...(hasOpenApprovalFor(c.id) ? { needsPerson: true } : {}),
-        ...(stoppedRecently(c.id) ? { stopped: true } : {})
+        ...(stoppedRecently(c.id) ? { stopped: true } : {}),
+        ...(promisedOf(c.id).length ? { promised: promisedOf(c.id) } : {})
       }))
   )
   startRunningSnapshot()
@@ -1524,8 +1624,8 @@ app.whenReady().then(async () => {
         }
       },
       isWorker: isConductorWorker,
-      send: (chatId, worker) =>
-        resumeAfterRestart(chatId, restartMessage(worker), resumesOf(chatId) + 1),
+      send: (chatId, worker, promised) =>
+        resumeAfterRestart(chatId, restartMessage(worker, promised), resumesOf(chatId) + 1),
       loaded: () => macIsLoaded(),
       sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
       changed: (chatId) => {
@@ -1853,7 +1953,9 @@ ipcMain.handle(
 ipcMain.handle('spaces:icons', async () => {
   const out: Record<string, SpaceIcon> = {}
   const tree = getFullTree()
-  for (const sp of listSpaces()) {
+  const spaces = listSpaces()
+  const letters = distinctLetters(spaces)
+  for (const sp of spaces) {
     const pictures: (string | null)[] = []
     for (const g of tree)
       for (const w of g.workspaces) {
@@ -1861,7 +1963,7 @@ ipcMain.handle('spaces:icons', async () => {
         const ic = w.kind === 'app' ? await resolveProjectIcon(w.id, w.path) : null
         pictures.push(ic && ic.source !== 'kind' ? ic.dataUri : null)
       }
-    out[sp.id] = pickSpaceIcon(sp, pictures)
+    out[sp.id] = pickSpaceIcon(sp, pictures, null, letters.get(sp.id))
   }
   return out
 })

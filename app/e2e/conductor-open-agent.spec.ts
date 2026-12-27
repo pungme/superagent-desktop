@@ -1,4 +1,4 @@
-import { test, expect, _electron as electron, type Page } from '@playwright/test'
+import { test, expect, _electron as electron, type Locator, type Page } from '@playwright/test'
 import { join } from 'path'
 import { mkdtempSync, writeFileSync, rmSync, mkdirSync, existsSync, readFileSync } from 'fs'
 import { tmpdir } from 'os'
@@ -63,6 +63,10 @@ async function boot(titles: string[]): Promise<{
   }
 }
 
+/** The cards on screen: the Conductor keeps its other list (full or compact) mounted and hidden. */
+const cards = (page: Page): Locator =>
+  page.getByTestId('conductor-session').filter({ visible: true })
+
 const shot = async (page: Page, name: string): Promise<void> => {
   if (!process.env.SHOT) return
   mkdirSync(process.env.SHOT, { recursive: true })
@@ -100,7 +104,7 @@ for (const [label, count] of [
     const pos = page.locator('.cd-view:not(.cd-out)').getByTestId('agent-position')
     try {
       await page.getByTestId('sidebar-conductor-row').locator('.sidebar-conductor-name').click()
-      await expect(page.getByTestId('conductor-session')).toHaveCount(count, { timeout: 15_000 })
+      await expect(cards(page)).toHaveCount(count, { timeout: 15_000 })
 
       // A worker that needs you (the last agent), so the strip and its chip have one to show.
       const asker = t.ids[count - 1]
@@ -124,7 +128,7 @@ for (const [label, count] of [
       await expect(page.locator('.cr.needs-you')).toHaveCount(1, { timeout: 10_000 })
 
       // The list shows the one that needs you first. Open the second agent.
-      const rows = page.getByTestId('conductor-session')
+      const rows = cards(page)
       const firstId = (await rows.nth(1).getAttribute('data-chat'))!
       await rows.nth(1).locator('.cr-open').click()
       const insp = page.getByTestId('conductor-inspector')
@@ -258,7 +262,7 @@ for (const [label, count] of [
       // Back to the list: a real, labelled button with its keys in the tooltip; Esc and ⌘[ do the same.
       // (A window that small went back to the list on its own: open an agent again if so.)
       if (!(await page.getByTestId('conductor-inspector').count())) {
-        await page.getByTestId('conductor-session').first().locator('.cr-open').click()
+        await cards(page).first().locator('.cr-open').click()
         await expect(page.getByTestId('conductor-inspector').last()).toBeVisible()
       }
       const backBtn = page.locator('.cd-view:not(.cd-out)').getByTestId('conductor-inspector-back')
@@ -267,11 +271,11 @@ for (const [label, count] of [
       expect(await backBtn.evaluate((el) => getComputedStyle(el).borderTopWidth)).toBe('1px')
       await page.keyboard.press('Escape')
       await expect(page.getByTestId('conductor-inspector')).toHaveCount(0, { timeout: 5000 })
-      await page.getByTestId('conductor-session').first().locator('.cr-open').click()
+      await cards(page).first().locator('.cr-open').click()
       await expect(page.getByTestId('conductor-inspector').last()).toBeVisible()
       await page.keyboard.press('Meta+[')
       await expect(page.getByTestId('conductor-inspector')).toHaveCount(0, { timeout: 5000 })
-      await page.getByTestId('conductor-session').first().locator('.cr-open').click()
+      await cards(page).first().locator('.cr-open').click()
       await expect(page.getByTestId('conductor-inspector').last()).toBeVisible()
       await page.locator('.cd-view:not(.cd-out)').getByTestId('conductor-inspector-back').click()
       await expect(page.getByTestId('conductor-inspector')).toHaveCount(0)
@@ -279,17 +283,15 @@ for (const [label, count] of [
       await ask
 
       // A state's label in the strip opens the list on that state.
-      await page.getByTestId('conductor-session').first().locator('.cr-open').click()
+      await cards(page).first().locator('.cr-open').click()
       await expect(page.locator('.cd-out')).toHaveCount(0, { timeout: 5000 })
       // The fixture's agents have no reports, so they are Stopped (rules v10), not Waiting: any
       // state's label does the job.
-      const lab = page
-        .locator('.cd-view:not(.cd-out) [data-testid=fleet-group]')
-        .first()
+      const lab = page.locator('.cd-view:not(.cd-out) [data-testid=fleet-group]').first()
       const waiting = Number(await lab.locator('b').textContent())
       await lab.click()
       await expect(page.getByTestId('conductor-inspector')).toHaveCount(0)
-      await expect(page.getByTestId('conductor-session')).toHaveCount(waiting)
+      await expect(cards(page)).toHaveCount(waiting)
     } finally {
       await t.app.close()
       t.cleanup()

@@ -21,7 +21,9 @@ import { readFileSync, unlinkSync, existsSync, mkdirSync, statSync } from 'fs'
 import { createHash } from 'crypto'
 import { EventEmitter } from 'events'
 import { SimOwners, type OwnerStore } from './sim-owners'
+import { starting } from './sim-gate'
 import { simulatorsToShutDown } from '../shared/sim-cleanup'
+import { forgetWarm, warmSimulator } from './sim-warm'
 
 const run = promisify(execFile)
 
@@ -432,7 +434,7 @@ async function listDevicesUncached(): Promise<SimDevice[]> {
 }
 
 export async function bootDevice(udid: string): Promise<void> {
-  await run('xcrun', ['simctl', 'boot', udid], { timeout: 90_000 }).catch((e) => {
+  await starting(udid, () => run('xcrun', ['simctl', 'boot', udid], { timeout: 90_000 })).catch((e) => {
     // Already booted is success, not failure.
     if (!/current state: Booted/i.test(String(e))) throw e
   })
@@ -680,6 +682,14 @@ export function noteSimulatorUsed(chatId: string, udid: string): void {
   simOwners.claim(chatId, udid)
 }
 
+/** This conversation uses its simulator now (a sim tool, a script that may drive it): it stays its own. */
+export function touchSimulator(chatId: string | null | undefined): void {
+  const udid = chatId ? simOwners.latestOf(chatId) : null
+  const at = simOwners.entries().find(([u]) => u === udid)?.[1].at ?? 0
+  // Written to disk, so not at every tap.
+  if (chatId && udid && Date.now() - at > 20_000) simOwners.claim(chatId, udid)
+}
+
 /**
  * Another conversation that had this device before this one did. A pane can
  * put a second conversation on a device that is already taken (it shows
@@ -830,6 +840,12 @@ export function releaseSimulatorClaims(udid: string): void {
     simShared.delete(chatId)
     simBus.emit('changed', { chatId, udid: id, open: false })
   }
+  released(key)
+}
+/** The line for simulators (sim-handoff.ts) gives a released one to whoever is next, before anyone else asks. */
+let released: (udid: string) => void = () => undefined
+export function onSimulatorReleased(fn: (udid: string) => void): void {
+  released = fn
 }
 
 export function noteSimulatorClosedForChat(chatId: string): void {
@@ -1418,9 +1434,12 @@ export function shutDownSimulatorsOnQuit(): void {
   // real app's list of who owns which simulator, and on its quit shut down the simulators live
   // agents were using (2026-12-01: every quit of a real-data spec took the running agents' devices).
   if (process.env.COVE_USER_DATA && process.env.COVE_E2E_SIM_IDLE !== '1') return
+  // The one left on for the next agent (sim-warm.ts) has no owner any more, and no next agent now.
+  const warm = warmSimulator()?.udid
   const udids = simulatorsToShutDown(
     simOwners.entries().map(([udid]) => udid),
-    simByChat.values()
+    simByChat.values(),
+    warm ? [warm] : []
   )
   if (!udids.length || process.platform !== 'darwin') return
   try {
@@ -1435,6 +1454,7 @@ export function shutDownSimulatorsOnQuit(): void {
       { detached: true, stdio: 'ignore' }
     )
     child.unref()
+    forgetWarm()
   } catch {
     // nothing to be done on the way out
   }
@@ -1760,7 +1780,7 @@ export function registerSimulatorIpc(): void {
     // Stop the mirror's keep-hidden logic from putting it away again.
     simulatorWindowAllowed = true
     // Boot first, or Simulator comes up on "No devices" — ignore "already booted".
-    await run('xcrun', ['simctl', 'boot', udid], { timeout: 30_000 }).catch(() => {})
+    await starting(udid, () => run('xcrun', ['simctl', 'boot', udid], { timeout: 30_000 })).catch(() => {})
     // Xcode 27 has no Simulator app: Device Hub replaced it, and `open -a
     // Simulator` fails outright — so this button opened nothing. Open Device
     // Hub instead (the newest Xcode's: the one whose runtime a new device like

@@ -9,8 +9,10 @@ import { pdfViewUrl } from './pdf-scheme'
 const PDF_VIEW_MAX_BYTES = 250 * 1024 * 1024
 import type { WirePdfInfo } from '../shared/companion-protocol'
 import { execFile, execFileSync } from 'child_process'
+import { execGit } from './git-read'
 import {
   readdirSync,
+  realpathSync,
   lstatSync,
   readFileSync,
   writeFileSync,
@@ -33,11 +35,12 @@ import {
   KEPT_WIDTH,
   freshKeptShownImage,
   keepShownImage,
+  keepShownImageAside,
   keptShownImage,
   replyImageTargets,
   setShownImagesRoot
 } from './shown-images'
-import { ThumbCache } from './thumb-cache'
+import { pictureThumbnail, tinyThumbnail, type Thumbnail } from './thumbnail'
 import { coalesce } from './coalesce'
 
 export const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.heic'])
@@ -789,8 +792,27 @@ const FILLER = new Set([
   'very',
   'really'
 ])
+/**
+ * The words a branch is named from: the message without what Superagent puts in front of a
+ * Conductor brief (its bracketed notes, a priority line, the person's verbatim words, a role
+ * line). Every agent's branch was "person-s-own-words-N" (2026-12-18).
+ */
+export function branchHintText(text: string): string {
+  let t = text
+  for (let prev = ''; prev !== t;) {
+    prev = t
+    t = t
+      .replace(/^\s*\[(?:Superagent|Conductor)\b[^\]]*\]\s*/i, '')
+      .replace(/^\s*PRIORITY CHANGE from the person:[^\n]*(?:\n|$)\s*/, '')
+      .replace(/^\s*The person's own words \(verbatim\)[^\n]*(?:\n[ \t]*>[^\n]*)*\s*/, '')
+      .replace(/^\s*The person also wrote this turn;[^\n]*(?:\n[ \t]*>[^\n]*)*\s*/, '')
+      .replace(/^\s*ROLE:\s*[\w-]+\.\s*/i, '')
+  }
+  return t.trim() ? t : text
+}
+
 export function branchSlugFromMessage(text: string, maxWords = 4): string {
-  const words = text
+  const words = branchHintText(text)
     .toLowerCase()
     .replace(/[^a-z0-9\s-]+/g, ' ')
     .split(/[\s-]+/)
@@ -832,7 +854,11 @@ export function unlinkLinksIn(dir: string, depth = 2): void {
   }
 }
 
-export function removeWorktree(projectPath: string, wtPath: string): Promise<boolean> {
+export function removeWorktree(
+  projectPath: string,
+  wtPath: string,
+  opts: { keepBranch?: boolean } = {}
+): Promise<boolean> {
   return new Promise((resolve) => {
     // The branch has to go with the folder. Removing only the worktree left the
     // branch behind for ever — "throw away" says everything it did is deleted,
@@ -853,7 +879,8 @@ export function removeWorktree(projectPath: string, wtPath: string): Promise<boo
           }
         // Never the main line: a second checkout of `main` going must not
         // take the branch `main` with it.
-        if (err || !branch || branch === 'HEAD' || isHomeBranch(branch)) return resolve(!err)
+        if (err || opts.keepBranch || !branch || branch === 'HEAD' || isHomeBranch(branch))
+          return resolve(!err)
         // Best effort: a branch that is merged, or shared with another worktree,
         // may refuse — the folder is already gone either way.
         execFile('git', ['branch', '-D', branch], { cwd: projectPath }, () => resolve(true))
@@ -864,7 +891,7 @@ export function removeWorktree(projectPath: string, wtPath: string): Promise<boo
 
 export function listWorktrees(projectPath: string): Promise<WorktreeRow[]> {
   return new Promise((resolve) => {
-    execFile(
+    execGit(
       'git',
       ['worktree', 'list', '--porcelain'],
       { cwd: projectPath, maxBuffer: 4 * 1024 * 1024 },
@@ -924,7 +951,7 @@ export async function cleanableWorktrees(projectPath: string): Promise<string[]>
 /** One git command, never throwing: the exit code and everything it printed. */
 function git(args: string[], cwd: string): Promise<{ code: number; out: string }> {
   return new Promise((resolve) =>
-    execFile('git', args, { cwd, maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) =>
+    execGit('git', args, { cwd, maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) =>
       resolve({
         code: err ? ((err as { code?: number }).code ?? 1) : 0,
         out: (stdout || '') + (stderr || '')
@@ -1000,6 +1027,9 @@ export function renameWorktreeBranch(
   })
 }
 
+/** What is not committed, new files included even where the person's git hides them (status.showUntrackedFiles). */
+const STATUS = ['status', '--porcelain', '--untracked-files=all']
+
 /**
  * Whether a worktree chat has anything the user hasn't kept: uncommitted
  * edits (dirty) or commits past its base (ahead). Drives the Keep/Throw-away
@@ -1009,7 +1039,7 @@ export async function worktreeStatus(
   projectPath: string,
   wtPath: string
 ): Promise<{ dirty: boolean; ahead: number }> {
-  const st = await git(['status', '--porcelain'], wtPath)
+  const st = await git(STATUS, wtPath)
   const dirty = st.code === 0 && st.out.trim().length > 0
   const base = (await readWorktreeBase(wtPath)) ?? gitBranch(projectPath) ?? 'HEAD'
   const ahead = await git(['rev-list', '--count', `${base}..HEAD`], wtPath)
@@ -1017,6 +1047,120 @@ export async function worktreeStatus(
     dirty,
     ahead: ahead.code === 0 ? Number(ahead.out.trim()) || 0 : 0
   }
+}
+
+/**
+ * The same question asked where "I could not tell" must not read as "nothing there": worktreeStatus
+ * answers clean when git fails, and a folder that lost its .git answers for the project around it.
+ * A folder that is gone holds nothing (removing it leaves its branch alone).
+ */
+export async function worktreeUnkept(
+  projectPath: string,
+  wtPath: string
+): Promise<'none' | 'changes' | 'unknown' | { baseGone: string }> {
+  if (!existsSync(wtPath)) return 'none'
+  const top = await git(['rev-parse', '--show-toplevel'], wtPath)
+  try {
+    if (top.code !== 0 || realpathSync(top.out.trim()) !== realpathSync(wtPath)) {
+      // No worktree: only links to the project, or files nobody can judge.
+      const own = readdirSync(wtPath, { withFileTypes: true }).some(
+        (e) => !e.isSymbolicLink() && e.name !== '.DS_Store'
+      )
+      return own ? 'unknown' : 'none'
+    }
+  } catch {
+    return 'unknown'
+  }
+  const st = await git(STATUS, wtPath)
+  if (st.code !== 0) return 'unknown'
+  const base = (await readWorktreeBase(wtPath)) ?? gitBranch(projectPath)
+  // Gone is not unreadable: there is nothing to compare with, nor to keep onto, and that can be said.
+  if (base && (await git(['rev-parse', '--verify', '--quiet', `${base}^{commit}`], wtPath)).code !== 0)
+    return (await git(['rev-parse', '--verify', '--quiet', 'HEAD'], wtPath)).code === 0
+      ? { baseGone: base }
+      : 'unknown'
+  if (st.out.trim()) return 'changes'
+  if (!base) return 'unknown'
+  const inside = await strandedRepos(wtPath)
+  if (!inside) return 'unknown'
+  if (inside.length) return 'changes'
+  const ahead = await git(['rev-list', '--count', `${base}..HEAD`], wtPath)
+  if (ahead.code !== 0) return 'unknown'
+  return ahead.out.trim() === '0' ? 'none' : 'changes'
+}
+
+/** stdout alone, NUL-separated; null when git fails. Room for the index of a very large repo. */
+function gitList(args: string[], cwd: string): Promise<string[] | null> {
+  return new Promise((resolve) =>
+    execGit('git', args, { cwd, maxBuffer: 256 * 1024 * 1024 }, (err, stdout) =>
+      resolve(err ? null : String(stdout).split('\0').filter(Boolean))
+    )
+  )
+}
+
+/**
+ * Repositories inside this copy whose work would go with it. Git records a repo in a repo as a pointer to
+ * a commit, never its files, so a Keep "succeeded" and the removal of the copy then took the only place
+ * that had them (2026-12-26). A submodule the project knows is fine while all of it is on its remote; its
+ * own git folder belongs to this worktree and goes with it. Relative names; null: git could not say.
+ */
+export async function strandedRepos(wtPath: string): Promise<string[] | null> {
+  const [index, status] = await Promise.all([
+    gitList(['ls-files', '-s', '-z'], wtPath),
+    gitList([...STATUS, '-z', '--ignore-submodules=all'], wtPath)
+  ])
+  if (!index || !status) return null
+  const links = index
+    .filter((l) => l.startsWith('160000 '))
+    .map((l) => l.slice(l.indexOf('\t') + 1))
+    .filter((p) => existsSync(join(wtPath, p, '.git')))
+  // With every new file listed by name, a folder is only ever a repo of its own.
+  const out = status.filter((l) => /^\?\? .*\/$/.test(l)).map((l) => l.slice(3, -1))
+  if (!links.length) return out
+  const known = new Set(
+    (
+      (await gitList(['config', '-z', '-f', '.gitmodules', '--get-regexp', '\\.path$'], wtPath)) ?? []
+    ).map((l) => l.slice(l.indexOf('\n') + 1))
+  )
+  const base = await readWorktreeBase(wtPath)
+  for (const p of links) {
+    if (!known.has(p) || (await submoduleAtRisk(wtPath, p, base))) out.push(p)
+    else {
+      const deeper = await strandedRepos(join(wtPath, p))
+      if (!deeper) return null
+      out.push(...deeper.map((d) => `${p}/${d}`))
+    }
+  }
+  return out
+}
+
+/** Whether a submodule holds edits, commits or a stash that no remote of it has. */
+async function submoduleAtRisk(wtPath: string, path: string, base: string | null): Promise<boolean> {
+  const sub = join(wtPath, path)
+  const st = await git([...STATUS, '--ignore-submodules=all'], sub)
+  if (st.code !== 0 || st.out.trim()) return true
+  // The commit the project already points at came from somewhere, also in a shallow clone whose
+  // remote branches do not reach it.
+  const at = base ? await git(['rev-parse', '--verify', '--quiet', `${base}:${path}`], wtPath) : null
+  const had = at?.code === 0 ? at.out.trim() : ''
+  const not = had && (await git(['cat-file', '-e', `${had}^{commit}`], sub)).code === 0 ? [had] : []
+  const own = await git(
+    ['rev-list', '--count', 'HEAD', '--branches', '--glob=refs/stash', '--not', '--remotes', ...not],
+    sub
+  )
+  return own.code !== 0 || own.out.trim() !== '0'
+}
+
+/** Whether anything was written in a worktree since `tip` was merged from it. When in doubt, yes. */
+export async function changedSince(wtPath: string, tip: string): Promise<boolean> {
+  const [st, head, inside] = await Promise.all([
+    git(STATUS, wtPath),
+    git(['rev-parse', 'HEAD'], wtPath),
+    strandedRepos(wtPath)
+  ])
+  return (
+    st.code !== 0 || !!st.out.trim() || head.out.trim() !== tip || !inside || inside.length > 0
+  )
 }
 
 /** Where unsaved work set aside for a Keep is held until it is back in place. */
@@ -1037,11 +1181,14 @@ export function statusPaths(porcelain: string): Set<string> {
 }
 
 export type MergeResult =
-  | { ok: true; committed: boolean }
+  /** `tip`: the commit of the worktree that was merged; what is newer than it was not. */
+  | { ok: true; committed: boolean; tip?: string }
   | {
       ok: false
-      reason: 'not-worktree' | 'base-dirty' | 'nothing' | 'conflict' | 'error'
+      /** 'nested': a repo inside the copy (strandedRepos). 'late': it landed, and then more was written. */
+      reason: 'not-worktree' | 'base-dirty' | 'nothing' | 'conflict' | 'error' | 'nested' | 'late'
       detail?: string
+      tip?: string
     }
 
 /**
@@ -1067,10 +1214,13 @@ export async function mergeWorktree(
 ): Promise<MergeResult> {
   type R = MergeResult
   const cleanup = opts.cleanup ?? true
-  const tidy = async (branch: string): Promise<void> => {
-    if (!cleanup) return
+  // False: something was written in the worktree after it was merged. It stays, with its branch.
+  const tidy = async (branch: string, merged: string): Promise<boolean> => {
+    if (!cleanup) return true
+    if (await changedSince(wtPath, merged)) return false
     await git(['worktree', 'remove', '--force', wtPath], projectPath)
     await git(['branch', '-D', branch], projectPath)
+    return true
   }
 
   // The branch checked out IN the worktree is what we merge.
@@ -1080,14 +1230,24 @@ export async function mergeWorktree(
     return { ok: false, reason: 'not-worktree', detail: head.out.trim() } as R
   }
 
+  // Before anything is committed: a repo inside this one would be kept as a pointer and lost.
+  const inside = await strandedRepos(wtPath)
+  if (!inside) return { ok: false, reason: 'error', detail: 'git could not list its files.' } as R
+  if (inside.length) return { ok: false, reason: 'nested', detail: inside.join(', ') } as R
+
   // Commit anything the agent left uncommitted in the worktree, so the
   // squash actually captures it.
-  const wtStatus = await git(['status', '--porcelain'], wtPath)
+  const wtStatus = await git(STATUS, wtPath)
   if (wtStatus.out.trim()) {
     await git(['add', '-A'], wtPath)
     const c = await git(['commit', '-m', message || 'Worktree changes'], wtPath)
     if (c.code !== 0) return { ok: false, reason: 'error', detail: c.out.trim() } as R
   }
+
+  // From here on this commit is what is kept, not whatever the branch has moved on to.
+  const tipOf = await git(['rev-parse', 'HEAD'], wtPath)
+  if (tipOf.code !== 0) return { ok: false, reason: 'error', detail: tipOf.out.trim() } as R
+  const tip = tipOf.out.trim()
 
   // Land on the branch this chat WAS CUT FROM (recorded at creation), not
   // whatever the project folder happens to be on today — if the user has
@@ -1099,9 +1259,9 @@ export async function mergeWorktree(
 
   // Nothing to bring over (branch identical to base) → say so, don't make an
   // empty commit.
-  const ahead = await git(['rev-list', '--count', `${base}..${branch}`], projectPath)
+  const ahead = await git(['rev-list', '--count', `${base}..${tip}`], projectPath)
   if (ahead.code === 0 && ahead.out.trim() === '0') {
-    return { ok: false, reason: 'nothing' } as R
+    return { ok: false, reason: 'nothing', tip } as R
   }
 
   /**
@@ -1114,7 +1274,7 @@ export async function mergeWorktree(
   ): Promise<
     { tree: string } | { reason: 'conflict' | 'nothing' | 'unknown'; detail?: string }
   > => {
-    const mt = await git(['merge-tree', '--write-tree', onto, branch], projectPath)
+    const mt = await git(['merge-tree', '--write-tree', onto, tip], projectPath)
     if (mt.code === 1) return { reason: 'conflict', detail: mt.out.trim().slice(0, 300) }
     // A git too old for --write-tree, or anything else unexpected: no verdict.
     if (mt.code !== 0) return { reason: 'unknown', detail: mt.out.trim().slice(0, 300) }
@@ -1137,10 +1297,11 @@ export async function mergeWorktree(
       return {
         ok: false,
         reason: mt.reason === 'unknown' ? 'conflict' : mt.reason,
-        detail: mt.detail
+        detail: mt.detail,
+        tip
       } as R
     }
-    if (opts.dryRun) return { ok: true, committed: false } as R
+    if (opts.dryRun) return { ok: true, committed: false, tip } as R
     const commit = await git(
       ['commit-tree', mt.tree, '-p', baseSha.out.trim(), '-m', message || `Merge ${branch}`],
       projectPath
@@ -1153,8 +1314,8 @@ export async function mergeWorktree(
       projectPath
     )
     if (upd.code !== 0) return { ok: false, reason: 'error', detail: upd.out.trim() } as R
-    await tidy(branch)
-    return { ok: true, committed: true } as R
+    if (!(await tidy(branch, tip))) return { ok: false, reason: 'late', tip } as R
+    return { ok: true, committed: true, tip } as R
   }
 
   // Base IS the checked-out branch: merge into the working tree as before —
@@ -1181,7 +1342,7 @@ export async function mergeWorktree(
         .filter((l) => l.startsWith('??'))
         .join('\n')
     )
-    const changed = await git(['diff', '--name-only', `${base}...${branch}`], projectPath)
+    const changed = await git(['diff', '--name-only', `${base}...${tip}`], projectPath)
     overlap = changed.out
       .split('\n')
       .map((f) => f.trim())
@@ -1224,15 +1385,15 @@ export async function mergeWorktree(
     // git) passes: the squash itself still refuses cleanly.
     const mt = await mergedTree('HEAD')
     if (!('tree' in mt) && mt.reason !== 'unknown') {
-      return { ok: false, reason: mt.reason, detail: mt.detail } as R
+      return { ok: false, reason: mt.reason, detail: mt.detail, tip } as R
     }
-    return { ok: true, committed: false } as R
+    return { ok: true, committed: false, tip } as R
   }
 
   // The squash: stages the branch's net change onto the base without a merge
   // commit. On conflict, undo cleanly (base was verified clean above) and
   // leave everything — including the worktree — untouched to resolve by hand.
-  const sq = await git(['merge', '--squash', branch], projectPath)
+  const sq = await git(['merge', '--squash', tip], projectPath)
   if (sq.code !== 0) {
     await undo()
     return { ok: false, reason: 'conflict', detail: sq.out.trim().slice(0, 300) } as R
@@ -1247,7 +1408,7 @@ export async function mergeWorktree(
     await undo()
     return hadStaged
       ? ({ ok: false, reason: 'error', detail: commit.out.trim() } as R)
-      : ({ ok: false, reason: 'nothing', detail: commit.out.trim() } as R)
+      : ({ ok: false, reason: 'nothing', detail: commit.out.trim(), tip } as R)
   }
 
   // The unsaved work goes back on top of what was kept. If it does not fit
@@ -1264,8 +1425,8 @@ export async function mergeWorktree(
 
   // Merged — now tidy up. Best-effort: the merge already succeeded, so even
   // if cleanup hiccups the work is safe.
-  await tidy(branch)
-  return { ok: true, committed: true } as R
+  if (!(await tidy(branch, tip))) return { ok: false, reason: 'late', tip } as R
+  return { ok: true, committed: true, tip } as R
 }
 
 /**
@@ -1330,27 +1491,33 @@ export function replyImagePath(
  * worktree; files:thumbnail and the phone's files.read use it once the file
  * has gone. Returns how many copies it made or refreshed.
  */
-export function keepReplyImages(text: string, base: string | undefined): number {
+export async function keepReplyImages(text: string, base: string | undefined): Promise<number> {
   if (!text.includes('](')) return 0
-  let kept = 0
-  for (const target of replyImageTargets(text)) {
-    try {
-      const path = localImagePath(target, base)
-      if (!path || !IMAGE_EXTS.has(extname(path).toLowerCase())) continue
-      const stat = statSync(path)
-      if (stat.size > 40_000_000 || freshKeptShownImage(path, stat.mtimeMs)) continue
-      const img = nativeImage.createFromPath(path)
-      if (img.isEmpty()) continue
-      const { width } = img.getSize()
-      keepShownImage(path, stat.mtimeMs, () =>
-        (width > KEPT_WIDTH ? img.resize({ width: KEPT_WIDTH }) : img).toJPEG(82)
-      )
-      kept++
-    } catch {
-      // Named but never made, or unreadable: nothing to keep.
-    }
+  // All at once: each file is cloned right away, the conversions then take turns.
+  const made = await Promise.all(replyImageTargets(text).map((t) => keepReplyImage(t, base)))
+  return made.filter(Boolean).length
+}
+
+async function keepReplyImage(target: string, base: string | undefined): Promise<boolean> {
+  try {
+    const path = localImagePath(target, base)
+    const ext = path ? extname(path).toLowerCase() : ''
+    // What nativeImage reads; the others (gif, webp…) never had a copy.
+    if (!path || !['.png', '.jpg', '.jpeg'].includes(ext)) return false
+    const stat = await fsp.stat(path)
+    if (stat.size > 40_000_000 || freshKeptShownImage(path, stat.mtimeMs)) return false
+    if (await keepShownImageAside(path, stat.mtimeMs)) return true
+    const img = nativeImage.createFromPath(path)
+    if (img.isEmpty()) return false
+    const { width } = img.getSize()
+    keepShownImage(path, stat.mtimeMs, () =>
+      (width > KEPT_WIDTH ? img.resize({ width: KEPT_WIDTH }) : img).toJPEG(82)
+    )
+    return true
+  } catch {
+    // Named but never made, or unreadable: nothing to keep.
+    return false
   }
-  return kept
 }
 
 /**
@@ -1376,13 +1543,6 @@ export function phoneFilePath(
 
 /** `git worktree list` for the window: one run per project at a time (coalesce.ts). */
 const worktreesShared = coalesce(listWorktrees)
-
-/** Pictures already made for the window (files:thumbnail). */
-const thumbs = new ThumbCache()
-/** How often the window's pictures came from memory: read by the perf specs. */
-export function thumbStats(): { hits: number; misses: number; entries: number; bytes: number } {
-  return { hits: thumbs.hits, misses: thumbs.misses, entries: thumbs.size, bytes: thumbs.usedBytes }
-}
 
 export function registerFilesIpc(): void {
   setBackgroundCountProbe(countBackgroundTasks)
@@ -1460,19 +1620,7 @@ export function registerFilesIpc(): void {
    * file:// image at all — main reads it instead, and downscales it here so a
    * desk full of screenshots costs a few KB rather than a few MB.
    */
-  ipcMain.handle('files:thumb', (_e, path: string): string | null => {
-    try {
-      if (statSync(path).size > 40 * 1024 * 1024) return null
-      const img = nativeImage.createFromPath(path)
-      if (img.isEmpty()) return null
-      const { width, height } = img.getSize()
-      const side = 128
-      const small = width >= height ? img.resize({ width: side }) : img.resize({ height: side })
-      return small.toDataURL()
-    } catch {
-      return null
-    }
-  })
+  ipcMain.handle('files:thumb', (_e, path: string) => tinyThumbnail(path))
 
   ipcMain.handle('files:openExternal', (_e, path: string) => shell.openPath(path))
   // What a chip beside a chat shows. A chat's copy of a folder of repos is not
@@ -1500,55 +1648,12 @@ export function registerFilesIpc(): void {
    */
   ipcMain.handle(
     'files:thumbnail',
-    (
-      _e,
-      given: string,
-      opts?: { base?: string; width?: number }
-    ): { mediaType: string; data: string } | { missing: true } | null => {
+    async (_e, given: string, opts?: { base?: string; width?: number }): Promise<Thumbnail> => {
       try {
         const path = localImagePath(given, opts?.base)
         if (!path || !IMAGE_EXTS.has(extname(path).toLowerCase())) return null
         const max = Math.min(Math.max(opts?.width ?? 900, 200), 2400)
-        let stat: ReturnType<typeof statSync> | null = null
-        try {
-          stat = statSync(path)
-        } catch {
-          // Gone (often /tmp, emptied on restart): show the copy kept when it was shown.
-        }
-        // A picture the agent made is small; anything huge is not worth
-        // decoding on the main process to show at 900px.
-        if (stat && stat.size > 40_000_000) return null
-        const kept = stat ? null : keptShownImage(path)
-        // Neither the file nor a copy: say so, so the chat can tell the person
-        // the picture is gone instead of showing a chip that looks like a link.
-        if (!stat && !kept) return { missing: true }
-        // The same file at the same width gives the same picture: made once (thumb-cache.ts).
-        const key = ThumbCache.key(path, stat?.mtimeMs ?? 'kept', stat?.size ?? 0, max)
-        const cached = thumbs.get(key)
-        if (cached) return cached
-        const quality = max > 900 ? 82 : 72
-        // A copy made from the file as it is now is already at most KEPT_WIDTH wide: decoding it
-        // instead of a full Retina PNG is a fraction of the work, and at that width it is the answer.
-        const fresh = stat && max <= KEPT_WIDTH ? freshKeptShownImage(path, stat.mtimeMs) : null
-        if (fresh && max === KEPT_WIDTH) {
-          // Exactly what this request would make: the file scaled to KEPT_WIDTH at quality 82.
-          const out = { mediaType: 'image/jpeg', data: readFileSync(fresh).toString('base64') }
-          thumbs.set(key, out)
-          return out
-        }
-        const img = nativeImage.createFromPath(fresh ?? kept ?? path)
-        if (img.isEmpty()) return null
-        const { width } = img.getSize()
-        if (stat && !fresh) {
-          const mtime = stat.mtimeMs
-          keepShownImage(path, mtime, () =>
-            (width > KEPT_WIDTH ? img.resize({ width: KEPT_WIDTH }) : img).toJPEG(82)
-          )
-        }
-        const shown = width > max ? img.resize({ width: max }) : img
-        const out = { mediaType: 'image/jpeg', data: shown.toJPEG(quality).toString('base64') }
-        thumbs.set(key, out)
-        return out
+        return await pictureThumbnail(path, max)
       } catch {
         return null
       }
@@ -1558,20 +1663,21 @@ export function registerFilesIpc(): void {
   // what is not a PDF or is absurdly large rather than handing it to the viewer.
   ipcMain.handle(
     'files:readPdf',
-    (
+    async (
       _e,
       given: string,
       base?: string
-    ):
+    ): Promise<
       | { ok: true; url: string; name: string }
-      | { ok: false; reason: 'missing' | 'invalid' | 'too-big' } => {
+      | { ok: false; reason: 'missing' | 'invalid' | 'too-big' }
+    > => {
       try {
         const abs = localImagePath(given, base)
         if (!abs) return { ok: false, reason: 'missing' }
         const st = statSync(abs)
         if (!st.isFile()) return { ok: false, reason: 'missing' }
         if (st.size > PDF_VIEW_MAX_BYTES) return { ok: false, reason: 'too-big' }
-        if (st.size === 0 || !looksLikePdf(abs)) return { ok: false, reason: 'invalid' }
+        if (st.size === 0 || !(await looksLikePdf(abs))) return { ok: false, reason: 'invalid' }
         return { ok: true, url: pdfViewUrl(abs), name: basename(abs) }
       } catch {
         return { ok: false, reason: 'missing' }

@@ -1,5 +1,8 @@
+import { pendingFromEvents } from './pending-person-messages'
+import { apiReachable } from './net-probe'
 import { defaultBranch, failedLog, forgetPr, ghReady, prFacts, registerFixerFromBrief } from './pr-autofix'
 import { MAX_PR_WATCHES, refuseWatch } from '../shared/pr-autofix'
+import { mergeWords } from '../shared/keep-words'
 import { randomUUID } from 'node:crypto'
 import { authWaitBus, authWaitOf, type AuthWait } from './auth-waits'
 import { SIGN_IN_LABEL, authMainNotice, signInExpiredText } from '../shared/auth-expired'
@@ -15,6 +18,9 @@ import {
 } from '../shared/agent-groups'
 import { noteConductorSend } from './browser-ask'
 import { spawnCopyPlan } from '../shared/copy-plan'
+import { CHECK_LIFTED_KEY, liftCheckModel, spawnModelFor } from '../shared/spawn-model'
+import { AUTO_MODEL, DIFFICULTIES, type AutoPick, type Difficulty } from '../shared/auto-model'
+import { noteAutoMessage, onAuto, pickForTask } from './auto-model'
 import { type RunningItem } from '../shared/running-mini'
 import { type Poll } from '../shared/bg-poll'
 import {
@@ -78,7 +84,7 @@ import {
   restoreRule,
   updateRule
 } from './conductor-rules'
-import { PROGRESS_ASK, PROGRESS_BRIEF } from '../shared/agent-progress'
+import { PROGRESS_ASK } from '../shared/agent-progress'
 import {
   buildDetails,
   firstSentence,
@@ -107,6 +113,11 @@ import {
   getReview,
   recall,
   remember,
+  failedVerdict,
+  failedVerdictAt,
+  findingsSentTo,
+  firstEventAt,
+  reviewerBriefText,
   reviewOfChat,
   setReview,
   setReviewOf,
@@ -118,6 +129,7 @@ import {
   setKeepRunNote,
   setKeepUntilDone
 } from './conductor-store'
+import { heldIsStale } from './held-orders'
 import {
   closeSession,
   conductorOfMain,
@@ -144,8 +156,12 @@ import {
   createChat,
   getChat,
   getChatProvider,
+  getChatModel,
+  setChatPinned,
+  setChatModel,
   getDb,
   getWorkspace,
+  countWords,
   firstUserText,
   lastChatPreview,
   recentChatTexts,
@@ -158,8 +174,9 @@ import {
   setChatTitle
 } from './store'
 import { broadcastToWindows, conductorChangedStamp, noteConductorReadCost } from './util'
-import { createAnswerer, type AnswerDeps } from './ask-answerer'
-import { SELF_ANSWER_KEY, selfAnswerOn } from './self-answer-setting'
+import { SELF_OFF, createAnswerer, type AnswerDeps } from './ask-answerer'
+import { selfAnswerOn, setSelfAnswer } from './self-answer-setting'
+import { LEAN_NOTES_KEY } from '../shared/agent-notes'
 import { AutoAllow } from './auto-allow'
 import { autoAllowFloor, autoAllowLine, heldReason } from '../shared/auto-allow'
 import {
@@ -190,6 +207,9 @@ import {
   kvGet,
   kvSet
 } from './store'
+import { JUDGED_TESTS_RULE, judgedForReviewer } from '../shared/judged-tests'
+import { FINISH_CHECK_RULE } from '../shared/finish-check'
+import { judgedChanges, readJudged, setJudged } from './judged-tests'
 import {
   agentJobs,
   createSpawnQueue,
@@ -236,7 +256,18 @@ import type { PaletteAgent, PaletteConductor } from '../shared/palette-conductor
 import { parseBefore } from '../shared/conductor-bulk-delete'
 import { clipTail, forConductor, pendingAsk, type ChoiceSpec } from '../shared/ask-block'
 import { askSig, askThread, withAskRef } from '../shared/ask-link'
-import { askImagesIn, imagesInTexts, type AskImage } from '../shared/agent-images'
+import { askImagesIn, imagesInText, imagesInTexts, type AskImage } from '../shared/agent-images'
+import {
+  passOutcome,
+  pickReadyBatch,
+  readyCheckText,
+  readyPlan,
+  failedCheckText,
+  SELF_VERIFY_RULE,
+  type ReadyCandidate,
+  type ReadyItem,
+  type SentCheck
+} from '../shared/ready-check'
 import { describeApproval } from '../shared/approval-words'
 import { resolve } from 'path'
 import { setConductorProbe } from './prompts'
@@ -245,14 +276,20 @@ import { createKeeper } from './conductor-keepgoing'
 import { createStallWatcher, type StallWatcher } from './conductor-stall'
 import { giveUpMessage, revivalNote } from '../shared/conductor-stall'
 import { createPersister, type Persister, type PersistLive } from './keep-until-done'
+import { costAskNotice, saysMoreToDo, UNTIL_DONE_OFF, type UntilDoneState } from '../shared/keep-until-done'
+import { keepRunCost, watchRunCosts } from './keep-run-cost'
 import { restartPending } from './restart-resume'
 import { createFinishReporter, type FinishReporter } from './conductor-finish'
 import { finishKind, finishSig, reportableNow, type FinishItem } from '../shared/conductor-finish'
 import { PendingApprovals } from './pending-approvals'
-import { accountForChat, isLimitReply, listAccounts, setFollowProbe } from './accounts'
+import { accountForChat, isLimitReply, listAccounts, pickedByHand, accountSets, setFollowProbe } from './accounts'
+import { saidOfAnother, tookBack } from '../shared/person-intent'
+import { countSet } from './session-fields'
+import { favoriteRow } from './favorites'
+import { gateOf, KEEP_BY_HAND, registerSessionFields, type Op } from './session-fields-tools'
 import { setAttachmentSink } from './attachment-log'
 import { judgeIdle } from '../shared/conductor-keepgoing'
-import { projectRepos, refreshShip, shipOf, shipStale } from './ship-facts'
+import { ownRepos, projectRepos, refreshShip, shipOf, shipStale } from './ship-facts'
 import { refreshUnreleased, unreleasedOf } from './release-overview'
 import { unreleasedBlock } from '../shared/release-overview'
 import {
@@ -268,7 +305,7 @@ import {
   type WaitDeps
 } from './conductor-waits'
 import { buildCommitIn, describeWait, type WaitFacts } from '../shared/agent-wait'
-import { autoCloseDecision, autoCloseNote } from '../shared/conductor-autoclose'
+import { autoCloseDecision, autoCloseNote, autoCloseReviewsNote } from '../shared/conductor-autoclose'
 import {
   closeAskStanding,
   mainSeenCounts,
@@ -283,12 +320,21 @@ import {
   closeAskNotice,
   closeQuestion,
   closeAnywayConfirm,
+  closeSeveralQuestion,
+  openFindingsNext,
+  openPointsNext,
+  reviewerStuckNext,
+  reviewerStuckNotice,
+  type HoldingAgent,
+  type HeldKind,
   isNotFinishedNote,
+  KEPT_NEXT,
+  reviewerHeldNext,
   type KeptKind,
   type AskWhy,
   type CloseSettle
 } from '../shared/close-guard'
-import { settleForClose } from './close-guard-core'
+import { ownWork, settleForClose } from './close-guard-core'
 import { finishLineLine, finishLineMessage, shouldTellFinishLine } from '../shared/finish-line'
 import {
   agentStatus,
@@ -302,7 +348,6 @@ import {
   isActive,
   isWorking,
   STATE_RULES_VERSION,
-  STATUS_LINE_RULE,
   ASK_RULE,
   type AgentState
 } from '../shared/conductor-state'
@@ -333,8 +378,12 @@ import {
   verdictMessage,
   workSignature,
   type AgentEdits,
-  type ReviewInfo
+  type ReviewInfo,
+  clearedReview
 } from '../shared/conductor-review'
+import { briefRereviews, minorOpenWhy, replacedWhy, RESOLVED_WHY, reviewedLabel, reviewOutcome } from '../shared/review-words'
+import { CHECK_RESULTS, checkLine, checkTotals, describeCheck, readFindings, type ReviewCheck } from '../shared/review-check'
+import { addChecks, standing, type CheckInput, type Git, type Standing } from './review-check'
 import { matchHeld, sameBrief, startHeldHint, type HeldAgent } from '../shared/held-spawn'
 import {
   isRecent,
@@ -360,6 +409,9 @@ import { describeCond, parseTime, promiseReminderDue, waitsOnLoad, type WatchCon
 import { sleepingHint } from '../shared/agent-sleep'
 import { appendFileSync, existsSync, readFileSync, statSync } from 'node:fs'
 import { loadRouted } from './routed-images'
+import { allProjects } from './dot-projects'
+import { findProject } from '../shared/find-project'
+import { handoverAllowed, handoverText } from '../shared/project-handover'
 import { screenText } from './screen-text'
 import { isPastedImagePath, routedImages } from '../shared/routed-images'
 import { leakLines, type Held, type LeftoverKind } from '../shared/agent-leftovers'
@@ -506,6 +558,12 @@ export function setLiveAgentProbe(fn: (chatId: string) => boolean): void {
   liveAgent = fn
 }
 
+/** Switch a chat's running agent to a model without a restart (agent.ts `setLiveModel`), handed in by index.ts. */
+let setLiveModel: (chatId: string, model: string | null) => void = () => undefined
+export function setLiveModelProbe(fn: (chatId: string, model: string | null) => void): void {
+  setLiveModel = fn
+}
+
 export function agentWaitsOnLoad(chatId: string): boolean {
   const db = getDb()
   const info = conductorOfWorker(db, chatId)
@@ -563,7 +621,7 @@ function statusOfRow(
     saved: r.saved,
     waitOver: closed ? undefined : waitOver(r.chatId),
     reviewer: isReviewerRow(r),
-    review: r.review?.state ?? null,
+    review: r.review?.state === 'needs-fixes' && authorCleared(r.review.reviewerChatId) ? 'verified' : (r.review?.state ?? null),
     unmerged,
     ...(ship?.offMain ? { offMain: ship.offMain } : {}),
     ...(ship?.words ? { shipped: ship.words } : {}),
@@ -660,6 +718,25 @@ function seenOf(chatId: string): number | null {
   }
 }
 
+/**
+ * A review the person can ask to have quicker (shared/quick-review.ts): an agent started as a reviewer.
+ * Never the check before landing (`reviewOf`, conductor_review): that one always runs in full.
+ */
+export function canGoQuick(r: Pick<SessionRow, 'chatId' | 'reviewOf' | 'title'>): boolean {
+  return !r.reviewOf && (kvGet(REVIEW_ROLE_KEY + r.chatId) === '1' || titledReviewer(r.title))
+}
+
+/** The note a message that asks for a quick review carries to Main; null for every other message. */
+function quickNoteFor(workspaceId: string, message: string): string | null {
+  try {
+    const running = listSessions(getDb(), workspaceId).filter((r) => canGoQuick(r) && activeNow(r.chatId))
+    if (!asksQuickReview(message, running.length > 0)) return null
+    return quickReviewNote(running.map((r) => `${r.ticket != null ? ticketLabel(r.ticket) : ''} ${r.title || ''}`.trim()))
+  } catch {
+    return null // a help, never a blocker
+  }
+}
+
 /** The person's own messages in Main's chat, newest last (never a [Superagent] / [Conductor] notice). */
 function personMessages(mainChatId: string): { text: string; ts: number }[] {
   const out: { text: string; ts: number }[] = []
@@ -686,35 +763,7 @@ function personMessages(mainChatId: string): { text: string; ts: number }[] {
  * (shared/route-match.ts `servedMessage`). Superagent's own notices are not the person.
  */
 export function pendingPersonMessages(mainChatId: string): RoutePersonMessage[] {
-  let pending: RoutePersonMessage[] = []
-  let prevMain: { text: string; at: number } | null = null
-  for (const e of tailChatEvents(mainChatId, 400)) {
-    try {
-      const d = JSON.parse(e.data) as {
-        kind?: string
-        text?: string
-        source?: string
-        replyTo?: { text?: string }
-      }
-      if (d.kind === 'turn_end') pending = []
-      else if (d.kind === 'assistant' && d.text?.trim()) prevMain = { text: d.text.slice(0, 4000), at: e.ts }
-      else if (
-        d.kind === 'user' &&
-        (d.text?.trim() || d.replyTo?.text) &&
-        d.source !== 'superagent' &&
-        !/^\s*\[(?:Superagent|Conductor)\]/.test(d.text ?? '')
-      )
-        pending.push({
-          text: (d.text ?? '').slice(0, 4000),
-          replyTo: d.replyTo?.text?.slice(0, 4000) || undefined,
-          at: e.ts,
-          prevMain
-        })
-    } catch {
-      // skip
-    }
-  }
-  return pending
+  return pendingFromEvents(tailChatEvents(mainChatId, 400))
 }
 
 
@@ -760,7 +809,7 @@ function answerDeps(ws: string): AnswerDeps {
       }
       return { ok: false, error: r.error ?? 'not open' }
     },
-    selfEnabled: () => selfAnswerOn(),
+    selfEnabled: () => selfAnswerOn(ws),
     rule: (id) => {
       const r = listRules(getDb(), ws).find((x) => x.id === id)
       return r ? { text: r.text, enabled: r.enabled } : null
@@ -839,6 +888,159 @@ export function personAskedCloseNow(mainChatId: string, now = Date.now()): boole
   return closeAskStanding(personMessages(mainChatId), now)
 }
 
+/** The close questions the tools built, with the agents each one is about (shared/close-picks.ts). */
+const CLOSE_ASKS_KEY = 'conductor.closeAsks:'
+function closeAsksOf(mainChatId: string): CloseAskRecord[] {
+  try {
+    return JSON.parse(kvGet(CLOSE_ASKS_KEY + mainChatId) || '[]') as CloseAskRecord[]
+  } catch {
+    return []
+  }
+}
+function recordCloseAsk(
+  mainChatId: string,
+  q: { question: string; core?: string; yes: string },
+  about: { ticket: number | null; kinds: HeldKind[] }[]
+): void {
+  const agents = about.map((a) => a.ticket)
+  const named = agents.filter((n): n is number => n != null)
+  // An agent without a number could not be told from the others: no record, so no go.
+  if (!named.length || named.length !== agents.length) return
+  // The same words asked again are another record: an old tap stands on what was known then.
+  const all: CloseAskRecord[] = [
+    ...closeAsksOf(mainChatId),
+    { ...q, agents: named, told: Object.fromEntries(about.map((a) => [a.ticket, a.kinds])), at: Date.now() }
+  ]
+  kvSet(CLOSE_ASKS_KEY + mainChatId, JSON.stringify(all.slice(-80)))
+}
+
+const tapsIn = (mainChatId: string): CloseTaps =>
+  closeTaps(mainWords(mainChatId), Date.now(), {
+    records: closeAsksOf(mainChatId),
+    clicked: (spec) => askLedger.answeredRecord(mainChatId, spec, 0)
+  })
+
+/** Did the person tap "Close anyway" for this agent? A new order to it after the tap ends that. */
+function closeTapped(mainChatId: string, s: Pick<SessionRow, 'chatId' | 'ticket'>): ClosePick | null {
+  if (s.ticket == null) return null
+  const pick = tapsIn(mainChatId)
+    .picks.filter((p) => p.agents.has(s.ticket!))
+    .pop()
+  return pick && !orderedAfter(s.chatId, pick.at) ? pick : null
+}
+const orderedAfter = (chatId: string, at: number): boolean =>
+  closeRows(chatId).some((r) => r.from === 'person' && r.at > at)
+
+/**
+ * May this tap pass over what the agent holds? Only when the question said so: that kind of work, for that
+ * agent, and no order to it since the question was built (2026-12-25: "Close #1 and #2?" in the
+ * Conductor's own words closed one with an unsaved edit, and nobody was told).
+ */
+function wasTold(pick: ClosePick, s: Pick<SessionRow, 'chatId' | 'ticket'>, holds: HeldKind[]): boolean {
+  if (!holds.length) return true
+  const told = s.ticket != null ? pick.told.get(s.ticket) : undefined
+  return !!told && holds.every((k) => told.kinds.includes(k)) && !orderedAfter(s.chatId, told.at)
+}
+
+/** What an agent's folder holds, every kind, or why nobody can tell. A look for a question's words is kept 20 s. */
+const holdsLooked = new Map<string, { at: number; holds: HeldKind[]; words: string }>()
+async function holdsOf(chatId: string, fresh = false): Promise<{ holds: HeldKind[]; words: string }> {
+  const hit = holdsLooked.get(chatId)
+  if (!fresh && hit && Date.now() - hit.at < 20_000) return hit
+  const s = await lookAtFolder(chatId)
+  const holds: HeldKind[] = !s
+    ? ['unreadable']
+    : s.verdict === 'ask'
+      ? [whyOf(s)]
+      : (s.kinds ?? (s.kept ? [s.kept] : []))
+  const out = { at: Date.now(), holds, words: s?.words ?? 'Its folder could not be read' }
+  holdsLooked.set(chatId, out)
+  return out
+}
+const whyOf = (s: CloseSettle): AskWhy =>
+  (s.details.find((d) => d.startsWith('Why: '))?.slice(5) ?? 'unreadable') as AskWhy
+
+/**
+ * The one recorded question for these agents: who, what each holds, whether it works. Agents with nothing
+ * of their own are left out. Null when none is left.
+ */
+async function buildCloseAsk(
+  mainChatId: string,
+  rows: SessionRow[],
+  again: (r: SessionRow) => boolean = () => false
+): Promise<{ block: string; tickets: number[] } | null> {
+  const about: (HoldingAgent & { ticket: number })[] = []
+  for (const r of rows) {
+    const { holds } = await holdsOf(r.chatId)
+    if (holds.length && r.ticket != null)
+      about.push({ ticket: r.ticket, name: nameOf(r), kinds: holds, working: activeNow(r.chatId), again: again(r) })
+  }
+  if (!about.length) return null
+  const q = closeSeveralQuestion(about)
+  recordCloseAsk(mainChatId, { question: q.question, core: q.core, yes: q.options[1].label }, about)
+  return {
+    block: JSON.stringify({ question: q.question, multiple: false, options: q.options }),
+    tickets: about.map((a) => a.ticket)
+  }
+}
+
+/** A chat's messages for `closeTaps`; Superagent's own notices are nobody's words. */
+function closeRows(chatId: string): (CloseRow & { via?: string })[] {
+  const out: (CloseRow & { via?: string })[] = []
+  for (const e of tailChatTexts(chatId, 200)) {
+    try {
+      const d = JSON.parse(e.data) as {
+        kind?: string
+        text?: string
+        source?: string
+        via?: string
+        replyTo?: { text?: string }
+      }
+      if (!d.text || (d.kind !== 'user' && d.kind !== 'assistant')) continue
+      if (d.kind === 'user' && (d.source === 'superagent' || /^\s*\[Superagent\]/.test(d.text))) continue
+      out.push({
+        from: d.kind === 'user' ? 'person' : 'main',
+        text: d.text,
+        at: e.ts,
+        ...(d.replyTo?.text ? { replyTo: d.replyTo.text } : {}),
+        ...(d.via ? { via: d.via } : {})
+      })
+    } catch {
+      // skip
+    }
+  }
+  return out
+}
+
+/** Main's chat: a message another Conductor sent is not the person. */
+const mainWords = (mainChatId: string): CloseRow[] =>
+  closeRows(mainChatId).filter(
+    (r) => r.from === 'main' || (r.via !== 'conductor' && !/^\s*\[(?:Conductor|From the .+ Conductor)\]/.test(r.text))
+  )
+
+/**
+ * Asked to close this agent in typed words. A tap on a question never counts here (`closeTaps` says what
+ * it closes: "Close nothing" and "Close the others, keep #5" are taps too), and words that name other
+ * agents are no go for this one.
+ */
+function askedToCloseInWords(mainChatId: string, ticket: number | null): boolean {
+  const { taps } = tapsIn(mainChatId)
+  return closeAskStanding(
+    personMessages(mainChatId).filter((m) => !taps.has(m.ts) && !wordsLeaveOut(m.text, ticket)),
+    Date.now()
+  )
+}
+
+/** Asked in typed words to close THIS agent, by its number ("close #281"). */
+function namedInWords(mainChatId: string, ticket: number | null): boolean {
+  if (ticket == null) return false
+  const { taps } = tapsIn(mainChatId)
+  const about = personMessages(mainChatId).filter(
+    (m) => !taps.has(m.ts) && m.text.includes('#') && !wordsLeaveOut(m.text, ticket)
+  )
+  return closeAskStanding(about, Date.now())
+}
+
 /**
  * When the person last saw this agent's report, or null: they opened the agent / kept its card open /
  * wrote to it (its own mark), wrote to Main about it after it finished (its #number or key), or looked
@@ -881,21 +1083,74 @@ export function agentSeenAt(
  * is in (`r` is Done). Null when the review still matters.
  */
 function reviewedGone(r: SessionRow, rows: SessionRow[]): string | undefined {
-  const newer = rows.find(
-    (x) =>
-      x.chatId !== r.chatId &&
-      x.reviewOf === r.reviewOf &&
-      !!x.reviewOf &&
-      (x.ticket ?? 0) > (r.ticket ?? 0) &&
-      x.saved?.state === 'done'
-  )
+  const failed = reviewOutcome(r.saved?.why) === 'fail'
+  // A failed review is replaced only by a re-review of the same points: another reviewer with another
+  // brief says nothing about what this one found.
+  const newer = failed
+    ? replacedBy(r, r.saved?.why, rows)
+    : rows.find(
+        (x) =>
+          x.chatId !== r.chatId &&
+          x.reviewOf === r.reviewOf &&
+          !!x.reviewOf &&
+          (x.ticket ?? 0) > (r.ticket ?? 0) &&
+          x.saved?.state === 'done'
+      )
   if (newer) return 'a newer review replaced it'
+  // Resolved on a branch: the card stays, saying so, until the fix is on main, and the reviewed work with it
+  // (findings that were only dismissed have no fix commit to wait for).
+  const check = failed ? reviewCheckOf(r.chatId) : null
+  if (check && checkTotals(check).settled && check.onMain && check.workOnMain) return 'its problems are fixed on main'
+  // Somebody looked and something is still open: whatever its author does, that stays in sight.
+  if (check && hasOpenPoints(check)) return undefined
   if (!r.reviewOf || r.reviewOf === 'main') return undefined
   const author = rows.find((x) => x.chatId === r.reviewOf)
   if (!author) return 'its author is gone'
   if (author.closedAt != null) return 'its author is closed'
-  if (author.saved?.state === 'done' && statusOfRow(author).state === 'done') return 'it landed'
+  if (author.saved?.state === 'done' && statusOfRow(author).state === 'done') {
+    if (!failed) return 'it landed'
+    // "Done" alone is not enough after a fail: its commits have to be on main.
+    // Not read yet counts as no: `unmerged` is 0 then too.
+    const ship = shipOf(author.chatId)
+    const repos = ownRepos(getChat(author.chatId)?.cwd ?? null)
+    const landed = repos.length ? repos.every((p) => cachedGit(p, 60_000).unmerged === 0) : !!ship?.words
+    // Pushed before the verdict is what the review failed: only a turn finished after it can be the fix.
+    const verdict = verdictFailedAt(r.chatId) ?? lastWordsTs(r.chatId)
+    const answered = verdict != null && (lastWordsTs(author.chatId) ?? 0) > verdict
+    if (ship && ship.unmerged === 0 && landed && answered) return 'it landed'
+  }
   return undefined
+}
+
+/**
+ * The author whose work still has the problems a failed review found: that reviewer stays open (2026-12-25:
+ * once its author's commits no longer held it, a failed review nobody had acted on closed by itself after
+ * two minutes, and its red card with it). Null for a passed review, or when nobody is known to fix it.
+ */
+function openFindings(r: SessionRow, rows: SessionRow[]): SessionRow | null {
+  if (r.closedAt != null || !isReviewerRow(r) || reviewOutcome(r.saved?.why) !== 'fail') return null
+  // Also while its problems are resolved on a branch only (reviewedGone waits for main)
+  if (reviewedGone(r, rows)) return null
+  return rows.find((x) => x.chatId === r.reviewOf) ?? null
+}
+
+/**
+ * An open failed review of this agent's work that it has not answered: nothing automatic closes the agent,
+ * or the review (and its red card) would go with it at the next look.
+ */
+const hasOpenFindings = (author: SessionRow, rows: SessionRow[]): boolean =>
+  rows.some((r) => {
+    if (r.reviewOf !== author.chatId || !openFindings(r, rows)) return false
+    // Only minor points left and the fixes on main: the review keeps them in sight, its author may go.
+    const check = reviewCheckOf(r.chatId)
+    return !(check?.onMain && check.workOnMain && checkTotals(check).resolved)
+  })
+
+/** An open review somebody checked, with points still open: nothing automatic closes it. */
+const pointsOpenOn = (r: SessionRow): ReviewCheck | null => {
+  if (r.closedAt != null || !r.reviewOf || reviewOutcome(r.saved?.why) !== 'fail') return null
+  const check = reviewCheckOf(r.chatId)
+  return check && hasOpenPoints(check) ? check : null
 }
 
 /** When its last report was written (its newest assistant message). */
@@ -942,6 +1197,146 @@ export function promoteReadyDone(workspaceId: string): string[] {
     moved.push(r.chatId)
   }
   return moved
+}
+
+// --- Ready to check is the Conductor's queue, not the person's (shared/ready-check.ts) -----------
+
+const READY_SENT_KEY = 'conductor.readyChecks:'
+interface ReadySent {
+  sent: Record<string, SentCheck>
+  lastBatchAt: number | null
+}
+function readReadySent(workspaceId: string): ReadySent {
+  try {
+    const v = JSON.parse(kvGet(READY_SENT_KEY + workspaceId) || '{}') as Partial<ReadySent>
+    return { sent: v.sent ?? {}, lastBatchAt: v.lastBatchAt ?? null }
+  } catch {
+    return { sent: {}, lastBatchAt: null }
+  }
+}
+function writeReadySent(workspaceId: string, v: ReadySent): void {
+  kvSet(READY_SENT_KEY + workspaceId, JSON.stringify(v))
+}
+
+/**
+ * The Ready to check agents of a project, sorted out (2026-12-18, "conductor should default to be the one
+ * who is checking it"): a gap only a person can close (a real device, a sign-in, a payment) becomes ONE line
+ * on its card ("Waiting · Your part: …", a Conductor mark); everything else is handed to Main to check
+ * itself, a few at a time (`pickReadyBatch`), with `conductor_check_result` to record pass or fail.
+ * Returns the batch message and a `sent` to call once Main got it, or null. No LLM; git only through the
+ * cached ship facts.
+ */
+export function readyCheckSweep(
+  workspaceId: string,
+  now = Date.now()
+): { text: string; chatIds: string[]; sent: () => void } | null {
+  const db = getDb()
+  const kept = readReadySent(workspaceId)
+  const cands: (ReadyCandidate & { r: SessionRow; why: string; reply: string })[] = []
+  const live = new Set<string>()
+  for (const r of listSessions(db, workspaceId)) {
+    if (r.closedAt != null || r.saved?.state !== 'ready' || r.saved.by !== 'agent') continue
+    if (isReviewerRow(r) || activeNow(r.chatId)) continue
+    if (statusOfRow(r).state !== 'ready') continue
+    const last = afterLastReply(tailChatEvents(r.chatId, 120))
+    if (last.after !== 'nothing' || !last.reply) continue
+    const why = r.saved.why ?? ''
+    const plan = readyPlan({ why, reply: last.reply })
+    if (plan.act === 'person') {
+      // One clear line of what the person must do; the agent's own words as the card's note.
+      setHandState(r.chatId, 'waiting', 'conductor', why.replace(/\s+/g, ' ').slice(0, 140), plan.part.line)
+      broadcastToWindows('conductor:changed', { workspaceId })
+      continue
+    }
+    live.add(r.chatId)
+    cands.push({
+      chatId: r.chatId,
+      sig: finishSig(r.chatId, last.reply),
+      endedAt: lastWordsTs(r.chatId) ?? r.updatedAt ?? now,
+      r,
+      why,
+      reply: last.reply
+    })
+  }
+  // Forget old sends; a settled one is kept a while, so the same report (an agent sent back that never
+  // answered) is not handed over again at once.
+  for (const [id, v] of Object.entries(kept.sent)) if (now - v.at > 24 * 3_600_000 && !live.has(id)) delete kept.sent[id]
+  const pick = pickReadyBatch(cands, new Map(Object.entries(kept.sent)), now, {
+    lastBatchAt: kept.lastBatchAt,
+    // Test instances only (harden.ts strips COVE_* test variables from a packaged build).
+    ...(process.env.COVE_USER_DATA && Number(process.env.COVE_E2E_READY_EVERY_MS) > 0
+      ? { everyMs: Number(process.env.COVE_E2E_READY_EVERY_MS) }
+      : {})
+  })
+  writeReadySent(workspaceId, kept)
+  if (!pick.length) return null
+  const items: ReadyItem[] = pick.map((id) => {
+    const c = cands.find((x) => x.chatId === id)!
+    refreshShipOf(id)
+    const ship = shipOf(id)
+    return {
+      ticket: c.r.ticket,
+      title: c.r.title ?? '',
+      why: c.why,
+      images: imagesInText(c.reply).slice(0, 3),
+      git: ship
+        ? ship.unmerged > 0
+          ? `${ship.unmerged} commit${ship.unmerged === 1 ? '' : 's'} off main`
+          : ship.words || 'on main'
+        : undefined
+    }
+  })
+  return {
+    text: readyCheckText(items, cands.length - pick.length),
+    chatIds: pick,
+    sent: () => {
+      const v = readReadySent(workspaceId)
+      for (const id of pick) v.sent[id] = { sig: cands.find((x) => x.chatId === id)!.sig, at: now }
+      v.lastBatchAt = now
+      writeReadySent(workspaceId, v)
+    }
+  }
+}
+
+/**
+ * What Main found when it checked a Ready to check agent (conductor_check_result). Pass: Done (on main,
+ * nothing of the person's left: it then closes like any Done agent) or one line with what is truly the
+ * person's (the go to land it, a device). Fail: back to the agent with what failed.
+ */
+export function recordCheckResult(
+  chatId: string,
+  r: { passed: boolean; checked: string; failed?: string }
+): { state: string; why: string } {
+  const db = getDb()
+  const row = conductorOfWorker(db, chatId)
+  const session = row ? listSessions(db, row.workspaceId).find((s) => s.chatId === chatId) : undefined
+  const reply = afterLastReply(tailChatEvents(chatId, 120)).reply ?? ''
+  if (row) {
+    // This report is settled: the sweep neither counts it in flight nor hands it over again.
+    const v = readReadySent(row.workspaceId)
+    v.sent[chatId] = { sig: finishSig(chatId, reply), at: Date.now(), settled: true }
+    writeReadySent(row.workspaceId, v)
+  }
+  if (!r.passed) {
+    // Its card reads Waiting · Conductor's check failed until the agent's next turn (the send starts it).
+    setHandState(chatId, 'waiting', 'conductor', r.failed?.slice(0, 140), 'sent back: the check failed')
+    return { state: 'waiting', why: 'sent back: the check failed' }
+  }
+  refreshShipOf(chatId, true)
+  const ship = shipOf(chatId)
+  const out = passOutcome({
+    unmerged: ship?.unmerged ?? 0,
+    shipKnown: !!ship,
+    branch: session ? cachedGit(getChat(chatId)?.cwd ?? null, 60_000)?.branch : undefined,
+    why: session?.saved?.why ?? '',
+    reply
+  })
+  if (out.state === 'done')
+    // As the agent's own judgement (like promoteReadyDone), so the sweep closes it once it is on main.
+    setState(db, chatId, { state: 'done', why: out.why, by: 'agent', version: STATE_RULES_VERSION })
+  else setHandState(chatId, 'waiting', 'conductor', `Checked: ${r.checked.replace(/\s+/g, ' ').slice(0, 120)}`, out.why)
+  if (row) broadcastToWindows('conductor:changed', { workspaceId: row.workspaceId })
+  return out
 }
 
 // --- Nothing automatic closes an agent with unsaved work (shared/close-guard.ts) -----------------
@@ -1045,7 +1440,7 @@ function nameOfChat(chatId: string): string {
 }
 /** One settle per agent at a time; a folder that could not be settled is left alone a while. */
 const settling = new Map<string, Promise<CloseSettle>>()
-const unsettledAt = new Map<string, number>()
+const unsettledAt = new Map<string, { at: number; was: CloseSettle }>()
 /** When a "Not finished" agent was last looked at for release. */
 const releaseLooked = new Map<string, number>()
 
@@ -1149,10 +1544,8 @@ export async function tellFinishLine(
   }
 }
 
-/** What an agent still holds that closing would leave behind, read now (nothing is written); null = nothing. */
-export async function heldWork(
-  chatId: string
-): Promise<{ kind: KeptKind; reason: string; words: string } | null> {
+/** The strict look at an agent's folder, nothing written: what it holds, or why nobody can tell. */
+async function lookAtFolder(chatId: string): Promise<CloseSettle | null> {
   const row = getDb()
     .prepare(
       `SELECT c.cwd, c.title, c.ticketNumber AS ticket, c.conductorReviewOf AS reviewOf, w.path AS projectPath
@@ -1163,7 +1556,7 @@ export async function heldWork(
     | undefined
   if (!row) return null
   const cwd = (getChat(chatId)?.cwd ?? row.cwd) || null
-  const s = await settleForClose(
+  return settleForClose(
     {
       cwd,
       projectPath: row.projectPath ?? '',
@@ -1173,9 +1566,26 @@ export async function heldWork(
     },
     { write: false, strict: true }
   ).catch(() => null)
+}
+/** What an agent still holds that closing would leave behind, read now (nothing is written); null = nothing. */
+export async function heldWork(
+  chatId: string
+): Promise<{ kind: KeptKind; reason: string; words: string } | null> {
+  const s = await lookAtFolder(chatId)
   if (!s?.kept) return null
   return { kind: s.kept, reason: s.details[0] ?? '', words: s.words }
 }
+
+/**
+ * A message to an agent that already did work, held until the Mac has room. 2026-12-23: review
+ * corrections were held for #623 and #620, both Done; they closed before the load dropped, and closing
+ * throws a held message away. A brief held for an agent that never started is not one: Main may close that.
+ */
+function heldFollowUp(chatId: string): boolean {
+  return spawnQueue.isHeld(chatId) && lastWordsTs(chatId) != null
+}
+const HELD_MESSAGE_WAITS =
+  'A message to it is held until the Mac has room, and closing it would lose that message. It goes by itself; conductor_start_held sends it now.'
 
 /**
  * The ONE gate every automatic close goes through (the finish sweep, the heartbeat tidy,
@@ -1187,7 +1597,8 @@ export async function heldWork(
 export async function closeIfSafe(
   chatId: string,
   close: () => void,
-  opts: { now?: number; quietAsk?: boolean } = {}
+  /** `fresh`: look at the folder now, whatever an earlier look said (Main's own call). */
+  opts: { now?: number; quietAsk?: boolean; fresh?: boolean } = {}
 ): Promise<CloseSettle> {
   const now = opts.now ?? Date.now()
   const db = getDb()
@@ -1212,8 +1623,10 @@ export async function closeIfSafe(
   if (!row) return keep('It is gone.')
   if (row.closedAt != null) return { verdict: 'close', words: 'Already closed.', details: [], acted: false }
   if (activeNow(chatId)) return keep('It is still working.')
+  if (heldFollowUp(chatId)) return keep(HELD_MESSAGE_WAITS)
   const last = unsettledAt.get(chatId)
-  if (last != null && now - last < RECHECK_AFTER_MS) return keep('Looked at a moment ago: it stays open.')
+  // Not looked at again yet: the answer is the reason it was kept for, never just "looked at it".
+  if (!opts.fresh && last && now - last.at < RECHECK_AFTER_MS) return { ...last.was, acted: false }
   const chat = getChat(chatId)
   const cwd = (chat?.cwd ?? row.cwd) || null
   const run =
@@ -1236,6 +1649,7 @@ export async function closeIfSafe(
     | undefined
   if (!after || after.c != null) return s
   if (activeNow(chatId)) return keep('It started working again.')
+  if (heldFollowUp(chatId)) return keep(HELD_MESSAGE_WAITS)
   if (s.verdict === 'close') {
     unsettledAt.delete(chatId)
     if (s.acted) {
@@ -1247,7 +1661,7 @@ export async function closeIfSafe(
     if (s.acted) pokeFolderCleanup()
     return s
   }
-  unsettledAt.set(chatId, now)
+  unsettledAt.set(chatId, { at: now, was: s })
   closeGuardLog(chatId, `${s.verdict}: ${s.words} ${s.details.join(' | ')}`)
   // Real work of its own is left: the agent stays open and its card says so, in one line.
   if (s.verdict === 'keep' && s.kept) {
@@ -1260,18 +1674,83 @@ export async function closeIfSafe(
   return s
 }
 
+/** Per project: when the instruction files were last looked at (shared/agent-notes.ts). */
+const leanLooked = new Map<string, number>()
+const LEAN_EVERY_MS = 10 * 60_000
+
+/** Keeps the project's CLAUDE.md / AGENTS.md lean: at most one look per project every 10 minutes. */
+async function leanNotesPass(workspaceId: string): Promise<void> {
+  const now = Date.now()
+  if (now - (leanLooked.get(workspaceId) ?? 0) < LEAN_EVERY_MS) return
+  leanLooked.set(workspaceId, now)
+  const root = getWorkspace(workspaceId)?.path
+  if (!root) return
+  try {
+    const { checkLeanNotes } = await import('./agent-notes')
+    const did = await checkLeanNotes(workspaceId, root, {
+      kvGet,
+      kvSet,
+      tellMain: async (ws, text) => {
+        const main = getConductor(getDb(), ws)?.chatId
+        if (!main) return false
+        const { askFromDot } = await import('./companion/rpc')
+        return (await askFromDot(main, text, [], 'superagent')).ok
+      }
+    })
+    if (did) {
+      const { agentLog } = await import('./agent-log')
+      agentLog('lean-notes', workspaceId.slice(0, 8), did)
+    }
+  } catch {
+    // a help, never a blocker
+  }
+}
+
+/** A keep-going agent passed the cost line: Main asks the person, once per run. */
+async function askKeepCost(chatId: string, spent: number): Promise<void> {
+  const db = getDb()
+  const info = conductorOfWorker(db, chatId)
+  const main = info ? getConductor(db, info.workspaceId)?.chatId : undefined
+  if (!info || !main) return
+  const run = keepRunOf(db, chatId)
+  const key = `keep.costAsked:${chatId}`
+  const stamp = String(run?.startedAt ?? 0)
+  if (kvGet(key) === stamp) return
+  kvSet(key, stamp)
+  const r = listSessions(db, info.workspaceId, { includeClosed: true }).find((x) => x.chatId === chatId)
+  const name = r ? `${nameOf(r)} "${r.title || 'Untitled'}"`.trim() : 'An agent'
+  try {
+    const { askFromDot } = await import('./companion/rpc')
+    await askFromDot(main, costAskNotice(name, spent), [], 'superagent')
+  } catch {
+    // no agent process in this run
+  }
+}
+
 /** Main relays one plain yes/no for an agent that could not be settled; once per agent and reason. */
 async function askAboutUnsaved(chatId: string, workspaceId: string, s: CloseSettle): Promise<void> {
   const main = getConductor(getDb(), workspaceId)?.chatId
   if (!main) return
-  const why = (s.details.find((d) => d.startsWith('Why: '))?.slice(5) ?? 'unreadable') as AskWhy
+  const why = whyOf(s)
   const key = `closeGuard.asked:${chatId}`
   if (kvGet(key) === why) return
   kvSet(key, why)
   const r = listSessions(getDb(), workspaceId, { includeClosed: true }).find((x) => x.chatId === chatId)
+  // A reviewer is never put to the person: Main settles it with the reviewer.
+  if (r && isReviewerRow(r)) {
+    try {
+      const { askFromDot } = await import('./companion/rpc')
+      await askFromDot(main, reviewerStuckNotice(nameOf(r) || r.title, why), [], 'superagent')
+    } catch {
+      // no agent process in this run
+    }
+    return
+  }
   const name = r ? `"${r.title}"${r.ticket != null ? ` (#${r.ticket})` : ''}` : 'An agent'
   try {
     const { askFromDot } = await import('./companion/rpc')
+    const q = closeQuestion(name, why)
+    recordCloseAsk(main, { question: q.question, yes: q.options[1].label }, [{ ticket: r?.ticket ?? null, kinds: [why] }])
     await askFromDot(main, closeAskNotice(name, why), [], 'superagent')
   } catch {
     // no agent process in this run
@@ -1300,6 +1779,13 @@ export async function autoCloseSweep(now = Date.now()): Promise<string[]> {
     if (!info) continue
     promoteReadyDone(w.id)
     const rowsOfProject = listSessions(db, w.id, { includeClosed: true })
+    // One quiet line in Main's chat: the window draws it as a system row (`chat:notice`, kept in its
+    // transcript), the phone gets a notice. dynamic: companion/log imports back into this module.
+    const say = (text: string): void => {
+      broadcastToWindows('chat:notice', { chatId: info.chatId, text })
+      void import('./companion/log').then(({ record }) => record(info.chatId, { kind: 'notice', text }))
+    }
+    const reviews: { ticket: number | null; line: string; foundProblems: boolean }[] = []
     // An agent kept open as "Not finished: unsaved work" is looked at again now and then: once its
     // work is saved or merged the note goes and it is judged like any other (it may close then).
     for (const r of rowsOfProject) {
@@ -1318,16 +1804,20 @@ export async function autoCloseSweep(now = Date.now()): Promise<string[]> {
       const ship = shipOf(r.chatId)
       const doneAt = lastWordsTs(r.chatId)
       if (doneAt == null) continue
+      if (openFindings(r, rowsOfProject) || hasOpenFindings(r, rowsOfProject)) continue
+      if (pointsOpenOn(r) && !reviewedGone(r, rowsOfProject)) continue
+      const gone = isReviewerRow(r) ? reviewedGone(r, rowsOfProject) : undefined
       const d = autoCloseDecision({
         now,
         state: st.state,
         handMark: !!r.saved && r.saved.by !== 'agent',
         reviewer: isReviewerRow(r),
-        reviewedGone: isReviewerRow(r) ? reviewedGone(r, rowsOfProject) : undefined,
+        reviewedGone: gone,
         shipKnown: !!ship,
         unmerged: ship?.unmerged ?? 0,
         doneAt,
-        eager: true,
+        // A failed review with no author to land a fix goes once it was seen, or after a day.
+        eager: !(isReviewerRow(r) && reviewOutcome(r.saved?.why) === 'fail'),
         reportedAt: reportedAt.get(r.chatId) ?? null,
         // The same "seen" the close gate reads (agentSeenAt above).
         agentSeenAt: agentSeenAt(r.chatId, info.chatId, { ticket: r.ticket }, doneAt),
@@ -1346,19 +1836,24 @@ export async function autoCloseSweep(now = Date.now()): Promise<string[]> {
       const auto = new Set<string>(JSON.parse(kvGet('conductor.autoClosed') || '[]') as string[])
       auto.add(r.chatId)
       kvSet('conductor.autoClosed', JSON.stringify([...auto].slice(-500)))
+      const foundProblems =
+        !gone && isReviewerRow(r) && reviewOutcome(r.saved?.why) === 'fail' && !findingsResolved(r.chatId)
       const line = autoCloseNote({
+        foundProblems,
         ticket: r.ticket,
         title: r.title,
         shipped: r.saved?.why === 'device check' ? 'on main; a device check is left for you' : ship?.words
       })
-      // One quiet line in Main's chat: the window draws it as a system row (`chat:notice`, kept in
-      // its transcript), the phone gets a notice. dynamic: companion/log imports back into this module.
-      broadcastToWindows('chat:notice', { chatId: info.chatId, text: line })
-      void import('./companion/log').then(({ record }) =>
-        record(info.chatId, { kind: 'notice', text: line })
-      )
+      if (isReviewerRow(r)) reviews.push({ ticket: r.ticket, line, foundProblems })
+      else say(line)
       broadcastToWindows('conductor:changed', { workspaceId: w.id })
       closed.push(r.chatId)
+    }
+    // Reviewers often go together (their author landed): one line for all of them.
+    if (reviews.length === 1) say(reviews[0].line)
+    else if (reviews.length) {
+      const bad = reviews.filter((x) => x.foundProblems).map((x) => x.ticket)
+      say(autoCloseReviewsNote(reviews.map((x) => x.ticket), bad))
     }
   }
   return closed
@@ -1424,6 +1919,7 @@ export async function tidyProject(
     if (isReviewerRow(r)) {
       const gone = reviewedGone(r, rows)
       const verdict = st.state === 'done'
+      if (openFindings(r, rows) || (pointsOpenOn(r) && !gone)) continue
       if ((verdict && (gone || opts.personAsked)) || (opts.personAsked && gone)) {
         if (await close(r)) out.closedReviewers++
       } else if (opts.personAsked && st.state === 'idle' && !gone) {
@@ -1432,7 +1928,7 @@ export async function tidyProject(
       }
       continue
     }
-    if (!opts.personAsked || hand) continue
+    if (!opts.personAsked || hand || hasOpenFindings(r, rows)) continue
     if (st.state === 'done') {
       const ship = shipOf(r.chatId)
       if (ship && (ship.unmerged ?? 0) === 0) {
@@ -1563,8 +2059,15 @@ function stateOfRow(r: SessionRow): AgentState {
 
 /** Whether a chat was stopped on purpose a moment ago; handed in by index.ts like the probe above. */
 let stoppedProbe: (chatId: string) => boolean = () => false
-export function setStoppedProbe(fn: (chatId: string) => boolean): void {
+/** A /loop runs in the chat (loops.ts, handed in by index.ts). */
+let loopProbe: (chatId: string) => boolean = () => false
+export function setLoopProbe(fn: (chatId: string) => boolean): void {
+  loopProbe = fn
+}
+let stoppedAtProbe: (chatId: string) => number = () => 0
+export function setStoppedProbe(fn: (chatId: string) => boolean, at?: (chatId: string) => number): void {
   stoppedProbe = fn
+  if (at) stoppedAtProbe = at
 }
 
 type Result = { content: { type: 'text'; text: string }[]; isError?: boolean }
@@ -1865,6 +2368,8 @@ export interface ReviewRequest {
   criteria: string
   how?: string
   ui?: boolean
+  /** The failed review whose points this one checks again, by number. */
+  rereviewOf?: number
 }
 
 /**
@@ -1872,6 +2377,20 @@ export interface ReviewRequest {
  * around the Conductor's, and the review state on the work's row. The rules (caps, trivial changes,
  * no reviewer of a reviewer) are shared/conductor-review.ts. Returns what the Conductor is told.
  */
+const judgedKv = { get: (k: string) => kvGet(k), set: (k: string, v: string) => kvSet(k, v) }
+
+/** Name the tests an agent is judged by, hashed in its folder now (its project's when it has none yet). */
+function nameJudged(chatId: string, paths: string[]): void {
+  const chat = getChat(chatId)
+  const root = chat?.cwd || (chat?.workspaceId ? getWorkspace(chat.workspaceId)?.path : undefined)
+  if (root) setJudged(judgedKv, chatId, root, paths)
+}
+
+function judgedReviewNote(chatId: string, cwd: string | null | undefined): string {
+  const rec = readJudged(judgedKv, chatId)
+  return rec ? judgedForReviewer(rec.entries, judgedChanges(judgedKv, chatId, cwd)) : ''
+}
+
 export async function startReview(
   r: ReviewRequest
 ): Promise<{ ok: boolean; text: string; chatId?: string }> {
@@ -1920,7 +2439,12 @@ export async function startReview(
   )
   const ticket = connectChat(db, r.workspaceId, chatId)
   setReviewOf(db, chatId, author ? author.chatId : 'main')
+  kvSet(REREVIEW_KEY + chatId, String(r.rereviewOf ?? 0))
+  const looksAt = await gitOut(wt.path, ['rev-parse', 'HEAD'])
+  if (looksAt) kvSet(REVIEWED_REV_KEY + chatId, looksAt)
   setChatCwd(chatId, wt.path)
+  const reviewed = { reviewer: true, title: getChat(chatId)?.title ?? '', brief: '' }
+  if (!pickAutoModel(chatId, info.chatId, reviewed)) pickSpawnModel(chatId, reviewed)
   const holder = author ? author.chatId : chatId
   const what = reviewPromise(
     author
@@ -1952,11 +2476,13 @@ export async function startReview(
   )
   recordSession(chatId, { task: `Review: ${title}` })
   const { askFromDot } = await import('./companion/rpc')
+  // The tests the author is judged by, and whether it changed them (shared/judged-tests.ts).
+  const judgedNote = author ? judgedReviewNote(author.chatId, authorCwd) : ''
   const brief = reviewerBrief({
     asked: r.asked,
     claims: r.claims,
     criteria: r.criteria,
-    how: r.how,
+    how: [r.how?.trim(), judgedNote].filter(Boolean).join('\n') || undefined,
     target,
     branch: git.branch,
     ui,
@@ -1979,6 +2505,83 @@ export async function startReview(
     ok: true,
     chatId,
     text: `Review ${round} of ${title} started: reviewer ${ticket != null ? ticketLabel(ticket) : ''} (its own worktree on ${base}). It is recorded as a promise; its verdict comes back to you as a [Superagent] message. Never propose landing before it passes.`
+  }
+}
+
+/** kv: this agent was started on the check model (shared/spawn-model.ts) and may be lifted back. */
+const CHECK_MODEL_KEY = 'conductor.checkModel:'
+/** kv: this agent was started with the reviewer role (its title need not say so). */
+const REVIEW_ROLE_KEY = 'conductor.reviewRole:'
+/** When a review agent was switched to quick: a second stop would cut the quick review itself. */
+const wentQuick = new Map<string, number>()
+
+/**
+ * The Conductor is on Auto (its own Model menu, or the app default): the new agent gets the model that
+ * fits its brief, and is on Auto itself, so its header says what was picked and why. Null: not on Auto.
+ */
+function pickAutoModel(
+  chatId: string,
+  mainChatId: string,
+  i: { role?: string | null; reviewer?: boolean; title?: string | null; brief: string; difficulty?: Difficulty }
+): AutoPick | null {
+  try {
+    if (getChatProvider(chatId) !== 'claude' || !onAuto(mainChatId)) return null
+    setChatModel(chatId, AUTO_MODEL)
+    return pickForTask(chatId, {
+      role: i.role,
+      reviewer: i.reviewer,
+      title: i.title,
+      text: i.brief,
+      said: i.difficulty
+    })
+  } catch {
+    return null
+  }
+}
+
+/**
+ * A read-only check / monitor / review / audit agent starts on Sonnet; anything that edits,
+ * merges or releases keeps the usual model (shared/spawn-model.ts). Set before its first start,
+ * so the window and a headless start both read it.
+ */
+function pickSpawnModel(
+  chatId: string,
+  i: { role?: string | null; reviewer?: boolean; title?: string | null; brief: string }
+): string | null {
+  try {
+    const model = spawnModelFor({
+      ...i,
+      provider: getChatProvider(chatId),
+      appModel: getChatModel(chatId) ?? kvGet('cove.model') ?? ''
+    })
+    if (!model) return null
+    setChatModel(chatId, model)
+    kvSet(CHECK_MODEL_KEY + chatId, model)
+    return model
+  } catch {
+    return null
+  }
+}
+
+/**
+ * A message to an agent started on the check model asks for a change now: back to the usual model
+ * first (the stored pick, and the running session through `set_model`, no restart).
+ */
+function liftCheckModelFor(chatId: string, message: string): boolean {
+  try {
+    const was = kvGet(CHECK_MODEL_KEY + chatId)
+    if (!was || !liftCheckModel(message)) return false
+    if (getChatModel(chatId) !== was) {
+      kvDel(CHECK_MODEL_KEY + chatId)
+      return false // the person picked another model meanwhile: theirs
+    }
+    kvDel(CHECK_MODEL_KEY + chatId)
+    kvSet(CHECK_LIFTED_KEY + chatId, was)
+    setChatModel(chatId, null)
+    setLiveModel(chatId, kvGet('cove.model') || null)
+    return true
+  } catch {
+    return false
   }
 }
 
@@ -2021,6 +2624,8 @@ export async function handleReviewTurn(
       }
     : { ...review, state: 'inconclusive', summary: 'The reviewer ended without a verdict.' }
   setReview(db, holder, done)
+  // Failed work on Auto gets a bigger model for the fixes (shared/auto-model.ts).
+  if (author && parsed?.verdict === 'fail') noteAutoMessage(author.chatId, '', true)
   const message = parsed
     ? verdictMessage({
         title,
@@ -2125,6 +2730,8 @@ let watcher: Watcher | null = null
 
 /** The open agents of a project as the watches need them: cheap, no previews or images. */
 function watchAgentsOf(workspaceId: string, withGit: boolean): WatchAgent[] {
+  // Read once for the whole list: per agent it went through the project's saved memory each time.
+  let promises: Promise_[] | undefined
   return listSessions(getDb(), workspaceId).map((r) => {
     const git = withGit ? cachedGit(getChat(r.chatId)?.cwd ?? null, 60_000) : undefined
     const { state, why } = statusOfRow(r, git?.unmerged)
@@ -2136,7 +2743,10 @@ function watchAgentsOf(workspaceId: string, withGit: boolean): WatchAgent[] {
     if (watchable) {
       try {
         tracked =
-          promisesWaitingOn(openPromises(workspaceId), { ticket: r.ticket ?? null, chatId: r.chatId }).length > 0 ||
+          promisesWaitingOn((promises ??= openPromises(workspaceId)), {
+            ticket: r.ticket ?? null,
+            chatId: r.chatId
+          }).length > 0 ||
           readWait({ kvGet }, r.chatId) != null
         needsPerson =
           approvals.has(r.chatId) || pendingAskOf(r.chatId) !== undefined || waitsOnPerson(r.chatId) !== null
@@ -2203,7 +2813,11 @@ function startWatcher(send: (chatId: string, text: string) => Promise<{ ok: bool
         .then(({ agentLog }) => agentLog('conductor-stale', ws.slice(0, 8), what))
         .catch(() => undefined)
     },
-    tidy: async (workspaceId) => (await tidyProject(workspaceId, { personAsked: false })).line,
+    tidy: async (workspaceId) => {
+      void leanNotesPass(workspaceId)
+      return (await tidyProject(workspaceId, { personAsked: false })).line
+    },
+    readyChecks: (workspaceId) => readyCheckSweep(workspaceId),
     send,
     // A pause this long between two ticks (they run every 30 s) means the Mac slept.
     wakeGapMs: 3 * 60_000,
@@ -2295,19 +2909,6 @@ export function watchesFor(workspaceId: string): { id: string; label: string; th
 }
 let stall: StallWatcher | null = null
 let persist: Persister | null = null
-
-/** Whether the API host resolves now (a DNS lookup, 3 s): the Mac is online. */
-async function apiReachable(): Promise<boolean> {
-  if (process.env.COVE_E2E_OFFLINE === '1') return false
-  const { lookup } = await import('node:dns/promises')
-  return await Promise.race([
-    lookup('api.anthropic.com').then(
-      () => true,
-      () => false
-    ),
-    new Promise<boolean>((r) => setTimeout(() => r(false), 3_000).unref?.())
-  ])
-}
 
 /**
  * The Mac woke (powerMonitor 'resume', wired in index.ts): the watcher looks at everything now
@@ -2421,7 +3022,7 @@ function stallFacts(chatId: string): import('./conductor-stall').LiveFacts | nul
     background: closed ? 0 : backgroundOf(chatId),
     // Its own keep-going look, not the stall's (statusOfRow folds both into "Conductor nudge").
     keeperPending: keeperOnly(chatId),
-    // An agent with "keep going until done" is sent on by that switch alone (keep-until-done.ts).
+    // An agent with "Until done" is sent on by that switch alone (keep-until-done.ts).
     keepOff: r.keepOff || r.keepUntilDone,
     handMarked: !!getHandMark(db, chatId),
     held: spawnQueue.isHeld(chatId) || (watcher?.slot(info.workspaceId).waiting.includes(chatId) ?? false),
@@ -2432,7 +3033,44 @@ function stallFacts(chatId: string): import('./conductor-stall').LiveFacts | nul
 }
 let keeperOnly: (chatId: string) => boolean = () => false
 
-/** The live facts for "keep going until done" (null: the chat has no switch, or is gone). */
+/** Superagent checks this wait itself and tells the agent when it happened (conductor-waits.ts). */
+function waitIsWatched(chatId: string): boolean {
+  const spec = readWait(waitStore, chatId)?.spec
+  return (
+    !!spec &&
+    (spec.kind === 'agent' || spec.kind === 'release' || spec.kind === 'time' || (spec.kind === 'external' && !!spec.ci_run))
+  )
+}
+
+/** A Main's agents: how many work now, and how many stopped with something Main can move on. */
+function mainFacts(db: ReturnType<typeof getDb>, workspaceId: string): { working: number; open: number } {
+  let working = 0
+  let open = 0
+  for (const r of listSessions(db, workspaceId)) {
+    if (activeNow(r.chatId)) working++
+    // Waiting ones are watched, the person's own marks and questions are theirs.
+    else if (!getHandMark(db, r.chatId) && ['idle', 'ready'].includes(statusOfRow(r).state)) open++
+  }
+  return { working, open }
+}
+
+/** How long after an agent's turn end a Main with "Until done" looks where that leaves it. */
+const MAIN_LOOK_MS = process.env.COVE_USER_DATA && process.env.COVE_E2E_KEEP_SCALE ? 3_000 : 60_000
+
+/** Something about a chat's "Until done" changed: its card, and the settings under its message box. */
+function untilDoneChanged(chatId: string): void {
+  const db = getDb()
+  const info = conductorOfWorker(db, chatId)
+  if (info) broadcastToWindows('conductor:changed', { workspaceId: info.workspaceId })
+  broadcastToWindows('until-done:changed', { chatId, state: untilDoneOf(chatId) })
+}
+
+export function untilDoneOf(chatId: string): UntilDoneState {
+  const r = keepRunOf(getDb(), chatId)
+  return r ? { on: r.on, count: r.count, startedAt: r.startedAt, note: r.note } : UNTIL_DONE_OFF
+}
+
+/** The live facts for "Until done" (null: the chat has no switch, or is gone). */
 function persistLive(chatId: string): PersistLive | null {
   try {
     const db = getDb()
@@ -2441,7 +3079,8 @@ function persistLive(chatId: string): PersistLive | null {
     const info = conductorOfWorker(db, chatId)
     const closed = info
       ? (listSessions(db, info.workspaceId, { includeClosed: true }).find((x) => x.chatId === chatId)?.closedAt ?? null) != null
-      : false
+      : getChat(chatId)?.archivedAt != null
+    const main = info ? null : conductorOfMain(db, chatId)
     return {
       on: true,
       closed,
@@ -2454,22 +3093,40 @@ function persistLive(chatId: string): PersistLive | null {
         (info ? (watcher?.slot(info.workspaceId).waiting.includes(chatId) ?? false) : false),
       background: closed ? 0 : backgroundOf(chatId),
       limitScheduled: limitProbe.scheduled(chatId),
-      limitAsk: limitProbe.ask()
+      limitAsk: limitProbe.ask(),
+      waitWatched: !!info && waitIsWatched(chatId),
+      loop: loopProbe(chatId),
+      ...(main ? { main: mainFacts(db, main.workspaceId) } : {})
     }
   } catch {
     return null
   }
 }
 
-/** Switch "keep going until done" on or off for an agent (card menu, header, the Conductor's tools). */
-export function setKeepGoingUntilDone(chatId: string, on: boolean): boolean {
+/**
+ * Switch "Until done" on or off: an agent (card menu, header, the Conductor's tools) or any chat
+ * (Settings under the message box). An agent or Main is looked at right away. A plain chat that is
+ * idle is sent on only when its last words say there is more to do; else its run starts with the
+ * person's next message. `carryOn` false: never now (an opt-in carried over from the old switch).
+ */
+export function setKeepGoingUntilDone(chatId: string, on: boolean, carryOn = true): boolean {
   const db = getDb()
-  const ok = setKeepUntilDone(db, chatId, on)
-  if (!ok) return false
-  if (on) persist?.kick(chatId)
-  const info = conductorOfWorker(db, chatId)
-  if (info) broadcastToWindows('conductor:changed', { workspaceId: info.workspaceId })
+  const now =
+    carryOn &&
+    (!!conductorOfWorker(db, chatId) ||
+      !!conductorOfMain(db, chatId) ||
+      isGenerating(chatId) ||
+      saysMoreToDo(afterLastReply(tailChatEvents(chatId, 120)).reply ?? ''))
+  if (!setKeepUntilDone(db, chatId, on, on && now ? Date.now() : null)) return false
+  if (on && now) persist?.kick(chatId)
+  else persist?.switched(chatId)
+  untilDoneChanged(chatId)
   return true
+}
+
+/** The person pressed Stop in this chat: "Until done" goes off there. */
+export function untilDoneStopped(chatId: string): void {
+  persist?.personStopped(chatId)
 }
 
 /** After a start: agents with the switch on that are idle carry on by themselves. */
@@ -2747,15 +3404,16 @@ export function watchConductor(
   hookBus: EventEmitter,
   keepDelayMs?: number
 ): void {
+  watchRunCosts()
   const lastReply = new Map<string, string>()
   const turnSaid = new Map<string, string[]>()
   /** The agent_status call of each worker's running turn (its last one wins). */
   const turnStatus = new Map<string, AgentStatusCall>()
   // Keeps a session going when it goes idle early; the cap, loop stop and switch live there.
-  const send = async (chatId: string, text: string): Promise<{ ok: boolean }> => {
+  const send = async (chatId: string, text: string, mayGo?: () => boolean): Promise<{ ok: boolean }> => {
     const { askFromDot } = await import('./companion/rpc')
     // Everything Superagent says to an agent here is a notice, not the person: marked as such.
-    return askFromDot(chatId, text, [], 'superagent')
+    return askFromDot(chatId, text, [], 'superagent', undefined, mayGo)
   }
   // Agents still carrying a placeholder title from before ("WD-470 Check ticket") are named once.
   // A test instance only when its spec asks (COVE_E2E_RETITLE_MS), with its stand-in claude.
@@ -2799,6 +3457,7 @@ export function watchConductor(
     send: (chatId, text) =>
       send(chatId, progress.unreadable(chatId) ? `${text} ${PROGRESS_ASK}` : text),
     tellMain: send,
+    selfAnswer: (workspaceId) => selfAnswerOn(workspaceId),
     stopped: (id) => stoppedProbe(id),
     persisting: (id) => !!keepRunOf(getDb(), id)?.on,
     isLimitText: (text) => isLimitReply(text),
@@ -2872,7 +3531,7 @@ export function watchConductor(
     }
   })
   const stallNow = stall
-  // "Keep going until done": the agents with the switch are sent on until they report DONE.
+  // "Until done": the agents with the switch are sent on until they report DONE.
   persist?.stop()
   persist = createPersister({
     now: () => Date.now(),
@@ -2880,16 +3539,21 @@ export function watchConductor(
     runStore: {
       get: (id) => {
         const r = keepRunOf(getDb(), id)
-        return r ? { count: r.count, startedAt: r.startedAt } : null
+        return r ? { count: r.count, startedAt: r.startedAt, note: r.note } : null
       },
       bump: (id) => bumpKeepRun(getDb(), id),
       restart: (id) => restartKeepRun(getDb(), id),
       note: (id, note) => setKeepRunNote(getDb(), id, note)
     },
-    send: (chatId, text) =>
-      send(chatId, progress.unreadable(chatId) ? `${text} ${PROGRESS_ASK}` : text),
-    stopped: (id) => stoppedProbe(id),
+    send: (chatId, text, mayGo) =>
+      send(chatId, progress.unreadable(chatId) ? `${text} ${PROGRESS_ASK}` : text, mayGo),
+    // Only a plain Stop: a "stop, and do this instead" goes on with a new message.
+    stopped: (id) => Date.now() - stoppedAtProbe(id) < 60_000,
+    stoppedAt: (id) => stoppedAtProbe(id),
+    typing: (id) => typingProbe(id),
     isLimitText: (text) => isLimitReply(text),
+    runCost: (id, since) => keepRunCost(id, since),
+    costAsk: (id, spent) => void askKeepCost(id, spent),
     lastReply: (id) => afterLastReply(tailChatEvents(id, 120)).reply ?? '',
     switchedOn: () => keepUntilDoneChats(getDb()),
     room: (chatId) => roomFor(chatId) && !macIsLoaded(),
@@ -2897,8 +3561,8 @@ export function watchConductor(
     turnOff: (chatId, why) => {
       try {
         setKeepUntilDone(getDb(), chatId, false)
-        setKeepRunNote(getDb(), chatId, '')
-        broadcastToWindows('conductor:changed', { workspaceId: conductorOfWorker(getDb(), chatId)?.workspaceId ?? '' })
+        setKeepRunNote(getDb(), chatId, `Switched off: ${why.charAt(0).toLowerCase()}${why.slice(1)}`)
+        untilDoneChanged(chatId)
         void import('./agent-log').then(({ agentLog }) => agentLog('keep-until-done', chatId.slice(0, 8), `switched off: ${why}`)).catch(() => undefined)
       } catch {
         // the store is gone (quitting)
@@ -2906,8 +3570,7 @@ export function watchConductor(
     },
     changed: (chatId) => {
       try {
-        const c = conductorOfWorker(getDb(), chatId)
-        if (c) broadcastToWindows('conductor:changed', { workspaceId: c.workspaceId })
+        untilDoneChanged(chatId)
       } catch {
         // the store is gone (quitting)
       }
@@ -2921,12 +3584,14 @@ export function watchConductor(
   const persistNow = persist
   // Every finish with a result or a question for the person wakes that project's Main.
   finisher?.stop()
+  const failedMainTurns = new Set<string>()
   finisher = createFinishReporter({
     now: () => Date.now(),
     mainOf: (id) => {
       const c = conductorOfWorker(getDb(), id)
       return c ? { workspaceId: c.workspaceId, mainChatId: c.chatId } : null
     },
+    mainFailed: (id) => failedMainTurns.has(id),
     isGenerating: (id) => isGenerating(id),
     typing: (id) => typingProbe(id),
     mainSaidSince: (mainChatId, at, opts) => mainSaidSince(mainChatId, at, opts),
@@ -2965,6 +3630,8 @@ export function watchConductor(
   }, 30_000)
   finishSweepTimer.unref?.()
   setTimeout(() => sweeper?.sweep(), 10_000).unref?.()
+  // Not while the window still loads: at 2 s it made the start 0.8 s longer (2026-12-25).
+  setTimeout(() => readAheadSessions(), 7_000).unref?.()
   // After a start, agents stopped on an error while the app was closed are looked at once the rest settled.
   setTimeout(() => reviveSweep(), Number(process.env.COVE_E2E_REVIVE_MS) || 45_000).unref?.()
   // On start too: clear what finished while the app was closed (no LLM, no waiting for a heartbeat).
@@ -3058,6 +3725,13 @@ export function watchConductor(
     try {
       stallNow.onEvent(chatId, data)
       persistNow.onEvent(chatId, data)
+      // An agent that stopped without a finish wakes nobody: a Main with "Until done" looks for itself,
+      // after the finish report, a nudge or a resume had their chance.
+      if (data.kind === 'turn_end') {
+        const main = conductorOfWorker(getDb(), chatId)?.chatId
+        if (main && keepRunOf(getDb(), main)?.on)
+          setTimeout(() => persistNow.lookAgain(main), MAIN_LOOK_MS).unref?.()
+      }
     } catch {
       // the store is gone (quitting)
     }
@@ -3066,7 +3740,10 @@ export function watchConductor(
       // A brief that opens with another ticket key: the agent's work moved (its title may follow).
       if ((data as { source?: string }).source !== 'superagent')
         try {
-          if (conductorOfWorker(getDb(), chatId)) retitler().onMessage(chatId, data.text)
+          if (conductorOfWorker(getDb(), chatId)) {
+            retitler().onMessage(chatId, data.text)
+            rememberFollowUp(chatId, data.text ?? '')
+          }
         } catch {
           // the store is gone (quitting)
         }
@@ -3076,6 +3753,8 @@ export function watchConductor(
       forgetAsksOf(chatId)
       // The card's line and its "New instruction" note read these: look again next time.
       tails.delete(chatId)
+      // It may be the findings of its review: the reviewer's card looks again (a yes stays).
+      for (const [id, b] of sentBack) if (!b.to && b.author === chatId) sentBack.delete(id)
     }
     if (PROGRESS_KINDS.has(data.kind)) {
       const ws = workerWorkspace(chatId)
@@ -3145,6 +3824,8 @@ export function watchConductor(
       }
     }
     if (data.kind === 'turn_end') {
+      if (data.ok === false) failedMainTurns.add(chatId)
+      else failedMainTurns.delete(chatId)
       // A permission prompt cannot outlive its turn: a lost approval-end must not leave the card
       // amber with nothing to answer.
       approvals.turnEnded(chatId)
@@ -3155,7 +3836,9 @@ export function watchConductor(
       const turnTexts = turnSaid.get(chatId) ?? []
       turnSaid.delete(chatId)
       try {
-        if (turnTexts.length && conductorOfMain(getDb(), chatId)) {
+        const mainOf = turnTexts.length ? conductorOfMain(getDb(), chatId) : null
+        if (mainOf) {
+          const selfOn = selfAnswerOn(mainOf.workspaceId)
           noteClaims(chatId, turnTexts.join('\n'))
           const joined = turnTexts.join('\n')
           const an = [
@@ -3165,8 +3848,8 @@ export function watchConductor(
             unjudgedNote(joined, allTools.get(chatId) ?? [], finishTurn.has(chatId)),
             delegatedOnlyNote(joined, allTools.get(chatId) ?? [], pressedTurn.has(chatId)),
             unseenStateNote(joined, allTools.get(chatId) ?? []),
-            relayOnlyNote(joined, allTools.get(chatId) ?? [], eventTurn.has(chatId)),
-            settleFirstNote(joined, allTools.get(chatId) ?? []),
+            relayOnlyNote(joined, allTools.get(chatId) ?? [], eventTurn.has(chatId), selfOn),
+            settleFirstNote(joined, allTools.get(chatId) ?? [], selfOn),
             conciseNote(joined),
             finishTurn.has(chatId) ? finishGateNote(finishText.get(chatId) ?? '', joined, allTools.get(chatId) ?? []) : ''
           ]
@@ -3302,14 +3985,24 @@ export function watchConductor(
   }) => {
     const held = heldReason(String(kind ?? 'permission'), String(toolName ?? ''), { macOnly })
     approvals.open(requestId, sessionId, String(preview ?? ''), Date.now(), {
+      ...(toolName ? { toolName } : {}),
       ...(held ? { held } : {}),
       ...(kind === 'guardrail' && !macOnly ? { turnTrust: true } : {}),
+      ...(/__(ask_for_key|run_with_key)$/.test(String(toolName ?? '')) ? { openOnly: true } : {}),
       ...(workspaceId ? { workspaceId } : {})
     })
     touch(sessionId)
   }) as never)
-  hookBus.on('approval-end', (({ requestId }: { requestId: string }) => {
+  hookBus.on('approval-end', (({ requestId, outcome }: { requestId: string; outcome?: string }) => {
+    const card = approvals.get(requestId)
+    const tool = card?.toolName ?? ''
+    const step = `${tool} ${card?.preview ?? ''}`
     const chat = approvals.end(requestId)
+    // A no is a fact, whatever the agent says about it next. A prompt nobody answered counts too,
+    // but not a card of our own tools that simply went away ("use my browser?").
+    if (chat && (outcome === 'denied' || (outcome === 'expired' && !tool.startsWith('mcp__cove-browser__'))))
+      persist?.denied(chat, step, card?.at ?? 0)
+    if (chat && outcome === 'approved') persist?.allowed(chat, step)
     if (chat) touch(chat)
   }) as never)
 }
@@ -3435,9 +4128,10 @@ function openApproval(chatId: string, root?: string): ConductorSession['approval
   if (!open) return undefined
   const found = { requestId: open.requestId, preview: open.preview }
   // Said once here, so the phone (and any older window) gets the same words as the cards.
-  const words = describeApproval(found.preview, root)
+  const words = describeApproval(found.preview, open.toolName, root)
   return {
     ...found,
+    ...(open.toolName ? { toolName: open.toolName } : {}),
     ...(root ? { root } : {}),
     line: words.line,
     ...(words.risk ? { risk: words.risk } : {}),
@@ -3445,7 +4139,8 @@ function openApproval(chatId: string, root?: string): ConductorSession['approval
     ...(open.held && open.workspaceId && autoAllow?.isOn(open.workspaceId)
       ? { held: open.held }
       : {}),
-    ...(open.turnTrust ? { turnTrust: true } : {})
+    ...(open.turnTrust ? { turnTrust: true } : {}),
+    ...(open.openOnly ? { openOnly: true } : {})
   }
 }
 
@@ -3474,17 +4169,63 @@ function messageCount(chatId: string): number {
       return hit.n
     }
     const grow = hit && top > hit.seq && now < hit.full
-    const r = db
-      .prepare(
-        "SELECT COUNT(*) AS n FROM chat_events WHERE chatId = ? AND seq > ? AND seq <= ? AND kind IN ('user', 'assistant')"
-      )
-      .get(chatId, grow ? hit.seq : 0, top) as { n: number }
-    const n = grow ? hit.n + r.n : r.n
+    const more = countWords(chatId, grow ? hit.seq : 0, top)
+    const n = grow ? hit.n + more : more
     countCache.set(chatId, { at: now, full: grow ? hit.full : now + recountAfter(), seq: top, n })
     return n
   } catch {
     return 0
   }
+}
+
+/**
+ * After a start, what the first list needs from each agent's history (its message count and last
+ * words) is read ahead, a few milliseconds at a time with room between: read all at once it held the
+ * window ~600 ms in the middle of the first message sent or the first question looked at.
+ */
+export function readAheadSessions(sliceMs = 8, gapMs = 20): void {
+  let agents: { chatId: string; open: boolean }[]
+  let mains: typeof agents
+  try {
+    const ws = getDb()
+      .prepare('SELECT id, conductorChatId AS main FROM workspaces WHERE conductorChatId IS NOT NULL')
+      .all() as { id: string; main: string }[]
+    mains = ws.map((w) => ({ chatId: w.main, open: true }))
+    agents = ws.flatMap((w) =>
+      listSessions(getDb(), w.id, { includeClosed: true }).map((r) => ({
+        chatId: r.chatId,
+        open: r.closedAt == null
+      }))
+    )
+  } catch {
+    return // no store in this run
+  }
+  // One read at a time, so a chat with a long history does not hold everything in one go.
+  const steps = function* (): Generator<void> {
+    for (const { chatId, open } of agents) {
+      // The open ones' are kept, as far back as the asks are read (asks.ts).
+      if (open) yield void tailChatTexts(chatId, 300)
+      yield void recentChatTexts(chatId, 8)
+      yield void asksInChat(chatId)
+      yield void messageCount(chatId)
+    }
+  }
+  const next = (): void => {
+    const until = performance.now() + sliceMs
+    try {
+      do if (work.next().done) return
+      while (performance.now() < until)
+    } catch {
+      return // the store is gone (quitting)
+    }
+    setTimeout(next, gapMs).unref?.()
+  }
+  // The ones still open first: they are what is asked for. Before them each project's own chat, which
+  // every look at an agent reads too (person-wait.ts).
+  agents.sort((a, b) => Number(b.open) - Number(a.open))
+  agents.unshift(...mains)
+  const work = steps()
+  next()
 }
 
 /** Like sessionsOf, but waits for git to answer for every session first: for what an agent asks. */
@@ -3627,6 +4368,305 @@ export function pendingAskOf(chatId: string): ChoiceSpec | undefined {
 function askImagesOf(chatId: string): AskImage[] | undefined {
   return askEntry(chatId).ask ? askEntry(chatId).images : undefined
 }
+/**
+ * "#268": the author a failed review's findings went to, for the reviewer's card. A yes is kept; a no
+ * is looked at again after 30 s or the author's next message. Undefined when it is not known.
+ */
+const sentBack = new Map<string, { at: number; author: string; to?: string }>()
+function sentBackTo(r: SessionRow, why: string | undefined): string | undefined {
+  if (r.closedAt != null || !r.reviewOf || r.reviewOf === 'main' || reviewOutcome(why) !== 'fail')
+    return undefined
+  const hit = sentBack.get(r.chatId)
+  if (hit && (hit.to || Date.now() - hit.at < 30_000)) return hit.to
+  let to: string | undefined
+  try {
+    if (findingsSentTo(getDb(), r.chatId, r.reviewOf, r.ticket)) {
+      const ws = conductorOfWorker(getDb(), r.chatId)?.workspaceId
+      const author = ws
+        ? listSessions(getDb(), ws, { includeClosed: true }).find((x) => x.chatId === r.reviewOf)
+        : undefined
+      if (author)
+        to = agentRef({ ...author, key: keyOf(author.chatId, author.title) }) || undefined
+    }
+  } catch {
+    // the store is gone (quitting), or a test's stand-in store
+  }
+  sentBack.set(r.chatId, { at: Date.now(), author: r.reviewOf, to })
+  return to
+}
+
+/** When a reviewer last gave a failed verdict; kept 30 s. Null when unknown. */
+function verdictFailedAt(chatId: string): number | null {
+  let hit = failedAt.get(chatId)
+  if (!hit || Date.now() - hit.at >= 30_000) {
+    let ts: number | null = null
+    try {
+      ts = failedVerdictAt(getDb(), chatId, 'last')
+    } catch {
+      // the store is gone (quitting), or a test's stand-in store
+    }
+    hit = { at: Date.now(), ts }
+    failedAt.set(chatId, hit)
+  }
+  return hit.ts
+}
+
+/** kv: the commit a reviewer was started on. */
+const REVIEWED_REV_KEY = 'conductor.reviewedRev:'
+/** kv: what later checks of a failed review showed (shared/review-check.ts), one record per failed verdict. */
+const REVIEW_CHECK_KEY = 'conductor.reviewChecks:'
+
+function reviewChecksOf(chatId: string): ReviewCheck[] {
+  try {
+    return JSON.parse(kvGet(REVIEW_CHECK_KEY + chatId) || '[]') as ReviewCheck[]
+  } catch {
+    return [] // the store is gone (quitting)
+  }
+}
+/** The checks of its LAST failed verdict: a reviewer that looked again and failed it again is asked anew. */
+function reviewCheckOf(chatId: string): ReviewCheck | null {
+  const last = reviewChecksOf(chatId).at(-1)
+  return last && last.verdictAt === verdictFailedAt(chatId) ? last : null
+}
+const hasOpenPoints = (c: ReviewCheck): boolean => c.checks.length > 0 && !checkTotals(c).settled
+const findingsResolved = (chatId: string): boolean => {
+  const c = reviewCheckOf(chatId)
+  return !!c && checkTotals(c).resolved
+}
+/** The author owes this review nothing: its findings are gone from the author's OWN current work, not just from some branch. */
+function authorCleared(chatId: string | null | undefined): boolean {
+  const c = chatId ? reviewCheckOf(chatId) : null
+  return !!c && c.authorHas && checkTotals(c).resolved
+}
+/** What the author of a reviewed work has committed by now ('none': main itself was reviewed). */
+const authorCwd = (r: ReviewOfRow): string | null => (r.reviewOf && r.reviewOf !== 'main' ? (getChat(r.reviewOf)?.cwd ?? null) : null)
+async function authorHead(r: ReviewOfRow): Promise<string | null> {
+  if (r.reviewOf === 'main') return 'none'
+  const cwd = authorCwd(r)
+  return cwd ? gitOut(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']) : null
+}
+type ReviewOfRow = Pick<SessionRow, 'chatId' | 'reviewOf'>
+/** Unsaved changes in the author's copy: Keep would commit them, and nobody has looked at them. */
+async function authorUnsaved(r: ReviewOfRow, c: ReviewCheck): Promise<boolean> {
+  const cwd = authorCwd(r)
+  if (!cwd || !existsSync(cwd)) return false
+  // A completely clean checkout has no unsaved work. Include ignored files:
+  // otherwise this shortcut could miss settings that ownWork protects.
+  // Avoid the close guard's commit/merge analysis when only edits matter here.
+  if ((await gitOut(cwd, ['status', '--porcelain', '--untracked-files=all', '--ignored'])) === '') return false
+  // A checked file counts even when it now reads like the project's own (an undone fix does); others as in a close.
+  const files = [...new Set(c.checks.flatMap((x) => (x.file ? [x.file] : [])))]
+  if (files.length && (await gitOut(cwd, ['status', '--porcelain', '--', ...files.map((f) => `:(top,literal)${f}`)])) !== '') return true
+  return (await ownWork(cwd)).files > 0
+}
+async function standingNow(path: string, r: ReviewOfRow, c: ReviewCheck, main: () => Promise<string>): Promise<Standing> {
+  const now = await standing(gitIn(path), main, c, await authorHead(r))
+  return now.authorHas && (await authorUnsaved(r, c)) ? { ...now, authorHas: false } : now
+}
+
+/** A file can be large: more room than gitOut. */
+const gitIn =
+  (cwd: string): Git =>
+  (args) =>
+    new Promise((res) =>
+      execFile('git', ['-C', cwd, ...args], { encoding: 'utf8', timeout: 20_000, maxBuffer: 64 << 20 }, (err, out) =>
+        res(err ? null : out.trimEnd())
+      )
+    )
+
+/** Checked fixes: look now and then whether they reached main, and whether the author's work still has them. */
+const landingLooked = new Map<string, number>()
+function lookIfLanded(ws: string, r: ReviewOfRow, c: ReviewCheck): void {
+  if (!c.checks.length || Date.now() - (landingLooked.get(r.chatId) ?? 0) < 60_000) return
+  landingLooked.set(r.chatId, Date.now())
+  const path = getWorkspace(ws)?.path
+  if (!path) return
+  void (async () => {
+    const now = await standingNow(path, r, c, () => mainRefOf(path))
+    if (now.onMain === c.onMain && now.workOnMain === c.workOnMain && now.authorHas === c.authorHas && now.authorLanded === c.authorLanded) return
+    const all = reviewChecksOf(r.chatId)
+    const last = all.at(-1)
+    // Checked again meanwhile: the next look takes that one.
+    if (!last || last.verdictAt !== c.verdictAt || last.checks.length !== c.checks.length) return
+    kvSet(REVIEW_CHECK_KEY + r.chatId, JSON.stringify([...all.slice(0, -1), { ...last, ...now }]))
+    changed(ws)
+  })().catch(() => undefined)
+}
+
+const CHECK_REVIEW_FIELDS = {
+  review: z.number().int().describe('The number of the review that found problems, like 281'),
+  revision: z
+    .string()
+    .max(40)
+    .optional()
+    .describe('The commit you looked at (its hash, like git rev-parse origin/main). It has to hold the fixes'),
+  findings: z
+    .array(
+      z.object({
+        n: z.number().int().describe("The finding's number in the list this tool gives"),
+        result: z.enum(CHECK_RESULTS),
+        fixed_in: z.string().max(40).optional().describe('For fixed: the commit that fixed it'),
+        file: z.string().max(400).optional().describe('Path in the repository'),
+        quote: z
+          .string()
+          .max(400)
+          .optional()
+          .describe(
+            'For fixed: code that commit added to the file, or removed from it, copied exactly; it has to stand differently in the reviewed version. For not_a_problem: the code the finding is about, as it was when reviewed and still is'
+          ),
+        evidence: z
+          .string()
+          .min(20)
+          .max(600)
+          .describe('What you looked at or ran, and what it showed; not what the author said. To dismiss a blocker or major: at least 80 characters, why the reviewer was wrong')
+      })
+    )
+    .max(60)
+    .optional()
+    .describe('What you found for each finding. Leave out to get the list')
+}
+const CHECK_REVIEW_WORDS =
+  "A review card says \"problems found\" and the problems may be fixed since: call this with `review` alone to get its numbered findings, look at each one in the current code yourself, then call it again with `revision` and `findings`. Superagent verifies the commits and the quoted code, keeps who checked what, and the card changes by itself: \"problems resolved\" only when every finding is answered, \"2 minor points open\" when just those are left, otherwise how many are still open. The original verdict is kept. An author saying \"fixed\" is not a check, and whoever wrote the reviewed work or the fix cannot clear it. The author's own card is cleared once its branch has what you checked. A finding that is still there: record it as open."
+
+/** Record a check of a failed review's findings, by an agent or by Main itself. */
+async function checkReview(
+  ws: string,
+  i: { review: number; revision?: string; findings?: CheckInput[] },
+  checker: SessionRow | null
+): Promise<Result> {
+  const db = getDb()
+  const project = getWorkspace(ws)
+  if (!project) return said('That project is gone.', true)
+  const { copyKind } = await import('./chat-copy')
+  if (copyKind(project.path) !== 'repo')
+    return said(
+      'Not possible here: findings can only be checked off in a project that is one git repository, and this one holds several (or none), so there is no single version to compare. Nothing was recorded. Have the reviewer look at the points again and give a new verdict.',
+      true
+    )
+  const rows = listSessions(db, ws, { includeClosed: true })
+  const r = rows.find((x) => x.ticket === i.review)
+  if (!r?.reviewOf) return said(`#${i.review} is not a review of this project.`, true)
+  const name = `#${i.review}`
+  // Closed, its author's card may still say "needs fixes" because of it.
+  const author = rows.find((x) => x.chatId === r.reviewOf)
+  if (r.closedAt != null && !(author?.closedAt == null && author?.review?.state === 'needs-fixes' && author.review.reviewerChatId === r.chatId))
+    return said(`${name} is closed: its card is gone, there is nothing to change.`, true)
+  const verdict = reviewOutcome(r.saved?.why) === 'fail' ? failedVerdict(db, r.chatId) : null
+  if (!verdict) return said(`${name} has no failed verdict to check.`, true)
+  const git = gitIn(project.path)
+
+  let record = reviewChecksOf(r.chatId).at(-1)
+  if (!record || record.verdictAt !== verdict.ts) {
+    const { findings, unread } = readFindings(verdict.text)
+    if (unread.length)
+      return said(
+        `${name} cannot be checked point by point: its report names a finding outside its list, so one could be missed. Use conductor_review with rereview_of: ${i.review}. The lines:\n${unread.slice(0, 5).map((l) => `> ${l.slice(0, 200)}`).join('\n')}`,
+        true
+      )
+    if (!findings.length)
+      return said(
+        `${name} listed no findings as [blocker], [major] or [minor] lines, so they cannot be checked one by one. Use conductor_review with rereview_of: ${i.review}.`,
+        true
+      )
+    // Reviewers from before it was written down: where their own branch began (only while git still has that entry).
+    const cwd = getChat(r.chatId)?.cwd
+    const branch = cwd ? await gitOut(cwd, ['rev-parse', '--abbrev-ref', 'HEAD']) : null
+    const log = cwd && branch ? await gitOut(cwd, ['reflog', 'show', '--format=%H %gs', `refs/heads/${branch}`]) : null
+    // Only when it never moved: a copy taken elsewhere since does not say what was read.
+    const start = /^(\w+) branch: Created from [^\n]*$/.exec(log ?? '')?.[1]
+    const reviewed = kvGet(REVIEWED_REV_KEY + r.chatId) || start || null
+    record = { verdictAt: verdict.ts, reviewed, findings, checks: [], onMain: false, workOnMain: false, authorHas: false }
+  }
+  if (!i.findings?.length) return said(describeCheck(name, record))
+  if (!i.revision) return said('Not recorded: give `revision`, the commit you looked at.', true)
+
+  const ownCommits = new Set<string>()
+  const cwd = checker ? getChat(checker.chatId)?.cwd : null
+  if (cwd)
+    for (const l of ((await gitOut(cwd, ['reflog', 'show', '--format=%H %gs', 'HEAD'])) ?? '').split('\n'))
+      // "rebase (start)" and "(finish)" only name where the branch went: main's own commit, somebody else's work.
+      if (/^\w+ (?:commit|cherry-pick|revert|rebase(?: -\w+)*(?::| \((?!start|finish|abort)))/.test(l)) ownCommits.add(l.split(' ')[0])
+  const out = await addChecks({
+    git,
+    main: await mainRefOf(project.path),
+    record,
+    revision: i.revision,
+    by: checker ? agentRef({ ...checker, key: keyOf(checker.chatId, checker.title) }) || 'an agent' : 'the Conductor',
+    isAuthor: !!checker && checker.chatId === r.reviewOf,
+    ownCommits,
+    author: await authorHead(r),
+    items: i.findings,
+    now: Date.now()
+  })
+  if (!out.ok) return said(`Nothing recorded for ${name}:\n- ${out.why.join('\n- ')}`, true)
+  if (out.record.authorHas && (await authorUnsaved(r, out.record))) out.record.authorHas = false
+  // Another check may have been recorded while git was asked: keep both.
+  const all = reviewChecksOf(r.chatId)
+  const same = all.at(-1)?.verdictAt === verdict.ts ? all.pop()! : null
+  const next: ReviewCheck = same
+    ? {
+        ...out.record,
+        checks: [...same.checks, ...out.record.checks.slice(record.checks.length)],
+        // Where it stands was worked out without the other check: the next look says it for both.
+        ...(same.checks.length > record.checks.length ? { onMain: false, workOnMain: false, authorHas: false } : {})
+      }
+    : out.record
+  kvSet(REVIEW_CHECK_KEY + r.chatId, JSON.stringify([...all, next]))
+  if (same && same.checks.length > record.checks.length) landingLooked.delete(r.chatId)
+  else landingLooked.set(r.chatId, Date.now())
+  failedAt.delete(r.chatId)
+  changed(ws)
+  const t = checkTotals(next)
+  return said(
+    `Recorded. ${name}'s card now says "${t.settled ? 'problems resolved' : t.resolved ? `${t.openMinor} minor point${t.openMinor === 1 ? '' : 's'} open` : 'problems found'}": ${checkLine(next)}.${
+      t.resolved && !next.authorHas ? ' The author\'s own card still says "needs fixes": its branch does not hold these fixes, or has newer work of its own (or unsaved changes) that you did not look at.' : ''
+    }${
+      t.settled ? '' : ` Still open:\n${describeCheck(name, { ...next, findings: next.findings.filter((f) => (next.checks.filter((c) => c.n === f.n).at(-1)?.result ?? 'open') === 'open') }).split('\n').slice(1).join('\n')}`
+    }`
+  )
+}
+
+/**
+ * "#281": the review that took a failed one's place, so its card stops showing open problems. Only on
+ * evidence: a re-review of the same points that began after this verdict and gave its own. That the author's work was merged or closed says nothing about a finding: the card stays as it is.
+ */
+const began = new Map<string, number | null>()
+/** Which failed review a reviewer looks at again: its number, 0 for a review of something else. */
+const REREVIEW_KEY = 'conductor.rereviewOf:'
+const reviewBriefs = new Map<string, string>()
+function rereviews(x: SessionRow, r: SessionRow, rows: SessionRow[]): boolean {
+  if (r.ticket == null) return false
+  const kept = kvGet(REREVIEW_KEY + x.chatId)
+  if (kept) return Number(kept) === r.ticket
+  // Started before that was written down: its own brief has to say so.
+  if (!reviewBriefs.has(x.chatId)) reviewBriefs.set(x.chatId, reviewerBriefText(getDb(), x.chatId))
+  const before = rows
+    .filter((y) => y.reviewOf === r.reviewOf && y.ticket != null && y.ticket < (x.ticket ?? 0))
+    .map((y) => y.ticket!)
+  return briefRereviews(reviewBriefs.get(x.chatId)!, r.ticket, before)
+}
+const failedAt = new Map<string, { at: number; ts: number | null }>()
+function replacedBy(r: SessionRow, why: string | undefined, rows: SessionRow[]): string | undefined {
+  if (r.closedAt != null || !r.reviewOf || r.reviewOf === 'main' || reviewOutcome(why) !== 'fail')
+    return undefined
+  try {
+    const at = verdictFailedAt(r.chatId)
+    if (at == null) return undefined
+    const newer = rows
+      .filter((x) => {
+        if (x.chatId === r.chatId || x.reviewOf !== r.reviewOf || x.saved?.state !== 'done') return false
+        const found = reviewOutcome(x.saved.why)
+        if (!found || found === 'unclear') return false
+        if (!began.has(x.chatId)) began.set(x.chatId, firstEventAt(getDb(), x.chatId))
+        return (began.get(x.chatId) ?? 0) > at && rereviews(x, r, rows)
+      })
+      .sort((a, b) => (b.ticket ?? 0) - (a.ticket ?? 0))[0]
+    return newer ? agentRef({ ...newer, key: keyOf(newer.chatId, newer.title) }) || undefined : undefined
+  } catch {
+    return undefined // the store is gone (quitting), or a test's stand-in store
+  }
+}
+
 /**
  * The latest thing the agent itself wrote and the latest message it received (shared/agent-card.ts):
  * the card's line comes from the first, never the second. Cached like the previews; dropped on every
@@ -3854,7 +4894,8 @@ function sessionsOfNow(info: ConductorInfo, includeClosed: boolean): ConductorSe
   const db = getDb()
   const inGroup = new Map<string, string>()
   for (const g of groupsOf(info.workspaceId)) for (const m of g.members) inGroup.set(m, g.id)
-  return listSessions(db, info.workspaceId, { includeClosed }).map((r) => {
+  const rows = listSessions(db, info.workspaceId, { includeClosed: true })
+  return rows.filter((r) => includeClosed || r.closedAt == null).map((r) => {
     const chatRow = getChat(r.chatId)
     const cwd = chatRow?.cwd ?? null
     // A closed session every half hour (a merge may land it), an idle one every 5 min, a working one
@@ -3871,6 +4912,22 @@ function sessionsOfNow(info: ConductorInfo, includeClosed: boolean): ConductorSe
     const latest = tail.latest ? firstSentence(tail.latest.text) : undefined
     const preview = summary ? undefined : latest
     const state = stateFields(r, git.unmerged)
+    const newer = state.state === 'done' ? replacedBy(r, state.stateWhy, rows) : undefined
+    // Its verdict stays "fail" in the store; a check of the findings only changes what the card says now.
+    const check =
+      !newer && state.state === 'done' && reviewOutcome(state.stateWhy) === 'fail' ? reviewCheckOf(r.chatId) : null
+    // The author's card outlives the review: it is looked at for as long as it is open itself.
+    if (r.closedAt == null && r.review?.state === 'needs-fixes' && r.review.reviewerChatId && r.review.reviewerChatId !== r.chatId) {
+      const mine = reviewCheckOf(r.review.reviewerChatId)
+      if (mine) lookIfLanded(info.workspaceId, { chatId: r.review.reviewerChatId, reviewOf: r.chatId }, mine)
+    }
+    if (newer) state.stateWhy = replacedWhy(newer)
+    else if (check) {
+      lookIfLanded(info.workspaceId, r, check)
+      const t = checkTotals(check)
+      if (t.settled) state.stateWhy = RESOLVED_WHY
+      else if (t.resolved) state.stateWhy = minorOpenWhy(t.openMinor)
+    }
     return {
       chatId: r.chatId,
       title: r.title,
@@ -3925,7 +4982,12 @@ function sessionsOfNow(info: ConductorInfo, includeClosed: boolean): ConductorSe
       account: accountNameOf(r.chatId),
       ...limitStateOf(r.chatId),
       // A check of the combined result keeps its state on the reviewer's own row.
-      review: r.review ?? undefined,
+      review:
+        r.review?.state === 'needs-fixes' && authorCleared(r.review.reviewerChatId)
+          ? clearedReview(r.review, checkTotals(reviewCheckOf(r.review.reviewerChatId!)!).openMinor)
+          : (r.review ?? undefined),
+      reviewCheck: check ? checkLine(check) : undefined,
+      sentBackTo: state.state === 'done' ? sentBackTo(r, state.stateWhy) : undefined,
       // A closed card says when the cleanup removes it, or why it was kept.
       ...cardInfo(r.chatId, r.closedAt, r.updatedAt, cwd),
       group: inGroup.get(r.chatId)
@@ -4006,7 +5068,13 @@ export function changeGroups(
   const r = applyGroupAction(groupsOf(workspaceId), clean, by, () => randomUUID().slice(0, 8))
   if (!r.ok) return r
   const out = pruneGroups(r.groups, known)
+  const groupIn = (gs: AgentGroup[], id: string): string | undefined =>
+    gs.find((g) => g.members.includes(id))?.id
+  const named = 'members' in clean ? (clean.members ?? []) : []
+  const before = groupsOf(workspaceId)
   saveGroups(workspaceId, out)
+  for (const id of known)
+    if (named.includes(id) || groupIn(before, id) !== groupIn(out, id)) countSet(getDb(), id, 'group')
   broadcastToWindows('conductor:changed', { workspaceId })
   return { ...r, groups: out, group: r.group && out.find((g) => g.id === r.group!.id) }
 }
@@ -4118,6 +5186,9 @@ async function startHeld(chatId: string, workspaceId: string): Promise<void> {
   if (!task) return
   const row = getChat(chatId)
   if (!row || !conductorOfWorker(getDb(), chatId)) return
+  // Closed meanwhile without its message being dropped (forgetHeld): the message is work for it.
+  if (listSessions(getDb(), workspaceId, { includeClosed: true }).some((r) => r.chatId === chatId && r.closedAt != null))
+    reopenSession(getDb(), chatId)
   changed(workspaceId)
   cue(workspaceId, chatId, 'spawn')
   const { askFromDot } = await import('./companion/rpc')
@@ -4201,8 +5272,8 @@ export function restoreHeldSpawns(): number {
     for (const [k, v] of kvByPrefix(HELD_KEY)) {
       const chatId = k.slice(HELD_KEY.length)
       const info = conductorOfWorker(getDb(), chatId)
-      const held = JSON.parse(v) as { since?: number }
-      if (!info) {
+      const held = JSON.parse(v) as { since?: number; task?: string }
+      if (!info || heldIsStale(getDb(), chatId, held)) {
         kvDel(k)
         continue
       }
@@ -4554,8 +5625,10 @@ export function guardDelegation(
   mainChatId: string,
   text: string,
   /** The agent it goes to, for a follow-up: a verification brief it already had is not sent again. */
-  target?: string
-): { ok: true; text: string; hidden: string } | { ok: false; why: string } {
+  target?: string,
+  /** How the person may call that agent ("#593 WD-231"): naming it makes their message about it. */
+  targetRef = ''
+): { ok: true; text: string; hidden: string; leftOut?: string } | { ok: false; why: string } {
   const compared = (() => {
     try {
       return personMessagesOf(mainChatId)
@@ -4590,21 +5663,27 @@ export function guardDelegation(
   // (2026-12-10: briefs Main wrote had softened, reordered or widened what the person said). A
   // release carries how its success is read, and the person's saved decisions on the topic ride
   // along, so the agent re-reads them instead of acting on its own reading.
+  // Words that are not about this send never come as an order: with an unrelated question on top the
+  // agent left its work for it (sortPersonWords).
   let out = text
+  let leftOut = ''
   try {
-    const pending = pendingPersonMessages(mainChatId).map((m) => m.text)
-    out = withPersonWords(text, pending)
-    const words = pending.join('\n')
-    if (isReleaseWork(`${text}\n${words}`)) hidden.push(ACCEPTANCE_BRIEF)
+    const pending = pendingPersonMessages(mainChatId)
+    const to = target ? { agent: targetRef } : {}
+    out = withPersonWords(text, pending, to)
+    leftOut = leftOutNote(pending, text, to)
+    // The brief and the words about this send; a release named for another agent is not this one's.
+    const topic = [text, ...pickPersonWords(pending, text, to)].join('\n')
+    if (isReleaseWork(topic)) hidden.push(ACCEPTANCE_BRIEF)
     const ws = conductorOfMain(getDb(), mainChatId)?.workspaceId
     if (ws) {
-      const d = decisionsOnTopic(recall(getDb(), ws, { limit: 500 }), `${text}\n${words}`)
+      const d = decisionsOnTopic(recall(getDb(), ws, { limit: 500 }), topic)
       if (d) hidden.push(d)
     }
   } catch {
     // no store (a unit test, quitting): the brief goes as it is
   }
-  return { ok: true, text: out, hidden: hidden.join('\n\n') }
+  return { ok: true, text: out, hidden: hidden.join('\n\n'), ...(leftOut ? { leftOut } : {}) }
 }
 
 /** kv: this agent was given the verification brief (hidden, so its transcript does not say). */
@@ -4645,11 +5724,12 @@ export function workerProtocol(): string {
     "You are an agent of this project's Conductor. The Conductor sends you work and the person answers your questions from its list or their phone. These rules hold for every message, whoever sends it:",
     TODOS_TOOL_RULE,
     STATUS_TOOL_RULE,
-    STATUS_LINE_RULE,
     DO_IT_YOURSELF_RULE,
+    SELF_VERIFY_RULE,
     ASK_RULE,
-    PROGRESS_BRIEF,
-    LIGHT_CHECKS_BRIEF
+    LIGHT_CHECKS_BRIEF,
+    JUDGED_TESTS_RULE,
+    FINISH_CHECK_RULE
   ].join('\n\n')
 }
 
@@ -4695,6 +5775,26 @@ export function attachmentLines(workspaceId: string): string[] {
  * session list as it is now, the project's git state and open to-dos, and the index of what it
  * has saved. So Main never works from a stale picture, and its own memory survives compaction.
  */
+/** Later messages to an agent that are not its brief (oldest first), kept for stale-title checks. */
+function followUpsOf(chatId: string): string[] {
+  try {
+    const v = JSON.parse(kvGet(`${TASK_FOLLOWUPS_KEY}${chatId}`) ?? '[]') as unknown
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+/** Keep a message the agent was sent after its brief, when it carries a job (the last 5, cut short). */
+function rememberFollowUp(chatId: string, text: string): void {
+  const t = (text ?? '').trim()
+  if (!t || jobFollowUps([t]).length === 0) return
+  const brief = briefOf(chatId)
+  if (!brief || brief.trim() === t) return
+  const list = [...followUpsOf(chatId), t.slice(0, 1200)].slice(-5)
+  kvSet(`${TASK_FOLLOWUPS_KEY}${chatId}`, JSON.stringify(list))
+}
+
 /** Open agents whose title no longer fits their work (shared/stale-title.ts), for Main's state block. */
 function staleTitlesOf(sessions: ConductorSession[]): string[] | undefined {
   try {
@@ -4704,7 +5804,11 @@ function staleTitlesOf(sessions: ConductorSession[]): string[] | undefined {
         title: s.title,
         open: s.status !== 'closed',
         byPerson: kvGet(`${TITLE_BY_KEY}${s.chatId}`) === 'person',
-        recent: [s.summary, s.latest ?? '', s.preview ?? '']
+        byConductor: ['conductor', 'auto', 'agent'].includes(kvGet(`${TITLE_BY_KEY}${s.chatId}`) ?? ''),
+        // The task, never what it is doing now (that is the line under the title).
+        task: briefOf(s.chatId),
+        followUps: followUpsOf(s.chatId),
+        ackedTask: kvGet(`${TITLE_ACK_KEY}${s.chatId}`)
       }))
     )
     return lines.length ? lines : undefined
@@ -4822,8 +5926,18 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
   } catch {
     // groups are a help, never a blocker
   }
+  let otherConductors: string[] = []
+  try {
+    otherConductors = allProjects()
+      .filter((p) => p.id !== info.workspaceId && getConductor(getDb(), p.id))
+      .map((p) => p.name)
+      .slice(0, 30)
+  } catch {
+    // a help, never a blocker
+  }
   const { text, sent } = buildStateBlock({
     manifest,
+    otherConductors,
     groups: groupLines,
     load,
     git,
@@ -4863,6 +5977,8 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
   }
   const esc = escalationIn(message)
   if (esc) extra.push(ESCALATION_NOTE(esc))
+  const quick = quickNoteFor(info.workspaceId, message)
+  if (quick) extra.push(quick)
   const rel = releaseOrderIn(message)
   if (rel) extra.push(releaseOrderNote(rel))
   if (mainOrderOpen(message, personLines.get(chatId) ?? [], Date.now())) extra.push(MAIN_ORDER_NOTE)
@@ -4990,7 +6106,19 @@ export async function manifestForFresh(info: ConductorInfo): Promise<string> {
 }
 
 /** A readable digest of the end of a worker's conversation. */
-function digest(chatId: string, turns: number): string {
+/** Its agents, one line each, for a quick reply (shared/quick-reply.ts). */
+export function agentsNow(mainChatId: string): string {
+  const c = conductorOfMain(getDb(), mainChatId)
+  if (!c) return ''
+  const rows = listSessions(getDb(), c.workspaceId)
+  if (!rows.length) return 'It has no agents.'
+  return `Its agents: ${rows
+    .slice(0, 25)
+    .map((r) => `#${r.ticket ?? '?'} ${r.title.slice(0, 50)} (${r.saved ? r.saved.state : 'no state yet'})`)
+    .join('; ')}`
+}
+
+export function digest(chatId: string, turns: number): string {
   const tail = tailChatEvents(chatId, Math.max(20, turns * 12))
   // Its ask blocks carry the hidden reference Main copies into a relay (shared/ask-link.ts).
   let ticket: number | null = null
@@ -5049,6 +6177,7 @@ export function registerWorkerTools(server: McpServer, ctx: { chatId: string | n
   } catch {
     return
   }
+  registerCheckReview(server, ctx.chatId)
   server.registerTool(
     AGENT_TODOS_TOOL,
     {
@@ -5079,7 +6208,7 @@ export function registerWorkerTools(server: McpServer, ctx: { chatId: string | n
     AGENT_STATUS_TOOL,
     {
       description:
-        "Say where your work stands, once, as the last step of every turn (after your report). Superagent reads your state from this call, not from your narration: done = nothing left at all (checked, on main, nothing running, nothing waits on the person); needs_you = you need a decision, a go or an answer (give the ask); ready_to_check = your side is finished but the person should look or try something; waiting_on = something outside you (CI, a build slot, a deploy, a review, someone's reply); working = your turn ends while your own work still runs. Put the same ask block in your final message so the person sees it in your chat. When a question you asked stops mattering, call again with withdraw_ask: true.",
+        "Say where your work stands, once, as the last step of every turn (after your report). Superagent reads your state from this call, not from your narration: done = nothing left at all (checked, on main, nothing running, nothing waits on the person); needs_you = you need a decision, a go or an answer (give the ask); ready_to_check = finished and checked by you, and what is left only a person can do (name it); waiting_on = something outside you (CI, a build slot, a deploy, a review, someone's reply); working = your turn ends while your own work still runs. Put the same ask block in your final message so the person sees it in your chat. When a question you asked stops mattering, call again with withdraw_ask: true.",
       inputSchema: {
         state: z.enum(STATUS_STATES as [string, ...string[]]).describe('Where the work stands now'),
         summary: z.string().min(1).max(300).describe('One line for the person: what is done, or what is left'),
@@ -5142,7 +6271,28 @@ export function registerWorkerTools(server: McpServer, ctx: { chatId: string | n
   )
 }
 
-export function registerConductorTools(server: McpServer, ctx: { chatId: string | null }): void {
+/** An agent's own way to write down what it checked. */
+function registerCheckReview(server: McpServer, chatId: string): void {
+  server.registerTool(
+    'agent_check_review',
+    { description: CHECK_REVIEW_WORDS, inputSchema: CHECK_REVIEW_FIELDS },
+    async (i) => {
+      const ws = conductorOfWorker(getDb(), chatId)?.workspaceId
+      const me = ws ? listSessions(getDb(), ws, { includeClosed: true }).find((x) => x.chatId === chatId) : undefined
+      return ws && me ? checkReview(ws, i, me) : said('This chat is not an agent of a project with a Conductor.', true)
+    }
+  )
+}
+
+export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | null }): void {
+  // Every handler by name: conductor_update_session goes through them, so a guard is written once.
+  const ops = new Map<string, Op>()
+  const server = {
+    registerTool: ((name: string, def: never, run: never) => {
+      ops.set(name, run)
+      return mcp.registerTool(name, def, run)
+    }) as McpServer['registerTool']
+  } as McpServer
   if (!ctx.chatId) return
   const info = conductorOfMain(getDb(), ctx.chatId)
   if (!info) return
@@ -5215,8 +6365,9 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
     sendNow: boolean | undefined,
     redirect = ''
   ): Promise<Result> => {
-    const guarded = guardDelegation(now().chatId, rawText, s.chatId)
+    const guarded = guardDelegation(now().chatId, rawText, s.chatId, `#${s.ticket ?? ''} ${nameOf(s) ?? ''}`)
     if (!guarded.ok) return said(guarded.why, true)
+    const leftOut = guarded.leftOut ?? ''
     const text = guarded.text
     queueHidden(s.chatId, guarded.hidden)
     // The ceiling and the Mac's room count sends too: a message that would start an idle agent
@@ -5239,7 +6390,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         const label = s.ticket != null ? ticketLabel(s.ticket) : s.title
         return said(
           `Queued: ${room.why}. Your message to ${label} is held and goes by itself when that clears. ${redirect ? `${redirect} ` : ''}` +
-            'Tell the person in one short line only if they are waiting on it; pass now: true only if they want it sent anyway.',
+            `Tell the person in one short line only if they are waiting on it; pass now: true only if they want it sent anyway.${leftOut}`,
           false,
           s.chatId
         )
@@ -5257,7 +6408,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
     const sent = await deliverRouted(s.chatId, text, images)
     if (sent.ok) cue(ws, s.chatId, 'send')
     return sent.ok
-      ? said(`Sent to ${(nameOf(s) || s.title)}${picturesNote(sent)}.${redirect ? ` ${redirect}` : ''}`, false, s.chatId)
+      ? said(`Sent to ${(nameOf(s) || s.title)}${picturesNote(sent)}.${redirect ? ` ${redirect}` : ''}${leftOut}`, false, s.chatId)
       : said(`Not sent: ${sent.error}`, true, s.chatId)
   }
 
@@ -5371,11 +6522,24 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           .enum(ROLES)
           .optional()
           .describe(`The kind of agent this job needs, picked by you without asking: ${ROLE_HELP}. Different jobs run as their own agent in parallel.`),
+        difficulty: z
+          .enum(DIFFICULTIES)
+          .optional()
+          .describe(
+            "How hard the job is; picks the agent's model when the person has Model on Auto (ignored otherwise). easy: a text change, a rename, a look-up. normal: ordinary building or checking with a clear goal. hard: debugging with an unknown cause, architecture, security, payments, data migrations, a release, reviewing risky code. When unsure, the harder one."
+          ),
+        judged_tests: z
+          .array(z.string().max(400))
+          .max(40)
+          .optional()
+          .describe(
+            'Test files (or folders ending in "/") the agent is judged by: acceptance tests, or tests a reviewer or you named. Paths relative to the project. From now on the agent may not change them: Superagent refuses edits to them and sends it back at its finish if they changed. Give them whenever you send work checked against given tests.'
+          ),
         keep_going_until_done: z
           .boolean()
           .optional()
           .describe(
-            'Switch on "Keep going until done" for the new agent: Superagent sends it on whenever its turn ends without DONE (a stall, a cut turn, a limit, a quiet "want me to continue?", a restart), up to 50 continues or 12 h. It still stops for an ask, a permission and a release / deploy / merge / mail / ticket go. Use it for long work the person wants carried through, or when they said "keep it going".'
+            'Switch on "Until done" for the new agent: Superagent sends it on whenever its turn ends without DONE (a stall, a cut turn, a limit, a quiet "want me to continue?", a restart), up to 50 continues or 12 h. It stops for an ask and a permission, and holds back when the words look like a release / deploy / merge / mail / ticket go, but can miss one: it is never a go. Use it for long work the person wants carried through, or when they said "keep it going".'
           ),
         newTopic: z
           .string()
@@ -5386,7 +6550,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           )
       }
     },
-    async ({ task: rawTask0, title, now: startNow, icon, images, newTopic, role, keep_going_until_done }) => {
+    async ({ task: rawTask0, title, now: startNow, icon, images, newTopic, role, difficulty, keep_going_until_done, judged_tests }) => {
       const c = now()
       const rawTask = withRole(role, rawTask0)
       const guarded = guardDelegation(c.chatId, rawTask)
@@ -5398,7 +6562,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       // A held agent is started in place: a spawn that only asks to start it ("Start the held brief
       // for #166 now"), or repeats its title or brief, promotes it instead of making a twin.
       const held = matchHeld(
-        { task: rawTask, title: cleanTitle((title ?? '').trim(), project.name) },
+        { task: rawTask, title: cleanTitle((title ?? '').trim(), project.name), newTopic },
         heldAgentsOf(c.workspaceId)
       )
       if (held?.kind === 'not-held')
@@ -5414,7 +6578,8 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       // send there, a weaker one is refused with the candidates for Main to decide.
       const routed = await routeFirst({ chatId: c.chatId, workspaceId: c.workspaceId, rawTask, title: title ?? '', images, startNow, newTopic })
       if (routed.result) return routed.result
-      const piledLine = routed.note
+      // Said once in the answer: the agent it piled on, and the person's messages this one did not get.
+      const spawnNotes = routed.note + (guarded.leftOut ?? '')
       const chatId = createChat(c.workspaceId)
       markPendingBranch(chatId)
       // A research / review agent that only reads starts in the project's checkout and gets its
@@ -5428,8 +6593,12 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       }
       setChatTitle(chatId, spawnTitle(title, task, project.name))
       retitler().markBy(chatId, 'conductor')
+      const job = { role, title: getChat(chatId)?.title ?? title ?? '', brief: rawTask0 }
+      if (!pickAutoModel(chatId, c.chatId, { ...job, difficulty })) pickSpawnModel(chatId, job)
       const ticket = connectChat(getDb(), c.workspaceId, chatId)
+      if (role === 'reviewer') kvSet(REVIEW_ROLE_KEY + chatId, '1')
       if (keep_going_until_done) setKeepUntilDone(getDb(), chatId, true)
+      if (judged_tests?.length) nameJudged(chatId, judged_tests)
       queueHidden(chatId, guarded.hidden)
       // What the person will see it as: its ticket key from the title or the brief, else #N.
       const spawnName = agentName({ title: getChat(chatId)?.title ?? '', ticket, key: agentKey(getChat(chatId)?.title ?? '', task) })
@@ -5473,7 +6642,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
               : queuedReceipt(label, sample, ahead)) +
               ' ' +
               startHeldHint(ticket != null ? `ticket ${ticket}` : `chatId "${chatId}"`) +
-              piledLine,
+              spawnNotes,
             false,
             chatId
           )
@@ -5490,7 +6659,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           chatId
         )
       return said(
-        `Started ${spawnName || 'a session'} (id ${chatId})${picturesNote(sent)}. Its agent is on it.${piledLine}`,
+        `Started ${spawnName || 'a session'} (id ${chatId})${picturesNote(sent)}. Its agent is on it.${role === 'reviewer' ? FULL_REVIEW_HINT : ''}${spawnNotes}`,
         false,
         chatId
       )
@@ -5548,16 +6717,23 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
     }
   )
 
+  // This Conductor's "Answers: Off / Obvious" (the pill beside Routing; off by default): off, the tool
+  // offers only relay, and self mode is refused below even if a later switch-off left it in the schema.
+  const selfOn = selfAnswerOn(ws)
   server.registerTool(
     'conductor_answer_ask',
     {
       description:
-        "Answer an agent's OPEN ask block exactly as if the person had clicked that option on its card: the same message goes to the agent, the card is marked answered, and the question closes everywhere (desktop, phone, the asks list). Never for a permission prompt (only the person answers those). Two modes. " +
-        'mode "relay": the person answered in words in THIS turn ("yes", "the second one", "I\'ll go with the compact one"). Pass `quote`: their words, verbatim, as they wrote them. Refused without a quote the person really wrote in this turn, when the quote does not clearly pick exactly one option, when the ask is already answered or gone, and after any notice, heartbeat or watch turn. When it refuses, ask the person again with an ```ask block; never guess. After it succeeds say in one line which option was sent. ' +
-        'mode "self": only when a saved decision of the person settles a low-risk, reversible question (their rule, a saved decision, something they wrote, or their earlier answer to the very same question) and that decision NAMES the option. Pass `basis` (rule id, memory key, a verbatim person message, "earlier_answer", or kind "obvious" with the option you recommend and a one-line reason: for an ask whose answer is plain and low-risk, such as leave it / do nothing / carry on, or a cosmetic or reversible choice; only the picked option and the hard-floor classes of the question are checked). It is refused for releases, deploys, merges, deletes, mail, tickets, payments, logins, system or network settings and permissions, for any ask with such an option, when the person is looking at the agent, wrote about it, or has switched self-answering off in Settings. Never a coin flip.',
+        "Answer an agent's OPEN ask block exactly as if the person had clicked that option on its card: the same message goes to the agent, the card is marked answered, and the question closes everywhere (desktop, phone, the asks list). Never for a permission prompt (only the person answers those). " +
+        (selfOn ? 'Two modes. ' : '') +
+        'mode "relay": the person answered in words in THIS turn ("yes", "the second one", "I\'ll go with the compact one"). Pass `quote`: their words, verbatim, as they wrote them. Refused without a quote the person really wrote in this turn, when the quote does not clearly pick exactly one option, when the ask is already answered or gone, and after any notice, heartbeat or watch turn. When it refuses, ask the person again with an ```ask block; never guess. After it succeeds say in one line which option was sent.' +
+        (selfOn
+          ? ' mode "self": only when a saved decision of the person settles a low-risk, reversible question (their rule, a saved decision, something they wrote, or their earlier answer to the very same question) and that decision NAMES the option. Pass `basis` (rule id, memory key, a verbatim person message, "earlier_answer", or kind "obvious" with the option you recommend and a one-line reason: for an ask whose answer is plain and low-risk, such as leave it / do nothing / carry on, or a cosmetic or reversible choice; only the picked option and the hard-floor classes of the question are checked). It is refused for releases, deploys, merges, deletes, mail, tickets, payments, logins, system or network settings and permissions, for any ask with such an option, when the person is looking at the agent, wrote about it, or has switched self-answering off in Settings. Never a coin flip.'
+          : ' It sends only the person\'s own answer: every other open question stays theirs to answer on the card.'),
       inputSchema: {
         ...sessionRef,
-        mode: z.enum(['relay', 'self']),
+        // Off: the schema offers relay alone (the handler is typed for both, and refuses self).
+        mode: (selfOn ? z.enum(['relay', 'self']) : z.enum(['relay'])) as unknown as z.ZodEnum<{ relay: 'relay'; self: 'self' }>,
         ask: z
           .string()
           .max(40)
@@ -5590,6 +6766,8 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       }
     },
     async ({ ticket, key, chatId, mode, ask, quote, free_text, basis }) => {
+      // Off (the default): refused before any agent or decision is looked at.
+      if (mode === 'self' && !selfAnswerOn(ws)) return said(`Not answered: ${SELF_OFF}`, true)
       const s = find({ ticket, key, chatId })
       if (!s) return notFound()
       const agent = { chatId: s.chatId, ticket: s.ticket, name: nameOf(s) || s.title }
@@ -5633,19 +6811,100 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           .boolean()
           .optional()
           .describe('Send even though the Mac is busy or the most agents are working (only when the person wants it now)'),
+        judged_tests: z
+          .array(z.string().max(400))
+          .max(40)
+          .optional()
+          .describe(
+            'Test files (or folders ending in "/") the agent is judged by: acceptance tests, or tests a reviewer or you named. Paths relative to the project. From now on the agent may not change them: Superagent refuses edits to them and sends it back at its finish if they changed. Give them whenever you send work checked against given tests.'
+          ),
         keep_going_until_done: z
           .boolean()
           .optional()
           .describe(
-            'true: switch on "Keep going until done" for this agent (it is sent on whenever its turn ends without DONE, up to 50 continues or 12 h; it still stops for asks, permissions and release / deploy / merge / mail / ticket goes). false: switch it off. Leave out to keep it as it is.'
+            'true: switch on "Until done" for this agent (it is sent on whenever its turn ends without DONE, up to 50 continues or 12 h; it stops for an ask and a permission, and holds back when the words look like a release / deploy / merge / mail / ticket go, but can miss one: it is never a go). false: switch it off. Leave out to keep it as it is.'
           )
       }
     },
-    async ({ ticket, key, chatId, text: rawText, now: sendNow, images, keep_going_until_done }) => {
+    async ({ ticket, key, chatId, text: rawText, now: sendNow, images, keep_going_until_done, judged_tests }) => {
       const s = find({ ticket, key, chatId })
       if (!s) return notFound()
       if (keep_going_until_done !== undefined) setKeepGoingUntilDone(s.chatId, keep_going_until_done)
+      // A check agent started on Sonnet that is now asked for a change goes back to the usual model.
+      liftCheckModelFor(s.chatId, rawText)
+      if (judged_tests?.length) nameJudged(s.chatId, judged_tests)
       return sendRouted(s, rawText, images, sendNow)
+    }
+  )
+
+  server.registerTool(
+    'conductor_hand_to_project',
+    {
+      description:
+        "Hand the person's message to ANOTHER project's Conductor, when what they wrote is about that project (its site, its app, its code) and not this one. It lands in that project's Main chat as the person's own words, marked as handed over from this Conductor, with their pictures attached, and that Conductor takes it from there. Returns at once; no card is shown to the person. Then tell the person in one line, e.g. \"Sent to opencrew's Conductor.\", and do nothing more with it here. Only for the person's own recent message: pass their words as they wrote them (you may add one short line of context you found); never your own task.",
+      inputSchema: {
+        project: z.string().min(1).max(200).describe('The other project, as named (part of a name is enough)'),
+        text: z.string().min(1).max(8000).describe("The person's message, in their words"),
+        images: z
+          .array(z.string().max(1000))
+          .max(6)
+          .optional()
+          .describe(
+            "Absolute paths of the person's pictures from their message (the paths in its [The user attached …] note). They arrive as real pictures; do not also write the paths in the text."
+          )
+      }
+    },
+    async ({ project, text, images }) => {
+      const projects = allProjects()
+      const { match, candidates } = findProject(projects, project)
+      if (!match)
+        return said(
+          candidates.length
+            ? `More than one project fits "${project}": ${candidates.map((p) => p.name).join(', ')}. Ask the person which (one ask block).`
+            : `No project is called "${project}". The projects are: ${projects.map((p) => p.name).join(', ') || 'none'}.`,
+          true
+        )
+      if (match.id === ws) return said('That is this project: work on it here.', true)
+      const target = getConductor(getDb(), match.id)
+      if (!target)
+        return said(
+          `${match.name} has no Conductor, so there is nobody there to hand it to. Tell the person in one line, and offer to start a chat in ${match.name} with app_new_chat.`,
+          true
+        )
+      const gate = handoverAllowed(personMessages(ctx.chatId!))
+      if (!gate.ok) return said(gate.why, true)
+      const asked = images ?? []
+      // Only the person's own pictures (the paste / phone upload folder) travel without a card.
+      const theirs = asked.filter((p) => isPastedImagePath(p.trim()))
+      const refused = asked.filter((p) => !isPastedImagePath(p.trim()))
+      const load = await loadRouted(text, theirs)
+      const fromName = getWorkspace(ws)?.name ?? 'other'
+      const body = handoverText(fromName, load.text)
+      const { askFromDot, sendFromCard } = await import('./companion/rpc')
+      const sending = load.images.length
+        ? sendFromCard(target.chatId, body, load.images)
+        : askFromDot(target.chatId, body)
+      // Starting a sleeping Main can take a while; the person hears back at once either way.
+      const r = await Promise.race([
+        sending,
+        new Promise<'slow'>((res) => setTimeout(() => res('slow'), 15_000).unref?.())
+      ])
+      if (r !== 'slow' && !r.ok) return said(`Not handed over: ${r.error}`, true)
+      void import('./agent-log')
+        .then(({ agentLog }) =>
+          agentLog('handover', ctx.chatId!.slice(0, 8), `to=${match.name} images=${load.images.length}`)
+        )
+        .catch(() => undefined)
+      broadcastToWindows('conductor:changed', { workspaceId: match.id })
+      const pics = load.images.length
+        ? ` with ${load.images.length === 1 ? 'the picture' : `${load.images.length} pictures`}`
+        : ''
+      const notAttached = [...load.missing, ...refused]
+      return said(
+        `Handed to ${match.name}'s Conductor${pics}${r === 'slow' ? ' (it is starting up)' : ''}.` +
+          (notAttached.length ? ` Not attached: ${notAttached.join(', ')}.` : '') +
+          ` Tell the person in one line: "Sent to ${match.name}'s Conductor." Do not work on it here.`
+      )
     }
   )
 
@@ -5692,6 +6951,40 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       if (!cwd || !existsSync(cwd)) return said('That repository folder does not exist.', true)
       if (kind === 'on_main') return said(ref ? await onMain(cwd, ref) : 'Give the commit or branch in `ref`.', !ref)
       return said(await releaseState(cwd))
+    }
+  )
+
+  server.registerTool(
+    'conductor_check_result',
+    {
+      description:
+        "Record what YOU found when you checked an agent's work (every Ready to check agent is yours to check, never the person's). passed true: say in `checked` what you looked at (its screenshots, light and dark, the done check, git, the live URL, a reviewer's verdict); it becomes Done and closes once on main, or, with commits still off main or a real device / sign-in / payment left, its card shows that ONE thing for the person. passed false: say in `failed` exactly what is wrong; the agent is sent it to fix and verify itself. Call it after a reviewer's verdict too, not before.",
+      inputSchema: {
+        ...sessionRef,
+        passed: z.boolean(),
+        checked: z.string().min(3).max(600).describe('What you checked, with the evidence'),
+        failed: z.string().max(1200).optional().describe('passed false: exactly what failed, for the agent')
+      }
+    },
+    async ({ ticket, key, chatId, passed, checked, failed }) => {
+      const s = find({ ticket, key, chatId })
+      if (!s) return notFound()
+      if (!passed && !failed?.trim()) return said('Say in `failed` what is wrong, so the agent can fix it.', true)
+      if (activeNow(s.chatId)) return said(`${nameOf(s) || ''} "${s.title}" is working again: check its next report instead.`, true, s.chatId)
+      const out = recordCheckResult(s.chatId, { passed, checked, failed })
+      refresh()
+      if (!passed) {
+        const sent = await sendRouted(s, failedCheckText(failed!, checked), undefined, undefined)
+        const words = sent.content[0]?.text ?? ''
+        return said(`Check failed, sent back to ${(nameOf(s) || '')} "${s.title}": ${words}`, !!sent.isError)
+      }
+      return said(
+        out.state === 'done'
+          ? `Checked and Done: ${(nameOf(s) || '')} "${s.title}" (it closes by itself once it is on main).`
+          : `Checked: ${(nameOf(s) || '')} "${s.title}" now shows the person's one step: ${out.why}.`,
+        false,
+        s.chatId
+      )
     }
   )
 
@@ -5761,6 +7054,44 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
   )
 
   server.registerTool(
+    'conductor_quick_review',
+    {
+      description:
+        "Switch a RUNNING review agent to a quick review: its current command is stopped and it reports from reading the diff alone. Only when the person asked in their latest message for the review to go quicker (refused otherwise). Never for the check before landing (conductor_review), which always runs in full.",
+      inputSchema: { ...sessionRef }
+    },
+    async ({ ticket, key, chatId }) => {
+      const s = find({ ticket, key, chatId })
+      if (!s) return notFound()
+      const name = nameOf(s) || s.title
+      const last = personMessages(now().chatId).pop()
+      if (!last || Date.now() - last.ts > 30 * 60_000 || !asksQuickReview(last.text, true))
+        return said(
+          'Not switched: the person\'s latest message does not ask for a quicker review. If you think they meant it, ask them once with an ask block whose first option is "Quick review".',
+          true,
+          s.chatId
+        )
+      if (s.reviewOf)
+        return said(
+          `Not switched: ${name} is the full check before landing, and that one always runs in full. Tell the person so in one line; you may read the diff yourself meanwhile and tell them what you see.`,
+          true,
+          s.chatId
+        )
+      if (!canGoQuick(s)) return said(`Not switched: ${name} is not a review.`, true, s.chatId)
+      if (!activeNow(s.chatId))
+        return said(`Not switched: ${name} is not working now. Read its report (conductor_inspect_session).`, true, s.chatId)
+      if (Date.now() - (wentQuick.get(s.chatId) ?? 0) < 10 * 60_000) return said(`${name} is already finishing as a quick review. Nothing was stopped.`, false, s.chatId)
+      wentQuick.set(s.chatId, Date.now())
+      const { stopFromDot } = await import('./companion/rpc')
+      await stopFromDot(s.chatId)
+      const sent = await deliverRouted(s.chatId, QUICK_SWITCH_TEXT)
+      if (!sent.ok) return said(`${name} was stopped, but the message to finish quickly was not sent: ${sent.error}. Send it again with conductor_send_to_session.`, true, s.chatId)
+      cue(ws, s.chatId, 'send')
+      return said(`${name} now finishes as a quick review: its running command was stopped and it reports from reading. Tell the person in one line.`, false, s.chatId)
+    }
+  )
+
+  server.registerTool(
     'conductor_free_simulator',
     {
       description:
@@ -5801,14 +7132,14 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
     'conductor_close_session',
     {
       description:
-        "Close a session, ONLY when the person asked for it (\"close it\", \"clean up\") or you are closing one they already looked at. A finished (Done / Ready to check) agent whose work is on main (no commits off main) with nothing open (no question, nothing running) is closed by this call at once, no waiting for the person to open its report: mark it done and close it yourself, a real-device check stays a to-do for the person. With commits NOT on main it is refused until the person has seen the report or their recent message asks to close or clean up; then pass `person_quote` (their words, verbatim). If its branch has commits not in the project's main branch, nothing is closed until you pass `how`: 'merge' (land them, then close), 'keep' (close, leave the branch as it is), or 'discard' (throw its changes away: only when the person said so). Ask the person which first. Stops its agent if it is working. Superagent settles its folder first (saves unsaved work, keeps pictures, clears temporary files); if it cannot tell whether something there matters, the agent is NOT closed and you get one yes/no to put to the person. Pass `unsaved_ok: true` ONLY after the person picked \"Close it\" on that question.",
+        "Close a session, ONLY when the person asked for it (\"close it\", \"clean up\") or you are closing one they already looked at. A finished (Done / Ready to check) agent whose work is on main (no commits off main) with nothing open (no question, nothing running) is closed by this call at once, so never call it for one the person has not seen: Superagent closes a Done agent by itself once they have. With commits NOT on main it is refused until the person has seen the report or their recent message asks to close or clean up; then pass `person_quote` (their words, verbatim). If its branch has commits not in the project's main branch, nothing is closed until you pass `how`: 'merge' (land them, then close), 'keep' (close, leave the branch as it is), or 'discard' (throw its changes away: only when the person said so). Ask the person which first. Stops its agent if it is working. Superagent settles its folder first (saves unsaved work, keeps pictures, clears temporary files); if it cannot tell whether something there matters, the agent is NOT closed and you get one yes/no to put to the person. A finished REVIEWER closes by itself: the commits in its copy are its author's, so never ask the person about closing one and never put reviewers into a question; a refusal's `Next:` says what you do instead, and you do not repeat the call. Pass `unsaved_ok: true` ONLY after the person picked \"Close it\" or \"Close anyway\" on that question. Several agents to ask about: get ONE question from conductor_ask_close and post it word for word. Their \"Close anyway\" is the go for exactly the agents that question was built for, and it is never asked twice; never write a close question yourself: it does not count for an agent that holds work.",
       inputSchema: {
         ...sessionRef,
         how: z.enum(['merge', 'keep', 'discard']).optional(),
         unsaved_ok: z
           .boolean()
           .optional()
-          .describe('true only when the person answered "Close it" to the unsaved-work question just now'),
+          .describe('true only when the person answered "Close it" or "Close anyway" to the unsaved-work question just now'),
         person_quote: z
           .string()
           .optional()
@@ -5821,11 +7152,66 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       const s = find({ ticket, key, chatId })
       if (!s) return notFound()
       const chat = getChat(s.chatId)
-      const git = chat?.cwd ? await freshGit(chat.cwd) : {}
+      let git: Awaited<ReturnType<typeof freshGit>> = chat?.cwd ? await freshGit(chat.cwd) : {}
+      const mainId = getConductor(getDb(), ws)?.chatId
+      // Their "Close anyway" on a question that names this agent: it closes now, first time, and its
+      // folder and branch stay as they are. Whatever else was passed, nothing is merged or thrown away.
+      const picked = mainId ? closeTapped(mainId, s) : null
+      if (picked) {
+        how = 'keep'
+        const now = await holdsOf(s.chatId, true)
+        if (!wasTold(picked, s, now.holds)) {
+          // One question for everybody that tap named and that still holds something it did not say.
+          const rows = listSessions(getDb(), ws).filter((r) => r.ticket != null && picked.agents.has(r.ticket))
+          const open: SessionRow[] = []
+          for (const r of rows) if (!wasTold(picked, r, (await holdsOf(r.chatId)).holds)) open.push(r)
+          const q = await buildCloseAsk(mainId!, open, (r) => {
+            const told = picked.told.get(r.ticket!)
+            return !!told && orderedAfter(r.chatId, told.at)
+          })
+          if (q)
+            return said(
+              `Not closed: ${now.words.replace(/\.$/, '')}. The question they answered did not say so. Next: post exactly this ask block, word for word and only once (it covers ${q.tickets.map((t) => `#${t}`).join(', ')}); after "Close anyway" call this for each of them and it closes:\n${q.block}`,
+              true,
+              s.chatId
+            )
+          return said(`Not closed: ${now.words} ${KEPT_NEXT}`, true, s.chatId)
+        }
+      }
+      // A reviewer with its verdict in: the commits in its copy are its author's, so they never hold it
+      // open and `merge` has nothing of its own to land. What it really made itself is its own to settle:
+      // the person is never asked about it (2026-12-25, 12 reviewers put to the person in one question).
+      // A failed review whose problems are still there stays, unless the person asked for this one by number.
+      const findings = picked ? null : openFindings(s, listSessions(getDb(), ws, { includeClosed: true }))
+      const byNumber = !!mainId && namedInWords(mainId, s.ticket)
+      const points = picked || byNumber ? null : pointsOpenOn(s)
+      if (points && (findings || !reviewedGone(s, listSessions(getDb(), ws, { includeClosed: true }))))
+        return said(openPointsNext(nameOf(s) || s.title, checkLine(points) ?? ''), true, s.chatId)
+      if (findings && !byNumber)
+        return said(openFindingsNext(nameOf(s) || s.title, nameOf(findings) || findings.title), true, s.chatId)
+      // (Also while it works, for example on tidying the files it was just told about.)
+      const typedGo = unsaved_ok === true && !!mainId && askedToCloseInWords(mainId, s.ticket)
+      const verdictIn = statusOfRow(s).state === 'done' && !activeNow(s.chatId)
+      if (!picked && !typedGo && isReviewerRow(s)) {
+        const held = chat?.cwd && existsSync(chat.cwd) ? await heldWork(s.chatId) : null
+        // A merge the Conductor asked for lands what the reviewer itself committed, as before.
+        if (held && how !== 'merge') {
+          if (held.kind === 'unsaved') void tellFinishLine(s.chatId, { kind: 'unsaved', reason: held.reason })
+          const by = listSessions(getDb(), ws, { includeClosed: true }).find((x) => x.chatId === s.reviewOf)
+          return said(
+            `Not closed: ${held.words}. Next: ${reviewerHeldNext(held.kind, nameOf(s) || s.title, by ? nameOf(by) || by.title : undefined)}`,
+            true,
+            s.chatId
+          )
+        }
+        if (!held && verdictIn) {
+          git = { ...git, unmerged: 0 }
+          if (how === 'merge') how = 'keep'
+        }
+      }
       // A finished agent whose work is NOT on main and which the person has not seen is not closed by Main
       // (the #228 incident). 2026-12-13 ("conductor should be more proactive"): work on main with nothing open
       // closes without waiting for a look, and the person's ask (pattern or verbatim quote) lifts it for all.
-      const mainId = getConductor(getDb(), ws)?.chatId
       const finishedAt = lastWordsTs(s.chatId)
       const onMainClean = git.unmerged === 0 && !activeNow(s.chatId) && pendingAskOf(s.chatId) === undefined
       const seen = mayCloseNow(
@@ -5836,6 +7222,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
             ? agentSeenAt(s.chatId, mainId, { ticket: s.ticket, key: keyOf(s.chatId, s.title) }, finishedAt)
             : seenOf(s.chatId),
           personAskedClose:
+            !!picked ||
             onMainClean ||
             (!!mainId &&
               (personAskedCloseNow(mainId) || quotedByPerson(personMessages(mainId), person_quote, Date.now())))
@@ -5863,7 +7250,8 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         )
       // 2026-12-09: Main never closes an agent that still holds work of its own (edits, or commits not
       // on main) on its own say. `keep` and `discard` close it only after the person's own "Close it".
-      const personsGo = unsaved_ok === true && !!mainId && personAskedCloseNow(mainId)
+      const personsGo = !!picked || typedGo
+      if (!personsGo && heldFollowUp(s.chatId)) return said(`Not closed: ${HELD_MESSAGE_WAITS}`, true, s.chatId)
       if (how === 'discard' && !personsGo)
         return said(
           `Not closed: discard throws the work away, so it needs the person's own "Close it" first.`,
@@ -5873,9 +7261,10 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       if (how !== 'merge' && !personsGo && chat?.cwd && existsSync(chat.cwd)) {
         const held = await heldWork(s.chatId)
         if (held) {
-          const q = closeAnywayConfirm(label, held.kind, held.reason)
+          holdsLooked.delete(s.chatId)
+          const q = mainId ? await buildCloseAsk(mainId, [s]) : null
           return said(
-            `Not closed: ${held.words}. Ask the person exactly this, as an ask block, and only on "Close anyway" call this again with unsaved_ok: true:\n${JSON.stringify({ question: `${q.title} ${q.detail}`, multiple: false, options: [{ label: q.keep, hint: 'It stays open as Not finished' }, { label: q.close, hint: 'Its folder and branch stay for now' }] })}`,
+            `Not closed: ${held.words}. Next: ${q ? `ask the person exactly this, as an ask block, word for word (several agents: one question from conductor_ask_close), and only on "Close anyway" call this again:\n${q.block}` : KEPT_NEXT}`,
             true,
             s.chatId
           )
@@ -5888,9 +7277,12 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         const r = await whileMerging(ws, () =>
           mergeCopy(wsRow.path, chat.cwd!, s.title || 'Conductor session')
         )
-        if (!r.ok && r.reason !== 'nothing')
-          return said(`Could not merge it (${r.reason}). Nothing was closed.`, true)
         forgetGit(chat.cwd)
+        if (!r.ok && r.reason !== 'nothing')
+          return said(
+            `${mergeWords(r) ?? `Could not merge it (${r.reason}).`} Nothing was closed.`,
+            true
+          )
       }
       if (isGenerating(s.chatId)) {
         const { stopFromDot } = await import('./companion/rpc')
@@ -5914,17 +7306,23 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         )
       if (how === 'discard' || override) closeSession(getDb(), s.chatId)
       else {
-        const g = await closeIfSafe(s.chatId, () => closeSession(getDb(), s.chatId), { quietAsk: true })
+        const g = await closeIfSafe(s.chatId, () => closeSession(getDb(), s.chatId), {
+          quietAsk: true,
+          fresh: true
+        })
         if (g.verdict !== 'close') {
           if (g.verdict === 'ask') {
-            const why = (g.details.find((x) => x.startsWith('Why: '))?.slice(5) ?? 'unreadable') as AskWhy
+            const why = whyOf(g)
+            if (isReviewerRow(s)) return said(`Not closed: ${g.words} Next: ${reviewerStuckNext(label, why)}`, true, s.chatId)
+            const q = closeQuestion(label, why)
+            if (mainId) recordCloseAsk(mainId, { question: q.question, yes: q.options[1].label }, [{ ticket: s.ticket, kinds: [why] }])
             return said(
-              `Not closed: ${g.words} Ask the person exactly this, as an ask block, and only on "Close it" call this again with unsaved_ok: true:\n${JSON.stringify(closeQuestion(label, why))}`,
+              `Not closed: ${g.words} Next: ask the person exactly this, as an ask block, and only on "Close it" call this again with unsaved_ok: true:\n${JSON.stringify(q)}`,
               true,
               s.chatId
             )
           }
-          return said(`Not closed: ${g.words}`, true, s.chatId)
+          return said(`Not closed: ${g.words} ${KEPT_NEXT}`, true, s.chatId)
         }
       }
       void shutDownSimulatorsOf(s.chatId).catch(() => undefined)
@@ -5943,6 +7341,35 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       )
       refresh()
       return said(`Closed ${(nameOf(s) || s.title)}.`, false, s.chatId)
+    }
+  )
+
+  server.registerTool(
+    'conductor_ask_close',
+    {
+      description:
+        'Build ONE question for the person about closing several agents that hold unsaved or unmerged work (the ones conductor_close_session refused). It says what each one holds and whether it still works. Superagent writes down exactly which agents it is about and what the person was told, so "Close anyway" closes those and no others. Post the returned ask block word for word, and after the tap call conductor_close_session for each. Agents with nothing of their own and finished reviewers are left out: they need no question.',
+      inputSchema: { numbers: z.array(z.number().int()).min(1).max(40).describe('The agents, like [262, 263]') }
+    },
+    async ({ numbers }) => {
+      const mainId = getConductor(getDb(), ws)?.chatId
+      const rows = listSessions(getDb(), ws)
+      const asked: SessionRow[] = []
+      const out: string[] = []
+      for (const n of [...new Set(numbers)]) {
+        const r = rows.find((x) => x.ticket === n)
+        if (!r) out.push(`#${n} is not an open agent`)
+        else if (isReviewerRow(r)) out.push(`#${n} is a reviewer and closes by itself`)
+        else if ((await holdsOf(r.chatId, true)).holds.length) asked.push(r)
+        else
+          out.push(
+            `#${n} holds nothing of its own${activeNow(r.chatId) ? ' but is still working: wait for it' : ': close it with conductor_close_session'}`
+          )
+      }
+      const left = out.length ? `\nLeft out: ${out.join('; ')}.` : ''
+      const q = mainId && asked.length ? await buildCloseAsk(mainId, asked) : null
+      if (!q) return said(`No question needed.${left}`)
+      return said(`Post exactly this and wait for the tap:\n\`\`\`ask\n${q.block}\n\`\`\`${left}`)
     }
   )
 
@@ -5990,6 +7417,13 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         claims: z.string().max(4000).optional().describe('What the author says it did'),
         criteria: z.string().min(1).max(4000).describe('What must be true for a pass'),
         how: z.string().max(2000).optional().describe('Anything specific to check or exercise'),
+        rereview_of: z
+          .number()
+          .int()
+          .optional()
+          .describe(
+            'The number of the failed review whose points this one checks again after the fixes: its verdict then takes that one\'s place. 0 when this review looks at something else (security after UI)'
+          ),
         ui: z
           .boolean()
           .optional()
@@ -5998,12 +7432,21 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           )
       }
     },
-    async ({ ticket, key, chatId, target, asked, claims, criteria, how, ui }) => {
+    async ({ ticket, key, chatId, target, asked, claims, criteria, how, ui, rereview_of }) => {
       let author: string | undefined
       if (target !== 'main') {
         const s = find({ ticket, key, chatId })
         if (!s) return notFound()
         author = s.chatId
+        const failed = listSessions(getDb(), ws).filter(
+          (x) => x.reviewOf === author && x.ticket != null && reviewOutcome(x.saved?.why) === 'fail' && !authorCleared(x.chatId)
+        )
+        if (failed.length && rereview_of !== 0 && !failed.some((x) => x.ticket === rereview_of))
+          return said(
+            `Not started: ${failed.map((x) => `#${x.ticket}`).join(', ')} found problems in this work. Call this again with rereview_of: ${failed[failed.length - 1].ticket} when the new review checks those points again, or rereview_of: 0 when it looks at something else.`,
+            true,
+            author
+          )
       }
       const r = await startReview({
         workspaceId: ws,
@@ -6012,9 +7455,26 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         claims: claims ?? '',
         criteria,
         how,
-        ui
+        ui,
+        rereviewOf: rereview_of ?? 0
       })
       return said(r.text, !r.ok, author)
+    }
+  )
+
+  server.registerTool(
+    'conductor_check_review',
+    {
+      description: `${CHECK_REVIEW_WORDS} Give \`checked_by\` when an agent did the looking and you write down its result (its author and the maker of a fix are refused); leave it out only when you read the code yourself.`,
+      inputSchema: {
+        ...CHECK_REVIEW_FIELDS,
+        checked_by: z.number().int().optional().describe('The number of the agent that checked, when it was not you')
+      }
+    },
+    async ({ checked_by, ...i }) => {
+      const checker = checked_by == null ? null : find({ ticket: checked_by })
+      if (checker === undefined) return notFound()
+      return checkReview(ws, i, checker)
     }
   )
 
@@ -6335,9 +7795,14 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       const r = await whileMerging(ws, () =>
         mergeCopy(wsRow.path, chat.cwd!, s.title || 'Conductor session')
       )
-      if (!r.ok && r.reason !== 'nothing')
-        return said(`Could not merge ${label} (${r.reason}).`, true)
-      refresh()
+      if (r.ok || r.reason === 'nothing' || r.reason === 'late') refresh()
+      if (!r.ok && r.reason !== 'nothing') {
+        const words = mergeWords(r)
+        return said(
+          words ? `${label}: ${words}` : `Could not merge ${label} (${r.reason}).`,
+          true
+        )
+      }
       return said(`Merged ${label} into the main branch. The session stays open.`, false, s.chatId)
     }
   )
@@ -6444,7 +7909,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
     'conductor_rename_session',
     {
       description:
-        'Give a session a better title. Do it on your own, without asking, whenever its title no longer fits: the work grew or changed, or the title is vague, a raw first message, or redundant. 3 to 6 words, a noun phrase for the work, a tracker id first when known, no "Conductor" or project-name prefix (Superagent strips those). Say in one short line that you renamed it.',
+        'Give a session a better title. A title names the TASK the agent was given, never what it is doing right now (that is the line under the title). Do it on your own, without asking, whenever its title no longer names its task: a follow-up changed or grew the job, or the title is vague, a raw first message, or redundant. 3 to 6 words, a noun phrase for the work, a tracker id first when known, no "Conductor" or project-name prefix (Superagent strips those). Say in one short line that you renamed it.',
       inputSchema: { ...sessionRef, title: z.string().min(1).max(80) }
     },
     async ({ ticket, key, chatId, title }) => {
@@ -6453,6 +7918,8 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       const next = cleanTitle(title.trim(), getWorkspace(ws)?.name ?? '')
       setChatTitle(s.chatId, next)
       retitler().markBy(s.chatId, 'conductor')
+      // This title answers the task as it is now: no STALE TITLES flag until the task changes.
+      kvSet(`${TITLE_ACK_KEY}${s.chatId}`, taskKey(briefOf(s.chatId), followUpsOf(s.chatId)))
       recordSession(s.chatId)
       refresh()
       return said(
@@ -6474,7 +7941,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         all_limited: z.boolean().optional()
       }
     },
-    async ({ ticket, key, chatId, account, all_limited }) => {
+    async ({ ticket, key, chatId, account, all_limited }, from) => {
       const { moveChatToAccount, moveLimitedChats } = await import('./account-move')
       if (all_limited) {
         const ids = listSessions(getDb(), ws).map((r) => r.chatId)
@@ -6487,7 +7954,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       }
       const s = find({ ticket, key, chatId })
       if (!s) return notFound()
-      const r = await moveChatToAccount(s.chatId, account, { busy: isGenerating(s.chatId) })
+      const r = await moveChatToAccount(s.chatId, account, { busy: isGenerating(s.chatId), atWrite: gateOf(from) })
       refresh()
       if (!r.ok) return said(r.error ?? 'Could not move it.', true)
       const label = (nameOf(s) || s.title)
@@ -6504,6 +7971,87 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         false,
         s.chatId
       )
+    }
+  )
+
+  server.registerTool(
+    'conductor_set_model',
+    {
+      description:
+        "Switch agents to another model, exactly as the person picking it in the agent's header model picker: the same setting, the picker shows it, the agent restarts on the same conversation (now when idle; when its running turn ends otherwise, never cut off). Use it whenever the person asks to put an agent (or several, or all) on a model, and never answer that you have no way to. model is loose: \"fable\", \"opus\", \"sonnet 5.5\", \"haiku\", \"opus 4.8\", \"default\", \"auto\" (Superagent picks by how hard the task is; Claude only); for a model listed once per effort (Antigravity) add the effort (\"gemini neon high\"). A model the agent's CLI does not offer is refused with the list it does offer. Name agents with agents ([\"#142\", \"WD-299\"]) or the single-agent ticket/key/chatId, or all: true for every open agent. scope \"app_default\" sets the app's default model instead (what every chat that never picked one runs on, new agents included), as the window's own default; it changes no agent that already picked one.",
+      inputSchema: {
+        ...sessionRef,
+        model: z.string().min(1).max(80),
+        agents: z.array(z.string().max(40)).max(60).optional().describe('Agents by number or key: ["#142", "WD-299"]'),
+        all: z.boolean().optional().describe("Every open agent of this project (not Main)"),
+        scope: z.enum(['agents', 'app_default']).optional()
+      }
+    },
+    async ({ ticket, key, chatId, model, agents, all, scope }, from) => {
+      const atWrite = gateOf(from)
+      const { setAgentModel, resolveDefaultModel, modelSetLine } = await import('./model-set')
+      const modelsFor = async (p: 'claude' | 'codex' | 'antigravity') => {
+        if (p === 'claude') {
+          const { getClaudeModels } = await import('./claude/models')
+          const { CLAUDE_FALLBACK } = await import('./model-set')
+          const list = (await getClaudeModels().catch(() => null)) ?? CLAUDE_FALLBACK
+          return [...list, { id: AUTO_MODEL, label: 'Auto', hint: '' }]
+        }
+        if (p === 'antigravity') {
+          const { agyModels } = await import('./antigravity/exec')
+          const list = await agyModels().catch(() => [])
+          return list.length ? [{ id: '', label: 'Default', hint: '' }, ...list] : null
+        }
+        const { cachedCodexModels } = await import('./codex/model-cache')
+        const list = cachedCodexModels()
+        return list ? [{ id: '', label: 'Default', hint: '' }, ...list] : null
+      }
+      if (scope === 'app_default') {
+        const r = await resolveDefaultModel(model, modelsFor)
+        if (!r.ok) return said(r.error, true)
+        kvSet('cove.model', r.id)
+        broadcastToWindows('model:default-changed', r.id)
+        return said(
+          `The app's default model is ${r.label} now: every chat that never picked a model (new agents included) runs on it from its next start. Agents that picked one keep theirs.`
+        )
+      }
+      const targets: { chatId: string; name: string }[] = []
+      if (all) {
+        for (const r of listSessions(getDb(), ws)) {
+          const x = find({ chatId: r.chatId })
+          targets.push({ chatId: r.chatId, name: x ? nameOf(x) || x.title : r.chatId })
+        }
+        if (!targets.length) return said('This project has no open agents.', true)
+      } else if (agents?.length) {
+        for (const a of agents) {
+          const x = find({ key: a })
+          if (!x) return said(`No agent "${a}" in this project. conductor_list_sessions shows them.`, true)
+          targets.push({ chatId: x.chatId, name: nameOf(x) || x.title })
+        }
+      } else {
+        const x = find({ ticket, key, chatId })
+        if (!x) return notFound()
+        targets.push({ chatId: x.chatId, name: nameOf(x) || x.title })
+      }
+      const { applyModelChange } = await import('./agent')
+      const deps = {
+        providerOf: (id: string) => getChatProvider(id),
+        modelsFor,
+        getChatModel,
+        // The list of models may have taken a while: looked at again when it is written.
+        setChatModel: (id: string, m: string | null) => atWrite(() => setChatModel(id, m)),
+        busy: (id: string) => isGenerating(id),
+        apply: applyModelChange
+      }
+      const lines: string[] = []
+      let failed = 0
+      for (const t of targets) {
+        const r = await setAgentModel(t.chatId, model, deps)
+        if (!r.ok) failed++
+        lines.push(modelSetLine(t.name, r))
+      }
+      refresh()
+      return said(lines.join('\n'), failed === targets.length, targets.length === 1 ? targets[0].chatId : undefined)
     }
   )
 
@@ -6602,7 +8150,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
     'conductor_keep_going_until_done',
     {
       description:
-        'Switch "Keep going until done" on or off for an agent (the same switch as its menu and header). On: Superagent sends the agent on whenever its turn ends without DONE (a stall, a cut or failed turn, a usage limit after the account switch, a quiet "want me to continue?" or "next I will…", a lost process, an app restart) with a growing pause, up to 50 continues or 12 h, then says so on its card. It still stops for an ask block, a permission, a release / deploy / merge / mail / ticket go, DONE, READY TO CHECK, or the person turning it off or stopping the agent. Use it when the person says "keep it going", "run it until it is done", "do not stop". Do it without asking.',
+        'Switch "Until done" on or off for an agent (the same switch as its menu, header and settings). On: Superagent sends the agent on whenever its turn ends without DONE (a stall, a cut or failed turn, a usage limit after the account switch, a quiet "want me to continue?" or "next I will…", a lost process, an app restart) with a growing pause, up to 50 continues or 12 h, or until 3 in a row change nothing, then says so on its card. It stops for an ask block, NEEDS YOU, an open or denied permission, DONE, READY TO CHECK, or the person turning it off or stopping the agent. It also holds back when the words look like a question or a release / deploy / merge / mail / ticket go, but can miss one: it is never a go. Use it when the person says "keep it going", "run it until it is done", "do not stop". Do it without asking.',
       inputSchema: { ...sessionRef, on: z.boolean().describe('true to keep it going until done, false to switch it off') }
     },
     async ({ ticket, key, chatId, on }) => {
@@ -6668,13 +8216,32 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       const person_confirmed =
         !!confirmedClaim &&
         !!mainChat &&
-        confirmedDoneByPerson(personMessages(mainChat), person_quote, Date.now())
+        confirmedDoneByPerson(personMessages(mainChat), person_quote, Date.now()) &&
+        // "mark #276 done" says nothing about this one.
+        !saidOfAnother(personMessages(mainChat), person_quote, Date.now(), {
+          ticket: s.ticket,
+          key: keyOf(s.chatId, s.title),
+          title: s.title
+        }) &&
+        // Nor "mark #275 done. Actually leave it."
+        !tookBack(personMessages(mainChat), person_quote, Date.now())
       if (state === 'done' && confirmedClaim && !person_confirmed)
         return said(
-          `Not marked done: person_confirmed needs person_quote, the person's own words (last 30 min, verbatim) saying it is finished. A question or "when it is done" is not that. Its card stays as it is.`,
+          `Not marked done: person_confirmed needs person_quote, the person's own words (last 30 min, verbatim) saying this agent is finished. A question, "when it is done" or words about another agent are not that. Its card stays as it is.`,
           true,
           s.chatId
         )
+      // A review's outcome is saved as its state: a mark would write over it, or make one up.
+      if (reviewedLabel(s.saved?.why) && state === 'done' && s.saved?.state === 'done')
+        return said(`${nameOf(s) || s.title} is Done already, with its verdict on its card.`, false, s.chatId)
+      if (reviewedLabel(s.saved?.why))
+        return said(
+          `Not marked: ${nameOf(s) || s.title} is a review, and its verdict stays as it was given. Record what a check of its findings showed with conductor_check_review, or ask for a new review.`,
+          true,
+          s.chatId
+        )
+      if (reviewedLabel(why) || reviewedLabel(note))
+        return said("Not marked: that is how a review's own outcome reads. Say it in other words.", true, s.chatId)
       // Done is strict (rules v6): the agent's own report must say so, unless the person did.
       if (state === 'done' && !person_confirmed) {
         const v = honestVerdictOf(s.chatId, s.saved)
@@ -6696,6 +8263,58 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       return said(`Marked ${(nameOf(s) || '')} "${s.title}" ${state}.`, false, s.chatId)
     }
   )
+
+  registerSessionFields(server, {
+    db: getDb,
+    op: (name) => ops.get(name)!,
+    find,
+    target: (chatId) => {
+      const row = findSession(getDb(), ws, { chatId })
+      const card = row && sessionsOf(now(), true).find((x) => x.chatId === chatId)
+      return row && card ? { row, card } : null
+    },
+    active: workingNow,
+    personSaid: () => personMessages(ctx.chatId!),
+    nameOf: ({ row }) => `${nameOf(row) || ''} "${row.title}"`.trim(),
+    groups: () => groupsOf(ws),
+    lastEvent: (chatId) => Math.max(0, ...tailChatEvents(chatId, 1).map((e) => e.ts)),
+    model: (chatId) => getChatModel(chatId),
+    accountSets: (chatId) => accountSets(chatId),
+    account: (chatId) => {
+      const p = getChatProvider(chatId)
+      if (listAccounts(p).length < 2) return null
+      const a = accountForChat(p, chatId)
+      return { id: a.id, name: a.name, picked: pickedByHand(chatId) }
+    },
+    moveAccountBack: async (chatId, id, picked, gate) => {
+      const { moveChatToAccount } = await import('./account-move')
+      const r = await moveChatToAccount(chatId, id, { resend: false, auto: !picked, busy: isGenerating(chatId), atWrite: gate })
+      refresh()
+      return { ok: r.ok, text: r.error ?? '' }
+    },
+    kv: { get: (k) => kvGet(k), set: (k, v) => kvSet(k, v), del: (k) => kvDel(k) },
+    setTitle: (chatId, title) => setChatTitle(chatId, title),
+    pin: {
+      read: (chatId) => ({ on: !!getChat(chatId)?.pinned, at: getChat(chatId)?.pinnedAt ?? null }),
+      write: (chatId, on, at) => {
+        setChatPinned(chatId, on)
+        if (on && at) getDb().prepare('UPDATE chats SET pinnedAt = ? WHERE id = ?').run(at, chatId)
+      }
+    },
+    favorite: {
+      read: (chatId) => !!getChat(chatId)?.favorite,
+      write: async (chatId, on, gate) => {
+        const { toggleFavorite } = await import('./favorites-schedule')
+        gate(() => toggleFavorite(chatId, on))
+      },
+      whole: (chatId) => favoriteRow(getDb(), chatId),
+      restore: async (chatId, was, gate) => {
+        const { putFavoriteBack } = await import('./favorites-schedule')
+        gate(() => putFavoriteBack(chatId, was))
+      }
+    },
+    refresh
+  })
 }
 
 /** What goes in front of a Main chat's agent: its job and the sessions now. */
@@ -6717,7 +8336,7 @@ setConductorProbe((chatId) => {
     // reaches it through the state block (rulesDrift) until its next start picks it up here.
     const rules = rulesSectionFor(info.workspaceId)
     rulesAtStart.set(chatId, rules)
-    return `${rules}\n\n${conductorPrompt(info.routing)}`
+    return `${rules}\n\n${conductorPrompt(info.routing, { selfAnswer: selfAnswerOn(info.workspaceId) })}`
   } catch {
     return ''
   }
@@ -6808,6 +8427,7 @@ import {
   setRouting,
   type RemovedConductor
 } from './conductor-store'
+import { closeTaps, wordsLeaveOut, type CloseAskRecord, type ClosePick, type CloseRow, type CloseTaps } from '../shared/close-picks'
 import { agentRef, type ConductorRouting, type MainBehind } from '../shared/conductor'
 import {
   FORMER_MAINS_KEY,
@@ -6820,7 +8440,9 @@ import {
   ACCEPTANCE_BRIEF,
   decisionsOnTopic,
   isReleaseWork,
+  leftOutNote,
   overlapNote,
+  pickPersonWords,
   overlappingDecisions,
   withPersonWords
 } from '../shared/person-words'
@@ -6840,10 +8462,11 @@ import {
   releaseOrderIn,
   releaseOrderNote
 } from '../shared/act-now'
-import { staleTitleLines } from '../shared/stale-title'
+import { jobFollowUps, staleTitleLines, taskKey, TASK_FOLLOWUPS_KEY, TITLE_ACK_KEY } from '../shared/stale-title'
 import { TITLE_BY_KEY } from '../shared/agent-title'
 import { onMain, releaseState, urlState } from './conductor-checks'
 import { ROLES, ROLE_HELP, withRole } from '../shared/conductor-roles'
+import { asksQuickReview, FULL_REVIEW_HINT, QUICK_SWITCH_TEXT, quickReviewNote } from '../shared/quick-review'
 import { conciseNote, isAgentEvent, relayOnlyNote, settleFirstNote, STATUS_NOTE, finishGateNote, repeatNote, repeatedAsk, statusQuestionIn, type PersonLine } from '../shared/boss-gate'
 
 export interface ConductorState {
@@ -6868,6 +8491,8 @@ export interface ConductorState {
   cleanupAsks?: boolean
   /** The Auto-allow switch of this Conductor (shared/auto-allow.ts); older phones ignore it. */
   autoAllow?: { on: boolean; keep: boolean }
+  /** This Conductor's "Answers: Off / Obvious" (main/self-answer-setting.ts); older phones ignore it. */
+  selfAnswer?: boolean
 }
 
 function stateOf(workspaceId: string): ConductorState | null {
@@ -6880,6 +8505,7 @@ function stateOf(workspaceId: string): ConductorState | null {
     cleanupAsks: cleanupRuleProbe()?.asks || undefined,
     routing: info.routing,
     autoAllow: autoAllowState(workspaceId),
+    selfAnswer: selfAnswerOn(workspaceId),
     sessions: sessionsOf(info, true),
     unlinked: listUnlinked(getDb(), workspaceId),
     mainBehind: mainBehindOf(info),
@@ -7131,8 +8757,9 @@ export async function conductorMergeFor(
   if (!((await freshGit(chat.cwd)).unmerged ?? 0)) return { ok: false, error: 'nothing to merge' }
   const { mergeCopy } = await import('./chat-copy')
   const r = await mergeCopy(wsRow.path, chat.cwd, chat.title || 'Conductor session')
-  if (!r.ok && r.reason !== 'nothing') return { ok: false, error: String(r.reason) }
-  changed(workspaceId)
+  if (r.ok || r.reason === 'nothing' || r.reason === 'late') changed(workspaceId)
+  if (!r.ok && r.reason !== 'nothing')
+    return { ok: false, error: mergeWords(r) ?? String(r.reason) }
   return { ok: true }
 }
 
@@ -7144,6 +8771,16 @@ export function conductorMessagesFor(chatId: string): InspectMessage[] | null {
 /** The Conductor just spoke to an agent (or started one): the panel lets a pulse run along the wire. */
 const cue = (workspaceId: string, chatId: string, kind: 'send' | 'spawn'): void => {
   broadcastToWindows('conductor:cue', { workspaceId, chatId, kind })
+}
+
+/** The phone's Answers pill / Settings switch (`conductor.selfAnswer`, level 14): the same per-Conductor
+ *  value as the Mac's pill, so every window re-reads it. Null when the project has no Conductor. */
+export function setConductorSelfAnswer(workspaceId: string, on?: boolean): boolean | null {
+  if (!getConductor(getDb(), workspaceId)) return null
+  if (on === undefined) return selfAnswerOn(workspaceId)
+  const now = setSelfAnswer(workspaceId, on)
+  changed(workspaceId)
+  return now
 }
 
 /** Tell every window and phone that this Conductor's agents changed (companion actions). */
@@ -7474,7 +9111,7 @@ export function registerConductorIpc(): void {
     async (_e, ws: string, requestId: string, approve: unknown, trustRest?: unknown) => {
       // Only an approval that belongs to a session of this project's Conductor.
       const a = approvals.get(String(requestId))
-      if (!a || !conductorOfWorker(getDb(), a.chatId)) return false
+      if (!a || a.openOnly || !conductorOfWorker(getDb(), a.chatId)) return false
       const { resolveGate } = await import('./hooks')
       const ok = resolveGate(
         String(requestId),
@@ -7536,10 +9173,20 @@ export function registerConductorIpc(): void {
   ipcMain.handle('conductor:auto-allow-set', (_e, ws: unknown, on: unknown, keep: unknown) =>
     setAutoAllow(String(ws), on === true, typeof keep === 'boolean' ? keep : undefined)
   )
-  ipcMain.handle('conductor:self-answer-get', () => selfAnswerOn())
-  ipcMain.handle('conductor:self-answer-set', (_e, on: unknown) => {
-    kvSet(SELF_ANSWER_KEY, on === false ? '0' : '1')
-    return selfAnswerOn()
+  ipcMain.handle('conductor:lean-notes-get', () => kvGet(LEAN_NOTES_KEY) !== '0')
+  ipcMain.handle('conductor:lean-notes-set', (_e, on: unknown) => {
+    kvSet(LEAN_NOTES_KEY, on === false ? '0' : '1')
+    return kvGet(LEAN_NOTES_KEY) !== '0'
+  })
+  // Per Conductor: the composer's Answers pill and Settings' overview (main/self-answer-setting.ts).
+  ipcMain.handle('conductor:self-answer-get', (_e, ws: unknown) =>
+    selfAnswerOn(typeof ws === 'string' ? ws : null)
+  )
+  ipcMain.handle('conductor:self-answer-set', (_e, ws: unknown, on: unknown) => {
+    if (typeof ws !== 'string' || !ws) return false
+    const now = setSelfAnswer(ws, on === true)
+    changed(ws)
+    return now
   })
   ipcMain.handle('conductor:pull-main', (_e, ws: string) => conductorPullMain(String(ws)))
   ipcMain.handle('conductor:cancel-watch', (_e, ws: string, id: string) => {
@@ -7638,10 +9285,17 @@ export function registerConductorIpc(): void {
   // Conductor keeps this session going (on) or leaves it alone (off).
   ipcMain.handle('conductor:set-keepgoing', (_e, ws: string, chatId: string, on: unknown) => {
     const ok = setKeepOff(getDb(), String(chatId), on === false)
+    if (ok) kvSet(KEEP_BY_HAND + String(chatId), String(Date.now()))
     if (ok) changed(String(ws))
     return ok
   })
-  // "Keep going until done" on an agent's card, its menu or its header.
+  // "Until done" in the settings under any chat's message box.
+  ipcMain.handle('until-done:get', (_e, chatId: string) => untilDoneOf(String(chatId)))
+  ipcMain.handle('until-done:set', (_e, chatId: string, on: unknown, carriedOver?: unknown) => {
+    setKeepGoingUntilDone(String(chatId), on === true, carriedOver !== true)
+    return untilDoneOf(String(chatId))
+  })
+  // "Until done" on an agent's card, its menu or its header.
   ipcMain.handle('conductor:set-keep-until-done', (_e, _ws: string, chatId: string, on: unknown) => {
     if (!conductorOfWorker(getDb(), String(chatId))) return false
     return setKeepGoingUntilDone(String(chatId), on === true)

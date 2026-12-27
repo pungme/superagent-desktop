@@ -183,19 +183,23 @@ export function parseGroups(raw: string | null | undefined): AgentGroup[] {
   }
 }
 
-/** Where an agent sits in the list: Needs you, its custom group, or its state group. */
-export type ListSection = AgentState | `group:${string}`
+/** Where an agent sits in the list: Needs you, Queued, its custom group, or its state group. */
+export type ListSection = AgentState | 'queued' | `group:${string}`
 
 /**
  * The section an agent is listed under. Needs you always wins (never buried in a group); a closed
- * agent is Closed; otherwise its custom group, else its state (`state` is groupOf's answer).
+ * agent is Closed; an agent held until the Mac has room is Queued (2026-12-21, "the queue doesnt
+ * show up here?": it has never run, so its state is Stopped, folded away below Done); otherwise its
+ * custom group, else its state (`state` is groupOf's answer).
  */
 export function sectionOf(
   chatId: string,
   state: AgentState,
-  groupIdOf: (chatId: string) => string | undefined
+  groupIdOf: (chatId: string) => string | undefined,
+  queued = false
 ): ListSection {
   if (state === 'needs-you' || state === 'closed') return state
+  if (queued) return 'queued'
   const g = groupIdOf(chatId)
   return g ? `group:${g}` : state
 }
@@ -216,6 +220,9 @@ export const STATE_RANK: Record<AgentState, number> = {
   closed: 7
 }
 
+/** Queued (held until the Mac has room) sits right under Working: it is the next to run. */
+export const QUEUED_RANK = STATE_RANK.working + 0.5
+
 /** The states in list order. */
 export const STATE_ORDER = (Object.keys(STATE_RANK) as AgentState[]).sort(
   (a, b) => STATE_RANK[a] - STATE_RANK[b]
@@ -228,7 +235,7 @@ export const STATE_ORDER = (Object.keys(STATE_RANK) as AgentState[]).sort(
  */
 export function sectionRank(sec: ListSection, groupOrder: Map<string, number>): number {
   if (sec.startsWith('group:')) return 2 + (groupOrder.get(sec.slice(6)) ?? 0)
-  const r = STATE_RANK[sec as AgentState] ?? 3
+  const r = sec === 'queued' ? QUEUED_RANK : (STATE_RANK[sec as AgentState] ?? 3)
   // Needs you and Ready to check stay above the custom groups: both wait on the person.
   return r <= 1 ? r : r + groupOrder.size
 }

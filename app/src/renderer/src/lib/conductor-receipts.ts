@@ -7,7 +7,7 @@
  * ("[agent:<chat id>]", `agentMark` in shared/conductor.ts). Receipts are judged when the
  * transcript is rendered, so transcripts saved before this existed read right too.
  */
-import { routingTool, outcomeOfResult, isRedirectResult } from '../../../shared/routing-outcome'
+import { CUT_WHILE_RUNNING, STOPPED_EARLY, plainWhy, routingTool, outcomeOfResult, isRedirectResult } from '../../../shared/routing-outcome'
 import { isStubBrief } from '../../../shared/held-spawn'
 
 export type ReceiptOutcome = 'pending' | 'ok' | 'failed'
@@ -29,7 +29,7 @@ export interface ReceiptCall {
 /** A call that really started a new agent (a redirected spawn was a send). */
 const isNewAgent = (s: ReceiptCall): boolean => routingTool(s.name) === 'conductor_spawn_session' && !s.redirected
 
-export { routingTool, outcomeOfResult, isRedirectResult }
+export { STOPPED_EARLY, plainWhy, routingTool, outcomeOfResult, isRedirectResult }
 
 /** A call's outcome, with the rule for transcripts saved before outcomes were kept. */
 export function outcomeOf(c: ReceiptCall): ReceiptOutcome {
@@ -58,7 +58,8 @@ function sameTarget(tool: string, a: ReceiptCall, b: ReceiptCall): boolean {
  * - pending → nothing yet (the receipt appears once the result says it happened);
  * - failed → a quiet "Not started: why" line, hidden when the same thing then succeeded: a later
  *   success of the same tool on the same target, or the very next routing call, if it is the same
- *   tool and succeeded or is still running (a retry with a reworded brief and title).
+ *   tool and succeeded or is still running (a retry with a reworded brief and title). Also hidden when
+ *   it was cut while running: it went through as a rule, so "Not sent" would be wrong.
  */
 export function receiptVerdicts(calls: ReceiptCall[]): Map<string, ReceiptVerdict> {
   const routing = calls.flatMap((c) => {
@@ -71,10 +72,12 @@ export function receiptVerdicts(calls: ReceiptCall[]): Map<string, ReceiptVerdic
     if (outcome === 'pending') return void out.set(c.id, 'hide')
     const later = routing.slice(i + 1).filter((r) => r.outcome === 'ok' && r.tool === tool)
     const next = routing[i + 1]
+    // A refused change to a card stays said: the next one is about another field or on the person's word.
     const retried =
-      later.some((r) => sameTarget(tool, c, r.c)) ||
-      (!!next && next.tool === tool && next.outcome !== 'failed')
-    out.set(c.id, retried ? 'hide' : 'failed')
+      tool !== 'conductor_update_session' &&
+      (later.some((r) => sameTarget(tool, c, r.c)) ||
+        (!!next && next.tool === tool && next.outcome !== 'failed'))
+    out.set(c.id, retried || plainWhy(c.why) === CUT_WHILE_RUNNING ? 'hide' : 'failed')
   })
   return out
 }
@@ -175,4 +178,56 @@ export function collapseReceipts(
     })
   }
   return { verdicts: out, merges }
+}
+
+/** A refused close in plain words: the reason, without what was meant for the Conductor. */
+export function refusalReason(why: string | undefined): string {
+  return (why ?? '')
+    .replace(/^\s*(?:Not closed|Not finished):\s*/i, '')
+    .replace(/^Not finished:\s*/i, '')
+    .split(/\s*(?:Next: |Ask the person exactly )/)[0]
+    .replace(/[:.\s]+$/, '')
+}
+
+/** Refused closes of one turn, told in one line: which agents, and why each. */
+export interface RefusalFold {
+  names: string[]
+  /** Said when every refusal gave the same reason. */
+  why: string
+  /** One line per agent, for the tooltip. */
+  detail: string
+}
+
+/**
+ * Two or more closes refused in one turn (between two messages of the person) fold into the FIRST one's
+ * line; the others are hidden (2026-12-25: 14 "Not closed" blocks stacked in the chat). An agent tried
+ * again counts once, with its latest reason. One refusal alone keeps its own line.
+ */
+export function foldRefusals(
+  steps: ReceiptStep[],
+  verdicts: Map<string, ReceiptVerdict>
+): { verdicts: Map<string, ReceiptVerdict>; folds: Map<string, RefusalFold> } {
+  const out = new Map(verdicts)
+  const folds = new Map<string, RefusalFold>()
+  const turns = new Map<number, ReceiptStep[]>()
+  for (const s of steps)
+    if (routingTool(s.name) === 'conductor_close_session' && verdicts.get(s.id) === 'failed')
+      turns.set(s.turn ?? 0, [...(turns.get(s.turn ?? 0) ?? []), s])
+  for (const group of turns.values()) {
+    if (group.length < 2) continue
+    const by = new Map<string, string>()
+    for (const s of group)
+      by.set(
+        s.ref?.ticket != null ? `#${s.ref.ticket}` : s.ref?.title || 'an agent',
+        refusalReason(plainWhy(s.why))
+      )
+    const reasons = new Set(by.values())
+    group.slice(1).forEach((s) => out.set(s.id, 'hide'))
+    folds.set(group[0].id, {
+      names: [...by.keys()],
+      why: reasons.size === 1 ? [...reasons][0] : '',
+      detail: [...by].map(([n, w]) => (w ? `${n}: ${w}` : n)).join('\n')
+    })
+  }
+  return { verdicts: out, folds }
 }

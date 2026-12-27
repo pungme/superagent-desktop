@@ -95,13 +95,13 @@ test('real data: workspaces keep work and hobby apart', async () => {
     await expect(page.locator(SWITCH)).toHaveText(/Default/)
     await shoot(page, '1-default')
 
-    // New workspace "WePush" through the real menu: starts empty, becomes the one on screen.
+    // New workspace "E2E Space" through the real menu: starts empty, becomes the one on screen.
     await page.locator(SWITCH).click()
     await shoot(page, '2-menu')
     await page.getByText('+ New workspace…').click()
-    await page.getByPlaceholder('Name, e.g. WePush').fill('WePush')
+    await page.getByPlaceholder('Name, e.g. WePush').fill('E2E Space')
     await page.keyboard.press('Enter')
-    await expect(page.locator(SWITCH)).toHaveText(/WePush/)
+    await expect(page.locator(SWITCH)).toHaveText(/E2E Space/)
     await page.waitForTimeout(1200)
     expect(await rows(page)).toBe(0)
     // Chats that belong to no project (the desktop's own) are in every workspace.
@@ -123,7 +123,7 @@ test('real data: workspaces keep work and hobby apart', async () => {
     await shoot(page, '3-default-after-move')
 
     await page.locator(SWITCH).click()
-    await page.getByRole('menuitemradio', { name: /WePush/ }).click()
+    await page.getByRole('menuitemradio', { name: /E2E Space/ }).click()
     await page.waitForTimeout(1500)
     expect(await rows(page)).toBe(3)
     await shoot(page, '4-wepush')
@@ -133,14 +133,15 @@ test('real data: workspaces keep work and hobby apart', async () => {
 
     // Rename in the menu, then a restart: the workspace on screen is remembered.
     await page.locator(SWITCH).click()
-    await page.locator('.ws-switch-row', { hasText: 'WePush' }).hover()
-    await page.locator('[aria-label="Rename WePush"]').click()
-    await page.locator('.ws-switch-input').fill('WePush Work')
+    await page.locator('.ws-switch-row', { hasText: 'E2E Space' }).hover()
+    await page.locator('[aria-label="More for E2E Space"]').click()
+    await page.getByRole('menuitem', { name: 'Rename…', exact: true }).click()
+    await page.locator('.ws-switch-input').fill('E2E Space Work')
     await page.keyboard.press('Enter')
-    await expect(page.locator(SWITCH)).toHaveText(/WePush Work/)
+    await expect(page.locator(SWITCH)).toHaveText(/E2E Space Work/)
     await app.close()
     ;({ app, page } = await open())
-    await expect(page.locator(SWITCH)).toHaveText(/WePush Work/)
+    await expect(page.locator(SWITCH)).toHaveText(/E2E Space Work/)
     await page.waitForTimeout(1500)
     expect(await rows(page)).toBe(3)
 

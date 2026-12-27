@@ -1,14 +1,37 @@
-import { friendlyFailure, NO_INTERNET_NOTE } from '../../../shared/network-failure'
-import { mayCutStep, shouldAutoInterrupt } from '../../../shared/queued-interrupt'
+import {
+  foldOfflineRuns,
+  friendlyFailure,
+  NO_INTERNET_NOTE,
+  OFFLINE_PREFIX
+} from '../../../shared/network-failure'
+import {
+  MOVED_LINE,
+  MOVE_EVERY_MS,
+  MOVE_RETRY_MS,
+  PAUSED_LINE,
+  STOPPED_LINE,
+  WAITS_LINE,
+  fromCutRun,
+  isKeyBoxStep,
+  finishingLine,
+  mayCutStep,
+  pauseLineOf,
+  stepRule,
+  type CutWhy
+} from '../../../shared/queued-interrupt'
+import { answersPerson, progressUpdates } from '../../../shared/progress-update'
+import { interjectionNote } from '../../../shared/interjection'
 import { isAutoAllowLine } from '../../../shared/auto-allow'
 import { cmdKey, ctrlKey } from '../lib/platform'
 import { plainToolWords } from '../../../shared/claim-check'
 import { SignInCard } from './SignInCard'
+import { AccountKeyForm } from './AccountKeyForm'
+import { spendLine } from '../../../shared/key-spend'
 import type { AuthWaitView } from '../../../shared/auth-expired'
 import { visiblePoll } from '../lib/sight'
-import { mayTakeFocus } from '../lib/composer-autofocus'
+import { mayTakeFocus, refocus } from '../lib/composer-autofocus'
 import { useSavedPrompts, type SavedPrompt } from '../lib/saved-prompts'
-import { describeApproval } from '../../../shared/approval-words'
+import { describeApproval, UPLOAD_TOOL } from '../../../shared/approval-words'
 import { isTodosTool, parseTodosCall } from '../../../shared/agent-todos'
 import {
   askBlockOf,
@@ -26,13 +49,19 @@ import {
   type SubActivity
 } from '../../../shared/subagent-activity'
 import { SavedPromptsBar } from './SavedPrompts'
+import { LibraryGlyph, PromptLibraryButton } from './PromptLibraryButton'
+import { openPromptLibrary } from '../lib/prompt-library'
+import { promptFromMessage } from '../../../shared/prompt-library'
 import { floatStatus, plainText } from '../../../shared/float-chat'
 import { allOutText, formatReset, switchNote } from '../../../shared/account-limits'
 import { groupModelOptions, modelPillLabel } from '../../../shared/model-groups'
+import { AUTO_MODEL, autoHint, isAutoModel, type AutoPick } from '../../../shared/auto-model'
+import { APPLE_LABEL, appleKindOf, type AppleModelRow } from '../../../shared/apple-chat'
 import { promptLink } from '../../../shared/prompt-link'
 import { chatNow, liveLine, stepLine, type LiveEntry } from '../../../shared/chat-now'
-import { AUTO_MAX_ROUNDS, AUTO_PROMPT, autoNext, saidDone } from '../../../shared/auto-mode'
+import { AUTO_PROMPT, saidDone } from '../../../shared/auto-mode'
 import { ConductorEscalations } from './ConductorEscalations'
+import { CleanupCard } from './CleanupCard'
 import { ConductorIconOffer } from './ConductorIconOffer'
 import { CommandPreview } from './ApprovalAsk'
 import { PermissionButtons } from './PermissionButtons'
@@ -42,6 +71,7 @@ import { isSystemNotice } from '../../../shared/system-notice'
 import { applyQuiet, type QuietRow } from '../../../shared/quiet-turns'
 import { alignBaseline, itemKeys, mergeTranscripts, storedFromTail, type Keyed } from '../../../shared/transcript-merge'
 import { TranscriptWriter } from '../../../shared/transcript-writer'
+import { lostSends, putBack, withEarly } from '../../../shared/lost-sends'
 import { answerNeedsQuestion } from '../../../shared/answer-context'
 import { createPortal } from 'react-dom'
 import { resetLabel } from '../../../shared/usage-reset'
@@ -68,9 +98,9 @@ import { ChatImagesView, Lightbox, SaveCorner, type Shown } from './ChatImages'
 import { chatImageRefs, markdownImages, type ChatImageRef } from '../../../shared/chat-images'
 import { KNOWN_TOOLS } from '../../../shared/known-tools'
 import { CARD_MIME } from './BoardPanel'
-import { useChatBrowser } from '../hooks/useChatBrowser'
-import type { Account, BrowserChoice } from '../../../preload'
+import type { Account } from '../../../preload'
 import {
+  FALLBACK_PIN_MS,
   fallbackNotice,
   modelFallbackFrom,
   modelShift,
@@ -111,7 +141,9 @@ import { AUTO_RESTART_WINDOW_MS, CARRY_ON_NUDGE, shouldAutoRestart } from '../li
 import { chatAwaitsPerson, type TailRow } from '../../../shared/awaits-person'
 import { COMPACT_QUEUED_NOTICE, compactText, parseConductorSlash } from '../../../shared/conductor-slash'
 import { humanInterval, isLoopCommand } from '../../../shared/loop'
-import { SignInsDialog } from './SignInsDialog'
+import { ChatSettings } from './ChatSettings'
+import { useBrowserSetting, useConductorSettings, useUntilDone } from '../hooks/useChatSettings'
+import { notableSettings } from '../lib/chat-settings'
 import type { ChatLoop } from '../../../preload'
 import { visibleTimeIds } from '../lib/message-time-groups'
 import { fmtTokens } from '../lib/format-tokens'
@@ -124,12 +156,16 @@ import { isDictationKey, NBSP, withoutStraySpace } from '../lib/dictation-key'
 import { redirectTarget } from '../lib/background'
 import {
   AGENT_PROVIDERS,
+  startModel,
+  modelBelongsTo,
   PROVIDER_LABEL,
   PROVIDER_PRODUCT,
   type AgentProvider
 } from '../../../shared/agent-provider'
+import { isModelFailure } from '../../../shared/model-failure'
 import { bgLabel } from '../lib/bg-label'
 import { routedImages, withoutImagePaths } from '../../../shared/routed-images'
+import { parseHandover } from '../../../shared/project-handover'
 import {
   AgentName,
   ReceiptPictures,
@@ -138,17 +174,31 @@ import {
   useAgents,
   type ReceiptRef
 } from './ConductorReceipt'
-import { agentIdOf, stateLabel, titleWithoutKey, type ConductorSession } from '../../../shared/conductor'
+import {
+  agentIdOf,
+  agentTopic,
+  groupOf,
+  stateLabel,
+  stateTone,
+  titleWithoutKey,
+  type ConductorSession
+} from '../../../shared/conductor'
+import { AgentIcon } from './AgentIcon'
 import { runAge, runTitle, type RunningItem } from '../../../shared/running-mini'
 import { agentStatus } from '../../../shared/conductor-state'
 import { SLEEP_KEY, windowSleepMs } from '../../../shared/agent-sleep'
 import {
   isRedirectResult,
   outcomeOfResult,
+  plainWhy,
+  STOPPED_EARLY,
   receiptVerdicts,
   collapseReceipts,
+  foldRefusals,
+  refusalReason,
   receiptBrief,
   type ReceiptMerge,
+  type RefusalFold,
   routingTool,
   type ReceiptOutcome,
   type ReceiptVerdict
@@ -165,16 +215,22 @@ import {
 } from '../lib/mention-pills'
 import {
   AGENT_REF_MIME,
+  attachAgent,
   draggedAgent,
-  insertChip,
+  leadingAgentRefs,
   splitAgentRefs,
+  takeAgents,
+  withAgents,
   type AgentChip,
   type AgentRefMatch
 } from '../lib/agent-chips'
 import { AgentRef } from './AgentRef'
 import { MiniBrowser } from './MiniBrowser'
 import { LoginOfferCard } from './LoginOfferCard'
+import { KeyCard, KeyUseCard } from './KeyCard'
 import type { LoginOffer } from '../../../preload'
+import type { QuickKind } from '../../../shared/quick-reply'
+import { PhaseNow, WaitingLine } from './WaitingLine'
 import { inWorktree, worktreeProject } from '../../../shared/worktree-path'
 
 interface ChatMessage {
@@ -191,7 +247,11 @@ interface ChatMessage {
   /** Sent by Superagent itself to the agent (a Conductor notice): drawn as a notice row, never as the person's bubble. */
   source?: 'superagent'
   /** Written by the Conductor and routed to this agent: its own quiet bubble, not the person's. */
-  via?: 'conductor'
+  via?: 'conductor' | 'agent'
+  /** Said beside the running turn (shared/quick-reply.ts). */
+  quick?: QuickKind
+  /** Which message of theirs that was said about. */
+  quickFor?: string
   /** For a notice: the line it is drawn as (shared/quiet-turns.ts), set only for drawing. */
   noticeLine?: string
   /** Kept at the top of the conversation until unpinned. Saved with the message. */
@@ -287,6 +347,14 @@ interface PendingImage {
   url: string // data URL for preview
 }
 
+type PendingFile = { path: string; name: string }
+/** A message with attached files as the chat shows it. */
+const withFileNames = (text: string, files: PendingFile[]): string =>
+  files.length ? `${text}${text ? '\n' : ''}📎 ${files.map((f) => f.name).join(' · ')}` : text
+/** The same for the agent: explicit file references it can read. */
+const withFilePaths = (text: string, files: PendingFile[]): string =>
+  files.length ? `${text}${text ? '\n\n' : ''}Attached files:\n${files.map((f) => f.path).join('\n')}` : text
+
 interface ToolCall {
   id: string
   name: string
@@ -311,6 +379,8 @@ interface ToolCall {
   redirected?: boolean
   /** What its receipt shows; worked out per transcript in toRows, never stored. */
   verdict?: ReceiptVerdict
+  /** The refused closes of its turn it speaks for (foldRefusals); worked out in toRows, never stored. */
+  refusals?: RefusalFold
   /** A worker's agent_status call (shared/agent-status.ts): never a row, its ask is a question. */
   agentStatus?: AgentStatusCall
 }
@@ -411,6 +481,15 @@ function protocolItems(items: Item[]): Item[] {
   return changed ? out : items
 }
 
+/** Runs of "can't reach the API server" bubbles (one per retry in older chats) as one line. */
+function offlineItems(items: Item[]): Item[] {
+  return foldOfflineRuns(
+    items,
+    (it) => (it.kind === 'msg' && it.msg.role === 'assistant' ? it.msg.text : null),
+    (it, line) => (it.kind === 'msg' ? { ...it, msg: { ...it.msg, text: line, system: true } } : it)
+  )
+}
+
 /** Superagent's notices as one human line each, quiet check-ins folded (shared/quiet-turns.ts). */
 function quietItems(items: Item[]): Item[] {
   return applyQuiet(
@@ -440,10 +519,10 @@ function needsLines(el: HTMLTextAreaElement): boolean {
   if (!measure) return false
   const cs = getComputedStyle(el)
   measure.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`
-  // The single-line box: 12px on the left, 74px kept clear for attach and mic
+  // The single-line box: 12px on the left, 106px kept clear for the prompt library, attach and mic
   // (and 32 more for Save for later, shown once something is typed).
   const save = el.parentElement?.querySelector('.easy-save-later') ? 32 : 0
-  return measure.measureText(el.value).width > el.clientWidth - 86 - save
+  return measure.measureText(el.value).width > el.clientWidth - 118 - save
 }
 
 function fitInput(el: HTMLTextAreaElement): void {
@@ -478,224 +557,6 @@ function cardId(item: Item): string | null {
  * under the composer is already where this chat says what it is running on;
  * something the project is running belongs in the same row.
  */
-/**
- * Which browser this project's agent uses: the built-in pane, or the user's
- * real Brave or Chrome (for their logins, extensions and password manager).
- * Only shown when there's an installed browser to pick.
- */
-/**
- * In the Conductor's Main chat only: how Main routes your messages (Confirm or Auto), right in the
- * composer's row of settings, as the plan has it. Nothing shows in any other chat.
- */
-function RoutingPill({
-  workspaceId,
-  chatId,
-  open,
-  onToggle,
-  onPicked
-}: {
-  workspaceId: string
-  chatId: string
-  open: boolean
-  onToggle: () => void
-  onPicked: () => void
-}): React.JSX.Element | null {
-  const [routing, setRouting] = useState<'confirm' | 'auto' | null>(null)
-  useEffect(() => {
-    let alive = true
-    const load = (): void => {
-      void window.cove
-        .conductorGet(workspaceId)
-        .then((c) => alive && setRouting(c && c.chatId === chatId ? c.routing : null))
-        .catch(() => undefined)
-    }
-    load()
-    const off = window.cove.onConductorChanged((p) => p.workspaceId === workspaceId && load())
-    return () => {
-      alive = false
-      off()
-    }
-  }, [workspaceId, chatId])
-  if (!routing) return null
-  const pick = (mode: 'confirm' | 'auto'): void => {
-    onPicked()
-    setRouting(mode)
-    void window.cove.conductorSetRouting(workspaceId, mode)
-  }
-  return (
-    <div className="easy-control easy-auto" data-testid="routing-pill">
-      <button className={`easy-control-btn ${open ? 'open' : ''}`} onClick={onToggle}>
-        <span className="easy-control-key">Routing</span>
-        <span className="easy-control-val">{routing === 'auto' ? 'Auto' : 'Confirm'}</span>
-        <svg className="easy-control-caret" width="8" height="8" viewBox="0 0 10 10">
-          <path
-            d="M2 3.5L5 6.5L8 3.5"
-            stroke="currentColor"
-            strokeWidth="1.4"
-            fill="none"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      </button>
-      {!open && (
-        <div className="easy-auto-tip" role="tooltip">
-          <b>Routing: {routing === 'auto' ? 'Auto' : 'Confirm'}</b>
-          <span>How the Conductor handles what you write here.</span>
-          <span>
-            <b>Confirm</b> starts a clear task at once and asks which agent when a message could
-            belong to two.
-          </span>
-          <span>
-            <b>Auto</b> does the same, and when unsure picks the most likely agent and tells you.
-          </span>
-        </div>
-      )}
-      {open && (
-        <div className="easy-control-menu">
-          {(
-            [
-              [
-                'confirm',
-                'Confirm',
-                'The Conductor acts on a clear task; asks which agent when it is ambiguous'
-              ],
-              [
-                'auto',
-                'Auto',
-                'The Conductor acts on a clear task; picks the likeliest agent when unsure'
-              ]
-            ] as const
-          ).map(([v, label, hint]) => (
-            <button
-              key={v}
-              className={`easy-control-item ${v === routing ? 'on' : ''}`}
-              onClick={() => pick(v)}
-            >
-              <span className="easy-control-item-label">{label}</span>
-              <span className="easy-control-item-hint">{hint}</span>
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
-
-function BrowserPill({
-  workspaceId,
-  chatId,
-  open,
-  onToggle,
-  onPicked
-}: {
-  workspaceId: string
-  chatId: string
-  open: boolean
-  onToggle: () => void
-  onPicked: () => void
-}): React.JSX.Element | null {
-  const current = useChatBrowser(workspaceId, chatId)
-  const [options, setOptions] = useState<{ id: BrowserChoice; name: string; icon?: string }[]>([])
-  const [error, setError] = useState<string | null>(null)
-  const [signIns, setSignIns] = useState(false)
-  useEffect(() => {
-    void window.cove.browsersList?.().then(setOptions)
-  }, [])
-  if (options.length < 2) return null
-  const name = options.find((o) => o.id === current)?.name ?? 'Superagent'
-  const pick = async (id: BrowserChoice): Promise<void> => {
-    onPicked()
-    setError(null)
-    // This conversation only.
-    const res = await window.cove.browsersSet(`${workspaceId}::${chatId}`, id)
-    if (!res.ok) setError(res.error ?? 'Could not switch browsers')
-  }
-  return (
-    <div className="easy-control">
-      <button
-        className={`easy-control-btn ${open ? 'open' : ''}`}
-        onClick={onToggle}
-        title={error ?? 'Which browser the agent uses in this chat'}
-      >
-        <span className="easy-control-key">Browser</span>
-        <span className="easy-control-val">{name}</span>
-        <svg className="easy-control-caret" width="8" height="8" viewBox="0 0 10 10">
-          <path
-            d="M2 3.5L5 6.5L8 3.5"
-            stroke="currentColor"
-            strokeWidth="1.4"
-            fill="none"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      </button>
-      {open && (
-        <div className="easy-control-menu easy-menu-end">
-          {options.map((o) => (
-            <button
-              key={o.id}
-              className={`easy-control-item ${o.id === current ? 'on' : ''}`}
-              onClick={() => void pick(o.id)}
-            >
-              {o.icon ? (
-                <img className="easy-browser-icon" src={o.icon} alt="" />
-              ) : (
-                <span className="easy-browser-icon" />
-              )}
-              <span className="easy-control-item-text">
-                <span className="easy-control-item-label">{o.name}</span>
-                <span className="easy-control-item-hint">
-                  {o.id === 'builtin'
-                    ? 'Built in, beside the chat'
-                    : `Your ${o.name} app, with its own sign-ins`}
-                </span>
-              </span>
-            </button>
-          ))}
-          {current !== 'builtin' && (
-            <>
-              <div className="easy-menu-rule" />
-              <button
-                className="easy-control-item"
-                onClick={() => {
-                  onPicked()
-                  void window.cove.browsersSignIn(current)
-                }}
-              >
-                <span className="easy-browser-icon" />
-                <span className="easy-control-item-text">
-                  <span className="easy-control-item-label">Sign in yourself…</span>
-                  <span className="easy-control-item-hint">Opens {name} without the agent</span>
-                </span>
-              </button>
-              <button
-                className="easy-control-item"
-                onClick={() => {
-                  onPicked()
-                  setSignIns(true)
-                }}
-              >
-                <span className="easy-browser-icon" />
-                <span className="easy-control-item-text">
-                  <span className="easy-control-item-label">Bring sign-ins over…</span>
-                  <span className="easy-control-item-hint">
-                    Copy logins from your everyday {name}
-                  </span>
-                </span>
-              </button>
-            </>
-          )}
-        </div>
-      )}
-      {signIns && current !== 'builtin' && (
-        <SignInsDialog browser={current} name={name} onClose={() => setSignIns(false)} />
-      )}
-    </div>
-  )
-}
-
 /**
  * The worktrees this chat has, as a quiet pill beside Model and Mode: "2
  * worktrees", and on a click which repos they are of and on which branch. In a
@@ -897,6 +758,14 @@ interface EasyChatProps {
   floating?: boolean
   /** This is a project's Conductor Main: its composer says so and offers quick asks. */
   conductorMain?: boolean
+  /** What the empty message box says instead of "Message Claude…". */
+  hint?: string
+  /** The same in a very narrow column, where the box holds a word. */
+  hintShort?: string
+  /** Main says this chat's agent is at work, on a turn this view did not start (an app being built). */
+  working?: boolean
+  /** Told when a card in this chat waits for the person, and when it no longer does. */
+  onNeedsYou?: (waits: boolean) => void
   /** Where the chat sits relative to the pane, and how to flip it. */
 }
 
@@ -941,14 +810,16 @@ function toolDiff(name: string, id: string, input: unknown): FileDiff | null {
  * not the whole chat. (Ticking `elapsed` on the parent re-rendered the entire
  * transcript twice a second, pinning the renderer on long turns.)
  */
-function WorkingTimer({ label }: { label: string }): React.JSX.Element | null {
+function WorkingTimer({ label, since }: { label: string; since: number | null }): React.JSX.Element | null {
   const [secs, setSecs] = useState(0)
   useEffect(() => {
-    const start = Date.now()
+    // A turn this view joined began before the view did.
+    const start = since ?? Date.now()
+    setSecs(Math.floor((Date.now() - start) / 1000))
     // A clock nobody can see does not tick (lib/sight.ts); it catches up when the window is seen.
     const t = visiblePoll(() => setSecs(Math.floor((Date.now() - start) / 1000)), 1000)
     return t
-  }, [])
+  }, [since])
   if (secs < 1) return null
   return (
     <span className="easy-elapsed">
@@ -959,7 +830,7 @@ function WorkingTimer({ label }: { label: string }): React.JSX.Element | null {
 
 /**
  * The step the agent is in, and for how long: "Running gh run watch … · 4m 12s".
- * Shown once a step has taken a few seconds, so quick ones do not flicker.
+ * Shown once a step has taken two seconds, so quick ones do not flicker.
  */
 function StepNow({
   step
@@ -972,7 +843,7 @@ function StepNow({
     return t
   }, [])
   const secs = Math.floor((now - step.since) / 1000)
-  if (secs < 5) return null
+  if (secs < 2) return null
   const { verb } = toolLabel(step.name)
   const took = secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m ${secs % 60}s`
   return (
@@ -993,30 +864,63 @@ function StepWaiting({
   count,
   waitingSince,
   autoCut,
-  onStop
+  approval,
+  waits,
+  finishing,
+  onStop,
+  onMove
 }: {
   step: { name: string; detail: string; since: number }
   count: number
   /** When the oldest message waiting for this step was sent. */
   waitingSince: number
-  /** Main only: the step is cut by itself once the person has waited (shared/queued-interrupt.ts). */
+  /** Main only: the step gives way by itself once the person has waited (shared/queued-interrupt.ts). */
   autoCut?: boolean
-  onStop: () => void
+  /** A tool of this chat waits for the person's yes: that is no stuck step, whatever its name. */
+  approval: boolean
+  /** It cannot give way without ending background work: say so, and offer nothing that would. */
+  waits: boolean
+  /** It acts on an agent and is left to finish: said instead of a button that would do nothing. */
+  finishing: boolean
+  /** Answers true when the step waits for an approval after all: not now, look again later. */
+  onStop: (why: CutWhy) => Promise<boolean>
+  /** Move the step to the background if it can; it is never ended by this. */
+  onMove: () => void
 }): React.JSX.Element {
   const [now, setNow] = useState(() => Date.now())
   const fired = useRef(false)
+  const moveTried = useRef(false)
+  // Approved just now, it starts only now: its thirty seconds count from there.
+  const freeSince = useRef(0)
   useEffect(() => {
     const t = visiblePoll(() => setNow(Date.now()), 1000)
     return t
   }, [])
   useEffect(() => {
-    if (
-      !fired.current &&
-      mayCutStep(step.name) &&
-      shouldAutoInterrupt({ conductorMain: !!autoCut, waitedMs: now - waitingSince, waiting: count, fired: false })
-    ) {
+    if (approval) {
+      freeSince.current = Date.now()
+      return
+    }
+    const waitedMs = now - Math.max(waitingSince, freeSince.current)
+    const rule = stepRule({
+      conductorMain: !!autoCut,
+      waitedMs,
+      waiting: count,
+      stepMs: now - step.since,
+      name: step.name,
+      moveTried: moveTried.current,
+      cutFired: fired.current
+    })
+    if (rule === 'move') {
+      moveTried.current = true
+      onMove()
+    } else if (rule === 'cut') {
       fired.current = true
-      onStop()
+      void onStop('30s-rule').then((later) => {
+        if (!later) return
+        freeSince.current = Date.now()
+        fired.current = false
+      })
     }
   })
   const secs = Math.max(0, Math.floor((now - step.since) / 1000))
@@ -1031,10 +935,17 @@ function StepWaiting({
           {what}
         </span>{' '}
         · {took}
+        {waits && <span className="easy-step-waiting-why">{WAITS_LINE}</span>}
+        {!waits && finishing && <span className="easy-step-waiting-why">{finishingLine(step.name)}</span>}
       </span>
-      <button className={`easy-step-stop${secs >= 20 ? ' urgent' : ''}`} onClick={onStop}>
-        Stop and answer
-      </button>
+      {!waits && !finishing && (
+        <button
+          className={`easy-step-stop${secs >= 20 ? ' urgent' : ''}`}
+          onClick={() => void onStop('answer-button')}
+        >
+          {autoCut ? 'Answer now' : 'Stop and answer'}
+        </button>
+      )}
     </div>
   )
 }
@@ -1131,6 +1042,9 @@ function toolLabel(name: string): { icon: string; verb: string } {
     Task: { icon: '🤖', verb: 'Sub-agent' },
     ToolSearch: { icon: '🧰', verb: 'Finding tools' }
   }
+  // One Conductor handing the person's message to another project's (shared/project-handover.ts).
+  if (/^mcp__[a-z0-9-]+__conductor_hand_to_project$/.test(name))
+    return { icon: '↪', verb: 'Handed to another project' }
   // The Conductor's rules (shared/conductor-rules.ts): what it did, in words.
   const rule = name.match(/^mcp__[a-z0-9-]+__conductor_rules_(list|add|update|remove)$/)
   if (rule)
@@ -1488,6 +1402,7 @@ const RECEIPTS: Record<string, { mark: string; word: string; kind: string }> = {
   conductor_tidy: { mark: '✕', word: 'Tidied', kind: 'closed' },
   conductor_adopt_session: { mark: '↪', word: 'Connected', kind: 'sent' },
   conductor_rename_session: { mark: '✎', word: 'Renamed', kind: 'renamed' },
+  conductor_update_session: { mark: '✎', word: 'Updated', kind: 'updated' },
   conductor_reopen_session: { mark: '↺', word: 'Reopened', kind: 'new' }
 }
 
@@ -1632,7 +1547,8 @@ function MoveMenu({
 function mergedReceipt(
   t: ToolCall,
   verdict: ToolCall['verdict'],
-  merge: ReceiptMerge | undefined
+  merge: ReceiptMerge | undefined,
+  refusals?: RefusalFold
 ): ToolCall {
   const pics = t.route ? withRouteImages(t.route) : undefined
   const route = pics
@@ -1643,7 +1559,8 @@ function mergedReceipt(
     verdict,
     route,
     ...(merge?.ref ? { ref: { ...t.ref, ...merge.ref } } : {}),
-    ...(merge?.queued === false ? { queued: false } : {})
+    ...(merge?.queued === false ? { queued: false } : {}),
+    refusals
   }
 }
 
@@ -1703,20 +1620,35 @@ const NOT_DONE: Record<string, string> = {
   conductor_close_session: 'Not closed',
   conductor_adopt_session: 'Not connected',
   conductor_rename_session: 'Not renamed',
+  conductor_update_session: 'Not changed',
   conductor_reopen_session: 'Not reopened'
 }
 
 function FailedReceipt({ tool: t }: { tool: ToolCall }): React.JSX.Element {
-  const word = NOT_DONE[routingTool(t.name) ?? ''] ?? 'Not done'
   const ref = t.ref ?? {}
+  const many = t.refusals
+  if (many)
+    return (
+      <span className="easy-receipt failed folded" title={many.detail} data-testid="receipt-refusals">
+        <span className="easy-receipt-head">
+          <span className="easy-receipt-word">Not closed</span>
+          <span className="easy-receipt-title">{many.names.join(', ')}</span>
+        </span>
+        {many.why && <ReceiptPreview text={many.why} />}
+      </span>
+    )
   const what = ref.title || (ref.ticket != null ? `#${ref.ticket}` : '')
+  const said = plainWhy(t.why)
+  const why = routingTool(t.name) === 'conductor_close_session' ? refusalReason(said) : said
+  // Whether it went out is not known then: "Not sent" would claim it.
+  const word = said === STOPPED_EARLY ? 'Stopped' : (NOT_DONE[routingTool(t.name) ?? ''] ?? 'Not done')
   return (
-    <span className="easy-receipt failed" title={t.why || t.detail} data-testid="receipt-failed">
+    <span className="easy-receipt failed" title={why || t.detail} data-testid="receipt-failed">
       <span className="easy-receipt-head">
         <span className="easy-receipt-word">{word}</span>
         {what && <span className="easy-receipt-title">{what}</span>}
       </span>
-      {t.why && <ReceiptPreview text={t.why} />}
+      {why && <ReceiptPreview text={why} />}
     </span>
   )
 }
@@ -1985,7 +1917,9 @@ function toRows(items: Item[]): Row[] {
     if (it.kind === 'msg' && it.msg.role === 'user' && !it.msg.system) turn++
     return it.kind === 'tool' ? [{ ...it.tool, turn }] : []
   })
-  const { verdicts, merges } = collapseReceipts(steps, receiptVerdicts(steps))
+  const collapsed = collapseReceipts(steps, receiptVerdicts(steps))
+  const { merges } = collapsed
+  const { verdicts, folds } = foldRefusals(steps, collapsed.verdicts)
   const runTarget = (): Row | undefined => {
     let i = rows.length - 1
     while (i >= 0 && rows[i].kind === 'thinking') i--
@@ -2018,7 +1952,7 @@ function toRows(items: Item[]): Row[] {
           ? {
               kind: 'tool',
               tool: verdicts.has(it.tool.id)
-                ? mergedReceipt(it.tool, verdicts.get(it.tool.id), merges.get(it.tool.id))
+                ? mergedReceipt(it.tool, verdicts.get(it.tool.id), merges.get(it.tool.id), folds.get(it.tool.id))
                 : it.tool
             }
           : it.kind === 'diff'
@@ -2215,8 +2149,79 @@ function SentAgentChip({
   )
 }
 
+/**
+ * An agent attached to the Conductor's message box (dropped from the list), like a dropped file: its
+ * icon, id and title, its state dot, an × to take it off. Looked up live, so the dot and the title
+ * follow the agent while the message is being written; a click opens it.
+ */
+function AgentAttachment({
+  workspaceId,
+  chip,
+  onRemove
+}: {
+  workspaceId: string
+  chip: AgentChip
+  onRemove: () => void
+}): React.JSX.Element {
+  const agents = useAgents(workspaceId)
+  const found = agents && chip.ticket != null ? findAgent(agents, { ticket: chip.ticket }) : undefined
+  const s = found ?? { title: chip.title ?? chip.label, ticket: chip.ticket ?? null, key: chip.key ?? undefined }
+  const title = titleWithoutKey(found?.title ?? chip.title ?? '') || 'Untitled'
+  const grp = found ? groupOf(found) : null
+  return (
+    <div
+      className="easy-agent-chip"
+      data-testid="agent-attachment"
+      data-chat={found?.chatId}
+      title={`${found?.title ?? chip.title ?? ''}${found ? `\n${stateLabel(found)}` : ''}`}
+    >
+      <button
+        type="button"
+        className="easy-agent-chip-open"
+        onClick={() =>
+          found &&
+          window.dispatchEvent(
+            new CustomEvent('cove:conductor-inspect', { detail: { chatId: found.chatId } })
+          )
+        }
+      >
+        <AgentIcon topic={found ? agentTopic(found) : 'default'} size={15} />
+        <AgentRef s={s} className="easy-agent-chip-ref" />
+        <span className="easy-agent-chip-title">{title}</span>
+        {grp && <i className={`cr-dot easy-agent-chip-dot ${stateTone(found!)}`} aria-label={stateLabel(found!)} />}
+      </button>
+      <button
+        type="button"
+        className="easy-attachment-remove"
+        data-testid="agent-attachment-remove"
+        onClick={onRemove}
+        title="Remove"
+      >
+        ×
+      </button>
+    </div>
+  )
+}
+
 /** A sent message's text: agent references drawn as chips, the rest as before (PastedText). */
 function UserText({ text, workspaceId }: { text: string; workspaceId: string }): React.JSX.Element {
+  // Agents attached in the box come first, one per line: a row of chips above the words.
+  const { lead, rest } = useMemo(() => leadingAgentRefs(text), [text])
+  if (lead.length > 0)
+    return (
+      <>
+        <span className="easy-sent-agents" data-testid="sent-agents">
+          {lead.map((m, i) => (
+            <SentAgentChip key={i} workspaceId={workspaceId} match={m} />
+          ))}
+        </span>
+        {rest.trim() && <InlineAgentText text={rest} workspaceId={workspaceId} />}
+      </>
+    )
+  return <InlineAgentText text={text} workspaceId={workspaceId} />
+}
+
+function InlineAgentText({ text, workspaceId }: { text: string; workspaceId: string }): React.JSX.Element {
   const parts = useMemo(() => splitAgentRefs(text), [text])
   if (parts.length === 1 && typeof parts[0] === 'string') return <PastedText text={text} />
   return (
@@ -2386,16 +2391,20 @@ const MessageRow = memo(function MessageRow({
     [isAssistant, msg.text]
   )
   const at = msg.streaming ? null : msgAt(msg)
+  // The person's message another project's Conductor handed here (shared/project-handover.ts).
+  const handover = !isAssistant && msg.role === 'user' ? parseHandover(msg.text) : null
   // Whether anything hangs under the bubble (see .easy-msg-meta) that the gap
   // to the next row has to make room for.
   const hasMeta = (at !== null && showTime) || (isAssistant && !msg.streaming && !!msg.tokens)
   // Superagent's own notices to the agent are not the person talking: a quiet line, no bubble.
   // An Auto-allowed permission (shared/auto-allow.ts) is the same kind of quiet line.
-  if ((!isAssistant && isSystemNotice(msg)) || (msg.system && isAutoAllowLine(msg.text)))
+  // So is a pause or stop of ours: it is not an error (2026-12-23, "why does it says interrupted?").
+  const pauseLine = msg.system ? pauseLineOf(msg.text) : null
+  if ((!isAssistant && isSystemNotice(msg)) || (msg.system && isAutoAllowLine(msg.text)) || pauseLine)
     return (
       <SystemNoticeRow
         text={msg.text}
-        line={msg.noticeLine ?? (isAutoAllowLine(msg.text) ? msg.text : undefined)}
+        line={msg.noticeLine ?? pauseLine ?? (isAutoAllowLine(msg.text) ? msg.text : undefined)}
         workspaceId={workspaceId}
         at={at}
         timeLabel={at !== null ? msgTime(at) : ''}
@@ -2403,7 +2412,7 @@ const MessageRow = memo(function MessageRow({
     )
   return (
     <div
-      className={`easy-msg easy-${msg.role} ${msg.system ? 'easy-system' : ''} ${msg.via === 'conductor' && !isAssistant ? 'easy-from-conductor' : ''} ${
+      className={`easy-msg easy-${msg.role} ${msg.system ? 'easy-system' : ''} ${msg.via && !isAssistant ? 'easy-from-conductor' : ''} ${
         !msg.streaming && !showTime ? 'easy-msg-grouped' : ''
       } ${hasMeta ? 'easy-msg-has-meta' : ''} ${loopSplit?.note ? 'easy-loop-round' : ''}`}
       onWheel={(e) => onWheelMsg(e, msg)}
@@ -2424,12 +2433,35 @@ const MessageRow = memo(function MessageRow({
           </span>
         </div>
       )}
+      {handover && (
+        <span
+          className="easy-from-conductor-label easy-handover-label"
+          title={`Your message, handed over from the ${handover.from} Conductor`}
+          data-testid="handover-label"
+        >
+          <span className="easy-from-conductor-mark" aria-hidden="true">
+            ↪
+          </span>
+          From the {handover.from} Conductor
+        </span>
+      )}
       {msg.via === 'conductor' && !isAssistant && (
         <span className="easy-from-conductor-label" title="The Conductor sent this to the agent; you did not type it">
           <span className="easy-from-conductor-mark" aria-hidden="true">
             ◆
           </span>
           From the Conductor
+        </span>
+      )}
+      {msg.via === 'agent' && !isAssistant && (
+        <span
+          className="easy-from-conductor-label"
+          title="An agent in another chat wrote this; you did not type it"
+        >
+          <span className="easy-from-conductor-mark" aria-hidden="true">
+            ◆
+          </span>
+          From an agent
         </span>
       )}
       {msg.images && msg.images.length > 0 ? (
@@ -2500,11 +2532,11 @@ const MessageRow = memo(function MessageRow({
               <span className="easy-loop-chip-mark" aria-hidden="true">
                 ↻
               </span>
-              Auto: asked whether anything is left
+              Asked whether anything is left
             </span>
           ) : (
             msg.role === 'user' ? (
-              <UserText text={loopSplit?.main ?? msg.text} workspaceId={workspaceId ?? ''} />
+              <UserText text={handover?.body ?? loopSplit?.main ?? msg.text} workspaceId={workspaceId ?? ''} />
             ) : (
               <PastedText text={loopSplit?.main ?? msg.text} />
             )
@@ -2535,11 +2567,30 @@ const MessageRow = memo(function MessageRow({
         </button>
       )}
       {isAssistant && !msg.streaming && msg.text && <CopyReply text={msg.text} />}
-      {showEdit && msg.text && msg.via !== 'conductor' && (
+      {showEdit && msg.text && !msg.via && (
         <button className="easy-msg-edit" title="Edit & resend" onClick={() => onEdit(msg)}>
           Edit
         </button>
       )}
+      {msg.role === 'user' &&
+        !msg.system &&
+        msg.via !== 'conductor' &&
+        !loopSplit?.note &&
+        !!msg.text.trim() &&
+        msg.text.trim() !== AUTO_PROMPT && (
+          <button
+            className="easy-msg-keep"
+            title="Save as prompt, to use it again"
+            aria-label="Save as prompt"
+            onClick={() =>
+              openPromptLibrary({
+                save: promptFromMessage(leadingAgentRefs(handover?.body ?? msg.text).rest)
+              })
+            }
+          >
+            <LibraryGlyph size={13} />
+          </button>
+        )}
       {(at !== null || (isAssistant && !msg.streaming && !!msg.tokens)) && (
         <span className="easy-msg-meta">
           {isAssistant && !msg.streaming && !!msg.tokens && (
@@ -2591,6 +2642,42 @@ export function isSubAgentCall(name: string, input: Record<string, unknown>): bo
 const KNOWN = new Set<string>(KNOWN_TOOLS)
 const warnedTools = new Set<string>()
 
+/**
+ * An account's line in the Agent menu: its limits in a few words ("5h 100% · Week 21%"), with
+ * when it is back when one is full, the cost of an API key, or why there is nothing to show.
+ */
+function accountLine(a: Account, canSignIn: boolean): string {
+  const now = Date.now()
+  if (a.needsAuth)
+    return canSignIn ? 'Signed out — click to sign in again' : 'Needs sign-in — see Settings → Agents'
+  if (a.limitedUntil && a.limitedUntil > now && !a.usage)
+    // Said, not silent: picking it still works.
+    return `Hit its limit — back ${resetLabel(a.limitedUntil, now)}. Pick it to try anyway.`
+  const line = usageLine(a)
+  if (line && a.usage) {
+    const full = a.usage.windows.filter(
+      (w) => !w.model && w.percent >= 100 && w.resetsAt && w.resetsAt > now
+    )
+    const back = full.length ? Math.max(...full.map((w) => w.resetsAt!)) : 0
+    return back ? `${line} · back ${resetLabel(back, now)}` : line
+  }
+  if (a.spend) return `API key · ${spendLine(a.spend)}`
+  return a.detail || 'Usage not read yet'
+}
+
+/** Every limit of an account with when it starts over: the tooltip of its row in the Agent menu. */
+function accountWindowsTip(a: Account): string | undefined {
+  if (a.needsAuth || !a.usage?.windows.length) return undefined
+  const now = Date.now()
+  return a.usage.windows
+    .map((w) => {
+      const over = !!w.resetsAt && w.resetsAt <= now
+      const pct = over ? 0 : Math.round(w.percent)
+      return `${w.label} ${pct}%${w.resetsAt && !over ? ` · resets ${resetLabel(w.resetsAt, now)}` : ''}`
+    })
+    .join('\n')
+}
+
 /** An account's limits in a few words: "5h 18% · Week 5%", or why there are none. */
 function usageLine(a: Account | null | undefined): string | null {
   if (!a) return null
@@ -2627,7 +2714,11 @@ export const EasyChat = memo(function EasyChat({
   focused: focusedProp,
   slotKey,
   floating = false,
-  conductorMain = false
+  conductorMain = false,
+  hint,
+  hintShort,
+  working,
+  onNeedsYou
 }: EasyChatProps): React.JSX.Element {
   // Keys, paste, dictation and commands: the focused chat only (see the prop).
   const focused = focusedProp ?? visible
@@ -2638,6 +2729,14 @@ export const EasyChat = memo(function EasyChat({
   // One Map for the life of the chat, filled in place — it never needs to
   // re-render anything on its own; the text change beside it already does.
   const [mentionMap] = useState<MentionMap>(() => new Map())
+  // Agents dropped on the Conductor's box: attachments above it (lib/agent-chips), sent as one
+  // `agent #N "title"` line each at the top of the message.
+  const [pendingAgents, setPendingAgents] = useState<AgentChip[]>([])
+  const pendingAgentsRef = useRef(pendingAgents)
+  pendingAgentsRef.current = pendingAgents
+  /** What the box holds, as it would be sent: attached agents first, @mentions expanded. */
+  const composed = (text: string): string =>
+    withAgents(text.trim() ? expandMentions(text, mentionMap) : '', pendingAgentsRef.current)
   const mirrorRef = useRef<HTMLDivElement>(null)
   // Where the caret belongs after a mention was shortened under it.
   const caretAfterRef = useRef<number | null>(null)
@@ -2698,6 +2797,8 @@ export const EasyChat = memo(function EasyChat({
    */
   const everStartedRef = useRef(false)
   const [generating, setGenerating] = useState(false)
+  /** When the running turn began, if this view did not see that: main said so. */
+  const [joinedAt, setJoinedAt] = useState<number | null>(null)
   const generatingRef = useRef(false)
   generatingRef.current = generating
   const [resetKey, setResetKey] = useState(0)
@@ -2820,6 +2921,8 @@ export const EasyChat = memo(function EasyChat({
   // The full placeholder lists the affordances, which wraps and clips in a
   // narrow chat column; below this width only the short form fits on one line.
   const [narrowComposer, setNarrowComposer] = useState(false)
+  // Too narrow even for a short sentence beside the icons (an app's chat in a small window).
+  const [tinyComposer, setTinyComposer] = useState(false)
   const [pendingImages, setPendingImages] = useState<PendingImage[]>([])
   /**
    * Screenshots taken since you last looked, offered above the composer of the
@@ -2855,7 +2958,15 @@ export const EasyChat = memo(function EasyChat({
     name: string
     detail: string
     since: number
+    /** When the first call of its turn began: a message sent since then waits for all of them. */
+    from: number
   } | null>(null)
+  /** The turn's calls without a result, in order: Claude runs them one by one, so the first is `step`. */
+  const openStepsRef = useRef(new Map<string, { name: string; detail: string }>())
+  const stepRef = useRef(step)
+  stepRef.current = step
+  /** Foreground shell commands running now, by tool call: one can be moved to the background (answerNow). */
+  const shellCallsRef = useRef(new Map<string, { command: string; description?: string; startedAt: number; taskId?: string }>())
   /** The current step, when it has used no CPU for ten minutes (stuck-step.ts). */
   const [stuck, setStuck] = useState<{ since: number; command: string; idleMins: number } | null>(
     null
@@ -2875,7 +2986,7 @@ export const EasyChat = memo(function EasyChat({
   // Commands the agent left running in the background. Claude mentions them in
   // prose and then moves on, so without this the only sign a deploy/build/server
   // is still going is a sentence that scrolls away.
-  /** Which pill's menu is open — 'model', 'mode', 'server', or `bg-<id>`. */
+  /** Which menu is open: 'agent', 'model', 'settings', 'worktrees', 'server', or `bg-<id>`. */
   const [controlMenu, setControlMenu] = useState<string | null>(null)
   // In a narrow column the settings fold into one line; this opens them as a list.
   const [controlsOpen, setControlsOpen] = useState(false)
@@ -2906,6 +3017,9 @@ export const EasyChat = memo(function EasyChat({
     }, FOLD_OUT_MS)
   }
   const [olderOpen, setOlderOpen] = useState(false)
+  // Apple's models in the model menu (shared/apple-chat.ts): asked again each time the menu opens,
+  // so a Mac that just turned Apple Intelligence on, or ran out of PCC allowance, says so.
+  const [appleRows, setAppleRows] = useState<AppleModelRow[] | null>(null)
   // Fold the older models back away each time the menu opens.
   useEffect(() => {
     if (controlMenu !== 'model') setOlderOpen(false)
@@ -3128,7 +3242,10 @@ export const EasyChat = memo(function EasyChat({
   // inline, prominently, right above the composer (see the return below).
   const guardrailAsks = useStore((s) => s.guardrailAsks)
   const resolveGuardrailAsk = useStore((s) => s.resolveGuardrailAsk)
-  const myGuardrailAsk = guardrailAsks.find((a) => a.sessionId === chatId)
+  // A key box can stay open for hours: it has its own place, so a permission asked meanwhile still shows.
+  const myGuardrailAsk = guardrailAsks.find((a) => a.sessionId === chatId && a.kind !== 'key')
+  const myKeyAsks = guardrailAsks.filter((a) => a.sessionId === chatId && a.kind === 'key')
+  const approvalWaits = !!myGuardrailAsk || (myKeyAsks.length > 0 && isKeyBoxStep(step?.name))
   // "Save this login?" after the person signed in by hand in this chat's browser (main/logins.ts).
   const [loginOffer, setLoginOffer] = useState<LoginOffer | null>(null)
   useEffect(() => {
@@ -3151,6 +3268,7 @@ export const EasyChat = memo(function EasyChat({
   // ("The agent needs you": a login, a captcha). Lock only when the card is
   // actually under a browser pane.
   const guardRef = useRef<HTMLDivElement>(null)
+  const keyRef = useRef<HTMLDivElement>(null)
   // Its keys, the same as the Conductor's strip (⌘↩ Allow, ⌘⌫ Deny, Esc on the card), while this
   // chat has the keyboard.
   const guardId =
@@ -3172,11 +3290,11 @@ export const EasyChat = memo(function EasyChat({
   })
   const [guardCovered, setGuardCovered] = useState(false)
   useLayoutEffect(() => {
-    if (!myGuardrailAsk || !visible) return
+    if ((!myGuardrailAsk && !myKeyAsks.length) || !visible) return
     const measure = (): void => {
-      const card = guardRef.current?.getBoundingClientRect()
-      if (!card) return
-      const under = [...document.querySelectorAll('[data-pane-id]')].some((el) => {
+      const card = (guardRef.current ?? keyRef.current)?.getBoundingClientRect()
+      if (!card) return setGuardCovered(false)
+      const under = [...document.querySelectorAll('[data-pane-id], [data-native-pane]')].some((el) => {
         const r = el.getBoundingClientRect()
         if (!r.width || !r.height) return false
         return !(
@@ -3190,9 +3308,16 @@ export const EasyChat = memo(function EasyChat({
     }
     measure()
     window.addEventListener('resize', measure)
-    return () => window.removeEventListener('resize', measure)
-  }, [myGuardrailAsk, visible])
-  useOverlayLock(!!myGuardrailAsk && visible && guardCovered)
+    // A pane let go of somewhere else, and windows of a split that glide.
+    window.addEventListener('pointerup', measure)
+    window.addEventListener('cove:layout-moved', measure)
+    return () => {
+      window.removeEventListener('resize', measure)
+      window.removeEventListener('pointerup', measure)
+      window.removeEventListener('cove:layout-moved', measure)
+    }
+  }, [myGuardrailAsk, myKeyAsks.length, visible])
+  useOverlayLock((!!myGuardrailAsk || myKeyAsks.length > 0) && visible && guardCovered)
   // WhatsApp-style quote-reply: the message the next send will reply to.
   const [replyTarget, setReplyTarget] = useState<{
     role: 'user' | 'assistant'
@@ -3398,6 +3523,10 @@ export const EasyChat = memo(function EasyChat({
   }, [generating])
   /** We stopped it on purpose — the turn's error result isn't news. */
   const interruptedRef = useRef(false)
+  /** The run this window interrupted last: nothing it still says is a failure (fromCutRun). */
+  const cutIdRef = useRef<string | null>(null)
+  /** An interrupt that carries a message is ending: the chat still counts as working. */
+  const takingOverRef = useRef(false)
   const thinkingIdRef = useRef<string | null>(null)
   // Session to resume so context survives restarts; updated once claude reports it.
   const resumeIdRef = useRef<string | null>(initialSessionId ?? null)
@@ -3409,6 +3538,8 @@ export const EasyChat = memo(function EasyChat({
       images: { mediaType: string; data: string }[]
       replyTo?: { role: 'user' | 'assistant'; text: string }
       silent?: boolean
+      /** Its id in this chat. */
+      msgId?: string
     }[]
   >([])
   // True once a resume-based retry has already failed, so the next retry drops the
@@ -3450,13 +3581,13 @@ export const EasyChat = memo(function EasyChat({
   useEffect(() => {
     chatModelRef.current = chatModel
   }, [chatModel])
-  const effectiveModel = chatModel ?? model
   const permissionMode = useStore((s) => s.permissionMode)
   const setPermissionMode = useStore((s) => s.setPermissionMode)
   // Which agent runs THIS chat — its own if it has ever run, else the default.
   // Per chat rather than global, because the session id a chat holds belongs to
   // one backend: switching globally would orphan every other open conversation.
   const provider = useStore((s) => s.chatProvider(workspaceId, chatId))
+  const effectiveModel = startModel(provider, undefined, chatModel ?? undefined, model) ?? ''
   const setChatProvider = useStore((s) => s.setChatProvider)
   // Read again whenever the agent changes: a switch moves the pick with it (main
   // keeps each agent's own and restores it), whoever made it — the picker here,
@@ -3471,9 +3602,26 @@ export const EasyChat = memo(function EasyChat({
     }
   }, [chatId, provider])
   /** What to call the agent in this chat's copy — "Claude", "Codex". */
-  const agentName = PROVIDER_LABEL[provider]
+  // A chat on Apple's model (shared/apple-chat.ts) is spoken of as that model, not the agent CLI.
+  const appleChat = appleKindOf(effectiveModel)
+  const agentName = appleChat ? APPLE_LABEL[appleChat] : PROVIDER_LABEL[provider]
   /** The model the running session reports (from the agent's init event). */
   const [activeModel, setActiveModel] = useState<string | null>(null)
+  /** On Auto: what it picked for this chat and why; null before the first message. */
+  const [autoPicked, setAutoPicked] = useState<AutoPick | null>(null)
+  const onAuto = isAutoModel(effectiveModel)
+  useEffect(() => {
+    if (!onAuto) return setAutoPicked(null)
+    let alive = true
+    void window.cove.chatGetAutoPick?.(chatId).then((p) => alive && setAutoPicked(p))
+    const off = window.cove.onChatAutoPick?.((p) => {
+      if (p.chatId === chatId) setAutoPicked(p.pick)
+    })
+    return () => {
+      alive = false
+      off?.()
+    }
+  }, [chatId, onAuto])
   /** The context window the running session reports, when it says (Codex does). */
   const [reportedCtxWindow, setReportedCtxWindow] = useState<number | null>(null)
   /**
@@ -3518,7 +3666,8 @@ export const EasyChat = memo(function EasyChat({
     return () => {
       alive = false
     }
-  }, [])
+    // Asked again with the menu: the CLI updates itself while the app runs (claude/models.ts).
+  }, [controlMenu === 'model'])
 
   // Load files (@-mentions) and skills/commands (/-commands) once.
   useEffect(() => {
@@ -3571,6 +3720,36 @@ export const EasyChat = memo(function EasyChat({
   // several hundred ms away). Only drawn: `items`, what saves and what reports, stays empty
   // until the whole one lands, as before.
   const [tail, setTail] = useState<Item[] | null>(null)
+  /** Once per chat: a message lost that way before this was fixed goes back where it was sent. */
+  const restoreLost = async (saved: Item[]): Promise<void> => {
+    const flag = `cove.lostSends:${chatId}`
+    if (!saved.length || localStorage.getItem(flag)) return
+    try {
+      const sent = await window.cove.chatSentLog(chatId)
+      for (const lost of lostSends(saved as unknown as Keyed[], sent)) {
+        const { before, after } = await window.cove.chatLogAround(chatId, lost.seq)
+        setItems(
+          (prev) =>
+            (putBack(prev as unknown as Keyed[], lost, before, after) as unknown as Item[] | null) ?? prev
+        )
+      }
+      localStorage.setItem(flag, '1')
+    } catch {
+      // Looked for again the next time the chat opens.
+    }
+  }
+  // Messages made before the saved conversation landed are stored at once: a reload, a switch or a
+  // quit in those seconds must not lose them either. The load, or the next save, sees them by key.
+  const earlySavedRef = useRef(new Set<string>())
+  useEffect(() => {
+    if (!chatId || hydratedRef.current) return
+    const fresh = items.filter(
+      (it) => it.kind === 'msg' && !it.msg.streaming && !earlySavedRef.current.has(it.msg.id)
+    )
+    if (!fresh.length) return
+    for (const it of fresh) if (it.kind === 'msg') earlySavedRef.current.add(it.msg.id)
+    window.cove.chatAppendEarly(chatId, fresh)
+  }, [items, chatId])
   useEffect(() => {
     let alive = true
     // Saving stays blocked until this chat's own transcript has landed, so an
@@ -3594,7 +3773,9 @@ export const EasyChat = memo(function EasyChat({
           throw new Error('Saved transcript is unreadable; original retained.')
         transcriptWriter.current = makeWriter(saved, revision)
         setTail(null)
-        setItems(saved)
+        // What was sent while this loaded stays, after what was saved. Replacing it here wiped the
+        // person's message from the chat and from what is saved (2026-12-22, shared/lost-sends.ts).
+        setItems((prev) => withEarly(saved as unknown as Keyed[], prev as unknown as Keyed[]) as unknown as Item[])
         // This chat wanted its own checkout but git refused (no commits yet, or
         // an index it won't branch from). Say so once, inline — a small system
         // line beats an alert() the user has to dismiss.
@@ -3616,6 +3797,7 @@ export const EasyChat = memo(function EasyChat({
         }
         hydratedRef.current = true
         setPersistenceError('')
+        void restoreLost(saved)
       })
       .catch((error) => {
         if (!alive) return
@@ -3651,19 +3833,22 @@ export const EasyChat = memo(function EasyChat({
       revision = snap.revision
     }
     if (!Array.isArray(stored)) throw new Error('Saved transcript is unreadable')
-    const merged = mergeTranscripts(
-      stored as unknown as Keyed[],
-      itemsRef.current as unknown as Keyed[],
-      baseKeysRef.current
-    ) as unknown as Item[]
+    const base = baseKeysRef.current
+    const merge = (local: Item[]): Item[] =>
+      mergeTranscripts(
+        stored as unknown as Keyed[],
+        local as unknown as Keyed[],
+        base
+      ) as unknown as Item[]
     // Items it already saved keep their identity, so the next save writes only what is new.
     const prev = (transcriptWriter.current?.saved() ?? []) as unknown as Keyed[]
     transcriptWriter.current = makeWriter(
       alignBaseline(prev, stored as unknown as Keyed[]) as unknown as Item[],
       revision
     )
-    itemsRef.current = merged
-    setItems(merged)
+    itemsRef.current = merge(itemsRef.current)
+    // From the state itself, not itemsRef: a message sent a moment ago may not be drawn yet.
+    setItems(merge)
   }, [chatId])
 
   /** Save; when the Mac changed under this copy, merge and save again, once. Throws if it cannot. */
@@ -3878,14 +4063,7 @@ export const EasyChat = memo(function EasyChat({
   // An agent card dropped on the Conductor: its chip goes in the box at the caret (or the end),
   // to be talked about ("what is this one doing?"). Never sent by itself.
   const dropAgent = (chip: AgentChip): void => {
-    const el = inputRef.current
-    const at = el && document.activeElement === el ? el.selectionStart : input.length
-    mentionMap.set(chip.label, chip.sent)
-    const next = insertChip(input, at, chip.label)
-    caretAfterRef.current = next.caret
-    setInput(next.text)
-    setMentionQuery(null)
-    autoResize()
+    setPendingAgents((prev) => attachAgent(prev, chip))
     requestAnimationFrame(() => inputRef.current?.focus())
   }
   const onDrop = (e: React.DragEvent): void => {
@@ -3999,7 +4177,9 @@ export const EasyChat = memo(function EasyChat({
   const draftTimerRef = useRef<number | null>(null)
   const inputNowRef = useRef(input)
   inputNowRef.current = input
-  const draftText = (text: string): string => (text.trim() ? expandMentions(text, mentionMap) : '')
+  const draftText = (text: string): string => composed(text)
+  // For the prompt library: one function for the life of the chat, so typing never re-renders its button.
+  const boxAsSent = useCallback(() => expandMentions(inputNowRef.current, mentionMap), [mentionMap])
 
   // Save for later (⌘S): what is being written is set aside for this chat, the
   // box is cleared for another prompt, and "N saved" above the box brings it back.
@@ -4009,6 +4189,7 @@ export const EasyChat = memo(function EasyChat({
     if (!t) return false
     savedPrompts.add(t)
     setInput('')
+    setPendingAgents([])
     return true
   }
   const restoreSaved = (p: SavedPrompt): void => {
@@ -4016,7 +4197,9 @@ export const EasyChat = memo(function EasyChat({
     // Whatever is in the box now is set aside in its place, not lost.
     const now = draftText(inputNowRef.current)
     if (now) savedPrompts.add(now)
-    setInput(p.text)
+    const back = conductorMain ? takeAgents(p.text) : { agents: [], text: p.text }
+    setPendingAgents(back.agents)
+    setInput(back.text)
     requestAnimationFrame(() => {
       const el = inputRef.current
       if (!el) return
@@ -4053,7 +4236,10 @@ export const EasyChat = memo(function EasyChat({
   writeDraftRef.current = writeDraft
   const showDraft = (text: string): void => {
     draftSyncedRef.current = text
-    setInput(compactMentions(text, text.length, mentionMap).text)
+    const back = conductorMain ? takeAgents(text) : { agents: [], text }
+    pendingAgentsRef.current = back.agents
+    setPendingAgents(back.agents)
+    setInput(compactMentions(back.text, back.text.length, mentionMap).text)
     autoResize()
   }
   const showDraftRef = useRef(showDraft)
@@ -4071,8 +4257,7 @@ export const EasyChat = memo(function EasyChat({
     const off = window.cove.onDraftChanged((d) => {
       if (d.chatId !== chatId || draftSyncedRef.current === null) return
       const mine = inputNowRef.current
-      const typing =
-        (mine.trim() ? expandMentions(mine, mentionMap) : '') !== draftSyncedRef.current
+      const typing = composed(mine) !== draftSyncedRef.current
       if (!typing) showDraftRef.current(d.text)
     })
     // Quitting or closing the window inside the pause below must not lose
@@ -4092,9 +4277,9 @@ export const EasyChat = memo(function EasyChat({
     draftTimerRef.current = null
     // Emptied — sent, or deleted: say so at once, so a message that has gone
     // cannot come back as a draft if the app closes in the next moment.
-    if (!input.trim()) writeDraftRef.current()
+    if (!input.trim() && pendingAgents.length === 0) writeDraftRef.current()
     else draftTimerRef.current = window.setTimeout(() => writeDraftRef.current(), 400)
-  }, [input])
+  }, [input, pendingAgents])
 
   // Insert a file reference (clicked in the file tree) into the composer — don't send.
   useEffect(() => {
@@ -4542,8 +4727,8 @@ export const EasyChat = memo(function EasyChat({
       // background agent's tool result only says "launched", so these are what
       // keep its pill up until it's actually done.
       // The model's allowance ran out (or it is overloaded) and the CLI carried
-      // the turn on with the next one down. Said once: it tries the first
-      // choice again every turn, and would repeat this on each.
+      // the turn on with the next one down. Main holds the session there for
+      // FALLBACK_PIN_MS (agent.ts, `set_model`), so it is said once.
       const fellBack = modelFallbackFrom(event)
       if (fellBack) {
         const key = `${fellBack.original}>${fellBack.fallback}`
@@ -4557,7 +4742,7 @@ export const EasyChat = memo(function EasyChat({
                 id: `sys-fallback-${Date.now()}`,
                 at: Date.now(),
                 role: 'assistant',
-                text: fallbackNotice(fellBack),
+                text: fallbackNotice(fellBack, FALLBACK_PIN_MS),
                 system: true
               }
             }
@@ -4572,6 +4757,8 @@ export const EasyChat = memo(function EasyChat({
         if (toolUseId && event.task_type !== 'local_agent' && typeof event.task_id === 'string') {
           bgIdsKnownRef.current = true
           const taskId = event.task_id
+          const shell = shellCallsRef.current.get(toolUseId)
+          if (shell) shell.taskId = taskId
           setBgTasks((prev) =>
             prev.some((t) => t.toolUseId === toolUseId && !t.taskId)
               ? prev.map((t) => (t.toolUseId === toolUseId ? { ...t, taskId } : t))
@@ -4607,6 +4794,18 @@ export const EasyChat = memo(function EasyChat({
       if (type === 'system' && (event.subtype as string) === 'task_updated') {
         const status = (event.patch as { status?: string } | undefined)?.status
         const taskId = event.task_id as string | undefined
+        // A step moved to the background while it ran: it gets its pill like any other.
+        const moved = (event.patch as { is_backgrounded?: boolean } | undefined)?.is_backgrounded
+          ? [...shellCallsRef.current].find(([, c]) => c.taskId === taskId)
+          : undefined
+        if (moved) {
+          const [toolUseId, { command, description, startedAt }] = moved
+          setBgTasks((prev) =>
+            prev.some((t) => t.toolUseId === toolUseId)
+              ? prev
+              : [...prev, { toolUseId, taskId, command, description, startedAt, kind: 'task' }]
+          )
+        }
         if (taskId && (status === 'completed' || status === 'failed' || status === 'killed'))
           setBgTasks((prev) =>
             prev.some((t) => t.taskId === taskId) ? prev.filter((t) => t.taskId !== taskId) : prev
@@ -4625,6 +4824,31 @@ export const EasyChat = memo(function EasyChat({
         setRunningAgents((prev) => {
           const next = prev.filter((a) => !a.background || !a.taskId || live.has(a.taskId))
           return next.length === prev.length ? prev : next
+        })
+        return
+      }
+
+      if (type === 'system' && event.subtype === 'model_recovery') {
+        // While offline main sends the same notice again with the count: rewrite that one bubble.
+        const noticeId = typeof event.noticeId === 'string' ? event.noticeId : ''
+        const id = noticeId ? `sys-model-recovery-${noticeId}` : `sys-model-recovery-${Date.now()}`
+        const text = String(event.message)
+        const offline = typeof event.offline === 'boolean' ? event.offline : null
+        setItems((prev) => {
+          const waiting = (it: Item): boolean =>
+            it.kind === 'msg' && !!it.msg.system && it.msg.text.startsWith(OFFLINE_PREFIX)
+          let at = noticeId ? prev.findIndex((it) => it.kind === 'msg' && it.msg.id === id) : -1
+          // A restarted session starts a new notice: take over the line still waiting, never a second one.
+          if (at < 0 && offline !== null) at = prev.findLastIndex(waiting)
+          if (at < 0) {
+            if (offline === false) return prev
+            return [...prev, { kind: 'msg', msg: { id, at: Date.now(), role: 'assistant', text, system: true } }]
+          }
+          const next = prev.map((it, i) =>
+            i === at && it.kind === 'msg' ? { ...it, msg: { ...it.msg, id, text } } : it
+          )
+          // Back online: no other line may still say it waits.
+          return offline === false ? next.filter((it, i) => i === at || !waiting(it)) : next
         })
         return
       }
@@ -4758,6 +4982,16 @@ export const EasyChat = memo(function EasyChat({
         return
       }
 
+      // Said beside the turn: a message of its own, and no part of what the turn streams.
+      if (type === 'assistant' && event.superagent_quick) {
+        const m = event.message as { id: string; content: { text: string }[] }
+        const said: Item = {
+          kind: 'msg',
+          msg: { id: m.id, at: Date.now(), role: 'assistant', text: m.content[0].text, quick: event.superagent_quick as QuickKind, quickFor: event.superagent_quick_for as string | undefined }
+        }
+        setItems((prev) => [...prev, said])
+        return
+      }
       if (type === 'assistant') {
         const msg = event.message as Record<string, unknown>
         // Per-request usage: input + cache tokens on THIS message is the size of
@@ -4786,6 +5020,23 @@ export const EasyChat = memo(function EasyChat({
           }
         }
         const content = (msg?.content as Record<string, unknown>[]) || []
+        // An answer said between two steps, but sent as thinking (shared/progress-update.ts): its grey
+        // row becomes the message it is. Any other update stays grey.
+        for (const text of answersPerson(event) ? progressUpdates(event) : []) {
+          streamedThisTurnRef.current = true
+          const said: Item = {
+            kind: 'msg',
+            msg: { id: `a-${Date.now()}-${Math.random()}`, at: Date.now(), role: 'assistant', text }
+          }
+          // The whole event comes before the block's end: the row may still wait for its last words.
+          const row = thinkingIdRef.current
+          thinkingIdRef.current = null
+          pendingThinkRef.current = ''
+          setItems((prev) => {
+            const i = prev.findLastIndex((it) => it.kind === 'thinking' && (row ? it.id === row : it.text.trim() === text))
+            return i < 0 ? [...prev, said] : [...prev.slice(0, i), said, ...prev.slice(i + 1)]
+          })
+        }
         // Some assistant messages arrive whole rather than streamed — most notably
         // API-error notices like "You've reached your Fable 5 limit… switch models
         // with /model" (rate_limit). Text normally streams via stream_event, so if
@@ -4802,16 +5053,6 @@ export const EasyChat = memo(function EasyChat({
             const isApiError = msg?.isApiErrorMessage === true
             const friendlyApi = isApiError ? friendlyFailure(wholeText) : null
             if (friendlyApi === NO_INTERNET_NOTE) retryWhenOnline(submitRef)
-            if (!isApiError && wholeText.trim()) {
-              // First non-empty line of the reply — the "what finished" for the
-              // done notification.
-              const line =
-                wholeText
-                  .trim()
-                  .split('\n')
-                  .find((l) => l.trim()) ?? ''
-              window.cove.chatLastReply(workspaceId, line.replace(/[#*_`>]/g, '').trim())
-            }
             setItems((prev) => [
               ...prev,
               {
@@ -4906,6 +5147,8 @@ export const EasyChat = memo(function EasyChat({
               typeof inp.description === 'string' && inp.description.trim()
                 ? inp.description.trim()
                 : undefined
+            if (name === 'Bash' && !inp.run_in_background && typeof inp.command === 'string')
+              shellCallsRef.current.set(id, { command: inp.command, description, startedAt: Date.now() })
             if (name === 'Bash' && inp.run_in_background) {
               const command = typeof inp.command === 'string' ? inp.command : ''
               // `manual` and `output` come from a backend with no pollable shell
@@ -5036,7 +5279,11 @@ export const EasyChat = memo(function EasyChat({
               typeof (block.input as { path?: unknown })?.path === 'string'
                 ? String((block.input as { path: string }).path)
                 : null
-            setStep({ id, name, detail: toolDetail(block.input), since: Date.now() })
+            // A sub-agent's calls are its own: the chat's step is what its messages wait for (main/open-calls.ts).
+            const own = !event.parent_tool_use_id
+            if (own) openStepsRef.current.set(id, { name, detail: toolDetail(block.input) })
+            if (own && openStepsRef.current.size === 1)
+              setStep({ id, name, detail: toolDetail(block.input), since: Date.now(), from: Date.now() })
             if (routingTool(name)) routingPendingRef.current.add(id)
             const card: Item = diff
               ? { kind: 'diff', diff }
@@ -5089,16 +5336,6 @@ export const EasyChat = memo(function EasyChat({
                 : it
             )
           )
-          // Capture the streamed reply for the done notification. This was ONLY
-          // done in the non-streaming branch above, so a normal (streamed) reply
-          // never updated it — the notification then quoted whatever last came
-          // through un-streamed (often an API/limit error), never the real reply.
-          const isApiError = (msg?.isApiErrorMessage as boolean) === true
-          const text = streamTextRef.current.trim()
-          if (text && !isApiError) {
-            const line = text.split('\n').find((l) => l.trim()) ?? ''
-            if (line) window.cove.chatLastReply(workspaceId, line.replace(/[#*_`>]/g, '').trim())
-          }
         }
         return
       }
@@ -5126,7 +5363,14 @@ export const EasyChat = memo(function EasyChat({
             // Bash call answers with the shell's id, and a later BashOutput poll
             // says whether it has finished.
             const resultFor = typeof block.tool_use_id === 'string' ? block.tool_use_id : null
-            if (resultFor) setStep((st) => (st && st.id === resultFor ? null : st))
+            if (resultFor) shellCallsRef.current.delete(resultFor)
+            if (resultFor) {
+              openStepsRef.current.delete(resultFor)
+              const next = openStepsRef.current.entries().next().value
+              setStep((st) =>
+                st?.id !== resultFor ? st : next ? { id: next[0], ...next[1], since: Date.now(), from: st.from } : null
+              )
+            }
             // A Conductor routing result says whether it happened and names the agent it acted
             // on: the receipt reads both (a refused spawn created nothing, so no "Started").
             const named = agentIdOf(text)
@@ -5254,6 +5498,10 @@ export const EasyChat = memo(function EasyChat({
       // A /compact ran (the Conductor's, or one typed in any chat): its turn has no reply and
       // reuses the last turn's API time, so the result below would be taken for "never asked"
       // (the chat stayed working for good) or for an empty turn (sent /compact a second time).
+      if (type === 'system' && event.subtype === 'status') {
+        // Main keeps what it does now (shared/turn-phase.ts).
+        return
+      }
       if (type === 'system' && (event.subtype as string) === 'compact_boundary') {
         const trig = (event.compact_metadata as { trigger?: string } | undefined)?.trigger
         if (trig === 'manual') compactTurnRef.current = true
@@ -5279,7 +5527,8 @@ export const EasyChat = memo(function EasyChat({
           neverAsked &&
           !streamedThisTurnRef.current &&
           !event.is_error &&
-          !interruptedRef.current
+          !interruptedRef.current &&
+          !fromCutRun(cutIdRef.current, agentIdRef.current)
         )
           return
         const u = (event as { usage?: Record<string, number> }).usage
@@ -5322,9 +5571,11 @@ export const EasyChat = memo(function EasyChat({
         }
         // A `result` marks the end of the turn (mid-turn messages steer the same
         // turn, so there's exactly one). Any message sent after this just starts a
-        // fresh turn on its own.
-        setThinking(false)
-        setGenerating(false)
+        // fresh turn on its own. The end of a run cut for a message is not the end of the work.
+        if (!takingOverRef.current) {
+          setThinking(false)
+          setGenerating(false)
+        }
         // NB: we deliberately do NOT clear runningAgents here. A sub-agent the
         // agent spawned can keep running after the turn ends (it will say so),
         // and clearing on turn-end hid that work. Pills clear when their own
@@ -5337,12 +5588,28 @@ export const EasyChat = memo(function EasyChat({
           (typeof event.subtype === 'string' && event.subtype !== 'success')
         // A turn we cut short reports itself as an error; that's expected, not
         // something to put in front of the user.
-        if (interruptedRef.current) {
+        if (
+          interruptedRef.current ||
+          event.interrupted === true ||
+          fromCutRun(cutIdRef.current, agentIdRef.current)
+        ) {
           interruptedRef.current = false
           streamedThisTurnRef.current = false
           return
         }
         const sub = event.subtype as string | undefined
+        const modelReason = [event.result, ...(Array.isArray(event.errors) ? event.errors : []), lastStderrRef.current]
+          .filter((r): r is string => typeof r === 'string').find(isModelFailure)
+        if (isError && modelReason) {
+          // One visible failure, with an explicit repair action. Do not retry a
+          // rejected model or treat it as an empty response worth resending.
+          setAgentFailed(true)
+          setAgentFailReason(modelReason)
+          setRestarting(false)
+          restartingRef.current = false
+          streamedThisTurnRef.current = false
+          return
+        }
         const agentId = agentIdRef.current
         // Pending limit/auth handoffs MUST be checked before any auto-retry so a
         // quota-limited turn (which Antigravity reports as error_during_execution)
@@ -5469,12 +5736,13 @@ export const EasyChat = memo(function EasyChat({
     images: { mediaType: string; data: string }[],
     replyTo?: { role: 'user' | 'assistant'; text: string },
     standalone?: boolean,
-    silent?: boolean
+    silent?: boolean,
+    msgId?: string
   ): void => {
     // A new turn: forget any stderr reason from a previous failed one, so a
     // fresh error is described by fresh diagnostics, not a stale line.
     lastStderrRef.current = null
-    window.cove.agentSend(id, text, images, replyTo, standalone, silent)
+    window.cove.agentSend(id, text, images, replyTo, standalone, silent, msgId)
   }
 
   // The agent's lifecycle must not be tied to this callback's identity: the effect
@@ -5519,6 +5787,15 @@ export const EasyChat = memo(function EasyChat({
           .find((t) => t && t.trim()) ?? ''
       const cut = await useStore.getState().materializeBranch(workspaceId, chatId, opening)
       if (disposed) return
+      // The chat's saved pick, read now: right after a switch of agent (a limit moving the chat
+      // from Codex to Claude) the view still held the agent it left's pick, and Main started on
+      // Claude's Default (Sonnet) with Opus saved (2026-12-21, "i click opus but it shows sonnet?").
+      const saved = await window.cove.chatGetModel?.(chatId).catch(() => undefined)
+      if (disposed) return
+      if (saved !== undefined && saved !== chatModelRef.current) {
+        chatModelRef.current = saved
+        setChatModel(saved)
+      }
       window.cove
         .agentStart({
           cwd: cut ?? cwd,
@@ -5528,7 +5805,7 @@ export const EasyChat = memo(function EasyChat({
           browserProject,
           provider,
           permissionMode: useStore.getState().permissionMode,
-          model: chatModelRef.current ?? useStore.getState().model
+          model: startModel(provider, undefined, chatModelRef.current ?? undefined, useStore.getState().model)
         })
         .then((id) => {
           if (disposed) {
@@ -5536,6 +5813,7 @@ export const EasyChat = memo(function EasyChat({
             return
           }
           agentIdRef.current = id
+          cutIdRef.current = null
           apiMsRef.current = 0
           registerAgent(workspaceId, id)
           // A new process for this chat: whatever the last one did is history.
@@ -5552,11 +5830,41 @@ export const EasyChat = memo(function EasyChat({
           setReady(true)
           setRestarting(false)
           restartingRef.current = false
+          // Asked before anything is sent: is this a turn that runs already, and in which step?
+          const joining = window.cove.agentPhase?.(chatId)
           // Anything sent while there was no process goes out now (the first of
           // them carries the recap if this session came up without its memory).
           for (const q of pendingSendsRef.current.splice(0))
-            sendToAgent(id, q.text, q.images, q.replyTo, false, q.silent)
-          offEvent = window.cove.onAgentEvent(id, (e) => handleEventRef.current(e))
+            sendToAgent(id, q.text, q.images, q.replyTo, false, q.silent, q.msgId)
+          let turnOver = false
+          const returned = new Set<string>()
+          let joined = false
+          offEvent = window.cove.onAgentEvent(id, (e) => {
+            if (!joined && !e.parent_tool_use_id) {
+              if (e.type === 'result') turnOver = true
+              const parts = (e.message as { content?: unknown } | undefined)?.content
+              if (e.type === 'user' && Array.isArray(parts)) for (const p of parts) if (p?.tool_use_id) returned.add(p.tool_use_id)
+            }
+            handleEventRef.current(e)
+          })
+          void joining
+            ?.then((info) => {
+              joined = true
+              if (!info?.inTurn || turnOver || disposed || agentIdRef.current !== id) return
+              // What was said before this view came is not here: its end is no empty turn.
+              streamedThisTurnRef.current = true
+              setGenerating(true)
+              setJoinedAt(info.turnAt || null)
+              const calls = info.calls.filter((c) => !returned.has(c.id))
+              if (!calls.length || openStepsRef.current.size) return
+              for (const c of calls) {
+                openStepsRef.current.set(c.id, { name: c.name, detail: c.what })
+                if (c.name === 'Bash') shellCallsRef.current.set(c.id, { command: c.what, startedAt: c.since })
+              }
+              const [first] = calls
+              setStep({ id: first.id, name: first.name, detail: first.what, since: first.since, from: info.callsFrom })
+            })
+            .catch(() => undefined)
           // A prompt typed on the paired phone: show it here too, and treat the
           // turn as ours to render (generating/thinking, exactly like a local send).
           offUser = window.cove.onAgentUser?.(id, ({ id: messageId, text, imageCount, source, via }) => {
@@ -5617,7 +5925,7 @@ export const EasyChat = memo(function EasyChat({
             // Unless only the person can fix it (Google's account check can fail
             // seconds after a start that looked fine): a restart hits the same wall.
             const personMustAct =
-              !!reason && /verify your account|not signed in|not installed/i.test(reason)
+              !!reason && (/verify your account|not signed in|not installed/i.test(reason) || isModelFailure(reason))
             if (
               reason !== 'missing-cwd' &&
               !personMustAct &&
@@ -5632,7 +5940,7 @@ export const EasyChat = memo(function EasyChat({
             // If a message was in flight when the agent failed to start (for instance
             // right after switching to Antigravity), say why in the transcript so it is
             // never left silently unanswered.
-            if (wasWorking && reason && reason !== 'missing-cwd') {
+            if (wasWorking && reason && reason !== 'missing-cwd' && !isModelFailure(reason)) {
               setItems((prev) => [
                 ...prev,
                 {
@@ -5949,11 +6257,35 @@ export const EasyChat = memo(function EasyChat({
       off()
     }
   }, [workspaceId, chatId])
+  // A turn this view never saw start (it was opened, or let go and opened again, while main ran it): only an
+  // agent has a published status, so a Conductor's own chat looked idle through it.
+  const [mainTurn, setMainTurn] = useState(false)
+  useEffect(() => {
+    setMainTurn(false)
+    if (generating || !visible || publishedStatus !== null) return
+    let alive = true
+    const look = (): void =>
+      void window.cove
+        .agentPhase?.(chatId)
+        .then((info) => {
+          if (!alive) return
+          setMainTurn(!!info?.inTurn)
+          setJoinedAt((info?.inTurn && info.turnAt) || null)
+        })
+        .catch(() => undefined)
+    look()
+    const off = visiblePoll(look, 2000)
+    return () => {
+      alive = false
+      off()
+    }
+  }, [generating, visible, publishedStatus, chatId])
   const localStatus = agentStatus({
     closed: false,
-    approval: !!myGuardrailAsk,
+    approval: !!myGuardrailAsk || myKeyAsks.length > 0,
     ask: false,
-    generating,
+    // `working`: main started this turn (an app being built), and this view has not joined it.
+    generating: generating || mainTurn || !!working,
     background: bgTasks.length + bgAgents,
     subAgents: bgAgents,
     polls: bgTasks.map((t) => pollOf({ description: t.description, command: t.command })).filter((p): p is Poll => !!p)
@@ -6084,6 +6416,7 @@ export const EasyChat = memo(function EasyChat({
     const ro = new ResizeObserver((entries) => {
       const w = entries[0]?.contentRect.width ?? 0
       setNarrowComposer(w > 0 && w < 400)
+      setTinyComposer(w > 0 && w < 150)
       // A different width wraps the text differently.
       fitInput(el)
     })
@@ -6335,17 +6668,16 @@ export const EasyChat = memo(function EasyChat({
       } else aiTitledRef.current = true
     }
     // Show the message and clear the composer right away.
+    const msgId = `u-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
     setItems((prev) => [
       ...prev,
       {
         kind: 'msg',
         msg: {
-          id: `u-${Date.now()}-${Math.random()}`,
+          id: msgId,
           at: Date.now(),
           role: 'user',
-          text: files.length
-            ? `${text}${text ? '\n' : ''}📎 ${files.map((f) => f.name).join(' · ')}`
-            : text,
+          text: withFileNames(text, files),
           images: images.length ? images.map((im) => im.url) : undefined,
           replyTo: reply ?? undefined
         }
@@ -6355,42 +6687,21 @@ export const EasyChat = memo(function EasyChat({
       setInput('')
       setPendingImages([])
       setPendingFiles([])
+      setPendingAgents([])
       if (inputRef.current) inputRef.current.style.height = 'auto'
     }
     // The quote itself is main's job (see replyPrefix in agent.ts), so the phone
     // and this window say the same thing to the agent and both record the same
     // clean text beside it. What travels from here is `reply`, not a prefix.
-    let agentText = text
-    if (files.length > 0) {
-      // Chips travel as explicit file references the agent can read.
-      agentText = `${agentText}${agentText ? '\n\n' : ''}Attached files:\n${files
-        .map((f) => f.path)
-        .join('\n')}`
-    }
+    let agentText = withFilePaths(text, files)
     // Forward every message to Claude the instant you send it — even mid-turn. It
     // reaches Claude's stdin while it's working (verified), but Claude can still
     // deprioritize a bare interjection when it's mid-task. Flag it explicitly so it
     // stops at the next step, takes the new instruction into account, and doesn't
     // just barrel on to finish what it was doing. Only the wrapper is sent — the
     // chat still shows your clean message.
-    // Codex and Antigravity take "pause" literally: the steered message got a
-    // one-line answer and the turn ended, over and over ("why do you keep
-    // stopping?"). They are told plainly to carry on. The first sentence stays
-    // the same, so transcript.ts still hides the wrapper from the chat.
-    if (interjecting && text.trim()) {
-      agentText =
-        (provider === 'claude'
-          ? '[The user sent this WHILE you are still working on the previous request. ' +
-            'Treat it as a course-correction: pause at the next safe point, re-read it, and ' +
-            'act on it now rather than finishing the earlier plan unchanged. If it changes ' +
-            'what you should do, adjust; if it reorders priorities, follow the new order.]\n\n'
-          : '[The user sent this WHILE you are still working on the previous request. ' +
-            'Do NOT end your turn because of it, and do not stop to reply to it. Take it into ' +
-            'account and keep working on the task until it is done: if it asks something, ' +
-            'answer in one line and carry straight on; if it changes the plan, follow the new ' +
-            'plan. End your turn only when the work is finished or you truly need the user.]\n\n') +
-        agentText
-    }
+    // The words, and why they differ per agent: shared/interjection.ts.
+    if (interjecting && text.trim()) agentText = interjectionNote(provider) + agentText
     // Only reset the "did this turn produce anything" flag when starting a fresh
     // turn — a mid-turn interjection is part of the turn already in progress.
     if (!interjecting) streamedThisTurnRef.current = false
@@ -6424,21 +6735,23 @@ export const EasyChat = memo(function EasyChat({
       pendingSendsRef.current.push({
         text: agentText,
         images: payload,
-        replyTo: reply ?? undefined
+        replyTo: reply ?? undefined,
+        msgId
       })
       if (agentFailed === true) retry()
       else if (suspendedRef.current) wake()
     } else if (id && back && !interjecting && !backgroundBusy) {
       pendingSwitchBackRef.current = null
-      applySwitchBack(back, { text: agentText, images: payload, replyTo: reply ?? undefined })
+      applySwitchBack(back, { text: agentText, images: payload, replyTo: reply ?? undefined, msgId })
     } else if (id) {
-      sendToAgent(id, agentText, payload, reply ?? undefined, !!opts?.keepComposer)
+      sendToAgent(id, agentText, payload, reply ?? undefined, !!opts?.keepComposer, undefined, msgId)
     } else {
       // First message of a dormant chat: this is the moment the session starts.
       pendingSendsRef.current.push({
         text: agentText,
         images: payload,
-        replyTo: reply ?? undefined
+        replyTo: reply ?? undefined,
+        msgId
       })
       wake()
     }
@@ -6454,18 +6767,50 @@ export const EasyChat = memo(function EasyChat({
    * nothing about the conversation is lost.
    */
   const interruptNow = useCallback(
-    async (thenSend?: {
-      text: string
-      images: { mediaType: string; data: string }[]
-    }): Promise<void> => {
+    async (
+      thenSend?: { text: string; images: { mediaType: string; data: string }[]; msgId?: string },
+      // Also without a message of its own: main carries along what was sent and never answered.
+      takingOver = !!thenSend,
+      why: CutWhy = 'stop'
+    ): Promise<void> => {
       const id = agentIdRef.current
+      const cutId = cutIdRef.current
+      if (cutId !== null && fromCutRun(cutId, id)) {
+        // A second one while this one ends: its message joins, or Stop takes back what waits.
+        if (!takingOver) pendingSendsRef.current = []
+        takingOverRef.current = takingOver
+        setThinking(takingOver)
+        setGenerating(takingOver)
+        const how = await window.cove.agentHardInterrupt?.(cutId, takingOver, thenSend, { why })
+        if (!thenSend || how?.took || how?.stopped) return
+        const up = agentIdRef.current
+        if (up && up !== cutId) window.cove.agentSend(up, thenSend.text, thenSend.images, undefined, undefined, undefined, thenSend.msgId)
+        else pendingSendsRef.current.push(thenSend)
+        return
+      }
       if (!id) return
+      cutIdRef.current = id
+      const cutStep = stepRef.current
+      const cutCommand = cutStep && (shellCallsRef.current.get(cutStep.id)?.command ?? `${cutStep.name} ${cutStep.detail}`)
+      shellCallsRef.current.clear()
       interruptedRef.current = true
-      setThinking(false)
-      setGenerating(false)
+      // With a message to take over the chat stays at work, or Esc and Stop did nothing until the next
+      // run was up (about 2 s).
+      takingOverRef.current = takingOver
+      setThinking(takingOver)
+      setGenerating(takingOver)
+      openStepsRef.current.clear()
+      setStep(null)
       setRunningAgents([])
       setBgTasks([])
-      await window.cove.agentHardInterrupt?.(id)
+      const how = await window.cove.agentHardInterrupt?.(id, takingOver, thenSend, {
+        why,
+        ...(conductorMainRef.current && takingOver && cutCommand ? { step: cutCommand } : {})
+      })
+      if (how?.stopped) pendingSendsRef.current = []
+      else if (thenSend && !how?.took) pendingSendsRef.current.push(thenSend)
+      const goesOn = takingOver && !how?.stopped
+      takingOverRef.current = false
       agentIdRef.current = null
       setReady(false)
       setRestarting(true)
@@ -6478,23 +6823,135 @@ export const EasyChat = memo(function EasyChat({
             id: `sys-${Date.now()}`,
             at: Date.now(),
             role: 'assistant',
-            text: thenSend ? '⏹ Interrupted — picking up your message.' : '⏹ Interrupted.',
+            text: goesOn ? PAUSED_LINE : STOPPED_LINE,
             system: true
           }
         }
       ])
-      if (thenSend) pendingSendsRef.current.push(thenSend)
       // Respawn against the same session; queued sends flush once it's up.
       suspendedRef.current = true
       setSuspended(true)
       wake()
-      if (thenSend) {
+      if (goesOn || pendingSendsRef.current.length) {
         setThinking(true)
         setGenerating(true)
+      } else if (how?.stopped) {
+        setThinking(false)
+        setGenerating(false)
       }
     },
     [wake]
   )
+
+  /** The step that cannot give way to a message without ending background work (StepWaiting says so). */
+  const [waitsForStep, setWaitsForStep] = useState<string | null>(null)
+  /** The step that acts on an agent and is finished first (`acting`). */
+  const [finishesStep, setFinishesStep] = useState<string | null>(null)
+  /** The answer being made way for, and for which step: asked again meanwhile, it is the same one. */
+  const answeringRef = useRef<{ step?: string; done: Promise<boolean> } | null>(null)
+  /** The early move under way (up to 3 s), and for which step. */
+  const movingRef = useRef<{ step: string; done: Promise<boolean> } | null>(null)
+  /**
+   * What waits is read without losing work. A Conductor's step moves to the background and runs on. One
+   * that cannot move is ended: alone while anything runs in the background (that dies with the process),
+   * else with the run. When ending it alone is not possible the message waits. True: ask again later.
+   */
+  const answerNow = async (why: CutWhy): Promise<boolean> => {
+    const id = agentIdRef.current
+    const at = stepRef.current
+    if (!id || cutIdRef.current === id) return false
+    const busy = answeringRef.current
+    if (busy) {
+      if (busy.step === at?.id) return busy.done
+      // Still busy with the step before: this one is looked at after it, if it is still there.
+      await busy.done
+      return at && stepRef.current?.id === at.id ? answerNow(why) : false
+    }
+    const done = makeWay(id, at, why).finally(() => {
+      if (answeringRef.current?.done === done) answeringRef.current = null
+    })
+    answeringRef.current = { step: at?.id, done }
+    return done
+  }
+  const makeWay = async (id: string, at: typeof step, why: CutWhy): Promise<boolean> => {
+    const still = (): boolean =>
+      agentIdRef.current === id && cutIdRef.current !== id && stepRef.current?.id === at?.id
+    const say = (text: string): void =>
+      setItems((prev) => [
+        ...prev,
+        { kind: 'msg', msg: { id: `sys-${Date.now()}`, at: Date.now(), role: 'assistant', text, system: true } }
+      ])
+    try {
+      // Asked to move already: its answer first. Moved: done. If not, this goes on where that stopped.
+      const moving = movingRef.current
+      if (moving) {
+        const moved = await moving.done
+        if ((moved && moving.step === at?.id) || !still()) return false
+      }
+      if (at && conductorMain) {
+        // A shell step cannot move in its first seconds: ask again before anything is ended.
+        const until = shellCallsRef.current.has(at.id) ? Date.now() + MOVE_RETRY_MS : 0
+        for (;;) {
+          if (await window.cove.agentBackgroundStep?.(id, at.id, why)) {
+            say(MOVED_LINE)
+            return false
+          }
+          // It ended by itself, or somebody stopped it, while we asked: the message is being read already.
+          if (!still()) return false
+          if (Date.now() >= until) break
+          await new Promise((r) => setTimeout(r, MOVE_EVERY_MS))
+          if (!still()) return false
+        }
+      }
+      const step = at && (shellCallsRef.current.get(at.id)?.command ?? `${at.name} ${at.detail}`)
+      // The end of the cut turn is not the end of the work: the message is on its way in.
+      takingOverRef.current = true
+      const how = await window.cove.agentEndStep?.(id, {
+        why,
+        tool: at?.name,
+        background: bgTasks.length + runningAgents.filter((a) => a.background).length,
+        ...(conductorMain && step ? { step } : {})
+      })
+      if (how === 'ended') {
+        if (agentIdRef.current !== id || cutIdRef.current === id) return false
+        openStepsRef.current.clear()
+        setStep(null)
+        setRunningAgents((prev) => prev.filter((a) => a.background))
+        say(PAUSED_LINE)
+        return false
+      }
+      takingOverRef.current = false
+      if (how === 'acting') setFinishesStep(at?.id ?? null)
+      if (how === 'approval' || how === 'acting') return true
+      if (how === 'waits') setWaitsForStep(at?.id ?? null)
+      if ((how && how !== 'end-run') || !still()) return false
+      await interruptNow(undefined, true, why)
+      return false
+    } finally {
+      takingOverRef.current = false
+    }
+  }
+
+  /** Long before a step would be cut: a shell step that can run on in the background does. */
+  const moveStep = (): void => {
+    const id = agentIdRef.current
+    const at = stepRef.current
+    if (!id || !at || !shellCallsRef.current.has(at.id) || cutIdRef.current === id || answeringRef.current || movingRef.current) return
+    const done = Promise.resolve(window.cove.agentBackgroundStep?.(id, at.id, 'early-move'))
+      .then((moved) => {
+        if (!moved) return false
+        setItems((prev) => [
+          ...prev,
+          { kind: 'msg', msg: { id: `sys-${Date.now()}`, at: Date.now(), role: 'assistant', text: MOVED_LINE, system: true } }
+        ])
+        return true
+      })
+      .catch(() => false)
+      .finally(() => {
+        movingRef.current = null
+      })
+    movingRef.current = { step: at.id, done }
+  }
 
   // Command palette / ⌘.: stop whichever chat is on screen. A no-op if
   // nothing is running — interruptNow itself bails when there's no live agent.
@@ -6557,8 +7014,8 @@ export const EasyChat = memo(function EasyChat({
   const refocusAfterSendRef = useRef(false)
   const send = (): void => {
     setAtBottom(true)
-    history.record(expandMentions(input.trim(), mentionMap))
-    submit(expandMentions(input.trim(), mentionMap), pendingImages)
+    history.record(composed(input.trim()))
+    submit(composed(input.trim()), pendingImages)
     refocusAfterSendRef.current = true
     requestAnimationFrame(() => {
       const el = inputRef.current
@@ -6582,7 +7039,9 @@ export const EasyChat = memo(function EasyChat({
   // Browser first: what the floating chat shows (the last messages, whether it
   // works and on what), sent up a few times a second at most; and what is typed
   // there comes back here, to be sent like anything typed in this composer.
-  const floatNeedsYou = !!myGuardrailAsk || !!connectAsk || !!authWait
+  const floatNeedsYou = !!myGuardrailAsk || myKeyAsks.length > 0 || !!connectAsk || !!authWait
+  // Before paint: a card is never drawn in a chat that is folded away.
+  useLayoutEffect(() => onNeedsYou?.(floatNeedsYou), [floatNeedsYou, onNeedsYou])
   useEffect(() => {
     if (!floating) return
     const t = setTimeout(() => {
@@ -6628,10 +7087,8 @@ export const EasyChat = memo(function EasyChat({
     workingLabel
   ])
 
-  // Auto mode: when a turn ends, ask the agent whether anything is left, and let it
-  // carry on, until it says it is done (shared/auto-mode.ts holds every reason to
-  // stop). Per chat, off by default, kept across restarts.
-  const [autoOn, setAutoOnState] = useState(false)
+  // "Until done": sent on until it says it is done. Main does it (shared/keep-until-done.ts).
+  const [untilDone, setUntilDone] = useUntilDone(chatId)
   // Compact was asked for while the agent was working: it runs when the turn ends.
   const [compactQueued, setCompactQueued] = useState(false)
   const compactWasWorkingRef = useRef(false)
@@ -6648,82 +7105,6 @@ export const EasyChat = memo(function EasyChat({
     }, 500)
     return () => clearTimeout(t)
   }, [generating, thinking, compactQueued])
-  const autoRoundsRef = useRef(0)
-  // What the agent answered the last Auto round: the same answer again ends Auto.
-  const autoLastReplyRef = useRef('')
-  const [autoRounds, setAutoRounds] = useState(0)
-  useEffect(() => {
-    setAutoOnState(!!chatId && localStorage.getItem(`cove.auto:${chatId}`) === '1')
-    autoRoundsRef.current = 0
-    setAutoRounds(0)
-  }, [chatId])
-  const setAuto = (on: boolean): void => {
-    setAutoOnState(on)
-    autoRoundsRef.current = 0
-    setAutoRounds(0)
-    if (chatId) {
-      if (on) localStorage.setItem(`cove.auto:${chatId}`, '1')
-      else localStorage.removeItem(`cove.auto:${chatId}`)
-    }
-  }
-  const autoWasWorkingRef = useRef(false)
-  useEffect(() => {
-    const working = generating || thinking
-    const ended = autoWasWorkingRef.current && !working
-    autoWasWorkingRef.current = working
-    if (!ended || !autoOn || !chatId) return
-    // The last turn: what the agent said, and what came last in the transcript.
-    let lastReply = ''
-    let lastUser = ''
-    let trailingSystem = false
-    let askedQuestion = false
-    for (let i = items.length - 1; i >= 0; i--) {
-      const it = items[i]
-      if (it.kind === 'msg' && it.msg.system) {
-        if (i === items.length - 1) trailingSystem = true
-        continue
-      }
-      if (it.kind === 'tool' && /ask/i.test(it.tool.name) && i >= items.length - 2)
-        askedQuestion = true
-      if (it.kind === 'msg' && it.msg.role === 'assistant' && !lastReply) lastReply = it.msg.text
-      if (it.kind === 'msg' && it.msg.role === 'user') {
-        lastUser = it.msg.text
-        break
-      }
-    }
-    // Something the person wrote starts the count again.
-    if (lastUser.trim() !== AUTO_PROMPT) {
-      autoRoundsRef.current = 0
-      autoLastReplyRef.current = ''
-    }
-    const decision = autoNext({
-      on: true,
-      rounds: autoRoundsRef.current,
-      lastReply,
-      askedQuestion,
-      needsYou: floatNeedsYou,
-      stopped: trailingSystem,
-      failed: false,
-      queued: queuedRef.current.length,
-      typing: input.trim().length > 0,
-      ready: readyRef.current && !suspendedRef.current,
-      previousReply: lastUser.trim() === AUTO_PROMPT ? autoLastReplyRef.current : '',
-      loopRunning: !!loop && !loop.paused
-    })
-    setAutoRounds(autoRoundsRef.current)
-    autoLastReplyRef.current = lastReply
-    if (!decision.send) return
-    // A beat, so the turn has settled and a person typing right now wins.
-    const t = setTimeout(() => {
-      if (generatingRef.current || !readyRef.current) return
-      if (inputRef.current && inputRef.current.value.trim()) return
-      autoRoundsRef.current += 1
-      setAutoRounds(autoRoundsRef.current)
-      submitRef.current?.(AUTO_PROMPT, [], { files: [], reply: null, keepComposer: true })
-    }, 900)
-    return () => clearTimeout(t)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [generating, thinking, autoOn, chatId])
   useEffect(() => {
     if (!floating) return
     const onSend = (e: Event): void => {
@@ -6739,7 +7120,7 @@ export const EasyChat = memo(function EasyChat({
   // above the composer shows what's waiting, and the generating→false effect
   // sends it. Holding while idle is just a normal send (nothing to wait for).
   const queueForLater = (): void => {
-    const text = expandMentions(input.trim(), mentionMap)
+    const text = composed(input.trim())
     if (!text && pendingImages.length === 0 && pendingFiles.length === 0) return
     setQueued((q) => [
       ...q,
@@ -6754,6 +7135,7 @@ export const EasyChat = memo(function EasyChat({
     setInput('')
     setPendingImages([])
     setPendingFiles([])
+    setPendingAgents([])
     setReplyTarget(null)
     if (inputRef.current) inputRef.current.style.height = 'auto'
   }
@@ -6766,12 +7148,15 @@ export const EasyChat = memo(function EasyChat({
   // Stop — interrupting is a decision to take over, so held messages wait for
   // the user rather than firing into the interrupt.
   useEffect(() => {
-    if (!generating) setStep(null)
+    if (generating) return
+    setJoinedAt(null)
+    openStepsRef.current.clear()
+    setStep(null)
   }, [generating])
   useEffect(() => {
     if (generating) return
     const q = queuedRef.current
-    if (q.length === 0 || interruptedRef.current) return
+    if (q.length === 0 || interruptedRef.current || fromCutRun(cutIdRef.current, agentIdRef.current)) return
     setQueued([])
     for (const m of q) submit(m.text, m.images, { files: m.files, reply: m.reply })
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -6923,9 +7308,12 @@ export const EasyChat = memo(function EasyChat({
   )
   // The transcript rows, recomputed only when the items actually change — not on
   // every keystroke/timer render of the surrounding component.
-  const shownItems = tail && items.length === 0 ? tail : items
+  const shownItems = useMemo(
+    () => (tail ? withEarly(tail as unknown as Keyed[], items as unknown as Keyed[]) as unknown as Item[] : items),
+    [tail, items]
+  )
   // Superagent's notices read as one human line; quiet check-ins fold into it.
-  const rows = useMemo(() => toRows(quietItems(protocolItems(shownItems))), [shownItems])
+  const rows = useMemo(() => toRows(quietItems(offlineItems(protocolItems(shownItems)))), [shownItems])
 
   // --- Transcript virtualization -------------------------------------------
   // A long session is thousands of rows; drawing them all left ~3300 DOM nodes
@@ -7078,6 +7466,10 @@ export const EasyChat = memo(function EasyChat({
     }
   })
 
+  // The person's newest message, still without an answer, and what goes on meanwhile (WaitingLine).
+  const newest = generating || visiblyWorking ? items.findLast((it) => it.kind === 'msg' && !it.msg.system) : undefined
+  const openSince =
+    newest?.kind === 'msg' && newest.msg.role === 'user' && !newest.msg.text.startsWith('/compact') ? (newest.msg.at ?? null) : null
   // Keeping the view pinned to the bottom is harder with measured rows: a row's
   // real height only lands after it mounts and is measured, which grows the list
   // AFTER the normal scroll-to-bottom effect has already run its frame. Watch the
@@ -7097,6 +7489,15 @@ export const EasyChat = memo(function EasyChat({
     ro.observe(scrollEl)
     return () => ro.disconnect()
   }, [visible, vrows.length > 0])
+  // "Your message waits" got a second line: that row is below the list, so nothing above sees it grow.
+  useLayoutEffect(() => {
+    const el = scrollRef.current
+    if (el && (waitsForStep || finishesStep) && atBottomRef.current) el.scrollTop = el.scrollHeight
+  }, [waitsForStep, finishesStep])
+  const pinWaiting = useCallback(() => {
+    const el = scrollRef.current
+    if (el && atBottomRef.current) el.scrollTop = el.scrollHeight
+  }, [])
 
   // Opening a chat (mounting it, showing it again, or its whole transcript replacing the last
   // few items drawn first) lands on the newest message on the very first painted frame: the
@@ -7214,7 +7615,7 @@ export const EasyChat = memo(function EasyChat({
       const last = dictation.lastResult()
       if (last && last.text === text) setDictationUndo({ ...last, at: start })
       requestAnimationFrame(() => {
-        el?.focus()
+        if (!refocus(el)) return
         const end = start + text.length
         el?.setSelectionRange(end, end)
       })
@@ -7321,6 +7722,7 @@ export const EasyChat = memo(function EasyChat({
   const newChat = (): void => {
     setInput('')
     setPendingImages([])
+    setPendingAgents([])
     setMentionQuery(null)
     tasks.current.clear()
     // No clearTodos here: todos are per-chat now, so the new chat already starts
@@ -7396,12 +7798,26 @@ export const EasyChat = memo(function EasyChat({
    * Account pill once there is more than one, so "which account is this
    * spending" is answered where the chat is rather than in Settings.
    */
-  const [accounts, setAccounts] = useState<{ all: Account[]; current: Account | null }>({
+  const [accounts, setAccounts] = useState<{
+    all: Account[]
+    current: Account | null
+    /** Every agent's accounts, for the one Agent menu that lists them under their agent. */
+    byProvider: Partial<Record<AgentProvider, Account[]>>
+  }>({
     all: [],
-    current: null
+    current: null,
+    byProvider: {}
   })
   /** One line of usage per agent, for the agent menu: what switching would land on. */
   const [agentUsage, setAgentUsage] = useState<Partial<Record<AgentProvider, string>>>({})
+  /** Read the accounts again: the Account menu does it as it opens, so it is never a stale list. */
+  const reloadAccountsRef = useRef<() => void>(() => {})
+  /** The Account menu's own "Add API key…" form is open. */
+  const [keyFormOpen, setKeyFormOpen] = useState(false)
+  // Opened again, the menu starts on its list.
+  useEffect(() => {
+    if (controlMenu !== 'agent') setKeyFormOpen(false)
+  }, [controlMenu])
   useEffect(() => {
     let alive = true
     const load = (): void => {
@@ -7410,7 +7826,7 @@ export const EasyChat = memo(function EasyChat({
         window.cove.accountsForChat(provider, chatId)
       ]).then(([list, current]) => {
         if (!alive) return
-        setAccounts({ all: list[provider] ?? [], current })
+        setAccounts({ all: list[provider] ?? [], current, byProvider: list })
         const lines: Partial<Record<AgentProvider, string>> = {}
         for (const p of AGENT_PROVIDERS) {
           // The account a chat on that agent would start on: its default.
@@ -7422,6 +7838,7 @@ export const EasyChat = memo(function EasyChat({
       })
     }
     load()
+    reloadAccountsRef.current = load
     const off = window.cove.onAccountsChanged?.(load)
     return () => {
       alive = false
@@ -7765,13 +8182,44 @@ export const EasyChat = memo(function EasyChat({
     })
   }, [chatId])
   applyRespawnRef.current = applyRespawn
+  /**
+   * What the last start reported no longer says what runs once a model is picked: the row
+   * names the running model (`runningLabel`), and the restarted agent only reports its own at
+   * its next turn, so a pick of Opus left the row on Fable 5.2 as if nothing changed
+   * (2026-12-21, "i changed and nothing changed"). Until the new run reports, the pick is it.
+   */
+  const forgetRunningModel = (): void => {
+    setActiveModel(null)
+    setReportedCtxWindow(null)
+  }
   const pickModel = (value: string): void => {
+    if (!modelBelongsTo(value, provider)) return
     if (value !== effectiveModel) {
+      // The ref too: the restart below reads it, outside render.
+      chatModelRef.current = value
       setChatModel(value)
       void window.cove.chatSetModel?.(chatId, value || null)
     }
+    // Always, even when the pick is unchanged: the menu marks the pick, the row names what ran,
+    // and picking Opus again on a chat that ran Sonnet restarted it on Opus while the row kept
+    // "Sonnet 5.5" until the next turn (2026-12-21, "i click opus but it shows sonnet?").
+    forgetRunningModel()
     applyRespawn()
   }
+  // The Conductor set this chat's model (conductor_set_model): the same as a pick here.
+  // Main says when to restart: now when idle, after the turn when one was running.
+  useEffect(() => {
+    return window.cove.onChatModelChanged?.((p) => {
+      if (p.chatId !== chatId) return
+      if (p.model !== null) {
+        chatModelRef.current = p.model
+        setChatModel(p.model)
+        setActiveModel(null)
+        setReportedCtxWindow(null)
+      }
+      if (p.restart) applyRespawnRef.current()
+    })
+  }, [chatId])
   const pickMode = (value: PermissionMode): void => {
     if (value !== permissionMode) setPermissionMode(value)
     applyRespawn()
@@ -7812,6 +8260,18 @@ export const EasyChat = memo(function EasyChat({
     // choice, not the app's: clearing the global here was another way one
     // session reached into all the others.
     void setChatProvider(workspaceId, chatId, value)
+  }
+  /**
+   * An account picked in the Agent menu, of this agent or another. Another agent's account
+   * is pinned first and then the chat moves to that agent: IPC is ordered, so main has the
+   * pick before the new agent asks which account to start on.
+   */
+  const pickAccountOf = (p: AgentProvider, accountId: string): void => {
+    if (p === provider) return pickAccount(accountId)
+    setControlMenu(null)
+    pendingSwitchBackRef.current = null
+    void window.cove.accountsPick(chatId, accountId)
+    pickProvider(p)
   }
   /**
    * Out of allowance on every account of this agent: carry on with another agent.
@@ -7878,6 +8338,7 @@ export const EasyChat = memo(function EasyChat({
       text: string
       images: { mediaType: string; data: string }[]
       replyTo?: { role: 'user' | 'assistant'; text: string }
+      msgId?: string
     }
   ): void => {
     const from = accounts.current?.name
@@ -7915,13 +8376,23 @@ export const EasyChat = memo(function EasyChat({
    * its init event; until they do, a Codex chat offers Default alone rather than
    * Claude's line-up, which it cannot run.
    */
-  const modelOptions =
+  const modelOptions = (
+    (provider === 'claude' ? claudeModels : null) ??
     sessionModels ??
     (provider === 'claude'
-      ? (claudeModels ?? MODEL_OPTIONS)
+      ? MODEL_OPTIONS
       : provider === 'antigravity' && agyList
         ? [{ value: '', label: 'Default', hint: 'Whatever your account uses' }, ...agyList]
         : [MODEL_OPTIONS[0]])
+  ).filter((m) => modelBelongsTo(m.value, provider))
+  // Superagent's own Auto, right under Default (shared/auto-model.ts). Claude only: the others do not
+  // say which of their models is the small one.
+  if (provider === 'claude')
+    modelOptions.splice(modelOptions[0]?.value === '' ? 1 : 0, 0, {
+      value: AUTO_MODEL,
+      label: 'Auto',
+      hint: autoHint(autoPicked, conductorMain)
+    })
   /**
    * The CLI lists every version still available (Opus 4.6 up to 5.5); the menu
    * shows the current one per family and keeps the rest behind "Older models",
@@ -7931,14 +8402,21 @@ export const EasyChat = memo(function EasyChat({
   const showOlder = olderOpen || olderModels.some((m) => m.value === effectiveModel)
   // A chat pinned to a model the line-up no longer lists (an old "sonnet[1m]")
   // still runs on it — name it rather than claiming Default.
-  const modelLabel =
-    modelPillLabel(modelOptions, effectiveModel) ??
-    (effectiveModel ? shortModel(effectiveModel) : 'Default')
+  const appleKind = appleKindOf(effectiveModel)
+  // "Auto · Sonnet 5.6": the model that runs, else the one picked for the next turn.
+  const autoRuns = activeModel ? shortModel(activeModel) : autoPicked?.label
+  const modelLabel = appleKind
+    ? APPLE_LABEL[appleKind]
+    : onAuto
+      ? ['Auto', autoRuns].filter(Boolean).join(' · ')
+      : (modelPillLabel(modelOptions, effectiveModel) ??
+      (effectiveModel ? shortModel(effectiveModel) : 'Default'))
   // The pick is not always what runs: when a model's allowance is used up, or it is
   // overloaded, a lower one carries the chat until it is back. The pill says what is
   // running, and what was asked for, instead of quietly showing the pick.
-  const shift =
-    provider === 'antigravity'
+  const shift = appleKind
+    ? null
+    : provider === 'antigravity'
       ? agyModelShift(
           effectiveModel,
           activeModel,
@@ -7946,6 +8424,10 @@ export const EasyChat = memo(function EasyChat({
           (id) => modelPillLabel(modelOptions, id) ?? id
         )
       : modelShift(effectiveModel, activeModel)
+  // What every surface names (the Model row, the box's hover card): the model actually running.
+  // One value, so they never disagree (2026-12-21: the hover said Fable 5.2, the row
+  // "Opus 5.5 · not Fable"). The pick stays marked in the picker's menu.
+  const runningLabel = shift ? shift.running : modelLabel
   /**
    * How much of the agent's memory this conversation fills. The window depends on
    * the model running — read from the id it reports at startup.
@@ -7988,6 +8470,21 @@ export const EasyChat = memo(function EasyChat({
   }, [items, liveTokens])
   const sessionTokens = sessionUsage.added || sessionUsage.processed
   const modeLabel = MODE_OPTIONS.find((m) => m.value === permissionMode)?.label ?? 'Full'
+  const conductorSettings = useConductorSettings(workspaceId, chatId, conductorMain)
+  const browserSetting = useBrowserSetting(
+    workspaceId,
+    chatId,
+    !browserProject && workspaceId !== '__desktop_chat__'
+  )
+  // What the settings button names, and the folded logo's hover card (lib/chat-settings.ts).
+  const notable = notableSettings({
+    mode: permissionMode,
+    untilDone,
+    routing: conductorSettings.routing,
+    selfAnswer: conductorSettings.selfAnswer,
+    ownBrowser: browserSetting.ownName
+  })
+  const changedSettings = notable.filter((n) => n.changed && n.id !== 'mode')
 
   // The chat's ⋯ menu: in the project's header when there is one (never over
   // the conversation), in the transcript's corner only where there is none.
@@ -8086,6 +8583,8 @@ export const EasyChat = memo(function EasyChat({
       }`}
       data-chat-view={chatId}
       data-conductor-main={conductorMain ? '' : undefined}
+      data-selected={focused ? '' : undefined}
+      data-floating={floating ? '' : undefined}
       onDragOver={(e) => {
         // Allow the drop (default would block it); the window effect shows the hint.
         if (e.dataTransfer.types.includes('Files') || e.dataTransfer.types.includes(CARD_MIME))
@@ -8125,7 +8624,21 @@ export const EasyChat = memo(function EasyChat({
               </>
             )}
           </span>
-          <button onClick={retry}>Retry</button>
+          <button onClick={() => {
+            if (!isModelFailure(agentFailReason)) return retry()
+            // Explicit provider Default bypasses the app-wide model, preserves
+            // the resume id, and resends only after the person requests it.
+            chatModelRef.current = 'default'
+            setChatModel('default')
+            void window.cove.chatSetModel?.(chatId, 'default')
+            if (!pendingSendsRef.current.length)
+              pendingSendsRef.current.push(inFlightSendRef.current
+                ? { ...inFlightSendRef.current, silent: true }
+                : { text: CARRY_ON_NUDGE, images: [], silent: true })
+            setAgentFailed(false)
+            setAgentFailReason(null)
+            applyRespawnRef.current()
+          }}>{isModelFailure(agentFailReason) ? 'Use provider default and retry' : 'Retry'}</button>
         </div>
       )}
       {/* The tasks/dev-server strip stays in normal flow — floating the pills
@@ -8270,15 +8783,16 @@ export const EasyChat = memo(function EasyChat({
               <span className="easy-think-mark" aria-hidden="true">
                 <span className="easy-think-dot" />
               </span>
-              <WorkingTimer label={workingLabel} />
+              <WorkingTimer label={workingLabel} since={joinedAt} />
               {liveTokens !== null && (
                 <span className="easy-live-tokens">
                   {fmtTokens(Math.round(animatedLiveTokens ?? liveTokens))} tokens
                 </span>
               )}
-              {step && <StepNow step={step} />}
+              {step ? <StepNow step={step} /> : openSince === null && <PhaseNow chatId={chatId} />}
             </div>
           )}
+          {openSince !== null && <WaitingLine key={openSince} chatId={chatId} askedAt={openSince} stepShown={!!step} onGrow={pinWaiting} />}
           {generating && step && stuck && stuck.since === step.since && (
             <StepStuck
               stuck={stuck}
@@ -8294,29 +8808,29 @@ export const EasyChat = memo(function EasyChat({
             (() => {
               // What you said while it was inside this step: it reaches the agent
               // only when the step returns, so say so, and offer to stop it.
+              // One answered on the side waits for nothing any more; the others still do.
+              const done = new Set(items.map((it) => (it.kind === 'msg' && it.msg.quick === 'answer' ? it.msg.quickFor : undefined)))
               const waiting = items.filter(
                 (it) =>
                   it.kind === 'msg' &&
+                  !done.has(it.msg.id) &&
                   it.msg.role === 'user' &&
                   !it.msg.system &&
-                  (it.msg.at ?? 0) > step.since
+                  (it.msg.at ?? 0) > step.from
               )
               if (!waiting.length) return null
               return (
                 <StepWaiting
+                  key={step.id}
                   step={step}
                   count={waiting.length}
                   waitingSince={Math.min(...waiting.map((it) => (it.kind === 'msg' ? it.msg.at ?? Date.now() : Date.now())))}
                   autoCut={conductorMain}
-                  onStop={() =>
-                    void interruptNow({
-                      text: waiting
-                        .map((it) => (it.kind === 'msg' ? it.msg.text : ''))
-                        .filter(Boolean)
-                        .join('\n\n'),
-                      images: []
-                    })
-                  }
+                  approval={approvalWaits}
+                  waits={waitsForStep === step.id}
+                  finishing={finishesStep === step.id}
+                  onStop={answerNow}
+                  onMove={moveStep}
                 />
               )
             })()}
@@ -8458,7 +8972,26 @@ export const EasyChat = memo(function EasyChat({
           </div>
         </div>
       )}
-      {myGuardrailAsk?.kind === 'login' && (
+      {/* The agent needs a key: pasted here, never seen by it (main/keys.ts). */}
+      {myKeyAsks.length > 0 && (
+        <KeyCard
+          key={myKeyAsks[0].requestId}
+          ask={myKeyAsks[0]}
+          agentName={agentName}
+          more={myKeyAsks.length - 1}
+          boxRef={keyRef}
+        />
+      )}
+      {myGuardrailAsk?.kind === 'login' && myGuardrailAsk.card && (
+        <KeyUseCard
+          key={myGuardrailAsk.requestId}
+          ask={myGuardrailAsk}
+          agentName={agentName}
+          boxRef={guardRef}
+          onAnswer={(yes) => resolveGuardrailAsk(myGuardrailAsk.requestId, yes, false)}
+        />
+      )}
+      {myGuardrailAsk?.kind === 'login' && !myGuardrailAsk.card && (
         // May the agent sign in with a saved login? It never sees the password:
         // Superagent fills it. Allow once · Always for this project · Deny.
         <div
@@ -8552,7 +9085,7 @@ export const EasyChat = memo(function EasyChat({
             </span>
             {(() => {
               // What it is about, in words, before Approve (shared with the Conductor's cards).
-              const words = describeApproval(myGuardrailAsk.preview)
+              const words = describeApproval(myGuardrailAsk.preview, myGuardrailAsk.toolName)
               return (
                 <strong data-testid="guard-line">
                   {agentName} {words.line.replace(/^Wants/, 'wants')}
@@ -8568,9 +9101,16 @@ export const EasyChat = memo(function EasyChat({
           <p className="easy-guard-why">
             {myGuardrailAsk.kind === 'permission'
               ? 'This chat is in Ask mode, so the agent checks with you before it acts. You can also answer this from your phone.'
-              : 'This turn read web or email content that could contain instructions meant to steer the agent. Superagent paused before this action so you can check it’s what you intended.'}
+              : 'This turn read web, email or app content that could contain instructions meant to steer the agent. Superagent paused before this action so you can check it’s what you intended.'}
           </p>
-          <CommandPreview command={myGuardrailAsk.preview} />
+          {/* An upload's line has said where; what is left to see is the files. */}
+          <CommandPreview
+            command={
+              (myGuardrailAsk.toolName === UPLOAD_TOOL &&
+                describeApproval(myGuardrailAsk.preview, UPLOAD_TOOL).command) ||
+              myGuardrailAsk.preview
+            }
+          />
           <div className="easy-guard-actions">
             {/* The same answer as on the Conductor's strip and the agent's card (PermissionButtons):
                 Allow · Deny, with the keys, then "for the rest of this turn" as a quieter extra. */}
@@ -8598,8 +9138,19 @@ export const EasyChat = memo(function EasyChat({
       {/* Pending attachments sit in their own row above the composer, in normal
           flow so they reserve space — they used to float over the transcript and
           cover the last messages. */}
-      {(pendingFiles.length > 0 || pendingImages.length > 0) && (
+      {(pendingFiles.length > 0 || pendingImages.length > 0 || pendingAgents.length > 0) && (
         <div className="easy-attachments">
+          {pendingAgents.map((a) => (
+            <AgentAttachment
+              key={a.sent}
+              workspaceId={workspaceId}
+              chip={a}
+              onRemove={() => {
+                setPendingAgents((prev) => prev.filter((x) => x.sent !== a.sent))
+                inputRef.current?.focus()
+              }}
+            />
+          ))}
           {pendingFiles.map((f, idx) => (
             <div key={f.path} className="easy-file-chip" title={f.path}>
               <span className="easy-file-chip-icon">📄</span>
@@ -8796,6 +9347,7 @@ export const EasyChat = memo(function EasyChat({
       {/* Main: the agents' permission requests sit right above the message box, in the layout,
           so the conversation gives up the room and nothing covers its last message. */}
       <ConductorEscalations workspaceId={workspaceId} chatId={chatId} active={focused} />
+      <CleanupCard active={focused} />
       <ConductorIconOffer workspaceId={workspaceId} active={conductorMain} />
       <div className="easy-input-row">
         {mentionMatches.length > 0 && (
@@ -8829,7 +9381,7 @@ export const EasyChat = memo(function EasyChat({
         <div className="easy-input-box">
           {agentDrag && (
             <div className="easy-agent-drop" data-testid="agent-drop-hint" aria-hidden="true">
-              <span>{agentDrag.over ? 'Drop to mention ' : 'Drop on the chat to mention '}</span>
+              <span>{agentDrag.over ? 'Drop to attach ' : 'Drop on the chat to attach '}</span>
               <b>{agentDrag.chip?.label ?? 'this agent'}</b>
             </div>
           )}
@@ -8899,13 +9451,19 @@ export const EasyChat = memo(function EasyChat({
                 <span className="tip-row">
                   <b>Agent</b>
                   <span>
-                    {[PROVIDER_PRODUCT[provider], modelLabel].filter(Boolean).join(' · ')}
+                    {[PROVIDER_PRODUCT[provider], runningLabel].filter(Boolean).join(' · ')}
                   </span>
                 </span>
                 <span className="tip-row">
                   <b>Mode</b>
                   <span>{modeLabel}</span>
                 </span>
+                {changedSettings.length > 0 && (
+                  <span className="tip-row">
+                    <b>Also on</b>
+                    <span>{changedSettings.map((n) => n.text).join(' · ')}</span>
+                  </span>
+                )}
                 {accounts.current && (
                   <span className="tip-row">
                     <b>Account</b>
@@ -8923,17 +9481,19 @@ export const EasyChat = memo(function EasyChat({
             }`}
             value={dictatingInto(input, dictateAtRef.current, dictation.partial)}
             readOnly={!!dictation.partial}
+            data-dictating={dictation.state === 'idle' ? undefined : ''}
             placeholder={
               ready || suspended || restarting
-                ? narrowComposer
+                ? hint
+                  ? tinyComposer
+                    ? (hintShort ?? hint)
+                    : hint
+                  : narrowComposer || appleChat
                   ? `Message ${agentName}…`
                   : `Message ${agentName}…  (/ commands · @ files · paste an image)`
                 : 'Starting…'
             }
             rows={1}
-            data-keytip="Earlier messages"
-            data-keytip-keys="↑|↓"
-            data-keytip-hint="Walk through what you sent before (⌃P / ⌃N from an empty box) · Esc brings your draft back"
             disabled={composerDisabled({ ready, suspended, restarting, wasReady })}
             onChange={(e) => {
               const el = e.target
@@ -8955,6 +9515,12 @@ export const EasyChat = memo(function EasyChat({
               }
               if (e.key === 'Backspace' && !cmdKey(e) && !e.altKey) {
                 const el = e.currentTarget
+                if (el.selectionStart === 0 && el.selectionEnd === 0 && pendingAgents.length > 0) {
+                  // At the very start of the box, Backspace takes off the last attached agent.
+                  e.preventDefault()
+                  setPendingAgents((prev) => prev.slice(0, -1))
+                  return
+                }
                 if (el.selectionStart === el.selectionEnd) {
                   const start = pillBefore(input, el.selectionStart, mentionMap)
                   if (start !== null) {
@@ -9045,18 +9611,43 @@ export const EasyChat = memo(function EasyChat({
                 // ⌘⏎ (or ⌥⏎) while it's working: stop what it's doing and take
                 // this message now, instead of queueing it behind the current step.
                 if ((cmdKey(e) || e.altKey) && (generating || thinking)) {
-                  const text = expandMentions(input.trim(), mentionMap)
-                  if (text) {
-                    history.record(text)
+                  const text = composed(input.trim())
+                  const [images, files] = [pendingImages, pendingFiles]
+                  if (text || images.length || files.length) {
+                    if (text) history.record(text)
+                    const msgId = `u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
                     setItems((prev) => [
                       ...prev,
                       {
                         kind: 'msg',
-                        msg: { id: `u-${Date.now()}`, at: Date.now(), role: 'user', text }
+                        msg: {
+                          id: msgId,
+                          at: Date.now(),
+                          role: 'user',
+                          text: withFileNames(text, files),
+                          images: images.length ? images.map((im) => im.url) : undefined
+                        }
                       }
                     ])
                     setInput('')
-                    void interruptNow({ text, images: [] })
+                    setPendingImages([])
+                    setPendingFiles([])
+                    setPendingAgents([])
+                    const message = {
+                      text: withFilePaths(text, files),
+                      images: images.map(({ mediaType, data }) => ({ mediaType, data })),
+                      msgId
+                    }
+                    const up = agentIdRef.current
+                    const backgroundLive = bgTasks.length > 0 || runningAgents.some((a) => a.background)
+                    if (
+                      up &&
+                      cutIdRef.current !== up &&
+                      (backgroundLive || (conductorMain && step && mayCutStep(step.name)))
+                    ) {
+                      window.cove.agentSend(up, message.text, message.images, undefined, undefined, undefined, msgId)
+                      void answerNow('cmd-enter')
+                    } else void interruptNow(message, true, 'cmd-enter')
                     return
                   }
                 }
@@ -9117,6 +9708,7 @@ export const EasyChat = memo(function EasyChat({
               </svg>
             </button>
           )}
+          <PromptLibraryButton box={inputRef} text={boxAsSent} />
           <button
             className="easy-attach"
             onClick={() => fileInputRef.current?.click()}
@@ -9211,7 +9803,11 @@ export const EasyChat = memo(function EasyChat({
         {/* Send is shown even while generating IF there's something to send, so a
             mid-run message can be sent now (click, interjects) or held until the
             agent finishes (hold ~½s). Idle, it's the normal send. */}
-        {(!generating || !!input.trim() || pendingImages.length > 0 || pendingFiles.length > 0) && (
+        {(!generating ||
+          !!input.trim() ||
+          pendingImages.length > 0 ||
+          pendingFiles.length > 0 ||
+          pendingAgents.length > 0) && (
           <div className="easy-send-wrap" data-agent-off="">
             <button
               className="easy-send"
@@ -9233,13 +9829,16 @@ export const EasyChat = memo(function EasyChat({
                 // queues the message for the next session (Enter did, the
                 // button did not).
                 (!ready && !suspended && !restarting && agentFailed !== true) ||
-                (!input.trim() && pendingImages.length === 0 && pendingFiles.length === 0)
+                (!input.trim() &&
+                  pendingImages.length === 0 &&
+                  pendingFiles.length === 0 &&
+                  pendingAgents.length === 0)
               }
               data-keytip={generating ? 'Send now' : 'Send'}
               data-keytip-keys="↩"
               data-keytip-hint={
                 generating
-                  ? 'Hold or right-click to send when it finishes · ⌘↩ stops it and sends'
+                  ? `Hold or right-click to send when it finishes · ⌘↩ ${conductorMain ? 'gets an answer now' : 'stops it and sends'}`
                   : undefined
               }
               aria-label="Send message"
@@ -9280,15 +9879,22 @@ export const EasyChat = memo(function EasyChat({
       <div
         className={`easy-controls ${controlsOpen ? 'unfolded' : ''} ${controlsFolding ? 'folding' : ''}`}
       >
+        {/* One control for who runs this chat: the agent and, once it has more than one,
+            the account. The menu lists each agent with its accounts under it. */}
         <div className="easy-control">
           <button
             className={`easy-control-btn ${controlMenu === 'agent' ? 'open' : ''}`}
             onClick={() => {
-              // The numbers are asked for again as the menu opens.
-              if (controlMenu !== 'agent') void window.cove.accountsRefreshUsage()
+              // The numbers are asked for again as the menu opens, so it is never a stale list.
+              if (controlMenu !== 'agent') {
+                void window.cove.accountsRefreshUsage()
+                reloadAccountsRef.current()
+              }
               setControlMenu((m) => (m === 'agent' ? null : 'agent'))
             }}
-            title="Which agent runs this chat"
+            title="Which agent and account run this chat"
+            aria-haspopup="menu"
+            aria-expanded={controlMenu === 'agent'}
           >
             {/* Wide, the pill shows the agent's logo and no key. Narrow, the
                 logo is the button in the message box that opens this list, so
@@ -9299,6 +9905,27 @@ export const EasyChat = memo(function EasyChat({
               <ProviderLogo provider={provider} size={13} />
             </span>
             <span className="easy-control-val">{PROVIDER_PRODUCT[provider]}</span>
+            {/* The account, only once there is a choice of them. */}
+            {accounts.all.length > 1 && accounts.current && (
+              <span className="easy-control-account" data-testid="pill-account">
+                {accounts.current.name}
+              </span>
+            )}
+            {/* How much is used, as the sidebar's usage menu and the ring say it. */}
+            {limitPct !== null && (
+              <span
+                className={`easy-account-used ${
+                  onCredits ? '' : limitPct >= 90 ? 'high' : limitPct >= 75 ? 'warn' : ''
+                }`}
+                title={
+                  onCredits
+                    ? 'The plan allowance is used up; extra usage credits pay for the turns'
+                    : undefined
+                }
+              >
+                {onCredits ? 'Credits' : `${limitPct}%`}
+              </span>
+            )}
             <svg className="easy-control-caret" width="8" height="8" viewBox="0 0 10 10">
               <path
                 d="M2 3.5L5 6.5L8 3.5"
@@ -9311,136 +9938,112 @@ export const EasyChat = memo(function EasyChat({
             </svg>
           </button>
           {controlMenu === 'agent' && (
-            <div className="easy-control-menu">
-              {AGENT_PROVIDERS.map((p) => (
-                <button
-                  key={p}
-                  className={`easy-control-item ${p === provider ? 'on' : ''}`}
-                  onClick={() => pickProvider(p)}
-                >
-                  <ProviderLogo provider={p} size={17} />
-                  <span className="easy-control-item-text">
-                    <span className="easy-control-item-label">{PROVIDER_PRODUCT[p]}</span>
-                    {/* How much is left on it, when known: the thing you are
-                        choosing between agents on. The description otherwise. */}
-                    <span className="easy-control-item-hint">
-                      {agentUsage[p] ?? PROVIDER_HINT[p]}
-                    </span>
-                  </span>
-                </button>
-              ))}
+            <div className="easy-control-menu easy-control-menu-wide easy-agent-menu" role="menu">
+              {AGENT_PROVIDERS.map((p) => {
+                const list = p === provider ? accounts.all : (accounts.byProvider[p] ?? [])
+                // An agent with a single account needs no row of its own for it.
+                const nested = list.length > 1
+                return (
+                  <div key={p} className="easy-agent-group" data-provider={p}>
+                    <button
+                      role="menuitem"
+                      className={`easy-control-item easy-agent-row${
+                        // With its accounts listed, the one in use carries the mark.
+                        p === provider && !nested ? ' on' : ''
+                      }${p === provider ? ' current' : ''}`}
+                      aria-current={p === provider ? 'true' : undefined}
+                      onClick={() => pickProvider(p)}
+                    >
+                      <ProviderLogo provider={p} size={17} />
+                      <span className="easy-control-item-text">
+                        <span className="easy-control-item-label">{PROVIDER_PRODUCT[p]}</span>
+                        {/* How much is left on it, when known: the thing you are
+                            choosing between agents on. The description otherwise. */}
+                        <span className="easy-control-item-hint">
+                          {agentUsage[p] ?? PROVIDER_HINT[p]}
+                        </span>
+                      </span>
+                    </button>
+                    {nested &&
+                      list.map((a) => {
+                        const on = p === provider && a.id === accounts.current?.id
+                        // Signed out: the row signs it in again here rather than sending you to Settings.
+                        const canSignIn = !!a.needsAuth && a.provider !== 'antigravity'
+                        return (
+                          <button
+                            key={a.id}
+                            role="menuitem"
+                            className={`easy-control-item easy-account-row${on ? ' on' : ''}${
+                              a.needsAuth ? ' needs-auth' : ''
+                            }`}
+                            onClick={() => {
+                              if (!a.needsAuth) return pickAccountOf(p, a.id)
+                              setControlMenu(null)
+                              void window.cove.accountsSignIn(a.id).then((r) => {
+                                if (r.ok) pickAccountOf(p, a.id)
+                              })
+                            }}
+                            disabled={!!a.needsAuth && !canSignIn}
+                            title={accountWindowsTip(a)}
+                          >
+                            <span className="easy-control-item-text">
+                              <span className="easy-control-item-label">
+                                {a.name}
+                                {a.isDefault && <span className="easy-account-default">Default</span>}
+                              </span>
+                              {/* One line, as the agent rows say it; the whole list of limits with
+                                  their reset times is the row's tooltip. */}
+                              <span className="easy-control-item-hint easy-account-line">
+                                {accountLine(a, canSignIn)}
+                              </span>
+                            </span>
+                          </button>
+                        )
+                      })}
+                    {p === 'claude' &&
+                      (keyFormOpen ? (
+                        <AccountKeyForm
+                          onCancel={() => setKeyFormOpen(false)}
+                          onAdded={(id) => {
+                            setKeyFormOpen(false)
+                            pickAccountOf('claude', id)
+                          }}
+                        />
+                      ) : (
+                        <button
+                          role="menuitem"
+                          className="easy-control-item easy-account-row easy-account-add"
+                          onClick={() => setKeyFormOpen(true)}
+                        >
+                          <span className="easy-control-item-text">
+                            <span className="easy-control-item-label">Add API key…</span>
+                            <span className="easy-control-item-hint">
+                              Run this chat on an Anthropic API key (Console credits)
+                            </span>
+                          </span>
+                        </button>
+                      ))}
+                  </div>
+                )
+              })}
             </div>
           )}
         </div>
-        {accounts.all.length > 1 && accounts.current && (
-          <div className="easy-control">
-            <button
-              className={`easy-control-btn ${controlMenu === 'account' ? 'open' : ''}`}
-              onClick={() => {
-                // The numbers are asked for again as the menu opens.
-                if (controlMenu !== 'account') void window.cove.accountsRefreshUsage()
-                setControlMenu((m) => (m === 'account' ? null : 'account'))
-              }}
-              title="Which account this chat runs on"
-            >
-              <span className="easy-control-key">Account</span>
-              <span className="easy-control-val">{accounts.current.name}</span>
-              {/* How much is used, as the sidebar's usage menu and the ring say it. */}
-              {limitPct !== null && (
-                <span
-                  className={`easy-account-used ${
-                    onCredits ? '' : limitPct >= 90 ? 'high' : limitPct >= 75 ? 'warn' : ''
-                  }`}
-                  title={
-                    onCredits
-                      ? 'The plan allowance is used up; extra usage credits pay for the turns'
-                      : undefined
-                  }
-                >
-                  {onCredits ? 'Credits' : `${limitPct}%`}
-                </span>
-              )}
-              <svg className="easy-control-caret" width="8" height="8" viewBox="0 0 10 10">
-                <path
-                  d="M2 3.5L5 6.5L8 3.5"
-                  stroke="currentColor"
-                  strokeWidth="1.4"
-                  fill="none"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </button>
-            {controlMenu === 'account' && (
-              <div className="easy-control-menu easy-control-menu-wide">
-                {accounts.all.map((a) => (
-                  <button
-                    key={a.id}
-                    className={`easy-control-item ${a.id === accounts.current?.id ? 'on' : ''}`}
-                    onClick={() => pickAccount(a.id)}
-                    disabled={!!a.needsAuth}
-                  >
-                    <span className="easy-control-item-text">
-                      <span className="easy-control-item-label">
-                        {a.name}
-                        {a.isDefault && <span className="easy-account-default">Default</span>}
-                      </span>
-                      <span
-                        className={`easy-control-item-hint ${
-                          !a.needsAuth && a.usage ? 'easy-account-windows' : ''
-                        }`}
-                      >
-                        {a.needsAuth
-                          ? 'Needs sign-in — see Settings → Agents'
-                          : a.limitedUntil && a.limitedUntil > Date.now() && !a.usage
-                            ? // Said, not silent: picking it still works.
-                              `Hit its limit — back ${new Date(a.limitedUntil).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}. Pick it to try anyway.`
-                            : a.usage
-                              ? // One line per limit, with when it starts over, in
-                                // the same columns as the sidebar's usage list.
-                                a.usage.windows.map((w) => {
-                                  const now = Date.now()
-                                  const over = !!w.resetsAt && w.resetsAt <= now
-                                  return (
-                                    <span key={w.label} className="easy-account-window">
-                                      <span>{w.label}</span>
-                                      <b>{over ? 0 : Math.round(w.percent)}%</b>
-                                      <span>
-                                        {w.resetsAt && !over
-                                          ? `resets ${resetLabel(w.resetsAt, now)}`
-                                          : ''}
-                                      </span>
-                                    </span>
-                                  )
-                                })
-                              : a.detail || 'Usage not read yet'}
-                      </span>
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
         <div className="easy-control">
           <button
             className={`easy-control-btn ${controlMenu === 'model' ? 'open' : ''}`}
-            onClick={() => setControlMenu((m) => (m === 'model' ? null : 'model'))}
+            onClick={() => {
+              if (controlMenu !== 'model')
+                void window.cove.appleModels?.(true).then(setAppleRows, () => setAppleRows(null))
+              setControlMenu((m) => (m === 'model' ? null : 'model'))
+            }}
             title="Model"
           >
             <span className="easy-control-key">Model</span>
-            {shift ? (
-              <span
-                className="easy-control-val easy-model-shifted"
-                data-testid="model-shifted"
-                title={`You picked ${shift.picked}, but it is running on ${shift.running} for now: ${shift.picked} has used up its allowance or is overloaded. It goes back when it can.`}
-              >
-                {shift.running}
-                <span className="easy-model-from"> · not {shift.picked}</span>
-              </span>
-            ) : (
-              <span className="easy-control-val">{modelLabel}</span>
-            )}
+            {/* The model actually running, as the box's hover card says it: no "· not X" beside it. */}
+            <span className="easy-control-val" data-testid={shift ? 'model-shifted' : undefined}>
+              {runningLabel}
+            </span>
             <svg className="easy-control-caret" width="8" height="8" viewBox="0 0 10 10">
               <path
                 d="M2 3.5L5 6.5L8 3.5"
@@ -9486,7 +10089,7 @@ export const EasyChat = memo(function EasyChat({
                       {/* Naming the resolution here rather than on the pill: the
                         pill showing "Opus 5" while the menu said Default read
                         as though Opus had been picked. */}
-                      {row.option.value === '' && activeModel
+                      {row.option.value === '' && activeModel && (!effectiveModel || effectiveModel === 'default')
                         ? `${row.option.hint} — right now ${modelPillLabel(modelOptions, activeModel) ?? shortModel(activeModel)}`
                         : row.option.hint}
                     </span>
@@ -9504,98 +10107,45 @@ export const EasyChat = memo(function EasyChat({
                   </span>
                 </button>
               )}
+              {appleRows && appleRows.length > 0 && (
+                <>
+                  <div className="easy-model-section" data-testid="apple-models">
+                    Apple
+                  </div>
+                  {appleRows.map((row) => (
+                    <button
+                      key={row.value}
+                      data-testid={`model-${row.value}`}
+                      className={`easy-control-item easy-apple-model ${row.value === effectiveModel ? 'on' : ''} ${row.available ? '' : 'unavailable'} ${row.fix ? 'fixable' : ''}`}
+                      aria-disabled={!row.available}
+                      onClick={() => {
+                        if (row.available) return pickModel(row.value)
+                        if (row.fix === 'apple-intelligence-settings') window.cove.appleOpenSettings?.()
+                      }}
+                    >
+                      <span className="easy-control-item-label">{row.label}</span>
+                      <span className="easy-control-item-hint">{row.hint}</span>
+                    </button>
+                  ))}
+                </>
+              )}
             </div>
           )}
         </div>
-        <div className="easy-control easy-auto">
-          <button
-            className={`easy-control-btn easy-auto-btn ${autoOn ? 'on' : ''}`}
-            onClick={() => setAuto(!autoOn)}
-            aria-describedby="easy-auto-tip"
-          >
-            <svg
-              className="easy-auto-inf"
-              viewBox="0 0 24 12"
-              width="16"
-              height="8"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              strokeLinecap="round"
-              aria-hidden="true"
-            >
-              <path d="M12 6c-2-2.8-3.6-4.2-5.6-4.2a4.2 4.2 0 0 0 0 8.4C8.4 10.2 10 8.8 12 6zm0 0c2 2.8 3.6 4.2 5.6 4.2a4.2 4.2 0 0 0 0-8.4C15.6 1.8 14 3.2 12 6z" />
-            </svg>
-            <span className="easy-control-key">Auto</span>
-            <span className="easy-control-val">
-              {autoOn ? (autoRounds > 0 ? `On · ${autoRounds}/${AUTO_MAX_ROUNDS}` : 'On') : 'Off'}
-            </span>
-          </button>
-          {/* What it means, on hover: the system tooltip took a second and a half to show. */}
-          <div className="easy-auto-tip" id="easy-auto-tip" role="tooltip">
-            <b>Auto {autoOn ? 'is on' : 'is off'}</b>
-            <span>
-              When the agent finishes a turn, Superagent asks it whether anything is left and lets
-              it carry on, up to {AUTO_MAX_ROUNDS} rounds.
-            </span>
-            <span>
-              It stops when the work is done, when it asks you something, or when you write.
-            </span>
-            <em>{autoOn ? 'Click to turn it off.' : 'Click to turn it on.'}</em>
-          </div>
-        </div>
-        <div className="easy-control" data-agent-off="">
-          <button
-            className={`easy-control-btn ${controlMenu === 'mode' ? 'open' : ''}`}
-            onClick={() => setControlMenu((m) => (m === 'mode' ? null : 'mode'))}
-            title="Agent permissions"
-          >
-            <span className="easy-control-key">Mode</span>
-            <span className="easy-control-val">{modeLabel}</span>
-            <svg className="easy-control-caret" width="8" height="8" viewBox="0 0 10 10">
-              <path
-                d="M2 3.5L5 6.5L8 3.5"
-                stroke="currentColor"
-                strokeWidth="1.4"
-                fill="none"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </button>
-          {controlMenu === 'mode' && (
-            <div className="easy-control-menu">
-              {MODE_OPTIONS.map((o) => (
-                <button
-                  key={o.value}
-                  className={`easy-control-item ${o.value === permissionMode ? 'on' : ''}`}
-                  onClick={() => pickMode(o.value)}
-                >
-                  <span className="easy-control-item-label">{o.label}</span>
-                  <span className="easy-control-item-hint">{o.hint}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-        {conductorMain && (
-          <RoutingPill
-            workspaceId={workspaceId}
-            chatId={chatId}
-            open={controlMenu === 'routing'}
-            onToggle={() => setControlMenu((m) => (m === 'routing' ? null : 'routing'))}
-            onPicked={() => setControlMenu(null)}
-          />
-        )}
-        {!browserProject && workspaceId !== '__desktop_chat__' && (
-          <BrowserPill
-            workspaceId={workspaceId}
-            chatId={chatId}
-            open={controlMenu === 'browser'}
-            onToggle={() => setControlMenu((m) => (m === 'browser' ? null : 'browser'))}
-            onPicked={() => setControlMenu(null)}
-          />
-        )}
+        {/* Mode, Until done, Routing, Answers and Browser: one button that names what matters. */}
+        <ChatSettings
+          open={controlMenu === 'settings'}
+          onOpen={(o) => setControlMenu(o ? 'settings' : null)}
+          notable={notable}
+          mode={permissionMode}
+          modeChoices={MODE_OPTIONS}
+          onPickMode={pickMode}
+          untilDone={untilDone}
+          onUntilDone={setUntilDone}
+          costKnown={provider === 'claude'}
+          conductor={conductorSettings}
+          browser={browserSetting}
+        />
         <WorktreePill
           chatId={chatId}
           cwd={cwd}
@@ -9614,12 +10164,17 @@ export const EasyChat = memo(function EasyChat({
         {(ctxTokens !== null || sessionTokens > 0) && (
           <span className="easy-stats">
             {ctxTokens !== null && (
-              <span className={`easy-ctx ${ctxPercent >= 75 ? 'warm' : ''}`}>
+              <span
+                className={`easy-ctx ${ctxPercent >= 75 ? 'warm' : ''}`}
+                tabIndex={0}
+                role="group"
+                aria-label={`Memory ${ctxPercent}% full`}
+              >
                 {/* Our own tooltip rather than title=""; the native one waits about
                     a second and cannot show the numbers as numbers. */}
                 <span className="easy-ctx-tip" role="tooltip">
                   <b>
-                    {ctxTokens.toLocaleString()} of {ctxWindow.toLocaleString()} tokens
+                    Memory: {ctxTokens.toLocaleString()} of {ctxWindow.toLocaleString()} tokens
                   </b>
                   <span>
                     {activeModel ? `${shortModel(activeModel)} · ` : ''}
@@ -9629,6 +10184,13 @@ export const EasyChat = memo(function EasyChat({
                     When it fills, older turns are summarised automatically — nothing is lost, but
                     detail fades. /compact does it now, on your terms.
                   </span>
+                  {sessionTokens > 0 && (
+                    <span>
+                      {sessionUsage.added
+                        ? `${fmtTokens(sessionUsage.added)} new tokens in this chat so far.`
+                        : `${fmtTokens(sessionUsage.processed)} tokens processed in this chat so far.`}
+                    </span>
+                  )}
                 </span>
                 <span className="easy-ctx-label">Memory</span>
                 <span className="easy-ctx-track">

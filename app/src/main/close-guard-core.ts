@@ -1,5 +1,5 @@
 import { linkPathAsync } from './platform-shell'
-import { execFile } from 'child_process'
+import { execGit } from './git-read'
 import { existsSync, lstatSync, readdirSync } from 'fs'
 import { copyFile, mkdir, readlink, rename, rm, writeFile, readFile } from 'fs/promises'
 import { basename, dirname, join, resolve, sep, isAbsolute } from 'path'
@@ -7,6 +7,7 @@ import { isRepoSet, setMembers } from './repo-set'
 import { trackChild } from './cleanup-children'
 import {
   isMerged,
+  ignoreFromAgents,
   keepOutOfGit,
   looseUnsaved,
   real,
@@ -15,7 +16,8 @@ import {
   writeSavedMarker,
   fingerprint
 } from './conductor-cleanup-core'
-import { contentOnMain, mainCheckoutOf, rescueBranch } from './conductor-triage-core'
+import { basesOf, contentOnMain, mainCheckoutOf, rescueBranch } from './conductor-triage-core'
+import { hasOwnCommits } from './own-commits'
 import { unsavedIgnored } from '../shared/conductor-cleanup'
 import { rescueName } from '../shared/conductor-triage'
 import {
@@ -70,13 +72,13 @@ function git(
 ): Promise<{ code: number | null; out: string; err: string }> {
   return new Promise((res) =>
     trackChild(
-      execFile(
+      execGit(
         // Low priority where `nice` exists; Windows has none, so git runs as is there.
         process.platform === 'win32' ? 'git' : 'nice',
         process.platform === 'win32'
           ? ['-C', cwd, ...args]
           : ['-n', '19', 'git', '-C', cwd, ...args],
-        { encoding: 'utf8', timeout: GIT_TIMEOUT, maxBuffer },
+        { timeout: GIT_TIMEOUT, maxBuffer },
         (err, out, stderr) => {
           const code = err ? (typeof err.code === 'number' ? err.code : null) : 0
           res({ code, out: out ?? '', err: String(stderr ?? '').trim().split('\n').slice(-2).join(' ') })
@@ -111,7 +113,32 @@ async function gitDir(path: string): Promise<string | null> {
   return isAbsolute(d) ? d : join(path, d)
 }
 
-async function look(path: string): Promise<Look> {
+/** Ignored files that are not rebuildable and not saved yet. */
+async function ignoredOf(path: string): Promise<string[]> {
+  const ign = await git(path, [
+    'ls-files',
+    '-z',
+    '--others',
+    '--ignored',
+    '--exclude-standard',
+    '--directory'
+  ])
+  if (ign.code !== 0) throw new CannotTell('unreadable')
+  const listed = unsavedIgnored(ign.out.split('\0').filter(Boolean))
+  const ignored = listed.length ? await undocumented(path, listed) : []
+  const saved = await savedMarker(path)
+  if (!saved) return ignored
+  return ignored.filter((p) => {
+    const k = p.replace(/\/+$/, '')
+    return !saved[k] || fingerprint(join(path, k)) !== saved[k]
+  })
+}
+
+/**
+ * `reviewer`: commits the copy only stands on (its author's) are not its work (own-commits.ts), so
+ * `merged` then means "no commits of its own are off main".
+ */
+async function look(path: string, reviewer = false): Promise<Look> {
   const top = await git(path, ['rev-parse', '--show-toplevel'])
   if (top.code !== 0 || real(top.out.trim()) !== real(path)) throw new CannotTell('unreadable')
   const gd = await gitDir(path)
@@ -133,26 +160,11 @@ async function look(path: string): Promise<Look> {
     if (xy === '??') untracked.push(rel)
     else if (xy !== '!!') tracked.push(rel)
   }
-  const ign = await git(path, [
-    'ls-files',
-    '-z',
-    '--others',
-    '--ignored',
-    '--exclude-standard',
-    '--directory'
-  ])
-  if (ign.code !== 0) throw new CannotTell('unreadable')
-  const listed = unsavedIgnored(ign.out.split('\0').filter(Boolean))
-  let ignored = listed.length ? await undocumented(path, listed) : []
-  const saved = await savedMarker(path)
-  if (saved)
-    ignored = ignored.filter((p) => {
-      const k = p.replace(/\/+$/, '')
-      return !saved[k] || fingerprint(join(path, k)) !== saved[k]
-    })
+  const ignored = await ignoredOf(path)
   const m = await isMerged(path)
   if (m === null) throw new CannotTell('unreadable')
-  const merged = m || (await contentOnMain(path))
+  const merged =
+    m || (reviewer && !(await hasOwnCommits(path, await basesOf(path)))) || (await contentOnMain(path))
   return { tracked, untracked, ignored, merged }
 }
 
@@ -181,13 +193,16 @@ async function saveIgnored(
   dest: string,
   write: boolean,
   budget: { files: number; bytes: number },
-  onFirstCopy: () => Promise<void>
+  onFirstCopy: () => Promise<void>,
+  /** Refuse a git repository in there, whose history this copy leaves out. */
+  wholeOnly = false
 ): Promise<'same' | 'copied'> {
   const walk = async (p: string, r: string): Promise<'same' | 'copied'> => {
     const s = lstatSync(p)
     if (s.isDirectory()) {
       let any: 'same' | 'copied' = 'same'
       for (const e of readdirSync(p)) {
+        if (e === '.git' && wholeOnly) throw new CannotTell('save-failed', `a repository in ${r}`)
         if (e === '.DS_Store' || e === '.git') continue
         if ((await walk(join(p, e), `${r}/${e}`)) === 'copied') any = 'copied'
       }
@@ -243,8 +258,11 @@ interface Tally {
  * have in the same form (a copy starts as the project's folder, edits and all: those are the project's,
  * not the agent's), settings files that differ from the project's, and commits not on main. Reads only.
  */
-export async function ownWork(path: string): Promise<{ files: number; unmerged: boolean }> {
-  const l = await look(path)
+export async function ownWork(
+  path: string,
+  reviewer = false
+): Promise<{ files: number; unmerged: boolean }> {
+  const l = await look(path, reviewer)
   const main = await mainCheckoutOf(path)
   const differs = async (rel: string): Promise<boolean> => {
     if (!main) return true
@@ -284,6 +302,70 @@ async function hasIdentity(path: string): Promise<boolean> {
   return r.code === 0 && !!r.out.trim()
 }
 
+/** Copies these ignored files into `<rescueDir>/<label>` unless the project has the same; how many. */
+async function copyIgnored(
+  t: Pick<CloseTarget, 'projectPath' | 'title' | 'ticket'>,
+  path: string,
+  ignored: string[],
+  rescueDir: string,
+  label: string,
+  wholeOnly = false,
+  /** false: only see that it can be done, within the limits. */
+  write = true
+): Promise<number> {
+  const main = await mainCheckoutOf(path)
+  const dest = join(rescueDir, label)
+  const budget = { files: 0, bytes: 0 }
+  let copied = 0
+  let noted = false
+  const first = async (): Promise<void> => {
+    if (noted) return
+    noted = true
+    ignoreFromAgents(t.projectPath)
+    await mkdir(rescueDir, { recursive: true, mode: 0o700 })
+    keepOutOfGit(t.projectPath)
+    await writeFile(
+      join(rescueDir, 'README.txt'),
+      `Saved by Superagent before the agent "${t.title}"${t.ticket != null ? ` (#${t.ticket})` : ''} was closed.\nFiles keep their folder layout. Nothing here is needed unless you want it back.\n`
+    )
+  }
+  for (const rel of ignored) {
+    if (!safeRel(rel.replace(/\/+$/, ''))) continue
+    const r = await saveIgnored(path, rel.replace(/\/+$/, ''), main, dest, write, budget, first, wholeOnly)
+    if (r === 'copied') copied++
+  }
+  if (write && !(await writeSavedMarker(path, ignored))) throw new CannotTell('save-failed')
+  return copied
+}
+
+/**
+ * The same save for a copy that is deleted from the phone (companion/chat-delete.ts): its ignored files
+ * (a .env, local data; never what can be rebuilt) go to the project's .superagent first. false: not all of
+ * them could be saved, so the copy must stay. Its .superagent moves with rescueSuperagent, not here.
+ */
+export async function saveIgnoredFiles(
+  t: Pick<CloseTarget, 'projectPath' | 'title'> & { cwd: string }
+): Promise<boolean> {
+  try {
+    const set = isRepoSet(t.cwd)
+    const members = set ? setMembers(t.cwd) : [{ name: '', path: t.cwd }]
+    let rescueDir = join(t.projectPath, '.superagent', 'from-agents', `${basename(t.cwd)}-unsaved`)
+    // An earlier copy of the same name may have left its own there.
+    for (let i = 2; existsSync(rescueDir); i++) rescueDir = rescueDir.replace(/(-unsaved)(-\d+)?$/, `$1-${i}`)
+    // All of them are counted before the first is written, so a try over the limit leaves no half copy.
+    const found: { path: string; name: string; ignored: string[] }[] = []
+    for (const m of members) found.push({ ...m, ignored: await ignoredOf(m.path) })
+    for (const write of [false, true])
+      for (const m of found)
+        if (m.ignored.length)
+          await copyIgnored({ ...t, ticket: null }, m.path, m.ignored, rescueDir, m.name, true, write)
+    return true
+  } catch (e) {
+    console.error('[chat-delete] could not save the ignored files of', t.cwd, e)
+    return false
+  }
+}
+
 async function settleMember(
   t: CloseTarget,
   label: string,
@@ -292,7 +374,9 @@ async function settleMember(
   opts: CloseOptions,
   tally: Tally
 ): Promise<void> {
-  const l = await look(path)
+  // Only for the close, which leaves folder and branch where they are. The clean-up that later removes
+  // the folder (not strict) still keeps every commit off main on a rescue branch, whoever made it.
+  const l = await look(path, !!opts.strict && t.reviewer)
   const prefix = label ? `${label}/` : ''
   const junk: string[] = []
   const keep: string[] = []
@@ -365,26 +449,7 @@ async function settleMember(
 
   // Settings and data files: the same as the project's, or a copy in the project's .superagent.
   if (l.ignored.length) {
-    const main = await mainCheckoutOf(path)
-    const dest = join(rescueDir, label)
-    const budget = { files: 0, bytes: 0 }
-    let noted = false
-    const first = async (): Promise<void> => {
-      if (noted) return
-      noted = true
-      await mkdir(rescueDir, { recursive: true, mode: 0o700 })
-      keepOutOfGit(t.projectPath)
-      await writeFile(
-        join(rescueDir, 'README.txt'),
-        `Saved by Superagent before the agent "${t.title}"${t.ticket != null ? ` (#${t.ticket})` : ''} was closed.\nFiles keep their folder layout. Nothing here is needed unless you want it back.\n`
-      )
-    }
-    for (const rel of l.ignored) {
-      if (!safeRel(rel.replace(/\/+$/, ''))) continue
-      const r = await saveIgnored(path, rel.replace(/\/+$/, ''), main, dest, true, budget, first)
-      if (r === 'copied') tally.copied++
-    }
-    if (!(await writeSavedMarker(path, l.ignored))) throw new CannotTell('save-failed')
+    tally.copied += await copyIgnored(t, path, l.ignored, rescueDir, label)
     if (tally.copied) tally.details.push(`Copies in ${rescueDir}`)
   }
 
@@ -438,7 +503,7 @@ export async function settleForClose(t: CloseTarget, opts: CloseOptions): Promis
     const members = set ? setMembers(cwd) : [{ name: '', path: cwd }]
     if (!members.length) throw new CannotTell('unreadable')
     if (opts.strict) {
-      const kept = await keptWork(members)
+      const kept = await keptWork(members, t.reviewer)
       if (kept) return kept
     }
     for (const m of members) await settleMember(t, m.name, m.path, rescueDir, opts, tally)
@@ -481,13 +546,16 @@ export async function settleForClose(t: CloseTarget, opts: CloseOptions): Promis
 
 
 /** The strict look over all repos of a folder: 'keep' with the words when real work of its own is left. */
-async function keptWork(members: { name: string; path: string }[]): Promise<CloseSettle | null> {
+async function keptWork(
+  members: { name: string; path: string }[],
+  reviewer: boolean
+): Promise<CloseSettle | null> {
   const unsaved: { name: string; n: number }[] = []
   const unmerged: { name: string; n: number }[] = []
   for (const m of members) {
-    const w = await ownWork(m.path)
+    const w = await ownWork(m.path, reviewer)
     if (w.files) unsaved.push({ name: m.name, n: w.files })
-    else if (w.unmerged) unmerged.push({ name: m.name, n: 0 })
+    if (w.unmerged) unmerged.push({ name: m.name, n: 0 })
   }
   const kind: KeptKind | null = unsaved.length ? 'unsaved' : unmerged.length ? 'unmerged' : null
   if (!kind) return null
@@ -495,6 +563,7 @@ async function keptWork(members: { name: string; path: string }[]): Promise<Clos
   return {
     verdict: 'keep',
     kept: kind,
+    kinds: [...(unsaved.length ? (['unsaved'] as const) : []), ...(unmerged.length ? (['unmerged'] as const) : [])],
     words: notFinishedWords(kind, keptReason(kind, repos)),
     details: repos.map((r) => `${kind}: ${r.name || 'folder'}${r.n ? ` (${r.n} files)` : ''}`),
     acted: false

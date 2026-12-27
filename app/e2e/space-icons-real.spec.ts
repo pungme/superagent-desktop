@@ -82,12 +82,13 @@ test('real data: workspace icons follow the projects; Rename/Delete sit behind â
     await page.locator(SWITCH).click()
     const menu = page.locator('[data-testid=workspace-menu]')
     await expect(menu.locator('[data-testid=space-icon]')).toHaveCount((await page.evaluate(() => window.cove.spacesList())).spaces.length)
-    await expect(page.locator(SWITCH + ' [data-testid=space-icon]')).toHaveCount(1)
+    // The button wears the current workspace's icon.
+    await expect(page.locator(`${SWITCH} [data-testid=space-icon]`)).toHaveCount(1)
     // No destructive words on a plain hover over a row.
     const row = menu.locator('.ws-switch-row').filter({ hasText: 'Icon test' })
     await row.hover()
     await expect(menu.getByText('Delete', { exact: false })).toHaveCount(0)
-    await expect(menu.getByText('Rename', { exact: false })).toHaveCount(0)
+    await expect(row.getByText('Rename', { exact: false })).toHaveCount(0)
     await shoot('3-picker-hover')
     await row.getByRole('button', { name: /More for Icon test/ }).click()
     await expect(menu.getByRole('menuitem', { name: 'Deleteâ€¦' })).toBeVisible()

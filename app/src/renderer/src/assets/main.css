@@ -1560,11 +1560,31 @@ button {
   color: var(--text-primary);
 }
 
+/* The sidebar's sticky foot: one calm panel pinned to the bottom with usage, Settings and hide. The
+   usage logo sits on the icon column, --sb-pad inside the panel's edge. Black and grey: a faint tint
+   and edge, a soft lift above the list. */
+.sidebar-dock {
+  flex-shrink: 0;
+  margin: 6px 0 10px;
+  padding: 4px 0;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.035);
+  /* The edge is drawn inside (not a border), so the contents stay on the sidebar's columns. */
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.06),
+    0 -10px 18px -16px rgba(0, 0, 0, 0.35);
+}
+:root[data-theme='dark'] .sidebar-dock {
+  background: rgba(255, 255, 255, 0.04);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.07),
+    0 -10px 18px -14px rgba(0, 0, 0, 0.6);
+}
 .sidebar-footer {
-  padding: 8px 0 12px;
+  padding: 0 6px 0 0;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
 }
 
 /* Usage at the foot of the sidebar: the account on screen, every one on hover. */
@@ -1633,6 +1653,101 @@ button {
 }
 .usage-footer-pct.high {
   color: var(--danger, #d64545);
+}
+.usage-footer-logo {
+  display: inline-flex;
+  flex: none;
+}
+/* The compact meter (narrow sidebar): logo in a ring, then the number. Hidden
+   in the wide layout, which keeps its name and bar. */
+.usage-ring {
+  display: none;
+  position: relative;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  align-items: center;
+  justify-content: center;
+}
+.usage-ring > .usage-ring-arc {
+  position: absolute;
+  inset: 0;
+  transform: rotate(-90deg);
+}
+.usage-ring-arc circle {
+  fill: none;
+  stroke-width: 2;
+}
+.usage-ring-track {
+  stroke: var(--border);
+}
+.usage-ring-fill {
+  stroke: var(--text-secondary);
+  stroke-linecap: round;
+}
+.usage-ring.warn .usage-ring-fill {
+  stroke: var(--warning, #c98a1b);
+}
+.usage-ring.high .usage-ring-fill {
+  stroke: var(--danger, #d64545);
+}
+.sidebar-footer {
+  container-type: inline-size;
+  container-name: sidebar-foot;
+}
+/* Under ~280px of sidebar the name was cut to "claud…" beside an empty bar and
+   a dash. Here: ring + "42%" + "5h"; nothing read yet = the logo alone. */
+/* No number to show (an API key, not read yet): no empty bar or dash beside
+   the name, so the name gets the room instead of "claude api (song…". */
+.usage-footer-btn.unread .usage-footer-bar,
+.usage-footer-btn.unread .usage-footer-pct {
+  display: none;
+}
+.usage-footer-short {
+  display: none;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+@container sidebar-foot (max-width: 259px) {
+  .usage-footer-btn {
+    gap: 6px;
+    padding: 5px 8px 5px 6px;
+    width: auto;
+    max-width: 100%;
+  }
+  .usage-footer-name,
+  .usage-footer-bar,
+  .usage-footer-logo,
+  .usage-footer-btn.unread .usage-footer-pct {
+    display: none;
+  }
+  .usage-ring {
+    display: inline-flex;
+  }
+  /* Nothing to measure (an API key, not read yet): never a lone logo, the
+     agent's name beside it says whose foot this is. */
+  .usage-footer-btn.unread .usage-footer-short {
+    display: block;
+  }
+  .usage-footer-pct {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-secondary);
+  }
+  .usage-footer-pct,
+  .usage-footer-which {
+    flex: none;
+    white-space: nowrap;
+  }
+}
+/* Room for a word as well: "Claude 42% 5h". */
+@container sidebar-foot (min-width: 215px) and (max-width: 259px) {
+  .usage-footer-short {
+    display: block;
+  }
 }
 .usage-popover {
   position: absolute;
@@ -2018,10 +2133,14 @@ html.sidebar-snap .content-titlebar {
    The strip shrinks to just what the lights and the arrow need (its drag region no longer covers
    the toolbar) and the toolbar slides up under it, its left padding clearing both. Split view
    keeps its own tile heads; Windows / Linux keep the strip (their window buttons are on the right). */
-html:not(.platform-win):not(.platform-linux) .app.sidebar-collapsed .content:not(.split) .content-titlebar {
+html:not(.platform-win):not(.platform-linux)
+  .app.sidebar-collapsed
+  .content:not(.split)
+  .content-titlebar {
   position: relative;
   z-index: 2;
-  width: 112px;
+  /* The lights, the arrow and the workspace's icon. */
+  width: 144px;
   align-self: flex-start;
 }
 html:not(.platform-win):not(.platform-linux)
@@ -2035,7 +2154,7 @@ html:not(.platform-win):not(.platform-linux)
   margin-top: -38px;
   /* Start where the strip ends: the toolbar is a window-drag region, and a drag region laid over
      the show-sidebar arrow swallows its click (the arrow did nothing). */
-  margin-left: 112px;
+  margin-left: 144px;
   padding: 0 12px 0 0;
 }
 
@@ -2568,6 +2687,36 @@ html:not(.platform-win):not(.platform-linux)
   background: var(--accent-soft);
   color: var(--accent);
 }
+/* Files, Todo, Terminal, Browser are the desk's tabs, so they look like the app's other tabs: only
+   the one on screen has a box, the rest are bare glyphs ("it should be clear to the user which one is
+   currently selected"). With a box on every button the selected one was 2% darker than its
+   neighbours, and a hovered neighbour darker still. Hover stays well under the selected fill. */
+.toolbar-btn[data-tab] {
+  background: transparent;
+}
+.toolbar-btn[data-tab]:hover {
+  background: var(--hover);
+}
+.toolbar-btn[data-tab].on {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+}
+.toolbar-btn[data-tab].on .toolbar-ic {
+  stroke-width: 1.6;
+}
+/* The pane opened beside the tab (⌥-click): open too, so a full-strength glyph in a clear outline;
+   the fill stays with the tab. */
+.toolbar-btn[data-tab].on.beside {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.toolbar-btn[data-tab].on.beside:hover {
+  background: var(--hover);
+}
+.toolbar-btn[data-tab]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
 
 /* ---------- Mode switch (Easy / Terminal) ---------- */
 
@@ -2744,11 +2893,12 @@ html:not(.platform-win):not(.platform-linux)
   position: relative;
 }
 
-/* App-generated notice (failed/empty turn) — muted, bordered, not a chat bubble. */
+/* Recovery/failure notices must stay readable while a turn is interrupted. */
 .easy-msg.easy-system {
-  background: transparent;
+  background: var(--bg-panel);
   border: 1px solid var(--border-strong);
-  color: var(--text-secondary);
+  color: var(--text-primary);
+  animation: none;
   font-size: 12px;
   border-radius: 8px;
   align-self: stretch;
@@ -2873,6 +3023,19 @@ html:not(.platform-win):not(.platform-linux)
   font-size: 9px;
   line-height: 1;
 }
+/* The person's own message, handed over from another project's Conductor: their bubble, a quiet
+   line on top in the bubble's own colour (shared/project-handover.ts). */
+.easy-user .easy-handover-label {
+  color: inherit;
+  opacity: 0.62;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  font-size: 11px;
+}
+.easy-handover-label .easy-from-conductor-mark {
+  font-size: 11px;
+}
 
 .easy-assistant {
   align-self: flex-start;
@@ -2939,6 +3102,8 @@ html:not(.platform-win):not(.platform-linux)
    timestamp instead of leaving every message stamped — faded and drawn
    in slightly rather than just vanishing. */
 .easy-msg-time.collapsed {
+  /* Its row can shrink immediately; never paint a fading clock over the next row. */
+  visibility: hidden;
   opacity: 0;
   transform: translateY(-2px) scale(0.92);
 }
@@ -4066,6 +4231,9 @@ html:not(.platform-win):not(.platform-linux)
 
 .easy-thinking {
   align-self: flex-start;
+  /* A long step name is cut with "…", never wider than the chat. */
+  box-sizing: border-box;
+  max-width: 100%;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -5940,6 +6108,10 @@ html:not(.platform-win):not(.platform-linux)
   position: relative;
   gap: 0;
 }
+/* A pane opened beside the tab, in a desk too narrow for two side by side: below it instead. */
+.split-side.desk.beside-below {
+  flex-direction: column;
+}
 .desk-card {
   position: relative;
   z-index: 1;
@@ -6431,22 +6603,35 @@ html:not(.platform-win):not(.platform-linux)
 /* ---------- "Claude is browsing" indicator ---------- */
 
 .browsing-indicator {
+  /* Inside the address field's right end (the toolbar is HTML the page never covers). */
   position: absolute;
-  top: 10px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 5;
+  top: 50%;
+  right: 3px;
+  transform: translateY(-50%);
+  z-index: 2;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 8px 6px 12px;
+  gap: 6px;
+  height: 20px;
+  padding: 0 2px 0 8px;
   border-radius: 999px;
-  background: rgba(30, 31, 36, 0.92);
+  background: var(--bg-panel);
   border: 1px solid var(--border-strong);
   color: var(--text-primary);
-  font-size: 12px;
-  box-shadow: 0 6px 20px var(--shadow);
-  backdrop-filter: blur(8px);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.browser-address.with-browsing {
+  padding-right: 168px;
+}
+
+.browser-toolbar.narrow .browsing-label {
+  display: none;
+}
+
+.browser-toolbar.narrow .browser-address.with-browsing {
+  padding-right: 66px;
 }
 
 .browsing-pulse {
@@ -6461,7 +6646,7 @@ html:not(.platform-win):not(.platform-linux)
   border: none;
   background: rgba(249, 117, 131, 0.2);
   color: #f97583;
-  padding: 3px 10px;
+  padding: 1px 8px;
   border-radius: 999px;
   font-size: 11px;
   font-weight: 600;
@@ -8050,6 +8235,36 @@ html:not(.platform-win):not(.platform-linux)
   color: var(--text-secondary);
 }
 
+/* Apple's models at the bottom of the model menu (shared/apple-chat.ts): a quiet heading, and a row
+   this Mac cannot use now stays visible with its reason, greyed, not clickable unless the person
+   can fix it in System Settings. */
+.easy-model-section {
+  grid-column: 1 / -1;
+  border-top: 1px solid var(--border);
+  margin-top: 3px;
+  padding: 7px 9px 3px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+.easy-control-item.easy-apple-model.unavailable {
+  cursor: default;
+}
+.easy-control-item.easy-apple-model.unavailable:hover {
+  background: none;
+}
+.easy-control-item.easy-apple-model.unavailable.fixable {
+  cursor: pointer;
+}
+.easy-control-item.easy-apple-model.unavailable.fixable:hover {
+  background: var(--hover);
+}
+.easy-control-item.easy-apple-model.unavailable .easy-control-item-label {
+  color: var(--text-tertiary);
+}
+
 /**
  * The label/hint menus (model, mode, the dev-server one) put a short label
  * beside a hint that wraps, and the row was flex with align-items: center. Two
@@ -9176,6 +9391,17 @@ html:not(.platform-win):not(.platform-linux)
 }
 .dash-tok-row b {
   color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+.dash-tok-note {
+  margin: -6px 0 14px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-tertiary);
+}
+.dash-tok-note b {
+  color: var(--text-secondary);
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 .dash-trend {
@@ -10973,7 +11199,8 @@ html:not(.platform-win):not(.platform-linux)
   justify-content: center;
   color: var(--text-tertiary);
 }
-.phone-error {
+.phone-error,
+.settings-label .phone-error {
   display: block;
   margin-top: 6px;
   color: var(--danger, #e5484d);
@@ -14302,7 +14529,6 @@ html:not(.platform-win):not(.platform-linux)
   display: none;
 }
 
-
 /* Settings → Agents → Accounts: one list per agent, with an inline add form. */
 .settings-accounts {
   margin-top: 0;
@@ -14529,6 +14755,42 @@ html:not(.platform-win):not(.platform-linux)
    fragments. Wide enough that each fits on a line or two. */
 .easy-control-menu.easy-control-menu-wide {
   min-width: 320px;
+}
+
+/* The one Agent control: the account in use beside the agent's name, once there is a choice. */
+.easy-control-account {
+  color: var(--text-secondary);
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.easy-control-account::before {
+  content: '·';
+  margin-right: 5px;
+  color: var(--text-tertiary);
+}
+/* Its menu: each agent, its accounts nested under it (in line with the agent's name),
+   a hairline between agents. Tall with many accounts, so it scrolls rather than leave
+   the window. */
+.easy-agent-menu {
+  max-height: min(560px, 70vh);
+  overflow-y: auto;
+}
+.easy-agent-group + .easy-agent-group {
+  border-top: 1px solid var(--border);
+  margin-top: 3px;
+  padding-top: 3px;
+}
+.easy-control-item.easy-account-row {
+  padding-left: 35px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+.easy-account-row .easy-control-item-label {
+  font-size: 11.5px;
+}
+.easy-account-row.needs-auth .easy-control-item-hint {
+  color: var(--text-secondary);
 }
 
 /* A screenshot just taken, offered above the composer: thumbnails, Attach,
@@ -15068,6 +15330,10 @@ html:not(.platform-win):not(.platform-linux)
   .easy-controls.unfolded .easy-account-used {
     font-size: 11px;
   }
+  .easy-controls.unfolded .easy-control-account {
+    font-size: 12px;
+    max-width: 35%;
+  }
   .easy-controls.unfolded .easy-control-menu {
     left: 0;
     right: 0;
@@ -15089,6 +15355,40 @@ html:not(.platform-win):not(.platform-linux)
 .disk-clean-line .storage-clear {
   margin: 0;
   flex: none;
+}
+
+/* Worktrees the auto clean left because they hold work, under the Clean now line. */
+.disk-kept {
+  margin: -6px 2px 16px;
+  font-size: 12px;
+}
+.disk-kept-head {
+  color: var(--text-secondary);
+  margin-bottom: 4px;
+}
+.disk-kept-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 168px;
+  overflow-y: auto;
+}
+.disk-kept-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 3px 0;
+}
+.disk-kept-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary, inherit);
+}
+.disk-kept-why {
+  flex: none;
+  color: var(--text-tertiary, var(--text-secondary));
 }
 
 /* Why a setting could not be changed, under its row. */
@@ -16484,6 +16784,15 @@ html:not(.platform-win):not(.platform-linux)
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.easy-step-waiting.easy-sent {
+  display: block;
+}
+.easy-step-waiting-why {
+  display: block;
+  margin-top: 2px;
+  white-space: normal;
+  color: var(--text-tertiary, var(--text-secondary));
+}
 /* The step has run a while: the way out stands out. */
 .easy-step-stop.urgent {
   animation: easy-step-stop-pulse 1.6s ease-in-out infinite;
@@ -17109,12 +17418,6 @@ html:not(.platform-win):not(.platform-linux)
   color: var(--text-primary);
 }
 
-/* Auto mode switch beside Mode: quiet when off, the accent when on. */
-.easy-auto-btn.on .easy-control-val {
-  color: var(--accent, #0a84ff);
-  font-weight: 600;
-}
-
 /* Settings → Simulators: the list agents leave behind, biggest first. */
 .settings-sim-list {
   max-height: 280px;
@@ -17468,14 +17771,6 @@ button.rov-run:not(:disabled):hover {
   margin-left: auto;
 }
 
-/* The model pill when a lower model has taken over from the one picked. */
-.easy-model-shifted {
-  color: #d29922;
-}
-.easy-model-from {
-  color: var(--text-tertiary);
-  font-weight: 400;
-}
 
 /* A step that has done nothing for ten minutes (StepStuck). */
 .easy-step-stuck {
@@ -18310,7 +18605,11 @@ button.easy-run-agent {
   max-height: 220px;
   overflow: auto;
   white-space: pre-wrap;
-  font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font:
+    11.5px/1.5 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
   color: var(--text-secondary);
   background: var(--group-card);
   border-radius: 8px;
@@ -18398,7 +18697,9 @@ button.easy-run-agent {
     animation: none;
   }
 }
-.cd-row.unlinked::after { display: none; }
+.cd-row.unlinked::after {
+  display: none;
+}
 .cd-list {
   gap: 0;
   padding-top: 10px;
@@ -18456,7 +18757,9 @@ button.easy-run-agent {
   background: transparent;
   color: var(--text-primary);
 }
-.cd-row:not(.last)::after { bottom: -1px; }
+.cd-row:not(.last)::after {
+  bottom: -1px;
+}
 
 /* Local main is behind its remote: a quiet note with a Pull the person asks for. */
 .cd-behind {
@@ -18502,7 +18805,9 @@ button.easy-run-agent {
   border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--bg-panel);
-  box-shadow: 0 12px 32px var(--shadow, rgba(0, 0, 0, 0.28)), 0 1px 3px rgba(0, 0, 0, 0.18);
+  box-shadow:
+    0 12px 32px var(--shadow, rgba(0, 0, 0, 0.28)),
+    0 1px 3px rgba(0, 0, 0, 0.18);
   outline: none;
   font-size: 13px;
   animation: ctx-in 90ms ease-out;
@@ -19280,59 +19585,6 @@ button.easy-run-agent {
   font-size: 13px;
 }
 
-/* Auto (keep going): an infinity mark, and a hover card that says what it does. */
-.easy-auto {
-  position: relative;
-}
-.easy-auto-inf {
-  flex: none;
-  margin-right: 4px;
-  opacity: 0.7;
-}
-.easy-auto-btn.on .easy-auto-inf {
-  opacity: 1;
-  color: #2fb47a;
-}
-.easy-auto-tip {
-  position: absolute;
-  left: 0;
-  bottom: calc(100% + 8px);
-  z-index: 40;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  width: 270px;
-  padding: 11px 13px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--bg-panel);
-  box-shadow: 0 12px 30px var(--shadow, rgba(0, 0, 0, 0.22));
-  font-size: 12.5px;
-  line-height: 1.45;
-  color: var(--text-secondary);
-  opacity: 0;
-  transform: translateY(4px);
-  pointer-events: none;
-  transition:
-    opacity 0.14s ease,
-    transform 0.14s ease;
-  transition-delay: 0s;
-}
-.easy-auto-tip b {
-  color: var(--text-primary);
-  font-size: 13px;
-}
-.easy-auto-tip em {
-  font-style: normal;
-  color: var(--text-tertiary);
-}
-.easy-auto:hover .easy-auto-tip,
-.easy-auto-btn:focus-visible + .easy-auto-tip {
-  opacity: 1;
-  transform: none;
-  transition-delay: 0.35s;
-}
-
 /* Conductor cards, as the mockup draws them. */
 .cd-seg {
   display: inline-flex;
@@ -19732,20 +19984,44 @@ button.easy-run-agent {
   animation-duration: 0.16s;
 }
 @keyframes cd-in-fwd {
-  from { opacity: 0; transform: translateX(28px); }
-  to { opacity: 1; transform: none; }
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 @keyframes cd-out-fwd {
-  from { opacity: 1; transform: none; }
-  to { opacity: 0; transform: translateX(-28px); }
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateX(-28px);
+  }
 }
 @keyframes cd-in-back {
-  from { opacity: 0; transform: translateX(-28px); }
-  to { opacity: 1; transform: none; }
+  from {
+    opacity: 0;
+    transform: translateX(-28px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 @keyframes cd-out-back {
-  from { opacity: 1; transform: none; }
-  to { opacity: 0; transform: translateX(28px); }
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateX(28px);
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .cd-view.cd-out,
@@ -19803,7 +20079,12 @@ button.easy-run-agent {
   top: 9px;
   bottom: 0;
   width: 1px;
-  background: linear-gradient(to bottom, rgba(127, 127, 127, 0.4) 0, rgba(127, 127, 127, 0.4) calc(100% - 36px), transparent);
+  background: linear-gradient(
+    to bottom,
+    rgba(127, 127, 127, 0.4) 0,
+    rgba(127, 127, 127, 0.4) calc(100% - 36px),
+    transparent
+  );
 }
 .cd-grp {
   position: relative;
@@ -19846,9 +20127,15 @@ button.easy-run-agent {
   border: 1.5px solid var(--text-tertiary);
   box-sizing: border-box;
 }
-.cd-grp.needs-you .cd-grp-dot { border-color: #e0912f; }
-.cd-grp.working .cd-grp-dot { border-color: #5b8def; }
-.cd-grp.done .cd-grp-dot { border-color: #3ecf8e; }
+.cd-grp.needs-you .cd-grp-dot {
+  border-color: #e0912f;
+}
+.cd-grp.working .cd-grp-dot {
+  border-color: #5b8def;
+}
+.cd-grp.done .cd-grp-dot {
+  border-color: #3ecf8e;
+}
 
 .cr {
   position: relative;
@@ -19891,8 +20178,14 @@ button.easy-run-agent {
   }
 }
 @keyframes cr-in {
-  from { opacity: 0; transform: translateY(-4px); }
-  to { opacity: 1; transform: none; }
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 .cr-open {
   display: flex;
@@ -19918,10 +20211,20 @@ button.easy-run-agent {
   border-radius: 50%;
   background: #8b8f99;
 }
-.cr-dot.working { background: #5b8def; }
-.cr-dot.needs-you { background: #e0912f; }
-.cr-dot.done { background: #3ecf8e; }
-.cr-dot.closed { background: transparent; border: 1.5px solid var(--text-tertiary); box-sizing: border-box; }
+.cr-dot.working {
+  background: #5b8def;
+}
+.cr-dot.needs-you {
+  background: #e0912f;
+}
+.cr-dot.done {
+  background: #3ecf8e;
+}
+.cr-dot.closed {
+  background: transparent;
+  border: 1.5px solid var(--text-tertiary);
+  box-sizing: border-box;
+}
 .cr-main {
   flex: 1;
   min-width: 0;
@@ -19945,7 +20248,9 @@ button.easy-run-agent {
   font-weight: 500;
   color: var(--text-primary);
 }
-.cr.closed .cr-title { color: var(--text-secondary); }
+.cr.closed .cr-title {
+  color: var(--text-secondary);
+}
 .cr-when {
   flex: none;
   font-size: 11px;
@@ -19967,7 +20272,9 @@ button.easy-run-agent {
   font-size: 12px;
   color: var(--text-tertiary);
 }
-.cr-line.live { color: var(--text-secondary); }
+.cr-line.live {
+  color: var(--text-secondary);
+}
 .cr-live {
   flex: none;
   width: 6px;
@@ -19977,8 +20284,13 @@ button.easy-run-agent {
   animation: cr-pulse 1.4s ease-in-out infinite;
 }
 @keyframes cr-spot {
-  0%, 100% { opacity: 0.35; }
-  50% { opacity: 1; }
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
 }
 .cr-chips {
   display: flex;
@@ -20048,6 +20360,25 @@ button.easy-run-agent {
   font-size: 10.5px;
   line-height: 16px;
 }
+.cr-todo-meter {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+}
+.cr-todo-meter .cr-bar {
+  width: 22px;
+  height: 3px;
+}
+.cr-when .cr-todo-meter {
+  margin-right: 8px;
+}
+.cr-todo-meter.all {
+  color: #2faa73;
+}
 .cr-bar {
   width: 34px;
   height: 4px;
@@ -20068,14 +20399,24 @@ button.easy-run-agent {
   font-size: 12px;
   color: var(--text-secondary);
 }
-.cr-more p { margin: 0; line-height: 1.5; }
-.cr-agents, .cr-files {
+.cr-more p {
+  margin: 0;
+  line-height: 1.5;
+}
+.cr-agents,
+.cr-files {
   margin: 0;
   padding-left: 16px;
   color: var(--text-tertiary);
 }
-.cr-files { font-family: var(--mono, ui-monospace, Menlo, monospace); font-size: 11px; }
-.cr-msgs { font-size: 11px; color: var(--text-tertiary); }
+.cr-files {
+  font-family: var(--mono, ui-monospace, Menlo, monospace);
+  font-size: 11px;
+}
+.cr-msgs {
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
 
 /* Row actions: quiet icon buttons, right-aligned on row 1. Shown for the card the pointer rests on
    (`.bar-on`, lib/hover-intent.ts: ~100 ms in, ~250 ms grace out), for keyboard focus and while
@@ -20270,18 +20611,53 @@ button.easy-run-agent {
   color: var(--text-secondary);
 }
 /* One hue per kind, round the wheel; the tint reads on light and dark alike. */
-.cr-icon.bug { background: rgba(217, 83, 79, 0.14); color: #d9534f; }
-.cr-icon.feature { background: rgba(230, 122, 50, 0.15); color: #df7430; }
-.cr-icon.release { background: rgba(224, 168, 30, 0.17); color: #c08f00; }
-.cr-icon.test { background: rgba(62, 207, 142, 0.16); color: #2fb47a; }
-.cr-icon.research { background: rgba(64, 180, 200, 0.16); color: #2a9db0; }
-.cr-icon.backend { background: rgba(91, 141, 239, 0.15); color: #5b8def; }
-.cr-icon.phone { background: rgba(120, 120, 230, 0.16); color: #7474e0; }
-.cr-icon.design { background: rgba(155, 114, 224, 0.15); color: #9b72e0; }
-.cr-icon.performance { background: rgba(214, 84, 150, 0.15); color: #d05a90; }
-.cr-icon.docs { background: rgba(127, 127, 127, 0.16); color: var(--text-secondary); }
-.cr-icon.chat { background: rgba(127, 127, 127, 0.16); color: var(--text-secondary); }
-.cr-top .cr-icon { align-self: center; }
+.cr-icon.bug {
+  background: rgba(217, 83, 79, 0.14);
+  color: #d9534f;
+}
+.cr-icon.feature {
+  background: rgba(230, 122, 50, 0.15);
+  color: #df7430;
+}
+.cr-icon.release {
+  background: rgba(224, 168, 30, 0.17);
+  color: #c08f00;
+}
+.cr-icon.test {
+  background: rgba(62, 207, 142, 0.16);
+  color: #2fb47a;
+}
+.cr-icon.research {
+  background: rgba(64, 180, 200, 0.16);
+  color: #2a9db0;
+}
+.cr-icon.backend {
+  background: rgba(91, 141, 239, 0.15);
+  color: #5b8def;
+}
+.cr-icon.phone {
+  background: rgba(120, 120, 230, 0.16);
+  color: #7474e0;
+}
+.cr-icon.design {
+  background: rgba(155, 114, 224, 0.15);
+  color: #9b72e0;
+}
+.cr-icon.performance {
+  background: rgba(214, 84, 150, 0.15);
+  color: #d05a90;
+}
+.cr-icon.docs {
+  background: rgba(127, 127, 127, 0.16);
+  color: var(--text-secondary);
+}
+.cr-icon.chat {
+  background: rgba(127, 127, 127, 0.16);
+  color: var(--text-secondary);
+}
+.cr-top .cr-icon {
+  align-self: center;
+}
 
 /* An agent's number, as the Conductor says it (#106): small and quiet. */
 .cd-num {
@@ -20309,10 +20685,16 @@ button.easy-run-agent {
   background: var(--hover);
   cursor: zoom-in;
   opacity: 0.6;
-  transition: opacity 0.15s, transform 0.12s;
+  transition:
+    opacity 0.15s,
+    transform 0.12s;
 }
-.at-thumb.ready { opacity: 1; }
-.at-thumb:hover { transform: translateY(-1px); }
+.at-thumb.ready {
+  opacity: 1;
+}
+.at-thumb:hover {
+  transform: translateY(-1px);
+}
 .at-thumb img {
   display: block;
   width: 100%;
@@ -20353,8 +20735,12 @@ button.easy-run-agent {
   background: var(--text-tertiary);
   opacity: 0.7;
 }
-.cr-pics { padding: 0 8px 6px 34px; }
-.cr-pics .at-strip { margin-top: 0; }
+.cr-pics {
+  padding: 0 8px 6px 34px;
+}
+.cr-pics .at-strip {
+  margin-top: 0;
+}
 
 /* ── The conductor's baton ─────────────────────────────────────────────────────────────────
    Instructing an agent sends a pulse down the spine and along its elbow, then the row blooms and
@@ -20391,16 +20777,40 @@ button.easy-run-agent {
   animation-name: cd-pulse-back;
 }
 @keyframes cd-pulse-out {
-  0% { opacity: 0; transform: translate(var(--sx, -14px), 0) scale(0.7); }
-  12% { opacity: 1; transform: translate(0, 0) scale(1); }
-  82% { opacity: 1; transform: translate(0, var(--y)) scale(1); }
-  100% { opacity: 0; transform: translate(var(--x), var(--y)) scale(0.6); }
+  0% {
+    opacity: 0;
+    transform: translate(var(--sx, -14px), 0) scale(0.7);
+  }
+  12% {
+    opacity: 1;
+    transform: translate(0, 0) scale(1);
+  }
+  82% {
+    opacity: 1;
+    transform: translate(0, var(--y)) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--x), var(--y)) scale(0.6);
+  }
 }
 @keyframes cd-pulse-back {
-  0% { opacity: 0; transform: translate(var(--x), var(--y)) scale(0.6); }
-  18% { opacity: 1; transform: translate(0, var(--y)) scale(1); }
-  88% { opacity: 1; transform: translate(0, 0) scale(1); }
-  100% { opacity: 0; transform: translate(var(--sx, -14px), 0) scale(0.7); }
+  0% {
+    opacity: 0;
+    transform: translate(var(--x), var(--y)) scale(0.6);
+  }
+  18% {
+    opacity: 1;
+    transform: translate(0, var(--y)) scale(1);
+  }
+  88% {
+    opacity: 1;
+    transform: translate(0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--sx, -14px), 0) scale(0.7);
+  }
 }
 /* The ring on the Conductor's own node, as a pulse leaves or lands. */
 .cd-ping {
@@ -20415,8 +20825,14 @@ button.easy-run-agent {
   animation: cd-ping 0.7s ease-out var(--delay) both;
 }
 @keyframes cd-ping {
-  0% { opacity: 0.9; transform: scale(1); }
-  100% { opacity: 0; transform: scale(2.6); }
+  0% {
+    opacity: 0.9;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.6);
+  }
 }
 
 /* The row blooms once the pulse lands, holds a gentle glow, then fades (~3 s). */
@@ -20433,11 +20849,26 @@ button.easy-run-agent {
   animation: cr-bloom 3.1s ease-in-out var(--cue-delay, 0ms) both;
 }
 @keyframes cr-bloom {
-  0% { opacity: 0; transform: scale(0.97); }
-  12% { opacity: 1; transform: scale(1.015); }
-  22% { opacity: 1; transform: scale(1); }
-  70% { opacity: 0.75; transform: scale(1); }
-  100% { opacity: 0; transform: scale(1); }
+  0% {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  12% {
+    opacity: 1;
+    transform: scale(1.015);
+  }
+  22% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  70% {
+    opacity: 0.75;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1);
+  }
 }
 /* A fresh agent: the wire draws itself in first, then the row grows in. */
 .cr.fresh {
@@ -20448,12 +20879,24 @@ button.easy-run-agent {
   animation: cr-wire 0.45s ease-out both;
 }
 @keyframes cr-grow {
-  from { opacity: 0; transform: translateY(-6px) scale(0.98); }
-  to { opacity: 1; transform: none; }
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 @keyframes cr-wire {
-  from { transform: scaleY(0); opacity: 0.3; }
-  to { transform: none; opacity: 1; }
+  from {
+    transform: scaleY(0);
+    opacity: 0.3;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
 }
 
 /* Needs you: a soft amber breath until answered. (The :not() only keeps this rule's weight.) */
@@ -20468,8 +20911,13 @@ button.easy-run-agent {
   animation: cr-breathe 2.8s ease-in-out infinite;
 }
 @keyframes cr-breathe {
-  0%, 100% { opacity: 0.25; }
-  50% { opacity: 1; }
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 1;
+  }
 }
 
 /* A changed status: the old colour fades out over the new one, with a small pop. */
@@ -20485,12 +20933,21 @@ button.easy-run-agent {
   animation: cr-dot-from 0.7s ease-in-out var(--cue-delay, 0ms) both;
 }
 @keyframes cr-dot-pop {
-  0%, 100% { transform: scale(1); }
-  45% { transform: scale(1.7); }
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.7);
+  }
 }
 @keyframes cr-dot-from {
-  from { opacity: 1; }
-  to { opacity: 0; }
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
 }
 
 /* Working: a small light runs down the elbow, and along the spine. */
@@ -20508,11 +20965,26 @@ button.easy-run-agent {
   animation: cr-flow 2.4s ease-in-out infinite;
 }
 @keyframes cr-flow {
-  0% { opacity: 0; transform: translate(0, 0); }
-  10% { opacity: 1; }
-  45% { opacity: 1; transform: translate(0, 19px); }
-  70% { opacity: 0.9; transform: translate(9px, 22px); }
-  85%, 100% { opacity: 0; transform: translate(22px, 22px); }
+  0% {
+    opacity: 0;
+    transform: translate(0, 0);
+  }
+  10% {
+    opacity: 1;
+  }
+  45% {
+    opacity: 1;
+    transform: translate(0, 19px);
+  }
+  70% {
+    opacity: 0.9;
+    transform: translate(9px, 22px);
+  }
+  85%,
+  100% {
+    opacity: 0;
+    transform: translate(22px, 22px);
+  }
 }
 .cd-spine-flow {
   position: absolute;
@@ -20524,8 +20996,12 @@ button.easy-run-agent {
   animation: cd-spine-flow 3.2s linear infinite;
 }
 @keyframes cd-spine-flow {
-  from { transform: translateY(-48px); }
-  to { transform: translateY(var(--tree-h, 600px)); }
+  from {
+    transform: translateY(-48px);
+  }
+  to {
+    transform: translateY(var(--tree-h, 600px));
+  }
 }
 /* A card off screen, or past the few that may move, keeps no loop running (lib/conductor-motion.ts). */
 .cr[data-still] .cr-flow {
@@ -20586,14 +21062,20 @@ html[data-win-hidden] .cd-tree *::after {
   border: 1px solid var(--border);
   border-radius: 14px;
   background: var(--bg-panel);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05), 0 6px 14px -8px rgba(0, 0, 0, 0.16);
-  transition: border-color 0.12s, box-shadow 0.12s;
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.05),
+    0 6px 14px -8px rgba(0, 0, 0, 0.16);
+  transition:
+    border-color 0.12s,
+    box-shadow 0.12s;
 }
 .cd-tree.cards .cr:hover,
 .cd-tree.cards .cr:focus-within {
   background: var(--bg-panel);
   border-color: var(--text-tertiary);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 8px 18px -8px rgba(0, 0, 0, 0.22);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.06),
+    0 8px 18px -8px rgba(0, 0, 0, 0.22);
 }
 .cd-tree.cards .cr.here,
 .cd-tree.cards .cr.picked {
@@ -20806,7 +21288,6 @@ html[data-win-hidden] .cd-tree *::after {
   padding: 0 16px 14px 60px;
 }
 
-
 /* The drag handle in the gutter: a wide hit area, a quiet line and grip when it matters. */
 .split-main.conductor .split-side.desk {
   position: relative;
@@ -20850,7 +21331,9 @@ html[data-win-hidden] .cd-tree *::after {
   border-radius: 1px;
   background: var(--border-strong);
   opacity: 0.55;
-  transition: opacity 0.12s, background 0.12s;
+  transition:
+    opacity 0.12s,
+    background 0.12s;
 }
 .cd-split-handle::after {
   content: '';
@@ -21083,8 +21566,7 @@ body.cd-resizing * {
   --scc-lift: 0 2px 8px rgba(0, 0, 0, 0.4);
 }
 [data-theme='dark'] .sidebar-conductor-row[data-needs] {
-  background:
-    linear-gradient(rgba(245, 184, 61, 0.05), rgba(245, 184, 61, 0.05)), var(--scc-face);
+  background: linear-gradient(rgba(245, 184, 61, 0.05), rgba(245, 184, 61, 0.05)), var(--scc-face);
 }
 [data-theme='dark'] .sidebar-conductor-row[data-needs]::before {
   background: #f5b83d;
@@ -22040,8 +22522,6 @@ html.platform-win .easy-lightbox.gallery {
     padding: 14px 8px;
     align-items: center;
   }
-  .settings-nav .settings-search,
-  .settings-nav .settings-search-none,
   .settings-nav-label {
     display: none;
   }
@@ -22718,7 +23198,9 @@ html.platform-win .app.sidebar-collapsed .content-titlebar {
 .sidebar .ws-switch {
   margin-inline: 0;
 }
-.sidebar .ws-switch-btn,
+.sidebar .ws-switch-btn {
+  padding-inline: var(--sb-pad);
+}
 .sidebar .sidebar-scroll > .sidebar-dash-row {
   display: grid;
   grid-template-columns: var(--sb-slot) minmax(0, 1fr) auto;
@@ -22832,19 +23314,96 @@ html.platform-win .app.sidebar-collapsed .content-titlebar {
 }
 
 /* An agent's to-do list on its expanded card (agent_todos): done struck through, doing in the text colour. */
-.cr-todos { list-style: none; margin: 4px 0 2px; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--text-secondary); }
-.cr-todo { display: flex; align-items: baseline; gap: 7px; min-width: 0; }
-.cr-todo-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--text-tertiary); transform: translateY(0.5px); }
-.cr-todo-in_progress { color: var(--text-primary); font-weight: 500; }
-.cr-todo-in_progress .cr-todo-dot { border-color: var(--accent); background: var(--accent); }
-.cr-todo-completed { color: var(--text-tertiary); text-decoration: line-through; }
-.cr-todo-completed .cr-todo-dot { background: var(--text-tertiary); border-color: var(--text-tertiary); }
+.cr-todos {
+  list-style: none;
+  margin: 4px 0 2px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.cr-todo {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+}
+.cr-todo-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1.5px solid var(--text-tertiary);
+  transform: translateY(0.5px);
+}
+.cr-todo-in_progress {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+.cr-todo-in_progress .cr-todo-dot {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.cr-todo-completed {
+  color: var(--text-tertiary);
+  text-decoration: line-through;
+}
+.cr-todo-completed .cr-todo-dot {
+  background: var(--text-tertiary);
+  border-color: var(--text-tertiary);
+}
 
-.oa-todos { margin-top: 6px; font-size: 12px; color: var(--text-secondary); }
-.oa-todos-head { display: flex; align-items: baseline; gap: 6px; width: 100%; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-align: left; }
-.oa-todos-n { font-weight: 600; color: var(--text-primary); white-space: nowrap; }
-.oa-todos-now { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.oa-todos-chev { margin-left: auto; color: var(--text-tertiary); }
+.oa-todos {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.oa-todos-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.oa-todos-chev {
+  margin-left: auto;
+  color: var(--text-tertiary);
+}
+.oa-todos > .cr-todos {
+  flex-basis: 100%;
+}
+.oa-todos .cr-todo-meter {
+  align-self: center;
+  font-size: 12px;
+}
+.oa-todos-n {
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+.oa-todos .cr-todo-meter.all .oa-todos-n {
+  color: inherit;
+}
+.oa-todos-now {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 /* Colour swatches and other wide controls drop under their label when the page is narrow, so the
    label keeps its line length instead of wrapping into a tall column (2026-12-17). */
@@ -22855,4 +23414,73 @@ html.platform-win .app.sidebar-collapsed .content-titlebar {
     align-items: flex-start;
     gap: 10px;
   }
+}
+
+/* The Account menu's "Add API key…" row and its in-place form (AccountKeyForm.tsx). */
+.easy-account-add {
+  border-top: 1px solid var(--border);
+  border-radius: 0 0 6px 6px;
+  margin-top: 2px;
+}
+.easy-account-key {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 9px 6px;
+  margin-top: 2px;
+  border-top: 1px solid var(--border);
+}
+.easy-account-key-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.easy-account-key-hint {
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+}
+.easy-account-key-input {
+  font-size: 12px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-content);
+  color: var(--text-primary);
+  outline: none;
+  font-family: inherit;
+}
+.easy-account-key-input[name='key'] {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.easy-account-key-input:focus {
+  border-color: var(--accent);
+}
+.easy-account-key-error {
+  font-size: 11px;
+  color: var(--danger, #d9534f);
+  white-space: normal;
+}
+.easy-account-key-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.easy-account-key-btn {
+  font-size: 12px;
+  padding: 4px 11px;
+  border-radius: 6px;
+  border: none;
+  background: var(--text-primary);
+  color: var(--bg-content);
+  font-weight: 600;
+}
+.easy-account-key-btn:disabled {
+  opacity: 0.5;
+}
+.easy-account-key-btn.ghost {
+  background: none;
+  color: var(--text-secondary);
+}
+.easy-account-key-btn.ghost:hover {
+  background: var(--hover);
 }

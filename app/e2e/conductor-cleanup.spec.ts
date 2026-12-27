@@ -132,8 +132,11 @@ test('old closed agents: asked first, every closed one goes (work saved first), 
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.waitForSelector('.sidebar', { timeout: 20_000 })
   await page.getByTestId('sidebar-conductor-row').locator('.sidebar-conductor-name').click()
-  await expect(page.getByTestId('conductor-panel')).toBeVisible({ timeout: 15_000 })
-  const first = page.getByTestId('cleanup-first')
+  // The desk keeps its other agents list (the compact column) mounted but hidden, so there are two
+  // panels: exactly one may be on screen, and the question is asked in that one.
+  const panel = page.locator('[data-testid=conductor-panel]:visible')
+  await expect(panel).toHaveCount(1, { timeout: 15_000 })
+  const first = panel.getByTestId('cleanup-first')
   await expect(first).toBeVisible({ timeout: 20_000 })
   await expect(first).toContainText('4 agents have been closed')
   await expect(first).toContainText('Clean up now')
@@ -145,7 +148,10 @@ test('old closed agents: asked first, every closed one goes (work saved first), 
   await page.getByTestId('conductor-mac-busy').click()
   await expect(page.getByTestId('mac-status-pop')).toContainText('5 agent folders · Clean up…')
   await page.getByTestId('conductor-mac-busy').click()
-  await page.getByTestId('conductor-filter-closed').click()
+  // The filters are segments in a wide view and a menu in a narrow one.
+  const menu = panel.getByTestId('conductor-filter-menu')
+  if (await menu.isVisible()) await menu.selectOption('closed')
+  else await panel.getByTestId('conductor-filter-closed').click()
   for (const theme of ['light', 'dark']) {
     await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme)
     await expectCleanupStyled(page, `Conductor view with the cleanup question, ${theme}`)
@@ -156,7 +162,7 @@ test('old closed agents: asked first, every closed one goes (work saved first), 
   // 4. Say yes (2026-12-09: nothing in Closed is ever kept): the clean one, the one with an unmerged
   //    commit and the one with uncommitted work all go, folder and record; the last two are saved to a
   //    rescue branch first. The agent that worked in the project folder loses only its record.
-  await page.getByTestId('cleanup-first-now').click()
+  await panel.getByTestId('cleanup-first-now').click()
   await expect.poll(() => existsSync(folders.clean), { timeout: 20_000 }).toBe(false)
   await expect.poll(() => existsSync(folders.unmerged), { timeout: 30_000 }).toBe(false)
   await expect.poll(() => existsSync(folders.dirty), { timeout: 30_000 }).toBe(false)
@@ -167,7 +173,10 @@ test('old closed agents: asked first, every closed one goes (work saved first), 
     .split('\n')
     .filter((b) => b.startsWith('rescue/'))
   expect(rescued.length).toBeGreaterThanOrEqual(2)
-  expect(rescued.some((b) => git(proj, 'ls-tree', '-r', '--name-only', b).includes('wip.txt'))).toBe(true)
+  const savedIn = (file: string): boolean =>
+    rescued.some((b) => git(proj, 'ls-tree', '-r', '--name-only', b).includes(file))
+  expect(savedIn('wip.txt'), 'uncommitted work saved').toBe(true)
+  expect(savedIn('unmerged-one.txt'), 'unmerged commit saved').toBe(true)
   // 5. No "kept" anywhere: no notice, no card word, only countdowns.
   await expect(page.getByTestId('cleanup-kept')).toHaveCount(0)
   await expect
@@ -183,7 +192,7 @@ test('old closed agents: asked first, every closed one goes (work saved first), 
   for (const sess of state!.sessions) expect(sess.keptReason).toBeUndefined()
   const byTitle = Object.fromEntries(state!.sessions.map((s) => [s.title, s]))
   expect(byTitle[titles[4]].removesInDays).toBe(25)
-  await expect(page.locator('.cr-gone', { hasText: /deletes in 25 days/ })).toBeVisible()
+  await expect(panel.locator('.cr-gone', { hasText: /deletes in 25 days/ })).toBeVisible()
   await expect(page.locator('.cr-gone', { hasText: /kept/ })).toHaveCount(0)
   await expectCleanupStyled(page, 'Conductor view after the cleanup')
 
@@ -210,29 +219,24 @@ test('old closed agents: asked first, every closed one goes (work saved first), 
   expect(fastOne.ticket).not.toBeNull()
   expect(fastOne.summary).toContain('Did the work')
   expect(fastOne.folderGone).toBe(true)
-  await expect(page.locator('.cr-when', { hasText: 'folder cleaned up' }).first()).toBeVisible()
-  await expect
-    .poll(
-      () =>
-        page.evaluate((ws) => window.cove.conductorCleanupView(ws).then((v) => v.line), made.ws),
-      { timeout: 30_000 }
-    )
-    .toContain('Freed the folders of 2 finished agents')
+  await expect(panel.locator('.cr-when', { hasText: 'folder cleaned up' }).first()).toBeVisible()
+  // Housekeeping is never said in the Conductor's chat (2026-12-22, "This message is so confusing").
+  expect(
+    await page.evaluate((ws) => window.cove.conductorCleanupView(ws).then((v) => v.line), made.ws)
+  ).toBeNull()
   if (process.env.SHOT)
     await page.screenshot({ path: join(process.env.SHOT, 'cleanup-folders.png') })
 
-  // 9. Messaging it again cuts a fresh folder from main, and the Conductor says so.
+  // 9. Messaging it again cuts a fresh folder from main, quietly.
   const fresh = await page.evaluate(
     ([id, p]) => window.cove.chatEnsureBranch(id, p, 'one more thing'),
     [fastOne.chatId, proj]
   )
   expect(fresh).toContain('/.worktrees/')
   expect(existsSync(fresh!)).toBe(true)
-  await expect
-    .poll(() =>
-      page.evaluate((ws) => window.cove.conductorCleanupView(ws).then((v) => v.line), made.ws)
-    )
-    .toContain('got a fresh folder from current main')
+  expect(
+    await page.evaluate((ws) => window.cove.conductorCleanupView(ws).then((v) => v.line), made.ws)
+  ).toBeNull()
   await app.close()
 
   // 10. What the Conductor remembers of the one that went.
@@ -242,6 +246,16 @@ test('old closed agents: asked first, every closed one goes (work saved first), 
     { encoding: 'utf8' }
   )
   expect(memory).toContain('Cleaned-up agent: WD-231 Clean and merged')
+  // Not one cleanup line in any chat.
+  const lines = execFileSync(
+    '/usr/bin/sqlite3',
+    [
+      join(data, 'cove.db'),
+      'SELECT count(*) FROM chat_events WHERE data LIKE \'%"id":"cleanup-%\''
+    ],
+    { encoding: 'utf8' }
+  )
+  expect(lines.trim()).toBe('0')
   expect(memory).toContain('Work: merged')
   rmSync(data, { recursive: true, force: true })
   rmSync(proj, { recursive: true, force: true })

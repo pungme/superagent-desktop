@@ -14,6 +14,7 @@ import {
 } from '../shared/heavy-jobs'
 import { createHeavyGate } from './heavy-gate'
 import { LOAD_POLICY, isIdle, isOverloaded, isUngated } from '../shared/load-policy'
+import { BackgroundEnds } from '../shared/bg-ends'
 import { untrackedHeavy, type PsRow } from '../shared/untracked-heavy'
 
 /**
@@ -224,8 +225,16 @@ export function startGovernor(
     'governor:skip',
     (_e, chatId: unknown) => typeof chatId === 'string' && gate.skip(chatId)
   )
-  agentBus.on('event', ({ chatId, event }: { chatId?: string; event: Record<string, unknown> }) => {
+  const ends = new Map<string, BackgroundEnds>()
+  agentBus.on('event', ({ id, chatId, event }: { id?: string; chatId?: string; event: Record<string, unknown> }) => {
     if (!chatId) return
+    if (event.type === 'system') {
+      const key = id ?? chatId
+      let e = ends.get(key)
+      if (!e) ends.set(key, (e = new BackgroundEnds()))
+      for (const call of e.event(event)) gate.taskEnded(call)
+      return
+    }
     if (event.type === 'result') return gate.turnEnded(chatId)
     if (event.type !== 'user') return
     const content = (event.message as { content?: unknown } | undefined)?.content
@@ -234,7 +243,10 @@ export function startGovernor(
       if (c?.type === 'tool_result' && c.tool_use_id) gate.releaseTool(c.tool_use_id)
     }
   })
-  agentBus.on('exit', ({ chatId }: { chatId?: string }) => chatId && gate.releaseChat(chatId))
+  agentBus.on('exit', ({ id, chatId }: { id?: string; chatId?: string }) => {
+    ends.delete(id ?? chatId ?? '')
+    if (chatId) gate.releaseChat(chatId)
+  })
 }
 
 // ---- the Mac's load, sampled when asked (never on a timer of its own) -----------------------------

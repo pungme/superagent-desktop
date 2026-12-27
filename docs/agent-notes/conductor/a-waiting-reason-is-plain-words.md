@@ -1,0 +1,3 @@
+# Conductor (experimental, 2.1.3-beta.47): A Waiting reason is plain words
+
+- **A Waiting reason is plain words** (2026-12-16, "if its waiting it should say why": cards read "Personaction: Pung picks what to release for…", cut at 44 chars). `withoutWaitKind` (shared/conductor-state.ts) drops the kind an agent wrote into its words (`person_action:`, `external:`…) in `shortWhy` and `waitPhrase`; `shortWhy(why, max)` says ISO dates as "17 Dec", ends a long reason on its comma and never on "for/to/the…"; the compact card's own reason line uses `LONG_WHY_MAX` 96 (two lines, the pill keeps 44) and says what "a new message" means. The real-data spec switches to the project's space first.

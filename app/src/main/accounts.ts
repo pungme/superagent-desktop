@@ -20,6 +20,8 @@ import { agentEnv, findAgy, findClaude, findCodex } from './claude-cli'
 import { seedAgyModels } from './antigravity/exec'
 import { CodexClient } from './codex/client'
 import { broadcastToWindows } from './util'
+import { dropKeySpend, keySpendOf, setupKeySpend } from './key-spend'
+import type { SpendSummary } from '../shared/key-spend'
 import { antigravityWho, codexWho } from '../shared/login-who'
 import { agentsToTry } from '../shared/agent-fallback'
 import {
@@ -107,6 +109,8 @@ export interface Account {
   usage: Usage | null
   /** The account new chats of this agent start on (the login unless one was chosen). */
   isDefault: boolean
+  /** An API key: what Superagent's own turns on it cost today and this month (main/key-spend.ts). */
+  spend?: SpendSummary
 }
 
 /** 'apikey': a Claude account run on an Anthropic API key (Console credits), billed per token. */
@@ -153,6 +157,8 @@ interface AccountsFile {
   /** Which account comes first: 'smart' (default) or the user's own order (see shared/account-limits). */
   pickOrder: AccountOrder
   limits: Record<string, number>
+  /** When each per-account model mark (`model:<family>@<account>`) was set: fresher usage numbers beat it. */
+  markedAt?: Record<string, number>
   chats: Record<string, string>
   /**
    * Chats moved off an account automatically because it ran out: the agent they
@@ -169,6 +175,8 @@ interface AccountsFile {
    * order long after the first ones had allowance again (2026-11-25).
    */
   picked: Record<string, true>
+  /** How often each chat's account was set (`accountSets`). */
+  sets?: Record<string, number>
   /** Accounts whose credentials the CLI last refused, with its reason. */
   auth: Record<string, string>
   /** Accounts the CLI refused as a whole (org disabled access…): its words; held with `limits`. */
@@ -270,9 +278,11 @@ function load(): AccountsFile {
       modeChosen: chosen,
       pickOrder: raw.pickOrder === 'manual' ? 'manual' : 'smart',
       limits: raw.limits && typeof raw.limits === 'object' ? raw.limits : {},
+      markedAt: raw.markedAt && typeof raw.markedAt === 'object' ? raw.markedAt : {},
       chats: raw.chats && typeof raw.chats === 'object' ? raw.chats : {},
       moved: raw.moved && typeof raw.moved === 'object' ? raw.moved : {},
       picked: raw.picked && typeof raw.picked === 'object' ? raw.picked : {},
+      sets: raw.sets && typeof raw.sets === 'object' ? raw.sets : {},
       auth: raw.auth && typeof raw.auth === 'object' ? raw.auth : {},
       blocked: raw.blocked && typeof raw.blocked === 'object' ? raw.blocked : {},
       usage: raw.usage && typeof raw.usage === 'object' ? raw.usage : {},
@@ -406,7 +416,8 @@ export function listAccounts(provider: AgentProvider): Account[] {
         needsAuth: f.auth[a.id] ?? null,
         blockedReason: blockedReasonOf(a.id),
         usage: f.usage[a.id] ?? null,
-        isDefault: chosen === a.id
+        isDefault: chosen === a.id,
+        ...(a.kind === 'apikey' ? { spend: keySpendOf(a.id) } : {})
       }))
   ]
   const order = f.order?.[provider]
@@ -630,6 +641,7 @@ function announceMainMoved(chatId: string, accountId: string): void {
       for (const w of workers)
         if (f.picked[w]) {
           delete f.picked[w]
+          countSet(f, w)
           dropped = true
         }
       if (dropped) save()
@@ -640,12 +652,18 @@ function announceMainMoved(chatId: string, accountId: string): void {
   }
 }
 
+/** Each time a chat's account is set, the same one too: away and back by hand is not "untouched". */
+const countSet = (f: AccountsFile, chatId: string): void =>
+  void ((f.sets ??= {})[chatId] = (f.sets[chatId] ?? 0) + 1)
+export const accountSets = (chatId: string): number => load().sets?.[chatId] ?? 0
+
 /** Put a chat on an account for now (a limit moved it, or it went back): the order still rules. */
 export function pinChatAccount(chatId: string, accountId: string): void {
   const f = load()
   const was = f.chats[chatId]
   f.chats[chatId] = accountId
   delete f.picked[chatId]
+  countSet(f, chatId)
   save()
   if (was !== accountId) announceMainMoved(chatId, accountId)
 }
@@ -667,6 +685,7 @@ export function pickChatAccount(chatId: string, accountId: string): void {
   f.chats[chatId] = accountId
   f.picked[chatId] = true
   delete f.moved[chatId]
+  countSet(f, chatId)
   save()
   if (was !== accountId) announceMainMoved(chatId, accountId)
 }
@@ -748,13 +767,53 @@ export function markBlocked(accountId: string, reason: string): number {
   return at
 }
 
-/** One model out of allowance on this Mac's accounts, until the reset. */
-export function markModelLimited(family: string, until: number | null): number {
-  return markLimited(`model:${family}`, until)
+/**
+ * One model out of allowance, until the reset. A Claude model's allowance belongs to ONE account
+ * (each plan has its own weekly Fable), so its mark is per account (`model:fable@<account>`).
+ * It used to be one mark for the whole Mac: a single account's Fable limit put every chat picked
+ * to Fable on Opus until the reset, on accounts with all their Fable left (2026-12-21, the
+ * person's "Opus 5.5 · not Fable" with every account at 0% of its weekly Fable). Antigravity's
+ * pools (`agy:…`) keep their own keys.
+ */
+export function markModelLimited(family: string, until: number | null, accountId?: string): number {
+  const key = accountId && !family.startsWith('agy:') ? `model:${family}@${accountId}` : `model:${family}`
+  const at = markLimited(key, until)
+  if (key.includes('@')) {
+    const f = load()
+    f.markedAt = { ...(f.markedAt ?? {}), [key]: Date.now() }
+    save()
+  }
+  return at
 }
 
-export function modelLimitedUntil(family: string | null): number | null {
-  return family ? limitedUntil(`model:${family}`) : null
+/**
+ * Whether `family` is out on `accountId`: its own window in the account's usage numbers says
+ * 100% (until the reset), or a limit message marked it and no usage read since says otherwise.
+ * The old Mac-wide mark (`model:fable`, no account) is dropped: it was never true for all accounts.
+ */
+export function modelLimitedUntil(family: string | null, accountId?: string | null): number | null {
+  if (!family) return null
+  const f = load()
+  if (f.limits[`model:${family}`] !== undefined && !family.startsWith('agy:')) {
+    delete f.limits[`model:${family}`]
+    save()
+  }
+  if (!accountId) return null
+  const key = `model:${family}@${accountId}`
+  const usage = f.usage[accountId]
+  const win = usage?.windows?.find((w) => w.model === family)
+  const now = Date.now()
+  const full = win && win.percent >= 100 && win.resetsAt && win.resetsAt > now ? win.resetsAt : null
+  const marked = limitedUntil(key)
+  // Numbers read after the mark that show room left: the mark is over.
+  if (marked && win && win.percent < 100 && usage.at > (f.markedAt?.[key] ?? 0)) {
+    delete f.limits[key]
+    if (f.markedAt) delete f.markedAt[key]
+    save()
+    return full
+  }
+  if (!marked) return full
+  return Math.max(marked, full ?? 0)
 }
 
 /**
@@ -1460,6 +1519,9 @@ export function addClaudeToken(
     ...(apiKey ? { keyAuth } : {})
   })
   save()
+  // Every open chat's Account menu reloads its list: without this a key added in
+  // Settings stayed out of the menu of a chat opened before it (2026-12-18).
+  broadcastToWindows('accounts:changed')
   return listAccounts('claude').find((a) => a.id === id)!
 }
 
@@ -1574,6 +1636,7 @@ export function addCodexAccount(name: string): Promise<Account> {
       }
       load().accounts.push(account)
       save()
+      broadcastToWindows('accounts:changed')
       resolve(listAccounts('codex').find((a) => a.id === id)!)
     })
   })
@@ -1893,7 +1956,10 @@ export async function addClaudeLogin(
  */
 function moveAccount(from: string, to: string): void {
   const f = load()
-  for (const [chatId, acct] of Object.entries(f.chats)) if (acct === from) f.chats[chatId] = to
+  for (const [chatId, acct] of Object.entries(f.chats)) if (acct === from) {
+    f.chats[chatId] = to
+    countSet(f, chatId)
+  }
   for (const p of Object.keys(f.defaults) as AgentProvider[])
     if (f.defaults[p] === from) f.defaults[p] = to
   if (f.order) {
@@ -1919,6 +1985,7 @@ export function removeAccount(id: string): void {
     if (acct === id) {
       delete f.chats[chatId]
       delete f.picked[chatId]
+      countSet(f, chatId)
     }
   if (f.defaults[stored.provider] === id) delete f.defaults[stored.provider]
   if (f.order?.[stored.provider]) {
@@ -1946,7 +2013,9 @@ export function removeAccount(id: string): void {
       .remove(claudeCredentialService(stored.configDir), keychainAccount())
       .catch(() => {})
   if (stored.partition) clearJar(stored.partition)
+  if (stored.kind === 'apikey') dropKeySpend(id)
   save()
+  broadcastToWindows('accounts:changed')
 }
 
 /** Sign an account's sign-in window out of everything: its cookies go with it. */
@@ -2416,6 +2485,9 @@ export function refreshUsage(force = false): Promise<void> {
 }
 
 export function registerAccountsIpc(): void {
+  setupKeySpend(process.env.COVE_USER_DATA || app.getPath('userData'), () =>
+    broadcastToWindows('accounts:changed')
+  )
   // Limits end at a time, not on an event: look once a minute for chats that can go back.
   setInterval(() => {
     announceSwitchBacks()

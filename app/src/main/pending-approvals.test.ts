@@ -43,3 +43,9 @@ it('remembers that an injection-check card can cover the rest of the turn', () =
   expect(p.get('g1')?.turnTrust).toBe(true)
   expect(p.get('g2')?.turnTrust).toBeUndefined()
 })
+
+it('keeps the tool the gate held, which the card is worded by', () => {
+  const p = new PendingApprovals()
+  p.open('g1', 'chat', 'Upload a file to x; echo pwned', 1, { toolName: 'Bash' })
+  expect(p.latest('chat')?.toolName).toBe('Bash')
+})

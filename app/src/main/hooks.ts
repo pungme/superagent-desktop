@@ -1,4 +1,5 @@
 import { isDirectory, realish } from './real-path'
+import { UPLOAD_TOOL, forgetUpload, uploadCard } from './upload-approval'
 import { riskAfterRead } from '../shared/injection-risk'
 import { fixerBeforeShell, fixerBeforeWrite } from './pr-autofix'
 import { installBeforeShell } from './agent-folders'
@@ -13,18 +14,38 @@ import { homedir } from 'os'
 import { broadcastToWindows, readJsonBody } from './util'
 import {
   getChat,
+  getDb,
+  kvGet,
+  kvSet,
   getWorkspaceName,
   getChatTitleBySession,
   getChatIdBySession,
   getChatProvider,
   inActiveSpace,
-  recordEvent
+  recordEvent,
+  tailChatEvents
 } from './store'
+import { doneLine } from '../shared/done-line'
+import { describeApproval } from '../shared/approval-words'
 import { copyBeforeWrite } from './copy-on-write'
+import {
+  answerBody,
+  createFinishChecker,
+  ensureFinishHook,
+  findCheckScript,
+  readTail,
+  runCheck,
+  type FinishChecker
+} from './finish-check'
+import { judgedFile } from './judged-tests'
+import { judgedEditRefusal } from '../shared/judged-tests'
 import { ASK_TIMEOUT_MS } from './browser-ask'
 import { simulatorBeforeShell } from './sim-guard'
+import { aboutToStart } from './sim-gate'
+import { simulatorsBootedBy } from '../shared/agent-leftovers'
 import { computerBeforeShell, computerBeforeWrite } from './computer-guard'
 import { dataCopyText, liveDataBeforeShell } from './live-data'
+import { userAppBeforeTool } from './user-app-guard'
 import { DEFAULT_PROVIDER, PROVIDER_LABEL } from '../shared/agent-provider'
 import { backgroundCapVerdict } from '../shared/bg-tasks'
 import { paneLog, allowUserFocus } from './browser'
@@ -32,7 +53,7 @@ import {
   classifyTool,
   gateDecision,
   markTainted,
-  clearTurn,
+  promptSubmitted,
   trustTurn,
   toolPreview
 } from './guardrail'
@@ -65,14 +86,11 @@ export type WorkspaceStatus = 'idle' | 'working' | 'needs-you'
 // so "the agent is done" must be optional; "needs you" defaults on but can go too.
 export const notifyPrefs = { done: true, needsYou: true }
 
-// The tail of each chat's last assistant reply, per workspace — pushed by the
-// renderer so the "done" banner can say WHAT finished, not just where.
-const lastReplies = new Map<string, string>()
-
 const EVENT_STATUS: Record<string, WorkspaceStatus> = {
   UserPromptSubmit: 'working',
   Notification: 'needs-you',
   Stop: 'idle',
+  TurnFailed: 'idle', // provider failure: no success notification and no invented person ask
   SessionStart: 'idle',
   SubagentStop: 'working'
 }
@@ -116,7 +134,8 @@ const pendingGates = new Map<string, PendingGate>()
 const MAC_ONLY_TOOLS = new Set([
   'mcp__cove-browser__computer_use',
   // Filling a saved password: said yes to at the Mac, or on the phone after its Face ID.
-  'mcp__cove-browser__sign_in'
+  'mcp__cove-browser__sign_in',
+  'mcp__cove-browser__run_with_key'
 ])
 
 /** Told whenever a paired phone (after its Face ID) lets an agent use this Mac. */
@@ -194,6 +213,37 @@ const GATE_TIMEOUT_MS = 120_000
  *  browser (browser_use, browser-ask.ts); no is "Stay here". */
 export type ApprovalKind = 'guardrail' | 'permission' | 'handoff' | 'browser' | 'login'
 
+/** What a card says beside the preview (a key's use, keys.ts). */
+export interface ApprovalCard {
+  note: string
+  /** What the agent says it is for: its claim, shown as a quote of it. */
+  says: string
+}
+
+/**
+ * May this command have a kept key (keys.ts)? The login card's rules: answered at the Mac only,
+ * never by Auto-allow; yes or no, for this once. `signal` ends the card when the agent's call is gone.
+ */
+export function requestKeyUseApproval(
+  workspaceId: string,
+  sessionId: string,
+  preview: string,
+  card: ApprovalCard,
+  signal: AbortSignal
+): Promise<'once' | 'deny' | 'expired'> {
+  return requestApprovalOutcome(
+    workspaceId,
+    sessionId,
+    'mcp__cove-browser__run_with_key',
+    preview,
+    'login',
+    undefined,
+    false,
+    signal,
+    card
+  ).then((o) => (o === 'expired' ? 'expired' : o === 'no' ? 'deny' : 'once'))
+}
+
 /**
  * `login`: may the agent sign in with a saved login (logins.ts). Three answers:
  * Allow once, Always for this project (the gate's second yes), Deny.
@@ -225,6 +275,40 @@ export function requestApproval(
   onLoginRest?: (rest: boolean) => void,
   cli = false
 ): Promise<boolean> {
+  return requestApprovalOutcome(workspaceId, sessionId, toolName, preview, kind, onLoginRest, cli).then(
+    (o) => o === 'yes'
+  )
+}
+
+/**
+ * How long a card raised INSIDE one of our own tool calls may wait. Claude Code aborts a tool call
+ * that sends nothing for 300 s ("sent no response or progress for 300s"), and sends no progress
+ * token to keep it alive: a 580 s wait there was a silent hang that ended in a timeout the agent
+ * could only guess at (2026-12-19, app_new_chat from a Conductor). The card goes before that, and
+ * the tool says nobody answered (`requestApprovalOutcome` 'expired').
+ */
+export const TOOL_WAIT_MS = 240_000
+
+/** Whether a card is raised from inside one of Superagent's own MCP tool calls. */
+export function insideToolCall(toolName: string, kind: ApprovalKind, cli: boolean): boolean {
+  if (cli) return false // Claude Code's own permission prompt: the hook waits, not a tool call
+  if (kind === 'handoff' || kind === 'login') return true
+  return kind === 'permission' && toolName.startsWith('mcp__cove-browser__')
+}
+
+/** The card's answer: yes, no, or nobody answered in time ('expired'). */
+export function requestApprovalOutcome(
+  workspaceId: string,
+  sessionId: string,
+  toolName: string,
+  preview: string,
+  kind: ApprovalKind = 'guardrail',
+  onLoginRest?: (rest: boolean) => void,
+  cli = false,
+  signal?: AbortSignal,
+  card?: ApprovalCard
+): Promise<'yes' | 'no' | 'expired'> {
+  if (signal?.aborted) return Promise.resolve('expired')
   // Claude Code's own permission prompt (the hook or the permission_prompt tool) and its Conductor
   // has Auto-allow on: yes at once, no card, one quiet line in Main's chat (shared/auto-allow.ts).
   if (
@@ -239,7 +323,7 @@ export function requestApproval(
       login: false
     })
   )
-    return Promise.resolve(true)
+    return Promise.resolve('yes')
   // A card is about to be shown: keep one line of why, so "it still asks me" can be counted
   // (agents.log, event approval-card; the Auto-allow gaps log their own, auto-allow-held).
   if (kind === 'guardrail' || kind === 'permission')
@@ -252,24 +336,32 @@ export function requestApproval(
         )
       )
       .catch(() => undefined)
-  return new Promise((resolve) => {
+  return new Promise<'yes' | 'no' | 'expired'>((settle) => {
+    const finish = (outcome: 'yes' | 'no' | 'expired'): void => {
+      signal?.removeEventListener('abort', expire)
+      settle(outcome)
+    }
+    const resolve = (yes: boolean): void => finish(yes ? 'yes' : 'no')
     // Render under the chat id; keep the provider session id for per-turn trust.
     const displaySessionId = getChatIdBySession(sessionId) ?? sessionId
     const requestId = `gate-${++gateSeq}`
     // A person asked to act (answer a prompt, solve a check) gets the long wait.
     // Moving to the user's browser is a convenience: unanswered, it stays put.
-    const timeoutMs =
+    const base =
       kind === 'guardrail'
         ? GATE_TIMEOUT_MS
         : kind === 'browser'
           ? ASK_TIMEOUT_MS
           : PERMISSION_TIMEOUT_MS
-    const timer = setTimeout(() => {
-      pendingGates.delete(requestId)
+    const timeoutMs = insideToolCall(toolName, kind, cli) ? Math.min(base, TOOL_WAIT_MS) : base
+    const expire = (): void => {
+      if (!pendingGates.delete(requestId)) return
+      clearTimeout(timer)
       broadcastToWindows('guardrail:resolved', { requestId })
       hookBus.emit('approval-end', { requestId, outcome: 'expired', by: 'desktop' })
-      resolve(false)
-    }, timeoutMs)
+      finish('expired')
+    }
+    const timer = setTimeout(expire, timeoutMs)
     const macOnly = MAC_ONLY_TOOLS.has(toolName)
     pendingGates.set(requestId, {
       sessionId,
@@ -282,13 +374,15 @@ export function requestApproval(
       cli: cli && kind === 'permission',
       ...(kind === 'login' ? { login: onLoginRest ?? (() => {}) } : {})
     })
+    signal?.addEventListener('abort', expire, { once: true })
     broadcastToWindows('guardrail:ask', {
       requestId,
       workspaceId,
       sessionId: displaySessionId,
       toolName,
       preview,
-      kind
+      kind,
+      ...(card ? { card } : {})
     })
     hookBus.emit('approval', {
       requestId,
@@ -315,7 +409,11 @@ async function decidePermission(
   const sessionId = typeof body.session_id === 'string' ? body.session_id : ''
   const toolName = typeof body.tool_name === 'string' ? body.tool_name : ''
   if (!sessionId || !toolName) return ''
-  const preview = toolPreview(toolName, body.tool_input)
+  const upload =
+    toolName === UPLOAD_TOOL
+      ? await uploadCard(workspaceId, getChatIdBySession(sessionId), body.tool_input)
+      : null
+  const preview = upload?.preview ?? toolPreview(toolName, body.tool_input)
   // The agent's Conductor has Auto-allow on: yes at once, no strip, one quiet line in Main's chat.
   if (
     autoAllowProbe({
@@ -326,10 +424,12 @@ async function decidePermission(
       macOnly: MAC_ONLY_TOOLS.has(toolName),
       login: false
     })
-  )
+  ) {
+    upload?.allowed()
     return JSON.stringify({
       hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } }
     })
+  }
   // A heavy command took its build slot in PreToolUse; nobody else should wait while the person
   // decides. Given back now, taken again (in turn) only if they say yes.
   const chatId = toolName === 'Bash' ? getChatIdBySession(sessionId) : null
@@ -343,6 +443,7 @@ async function decidePermission(
     undefined,
     true
   )
+  if (approved) upload?.allowed()
   if (approved) for (const j of paused) await gate.acquire(j).catch(() => undefined)
   return JSON.stringify({
     hookSpecificOutput: {
@@ -448,6 +549,8 @@ async function decidePreTool(
       body.tool_use_id,
       gone
     ).catch(() => undefined)
+    // Last, so nothing is moved out of that device between this yes and the start (sim-gate.ts).
+    if (typeof cmd === 'string' && cmd.includes('simctl')) await aboutToStart(simulatorsBootedBy(cmd))
   }
   return verdict
 }
@@ -464,6 +567,12 @@ async function judgePreTool(workspaceId: string, body: Record<string, unknown>):
   const live = liveDataBeforeShell(toolName, body.tool_input)
   if (live) return DENY_JSON(live)
   const chatId = getChatIdBySession(sessionId)
+  // What the person keeps in their apps is not read off the disk (shared/user-app-guard.ts).
+  const kept = userAppBeforeTool(toolName, body.tool_input, chatId, body.cwd)
+  if (kept) return DENY_JSON(kept)
+  // A test this agent is judged by is never edited by it (shared/judged-tests.ts).
+  const judged = chatId ? judgedEditBefore(chatId, toolName, body.tool_input) : null
+  if (judged) return DENY_JSON(judgedEditRefusal(judged))
   const held = await copyBeforeWrite(
     toolName,
     body.tool_input,
@@ -493,7 +602,7 @@ async function judgePreTool(workspaceId: string, body: Record<string, unknown>):
   const crowded = backgroundCapBeforeTool(toolName, body.tool_input, chatId)
   if (crowded) return DENY_JSON(crowded)
   // Its shell stays off another conversation's simulator (sim-guard.ts).
-  const sim = simulatorBeforeShell(toolName, body.tool_input, chatId)
+  const sim = await simulatorBeforeShell(toolName, body.tool_input, chatId)
   if (sim) return DENY_JSON(sim)
   // Nor is it a second way to the mouse, the keyboard or the screen (computer-guard.ts).
   const hands = computerBeforeShell(toolName, body.tool_input)
@@ -512,7 +621,10 @@ async function judgePreTool(workspaceId: string, body: Record<string, unknown>):
   }
   if (cls === 'allow') return ''
   // A gated tool. Only asks when the turn is tainted and not yet trusted.
-  if (gateDecision(sessionId, toolName) === 'allow') return ''
+  if (gateDecision(sessionId, toolName) === 'allow') {
+    if (toolName === UPLOAD_TOOL) forgetUpload(workspaceId, chatId, body.tool_input)
+    return ''
+  }
   // Auto-allow is on and the action is ordinary (an edit or a plain command inside the project):
   // no card. Everything else keeps asking (shared/injection-risk.ts).
   if (autoAllowOnFor(sessionId)) {
@@ -526,14 +638,17 @@ async function judgePreTool(workspaceId: string, body: Record<string, unknown>):
     }
   }
 
-  const preview = toolPreview(toolName, body.tool_input)
+  const upload =
+    toolName === UPLOAD_TOOL ? await uploadCard(workspaceId, chatId, body.tool_input) : null
+  const preview = upload?.preview ?? toolPreview(toolName, body.tool_input)
   const approved = await requestApproval(workspaceId, sessionId, toolName, preview)
+  if (approved) upload?.allowed()
   if (approved) return ''
   return DENY_JSON(GATE_DENY_REASON)
 }
 
 const GATE_DENY_REASON =
-  'Blocked by Superagent: this turn read untrusted web or email content, and the user did not ' +
+  'Blocked by Superagent: this turn read untrusted content (web, email or an app), and the user did not ' +
   'approve this action. Do not retry it. Tell the user plainly what you were about to do ' +
   'and let them decide.'
 
@@ -557,7 +672,9 @@ async function decideAntigravityTool(
   const call = agyToolCall(body)
   // Fail-open, like the gate: a payload we cannot read must not wedge the agent.
   if (!call) return agyDecision('allow')
-  const preview = toolPreview(call.name, call.input)
+  const upload =
+    call.name === UPLOAD_TOOL ? await uploadCard(workspaceId, chatId, call.input) : null
+  const preview = upload?.preview ?? toolPreview(call.name, call.input)
   // What the approval is filed under. The window draws a prompt inside the chat
   // whose id it carries, so the chat's id it is — the hook was written with it —
   // and Antigravity's own conversation id only when there is no chat.
@@ -577,7 +694,9 @@ async function decideAntigravityTool(
   if (held) return agyDecision('deny', held)
   const live = liveDataBeforeShell(call.name, call.input)
   if (live) return agyDecision('deny', live)
-  const sim = simulatorBeforeShell(call.name, call.input, chatId)
+  const kept = userAppBeforeTool(call.name, call.input, chatId, undefined)
+  if (kept) return agyDecision('deny', kept)
+  const sim = await simulatorBeforeShell(call.name, call.input, chatId)
   if (sim) return agyDecision('deny', sim)
   const hands = computerBeforeShell(call.name, call.input)
   if (hands) return agyDecision('deny', hands)
@@ -587,22 +706,27 @@ async function decideAntigravityTool(
     if (cls === 'taint') markTainted(key)
     else if (cls === 'gate' && gateDecision(key, call.name) === 'ask') {
       const approved = await requestApproval(workspaceId, key, call.name, preview)
+      if (approved) upload?.allowed()
       // A person just looked at this exact call; the mode has nothing to add.
       return approved ? agyDecision('allow') : agyDecision('deny', GATE_DENY_REASON)
     }
   }
 
   const verdict = agyVerdict(toAgyMode(mode), call.raw, call.args, call.artifactDir)
-  if (verdict === 'allow') return agyDecision('allow')
+  if (verdict === 'allow') {
+    if (upload) forgetUpload(workspaceId, chatId, call.input)
+    return agyDecision('allow')
+  }
   if (verdict === 'deny') return agyDecision('deny', PLAN_DENY_REASON)
 
   // The turn is blocked on a person now — the beat Claude's Notification hook
   // reports, so the badge and the phone say so here too.
   reportAgentLifecycle('Notification', workspaceId, {
     session_id: call.sessionId,
-    message: preview.split('\n')[0].slice(0, 120)
+    message: describeApproval(preview, call.name).line.slice(0, 200)
   })
   const approved = await requestApproval(workspaceId, key, call.name, preview, 'permission')
+  if (approved) upload?.allowed()
   reportAgentLifecycle('UserPromptSubmit', workspaceId, { session_id: call.sessionId })
   return approved ? agyDecision('allow') : agyDecision('deny', USER_DENY_REASON)
 }
@@ -618,6 +742,21 @@ function agentNameFor(sessionId: string | undefined): string {
     return PROVIDER_LABEL[chatId ? getChatProvider(chatId) : DEFAULT_PROVIDER]
   } catch {
     return PROVIDER_LABEL[DEFAULT_PROVIDER]
+  }
+}
+
+/**
+ * The line a "done" notification shows, from the finishing chat's own log
+ * (shared/done-line.ts). Never another chat's: the old per-project line came
+ * from whichever chat was open on the Mac, so background agents sent it too.
+ */
+function stopLine(sessionId: string | undefined): string | undefined {
+  if (!sessionId) return undefined
+  try {
+    const chatId = getChatIdBySession(sessionId) ?? (getChat(sessionId) ? sessionId : undefined)
+    return chatId ? doneLine(tailChatEvents(chatId, 60)) : undefined
+  } catch {
+    return undefined
   }
 }
 
@@ -649,7 +788,7 @@ export function reportAgentLifecycle(
       event === 'Notification' && typeof body.message === 'string'
         ? body.message
         : event === 'Stop'
-          ? lastReplies.get(workspaceId)
+          ? stopLine(sessionId)
           : undefined
   })
 
@@ -692,7 +831,7 @@ export function reportAgentLifecycle(
       // Chats name themselves after what they turned out to be about, so the
       // title is the closest thing we have to "what was it about".
       const about = sessionId ? getChatTitleBySession(sessionId) : undefined
-      const reply = lastReplies.get(workspaceId)
+      const reply = stopLine(sessionId)
       const agent = agentNameFor(sessionId)
       const n = new Notification({
         title: name ? `${agent} is done — ${name}` : `Superagent — ${agent} is done`,
@@ -763,6 +902,17 @@ export function startHookServer(): Promise<string> {
       }
       return
     }
+    // The finish check (Stop hook, finish-check.ts): may this agent stop? First line the exit code.
+    if (event === 'FinishCheck') {
+      let a
+      try {
+        a = await finishChecker().answer(body)
+      } catch {
+        a = { code: 0 as const, tries: 0 }
+      }
+      res.writeHead(200, { 'content-type': 'text/plain' }).end(answerBody(a))
+      return
+    }
     if (event === 'PermissionRequest') {
       const verdict = await decidePermission(workspaceId, body)
       res.writeHead(200, { 'content-type': 'application/json' }).end(verdict)
@@ -786,7 +936,8 @@ export function startHookServer(): Promise<string> {
     // A fresh user turn clears any untrusted-web-content taint from the last one.
     if (event === 'UserPromptSubmit') {
       const sid = typeof body.session_id === 'string' ? body.session_id : ''
-      if (sid) clearTurn(sid)
+      if (sid) promptSubmitted(sid, body.prompt)
+      if (sid) finishChecker().newTurn(sid)
     }
 
     reportAgentLifecycle(event, workspaceId, body)
@@ -946,6 +1097,67 @@ export function removeCoveHooks(settings: HookSettings): HookSettings {
   return { ...settings, hooks: hooks as HookSettings['hooks'] }
 }
 
+// ---- the finish check and judged tests --------------------------------------------------------
+
+const kvStore = { get: (k: string) => kvGet(k), set: (k: string, v: string) => kvSet(k, v) }
+
+/** The Stop hook script's path (written on first use), for claude/session.ts; null on Windows. */
+export function finishHookPath(): string | null {
+  try {
+    return ensureFinishHook(app.getPath('userData'))
+  } catch {
+    return null
+  }
+}
+
+let checker: FinishChecker | null = null
+function finishChecker(): FinishChecker {
+  if (checker) return checker
+  checker = createFinishChecker({
+    chatOf: (sid) => getChatIdBySession(sid) ?? null,
+    cwdOf: (chatId) => getChat(chatId)?.cwd ?? null,
+    checkGated: (chatId) => {
+      try {
+        const row = getDb()
+          .prepare('SELECT keepUntilDone, conductorParentId FROM chats WHERE id = ?')
+          .get(chatId) as { keepUntilDone: number | null; conductorParentId: string | null } | undefined
+        if (!row) return false
+        // Agents only: a plain chat or Main with "Until done" on is not checked at every DONE.
+        return !!row.conductorParentId && (row.keepUntilDone === 1 || kvGet('finishCheck.allWorkers') === '1')
+      } catch {
+        return false
+      }
+    },
+    kv: kvStore,
+    run: (cwd, script) => runCheck(cwd, script),
+    findScript: findCheckScript,
+    tail: (p) => readTail(p),
+    notice: (chatId, line) => {
+      broadcastToWindows('chat:notice', { chatId, text: line })
+      void import('./companion/log')
+        .then(({ record }) => record(chatId, { kind: 'notice', text: line }))
+        .catch(() => undefined)
+    },
+    log: (line) => void import('./agent-log').then(({ agentLog }) => agentLog('finish-check', '', line)).catch(() => undefined)
+  })
+  return checker
+}
+
+const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
+
+/** The judged file an edit tool is about to change, or null. */
+function judgedEditBefore(chatId: string, toolName: string, input: unknown): string | null {
+  if (!EDIT_TOOLS.has(toolName)) return null
+  const i = (input ?? {}) as { file_path?: unknown; notebook_path?: unknown }
+  const file = typeof i.file_path === 'string' ? i.file_path : typeof i.notebook_path === 'string' ? i.notebook_path : ''
+  if (!file) return null
+  try {
+    return judgedFile(kvStore, chatId, getChat(chatId)?.cwd, file)
+  } catch {
+    return null
+  }
+}
+
 function hookScriptPath(): string {
   return join(app.getPath('userData'), hookScriptFor().name)
 }
@@ -1045,11 +1257,6 @@ export function uninstallHooks(): void {
 export function registerHookIpc(): void {
   // Module scope must stay Electron-free (tests import this file): IPC wiring
   // belongs here, at registration time.
-  ipcMain.on('chat:last-reply', (_e, workspaceId: string, excerpt: string) => {
-    if (typeof workspaceId === 'string' && typeof excerpt === 'string') {
-      lastReplies.set(workspaceId, excerpt.slice(0, 180))
-    }
-  })
   ipcMain.on('notify:prefs', (_e, prefs: { done?: boolean; needsYou?: boolean }) => {
     if (typeof prefs.done === 'boolean') notifyPrefs.done = prefs.done
     if (typeof prefs.needsYou === 'boolean') notifyPrefs.needsYou = prefs.needsYou

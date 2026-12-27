@@ -1,6 +1,7 @@
 import { cmdKey, ctrlKey } from '../lib/platform'
 import { visiblePoll } from '../lib/sight'
-import { pickOf, useLiveStore, useLiveStoreShallow } from '../lib/use-live-store'
+import { useBottomFade } from '../lib/list-fade'
+import { pickOf, useLiveStoreShallow } from '../lib/use-live-store'
 import { useMotionBudget } from '../lib/conductor-motion'
 import { useCardMotion } from '../lib/card-motion'
 import './card-motion.css'
@@ -26,9 +27,15 @@ import {
   isAgentTopic,
   groupSessions,
   groupOf,
+  isQueued,
   GROUP_LABEL,
+  isReviewed,
+  reviewFailed,
+  sentBackLine,
   stateLabel,
   stateLabelShort,
+  stateTip,
+  stateTone,
   shortWhy,
   LONG_WHY_MAX,
   nudgeChip,
@@ -162,6 +169,9 @@ function slimReason(s: ConductorSession): string | null {
   if (s.queued) return 'Queued'
   if (s.slot?.state === 'waiting') return 'Build slot'
   const g = groupOf(s)
+  // A finished review: "Problems found", "Passed with notes" (the title already says Review).
+  const found = g === 'done' ? /^Reviewed · (.+)$/.exec(stateLabel(s))?.[1] : undefined
+  if (found) return found[0].toUpperCase() + found.slice(1)
   if (g === 'idle') {
     const w = s.stateWhy?.trim()
     return !w || /^(?:not finished|no report(?: yet)?)$/i.test(w)
@@ -199,15 +209,11 @@ function longReason(s: ConductorSession): string | null {
 function meterWordOf(s: ConductorSession): string {
   if (s.queued) return 'Queued'
   if (s.slot?.state === 'waiting') return 'Build slot'
-  return groupOf(s) === 'waiting' ? stateLabelShort(s) : GROUP_LABEL[groupOf(s)]
+  // A finished review says what it found, a wait what it waits on; the rest their one word.
+  return groupOf(s) === 'waiting' || isReviewed(s)
+    ? stateLabelShort(s)
+    : GROUP_LABEL[groupOf(s)]
 }
-
-/** The row as placed (a held card keeps its place), for the Stopped section. */
-function placeOfEarly(placed: ConductorSession[], x: ConductorSession): ConductorSession {
-  return placed.find((p) => p.chatId === x.chatId) ?? x
-}
-
-const STOPPED_KEY = 'cove.stoppedOpen'
 
 /**
  * ⌘-click or ⌥-click on an agent's card puts its chat in a window beside the one on screen, as it
@@ -243,21 +249,6 @@ export function ConductorPanel({
   // Custom groups (shared/agent-groups.ts): the open menu (a card's right-click, a header's ⋯) and
   // the card being dragged onto a header.
   const [groupMenu, setGroupMenu] = useState<GroupMenuTarget | null>(null)
-  const [stoppedOpen, setStoppedOpenState] = useState(() => {
-    try {
-      return localStorage.getItem(STOPPED_KEY) === '1'
-    } catch {
-      return false
-    }
-  })
-  const setStoppedOpen = (v: boolean): void => {
-    setStoppedOpenState(v)
-    try {
-      localStorage.setItem(STOPPED_KEY, v ? '1' : '0')
-    } catch {
-      // storage is off
-    }
-  }
   const closeGroupMenu = useCallback(() => setGroupMenu(null), [])
   const [dragging, setDragging] = useState<string | null>(null)
   const [dropOver, setDropOver] = useState<string | null>(null)
@@ -319,6 +310,8 @@ export function ConductorPanel({
   // Who showed it: the keyboard's peek follows its row while the list scrolls it into view; the
   // pointer's goes as soon as the list scrolls.
   const peekBy = useRef<'pointer' | 'keys'>('pointer')
+  // The list's bottom fade, kept by a scroll listener (lib/list-fade.ts; no scroll timeline).
+  const fadeRef = useBottomFade()
   useEffect(() => () => rowPeek.clear(), [rowPeek])
   useEffect(() => {
     if (!peekOn) return
@@ -357,7 +350,10 @@ export function ConductorPanel({
   )
   const busy = useLiveStoreShallow((s) => pickOf(s.busy, mineIds), live)
   const todos = useLiveStoreShallow((s) => pickOf(s.todos, mineIds), live)
-  const browserOpen = useLiveStore((s) => s.browserOpen, live)
+  // Only the agents' own pages (a card's "Browser open" chip): Main's is the desk's toolbar, and
+  // reading the whole record re-drew every card each time Main's browser opened or closed.
+  const agentIds = useMemo(() => mineIds.slice(1), [mineIds])
+  const browserOpen = useLiveStoreShallow((s) => pickOf(s.browserOpen, agentIds), live)
   const [picked, setPicked] = useState<string | null>(null)
   // Questions folded "for now" on their cards (lib/ask-collapse.ts), remembered across restarts.
   const folds = useAskFolds()
@@ -814,7 +810,9 @@ export function ConductorPanel({
         return
       }
       if (vertical) {
-        const free = !isEditable(t) || isEmptyComposer(t)
+        // Plain ↑/↓ in a message box, even an empty one, walk what the person sent before
+        // (input-history); ⌥↑/⌥↓ walk the list from there.
+        const free = !isEditable(t)
         const ok = (plain(e) && free) || (e.altKey && !cmdKey(e) && !ctrlKey(e) && !e.shiftKey)
         if (!ok) return
         if (step(d, 'list')) {
@@ -1154,11 +1152,6 @@ export function ConductorPanel({
   })
   // The wires on whole device pixels (lib/wire-snap.ts).
   useWireSnap(treeRef, live)
-  // Height of the tree, so the light on the spine runs its whole length.
-  useLayoutEffect(() => {
-    const t = treeRef.current
-    if (t) t.style.setProperty('--tree-h', `${t.offsetHeight}px`)
-  })
   if (state === undefined) return <div className="cd" />
   if (state === null)
     return (
@@ -1196,19 +1189,10 @@ export function ConductorPanel({
   const flatAll = orderAgents(placed, filter, query, heldAt, groups).map(
     (x) => real.get(x.chatId) ?? x
   )
-  // Stopped agents (no report, nothing they wait on) sit in a quiet section below Done, collapsed
-  // unless the person opens it, picks the Stopped segment or searches (rules v10).
-  const stoppedAll = flatAll.filter((x) => groupOf(placeOfEarly(placed, x)) === 'idle')
-  // Collapsed only while something else is listed: the fold keeps stopped clutter from burying
-  // real work, and with nothing else it would leave a lone "Stopped 9" row and no card at all (a
-  // Conductor that has just connected the person's existing chats).
-  const stoppedCollapsed =
-    !stoppedOpen &&
-    filter === 'active' &&
-    !query.trim() &&
-    stoppedAll.length > 0 &&
-    flatAll.length > stoppedAll.length
-  const flat = stoppedCollapsed ? flatAll.filter((x) => !stoppedAll.includes(x)) : flatAll
+  // Every agent is listed: nothing is folded away by default (2026-12-21, "why are we hiding
+  // anything man?": Stopped sat collapsed below Done, so the header's count matched no list).
+  // Stopped agents (no report, nothing they wait on) are a quiet section below Done.
+  const flat = flatAll
   const placeOf = new Map(placed.map((x) => [x.chatId, groupOf(x)]))
   const groupAt = (x: ConductorSession): ReturnType<typeof groupOf> =>
     placeOf.get(x.chatId) ?? groupOf(x)
@@ -1217,7 +1201,7 @@ export function ConductorPanel({
   for (const g of groups) for (const m of g.members) memberOf.set(m, g)
   // Where a card is listed: Needs you, its custom group, or its state (shared/agent-groups.ts).
   const sectionAt = (x: ConductorSession): ListSection =>
-    sectionOf(x.chatId, groupAt(x), (id) => memberOf.get(id)?.id)
+    sectionOf(x.chatId, groupAt(x), (id) => memberOf.get(id)?.id, isQueued(x))
   const inCustom = (x: ConductorSession): boolean => sectionAt(x).startsWith('group:')
   // Right-click on a card: Move to group… / New group… (never on a closed agent), and Delete Agent….
   const cardMenu =
@@ -1263,7 +1247,7 @@ export function ConductorPanel({
   const dropFor =
     (sec: ListSection): ((chatId: string) => boolean) =>
     (chatId) => {
-      if (sec === 'needs-you' || sec === 'closed') return false
+      if (sec === 'needs-you' || sec === 'closed' || sec === 'queued') return false
       const now = memberOf.get(chatId)?.id
       return sec.startsWith('group:') ? sec.slice(6) !== now : !!now
     }
@@ -1300,7 +1284,9 @@ export function ConductorPanel({
   const stateShown =
     !mini && !query.trim() && (filter !== 'active' || new Set(flat.map(groupAt)).size >= 2)
   const counts = filterCounts(sessions)
-  const liveCount = sessions.filter((x) => x.status !== 'closed').length
+  // The header's count is the cards listed below it, whatever the filter or search (2026-12-21,
+  // "why are we hiding anything": "Agents 18" over a list that showed fewer).
+  const liveCount = flat.length
   const searching = query.trim() !== ''
   // The letters the search found, marked in each card's title (MatchText).
   const searchQuery = query
@@ -1327,12 +1313,14 @@ export function ConductorPanel({
       grp === 'waiting' && !s.queued && s.slot?.state !== 'waiting' && s.status !== 'closed'
         ? longReason(s)
         : null
+    const sentBack = s.status !== 'closed' ? sentBackLine(s) : null
     const del = s.status === 'closed' ? cleanupWord(s) : ''
     const pics = s.images ?? []
     const b = busy[s.chatId]
-    const prog = s.status !== 'closed' ? s.progress : undefined
+    // A finished review has no number: "problems found 100%" reads as a score.
+    const prog = s.status !== 'closed' && !isReviewed(s) ? s.progress : undefined
     const step = grp === 'working' || b?.generating ? b?.step : undefined
-    const ask = s.approval ? humanApproval(s.approval.preview, s.approval.root) : null
+    const ask = s.approval ? humanApproval(s.approval.preview, s.approval.toolName, s.approval.root) : null
     const nudge = s.status !== 'closed' ? nudgeChip(s) : null
     // The agent's own words only: its step, its latest sentence, its report line. Never a message
     // it received (shared/agent-card.ts).
@@ -1382,7 +1370,7 @@ export function ConductorPanel({
           title={`${label ? label + ' · ' : ''}${title}\n${stateLabel(s)}${line ? ' · ' + line : ''}`}
         >
           <i
-            className={`cr-dot ${grp}${reported[s.chatId] ? ' shift' : ''}`}
+            className={`cr-dot ${stateTone(s)}${reported[s.chatId] ? ' shift' : ''}`}
             style={
               reported[s.chatId]
                 ? ({
@@ -1411,14 +1399,14 @@ export function ConductorPanel({
                 <ProgressPill
                   progress={prog}
                   word={compactWhy ? GROUP_LABEL[grp] : meterWordOf(s)}
-                  group={grp}
+                  group={stateTone(s)}
                   title={stateLabel(s)}
                 />
               ) : (
                 <span
-                  className={`cd-pill cr-pill ${grp}`}
+                  className={`cd-pill cr-pill ${stateTone(s)}`}
                   data-testid="conductor-pill"
-                  title={stateLabel(s)}
+                  title={stateTip(s, stateLabel(s))}
                 >
                   <i />
                   {/* A wait says what it waits on ("Waiting for a build slot"), never a bare Waiting. */}
@@ -1437,9 +1425,14 @@ export function ConductorPanel({
                 <span
                   className="cr-why"
                   data-testid="conductor-wait-why"
-                  title={[stateLabel(s), s.stateWhy].filter(Boolean).join(' — ')}
+                  title={stateTip(s)}
                 >
                   {compactWhy}
+                </span>
+              )}
+              {sentBack && !linger.lingers.has(s.chatId) && (
+                <span className="cr-why cr-sent-back" data-testid="conductor-sent-back">
+                  {sentBack}
                 </span>
               )}
             </span>
@@ -1447,9 +1440,9 @@ export function ConductorPanel({
                 (the reason is its tooltip), one quiet line under the title, so Waiting and Done
                 differ by more than a dot's colour. */}
             <span
-              className="cr-state-t"
+              className={`cr-state-t${reviewFailed(s) ? ' rv-problems' : ''}`}
               data-testid="conductor-compact-state"
-              title={slotPill(s) ?? stateLabel(s)}
+              title={stateTip(s, slotPill(s) ?? stateLabel(s))}
             >
               {grp === 'waiting' || grp === 'working' || grp === 'ready' || grp === 'done'
                 ? stateLabelShort(s)
@@ -1511,7 +1504,13 @@ export function ConductorPanel({
               testid="conductor"
               onAllow={() => answerApproval(s, true)}
               onDeny={() => answerApproval(s, false)}
-              extra={s.approval.turnTrust ? <TurnTrust onClick={() => answerApproval(s, true, true)} /> : undefined}
+              openOnly={s.approval.openOnly}
+              onInspect={s.approval.openOnly ? () => switchTo(s.chatId) : undefined}
+              extra={
+                s.approval.turnTrust ? (
+                  <TurnTrust onClick={() => answerApproval(s, true, true)} />
+                ) : undefined
+              }
             />
           </span>
         )}
@@ -1588,7 +1587,10 @@ export function ConductorPanel({
     // beside it in the hover peek (HoverPeek.tsx) instead.
     // The watchdog's line ("Carried on after an error, 2nd try") keeps its row open too: a slim row hides it.
     const carriedOn = !!s.keepNote && /^carried on/i.test(s.keepNote) && s.status !== 'closed'
-    const slim = !hero && !actionable && !full && !s.hand?.note && !outOfUsage && !carriedOn
+    // A held agent stays open: "Starts when the Mac is less busy" and its Start now are the whole
+    // point of the Queued group (2026-12-21), never hidden behind the pointer.
+    const slim =
+      !hero && !actionable && !full && !s.hand?.note && !outOfUsage && !carriedOn && !isQueued(s)
     // The pictures get their own row under the summary on an open card only, never on a slim row.
     // While its question is open the strip hides (agent-cards.css): it is not the question's.
     const showPics = pics.length > 0 && !slim
@@ -1601,14 +1603,17 @@ export function ConductorPanel({
     // A Waiting card, slim or open, says why in a line of its own under its title (2026-12-16, "if
     // its waiting it should say why": the chip beside the title was cut to "Pung picks what…").
     const slimWhy =
-      groupOf(s) === 'waiting' &&
-      !s.queued &&
-      s.slot?.state !== 'waiting' &&
-      s.status !== 'closed'
+      groupOf(s) === 'waiting' && !s.queued && s.slot?.state !== 'waiting' && s.status !== 'closed'
         ? longReason(s)
         : null
+    const sentBack = s.status !== 'closed' ? sentBackLine(s) : null
+    // A finished review's outcome has the second line, so the title keeps the whole first one (beside
+    // it three reviews read "Review: S…", "Review: A…": nobody could tell which found problems).
+    const outcome = isReviewed(s) ? slimReason(s) : null
     const pillWords =
-      groupWord ??
+      outcome != null
+        ? null
+        : groupWord ??
       (slimWhy
         ? slim
           ? null
@@ -1620,7 +1625,8 @@ export function ConductorPanel({
     // card's progress sits at the same place, whatever the title or the state's words. It says the
     // state in a word ("Working", "Build slot"); the whole state line is its tooltip, and what runs
     // in the background moves to the green count after the title (or the chips under the summary).
-    const meter = !slim && s.status !== 'closed' && s.progress ? s.progress : undefined
+    const meter =
+      !slim && s.status !== 'closed' && s.progress && !isReviewed(s) ? s.progress : undefined
     const meterWord = slimWhy ? GROUP_LABEL[groupOf(s)] : meterWordOf(s)
     // The peek gives a wait's reason a line of its own (the pill keeps the word).
     const peekWhy =
@@ -1688,8 +1694,8 @@ export function ConductorPanel({
               <span className="hpk-title">{titleWithoutKey(s.title) || 'Untitled'}</span>
               {/* The state in a word; the whole state line is its tooltip. */}
               <span
-                className={`cd-pill ${groupSessions([s])[0]?.key}${slotPill(s) ? ' slot-wait' : ''}`}
-                title={[slotPill(s) ?? stateLabel(s), s.stateWhy].filter(Boolean).join(' — ')}
+                className={`cd-pill ${stateTone(s)}${slotPill(s) ? ' slot-wait' : ''}`}
+                title={stateTip(s, slotPill(s) ?? stateLabel(s))}
               >
                 <i />
                 <span className="hpk-pill-t">{peekWhy ? GROUP_LABEL.waiting : meterWord}</span>
@@ -1700,6 +1706,7 @@ export function ConductorPanel({
                 {peekWhy}
               </p>
             )}
+            {sentBack && <p className="hpk-why cr-sent-back">{sentBack}</p>}
             {(doing || fallback) && (
               <p className="hpk-sum" data-testid="agent-hover-peek-summary">
                 {doing ? summaryLine(doing) : fallback}
@@ -1743,7 +1750,7 @@ export function ConductorPanel({
           title={summaryLine(s.summary || s.title, pics.length)}
         >
           <i
-            className={`cr-dot ${groupSessions([s])[0]?.key}${reported[s.chatId] ? ' shift' : ''}`}
+            className={`cr-dot ${stateTone(s)}${reported[s.chatId] ? ' shift' : ''}`}
             style={
               reported[s.chatId]
                 ? ({
@@ -1782,16 +1789,16 @@ export function ConductorPanel({
                   progress={meter}
                   word={meterWord}
                   reason={groupOf(s) === 'waiting' && !slimWhy ? slimReason(s) : null}
-                  group={`${groupSessions([s])[0]?.key ?? ''}${slotPill(s) ? ' slot-wait' : ''}`}
-                  title={[slotPill(s) ?? stateLabel(s), s.stateWhy].filter(Boolean).join(' — ')}
+                  group={`${stateTone(s)}${slotPill(s) ? ' slot-wait' : ''}`}
+                  title={stateTip(s, slotPill(s) ?? stateLabel(s))}
                 />
               ) : (
                 pillWords && (
                   <span
-                    className={`cd-pill cr-pill ${groupSessions([s])[0]?.key}${slotPill(s) ? ' slot-wait' : ''}${(slim && stateShown && !inCustom(s)) || groupWord ? ' reason' : ''}${groupWord ? ' in-group' : ''}`}
+                    className={`cd-pill cr-pill ${stateTone(s)}${slotPill(s) ? ' slot-wait' : ''}${(slim && stateShown && !inCustom(s)) || groupWord ? ' reason' : ''}${groupWord ? ' in-group' : ''}`}
                     data-testid="conductor-pill"
                     // In a narrow column a hero's pill is only its dot: the words live on as its tooltip.
-                    title={[slotPill(s) ?? stateLabel(s), s.stateWhy].filter(Boolean).join(' — ')}
+                    title={stateTip(s, slotPill(s) ?? stateLabel(s))}
                   >
                     <i />
                     {pillWords}
@@ -1803,9 +1810,19 @@ export function ConductorPanel({
               <span
                 className="cr-slim-why"
                 data-testid="conductor-slim-why"
-                title={[stateLabel(s), s.stateWhy].filter(Boolean).join(' — ')}
+                title={stateTip(s)}
               >
                 {slimWhy}
+              </span>
+            )}
+            {outcome && !linger.lingers.has(s.chatId) && (
+              <span
+                className="cr-slim-why cr-outcome"
+                data-testid="conductor-outcome"
+                title={stateTip(s)}
+              >
+                <b className={reviewFailed(s) ? 'rv-problems' : undefined}>{outcome}</b>
+                {sentBack && ` · ${sentBack[0].toLowerCase()}${sentBack.slice(1)}`}
               </span>
             )}
             {/* Everything under row 1; a slim row folds it away (agent-cards.css animates it). */}
@@ -1848,6 +1865,19 @@ export function ConductorPanel({
                   {/* Whole parts only: one that does not fit drops out (agent-cards.css), it is
                       never cut inside "#157". */}
                   <span className="cr-when" title={meta.join(' · ')}>
+                    {/* To-do progress: a thin bar and "2/5" at the start of the meta, not a pill of its own. */}
+                    {!slim && listItems.length > 0 && s.status !== 'closed' && (
+                      <span
+                        className={`cr-todo-meter${doneN === listItems.length ? ' all' : ''}`}
+                        data-testid="card-todos"
+                        title={`${doneN} of ${listItems.length} to-dos done`}
+                      >
+                        <span className="cr-bar" data-testid="card-todos-chip">
+                          <i style={{ width: `${(doneN / listItems.length) * 100}%` }} />
+                        </span>
+                        {doneN}/{listItems.length}
+                      </span>
+                    )}
                     {meta.map((m, i) => (
                       <span key={i} className="cr-m">
                         {i ? ` · ${m}` : m}
@@ -1987,20 +2017,6 @@ export function ConductorPanel({
             </span>
           </span>
         </button>
-        {!slim && listItems.length > 0 && s.status !== 'closed' && (
-          <span className="cr-chips" data-testid="card-todos">
-            <span
-              className="cr-chip"
-              data-testid="card-todos-chip"
-              title={`${doneN} of ${listItems.length} to-dos done`}
-            >
-              <span className="cr-bar">
-                <i style={{ width: `${(doneN / listItems.length) * 100}%` }} />
-              </span>
-              {doneN} of {listItems.length} done
-            </span>
-          </span>
-        )}
         {showPics && (
           // Its own row under the summary: as many as the card's width holds, newest first, "+N".
           <div className="cr-pics" data-testid="conductor-pics">
@@ -2016,7 +2032,12 @@ export function ConductorPanel({
                 testid="conductor"
                 onAllow={() => answerApproval(s, true)}
                 onDeny={() => answerApproval(s, false)}
-              extra={s.approval.turnTrust ? <TurnTrust onClick={() => answerApproval(s, true, true)} /> : undefined}
+                extra={
+                  s.approval.turnTrust ? (
+                    <TurnTrust onClick={() => answerApproval(s, true, true)} />
+                  ) : undefined
+                }
+                openOnly={s.approval.openOnly}
                 onInspect={() => switchTo(s.chatId)}
               />
             </span>
@@ -2039,7 +2060,11 @@ export function ConductorPanel({
           </div>
         )}
         {s.keepNote && !/^needs you\b/i.test(s.keepNote) && s.status !== 'closed' && (
-          <span className={`cd-kept${/^carried on/i.test(s.keepNote) ? '' : ' warn'}`} data-testid="conductor-kept" title={s.keepNote}>
+          <span
+            className={`cd-kept${/^carried on/i.test(s.keepNote) ? '' : ' warn'}`}
+            data-testid="conductor-kept"
+            title={s.keepNote}
+          >
             {s.keepNote}
           </span>
         )}
@@ -2296,13 +2321,16 @@ export function ConductorPanel({
           }}
         />
       ) : (
-        <div className={`cd-list ${mini ? 'compact' : 'cards'}`}>
+        <div ref={fadeRef} className={`cd-list ${mini ? 'compact' : 'cards'}`}>
           <div className="cd-listhead">
             <span
               className="cd-h2"
               data-testid={activeChatId === state.chatId ? 'conductor-main-here' : undefined}
             >
-              Agents <span className="cd-count">{liveCount}</span>
+              Agents{' '}
+              <span className="cd-count" data-testid="conductor-agents-count">
+                {liveCount}
+              </span>
             </span>
             <MacStatus load={state.load} sessions={sessions} />
             {state.unlinked.length > 0 && (
@@ -2481,7 +2509,7 @@ export function ConductorPanel({
               {cleanOpen && <CleanupPreview days={cleanDays} onClose={() => setCleanOpen(false)} />}
             </div>
           )}
-          {flat.length === 0 && !stoppedCollapsed && (
+          {flat.length === 0 && (
             <p className="cd-hint" data-testid="conductor-empty">
               {searching
                 ? filter === 'active'
@@ -2492,7 +2520,7 @@ export function ConductorPanel({
                   : FILTER_EMPTY[filter]}
             </p>
           )}
-          {(flat.length > 0 || stoppedCollapsed) && (
+          {flat.length > 0 && (
             <div
               ref={treeRef}
               className={`cd-tree cards${mini ? ' compact' : ''}${fresh.length ? ' spawning' : ''}`}
@@ -2631,46 +2659,36 @@ export function ConductorPanel({
                     </div>,
                     row(s)
                   ]
+                // Held until the Mac has room (2026-12-21, "the queue doesnt show up here?").
+                if (g === 'queued')
+                  return [
+                    <div
+                      key="grp-queued"
+                      className="cr-grp-label queued"
+                      data-motion="grp-queued"
+                      data-testid="conductor-group-label"
+                      title="Held until the Mac has room: each starts by itself when the load drops, or now with Start now."
+                    >
+                      Queued
+                      <em>{n}</em>
+                    </div>,
+                    row(s)
+                  ]
                 const st = g as ReturnType<typeof groupOf>
                 return [
                   <div
                     key={`grp-${g}`}
-                    className={`cr-grp-label ${st}${drop ? ' drop-ok' : ''}${dropOver === g ? ' drop-over' : ''}${st === 'idle' && filter === 'active' ? ' foldable' : ''}`}
+                    className={`cr-grp-label ${st}${drop ? ' drop-ok' : ''}${dropOver === g ? ' drop-over' : ''}`}
                     data-motion={`grp-${g}`}
                     data-testid="conductor-group-label"
-                    {...(st === 'idle' && filter === 'active'
-                      ? { role: 'button', tabIndex: 0, onClick: () => setStoppedOpen(false) }
-                      : {})}
                     {...(mini ? {} : dropProps(g))}
                   >
-                    {st === 'idle' && filter === 'active' && (
-                      <span className="cr-fold open" aria-hidden="true">
-                        ▾
-                      </span>
-                    )}
                     {GROUP_LABEL[st]}
                     <em>{n}</em>
                   </div>,
                   row(s)
                 ]
               })}
-              {stoppedCollapsed && (
-                <button
-                  type="button"
-                  key="stopped-toggle"
-                  className="cr-grp-label idle foldable"
-                  data-testid="conductor-stopped-toggle"
-                  aria-expanded="false"
-                  title="Agents that stopped without a report and wait on nothing. Open the list to ask for a report or close them."
-                  onClick={() => setStoppedOpen(true)}
-                >
-                  <span className="cr-fold" aria-hidden="true">
-                    ▸
-                  </span>
-                  {GROUP_LABEL.idle}
-                  <em>{stoppedAll.length}</em>
-                </button>
-              )}
             </div>
           )}
         </div>

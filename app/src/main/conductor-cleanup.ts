@@ -1,29 +1,21 @@
 import { execFile } from 'child_process'
 import { app, ipcMain, powerMonitor } from 'electron'
-import { appendFileSync, mkdirSync, realpathSync } from 'fs'
+import { appendFileSync, existsSync, mkdirSync, realpathSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { hookChildExit, killCleanupChildren, measureSize, trackChild } from './cleanup-children'
 import { gateJobs, loadSample } from './conductor-load'
-import {
-  appendChatEvent,
-  deleteChat,
-  getChat,
-  getDb,
-  getWorkspace,
-  kvGet,
-  kvSet,
-  markPendingBranch
-} from './store'
+import { deleteChat, getChat, getDb, getWorkspace, kvGet, kvSet, markPendingBranch } from './store'
 import { forgetGit, freshGit } from './session-git'
 import {
   createBulkFlow,
-  ASK_TIMEOUT_MS,
   type BulkFlow,
   type OneChoice,
   type OneResult
 } from './conductor-bulk-flow'
-import type { BulkFilter, BulkPlan } from '../shared/conductor-bulk-delete'
+import type { BulkFilter } from '../shared/conductor-bulk-delete'
+import type { WireBulkEvent } from '../shared/companion-protocol'
+import { BulkAsks } from './conductor-bulk-asks'
 import { triageAgents } from './conductor-triage-core'
 import { lostWords, type TriageItem } from '../shared/conductor-triage'
 import { broadcastToWindows } from './util'
@@ -71,6 +63,8 @@ import {
   type RefuseReason
 } from '../shared/conductor-cleanup'
 import { worktreeRest } from '../shared/worktree-path'
+import { keepErrorText } from '../shared/keep-words'
+import { reapOrphanStubs } from './stub-reaper'
 
 /**
  * Cleaning up old finished Conductor agents (2.1.3): the wiring. The rules are in
@@ -169,7 +163,9 @@ export function cleanupDays(): number {
  * when it never deletes by itself) and whether its first deletion still waits for the person's OK.
  */
 export function cleanupRule(): { days: number; asks: boolean } {
-  const first = read().first
+  // Asked once per agent of every list a window reads: copying the whole state each time was half of
+  // what reading a Conductor cost main (2026-12-22, 235 of 468 ms over 13 switches).
+  const first = peek().first
   return first === 'keep'
     ? { days: 0, asks: false }
     : { days: cleanupDays(), asks: first === 'ask' }
@@ -286,8 +282,20 @@ function measuredSize(path: string): Promise<number> {
   return next
 }
 
-/** Working folders of every process (one lsof for the whole run). null when it could not look. */
-const cwdsInUse = (): Promise<string[] | null> =>
+/**
+ * Working folders of every process (one lsof for the whole run). null when it could not look. First
+ * ends stub agents orphaned by test runs (`stub-reaper.ts`): they sit in real worktrees for days and
+ * would keep every one of them "in use".
+ */
+const cwdsInUse = async (): Promise<string[] | null> => {
+  if (mode() === 'on') {
+    const n = await reapOrphanStubs(logLine).catch(() => 0)
+    if (n) await new Promise((r) => setTimeout(r, 1000))
+  }
+  return lsofCwds()
+}
+
+const lsofCwds = (): Promise<string[] | null> =>
   new Promise((resolve) => {
     const child = execFile(
       'lsof',
@@ -314,15 +322,17 @@ function realDeps(measure: boolean): Deps {
     cwdsInUse,
     sizeOf: measure ? measuredSize : async (p) => cachedSize(p) ?? 0,
     allowPath,
-    removeCopy: async (project, wt) => {
+    removeCopy: async (project, wt, opts) => {
       // The last line of defence: a test instance never removes, a sandbox only its temp folders.
       if (off() || (allowPath && !(allowPath(wt) && allowPath(project)))) {
         logLine(`REFUSED remove ${wt} (project ${project}): not allowed in this mode`)
         return false
       }
       const { removeCopy } = await import('./chat-copy')
-      const ok = await removeCopy(project, wt)
-      logLine(`${ok ? 'removed' : 'remove failed'} ${wt} (project ${project})`)
+      const ok = await removeCopy(project, wt, opts)
+      logLine(
+        `${ok ? 'removed' : 'remove failed'} ${wt} (project ${project})${opts?.keepBranch ? ', branch kept' : ''}`
+      )
       if (ok) sizes.delete(wt)
       return ok
     },
@@ -331,10 +341,17 @@ function realDeps(measure: boolean): Deps {
     // A closed agent's folder that still holds work: committed to a rescue branch, settings copied,
     // before the folder goes with the agent (never in a test instance, never outside a sandbox).
     rescue: async (c) => {
-      if (off() || !c.cwd || (allowPath && !(allowPath(c.cwd) && allowPath(c.projectPath)))) return false
+      if (off() || !c.cwd || (allowPath && !(allowPath(c.cwd) && allowPath(c.projectPath))))
+        return false
       const { settleForClose } = await import('./close-guard-core')
       const r = await settleForClose(
-        { cwd: c.cwd, projectPath: c.projectPath, title: c.title, ticket: c.ticket, reviewer: false },
+        {
+          cwd: c.cwd,
+          projectPath: c.projectPath,
+          title: c.title,
+          ticket: c.ticket,
+          reviewer: false
+        },
         { write: true }
       ).catch(() => null)
       logLine(`rescue before delete ${c.cwd}: ${r?.verdict ?? 'error'} ${r?.words ?? ''}`)
@@ -452,31 +469,13 @@ function noteKept(s: State, r: RunResult): void {
   for (const gone of r.removed) delete s.kept[gone.chatId]
 }
 
-/**
- * Every assistant event carries an id (WireEventData). These lines had none, and the iPhone
- * could not read the event: the Conductor's chat froze there on the phone, and nothing said
- * after it showed (2026-11-30).
- */
-function cleanupLineId(): string {
-  return `cleanup-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-}
-
-function postLines(s: State, r: RunResult): string[] {
+function postLines(r: RunResult): string[] {
   const touched = new Set<string>()
   for (const w of new Set([...r.removed, ...r.kept].map((x) => x.workspaceId))) {
     const text = lineFor(r, w)
     if (!text) continue
-    s.lines[w] = { text, at: Date.now() }
-    const main = getDb()
-      .prepare('SELECT conductorChatId AS id FROM workspaces WHERE id = ?')
-      .get(w) as { id: string | null } | undefined
-    if (main?.id) {
-      try {
-        appendChatEvent(main.id, 'assistant', { kind: 'assistant', id: cleanupLineId(), text })
-      } catch {
-        // the line is also shown in the chat by the view
-      }
-    }
+    // Housekeeping: the record only, never a line in the Conductor's chat.
+    logLine(`run line for ${w}: ${text}`)
     touched.add(w)
   }
   return [...touched]
@@ -496,7 +495,7 @@ export async function runCleanup(days: number, only: string[] | null): Promise<R
     const s = read()
     noteKept(s, r)
     s.proposal = null
-    const workspaces = postLines(s, r)
+    const workspaces = postLines(r)
     write(s)
     changedAll([
       ...workspaces,
@@ -646,25 +645,16 @@ export function dismissLine(workspaceId: string): void {
 
 let folderBusy = false
 
-function mainOf(workspaceId: string): string | null {
-  const r = getDb()
-    .prepare('SELECT conductorChatId AS id FROM workspaces WHERE id = ?')
-    .get(workspaceId) as { id: string | null } | undefined
-  return r?.id ?? null
-}
-
 /** A line in the project's Conductor chat (Main), where the person reads what the Conductor did. */
+/**
+ * What a cleanup did, for the record only. 2026-12-22, "This message is so confusing man": these
+ * lines ("Freed the folder of 1 finished agent…", "… got a fresh folder…", "Cleaned up N old
+ * worktrees…") went into the Conductor's chat, one per run, hundreds of them, on the Mac and the
+ * phone. Housekeeping the person does not need to see: it goes to conductor-cleanup.log, never to
+ * the chat. (Lines already in a chat are hidden: `isHousekeepingEvent`.)
+ */
 function sayInMain(workspaceId: string, text: string): void {
-  const main = mainOf(workspaceId)
-  if (!main) return
-  try {
-    appendChatEvent(main, 'assistant', { kind: 'assistant', id: cleanupLineId(), text })
-  } catch {
-    // the card still says it
-  }
-  const s = read()
-  s.lines[workspaceId] = { text, at: Date.now() }
-  write(s)
+  logLine(`said nothing in ${workspaceId}'s Conductor (housekeeping): ${text}`)
 }
 
 /** Cleanups that happen close together are ONE line in the chat, not one each. */
@@ -724,13 +714,14 @@ function queueFolderLine(r: FolderRunResult, workspaceId: string): void {
 
 /** One pass of the fast layer. `only`/`manual`: Clean up now, all finished agents, no grace. */
 export async function runFolderCleanup(
-  opts: { only?: string[]; manual?: boolean } = {}
+  opts: { only?: string[]; manual?: boolean; lowDisk?: boolean } = {}
 ): Promise<FolderRunResult | null> {
   const grace = opts.manual ? null : folderGraceMs(folderChoice())
   if (!opts.manual && grace == null) return null
   if (folderBusy || off()) return null
-  // A scheduled or poked run waits while the Mac is busy; the person's Clean up now does not.
-  if (!opts.manual && macBusy()) return null
+  // A scheduled or poked run waits while the Mac is busy; the person's Clean up now does not, and
+  // neither does the disk sweep when the disk is low (agents build all day: it would never run).
+  if (!opts.manual && !opts.lowDisk && macBusy()) return null
   folderBusy = true
   try {
     const r = await applyFolderCleanup(
@@ -895,7 +886,7 @@ export async function runFolderSweep(
       const sig = keptSig(r)
       const line = sweepLine(r, sig !== (kept[r.workspaceId] ?? ''))
       kept[r.workspaceId] = sig
-      if (r.shells.length || r.worktrees.length || r.metas) touched.push(r.workspaceId)
+      if (r.shells.length || r.worktrees.length || r.metas || r.pruned) touched.push(r.workspaceId)
       if (!line) continue
       logLine(`sweep: ${r.projectPath}: ${line}`)
       sayInMain(r.workspaceId, line)
@@ -906,6 +897,89 @@ export async function runFolderSweep(
   } finally {
     sweepBusy = false
   }
+}
+
+// --- The disk sweep's worktree pass ------------------------------------------------------------
+
+/** A worktree the cleanup left on disk because it holds work: Settings → Advanced lists them. */
+export interface KeptWorktree {
+  path: string
+  project: string
+  /** The agent's title, or the folder's name when no agent uses it any more. */
+  title: string
+  ticket: number | null
+  reason: 'unsaved' | 'unmerged'
+}
+
+/**
+ * The disk sweep's (daily, low disk, Clean now) pass over every project's worktrees: finished agents'
+ * folders that are safe (`runFolderCleanup`), folders no agent uses (`runFolderSweep`, with `git
+ * worktree prune`). On low disk it does not wait for a calm Mac. Off with folder cleanup Off.
+ */
+export async function worktreeSweep(lowDisk: boolean): Promise<{ folders: number } | null> {
+  if (off() || folderGraceMs(folderChoice()) == null) return null
+  const a = await runFolderCleanup({ lowDisk }).catch(() => null)
+  const b = await runFolderSweep({ force: true }).catch(() => null)
+  const folders = (a?.cleaned.length ?? 0) + (b ?? []).reduce((n, r) => n + r.worktrees.length, 0)
+  const pruned = (b ?? []).reduce((n, r) => n + r.pruned, 0)
+  logLine(
+    `disk sweep (${lowDisk ? 'low disk' : 'scheduled'}): removed ${folders} worktree folder(s), pruned ${pruned} record(s), kept ${keptWorktrees().length} with work`
+  )
+  return { folders }
+}
+
+/** What the cleanup keeps because it holds work, from the last runs: agents' folders and loose ones. */
+export function keptWorktrees(): KeptWorktree[] {
+  // Read only (records and existsSync), so a test copy of real data shows its list too.
+  const out: KeptWorktree[] = []
+  const db = getDb()
+  const seen = new Set<string>()
+  for (const [chatId, reason] of Object.entries(read().folderKept)) {
+    if (reason !== 'dirty' && reason !== 'unmerged') continue
+    const r = db
+      .prepare(
+        `SELECT c.title, c.ticketNumber, c.cwd, w.name FROM chats c JOIN workspaces w ON w.id = c.workspaceId
+         WHERE c.id = ?`
+      )
+      .get(chatId) as
+      | { title: string | null; ticketNumber: number | null; cwd: string | null; name: string }
+      | undefined
+    if (!r?.cwd || seen.has(r.cwd) || busyProbe(chatId) || !existsSync(r.cwd)) continue
+    seen.add(r.cwd)
+    out.push({
+      path: r.cwd,
+      project: r.name,
+      title: r.title || r.cwd.split('/').pop() || r.cwd,
+      ticket: r.ticketNumber,
+      reason: reason === 'dirty' ? 'unsaved' : 'unmerged'
+    })
+  }
+  let sigs: Record<string, string> = {}
+  try {
+    sigs = JSON.parse(kvGet(SWEEP_KEPT_KEY) ?? '{}') as Record<string, string>
+  } catch {
+    sigs = {}
+  }
+  for (const [workspaceId, sig] of Object.entries(sigs)) {
+    const project = getWorkspace(workspaceId)?.name ?? ''
+    for (const part of sig.split('|').filter(Boolean)) {
+      const at = part.lastIndexOf(':')
+      const path = part.slice(0, at)
+      const reason = part.slice(at + 1)
+      // A dot folder in .worktrees (.superagent) is not a worktree.
+      if (seen.has(path) || (path.split('/').pop() ?? '').startsWith('.') || !existsSync(path))
+        continue
+      seen.add(path)
+      out.push({
+        path,
+        project,
+        title: path.split('/').pop() ?? path,
+        ticket: null,
+        reason: reason === 'unsaved' ? 'unsaved' : 'unmerged'
+      })
+    }
+  }
+  return out
 }
 
 // --- Start ------------------------------------------------------------------------------------
@@ -998,18 +1072,36 @@ export function parseBulkFilter(raw: unknown): BulkFilter | null {
   return null
 }
 
-const bulkAsks = new Map<string, (ticked: string[] | null) => void>()
-/** What each open confirmation was asked about, and what "sort these out" found (per request). */
-const bulkPlans = new Map<string, { ws: string; plan: BulkPlan }>()
+/** The open confirmations, in every window and on every phone (conductor-bulk-asks.ts). */
+let tellPhones: (e: WireBulkEvent) => void = () => {}
+const bulkAsks = new BulkAsks({
+  windows: (channel, payload) => broadcastToWindows(channel, payload),
+  phones: (e) => tellPhones(e),
+  over: (requestId) => endTriage(requestId)
+})
 const triageRuns = new Map<string, { aborted: boolean }>()
-const triaged = new Map<string, TriageItem[]>()
+
+/** Where the phones hear about a delete that waits for the person (companion/index.ts). */
+export function setBulkPhones(fn: (e: WireBulkEvent) => void): void {
+  tellPhones = fn
+}
+
+/** The phone's side of the same confirmation: what is open, the check, the answer and the Undo. */
+export const bulkForPhone = {
+  state: () => bulkAsks.snapshot(),
+  triage: (requestId: string): boolean => {
+    if (!bulkAsks.get(requestId)) return false
+    startTriage(requestId)
+    return true
+  },
+  answer: (requestId: string, ticked: string[] | null) => bulkAsks.answer(requestId, ticked),
+  undo: (batchId: string): boolean => bulkFlow().undo(batchId)
+}
 
 function endTriage(requestId: string): void {
   const run = triageRuns.get(requestId)
   if (run) run.aborted = true
   triageRuns.delete(requestId)
-  triaged.delete(requestId)
-  bulkPlans.delete(requestId)
 }
 
 /**
@@ -1018,8 +1110,13 @@ function endTriage(requestId: string): void {
  * instance reads but writes nothing (`write: false`).
  */
 export function startTriage(requestId: string): boolean {
-  const e = bulkPlans.get(requestId)
-  if (!e || triageRuns.has(requestId)) return false
+  const e = bulkAsks.get(requestId)
+  if (!e) return false
+  if (triageRuns.has(requestId)) {
+    // Another place (a window, a phone) started it: this one only needs to know where it stands.
+    bulkAsks.repeat(requestId)
+    return false
+  }
   const sig = { aborted: false }
   triageRuns.set(requestId, sig)
   const ids = e.plan.items.filter((i) => i.outcome === 'tick').map((i) => i.chatId)
@@ -1028,12 +1125,13 @@ export function startTriage(requestId: string): boolean {
     let items: TriageItem[] = []
     let failed = false
     try {
-      items = await triageAgents(getDb(), e.ws, ids, bulkDeps(), {
+      items = await triageAgents(getDb(), e.workspaceId, ids, bulkDeps(), {
         write,
         signal: sig,
         pauseMs: app.isPackaged ? 0 : Number(process.env.COVE_E2E_TRIAGE_MS) || 0,
-        onProgress: (done, total) =>
-          broadcastToWindows('conductor:triage-event', { type: 'progress', requestId, done, total })
+        onProgress: (done, total) => {
+          if (!sig.aborted) bulkAsks.triage({ type: 'progress', requestId, done, total })
+        }
       })
     } catch (err) {
       failed = true
@@ -1050,12 +1148,11 @@ export function startTriage(requestId: string): boolean {
           words: lostWords(['its folder: could not be checked, so nothing was saved']),
           details: []
         })
-    triaged.set(requestId, items)
     const c = (v: string): number => items.filter((i) => i.verdict === v).length
     logLine(
       `triage: ${c('clear')} cleared, ${c('ask')} to ask, ${c('keep')} kept (${write ? 'saved' : 'read only'})`
     )
-    broadcastToWindows('conductor:triage-event', {
+    bulkAsks.triage({
       type: 'done',
       requestId,
       items,
@@ -1079,31 +1176,7 @@ let flow: BulkFlow | null = null
 function bulkFlow(): BulkFlow {
   return (flow ??= createBulkFlow({
     plan: (ws, filter) => planBulk(getDb(), ws, filter, bulkDeps(), new Set(read().exempt)),
-    ask: (req) =>
-      new Promise((resolve) => {
-        const t = setTimeout(() => {
-          bulkAsks.delete(req.requestId)
-          endTriage(req.requestId)
-          resolve(null)
-        }, ASK_TIMEOUT_MS)
-        bulkPlans.set(req.requestId, { ws: req.workspaceId, plan: req.plan })
-        bulkAsks.set(req.requestId, (ticked) => {
-          clearTimeout(t)
-          bulkAsks.delete(req.requestId)
-          // After "sort these out", only what it settled (cleared, or asked and answered yes) may
-          // go: a window cannot tick an agent the helper kept.
-          const found = triaged.get(req.requestId)
-          const ok = found
-            ? new Set(found.filter((i) => i.verdict !== 'keep').map((i) => i.chatId))
-            : null
-          const tick = new Set(
-            req.plan.items.filter((i) => i.outcome === 'tick').map((i) => i.chatId)
-          )
-          endTriage(req.requestId)
-          resolve(ticked && ok ? ticked.filter((id) => !tick.has(id) || ok.has(id)) : ticked)
-        })
-        broadcastToWindows('conductor:bulk-ask', req)
-      }),
+    ask: (req) => bulkAsks.ask(req),
     apply: async (ws, ids, force, keepFolder) => {
       const r = await applyBulk(getDb(), ws, ids, force, bulkDeps(), keepFolder)
       for (const x of r.removed) logLine(`bulk delete: ${x.title} (${x.chatId})`)
@@ -1149,6 +1222,8 @@ function bulkFlow(): BulkFlow {
         logLine(`card delete: merged ${chat.title} (${chatId})`)
         return { ok: true }
       }
+      if (r.reason === 'late' || r.reason === 'nested')
+        return { ok: false, why: keepErrorText(r.reason, r.detail, r) }
       const why =
         r.reason === 'conflict'
           ? 'Its changes conflict with main.'
@@ -1160,15 +1235,22 @@ function bulkFlow(): BulkFlow {
       return { ok: false, why: `${why} Nothing was merged or deleted.` }
     },
     announce: (e) => {
-      broadcastToWindows('conductor:bulk-event', e)
+      bulkAsks.event(e)
       if (e.type === 'done') changedAll([e.workspaceId])
     }
   }))
 }
 
-/** Starts one delete request and says, when it is over, what happened (for the Conductor's tool). */
-export function startBulkDelete(workspaceId: string, filter: BulkFilter): Promise<string> {
-  return bulkFlow().start(workspaceId, filter)
+/**
+ * Starts one delete request and says, when it is over, what happened. `by: 'agent'` when the
+ * Conductor's tool asks (the person may be away: their phone gets a push), else the person did.
+ */
+export function startBulkDelete(
+  workspaceId: string,
+  filter: BulkFilter,
+  by?: 'agent'
+): Promise<string> {
+  return bulkFlow().start(workspaceId, filter, by)
 }
 
 export function registerConductorCleanupIpc(): void {
@@ -1225,9 +1307,8 @@ export function registerConductorCleanupIpc(): void {
     typeof requestId === 'string' ? startTriage(requestId) : false
   )
   ipcMain.handle('conductor:bulk-answer', (_e, requestId: unknown, ticked: unknown) => {
-    const done = bulkAsks.get(String(requestId))
-    done?.(Array.isArray(ticked) ? ticked.map(String) : null)
-    return !!done
+    const r = bulkAsks.answer(String(requestId), Array.isArray(ticked) ? ticked.map(String) : null)
+    return r === 'ok'
   })
   ipcMain.handle('conductor:bulk-undo', (_e, batchId: unknown) => bulkFlow().undo(String(batchId)))
   ipcMain.handle('conductor:folders', () => foldersView())

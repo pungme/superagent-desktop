@@ -161,3 +161,32 @@ describe('finish delivery sweep', () => {
     expect(sent).toHaveLength(1)
   })
 })
+
+describe('finish reminders while Codex cannot answer', () => {
+  it('posts the plain report once after a failed Main turn instead of sending another model request', async () => {
+    let failed = false
+    const { r, agent, sent, posted, advance } = rig({ mainFailed: () => failed })
+    r.add(agent)
+    await advance(FINISH_DEBOUNCE_MS)
+    expect(sent).toHaveLength(1)
+    failed = true
+    for (let i = 0; i < 5; i++) {
+      await advance(FINISH_VERIFY_MS)
+      r.sweep()
+    }
+    expect(sent).toHaveLength(1)
+    expect(posted).toHaveLength(1)
+  })
+  it('never sends a new finish into a known failed Main, but resumes after Main answers successfully', async () => {
+    let failed = true
+    const { r, agent, sent, posted, advance } = rig({ mainFailed: () => failed })
+    r.add(agent)
+    await advance(FINISH_DEBOUNCE_MS)
+    expect(sent).toHaveLength(0)
+    expect(posted).toHaveLength(1)
+    failed = false
+    r.add({ ...agent, reply: 'A new task is done.', at: agent.at + 1 })
+    await advance(FINISH_DEBOUNCE_MS)
+    expect(sent).toHaveLength(1)
+  })
+})

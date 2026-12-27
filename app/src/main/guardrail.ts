@@ -9,13 +9,16 @@
  *
  * Keyed by claude `session_id`, which every PreToolUse event in a turn shares:
  *  - reading untrusted web content taints the session's current turn,
- *  - a new user prompt (UserPromptSubmit) clears the taint,
+ *  - a new user prompt (UserPromptSubmit) clears the taint ("Until done" sending it on does not),
  *  - while tainted, a machine-acting tool (Bash/Write/Edit/…) is gated — the
  *    PreToolUse hook holds until a human approves, denies, or trusts the turn.
  *
  * Fail-open by construction: any tool this module can't classify is `allow`, so a
  * bug here can never block normal work — the worst case is "the gate didn't fire".
  */
+
+import { isUntilDoneMessage } from '../shared/keep-until-done'
+import { UPLOAD_TOOL, uploadPreview } from './upload-approval'
 
 // MCP tools whose result is untrusted web or email text. Reading one taints the turn.
 // (Screenshots can carry injected text too, but read_page is the primary text
@@ -48,7 +51,7 @@ export function classifyTool(toolName: string): ToolClass {
     return 'gate'
   // Sends a file from this Mac to whatever page is open: after reading a page,
   // that is exactly what a planted instruction would ask for.
-  if (toolName === 'mcp__cove-browser__browser_upload_file') return 'gate'
+  if (toolName === UPLOAD_TOOL) return 'gate'
   if (GATED_TOOL.test(toolName)) return 'gate'
   return 'allow'
 }
@@ -67,6 +70,16 @@ export function markTainted(sessionId: string): void {
 export function clearTurn(sessionId: string): void {
   taintedSessions.delete(sessionId)
   trustedForTurn.delete(sessionId)
+}
+
+/**
+ * A prompt went in. The person's starts a new turn; "Until done" sending the agent on does not: what it
+ * read from the web before that is as untrusted as it was, and nobody looked at it in between. A yes the
+ * person gave for the rest of the turn ends all the same.
+ */
+export function promptSubmitted(sessionId: string, prompt: unknown): void {
+  if (typeof prompt === 'string' && isUntilDoneMessage(prompt)) trustedForTurn.delete(sessionId)
+  else clearTurn(sessionId)
 }
 
 /** User approved everything for the rest of this turn. */
@@ -118,10 +131,8 @@ export function toolPreview(toolName: string, input: unknown): string {
       .join('\n')
       .slice(0, 1200)
   }
-  if (toolName === 'mcp__cove-browser__browser_upload_file') {
-    const files = Array.isArray(o.paths) ? o.paths.map(String) : []
-    return `Upload to the page in the browser:\n${files.join('\n') || '(files)'}`.slice(0, 600)
-  }
+  // The hooks and the permission prompt look at the page first (`uploadCard`) and say more.
+  if (toolName === UPLOAD_TOOL) return uploadPreview(o)
   if (toolName === 'mcp__cove-browser__mail_draft')
     return `Save unsent draft${o.from ? ` from ${s(o.from)}` : ''} to ${Array.isArray(o.to) ? o.to.join(', ') : '(recipients)'}: ${s(o.subject)}`.slice(
       0,

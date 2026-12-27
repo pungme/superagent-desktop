@@ -4,10 +4,12 @@ import {
   gateDecision,
   markTainted,
   clearTurn,
+  promptSubmitted,
   trustTurn,
   isTainted,
   toolPreview
 } from './guardrail'
+import { continueMessage, mainContinueMessage } from '../shared/keep-until-done'
 
 const S = 'sess-1'
 
@@ -31,6 +33,10 @@ describe('classifyTool', () => {
     markTainted(S)
     expect(gateDecision(S, upload)).toBe('ask')
     expect(toolPreview(upload, { paths: ['/Users/me/notes.txt'] })).toContain('/Users/me/notes.txt')
+    // Going to another site's frame is said on the card.
+    expect(
+      toolPreview(upload, { paths: ['/Users/me/notes.txt'], frame: 'up.example.com' })
+    ).toMatch(/a frame from up\.example\.com[\s\S]*notes\.txt/)
     // The rest of the new browser tools act on the page, not on the machine.
     for (const t of ['select_option', 'scroll', 'hover', 'drag', 'dialog', 'back', 'reload'])
       expect(classifyTool(`mcp__cove-browser__browser_${t}`)).toBe('allow')
@@ -95,4 +101,28 @@ it('treats mail metadata and bodies as untrusted and gates drafting after a read
     expect(classifyTool(`mcp__cove-browser__mail_${name}`)).toBe('taint')
   markTainted(S)
   expect(gateDecision(S, 'mcp__cove-browser__mail_draft')).toBe('ask')
+})
+
+describe('"Until done" sends the agent on after it read a page or a mail', () => {
+  it('a command still asks: only a prompt that is not its own message ends the taint', () => {
+    for (const text of [continueMessage('your last message says there is more to do'), mainContinueMessage('x', 2)]) {
+      promptSubmitted(S, 'look at that page')
+      markTainted(S)
+      promptSubmitted(S, text)
+      expect(gateDecision(S, 'Bash')).toBe('ask')
+      promptSubmitted(S, 'go ahead with it')
+      expect(gateDecision(S, 'Bash')).toBe('allow')
+    }
+  })
+  it('"allow the rest of this turn" does not reach into the turn the mode starts', () => {
+    markTainted(S)
+    trustTurn(S)
+    promptSubmitted(S, continueMessage('x'))
+    expect(gateDecision(S, 'Bash')).toBe('ask')
+  })
+  it('a prompt with no readable text is a new turn, as before', () => {
+    markTainted(S)
+    promptSubmitted(S, undefined)
+    expect(isTainted(S)).toBe(false)
+  })
 })

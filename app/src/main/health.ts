@@ -221,16 +221,21 @@ function swapUsedKB(): Promise<number> {
   })
 }
 
+let last: SystemSample | null = null
+
+/** The Mac's state at the last look (one every half minute). */
+export const pressureNow = (): Pressure => (last ? pressureVerdict(last) : 'ok')
+
 async function sample(): Promise<SystemSample> {
   const m = process.getSystemMemoryInfo()
-  return {
+  return (last = {
     at: Date.now(),
     totalKB: m.total,
     freeKB: m.free,
     swapUsedKB: await swapUsedKB(),
     load1: loadavg()[0],
     cpuCount: cpus().length
-  }
+  })
 }
 
 function ps(): Promise<Proc[]> {

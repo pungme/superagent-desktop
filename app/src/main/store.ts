@@ -1,5 +1,7 @@
 import { ensureChatSpaceColumn, VISIBLE_CHATS_WHERE, chatInSpace, elsewhere } from './chat-spaces'
+import { AUTO_FROM_KEY, AUTO_PICK_KEY, isAutoModel, readAutoPick } from '../shared/auto-model'
 import { deskGone } from './terminal-gone'
+import { ensureUserApps } from './user-apps-store'
 import {
   ensureArchiveColumn,
   setChatsArchived,
@@ -11,7 +13,8 @@ import {
   type ArchivedChat,
   type ArchivedProject
 } from './chat-archive'
-import { TailCache } from '../shared/tail-cache'
+import { markTitledByPerson } from '../shared/agent-title'
+import { EventTails } from '../shared/tail-cache'
 import { linkPath } from './platform-shell'
 import {
   initTranscripts,
@@ -25,6 +28,7 @@ import {
 import { foldStatusRows } from '../shared/agent-status'
 import { swapSessions, type AgentSessions } from '../shared/agent-sessions'
 import type { TranscriptPatch } from '../shared/transcript'
+import type { LogMark, SentMessage } from '../shared/lost-sends'
 import { isMainOwnedKey } from '../shared/kv-owned'
 import { NOW_MAX } from '../shared/chat-now'
 import { app, ipcMain } from 'electron'
@@ -40,6 +44,8 @@ import {
   realpathSync
 } from 'fs'
 import Database from 'better-sqlite3'
+import { endStoreReads, readStore } from './store-reader'
+import type { ReadArgs, ReadResult } from './store-reads'
 import { randomUUID } from 'crypto'
 import { toProvider, type AgentProvider } from '../shared/agent-provider'
 import { broadcastToWindows } from './util'
@@ -48,9 +54,6 @@ import { readThumbnail } from './companion/attachments'
 import { ensureFavoriteColumns } from './favorites'
 import { forgetAgentSession, sessionHomes, type SessionHomes } from './incognito'
 import { lastVisibleText, type QuietRow } from '../shared/quiet-turns'
-import { finishes, finishesByProject, tallyFinishes } from '../shared/finished-work'
-import { extraStats, weeklySummary, type StatRow } from '../shared/stats-extra'
-import { withTurnEndTokens, type TokenRow } from '../shared/token-sources'
 import { retryAsync, rideOutOtherPrograms } from './sqlite-retry'
 import { healthLog } from './health'
 import { inWorktree } from '../shared/worktree-path'
@@ -119,6 +122,7 @@ const COLORS = ['#8b8ff8', '#6ee7b7', '#fbbf24', '#f472b6', '#60a5fa', '#fb923c'
 export function initStore(): void {
   const dbPath = join(app.getPath('userData'), 'cove.db')
   // Tried again on start-up (registerStoreIpc): a connection left from a failed try goes first.
+  endStoreReads()
   if (db?.open)
     try {
       db.close()
@@ -444,6 +448,7 @@ export function initStore(): void {
   // it (cwd, pinned, pinnedAt — added later, so stored after) walked all of
   // it: listing 76 chats read 345 MB and took 74 ms, on the main thread, every
   // 700 ms from the menu bar alone. Moved once; `chats.data` stays, empty.
+  indexWords(db)
   db.exec('CREATE TABLE IF NOT EXISTS chat_data (id TEXT PRIMARY KEY, data TEXT NOT NULL)')
   // Legacy blobs are retained; the worker migrates each chat atomically on first load.
   initTranscripts(app.getPath('userData'))
@@ -463,7 +468,8 @@ export function initStore(): void {
     'CREATE TABLE IF NOT EXISTS spaces (id TEXT PRIMARY KEY, name TEXT NOT NULL, position INTEGER NOT NULL)'
   )
   const spaceCols = db.prepare('PRAGMA table_info(workspaces)').all() as { name: string }[]
-  if (!spaceCols.some((c) => c.name === 'spaceId')) db.exec('ALTER TABLE workspaces ADD COLUMN spaceId TEXT')
+  if (!spaceCols.some((c) => c.name === 'spaceId'))
+    db.exec('ALTER TABLE workspaces ADD COLUMN spaceId TEXT')
   if ((db.prepare('SELECT COUNT(*) AS n FROM spaces').get() as { n: number }).n === 0)
     db.prepare('INSERT INTO spaces (id, name, position) VALUES (?, ?, 0)').run(
       DEFAULT_SPACE_ID,
@@ -481,6 +487,8 @@ export function initStore(): void {
   )
   // Archived chats (chat-archive.ts): kept whole, out of the lists.
   ensureArchiveColumn(db)
+  // Apps made in Superagent (user-apps.ts).
+  ensureUserApps(db)
 
   // E2E test hook: seed a deterministic workspace so tests don't need the native dialog.
   if (process.env.COVE_E2E_PROJECT) {
@@ -579,7 +587,11 @@ export function createGroupFirst(name: string): string {
 }
 
 /** Drag a project into a group at a place (the sidebar's drop and app_group move). */
-export function moveWorkspaceToGroup(workspaceId: string, toGroupId: string, toIndex: number): void {
+export function moveWorkspaceToGroup(
+  workspaceId: string,
+  toGroupId: string,
+  toIndex: number
+): void {
   const siblings = db
     .prepare('SELECT id FROM workspaces WHERE groupId = ? AND id != ? ORDER BY position')
     .all(toGroupId, workspaceId) as { id: string }[]
@@ -587,14 +599,18 @@ export function moveWorkspaceToGroup(workspaceId: string, toGroupId: string, toI
   order.splice(Math.max(0, Math.min(toIndex, order.length)), 0, workspaceId)
   db.transaction(() => {
     db.prepare('UPDATE workspaces SET groupId = ? WHERE id = ?').run(toGroupId, workspaceId)
-    order.forEach((id, i) => db.prepare('UPDATE workspaces SET position = ? WHERE id = ?').run(i, id))
+    order.forEach((id, i) =>
+      db.prepare('UPDATE workspaces SET position = ? WHERE id = ?').run(i, id)
+    )
   })()
 }
 
 /** Drag a group to a place in the list. */
 export function moveGroupTo(groupId: string, toIndex: number): void {
   const order = (
-    db.prepare('SELECT id FROM groups WHERE id != ? ORDER BY position').all(groupId) as { id: string }[]
+    db.prepare('SELECT id FROM groups WHERE id != ? ORDER BY position').all(groupId) as {
+      id: string
+    }[]
   ).map((g) => g.id)
   order.splice(Math.max(0, Math.min(toIndex, order.length)), 0, groupId)
   db.transaction(() => {
@@ -659,7 +675,15 @@ export function createBrowserWorkspace(groupId: string, name: string, url?: stri
   mkdirSync(path, { recursive: true })
   db.prepare(
     "INSERT INTO workspaces (id, groupId, name, path, position, browserUrl, lastSessionId, kind, spaceId) VALUES (?, ?, ?, ?, ?, ?, NULL, 'browser', ?)"
-  ).run(id, groupId, name, path, nextPosition('workspaces', ['groupId', groupId]), url ?? null, activeSpaceId())
+  ).run(
+    id,
+    groupId,
+    name,
+    path,
+    nextPosition('workspaces', ['groupId', groupId]),
+    url ?? null,
+    activeSpaceId()
+  )
   return id
 }
 
@@ -730,8 +754,14 @@ export function setActiveSpace(id: string): boolean {
   return true
 }
 
-export function createSpace(name: string): string {
-  const id = randomUUID()
+/** `asked`: the id a window chose, so it can name the workspace before this has answered. */
+export function createSpace(name: string, asked?: unknown): string {
+  const id =
+    typeof asked === 'string' &&
+    /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(asked) &&
+    !listSpaces().some((s) => s.id === asked)
+      ? asked
+      : randomUUID()
   db.prepare('INSERT INTO spaces (id, name, position) VALUES (?, ?, ?)').run(
     id,
     name.trim() || 'New workspace',
@@ -760,7 +790,10 @@ export function deleteSpace(id: string): boolean {
 
 export function assignSpace(workspaceId: string, spaceId: string): boolean {
   if (!listSpaces().some((x) => x.id === spaceId)) return false
-  return db.prepare('UPDATE workspaces SET spaceId = ? WHERE id = ?').run(spaceId, workspaceId).changes > 0
+  return (
+    db.prepare('UPDATE workspaces SET spaceId = ? WHERE id = ?').run(spaceId, workspaceId).changes >
+    0
+  )
 }
 
 /** The workspaces (Spaces) and which one is on screen. */
@@ -796,8 +829,7 @@ export function announceBoard(workspaceId: string | undefined): void {
 function cardOwner(id: string): string | undefined {
   return (
     db.prepare('SELECT workspaceId FROM cards WHERE id = ?').get(id) as
-      | { workspaceId: string }
-      | undefined
+      { workspaceId: string } | undefined
   )?.workspaceId
 }
 
@@ -815,8 +847,7 @@ export function spaceOfWorkspace(workspaceId: string): string | undefined {
   // migration stamped it 'default', so revealing it switched a WePush favorite's click to Default.
   if (workspaceId === DESKTOP_WORKSPACE_ID) return undefined
   const r = db.prepare('SELECT spaceId FROM workspaces WHERE id = ?').get(workspaceId) as
-    | { spaceId: string | null }
-    | undefined
+    { spaceId: string | null } | undefined
   return r?.spaceId ?? undefined
 }
 
@@ -827,12 +858,16 @@ export function revealSpaceOf(workspaceId: string): boolean {
   return setActiveSpace(want)
 }
 
+/** Put the workspace an app was made in on screen. True when that changed it. */
+export function revealSpaceOfApp(spaceId: string | null): boolean {
+  return !!spaceId && spaceId !== activeSpaceId() && setActiveSpace(spaceId)
+}
+
 /** Is this project in the Space on screen? (notifications, the Conductor list, counts). */
 export function inActiveSpace(workspaceId: string): boolean {
   if (workspaceId === DESKTOP_WORKSPACE_ID) return true
   const row = db.prepare('SELECT spaceId FROM workspaces WHERE id = ?').get(workspaceId) as
-    | { spaceId: string | null }
-    | undefined
+    { spaceId: string | null } | undefined
   if (!row || !row.spaceId) return true
   return row.spaceId === activeSpaceId()
 }
@@ -851,7 +886,14 @@ export function addProjectWorkspace(name: string, path: string): string {
   const id = randomUUID()
   db.prepare(
     "INSERT INTO workspaces (id, groupId, name, path, position, browserUrl, lastSessionId, kind, spaceId) VALUES (?, ?, ?, ?, ?, NULL, NULL, 'app', ?)"
-  ).run(id, group.id, name, path, nextPosition('workspaces', ['groupId', group.id]), activeSpaceId())
+  ).run(
+    id,
+    group.id,
+    name,
+    path,
+    nextPosition('workspaces', ['groupId', group.id]),
+    activeSpaceId()
+  )
   return id
 }
 
@@ -873,34 +915,103 @@ export interface ChatEventRow {
 }
 
 /**
- * The tail reads below are asked for every agent every few seconds (asks, states, the nudge gate), and
- * with 65 agents they scanned each chat's log again each time: 1.6 s of every 3.3 s of main's CPU on the
- * person's Mac (profile 2026-12-16 09:42). A chat's tail only changes when an event is written, so a
- * read is kept until then (writes are all in this file: append, clear). Also dropped after a minute,
- * for a chat deleted through its row's cascade.
+ * The newest events of each chat, read once and kept current by appendChatEvent (shared/tail-cache.ts
+ * says why). Three families, each with its SQL and the same rule in words for a new event:
+ * `events` (all), `texts` (what was said, plus agent_status calls), `words` (assistant and user rows as
+ * they are). Old cleanup lines (shared/housekeeping-event.ts) are not what anybody said: left out of
+ * the first two.
  */
-const tails = new TailCache<ChatEventRow>()
-const touchTail = (chatId: string): void => tails.touch(chatId)
-const cachedTail = (key: string, chatId: string, read: () => ChatEventRow[]): ChatEventRow[] =>
-  tails.get(key, chatId, read)
+const isCleanup = (r: ChatEventRow): boolean =>
+  r.kind === 'assistant' && r.data.includes('"id":"cleanup-')
+const isWords = (r: ChatEventRow): boolean => r.kind === 'assistant' || r.kind === 'user'
+const tailRead =
+  (where: string) =>
+  (chatId: string, n: number): ChatEventRow[] =>
+    stmt(
+      `SELECT chatId, seq, ts, kind, data FROM chat_events WHERE chatId = ? AND ${where} ORDER BY seq DESC LIMIT ?`
+    ).all(chatId, n) as ChatEventRow[]
+/** What was said: the condition of the index `chat_events_words`, word for word (SQLite matches the text). */
+const WORDS = `kind IN ('assistant', 'user')`
+/** The same and the agent_status calls: the condition of `chat_events_said`. */
+const SAID = `(kind IN ('assistant', 'user') OR (kind = 'tool' AND instr(data, '"agentStatus"') > 0))`
+const NOT_CLEANUP = `NOT (kind = 'assistant' AND instr(data, '"id":"cleanup-') > 0)`
+const tails = new EventTails<ChatEventRow>(
+  {
+    events: {
+      read: tailRead(NOT_CLEANUP),
+      has: (r) => !isCleanup(r),
+      // A worker's agent_status call is read as its turn's last reply (shared/agent-status.ts).
+      shape: foldStatusRows
+    },
+    texts: {
+      read: tailRead(`${SAID} AND ${NOT_CLEANUP}`),
+      has: (r) =>
+        (isWords(r) || (r.kind === 'tool' && r.data.includes('"agentStatus"'))) && !isCleanup(r),
+      // Folded too: the ask card, the state and the nudge gate read the call first, the words as a fallback.
+      shape: foldStatusRows
+    },
+    words: { read: tailRead(WORDS), has: isWords }
+  },
+  (chatId) =>
+    (
+      stmt('SELECT COALESCE(MAX(seq), 0) AS s FROM chat_events WHERE chatId = ?').get(chatId) as {
+        s: number
+      }
+    ).s
+)
+
+/** Messages (the person's and the agent's) with a number above `after`, up to `upTo`. */
+export function countWords(chatId: string, after: number, upTo: number): number {
+  const r = stmt(
+    `SELECT COUNT(*) AS n FROM chat_events WHERE chatId = ? AND seq > ? AND seq <= ? AND ${WORDS}`
+  ).get(chatId, after, upTo) as { n: number }
+  return r.n
+}
+
+/**
+ * Two small indexes over what was said (11 MB beside a store of 830). Tool rows outnumber words ten to
+ * one, and without these a count or the first words of a chat read every row of its history: with the
+ * file not in the Mac's cache, one long chat held main for 0.9 to 3.2 s (2026-12-27). Built once, before
+ * the window is there: 1 s on a store of 740,000 events, 5 s when all of it comes from the disk.
+ * Only a speed-up, so a failure (a full disk, a damaged page: building reads the whole table) must never
+ * stop the app from opening: every answer is the same without them, and the next start tries again.
+ */
+function indexWords(d: Database.Database): void {
+  try {
+    const has = d
+      .prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name IN ('chat_events_said', 'chat_events_words')")
+      .get() as { n: number }
+    if (has.n === 2) return
+    const t = Date.now()
+    d.exec(`
+      CREATE INDEX IF NOT EXISTS chat_events_said ON chat_events(chatId, seq) WHERE ${SAID};
+      CREATE INDEX IF NOT EXISTS chat_events_words ON chat_events(chatId, seq, kind) WHERE ${WORDS};
+    `)
+    if (Date.now() - t > 500) healthLog(`store: indexed what was said in ${Date.now() - t}ms`)
+  } catch (e) {
+    healthLog(`store: no index of what was said, long chats read slower: ${(e as Error).message}`)
+  }
+}
 
 /** Append one event; returns its seq. Serialised per chat by the transaction. */
 export function appendChatEvent(chatId: string, kind: string, data: unknown): number {
-  const run = db.transaction((): number => {
-    const row = db
-      .prepare('SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM chat_events WHERE chatId = ?')
-      .get(chatId) as { seq: number }
-    db.prepare('INSERT INTO chat_events (chatId, seq, ts, kind, data) VALUES (?, ?, ?, ?, ?)').run(
+  const run = db.transaction((): ChatEventRow => {
+    const { seq } = stmt(
+      'SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM chat_events WHERE chatId = ?'
+    ).get(chatId) as { seq: number }
+    const row = { chatId, seq, ts: Date.now(), kind, data: JSON.stringify(data) }
+    stmt('INSERT INTO chat_events (chatId, seq, ts, kind, data) VALUES (?, ?, ?, ?, ?)').run(
       chatId,
-      row.seq,
-      Date.now(),
+      seq,
+      row.ts,
       kind,
-      JSON.stringify(data)
+      row.data
     )
-    touchTail(chatId)
-    return row.seq
+    return row
   })
-  return run()
+  const row = run()
+  tails.append(chatId, row)
+  return row.seq
 }
 
 export function listChatEvents(chatId: string, afterSeq: number, limit = 500): ChatEventRow[] {
@@ -913,16 +1024,7 @@ export function listChatEvents(chatId: string, afterSeq: number, limit = 500): C
 
 /** The last `n` events of a chat, oldest first: for a glance at where it is, never the whole log. */
 export function tailChatEvents(chatId: string, n: number): ChatEventRow[] {
-  return cachedTail(`e|${chatId}|${n}`, chatId, () => readTailEvents(chatId, n))
-}
-function readTailEvents(chatId: string, n: number): ChatEventRow[] {
-  const rows = db
-    .prepare(
-      'SELECT chatId, seq, ts, kind, data FROM chat_events WHERE chatId = ? ORDER BY seq DESC LIMIT ?'
-    )
-    .all(chatId, n) as ChatEventRow[]
-  // A worker's agent_status call is read as its turn's last reply (shared/agent-status.ts).
-  return foldStatusRows(rows.reverse())
+  return tails.get('events', chatId, n)
 }
 
 /**
@@ -931,17 +1033,12 @@ function readTailEvents(chatId: string, n: number): ChatEventRow[] {
  * busy agent's last sentence is not pushed out by its tool calls.
  */
 export function tailChatTexts(chatId: string, n: number): ChatEventRow[] {
-  return cachedTail(`t|${chatId}|${n}`, chatId, () => readTailTexts(chatId, n))
+  return tails.get('texts', chatId, n)
 }
-function readTailTexts(chatId: string, n: number): ChatEventRow[] {
-  const rows = db
-    .prepare(
-      "SELECT chatId, seq, ts, kind, data FROM chat_events WHERE chatId = ? AND (kind IN ('assistant', 'user') OR (kind = 'tool' AND instr(data, '\"agentStatus\"') > 0)) ORDER BY seq DESC LIMIT ?"
-    )
-    .all(chatId, n) as ChatEventRow[]
-  // A worker's agent_status call is folded into its turn's last reply (shared/agent-status.ts):
-  // the ask card, the state and the nudge gate read the call first, the words as a fallback.
-  return foldStatusRows(rows.reverse())
+
+/** The same rows for a caller that keeps its own answer (asks.ts): a closed agent's are not held on to. */
+export function glanceChatTexts(chatId: string, n: number): ChatEventRow[] {
+  return tails.glance('texts', chatId, n)
 }
 
 /** A chat's unsent text, or '' when its composer is empty. */
@@ -1057,6 +1154,39 @@ export function appendChatItems(chatId: string, items: unknown[]): Promise<void>
     })
 }
 
+/** What the person sent from this Mac, as the log kept it (shared/lost-sends.ts). */
+function sentLog(chatId: string): SentMessage[] {
+  const rows = db
+    .prepare("SELECT seq, ts, data FROM chat_events WHERE chatId=? AND kind='user' ORDER BY seq")
+    .all(chatId) as { seq: number; ts: number; data: string }[]
+  return rows.flatMap(({ seq, ts, data }) => {
+    const e = JSON.parse(data)
+    if (e.from !== 'desktop' || e.source || e.via) return []
+    return [
+      { seq, ts, id: e.id, text: e.text ?? '', imageCount: e.images?.length, replyTo: e.replyTo }
+    ]
+  })
+}
+
+/** The tool calls and replies the log has just before and after an event, nearest first. */
+function logAround(chatId: string, seq: number): { before: LogMark[]; after: LogMark[] } {
+  const marks = (rows: unknown[]): LogMark[] =>
+    (rows as { kind: string; data: string }[]).map(({ kind, data }) => {
+      const e = JSON.parse(data)
+      return kind === 'tool' ? { tool: e.id } : { said: e.text ?? '' }
+    })
+  const near = (cmp: '<' | '>', dir: 'DESC' | 'ASC'): LogMark[] =>
+    marks(
+      db
+        .prepare(
+          `SELECT kind, data FROM chat_events WHERE chatId=? AND seq ${cmp} ? AND kind IN ('tool','assistant')
+           ORDER BY seq ${dir} LIMIT 4`
+        )
+        .all(chatId, seq)
+    )
+  return { before: near('<', 'DESC'), after: near('>', 'ASC') }
+}
+
 export interface ChatRow {
   id: string
   workspaceId: string
@@ -1124,7 +1254,23 @@ export function getChatModel(chatId: string): string | null {
 }
 
 export function setChatModel(chatId: string, model: string | null): void {
+  const before = getChatModel(chatId)
   db.prepare('UPDATE chats SET model = ? WHERE id = ?').run(model || null, chatId)
+  // Auto keeps what the chat ran before (one already under way stays on it), and its pick goes with it.
+  if (isAutoModel(before) === isAutoModel(model)) return
+  kvDel(AUTO_PICK_KEY + chatId)
+  if (isAutoModel(model)) kvSet(AUTO_FROM_KEY + chatId, before ?? '')
+  else kvDel(AUTO_FROM_KEY + chatId)
+}
+
+/** A duplicate goes on as the original does: its model, and on Auto what Auto picked for it. */
+export function copyChatModel(from: string, to: string): void {
+  const model = getChatModel(from)
+  if (model) setChatModel(to, model)
+  for (const key of [AUTO_PICK_KEY, AUTO_FROM_KEY]) {
+    const v = kvGet(key + from)
+    if (v) kvSet(key + to, v)
+  }
 }
 
 export function setChatProvider(chatId: string, provider: AgentProvider): void {
@@ -1175,8 +1321,9 @@ export function swapAgentSession(chatId: string, to: AgentProvider): string | nu
   writeAgentSessions(chatId, next)
   // The model pick belongs to the agent: "opus" means nothing to Codex. The one
   // it had when it last ran this chat comes back; a newcomer starts on its own
-  // default. (A switch to the same agent changes nothing.)
-  if (from !== to) setChatModel(chatId, model)
+  // default. (A switch to the same agent changes nothing.) Written straight, not as a pick by hand:
+  // what Auto picked for Claude waits for the chat to come back (setChatModel would forget it).
+  if (from !== to) db.prepare('UPDATE chats SET model = ? WHERE id = ?').run(model, chatId)
   return back
 }
 
@@ -1248,7 +1395,7 @@ export function chatIdByCwd(cwd: string): string | null {
 }
 
 /** Give a chat its own copy of the project. Used when a branch is cut for it. */
-export function setChatCwd(chatId: string, cwd: string): void {
+export function setChatCwd(chatId: string, cwd: string | null): void {
   db.prepare('UPDATE chats SET cwd = ? WHERE id = ?').run(cwd, chatId)
 }
 
@@ -1258,89 +1405,16 @@ export function chatCwd(chatId: string): string | undefined {
   return chat.cwd ?? getWorkspacePath(chat.workspaceId)
 }
 
-/**
- * Every conversation in which a word was said, by the user or the agent, most
- * recently mentioned first. Unlike searchChats this is not cut off by how
- * often a few recent chats say it: finding "the one where we talked about X"
- * has to reach the old ones too.
- */
-export function chatsMentioning(word: string, limit = 300): string[] {
-  const q = word.trim()
-  if (!q) return []
-  const rows = db
-    .prepare(
-      `SELECT e.chatId, MAX(e.ts) AS ts FROM chat_events e
-       WHERE e.kind IN ('user', 'assistant') AND e.data LIKE ? ESCAPE '\\'
-       GROUP BY e.chatId ORDER BY ts DESC LIMIT ?`
-    )
-    .all(`%${q.replace(/[\\%_]/g, (m) => '\\' + m)}%`, limit) as { chatId: string }[]
-  return rows.map((r) => r.chatId)
-}
-
-/**
- * Messages that mention `query`, newest first — what the phone's search box
- * shows. Only what people and the agent said; tool noise stays out.
- */
-export function searchChats(
-  query: string,
-  limit = 30
-): {
-  chatId: string
-  workspaceId: string
-  title: string | null
-  ts: number
-  role: 'user' | 'assistant'
-  snippet: string
-}[] {
-  const q = query.trim()
-  if (!q) return []
-  const rows = db
-    .prepare(
-      `SELECT e.chatId, c.workspaceId, c.title, e.ts, e.kind, e.data
-       FROM chat_events e JOIN chats c ON c.id = e.chatId
-       WHERE e.kind IN ('user', 'assistant') AND e.data LIKE ? ESCAPE '\\'
-       ORDER BY e.ts DESC LIMIT ?`
-    )
-    .all(`%${q.replace(/[\\%_]/g, (m) => '\\' + m)}%`, limit * 3) as {
-    chatId: string
-    workspaceId: string
-    title: string | null
-    ts: number
-    kind: 'user' | 'assistant'
-    data: string
-  }[]
-  const out: ReturnType<typeof searchChats> = []
-  const seen = new Set<string>()
-  for (const r of rows) {
-    let text = ''
-    try {
-      text = String((JSON.parse(r.data) as { text?: string }).text ?? '')
-    } catch {
-      continue
-    }
-    const at = text.toLowerCase().indexOf(q.toLowerCase())
-    if (at < 0) continue
-    // One hit per chat per role keeps the list a list of conversations, not lines.
-    const key = r.chatId + ':' + r.kind
-    if (seen.has(key)) continue
-    seen.add(key)
-    const start = Math.max(0, at - 40)
-    const snippet =
-      (start > 0 ? '…' : '') +
-      text.slice(start, at + q.length + 80).replace(/\s+/g, ' ') +
-      (at + q.length + 80 < text.length ? '…' : '')
-    out.push({
-      chatId: r.chatId,
-      workspaceId: r.workspaceId,
-      title: r.title,
-      ts: r.ts,
-      role: r.kind,
-      snippet
-    })
-    if (out.length >= limit) break
-  }
-  return out
-}
+// The reads that go through every conversation run in a thread of their own (store-reads.ts).
+export const chatsMentioning = (
+  ...a: ReadArgs<'chatsMentioning'>
+): Promise<ReadResult<'chatsMentioning'>> => readStore(db, 'chatsMentioning', ...a)
+export const searchChats = (...a: ReadArgs<'searchChats'>): Promise<ReadResult<'searchChats'>> =>
+  readStore(db, 'searchChats', ...a)
+export const storageByProject = (): Promise<ReadResult<'storageByProject'>> =>
+  readStore(db, 'storageByProject')
+export const getDashboard = (...a: ReadArgs<'getDashboard'>): Promise<ReadResult<'getDashboard'>> =>
+  readStore(db, 'getDashboard', ...a)
 
 export function listAllChats(): ChatRow[] {
   return (
@@ -1384,18 +1458,16 @@ export function agentSaidInChat(chatId: string, text: string): boolean {
 
 /** The texts of the last few messages of a chat (newest first), for finding the pictures in them. */
 export function recentChatTexts(chatId: string, n: number): string[] {
-  const rows = db
-    .prepare(
-      "SELECT data FROM chat_events WHERE chatId = ? AND kind IN ('assistant', 'user') ORDER BY seq DESC LIMIT ?"
-    )
-    .all(chatId, n) as { data: string }[]
-  return rows.map((r) => {
-    try {
-      return String((JSON.parse(r.data) as { text?: string }).text ?? '')
-    } catch {
-      return ''
-    }
-  })
+  return tails
+    .get('words', chatId, n)
+    .reverse()
+    .map((r) => {
+      try {
+        return String((JSON.parse(r.data) as { text?: string }).text ?? '')
+      } catch {
+        return ''
+      }
+    })
 }
 
 /** The last thing said in a chat, from the companion log, for list rows. */
@@ -1405,7 +1477,8 @@ export function recentChatTexts(chatId: string, n: number): string[] {
  */
 export function firstUserText(chatId: string): string | null {
   const rows = db
-    .prepare("SELECT data FROM chat_events WHERE chatId = ? AND kind = 'user' ORDER BY seq LIMIT 4")
+    // Both conditions: the second is what lets SQLite use the index of what was said.
+    .prepare(`SELECT data FROM chat_events WHERE chatId = ? AND kind = 'user' AND ${WORDS} ORDER BY seq LIMIT 4`)
     .all(chatId) as { data: string }[]
   for (const row of rows) {
     try {
@@ -1423,11 +1496,7 @@ export function firstUserText(chatId: string): string | null {
 export function lastChatPreview(chatId: string): string | null {
   // The newest few, so a notice reads as its line and a quiet check-in is not the last words
   // (shared/quiet-turns.ts).
-  const rows = (
-    stmt(
-      "SELECT kind, ts, data FROM chat_events WHERE chatId = ? AND kind IN ('assistant', 'user') ORDER BY seq DESC LIMIT 24"
-    ).all(chatId) as { kind: string; ts: number; data: string }[]
-  ).reverse()
+  const rows = tails.get('words', chatId, 24)
   const view = rows.map((r): QuietRow => {
     try {
       const d = JSON.parse(r.data) as { text?: string; source?: string }
@@ -1475,12 +1544,12 @@ export function clearChat(chatId: string): void {
   const now = Date.now()
   db.transaction(() => {
     db.prepare('DELETE FROM chat_events WHERE chatId = ?').run(chatId)
-    touchTail(chatId)
     db.prepare('DELETE FROM chat_data WHERE id = ?').run(chatId)
     db.prepare(
       "UPDATE chats SET data = '[]', claudeSessionId = NULL, agentSessions = NULL, updatedAt = ? WHERE id = ?"
     ).run(now, chatId)
   })()
+  tails.forget(chatId)
   tellCleared([chatId])
 }
 
@@ -1496,7 +1565,6 @@ export function clearWorkspaceChats(workspaceId: string): string[] {
     db.prepare(
       'DELETE FROM chat_events WHERE chatId IN (SELECT id FROM chats WHERE workspaceId = ?)'
     ).run(workspaceId)
-    tails.touchAll()
     db.prepare(
       'DELETE FROM chat_data WHERE id IN (SELECT id FROM chats WHERE workspaceId = ?)'
     ).run(workspaceId)
@@ -1505,47 +1573,9 @@ export function clearWorkspaceChats(workspaceId: string): string[] {
     ).run(now, workspaceId)
   })()
   for (const id of ids) void transcriptRequest('clear', id).catch(console.error)
+  tails.forgetAll()
   tellCleared(ids)
   return ids
-}
-
-/**
- * Conversation storage by project, largest first — chat_events (the phone's
- * replay log) is usually the real bulk of it, not the data blob the window
- * reads, so both are summed. Attachments aren't split out here: they're keyed
- * by message id with no cheap path back to a project, and small next to a
- * long conversation's own event log.
- */
-export function storageByProject(): {
-  workspaceId: string
-  name: string
-  bytes: number
-  chatCount: number
-}[] {
-  const chatRows = db
-    .prepare(
-      `SELECT c.workspaceId AS workspaceId, w.name AS name, COUNT(*) AS chatCount,
-              COALESCE(SUM(LENGTH(d.data)), 0) AS bytes
-         FROM chats c JOIN workspaces w ON w.id = c.workspaceId
-         LEFT JOIN chat_data d ON d.id = c.id
-        GROUP BY c.workspaceId`
-    )
-    .all() as { workspaceId: string; name: string; chatCount: number; bytes: number }[]
-  const eventBytes = new Map(
-    (
-      db
-        .prepare(
-          `SELECT c.workspaceId AS workspaceId, COALESCE(SUM(LENGTH(e.data)), 0) AS bytes
-             FROM chat_events e JOIN chats c ON c.id = e.chatId
-            GROUP BY c.workspaceId`
-        )
-        .all() as { workspaceId: string; bytes: number }[]
-    ).map((r) => [r.workspaceId, r.bytes] as const)
-  )
-  return chatRows
-    .map((r) => ({ ...r, bytes: r.bytes + (eventBytes.get(r.workspaceId) ?? 0) }))
-    .filter((r) => r.bytes > 0)
-    .sort((a, b) => b.bytes - a.bytes)
 }
 
 export function moveChat(chatId: string, toIndex: number): void {
@@ -1604,8 +1634,7 @@ export function moveChatToWorkspace(chatId: string, toWorkspaceId: string): bool
  */
 export function spaceOfChat(chatId: string): string {
   const r = db.prepare('SELECT workspaceId, spaceId FROM chats WHERE id = ?').get(chatId) as
-    | { workspaceId: string; spaceId: string | null }
-    | undefined
+    { workspaceId: string; spaceId: string | null } | undefined
   if (!r) return activeSpaceId()
   if (r.workspaceId === DESKTOP_WORKSPACE_ID) return r.spaceId ?? activeSpaceId()
   return spaceOfWorkspace(r.workspaceId) ?? activeSpaceId()
@@ -1737,8 +1766,24 @@ export function getChatIdBySession(sessionId: string): string | undefined {
   return row?.id
 }
 
-/** A new, empty chat at the end of a project's list. Returns its id. */
-export function createChat(workspaceId: string, cwd?: string, incognito = false): string {
+/** The workspace (Space) a new chat was asked for in; the one on screen when none, or a deleted one, is named. */
+function spaceForNewChat(asked: unknown): string {
+  return typeof asked === 'string' && listSpaces().some((s) => s.id === asked)
+    ? asked
+    : activeSpaceId()
+}
+
+/**
+ * A new, empty chat at the end of a project's list. Returns its id. A loose chat belongs to `spaceId`,
+ * the workspace it was asked for in: name it whenever that may no longer be the one on screen (the
+ * phone shows its own, and a switch can come while something is awaited).
+ */
+export function createChat(
+  workspaceId: string,
+  cwd?: string,
+  incognito = false,
+  spaceId?: string
+): string {
   const id = randomUUID()
   const next =
     ((
@@ -1763,7 +1808,7 @@ export function createChat(workspaceId: string, cwd?: string, incognito = false)
     cwd ?? null,
     toProvider(kvGet('cove.provider')),
     incognito ? 1 : 0,
-    activeSpaceId()
+    spaceForNewChat(spaceId)
   )
   return id
 }
@@ -1934,419 +1979,6 @@ export function recordEvent(kind: string, workspaceId?: string | null, n = 0): v
     )
   } catch {
     // never let bookkeeping break the app
-  }
-}
-
-/**
- * Everything the dashboard shows. The events table only started filling in
- * v1.1, but chat transcripts carry per-message timestamps going back much
- * further — so turns are reconstructed from both sources. Where a day has
- * entries from both (recent sessions log each turn twice: once as an event,
- * once as a saved assistant message), the richer source wins for that day
- * rather than double-counting.
- */
-export function getDashboard(rangeDays = 14): unknown {
-  const range = Math.min(365, Math.max(7, Math.floor(rangeDays) || 14))
-  const dayMs = 86_400_000
-  const now = Date.now()
-  const tzOffMs = new Date().getTimezoneOffset() * 60_000
-  // The local calendar day a moment fell on, with the offset of THAT moment (a day before the clocks
-  // changed was an hour off with today's offset).
-  const dayOf = (ts: number): number =>
-    Math.floor((ts - new Date(ts).getTimezoneOffset() * 60_000) / dayMs)
-
-  type Entry = { ts: number; ws: string | null }
-  const evEntries: Entry[] = (
-    db.prepare("SELECT ts, workspaceId ws FROM events WHERE kind='turn'").all() as {
-      ts: number
-      ws: string | null
-    }[]
-  ).map((r) => ({ ts: r.ts, ws: r.ws }))
-
-  // Backfill from transcripts: every saved assistant message is one turn.
-  const msgEntries: Entry[] = []
-  let totalMessages = 0
-  const chatRows = db
-    .prepare('SELECT d.id, c.workspaceId, d.data FROM chat_data d JOIN chats c ON c.id = d.id')
-    .all() as {
-    id: string
-    workspaceId: string
-    data: string
-  }[]
-  /** Chats whose messages are in their saved transcript. */
-  const inTranscript = new Set<string>()
-  for (const row of chatRows) {
-    try {
-      const items = JSON.parse(row.data) as {
-        kind?: string
-        msg?: { role?: string; at?: number; system?: boolean }
-      }[]
-      if (!Array.isArray(items)) continue
-      for (const it of items) {
-        if (it?.kind !== 'msg' || !it.msg || it.msg.system) continue
-        totalMessages += 1
-        inTranscript.add(row.id)
-        if (it.msg.role === 'assistant' && typeof it.msg.at === 'number')
-          msgEntries.push({ ts: it.msg.at, ws: row.workspaceId })
-      }
-    } catch {
-      // one corrupt transcript shouldn't blank the dashboard
-    }
-  }
-  // Most chats have no saved transcript at all (on a real Mac: 50 of 178) —
-  // their conversation is only in chat_events, which the statistics never
-  // read, so they showed a fraction of the messages. A user or assistant event
-  // is a message, a turn_end is a turn. Only for chats the transcript did not
-  // already count, so nothing is counted twice.
-  const evRows = db
-    .prepare(
-      `SELECT e.chatId id, c.workspaceId ws, e.ts ts, e.kind kind
-         FROM chat_events e JOIN chats c ON c.id = e.chatId
-        WHERE e.kind IN ('user', 'assistant', 'turn_end')`
-    )
-    .all() as { id: string; ws: string; ts: number; kind: string }[]
-  /** Each chat's last turn end — when an agent finished (shared/finished-work.ts). */
-  const lastTurnEnd = new Map<string, number>()
-  for (const r of evRows) {
-    if (r.kind === 'turn_end' && r.ts > (lastTurnEnd.get(r.id) ?? 0)) lastTurnEnd.set(r.id, r.ts)
-    if (inTranscript.has(r.id)) continue
-    if (r.kind === 'turn_end') msgEntries.push({ ts: r.ts, ws: r.ws })
-    else totalMessages += 1
-  }
-
-  // Per-day, keep whichever source saw more turns that day.
-  const byDay = (list: Entry[]): Map<number, Entry[]> => {
-    const m = new Map<number, Entry[]>()
-    for (const e of list) {
-      const d = dayOf(e.ts)
-      const arr = m.get(d)
-      if (arr) arr.push(e)
-      else m.set(d, [e])
-    }
-    return m
-  }
-  const evByDay = byDay(evEntries)
-  const msgByDay = byDay(msgEntries)
-  const turns: Entry[] = []
-  for (const d of new Set([...evByDay.keys(), ...msgByDay.keys()])) {
-    const ev = evByDay.get(d) ?? []
-    const msg = msgByDay.get(d) ?? []
-    turns.push(...(msg.length >= ev.length ? msg : ev))
-  }
-
-  const today = dayOf(now)
-  const turnDay = new Map<Entry, number>()
-  for (const e of turns) turnDay.set(e, dayOf(e.ts))
-  const dOf = (e: Entry): number => turnDay.get(e) as number
-  const inDays = (e: Entry, from: number, to = today): boolean => dOf(e) >= from && dOf(e) <= to
-  const turnsToday = turns.filter((e) => dOf(e) === today).length
-  // Finished work: agents that reached Done or closed after finishing, plus board cards moved to
-  // Done that no counted agent covers (shared/finished-work.ts). It used to be `task-done` events
-  // only (board cards), which read 2 on a day 30 agents shipped.
-  const agentRows = db
-    .prepare(
-      `SELECT id, conductorState state, conductorStateBy stateBy, conductorStateAt stateAt,
-              conductorClosedAt closedAt, conductorReviewOf reviewOf, workspaceId ws
-         FROM chats WHERE conductorParentId IS NOT NULL`
-    )
-    .all() as {
-    id: string
-    state: string | null
-    stateBy: string | null
-    stateAt: number | null
-    closedAt: number | null
-    reviewOf: string | null
-    ws: string | null
-  }[]
-  const doneCards = db
-    .prepare("SELECT chatId, updatedAt, workspaceId ws FROM cards WHERE status = 'done'")
-    .all() as { chatId: string | null; updatedAt: number; ws: string | null }[]
-  const allFinishes = finishes(
-      agentRows.map((r) => ({
-        id: r.id,
-        state: r.state,
-        stateAt: r.stateBy === 'agent' ? null : r.stateAt,
-        closedAt: r.closedAt,
-        lastTurnAt: lastTurnEnd.get(r.id) ?? null,
-        reviewer: !!r.reviewOf,
-        ws: r.ws
-      })),
-      doneCards.map((c) => ({ chatId: c.chatId, doneAt: c.updatedAt, ws: c.ws })),
-      dayOf
-    )
-  const done = tallyFinishes(allFinishes, today, dayOf)
-  const dayLabel = (d: number): string =>
-    new Date((d + 1) * dayMs + tzOffMs - 1).toLocaleDateString(undefined, {
-      month: 'short',
-      day: 'numeric'
-    })
-  const tasksToday = done.today.total
-  const tasksTotal = done.all.total
-  const finished = {
-    today: done.today,
-    week: done.week,
-    best: done.best ? { date: dayLabel(done.best.day), total: done.best.total } : null
-  }
-
-  // Streaks over the merged turn days: current (ending today/yesterday) + longest ever.
-  const days = new Set(turns.map((e) => dOf(e)))
-  let streak = 0
-  let cursor = today
-  if (!days.has(cursor)) cursor -= 1
-  while (days.has(cursor)) {
-    streak += 1
-    cursor -= 1
-  }
-  let longestStreak = 0
-  const sortedDays = [...days].sort((a, b) => a - b)
-  let run = 0
-  for (let i = 0; i < sortedDays.length; i++) {
-    run = i > 0 && sortedDays[i] === sortedDays[i - 1] + 1 ? run + 1 : 1
-    if (run > longestStreak) longestStreak = run
-  }
-
-  // Token chart over the selected range — kind='tokens' events carry the
-  // per-turn context+output total in n. Short ranges label weekdays; longer
-  // ones label the first bar of each week with the date.
-  const tokRows = withTurnEndTokens(
-    (
-      db.prepare("SELECT ts, workspaceId ws, n FROM events WHERE kind='tokens'").all() as TokenRow[]
-    ).filter((r) => r.n > 0),
-    (
-      db
-        .prepare(
-          `SELECT e.ts ts, c.workspaceId ws, json_extract(e.data, '$.tokens') n
-             FROM chat_events e JOIN chats c ON c.id = e.chatId WHERE e.kind = 'turn_end'`
-        )
-        .all() as { ts: number; ws: string | null; n: number | null }[]
-    ).map((r) => ({ ts: r.ts, ws: r.ws, n: Number(r.n) || 0 }))
-  ).map((r) => ({ ...r, d: dayOf(r.ts) }))
-  const tokDays = new Map<number, number>()
-  for (const r of tokRows) tokDays.set(r.d, (tokDays.get(r.d) ?? 0) + r.n)
-  const tokIn = (from: number, to = today): number => {
-    let t = 0
-    for (const [d, n] of tokDays) if (d >= from && d <= to) t += n
-    return t
-  }
-  const turnsPerDay = new Map<number, number>()
-  for (const e of turns) turnsPerDay.set(dOf(e), (turnsPerDay.get(dOf(e)) ?? 0) + 1)
-  const spark: { day: string; date: string; turns: number; tokens: number }[] = []
-  for (let i = range - 1; i >= 0; i--) {
-    const d = today - i
-    const date = new Date((d + 1) * dayMs + tzOffMs - 1)
-    const label =
-      range <= 14
-        ? date.toLocaleDateString(undefined, { weekday: 'narrow' })
-        : date.getDay() === 1
-          ? date.toLocaleDateString(undefined, { day: 'numeric', month: 'numeric' })
-          : ''
-    spark.push({
-      day: label,
-      // The label is a single letter at 14 days and blank at 90 — the tooltip
-      // needs the actual day, not "S".
-      date: date.toLocaleDateString(undefined, {
-        weekday: 'short',
-        day: 'numeric',
-        month: 'short'
-      }),
-      turns: turnsPerDay.get(d) ?? 0,
-      tokens: tokDays.get(d) ?? 0
-    })
-  }
-
-  // Attention per project — 7 days and all-time.
-  const wsNames = new Map(
-    (db.prepare('SELECT id, name FROM workspaces').all() as { id: string; name: string }[]).map(
-      (w) => [w.id, w.name]
-    )
-  )
-  const finishedByProject = finishesByProject(allFinishes, today, 7, dayOf)
-    .map((f) => ({ id: f.ws, name: wsNames.get(f.ws) ?? '', n: f.total }))
-    .filter((f) => f.name)
-    .slice(0, 8)
-  // The Conductor cards: asks that needed the person, agent time, per finished agent, the week in a line.
-  const dNow = new Date()
-  const winFrom = new Date(dNow.getFullYear(), dNow.getMonth(), dNow.getDate() - 6).getTime()
-  const statRows = db
-    .prepare(
-      `SELECT e.chatId id, c.workspaceId ws, e.ts ts,
-              CASE e.kind
-                WHEN 'assistant' THEN 'ask'
-                WHEN 'user' THEN CASE WHEN json_extract(e.data, '$.text') LIKE '[Superagent]%'
-                                        OR json_extract(e.data, '$.text') LIKE '[Conductor]%'
-                                      THEN 'notice' ELSE 'person' END
-                ELSE e.kind END k,
-              CASE WHEN e.kind IN ('approval', 'approval_end') THEN json_extract(e.data, '$.id') END ref,
-              CASE WHEN e.kind = 'approval_end' THEN json_extract(e.data, '$.outcome') END outcome,
-              CASE WHEN e.kind = 'turn_end' THEN json_extract(e.data, '$.tokens') END tokens
-         FROM chat_events e JOIN chats c ON c.id = e.chatId
-        WHERE e.ts >= ?
-          AND (e.kind IN ('user', 'turn_end', 'approval', 'approval_end')
-               OR (e.kind = 'assistant' AND instr(e.data, '\`\`\`ask') > 0))
-        ORDER BY e.chatId, e.seq`
-    )
-    .all(winFrom - 14 * dayMs) as StatRow[]
-  const mainIds = new Set(
-    (
-      db
-        .prepare('SELECT conductorChatId id FROM workspaces WHERE conductorChatId IS NOT NULL')
-        .all() as { id: string }[]
-    ).map((r) => r.id)
-  )
-  const weekAgentFinishes = allFinishes.filter(
-    (f) => f.kind === 'agent' && dayOf(f.at) > today - 7 && dayOf(f.at) <= today
-  )
-  const extra = extraStats(statRows, winFrom, mainIds, weekAgentFinishes)
-  const named = <T extends { ws: string }>(l: T[]): (Omit<T, 'ws'> & { id: string; name: string })[] =>
-    l
-      .filter((x) => wsNames.has(x.ws))
-      .map(({ ws, ...rest }) => ({ ...rest, id: ws, name: wsNames.get(ws) as string }))
-  const finishedPerDay: { day: string; n: number }[] = []
-  for (let i = 6; i >= 0; i--) {
-    const d = today - i
-    finishedPerDay.push({
-      day: new Date((d + 1) * dayMs + tzOffMs - 1).toLocaleDateString(undefined, {
-        weekday: 'narrow'
-      }),
-      n: allFinishes.filter((f) => dayOf(f.at) === d).length
-    })
-  }
-  const prevWeekFinished = allFinishes.filter(
-    (f) => dayOf(f.at) >= today - 13 && dayOf(f.at) <= today - 7
-  ).length
-  const turnsByDay = new Map<number, number>()
-  for (const e of turns) if (inDays(e, today - 6)) turnsByDay.set(dOf(e), (turnsByDay.get(dOf(e)) ?? 0) + 1)
-  let busiestWeekDay: string | null = null
-  let busiestN = 0
-  for (const [d, n] of turnsByDay)
-    if (n > busiestN) {
-      busiestN = n
-      busiestWeekDay = new Date(d * dayMs + dayMs / 2).toLocaleDateString(undefined, {
-        weekday: 'long',
-        timeZone: 'UTC'
-      })
-    }
-  const conductor = {
-    needed: { ...extra.needed, byProject: named(extra.needed.byProject).slice(0, 5) },
-    agentTime: { ...extra.agentTime, byProject: named(extra.agentTime.byProject).slice(0, 5) },
-    perFinished: extra.perFinished,
-    finishedPerDay,
-    summary: weeklySummary({
-      finishedWeek: done.week.total,
-      finishedPrevWeek: prevWeekFinished,
-      topProject: finishedByProject[0] ? { name: finishedByProject[0].name, n: finishedByProject[0].n } : null,
-      asks: extra.needed.count,
-      within15: extra.needed.within15,
-      answered: extra.needed.answered,
-      busiestDay: busiestWeekDay
-    })
-  }
-  const tally = (list: Entry[]): { id: string; name: string; turns: number }[] => {
-    const m = new Map<string, number>()
-    for (const e of list) if (e.ws && wsNames.get(e.ws)) m.set(e.ws, (m.get(e.ws) ?? 0) + 1)
-    return [...m.entries()]
-      .map(([id, n]) => ({ id, name: wsNames.get(id) as string, turns: n }))
-      .sort((a, b) => b.turns - a.turns)
-  }
-  const attention = tally(turns.filter((e) => inDays(e, today - 6))).slice(0, 8)
-  const attentionAll = tally(turns).slice(0, 5)
-
-  // Busiest hours (turns by hour-of-day, last 30 days).
-  const hours = new Array<number>(24).fill(0)
-  for (const e of turns) {
-    if (inDays(e, today - 29)) hours[new Date(e.ts).getHours()] += 1
-  }
-
-  // Busiest single day ever.
-  let busiestDay: { date: string; turns: number } | null = null
-  for (const d of days) {
-    const n = turnsPerDay.get(d) ?? 0
-    if (!busiestDay || n > busiestDay.turns)
-      busiestDay = {
-        date: new Date((d + 1) * dayMs + tzOffMs - 1).toLocaleDateString(undefined, {
-          month: 'short',
-          day: 'numeric'
-        }),
-        turns: n
-      }
-  }
-
-  const tokensTotal = tokIn(-Infinity, Infinity)
-  const tokens = {
-    today: tokIn(today, today),
-    week: tokIn(today - 6),
-    month: tokIn(today - 29)
-  }
-
-  // Week-over-week momentum: this 7 days vs the 7 before.
-  // Whole calendar days like "Finished · N in 7 days": today and the six before, against the seven before.
-  const turnsWeek = turns.filter((e) => inDays(e, today - 6)).length
-  const turnsPrevWeek = turns.filter((e) => inDays(e, today - 13, today - 7)).length
-  const trends = {
-    turnsWeek,
-    turnsPrevWeek,
-    tokensWeek: tokens.week,
-    tokensPrevWeek: tokIn(today - 13, today - 7)
-  }
-
-  // Weekly rhythm: average turns per weekday over the last 8 weeks (Mon-first).
-  const weekday = new Array<number>(7).fill(0)
-  for (const e of turns) {
-    if (inDays(e, today - 55)) weekday[(new Date(e.ts).getDay() + 6) % 7] += 1
-  }
-  const weekdayAvg = weekday.map((n) => Math.round((n / 8) * 10) / 10)
-
-  // Where the tokens went: per project, last 30 days.
-  const tokByWs = new Map<string, number>()
-  for (const r of tokRows)
-    if (r.ws && r.d >= today - 29 && wsNames.has(r.ws))
-      tokByWs.set(r.ws, (tokByWs.get(r.ws) ?? 0) + r.n)
-  const tokensByProject = [...tokByWs.entries()]
-    .map(([id, tokens]) => ({ id, name: wsNames.get(id) as string, tokens }))
-    .filter((r) => r.tokens > 0)
-    .sort((a, b) => b.tokens - a.tokens)
-    .slice(0, 6)
-  const chatCount = (db.prepare('SELECT COUNT(*) n FROM chats').get() as { n: number }).n
-  const projectCount = (db.prepare('SELECT COUNT(*) n FROM workspaces').get() as { n: number }).n
-
-  // Average turns per active day over the last 30.
-  const recentDays = sortedDays.filter((d) => d > today - 30)
-  const recentTurns = turns.filter((e) => inDays(e, today - 29)).length
-  const avgTurns30 = recentDays.length ? Math.round((recentTurns / recentDays.length) * 10) / 10 : 0
-
-  // reduce, not Math.min(...spread) — a years-deep transcript history can
-  // exceed the engine's argument limit and throw.
-  const firstTs = turns.length ? turns.reduce((m, e) => (e.ts < m ? e.ts : m), Infinity) : null
-
-  return {
-    turnsToday,
-    tasksToday,
-    finished,
-    finishedByProject,
-    conductor,
-    streak,
-    longestStreak,
-    spark,
-    attention,
-    attentionAll,
-    hours,
-    busiestDay,
-    avgTurns30,
-    activeDays30: recentDays.length,
-    firstTs,
-    tokens,
-    trends,
-    weekdayAvg,
-    tokensByProject,
-    avgMsgsPerChat: chatCount ? Math.round(totalMessages / chatCount) : 0,
-    totals: {
-      turns: turns.length,
-      tasks: tasksTotal,
-      chats: chatCount,
-      projects: projectCount,
-      messages: totalMessages,
-      tokens: tokensTotal
-    }
   }
 }
 
@@ -2770,7 +2402,8 @@ export async function registerStoreIpc(): Promise<void> {
     },
     {
       budgetMs: 8000,
-      onRetry: (err, n) => healthLog(`store open try ${n} failed (${(err as Error)?.message ?? err}); trying again`)
+      onRetry: (err, n) =>
+        healthLog(`store open try ${n} failed (${(err as Error)?.message ?? err}); trying again`)
     }
   )
 
@@ -2796,8 +2429,8 @@ export async function registerStoreIpc(): Promise<void> {
         .filter((w) => !shown.has(w.id))
     }
   })
-  ipcMain.handle('spaces:create', (_e, name: string, andSwitch?: boolean) => {
-    const id = createSpace(String(name ?? ''))
+  ipcMain.handle('spaces:create', (_e, name: string, andSwitch?: boolean, asked?: string) => {
+    const id = createSpace(String(name ?? ''), asked)
     if (andSwitch) setActiveSpace(id)
     return { ...spacesChanged(), id }
   })
@@ -3069,8 +2702,8 @@ function registerStoreIpcTail(): void {
   // exposed to the app's own sidebar. Unlike the phone, Computer's own
   // conversations are included — there's no separate "open Computer" step in
   // the way here, so hiding them would just be a hole in the results.
-  ipcMain.handle('chat:search', (_e, query: string, limit?: number) =>
-    searchChats(query, 3 * (limit ?? 30))
+  ipcMain.handle('chat:search', async (_e, query: string, limit?: number) =>
+    (await searchChats(query, 3 * (limit ?? 30)))
       .filter((r) => chatInSpace(db, r.chatId, activeSpaceId(), DESKTOP_WORKSPACE_ID))
       .slice(0, limit ?? 30)
   )
@@ -3115,8 +2748,8 @@ function registerStoreIpcTail(): void {
   })
   ipcMain.handle('events:dashboard', (_e, rangeDays?: number) => getDashboard(rangeDays))
 
-  ipcMain.handle('chat:create', (_e, workspaceId: string, cwd?: string, incognito?: boolean) => {
-    if (incognito === true) return createChat(String(workspaceId), cwd, true)
+  ipcMain.handle('chat:create', (_e, workspaceId: string, cwd?: string, incognito?: boolean, spaceId?: string) => {
+    if (incognito === true) return createChat(String(workspaceId), cwd, true, spaceId)
     const id = randomUUID()
     const next =
       ((
@@ -3126,7 +2759,7 @@ function registerStoreIpcTail(): void {
       )?.p ?? -1) + 1
     db.prepare(
       'INSERT INTO chats (id, workspaceId, title, claudeSessionId, position, updatedAt, data, cwd, spaceId) VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, ?)'
-    ).run(id, workspaceId, next, Date.now(), '[]', cwd ?? null, activeSpaceId())
+    ).run(id, workspaceId, next, Date.now(), '[]', cwd ?? null, spaceForNewChat(spaceId))
     return id
   })
   /**
@@ -3188,7 +2821,8 @@ function registerStoreIpcTail(): void {
         if (now !== (patch.onlyIfTitle ?? null)) return false
       }
       // A rename from the window (not its automatic naming) is the person's: never renamed for them.
-      if ('title' in patch && !('onlyIfTitle' in patch) && patch.title) kvSet(`agentTitle.by:${id}`, 'person')
+      if ('title' in patch && !('onlyIfTitle' in patch) && patch.title)
+        markTitledByPerson(kvSet, id)
       // Moving to another agent: the one left keeps its session for later, and
       // one that ran this chat before gets its own back instead of nothing.
       if ('provider' in patch && patch.provider && getChat(id)) {
@@ -3215,9 +2849,19 @@ function registerStoreIpcTail(): void {
     setChatModel(chatId, model)
   })
   ipcMain.handle('chat:get-model', (_e, chatId: string) => getChatModel(chatId))
+  ipcMain.handle('chat:get-auto-pick', (_e, chatId: string) =>
+    readAutoPick(kvGet(AUTO_PICK_KEY + chatId))
+  )
   ipcMain.handle('chat:load', async (_e, chatId: string) => (await loadTranscript(chatId)).json)
   ipcMain.handle('chat:load-snapshot', (_e, chatId: string) => loadTranscript(chatId))
-  ipcMain.handle('chat:load-from', (_e, chatId: string, from: number) => loadTranscriptTail(chatId, from))
+  ipcMain.handle('chat:load-from', (_e, chatId: string, from: number) =>
+    loadTranscriptTail(chatId, from)
+  )
+  ipcMain.on('chat:append-early', (_e, chatId: string, items: unknown[]) => {
+    if (chatId && Array.isArray(items)) void appendChatItems(chatId, items).catch(() => undefined)
+  })
+  ipcMain.handle('chat:sent-log', (_e, chatId: string) => sentLog(chatId))
+  ipcMain.handle('chat:log-around', (_e, chatId: string, seq: number) => logAround(chatId, seq))
   ipcMain.handle('chat:load-tail', (_e, chatId: string) => readTranscriptTail(chatId))
   ipcMain.handle('chat:save-patch', async (_e, chatId: string, patch: TranscriptPatch) => {
     const ack = await saveTranscriptPatch(chatId, patch)

@@ -110,6 +110,13 @@ describe('which interrupted agents resume after a restart', () => {
     ).toBe('resumed it after it stalled')
   })
 
+  it('names what the person was told is taken up next, and stays the same quiet notice', () => {
+    const t = restartMessage(false, ['stop the\ndeploy', 'delete #12'])
+    expect(t).toMatch(/NOT done[\s\S]*\n- "stop the deploy"\n- "delete #12"$/)
+    expect(describeNotice(t).label).toBe('Superagent restarted: resumed it where it stopped')
+    expect(restartMessage(false, [])).toBe(restartMessage(false))
+  })
+
   it('a card being resumed says Working', () => {
     expect(
       agentStatus({

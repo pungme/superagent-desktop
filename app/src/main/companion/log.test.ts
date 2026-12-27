@@ -287,6 +287,20 @@ describe('a turn that starts by itself (#133, 2026-11-30)', () => {
 })
 
 describe('clipForPhone', () => {
+  it('an older cut call reaches the phone in plain words; other failures as they are', async () => {
+    const { clipForPhone } = await import('./log')
+    const ev = (summary: string): Parameters<typeof clipForPhone>[0] => ({
+      chatId: 'c',
+      seq: 1,
+      ts: 1,
+      data: { kind: 'tool_result', toolId: 't', ok: false, summary }
+    })
+    const raw = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing"
+    expect(clipForPhone(ev(raw)).data).toMatchObject({ summary: 'It was stopped before it ran.' })
+    const other = ev('Exit code 1')
+    expect(clipForPhone(other)).toBe(other)
+  })
+
   it('keeps the first part of a huge message and says what it left out', async () => {
     const { clipForPhone } = await import('./log')
     const big = 'x'.repeat(100_000)
@@ -307,6 +321,21 @@ describe('clipForPhone', () => {
       data: { kind: 'assistant', id: 'a', text: 'hi' } as never
     }
     expect(clipForPhone(small)).toBe(small)
+  })
+  it('sends an old cleanup line as a housekeeping event the phone skips, keeping its number', async () => {
+    const { clipForPhone } = await import('./log')
+    const out = clipForPhone({
+      chatId: 'main',
+      seq: 28833,
+      ts: 1,
+      data: {
+        kind: 'assistant',
+        id: 'cleanup-1797923045856-ie8s3l',
+        text: 'Freed the folder of 1 finished agent. Its chat stays; a new message gives it a fresh folder from main.'
+      } as never
+    })
+    expect(out.seq).toBe(28833)
+    expect(out.data).toEqual({ kind: 'housekeeping' })
   })
   it('keeps nothing of an incognito chat and tells nobody', () => {
     mem.incognito.add('secret')

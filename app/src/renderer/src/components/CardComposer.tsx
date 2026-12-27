@@ -1,3 +1,4 @@
+import { refocus } from '../lib/composer-autofocus'
 import { FieldMic } from './FieldMic'
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { composerKey, type CardImage } from '../lib/card-composer'
@@ -98,7 +99,7 @@ export const CardComposer = memo(function CardComposer({
     history.record(t)
     setDraft('')
     setPics([])
-    ref.current?.focus()
+    refocus(ref.current)
   }
 
   const stop = (e: React.SyntheticEvent): void => e.stopPropagation()
@@ -152,9 +153,6 @@ export const CardComposer = memo(function CardComposer({
           placeholder={`Message ${label}…`}
           aria-label={`Message ${label}`}
           data-testid="card-composer-input"
-          data-keytip="Earlier messages"
-          data-keytip-keys="↑|↓"
-          data-keytip-hint="Walk through what you sent before (⌃P / ⌃N from an empty box) · Esc brings your draft back"
           onChange={(e) => {
             history.edited()
             setDraft(e.target.value)

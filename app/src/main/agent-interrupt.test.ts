@@ -1,0 +1,1092 @@
+/**
+ * An interrupt Superagent makes itself (2026-12-22, "why i got this a lot now?"): a send that reached the
+ * dying run made it look like a lost provider, which started a second process on the same conversation.
+ * Counts processes and deliveries through agent.ts and the real recovery proxy.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { interjectionNote } from '../shared/interjection'
+import { answersPerson, progressUpdates } from '../shared/progress-update'
+import type { AgentBackend, SessionHost } from './agent-backend'
+
+interface Proc {
+  host: SessionHost
+  alive: boolean
+  got: string[]
+  end: () => void
+}
+const state = vi.hoisted(() => ({
+  handlers: new Map<string, (...args: unknown[]) => unknown>(),
+  procs: [] as Proc[],
+  log: [] as string[],
+  details: [] as string[],
+  moves: true as boolean | Error,
+  asked: [] as string[],
+  ends: true as boolean,
+  ended: 0,
+  notices: [] as string[],
+  chats: new Set(['c1']),
+  main: false,
+  side: null as string | null,
+  read: false,
+  uuids: [] as (string | undefined)[],
+  took: [] as string[],
+  sideAsked: [] as string[],
+  lean: [] as string[],
+  leanSays: null as string | null,
+  onTake: null as ((p: Proc) => void) | null
+}))
+vi.mock('electron', () => ({
+  ipcMain: {
+    handle: (ch: string, fn: (...args: unknown[]) => unknown) => state.handlers.set(ch, fn),
+    on: (ch: string, fn: (...args: unknown[]) => unknown) => state.handlers.set(ch, fn)
+  },
+  app: { getPath: () => '/tmp' }
+}))
+vi.mock('./util', () => ({
+  broadcastToWindows: (ch: string, p: { text?: string }) =>
+    ch === 'chat:notice' && state.notices.push(p.text ?? '')
+}))
+vi.mock('./attachment-log', () => ({ noteAttachments: () => undefined }))
+vi.mock('./agent-log', () => ({
+  agentLog: (k: string, _id: string, detail = '') => {
+    state.log.push(k)
+    state.details.push(`${k} ${detail}`)
+  }
+}))
+vi.mock('./stuck-step-watch', () => ({
+  forgetStuckSamples: () => undefined,
+  stepStuck: () => null,
+  stopStep: () => false
+}))
+vi.mock('./mcp', () => ({ writeWorkspaceMcpConfig: () => undefined }))
+vi.mock('./computer-tools', () => ({ setShellGapProbe: () => undefined }))
+vi.mock('./conductor-store', () => ({ conductorOfMain: () => (state.main ? {} : null) }))
+vi.mock('./store', () => ({
+  clearChatSession: () => undefined,
+  getDb: () => ({}),
+  getChat: (id: string) => (state.chats.has(id) ? { id } : undefined),
+  getChatModel: () => null,
+  swapAgentSession: () => null,
+  takeCatchUp: () => null,
+  takeResumeNext: () => null,
+  loadChatItems: () => [],
+  getChatProvider: () => 'claude',
+  setChatProvider: () => undefined,
+  setChatSession: () => undefined,
+  isChatArchived: () => false,
+  archiveChats: () => undefined,
+  isProjectArchived: () => false,
+  archiveProject: () => undefined,
+  kvGet: () => null,
+  kvSet: () => undefined
+}))
+vi.mock('./accounts', () => ({
+  accountEnv: () => ({}),
+  accountForChat: (provider: string) => ({ id: `${provider}:login`, name: `${provider} login` }),
+  authFailureFrom: () => null,
+  accessRefusalFrom: () => null,
+  authFailureFromEvent: () => null,
+  LimitGate: class {
+    hold(): void {}
+    limitSaid(): void {}
+    said(): void {}
+    fellBack(): void {}
+    result(): null {
+      return null
+    }
+  },
+  limitFromEvent: () => null,
+  isLimitReply: () => false,
+  CURRENT_MODEL: 'current',
+  markAuth: () => undefined,
+  markModelLimited: () => Date.now(),
+  agyPoolLimitedUntil: () => null,
+  recordUsage: () => undefined,
+  reportLimit: () => ({}),
+  listAccounts: () => [],
+  credentialsWorkAgain: async () => false,
+  moveAfterAuthFailure: () => null,
+  onAuthRestored: () => undefined
+}))
+vi.mock('./usage', () => ({ usageFromClaudeEvent: () => null }))
+vi.mock('./connectors', () => ({ connectorsAskedFor: () => [], knownConnectors: () => [] }))
+const start = vi.hoisted(() => (_opts: unknown, _ctx: unknown, host: SessionHost) => {
+  const proc: Proc = { host, alive: true, got: [], end: () => undefined }
+  state.procs.push(proc)
+  const backend: AgentBackend = {
+    get writable() {
+      return proc.alive
+    },
+    send: (text, _images, _paths, uuid) => {
+      if (!proc.alive) return false
+      proc.got.push(text)
+      state.uuids.push(uuid)
+      return true
+    },
+    // Unread until its step returns; then it cannot be taken back.
+    takeBack: async (uuid) => {
+      const at = state.uuids.indexOf(uuid)
+      if (state.read || at < 0) return false
+      state.took.push(proc.got[at])
+      state.onTake?.(proc)
+      return true
+    },
+    sideQuestion: async (q) => {
+      state.sideAsked.push(q)
+      return state.side
+    },
+    interrupt: () => undefined,
+    backgroundStep: async (toolUseId) => {
+      state.asked.push(toolUseId)
+      if (state.moves instanceof Error) throw state.moves
+      return state.moves
+    },
+    // As the CLI does: the answer and the cut turn's failed result come in one breath.
+    endStep: async () => {
+      await new Promise((r) => setTimeout(r, 200))
+      if (!state.ends) return false
+      state.ended++
+      host.event({ type: 'result', subtype: 'error_during_execution', is_error: true })
+      return true
+    },
+    // Ends 900 ms after it is asked to, as a claude inside a tool call does.
+    hardInterrupt: () =>
+      new Promise((resolve) =>
+        setTimeout(() => {
+          proc.alive = false
+          host.exit(0)
+          setTimeout(() => resolve(true), 60)
+        }, 900)
+      ),
+    kill: () => {
+      proc.alive = false
+    }
+  }
+  host.ready(backend)
+})
+vi.mock('./claude/session', () => ({ startClaudeSession: start, suggestTitleWithClaude: async () => null, askLeanClaude: async (q: string) => (state.lean.push(q), state.leanSays) }))
+vi.mock('./apple/session', () => ({ startAppleSession: (o: unknown, host: SessionHost) => start(o, null, host) }))
+vi.mock('./codex/session', () => ({ startCodexSession: start, suggestTitleWithCodex: async () => null }))
+vi.mock('./antigravity/session', () => ({
+  startAntigravitySession: start,
+  suggestTitleWithAntigravity: async () => null
+}))
+vi.mock('./antigravity/exec', () => ({
+  agyDefaultModel: () => undefined,
+  agyModelLabel: (id: string) => id,
+  cachedAgyModelIds: () => [],
+  noteAgyDefaultModel: () => undefined
+}))
+
+const {
+  registerAgentIpc,
+  startAgent,
+  stopAgent,
+  sendToAgent,
+  hardInterruptAgent,
+  takeBackSends,
+  endStep,
+  setApprovalOpenProbe,
+  findSessionByChat,
+  killAllAgents,
+  setResendWithoutWindow,
+  setQuickContext,
+  agentBus
+} = await import('./agent')
+const { noteActing } = await import('./acting-calls')
+
+const sent: [string, unknown][] = []
+const window_ = {
+  isDestroyed: () => false,
+  send: (ch: string, x: unknown) => sent.push([ch, x]),
+  on: () => undefined,
+  once: () => undefined
+} as never
+const alive = (): Proc[] => state.procs.filter((p) => p.alive)
+const count = (text: string): number =>
+  state.procs.slice(1).reduce((n, p) => n + p.got.join('\n').split(text).length - 1, 0)
+
+describe.each(['claude', 'codex', 'antigravity'] as const)('%s: an interrupt of ours', (provider) => {
+  const said: string[] = []
+  const onUser = ({ text }: { text: string }): number => said.push(text)
+  const opts = { chatId: 'c1', provider }
+  beforeEach(() => {
+    vi.useFakeTimers()
+    killAllAgents()
+    state.procs.length = 0
+    state.log.length = 0
+    state.details.length = 0
+    state.asked.length = 0
+    state.ends = true
+    state.ended = 0
+    setApprovalOpenProbe(() => false)
+    state.moves = true
+    state.notices.length = 0
+    state.chats.add('c1')
+    sent.length = 0
+    said.length = 0
+    agentBus.on('user', onUser)
+    if (!state.handlers.has('agent:start')) registerAgentIpc()
+    setResendWithoutWindow(async (chatId, text, images, source, silent) => {
+      const id = findSessionByChat(chatId)?.id ?? startAgent(null, { chatId, provider })
+      return sendToAgent(id, text, images, { from: 'ios', source, silent })
+    })
+  })
+  afterEach(async () => {
+    killAllAgents()
+    await vi.advanceTimersByTimeAsync(60_000)
+    agentBus.off('user', onUser)
+    vi.useRealTimers()
+  })
+
+  async function working(owner: never | null): Promise<string> {
+    const id = startAgent(owner, opts)
+    sendToAgent(id, 'Long work')
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(state.procs[0].got).toEqual(['Long work'])
+    return id
+  }
+
+  it('two messages and a notice sent during it reach the new run once each; one process', async () => {
+    const id = await working(window_)
+    const cut = hardInterruptAgent(id, { window: true })
+    await vi.advanceTimersByTimeAsync(300)
+    expect(sendToAgent(id, 'QUICK-ONE')).toBe(true)
+    // the window's own retry of the turn that was cut
+    sendToAgent(id, 'continue', [], { from: 'desktop', silent: true })
+    await vi.advanceTimersByTimeAsync(300)
+    expect(sendToAgent(id, 'NOTICE-TWO', [], { from: 'ios', source: 'superagent' })).toBe(true)
+    await vi.advanceTimersByTimeAsync(320) // the process has gone, the interrupt is not over yet
+    expect(sendToAgent(id, 'QUICK-THREE')).toBe(true)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(await cut).toBe(true)
+    startAgent(window_, opts)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(alive()).toHaveLength(1)
+    expect(state.procs).toHaveLength(2)
+    for (const m of ['QUICK-ONE', 'NOTICE-TWO', 'QUICK-THREE']) expect([m, count(m)]).toEqual([m, 1])
+    expect(count('continue')).toBe(0)
+    expect(said).toEqual(['Long work', 'QUICK-ONE', 'NOTICE-TWO', 'QUICK-THREE'])
+  })
+
+  it('a chat no window has open: the message starts the next run itself', async () => {
+    const id = await working(null)
+    const cut = hardInterruptAgent(id)
+    await vi.advanceTimersByTimeAsync(300)
+    sendToAgent(id, 'FROM-PHONE', [], { from: 'ios' })
+    sendToAgent(id, 'FROM-PHONE-2', [], { from: 'ios' })
+    await vi.advanceTimersByTimeAsync(60_000)
+    await cut
+    expect(alive()).toHaveLength(1)
+    expect(state.procs).toHaveLength(2)
+    expect([count('FROM-PHONE-2'), count('FROM-PHONE')]).toEqual([1, 2])
+  })
+
+  it('a message from the phone in the middle of the work asks for its answer first; a notice does not', async () => {
+    const id = await working(null)
+    sendToAgent(id, 'whatis omit?', [], { from: 'ios' })
+    sendToAgent(id, 'NOTICE', [], { from: 'ios', source: 'superagent' })
+    sendToAgent(id, 'Yes, do it', [], { from: 'ios', standalone: true })
+    const [, asked, notice, pick] = state.procs[0].got
+    expect(asked).toBe(interjectionNote(provider) + 'whatis omit?')
+    expect([notice, pick]).toEqual(['NOTICE', 'Yes, do it'])
+    expect(said).toContain('whatis omit?')
+  })
+
+  it('only an update that answers the person is marked as words, for the window and the log alike', async () => {
+    const id = await working(window_)
+    const log: Record<string, unknown>[] = []
+    const onEvent = ({ event }: { event: Record<string, unknown> }): number => log.push(event)
+    agentBus.on('event', onEvent)
+    const { host } = state.procs[0]
+    const update = (m: string): void =>
+      host.event({ type: 'assistant', narration_block_indexes: [0], message: { id: m, content: [{ type: 'thinking', thinking: m }] } })
+    const step = (): void => host.event({ type: 'user', message: { content: [{ type: 'tool_result' }] } })
+    host.event({ type: 'assistant', message: { id: 'm0', content: [{ type: 'text', text: 'On it.' }] } })
+    update('chatter 1')
+    sendToAgent(id, 'NOTICE', [], { from: 'ios', source: 'superagent' })
+    sendToAgent(id, 'From the Conductor', [], { from: 'ios', via: 'conductor' })
+    step()
+    update('chatter 2')
+    sendToAgent(id, 'whatis omit?', [], { from: 'ios' })
+    step()
+    update('the answer')
+    step()
+    update('chatter 3')
+    agentBus.off('event', onEvent)
+    const words = (events: Record<string, unknown>[]): string[] => events.filter(answersPerson).flatMap(progressUpdates)
+    expect(words(log)).toEqual(['the answer'])
+    expect(words(sent.filter(([ch]) => ch.startsWith('agent:event:')).map(([, e]) => e as Record<string, unknown>))).toEqual(['the answer'])
+  })
+
+  it('stopped from the phone: the window showing the chat is told, and starts nothing', async () => {
+    const id = await working(window_)
+    void hardInterruptAgent(id)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(sent.filter(([ch]) => ch === `agent:exit:${id}`)).toHaveLength(1)
+    expect(state.handlers.get('agent:died')!({}, id)).toMatchObject({ reason: 'stopped' })
+    expect(alive()).toHaveLength(0)
+  })
+
+  it('an interrupt alone starts nothing', async () => {
+    const id = await working(null)
+    void hardInterruptAgent(id)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(alive()).toHaveLength(0)
+    expect(state.procs).toHaveLength(1)
+  })
+
+  it('failed results of the old run, with a new message sent, show no error in the window', async () => {
+    const id = await working(window_)
+    const cut = hardInterruptAgent(id, { window: true })
+    const failed = { type: 'result', subtype: 'error_during_execution', is_error: true, result: 'aborted' }
+    state.procs[0].host.event(failed)
+    sendToAgent(id, 'NEW-MESSAGE')
+    state.procs[0].host.event(failed)
+    await vi.advanceTimersByTimeAsync(1000)
+    await cut
+    startAgent(window_, opts)
+    state.procs[0].host.event(failed)
+    await vi.advanceTimersByTimeAsync(60_000)
+    const seen = sent.filter(([ch]) => ch.startsWith('agent:event:')).map(([, e]) => e as Record<string, unknown>)
+    expect(seen.filter((e) => e.is_error || e.subtype !== 'success')).toEqual([])
+    expect(count('NEW-MESSAGE')).toBe(1)
+    expect(alive()).toHaveLength(1)
+  })
+
+  it('a message still being folded survives when the person takes over, not when they only stop', async () => {
+    for (const takeOver of [true, false]) {
+      state.procs.length = 0
+      const id = startAgent(window_, opts)
+      sendToAgent(id, 'JUST-TYPED')
+      const cut = hardInterruptAgent(id, { window: true, takingOver: takeOver })
+      await vi.advanceTimersByTimeAsync(1000)
+      await cut
+      startAgent(window_, opts)
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect([takeOver, count('JUST-TYPED')]).toEqual([takeOver, takeOver ? 1 : 0])
+      expect(alive()).toHaveLength(1)
+    }
+  })
+
+  it('a window opening the chat mid-interrupt gets a new run, not the dying one', async () => {
+    const id = await working(null)
+    const cut = hardInterruptAgent(id)
+    const next = state.handlers.get('agent:start')!({ sender: window_ }, opts)
+    expect(next).not.toBe(id)
+    await vi.advanceTimersByTimeAsync(60_000)
+    await cut
+    expect(alive()).toHaveLength(1)
+    expect(findSessionByChat('c1')?.id).toBe(next)
+  })
+
+  const inBackground = (n: number): void =>
+    state.procs[0].host.event({ type: 'system', subtype: 'background_tasks_changed', tasks: Array.from({ length: n }, (_, i) => ({ task_id: `b${i}` })) })
+
+  it('background work alive: only the step ends, and the same run reads all that waited as one message', async () => {
+    const id = await working(window_)
+    inBackground(1)
+    sendToAgent(id, 'FIRST')
+    const cut = endStep(id, { why: '30s-rule', step: 'mail search' })
+    await vi.advanceTimersByTimeAsync(100)
+    sendToAgent(id, 'SENT-MEANWHILE')
+    expect(await endStep(id, { why: 'cmd-enter' })).toBe('busy')
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(await cut).toBe('ended')
+    expect(state.procs).toHaveLength(1)
+    expect(alive()).toHaveLength(1)
+    const after = state.procs[0].got.slice(1).filter((t) => t !== 'FIRST' && !/^\[[^\]]*\]\s*FIRST$/.test(t))
+    expect(after).toHaveLength(1)
+    expect(after[0].match(/mail search|FIRST|SENT-MEANWHILE/g)).toEqual(['mail search', 'FIRST', 'SENT-MEANWHILE'])
+    expect(said).toEqual(['Long work', 'FIRST', 'SENT-MEANWHILE'])
+    const seen = sent.filter(([ch]) => ch.startsWith('agent:event:')).map(([, e]) => e as Record<string, unknown>)
+    expect(seen.filter((e) => e.is_error)).toEqual([])
+  })
+
+  it('background work alive and a CLI that cannot end only the step: nothing is ended, all is delivered once', async () => {
+    state.ends = false
+    const id = await working(window_)
+    const cut = endStep(id, { why: 'answer-button', background: 1 })
+    await vi.advanceTimersByTimeAsync(100)
+    sendToAgent(id, 'SENT-MEANWHILE')
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(await cut).toBe('waits')
+    expect(alive()).toHaveLength(1)
+    expect(state.procs).toHaveLength(1)
+    expect(state.procs[0].got.join().split('SENT-MEANWHILE')).toHaveLength(2)
+  })
+
+  it('no background work: the run may be cut; an open approval: the 30 s rule keeps off, a press does not', async () => {
+    const id = await working(window_)
+    expect(await endStep(id, { why: '30s-rule' })).toBe('end-run')
+    expect(await endStep('gone', { why: 'answer-button', background: 1 })).toBe('end-run')
+    inBackground(1)
+    inBackground(0)
+    setApprovalOpenProbe((chat) => chat === 'c1')
+    expect(await endStep(id, { why: '30s-rule' })).toBe('approval')
+    expect(await endStep(id, { why: 'answer-button' })).toBe('end-run')
+    setApprovalOpenProbe((_chat, tool) => tool === 'ask_for_key')
+    expect(await endStep(id, { why: '30s-rule', tool: 'Bash' })).toBe('end-run')
+    expect(await endStep(id, { why: '30s-rule', tool: 'ask_for_key' })).toBe('approval')
+    expect(state.ended).toBe(0)
+  })
+
+  const DEPLOY = { type: 'tool_use', id: 'tu-deploy', name: 'Bash', input: { command: 'npm run deploy' } }
+  const SEND = { type: 'tool_use', id: 'tu-send', name: 'mcp__cove-browser__conductor_send_to_session', input: { ticket: 149, text: 'Keep only iOS going' } }
+  const calls = (...content: unknown[]): void => state.procs[0].host.event({ type: 'assistant', message: { id: 'm1', content } })
+
+  // 2026-12-24: the window named the newest call, an order still waiting its turn; it cannot move, so the deploy was cut.
+  it('a deploy with an order behind it: the deploy is what moves, whatever call the window names', async () => {
+    const id = await working(window_)
+    calls(DEPLOY, SEND)
+    const move = state.handlers.get('agent:background-step')! as (...a: unknown[]) => Promise<boolean>
+    expect(await move({}, id, 'tu-send', '30s-rule')).toBe(true)
+    expect(state.asked).toEqual(['tu-deploy'])
+  })
+
+  it('an order to an agent under way is never cut for a message, until it has clearly hung', async () => {
+    const id = await working(window_)
+    calls(SEND)
+    for (const why of ['30s-rule', 'answer-button'] as const) expect(await endStep(id, { why, background: 1 })).toBe('acting')
+    expect(state.ended).toBe(0)
+    await vi.advanceTimersByTimeAsync(91_000)
+    expect(await endStep(id, { why: '30s-rule' })).toBe('end-run')
+  })
+
+  it('an order that waits for the yes of the person is no order under way: a press may end it', async () => {
+    const id = await working(window_)
+    calls(SEND)
+    setApprovalOpenProbe(() => true)
+    expect(await endStep(id, { why: 'answer-button' })).toBe('end-run')
+  })
+
+  // Review 1 of 9abbf91d: Codex and Antigravity send no call id, and "no record" was told as "never ran, do it again".
+  it.each(['conductor_send_to_session', 'conductor_merge_session'])('%s with no call id is never told as "never ran"', async (tool) => {
+    const id = await working(null)
+    const noId = [{}, { _meta: {} }]
+    await noteActing('c1', tool, noId, async () => ({ content: [{ text: 'Done with #149.' }] }))
+    calls({ ...SEND, name: `mcp__cove-browser__${tool}` })
+    const cut = hardInterruptAgent(id, { takingOver: true, why: '30s-rule', step: tool })
+    sendToAgent(id, 'QUESTION')
+    await vi.advanceTimersByTimeAsync(20_000)
+    await cut
+    const got = state.procs.slice(1).flatMap((p) => p.got).join('\n')
+    expect(got).toMatch(new RegExp(`not known: ${tool} #149[^\\n]*Look first whether it arrived`))
+    expect(got).not.toMatch(/never ran|do it again/)
+  })
+
+  it('cut all the same, the Conductor is told once which order never ran and which one arrived', async () => {
+    const id = await working(null)
+    await noteActing('c1', 'conductor_send_to_session', [{}, { _meta: { 'claudecode/toolUseId': 'tu-went' } }], async () => ({ content: [{ text: 'Sent to #150.' }] }))
+    calls({ ...SEND, id: 'tu-went', input: { ticket: 150, text: 'Go' } }, DEPLOY, SEND)
+    const cut = hardInterruptAgent(id, { takingOver: true, why: '30s-rule', step: 'npm run deploy' })
+    sendToAgent(id, 'QUESTION')
+    await vi.advanceTimersByTimeAsync(20_000)
+    await cut
+    const got = state.procs.slice(1).flatMap((p) => p.got).join('\n')
+    expect(got).toMatch(/perhaps never started: npm run deploy/)
+    expect(got).toMatch(/DID go through, do not repeat it: conductor_send_to_session #150/)
+    expect(got).toMatch(/never ran[^\n]*#149 "Keep only iOS going"[^\n]*once/)
+    expect(got.split('#149')).toHaveLength(2)
+    expect(count('QUESTION')).toBe(1)
+  })
+
+  it('Stop while the step is being ended wins: the process ends and nothing is delivered', async () => {
+    const id = await working(window_)
+    inBackground(1)
+    sendToAgent(id, 'QUESTION')
+    const cut = endStep(id, { why: 'answer-button' })
+    await vi.advanceTimersByTimeAsync(100)
+    const stop = hardInterruptAgent(id, { window: true, why: 'stop' })
+    await vi.advanceTimersByTimeAsync(5000)
+    expect([await cut, await stop]).toEqual(['busy', true])
+    startAgent(window_, opts)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(state.procs[0].alive).toBe(false)
+    expect(count('QUESTION')).toBe(0)
+  })
+
+  it('a plain Stop while a "stop, and do this instead" is still ending is heard, once ("Until done" goes off)', async () => {
+    const id = await working(window_)
+    const heard: unknown[] = []
+    const on = (p: unknown): void => void heard.push(p)
+    agentBus.on('stopped-idle', on)
+    const cut = hardInterruptAgent(id, { window: true, takingOver: true })
+    expect(heard).toEqual([])
+    const stops = [hardInterruptAgent(id, { window: true }), hardInterruptAgent(id, { window: true })]
+    await vi.advanceTimersByTimeAsync(5000)
+    await Promise.all([cut, ...stops])
+    agentBus.off('stopped-idle', on)
+    expect(heard).toEqual([{ chatId: 'c1' }])
+  })
+
+  it('stop and restart leave one process', async () => {
+    const id = await working(window_)
+    stopAgent(id, 'account changed')
+    expect(sendToAgent(id, 'late')).toBe(false)
+    startAgent(window_, opts)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(alive()).toHaveLength(1)
+    expect(state.procs).toHaveLength(2)
+  })
+
+  it('a second interrupt with a delivery still due does not spin', async () => {
+    const id = await working(null)
+    const cut = hardInterruptAgent(id, { window: true, takingOver: true })
+    sendToAgent(id, 'WAITS', [], { from: 'ios' })
+    let tries = 0
+    setResendWithoutWindow(async (chatId, text, images, source, silent) => {
+      tries++
+      const at = findSessionByChat(chatId)?.id ?? startAgent(null, { chatId, provider })
+      return sendToAgent(at, text, images, { from: 'ios', source, silent })
+    })
+    await vi.advanceTimersByTimeAsync(960)
+    await cut
+    const next = startAgent(window_, opts) // its delivery is due in 300 ms
+    void hardInterruptAgent(next, { window: true, takingOver: true })
+    sendToAgent(next, 'WAITS-TOO', [], { from: 'ios' })
+    await vi.advanceTimersByTimeAsync(700)
+    expect(tries).toBe(0)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(alive()).toHaveLength(1)
+    expect([count('WAITS-TOO'), count('WAITS')]).toEqual([1, 2])
+  })
+
+  it('a refused run keeps the message, says so once, and the next run gets it', async () => {
+    const id = await working(null)
+    let refuse = true
+    setResendWithoutWindow(async (chatId, text, images, source, silent) =>
+      refuse
+        ? false
+        : sendToAgent(startAgent(null, { chatId, provider }), text, images, { from: 'ios', source, silent })
+    )
+    void hardInterruptAgent(id)
+    sendToAgent(id, 'KEEP-ME', [], { from: 'ios' })
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(alive()).toHaveLength(0)
+    expect(state.notices).toHaveLength(1)
+    // Kept in memory only: the line must say so.
+    expect(state.notices[0]).toMatch(/quit/)
+    refuse = false
+    startAgent(null, opts)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(count('KEEP-ME')).toBe(1)
+    expect(state.notices).toHaveLength(1)
+  })
+
+  it('a chat deleted meanwhile gets nothing and says nothing', async () => {
+    const id = await working(null)
+    setResendWithoutWindow(async () => false)
+    void hardInterruptAgent(id)
+    sendToAgent(id, 'GONE', [], { from: 'ios' })
+    state.chats.delete('c1')
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(state.notices).toEqual([])
+    startAgent(null, opts)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(count('GONE')).toBe(0)
+  })
+
+  it('a Stop from the phone during a takeover takes the waiting messages back', async () => {
+    const id = await working(window_)
+    sendToAgent(id, 'EARLIER')
+    const cut = state.handlers.get('agent:hard-interrupt')!({}, id, true)
+    sendToAgent(id, 'WAITS')
+    sendToAgent(id, 'NOTICE', [], { from: 'ios', source: 'superagent' })
+    void hardInterruptAgent(id) // the phone's
+    sendToAgent(id, 'AFTER-STOP')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(await cut).toEqual({ stopped: true, took: false })
+    startAgent(window_, opts)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(['EARLIER', 'WAITS', 'NOTICE', 'AFTER-STOP'].map(count)).toEqual([0, 0, 1, 1])
+  })
+
+  it('a Stop between two runs takes them back too', async () => {
+    const id = await working(window_)
+    const cut = hardInterruptAgent(id, { window: true, takingOver: true })
+    sendToAgent(id, 'WAITS')
+    await vi.advanceTimersByTimeAsync(1000)
+    await cut
+    expect(takeBackSends('c1')).toBe(true)
+    expect(takeBackSends('c1')).toBe(false)
+    startAgent(window_, opts)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(count('WAITS')).toBe(0)
+  })
+
+  it('what was sent before the takeover and never answered goes along with it, in one message', async () => {
+    const id = await working(window_)
+    const host = state.procs[0].host
+    host.event({ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use' }] } })
+    sendToAgent(id, 'EARLIER')
+    const cut = hardInterruptAgent(id, { window: true, takingOver: true })
+    await vi.advanceTimersByTimeAsync(1000)
+    await cut
+    const next = startAgent(window_, opts)
+    sendToAgent(next, 'TAKEOVER')
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(state.procs[1].got).toHaveLength(1)
+    expect([count('EARLIER'), count('TAKEOVER'), count('Long work')]).toEqual([1, 1, 0])
+    expect(state.procs[1].got[0]).toContain('not answered yet')
+    expect(said).toEqual(['Long work', 'EARLIER', 'TAKEOVER'])
+  })
+
+  it('an answered one does not go again, and a plain Stop sends nothing', async () => {
+    for (const takingOver of [true, false]) {
+      state.procs.length = 0
+      const id = await working(window_)
+      const { host } = state.procs[0]
+      host.event({ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use' }] } })
+      sendToAgent(id, 'EARLIER')
+      if (takingOver) {
+        host.event({ type: 'user', message: { content: [{ type: 'tool_result' }] } })
+        host.event({ type: 'assistant', message: { id: 'm2', content: [{ type: 'text', text: 'Yes.' }] } })
+      }
+      const cut = hardInterruptAgent(id, { window: true, takingOver })
+      await vi.advanceTimersByTimeAsync(1000)
+      await cut
+      startAgent(window_, opts)
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(state.procs[1].got).toEqual([])
+    }
+  })
+
+  it('the next run reads everything in the order it was sent, the correction last', async () => {
+    const id = await working(window_)
+    const cutBy = state.handlers.get('agent:hard-interrupt')!
+    state.procs[0].host.event({ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use' }] } })
+    sendToAgent(id, 'ONE')
+    sendToAgent(id, 'TWO', [], { from: 'ios' })
+    const cut = cutBy({}, id, true, { text: 'THREE', images: [] })
+    sendToAgent(id, 'FOUR')
+    void cutBy({}, id, true, { text: 'THREE', images: [] })
+    void cutBy({}, id, true, { text: 'LAST', images: [] })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(await cut).toEqual({ stopped: false, took: true })
+    const next = startAgent(window_, opts)
+    sendToAgent(next, 'AFTER') // typed while it restarted: the window sends it the moment it is up
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(state.procs[1].got).toHaveLength(1)
+    const got = state.procs[1].got[0]
+    expect(got.match(/ONE|TWO|THREE|FOUR|LAST|AFTER/g)).toEqual(['ONE', 'TWO', 'THREE', 'FOUR', 'THREE', 'LAST', 'AFTER'])
+    // Only what the cut run had been given is marked, and nothing tells the agent to do it anyway.
+    expect(got.match(/not answered yet/g)).toHaveLength(2)
+    expect(got.slice(got.indexOf('THREE'))).not.toContain('not answered yet')
+    expect(got).toContain('may replace it')
+    expect(said).toEqual(['Long work', 'ONE', 'TWO', 'THREE', 'FOUR', 'THREE', 'LAST', 'AFTER'])
+  })
+
+  it('cut again before it answered: still in order', async () => {
+    const id = await working(window_)
+    const cutBy = state.handlers.get('agent:hard-interrupt')!
+    state.procs[0].host.event({ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use' }] } })
+    sendToAgent(id, 'ONE')
+    void cutBy({}, id, true, { text: 'TWO', images: [] })
+    await vi.advanceTimersByTimeAsync(1000)
+    const next = startAgent(window_, opts)
+    await vi.advanceTimersByTimeAsync(5000)
+    void cutBy({}, next, true, { text: 'LAST', images: [] })
+    await vi.advanceTimersByTimeAsync(1000)
+    startAgent(window_, opts)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(state.procs[2].got).toHaveLength(1)
+    expect(state.procs[2].got[0].match(/ONE|TWO|LAST/g)).toEqual(['ONE', 'TWO', 'LAST'])
+    expect(state.procs[2].got[0].match(/not answered yet/g)).toHaveLength(2)
+  })
+
+  it('a chat no window has open gets them in order too', async () => {
+    const id = await working(null)
+    void hardInterruptAgent(id)
+    for (const t of ['ONE', 'TWO', 'LAST']) sendToAgent(id, t, [], { from: 'ios' })
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(state.procs[1].got.join('\n').match(/ONE|TWO|LAST/g)).toEqual(['ONE', 'TWO', 'LAST'])
+  })
+
+  it('the window closes while it is interrupted: older message, notice and correction are one message', async () => {
+    const id = await working(window_)
+    state.procs[0].host.event({ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use' }] } })
+    const pic = (data: string): { mediaType: string; data: string } => ({ mediaType: 'image/png', data })
+    sendToAgent(id, 'PUBLISH IT', [pic('AAAA')])
+    sendToAgent(id, 'NEWS', [], { from: 'ios', source: 'superagent' })
+    void state.handlers.get('agent:hard-interrupt')!({}, id, true, { text: 'DO NOT PUBLISH', images: [pic('BBBB')] })
+    const sends: { text: string; images: number }[] = []
+    setResendWithoutWindow(async (chatId, text, images, source, silent) => {
+      sends.push({ text, images: images.length })
+      if (sends.length === 1) return false // refused once: nothing is lost or split
+      return sendToAgent(startAgent(null, { chatId, provider }), text, images, { from: 'ios', source, silent })
+    })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(sends).toHaveLength(2)
+    for (const s of sends) {
+      expect(s.text.match(/DO NOT PUBLISH|PUBLISH IT|NEWS/g)).toEqual(['PUBLISH IT', 'NEWS', 'DO NOT PUBLISH'])
+      expect(s.images).toBe(2)
+    }
+    expect(state.procs[1].got).toHaveLength(1)
+  })
+
+  it('with the window there, a notice between them does not split them either', async () => {
+    const id = await working(window_)
+    state.procs[0].host.event({ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use' }] } })
+    sendToAgent(id, 'PUBLISH IT')
+    sendToAgent(id, 'NEWS', [], { from: 'ios', source: 'superagent' })
+    void state.handlers.get('agent:hard-interrupt')!({}, id, true, { text: 'DO NOT PUBLISH', images: [] })
+    await vi.advanceTimersByTimeAsync(1000)
+    startAgent(window_, opts)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(state.procs[1].got).toHaveLength(1)
+    expect(state.procs[1].got[0].match(/DO NOT PUBLISH|PUBLISH IT|NEWS/g)).toEqual(['PUBLISH IT', 'NEWS', 'DO NOT PUBLISH'])
+  })
+
+  it('a bare /compact still goes in by itself', async () => {
+    const id = await working(null)
+    void hardInterruptAgent(id)
+    for (const t of ['ONE', '/compact', 'TWO']) sendToAgent(id, t, [], { from: 'ios' })
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(state.procs[1].got).toContain('/compact')
+    expect(state.procs[1].got.join('\n').match(/ONE|\/compact|TWO/g)).toEqual(['ONE', '/compact', 'TWO'])
+  })
+
+  it('a nudge to go on is not sent again after a redirect; other notices are', async () => {
+    const NUDGE = '[Conductor] Yes, continue with the next step.'
+    const FACT = '[Conductor] What you waited for happened: the build is out.'
+    const id = await working(window_)
+    state.procs[0].host.event({ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use' }] } })
+    for (const t of [NUDGE, FACT]) sendToAgent(id, t, [], { from: 'ios', source: 'superagent' })
+    void state.handlers.get('agent:hard-interrupt')!({}, id, true, { text: 'INSTEAD', images: [] })
+    sendToAgent(id, NUDGE, [], { from: 'ios', source: 'superagent' })
+    await vi.advanceTimersByTimeAsync(1000)
+    startAgent(window_, opts)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect([count('Yes, continue'), count('waited for happened'), count('INSTEAD')]).toEqual([0, 1, 1])
+  })
+
+  it('a message the main process cannot take is handed back to the window', async () => {
+    const how = await state.handlers.get('agent:hard-interrupt')!({}, 'gone-long-ago', true, { text: 'X', images: [] })
+    expect(how).toEqual({ stopped: false, took: false })
+  })
+
+  it('a step moved to the background ends nothing, and the log says why', async () => {
+    const id = await working(window_)
+    const move = state.handlers.get('agent:background-step')!
+    sendToAgent(id, 'fixed?')
+    expect(await move({}, id, 'tu1', '30s-rule')).toBe(true)
+    expect([state.asked, alive().length, state.log.includes('interrupt')]).toEqual([['tu1'], 1, false])
+    expect(state.procs[0].got).toEqual(['Long work', 'fixed?'])
+    expect(state.details).toContain('background-step chat=c1 why=30s-rule moved=true')
+    state.moves = new Error('gone')
+    expect(await move({}, id, 'tu1', 'cmd-enter')).toBe(false)
+    void hardInterruptAgent(id)
+    expect(await move({}, id, 'tu1', '30s-rule')).toBe(false)
+  })
+
+  it('a step that had to be cut is named ahead of the message, once', async () => {
+    const id = await working(window_)
+    state.procs[0].host.event({ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use' }] } })
+    sendToAgent(id, 'fixed?')
+    void state.handlers.get('agent:hard-interrupt')!({}, id, true, undefined, { why: '30s-rule', step: 'npm run build' })
+    await vi.advanceTimersByTimeAsync(1000)
+    startAgent(window_, opts)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(state.procs[1].got).toHaveLength(1) // one message, so one answer
+    const all = state.procs[1].got[0]
+    expect(all.match(/npm run build|fixed\?/g)).toEqual(['npm run build', 'fixed?'])
+    expect(all).toMatch(/start that step again/)
+    expect(said).toEqual(['Long work', 'fixed?']) // the note is for the agent only
+    expect(state.details).toContain('interrupt chat=c1 why=30s-rule')
+  })
+
+  it('so it is when the window is slow and main starts the run itself', async () => {
+    const id = await working(window_)
+    state.procs[0].host.event({ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use' }] } })
+    sendToAgent(id, 'fixed?')
+    void state.handlers.get('agent:hard-interrupt')!({}, id, true, undefined, { why: '30s-rule', step: 'npm run build' })
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(alive()).toHaveLength(1)
+    expect(state.procs[1].got).toHaveLength(1)
+    expect(state.procs[1].got[0].match(/npm run build|fixed\?/g)).toEqual(['npm run build', 'fixed?'])
+  })
+
+  it('Stop during that takes the note back too: nothing is started again', async () => {
+    const id = await working(window_)
+    sendToAgent(id, 'fixed?')
+    void state.handlers.get('agent:hard-interrupt')!({}, id, true, undefined, { why: '30s-rule', step: 'npm run build' })
+    await vi.advanceTimersByTimeAsync(200)
+    void hardInterruptAgent(id, { why: 'phone' })
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(count('npm run build')).toBe(0)
+    expect(alive()).toHaveLength(0)
+  })
+
+  it('a real crash still recovers, once', async () => {
+    await working(window_)
+    state.procs[0].alive = false
+    state.procs[0].host.exit(1, 'provider crashed')
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(alive()).toHaveLength(1)
+    expect(state.procs[1].got).toEqual(['Long work'])
+  })
+})
+
+describe('a quick reply beside a Conductor’s turn', () => {
+  const quick = (): string[] =>
+    sent.filter(([ch, e]) => ch.startsWith('agent:event:') && (e as { superagent_quick?: string }).superagent_quick).map(([, e]) => (e as { message: { content: { text: string }[] } }).message.content[0].text)
+  beforeEach(() => {
+    vi.useFakeTimers()
+    killAllAgents()
+    for (const a of [state.procs, state.notices, state.asked, state.uuids, state.took, state.sideAsked, state.lean, sent]) a.length = 0
+    state.leanSays = state.onTake = null
+    state.main = true
+    state.side = 'ANSWER\nNo.'
+    state.read = false
+    state.moves = true
+    state.ends = true
+    setQuickContext({ saved: () => '', live: () => '' })
+  })
+  afterEach(async () => {
+    // What is owed is kept per chat: the next test starts with nothing owed.
+    state.procs.at(-1)?.host.event({ type: 'result', subtype: 'success', is_error: false })
+    state.procs.at(-1)?.host.event({ type: 'result', subtype: 'success', is_error: false })
+    killAllAgents()
+    await vi.advanceTimersByTimeAsync(60_000)
+    state.main = false
+    vi.useRealTimers()
+  })
+  async function inStep(owner: never | null, as: Partial<Parameters<typeof startAgent>[1]> = {}): Promise<string> {
+    const id = startAgent(owner, { chatId: 'c1', provider: 'claude', ...as })
+    sendToAgent(id, 'Long work')
+    const { host } = state.procs[0]
+    host.event({ type: 'assistant', message: { id: 'm', content: [{ type: 'text', text: 'On it.' }, { type: 'tool_use', id: 'tu', name: 'Bash', input: { command: 'swift test' } }] } })
+    await vi.advanceTimersByTimeAsync(1000)
+    return id
+  }
+
+  it('is shown once, the message is replaced by one with the note, and what came after it keeps its place', async () => {
+    const id = await inStep(window_)
+    sendToAgent(id, 'cloudflare?')
+    sendToAgent(id, 'NOTICE', [], { from: 'ios', source: 'superagent' })
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(quick()).toEqual(['No.'])
+    expect(state.took).toEqual(['NOTICE', 'cloudflare?'])
+    const [, , , again, notice] = state.procs[0].got
+    expect(again).toMatch(/already showed them this quick reply in your name: "No\."[\s\S]*\]\n\ncloudflare\?$/)
+    expect(notice).toBe('NOTICE')
+    expect(state.procs[0].got).toHaveLength(5)
+  })
+  it('read meanwhile: nothing beside the turn’s own answer', async () => {
+    const id = await inStep(window_)
+    state.read = true
+    sendToAgent(id, 'cloudflare?')
+    const { host } = state.procs[0]
+    host.event({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'tu' }] } })
+    await vi.advanceTimersByTimeAsync(3000)
+    host.event({ type: 'assistant', message: { id: 'm2', content: [{ type: 'text', text: 'No, not needed.' }] } })
+    await vi.advanceTimersByTimeAsync(40_000)
+    expect(quick()).toEqual([])
+    expect(state.procs[0].got).toHaveLength(2)
+  })
+  it('an order gets a line that claims nothing, and the agent is told it is not done', async () => {
+    state.side = 'ORDER\nDone, all deleted.'
+    const id = await inStep(window_)
+    sendToAgent(id, 'delete the closed agents')
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(quick()).toEqual(['Got it. I take this up as soon as the running step lets me.'])
+    expect(state.procs[0].got.at(-1)).toMatch(/it is NOT done/)
+  })
+  it('a press on a choice, a notice and an agent’s chat get none', async () => {
+    const id = await inStep(window_)
+    sendToAgent(id, 'Yes', [], { from: 'ios', standalone: true })
+    sendToAgent(id, 'NOTICE', [], { from: 'ios', source: 'superagent' })
+    await vi.advanceTimersByTimeAsync(3000)
+    state.main = false
+    sendToAgent(id, 'cloudflare?')
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(quick()).toEqual([])
+  })
+  it('with no window on the chat its step gives way after 8 s too', async () => {
+    state.side = 'ORDER'
+    const id = await inStep(null)
+    sendToAgent(id, 'delete the closed agents', [], { from: 'ios' })
+    await vi.advanceTimersByTimeAsync(7000)
+    expect(state.asked).toEqual([])
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(state.asked).toEqual(['tu'])
+  })
+  it('a step ended for the message while the reply is looked for: the next run answers, once', async () => {
+    const id = await inStep(window_)
+    let say = (_: string): void => undefined
+    state.side = null
+    const slow = new Promise<string>((r) => (say = r))
+    state.side = slow as unknown as string
+    sendToAgent(id, 'cloudflare?')
+    void state.handlers.get('agent:end-step')?.({}, id, { why: '30s-rule', tool: 'Bash', background: 1, step: 'swift test' })
+    await vi.advanceTimersByTimeAsync(1000)
+    say('ANSWER\nNo.')
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(quick()).toEqual([])
+    expect(state.ended).toBe(1)
+  })
+
+  const said = (): string[] => state.procs.slice(1).flatMap((p) => p.got)
+  const phase = (): { inTurn: boolean } | null => state.handlers.get('agent:phase')!({}, 'c1') as never
+
+  // Review of f8f8c98e, major 1: their conversation went to Anthropic, and Claude spoke in their name.
+  it.each([{ provider: 'codex' }, { provider: 'antigravity' }, { model: 'apple:on-device' }] as const)(
+    'a Conductor that is not a Claude on this Mac is asked nothing, and nobody speaks for it (%o)',
+    async (as) => {
+      state.leanSays = 'ANSWER\nClaude speaking for you.'
+      const id = await inStep(window_, as)
+      sendToAgent(id, 'cloudflare?')
+      await vi.advanceTimersByTimeAsync(40_000)
+      expect([state.lean, state.sideAsked, quick()]).toEqual([[], [], []])
+      expect(state.procs[0].got).toHaveLength(2)
+    }
+  )
+  // Major 2.
+  it.each([
+    ['a window open', true],
+    ['no window', false]
+  ])('answered on the side, then the run is taken over: the next run knows, %s', async (_n, open) => {
+    const owner = open ? window_ : null
+    setResendWithoutWindow(async (chatId, text) => sendToAgent(startAgent(null, { chatId, provider: 'claude' }), text, [], { from: 'desktop', announced: true }))
+    const id = await inStep(owner)
+    sendToAgent(id, 'cloudflare?')
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(quick()).toEqual(open ? ['No.'] : [])
+    void hardInterruptAgent(id, { takingOver: true, window: open })
+    await vi.advanceTimersByTimeAsync(1500)
+    if (open) startAgent(window_, { chatId: 'c1', provider: 'claude' })
+    await vi.advanceTimersByTimeAsync(20_000)
+    const about = said().filter((t) => t.includes('cloudflare?'))
+    expect(about).toHaveLength(1)
+    expect(about[0]).toMatch(/already showed them this quick reply in your name: "No\."[\s\S]*cloudflare\?/)
+    expect(about[0].slice(about[0].lastIndexOf('[Sent before'))).not.toMatch(/not answered yet/)
+  })
+  it('answered on the side, then only its step is ended: the turn after it knows', async () => {
+    const id = await inStep(window_)
+    sendToAgent(id, 'cloudflare?')
+    await vi.advanceTimersByTimeAsync(2000)
+    const before = state.procs[0].got.length
+    void endStep(id, { why: 'answer-button', tool: 'Bash', background: 1, step: 'swift test' })
+    await vi.advanceTimersByTimeAsync(10_000)
+    const after = state.procs[0].got.slice(before).filter((t) => t.includes('cloudflare?'))
+    expect(after).toHaveLength(1)
+    expect(after[0]).toMatch(/already showed them this quick reply/)
+    expect(after[0].slice(after[0].lastIndexOf('[Sent before'))).not.toMatch(/not answered yet/)
+  })
+  // Major 3.
+  it('a picture or a file is not seen on the side: no quick reply; a quoted message is passed along', async () => {
+    const id = await inStep(window_)
+    sendToAgent(id, 'what is wrong here?', [{ mediaType: 'image/png', data: 'aGk=' }])
+    sendToAgent(id, 'and here?\n\nAttached files:\n/tmp/a.pdf')
+    await vi.advanceTimersByTimeAsync(12_000)
+    expect([state.lean, state.sideAsked, quick()]).toEqual([[], [], []])
+    // It has looked at them now (until then nothing is answered on the side, see below).
+    state.procs[0].host.event({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'tu' }] } })
+    sendToAgent(id, 'why that?', [], { from: 'desktop', replyTo: { role: 'assistant', text: 'Netlify it is.' } })
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(state.sideAsked).toHaveLength(1)
+    expect(state.sideAsked[0]).toMatch(/Replying to your earlier message:\n> "Netlify it is\."\n\nwhy that\?$/)
+  })
+  // Minor 1.
+  it('a message that begins the turn costs nothing, unless that turn begins by making room', async () => {
+    const id = startAgent(window_, { chatId: 'c1', provider: 'claude' })
+    state.leanSays = 'ANSWER\nNo.'
+    sendToAgent(id, 'cloudflare?')
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect([state.lean, state.sideAsked]).toEqual([[], []])
+    state.procs[0].host.event({ type: 'system', subtype: 'status', status: 'compacting' })
+    await vi.advanceTimersByTimeAsync(2000)
+    expect([state.lean.length, state.sideAsked.length, quick()]).toEqual([1, 0, ['No.']])
+  })
+  // Minor 2.
+  it('the process dies while the message is taken back: it goes to the next run, once, with what was said', async () => {
+    setResendWithoutWindow(async (chatId, text) => sendToAgent(startAgent(null, { chatId, provider: 'claude' }), text, [], { from: 'desktop', announced: true }))
+    const id = await inStep(window_)
+    state.onTake = (p) => void (p.alive = false)
+    sendToAgent(id, 'cloudflare?')
+    await vi.advanceTimersByTimeAsync(2000)
+    state.onTake = null
+    stopAgent(id, 'e2e: gone')
+    await vi.advanceTimersByTimeAsync(20_000)
+    const about = said().filter((t) => t.includes('cloudflare?'))
+    expect(about).toHaveLength(1)
+    expect(about[0]).toMatch(/already showed them this quick reply/)
+  })
+  it('the turn ends while the message is taken back: it begins the next one, and the chat works', async () => {
+    const id = await inStep(window_)
+    state.onTake = (p) => p.host.event({ type: 'result', subtype: 'success' })
+    sendToAgent(id, 'cloudflare?')
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(phase()?.inTurn).toBe(true)
+    expect(state.procs[0].got.at(-1)).toMatch(/reply exactly \[quiet\][\s\S]*cloudflare\?$/)
+  })
+  // Minor 3.
+  it('a run that is being replaced does not speak for the next one', async () => {
+    const id = await inStep(window_)
+    void hardInterruptAgent(id, { takingOver: true, window: true })
+    await vi.advanceTimersByTimeAsync(100)
+    expect(phase()).toBeNull()
+  })
+  // Re-review of aa267f3c, the major: "stop the deploy", then "what is running?".
+  it('an order sent before an answered question keeps its place: the event names the question, and the order still gets its words', async () => {
+    const id = await inStep(window_)
+    state.side = 'ORDER'
+    sendToAgent(id, 'stop the deploy', [], { from: 'desktop', localId: 'u-order' })
+    await vi.advanceTimersByTimeAsync(2000)
+    state.side = 'ANSWER\nNo.'
+    sendToAgent(id, 'cloudflare?', [], { from: 'desktop', localId: 'u-question' })
+    await vi.advanceTimersByTimeAsync(2000)
+    const about = sent.flatMap(([, e]) => ((e as { superagent_quick?: string })?.superagent_quick ? [e as Record<string, unknown>] : []))
+    expect(about.map((e) => [e.superagent_quick, e.superagent_quick_for])).toEqual([['order', 'u-order'], ['answer', 'u-question']])
+    const { host } = state.procs[0]
+    host.event({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'tu' }] } })
+    const words = { type: 'assistant', narration_block_indexes: [0], message: { id: 'm2', content: [{ type: 'thinking', thinking: 'The deploy is stopped.' }] } }
+    host.event(words)
+    expect(answersPerson(words)).toBe(true)
+  })
+  // Minor 1.
+  it('a question behind a picture nobody has looked at gets no quick reply; once the agent has it, it does', async () => {
+    const id = await inStep(window_)
+    sendToAgent(id, 'look', [{ mediaType: 'image/png', data: 'aGk=' }])
+    sendToAgent(id, 'what is wrong here?')
+    await vi.advanceTimersByTimeAsync(12_000)
+    expect([state.lean, state.sideAsked, quick()]).toEqual([[], [], []])
+    const { host } = state.procs[0]
+    host.event({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'tu' }] } })
+    host.event({ type: 'assistant', message: { id: 'm2', content: [{ type: 'tool_use', id: 'tu2', name: 'Bash', input: { command: 'swift test' } }] } })
+    sendToAgent(id, 'and cloudflare?')
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(quick()).toEqual(['No.'])
+  })
+  // Minor 3.
+  it('a question that began the turn, some steps, then making room: answered on the side', async () => {
+    const id = startAgent(window_, { chatId: 'c1', provider: 'claude' })
+    state.leanSays = 'ANSWER\nNo.'
+    sendToAgent(id, 'cloudflare?')
+    const { host } = state.procs[0]
+    host.event({ type: 'assistant', message: { id: 'm', content: [{ type: 'tool_use', id: 'tu', name: 'Bash', input: { command: 'ls' } }] } })
+    await vi.advanceTimersByTimeAsync(45_000)
+    host.event({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'tu' }] } })
+    expect(quick()).toEqual([])
+    host.event({ type: 'system', subtype: 'status', status: 'compacting' })
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(quick()).toEqual(['No.'])
+  })
+  // Minor 4.
+  it('told "got it" and not begun: kept for a restart until the agent takes it up; an answered question is not', async () => {
+    const { promisedOf } = await import('./agent')
+    const id = await inStep(window_)
+    state.side = 'ORDER'
+    sendToAgent(id, interjectionNote('claude') + 'stop the deploy')
+    await vi.advanceTimersByTimeAsync(2000)
+    state.side = 'ANSWER\nNo.'
+    sendToAgent(id, 'cloudflare?')
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(promisedOf('c1')).toEqual(['stop the deploy'])
+    const { host } = state.procs[0]
+    host.event({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'tu' }] } })
+    host.event({ type: 'assistant', message: { id: 'm2', content: [{ type: 'text', text: 'Stopping it.' }] } })
+    expect(promisedOf('c1')).toEqual([])
+  })
+})

@@ -1,179 +1,13 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import Database from 'better-sqlite3'
-import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { describe, it, expect, beforeEach } from 'vitest'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { h, tools, git, commit, db, closed, said, pin, conflict, noteOf, ahead, edits, reviewer, finished, sweepTwice } from '../test/close-paths-project'
 
 /**
- * Every close path, with an agent whose folder holds unsaved work or commits not on main (2026-12-06,
- * #230: the heartbeat tidy closed a reviewer whose test run had written an ignored PIN file; 2026-12-09,
- * "why would unsaved work be closed?": #194 #195 #199 auto-closed, #167 closed by Main's `how: keep`).
- * Nothing closes such an agent: not the sweep, not the tidy, not Main's tool (with or without `how`),
- * not the phone, and the person's own click only after a confirm that names what would be left. The
- * agent stays open and its card says "Not finished: unsaved work (…)".
+ * Every close path, with an agent whose folder holds unsaved work or commits not on main. The project and
+ * the story: test/close-paths-project.ts. The person's "Close anyway" is in close-paths-picked.test.ts,
+ * reviewers in close-paths-reviews.test.ts.
  */
-type Ev = { kind: string; ts: number; data: string }
-const h = vi.hoisted(() => ({
-  ipc: new Map<string, (...a: unknown[]) => unknown>(),
-  db: null as unknown,
-  kv: new Map<string, string>(),
-  events: new Map<string, Ev[]>(),
-  proj: '',
-  sent: [] as { chatId: string; text: string }[]
-}))
-vi.mock('electron', () => ({ ipcMain: { handle: (c: string, f: (...a: unknown[]) => unknown) => void h.ipc.set(c, f), on: () => undefined } }))
-vi.mock('./session-git', () => ({
-  cachedGit: () => ({}),
-  freshGit: async () => ({ branch: 'b', unmerged: 0 }),
-  forgetGit: () => undefined,
-  setGitUpdateHandler: () => undefined
-}))
-vi.mock('./util', () => ({ broadcastToWindows: () => undefined }))
-vi.mock('./prompts', () => ({ setConductorProbe: () => undefined }))
-vi.mock('./companion/rpc', () => ({
-  askFromDot: async (chatId: string, text: string) => {
-    h.sent.push({ chatId, text })
-    return { ok: true }
-  },
-  stopFromDot: async () => undefined
-}))
-vi.mock('./agent-log', () => ({ agentLog: () => undefined }))
-vi.mock('./companion/log', () => ({ record: () => undefined }))
-vi.mock('./store', () => ({
-  getDb: () => h.db,
-  getChat: (id: string) =>
-    (h.db as Database.Database).prepare('SELECT cwd, title FROM chats WHERE id = ?').get(id),
-  getWorkspace: () => ({ name: 'proj', path: h.proj }),
-  createChat: () => 'x',
-  listChatEvents: () => [],
-  lastChatPreview: () => null,
-  recentChatTexts: () => [],
-  markPendingBranch: () => undefined,
-  setChatTitle: () => undefined,
-  tailChatEvents: (id: string) => [...(h.events.get(id) ?? [])],
-  openCards: () => [],
-  kvGet: (k: string) => h.kv.get(k),
-  kvSet: (k: string, v: string) => void h.kv.set(k, v),
-  kvDel: (k: string) => void h.kv.delete(k),
-  kvByPrefix: () => [],
-  countQueuedSends: () => 0
-}))
-
-const tools = await import('./conductor-tools')
-const { enableConductor, connectChat } = await import('./conductor-store')
-const { STATE_RULES_VERSION } = await import('../shared/conductor-state')
-
-const git = (cwd: string, ...args: string[]): string =>
-  execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' })
-const commit = (cwd: string, msg: string): void => {
-  git(cwd, 'add', '-A')
-  git(cwd, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', msg)
-}
-
-let root: string
-const db = (): Database.Database => h.db as Database.Database
-const closed = (id: string): boolean =>
-  (db().prepare('SELECT conductorClosedAt AS c FROM chats WHERE id = ?').get(id) as { c: number | null }).c != null
-const said = (chatId: string, text: string, ts: number, kind = 'assistant'): void => {
-  const list = h.events.get(chatId) ?? []
-  list.push({ kind, ts, data: JSON.stringify({ kind, text }) })
-  h.events.set(chatId, list)
-}
-
-/** A reviewer of a closed author, verdict delivered an hour ago, its copy holding `dirt`. */
-function reviewer(name: string, dirt: (wt: string) => void): string {
-  const wt = join(h.proj, '.worktrees', name)
-  git(h.proj, 'worktree', 'add', '-q', '-b', name, wt)
-  dirt(wt)
-  const id = `rev-${name}`
-  db()
-    .prepare(
-      `INSERT INTO chats (id, workspaceId, title, updatedAt, cwd, conductorReviewOf, conductorState, conductorStateWhy,
-         conductorStateBy, conductorStateVersion) VALUES (?, 'w1', ?, 1, ?, 'author', 'done', 'verdict: pass', 'agent', ?)`
-    )
-    .run(id, `Review: ${name}`, wt, STATE_RULES_VERSION)
-  connectChat(db() as never, 'w1', id)
-  said(id, 'VERDICT: pass\nSUMMARY: fine.\nFINDINGS: none', Date.now() - 3_600_000)
-  return id
-}
-/** A finished (non-reviewer) agent whose report the person saw a while ago. */
-function finished(name: string, dirt: (wt: string) => void): string {
-  const wt = join(h.proj, '.worktrees', name)
-  git(h.proj, 'worktree', 'add', '-q', '-b', name, wt)
-  dirt(wt)
-  const id = `agent-${name}`
-  db()
-    .prepare(
-      `INSERT INTO chats (id, workspaceId, title, updatedAt, cwd, conductorState, conductorStateWhy,
-         conductorStateBy, conductorStateVersion) VALUES (?, 'w1', ?, 1, ?, 'done', 'done', 'agent', ?)`
-    )
-    .run(id, name, wt, STATE_RULES_VERSION)
-  connectChat(db() as never, 'w1', id)
-  said(id, 'Done. Everything is on main.\n\nDONE', Date.now() - 30 * 3_600_000)
-  return id
-}
-/** The first sweep only starts reading git for a finished agent (ship-facts is async); the second acts. */
-async function sweepTwice(at?: number): Promise<void> {
-  await tools.autoCloseSweep(at)
-  await new Promise((r) => setTimeout(r, 700))
-  await tools.autoCloseSweep(at)
-}
-const pin = (wt: string): void => writeFileSync(join(wt, 'screener', '.pin'), '4821\n')
-const conflict = (wt: string): void => {
-  writeFileSync(join(wt, 'a.txt'), 'theirs\n')
-  commit(wt, 'theirs')
-  writeFileSync(join(h.proj, 'a.txt'), 'ours\n')
-  commit(h.proj, 'ours')
-  try {
-    git(wt, '-c', 'user.email=t@t', '-c', 'user.name=t', 'merge', 'main')
-  } catch {
-    // the conflict is the point
-  }
-}
-const noteOf = (id: string): string | null =>
-  (db().prepare('SELECT conductorStateNote AS n FROM chats WHERE id = ?').get(id) as { n: string | null }).n
-const ahead = (wt: string): void => {
-  writeFileSync(join(wt, 'b.txt'), 'new commit\n')
-  commit(wt, 'work not on main')
-}
-const edits = (wt: string): void => writeFileSync(join(wt, 'a.txt'), 'edited, never committed\n')
-
-beforeEach(() => {
-  h.kv.clear()
-  h.events.clear()
-  h.sent = []
-  root = realpathSync(mkdtempSync(join(tmpdir(), 'close-paths-')))
-  h.proj = join(root, 'proj')
-  mkdirSync(join(h.proj, 'screener'), { recursive: true })
-  git(h.proj, 'init', '-q', '-b', 'main')
-  writeFileSync(join(h.proj, 'a.txt'), 'a\n')
-  writeFileSync(join(h.proj, 'screener', '.gitignore'), '.pin\n')
-  writeFileSync(join(h.proj, '.gitignore'), '.worktrees/\n.superagent/\n')
-  commit(h.proj, 'init')
-  const d = new Database(':memory:')
-  d.exec(`
-    CREATE TABLE workspaces (id TEXT PRIMARY KEY, path TEXT, conductorChatId TEXT,
-      conductorNextTicket INTEGER NOT NULL DEFAULT 101, conductorRouting TEXT NOT NULL DEFAULT 'confirm');
-    CREATE TABLE chats (id TEXT PRIMARY KEY, workspaceId TEXT, title TEXT, updatedAt INTEGER, cwd TEXT,
-      incognito INTEGER NOT NULL DEFAULT 0, conductorParentId TEXT, ticketNumber INTEGER,
-      conductorClosedAt INTEGER, conductorSummary TEXT, conductorKeepOff INTEGER NOT NULL DEFAULT 0,
-      conductorNudges INTEGER NOT NULL DEFAULT 0, conductorNudgedAt INTEGER, conductorKeepNote TEXT, conductorReview TEXT,
-      conductorReviewOf TEXT, conductorState TEXT, conductorStateWhy TEXT, conductorStateBy TEXT, conductorStateVersion INTEGER,
-      conductorStateNote TEXT, conductorStateAt INTEGER, conductorIcon TEXT, keepUntilDone INTEGER NOT NULL DEFAULT 0, keepRunCount INTEGER NOT NULL DEFAULT 0, keepRunStartedAt INTEGER, keepRunNote TEXT, conductorSeenAt INTEGER, conductorReported TEXT);
-  `)
-  d.prepare("INSERT INTO workspaces (id, path) VALUES ('w1', ?)").run(h.proj)
-  d.prepare("INSERT INTO chats (id, workspaceId, title, updatedAt) VALUES ('main', 'w1', NULL, 1)").run()
-  h.db = d
-  enableConductor(d, 'w1', { makeMain: () => 'main' })
-  // The author of the reviews, already closed: its reviewers have nothing left to wait for.
-  d.prepare("INSERT INTO chats (id, workspaceId, title, updatedAt) VALUES ('author', 'w1', 'Promo page', 1)").run()
-  connectChat(d as never, 'w1', 'author')
-  d.prepare("UPDATE chats SET conductorClosedAt = 1 WHERE id = 'author'").run()
-  tools.setCloseGuardWrite(() => true)
-})
-afterEach(() => rmSync(root, { recursive: true, force: true }))
-
 describe('the heartbeat tidy (the path that closed #230)', () => {
   it('a reviewer whose test run wrote a PIN file is NOT closed: it stays open, Not finished, folder untouched', async () => {
     const id = reviewer('review-mx8vfawa', pin)
@@ -185,7 +19,7 @@ describe('the heartbeat tidy (the path that closed #230)', () => {
     expect(existsSync(join(h.proj, '.superagent'))).toBe(false)
   })
 
-  it('never closes a reviewer it cannot settle: it stays open and Main asks the person once', async () => {
+  it('never closes a reviewer it cannot settle: it stays open and Main is told once to settle it, not to ask the person', async () => {
     const id = reviewer('review-conflict', conflict)
     const r = await tools.tidyProject('w1', { personAsked: false })
     expect(closed(id)).toBe(false)
@@ -193,8 +27,8 @@ describe('the heartbeat tidy (the path that closed #230)', () => {
     await new Promise((res) => setTimeout(res, 50))
     const asks = h.sent.filter((s) => s.chatId === 'main')
     expect(asks).toHaveLength(1)
-    expect(asks[0].text).toContain('```ask')
-    expect(asks[0].text).toContain('"Leave it open"')
+    expect(asks[0].text).toMatch(/combining changes.*Do not ask the person/)
+    expect(asks[0].text).not.toContain('```ask')
     // The next tick does not ask again.
     await tools.tidyProject('w1', { personAsked: false })
     expect(h.sent.filter((s) => s.chatId === 'main')).toHaveLength(1)

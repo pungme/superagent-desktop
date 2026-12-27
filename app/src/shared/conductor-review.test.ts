@@ -126,6 +126,26 @@ describe('the reviewer brief and the verdict', () => {
     expect(t).toContain('VERDICT: pass | pass with notes | fail')
     expect(t).toContain('make the conductor look good')
   })
+  it('caps nits at five, wants file:line evidence and skips what CI checks', () => {
+    const t = reviewerBrief({ asked: 'a', claims: '', criteria: 'c', target: 'main', ui: false, title: 'x' })
+    expect(t).toMatch(/at most 5/)
+    expect(t).toMatch(/file and line/)
+    expect(t).toMatch(/Skip what CI/)
+    expect(t).toMatch(/report every one/)
+  })
+  it('holds the relayed findings to the cap: severe uncapped, nits without file:line dropped', () => {
+    const nits = Array.from({ length: 8 }, (_, k) => `[minor] src/a.ts:${k + 1} rename x — evidence — fix`)
+    const severe = Array.from({ length: 7 }, (_, k) => `[major] breaks flow ${k} — no line given — fix`)
+    const v = parseVerdict(
+      ['VERDICT: pass with notes', 'SUMMARY: ok.', 'FINDINGS:', ...severe, ...nits, '- [nit] the wording feels off'].join('\n')
+    )!
+    const lines = v.summary.split('\n')
+    expect(lines.filter((l) => l.startsWith('[major]'))).toHaveLength(7)
+    expect(lines.filter((l) => l.startsWith('[minor]'))).toHaveLength(5)
+    expect(v.summary).not.toContain('wording feels off')
+    expect(v.summary).toContain('3 more minor points (over the cap of 5) and 1 minor point without file:line evidence')
+    expect(parseVerdict('VERDICT: pass\nSUMMARY: fine\nFINDINGS: none')!.summary).toBe('SUMMARY: fine\nFINDINGS: none')
+  })
   it('parses the last verdict line', () => {
     expect(parseVerdict('Looks ok\nVERDICT: pass\nSUMMARY: fine')?.verdict).toBe('pass')
     expect(parseVerdict('VERDICT: pass with notes\nSUMMARY: x')?.verdict).toBe('pass-with-notes')

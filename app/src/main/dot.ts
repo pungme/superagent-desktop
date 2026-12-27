@@ -1,12 +1,14 @@
-import { appleQuick, prewarmAppleModel, stopAppleModel } from './apple-model'
+import { appleModelAllowed, appleQuick, appleStatus, appleWhyOff, prewarmAppleModel, stopAppleModel } from './apple-model'
+import { appleModelRows } from '../shared/apple-chat'
 import { askToOpen } from './open-request'
 import { linkDot } from './dot-link'
 import { bringAppForward } from './app-hotkey'
-import { app, BrowserWindow, globalShortcut, ipcMain, screen } from 'electron'
+import { app, BrowserWindow, globalShortcut, ipcMain, powerMonitor, screen, shell } from 'electron'
 import { EventEmitter } from 'events'
 import { join } from 'path'
 import { is } from '@electron-toolkit/utils'
 import {
+  activeSpaceId,
   createChat,
   DESKTOP_WORKSPACE_ID,
   ensureDesktopWorkspace,
@@ -461,6 +463,8 @@ export function holdTalkStart(icon: Electron.Rectangle): void {
   if (isSpeaking()) stopSpeaking()
   openBarPanel(icon, false)
   const go = (): void => {
+    // Let go before the page was told: its release has gone by, so it would listen for good.
+    if (!holding) return
     if (barWin && !barWin.isDestroyed()) barWin.webContents.send('dot:hold', true)
   }
   if (barWin?.webContents.isLoading())
@@ -473,6 +477,16 @@ export function holdTalkEnd(): void {
   if (!holding) return
   holding = false
   if (barWin && !barWin.isDestroyed()) barWin.webContents.send('dot:hold', false)
+}
+
+/**
+ * Every microphone the Dot's pages hold goes off, now. The talk shortcut is press / press again and
+ * a hold on the icon ends with its release: neither second half comes once the Mac sleeps, locks or
+ * goes to another user, and it would listen to the room until someone was back.
+ */
+function micOff(): void {
+  holding = false
+  send('dot:mic-off')
 }
 
 export function dotSpeaking(): boolean {
@@ -660,6 +674,9 @@ export function registerDot(): void {
     w.on('closed', left)
   })
   ipcMain.handle('dot:away', () => awayForApp)
+  powerMonitor.on('suspend', micOff)
+  powerMonitor.on('lock-screen', micOff)
+  powerMonitor.on('user-did-resign-active', micOff)
   // Events are the quick way; this is the sure way. Whatever focus event went
   // missing (the app switcher, a Space change, a window closing as another
   // opened), within a moment the dot is where it should be: hidden while one
@@ -763,6 +780,17 @@ export function registerDot(): void {
    */
   ipcMain.handle('dot:quick', (_e, text: string) => appleQuick(String(text ?? '').trim()))
   ipcMain.on('dot:prewarm', () => void prewarmAppleModel())
+  /**
+   * Apple's two models for a chat's model menu (shared/apple-chat.ts), each with whether this Mac
+   * can use it now and the honest line why not. `fresh` asks the helper again (the menu opening).
+   */
+  ipcMain.handle('apple:models', async (_e, fresh?: boolean) => {
+    const s = appleModelAllowed() ? await appleStatus(!!fresh) : null
+    return appleModelRows(s, s ? undefined : appleWhyOff())
+  })
+  ipcMain.on('apple:open-settings', () => {
+    void shell.openExternal('x-apple.systempreferences:com.apple.Siri-Settings.extension')
+  })
   /** A request: a new chat in the chosen project, sent like a phone sends one. */
   ipcMain.handle('dot:ask', async (_e, workspaceId: string, text: string, into?: string) => {
     const said = String(text ?? '').trim()
@@ -772,6 +800,8 @@ export function registerDot(): void {
     // change it. A question about "this error" is about the screen of the
     // moment it was typed, not the one three seconds later.
     const prior = into && watched.has(into) ? getChat(into) : undefined
+    // The same for the workspace: a new chat belongs to the one it was asked in.
+    const space = activeSpaceId()
     const seen = await glanceForDot(prior?.id ?? 'dot')
     const shot = seen ? [seen] : []
     // A follow-up: the same conversation, so it knows what was just said. Sent
@@ -785,7 +815,7 @@ export function registerDot(): void {
     const wsId =
       workspaceId === DESKTOP_WORKSPACE_ID ? ensureDesktopWorkspace().workspaceId : workspaceId
     if (!getWorkspace(wsId)) return { ok: false as const, error: 'That project is gone.' }
-    const chatId = createChat(wsId)
+    const chatId = createChat(wsId, undefined, false, space)
     // A project chat gets its own branch the moment it is about to change code.
     if (wsId !== DESKTOP_WORKSPACE_ID) markPendingBranch(chatId)
     watched.add(chatId)

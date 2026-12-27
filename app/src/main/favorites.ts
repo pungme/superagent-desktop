@@ -37,6 +37,29 @@ export function setFavorite(db: Db, chatId: string, on: boolean, now = Date.now(
     ).run(FAV_NONE, chatId)
 }
 
+/** All that is kept about it: none / by hand / by itself, since when, and taken out by hand. */
+export interface FavoriteRow {
+  favorite: number
+  favoriteAt: number | null
+  favoriteOff: number
+}
+export function favoriteRow(db: Db, chatId: string): FavoriteRow | null {
+  return (
+    (db.prepare('SELECT favorite, favoriteAt, favoriteOff FROM chats WHERE id = ?').get(chatId) as
+      FavoriteRow | undefined) ?? null
+  )
+}
+
+/** Exactly as it was: one the sweep added stays the sweep's, and may go or come back by itself as before. */
+export function restoreFavorite(db: Db, chatId: string, was: FavoriteRow): void {
+  db.prepare('UPDATE chats SET favorite = ?, favoriteAt = ?, favoriteOff = ? WHERE id = ?').run(
+    was.favorite,
+    was.favoriteAt,
+    was.favoriteOff,
+    chatId
+  )
+}
+
 export function isFavorite(db: Db, chatId: string): boolean {
   const row = db.prepare('SELECT favorite FROM chats WHERE id = ?').get(chatId) as
     { favorite: number } | undefined
@@ -84,6 +107,7 @@ export interface SweepResult {
 /**
  * Once a day: add the chats worked in since the last sweep, bring the ones
  * already there up to date, then drop auto favorites untouched for `keepDays`.
+ * With adding off (the default) every auto favorite goes: only stars stay.
  * Safe to call any number of times: adding happens once per day, pruning each
  * time (so a shorter setting takes effect at once).
  */
@@ -112,7 +136,8 @@ export function sweepFavorites(
       }
       out.sweptDay = win.to
     }
-    const before = pruneBefore(opts.now, opts.keepDays)
+    // Off: the ones it added go too (they were never the person's). On: the untouched ones.
+    const before = opts.auto ? pruneBefore(opts.now, opts.keepDays) : Number.MAX_SAFE_INTEGER
     if (before != null) {
       const gone = db
         .prepare('SELECT id FROM chats WHERE favorite = ? AND COALESCE(favoriteAt, 0) < ?')

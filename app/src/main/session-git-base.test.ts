@@ -46,7 +46,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   setGitFetchEnabled(false)
-  rmSync(root, { recursive: true, force: true })
+  rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
 })
 
 /** The agent adds two commits on `work` (files w1, w2) while origin moves on with 5 other commits. */

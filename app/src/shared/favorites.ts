@@ -6,8 +6,9 @@
  * Two ways in:
  * - by hand: the star on a row (hover) or "Add to Favorites" in its menu. Kept
  *   until you take it out.
- * - by itself: once a day, every chat you sent a message in the day before is
- *   added (`FAV_AUTO`). One that sits untouched for `keepDays` goes again, so the
+ * - by itself, only when the person turns it on in Settings (off by default,
+ *   2026-12-21: "i never use fav but somehow fav is showing up"): once a day,
+ *   every chat you sent a message in the day before is added (`FAV_AUTO`). One that sits untouched for `keepDays` goes again, so the
  *   section does not grow without end. A chat you took out by hand is never
  *   added back by itself (starring it again brings it back).
  *
@@ -30,8 +31,9 @@ export const FAV_KEEP_DEFAULT = 7
 /** How many favorites the section shows before "Show all". */
 export const FAV_SHOWN = 8
 
+/** Off unless the person turned it on: nothing becomes a favorite by itself by default. */
 export function favAutoOn(raw: string | null | undefined): boolean {
-  return raw !== '0'
+  return raw === '1'
 }
 
 export function favKeepDays(raw: string | null | undefined): number {

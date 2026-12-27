@@ -1,0 +1,105 @@
+import { contextBridge, ipcRenderer } from 'electron'
+import { PageStore } from '../shared/user-app-data'
+
+/**
+ * All an app made in Superagent gets: a place to keep things, `superagent.data`. Main answers on
+ * this view's own channel and knows which app it is from the view, so nothing here says who it is.
+ *
+ * What the app kept is read once, before its first script, so `get` answers at once. Changes are
+ * gathered here and sent together: a page that saves in a loop costs main one message.
+ */
+function bridge(): void {
+  const store = new PageStore((ipcRenderer.sendSync('sa-app:load') ?? {}) as Record<string, string>)
+  let timer: ReturnType<typeof setTimeout> | null = null
+
+  function flush(): void {
+    if (timer) clearTimeout(timer)
+    timer = null
+    const changes = store.changes()
+    if (changes.length) ipcRenderer.send('sa-app:save', changes)
+  }
+  const soon = (changed: boolean): void => {
+    if (changed) timer ??= setTimeout(flush, 200)
+  }
+  const put = (key: string, text: string): void => soon(store.put(key, text))
+  const drop = (key: string): void => soon(store.drop(key))
+  window.addEventListener('pagehide', flush)
+  document.addEventListener('visibilitychange', () => document.hidden && flush())
+
+  // The app's own keys and what it puts in localStorage share one store, told apart by a prefix.
+  const OWN = 'd:'
+  const LS = 'l:'
+  const names = (p: string): string[] =>
+    store.keys().filter((k) => k.startsWith(p)).map((k) => k.slice(p.length))
+
+  contextBridge.exposeInMainWorld('superagent', {
+    data: {
+      get: (key: string, fallback?: unknown): unknown => {
+        const v = store.get(OWN + String(key))
+        return v === undefined ? fallback : JSON.parse(v)
+      },
+      set: (key: string, value: unknown): void => {
+        const text = JSON.stringify(value)
+        if (text === undefined) drop(OWN + String(key))
+        else put(OWN + String(key), text)
+      },
+      remove: (key: string): void => drop(OWN + String(key)),
+      keys: (): string[] => names(OWN)
+    }
+  })
+
+  /**
+   * localStorage, kept in the same place. The view's own storage lives in memory only (so a deleted
+   * app leaves nothing behind); a page written the usual way would silently forget everything.
+   */
+  contextBridge.executeInMainWorld({
+    func: (
+      read: (k: string) => string | null,
+      write: (k: string, v: string) => void,
+      remove: (k: string) => void,
+      list: () => string[]
+    ) => {
+      const api = {
+        getItem: (k: unknown) => read(String(k)),
+        setItem: (k: unknown, v: unknown) => write(String(k), String(v)),
+        removeItem: (k: unknown) => remove(String(k)),
+        clear: () => list().forEach((k) => remove(k)),
+        key: (n: number) => list()[n] ?? null
+      }
+      const store = new Proxy(api as Record<string, unknown>, {
+        get: (t, k) =>
+          k === 'length'
+            ? list().length
+            : typeof k === 'symbol'
+              ? undefined
+              : Object.hasOwn(t, k)
+                ? t[k]
+                : (read(k) ?? undefined),
+        set: (_t, k, v) => {
+          write(String(k), String(v))
+          return true
+        },
+        deleteProperty: (_t, k) => {
+          remove(String(k))
+          return true
+        },
+        has: (t, k) => Object.hasOwn(t, k) || read(String(k)) !== null,
+        ownKeys: () => list(),
+        getOwnPropertyDescriptor: (_t, k) => {
+          const v = read(String(k))
+          return v === null ? undefined : { value: v, writable: true, enumerable: true, configurable: true }
+        }
+      })
+      Object.defineProperty(window, 'localStorage', { value: store, configurable: false })
+    },
+    args: [
+      (k: string) => store.get(LS + k) ?? null,
+      (k: string, v: string) => put(LS + k, v),
+      (k: string) => drop(LS + k),
+      () => names(LS)
+    ]
+  })
+}
+
+// A frame it makes gets nothing: the page itself is the app.
+if (process.isMainFrame) bridge()

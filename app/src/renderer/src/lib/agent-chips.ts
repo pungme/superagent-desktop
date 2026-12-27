@@ -1,8 +1,9 @@
 /**
- * An agent card dropped onto the Conductor's message box becomes a chip there: "#232 Reference
- * video stats everywhere". The chip is plain text in the textarea (drawn as a pill by the
- * mention layer, lib/mention-pills), and the message that is sent names the agent the way the
- * Conductor itself does, so "tell this one to stop" reaches the right agent.
+ * An agent card dropped onto the Conductor's message box becomes an attachment above the box, like
+ * a dropped picture or file: its icon, id, title and state dot, with an ×. What is sent names each
+ * attached agent the way the Conductor itself does, one line each at the top of the message
+ * (`withAgents`), so "tell this one to stop" reaches the right agent and the bubble (and the phone)
+ * can draw them as chips again. A saved draft keeps them the same way (`takeAgents` reads them back).
  */
 import { agentName, agentRef, titleWithoutKey } from '../../../shared/conductor'
 
@@ -14,6 +15,10 @@ export interface AgentChip {
   label: string
   /** What the Conductor receives in its place. */
   sent: string
+  /** The agent's number, key and whole title, so the attachment can find it live (state, icon). */
+  ticket?: number | null
+  key?: string | null
+  title?: string
 }
 
 type AgentLike = { title: string; ticket: number | null; key?: string | null }
@@ -34,7 +39,70 @@ export function agentChip(s: AgentLike): AgentChip | null {
   // Always a space inside, which is what tells a chip from an @file token (lib/mention-pills).
   const label = title ? `${ref} ${title}` : `agent ${ref}`
   const sent = full ? `agent ${name} "${full.replace(/"/g, "'")}"` : `agent ${name}`
-  return { label, sent }
+  return { label, sent, ticket: s.ticket, key: s.key || null, title: full }
+}
+
+/** Add a chip to the attached agents, once: the same agent dropped twice stays one chip. */
+export function attachAgent(list: AgentChip[], chip: AgentChip): AgentChip[] {
+  return list.some((c) => c.sent === chip.sent) ? list : [...list, chip]
+}
+
+/** The message that is sent: each attached agent on its own line, then what was typed. */
+export function withAgents(text: string, agents: AgentChip[]): string {
+  if (agents.length === 0) return text
+  const head = agents.map((a) => a.sent).join('\n')
+  return text.trim() ? `${head}\n${text}` : head
+}
+
+/**
+ * The other way round, for a draft coming back: agent lines at the top become chips again, the
+ * rest is the text. A message that does not start with one is left whole.
+ */
+export function takeAgents(text: string): { agents: AgentChip[]; text: string } {
+  const lines = text.split('\n')
+  const agents: AgentChip[] = []
+  let i = 0
+  for (; i < lines.length; i++) {
+    const line = lines[i].trim()
+    const parts = splitAgentRefs(line)
+    if (parts.length !== 1 || typeof parts[0] === 'string') break
+    const { key, ticket, title } = parts[0].ref
+    const chip = agentChip({ title, ticket, key })
+    if (!chip) break
+    agents.push({ ...chip, sent: line })
+  }
+  if (agents.length === 0) return { agents, text }
+  return {
+    agents,
+    text: lines
+      .slice(i)
+      .join('\n')
+      .replace(/^\s*\n/, '')
+  }
+}
+
+/**
+ * A sent message's agent lines at the top, apart from the rest, so the bubble shows them as a row
+ * of attachments above the words. `lead` is empty when the message does not start with one.
+ */
+export function leadingAgentRefs(text: string): { lead: AgentRefMatch[]; rest: string } {
+  const lines = text.split('\n')
+  const lead: AgentRefMatch[] = []
+  let i = 0
+  for (; i < lines.length; i++) {
+    const parts = splitAgentRefs(lines[i].trim())
+    if (parts.length !== 1 || typeof parts[0] === 'string') break
+    lead.push(parts[0].ref)
+  }
+  return {
+    lead,
+    rest: lead.length
+      ? lines
+          .slice(i)
+          .join('\n')
+          .replace(/^\s*\n/, '')
+      : text
+  }
 }
 
 /** The agent being dragged right now, so a drop target can name it while it hovers. */

@@ -3,6 +3,10 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 vi.mock('./mail', () => ({ mailConnected: () => false }))
+// The CLI boundary now validates against the installed provider's catalog.
+vi.mock('./claude/models', () => ({ cachedClaudeModels: () => [
+  { id: 'opus' }, { id: 'sonnet' }, { id: 'haiku' }, { id: 'claude-fable-5-1' }
+] }))
 
 import { buildAgentArgs } from './claude/session'
 import { promptAsFile } from './claude/prompt-file'
@@ -76,6 +80,12 @@ describe('buildAgentArgs', () => {
       // A project folder, or a worktree of one repo, is left to Claude Code.
       expect(buildAgentArgs({ cwd: root })).not.toContain('--settings')
       expect(buildAgentArgs({ cwd: join(copy, 'api') })).not.toContain('--settings')
+      // The finish check's Stop hook rides in the same --settings, next to the memory folder.
+      const both = JSON.parse(valueAfter(buildAgentArgs({ cwd: copy }, { finishHook: '/u/s.sh' }), '--settings')!)
+      expect(both.autoMemoryDirectory).toBeTruthy()
+      expect(both.hooks.Stop[0].hooks[0]).toMatchObject({ type: 'command', command: "sh '/u/s.sh'", timeout: 600 })
+      const only = JSON.parse(valueAfter(buildAgentArgs({ cwd: root }, { finishHook: '/u/s.sh' }), '--settings')!)
+      expect(Object.keys(only)).toEqual(['hooks'])
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
@@ -153,14 +163,18 @@ describe('a model whose allowance is used up', () => {
     const { markModelLimited, clearLimit, _resetAccountsForTests } = await import('./accounts')
     _resetAccountsForTests()
     try {
-      markModelLimited('fable', Date.now() + 60_000)
-      const args = buildAgentArgs({ model: 'claude-fable-5-1' })
+      markModelLimited('fable', Date.now() + 60_000, 'claude:work')
+      const args = buildAgentArgs({ model: 'claude-fable-5-1' }, { accountId: 'claude:work' })
       expect(valueAfter(args, '--model')).toBe('opus')
       expect(valueAfter(args, '--fallback-model')).toBe('sonnet')
       // Default resolves to Opus on the CLI's side: unaffected.
-      expect(valueAfter(buildAgentArgs({}), '--model')).toBe('default')
-      clearLimit('model:fable')
-      expect(valueAfter(buildAgentArgs({ model: 'claude-fable-5-1' }), '--model')).toBe(
+      expect(valueAfter(buildAgentArgs({}, { accountId: 'claude:work' }), '--model')).toBe('default')
+      // Another account still runs its Fable (the limit is that account's alone).
+      expect(
+        valueAfter(buildAgentArgs({ model: 'claude-fable-5-1' }, { accountId: 'claude:login' }), '--model')
+      ).toBe('claude-fable-5-1')
+      clearLimit('model:fable@claude:work')
+      expect(valueAfter(buildAgentArgs({ model: 'claude-fable-5-1' }, { accountId: 'claude:work' }), '--model')).toBe(
         'claude-fable-5-1'
       )
     } finally {

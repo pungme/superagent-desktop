@@ -303,17 +303,16 @@ export function registerManageTools(server: McpServer, ctx: ManageToolsContext):
     'app_clean_disk',
     {
       description:
-        "Settings → Advanced → Clean now: clear what Superagent can regenerate (stale build output of finished agents, old simulator logs, rescue copies). Never your own files. Says what it freed.",
+        "Settings → Advanced → Clean now: clear what Superagent can regenerate (stale build output of finished agents, old simulator logs, wallpaper previews inside free simulators, rescue copies). Never your own files. Says what it freed and the biggest things left; another app's cache is never deleted from here.",
       inputSchema: {}
     },
     async () => {
       const { sweep } = await import('./disk-sweep')
+      const { refreshBiggest } = await import('./disk-biggest')
+      const { cleanedText } = await import('../shared/big-items')
       const note = await sweep('manual', true)
-      return said(
-        note
-          ? `Cleaned ${note.items} item${note.items === 1 ? '' : 's'}, ${(note.bytes / 1_048_576).toFixed(1)} MB freed.`
-          : 'Nothing to clean right now (or a clean is already running).'
-      )
+      const left = await refreshBiggest(true)
+      return said(cleanedText(note?.bytes ?? 0, note?.items ?? 0, left?.items ?? []))
     }
   )
 }

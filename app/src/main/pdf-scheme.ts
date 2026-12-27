@@ -2,6 +2,7 @@ import { protocol } from 'electron'
 import { readFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { basename } from 'node:path'
+import { APP_SCHEME } from '../shared/user-apps'
 
 /**
  * `cove-pdf://<token>/<file name>.pdf`: how the PDF modal shows a file. Chromium's PDF
@@ -15,10 +16,17 @@ export const PDF_SCHEME = 'cove-pdf'
 const files = new Map<string, string>()
 const KEEP = 24
 
-/** Before the app is ready. */
+/**
+ * Before the app is ready. Electron takes this list once, so every scheme of ours is in it: the
+ * PDF viewer's and the one apps made here are served from (answered only inside an app's own
+ * session, main/user-app-view.ts).
+ */
 export function registerPdfScheme(): void {
+  const privileges = { standard: true, secure: true, supportFetchAPI: true }
   protocol.registerSchemesAsPrivileged([
-    { scheme: PDF_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } }
+    { scheme: PDF_SCHEME, privileges },
+    // An app's page has no origin (sandboxed), so it asks for its own modules and data as a stranger.
+    { scheme: APP_SCHEME, privileges: { ...privileges, corsEnabled: true } }
   ])
 }
 

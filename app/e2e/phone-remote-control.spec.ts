@@ -484,6 +484,74 @@ test('turning it off at the Mac ends a session and withdraws it from the phone',
   expect(await phone.ask('remote.request')).toMatchObject({ ok: false })
 })
 
+test('removing the phone at the Mac during a live session stops input and pictures at once', async () => {
+  // A phone of its own, paired as a person would, so the others' limits do not count here.
+  const { payload } = (await window.evaluate(() => window.cove.companionPairStart())) as {
+    payload: PairPayload
+  }
+  const secret = Buffer.from(payload.k, 'base64url')
+  const pairing = new FakePhone(hello.url, secret, payload.m)
+  await pairing.connect()
+  pairing.send({
+    t: 'pair',
+    device: { id: 'iphone-gone', name: 'Lost iPhone', model: 'iPhone17,1' }
+  })
+  await expect
+    .poll(() =>
+      window.evaluate(async () => (await window.cove.companionState()).pairing.request?.device.id)
+    )
+    .toBe('iphone-gone')
+  await window.evaluate(() => window.cove.companionPairDecide(true))
+  const { token } = (await pairing.until((f) => f.t === 'paired')) as { token: string }
+  pairing.ws.close()
+  await window.evaluate(() => window.cove.setRemoteControl(true))
+  phone.ws.close()
+  phone = new FakePhone(hello.url, secret, payload.m)
+  await phone.connect()
+  phone.send({ t: 'hello', v: 1, device: 'iphone-gone', token, app: 'ios/e2e' })
+  await phone.until((f) => f.t === 'welcome')
+  const code = await startSession()
+  expect(await phone.ask('remote.code', { code })).toMatchObject({ ok: true })
+  await phone.waitFor((f) => f.t === 'screen')
+  expect(
+    await phone.ask('remote.input', { actions: [{ type: 'move', x: 0.5, y: 0.5 }] })
+  ).toMatchObject({ ok: true })
+
+  // The phone goes on sending while the person clicks Remove.
+  let closed = false
+  phone.ws.once('close', () => (closed = true))
+  let n = 0
+  const sending = setInterval(() => {
+    if (phone.ws.readyState === WebSocket.OPEN)
+      phone.send({
+        t: 'req',
+        id: `late${n++}`,
+        method: 'remote.input',
+        params: { actions: [{ type: 'move', x: (n % 10) / 10, y: 0.5 }] }
+      })
+  }, 20)
+  await new Promise((r) => setTimeout(r, 300))
+  await window.evaluate(() => window.cove.companionRevoke('iphone-gone'))
+  await expect.poll(() => world((_w, h) => h.control.summary().active)).toBe(false)
+  const calls = await world((w) => w.calls.length)
+  await expect.poll(() => closed).toBe(true)
+  const pictures = phone.count((f) => f.t === 'screen')
+  await new Promise((r) => setTimeout(r, 1500))
+  clearInterval(sending)
+  expect(n).toBeGreaterThan(5)
+  expect(await world((w) => w.calls.length)).toBe(calls)
+  expect(phone.count((f) => f.t === 'screen')).toBe(pictures)
+  expect(await world((w) => w.bannerUp)).toBe(false)
+
+  // Its token and key are worth nothing now.
+  const back = new FakePhone(hello.url, secret, payload.m)
+  await back.connect()
+  const refused = new Promise<void>((r) => back.ws.once('close', () => r()))
+  back.send({ t: 'hello', v: 1, device: 'iphone-gone', token, app: 'ios/e2e' })
+  await refused
+  expect(back.seen.some((f) => f.t === 'welcome')).toBe(false)
+})
+
 test('the log has the sessions and the refusals, and none of what was typed', async () => {
   const log = readFileSync(join(userDataDir, 'memory.log'), 'utf8')
   expect(log).toMatch(/remote: switched on at the Mac/)

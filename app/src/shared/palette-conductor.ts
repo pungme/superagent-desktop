@@ -5,7 +5,7 @@
  * palette ranks them here. Pure, so the ranking is tested without a window.
  */
 import { agentRef, idMatch, type AgentTopic } from './conductor'
-import { queryWords, wordsScore } from './agent-fuzzy'
+import { findWord, prepare, queryWords, wordsScore } from './agent-fuzzy'
 import type { AgentState } from './conductor-state'
 import { STATE_RANK } from './agent-groups'
 
@@ -73,6 +73,23 @@ export function conductorScore(c: PaletteConductor, query: string): number | nul
   if (!q) return 0
   const w = wordsScore(queryWords(q), [c.name, 'conductor'])
   return w > 0 ? onPaletteScale(w) : null
+}
+
+/**
+ * Where the Conductors section sits among the searched sections (2026-12-19, the person on "crew"
+ * listing eight agents above the opencrew Conductor: "maybe here still show conductor first").
+ * A Conductor whose name (or the word "conductor") holds every word of the query, typo-free, leads:
+ * above any agent's words and any plain result, below only an agent picked by its id ("#142",
+ * "WD-79", which scores 1000+). A Conductor found only through a typo keeps its own score.
+ */
+export const CONDUCTOR_LEAD = 999
+
+export function conductorSectionScore(c: PaletteConductor, query: string): number | null {
+  const s = conductorScore(c, query)
+  if (s == null || !query.trim()) return s
+  const fields = [prepare(c.name), prepare('conductor')]
+  const exact = queryWords(query).every((w) => fields.some((p) => findWord(w, p)?.edits === 0))
+  return exact ? CONDUCTOR_LEAD : s
 }
 
 /** Every agent of every Conductor matching `query`, best first; open ones and closed ones apart. */

@@ -17,7 +17,13 @@ describe("main's own settings are kept out of the window's mirror", () => {
       'browser:ws1::chat1',
       'browser:ws1',
       // A Conductor agent's open wait: a stale copy brought back a 3 Dec wait (WD-374, 2026-12-14).
-      'conductor.wait:47a2f711-c260-44ad-8699-20f6153b5aae'
+      'conductor.wait:47a2f711-c260-44ad-8699-20f6153b5aae',
+      // A held order: the stale copy was sent to finished agents again after every restart (2026-12-25).
+      'conductor.held:0a55b760-ab4c-4201-8a44-99a202e6a79f',
+      'conductor.reviewRole:x',
+      'conductor.leanNotes',
+      'restartResume.running',
+      'finishLine:x'
     ])
       expect(isMainOwnedKey(k), k).toBe(true)
   })
@@ -31,7 +37,10 @@ describe("main's own settings are kept out of the window's mirror", () => {
       'activeWorkspace',
       'browserFirst',
       'cove.linkTarget',
-      'cove.agentBrowser'
+      'cove.agentBrowser',
+      'cove.conductor.filter:w1',
+      'conductorHidden:w1',
+      'pendingBranch:x'
     ])
       expect(isMainOwnedKey(k), k).toBe(false)
   })

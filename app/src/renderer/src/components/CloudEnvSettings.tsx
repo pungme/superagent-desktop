@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
+import { settingMark } from '../lib/settings-index'
+import { SettingIcon } from './SettingRow'
 import type { RemoteEnv, RemoteProbe } from '../../../preload'
 import '../assets/cloud-env.css'
 
@@ -65,7 +67,7 @@ export function CloudEnvSettings(): React.JSX.Element {
         this Mac and stores only the host name: never a password or a key.
       </p>
 
-      <div className="settings-group-label cloudenv-head">
+      <div className="settings-group-label cloudenv-head" {...settingMark('cloud.environments')}>
         <span>Environments</span>
         {!draft && (
           <button
@@ -142,6 +144,7 @@ export function CloudEnvSettings(): React.JSX.Element {
       {!envs.length && !draft && (
         <div className="settings-row" data-testid="cloudenv-empty">
           <div className="settings-label">
+            <SettingIcon name="server" />
             <strong>No environments yet</strong>
             <span>Add a server you can already reach with ssh, such as a Hetzner VPS.</span>
           </div>

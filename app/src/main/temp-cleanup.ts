@@ -33,7 +33,12 @@ async function list(dir: string): Promise<TempEntry[]> {
       if (st.isDirectory() && (KEPT_DIRS as readonly string[]).includes(name)) {
         for (const f of await readdir(join(dir, name))) {
           const fs = await lstat(join(dir, name, f))
-          out.push({ name: `${name}/${f}`, mtimeMs: fs.mtimeMs, isDir: fs.isDirectory(), isLink: fs.isSymbolicLink() })
+          out.push({
+            name: `${name}/${f}`,
+            mtimeMs: fs.mtimeMs,
+            isDir: fs.isDirectory(),
+            isLink: fs.isSymbolicLink()
+          })
         }
       }
     } catch {
@@ -79,13 +84,18 @@ export async function cleanTemp(opts: {
   const after = opts.dryRun
     ? { ours: before.ours - removed, others: before.others }
     : tempCounts(await list(dir))
-  opts.log?.(`temp cleanup: Superagent's ${before.ours} -> ${after.ours} (removed ${removed}, failed ${failed}); other apps' ${before.others} untouched`)
+  opts.log?.(
+    `temp cleanup: Superagent's ${before.ours} -> ${after.ours} (removed ${removed}, failed ${failed}); other apps' ${before.others} untouched`
+  )
   return { before, removed, after, failed }
 }
 
 let timer: NodeJS.Timeout | null = null
 
-/** Every 6 hours from 15 minutes after launch, skipped while the Mac is busy. Never in a test run. */
+/**
+ * Every hour from 15 minutes after launch (listing one folder is cheap), skipped while the Mac is busy
+ * unless the disk is low (the caller's `busy`). Never in a test run.
+ */
 export function startTempCleanup(deps: {
   memory: () => string[]
   busy: () => boolean
@@ -95,7 +105,7 @@ export function startTempCleanup(deps: {
   if (process.env.VITEST || process.env.COVE_USER_DATA || process.env.COVE_PERF_DATA) return
   const run = (): void => {
     if (!deps.busy()) void cleanTemp({ memory: deps.memory, log: deps.log }).catch(() => undefined)
-    timer = setTimeout(run, 6 * 3_600_000)
+    timer = setTimeout(run, 3_600_000)
     timer.unref()
   }
   timer = setTimeout(run, 15 * 60_000)

@@ -1,0 +1,212 @@
+/**
+ * Which running commands really use a simulator, from `ps -Ao args` lines. Pure.
+ *
+ * 2026-12-22: any line that held a UDID counted as "running a test". The iPhone Duo was shut down and unused,
+ * but Superagent's own input helper (`siminput --udid …`) was still alive, so for 25 minutes the device was
+ * refused to the next agent. Now the command is read, not only searched:
+ *
+ *  - `use`: xcodebuild, or simctl doing something to the device (boot, install, launch, io …), itself or as a
+ *    step of a running shell command;
+ *  - `maybe`: a program we do not know that was given the UDID (maestro, a test script), or a shell with a
+ *    waiting loop and a real step in it. Counts while the device is on, never when it is switched off;
+ *  - nothing: our own helpers, the simulator's own processes, an agent's CLI, and whatever only looks or waits
+ *    (ps, grep, pgrep, tail, `simctl list`, a loop around those).
+ */
+export type SimUse = 'use' | 'maybe' | null
+
+const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish'])
+const PASSIVE = new Set(
+  // Superagent's own helpers, the simulator itself, the agents' CLIs (a UDID in their prompt)
+  (
+    'siminput simfb baguette superagent launchd_sim claude codex gemini agy antigravity ' +
+    // looking and waiting
+    'ps grep egrep fgrep zgrep rg ugrep ag pgrep pkill kill lsof awk gawk sed cat tail head less more tee ls find ' +
+    'sleep wait echo printf test [ [[ true false : jq log watch curl open git diff wc sort uniq cut tr xargs ' +
+    'rm cp mv mkdir touch du stat file plutil defaults vi vim nano code'
+  ).split(' ')
+)
+/** simctl verbs that read, wait, or end the device: not a use of it. */
+const SIMCTL_PASSIVE = new Set(
+  'list help shutdown delete runtime getenv get_app_container listapps appinfo diagnose logverbose rename'.split(
+    ' '
+  )
+)
+const PREFIXES = new Set(
+  'do then else elif if while until ! { } time env nohup exec command builtin nice caffeinate sudo export local arch'.split(
+    ' '
+  )
+)
+
+const base = (word: string): string =>
+  word
+    .slice(word.lastIndexOf('/') + 1)
+    .replace(/^[-\\]/, '')
+    .toLowerCase()
+
+/** What one command (already split into words) does to `udid`. */
+function commandUse(input: string[], udid: string): SimUse {
+  const w = [...input]
+  // What only wraps the command: keywords, VAR=…, `nice -n 5`, `timeout 600`, `xcrun --sdk x`.
+  for (;;) {
+    if (!w.length) return null
+    const b = base(w[0])
+    if (/^[A-Za-z_]\w*=/.test(w[0])) w.shift()
+    else if (PREFIXES.has(b) || b === 'timeout' || b === 'gtimeout' || b === 'xcrun') {
+      w.shift()
+      while (w.length && (/^-/.test(w[0]) || /^\d+[smh]?$/.test(w[0])))
+        if (/^--?(sdk|toolchain)$/.test(w.shift()!)) w.shift()
+    } else break
+  }
+  if (!w.some((x) => x.toUpperCase().includes(udid))) return null
+  const name = base(w[0])
+  if (name === 'xcodebuild') return w.includes('-showdestinations') ? null : 'use'
+  if (name === 'simctl') {
+    let i = 1
+    while (w[i]?.startsWith('-')) i += w[i] === '--set' ? 2 : 1
+    const verb = w[i] ?? ''
+    if (SIMCTL_PASSIVE.has(verb)) return null
+    if (verb === 'bootstatus' && !w.includes('-b')) return null
+    if (verb === 'spawn' && w.slice(i + 1).some((x) => base(x) === 'log')) return null // a log left streaming
+    return 'use'
+  }
+  if (PASSIVE.has(name)) return null
+  // `node /…/claude --resume …`: the script is what runs.
+  if (w[1] && /^(node|bun|python[\d.]*)$/.test(name) && PASSIVE.has(base(w[1]))) return null
+  // Only a file path inside the device's folder names it.
+  return w.some((x) => x.toUpperCase().includes(udid) && !/\/CoreSimulator\/Devices\//i.test(x))
+    ? 'maybe'
+    : null
+}
+
+/** A shell script as simple commands, each split into words: quotes, `$(…)` and `NAME=value` understood. */
+export function shellCommands(script: string): string[][] {
+  const out: string[][] = []
+  const vars = new Map<string, string>()
+  let words: string[] = []
+  let word: string | null = null
+  const endWord = (): void => {
+    if (word === null) return
+    const a = /^([A-Za-z_]\w*)=([\s\S]*)$/.exec(word)
+    if (a && words.every((x) => PREFIXES.has(x) || /^[A-Za-z_]\w*=/.test(x))) vars.set(a[1], a[2])
+    words.push(word)
+    word = null
+  }
+  const endCommand = (): void => {
+    endWord()
+    if (words.length) out.push(words)
+    words = []
+  }
+  /** Adds the value of the `$NAME` at `i` to the word; how many characters it took (0: not a name). */
+  const variable = (i: number): number => {
+    const m = /^\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})/.exec(script.slice(i, i + 80))
+    if (!m) return 0
+    word = (word ?? '') + (vars.get(m[1] ?? m[2]) ?? m[0])
+    return m[0].length
+  }
+  for (let i = 0; i < script.length; i++) {
+    const c = script[i]
+    if (c === "'") {
+      const end = script.indexOf("'", i + 1)
+      word = (word ?? '') + script.slice(i + 1, end < 0 ? undefined : end)
+      if (end < 0) break
+      i = end
+    } else if (c === '"') {
+      word = word ?? ''
+      for (i++; i < script.length && script[i] !== '"'; i++) {
+        const n = script[i] === '$' ? variable(i) : 0
+        if (n) i += n - 1
+        else {
+          if (script[i] === '\\' && /["\\$`]/.test(script[i + 1] ?? '')) i++
+          word += script[i]
+        }
+      }
+    } else if (c === '\\') {
+      i++
+      if (script[i] !== '\n') word = (word ?? '') + (script[i] ?? '')
+    } else if (c === '$' && script[i + 1] === '(') {
+      endCommand()
+      i++
+    } else if (c === '$') {
+      const n = variable(i)
+      if (n) i += n - 1
+      else word = (word ?? '') + c
+    } else if (c === '#' && word === null) {
+      const end = script.indexOf('\n', i)
+      if (end < 0) break
+      i = end - 1
+    } else if (/[;&|\n()`]/.test(c)) endCommand()
+    else if (/\s/.test(c)) endWord()
+    else word = (word ?? '') + c
+  }
+  endCommand()
+  return out
+}
+
+/** What a running shell's script does to the device: a real step counts, less surely behind a waiting loop. */
+function scriptUse(script: string, udid: string, depth = 0): SimUse {
+  const commands = shellCommands(script)
+  const waits = commands.some((c) => /^(while|until)$/.test(c[0]))
+  let found: SimUse = null
+  for (const c of commands) {
+    const at = c.findIndex((x) => !PREFIXES.has(x))
+    const name = base(c[at] ?? '')
+    let r: SimUse = null
+    if (depth < 4 && name === 'eval') r = scriptUse(c.slice(at + 1).join(' '), udid, depth + 1)
+    else if (depth < 4 && SHELLS.has(name)) {
+      const flag = c.findIndex((x, i) => i > at && /^-\w*c$/.test(x))
+      if (flag > 0) r = scriptUse(c[flag + 1] ?? '', udid, depth + 1)
+    } else {
+      // An unknown program in the text is a process of its own while it runs, and is judged there.
+      r = commandUse(c, udid) === 'use' ? 'use' : null
+    }
+    if (r === 'use') return waits ? 'maybe' : 'use'
+    found = r ?? found
+  }
+  return found
+}
+
+/** What the process behind one `ps -Ao args` line does to `udid`. */
+export function simUseOf(line: string, udid: string): SimUse {
+  const want = udid.toUpperCase()
+  if (!line.toUpperCase().includes(want)) return null
+  // ps writes a newline inside an argument as \012.
+  const text = line.trim().replace(/\\012/g, '\n').replace(/\\011/g, '\t')
+  // The simulator's own processes.
+  if (/^\/\S*\/CoreSimulator\/(Devices|Volumes|Profiles)\//i.test(text)) return null
+  // The program's path, which may hold spaces ("/Applications/Brave Browser.app/Contents/…").
+  const path =
+    /^\/(?:(?! [/-])[^\n])*?(?:\.app\/Contents\/\S+|\/(?:siminput|simfb|baguette)(?=\s|$))/.exec(
+      text
+    )?.[0] ?? /^\S+/.exec(text)![0]
+  const name = base(path)
+  // A Mac app (a browser, an editor, Superagent) that shows the UDID somewhere is not using the device.
+  if (
+    /\.app\/Contents\/(MacOS|Frameworks|Resources|Helpers)\//.test(path) &&
+    !/^(simulator|python)$/.test(name)
+  )
+    return null
+  const rest = text.slice(path.length)
+  if (SHELLS.has(name)) {
+    const c = /^\s+(?:-\S+\s+)*?-\w*c\s+([\s\S]*)$/.exec(rest)
+    if (c) return scriptUse(c[1], want)
+  }
+  return commandUse([path, ...rest.split(/\s+/).filter(Boolean)], want)
+}
+
+/** The simulators running commands use. `off`: those switched off, where only a certain use counts. */
+export function simulatorsNamedByCommands(
+  lines: string[],
+  udids: string[],
+  off: ReadonlySet<string> = new Set()
+): Set<string> {
+  const out = new Set<string>()
+  for (const raw of udids) {
+    const u = raw.toUpperCase()
+    const used = lines.some((l) => {
+      const r = simUseOf(l, u)
+      return r === 'use' || (r === 'maybe' && !off.has(u))
+    })
+    if (used) out.add(u)
+  }
+  return out
+}

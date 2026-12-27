@@ -15,6 +15,8 @@
 export interface SheetKey {
   /** The keys as a person reads them, e.g. ['⌘', '⇧', 'C'] or ['↑', '↓']. One entry per alternative group. */
   keys: string[][]
+  /** On Windows and Linux, when it is another chord there. */
+  other?: string[][]
   label: string
   /** When it applies, in a few words ("in the agents list"). */
   when?: string
@@ -30,8 +32,16 @@ export const SHORTCUT_SHEET: readonly SheetSection[] = [
     title: 'Conductor',
     items: [
       { keys: [['⌘', '⇧', 'C']], label: "Open this project's Conductor" },
-      { keys: [['⌘', '⇧', 'O']], label: 'Open the agent as a full chat', when: 'with an agent open' },
-      { keys: [['⌥', '⌘', 'K']], label: 'Keep the agent going until done', when: 'with an agent open' },
+      {
+        keys: [['⌘', '⇧', 'O']],
+        label: 'Open the agent as a full chat',
+        when: 'with an agent open'
+      },
+      {
+        keys: [['⌥', '⌘', 'K']],
+        label: 'Keep the agent going until done',
+        when: 'with an agent open'
+      },
       {
         keys: [
           ['⌥', '⌘', '↑'],
@@ -63,7 +73,7 @@ export const SHORTCUT_SHEET: readonly SheetSection[] = [
       {
         keys: [['↑'], ['↓']],
         label: 'Move through the agents',
-        when: 'message box empty or not focused'
+        when: 'message box not focused'
       },
       {
         keys: [
@@ -92,7 +102,7 @@ export const SHORTCUT_SHEET: readonly SheetSection[] = [
     // a chat's own request card, wherever the request shows and that chat has the keyboard.
     title: 'Permission requests',
     items: [
-      { keys: [['⌘', '↩']], label: 'Allow', when: 'message box empty or not focused' },
+      { keys: [['⌘', '↩']], label: 'Allow', when: 'message box not focused' },
       { keys: [['⌘', '⌫'], ['Esc']], label: 'Deny', when: 'Esc while the request has focus' },
       { keys: [['⌘', 'I']], label: 'Open the agent that asks', when: 'in the Conductor' },
       {
@@ -112,7 +122,22 @@ export const SHORTCUT_SHEET: readonly SheetSection[] = [
       { keys: [['⌘', '↓']], label: 'Jump to the newest message' },
       { keys: [['⌘', '.']], label: 'Stop the agent' },
       { keys: [['⌘', '↩']], label: 'Send now, interrupting the agent', when: 'while it works' },
+      {
+        keys: [['↑'], ['↓']],
+        label: 'Earlier messages you sent',
+        when: 'in the message box, Conductor too'
+      },
       { keys: [['⌘', 'S']], label: 'Set the message aside', when: 'in the message box' },
+      {
+        keys: [['⌘', 'P']],
+        other: [['Ctrl', 'Shift', 'P']],
+        label: 'Prompt library: insert, save and edit prompts'
+      },
+      {
+        keys: [['⇥'], ['⇧', '⇥']],
+        label: 'Next / previous [blank]',
+        when: 'after inserting a prompt that has some'
+      },
       { keys: [['⌘', '⇧', 'A']], label: 'Attach the latest screenshots' },
       { keys: [['⌘', '⇧', 'S']], label: 'Snip the browser or simulator' },
       { keys: [['⌥', 'Space']], label: 'Hold to dictate' }
@@ -126,7 +151,7 @@ export const SHORTCUT_SHEET: readonly SheetSection[] = [
       { keys: [['⌘', '⇧', 'N']], label: 'New group' },
       { keys: [['⌥', '⌘', '⇧', 'N']], label: 'New incognito chat' },
       { keys: [['⌘', 'K']], label: 'Command palette: search chats and actions' },
-      { keys: [['⌘', 'F']], label: 'Find', when: 'agents in the Conductor, chats elsewhere' },
+      { keys: [['⌘', 'F']], label: 'Find', when: 'agents in the Conductor, settings in Settings, chats elsewhere' },
       { keys: [['↑'], ['↓']], label: 'Walk the sessions', when: 'in the sidebar' }
     ]
   },

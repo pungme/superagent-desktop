@@ -1,0 +1,119 @@
+# The phone link (companion)
+
+`src/main/companion/` (relay client, one `ClientConn` per phone, `log.ts` events), iOS `Connection.swift`.
+
+- **A link of ours replaced under a phone** (2026-12-01, "sometimes the iPhone doesn't connect"): sleep,
+  a network change and `kick()` on wake / unlock redial the relay while it may still hold our old link;
+  the relay keeps the phones and announces them (`open`) right after our `ok`. They pinned the old
+  link's salt and drop every frame of the new one, so they sat on "Live" with nothing answered for up
+  to a minute, while what they sent still ran here. Now: opens within `RESUMED_WINDOW_MS` (300 ms) of
+  `ok` are `resumed`; one that speaks with anything but `hello` is closed at once, one silent for
+  3 s too (index.ts), so the phone reconnects (old builds too). A fresh phone may send its presence
+  `req` before `hello`: only resumed ones get the rule. The phone also reconnects at once on a sealed
+  frame it cannot open while connected (iOS `framesFromAnotherLinkOfTheMacReconnectAtOnce`).
+- **The relay throws away what comes too fast** (2026-12-24): one Mac and its phones share 100 messages a second (200
+  at once) and 2 MB a second, and neither end is told. 600 events sent at once: 211 arrived. `relay-pacer.ts` keeps
+  the Mac under it (80 a second, at most 60 on their way, 20 a second left for the phones); everything after `auth`
+  goes through it, so never `ws.send` past it. A catch-up hands over events only while fewer than 20 wait, so an answer
+  is not stuck behind it. Price: 600 events take about 6 s. Faster needs several events in one frame, which the phone
+  must learn first (a hello cap). Tests: `relay-pacer.test.ts`, `relay-catch-up.test.ts` (no relay repo needed).
+  Streaming text goes out joined, a chat's every 100 ms and all chats and phones together at most 30 frames a second
+  (one frame per piece starved a catch-up beside it); it waits rather than being dropped, goes out before the next
+  live event, and is held while its own chat is caught up. How far the relay
+  is, the pacer asks with WebSocket's own numbered ping (`ws.ping`), never with `{"t":"ping"}`: that one's answer has
+  no number, and the self-hosted relay throws it away like any message. Lost ones left the Mac slow until it redialled,
+  and cleared ones let too much out after long stalls. Both relay hosts return the number (tried locally).
+- One device row whose key will not open no longer blocks every phone (`allDeviceKeys` skips it), and
+  a throw while handling a frame closes that connection instead of leaving the phone waiting.
+- `<userData>/companion.log`: relay up/down and why, wake/unlock redials, phones attached, welcomed,
+  refused, asked to reconnect, left. Never a token, secret or message.
+- Tests: `companion/e2e.test.ts` (a stand-in Mac takes the link, ours takes it back), `devices.test.ts`.
+  Real phone by hand: `e2e/phone-relink-real.spec.ts` (COVE_PERF_DATA, RELINK_DIR; a local relay and
+  a proxy that keeps the Mac's old socket open as a sleeping Mac leaves it; commands wake / restart /
+  cut / quit in RELINK_DIR/cmd; pair the simulator with RELINK_DIR/link.txt via `simctl pbcopy`).
+- A test instance (COVE_USER_DATA) never shuts simulators down on quit: on a copy of the real stores
+  it carried the live agents' simulator owners and turned their devices off (`shutDownSimulatorsOnQuit`).
+- **Approving a phone** (2026-12-22): the question is "Is this the code on your phone?", the code is the biggest
+  thing beside it (Settings and setting up), the button says "The codes match", and in setting up Return does not
+  press it (`clickOnly`). The six digits come from the QR's secret, so every phone that read that QR shows the SAME
+  code: comparing cannot tell two phones apart. So a second, different device id on one code pairs neither
+  (`offerPairing`, `state().conflict`, "Two phones used that code…"); before, it silently replaced the first on
+  screen. A phone whose connection goes takes its offer back. Limit: someone who read the QR and is the ONLY phone to
+  answer shows the right code; the name and your own phone not pairing are the only signs.
+- The token check is `timingSafeEqual` on the hashes; a damaged hash is no match, never a throw (`devices-token.test.ts`).
+- **Rotation is half built**: the Mac side (`beginRekey` / `commitRekey`) runs only for a phone whose hello has the
+  `rekey` cap, and no iOS build sends it. An unused phone stays paired until removed: the 90-day sign-out (`9b5b2938`, in stable 2.1.25 on) was switched
+  off on 2026-12-22 (the person: "Switch it off for now"); do not bring it back before iOS has rotation. Before iOS sends `rekey`:
+  `beginRekey` must drop `nextKeyCache` (a second offer is stored but the first one's keys stay cached, which would
+  lock the phone out), and pushes are sealed with the current secret only.
+- Settings → Phone on real stores: `e2e/phone-pairing-real.spec.ts` (COVE_PERF_DATA, PAIR_SHOTS).
+
+## The same Wi-Fi (direct link, 2026-12-23)
+
+`direct-server.ts` (the listener), `direct-crypto.ts` (the handshake, twin `DirectCrypto.swift`),
+`phone-link.ts` (what a `ClientConn` needs of either way); iOS `DirectTransport.swift` and the
+"same Wi-Fi" extension in `Connection.swift`. No relay change and no new pairing.
+
+- **How a phone finds the Mac.** Hello caps include `direct` → the Mac sends `{t:'direct', v, port, hosts}`
+  over the link that is up, and again when its addresses change. No Bonjour on purpose: it would announce
+  the Mac to a public Wi-Fi and needs the Local Network permission on both ends. The phone tries an address
+  only when it is private and inside its own `en*` subnet, so iOS asks for Local Network only there.
+- **When it listens** (`directWanted`): the switch in Settings → Phone is on (`companion.direct.on`, on by
+  default; its IPC is main-window only), Mac only, the relay link wanted (a phone is paired), and a paired
+  phone has said the cap (`companion.direct.phones`; a hello without it takes the
+  phone off again, so the iOS share sheet, which speaks as the same phone, must say it too). Private IPv4 of `en*` only (no VPN, VM bridge, public
+  address, IPv6); a caller outside that subnet is hung up on. The port is kept (`companion.direct.port`).
+- **Handshake**: 64 bytes each way, X25519 under a key made from the pairing secret, then the ordinary
+  sealed frames behind a 4-byte length. Keys are per connection, unlike the relay path, whose fixed keys
+  let whoever recorded a connection replay it. A stranger gets no byte, and neither does a played-back first
+  message: its tag carries a 5-minute time step (one step off is allowed; a clock further off means the relay)
+  and each is taken once (`UsedHellos`). That memory is empty after an app restart, so one recorded minutes
+  before can get one 64-byte answer that opens nothing. The rest of the app hears of a caller (`open`, a log
+  line, a `ClientConn`) only once a sealed frame opened and the phone is still listed with that same secret;
+  `recheck()` cuts one removed between handshake and hello. Nothing goes out or is acted on
+  before a right `hello` (`ClientConn.authenticated`), and it must be the first frame. `Opener(gapless)`:
+  a missing frame ends it. A version bump goes in `DIRECT_VERSION` and `directVersion`: the other one
+  stays on the relay.
+- **Limits**: 3 s to a right hello, 16 waiting callers (4 per address), first frame 4 KB, then 2 MB.
+  Somebody on the network can fill the waiting room; the phone then stays on the relay.
+- **Moving** (iOS): relay → direct is tried beside the link in use and happens at the Mac's welcome; the
+  relay socket stays only for the answers still owed on it. It waits while a reply streams into an open
+  chat, while remote control is on (both belong to one connection) and while a sent message has no answer (the
+  next would overtake it). Direct → relay is immediate, the
+  usual reconnect: a cut send goes again under its id, chats catch up from their seq. A remote-control
+  session does not survive that, as with any drop. Failures back off 5 s to 10 min; a refused permission
+  is tried again only when the app comes to the front.
+- **Removing a phone** (`revokePhone`) destroys the socket: what was still queued for it is not sent.
+- A lost relay link must drop only relay phones (`relay.on('disconnected')`).
+- Nothing is paced here: `PhoneLink.queued` (what `relay-pacer.ts` holds back) is always 0 on this link, so catch-ups
+  and streaming text never wait on the relay's allowance.
+- The remote-control `Governor` is paced for 3 MB/s there (250 kB/s through the relay).
+- macOS: accepting TCP needs no Local Network permission (Apple TN3179). The application firewall, when on,
+  allows signed downloaded apps by default; with "Block all incoming" the phone stays on the relay.
+- Not done: IPv6-only networks, Windows, a Mac on a VPN that captures the local network (relay in each case).
+- Tests: `direct-link.test.ts`, `e2e.test.ts` ("same Wi-Fi"), iOS `DirectLinkTests`; numbers:
+  `scripts/phone-link-bench.mjs <relay url | direct>` (`WIFI_RTT_MS`).
+
+## The relay is closed for the day (2026-12-25)
+
+Close code 4413 (`CLOSE_QUOTA` in relay-client.ts): the Mac waits instead of redialling every 30 s. `quotaWaitMs`: right after midnight UTC, or a look every half hour (a plan bought elsewhere, a clock that differs), every minute for 20 minutes after Plus checkout opens. Wake and unlock (`kick()`) do not cut it short; Reconnect in Settings (`kick(true)`) does. Tests: `companion/relay-quota.test.ts` (a stand-in socket).
+
+## Deleting a chat with changes that were not kept (2026-12-26)
+
+`chat.delete` took the chat's copy of the project with it and said nothing. The rule is on the Mac now
+(`companion/chat-delete.ts`, `machine.conductor: 16`): `changes: 'ask'` deletes only when there is nothing to lose, else
+answers `unkept`; `'keep'` runs `mergeCopy` first and deletes only when that worked (`notKept` says why not, in the
+window's words, `shared/keep-words.ts`); `'throw'` deletes. Without `changes` (an older phone) such a chat is refused in words.
+"Cannot tell" is not "nothing": `unkeptWork` / `worktreeUnkept` answer `unknown` when git fails, where `copyStatus` says
+clean, and an unknown copy is never merged from (git would answer for the project around it and commit there).
+A Mac below 16 ignores `changes` and deletes, so the phone warns before it sends anything, whatever its chat list says (`ChangesQuestion.mustWarn`).
+Before the copy goes, without Throw away: the agent and all it runs has exited (`chat-stop.ts` `stopAndWait`, 7 s, else
+nothing is deleted); messages for the chat are held (`whileDeleting` / `deleteSettled`) and go on if it stays; the copy is
+judged again after the merge (`copyUnchanged`: HEAD is the merged commit, nothing new); ignored files are saved to
+`.superagent/from-agents` as the Conductor's clean-up does, never what can be rebuilt.
+That folder holds a `.gitignore` of `*` (`ignoreFromAgents`), written before anything is saved: `.git/info/exclude` can be missing.
+A repo inside the copy is refused by name before any commit (`strandedRepos`, reason `nested`): git keeps a pointer, not its
+files. A submodule is fine while its edits, commits and branches are on its remote; its git folder goes with the worktree.
+Both are in `mergeWorktree`, so the window's Keep and the Conductor's merge have them too (`late`: it landed, more came).
+Tests: `chat-stop.test.ts`, `companion/chat-delete.test.ts` (real repos), `companion/e2e.test.ts`, iOS `ChatDeleteTests`, `ChatDeleteUITests`.
+Not covered: `app_delete_chat` (its approval says the changes go), and the window itself, which still uses `copyStatus`.

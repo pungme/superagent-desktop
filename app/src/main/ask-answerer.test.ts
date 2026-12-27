@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type { ChoiceSpec } from '../shared/ask-block'
 import { askRef, settledLine } from '../shared/ask-link'
 import { createAskLedger, type LedgerData } from './ask-ledger'
-import { createAnswerer, type AnswerDeps } from './ask-answerer'
+import { SELF_OFF, createAnswerer, type AnswerDeps } from './ask-answerer'
 
 const MAIN = 'chat-main'
 const AGENT = { chatId: 'chat-214', ticket: 214, name: 'WD-214 (#214)' }
@@ -331,10 +331,23 @@ describe('self: a saved decision settles a low-risk question', () => {
     expect(delivered).toEqual([])
   })
 
-  it('switched off in Settings: refused', async () => {
+  it('switched off in Settings (the default since 2026-12-21): refused before anything is looked at', async () => {
     rules = { r1: rule }
     setting = false
-    expect((await run()).ok).toBe(false)
+    const r = await run()
+    expect(r).toEqual({ ok: false, refused: `Not answered: ${SELF_OFF}` })
+    expect(delivered).toEqual([])
+    expect(notices).toEqual([])
+    expect(logged).toEqual([])
+    expect(viewNow()?.state).not.toBe('answered')
+    // Even an "obvious" pick, the class the switch is about, is refused.
+    const o = await answerer.self({
+      mainChatId: MAIN,
+      agent: AGENT,
+      basis: { kind: 'obvious', ref: 'No, skip it', reason: 'nothing to gain' },
+      mentioned: false
+    })
+    expect(o.ok).toBe(false)
     expect(delivered).toEqual([])
   })
 

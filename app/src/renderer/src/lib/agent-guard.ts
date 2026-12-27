@@ -23,6 +23,7 @@ const OFF_CLASSES = [
   '.aps',
   '.cr-question',
   '.cr-qfold',
+  '.clean-card',
   '.easy-choices:not(.settled):not(.answered):not(.stale)'
 ]
 const OFF = ['[data-agent-off]', ...OFF_CLASSES].join(',')

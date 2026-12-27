@@ -1,6 +1,8 @@
 import { registerAppTools } from './app-tools'
+import { registerUserAppTools } from './user-apps-tools'
 import { noteCreated } from './sim-created'
 import { registerConductorTools, registerWorkerTools } from './conductor-tools'
+import { registerNotifyTool } from './push-intent'
 import {
   addContact,
   ensureField,
@@ -12,11 +14,14 @@ import {
 } from './contacts'
 import { fieldKey, isDue, sortContacts, toStatus, ymd, type Contact } from '../shared/contacts'
 import { chatToken, chatTokenValid } from './mcp-token'
+import { CLEANUP_WS, cleanupServer } from './cleanup-tools'
 import { COMPUTER_TOOL_NAMES, registerComputerTools } from './computer-tools'
 import { registerMailTools } from './mail-tools'
 import { registerCloudTools } from './cloud-tools'
 import { registerLoginTools, scrubForAgent } from './logins'
+import { KEY_TOOL_NAMES, registerKeyTools } from './keys'
 import { peerPid } from './peer-pid'
+import { noteActing } from './acting-calls'
 import { createServer, IncomingMessage, ServerResponse } from 'http'
 import { randomBytes } from 'crypto'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -28,6 +33,7 @@ import {
   isMirroring,
   keepSimulatorHidden,
   sendSimInput,
+  touchSimulator,
   simulatorScreenPoint,
   noteSimulatorOpen,
   chatHoldingSimulator,
@@ -41,8 +47,10 @@ import {
   postureAngle
 } from './simulator'
 import { withoutStealingFocus } from './browser'
+import { waitForPersonToPause } from './keyboard-owner'
 import { shutDownAllSimulators, deleteSimulatorsWithConsent, makeRoomForBoot } from './sim-cleanup'
-import { waitForSimulator } from './sim-handoff'
+import { reservationOver, reserveSimulator, simulatorWentOn, waitForSimulator } from './sim-handoff'
+import { starting } from './sim-gate'
 import { deviceWord } from '../shared/sim-handoff'
 import { recordFileHandover } from './companion/log'
 import { nativeImage } from 'electron'
@@ -82,7 +90,6 @@ import {
   externalTabs,
   openExternalTab,
   switchExternalTab,
-  showBrowserWindow,
   switchBrowser,
   scopeOfPane,
   yourBrowser
@@ -91,7 +98,7 @@ import { gitBranch } from './files'
 import { cutRepo } from './chat-copy'
 import { isRepoSet, linkedRepos, setMembers } from './repo-set'
 import { pushOpenFile } from './companion'
-import { requestApproval } from './hooks'
+import { requestApproval, requestApprovalOutcome } from './hooks'
 import {
   decideBrowserUse,
   lastUserMessage,
@@ -101,6 +108,7 @@ import {
   switchedText
 } from './browser-ask'
 import { toolPreview } from './guardrail'
+import { UPLOAD_TOOL, approvedUpload, setUploadLook, uploadCard } from './upload-approval'
 import { readJsonBody, workspaceIdFromPane, broadcastToWindows } from './util'
 import { isAbsolute, resolve } from 'path'
 import { homedir } from 'os'
@@ -149,7 +157,7 @@ function openFileInApp(workspaceId: string, path: string, chatId: string | null)
  * with one in an address. Wraps registerTool once per server, so no tool, now or
  * added later, is left out.
  */
-function scrubOutputs(server: McpServer): void {
+function scrubOutputs(server: McpServer, chatId: string | null): void {
   const register = server.registerTool.bind(server) as (...a: unknown[]) => unknown
   ;(server as unknown as { registerTool: (...a: unknown[]) => unknown }).registerTool = (
     ...args: unknown[]
@@ -158,7 +166,7 @@ function scrubOutputs(server: McpServer): void {
     const wrapped = async (...h: unknown[]): Promise<unknown> => {
       let out: { content?: { type: string; text?: string }[] }
       try {
-        out = (await handler(...h)) as typeof out
+        out = (await noteActing(chatId, String(args[0]), h, () => handler(...h))) as typeof out
       } catch (e) {
         if (e instanceof Error) e.message = scrubForAgent(e.message)
         throw e
@@ -172,6 +180,14 @@ function scrubOutputs(server: McpServer): void {
   }
 }
 
+/** The page an upload would go to, for the approval card: the one browser_upload_file acts on. */
+setUploadLook((workspaceId, chatId, input) => {
+  const base = chatId ? `${workspaceId}::${chatId}` : workspaceId
+  const pane =
+    workspaceId === DESKTOP_WORKSPACE_ID ? (activeDesktopTab() ?? base) : agentChatTab(base)
+  return auto.lookAtUpload(pane, input as auto.UploadPick)
+})
+
 function buildServer(
   paneId: string,
   chatId: string | null,
@@ -181,7 +197,7 @@ function buildServer(
   const PANE_ID = paneId
   const CHAT_ID = chatId
   const server = new McpServer({ name: 'cove-browser', version: '0.1.0' })
-  scrubOutputs(server)
+  scrubOutputs(server, CHAT_ID)
   registerCloudTools(server)
   macOnlyTools(server)
   registerMailTools(server, {
@@ -203,10 +219,19 @@ function buildServer(
       sessionId: chatId ?? paneId,
       chatId
     })
+  // The person's own apps (user-apps.ts).
+  if (!paneId.endsWith('::routine'))
+    registerUserAppTools(server, {
+      workspaceId: workspaceIdFromPane(paneId),
+      sessionId: chatId ?? paneId,
+      chatId
+    })
   // Only a project's Main chat gets these (conductor-tools.ts); for every other chat it adds nothing.
   if (!paneId.endsWith('::routine')) registerConductorTools(server, { chatId })
   // A Conductor's worker gets agent_status: where it stands at each turn's end, read before its words.
   if (!paneId.endsWith('::routine')) registerWorkerTools(server, { chatId })
+  // The agent's own say on what reaches the person's phone (push-intent.ts); not a worker's.
+  if (!paneId.endsWith('::routine')) registerNotifyTool(server, { chatId })
   /**
    * The desktop chat is not a project — it is the computer's own agent, and the
    * things it drives are the desktop's, not a workspace's.
@@ -239,6 +264,10 @@ function buildServer(
       chatId,
       callerPid
     })
+  // Keys the person pastes and agents never see (keys.ts). Every chat has them, a Conductor's Main and
+  // its agents and the Computer chat too; not a routine, where nobody is there to paste or to say yes.
+  if (proven && chatId && !PANE_ID.endsWith('::routine'))
+    registerKeyTools(server, { workspaceId: workspaceIdFromPane(PANE_ID), chatId, callerPid })
   /** Said after a browser action when the user is looking at another tab, so
    *  the agent knows its page is not the one on screen. */
   const tabNote = (): string => {
@@ -269,7 +298,9 @@ function buildServer(
     async ({ tool_name, input }) => {
       const workspaceId = workspaceIdFromPane(PANE_ID)
       const sessionId = CHAT_ID ?? PANE_ID
-      const preview = toolPreview(tool_name, input)
+      const upload =
+        tool_name === UPLOAD_TOOL ? await uploadCard(workspaceId, CHAT_ID, input) : null
+      const preview = upload?.preview ?? toolPreview(tool_name, input)
       const approved = await requestApproval(
         workspaceId,
         sessionId,
@@ -279,6 +310,7 @@ function buildServer(
         undefined,
         true
       )
+      if (approved) upload?.allowed()
       const verdict = approved
         ? { behavior: 'allow', updatedInput: input ?? {} }
         : { behavior: 'deny', message: 'The user declined this action in Superagent.' }
@@ -383,6 +415,9 @@ function buildServer(
       )
     })
 
+  const TOOK_MEANWHILE =
+    'Another agent took this simulator while this one waited for room to boot it. Call the tool again to queue for it.'
+
   /**
    * The simulator this conversation drives, getting it one of its own when it
    * has none or when the one it is on belongs to a conversation that was there
@@ -392,8 +427,13 @@ function buildServer(
    */
   const ownSim = async (
     like?: string,
-    family?: 'iphone' | 'ipad'
+    family?: 'iphone' | 'ipad',
+    /** Only looking: a device someone holds is an answer, not a wait. */
+    wait = true
   ): Promise<{ udid: string; note?: string } | { error: string }> => {
+    touchSimulator(CHAT_ID)
+    const lost = await simulatorWentOn(CHAT_ID)
+    if (lost && !like) return { error: lost }
     const mine = simulatorsByChat().get(CHAT_ID ?? '')
     if (mine && !like && !chatAheadOnSimulator(mine, CHAT_ID)) return { udid: mine }
     // Outside a conversation there is no one to tell apart: what the pane shows.
@@ -411,6 +451,10 @@ function buildServer(
     // The pool's device of that kind is held: take it over from a holder that runs nothing, or wait in a
     // visible queue for one that works or runs a test (shared/sim-handoff.ts). Never a bare "occupied".
     let handoffNote = ''
+    if (!wait && choice && 'busy' in choice)
+      return {
+        error: `None is yours yet: the ${deviceWord(choice.busy.name)} simulator is in use. sim_boot with a UDID puts you in line for it.`
+      }
     for (let tries = 0; choice && 'busy' in choice && tries < 3; tries++) {
       const r = await waitForSimulator(CHAT_ID, choice.busy)
       if (!r.took) return { error: r.text }
@@ -451,13 +495,19 @@ function buildServer(
       name = choice.use.name
     }
     if (!('use' in choice) || choice.use.state !== 'Booted') {
-      // At most two booted across all agents: this waits for room like an iOS build does.
-      await makeRoomForBoot(udid, CHAT_ID ?? undefined)
+      // Its own from here on: switched off, it was free to take while this agent waited for room.
+      if (!reserveSimulator(CHAT_ID, udid) || chatAheadOnSimulator(udid, CHAT_ID))
+        return { error: TOOK_MEANWHILE }
+      try {
+        // At most one booted across all agents: on a busy Mac this waits for room like an iOS build does.
+        await makeRoomForBoot(udid, CHAT_ID ?? undefined)
+        await starting(udid, () => simctl(['boot', udid])).catch((e) => {
+          if (!String(e).includes('current state: Booted')) throw e
+        })
+      } finally {
+        reservationOver(CHAT_ID, udid)
+      }
     }
-    if (!('use' in choice) || choice.use.state !== 'Booted')
-      await simctl(['boot', udid]).catch((e) => {
-        if (!String(e).includes('current state: Booted')) throw e
-      })
     const other = choice.insteadOf
     const holder = other ? chatHoldingSimulator(other.udid, CHAT_ID) : null
     broadcastToWindows('app:open-simulator', {
@@ -491,12 +541,14 @@ function buildServer(
     async () => {
       // Listing is what an agent does before it builds, so this is where the
       // conversation gets a device of its own, before a UDID is chosen.
-      const own = await ownSim().catch(() => null)
+      // It never waits for one: until 2026-12-25 a list took two minutes when all were in use.
+      const own = await ownSim(undefined, undefined, false).catch(() => null)
       const out = await simctl(['list', 'devices', 'available', '--json'])
       const data = JSON.parse(out) as {
         devices: Record<string, { name: string; udid: string; state: string }[]>
       }
-      const lines: string[] = own && 'note' in own && own.note ? [own.note, ''] : []
+      const said = own && ('error' in own ? own.error : own.note)
+      const lines: string[] = said ? [said, ''] : []
       for (const [runtime, devs] of Object.entries(data.devices)) {
         for (const d of devs) {
           // Who has this device matters now that each conversation can hold its
@@ -521,7 +573,7 @@ function buildServer(
       } else {
         lines.push(
           '',
-          'This conversation has not chosen a simulator. Any sim_* tool gives it one of its own: a booted device nobody else is using, or, when the booted one is in use by another conversation, a second device of the same model. sim_boot with a UDID picks a particular one.'
+          'This conversation has not chosen a simulator. sim_boot with a UDID gives it that one; when another conversation is using it, you are put in line and get a message when it is yours.'
         )
       }
       return { content: [{ type: 'text', text: lines.join('\n') || 'No simulators available.' }] }
@@ -532,15 +584,17 @@ function buildServer(
     'sim_shutdown_all',
     {
       description:
-        "Turn off this conversation's simulators and any nobody is using (leaked ones), with no dialog. A simulator a running agent in another conversation is using is never turned off; the reply names it. Superagent also turns off idle agents' simulators by itself, so rarely needed.",
-      inputSchema: {}
+        "Let go of this conversation's simulators and any nobody is using, with no dialog. Not needed when you finish: Superagent hands your simulator to the next agent, still on, and turns it off by itself when nobody wants it for 10 minutes (every new boot costs the Mac a lot). A simulator a running agent in another conversation is using is never turned off; the reply names it. Pass all_off: true only when the user asked for simulators to be turned off.",
+      inputSchema: { all_off: z.boolean().optional() }
     },
-    async () => {
-      const r = await shutDownAllSimulators(CHAT_ID ?? null)
+    async ({ all_off }) => {
+      const r = await shutDownAllSimulators(CHAT_ID ?? null, all_off === true)
       const text =
         (r.done.length
           ? `Turned off ${r.done.length}: ${r.done.join(', ')}.`
-          : 'Nothing of yours was running.') +
+          : r.kept.length
+            ? `Let go of ${r.kept.join(', ')}: it stays on for the next agent and turns off by itself after 10 minutes without use. Nothing more to do.`
+            : 'Nothing of yours was running.') +
         (r.skipped.length
           ? ` Left on (another running conversation is using them): ${r.skipped.join(', ')}.`
           : '')
@@ -570,24 +624,31 @@ function buildServer(
     'sim_boot',
     {
       description:
-        "Boot an iOS Simulator by UDID (from sim_list_devices) and show it in Superagent's own simulator pane, where the user is watching. Do NOT open Apple's Simulator app for this — the pane is the point. A device another agent holds goes to this one at once when that agent runs nothing; when it works or runs a test this call waits in a queue (never takes it) and the reply says who holds it. Pass share: true only when the user wants both conversations on the very same device.",
+        "Boot an iOS Simulator by UDID (from sim_list_devices) and show it in Superagent's own simulator pane, where the user is watching. Do NOT open Apple's Simulator app for this — the pane is the point. A device another agent holds goes to this one at once when that agent runs nothing; when it works or runs a test this call waits (never takes it); if that is not enough you keep your place in line and get a message when it is yours, so never call it again just to wait. Pass share: true only when the user wants both conversations on the very same device.",
       inputSchema: { udid: z.string(), share: z.boolean().optional() }
     },
     async ({ udid: asked, share }) => {
       let udid = asked
       let swapped = ''
       if (share) allowSharedSimulator(CHAT_ID)
-      else if (chatHoldingSimulator(asked, CHAT_ID)) {
+      else if (chatHoldingSimulator(asked, CHAT_ID) || !reserveSimulator(CHAT_ID, asked)) {
         const own = await ownSim(asked)
         if ('error' in own) return { isError: true, content: [{ type: 'text', text: own.error }] }
         udid = own.udid
         swapped = own.note ?? ''
       }
-      // At most two booted (sim-idle.ts): an idle agent's simulator makes room first.
-      const crowded = await makeRoomForBoot(udid, CHAT_ID ?? undefined)
-      await simctl(['boot', udid]).catch((e) => {
-        if (!String(e).includes('current state: Booted')) throw e
-      })
+      if (!share && (!reserveSimulator(CHAT_ID, udid) || chatAheadOnSimulator(udid, CHAT_ID)))
+        return { isError: true, content: [{ type: 'text', text: TOOK_MEANWHILE }] }
+      let crowded = ''
+      try {
+        // One booted at a time (sim-idle.ts): an idle agent's simulator makes room first.
+        crowded = await makeRoomForBoot(udid, CHAT_ID ?? undefined)
+        await starting(udid, () => simctl(['boot', udid])).catch((e) => {
+          if (!String(e).includes('current state: Booted')) throw e
+        })
+      } finally {
+        if (!share) reservationOver(CHAT_ID, udid)
+      }
       // Deliberately NOT `open -a Simulator`: that put a second, separate
       // window on screen showing a different device from the one in the pane,
       // which is where the user is actually looking.
@@ -618,7 +679,7 @@ function buildServer(
                   ? `Booted ${udid}. "${otherName}" is using this simulator too, as asked: installing or launching here replaces what it is running.`
                   : `Booted ${udid}. This conversation now drives that device; other conversations can use their own.`) +
               (crowded ? ` ${crowded}` : '') +
-              ' It is shut down by itself 3 minutes after your turn ends unless the pane shows it.'
+              ' When your turn ends it goes to the next agent, or is turned off by itself: do not shut it down.'
           }
         ]
       }
@@ -1074,8 +1135,8 @@ function buildServer(
   )
 
   // The agent moves its own conversation to the user's browser when a site needs their
-  // sign-ins, and back (browser-ask.ts). It never asks the person to flip the Browser pill: the
-  // pill follows at once and the chat gets one quiet line. Routines and the Computer chat always
+  // sign-ins, and back (browser-ask.ts). It never asks the person to change the Browser setting: it
+  // follows at once and the chat gets one quiet line. Routines and the Computer chat always
   // use the built-in browser (externalBrowserForPane).
   if (!isDesktop && !PANE_ID.endsWith('::routine')) {
     server.registerTool(
@@ -1083,12 +1144,12 @@ function buildServer(
       {
         description:
           "Choose which browser this conversation's browser tools drive, yourself: never ask the user " +
-          'to flip the Browser pill. \'yours\' is the user\'s real browser app (their default if it\'s ' +
+          'to change Browser, behind the settings button. \'yours\' is the user\'s real browser app (their default if it\'s ' +
           "Brave, Chrome or Edge, otherwise one of those that's installed) with a Superagent profile of " +
           "its own, where their sign-ins live. Call it when a site needs the user's own sign-in and no " +
           'saved login fits (logins_list first; sign_in stays the first choice), or the built-in pane ' +
           "is signed out, or the user asks for their browser. Pass site (e.g. 'namecheap.com'): the chat " +
-          'gets one quiet line, \'Switched to Brave for namecheap.com\', and the pill and pane follow at once. ' +
+          'gets one quiet line, \'Switched to Brave for namecheap.com\', and the setting and pane follow at once. ' +
           "'built-in' goes back to Superagent's pane beside the chat, the default: switch back when the " +
           'job that needed their sign-ins is done. Passwords are never typed by you and payment details ' +
           'go to browser_ask_user. If the user says not to use their browser, or that the page is open in ' +
@@ -1190,9 +1251,9 @@ function buildServer(
     async ({ what }) => {
       const pane = browserPane()
       const external = externalBrowserForPane(pane)
-      // Their real browser: bring it forward so the thing to solve is right there.
-      if (external) void showBrowserWindow(external, pane)
-      const done = await requestApproval(
+      // Their real browser is not brought forward: that took the keyboard from whatever they were
+      // typing in. The card in the chat has "Open window".
+      const done = await requestApprovalOutcome(
         workspaceIdFromPane(PANE_ID),
         CHAT_ID ?? PANE_ID,
         external ? browserName(external) : 'browser',
@@ -1203,9 +1264,12 @@ function buildServer(
         content: [
           {
             type: 'text',
-            text: done
-              ? 'The user says it’s done. Take a screenshot to confirm, then continue.'
-              : 'The user skipped it. Don’t retry the same step; tell them what you couldn’t finish.'
+            text:
+              done === 'yes'
+                ? 'The user says it’s done. Take a screenshot to confirm, then continue.'
+                : done === 'expired'
+                  ? 'Nobody answered in 4 minutes. Tell the user in one line what is waiting for them in the browser; call browser_ask_user again when they say they are there.'
+                  : 'The user skipped it. Don’t retry the same step; tell them what you couldn’t finish.'
           }
         ]
       }
@@ -1375,7 +1439,7 @@ function buildServer(
     'browser_type',
     {
       description:
-        'Type text into the focused element (click an input first). For a native dropdown use browser_select_option; for a file input, browser_upload_file.',
+        'Type text into the focused element (click an input first). For a native dropdown use browser_select_option; for a file, browser_upload_file.',
       inputSchema: { text: z.string() }
     },
     async ({ text }) => ({
@@ -1478,17 +1542,39 @@ function buildServer(
     'browser_upload_file',
     {
       description:
-        "Attach files to the page's file input, as choosing them in the picker would. Do not click the input or its button first — that opens a system picker these tools cannot use. " +
-        'Leave index and input out when the page has one file input; otherwise pass the element index, or input: its number in fileInputs from browser_read_page (most file inputs are hidden behind a styled button and only appear there). Paths are absolute.',
+        'Give the page files, as choosing them in its file window would. Asked to put a file on a site, do it yourself with this: open the dialog, attach, submit, read the page to check. Do not hand picking a file to the person. ' +
+        'Only the file is yours: a payment, an order, a legal or official form, or any other submission that cannot be undone is for the person to send. Attach the file, then ask them. ' +
+        'With one file input on the page (often hidden behind a styled button; see fileInputs in browser_read_page) paths is enough; with several add input, its number there. ' +
+        'No input yet: pass the Upload button, or the area files are dropped on, as index, text or x,y. It is pressed for you and no file window opens; only ever point it at an upload control. If a browser_click already made the page ask for a file, just pass paths. Paths are absolute.',
       inputSchema: {
         paths: z.array(z.string()).describe('Absolute paths of the files to attach'),
-        index: z.number().optional(),
-        input: z.number().optional()
+        index: z
+          .number()
+          .optional()
+          .describe('The file input, its button or the drop area, from browser_read_page'),
+        text: z.string().optional().describe("The button's visible text, when not using index"),
+        x: z.number().optional().describe('With y: a point read off a browser_screenshot'),
+        y: z.number().optional(),
+        input: z.number().optional().describe('Its number in fileInputs from browser_read_page'),
+        frame: z
+          .string()
+          .optional()
+          .describe(
+            "Only when told: the host name of the frame from another site the file goes to. Refused when the file would go to the page itself"
+          )
       }
     },
-    async ({ paths, index, input }) => ({
+    async ({ paths, ...pick }) => ({
       content: [
-        { type: 'text', text: await auto.uploadFiles(browserPane(), paths, { index, input }) }
+        {
+          type: 'text',
+          text: await auto.uploadFiles(
+            browserPane(),
+            paths,
+            pick,
+            approvedUpload(workspaceIdFromPane(PANE_ID), CHAT_ID, { paths, ...pick })
+          )
+        }
       ]
     })
   )
@@ -2135,6 +2221,7 @@ function buildServer(
             `Opened a new tab${url ? ` at ${await page.getURL()}` : ''}. It is yours now.`
           )
         }
+        await waitForPersonToPause(PANE_ID)
         const beforeTabs = chatTabs(PANE_ID)
         const before = beforeTabs.length
         tabOp('open', { url })
@@ -2176,6 +2263,7 @@ function buildServer(
             ]
           }
         }
+        await waitForPersonToPause(PANE_ID)
         setAgentChatTab(PANE_ID, tabs[index].id)
         tabOp('switch', { index })
         await new Promise((r) => setTimeout(r, 200))
@@ -2226,6 +2314,7 @@ function buildServer(
             ]
           }
         }
+        await waitForPersonToPause(PANE_ID)
         tabOp('close', { index: target })
         await new Promise((r) => setTimeout(r, 200))
         return { content: [{ type: 'text', text: `Closed tab ${target}.` }] }
@@ -2408,6 +2497,24 @@ export function startMcpServer(): Promise<{ url: string }> {
         res.end(JSON.stringify({ error: 'missing ws param' }))
         return
       }
+      // The clean-up agent: its own five tools and none of the others, only while a run is open, and only with
+      // the address made for it (also in a test run).
+      if (ws === CLEANUP_WS) {
+        const server = chatTokenValid(params.get('k'), ws, chatId ?? '') ? cleanupServer() : null
+        if (!server) {
+          res.writeHead(403, { 'Content-Type': 'application/json' })
+          res.end(JSON.stringify({ error: 'no clean-up is running' }))
+          return
+        }
+        const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined })
+        res.on('close', () => {
+          transport.close()
+          server.close()
+        })
+        await server.connect(transport)
+        await transport.handleRequest(req, res, await readJsonBody(req))
+        return
+      }
       // Each chat drives its OWN browser view (workspace::chat), so two chats in
       // one project don't fight over a single shared pane. The desktop keeps its
       // own tabbed browser, so it stays on the bare workspace id. workspaceIdFrom-
@@ -2501,6 +2608,7 @@ export function isMacOnlyTool(name: string): boolean {
   return (
     name.startsWith('sim_') ||
     name.startsWith('mail_') ||
+    (KEY_TOOL_NAMES as readonly string[]).includes(name) ||
     (COMPUTER_TOOL_NAMES as readonly string[]).includes(name)
   )
 }

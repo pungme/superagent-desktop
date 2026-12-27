@@ -1,3 +1,4 @@
+import { refocus } from '../lib/composer-autofocus'
 import { FieldMic } from './FieldMic'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from '../state'
@@ -284,7 +285,7 @@ export function StartAsk({
   const [text, setText] = useState('')
   const box = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
-    if (autoFocus) box.current?.focus()
+    if (autoFocus) refocus(box.current)
   }, [autoFocus])
   // The box grows with what is typed, up to a few lines, then scrolls.
   useLayoutEffect(() => {

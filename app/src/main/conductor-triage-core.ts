@@ -1,6 +1,6 @@
 import { linkPathAsync } from './platform-shell'
 import type Database from 'better-sqlite3'
-import { execFile } from 'child_process'
+import { execGit } from './git-read'
 import { copyFile, lstat, mkdir, readdir, readFile, readlink, rm, writeFile } from 'fs/promises'
 import { basename, dirname, join, relative, resolve, isAbsolute } from 'path'
 import { isRepoSet, setMembers } from './repo-set'
@@ -9,6 +9,7 @@ import {
   bulkCandidates,
   bulkContext,
   isMerged,
+  ignoreFromAgents,
   keepOutOfGit,
   lookBulk,
   looseUnsaved,
@@ -68,14 +69,13 @@ function git(
 ): Promise<{ code: number | null; out: string }> {
   return new Promise((res) =>
     trackChild(
-      execFile(
+      execGit(
         // Low priority where `nice` exists; Windows has none, so git runs as is there.
         process.platform === 'win32' ? 'git' : 'nice',
         process.platform === 'win32'
           ? ['-C', cwd, ...args]
           : ['-n', '19', 'git', '-C', cwd, ...args],
         {
-          encoding: 'utf8',
           timeout: GIT_TIMEOUT,
           maxBuffer,
           env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' }
@@ -92,7 +92,7 @@ function git(
 // origin/development: work of a project whose main is the prod snapshot is cut from it (wepush).
 const BASES = ['main', 'master', 'origin/main', 'origin/master', 'origin/development']
 
-async function basesOf(path: string): Promise<string[]> {
+export async function basesOf(path: string): Promise<string[]> {
   const out: string[] = []
   const rec = await recordedBase(path)
   for (const b of [...(rec ? [rec] : []), ...BASES]) {
@@ -326,6 +326,7 @@ async function saveMember(
     found.folder = rescueDir
     if (noted || !opts.write) return
     noted = true
+    ignoreFromAgents(c.projectPath)
     await mkdir(rescueDir, { recursive: true, mode: 0o700 })
     keepOutOfGit(c.projectPath)
     await writeFile(
@@ -450,6 +451,7 @@ async function saveAgent(c: BulkCandidate, opts: TriageOptions): Promise<{ found
       noteDest: async () => {
         found.folder = rescueDir
         if (!opts.write) return
+        ignoreFromAgents(c.projectPath)
         await mkdir(rescueDir, { recursive: true, mode: 0o700 })
         keepOutOfGit(c.projectPath)
       }

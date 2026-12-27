@@ -10,6 +10,9 @@
  * payloads), so this module must stay free of Electron and Node imports.
  */
 
+import type { BulkSettled } from './conductor-bulk-delete'
+import type { TriageItem } from './conductor-triage'
+
 export const PROTOCOL_VERSION = 1
 
 // --- Events: the per-chat, append-only, sequence-numbered log ---------------
@@ -61,7 +64,7 @@ export type WireEventData =
        * person: drawn as a quiet "From the Conductor" bubble. Absent on the person's own messages and
        * on events from before this field.
        */
-      via?: 'conductor'
+      via?: 'conductor' | 'agent'
     }
   | { kind: 'assistant'; id: string; text: string }
   | { kind: 'thinking'; id: string; text: string }
@@ -103,7 +106,10 @@ export type WireEventData =
       ok: boolean
       subtype: string
       costUsd?: number
+      /** Every token the turn's requests carried, cache re-reads included. */
       tokens?: number
+      /** What the turn added: fresh input, cache writes and replies (no cache re-reads). */
+      tokensNew?: number
       /**
        * The live context when the turn ended: input + cache tokens of the last
        * request, i.e. what the next prompt will carry. `tokens` sums the whole
@@ -212,8 +218,14 @@ export interface WireSpace {
   id: string
   name: string
   position: number
-  /** What it wears in the switcher: the project picture most of its projects share, else letters. */
-  icon: { kind: 'neutral' } | { kind: 'letters'; text: string; color: string } | { kind: 'image'; dataUri: string }
+  /**
+   * What it wears in the switcher: the project picture most of its projects share, else letters.
+   * Neutral (Default) carries its letters too, unique among the workspaces; absent from older Macs.
+   */
+  icon:
+    | { kind: 'neutral'; text?: string }
+    | { kind: 'letters'; text: string; color: string }
+    | { kind: 'image'; dataUri: string }
 }
 
 /** `fs.dirs`: one folder on the Mac, for picking a project. */
@@ -342,6 +354,22 @@ export interface WireSavedPrompt {
   at: number
 }
 
+/** One prompt of the library (shared/prompt-library.ts), in the order the Mac shows them. */
+export interface WireLibraryPrompt {
+  id: string
+  name: string
+  text: string
+  createdAt: number
+  updatedAt: number
+  usedAt?: number
+  example?: true
+  /** Only the start of the text is here (`length` = all of it): `prompts.get` has the whole. */
+  cut?: true
+  length?: number
+  /** The blanks to fill in, brackets included, in order; the Mac's rules say what is one. */
+  blanks?: string[]
+}
+
 /** The Mac's battery; the Mac leaves it out when it has none. */
 export interface WireBattery {
   /** 0 to 100. */
@@ -360,6 +388,15 @@ export interface WireMachine {
    * the phone shows no "Control this Mac".
    */
   remoteControl?: boolean
+  /**
+   * The prompt library this Mac answers for (main/companion/library-rpc.ts), absent from a Mac from
+   * before; the phone then shows nothing of it and asks nothing. 1 = `prompts.list` {have?: rev}
+   * answers {rev, same: true} or {rev, total, prompts: WireLibraryPrompt[]}; `prompts.get` {id};
+   * `prompts.save` {id?, base?, name, text} answers {prompt, existed?}, {conflict: the Mac's
+   * newer one} or {gone: true}; `prompts.remove` / `prompts.restore` / `prompts.used` {id};
+   * `prompts.examples`. A phone with the hello cap 'prompts' hears `{t:'prompts', rev}` on a change.
+   */
+  promptLibrary?: number
   /**
    * The Conductor methods this Mac answers: 1 = get/routing/enable/messages/send/session/memory/merge,
    * 2 = also `conductor.overview` and `conductor.image`, and `route` on a Conductor receipt's tool event,
@@ -383,6 +420,9 @@ export interface WireMachine {
    * `gone` when any copy was answered already (the agent's chat, its card, Main's relayed copy, a
    * phone). A relayed copy in Main's chat is the agent's own question: the Mac sends the answer to that
    * agent (`route: 'agent'`); otherwise the phone sends it into the chat itself (`route: 'self'`).
+   * `deliver: true` (2026-12-21, an answer from a notification's button, no chat open to send in): the
+   * Mac sends the answer to the chat itself after claiming it. Only a Mac that puts `ask` in its pushes
+   * (sealed PushContent, category ASK) is ever asked this, so an older Mac never sees it.
    * Absent from a Mac from before; a phone then asks nothing of the newer methods.
    * 7 = the person's Conductor rules (2026-12-01, shared/conductor-rules.ts): `conductor.rules`
    * {workspaceId, action?: 'add'|'update'|'remove'|'restore', scope?: 'global'|'project', id?, text?,
@@ -416,9 +456,70 @@ export interface WireMachine {
    * state: the phone shows and flips the Auto-allow switch; `project.setLook {id, icon?: png data URI | null,
    * undo?}` changes a project's icon from the phone; `conductor.agent {workspaceId, chatId, action: mark | keepGoing |
    * keepUntilDone | startNow | runNow, state?, note?, on?}` does the agent card's ⋯ actions (2026-12-16).
+   * 14 = `selfAnswer` in the Conductor's state and `conductor.selfAnswer {workspaceId, on?}` answering
+   * `{on}`: the per-Conductor "Answers: Off / Obvious" (main/self-answer-setting.ts), read (no `on`) or set
+   * from the phone's composer pill and Settings; a set tells every window (2026-12-21).
+   * 15 = the delete confirmation on the phone (2026-12-26, main/conductor-bulk-asks.ts): the
+   * `bulkDelete` frame (hello cap 'bulk-delete') and `conductor.bulkDelete` with one of
+   * {triage: requestId} | {answer: requestId, ids: [chatId] | null} | {undo: batchId}.
+   * 16 = `chat.delete {chatId, changes?: 'ask' | 'keep' | 'throw'}` answering ChatDeleteResult
+   * (2026-12-26, main/companion/chat-delete.ts): a chat with changes that were not kept is deleted
+   * only with 'keep' or 'throw'. Without `changes` (an older phone) it is refused in words. A Mac
+   * below 16 ignores `changes` and deletes: the phone must warn before it sends anything.
    */
   conductor?: number
 }
+
+/** The "Delete 31 closed agents?" confirmation as the phone draws it (main/conductor-bulk-asks.ts). */
+export interface WireBulkAsk {
+  requestId: string
+  workspaceId: string
+  /** BulkFilter's kind: it words the title. */
+  filter: 'closed' | 'closed-before' | 'numbers' | 'chats'
+  /** The Conductor asked for it, not the person's own click. */
+  by?: 'agent'
+  items: {
+    chatId: string
+    ticket: number | null
+    title: string
+    closedAt: number | null
+    outcome: 'go' | 'tick' | 'refuse'
+    flag?: string
+  }[]
+  missing: number[]
+  projectEdits?: { count: number; files: string[]; beforeAgents: boolean }
+  /** Where the check stands: how far, or what it found for every `tick` agent. */
+  progress?: { done: number; total: number }
+  sorted?: TriageItem[]
+  failed?: boolean
+}
+
+/** A confirmed delete that can still be undone; `ms` from now. */
+export interface WireBulkUndo {
+  batchId: string
+  workspaceId: string
+  ids: string[]
+  ms: number
+  label?: string
+}
+
+export type WireBulkEvent =
+  /** Everything open now (after hello); replaces what the phone held. */
+  | { type: 'state'; asks: WireBulkAsk[]; undo: WireBulkUndo[] }
+  | { type: 'ask'; ask: WireBulkAsk }
+  | { type: 'progress'; requestId: string; done: number; total: number }
+  | { type: 'sorted'; requestId: string; items: TriageItem[]; failed?: boolean }
+  | BulkSettled
+  | { type: 'pending'; undo: WireBulkUndo }
+  | {
+      type: 'done'
+      batchId: string
+      workspaceId: string
+      undone: boolean
+      removed: number
+      kept: number
+      label?: string
+    }
 
 // --- Frames: what travels over the (encrypted) socket -----------------------
 
@@ -430,7 +531,11 @@ export type ClientFrame =
       device: string
       token: string
       app: string
-      /** What this phone understands beyond the base protocol: 'chats-delta', 'rekey'. Absent from older apps. */
+      /**
+       * What this phone understands beyond the base protocol: 'chats-delta', 'rekey', 'direct'. Absent from older apps.
+       * 'send-only': the share sheet. It sends what was shared and leaves, so its welcome carries no
+       * projects and no chats (half a megabyte on a big Mac) and nothing else but answers follows.
+       */
       caps?: string[]
     }
   | { t: 'pair'; device: { id: string; name: string; model: string; pushToken?: string } }
@@ -459,6 +564,13 @@ export type ServerFrame =
    * accepts the old one until a frame opens with the new one.
    */
   | { t: 'rekey'; secret: string }
+  /**
+   * Where this Mac listens for a phone on the same Wi-Fi (main/companion/direct-server.ts): private
+   * IPv4 addresses, no name. `hosts` empty: nowhere now, forget what you had. Sent after welcome and
+   * when it changes, only to a phone whose hello caps include 'direct'. `v` is the handshake's
+   * version: a phone that does not speak it stays on the relay.
+   */
+  | { t: 'direct'; v: number; port: number; hosts: string[] }
   | { t: 'bye'; reason: 'unauthorized' | 'revoked' | 'version' | 'pairing-closed' }
   | { t: 'event'; event: WireEvent }
   | { t: 'delta'; chatId: string; text: string }
@@ -496,8 +608,12 @@ export type ServerFrame =
   | { t: 'battery'; battery: WireBattery | null }
   /** Save for later: a chat's prompts set aside, whenever they change (on the Mac or a phone). */
   | { t: 'saved'; chatId: string; prompts: WireSavedPrompt[] }
+  /** The prompt library changed; only to a phone whose hello caps include 'prompts'. */
+  | { t: 'prompts'; rev: string }
   /** Remote control: a piece of the Mac's screen, while a session is running. */
   | { t: 'screen'; frame: WireScreenFrame }
+  /** A delete of agents that waits for the person, for phones whose hello said 'bulk-delete'. */
+  | { t: 'bulkDelete'; event: WireBulkEvent }
   | { t: 'res'; id: string; ok: true; result?: unknown }
   | { t: 'res'; id: string; ok: false; error: { code: RpcErrorCode; message: string } }
   | { t: 'pong' }
@@ -574,6 +690,11 @@ export type RpcMethod =
   | 'chat.loop'
   | 'chat.queueSend'
   | 'chat.cancelQueuedSend'
+  /**
+   * `{workspaceId, root?, spaceId?}`: a new chat. `spaceId` is the workspace the phone shows, where a chat
+   * with no project goes (without it, or a deleted one: the Mac's own). Answers `{chatId, spaceId}`; a Mac
+   * from before answers no `spaceId`, and the phone then moves the chat (`chat.moveSpace`).
+   */
   | 'chat.create'
   | 'chat.setAgent'
   | 'chat.rename'
@@ -583,10 +704,12 @@ export type RpcMethod =
   | 'conductor.get'
   | 'conductor.routing'
   | 'conductor.autoAllow'
+  | 'conductor.selfAnswer'
   | 'project.setLook'
   | 'conductor.agent'
   | 'conductor.enable'
   | 'conductor.removePreview'
+  | 'conductor.bulkDelete'
   | 'conductor.remove'
   | 'conductor.restore'
   | 'conductor.messages'
@@ -673,9 +796,25 @@ export type RpcMethod =
   | 'saved.list'
   | 'saved.add'
   | 'saved.remove'
+  | 'prompts.list'
+  | 'prompts.get'
+  | 'prompts.save'
+  | 'prompts.remove'
+  | 'prompts.restore'
+  | 'prompts.used'
+  | 'prompts.examples'
   | 'skills.list'
 
 export type RpcErrorCode = 'bad-params' | 'not-found' | 'gone' | 'unavailable' | 'internal'
+
+export interface ChatDeleteResult {
+  deleted: boolean
+  /** Its copy holds work that was not kept; ask. `readable: false`: the Mac could not tell, or could
+   *  not keep it; `why` says so in words where there is more to say. */
+  unkept?: { readable: boolean; repos: string[]; why?: string }
+  /** Keep did not go through, in words. The chat and its copy are still there. */
+  notKept?: string
+}
 
 export interface ChatSendParams {
   chatId: string

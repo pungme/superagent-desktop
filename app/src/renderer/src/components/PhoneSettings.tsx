@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import { settingDef, settingMark, settingTitle } from '../lib/settings-index'
+import { AbsentNote, SettingIcon } from './SettingRow'
 import QRCode from 'qrcode'
 import type { CompanionState } from '../../../preload'
 import { settingsWords } from '../../../shared/remote-control-words'
@@ -14,6 +16,10 @@ import { relayUsageView } from '../../../shared/relay-usage'
 export const IPHONE_APP_URL = 'https://testflight.apple.com/join/hvg9RGMh'
 
 const DEFAULT_RELAY = 'wss://superagent-relay.superagent-relay.workers.dev'
+
+/** Both phones that read one QR show the same code, so comparing cannot tell them apart. */
+export const PAIR_CONFLICT =
+  'Two phones used that code, so neither was paired. Show a new code and scan it with one phone.'
 
 export function encodePayload(p: object): string {
   const json = JSON.stringify(p)
@@ -32,8 +38,9 @@ function RelayUsageRow({
   const v = relayUsageView(usage)
   const [upgradeError, setUpgradeError] = useState<string | null>(null)
   return (
-    <div className="settings-row">
+    <div className="settings-row" {...settingMark('phone.data')}>
       <div className="settings-label">
+        <SettingIcon name={settingDef('phone.data').icon} />
         <strong>{v.isPlus ? 'Data used today · Plus' : 'Data used today'}</strong>
         <span>
           {v.summary}. {v.note}
@@ -163,14 +170,20 @@ export function PhoneSettings(): React.JSX.Element {
 
       {/* Pairing */}
       {!pairing.open ? (
-        <div className="settings-row">
+        <div className="settings-row" {...settingMark('phone.pair')}>
           <div className="settings-label">
-            <strong>Pair a phone</strong>
+            <SettingIcon name={settingDef('phone.pair').icon} />
+            <strong>{settingTitle('phone.pair')}</strong>
             <span>
               Open Superagent on your iPhone, tap Pair, and scan the code that appears here.{' '}
               <b>macOS will ask once</b> to let Superagent use your login keychain &mdash; that is
               where the pairing key is kept. Choose <b>Always Allow</b>.
             </span>
+            {pairing.conflict && (
+              <span className="phone-error" role="alert">
+                {PAIR_CONFLICT}
+              </span>
+            )}
             {pairError && <span className="phone-error">{pairError}</span>}
           </div>
           <button
@@ -186,7 +199,7 @@ export function PhoneSettings(): React.JSX.Element {
           </button>
         </div>
       ) : (
-        <div className="phone-pair">
+        <div className="phone-pair" {...settingMark('phone.pair')}>
           <div className="phone-qr-wrap">
             {qrUrl ? (
               <img className="phone-qr" src={qrUrl} alt="Pairing QR code" />
@@ -198,7 +211,7 @@ export function PhoneSettings(): React.JSX.Element {
             {request ? (
               <>
                 <strong>{request.device.name} wants to pair</strong>
-                <span>Check that your phone shows the same code, then accept.</span>
+                <span>Is this the code on your phone? If it is not, someone else is trying to pair.</span>
                 <div className="phone-code" aria-label="Pairing code">
                   {request.code.slice(0, 3)} {request.code.slice(3)}
                 </div>
@@ -207,14 +220,14 @@ export function PhoneSettings(): React.JSX.Element {
                     className="phone-btn"
                     data-agent-off="" onClick={() => window.cove.companionPairDecide(false)}
                   >
-                    Not my phone
+                    No, don&rsquo;t pair
                   </button>
                   <button
                     className="phone-btn primary"
                     data-agent-off=""
                     onClick={() => window.cove.companionPairDecide(true)}
                   >
-                    Accept
+                    The codes match
                   </button>
                 </div>
               </>
@@ -253,7 +266,9 @@ export function PhoneSettings(): React.JSX.Element {
 
       {/* Devices */}
       <div className="phone-devices">
-        <div className="phone-subhead">Paired phones</div>
+        <div className="phone-subhead" {...settingMark('phone.devices')}>
+          {settingTitle('phone.devices')}
+        </div>
         {justPaired && (
           <div className="phone-just-paired" role="status">
             <span className="phone-dot on" aria-hidden />
@@ -268,6 +283,7 @@ export function PhoneSettings(): React.JSX.Element {
             return (
               <div className="settings-row" key={d.id}>
                 <div className="settings-label">
+                  <SettingIcon name="phone" />
                   <strong>
                     <span className={`phone-dot ${online ? 'on' : ''}`} aria-hidden />
                     {d.name}
@@ -317,8 +333,9 @@ export function PhoneSettings(): React.JSX.Element {
       {/* Relay */}
       <div className="phone-relay">
         <div className="phone-subhead">Connection</div>
-        <div className="settings-row">
+        <div className="settings-row" {...settingMark('phone.connection')}>
           <div className="settings-label">
+            <SettingIcon name={settingDef('phone.connection').icon} />
             <strong>
               <span
                 className={`phone-dot ${state.relay.state === 'connected' ? 'on' : state.relay.state === 'reconnecting' ? 'warn' : ''}`}
@@ -334,6 +351,7 @@ export function PhoneSettings(): React.JSX.Element {
                   : state.relay.error || 'Trying to reach the relay…'}
               {state.keepAwake ? ' Staying awake while a phone is watching.' : ''}
             </span>
+            <AbsentNote at="phone.connection" />
           </div>
           {!relayIdle && state.relay.state !== 'connected' && (
             <button className="phone-btn" onClick={() => window.cove.companionReconnect()}>
@@ -346,9 +364,34 @@ export function PhoneSettings(): React.JSX.Element {
             learn about a number nothing showed you. */}
         {state.relay.usage && <RelayUsageRow usage={state.relay.usage} />}
         <RemoteControlRow />
-        <div className="settings-row">
+        {state.directOn !== null && (
+          <div className="settings-row" {...settingMark('phone.wifi')}>
+            <div className="settings-label">
+              <SettingIcon name={settingDef('phone.wifi').icon} />
+              <strong>{settingTitle('phone.wifi')}</strong>
+              <span>
+                Faster than through the relay, and just as encrypted. While on, this Mac accepts
+                connections from its own network; only your paired phones get an answer. Off: always
+                through the relay.
+              </span>
+            </div>
+            <label className="phone-switch">
+              <input
+                type="checkbox"
+                aria-label="Connect directly on the same Wi-Fi"
+                checked={state.directOn}
+                onChange={(e) => window.cove.companionSetDirect(e.target.checked)}
+              />
+              <span className="phone-switch-state">
+                {state.directOn ? 'Direct when it can' : 'Relay only'}
+              </span>
+            </label>
+          </div>
+        )}
+        <div className="settings-row" {...settingMark('phone.awake')}>
           <div className="settings-label">
-            <strong>Keep this Mac awake so your phone can reach it</strong>
+            <SettingIcon name={settingDef('phone.awake').icon} />
+            <strong>{settingTitle('phone.awake')}</strong>
             <span>
               A sleeping Mac cannot answer. Off: it stays awake only while a phone is connected or an
               agent works. Closing the lid still sleeps it (a macOS rule).
@@ -371,9 +414,10 @@ export function PhoneSettings(): React.JSX.Element {
             </span>
           </label>
         </div>
-        <div className="settings-row">
+        <div className="settings-row" {...settingMark('phone.relay')}>
           <div className="settings-label">
-            <strong>Relay</strong>
+            <SettingIcon name={settingDef('phone.relay').icon} />
+            <strong>{settingTitle('phone.relay')}</strong>
             <span>
               Where both devices meet. It only sees encrypted data. Running your own? Put its address
               here.
@@ -424,13 +468,15 @@ function RemoteControlRow(): React.JSX.Element | null {
   if (!st || !st.supported) return null
   return (
     <>
-      <div className="settings-row">
+      <div className="settings-row" {...settingMark('phone.control')}>
         <div className="settings-label">
-          <strong>Let my phone control this Mac</strong>
+          <SettingIcon name={settingDef('phone.control').icon} />
+          <strong>{settingTitle('phone.control')}</strong>
           <span>
             {settingsWords(st.shells)}
             {st.enabled && st.note ? ` ${st.note}` : ''}
           </span>
+          <AbsentNote at="phone.control" />
           {st.active && (
             <span>
               {st.paused ? 'Paused while a password manager or the lock screen is in front. ' : ''}
@@ -456,9 +502,10 @@ function RemoteControlRow(): React.JSX.Element | null {
         </label>
       </div>
       {st.enabled && (
-        <div className="settings-row">
+        <div className="settings-row" {...settingMark('phone.terminals')}>
           <div className="settings-label">
-            <strong>Allow terminals and scripting apps</strong>
+            <SettingIcon name={settingDef('phone.terminals').icon} />
+            <strong>{settingTitle('phone.terminals')}</strong>
             <span>
               Off every time Superagent starts. Off is a list of apps, not a wall: commands can
               still be reached through a browser, files that run later or other apps. On: the phone

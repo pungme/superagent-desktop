@@ -18,9 +18,12 @@ import {
  */
 export function ConductorCompactColumn({
   workspaceId,
-  aside = false
+  aside = false,
+  live = true
 }: {
   workspaceId: string
+  /** On screen (a hidden column holds still: ConductorPanel's `live`). */
+  live?: boolean
   /** No room beside the chat: the column takes no space but stays mounted, so coming back is instant. */
   aside?: boolean
 }): React.JSX.Element {
@@ -101,7 +104,10 @@ export function ConductorCompactColumn({
   // The column's own width (the row it sits in, the drag) changes often; the agent list inside it does
   // not depend on it, so the same element lets React skip it. Without this, opening Files re-ran
   // ~4000 components of the list (Files open 164 → 355 ms).
-  const panel = useMemo(() => <ConductorPanel workspaceId={workspaceId} mini />, [workspaceId])
+  const panel = useMemo(
+    () => <ConductorPanel workspaceId={workspaceId} mini live={live} />,
+    [workspaceId, live]
+  )
 
   return (
     <div

@@ -44,6 +44,8 @@ export interface StateBlockInput {
   groups?: string[]
   /** The project's git line. */
   git?: string
+  /** The person's other projects that have a Conductor: a message about one is handed to it. */
+  otherConductors?: string[]
   todos?: string[]
   /** What the person (or Superagent) wrote: picks the matching memory entries. */
   message?: string
@@ -267,6 +269,10 @@ export function buildStateBlock(input: StateBlockInput): { text: string; sent: S
     )
   }
 
+  if (input.otherConductors?.length) {
+    const whole = `Other projects with a Conductor (a message about one of these goes there with conductor_hand_to_project): ${input.otherConductors.join(', ')}`
+    parts.push(maybe('others', whole, 'Other projects with a Conductor: unchanged since your last message.'))
+  }
   if (input.git) parts.push(input.git)
   // Not released yet: whole when new or changed, else one line (it was asked about already).
   if (input.unreleased)

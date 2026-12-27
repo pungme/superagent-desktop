@@ -1,4 +1,5 @@
-import { execFile, type ChildProcess } from 'child_process'
+import { execFile } from 'child_process'
+import type { ReadChild } from './git-read'
 import { sizeCommand, SIZE_TIMEOUT_MS } from '../shared/conductor-cleanup'
 
 /**
@@ -6,9 +7,9 @@ import { sizeCommand, SIZE_TIMEOUT_MS } from '../shared/conductor-cleanup'
  * app: `killCleanupChildren` runs on quit and on process exit. No Electron here (the core's unit
  * tests import it).
  */
-const live = new Set<ChildProcess>()
+const live = new Set<ReadChild>()
 
-export function trackChild<T extends ChildProcess>(child: T): T {
+export function trackChild<T extends ReadChild>(child: T): T {
   live.add(child)
   const done = (): void => void live.delete(child)
   child.once('exit', done)

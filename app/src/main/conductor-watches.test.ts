@@ -406,38 +406,97 @@ describe('supervision: long work that goes quiet (2026-12-11, #243)', () => {
   })
 })
 
-describe('the heartbeat says it again when nothing changes (it fired once and never again)', () => {
-  it('repeats after 30 min, 1 h, 2 h, 4 h with the same list, and never in between', async () => {
-    agents = [
-      {
-        chatId: 'a1',
-        title: 'Send',
-        ticket: 243,
-        working: false,
-        idleSince: now,
-        state: 'waiting',
-        stateWhy: 'background task',
-        tracked: false
-      }
-    ]
+describe('an identical heartbeat never wakes Main again (token audit 2026-12-18, item 2)', () => {
+  const waiter = (why: string): WatchAgent => ({
+    chatId: 'a1',
+    title: 'Send',
+    ticket: 243,
+    working: false,
+    idleSince: now,
+    state: 'waiting',
+    stateWhy: why,
+    tracked: false
+  })
+  const beats = (): number => sent.filter((s) => s.text.startsWith('[Superagent] heartbeat')).length
+
+  it('one heartbeat for a list, none for 12 h of the same list, one again after a change', async () => {
+    agents = [waiter('background task')]
     promises = ['Report when the send is done']
     const w = make()
-    // Activity, then quiet: the first heartbeat after 10 minutes.
     await w.tick()
     w.onEvent('a1', 'turn_end')
-    const beats = (): number =>
-      sent.filter((s) => s.text.startsWith('[Superagent] heartbeat')).length
-    const at: number[] = []
     for (let i = 0; i < 12 * 60 * 2; i++) {
       now += 30_000
-      const before = beats()
       await w.tick()
-      if (beats() > before) at.push((now - new Date(2026, 10, 29, 20, 0).getTime()) / 60_000)
-      // Main answered: its turn is over, and quiet activity keeps counting from the first event.
     }
-    // 10 min, then +30, +60, +120, then every 4 h; the project goes dormant after 6 h of quiet.
-    expect(at.slice(0, 4)).toEqual([10, 40, 100, 220])
-    expect(sent.find((s) => s.text.includes('Nothing changed in this list'))).toBeTruthy()
+    expect(beats()).toBe(1)
+    expect(sent.find((s) => s.text.includes('Nothing changed in this list'))).toBeUndefined()
+    // A change (the wait is another one now) after new activity: the first heartbeat after it goes.
+    agents = [waiter('CI run 123')]
+    w.onEvent('a1', 'turn_end')
+    now += HEARTBEAT_AFTER_MS
+    await w.tick()
+    expect(beats()).toBe(2)
+  })
+
+  it('a countdown in the wait is not a change', async () => {
+    agents = [waiter('the retry (wakes in ~29 min)')]
+    const w = make()
+    await w.tick()
+    w.onEvent('a1', 'turn_end')
+    now += HEARTBEAT_AFTER_MS
+    await w.tick()
+    expect(beats()).toBe(1)
+    agents = [waiter('the retry (wakes in ~19 min)')]
+    w.onEvent('a1', 'turn_end')
+    now += HEARTBEAT_AFTER_MS
+    await w.tick()
+    expect(beats()).toBe(1)
+  })
+
+  it('remembers the last list across a sleep and an app restart', async () => {
+    agents = [waiter('background task')]
+    const w = make({ wakeGapMs: 3 * 60_000 })
+    await w.tick()
+    w.onEvent('a1', 'turn_end')
+    now += HEARTBEAT_AFTER_MS
+    await w.tick()
+    expect(beats()).toBe(1)
+    // The Mac slept an hour (or a tick ran long): the same list stays quiet.
+    w.onEvent('a1', 'turn_end')
+    now += 60 * 60_000
+    await w.tick()
+    now += HEARTBEAT_AFTER_MS
+    await w.tick()
+    expect(beats()).toBe(1)
+    // A new watcher on the same store (the app restarted): still nothing new.
+    const w2 = make()
+    await w2.tick()
+    w2.onEvent('a1', 'turn_end')
+    now += HEARTBEAT_AFTER_MS
+    await w2.tick()
+    expect(beats()).toBe(1)
+  })
+
+  it('a heartbeat that did not reach Main is tried again', async () => {
+    agents = [waiter('background task')]
+    let fail = true
+    const w = make({
+      send: async (chatId, text) => {
+        if (fail) return { ok: false }
+        sent.push({ chatId, text })
+        return { ok: true }
+      }
+    })
+    await w.tick()
+    w.onEvent('a1', 'turn_end')
+    now += HEARTBEAT_AFTER_MS
+    await w.tick()
+    expect(beats()).toBe(0)
+    fail = false
+    now += HEARTBEAT_AFTER_MS
+    await w.tick()
+    expect(beats()).toBe(1)
   })
 })
 

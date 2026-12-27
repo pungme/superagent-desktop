@@ -11,14 +11,16 @@ import { tmpdir } from 'os'
  * of a dashed box. Opt-in:
  *   COVE_PERF_DATA=… SPINE_SHOTS=<dir> [SPINE_TAG=after] [SPINE_PROJECT=wepush] [SPINE_MAIN=<out/main/index.js>]
  *   npx playwright test e2e/conductor-section-spine-real.spec.ts
+ * 2026-12-21, "wait. where is the line goes? we used to have it???": fa89d9ee had hidden the line and
+ * the dots; they are back, and every card has its dot on the line. Nothing is folded (Stopped is open).
  * Checks (after): every section label sits on the spine's straight run (the spine passes it, no
- * corner), each card's branch starts on the spine, in the full list (Stopped folded and open, a
+ * corner) and starts on the cards' left edge, each card's branch starts on the spine and shows its dot, in the full list (a
  * search, the Closed filter) and the compact column. Pictures in light and dark.
  */
 const DATA = process.env.COVE_PERF_DATA
 const OUT = process.env.SPINE_SHOTS
 const TAG = process.env.SPINE_TAG ?? 'after'
-const PROJECT = process.env.SPINE_PROJECT ?? 'wepush'
+const PROJECT = process.env.SPINE_PROJECT ?? 'superagent'
 const MAIN = process.env.SPINE_MAIN ?? join(__dirname, '..', 'out', 'main', 'index.js')
 const after = TAG !== 'before'
 
@@ -38,15 +40,27 @@ test.skip(!DATA || !OUT, 'set COVE_PERF_DATA and SPINE_SHOTS')
 
 type Geo = {
   spine: { x: number; top: number; bottom: number; style: string } | null
-  labels: { text: string; top: number; bottom: number; onSpine: boolean }[]
+  labels: { text: string; top: number; bottom: number; onSpine: boolean; left: number }[]
   branches: { x: number; top: number; bottom: number }[]
+  cardLeft: number | null
   lastDot: number | null
+  cards: number
+  dotsShown: number
 }
 
 async function geo(page: Page, sel: string): Promise<Geo> {
   return page.evaluate((s) => {
     const tree = document.querySelector(`${s} .cd-tree.cards`) as HTMLElement | null
-    if (!tree) return { spine: null, labels: [], branches: [], lastDot: null }
+    if (!tree)
+      return {
+        spine: null,
+        labels: [],
+        branches: [],
+        lastDot: null,
+        cardLeft: null,
+        cards: 0,
+        dotsShown: 0
+      }
     const sp = tree.querySelector(':scope > .cd-spine') as HTMLElement | null
     const sb = sp?.getBoundingClientRect()
     const spine = sb
@@ -58,6 +72,7 @@ async function geo(page: Page, sel: string): Promise<Geo> {
         text: (l.textContent ?? '').trim(),
         top: b.top,
         bottom: b.bottom,
+        left: b.left,
         onSpine: !!spine && spine.top <= b.top && spine.bottom >= b.bottom
       }
     })
@@ -70,7 +85,17 @@ async function geo(page: Page, sel: string): Promise<Geo> {
     })
     const dots = cards.map((c) => c.querySelector('.cr-dot')?.getBoundingClientRect())
     const last = dots[dots.length - 1]
-    return { spine, labels, branches, lastDot: last ? last.top + last.height / 2 : null }
+    const cardLeft = cards[0] ? cards[0].getBoundingClientRect().left : null
+    const dotsShown = dots.filter((d) => d && d.width > 0 && d.height > 0).length
+    return {
+      spine,
+      labels,
+      branches,
+      lastDot: last ? last.top + last.height / 2 : null,
+      cardLeft,
+      cards: cards.length,
+      dotsShown
+    }
   }, sel)
 }
 
@@ -102,7 +127,6 @@ test('real data: the spine runs straight past every section header', async () =>
       localStorage.setItem('cove.onboarded', '1')
       localStorage.setItem('cove.connectionsOffered', '1')
       localStorage.setItem('cove.e2e', '1')
-      localStorage.setItem('cove.stoppedOpen', '1')
     })
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900))
     await page.reload()
@@ -121,7 +145,12 @@ test('real data: the spine runs straight past every section header', async () =>
     const shot = async (name: string, sel: string): Promise<void> => {
       const b = await page.locator(sel).first().boundingBox()
       const clip = b
-        ? { x: Math.round(b.x), y: Math.round(b.y), width: Math.round(Math.min(b.width, 420)), height: Math.round(b.height) }
+        ? {
+            x: Math.round(b.x),
+            y: Math.round(b.y),
+            width: Math.round(Math.min(b.width, 420)),
+            height: Math.round(b.height)
+          }
         : undefined
       for (const dark of [false, true]) {
         await theme(dark)
@@ -133,8 +162,10 @@ test('real data: the spine runs straight past every section header', async () =>
     const rows = page.getByTestId('sidebar-conductor-row')
     await expect(rows.first()).toBeVisible({ timeout: 30_000 })
     await rows.filter({ hasText: PROJECT }).first().locator('.sidebar-conductor-name').click()
-    await expect(page.locator('[data-testid=conductor-panel]:visible')).toHaveCount(1, { timeout: 30_000 })
-    const compact = page.getByTestId('conductor-compact')
+    await expect(page.locator('[data-testid=conductor-panel]:visible')).toHaveCount(1, {
+      timeout: 30_000
+    })
+    const compact = page.locator('[data-testid=conductor-compact]:visible').first()
     if (await compact.isVisible())
       await page.getByRole('button', { name: 'Browser', exact: true }).first().click()
     await page.waitForTimeout(1500)
@@ -142,7 +173,8 @@ test('real data: the spine runs straight past every section header', async () =>
     const mark = async (sel: string, tag: string): Promise<void> => {
       await page.evaluate(
         ([s2, t]) => {
-          for (const el of document.querySelectorAll(`[data-spine=${t}]`)) el.removeAttribute('data-spine')
+          for (const el of document.querySelectorAll(`[data-spine=${t}]`))
+            el.removeAttribute('data-spine')
           const l = [...document.querySelectorAll(s2)].find((e) => {
             const b = (e as HTMLElement).getBoundingClientRect()
             return b.width > 0 && b.height > 0
@@ -173,17 +205,28 @@ test('real data: the spine runs straight past every section header', async () =>
         const label = page.locator(`${FULL} .cr-grp-label`).nth(i)
         const lb = await label.boundingBox()
         if (!lb) continue
-        const name = ((await label.textContent()) ?? `g${i}`).replace(/[^A-Za-z]+/g, '').toLowerCase()
+        const name = ((await label.textContent()) ?? `g${i}`)
+          .replace(/[^A-Za-z]+/g, '')
+          .toLowerCase()
         const clip = { x: Math.round(lb.x - 50), y: Math.round(lb.y - 80), width: 300, height: 200 }
         for (const dark of [false, true]) {
           await theme(dark)
-          await page.screenshot({ path: join(out, `${prefix}-${i}-${name}-${dark ? 'dark' : 'light'}.png`), clip })
+          await page.screenshot({
+            path: join(out, `${prefix}-${i}-${name}-${dark ? 'dark' : 'light'}.png`),
+            clip
+          })
         }
         await theme(false)
       }
       if (after) {
         for (const l of g.labels) expect(l.onSpine, `spine passes ${l.text}`).toBe(true)
+        // 2026-12-20, "why weird indent?": a section label starts on the cards' left edge.
+        for (const l of g.labels)
+          expect(Math.abs(l.left - g.cardLeft!), `${l.text} flush with the cards`).toBeLessThan(0.6)
         for (const b of g.branches) expect(Math.abs(b.x - g.spine!.x)).toBeLessThan(1.01)
+        expect(g.spine, 'the line is shown').not.toBeNull()
+        expect(g.cards, 'cards listed').toBeGreaterThan(0)
+        expect(g.dotsShown, 'every card has its dot').toBe(g.cards)
       }
     }
     await boundaries('full')
@@ -191,21 +234,20 @@ test('real data: the spine runs straight past every section header', async () =>
     await page.waitForTimeout(400)
     await shot('full-bottom', FULL)
 
-    // Stopped folded.
-    const toggle = page.locator(`${FULL} .cr-grp-label.idle.foldable`).first()
-    if (await toggle.count()) {
-      await toggle.click()
-      await page.waitForTimeout(600)
-      await page.evaluate((s) => ((document.querySelector(s) as HTMLElement).scrollTop = 1e6), FULL)
-      await page.waitForTimeout(400)
-      log.folded = await geo(page, FULL)
-      await shot('folded-bottom', FULL)
-      await page.locator(`${FULL} [data-testid=conductor-stopped-toggle]`).click()
-      await page.waitForTimeout(600)
+    // The whole window, top of the list, at 1440x900 (2x).
+    await page.evaluate((s) => ((document.querySelector(s) as HTMLElement).scrollTop = 0), FULL)
+    await page.waitForTimeout(400)
+    for (const dark of [false, true]) {
+      await theme(dark)
+      await page.screenshot({ path: join(out, `window-${dark ? 'dark' : 'light'}.png`) })
     }
+    await theme(false)
 
     // A search.
-    const search = page.locator('[data-testid=conductor-panel]:visible').getByPlaceholder(/Search agents/).first()
+    const search = page
+      .locator('[data-testid=conductor-panel]:visible')
+      .getByPlaceholder(/Search agents/)
+      .first()
     if (await search.count()) {
       await search.fill('beta')
       await page.waitForTimeout(800)
@@ -216,16 +258,25 @@ test('real data: the spine runs straight past every section header', async () =>
     }
 
     // The compact column, beside the browser.
-    await page.getByRole('button', { name: 'Browser', exact: true }).first().click().catch(() => {})
+    await page
+      .getByRole('button', { name: 'Browser', exact: true })
+      .first()
+      .click()
+      .catch(() => {})
     await page.waitForTimeout(1500)
     if (await compact.isVisible()) {
       await mark('[data-testid=conductor-compact] .cd-list', 'compact')
       const C = '[data-spine=compact]'
       log.compact = await geo(page, C)
-      await shot('compact', '[data-testid=conductor-compact]')
+      if (after) {
+        const g = log.compact as Geo
+        expect(g.spine, 'compact: the line is shown').not.toBeNull()
+        expect(g.dotsShown, 'compact: every card has its dot').toBe(g.cards)
+      }
+      await shot('compact', '[data-testid=conductor-compact]:visible')
       await page.evaluate((s) => ((document.querySelector(s) as HTMLElement).scrollTop = 1e6), C)
       await page.waitForTimeout(400)
-      await shot('compact-bottom', '[data-testid=conductor-compact]')
+      await shot('compact-bottom', '[data-testid=conductor-compact]:visible')
     }
   } finally {
     writeFileSync(join(out, 'log.json'), JSON.stringify(log, null, 2))

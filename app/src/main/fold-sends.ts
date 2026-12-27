@@ -1,3 +1,4 @@
+import { INTERJECTION_OPENING } from '../shared/interjection'
 import { describeNotice, isSystemNotice, type NoticeKind } from '../shared/system-notice'
 
 /**
@@ -116,7 +117,6 @@ export function mergeParts(parts: FoldPart[]): FoldPart {
   }
 }
 
-const INTERJECTION_OPENING = '[The user sent this WHILE you are still working on the previous request.'
 
 /**
  * The window wraps a message sent while it believes a turn is running in a

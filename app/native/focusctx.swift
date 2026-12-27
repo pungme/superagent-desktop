@@ -11,6 +11,8 @@
 //                               {"ok":false,"why":"…"}
 //   focusctx insert --pid N     only if the app in front is still process N (the one the words were
 //                               meant for); otherwise nothing is typed.
+//   focusctx insert --field F   only if the focused field is still F (what `ctx` gave as "field");
+//                               in another field by now, nothing is typed.
 //
 // Never reads a field's value. A password field (AXSecureTextField) is refused for insert as well.
 // It posts one key (⌘V) and only for `insert`, which the app runs only after the person held the
@@ -50,6 +52,27 @@ func front() -> NSRunningApplication? { NSWorkspace.shared.frontmostApplication 
 
 func focused(of app: AXUIElement) -> AXUIElement? { elem(app, kAXFocusedUIElementAttribute as String) }
 
+/// Which field this is, to know it again in a later run: the element itself, and where it stands
+/// (an app may make a new element for the same field while it redraws).
+func fieldMark(_ el: AXUIElement) -> String {
+  var at = "-"
+  var v: CFTypeRef?
+  if AXUIElementCopyAttributeValue(el, kAXPositionAttribute as CFString, &v) == .success, let r = v,
+    CFGetTypeID(r) == AXValueGetTypeID()
+  {
+    var p = CGPoint.zero
+    if AXValueGetValue(r as! AXValue, .cgPoint, &p) { at = "\(Int(p.x)),\(Int(p.y))" }
+  }
+  return "\(CFHash(el))@\(at)"
+}
+
+/// The same element, or one standing in the same place.
+func sameField(_ a: String, _ b: String) -> Bool {
+  let x = a.split(separator: "@"), y = b.split(separator: "@")
+  guard x.count == 2, y.count == 2 else { return true }
+  return x[0] == y[0] || (x[1] == y[1] && x[1] != "-")
+}
+
 let editableRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField", "AXWebArea", "AXSecureTextField"]
 
 func context() -> [String: Any] {
@@ -64,6 +87,7 @@ func context() -> [String: Any] {
     if let d = str(win, "AXDocument") { o["url"] = d }
   }
   if let f = focused(of: ax) {
+    o["field"] = fieldMark(f)
     let role = str(f, kAXRoleAttribute as String)
     if let r = role { o["role"] = r }
     if let s = str(f, kAXSubroleAttribute as String) { o["subrole"] = s }
@@ -108,12 +132,16 @@ func pasteInsert(_ text: String) -> Bool {
   return true
 }
 
-func insert(_ text: String, expectPid: Int32?) {
+func insert(_ text: String, expectPid: Int32?, expectField: String?) {
   guard trusted(prompt: false) else { return out(["ok": false, "why": "accessibility"]) }
   guard let app = front() else { return out(["ok": false, "why": "no app"]) }
   if let p = expectPid, p != app.processIdentifier { return out(["ok": false, "why": "app changed"]) }
   let ax = AXUIElementCreateApplication(app.processIdentifier)
-  if let f = focused(of: ax) {
+  let f = focused(of: ax)
+  if let want = expectField, f.map({ !sameField(want, fieldMark($0)) }) ?? true {
+    return out(["ok": false, "why": "field changed"])
+  }
+  if let f = f {
     if str(f, kAXRoleAttribute as String) == "AXSecureTextField" || str(f, kAXSubroleAttribute as String) == "AXSecureTextField" {
       return out(["ok": false, "why": "password field"])
     }
@@ -136,9 +164,11 @@ case "ctx": out(context())
 case "insert":
   var pid: Int32? = nil
   if let i = args.firstIndex(of: "--pid"), args.count > i + 1 { pid = Int32(args[i + 1]) }
+  var field: String? = nil
+  if let i = args.firstIndex(of: "--field"), args.count > i + 1 { field = args[i + 1] }
   let data = FileHandle.standardInput.readDataToEndOfFile()
   let text = String(data: data, encoding: .utf8) ?? ""
-  if text.isEmpty { out(["ok": false, "why": "empty"]) } else { insert(text, expectPid: pid) }
+  if text.isEmpty { out(["ok": false, "why": "empty"]) } else { insert(text, expectPid: pid, expectField: field) }
 default:
   out(["ok": false, "why": "usage"])
   exit(2)

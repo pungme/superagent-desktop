@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import {
   fixerMark,
   guardFixerCommand,
+  workflowShellWrite,
   parseChecks,
   parsePrView,
   type FailedCheck,
@@ -118,12 +119,50 @@ export async function defaultBranch(cwd: string): Promise<string | undefined> {
 
 const fixers = new Map<string, { pr: number; head: string; def?: string }>()
 
+/** Kept across restarts (kv `prAutofix.fixers`, main-owned): a fixer that is still running when
+ *  Superagent restarts would otherwise come back with no guard at all. */
+const FIXERS_KEY = 'prAutofix.fixers'
+const FIXERS_MAX = 200
+let fixerStore: { get(k: string): string | null | undefined; set(k: string, v: string): void } | null = null
+
+/** Handed in from index.ts (kvGet / kvSet); loads the fixers kept before the restart. */
+export function setFixerStore(store: NonNullable<typeof fixerStore>): void {
+  fixerStore = store
+  try {
+    const raw = store.get(FIXERS_KEY)
+    const kept = raw ? (JSON.parse(raw) as Record<string, { pr: number; head: string; def?: string }>) : {}
+    for (const [id, f] of Object.entries(kept))
+      if (!fixers.has(id) && f && typeof f.head === 'string' && typeof f.pr === 'number') fixers.set(id, f)
+  } catch {
+    /* an unreadable record arms nothing; new fixers are kept again from now on */
+  }
+}
+
+function keepFixers(): void {
+  if (!fixerStore) return
+  try {
+    fixerStore.set(FIXERS_KEY, JSON.stringify(Object.fromEntries([...fixers].slice(-FIXERS_MAX))))
+  } catch {
+    /* kept in memory still */
+  }
+}
+
 /** A spawned brief that opens with the fixer marker arms the push guard for that chat. */
 export function registerFixerFromBrief(chatId: string, task: string, cwd?: string): boolean {
   const m = fixerMark(task)
   if (!m) return false
   fixers.set(chatId, { pr: m.pr, head: m.head })
-  if (cwd) void defaultBranch(cwd).then((d) => { const f = fixers.get(chatId); if (f && d) f.def = d }).catch(() => undefined)
+  keepFixers()
+  if (cwd)
+    void defaultBranch(cwd)
+      .then((d) => {
+        const f = fixers.get(chatId)
+        if (f && d) {
+          f.def = d
+          keepFixers()
+        }
+      })
+      .catch(() => undefined)
   return true
 }
 
@@ -138,7 +177,9 @@ export function fixerBeforeShell(toolName: string, input: unknown, chatId: strin
   if (!f) return null
   const cmd = (input as { command?: unknown } | undefined)?.command
   if (typeof cmd !== 'string') return null
-  const why = guardFixerCommand(cmd, f.head, f.def)
+  const why =
+    guardFixerCommand(cmd, f.head, f.def) ??
+    (workflowShellWrite(cmd) ? 'the CI config (.github/workflows) is not changed by an auto-fix' : null)
   return why ? `Blocked by Superagent (PR auto-fix): ${why}. Do not retry it; say what you needed instead.` : null
 }
 
@@ -153,4 +194,5 @@ export function fixerBeforeWrite(toolName: string, input: unknown, chatId: strin
 
 export function forgetFixer(chatId: string): void {
   fixers.delete(chatId)
+  keepFixers()
 }

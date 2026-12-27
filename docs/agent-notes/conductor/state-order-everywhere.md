@@ -1,0 +1,3 @@
+# Conductor (experimental, 2.1.3-beta.47): State order everywhere
+
+- **State order everywhere** (2026-12-17, "make no sense that ready to check goes all the way to the bottom"): Needs you, Ready to check, Working, Later, Waiting, Done, Stopped, Closed. One table, `STATE_RANK` / `STATE_ORDER` in `shared/agent-groups.ts`, used by `orderAgents`, `groupSessions` (fleet strip), ⌘K and the sidebar/phone stack (`STRIP_ORDER`). Ready to check also sits above custom groups. The "2 working · 1 needs you" count line keeps its own order. Real data `e2e/conductor-ready-order-real.spec.ts` (COVE_PERF_DATA, READY_SHOTS, READY_PROJECT).

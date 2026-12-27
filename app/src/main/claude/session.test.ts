@@ -14,6 +14,26 @@ const { fakeClaude } = vi.hoisted(() => {
     `#!/usr/bin/env node
 const fs = require('fs')
 fs.appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify(process.argv.slice(2)) + '\\n')
+if (process.env.FAKE_CLAUDE_INPUT) {
+  process.stdin.on('data', (data) => fs.appendFileSync(process.env.FAKE_CLAUDE_INPUT, data))
+}
+if (process.env.FAKE_CLAUDE_CAPS) console.log(JSON.stringify({ type: 'system', subtype: 'init', capabilities: [process.env.FAKE_CLAUDE_CAPS] }))
+if (process.env.FAKE_CLAUDE_MOVES) process.stdin.on('data', (data) => {
+  for (const l of String(data).split('\\n').filter(Boolean)) {
+    const m = JSON.parse(l)
+    if (m.request.subtype !== 'background_tasks') {
+      const refused = m.request.subtype === process.env.FAKE_CLAUDE_REFUSES
+      console.log(JSON.stringify({ type: 'control_response', response: { subtype: refused ? 'error' : 'success', request_id: m.request_id } }))
+      continue
+    }
+    const response = { a: { subtype: 'success', response: {} }, b: { subtype: 'success', response: { backgrounded: false } }, c: { subtype: 'error', error: 'x' } }[m.request.tool_use_id]
+    if (response) console.log(JSON.stringify({ type: 'control_response', response: { ...response, request_id: m.request_id } }))
+  }
+})
+if (process.env.FAKE_CLAUDE_MODEL_ERROR) {
+  process.stderr.write(process.env.FAKE_CLAUDE_MODEL_ERROR === 'network' ? 'ECONNRESET' : 'invalid model selection')
+  process.exit(1)
+}
 process.on('SIGTERM', () => process.exit(143))
 setInterval(() => {}, 1000)
 `
@@ -27,7 +47,7 @@ const spawnLog = join(root, 'spawns.log')
 
 vi.mock('electron', () => ({ app: { getPath: () => root, getVersion: () => '0.0.0-test' } }))
 vi.mock('../claude-cli', () => ({ findClaude: () => fakeClaude }))
-vi.mock('../hooks', () => ({ getHookUrl: () => '' }))
+vi.mock('../hooks', () => ({ getHookUrl: () => '', finishHookPath: () => null }))
 vi.mock('../mcp', () => ({ getMcpUrl: () => '' }))
 vi.mock('../prompts', () => ({ buildAppendedPrompt: () => '' }))
 vi.mock('../external-browser', () => ({
@@ -45,7 +65,7 @@ vi.mock('../accounts', () => ({
 vi.mock('../transcript-carry', () => ({ carryTranscript: () => undefined }))
 vi.mock('./models', () => ({ cachedClaudeModels: () => null }))
 
-import { startClaudeSession } from './session'
+import { startClaudeSession, runModelFor } from './session'
 import type { AgentBackend } from '../agent-backend'
 
 describe('startClaudeSession deliberate stop before init', () => {
@@ -92,4 +112,107 @@ describe('startClaudeSession deliberate stop before init', () => {
     const spawns = readFileSync(spawnLog, 'utf8').trim().split('\n').filter(Boolean)
     expect(spawns).toHaveLength(1)
   })
+})
+
+
+describe('Claude provider-safe model selection', () => {
+  it.each(['gpt-6-astra', 'gemini-3.8-flash-high', 'unlisted-model'])(
+    'replaces %s before resume or compaction', (model) => {
+      expect(runModelFor(model)).toBe('default')
+    }
+  )
+})
+
+
+describe('Claude resume and compact boundary', () => {
+  it('pins its own default for resume and rejects a foreign runtime change before compact', async () => {
+    writeFileSync(spawnLog, '')
+    const inputs = join(root, 'compact-input.log')
+    writeFileSync(inputs, '')
+    let backend!: AgentBackend
+    let exited = false
+    startClaudeSession(
+      { cwd: root, resumeSessionId: 'original-claude', model: 'gpt-6-astra' },
+      { env: { FAKE_CLAUDE_LOG: spawnLog, FAKE_CLAUDE_INPUT: inputs } },
+      { ready: (b) => { backend = b }, event: () => {}, stderr: () => {},
+        exit: () => { exited = true }, resumeLost: () => {}, limit: () => {} }
+    )
+    try {
+      backend.setModel?.('gemini-3.8-flash-high')
+      backend.send('/compact', [], [])
+      const deadline = Date.now() + 4000
+      while (!readFileSync(inputs, 'utf8').includes('/compact') && Date.now() < deadline)
+        await new Promise((r) => setTimeout(r, 15))
+      const args = JSON.parse(readFileSync(spawnLog, 'utf8').trim().split('\n')[0])
+      expect(args[args.indexOf('--model') + 1]).toBe('default')
+      expect(args[args.indexOf('--resume') + 1]).toBe('original-claude')
+      const [declared, ...sent] = readFileSync(inputs, 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+      expect(declared.request.subtype).toBe('initialize')
+      expect(sent[0].request).toEqual({ subtype: 'set_model' })
+      expect(sent[1].message.content).toContainEqual({ type: 'text', text: '/compact' })
+    } finally {
+      backend.kill()
+      const deadline = Date.now() + 4000
+      while (!exited && Date.now() < deadline) await new Promise((r) => setTimeout(r, 15))
+    }
+  })
+  it.each(['1', 'network'])('does not replace resumed history after failure %s', async (failure) => {
+    writeFileSync(spawnLog, '')
+    let exited = false
+    const lost = vi.fn()
+    startClaudeSession(
+      { cwd: root, resumeSessionId: 'original-claude', model: 'default' },
+      { env: { FAKE_CLAUDE_LOG: spawnLog, FAKE_CLAUDE_MODEL_ERROR: failure } },
+      { ready: () => {}, event: () => {}, stderr: () => {},
+        exit: () => { exited = true }, resumeLost: lost, limit: () => {} }
+    )
+    const deadline = Date.now() + 4000
+    while (!exited && Date.now() < deadline) await new Promise((r) => setTimeout(r, 15))
+    expect(exited).toBe(true)
+    expect(lost).not.toHaveBeenCalled()
+    expect(readFileSync(spawnLog, 'utf8').trim().split('\n')).toHaveLength(1)
+  })
+})
+
+describe('moving a step to the background', () => {
+  it('is true only when the CLI says it moved; a CLI that never answers is a no', async () => {
+    let backend!: AgentBackend
+    startClaudeSession(
+      { cwd: root },
+      { env: { FAKE_CLAUDE_LOG: spawnLog, FAKE_CLAUDE_MOVES: '1' } },
+      { ready: (b) => { backend = b }, event: () => {}, stderr: () => {}, exit: () => {}, resumeLost: () => {}, limit: () => {} }
+    )
+    try {
+      expect(await Promise.all(['a', 'b', 'c', 'silent'].map((id) => backend.backgroundStep!(id)))).toEqual([true, false, false, false])
+    } finally {
+      backend.kill()
+    }
+  }, 15_000)
+
+  // Without the declaration the CLI kills background agents on an interrupt, and without the capability it
+  // keeps the messages we send again: then nothing may be interrupted.
+  it.each([
+    ['takes both', { FAKE_CLAUDE_CAPS: 'interrupt_cancel_queued_v1' }, true],
+    ['does not know cancel_queued', { FAKE_CLAUDE_CAPS: 'other_v1' }, false],
+    ['refuses the declaration', { FAKE_CLAUDE_CAPS: 'interrupt_cancel_queued_v1', FAKE_CLAUDE_REFUSES: 'initialize' }, false]
+  ])('ends only the step when the CLI %s', async (_what, env, ends) => {
+    const inputs = join(root, `ends-${Math.random()}`)
+    let backend!: AgentBackend
+    let init = false
+    startClaudeSession(
+      { cwd: root },
+      { env: { FAKE_CLAUDE_LOG: spawnLog, FAKE_CLAUDE_MOVES: '1', FAKE_CLAUDE_INPUT: inputs, ...env } },
+      { ready: (b) => { backend = b }, event: (e) => { init ||= e.subtype === 'init' }, stderr: () => {}, exit: () => {}, resumeLost: () => {}, limit: () => {} }
+    )
+    try {
+      await vi.waitFor(() => expect(init).toBe(true), { timeout: 8000 })
+      await backend.backgroundStep!('a') // answered after the declaration
+      expect(await backend.endStep!()).toBe(ends)
+      const lines = readFileSync(inputs, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l).request)
+      expect(lines[0]).toEqual({ subtype: 'initialize', perTaskStopAffordance: true })
+      expect(lines.filter((r) => r.subtype === 'interrupt')).toEqual(ends ? [{ subtype: 'interrupt', cancel_queued: true }] : [])
+    } finally {
+      backend.kill()
+    }
+  }, 15_000)
 })

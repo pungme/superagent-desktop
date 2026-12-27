@@ -19,10 +19,10 @@ import {
  *                        (or by rule), put them in the field that had the focus at press 1
  *
  * The place is read at press 1 and the insert is tied to that app's process: if the person has
- * moved to another app while the words were being worked out, nothing is typed.
+ * moved to another app or another field while the words were being worked out, nothing is typed.
  */
 
-export type FocusRead = FocusContext & { pid?: number; untrusted?: boolean }
+export type FocusRead = FocusContext & { pid?: number; field?: string; untrusted?: boolean }
 
 export interface DictateDeps {
   readContext(): Promise<FocusRead | null>
@@ -34,7 +34,7 @@ export interface DictateDeps {
   stopListening(): Promise<string>
   /** The local model's answer, or null. */
   rewrite(prompt: string, instructions: string): Promise<string | null>
-  insert(text: string, pid?: number): Promise<{ ok: boolean; why?: string }>
+  insert(text: string, pid?: number, field?: string): Promise<{ ok: boolean; why?: string }>
   /** One short line to the person (a notification). */
   say(line: string): void
   cue(kind: 'start' | 'done' | 'fail'): void
@@ -127,15 +127,17 @@ export function createDictateAnywhere(
         deps.cue('fail')
         return deps.say('Heard nothing.')
       }
-      const r = await deps.insert(text, ctx.pid)
+      const r = await deps.insert(text, ctx.pid, ctx.field)
       if (!r.ok) {
         deps.cue('fail')
         deps.say(
           r.why === 'app changed'
             ? 'You switched apps, so nothing was typed.'
-            : r.why === 'password field'
-              ? 'Not dictating into a password field.'
-              : `Could not type it (${r.why ?? 'unknown'}).`
+            : r.why === 'field changed'
+              ? 'You moved to another field, so nothing was typed.'
+              : r.why === 'password field'
+                ? 'Not dictating into a password field.'
+                : `Could not type it (${r.why ?? 'unknown'}).`
         )
       } else deps.cue('done')
       onDone?.({

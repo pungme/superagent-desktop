@@ -58,9 +58,15 @@ export function MiniBrowser({
 
   // One timer to the moment browsing ends (no poll); a new call or the turn's end re-arms it.
   useEffect(() => {
-    const t0 = setTimeout(() => setNow(Date.now()), 0)
+    // A new clock only when it changes what shows (browsing or not): every card has one of these,
+    // and a list shown again re-runs this effect.
+    const tick = (): void => {
+      const t = Date.now()
+      setNow((p) => (isBrowsing(rec?.at, p, working) === isBrowsing(rec?.at, t, working) ? p : t))
+    }
+    const t0 = setTimeout(tick, 0)
     if (!rec) return () => clearTimeout(t0)
-    const t = setTimeout(() => setNow(Date.now()), browsingEndsIn(rec.at, Date.now(), working) + 20)
+    const t = setTimeout(tick, browsingEndsIn(rec.at, Date.now(), working) + 20)
     return () => {
       clearTimeout(t0)
       clearTimeout(t)
@@ -338,9 +344,15 @@ export function BrowsingHint({
   const rec = useStore((s) => s.browsingAt[chatId])
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
-    const t0 = setTimeout(() => setNow(Date.now()), 0)
+    // A new clock only when it changes what shows (browsing or not): every card has one of these,
+    // and a list shown again re-runs this effect.
+    const tick = (): void => {
+      const t = Date.now()
+      setNow((p) => (isBrowsing(rec?.at, p, working) === isBrowsing(rec?.at, t, working) ? p : t))
+    }
+    const t0 = setTimeout(tick, 0)
     if (!rec) return () => clearTimeout(t0)
-    const t = setTimeout(() => setNow(Date.now()), browsingEndsIn(rec.at, Date.now(), working) + 20)
+    const t = setTimeout(tick, browsingEndsIn(rec.at, Date.now(), working) + 20)
     return () => {
       clearTimeout(t0)
       clearTimeout(t)

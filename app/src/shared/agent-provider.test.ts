@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { modelBelongsTo, modeBelongsTo, startModel } from './agent-provider'
+import { modelBelongsTo, modeBelongsTo, startModel, resolveProviderModel } from './agent-provider'
 
 /**
  * A phone sends the model and mode from its own pickers, which are Claude
@@ -62,6 +62,13 @@ describe('a setting belongs to one agent', () => {
 })
 
 describe('startModel', () => {
+  it.each(['opus[1m]', 'fable', 'sonnet', 'default'])(
+    'does not inherit Claude app default %s in Codex',
+    (model) => {
+      expect(startModel('codex', undefined, undefined, model)).toBeUndefined()
+      expect(startModel('codex', undefined, model, model)).toBeUndefined()
+    }
+  )
   it('drops a saved Claude model when the chat has moved to another agent', () => {
     expect(startModel('codex', undefined, 'opus', 'sonnet')).toBeUndefined()
     expect(startModel('antigravity', undefined, 'opus', 'gemini-4-neon-high')).toBe(
@@ -75,5 +82,26 @@ describe('startModel', () => {
   it('honours a model asked for only if the agent can run it', () => {
     expect(startModel('claude', 'haiku', 'opus', undefined)).toBe('haiku')
     expect(startModel('codex', 'opus', undefined, undefined)).toBeUndefined()
+  })
+})
+
+
+describe('explicit provider default', () => {
+  it.each(['claude', 'codex', 'antigravity'] as const)('does not inherit app model for %s', (provider) => {
+    expect(startModel(provider, undefined, 'default', 'gpt-retired')).toBe(provider === 'claude' ? 'default' : undefined)
+  })
+})
+
+
+describe.each(['claude', 'codex', 'antigravity'] as const)('%s final model choke point', (provider) => {
+  const id = { claude: 'opus', codex: 'gpt-test', antigravity: 'gemini-test' }[provider]
+  it.each(['start', 'resume', 'compaction', 'Conductor switch', 'app default', 'picker'])(
+    'blocks a wrong model at %s', () => {
+      const model = resolveProviderModel(provider, 'foreign-provider-model', [{ id, isDefault: true }])
+      expect(model).toBe(provider === 'claude' ? 'default' : id)
+    }
+  )
+  it('keeps an explicitly available model', () => {
+    expect(resolveProviderModel(provider, id, [{ id }])).toBe(id)
   })
 })

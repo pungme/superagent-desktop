@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { QuietClock, decideIdleStops, isEmulator, stoppedLine, underPressure } from './idle-sweep'
-import { parseProcRows, type ProcRow } from './agent-processes'
+import { localPorts, parseProcRows, type ProcRow } from './agent-processes'
 
 const S = 'Mon Dec  7 09:00:00 2026'
 const SDK = '/Users/me/Library/Android/sdk/emulator'
@@ -149,5 +149,30 @@ describe('pressure and the log line', () => {
     const s = run({ minutes: 31 })
     expect(stoppedLine(s)).toBe('Stopped 2 idle Android emulators and 2 idle dev servers from agent folders, freed 11.3 GB.')
     expect(stoppedLine([])).toBeNull()
+  })
+})
+
+describe('a dev server somebody has a page of', () => {
+  const WT = '/Users/me/p/.worktrees/wt-1'
+  const server = (): ProcRow => ({ pid: 50, ppid: 1, start: 'S', cpu: 0, rssKb: 900_000, cpuSec: 9, ageSec: 9999, args: 'node /x/node_modules/.bin/vite' })
+  const due = (o: Partial<Parameters<typeof decideIdleStops>[0]>, minutes = 31): number[] => {
+    const clock = new QuietClock()
+    for (let m = 0; m <= minutes; m++) clock.update([server()], m * 60_000)
+    return pids(decideIdleStops({
+      rows: [server()], now: minutes * 60_000, clock, ownerOf: () => null, ours: new Set(), listeners: new Map([[50, [5173]]]),
+      cwdOf: () => WT, busyFolders: [], pressure: false, selfPid: 2, connections: [], ...o
+    }))
+  }
+  it('stays while a page is connected, open in Superagent’s browser, or nobody could say', () => {
+    expect(due({})).toEqual([50])
+    expect(due({ connections: [{ pid: 50, local: '127.0.0.1:5173', remote: '127.0.0.1:61000' }] })).toEqual([])
+    expect(due({ openPorts: new Set([5173]) })).toEqual([])
+    expect(due({ connections: null })).toEqual([])
+  })
+  it('its own calls out, and pages of another server, do not count', () => {
+    expect(due({ connections: [{ pid: 50, local: '127.0.0.1:61000', remote: '127.0.0.1:5432' }], openPorts: new Set([3000]) })).toEqual([50])
+  })
+  it('reads local pages out of addresses', () => {
+    expect([...localPorts(['http://localhost:5173/a', 'http://127.0.0.1:3000', 'http://app.localhost:81/', 'https://example.com:444/', 'file:///x', ''])]).toEqual([5173, 3000, 81])
   })
 })

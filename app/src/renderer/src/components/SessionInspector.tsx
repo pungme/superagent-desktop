@@ -56,27 +56,33 @@ function useDock(
         h: r.height
       }
       const cur = useStore.getState().dock
+      const mine = cur?.chatId === chatId && cur.ws === workspaceId ? cur : null
+      const docked = mine
+        ? cb.querySelector<HTMLElement>(
+            // Not while its page shows big: the modal keeps its own place (dock-big.css).
+            `.workspace-view.docked:not(.dock-big)[data-desk="${CSS.escape(chatId)}"]`
+          )
+        : null
+      const place = (to: typeof rect): void => {
+        if (!docked) return
+        docked.style.left = `${to.x}px`
+        docked.style.top = `${to.y}px`
+        docked.style.width = `${to.w}px`
+        docked.style.height = `${to.h}px`
+      }
+      if (live && docked) return place(rect)
       // A move under half a pixel is not a move: no store update, no render of the desk.
-      if (
-        !live &&
-        cur &&
-        cur.chatId === chatId &&
-        cur.ws === workspaceId &&
-        sameRect(cur.rect, rect)
-      )
-        return
-      const docked =
-        live && cur?.chatId === chatId && cur.ws === workspaceId
-          ? cb.querySelector<HTMLElement>(
-              // Not while its page shows big: the modal keeps its own place (dock-big.css).
-              `.workspace-view.docked:not(.dock-big)[data-desk="${CSS.escape(chatId)}"]`
-            )
-          : null
-      if (docked) {
-        docked.style.left = `${rect.x}px`
-        docked.style.top = `${rect.y}px`
-        docked.style.width = `${rect.w}px`
-        docked.style.height = `${rect.h}px`
+      if (!live && mine && sameRect(mine.rect, rect)) {
+        // But the desk may not be where the store says: when the frames stop in the middle of a slide
+        // (the window behind another app), the last place written by hand is the slide's first one,
+        // and the chat stood 28 px beside its card for good (2026-12-25).
+        const at = docked && {
+          x: parseFloat(docked.style.left),
+          y: parseFloat(docked.style.top),
+          w: parseFloat(docked.style.width),
+          h: parseFloat(docked.style.height)
+        }
+        if (at && !sameRect(at, mine.rect)) place(mine.rect)
         return
       }
       setDock({ ws: workspaceId, chatId, rect })
@@ -212,14 +218,14 @@ export function SessionInspector({
                   onClick={() =>
                     void window.cove.conductorSetKeepUntilDone(workspaceId, session.chatId, !session.keepUntilDone)
                   }
-                  data-keytip={session.keepUntilDone ? 'Keeping it going until done' : 'Keep going until done'}
+                  data-keytip={session.keepUntilDone ? 'Until done is on' : 'Until done'}
                   data-keytip-keys="⌥⌘K"
                   data-keytip-hint={
                     session.keepUntilDone
                       ? 'It is sent on whenever it stops without DONE. Press to switch off'
-                      : 'Send it on whenever it stops without DONE. It never answers a question for you'
+                      : 'Send it on whenever it stops without DONE. It approves nothing, but can miss that a step is yours'
                   }
-                  aria-label="Keep going until done"
+                  aria-label="Until done"
                   aria-keyshortcuts="Alt+Meta+K"
                   aria-pressed={!!session.keepUntilDone}
                   data-testid="conductor-inspector-keep"
@@ -241,9 +247,9 @@ export function SessionInspector({
                   <span className="oa-keep-word">
                     {session.keepUntilDone
                       ? session.keepRunCount
-                        ? `Keeping going · ${session.keepRunCount}`
-                        : 'Keeping going'
-                      : 'Keep going'}
+                        ? `Until done · ${session.keepRunCount}`
+                        : 'Until done'
+                      : 'Until done'}
                   </span>
                 </button>
                 <button

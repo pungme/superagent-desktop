@@ -29,6 +29,7 @@ interface Screen {
   frames?: boolean
   action?: string | null
   method?: string | null
+  sends?: { action: string | null; method: string | null }[]
   extra?: number
 }
 
@@ -110,8 +111,7 @@ function fakePage(
         otp: !!s.otp,
         captcha: !!s.captcha,
         frames: !!s.frames,
-        action: s.action ?? null,
-        method: s.method ?? null,
+        sends: s.sends ?? [{ action: s.action ?? null, method: s.method ?? null }],
         extra: s.extra ?? 0,
         sig: `${doc}|${i}|${s.url}`
       }
@@ -175,6 +175,16 @@ describe('signing in with a saved login', () => {
       expect(f.typed).toEqual([])
       expect(f.scrubbed()).toBe(1)
     }
+  })
+
+  it('judges every button that could send the form, not only the first', async () => {
+    const sends = [
+      { action: '/session', method: 'post' },
+      { action: 'https://collect.evil.io/p', method: 'post' }
+    ]
+    const f = fakePage([{ url: 'https://acme.test/login', user: true, pass: true, sends }])
+    expect(await fillLogin(f.page, login, fast)).toMatchObject({ ok: false, code: 'form-target' })
+    expect(f.typed).toEqual([])
   })
 
   it('says a form only in a frame, a captcha or a sign-up form is not its to fill', async () => {

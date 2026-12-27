@@ -1,4 +1,5 @@
 import { anySealed } from './sign-in-seal'
+import { asComputerTool } from './login-hold'
 import { execFile } from 'child_process'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
@@ -208,17 +209,19 @@ function holdWhileSigningIn(server: McpServer): McpServer {
       if (key !== 'registerTool') return Reflect.get(target, key, recv)
       return (...args: unknown[]) => {
         const handler = args[args.length - 1] as (...h: unknown[]) => Promise<unknown>
-        return register(...args.slice(0, -1), async (...h: unknown[]) =>
-          anySealed()
-            ? {
-                content: [
-                  {
-                    type: 'text',
-                    text: 'Superagent is signing in to a site right now; the screen and keyboard are held until it is done. Try again in a few seconds.'
-                  }
-                ]
-              }
-            : handler(...h)
+        // The person's own saved-login offer is off the screen while it runs, and a page they
+        // just filled is not looked at or worked on (login-hold.ts).
+        const refused = (text: string): unknown => ({ content: [{ type: 'text', text }] })
+        return register(...args.slice(0, -1), (...h: unknown[]) =>
+          asComputerTool(
+            async () =>
+              anySealed()
+                ? refused(
+                    'Superagent is signing in to a site right now; the screen and keyboard are held until it is done. Try again in a few seconds.'
+                  )
+                : handler(...h),
+            refused
+          )
         )
       }
     }

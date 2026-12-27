@@ -24,7 +24,7 @@ beforeEach(() => {
   git('checkout', '-q', '-b', 'work')
   commit('b.txt')
 })
-afterEach(() => rmSync(repo, { recursive: true, force: true }))
+afterEach(() => rmSync(repo, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
 
 describe('session git cost', () => {
   it('a second look at an unchanged copy is two git processes, and still right', async () => {

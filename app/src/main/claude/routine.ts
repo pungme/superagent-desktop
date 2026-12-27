@@ -73,7 +73,17 @@ const ALLOWED_TOOLS = [
   'mcp__cove-browser__browser_wait_for'
 ]
 
-export function runClaudeRoutine(opts: RoutineRunOptions): Promise<RoutineOutcome> {
+/**
+ * `only`: a run that gets these tools and nothing else (the clean-up agent): no built-in tool, no other tool
+ * server, none of the person's or a project's settings, skills or hooks. The CLI says at its start which tools it
+ * has; one that is not on the list ends the run before it can be used.
+ */
+export interface OnlyTools {
+  tools: string[]
+  model: string
+}
+
+export function runClaudeRoutine(opts: RoutineRunOptions, only?: OnlyTools): Promise<RoutineOutcome> {
   return new Promise((resolve) => {
     const proc = spawn(
       findClaude(),
@@ -93,10 +103,13 @@ export function runClaudeRoutine(opts: RoutineRunOptions): Promise<RoutineOutcom
         opts.mcpConfigPath,
         '--max-turns',
         String(opts.maxTurns),
+        ...(only
+          ? ['--model', only.model, '--tools', '', '--strict-mcp-config', '--setting-sources', '', '--disable-slash-commands', '--no-session-persistence', '--permission-mode', 'dontAsk']
+          : []),
         // Variadic, so this must stay last — it would otherwise swallow whatever
         // follows as tool names.
         '--allowedTools',
-        ...ALLOWED_TOOLS
+        ...(only?.tools ?? ALLOWED_TOOLS)
       ]),
       {
         cwd: opts.cwd,
@@ -122,6 +135,7 @@ export function runClaudeRoutine(opts: RoutineRunOptions): Promise<RoutineOutcom
     const steps: RoutineStep[] = []
     let summary = '(no summary)'
     let isError = false
+    let finished = false
     let tokens = 0
     let buffer = ''
     let sessionId: string | null = null
@@ -138,6 +152,15 @@ export function runClaudeRoutine(opts: RoutineRunOptions): Promise<RoutineOutcom
         try {
           const event = JSON.parse(line)
           if (typeof event?.session_id === 'string') sessionId = event.session_id
+          if (only && event?.type === 'system' && event.subtype === 'init') {
+            const extra = (event.tools as string[] | undefined)?.filter((t) => !only.tools.includes(t))
+            if (!extra || extra.length) {
+              isError = true
+              summary = `Stopped: it had other tools (${extra?.slice(0, 5).join(', ') ?? 'unknown'}).`
+              killProcessTree(proc)
+              return
+            }
+          }
           // A usage limit is held until the turn's result says it ended the run.
           const said = event && typeof event === 'object' ? limitFromEvent(event) : null
           if (said) {
@@ -151,6 +174,7 @@ export function runClaudeRoutine(opts: RoutineRunOptions): Promise<RoutineOutcom
               opts.onSteps(steps)
             }
           } else if (event?.type === 'result') {
+            finished = true
             if (typeof event.result === 'string' && event.result.trim()) {
               summary = event.result.slice(0, 500)
             }
@@ -190,7 +214,8 @@ export function runClaudeRoutine(opts: RoutineRunOptions): Promise<RoutineOutcom
     })
     proc.on('exit', () => {
       clearTimeout(timer)
-      resolve({ ok: !isError && !limit, summary, steps, tokens, limit, sessionId })
+      // The clean-up agent falls back to its rules when the CLI died without an answer.
+      resolve({ ok: !isError && !limit && (finished || !only), summary, steps, tokens, limit, sessionId })
     })
   })
 }

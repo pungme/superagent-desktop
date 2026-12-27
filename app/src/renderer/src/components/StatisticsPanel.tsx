@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { settingMark } from '../lib/settings-index'
 import type { Account } from '../../../preload'
 import { fmtTokens } from '../lib/format-tokens'
 import { AccountUsage } from './AccountUsage'
@@ -68,6 +69,13 @@ interface Dash {
   activeDays30: number
   firstTs: number | null
   tokens: { today: number; week: number; month: number }
+  tokensFresh: {
+    today: number
+    week: number
+    month: number
+    share: number | null
+    since: number | null
+  }
   trends: { turnsWeek: number; turnsPrevWeek: number; tokensWeek: number; tokensPrevWeek: number }
   weekdayAvg: number[]
   tokensByProject: { id?: string; name: string; tokens: number }[]
@@ -80,6 +88,36 @@ interface Dash {
     messages: number
     tokens: number
   }
+}
+
+/**
+ * What "tokens processed" is. Each request re-sends the whole conversation (read back from cache), and a
+ * turn makes one request per tool call, so the count runs into billions while what agents actually wrote
+ * and read for the first time is a few percent of it. Once turns record the new part, its share and size
+ * are shown, measured, from the day they started.
+ */
+function TokenNote({ fresh }: { fresh: Dash['tokensFresh'] }): React.JSX.Element {
+  if (fresh.share === null)
+    return (
+      <p className="dash-tok-note">
+        Counts every token each request carried. Most of it is the conversation re-read from cache
+        at every step, so it runs into billions; what agents wrote and read for the first time is
+        far smaller.
+      </p>
+    )
+  const cachePct = Math.round((1 - fresh.share) * 100)
+  const since =
+    fresh.since && Date.now() - fresh.since < 30 * 86_400_000
+      ? ` · counted since ${new Date(fresh.since).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`
+      : ''
+  return (
+    <p className="dash-tok-note">
+      {cachePct}% of it is the conversation re-read from cache at every step. New tokens (fresh
+      input and replies): <b>{fmtTokens(fresh.today)}</b> today · <b>{fmtTokens(fresh.week)}</b> 7
+      days
+      {since}
+    </p>
+  )
 }
 
 /** ▲ 23% / ▼ 8% / — vs the previous period; hidden when there's no baseline. */
@@ -213,6 +251,13 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
             today: d?.tokens?.today ?? 0,
             week: d?.tokens?.week ?? 0,
             month: d?.tokens?.month ?? 0
+          },
+          tokensFresh: {
+            today: d?.tokensFresh?.today ?? 0,
+            week: d?.tokensFresh?.week ?? 0,
+            month: d?.tokensFresh?.month ?? 0,
+            share: typeof d?.tokensFresh?.share === 'number' ? d.tokensFresh.share : null,
+            since: d?.tokensFresh?.since ?? null
           },
           trends: {
             turnsWeek: d?.trends?.turnsWeek ?? 0,
@@ -353,7 +398,10 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
         )}
 
         <div className="stats-block">
-          <div className="settings-group-label settings-stats-label">
+          <div
+            className="settings-group-label settings-stats-label"
+            {...settingMark('stats.tokens')}
+          >
             <StatHead icon="chart">
               Tokens processed
               {!hasTokens && <span className="dash-note"> · counting from today</span>}
@@ -386,6 +434,7 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
                 <b>{fmtTokens(dash.totals.tokens)}</b> all time
               </div>
             </div>
+            <TokenNote fresh={dash.tokensFresh} />
             <div className={`dash-spark ${range > 14 ? 'many' : ''}`}>
               {dash.spark.map((s, i) => (
                 <div
@@ -410,7 +459,7 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
         </div>
       </div>
 
-      <div className="settings-group-label settings-stats-label">
+      <div className="settings-group-label settings-stats-label" {...settingMark('stats.plan')}>
         <StatHead icon="gauge">Plan usage</StatHead>
         <button className="settings-stats-link" onClick={onOpenAgents}>
           Accounts in Agents

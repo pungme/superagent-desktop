@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { offerNote, pushForwardNote } from './act-now'
 import { settleFirstNote } from './boss-gate'
-import { JUDGEMENT_PROMPT, conductorPrompt } from './conductor'
+import { JUDGEMENT_PROMPT, conductorPrompt, judgementPrompt } from './conductor'
 import { isStepMenu } from './settle-first'
 import { silentMessage } from './supervision'
 
@@ -77,7 +77,9 @@ describe('the prompt', () => {
     expect(p).toContain('not by [quiet]')
   })
   it('keeps the safety floor and never answering for the person', () => {
-    expect(p).toContain('The safety floor and "never answer for the person" are untouched')
+    // Off (the default): the choice stays the person's; on: the old wording with the safety floor.
+    expect(p).toContain('You settle facts and wrong premises, never the choice itself')
+    expect(judgementPrompt(true)).toContain('The safety floor and "never answer for the person" are untouched')
     expect(conductorPrompt('confirm')).toContain('Never pick an option for the')
   })
 })
