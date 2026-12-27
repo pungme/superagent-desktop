@@ -4368,6 +4368,10 @@ type ReviewOfRow = Pick<SessionRow, 'chatId' | 'reviewOf'>
 async function authorUnsaved(r: ReviewOfRow, c: ReviewCheck): Promise<boolean> {
   const cwd = authorCwd(r)
   if (!cwd || !existsSync(cwd)) return false
+  // A completely clean checkout has no unsaved work. Include ignored files:
+  // otherwise this shortcut could miss settings that ownWork protects.
+  // Avoid the close guard's commit/merge analysis when only edits matter here.
+  if ((await gitOut(cwd, ['status', '--porcelain', '--untracked-files=all', '--ignored'])) === '') return false
   // A checked file counts even when it now reads like the project's own (an undone fix does); others as in a close.
   const files = [...new Set(c.checks.flatMap((x) => (x.file ? [x.file] : [])))]
   if (files.length && (await gitOut(cwd, ['status', '--porcelain', '--', ...files.map((f) => `:(top,literal)${f}`)])) !== '') return true
