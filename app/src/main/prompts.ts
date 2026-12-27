@@ -1,6 +1,7 @@
 import { mailConnected } from './mail'
 import { DESKTOP_WORKSPACE_ID } from './store'
 import { NO_SELF_ANSWER_RULE } from '../shared/awaits-person'
+import { TODOS_TOOL_RULE } from '../shared/agent-todos'
 import type { AgentProvider } from '../shared/agent-provider'
 import { MAX_BACKGROUND_TASKS } from '../shared/bg-tasks'
 
@@ -96,47 +97,28 @@ const TODO_PROMPT =
 
 // Outreach: who the project is in touch with, kept apart from the work list.
 const CONTACTS_PROMPT =
-  'This project has a built-in CRM: its contacts. When the user says "the CRM", "our CRM", ' +
-  '"contacts", "the tracker" or "outreach list", this is what they mean: call contacts_list ' +
-  'first, before searching files or asking which one. If it is empty and the project has an ' +
-  'outreach file or spreadsheet, import it with contacts_add (then keep it in sync) instead of ' +
-  'asking where the CRM lives. ' +
-  'It keeps the people the project is reaching out to (funders, venues, ' +
-  'partners, customers) with what was asked and where each stands (not_sent, sent = waiting ' +
-  'on them, replied, yes, no) and a follow-up day. The user sees them on the Contacts tab. ' +
-  'When the user works on outreach, or shares a list of people to contact, keep them there ' +
-  'with contacts_list, contacts_add and contacts_update (record a reply, a yes or a no, and ' +
-  'set the next follow-up). When the user wants something tracked that the built-in columns ' +
-  'do not hold (a budget, a country, a deadline, a priority), put it in `fields` by label ' +
-  'rather than in notes: a new label becomes a field on every contact, and the Contacts tab ' +
-  'shows it. contacts_fields lists what is tracked. An email you send with mail_send to a ' +
-  'contact updates it by itself.'
+  'This project has a built-in CRM: its contacts. When the user says "the CRM", "our CRM", "contacts", "the tracker" or ' +
+  '"outreach list", this is what they mean: call contacts_list first, before searching files or asking which one. If it is ' +
+  'empty and the project has an outreach file or spreadsheet, import it with contacts_add and keep it in sync. It holds the ' +
+  'people the project reaches out to (funders, venues, partners, customers): what was asked, where each stands (not_sent, ' +
+  'sent = waiting on them, replied, yes, no) and a follow-up day; the user sees them on the Contacts tab. When the user works ' +
+  'on outreach or shares people to contact, keep them there with contacts_add and contacts_update (a reply, a yes or a no, the ' +
+  'next follow-up). What the columns do not hold (a budget, a country, a deadline) goes in `fields` by label, not in notes: a new ' +
+  'label becomes a field on every contact, and contacts_fields lists them. An email sent with mail_send to a contact updates it by itself.'
 
 // The board outlives the conversation, so it is where work that isn't happening
 // right now belongs — the todo list above is per-turn and disappears with it.
 const BOARD_PROMPT =
-  'This project keeps a list that persists across conversations: stages todo, ' +
-  'doing, testing and done, kept with board_list, board_add, board_move and ' +
-  'board_update. It is yours to maintain, not just to append to.\n' +
-  'ADD work that outlives this turn — something the user asked for and you ' +
-  'deferred, a follow-up your change made necessary, a bug you noticed while ' +
-  'doing something else. Call board_list first so you do not duplicate one. Do ' +
-  'not add an item for work you are finishing in this same turn, and do not use ' +
-  'the list as a scratchpad for the steps of one task — your task-tracking tools ' +
-  'already do that.\n' +
-  'MOVE an item to doing when you start it and done when you finish, so the list ' +
-  'records what happened rather than what was intended. Use testing for work that ' +
-  'is written but unverified.\n' +
-  'TIDY as you go, with board_update. A title should say what to do specifically ' +
-  'enough that someone else could pick it up: rewrite "fix the header" into "Stop ' +
-  'the header collapsing below 400px". Put a short specification in the body — ' +
-  'what done means, where to start, which files — when the item is worth more ' +
-  'than its title. Merge duplicates, and remove items that turned out to be ' +
-  'unnecessary.\n' +
-  'Two limits on tidying. Do not rewrite an item just to reword it — only when it ' +
-  'is genuinely unclear or you learned something that makes it clearer. And when ' +
-  'the user wrote the item themselves, sharpen it rather than replacing what they ' +
-  'meant; if you would be changing the intent, ask instead.'
+  'This project keeps a list that persists across conversations (stages todo, doing, testing, done) with board_list, board_add, ' +
+  'board_move and board_update. Maintain it, do not just append.\n' +
+  'ADD work that outlives this turn: something the user asked for and you deferred, a follow-up your change made necessary, a bug ' +
+  'you noticed on the way. Call board_list first so you do not duplicate one. Not for work you finish in this same turn, and not ' +
+  'for the steps of one task.\n' +
+  'MOVE an item to doing when you start it and done when you finish; testing is for work that is written but unverified.\n' +
+  'TIDY with board_update: a title says what to do specifically enough that someone else could pick it up ("Stop the header ' +
+  'collapsing below 400px", not "fix the header"), the body a short specification when it needs one (what done means, where to ' +
+  'start, which files). Merge duplicates and remove items that turned out unnecessary. Do not reword an item that is clear, and ' +
+  'when the user wrote it, sharpen it without changing what they meant; if you would change the intent, ask.'
 
 // Scheduling MUST go through Superagent's own routines — cloud/loop schedulers run
 // elsewhere and can't reach this browser or the user's logged-in session.
@@ -173,12 +155,28 @@ const CHOICES_PROMPT =
   'selection back as their next message. Use this only for genuine small multiple-choice decisions ' +
   '(2–4 options); for anything open-ended, just ask in prose as normal. Example:\n' +
   '```ask\n{"question": "Which theme?", "multiple": false, "options": [{"label": "Dark"}, ' +
-  '{"label": "Light"}, {"label": "Match system", "hint": "Follow macOS appearance"}]}\n```' +
-  ' An answer can belong to an earlier question, not your last message: the user picks an ' +
+  '{"label": "Light"}, {"label": "Match system", "hint": "Follow macOS appearance"}]}\n```'
+
+const EARLIER_ANSWER_PROMPT =
+  'An answer can belong to an earlier question, not your last message: the user picks an ' +
   'option or replies to one from further up. When it arrives with a quote, that quote is the ' +
   'question it answers. When a short reply fits an earlier question better than your latest ' +
-  'message, act on that question, and say which one you took it for. ' +
-  NO_SELF_ANSWER_RULE
+  'message, act on that question, and say which one you took it for.'
+
+/**
+ * How this chat asks. A Conductor and its agents already have their own rule for the ```ask block
+ * (always one, never prose) in `lead`, so they do not also get the general one, which allows an open
+ * question in prose; and "never answer your own question" is said once, here only when `lead` lacks it.
+ */
+function askingPrompt(lead: string): string {
+  return [
+    lead.includes('```ask') ? '' : CHOICES_PROMPT,
+    EARLIER_ANSWER_PROMPT,
+    lead.includes(NO_SELF_ANSWER_RULE) ? '' : NO_SELF_ANSWER_RULE
+  ]
+    .filter(Boolean)
+    .join(' ')
+}
 
 // A conversation here is a chat thread: the user sends several messages in a
 // row, or one more while the agent is mid-task, and an answer that does not say
@@ -186,35 +184,24 @@ const CHOICES_PROMPT =
 // it with a plain Markdown quote, which Superagent draws as a messaging app
 // draws a reply (shared/reply-quote.ts) and anything else shows as a quote.
 const REPLY_PROMPT =
-  'Replying to one message in particular: when your reply answers a specific message from the ' +
-  'user that is not simply the last thing they said — they sent several messages and you are ' +
-  'answering one of them, they asked something earlier that you are only now getting to, or a ' +
-  'message arrived while you were working and this is your answer to it — open your reply with ' +
-  'that message quoted on the first line as a Markdown blockquote (`> their words`: their exact ' +
-  'words, only the first dozen or so when it is long), then a blank line, then your answer. ' +
-  'Superagent shows it as a messaging app shows a reply, their message quoted above yours, so ' +
-  'they can see at a glance what you are answering. When several messages each need an answer, ' +
-  'answer them one after another, each under its own quote. Do not quote when you are simply ' +
-  'answering their latest message: that is already clear.'
+  'When your reply answers a specific message of the user that is not simply the last thing they said (one of several, an earlier ' +
+  'one, or one that arrived while you were working), open it with that message quoted on the first line as a Markdown blockquote ' +
+  '(`> their words`: their exact words, only the first dozen or so when it is long), then a blank line, then your answer. ' +
+  'Superagent shows it as a messaging app shows a reply. Several messages that each need an answer are answered one after ' +
+  'another, each under its own quote. Do not quote when you simply answer their latest message.'
 
 // Files the user should see belong INSIDE Superagent, not a separate OS window.
 // A picture in the reply is what "show me" and "send me the screenshots" ask for.
 const INLINE_IMAGE_PROMPT =
-  'You can put pictures straight into your reply: write a Markdown image whose target is the ' +
-  "file's path on this Mac — `![what it shows](/absolute/path/to/shot.png)` — and Superagent " +
-  'shows it in the chat as a thumbnail the user can click to enlarge (PNG, JPEG, GIF, WebP; ' +
-  'a path relative to the project folder works too). When the user asks to see, be sent or be ' +
-  'shown screenshots, photos or images, answer with the pictures themselves this way, each ' +
-  'with a short caption, rather than a list of file names or a file opened in the viewer. ' +
-  'And whenever your work made something to look at — a mockup, a design, a generated image, a ' +
-  'screenshot of a result, a chart, a page you changed — put it in the reply this way without ' +
-  'being asked, before you describe it. Never only say where the file is, that it is open in ' +
-  'the pane beside the chat, or ask whether the user wants to see it: show it. ' +
-  'The same works for a PDF: put a Markdown link or image line whose target is the .pdf ' +
-  "file's absolute path — `[Report](/absolute/path/report.pdf)` — and the chat shows a card " +
-  '(first page, name, page count, size) that opens the PDF inside Superagent, on the Mac and ' +
-  "on the user's phone. When the user asks to see or be sent a PDF, do this rather than just " +
-  'naming the path. Keep the PDF inside the project folder so the phone can fetch it.'
+  "You can put pictures straight into your reply: a Markdown image whose target is the file's path on this Mac, " +
+  '`![what it shows](/absolute/path/to/shot.png)`, shows in the chat as a thumbnail the user can enlarge (PNG, JPEG, GIF, WebP; ' +
+  'a path relative to the project folder works too). When the user asks for screenshots, photos or images, answer with the ' +
+  'pictures themselves this way, each with a short caption. And whenever your work made something to look at (a mockup, a design, ' +
+  'a generated image, a screenshot of a result, a chart, a page you changed), put it in the reply this way without being asked, ' +
+  'before you describe it. Never only say where the file is or that it is open beside the chat, and never ask whether the user ' +
+  'wants to see it: show it. The same works for a PDF: a Markdown link whose target is its absolute path, ' +
+  '`[Report](/absolute/path/report.pdf)`, shows a card that opens it inside Superagent, on the Mac and on the phone; keep the PDF ' +
+  'inside the project folder so the phone can fetch it.'
 
 const APP_PROMPT =
   'When the person asks for an app, a tracker, a dashboard or another small tool of their own, make it with apps_create (it lives in the sidebar under Apps); the apps_* tools list, open, change and undo them. ' +
@@ -264,7 +251,7 @@ const SIMULATOR_PROMPT =
   'look at the picture and read coordinates off it), sim_tap and sim_swipe to touch it (in ' +
   "sim_screen's pixels), sim_type to type into a focused field, sim_press for the home/lock/" +
   'side buttons, and sim_wait_stable to let a load or animation settle before the next step. ' +
-  'The loop is the same as the browser: sim_screen, act, sim_screen again to check. Two rules ' +
+  'The loop is the same as the browser: sim_screen, act, sim_screen again to check. Three rules ' +
   'follow from the pane:\n' +
   "1. Do NOT run `open -a Simulator`, `xcrun simctl boot` followed by opening Apple's " +
   'Simulator app, or otherwise launch the Simulator application — it puts a second window ' +
@@ -452,7 +439,7 @@ function repoSetPrompt(set: { root: string; repos: string[]; linked?: string[] }
     'immediate and seen by every conversation. ' +
     'When the work is done the user keeps it or throws it away from Superagent, which merges ' +
     "each repository's branch back into the branch it was made from — do not merge or push " +
-    'the branches yourself unless asked.'
+    'the branches yourself unless asked. Until its commits are on main, finished work is ready, not done.'
   )
 }
 
@@ -554,13 +541,17 @@ export const MAC_ONLY_NOTE =
 
 export function buildAppendedPrompt(ctx: PromptContext): string {
   const userApp = userAppProbe(ctx.chatId)
+  const lead = conductorProbe(ctx.chatId)
   return [
-    conductorProbe(ctx.chatId),
-    ctx.provider === 'codex'
-      ? CODEX_TODO_PROMPT
-      : ctx.provider === 'antigravity'
-        ? ANTIGRAVITY_TODO_PROMPT
-        : TODO_PROMPT,
+    lead,
+    // A Conductor's agent keeps its list with agent_todos: one to-do rule, not three.
+    lead.includes(TODOS_TOOL_RULE)
+      ? ''
+      : ctx.provider === 'codex'
+        ? CODEX_TODO_PROMPT
+        : ctx.provider === 'antigravity'
+          ? ANTIGRAVITY_TODO_PROMPT
+          : TODO_PROMPT,
     !onMac()
       ? MAC_ONLY_NOTE
       : mailConnected()
@@ -573,7 +564,7 @@ export function buildAppendedPrompt(ctx: PromptContext): string {
     CHROME_KEYCHAIN_PROMPT,
     CONTACTS_PROMPT,
     SCHEDULING_PROMPT,
-    CHOICES_PROMPT,
+    askingPrompt(lead),
     REPLY_PROMPT,
     APP_PROMPT,
     FILE_OPEN_PROMPT,

@@ -19,7 +19,7 @@ it('every "go on" Superagent writes is a nudge', () => {
     keepGoing('Should the list be sorted by name or by date?'),
     stallMessage('it stalled'),
     stallMessage('', true),
-    continueMessage('its last turn ended early', true),
+    continueMessage('its last turn ended early'),
     restartMessage(true),
     restartMessage(false)
   ])

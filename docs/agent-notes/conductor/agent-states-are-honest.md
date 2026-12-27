@@ -13,7 +13,7 @@
   (`waitReason`: build slot, CPU, e2e run, CI, deploy, review, a reply, background task, not
   finished), shown as "Waiting · build slot" (`stateLabel`). `judgeReply` reads the worker's status
   line first (DONE / NEEDS YOU: … / WAITING ON …, asked for in every brief by `guardDelegation`
-  with `STATUS_LINE_RULE`); unsure is never Done. Bump `STATE_RULES_VERSION` when the rules change:
+  with `STATUS_TOOL_RULE`, which holds the text line as its fallback); unsure is never Done. Bump `STATE_RULES_VERSION` when the rules change:
   `recomputeStates` re-judges older rows on start. A user message clears marks and the keep-going
   note. `ConductorSession.state`/`stateWhy` are the truth; `status` keeps four values for older
   phones (`legacyStatus`); the overview (sidebar, phone, companion `conductor: 4`) counts the same

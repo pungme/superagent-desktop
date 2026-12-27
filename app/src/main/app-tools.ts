@@ -5,6 +5,7 @@ import { bringAppForward } from './app-hotkey'
 import { dotOwns, switchDotProject } from './dot-link'
 import { allProjects } from './dot-projects'
 import { broadcastToWindows } from './util'
+import { markTitledByPerson } from '../shared/agent-title'
 import { findProject } from '../shared/find-project'
 import { rankChats, searchWords, type FindableChat } from '../shared/find-chat'
 import { requestApproval, requestApprovalOutcome } from './hooks'
@@ -12,6 +13,7 @@ import {
   addCalendarEvent,
   addCard,
   chatsMentioning,
+  activeSpaceId,
   createChat,
   DESKTOP_WORKSPACE_ID,
   ensureDesktopWorkspace,
@@ -225,6 +227,8 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
           true
         )
       if (revealSpaceOf(match.id)) spacesChanged()
+      // Before the wait for the person's yes: they may switch workspace meanwhile.
+      const space = activeSpaceId()
       const text = message?.trim()
       if (text) {
         const o = await mayMessage(`a new chat in ${match.name}`, text, extra.signal)
@@ -234,7 +238,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       const wsId =
         match.id === DESKTOP_WORKSPACE_ID ? ensureDesktopWorkspace().workspaceId : match.id
       if (!getWorkspace(wsId)) return said('That project is gone.', true)
-      const chatId = createChat(wsId)
+      const chatId = createChat(wsId, undefined, false, space)
       if (wsId !== DESKTOP_WORKSPACE_ID) markPendingBranch(chatId)
       broadcastToWindows('projects:changed', {})
       showChat(wsId, chatId)
@@ -327,7 +331,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       if (!getChat(chatId)) return said(`There is no conversation with the id "${chatId}".`, true)
       setChatTitle(chatId, title.trim())
       // Asked by the person (app_* tools act on their word): theirs, never renamed for them.
-      kvSet(`agentTitle.by:${chatId}`, 'person')
+      markTitledByPerson(kvSet, chatId)
       broadcastToWindows('projects:changed', {})
       return said(`Renamed to "${title.trim()}".`)
     }

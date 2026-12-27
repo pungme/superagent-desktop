@@ -1127,7 +1127,7 @@ export function rescueSuperagent(
   if (!found.length) return { ok: true, moved: null }
   const holder = join(projectPath, '.superagent', 'from-agents')
   try {
-    mkdirSync(holder, { recursive: true })
+    ignoreFromAgents(projectPath)
     keepOutOfGit(projectPath)
     let dest = join(holder, basename(wt))
     for (let i = 2; existsSync(dest); i++) dest = join(holder, `${basename(wt)}-${i}`)
@@ -1169,6 +1169,19 @@ function nestedSuperagents(root: string, depth = 3): string[] {
   }
   walk('', depth)
   return out
+}
+
+/**
+ * What was saved from agents' copies (settings with secrets in them) never shows up in git. keepOutOfGit
+ * cannot promise that: a project that is a linked worktree has no `.git/info/exclude`, and others may lack
+ * the file. A rule in the folder itself always holds. Throws when it cannot be written.
+ */
+export function ignoreFromAgents(projectPath: string): void {
+  const holder = join(projectPath, '.superagent', 'from-agents')
+  const rules = join(holder, '.gitignore')
+  mkdirSync(holder, { recursive: true })
+  const cur = existsSync(rules) ? readFileSync(rules, 'utf8') : ''
+  if (!/^\*\s*$/m.test(cur)) appendFileSync(rules, `${!cur || cur.endsWith('\n') ? '' : '\n'}*\n`)
 }
 
 /** The project's `.superagent` stays out of git, the way the app's own folders do. */

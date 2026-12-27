@@ -188,7 +188,9 @@ describe('asking: clickable choices, never a prose question', () => {
       expect(p).toContain('"multiple": true when several can apply')
       expect(p).toContain('I can rename it … if you like')
       expect(p).toContain('MOFF Screener')
-      expect(p).toContain('plus a last option "Other"')
+      // Relayed with the worker's own options: no "Other" (the person can always type their own answer).
+      expect(p).toContain('exactly its own options, none added')
+      expect(p).not.toContain('"Other"')
     }
   })
 

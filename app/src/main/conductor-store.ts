@@ -381,9 +381,9 @@ export function setKeepOff(db: Db, chatId: string, off: boolean): boolean {
 
 /**
  * "Keep going until done": the switch on a chat (a new run starts when it goes on). Returns false
- * for a chat that does not exist.
+ * for a chat that does not exist. `at` null: on, with no run until the person writes next.
  */
-export function setKeepUntilDone(db: Db, chatId: string, on: boolean, at = Date.now()): boolean {
+export function setKeepUntilDone(db: Db, chatId: string, on: boolean, at: number | null = Date.now()): boolean {
   return (
     db
       .prepare(
@@ -489,6 +489,13 @@ export function setState(
   )
 }
 
+/** Put back exactly what `saved` held before (undo, or a new note beside the same mark); null = never judged. */
+export function restoreSaved(db: Db, chatId: string, s: SavedState | null): void {
+  db.prepare(
+    'UPDATE chats SET conductorState = ?, conductorStateWhy = ?, conductorStateBy = ?, conductorStateVersion = ?, conductorStateNote = ?, conductorStateAt = ? WHERE id = ? AND conductorParentId IS NOT NULL'
+  ).run(s?.state ?? null, s?.why ?? null, s?.by ?? null, s?.version ?? null, s?.note ?? '', s?.at ?? null, chatId)
+}
+
 /** The hand mark a chat carries now (person or Conductor), or null: judged states are not marks. */
 export function getHandMark(db: Db, chatId: string): SavedState | null {
   const r = db
@@ -538,13 +545,23 @@ export function setReviewOf(db: Db, chatId: string, target: string | null): void
 
 /** When a reviewer first (or last) gave a failed verdict; null when it gave none. */
 export function failedVerdictAt(db: Db, reviewer: string, which: 'first' | 'last' = 'first'): number | null {
+  return failedVerdict(db, reviewer, which)?.ts ?? null
+}
+
+/** That failed verdict's whole report. */
+export function failedVerdict(
+  db: Db,
+  reviewer: string,
+  which: 'first' | 'last' = 'last'
+): { ts: number; text: string } | null {
   const said = db
     .prepare(
       "SELECT ts, data FROM chat_events WHERE chatId = ? AND kind = 'assistant' AND data LIKE '%VERDICT%' ORDER BY seq"
     )
     .all(reviewer) as { ts: number; data: string }[]
   if (which === 'last') said.reverse()
-  return said.find((r) => parseVerdict(eventText(r.data))?.verdict === 'fail')?.ts ?? null
+  const hit = said.find((r) => parseVerdict(eventText(r.data))?.verdict === 'fail')
+  return hit ? { ts: hit.ts, text: eventText(hit.data) } : null
 }
 
 /** When a chat's first message was kept; null when it has none. */

@@ -11,9 +11,18 @@ const h = vi.hoisted(() => ({
 vi.mock('./store', () => ({
   DESKTOP_WORKSPACE_ID: '__desktop_chat__',
   getChat: (id: string) => h.chats.get(id),
-  createChat: (workspaceId: string) => {
+  spaceOfChat: (id: string) => h.chats.get(id)?.spaceId ?? 'on-screen',
+  createChat: (workspaceId: string, _cwd?: string, _incognito?: boolean, spaceId?: string) => {
     const id = `new-${++h.seq}`
-    h.chats.set(id, { id, workspaceId, title: null, provider: 'claude', pinned: 0, pinnedAt: null })
+    h.chats.set(id, {
+      id,
+      workspaceId,
+      title: null,
+      provider: 'claude',
+      pinned: 0,
+      pinnedAt: null,
+      spaceId
+    })
     return id
   },
   markPendingBranch: (id: string) => h.pending.add(id),
@@ -69,6 +78,12 @@ describe('duplicateChat', () => {
     expect(h.items.get('a')).toHaveLength(2) // the original is untouched
     expect(h.copied).toEqual(['new-1'])
     expect(h.pending.has('new-1')).toBe(true)
+  })
+
+  it('stays in the workspace of the original, whatever one is on screen', async () => {
+    h.chats.set('a', { id: 'a', workspaceId: '__desktop_chat__', title: 'Hi', spaceId: 'hobby' })
+    await duplicateChat('a')
+    expect(h.chats.get('new-1')!.spaceId).toBe('hobby')
   })
 
   it('is pinned, right below the original, when the original is', async () => {

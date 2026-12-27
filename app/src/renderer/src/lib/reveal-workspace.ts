@@ -10,7 +10,14 @@ import { useStore } from '../state'
 export async function revealWorkspace(workspaceId: string): Promise<void> {
   const st = useStore.getState()
   if (st.tree.some((g) => g.workspaces.some((w) => w.id === workspaceId))) return
-  const switched = await window.cove.spacesReveal(workspaceId).catch(() => false)
+  // Its workspace is known: pick it, so a New chat pressed before it is drawn goes there.
+  const space = st.parked?.find((w) => w.id === workspaceId)?.spaceId
+  const switched = space
+    ? await st.switchSpace(space).then(
+        (s) => s.active === space,
+        () => false
+      )
+    : await window.cove.spacesReveal(workspaceId).catch(() => false)
   if (!switched) return
   await useStore.getState().refresh()
   await useStore.getState().refreshChats()

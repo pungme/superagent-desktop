@@ -53,7 +53,7 @@ import {
   classifyTool,
   gateDecision,
   markTainted,
-  clearTurn,
+  promptSubmitted,
   trustTurn,
   toolPreview
 } from './guardrail'
@@ -936,7 +936,7 @@ export function startHookServer(): Promise<string> {
     // A fresh user turn clears any untrusted-web-content taint from the last one.
     if (event === 'UserPromptSubmit') {
       const sid = typeof body.session_id === 'string' ? body.session_id : ''
-      if (sid) clearTurn(sid)
+      if (sid) promptSubmitted(sid, body.prompt)
       if (sid) finishChecker().newTurn(sid)
     }
 
@@ -1122,7 +1122,8 @@ function finishChecker(): FinishChecker {
           .prepare('SELECT keepUntilDone, conductorParentId FROM chats WHERE id = ?')
           .get(chatId) as { keepUntilDone: number | null; conductorParentId: string | null } | undefined
         if (!row) return false
-        return row.keepUntilDone === 1 || (!!row.conductorParentId && kvGet('finishCheck.allWorkers') === '1')
+        // Agents only: a plain chat or Main with "Until done" on is not checked at every DONE.
+        return !!row.conductorParentId && (row.keepUntilDone === 1 || kvGet('finishCheck.allWorkers') === '1')
       } catch {
         return false
       }

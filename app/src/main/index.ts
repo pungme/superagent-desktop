@@ -23,6 +23,8 @@ import {
   freshFolderCut,
   pokeFolderCleanup,
   startBulkDelete,
+  bulkForPhone,
+  setBulkPhones,
   registerConductorCleanupIpc,
   startConductorCleanup,
   stopConductorCleanup
@@ -148,7 +150,7 @@ import {
   listSessions as listAgentSessions
 } from './agent'
 import { noteUserMessage } from './browser-ask'
-import { registerLoops, restoreLoopsAfterUpdate, saveLoopsForUpdate } from './loops'
+import { loopFor, registerLoops, restoreLoopsAfterUpdate, saveLoopsForUpdate } from './loops'
 import { allowQuit, flushAllTranscripts } from './transcripts'
 import { startGitReads } from './git-read'
 import { startStoreReads } from './store-reader'
@@ -175,6 +177,7 @@ import {
   agentWaitsOnLoad,
   setLiveAgentProbe,
   setLiveModelProbe,
+  setLoopProbe,
   setStoppedProbe,
   setTypingProbe,
   watchConductor,
@@ -183,6 +186,8 @@ import {
   restartRowFacts,
   isConductorWorker,
   sweepKeepUntilDone,
+  untilDoneOf,
+  untilDoneStopped,
   resumeAfterRestart,
   autoAllowState,
   setAutoAllow,
@@ -198,6 +203,7 @@ import {
   stopCompanion,
   registerCompanionIpc,
   companionBus,
+  linkBulkDelete,
   pushChats
 } from './companion'
 import { startTray, refreshTray } from './tray'
@@ -262,6 +268,7 @@ import { agentLog } from './agent-log'
 import { startAutoUpdate, isUpdateDownloaded, installUpdateNow } from './updater'
 import { startMemoryWatch } from './memory-watch'
 import { startHealthWatch, healthLog } from './health'
+import { startStallWatch } from './stall-watch'
 import { buildDiagnostics } from './diagnostics'
 import { startCrashRelaunch } from './crash-relaunch'
 // Last: it reaches into the companion's send path, which has to be loaded first.
@@ -292,7 +299,7 @@ import {
   installStreamTestHook
 } from './computer-use'
 import { setComputerUseProbe } from './prompts'
-import { askFromDot, stopFromDot, stoppedRecently } from './companion/rpc'
+import { askFromDot, stopFromDot, stoppedAtOf, stoppedRecently } from './companion/rpc'
 import {
   backgroundOfChat,
   runningOfChat,
@@ -671,6 +678,7 @@ app.whenReady().then(async () => {
   registerOnScreenIpc()
   startMemoryWatch()
   startHealthWatch()
+  startStallWatch(join(__dirname, 'stall-watch-worker.js'), join(app.getPath('userData'), 'memory.log'))
   startCrashRelaunch()
   registerLoops()
   // Must attach before any session starts: it is what the phone reads from.
@@ -713,7 +721,9 @@ app.whenReady().then(async () => {
     const { response } = await dialog.showMessageBox(win, opts)
     return response === 1
   })
-  setBulkDeleteProbe(startBulkDelete)
+  setBulkDeleteProbe((ws, filter) => startBulkDelete(ws, filter, 'agent'))
+  // The same question on every phone, answered there or here (conductor-bulk-asks.ts).
+  setBulkPhones(linkBulkDelete(bulkForPhone.state))
   // Main gets the Conductor's state and its memory index in front of every message.
   setTurnPrefixProbe(conductorTurnPrefix)
   // A compacted Main gets its state in full again and one quiet line (shared/conductor-slash.ts).
@@ -740,7 +750,19 @@ app.whenReady().then(async () => {
   setGeneratingProbe(
     !app.isPackaged && process.env.COVE_E2E_FAKE_WORKING === '1' ? () => true : chatIsGenerating
   )
-  setStoppedProbe((id) => stoppedRecently(id))
+  setStoppedProbe((id) => stoppedRecently(id), stoppedAtOf)
+  // A cut that takes over goes on with a new message; any other is a Stop.
+  agentBus.on('interrupted', (p: { chatId?: string; takingOver?: boolean }) => {
+    if (p.chatId && !p.takingOver) untilDoneStopped(p.chatId)
+  })
+  // Stop with no agent running, and Stop while a "stop, and do this instead" was still ending.
+  agentBus.on('stopped-idle', (p: { chatId: string; heard?: { on: boolean } }) => {
+    if (untilDoneOf(p.chatId).on) {
+      untilDoneStopped(p.chatId)
+      if (p.heard) p.heard.on = true
+    }
+  })
+  setLoopProbe((id) => loopFor(id)?.paused === false)
   // No background git fetch on battery (session-git.ts).
   setBatteryProbe(() => powerMonitor.isOnBatteryPower())
   {

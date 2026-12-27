@@ -27,3 +27,8 @@
   color: var(--warn, #c77a1a);
   border-color: currentColor;
 }
+/* Checked since: its blockers and majors are gone, minor points are open. Neither red nor a pass's green. */
+.rv-chip.minor-open {
+  color: var(--text-secondary, #6b6b70);
+  border-color: currentColor;
+}

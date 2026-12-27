@@ -169,6 +169,17 @@
   from `chat_data` (230 MB), kept in `chat_counts`. Triggers in the store give a transcript a new `rev` on every
   insert, change and delete; counts are kept and used only for the `rev` they were made from. Change what
   `countTranscript` counts: raise `COUNT_RULES`. Change a trigger or the table: give it a new name. The set-up is all or
-  nothing and may fail (a full disk): the app opens and Statistics counts directly. Test `main/old-counts-full-disk.test.ts`. The thread may only read, so it hands new counts to main, which keeps
-  them. The events are read in one walk instead of three. Tests `main/old-counts.test.ts`; times: `store-reads-real.spec.ts`
+  nothing and may fail (a full disk): the app opens and Statistics counts directly. Test `main/old-counts-full-disk.test.ts`.
+  The thread may only read, so it hands new counts to main, which keeps them. The events are read in one walk instead of three. Tests `main/old-counts.test.ts`; times: `store-reads-real.spec.ts`
   with READS_FIRST=1.
+- **A beachball names itself: `stall-trace` in memory.log** (2026-12-27, "sometimes hangs with the rainbow spinner").
+  `stall main=` says only that main stood still; `main/stall-watch.ts` looks from a worker WHILE it does (V8's inspector,
+  `connectToMainThread`) and writes the function main was in. Read those lines first. `COVE_STALL_TRACE_MS=150` in a test
+  run catches the small ones too. macOS `sample` on the app cannot name our JavaScript, and its first run stops the
+  app for seconds itself: do not count a stall that began with it.
+- **What was said is indexed** (`chat_events_said`, `chat_events_words` in store.ts, 2026-12-27). One `COUNT` over a long
+  chat read all its tool rows: 0.9 to 3.2 s with the file out of the Mac's cache, and every chat is counted again each
+  30 to 60 minutes. A query on `kind` must repeat the index's condition word for word (`WORDS`, `SAID`), or SQLite does
+  not use it; `store-words-index.test.ts` checks the plans. Measure store reads cold: on a fresh `cp -c` clone.
+- **The disk sweep runs in full every ten minutes while under 15 % of the disk is free**, not once a day. Whatever it
+  does on main is a hang with a rhythm: read async, and `breathe()` between looks.

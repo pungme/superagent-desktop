@@ -201,12 +201,12 @@ describe('/tmp leftovers', () => {
 })
 
 describe('other junk', () => {
-  it('sim logs: old files only, at any depth', () => {
+  it('sim logs: old files only, at any depth', async () => {
     mkdirSync(join(dir, 'logs', 'a'), { recursive: true })
     writeFileSync(join(dir, 'logs', 'a', 'old.log'), 'x')
     writeFileSync(join(dir, 'logs', 'new.log'), 'x')
     age(join(dir, 'logs', 'a', 'old.log'), 10)
-    const got = pickStale(simLogCandidates(join(dir, 'logs')), { aggressive: false }, NOW)
+    const got = pickStale(await simLogCandidates(join(dir, 'logs')), { aggressive: false }, NOW)
     expect(got.map((c) => c.path)).toEqual([join(dir, 'logs', 'a', 'old.log')])
   })
 

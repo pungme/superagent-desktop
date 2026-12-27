@@ -216,7 +216,7 @@ export function willGo(plan: BulkPlan, ticked: ReadonlySet<string>): BulkItem[] 
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`
 
 /** The confirmation's headline: "Delete 31 closed agents?" */
-export function bulkTitle(count: number, filter: BulkFilter | null): string {
+export function bulkTitle(count: number, filter: Pick<BulkFilter, 'kind'> | null): string {
   if (filter?.kind === 'numbers' || filter?.kind === 'chats')
     return `Delete ${plural(count, 'agent')}?`
   return `Delete ${plural(count, 'closed agent')}?`
@@ -254,4 +254,15 @@ export interface BulkAsk {
   workspaceId: string
   filter: BulkFilter
   plan: BulkPlan
+  /** The Conductor asked for it (its tool), not the person's own click. */
+  by?: 'agent'
+}
+
+/** A confirmation is over, wherever it was answered: every other copy of it closes. */
+export interface BulkSettled {
+  type: 'settled'
+  requestId: string
+  workspaceId: string
+  /** `expired`: nobody answered in time, so nothing was deleted. */
+  how: 'confirmed' | 'cancelled' | 'expired'
 }
