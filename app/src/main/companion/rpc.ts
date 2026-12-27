@@ -14,7 +14,7 @@ import { personWroteAfter } from '../../shared/push-digest'
 import { isSystemNotice } from '../../shared/system-notice'
 import { handCard, todayAsk as todayAsk_ } from '../today'
 import { isMoreLine, MORE_LINE_WORDS, todayCards } from './today-cards'
-import { boardForPhone, bodyFromPhone, CUT_WORDS, sentWhole } from './board-cards'
+import { boardForPhone, bodyFromPhone, CUT_WORDS } from './board-cards'
 import { duplicateChat } from '../chat-duplicate'
 import { discoverSkills } from '../skills'
 import { libraryRpc } from './library-rpc'
@@ -1091,7 +1091,6 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         const card = updateCard(id, patch)
         if (!card) return fail('not-found', 'no such card')
         broadcastToWindows('board:changed', { workspaceId: card.workspaceId })
-        sentWhole(card.id)
         return { ok: true, result: card }
       }
       case 'board.move': {
@@ -1101,7 +1100,6 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         const card = moveCard(p.data.id, p.data.status, p.data.beforeId ?? null)
         if (!card) return fail('not-found', 'no such card')
         broadcastToWindows('board:changed', { workspaceId: card.workspaceId })
-        sentWhole(card.id)
         return { ok: true, result: card }
       }
       case 'routines.setEnabled': {

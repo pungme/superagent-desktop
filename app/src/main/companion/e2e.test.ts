@@ -1971,6 +1971,26 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
       await ask('board.update', { id: got.id, title: 'Renamed', body: got.body })
       expect(h.cards[5]).toMatchObject({ title: 'Renamed', body: 'long '.repeat(300) })
 
+      // The list grows and is sent again, cut shorter; the card opened before that is saved.
+      const words = Array.from({ length: 900 }, (_, i) => `w${i} `).join('')
+      h.cards = Array.from({ length: 300 }, (_, i) => card(i, words))
+      const open = async (): Promise<string> =>
+        ((await ask('board.list', { workspaceId: 'w1' })) as { result: { body: string }[] })
+          .result[5].body
+      const first = await open()
+      h.cards.push(...Array.from({ length: 900 }, (_, i) => card(300 + i, words)))
+      expect((await open()).length).toBeLessThan(first.length - 500)
+      expect(
+        await ask('board.update', { id: 'card-5', title: 'A', body: `Hi ${first}` })
+      ).toMatchObject({ ok: true })
+      expect(h.cards[5]).toMatchObject({ title: 'A', body: `Hi ${words}` })
+      // Saved again from the old text: the card is another by now, so said, not written.
+      expect(await ask('board.update', { id: 'card-5', title: 'B', body: first })).toMatchObject({
+        ok: false,
+        error: { message: expect.stringMatching(/^Not saved/) }
+      })
+      expect(h.cards[5]).toMatchObject({ title: 'A', body: `Hi ${words}` })
+
       // Too many for one message even without their texts: said, not sent.
       h.cards = Array.from({ length: 9000 }, (_, i) => card(i, ''))
       expect(await ask('board.list', { workspaceId: 'w1' })).toMatchObject({
