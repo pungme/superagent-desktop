@@ -59,7 +59,11 @@ export function SimThumb({ chatId }: { chatId: string }): React.JSX.Element | nu
   }, [live, udid])
 
   if (!holder) return null
-  const portrait = !img || img.h >= img.w
+  const width = img?.w || (/ipad|duo/i.test(holder.name) ? 3 : 48)
+  const height = img?.h || (/ipad|duo/i.test(holder.name) ? 4 : 104)
+  const portrait = height >= width
+  const aspect = Math.max(width, height) / Math.min(width, height)
+  const corner = Math.min(width, height) * (aspect >= 1.95 ? 0.14 : aspect >= 1.6 ? 0 : 0.022)
   return (
     <button
       ref={ref}
@@ -71,11 +75,8 @@ export function SimThumb({ chatId }: { chatId: string }): React.JSX.Element | nu
       <span
         className="cr-sim-screen"
         style={{
-          aspectRatio: img
-            ? `${img.w} / ${img.h}`
-            : /ipad/i.test(holder.name)
-              ? '3 / 4'
-              : '48 / 104'
+          aspectRatio: `${width} / ${height}`,
+          borderRadius: `${(corner / width) * 100}% / ${(corner / height) * 100}%`
         }}
       >
         {img ? <img src={img.url} alt="" draggable={false} /> : <span className="cr-sim-wait" />}

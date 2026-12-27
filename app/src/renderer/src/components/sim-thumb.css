@@ -21,7 +21,6 @@
   flex: none;
   display: block;
   overflow: hidden;
-  border-radius: 8px;
   background: #141518;
   border: 1px solid var(--border-strong);
 }
