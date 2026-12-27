@@ -3541,7 +3541,8 @@ export function watchConductor(
     },
     send: (chatId, text, mayGo) =>
       send(chatId, progress.unreadable(chatId) ? `${text} ${PROGRESS_ASK}` : text, mayGo),
-    stopped: (id) => stoppedProbe(id),
+    // Only a plain Stop: a "stop, and do this instead" goes on with a new message.
+    stopped: (id) => Date.now() - stoppedAtProbe(id) < 60_000,
     stoppedAt: (id) => stoppedAtProbe(id),
     typing: (id) => typingProbe(id),
     isLimitText: (text) => isLimitReply(text),
@@ -3987,12 +3988,15 @@ export function watchConductor(
     touch(sessionId)
   }) as never)
   hookBus.on('approval-end', (({ requestId, outcome }: { requestId: string; outcome?: string }) => {
-    const tool = approvals.get(requestId)?.toolName ?? ''
+    const card = approvals.get(requestId)
+    const tool = card?.toolName ?? ''
+    const step = `${tool} ${card?.preview ?? ''}`
     const chat = approvals.end(requestId)
     // A no is a fact, whatever the agent says about it next. A prompt nobody answered counts too,
     // but not a card of our own tools that simply went away ("use my browser?").
     if (chat && (outcome === 'denied' || (outcome === 'expired' && !tool.startsWith('mcp__cove-browser__'))))
-      persist?.denied(chat)
+      persist?.denied(chat, step, card?.at ?? 0)
+    if (chat && outcome === 'approved') persist?.allowed(chat, step)
     if (chat) touch(chat)
   }) as never)
 }

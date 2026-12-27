@@ -30,7 +30,11 @@
     a continue on its way (`mayGo`, asked in rpc.ts right before delivery), and is heard with no agent running and during
     a takeover (`stopped-idle`).
   - A run exists only from the person's message or a switch-on that looks at the chat (`keepRunStartedAt` null: nothing goes).
-  - DONE is read with `doneVerdict`: work left goes on, a go left waits for the person. New text of 400+ characters is
+  - DONE is taken back only by its own line ("DONE, except …"), an announced next step or a question. A report that names what
+    is not in it ("Not deployed yet.") stays done: sending it on would name exactly the step it may not take. New text of 400+ characters is
     progress without a tool. The $200 limit is promised only for Claude (`limitsText`): no other agent reports its cost.
+  - Second review (pass with notes): anything on prod, to people or on their data is held whatever it is called; Main may
+    announce only merge / release steps, never against a no. A card from before the person's last message says nothing about
+    this run, a later yes to the same step ends the no, and a takeover is no Stop (`plainStopAt`).
   - Known and left: a message Main sends an agent starts a new run for that agent; after a `/loop` ends nothing looks again
     until the next turn; "Missing: the login page tests" is held back for nothing.

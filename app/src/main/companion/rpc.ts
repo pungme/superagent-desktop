@@ -2300,7 +2300,10 @@ export async function sendFromCard(
 function stoppedIdle(chatId: string): boolean {
   const heard = { on: false }
   agentBus.emit('stopped-idle', { chatId, heard })
-  if (heard.on) stoppedAt.set(chatId, Date.now())
+  if (heard.on) {
+    stoppedAt.set(chatId, Date.now())
+    plainStopAt.set(chatId, Date.now())
+  }
   return heard.on
 }
 
@@ -2326,13 +2329,16 @@ const stoppedAt = new Map<string, number>()
 // not exist yet while this file first runs.
 setImmediate(() =>
   // `?.`: a unit test can load this file without agent.ts having finished (agent-images.test).
-  agentBus?.on('interrupted', ({ chatId }: { chatId?: string }) => {
+  agentBus?.on('interrupted', ({ chatId, takingOver }: { chatId?: string; takingOver?: boolean }) => {
     if (chatId) stoppedAt.set(chatId, Date.now())
+    if (chatId && !takingOver) plainStopAt.set(chatId, Date.now())
   })
 )
-/** When it was last stopped on purpose (0: not in this run). */
+/** …without the cuts that go on with a new message, which are no Stop for "Until done". */
+const plainStopAt = new Map<string, number>()
+/** When the person last stopped it, takeovers left out (0: not in this run). */
 export function stoppedAtOf(chatId: string): number {
-  return stoppedAt.get(chatId) ?? 0
+  return plainStopAt.get(chatId) ?? 0
 }
 export function stoppedRecently(chatId: string, withinMs = 60_000): boolean {
   return Date.now() - (stoppedAt.get(chatId) ?? 0) < withinMs

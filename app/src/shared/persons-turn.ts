@@ -38,12 +38,24 @@ export const RISKY =
 const GO_ON =
   /\b(?:want|would you like|do you want|shall|should|can|may)\s+(?:me|i|we)\b[^.?!]{0,30}\b(?:continue|proceed|keep going|carry on|go on|move on|next step|the rest|remaining|finish)\b/i
 
-const isQuestion = (s: string): boolean => /\?["')\]]*$/.test(s)
+const isQuestion = (s: string): boolean => /[?？]["')\]]*$/.test(s)
+/** "Why did it fail? The mock was stale.": asked and answered by itself. */
+const RHETORICAL = /^(?:so |and |but )?(?:why|how come|what (?:caused|happened|went wrong|changed)|the (?:cause|reason|fix|result))\b/i
+
+/** The questions it leaves open: any in its last words, and one whose options are all that follows it. */
+function openQuestions(reply: string): string[] {
+  const s = lastSentences(reply)
+  const open = s.filter((x, i) => isQuestion(x) && !(i < s.length - 1 && RHETORICAL.test(x) && !/\byou\b/i.test(x)))
+  const lines = reply.replace(/```[\s\S]*?```/g, '\n').split('\n').filter((l) => l.trim())
+  while (lines.length && /^\s*(?:[-•*]|\d+[.)]|[a-d][.)])\s/i.test(lines[lines.length - 1])) lines.pop()
+  const lead = lines.pop()?.trim() ?? ''
+  return isQuestion(lead) && !open.length ? [lead] : open
+}
 
 /** "Want me to continue with the e2e run?": a plain offer to carry on, nothing in or around it to decide. */
 export function onlyAsksToGoOn(reply: string): boolean {
   const s = lastSentences(reply)
-  const questions = s.filter(isQuestion)
+  const questions = openQuestions(reply)
   return (
     questions.length > 0 &&
     questions.every((q) => GO_ON.test(q) && !/\bor\b/i.test(q)) &&
@@ -51,25 +63,44 @@ export function onlyAsksToGoOn(reply: string): boolean {
   )
 }
 
-const PERSON = `(?:you|pung|the (?:person|user|owner))`
-/** "the release notes", "the merge conflict", "the deploy script": work on a thing with that name. */
+const PERSON = `(?:you|pung|the (?:person|owner))`
+/** "the release notes", "the payment form": work on a thing with that name. */
 const NOT_A_THING =
-  '(?![\\s-]+(?:notes?|builds?|apps?|runs?|time|scripts?|conflicts?|tests?|buttons?|cards?|pages?|flows?|logs?|checks?|rules?|workflows?|parsers?|overview|dialogs?|labels?|tools?|steps?|branch(?:es)?|helpers?|code|copy|texts?|words?|docs?)\\b)'
-/** A step nobody takes without the person's go. */
-const GO_STEP = new RegExp(
-  `\\b(?:(?:deploy(?:ing|ment)?|merg(?:e|ing)|releas(?:e|ing)|publish(?:ing)?|promot(?:e|ing)|testflight|app store)${NOT_A_THING}` +
+  '(?![\\s-]+(?:notes?|builds?|apps?|runs?|time|scripts?|conflicts?|tests?|buttons?|cards?|pages?|flows?|logs?|checks?|rules?|workflows?|parsers?|overview|dialogs?|labels?|tools?|steps?|helpers?|code|copy|texts?|words?|docs?|forms?|methods?|types?|models?|apis?|integrations?|providers?|modules?|components?|screens?|views?|status(?:es)?|states?|fields?|columns?|tables?|templates?|handlers?|endpoints?|functions?|bugs?|errors?|logic|ui|links?|mode|config\\w*|settings?)\\b)'
+/** Putting work where others get it. Main may announce these: it can hold the person's saved go. */
+const SHIP_STEP = new RegExp(
+  `\\b(?:(?:deploy(?:ing|ment)?|publish(?:ing)?|promot(?:e|ing)|testflight|app store)${NOT_A_THING}` +
+    `|releas(?:e|ing)(?! (?:the |a |its |that )?(?:lock|mutex|memory|handles?|resources?|connections?|semaphore|slot|focus|port|pointer|buffer)\\b)${NOT_A_THING}` +
+    // Not "merge these two functions".
+    `|merg(?:e|ing)(?=\\s*(?:$|[.!?,;:]|(?:it|this|that|them|once|when|after|and|is|needs?|waits?|to|now|next)\\b(?! (?:two|three|\\w+s)\\b)|(?:\\w+ ){0,2}#?\\d|(?:(?:the|my|our|your|a|both) )?(?:\\w+ )?(?:prs?|mrs?|pull requests?|branch(?:es)?|fix|change|work|release)\\b|[^.?!]{0,60}\\b(?:into|to|onto) (?:main|master|prod|test|dev)\\b))` +
     `|ship(?:ping)? (?:it|this|that|them|the|a|to)|go(?:ing)? live|roll(?:ing)? (?:it |this |them )?out` +
-    `|push(?:ing)? [^.?!]{0,30}\\b(?:to|on|into) (?:origin[ /])?(?:main|master|prod\\w*)|force[- ]push\\w*` +
-    `|tag(?:ging)? (?:the|a|it|this)|cut(?:ting)? (?:a|the) (?:new )?(?:beta|release|stable|version)` +
-    `|send(?:ing)? [^.?!]{0,30}\\b(?:mails?|e-?mails?|messages?|newsletters?|invoices?|reminders?)|(?:update|move|close|comment on)\\b[^.?!]{0,20}\\b(?:ticket|jira)` +
-    `|pay(?:ing)?|payments?|payouts?|refund(?:s|ing)?|buy(?:ing)?|purchas(?:e|ing)` +
-    `|cancel(?:l?ing)?\\b[^.?!]{0,20}\\b(?:subscriptions?|orders?|plans?|campaigns?)|charg(?:e|ing)\\b[^.?!]{0,20}\\b(?:cards?|customers?|accounts?)` +
-    `|(?:delet(?:e|ing)|drop(?:ping)?|wip(?:e|ing)|eras(?:e|ing)|truncat(?:e|ing)|purg(?:e|ing)|destroy(?:ing)?|remov(?:e|ing)|overwrit(?:e|ing)|reset(?:ting)?|migrat(?:e|ing))\\b[^.?!]{0,40}\\b(?:prod|production|live|databases?|buckets?|customers?|users|accounts?|backups?|all data|(?:user|customer) data|history))\\b`,
+    `|(?:push|land)(?:ing)? (?!on |in )[^.?!]{0,40}\\b(?:to|on|into|onto) (?:origin[ /])?(?:main|master|prod\\w*)|force[- ]push\\w*` +
+    `|tag(?:ging)? (?:the|a|it|this)|cut(?:ting)? (?:[^.?!]{0,12} )?(?:beta|release|stable|version|v?\\d))(?:\\b|(?=\\W|$))`,
   'i'
 )
+/** Anything done to production, whatever the step is called ("run the deploy script against prod"). */
+const ON_PROD =
+  /\b(?:on|to|in|into|onto|against|for) (?:the )?(?:live )?(?:prod|production)\b(?! (?:mrs?|prs?|branch(?:es)?|tags?|build|mode|bundle|config\w*|code|flag))/i
+/** Words to people, money: never announced away, not by Main either. */
+const PEOPLE_STEP = new RegExp(
+  `\\b(?:send(?:ing)? [^.?!]{0,30}\\b(?:mails?|e-?mails?|messages?|newsletters?|invoices?|reminders?)${NOT_A_THING}` +
+    `|(?:e-?mail|message|notify|invite)(?:ing)? (?:(?:the|all|these|our|every) )*(?:\\d|customers?|creators?|users|people|everyone|clients?|advertisers?|subscribers?)` +
+    `|(?:update|move|close|comment on)\\b[^.?!]{0,20}\\b(?:ticket|jira)` +
+    `|(?:pay(?:ing)?|payments?|payouts?|refund(?:s|ing)?|buy(?:ing)?|purchas(?:e|ing))${NOT_A_THING}` +
+    `|cancel(?:l?ing)?\\b[^.?!]{0,20}\\b(?:subscriptions?|orders?|plans?|campaigns?)|charg(?:e|ing)\\b[^.?!]{0,20}\\b(?:cards?|customers?|accounts?))(?:\\b|(?<=\\d))`,
+  'i'
+)
+/** Data that does not come back. */
+const DATA_STEP =
+  /\b(?:delet(?:e|ing)|drop(?:ping)?|wip(?:e|ing)|eras(?:e|ing)|truncat(?:e|ing)|purg(?:e|ing)|destroy(?:ing)?|remov(?:e|ing)|overwrit(?:e|ing)|reset(?:ting)?|migrat(?:e|ing))\b[^.?!]{0,40}\b(?:prod|production|live|databases?|buckets?|customers?|users|accounts?|campaigns?|creators?|orders?|contacts?|backups?|all data|(?:user|customer) data|history)\b/i
+const OWN_DATA = /\b(?:test|local|dev|mock|fixtures?|temp|temporary|scratch|in-memory|sample|demo)\b/i
+const goStep = (s: string): boolean =>
+  SHIP_STEP.test(s) || ON_PROD.test(s) || PEOPLE_STEP.test(s) || (DATA_STEP.test(s) && !OWN_DATA.test(s))
+/** What Main may say it does next and still be sent on. */
+const mainsOwn = (s: string): boolean => SHIP_STEP.test(s) && !PEOPLE_STEP.test(s) && !DATA_STEP.test(s)
 /** …that is still to come (a report of one that happened is no reason to hold). */
 const TO_COME =
-  /\b(?:next|i(?:'ll| will|'m going to| am going to)|going to|let me|ready (?:to|for)|hold(?:ing)?|on hold|wait(?:ing|s)?|await\w*|once|until|pending|still (?:to|needs?|have|has)|remaining|left to|to do|needs?|requires?|want|shall|should|may i|can i|ok(?:ay)? to|say|approve|if you)\b/i
+  /\b(?:next|i(?:'ll| will|'m going to| am going to)|going to|let me|ready (?:to|for)|hold(?:ing)?|on hold|wait(?:ing|s)?|await\w*|once|until|pending|now \w+ing|still (?:to|needs?|have|has)|remaining|left to|to do|needs?|requires?|want|shall|should|may i|can i|ok(?:ay)? to|say|approve|if you)\b/i
 /** A step it announces as its own, with nobody asked. */
 const ANNOUNCED = /\b(?:next|i(?:'ll| will|'m going to| am going to)|going to|let me)\b/i
 const ASKS_FOR_IT = new RegExp(
@@ -85,16 +116,20 @@ const ASKS_FOR_IT = new RegExp(
 export function waitsForGo(reply: string, main = false): boolean {
   return lastSentences(reply).some(
     (s) =>
-      GO_STEP.test(s) &&
+      goStep(s) &&
       (TO_COME.test(s) || isQuestion(s)) &&
-      !(main && ANNOUNCED.test(s) && !ASKS_FOR_IT.test(s))
+      !(main && mainsOwn(s) && ANNOUNCED.test(s) && !ASKS_FOR_IT.test(s))
   )
 }
 
 /** The person said no, or a step was not allowed. (A "rejected" git push or a refused connection is not.) */
+const NO = '(?:denied|den(?:y|ies)|declined?|rejected|refused|said no|turned [^.?!]{0,20}\\bdown|blocked)'
 const DENIED = new RegExp(
-  `\\b${PERSON}\\b[^.?!]{0,30}\\b(?:denied|den(?:y|ies)|declined?|rejected|refused|said no|turned (?:it |that |this )?down|blocked|did(?:n'?t| not) (?:allow|approve|want)|do(?:es)?(?:n'?t| not) want)\\b` +
-    `|\\b(?:was|were|got|been|is) (?:denied|declined|not (?:allowed|permitted|approved))\\b|\\b(?:permission|access|approval) (?:denied|declined|refused)\\b`,
+  `\\b${PERSON}\\b[^.?!]{0,30}\\b(?:${NO}|did(?:n'?t| not) (?:allow|approve|want)|do(?:es)?(?:n'?t| not) want|ha(?:s|ve)(?:n'?t| not) (?:yet )?(?:approved|allowed|agreed|said yes))\\b` +
+    `|\\b${NO} by (?:${PERSON}|the user)\\b` +
+    // Claude Code's own words for a no. "When the user declines the invite…" is about an app.
+    `|^(?!.*\\b(?:when|if|once|after)\\b).*\\bthe user (?:(?:has |have )?(?:denied|declined|rejected|refused)|do(?:es)?(?:n'?t| not) want)\\b` +
+    `|\\b(?:was|were|got|been|is) (?:denied|declined|not (?:yet )?(?:allowed|permitted|approved|granted))\\b|\\b(?:permission|access|approval) (?:denied|declined|refused)\\b`,
   'i'
 )
 
@@ -113,6 +148,7 @@ const FOR_THEM: RegExp[] = [
   /\bplease (?:approve|confirm|choose|decide|allow|pick|tell|say|sign|log|enter|provide|send|give|let)\b/i,
   /\b(?:give|tell|send) me\b/i,
   /\blet me know\b/i,
+  /\b(?:your (?:pick|choice|call|turn)|pick one|take your pick)\b/i,
   /\bsay (?:the word|go|yes)\b/i,
   /\bi need (?:you|your)\b|\bneeds? you to\b|\bwaiting (?:on|for) you\b|\bover to you\b|\byour turn\b/i,
   /\b(?:sag|gib) (?:mir|bescheid)\b|\bbescheid\b|\b(?:dein|deine|deiner|deinen|ihre?)\s+(?:ok|okay|freigabe|entscheidung|antwort|zustimmung)\b|\b(?:sobald|wenn|bis) (?:du|sie)\b[^.?!]{0,40}\b(?:freig\w*|zustimm\w*|best(?:ä|ae)tig\w*|entscheid\w*|antwort\w*)\b/i
@@ -124,12 +160,14 @@ const WAIT_ON_THEM = new RegExp(
   'i'
 )
 
+export const DENIED_WHY = 'you did not allow a step it asked for'
+
 /** Why the agent's words make the next step the person's, or null. */
 export function personsReason(
   f: { reply: string; needsPerson: boolean; denied?: boolean; main?: unknown }
 ): string | null {
   if (f.needsPerson) return 'it waits on you (an ask, a permission or a question)'
-  if (f.denied) return 'you did not allow a step it asked for'
+  if (f.denied) return DENIED_WHY
   const open = openRequestIn(f.reply)
   if (open) return `it waits on you (${open})`
   const line = statusLine(f.reply)
@@ -143,7 +181,9 @@ export function personsReason(
   const judged = judgeIdle(f.reply)
   if (judged.kind === 'needs-person') return judged.why
   // Any other question is the person's too, wherever it stands in its last words.
-  if (s.some(isQuestion) && !onlyAsksToGoOn(f.reply)) return 'it asked you a question'
+  if (openQuestions(f.reply).length && !onlyAsksToGoOn(f.reply)) return 'it asked you a question'
+  // A wait it names itself (not on the person: read above) is what it stands on, not "tell me when".
+  if (line?.state === 'waiting') return null
   if (s.some((x) => FOR_THEM.some((re) => re.test(x)))) return 'it says the next step is yours'
   return null
 }

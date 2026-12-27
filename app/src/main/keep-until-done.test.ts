@@ -458,7 +458,8 @@ describe('the independent review of 2026-12-27: Stop, and what is on its way', (
   it('a permission denied in the turn holds it until the person writes, also after a restart', async () => {
     onIds = ['a']
     p.onEvent('a', { kind: 'tool' })
-    p.denied('a')
+    p.denied('a', 'Bash git push', Date.now())
+    expect(store.note).toMatch(/^Waiting for you: you did not allow/) // at once: a quit now must not lose it
     await turn('I will try it another way. Next I will use the API.')
     await wait(60 * 60_000)
     expect(sent).toHaveLength(0)
@@ -471,5 +472,40 @@ describe('the independent review of 2026-12-27: Stop, and what is on its way', (
     await turn('The API works. Next I will test it.')
     await wait(5_000)
     expect(sent).toHaveLength(1)
+  })
+})
+
+describe('the second review of 2026-12-27', () => {
+  const NEXT = 'Next I will do more.'
+  it('a card from before the last message says nothing about this run', async () => {
+    const asked = Date.now()
+    await wait(1_000)
+    p.onEvent('a', { kind: 'user', text: 'do this instead' })
+    p.denied('a', 'Bash git push', asked) // it times out later
+    await turn(NEXT)
+    await wait(5_000)
+    expect(sent).toHaveLength(1)
+  })
+  it('a later yes to the same step ends the no; a yes to another does not', async () => {
+    p.denied('a', 'Bash git push', Date.now())
+    p.allowed('a', 'Bash ls')
+    expect(store.note).toMatch(/^Waiting for you/)
+    p.allowed('a', 'Bash git push')
+    expect(store.note).toBe('')
+    await turn(NEXT)
+    await wait(5_000)
+    expect(sent).toHaveLength(1)
+  })
+  it('another notice that arrives first takes back the continue on its way', async () => {
+    delivery = 5_000
+    await turn(NEXT)
+    await wait(4_000)
+    p.onEvent('a', { kind: 'user', text: '[Superagent] #12 finished.', source: 'superagent' })
+    await wait(60_000)
+    expect(sent).toHaveLength(0)
+    await turn(NEXT)
+    await wait(10_000)
+    expect(sent).toHaveLength(1)
+    expect(store.count).toBe(1)
   })
 })

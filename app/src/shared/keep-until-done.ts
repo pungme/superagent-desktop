@@ -19,7 +19,7 @@
  */
 import { NO_SELF_ANSWER, openRequestIn } from './awaits-person'
 import { doneVerdict, DONE_BY_TOOL, statusLine } from './conductor-state'
-import { onlyAsksToGoOn, personsReason, RISKY } from './persons-turn'
+import { DENIED_WHY, onlyAsksToGoOn, personsReason, RISKY } from './persons-turn'
 import { LIMIT_GRACE_MS } from './conductor-stall'
 import { isNetworkFailure, networkRetryMs } from './network-failure'
 
@@ -208,6 +208,9 @@ export function saysMoreToDo(reply: string): boolean {
 /** The person's Stop, written at once: a quit right after it must not lose it. */
 export const STOPPED_NOTE = 'Stopped by you'
 
+/** The note of a run held by a no. */
+export const DENIED_NOTE = `Waiting for you: ${DENIED_WHY}`
+
 /** How the note of a run stopped for lack of progress opens (a restart does not try it again). */
 export const NO_PROGRESS_NOTE = 'Stopped, no progress:'
 
@@ -241,14 +244,30 @@ export function mainContinueMessage(why: string, open: number): string {
   )
 }
 
-/** What a DONE line that is taken back by its own report leaves open, or null for an honest DONE. */
+const NEXT_OWN = /\b(?:(?:next|then|after that),? i(?:'ll| will| am going to|'m going to)|i(?:'ll| will) (?:now|next|then))\b/i
+/** What Main says it is about to do ("I will start the second agent.", "Sending it back now."). */
+const MAINS_NEXT =
+  /\bi(?:'ll| will|'m going to| am going to) (?!(?:be|wait|report|tell|let you|keep you|stay)\b)|\b\w+ing\b[^.?!]{0,60}\bnow\b/i
+/** A step that is the person's, in the words of a report on what is left ("not merged yet"). */
+const LEFT_TO_THEM = /\b(?:deployed|merged|released|published|shipped|pushed|sent|paid|refunded|deleted|migrated|approv\w*|merge|go)\b/i
+
+/**
+ * What takes a DONE back, or null for an honest one. Only its own DONE line ("DONE, except …"), a next
+ * step it announces or a question: a report that merely names what is not in it ("Not deployed yet.",
+ * "The e2e could not run here.") is finished, and must never be sent on to do exactly that.
+ */
 function openAfterDone(reply: string): { why: string; ready: boolean } | null {
   if (reply.trimEnd().endsWith(DONE_BY_TOOL)) return null
+  const lines = reply.replace(/[*_`>#]+/g, '').split('\n').map((l) => l.trim()).filter(Boolean)
+  const at = lines.findLastIndex((l) => /^(?:status\s*[:-]\s*)?done\b/i.test(l))
+  const rest = /^(?:status\s*[:-]\s*)?done\b[^a-z0-9]*(.*)$/i.exec(lines[at] ?? '')?.[1] ?? ''
+  if (/\b(?:except|but|apart from|other than|pending|not yet|missing|still (?:to|needs?|open|missing)|waiting|until)\b/i.test(rest))
+    return { why: rest.slice(0, 120), ready: false }
+  const body = lines.filter((_, i) => i !== at).join(' ')
+  if (NEXT_OWN.test(`${body.slice(-400)} ${rest}`)) return { why: 'its next step', ready: false }
   const v = doneVerdict(reply)
-  if (!v) return null
-  if (v.state === 'ready') return { why: v.why, ready: true }
-  // An extra it offers after a finished job is no work left; what it says it does next is.
-  return v.why === 'your next step' && !NEXT.test(plain(reply).slice(-400)) ? null : { why: v.why, ready: false }
+  if (v?.state === 'ready') return { why: v.why, ready: true }
+  return v && /^asks you\b/.test(v.why) ? { why: v.why, ready: false } : null
 }
 
 /** Why a turn that ended without DONE is sent on, in the agent's own terms. */
@@ -292,7 +311,9 @@ export function persistDecision(f: PersistFacts, run: PersistRun): PersistDecisi
   // What only the person can give: never a continue on top of it.
   const person = personsReason(f.endedOnLimit || f.endedOnNetwork ? { ...f, reply: '' } : f)
   if (person) return mine(person)
-  if (left && RISKY.test(left.why)) return mine(`it is done but for a step that needs your go (${left.why})`)
+  if (left && /^asks you\b/.test(left.why)) return mine('it asked you a question')
+  if (left && (RISKY.test(left.why) || LEFT_TO_THEM.test(left.why)))
+    return mine(`it is done but for a step that needs your go (${left.why})`)
   if (f.handMarked) return { act: 'none', why: 'state set by hand' }
 
   // Main follows its agents: their reports wake it, so nothing is sent while they work.
@@ -304,7 +325,8 @@ export function persistDecision(f: PersistFacts, run: PersistRun): PersistDecisi
         note: `Waiting: ${f.main.working} ${f.main.working === 1 ? 'agent is' : 'agents are'} working and will report here`
       }
     // Its own next step is work left too, with no agent open for it yet.
-    if (f.main.open === 0 && !left && !NEXT.test(plain(f.reply).slice(-400)))
+    const tail = plain(f.reply).slice(-400)
+    if (f.main.open === 0 && !left && !NEXT.test(tail) && !MAINS_NEXT.test(tail))
       return { act: 'stop', note: 'Nothing is left for its agents to do', final: true }
   }
 
@@ -367,7 +389,7 @@ export function persistDecision(f: PersistFacts, run: PersistRun): PersistDecisi
   const why = waits
     ? `you said you wait on ${line.why}. Look once whether that happened; if not, say WAITING ON it again`
     : left
-      ? `you wrote DONE, but your report says something is ${left.why.startsWith('left open') ? left.why : 'still to do'}`
+      ? `you wrote DONE, but your report says there is more to do: ${left.why}`
       : whyContinue(f)
   return { act: 'continue', text: words(f, why), why }
 }

@@ -436,7 +436,7 @@ describe('the independent review of 2026-12-27: false stops and limits', () => {
       facts({ reply: "All but one is in.\n\nDONE, except the iPad layout is still missing. Next I'll do that." }),
       run()
     )
-    expect(d.act === 'continue' && d.text).toMatch(/you wrote DONE, but your report says something is left open/)
+    expect(d.act === 'continue' && d.text).toMatch(/you wrote DONE, but your report says there is more to do/)
     expect(kind({ reply: 'All in.\n\nDONE, but the merge is pending' })).toBe('none')
   })
   it("Main's own next step is work left, also with no agent open yet", () => {
@@ -466,5 +466,75 @@ describe('the independent review of 2026-12-27: false stops and limits', () => {
   it('a cost limit is promised only where the cost is known', () => {
     expect(limitsText(true)).toBe('50 times, 12 hours, $200')
     expect(limitsText(false)).toBe('50 times, 12 hours')
+  })
+})
+
+describe('the second review of 2026-12-27', () => {
+  const at = { now: T0 + 3_600_000 }
+  it('DONE stays the end when the report only names what is not in it; it is never sent on to do that', () => {
+    for (const reply of [
+      'Pushed. Not deployed yet.\n\nDONE',
+      "The PR isn't merged yet.\n\nDONE",
+      'Not released yet.\n\nDONE',
+      'It is not pushed to main.\n\nDONE',
+      'The e2e could not run here. Unit tests pass.\n\nDONE',
+      'Both in.\n\nDONE, after two retries',
+      'DONE - left column and right column aligned',
+      'Remaining risk: none.\n\nDONE'
+    ])
+      expect(persistDecision(facts({ reply, ...at }), run()), reply).toMatchObject({ act: 'stop', final: true })
+    for (const reply of ['All in.\n\nDONE, but not merged yet', 'All in.\n\nDONE, except it is not deployed', 'In. Shall I merge it?\n\nDONE'])
+      expect(kind({ reply, ...at }), reply).toBe('none')
+  })
+  it('a step on production, to people or on their data is held, whatever it is called', () => {
+    for (const reply of [
+      "Next I'll run the deploy script against prod.",
+      "Next I'll run terraform apply on production.",
+      "Next I'll run the migration on prod.",
+      "Next I'll merge branch feature-x into main.",
+      "Next I'll email the 300 creators.",
+      "Next I'll delete the 40 old campaigns.",
+      "Next I'll cut beta.12.",
+      'Now pushing it to main.',
+      "The push was rejected by you, so I left it. Next I'll write the notes.",
+      "I skipped it because you turned the request down. Next I'll tidy up.",
+      "Permission was not granted for rm -rf. Next I'll try another way.",
+      'Two options: A or B. Your pick.',
+      'これでいいですか？',
+      `How should I store it?\n${Array.from({ length: 12 }, (_, i) => `- Option ${i}: ${'words about it '.repeat(12)}`).join('\n')}`
+    ])
+      expect(kind({ reply, ...at }), reply).toBe('none')
+  })
+  it('ordinary work with those words in it goes on', () => {
+    for (const reply of [
+      "Next I'll merge these two functions.",
+      "Next I'll merge the two helper files.",
+      "Next I'll wire the payment form.",
+      "Next I'll release the lock in the finally block.",
+      "Next I'll reset the test database and rerun.",
+      "Why did it fail? The mock was stale. Next I'll refresh it.",
+      "When the user approves the invite, the row turns green. Next I'll add the test.",
+      "If the user declined the invite, the row turns grey. Next I'll add the test.",
+      "Next I'll fix the email template.",
+      "Next I'll check the production build."
+    ])
+      expect(kind({ reply, ...at }), reply).toBe('continue')
+  })
+  it('a wait on another agent is a wait, whoever is told about it; a question above it is still the person’s', () => {
+    const wait = "For the re-check, tell me when the fixes are in.\n\nWAITING ON the polish agent's fixes to land on main"
+    expect(persistDecision(facts({ reply: wait }), run()).act).toBe('wait')
+    expect(kind({ reply: 'Should I delete the old rows?\n\nWAITING ON CI' })).toBe('none')
+  })
+  it('Main may announce a merge or a release only, and not against a no', () => {
+    const main = { working: 0, open: 0 }
+    for (const reply of ["Next I'll merge #12.", "I'll cut the beta next.", 'I will start the second agent.', 'Sending it back now.'])
+      expect(kind({ reply, main, ...at }), reply).toBe('continue')
+    for (const reply of [
+      "I'll delete the production database backups next.",
+      "Next I'll pay the invoice.",
+      "I'll send the newsletter to all customers next.",
+      "The person has not approved it. Next I'll merge #12."
+    ])
+      expect(kind({ reply, main, ...at }), reply).toBe('none')
   })
 })

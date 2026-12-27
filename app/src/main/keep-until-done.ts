@@ -1,5 +1,6 @@
 import {
   afterTurn,
+  DENIED_NOTE,
   freshPersistRun,
   NO_PROGRESS_NOTE,
   noteContinued,
@@ -99,6 +100,8 @@ interface Ticket {
   at: number
   text: string
   off: boolean
+  /** Handed over: from here on it arrives, and the next notice in the chat is this one. */
+  went: boolean
 }
 
 export interface Persister {
@@ -114,8 +117,10 @@ export interface Persister {
   switched: (chatId: string) => void
   /** The switch just went on: look at the agent now, from its last reply. */
   kick: (chatId: string) => void
-  /** The person said no to a permission in this turn (or nobody answered it). */
-  denied: (chatId: string) => void
+  /** A permission was answered no (or nobody answered it): `step` says which, `asked` when it was asked. */
+  denied: (chatId: string, step: string, asked: number) => void
+  /** …and yes: a no to the same step before is over. */
+  allowed: (chatId: string, step: string) => void
   /** After a start: every agent with the switch on that is idle is looked at, one by one. */
   sweep: (staggerMs?: number) => void
   /** The Mac woke or the network came back. */
@@ -130,7 +135,7 @@ export function createPersister(deps: PersistDeps): Persister {
   const timers = new Map<string, ReturnType<typeof setTimeout>>()
   const sending = new Map<string, Ticket>()
   /** A step was not allowed in this turn: nothing goes until the person writes. */
-  const refused = new Set<string>()
+  const refused = new Map<string, Set<string>>()
   /** Said once per stop, so a long wait is not logged every minute. */
   const said = new Map<string, string>()
   /** Stopped a moment ago: the switch goes off unless the person's next message is already coming. */
@@ -275,10 +280,10 @@ export function createPersister(deps: PersistDeps): Persister {
     }
     // Turned off, stopped or answered while the network was asked.
     if (last.get(chatId) !== turn || !deps.facts(chatId)) return null
-    const ticket: Ticket = { at: deps.now(), text: d.text, off: false }
+    const ticket: Ticket = { at: deps.now(), text: d.text, off: false, went: false }
     sending.set(chatId, ticket)
     const network = turn.endedOnNetwork && !turn.endedOnLimit
-    const mayGo = (): boolean => !ticket.off && !!deps.facts(chatId)
+    const mayGo = (): boolean => (ticket.went = !ticket.off && !!deps.facts(chatId))
     const r = await deps.send(chatId, d.text, mayGo).catch(() => ({ ok: false }))
     if (ticket.off) {
       deps.log?.(chatId, 'continue called back: stopped, switched or the person wrote')
@@ -306,8 +311,10 @@ export function createPersister(deps: PersistDeps): Persister {
     if (data.kind === 'user') {
       const t = sending.get(chatId)
       // Our own continue, or another notice from Superagent: not the person, the run goes on.
-      if (data.source === 'superagent' || (t && data.text === t.text)) {
-        sending.delete(chatId)
+      if (data.source === 'superagent' || (t?.went && data.text === t.text)) {
+        // Another notice got there first: it works on that now, ours would only come on top.
+        if (t?.went) sending.delete(chatId)
+        else callBack(chatId)
         unschedule(chatId)
         last.delete(chatId)
         // It works again: why it stood still is over. (Not for a chat just stopped or never started.)
@@ -442,8 +449,18 @@ export function createPersister(deps: PersistDeps): Persister {
     check,
     personStopped,
     switched,
-    denied(chatId) {
-      if (deps.facts(chatId)) refused.add(chatId)
+    denied(chatId, step, asked) {
+      // A card from before the person's last message ends with the run it belonged to.
+      if (!deps.facts(chatId) || asked < (wroteAt.get(chatId) ?? 0)) return
+      refused.set(chatId, (refused.get(chatId) ?? new Set()).add(step))
+      // At once: a quit before the turn ends must not lose it (the sweep leaves this note alone).
+      if (!noRunYet(chatId) && !stopping.has(chatId)) noteOn(chatId, DENIED_NOTE)
+    },
+    allowed(chatId, step) {
+      const steps = refused.get(chatId)
+      if (!steps?.delete(step) || steps.size) return
+      refused.delete(chatId)
+      if (deps.facts(chatId) && deps.runStore.get(chatId)?.note === DENIED_NOTE) noteOn(chatId, '')
     },
     lookAgain(chatId) {
       if (!standsStill(chatId, /^(?:Stopped|Paused|Waiting for you)/)) look(chatId)
