@@ -66,6 +66,7 @@ const h = vi.hoisted(() => {
     refuse: '' as string,
     /** The opening message of every chat a branch was cut for, in order. */
     branchCuts: [] as string[],
+    created: [] as string[],
     /** Where the next branch cut puts its copy; null: no copy (no repo here). */
     cutTo: null as string | null,
     /** Each chat's own copy of the project, once one is cut for it. */
@@ -197,7 +198,8 @@ vi.mock('../store', () => ({
   markPendingBranch: (id: string) => h.kv.set(`pendingBranch:${id}`, '1'),
   takePendingBranch: (id: string) => h.kv.delete(`pendingBranch:${id}`),
   listCards: () => [],
-  createChat: () => 'c-new',
+  createChat: (workspaceId: string) => (h.created.push(workspaceId), 'c-new'),
+  spaceOfChat: () => 'default',
   deleteChat: () => undefined,
   takeQueuedSends: () => h.queued.splice(0),
   setChatTitle: () => undefined,
@@ -1323,6 +1325,27 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     })
     await phone.until((f) => f.t === 'res' && (f as { id: string }).id === 'b3')
     expect(h.branchCuts).toEqual(['add a settings screen'])
+    phone.ws.close()
+  })
+
+  it('makes one chat for one request, however often a phone asks', async () => {
+    const phone = new FakePhone(secret)
+    await phone.connect()
+    phone.send({ t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/0.1' })
+    await phone.until((f) => f.t === 'welcome')
+    h.created.length = 0
+    const ask = async (id: string, requestId?: string): Promise<unknown> => {
+      phone.send({ t: 'req', id, method: 'chat.create', params: { workspaceId: 'w1', requestId } })
+      return phone.until((f) => f.t === 'res' && (f as { id: string }).id === id)
+    }
+    for (const id of ['q1', 'q2']) {
+      expect(await ask(id, 'share-1')).toMatchObject({ ok: true, result: { chatId: 'c-new' } })
+    }
+    expect(h.created).toEqual(['w1'])
+    await ask('q3', 'share-2')
+    await ask('q4')
+    await ask('q5')
+    expect(h.created).toHaveLength(4)
     phone.ws.close()
   })
 

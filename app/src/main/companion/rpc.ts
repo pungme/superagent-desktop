@@ -248,8 +248,12 @@ const backgroundStop = z.object({ chatId: z.string().min(1), toolUseId: z.string
 const chatCreate = z.object({
   workspaceId: z.string().min(1),
   root: z.boolean().optional(),
-  spaceId: z.string().optional()
+  spaceId: z.string().optional(),
+  // The same ask again (its answer was lost on the way): the chat already made for it, not another one.
+  requestId: z.string().min(1).max(200).optional()
 })
+/** Chats made for a phone's `requestId`. Memory only: the phone keeps the chat's id once it has heard it. */
+const createdFor = new Map<string, string>()
 const skillsList = z.object({
   provider: z.enum(['claude', 'codex', 'antigravity']).optional(),
   workspaceId: z.string().min(1).optional()
@@ -553,7 +557,13 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         const p = chatCreate.safeParse(params)
         if (!p.success) return fail('bad-params', p.error.message)
         if (!getWorkspace(p.data.workspaceId)) return fail('not-found', 'no such project')
+        const made = p.data.requestId ? createdFor.get(p.data.requestId) : undefined
+        if (made && getChat(made)) return { ok: true, result: { chatId: made, spaceId: spaceOfChat(made) } }
         const id = createChat(p.data.workspaceId, undefined, false, p.data.spaceId)
+        if (p.data.requestId) {
+          createdFor.set(p.data.requestId, id)
+          if (createdFor.size > 500) createdFor.delete(createdFor.keys().next().value as string)
+        }
         if (!p.data.root) markPendingBranch(id)
         // Every phone (and the desktop sidebar) learns about the new row now.
         broadcastToWindows('projects:changed', {})
