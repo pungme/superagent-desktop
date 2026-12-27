@@ -2454,6 +2454,24 @@ useStore.subscribe((st, prev) => {
   }
 })
 
+/**
+ * The iPad made, changed or took apart a split: the window takes the list over. The one on screen follows,
+ * and the chat you are in stays the one with the keys; taken apart, that chat stays open alone.
+ */
+export function adoptSplits(raw: string): void {
+  const st = useStore.getState()
+  const splits = parseSplits(raw)
+  const was = st.split
+  const found = was ? splits.find((x) => x.id === was.id) : undefined
+  const here = was?.tiles[was.focus]
+  const at = found && here ? tileIndex(found, here.ws, here.chat) : -1
+  const split = found ? { ...found, focus: at >= 0 ? at : Math.min(found.focus, was!.focus) } : null
+  persistSplits(splits, split)
+  useStore.setState({ splits, split })
+  if (split && at < 0) st.focusTile(split.focus)
+}
+if (typeof window !== 'undefined') window.cove?.onSplitsChanged?.(adoptSplits)
+
 // Each workspace (Space) remembers the project and the chats it was on, however they changed: the
 // sidebar (setActive), a split's window, an agent focusing its project, a preview or file opening,
 // New chat. Only setActive used to write it, so a switch back landed on an older project.
