@@ -30,6 +30,7 @@ import { StatisticsPanel } from './StatisticsPanel'
 import { MailConnection } from './MailConnection'
 import { CloudConnections } from './CloudConnections'
 import { LoginsSettings } from './LoginsSettings'
+import { loginFormTouched } from '../lib/new-login-site'
 import { CloudEnvSettings } from './CloudEnvSettings'
 import {
   DEFAULT_SIDEBAR_KEY,
@@ -2348,13 +2349,13 @@ export function Settings({
     )
   }
 
-  // Escape clears a search, then closes the page; ⌘F goes to the search (from the menu bar too,
-  // lib/app-shortcuts.ts find()).
+  // Escape clears a search, then closes the page (not over a half-filled login: Done or Cancel does);
+  // ⌘F goes to the search (from the menu bar too, lib/app-shortcuts.ts find()).
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
         if (searching) setQuery('')
-        else onClose()
+        else if (!loginFormTouched()) onClose()
       } else if (
         e.key.toLowerCase() === 'f' &&
         (isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey) &&

@@ -182,18 +182,19 @@ export function ddInUse(c: Candidate, processes: string): boolean {
 }
 
 /** CoreSimulator's own log files, any depth. */
-export function simLogCandidates(root: string): Candidate[] {
+export async function simLogCandidates(root: string): Promise<Candidate[]> {
   const out: Candidate[] = []
-  const walk = (dir: string, depth: number): void => {
-    for (const name of safeList(dir)) {
+  // Async: hundreds of files, 0.28 s in one go on a busy Mac (2026-12-27).
+  const walk = async (dir: string, depth: number): Promise<void> => {
+    for (const name of await readdir(dir).catch(() => [] as string[])) {
       const path = join(dir, name)
-      const st = safeLstat(path)
+      const st = await lstat(path).catch(() => null)
       if (!st) continue
-      if (st.isDirectory() && depth < 4) walk(path, depth + 1)
+      if (st.isDirectory() && depth < 4) await walk(path, depth + 1)
       else if (st.isFile()) out.push({ path, kind: 'sim-log', mtimeMs: st.mtimeMs })
     }
   }
-  walk(root, 0)
+  await walk(root, 0)
   return out
 }
 
@@ -275,6 +276,8 @@ export async function runawayLogs(
 /** A running process names this path (as an argument or inside one). */
 export function namedByProcess(path: string, processes: string): boolean {
   const bare = path.replace(/^\/private\/tmp\//, '/tmp/')
+  // Nearly always it is nowhere in the list (megabytes long): one look instead of eight.
+  if (!processes.includes(bare)) return false
   return [path, bare].some(
     (p) =>
       processes.includes(p + '/') ||

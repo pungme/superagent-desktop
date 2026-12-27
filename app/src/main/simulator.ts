@@ -22,6 +22,7 @@ import { createHash } from 'crypto'
 import { EventEmitter } from 'events'
 import { SimOwners, type OwnerStore } from './sim-owners'
 import { starting } from './sim-gate'
+import { jpegSize } from './jpeg-size'
 import { simulatorsToShutDown } from '../shared/sim-cleanup'
 import { forgetWarm, warmSimulator } from './sim-warm'
 
@@ -1534,8 +1535,9 @@ async function moveSimulatorWindow(rect: {
  * A card's picture without touching the main thread: simctl writes the screenshot, `sips` (a child
  * process) shrinks it, main only reads ~8 KB. The full-size decode+resize grabFrame does costs ~100 ms of
  * main-thread CPU per grab, which is fine for a pane at 2 fps and wrong for cards on a 17-agent list.
+ * Width and height are the picture's own; 0 when unreadable, and the card goes by the device's name.
  */
-async function grabThumb(
+export async function grabThumb(
   udid: string
 ): Promise<{ url: string; width: number; height: number } | null> {
   const big = join(tmpdir(), `sa-simt-${udid.slice(0, 8)}.jpg`)
@@ -1546,16 +1548,14 @@ async function grabThumb(
       ['simctl', 'io', udid, 'screenshot', '--type=jpeg', ...(await litDisplayArgs(udid)), big],
       { timeout: 15_000 }
     )
-    const { stdout } = await run(
+    await run(
       'sips',
       ['--resampleWidth', '200', '-s', 'formatOptions', '60', big, '--out', small],
       { timeout: 10_000 }
     )
-    const m = /pixelWidth:\s*(\d+)[\s\S]*pixelHeight:\s*(\d+)/.exec(String(stdout))
     const buf = readFileSync(small)
-    // Size in the device's own proportions (points do not matter to a picture of 200 px).
-    const [w, h] = m ? [Number(m[1]), Number(m[2])] : [200, 430]
-    return { url: `data:image/jpeg;base64,${buf.toString('base64')}`, width: w, height: h }
+    const { width, height } = jpegSize(buf) ?? { width: 0, height: 0 }
+    return { url: `data:image/jpeg;base64,${buf.toString('base64')}`, width, height }
   } catch {
     return null
   } finally {

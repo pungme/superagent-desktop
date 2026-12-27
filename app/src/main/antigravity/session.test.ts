@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import { isTainted, markTainted } from '../guardrail'
+import { continueMessage } from '../../shared/keep-until-done'
 
 /**
  * The Antigravity session, against a stand-in for `agy`.
@@ -235,6 +237,20 @@ describe('an Antigravity chat', () => {
     expect(results(run).every((r) => r.subtype === 'success')).toBe(true)
     // One process served both turns.
     expect(launches()).toHaveLength(1)
+    run.backend.kill()
+    await until('exit', () => !!run.exited)
+  })
+
+  it('"Until done" sending it on does not end the ask after a web read; the person writing does', async () => {
+    const run = start({})
+    await until('init', () => inits(run).length > 0)
+    markTainted('c1')
+    run.backend.send(continueMessage('your last message says there is more to do'), [], [])
+    await until('first answer', () => results(run).length === 1)
+    expect(isTainted('c1')).toBe(true)
+    run.backend.send('go ahead', [], [])
+    await until('second answer', () => results(run).length === 2)
+    expect(isTainted('c1')).toBe(false)
     run.backend.kill()
     await until('exit', () => !!run.exited)
   })

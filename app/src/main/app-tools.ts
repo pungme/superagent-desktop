@@ -5,6 +5,7 @@ import { bringAppForward } from './app-hotkey'
 import { dotOwns, switchDotProject } from './dot-link'
 import { allProjects } from './dot-projects'
 import { broadcastToWindows } from './util'
+import { markTitledByPerson } from '../shared/agent-title'
 import { findProject } from '../shared/find-project'
 import { rankChats, searchWords, type FindableChat } from '../shared/find-chat'
 import { requestApproval, requestApprovalOutcome } from './hooks'
@@ -330,7 +331,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       if (!getChat(chatId)) return said(`There is no conversation with the id "${chatId}".`, true)
       setChatTitle(chatId, title.trim())
       // Asked by the person (app_* tools act on their word): theirs, never renamed for them.
-      kvSet(`agentTitle.by:${chatId}`, 'person')
+      markTitledByPerson(kvSet, chatId)
       broadcastToWindows('projects:changed', {})
       return said(`Renamed to "${title.trim()}".`)
     }

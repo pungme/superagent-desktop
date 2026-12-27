@@ -9,7 +9,7 @@
  *
  * Keyed by claude `session_id`, which every PreToolUse event in a turn shares:
  *  - reading untrusted web content taints the session's current turn,
- *  - a new user prompt (UserPromptSubmit) clears the taint,
+ *  - a new user prompt (UserPromptSubmit) clears the taint ("Until done" sending it on does not),
  *  - while tainted, a machine-acting tool (Bash/Write/Edit/…) is gated — the
  *    PreToolUse hook holds until a human approves, denies, or trusts the turn.
  *
@@ -17,6 +17,7 @@
  * bug here can never block normal work — the worst case is "the gate didn't fire".
  */
 
+import { isUntilDoneMessage } from '../shared/keep-until-done'
 import { UPLOAD_TOOL, uploadPreview } from './upload-approval'
 
 // MCP tools whose result is untrusted web or email text. Reading one taints the turn.
@@ -69,6 +70,16 @@ export function markTainted(sessionId: string): void {
 export function clearTurn(sessionId: string): void {
   taintedSessions.delete(sessionId)
   trustedForTurn.delete(sessionId)
+}
+
+/**
+ * A prompt went in. The person's starts a new turn; "Until done" sending the agent on does not: what it
+ * read from the web before that is as untrusted as it was, and nobody looked at it in between. A yes the
+ * person gave for the rest of the turn ends all the same.
+ */
+export function promptSubmitted(sessionId: string, prompt: unknown): void {
+  if (typeof prompt === 'string' && isUntilDoneMessage(prompt)) trustedForTurn.delete(sessionId)
+  else clearTurn(sessionId)
 }
 
 /** User approved everything for the rest of this turn. */

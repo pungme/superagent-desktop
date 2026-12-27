@@ -9,6 +9,7 @@ import {
 import { addPersonWaitApprovalProbe, nudgeBlocked, pickOfOpenAsk } from '../person-wait'
 import { agentLog } from '../agent-log'
 import { listCalendarEvents, openCards, tailChatEvents, tailChatTexts } from '../store'
+import { markTitledByPerson } from '../../shared/agent-title'
 import { personWroteAfter } from '../../shared/push-digest'
 import { isSystemNotice } from '../../shared/system-notice'
 import { handCard, todayAsk as todayAsk_ } from '../today'
@@ -247,8 +248,13 @@ const backgroundStop = z.object({ chatId: z.string().min(1), toolUseId: z.string
 const chatCreate = z.object({
   workspaceId: z.string().min(1),
   root: z.boolean().optional(),
-  spaceId: z.string().optional()
+  spaceId: z.string().optional(),
+  // The same ask again (its answer was lost on the way): the chat already made for it, not another one.
+  requestId: z.string().min(1).max(200).optional()
 })
+/** Chats made for a phone's `requestId`, in that project and workspace: the same share aimed elsewhere is another
+ *  chat. Memory only: the phone keeps the chat's id once it has heard it. */
+const createdFor = new Map<string, string>()
 const skillsList = z.object({
   provider: z.enum(['claude', 'codex', 'antigravity']).optional(),
   workspaceId: z.string().min(1).optional()
@@ -513,8 +519,9 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         if (!p.success) return fail('bad-params', p.error.message)
         const s = findSessionByChat(p.data.chatId)
         if (!s) {
-          // Between two runs: what waited for the next one is taken back.
-          if (takeBackSends(p.data.chatId)) return { ok: true }
+          // Between two runs: what waited for the next one is taken back, "Until done" included.
+          const on = stoppedIdle(p.data.chatId)
+          if (takeBackSends(p.data.chatId) || on) return { ok: true }
           return fail('not-found', 'no running agent for this chat')
         }
         // Taking over is not "keep going": a message queued for after this
@@ -551,7 +558,15 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         const p = chatCreate.safeParse(params)
         if (!p.success) return fail('bad-params', p.error.message)
         if (!getWorkspace(p.data.workspaceId)) return fail('not-found', 'no such project')
+        const asked =
+          p.data.requestId && JSON.stringify([p.data.requestId, p.data.workspaceId, p.data.spaceId])
+        const made = asked ? createdFor.get(asked) : undefined
+        if (made && getChat(made)) return { ok: true, result: { chatId: made, spaceId: spaceOfChat(made) } }
         const id = createChat(p.data.workspaceId, undefined, false, p.data.spaceId)
+        if (asked) {
+          createdFor.set(asked, id)
+          if (createdFor.size > 500) createdFor.delete(createdFor.keys().next().value as string)
+        }
         if (!p.data.root) markPendingBranch(id)
         // Every phone (and the desktop sidebar) learns about the new row now.
         broadcastToWindows('projects:changed', {})
@@ -599,7 +614,7 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         if (!getChat(p.data.chatId)) return fail('not-found', 'no such chat')
         setChatTitle(p.data.chatId, p.data.title.trim())
         // The person renamed it from the phone: Superagent never renames it for them.
-        kvSet(`agentTitle.by:${p.data.chatId}`, 'person')
+        markTitledByPerson(kvSet, p.data.chatId)
         broadcastToWindows('projects:changed', {})
         pushChats()
         return { ok: true }
@@ -2000,10 +2015,14 @@ export function listChats(): WireChat[] {
  *
  * (This was removed once on a wrong call — a duplicate stored under one id was
  * read as a mere rendering glitch. It is not: the second store is this bug.)
+ *
+ * Of one chat: the same id sent to another chat is not a repeat. Answered as one, the phone said
+ * the words were in a chat that never got them.
  */
+const sendKey = (chatId: string, localId: string): string => `${chatId}\n${localId}`
 const seenSendIds = new Map<string, true>()
-function noteSent(localId: string): void {
-  seenSendIds.set(localId, true)
+function noteSent(chatId: string, localId: string): void {
+  seenSendIds.set(sendKey(chatId, localId), true)
   if (seenSendIds.size > 2000) {
     const oldest = seenSendIds.keys().next().value
     if (oldest) seenSendIds.delete(oldest)
@@ -2011,7 +2030,7 @@ function noteSent(localId: string): void {
 }
 
 async function sendToChat(
-  p: ChatSendParams & { source?: 'superagent'; via?: 'conductor' | 'agent'; silent?: boolean }
+  p: ChatSendParams & { source?: 'superagent'; via?: 'conductor' | 'agent'; silent?: boolean; mayGo?: () => boolean }
 ): Promise<Awaited<RpcResult>> {
   // Held while the chat is being deleted: it goes on if the chat stays, and finds it gone if not.
   if (isBeingDeleted(p.chatId)) await deleteSettled(p.chatId)
@@ -2035,22 +2054,23 @@ async function sendToChat(
   }
   // The first copy is still on its way in: answer with what becomes of it. A yes at once was wrong
   // when that one then failed: the phone let go of the words and nobody had them.
-  const first = p.localId ? sendingIds.get(p.localId) : undefined
+  const key = p.localId ? sendKey(chat.id, p.localId) : undefined
+  const first = key ? sendingIds.get(key) : undefined
   if (first) {
     const r = await first
     return r.ok ? { ok: true, result: { duplicate: true } } : r
   }
-  if (p.localId && (seenSendIds.has(p.localId) || inLog(chat.id, p.localId))) {
+  if (key && p.localId && (seenSendIds.has(key) || inLog(chat.id, p.localId))) {
     // Already accepted; the phone just never heard the ack. Say yes, do nothing.
     return { ok: true, result: { duplicate: true } }
   }
   const sending = sendToChatOnce(chat, p)
-  if (!p.localId) return await sending
-  sendingIds.set(p.localId, sending)
+  if (!key) return await sending
+  sendingIds.set(key, sending)
   try {
     return await sending
   } finally {
-    sendingIds.delete(p.localId)
+    sendingIds.delete(key)
   }
 }
 
@@ -2077,7 +2097,7 @@ function inLog(chatId: string, localId: string): boolean {
 
 async function sendToChatOnce(
   chat: NonNullable<ReturnType<typeof getChat>>,
-  p: ChatSendParams & { source?: 'superagent'; via?: 'conductor' | 'agent'; silent?: boolean }
+  p: ChatSendParams & { source?: 'superagent'; via?: 'conductor' | 'agent'; silent?: boolean; mayGo?: () => boolean }
 ): Promise<Awaited<RpcResult>> {
   // Superagent's own "go on" (keep-going, stall / restart / slot-free resumes, limit carry-ons)
   // never reaches an agent that waits on the person: an open ask block, a NEEDS YOU line, an open
@@ -2135,6 +2155,9 @@ async function sendToChatOnce(
     await deleteSettled(chat.id)
     if (!getChat(chat.id)) return fail('not-found', 'no such chat')
   }
+  // Taken back while the folder was brought up to date (a Stop, the person's own message): nothing
+  // below waits, so what passes here arrives.
+  if (p.mayGo && !p.mayGo()) return fail('unavailable', 'not sent: taken back')
   let session = findSessionByChat(p.chatId)
   // A different model or mode than the running agent's: restart it on the
   // same session, exactly as the desktop does when its pickers change.
@@ -2209,7 +2232,7 @@ async function sendToChatOnce(
   })
   // Only a message that actually reached the agent counts as seen — recording a
   // failed send would make the legitimate retry look like a duplicate and eat it.
-  if (sent && p.localId) noteSent(p.localId)
+  if (sent && p.localId) noteSent(chat.id, p.localId)
   return sent
     ? { ok: true, result: { sessionId: session.id } }
     : fail('unavailable', 'agent not accepting input')
@@ -2264,12 +2287,13 @@ export async function askFromDot(
   text: string,
   images: { mediaType: string; data: string }[] = [],
   source?: 'superagent',
-  via?: 'conductor' | 'agent'
+  via?: 'conductor' | 'agent',
+  mayGo?: () => boolean
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   // Every send of the Conductor's is its own words, never the person asking for their browser
   // (browser-ask.ts): the brief that merely says "my browser" used to count and sent agents to Brave.
   noteConductorSend(chatId, text)
-  const r = await sendToChat({ chatId, text, images, glance: images.length > 0, source, ...(via ? { via } : {}) })
+  const r = await sendToChat({ chatId, text, images, glance: images.length > 0, source, ...(via ? { via } : {}), ...(mayGo ? { mayGo } : {}) })
   return r.ok ? { ok: true } : { ok: false, error: r.error.message }
 }
 
@@ -2288,10 +2312,27 @@ export async function sendFromCard(
   return r.ok ? { ok: true } : { ok: false, error: r.error.message }
 }
 
+/**
+ * Stop in a chat with no running agent: "Until done" may be about to send it on, and nothing else
+ * would hear the Stop. True when the mode was on.
+ */
+function stoppedIdle(chatId: string): boolean {
+  const heard = { on: false }
+  agentBus.emit('stopped-idle', { chatId, heard })
+  if (heard.on) {
+    stoppedAt.set(chatId, Date.now())
+    plainStopAt.set(chatId, Date.now())
+  }
+  return heard.on
+}
+
 /** The dot's Stop: the same interrupt the phone's is. */
 export async function stopFromDot(chatId: string): Promise<boolean> {
   const s = findSessionByChat(chatId)
-  if (!s) return takeBackSends(chatId)
+  if (!s) {
+    const on = stoppedIdle(chatId)
+    return takeBackSends(chatId) || on
+  }
   interruptedChats.add(chatId)
   stoppedAt.set(chatId, Date.now())
   await hardInterruptAgent(s.id, { why: 'dot' })
@@ -2307,10 +2348,17 @@ const stoppedAt = new Map<string, number>()
 // not exist yet while this file first runs.
 setImmediate(() =>
   // `?.`: a unit test can load this file without agent.ts having finished (agent-images.test).
-  agentBus?.on('interrupted', ({ chatId }: { chatId?: string }) => {
+  agentBus?.on('interrupted', ({ chatId, takingOver }: { chatId?: string; takingOver?: boolean }) => {
     if (chatId) stoppedAt.set(chatId, Date.now())
+    if (chatId && !takingOver) plainStopAt.set(chatId, Date.now())
   })
 )
+/** …without the cuts that go on with a new message, which are no Stop for "Until done". */
+const plainStopAt = new Map<string, number>()
+/** When the person last stopped it, takeovers left out (0: not in this run). */
+export function stoppedAtOf(chatId: string): number {
+  return plainStopAt.get(chatId) ?? 0
+}
 export function stoppedRecently(chatId: string, withinMs = 60_000): boolean {
   return Date.now() - (stoppedAt.get(chatId) ?? 0) < withinMs
 }

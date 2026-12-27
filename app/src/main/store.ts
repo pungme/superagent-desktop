@@ -13,6 +13,7 @@ import {
   type ArchivedChat,
   type ArchivedProject
 } from './chat-archive'
+import { markTitledByPerson } from '../shared/agent-title'
 import { EventTails } from '../shared/tail-cache'
 import { linkPath } from './platform-shell'
 import {
@@ -447,6 +448,7 @@ export function initStore(): void {
   // it (cwd, pinned, pinnedAt — added later, so stored after) walked all of
   // it: listing 76 chats read 345 MB and took 74 ms, on the main thread, every
   // 700 ms from the menu bar alone. Moved once; `chats.data` stays, empty.
+  indexWords(db)
   db.exec('CREATE TABLE IF NOT EXISTS chat_data (id TEXT PRIMARY KEY, data TEXT NOT NULL)')
   // Legacy blobs are retained; the worker migrates each chat atomically on first load.
   initTranscripts(app.getPath('userData'))
@@ -928,6 +930,10 @@ const tailRead =
     stmt(
       `SELECT chatId, seq, ts, kind, data FROM chat_events WHERE chatId = ? AND ${where} ORDER BY seq DESC LIMIT ?`
     ).all(chatId, n) as ChatEventRow[]
+/** What was said: the condition of the index `chat_events_words`, word for word (SQLite matches the text). */
+const WORDS = `kind IN ('assistant', 'user')`
+/** The same and the agent_status calls: the condition of `chat_events_said`. */
+const SAID = `(kind IN ('assistant', 'user') OR (kind = 'tool' AND instr(data, '"agentStatus"') > 0))`
 const NOT_CLEANUP = `NOT (kind = 'assistant' AND instr(data, '"id":"cleanup-') > 0)`
 const tails = new EventTails<ChatEventRow>(
   {
@@ -938,15 +944,13 @@ const tails = new EventTails<ChatEventRow>(
       shape: foldStatusRows
     },
     texts: {
-      read: tailRead(
-        `(kind IN ('assistant', 'user') OR (kind = 'tool' AND instr(data, '"agentStatus"') > 0)) AND ${NOT_CLEANUP}`
-      ),
+      read: tailRead(`${SAID} AND ${NOT_CLEANUP}`),
       has: (r) =>
         (isWords(r) || (r.kind === 'tool' && r.data.includes('"agentStatus"'))) && !isCleanup(r),
       // Folded too: the ask card, the state and the nudge gate read the call first, the words as a fallback.
       shape: foldStatusRows
     },
-    words: { read: tailRead(`kind IN ('assistant', 'user')`), has: isWords }
+    words: { read: tailRead(WORDS), has: isWords }
   },
   (chatId) =>
     (
@@ -955,6 +959,39 @@ const tails = new EventTails<ChatEventRow>(
       }
     ).s
 )
+
+/** Messages (the person's and the agent's) with a number above `after`, up to `upTo`. */
+export function countWords(chatId: string, after: number, upTo: number): number {
+  const r = stmt(
+    `SELECT COUNT(*) AS n FROM chat_events WHERE chatId = ? AND seq > ? AND seq <= ? AND ${WORDS}`
+  ).get(chatId, after, upTo) as { n: number }
+  return r.n
+}
+
+/**
+ * Two small indexes over what was said (11 MB beside a store of 830). Tool rows outnumber words ten to
+ * one, and without these a count or the first words of a chat read every row of its history: with the
+ * file not in the Mac's cache, one long chat held main for 0.9 to 3.2 s (2026-12-27). Built once, before
+ * the window is there: 1 s on a store of 740,000 events, 5 s when all of it comes from the disk.
+ * Only a speed-up, so a failure (a full disk, a damaged page: building reads the whole table) must never
+ * stop the app from opening: every answer is the same without them, and the next start tries again.
+ */
+function indexWords(d: Database.Database): void {
+  try {
+    const has = d
+      .prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name IN ('chat_events_said', 'chat_events_words')")
+      .get() as { n: number }
+    if (has.n === 2) return
+    const t = Date.now()
+    d.exec(`
+      CREATE INDEX IF NOT EXISTS chat_events_said ON chat_events(chatId, seq) WHERE ${SAID};
+      CREATE INDEX IF NOT EXISTS chat_events_words ON chat_events(chatId, seq, kind) WHERE ${WORDS};
+    `)
+    if (Date.now() - t > 500) healthLog(`store: indexed what was said in ${Date.now() - t}ms`)
+  } catch (e) {
+    healthLog(`store: no index of what was said, long chats read slower: ${(e as Error).message}`)
+  }
+}
 
 /** Append one event; returns its seq. Serialised per chat by the transaction. */
 export function appendChatEvent(chatId: string, kind: string, data: unknown): number {
@@ -1440,7 +1477,8 @@ export function recentChatTexts(chatId: string, n: number): string[] {
  */
 export function firstUserText(chatId: string): string | null {
   const rows = db
-    .prepare("SELECT data FROM chat_events WHERE chatId = ? AND kind = 'user' ORDER BY seq LIMIT 4")
+    // Both conditions: the second is what lets SQLite use the index of what was said.
+    .prepare(`SELECT data FROM chat_events WHERE chatId = ? AND kind = 'user' AND ${WORDS} ORDER BY seq LIMIT 4`)
     .all(chatId) as { data: string }[]
   for (const row of rows) {
     try {
@@ -2784,7 +2822,7 @@ function registerStoreIpcTail(): void {
       }
       // A rename from the window (not its automatic naming) is the person's: never renamed for them.
       if ('title' in patch && !('onlyIfTitle' in patch) && patch.title)
-        kvSet(`agentTitle.by:${id}`, 'person')
+        markTitledByPerson(kvSet, id)
       // Moving to another agent: the one left keeps its session for later, and
       // one that ran this chat before gets its own back instead of nothing.
       if ('provider' in patch && patch.provider && getChat(id)) {

@@ -14,10 +14,12 @@ import './sim-thumb.css'
 export function SimThumb({ chatId }: { chatId: string }): React.JSX.Element | null {
   const holder = useSimHolders()[chatId]
   const ref = useRef<HTMLButtonElement>(null)
-  const [img, setImg] = useState<{ url: string; w: number; h: number } | null>(null)
+  const [frame, setImg] = useState<{ udid: string; url: string; w: number; h: number } | null>(null)
   const [onScreen, setOnScreen] = useState(false)
   const [modal, setModal] = useState(false)
   const udid = holder?.udid
+
+  const img = frame?.udid === udid ? frame : null
 
   useEffect(() => {
     const el = ref.current
@@ -43,7 +45,9 @@ export function SimThumb({ chatId }: { chatId: string }): React.JSX.Element | nu
       if (document.hidden) return
       void window.cove.simThumb?.(udid).then((f) => {
         if (alive && f)
-          setImg((p) => (p?.url === f.url ? p : { url: f.url, w: f.width, h: f.height }))
+          setImg((p) =>
+            p?.udid === udid && p.url === f.url ? p : { udid, url: f.url, w: f.width, h: f.height }
+          )
       })
     }
     grab()
@@ -55,7 +59,11 @@ export function SimThumb({ chatId }: { chatId: string }): React.JSX.Element | nu
   }, [live, udid])
 
   if (!holder) return null
-  const portrait = !img || img.h >= img.w
+  const width = img?.w || (/ipad|duo/i.test(holder.name) ? 3 : 48)
+  const height = img?.h || (/ipad|duo/i.test(holder.name) ? 4 : 104)
+  const portrait = height >= width
+  const aspect = Math.max(width, height) / Math.min(width, height)
+  const corner = Math.min(width, height) * (aspect >= 1.95 ? 0.14 : aspect >= 1.6 ? 0 : 0.022)
   return (
     <button
       ref={ref}
@@ -64,7 +72,13 @@ export function SimThumb({ chatId }: { chatId: string }): React.JSX.Element | nu
       title="Open the simulator bigger"
       onClick={() => openSimModal(chatId)}
     >
-      <span className="cr-sim-screen">
+      <span
+        className="cr-sim-screen"
+        style={{
+          aspectRatio: `${width} / ${height}`,
+          borderRadius: `${(corner / width) * 100}% / ${(corner / height) * 100}%`
+        }}
+      >
         {img ? <img src={img.url} alt="" draggable={false} /> : <span className="cr-sim-wait" />}
       </span>
       <span className="cr-sim-label">

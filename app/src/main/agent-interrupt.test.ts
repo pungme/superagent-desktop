@@ -506,6 +506,20 @@ describe.each(['claude', 'codex', 'antigravity'] as const)('%s: an interrupt of 
     expect(count('QUESTION')).toBe(0)
   })
 
+  it('a plain Stop while a "stop, and do this instead" is still ending is heard, once ("Until done" goes off)', async () => {
+    const id = await working(window_)
+    const heard: unknown[] = []
+    const on = (p: unknown): void => void heard.push(p)
+    agentBus.on('stopped-idle', on)
+    const cut = hardInterruptAgent(id, { window: true, takingOver: true })
+    expect(heard).toEqual([])
+    const stops = [hardInterruptAgent(id, { window: true }), hardInterruptAgent(id, { window: true })]
+    await vi.advanceTimersByTimeAsync(5000)
+    await Promise.all([cut, ...stops])
+    agentBus.off('stopped-idle', on)
+    expect(heard).toEqual([{ chatId: 'c1' }])
+  })
+
   it('stop and restart leave one process', async () => {
     const id = await working(window_)
     stopAgent(id, 'account changed')
