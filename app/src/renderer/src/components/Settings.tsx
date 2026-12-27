@@ -1592,21 +1592,34 @@ function SimulatorCleanup(): React.JSX.Element | null {
   }, [load])
   const [hidden, setHidden] = useState<boolean | null>(null)
   const [guard, setGuard] = useState<boolean | null>(null)
+  const [light, setLight] = useState<boolean | null>(null)
   useEffect(() => {
     void window.cove.simCrashDialogsHidden?.().then(setHidden)
     void window.cove.simCrashGuard?.().then(setGuard)
+    void window.cove.simLight?.().then(setLight)
   }, [])
   if (st === undefined) return null
   const guardRow = (
-    <Row id="advanced.sim-loop">
-      <Toggle
-        checked={guard !== false}
-        onChange={(v) => {
-          setGuard(v)
-          void window.cove.simSetCrashGuard(v).then(setGuard)
-        }}
-      />
-    </Row>
+    <>
+      <Row id="advanced.sim-light">
+        <Toggle
+          checked={light !== false}
+          onChange={(v) => {
+            setLight(v)
+            void window.cove.simSetLight(v).then(setLight)
+          }}
+        />
+      </Row>
+      <Row id="advanced.sim-loop">
+        <Toggle
+          checked={guard !== false}
+          onChange={(v) => {
+            setGuard(v)
+            void window.cove.simSetCrashGuard(v).then(setGuard)
+          }}
+        />
+      </Row>
+    </>
   )
   const popups = (
     <Row id="advanced.sim-popups">

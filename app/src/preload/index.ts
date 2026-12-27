@@ -1150,6 +1150,9 @@ export interface CoveApi {
   simCrashDialogsHidden: () => Promise<boolean>
   simCrashGuard: () => Promise<boolean>
   simSetCrashGuard: (on: boolean) => Promise<boolean>
+  /** Simulators Superagent starts leave the wallpaper gallery off (main/sim-light.ts). */
+  simLight: () => Promise<boolean>
+  simSetLight: (on: boolean) => Promise<boolean>
   simSetCrashDialogsHidden: (hide: boolean) => Promise<boolean>
   /** Save the one-line "what it is at" for a chat; '' clears it. */
   chatSetNow: (chatId: string, text: string) => Promise<boolean>
@@ -2748,6 +2751,8 @@ const cove: CoveApi = {
   simCrashDialogsHidden: () => ipcRenderer.invoke('sim:crash-dialogs'),
   simCrashGuard: () => ipcRenderer.invoke('sim:crash-guard'),
   simSetCrashGuard: (on) => ipcRenderer.invoke('sim:crash-guard-set', on),
+  simLight: () => ipcRenderer.invoke('sim:light'),
+  simSetLight: (on) => ipcRenderer.invoke('sim:light-set', on),
   simSetCrashDialogsHidden: (hide) => ipcRenderer.invoke('sim:crash-dialogs-set', hide),
   chatSetNow: (chatId, text) => ipcRenderer.invoke('chat:setNow', chatId, text),
   chatReorderPinned: (chatIds) => ipcRenderer.invoke('chat:reorder-pinned', chatIds),

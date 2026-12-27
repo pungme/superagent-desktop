@@ -12,6 +12,12 @@ const ANNOUNCED_MS = 60_000
 
 const key = (udid: string): string => udid.toUpperCase()
 
+/** Done to a device just before it is started (main/sim-light.ts). */
+let before: ((udid: string) => Promise<void>) | null = null
+export function onStarting(fn: ((udid: string) => Promise<void>) | null): void {
+  before = fn
+}
+
 /** Runs the last look and the move with every start held back; null when the device is being started already. */
 export async function whileStaysOff<T>(udid: string, work: () => Promise<T>): Promise<T | null> {
   const k = key(udid)
@@ -32,6 +38,7 @@ export async function starting<T>(udid: string, boot: () => Promise<T>): Promise
   while (moving.has(k)) await moving.get(k)
   inStart.set(k, (inStart.get(k) ?? 0) + 1)
   try {
+    await before?.(udid).catch(() => undefined)
     return await boot()
   } finally {
     const n = (inStart.get(k) ?? 1) - 1
@@ -45,5 +52,6 @@ export async function aboutToStart(udids: string[]): Promise<void> {
   for (const k of udids.map(key)) {
     while (moving.has(k)) await moving.get(k)
     announced.set(k, Date.now() + ANNOUNCED_MS)
+    await before?.(k).catch(() => undefined)
   }
 }
