@@ -52,7 +52,10 @@ const BUILD_STRONG =
 
 /** Is this folder regenerable build output, judged by its contents? */
 export function buildShape(dir: string): BuildShape | null {
-  const entries = safeDirents(dir)
+  return shapeOf(dir, safeDirents(dir))
+}
+
+function shapeOf(dir: string, entries: Dirent[]): BuildShape | null {
   if (!entries.length) return null
   const names = entries.map((e) => e.name)
   // Xcode DerivedData, whatever the agent named it (dd, DD, dd-new, build535-dd).
@@ -93,28 +96,26 @@ export async function buildOutputIn(
   const out: LeftoverBuild[] = []
   let seen = 0
   // Async reads, so a 35 GB `.superagent` (about a second of reading) never holds the main process.
-  const walk = async (dir: string, left: number): Promise<void> => {
-    let entries: Dirent[]
-    try {
-      entries = await readdir(dir, { withFileTypes: true })
-    } catch {
-      return
-    }
+  // Each folder is read once, for its shape and for the way down.
+  const read = (dir: string): Promise<Dirent[]> =>
+    readdir(dir, { withFileTypes: true }).catch(() => [])
+  const walk = async (dir: string, entries: Dirent[], left: number): Promise<void> => {
     for (const e of entries) {
       if (seen >= maxDirs) return
       if (!e.isDirectory() || e.isSymbolicLink()) continue
       if (e.name === '.git' || e.name === 'node_modules') continue
       seen++
       const path = join(dir, e.name)
-      const shape = buildShape(path)
+      const inside = await read(path)
+      const shape = shapeOf(path, inside)
       if (shape) {
         out.push({ path, shape, mtimeMs: await recentTouchAsync(path) })
         continue
       }
-      if (left > 1) await walk(path, left - 1)
+      if (left > 1) await walk(path, inside, left - 1)
     }
   }
-  await walk(root, depth)
+  await walk(root, await read(root), depth)
   return out
 }
 

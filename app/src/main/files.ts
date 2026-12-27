@@ -1663,20 +1663,21 @@ export function registerFilesIpc(): void {
   // what is not a PDF or is absurdly large rather than handing it to the viewer.
   ipcMain.handle(
     'files:readPdf',
-    (
+    async (
       _e,
       given: string,
       base?: string
-    ):
+    ): Promise<
       | { ok: true; url: string; name: string }
-      | { ok: false; reason: 'missing' | 'invalid' | 'too-big' } => {
+      | { ok: false; reason: 'missing' | 'invalid' | 'too-big' }
+    > => {
       try {
         const abs = localImagePath(given, base)
         if (!abs) return { ok: false, reason: 'missing' }
         const st = statSync(abs)
         if (!st.isFile()) return { ok: false, reason: 'missing' }
         if (st.size > PDF_VIEW_MAX_BYTES) return { ok: false, reason: 'too-big' }
-        if (st.size === 0 || !looksLikePdf(abs)) return { ok: false, reason: 'invalid' }
+        if (st.size === 0 || !(await looksLikePdf(abs))) return { ok: false, reason: 'invalid' }
         return { ok: true, url: pdfViewUrl(abs), name: basename(abs) }
       } catch {
         return { ok: false, reason: 'missing' }

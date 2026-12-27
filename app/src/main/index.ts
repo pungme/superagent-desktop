@@ -265,6 +265,7 @@ import { agentLog } from './agent-log'
 import { startAutoUpdate, isUpdateDownloaded, installUpdateNow } from './updater'
 import { startMemoryWatch } from './memory-watch'
 import { startHealthWatch, healthLog } from './health'
+import { startStallWatch } from './stall-watch'
 import { buildDiagnostics } from './diagnostics'
 import { startCrashRelaunch } from './crash-relaunch'
 // Last: it reaches into the companion's send path, which has to be loaded first.
@@ -674,6 +675,7 @@ app.whenReady().then(async () => {
   registerOnScreenIpc()
   startMemoryWatch()
   startHealthWatch()
+  startStallWatch(join(__dirname, 'stall-watch-worker.js'), join(app.getPath('userData'), 'memory.log'))
   startCrashRelaunch()
   registerLoops()
   // Must attach before any session starts: it is what the phone reads from.

@@ -159,6 +159,7 @@ import {
   setChatModel,
   getDb,
   getWorkspace,
+  countWords,
   firstUserText,
   lastChatPreview,
   recentChatTexts,
@@ -4055,12 +4056,8 @@ function messageCount(chatId: string): number {
       return hit.n
     }
     const grow = hit && top > hit.seq && now < hit.full
-    const r = db
-      .prepare(
-        "SELECT COUNT(*) AS n FROM chat_events WHERE chatId = ? AND seq > ? AND seq <= ? AND kind IN ('user', 'assistant')"
-      )
-      .get(chatId, grow ? hit.seq : 0, top) as { n: number }
-    const n = grow ? hit.n + r.n : r.n
+    const more = countWords(chatId, grow ? hit.seq : 0, top)
+    const n = grow ? hit.n + more : more
     countCache.set(chatId, { at: now, full: grow ? hit.full : now + recountAfter(), seq: top, n })
     return n
   } catch {

@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { closeSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, statSync } from 'node:fs'
+import { mkdtemp, open, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { WirePdfInfo } from '../shared/companion-protocol'
@@ -28,17 +28,17 @@ function run(argv) {
 const cache = new Map<string, WirePdfInfo>()
 
 /** The file starts with %PDF- (allowing the junk some writers put before it). */
-export function looksLikePdf(abs: string): boolean {
-  let fd: number | null = null
+export async function looksLikePdf(abs: string): Promise<boolean> {
+  // Not on main's own time: opening one file the first time held it 0.87 s (2026-12-27).
+  const f = await open(abs, 'r').catch(() => null)
+  if (!f) return false
   try {
-    fd = openSync(abs, 'r')
-    const buf = Buffer.alloc(1024)
-    const n = readSync(fd, buf, 0, 1024, 0)
-    return buf.subarray(0, n).includes('%PDF-')
+    const { buffer, bytesRead } = await f.read(Buffer.alloc(1024), 0, 1024, 0)
+    return buffer.subarray(0, bytesRead).includes('%PDF-')
   } catch {
     return false
   } finally {
-    if (fd !== null) closeSync(fd)
+    await f.close().catch(() => undefined)
   }
 }
 
@@ -46,7 +46,7 @@ export function looksLikePdf(abs: string): boolean {
 export async function pdfInfo(abs: string, rel: string): Promise<WirePdfInfo | null> {
   let st
   try {
-    st = statSync(abs)
+    st = await stat(abs)
   } catch {
     return null
   }
@@ -56,10 +56,10 @@ export async function pdfInfo(abs: string, rel: string): Promise<WirePdfInfo | n
   const hit = cache.get(key)
   if (hit) return { ...hit, path: rel }
   let info: WirePdfInfo
-  if (size === 0 || !looksLikePdf(abs)) {
+  if (size === 0 || !(await looksLikePdf(abs))) {
     info = { path: rel, size, mtime: st.mtimeMs, state: 'invalid' }
   } else {
-    const dir = mkdtempSync(join(tmpdir(), 'cove-pdf-'))
+    const dir = await mkdtemp(join(tmpdir(), 'cove-pdf-'))
     const out = join(dir, 't.jpg')
     try {
       const raw = await new Promise<string>((res, rej) =>
@@ -75,7 +75,7 @@ export async function pdfInfo(abs: string, rel: string): Promise<WirePdfInfo | n
       else {
         let thumb: string | undefined
         try {
-          thumb = readFileSync(out).toString('base64')
+          thumb = (await readFile(out)).toString('base64')
         } catch {
           thumb = undefined
         }
@@ -97,7 +97,7 @@ export async function pdfInfo(abs: string, rel: string): Promise<WirePdfInfo | n
         state: size > FILE_CHUNK_MAX_BYTES ? 'too-big' : 'ok'
       }
     } finally {
-      rmSync(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true }).catch(() => undefined)
     }
   }
   if (cache.size > 60) cache.delete(cache.keys().next().value as string)

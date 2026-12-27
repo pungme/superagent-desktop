@@ -275,6 +275,8 @@ export async function runawayLogs(
 /** A running process names this path (as an argument or inside one). */
 export function namedByProcess(path: string, processes: string): boolean {
   const bare = path.replace(/^\/private\/tmp\//, '/tmp/')
+  // Nearly always it is nowhere in the list (megabytes long): one look instead of eight.
+  if (!processes.includes(bare)) return false
   return [path, bare].some(
     (p) =>
       processes.includes(p + '/') ||

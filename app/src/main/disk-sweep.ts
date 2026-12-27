@@ -213,21 +213,30 @@ export async function sweep(why: SweepNote['why'], aggressive: boolean): Promise
       ...tmps
     ]
 
-    const jobs: Candidate[] = [
-      ...derivedDataCandidates(dd),
-      ...simLogCandidates(simLogs),
-      ...dataCopyCandidates(copies),
-      ...pkgCacheCandidates(home),
-      ...tmps.flatMap((t) => tmpShotCandidates(t, uid)),
-      ...tmps.flatMap((t) => tmpCopyCandidates(t, uid))
-    ].filter((c) =>
-      // Never what a running process works in: an xcodebuild of that project, a test on that copy.
-      c.kind === 'deriveddata'
-        ? !ddInUse(c, state.ps)
-        : c.kind === 'tmp-copy'
-          ? !namedByProcess(c.path, state.ps)
-          : true
-    )
+    // One look at a time, and main gets its turn between them: all of them in one go (hundreds of files,
+    // each looked up in the whole process list) held it 100-250 ms every ten minutes on a low disk.
+    const breathe = (): Promise<void> => new Promise((r) => setImmediate(r))
+    const jobs: Candidate[] = []
+    for (const find of [
+      () => derivedDataCandidates(dd),
+      () => simLogCandidates(simLogs),
+      () => dataCopyCandidates(copies),
+      () => pkgCacheCandidates(home),
+      ...tmps.flatMap((t) => [() => tmpShotCandidates(t, uid), () => tmpCopyCandidates(t, uid)])
+    ]) {
+      await breathe()
+      let since = performance.now()
+      for (const c of find()) {
+        if (performance.now() - since > 8) {
+          await breathe()
+          since = performance.now()
+        }
+        // Never what a running process works in: an xcodebuild of that project, a test on that copy.
+        if (c.kind === 'deriveddata' && ddInUse(c, state.ps)) continue
+        if (c.kind === 'tmp-copy' && namedByProcess(c.path, state.ps)) continue
+        jobs.push(c)
+      }
+    }
 
     // Worktrees of closed agents: only their git-ignored, rebuildable folders.
     const live = new Set(listSessions().map((s) => s.chatId))
