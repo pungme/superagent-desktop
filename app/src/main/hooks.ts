@@ -53,7 +53,7 @@ import {
   classifyTool,
   gateDecision,
   markTainted,
-  clearTurn,
+  promptSubmitted,
   trustTurn,
   toolPreview
 } from './guardrail'
@@ -936,7 +936,7 @@ export function startHookServer(): Promise<string> {
     // A fresh user turn clears any untrusted-web-content taint from the last one.
     if (event === 'UserPromptSubmit') {
       const sid = typeof body.session_id === 'string' ? body.session_id : ''
-      if (sid) clearTurn(sid)
+      if (sid) promptSubmitted(sid, body.prompt)
       if (sid) finishChecker().newTurn(sid)
     }
 

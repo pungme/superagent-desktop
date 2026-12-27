@@ -5,9 +5,11 @@
  * "Keep going" row switches ("lets have it as a mode"), whose own six-round loop is gone.
  * While it is on, a chat is sent on whenever its turn ends without an honest DONE: a stall, a cut
  * or failed turn, a usage limit (after the account switch had its window), a quiet "want me to
- * continue?" or "next I'll…", a lost process, an app restart. It never gets past what only the
- * person can give (persons-turn.ts: any question, a denial, a release / deploy / merge / mail /
- * ticket / payment go), and
+ * continue?" or "next I'll…", a lost process, an app restart. It holds back when it recognises
+ * that the next step is the person's (persons-turn.ts: a question, a denial, a release / deploy / merge
+ * / mail / ticket / payment go). That reading of words can miss one, so it is a courtesy, not a gate:
+ * the mode only sends words, those say they are no go, and what an action needs is decided where the
+ * action runs (docs/agent-notes/conductor/keep-going-until-done.md, "Where an action is authorized"). And
  * it stops on DONE or READY TO CHECK, on a ceiling (MAX_CONTINUES or MAX_RUN_MS), after
  * MAX_NO_PROGRESS continues in a row that changed nothing, when the person turns it off or stops the
  * agent. A real wait ("WAITING ON CI") is left to whoever watches it, or looked at rarely.
@@ -268,6 +270,11 @@ function openAfterDone(reply: string): { why: string; ready: boolean } | null {
   const v = doneVerdict(reply)
   if (v?.state === 'ready') return { why: v.why, ready: true }
   return v && /^asks you\b/.test(v.why) ? { why: v.why, ready: false } : null
+}
+
+/** A prompt that is this mode's own message: not a word of the person, whatever it is folded with. */
+export function isUntilDoneMessage(text: string): boolean {
+  return /\[Conductor\] Keep going until the task is done:|\[Superagent\] Until done is on in this chat:/.test(text)
 }
 
 /** Why a turn that ended without DONE is sent on, in the agent's own terms. */

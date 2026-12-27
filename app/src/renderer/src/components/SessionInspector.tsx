@@ -223,7 +223,7 @@ export function SessionInspector({
                   data-keytip-hint={
                     session.keepUntilDone
                       ? 'It is sent on whenever it stops without DONE. Press to switch off'
-                      : 'Send it on whenever it stops without DONE. It never answers a question for you'
+                      : 'Send it on whenever it stops without DONE. It approves nothing, but can miss that a step is yours'
                   }
                   aria-label="Until done"
                   aria-keyshortcuts="Alt+Meta+K"

@@ -6519,7 +6519,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           .boolean()
           .optional()
           .describe(
-            'Switch on "Until done" for the new agent: Superagent sends it on whenever its turn ends without DONE (a stall, a cut turn, a limit, a quiet "want me to continue?", a restart), up to 50 continues or 12 h. It still stops for an ask, a permission and a release / deploy / merge / mail / ticket go. Use it for long work the person wants carried through, or when they said "keep it going".'
+            'Switch on "Until done" for the new agent: Superagent sends it on whenever its turn ends without DONE (a stall, a cut turn, a limit, a quiet "want me to continue?", a restart), up to 50 continues or 12 h. It stops for an ask and a permission, and holds back when the words look like a release / deploy / merge / mail / ticket go, but can miss one: it is never a go. Use it for long work the person wants carried through, or when they said "keep it going".'
           ),
         newTopic: z
           .string()
@@ -8128,7 +8128,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
     'conductor_keep_going_until_done',
     {
       description:
-        'Switch "Until done" on or off for an agent (the same switch as its menu, header and settings). On: Superagent sends the agent on whenever its turn ends without DONE (a stall, a cut or failed turn, a usage limit after the account switch, a quiet "want me to continue?" or "next I will…", a lost process, an app restart) with a growing pause, up to 50 continues or 12 h, or until 3 in a row change nothing, then says so on its card. It still stops for an ask block, a permission, a release / deploy / merge / mail / ticket go, DONE, READY TO CHECK, or the person turning it off or stopping the agent. Use it when the person says "keep it going", "run it until it is done", "do not stop". Do it without asking.',
+        'Switch "Until done" on or off for an agent (the same switch as its menu, header and settings). On: Superagent sends the agent on whenever its turn ends without DONE (a stall, a cut or failed turn, a usage limit after the account switch, a quiet "want me to continue?" or "next I will…", a lost process, an app restart) with a growing pause, up to 50 continues or 12 h, or until 3 in a row change nothing, then says so on its card. It stops for an ask block, NEEDS YOU, an open or denied permission, DONE, READY TO CHECK, or the person turning it off or stopping the agent. It also holds back when the words look like a question or a release / deploy / merge / mail / ticket go, but can miss one: it is never a go. Use it when the person says "keep it going", "run it until it is done", "do not stop". Do it without asking.',
       inputSchema: { ...sessionRef, on: z.boolean().describe('true to keep it going until done, false to switch it off') }
     },
     async ({ ticket, key, chatId, on }) => {

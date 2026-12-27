@@ -4,7 +4,7 @@
  * decided here: the mode always, because it is how much the agent may do, and any other setting
  * that is not at its default, so nothing that gives an agent more room is only visible inside.
  */
-import { MAX_CONTINUES, type UntilDoneState } from '../../../shared/keep-until-done'
+import { limitsText, MAX_CONTINUES, MAX_NO_PROGRESS, type UntilDoneState } from '../../../shared/keep-until-done'
 
 export type ChatMode = 'bypassPermissions' | 'acceptEdits' | 'plan' | 'ask'
 
@@ -24,6 +24,19 @@ export interface Notable {
   text: string
   /** Not at its default. */
   changed: boolean
+}
+
+/** Until done, On, in the panel. What it promises is what it does: it spots, it does not guard. */
+export function untilDoneHint(o: { main: boolean; costKnown: boolean; mode: ChatMode }): string {
+  const full = o.mode === 'bypassPermissions'
+  return [
+    o.main ? 'Carries on when its agents stop with work left' : 'Sent on when it stops, until it says it is done',
+    `: at most ${limitsText(o.costKnown)} or ${MAX_NO_PROGRESS} tries with no progress.`,
+    ' It waits when it spots a question or a step that is yours, but can miss one.',
+    o.main ? ' A merge or release it says is next does not stop it.' : '',
+    ' It approves nothing: Mode decides what asks you first',
+    full ? ', and Full access runs most commands without asking' : ''
+  ].join('')
 }
 
 const MODE_WORDS: Record<ChatMode, string> = {

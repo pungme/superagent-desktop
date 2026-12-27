@@ -3,7 +3,8 @@
  * next step the person's? Read when nothing structural says so (an ask block, NEEDS YOU, an open
  * permission and a denial are facts and checked first). When in doubt it is the person's: a chat held
  * back for nothing says "Waiting for you: …" and costs one message, a go nobody gave can cost a
- * release or a payment (independent review 2026-12-27: "Shall I proceed with the payment run?" was
+ * release or a payment. It can still miss one: this holds the mode back, it does not guard the action.
+ * (Independent review 2026-12-27: "Shall I proceed with the payment run?" was
  * answered "Yes", and a question followed by its options was pushed past).
  */
 import { openRequestIn } from './awaits-person'
@@ -86,6 +87,8 @@ const ON_PROD =
 const PEOPLE_STEP = new RegExp(
   `\\b(?:send(?:ing)? [^.?!]{0,30}\\b(?:mails?|e-?mails?|messages?|newsletters?|invoices?|reminders?)${NOT_A_THING}` +
     `|(?:e-?mail|message|notify|invite)(?:ing)? (?:(?:the|all|these|our|every) )*(?:\\d|customers?|creators?|users|people|everyone|clients?|advertisers?|subscribers?)` +
+    `|(?:post|announce|tweet|shar(?:e|ing))(?:ing)?\\b[^.?!]{0,40}\\b(?:slack|discord|teams|twitter|linkedin|instagram|facebook|social media|channel|announcements?|publicly)` +
+    `|(?:reply|respond|writ(?:e|ing))(?:ing)? (?:back )?to [^.?!]{0,30}\\b(?:by|via|in|on) (?:mail|e-?mail|slack)` +
     `|(?:update|move|close|comment on)\\b[^.?!]{0,20}\\b(?:ticket|jira)` +
     `|(?:pay(?:ing)?|payments?|payouts?|refund(?:s|ing)?|buy(?:ing)?|purchas(?:e|ing))${NOT_A_THING}` +
     `|cancel(?:l?ing)?\\b[^.?!]{0,20}\\b(?:subscriptions?|orders?|plans?|campaigns?)|charg(?:e|ing)\\b[^.?!]{0,20}\\b(?:cards?|customers?|accounts?))(?:\\b|(?<=\\d))`,

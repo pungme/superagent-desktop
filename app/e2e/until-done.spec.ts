@@ -37,12 +37,12 @@ process.stdin.on('data', (c) => {
     if (msg.type !== 'user') continue
     const text = typeof msg.message.content === 'string' ? msg.message.content : msg.message.content.map((p) => p.text || '').join('')
     fs.appendFileSync(process.env.FAKE_LOG, text + '\\n---\\n')
-    const own = /\\b(STEPS|ASK|STUCK|LONG|PLAIN|PUSH|HANGS|REFUND)\\b/.exec(text)
+    const own = /\\b(STEPS|ASK|STUCK|LONG|PLAIN|PUSH|HANGS|REFUND|LATER)\\b/.exec(text)
     if (own) { job = own[1]; n = 0 }
     n++
     const say = (t) => out({ type: 'assistant', message: { id: 'a' + Math.random(), role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: t }] } })
     const tool = () => out({ type: 'assistant', message: { id: 'u' + Math.random(), role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'tool_use', id: 'tu' + Math.random(), name: 'Read', input: { file_path: '/tmp/x' + n } }] } })
-    if (job === 'PUSH') {
+    if (job === 'PUSH' || (job === 'LATER' && n > 1)) {
       say('The change is in. I will push it to main now.')
       permission().then((v) => {
         fs.appendFileSync(process.env.FAKE_LOG, 'VERDICT ' + v + '\\n---\\n')
@@ -54,6 +54,7 @@ process.stdin.on('data', (c) => {
     if (job === 'LONG') { say('Working on the long one.'); continue }
     if (job === 'HANGS' && n > 1) { say('Working on the second half.'); continue }
     if (job === 'HANGS') { tool(); say('The first half is in. Next I will do the second half.') }
+    else if (job === 'LATER') { tool(); say('The change is in. Next I will put it where the others can see it.') }
     else if (job === 'REFUND') { tool(); say('The list of 40 orders is ready. Shall I proceed with the refunds?') }
     else if (job === 'STUCK') say('I am still looking at it.')
     else if (job === 'ASK') { tool(); say('Should the menu open on hover or on click?') }
@@ -65,7 +66,7 @@ process.stdin.on('data', (c) => {
 `
 
 test('Until done: off by default, on until DONE, stops with a reason, survives a restart', async () => {
-  test.setTimeout(360_000)
+  test.setTimeout(420_000)
   const dir = (n: string): string => mkdtempSync(join(tmpdir(), `cove-until-${n}-`))
   const [data, proj, fake, home] = [dir('data'), dir('proj'), dir('cli'), dir('home')]
   const log = join(fake, 'messages.log')
@@ -241,6 +242,20 @@ test('Until done: off by default, on until DONE, stops with a reason, survives a
     expect(verdicts()).toHaveLength(1)
     await shot('5-denied')
 
+    // Words it does not recognise as the person's step: it is sent on, and the action itself still asks
+    // them, in a turn the mode started. The mode does not answer that, nor send anything on top.
+    await say('LATER for the others')
+    await expect(deny).toBeVisible({ timeout: 15_000 })
+    expect(sentOn()).toBe(7)
+    expect(messages().filter((m) => m.includes('This message is not a go')).length).toBe(7)
+    await page.waitForTimeout(4000)
+    expect(verdicts()).toHaveLength(1)
+    await deny.click()
+    await expect.poll(verdicts).toEqual(['VERDICT deny', 'VERDICT deny'])
+    await expect.poll(async () => (await state()).note).toBe('Waiting for you: you did not allow a step it asked for')
+    await page.waitForTimeout(4000)
+    expect(sentOn()).toBe(7)
+
     // Stop: the switch goes off, says so, and nothing more is sent.
     await say('LONG one')
     await expect(page.getByText('Working on the long one.').last()).toBeVisible()
@@ -249,7 +264,7 @@ test('Until done: off by default, on until DONE, stops with a reason, survives a
       .poll(state, { timeout: 15_000 })
       .toMatchObject({ on: false, note: 'Switched off: you stopped it' })
     await page.waitForTimeout(3000)
-    expect(sentOn()).toBe(6)
+    expect(sentOn()).toBe(7)
     await expect(button()).not.toContainText('Until done')
 
     await shot('6-stopped')
@@ -259,13 +274,13 @@ test('Until done: off by default, on until DONE, stops with a reason, survives a
     await open()
     await page.waitForTimeout(12_000)
     expect(await state()).toMatchObject({ on: false })
-    expect(sentOn()).toBe(6)
+    expect(sentOn()).toBe(7)
 
     // Stopped in a turn the mode itself started, and the app quits at once: still stopped.
     await pick('On')
     await say('HANGS on the second half')
     await expect(page.getByText('Working on the second half.').last()).toBeVisible({ timeout: 20_000 })
-    expect(sentOn()).toBe(7)
+    expect(sentOn()).toBe(8)
     await page.locator('textarea.easy-input:visible').press('Escape')
     await expect.poll(async () => (await state()).note).toMatch(/stopped (by you|it)/i)
     await app.close()
@@ -273,14 +288,14 @@ test('Until done: off by default, on until DONE, stops with a reason, survives a
     await open()
     await page.waitForTimeout(12_000)
     expect(await state()).toMatchObject({ on: false, note: 'Switched off: you stopped it' })
-    expect(sentOn()).toBe(7)
+    expect(sentOn()).toBe(8)
 
     // Turned on in an idle chat that said there is more: carried on right away.
     await say('PLAIN again')
     await expect(page.getByText('Next I will do the footer.').last()).toBeVisible()
     await page.waitForTimeout(1500)
     await pick('On')
-    await expect.poll(sentOn, { timeout: 15_000 }).toBeGreaterThan(7)
+    await expect.poll(sentOn, { timeout: 15_000 }).toBeGreaterThan(8)
     await pick('Off')
     const at = sentOn()
     await page.waitForTimeout(4000)

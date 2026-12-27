@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { BrowserChoice } from '../../../preload'
 import type { useBrowserSetting, useConductorSettings } from '../hooks/useChatSettings'
-import { namesThatFit, type ChatMode, type Notable } from '../lib/chat-settings'
+import { namesThatFit, untilDoneHint, type ChatMode, type Notable } from '../lib/chat-settings'
 import {
-  limitsText,
-  MAX_NO_PROGRESS,
   runLine,
   type UntilDoneState
 } from '../../../shared/keep-until-done'
@@ -328,11 +326,7 @@ export function ChatSettings({
               {
                 value: true,
                 label: 'On',
-                hint: `${
-                  conductor.routing
-                    ? 'Carries on when its agents stop with work left'
-                    : 'Sent on when it stops, until it says it is done'
-                }. At most ${limitsText(costKnown)} or ${MAX_NO_PROGRESS} tries with no progress. Questions, permissions, releases and merges wait for you`
+                hint: untilDoneHint({ main: !!conductor.routing, costKnown, mode })
               }
             ]}
           >

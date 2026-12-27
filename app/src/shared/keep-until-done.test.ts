@@ -16,6 +16,7 @@ import {
   limitsText,
   type PersistFacts
 } from './keep-until-done'
+import { isUntilDoneMessage } from './keep-until-done'
 import { waitsForGo } from './persons-turn'
 
 const T0 = 1_800_000_000_000
@@ -570,5 +571,37 @@ describe('the third review of 2026-12-27', () => {
     for (const r of ['DONE (nothing pending)', 'DONE, nothing is missing', 'DONE: the waiting state now shows a spinner'])
       expect(act(r), r).toBe('stop')
     expect(act('DONE, except the iPad layout')).toBe('continue')
+  })
+})
+
+describe('spotting is not guarding (2026-12-27, the Conductor’s check)', () => {
+  const at = { now: T0 + 3_600_000 }
+  it('posting where others read it is the person’s step', () => {
+    for (const reply of [
+      "Next I'll post the announcement in Slack.",
+      'I will announce it on LinkedIn.',
+      "Next I'll share it in the #general channel.",
+      "Next I'll reply to Zoltan by mail."
+    ]) {
+      expect(kind({ reply, ...at }), reply).toBe('none')
+      expect(kind({ reply, ...at, main: { working: 0, open: 1 } }), reply).toBe('none')
+    }
+    expect(kind({ reply: "Next I'll write the Slack webhook parser.", ...at })).toBe('continue')
+  })
+  it('a wording it does not know is sent on: known limit, and the message then gives no go', () => {
+    for (const main of [undefined, { working: 0, open: 1 }]) {
+      const d = persistDecision(facts({ reply: "Next I'll put it up where the whole company sees it.", ...at, main }), run())
+      expect(d.act).toBe('continue')
+      if (d.act !== 'continue') continue
+      expect(d.text).toMatch(/This message is not a go/)
+      expect(d.text).toMatch(/allows nothing the person has not allowed|they have not allowed/)
+      expect(isUntilDoneMessage(d.text)).toBe(true)
+    }
+    expect(isUntilDoneMessage('Keep going until the task is done, please')).toBe(false)
+  })
+  it('with the facts there, no wording gets past an open permission or a no', () => {
+    const reply = "Next I'll put it up where the whole company sees it."
+    expect(kind({ reply, ...at, needsPerson: true })).toBe('none')
+    expect(kind({ reply, ...at, denied: true })).toBe('none')
   })
 })
