@@ -133,6 +133,7 @@ import { registerPromptLibraryIpc } from './prompt-library'
 import { registerAutomationIpc } from './automation'
 import { registerLoginIpc, registerLoginOffer, setAgentPidsProbe } from './logins'
 import { registerKeyIpc, restoreKeyAsks, setCodexPidsProbe, setKeyMessenger } from './keys'
+import { setSecureAskMessenger } from './secure-ask'
 import { registerRemoteIpc } from './remote/remote-ipc'
 import {
   registerAgentIpc,
@@ -665,6 +666,7 @@ app.whenReady().then(async () => {
   registerLoginOffer()
   registerKeyIpc()
   setKeyMessenger((chatId, text) => askFromDot(chatId, text, [], 'superagent'))
+  setSecureAskMessenger((chatId, text) => askFromDot(chatId, text, [], 'superagent'))
   registerRemoteIpc(isDotWindow)
   registerTerminalIpc(isDotWindow)
   setAgentPidsProbe(agentPidsOf)

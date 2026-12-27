@@ -3973,7 +3973,8 @@ export function watchConductor(
     workspaceId,
     toolName,
     kind,
-    macOnly
+    macOnly,
+    outlives
   }: {
     requestId: string
     sessionId: string
@@ -3982,6 +3983,7 @@ export function watchConductor(
     toolName?: string
     kind?: string
     macOnly?: boolean
+    outlives?: boolean
   }) => {
     const held = heldReason(String(kind ?? 'permission'), String(toolName ?? ''), { macOnly })
     approvals.open(requestId, sessionId, String(preview ?? ''), Date.now(), {
@@ -3989,6 +3991,7 @@ export function watchConductor(
       ...(held ? { held } : {}),
       ...(kind === 'guardrail' && !macOnly ? { turnTrust: true } : {}),
       ...(/__(ask_for_key|run_with_key)$/.test(String(toolName ?? '')) ? { openOnly: true } : {}),
+      ...(outlives ? { outlives: true } : {}),
       ...(workspaceId ? { workspaceId } : {})
     })
     touch(sessionId)

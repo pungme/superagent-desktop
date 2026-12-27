@@ -23,6 +23,7 @@ import { isStatusTool } from '../../shared/agent-status'
 import { draftOf, saveDraft } from '../drafts'
 import { savePhoneDiagnostic } from './phone-diagnostics'
 import { connLog } from './conn-log'
+import { handleSecureRpc, isSecureMethod } from './secure-approvals'
 import { handleRpc, listTree, listChats } from './rpc'
 import { openPanes } from '../browser'
 import { wireBrowser, notePhoneSeen } from './index'
@@ -655,6 +656,23 @@ export class ClientConn {
           )
           return
         }
+        // Keys and logins: which phone answers is this connection's, never what the frame says. The
+        // share sheet's link has no business there.
+        if (isSecureMethod(frame.method)) {
+          const r =
+            this.deviceId && this.helloDone && !this.sendOnly
+              ? handleSecureRpc(this.deviceId, frame.method, frame.params)
+              : {
+                  ok: false as const,
+                  error: { code: 'unavailable' as const, message: 'Open Superagent to answer this.' }
+                }
+          this.send(
+            r.ok
+              ? { t: 'res', id: frame.id, ok: true, result: r.result }
+              : { t: 'res', id: frame.id, ok: false, error: r.error }
+          )
+          return
+        }
         const res = await handleRpc(frame.method, frame.params)
         this.send(
           res.ok
@@ -680,6 +698,8 @@ export function machineInfo(): WireMachine {
     // The Conductor methods this build answers (see WireMachine.conductor).
     conductor: 16,
     // The prompt library's methods (see WireMachine.promptLibrary).
-    promptLibrary: 1
+    promptLibrary: 1,
+    // Keys and saved logins can be answered from a phone (see WireMachine.approvals).
+    approvals: 1
   }
 }

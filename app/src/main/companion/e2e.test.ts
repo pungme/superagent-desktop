@@ -272,6 +272,8 @@ vi.mock('./devices', async () => {
     beginRekey: () => null,
     commitRekey: () => undefined,
     devicesWithPush: () => [],
+    approvalKeyOf: () => null,
+    enrollApprovalKey: () => 'refused',
     allDeviceKeys: () =>
       [...h.devices.values()].map((d) => ({ id: d.id, keys: deriveKeys(d.secret, machineId()) }))
   }
@@ -324,6 +326,9 @@ vi.mock('../hooks', () => ({
   gateIsMacOnly: () => false,
   gateIsLogin: () => false,
   onPhoneAllowedMac: () => {},
+  setPhonePairedProbe: () => {},
+  resolveSecureGate: () => false,
+  TOOL_WAIT_MS: 240_000,
   resolveGate: (id: string, approve: boolean) => {
     if (!h.gates.has(id)) return false
     h.gates.delete(id)
@@ -1492,6 +1497,23 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     await sheet.until((f) => (heard.push(f.t), f.t === 'pong'))
     expect(heard).toEqual(['welcome', 'res', 'pong'])
     expect(h.sent.length - before).toBe(1)
+    // Keys and logins: the sheet's link may not answer, nor leave a key to sign with; the app's may.
+    for (const [id, method, params] of [
+      ['k1', 'approval.enroll', { key: 'AAAA' }],
+      ['k2', 'approval.secure', { id: 'gate-x', approve: true, digest: 'd', sig: 's' }],
+      ['k3', 'approval.again', { id: 'gate-x' }]
+    ] as const) {
+      sheet.send({ t: 'req', id, method, params })
+      expect(await sheet.until((f) => f.t === 'res')).toMatchObject({
+        id,
+        ok: false,
+        error: { code: 'unavailable' }
+      })
+    }
+    app.send({ t: 'req', id: 'k4', method: 'approval.secure', params: { id: 'gate-x', approve: true, digest: 'd', sig: 's' } })
+    const gone = await app.until((f) => f.t === 'res' && f.id === 'k4')
+    expect(gone).toMatchObject({ ok: false })
+    expect(gone).not.toMatchObject({ error: { code: 'unavailable' } })
     sheet.ws.close()
     app.ws.close()
   })

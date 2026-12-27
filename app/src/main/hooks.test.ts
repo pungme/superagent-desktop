@@ -49,8 +49,8 @@ describe('mergeCoveHooks', () => {
       hooks: { command: string; timeout: number }[]
     }[]
     expect(entries).toHaveLength(1)
-    expect(entries[0].hooks[0].command).toBe("sh '/x/cove-hook.sh' PermissionRequest")
-    expect(entries[0].hooks[0].timeout).toBe(600)
+    expect(entries[0].hooks[0].command).toBe("sh '/x/cove-hook.sh' PermissionRequest 1790")
+    expect(entries[0].hooks[0].timeout).toBe(3580)
   })
 
   it("preserves the user's existing hooks on the same event", () => {

@@ -105,13 +105,19 @@ export function gateDecision(sessionId: string, toolName: string): GateNeed {
   return 'ask'
 }
 
+/** A text on a card that decides something is never cut without saying so. */
+const cut = (t: string, max: number): string =>
+  t.length > max
+    ? `${t.slice(0, max)}\n… ${t.length - max} more characters are not shown here.`
+    : t
+
 /** A short, human-readable preview of what the gated tool would do. */
 export function toolPreview(toolName: string, input: unknown): string {
   const o = (input ?? {}) as Record<string, unknown>
   const s = (v: unknown): string => (typeof v === 'string' ? v : '')
-  // The whole script (up to 4000 characters): the approval shows a plain line from its first real
+  // The whole script (up to 20,000 characters): the approval shows a plain line from its first real
   // command and the full text behind "Show all".
-  if (toolName === 'Bash') return s(o.command).slice(0, 4000) || '(shell command)'
+  if (toolName === 'Bash') return cut(s(o.command), 20_000) || '(shell command)'
   if (toolName === 'Write') return `Write ${s(o.file_path) || '(file)'}`
   if (toolName === 'Edit' || toolName === 'MultiEdit') return `Edit ${s(o.file_path) || '(file)'}`
   if (toolName === 'NotebookEdit') return `Edit ${s(o.notebook_path) || '(notebook)'}`
@@ -125,11 +131,10 @@ export function toolPreview(toolName: string, input: unknown): string {
       `Subject: ${s(o.subject)}`,
       files.length ? `Attached: ${files.join(', ')}` : '',
       '',
-      s(o.body).slice(0, 600)
+      cut(s(o.body), 8000)
     ]
       .filter((l, i, a) => l || (i > 0 && a[i - 1]))
       .join('\n')
-      .slice(0, 1200)
   }
   // The hooks and the permission prompt look at the page first (`uploadCard`) and say more.
   if (toolName === UPLOAD_TOOL) return uploadPreview(o)

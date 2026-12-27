@@ -125,7 +125,11 @@ export type WireEventData =
       commands?: string[]
       models?: { id: string; label: string; hint: string; older?: true }[]
     }
-  | { kind: 'notice'; text: string }
+  /**
+   * `ask`: the notice is about a question a phone can answer (use of a key, a saved login), with all
+   * of its card. A phone from before draws `text`, which says to answer on the Mac.
+   */
+  | { kind: 'notice'; text: string; ask?: SecureAsk }
   /**
    * A file the agent handed to the user: a generated PDF, an export, a report.
    * Recorded when it opens one, so the conversation keeps it rather than the
@@ -163,7 +167,30 @@ export type WireEventData =
       id: string
       outcome: 'approved' | 'denied' | 'expired'
       by: 'desktop' | 'ios'
+      /** Nobody answered, and `approval.again` {id} can put it up once more. */
+      again?: boolean
     }
+
+/**
+ * A question only a verified answer may settle (main/secure-answer.ts). Never a key's value or a
+ * password: names, and the exact command. The phone digests what it shows and signs that, so every
+ * field here is in the digest: adding one means a new version of it on both sides.
+ */
+export interface SecureAsk {
+  /** This one request; never used again, not after a restart either. */
+  id: string
+  what: 'key' | 'login'
+  title: string
+  /** The whole command and how the key gets to it, or the sign-in with its page. Never cut. */
+  command: string
+  note: string
+  /** What the agent says it is for ('' when it said nothing): its claim, drawn as a quote. */
+  says: string
+  agent: string
+  project: string
+  chat: string
+  expiresAt: number
+}
 
 /** A persisted, replayable entry. `seq` is per chat and strictly increasing. */
 export interface WireEvent {
@@ -397,6 +424,13 @@ export interface WireMachine {
    * `prompts.examples`. A phone with the hello cap 'prompts' hears `{t:'prompts', rev}` on a change.
    */
   promptLibrary?: number
+  /**
+   * 1 = a phone can answer keys and logins (main/companion/secure-approvals.ts):
+   * `approval.enroll` {key: P-256 public key, x9.63, base64} once per pairing;
+   * `approval.secure` {id, approve, digest, sig?} (sig: required for a yes);
+   * `approval.again` {id} puts a question nobody answered in time up once more.
+   */
+  approvals?: number
   /**
    * The Conductor methods this Mac answers: 1 = get/routing/enable/messages/send/session/memory/merge,
    * 2 = also `conductor.overview` and `conductor.image`, and `route` on a Conductor receipt's tool event,
@@ -732,6 +766,9 @@ export type RpcMethod =
   | 'chat.archive'
   | 'chat.delete'
   | 'approval.answer'
+  | 'approval.enroll'
+  | 'approval.secure'
+  | 'approval.again'
   | 'routines.list'
   | 'routines.runNow'
   | 'board.list'

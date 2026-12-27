@@ -932,11 +932,11 @@ export async function shutDownAllSimulatorsForUser(
 
 /**
  * "Delete these simulators", for an agent the person asked to. Only ones the clean-up
- * rules call removable (never running, held, kept or Apple's own) and only after a
- * yes in the app's own dialog.
+ * rules call removable (never running, held, kept or Apple's own) and only after the
+ * person's yes on a card (mcp.ts), at the Mac or on the phone.
  */
 export async function deleteSimulatorsWithConsent(
-  ask: (names: string[]) => Promise<boolean> = askDeleteSimulators
+  ask: (names: string[]) => Promise<boolean>
 ): Promise<{ deleted: number; freedBytes: number; declined: boolean; names: string[] }> {
   const devices = await scanSimulators()
   const ctx = await context(devices)
@@ -949,23 +949,13 @@ export async function deleteSimulatorsWithConsent(
   return { ...r, declined: false, names }
 }
 
-async function askDeleteSimulators(names: string[]): Promise<boolean> {
-  const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
-  const options = {
-    type: 'question' as const,
-    buttons: ['Cancel', 'Delete them'],
-    defaultId: 0,
-    cancelId: 0,
-    message: `Delete ${names.length} unused simulator${names.length === 1 ? '' : 's'}?`,
-    detail:
-      'Shut down, not in use by any conversation, not marked Keep. Their apps and data go.\n\n' +
-      names.slice(0, 12).join('\n') +
-      (names.length > 12 ? `\n… and ${names.length - 12} more` : '')
-  }
-  const { response } = win
-    ? await dialog.showMessageBox(win, options)
-    : await dialog.showMessageBox(options)
-  return response === 1
+/** What the question says: every one by name, since they go for good. */
+export function deleteSimulatorsText(names: string[]): string {
+  return (
+    `Delete ${names.length} unused simulator${names.length === 1 ? '' : 's'} for good.\n` +
+    'Shut down, not in use by any conversation, not marked Keep. Their apps and data go.\n\n' +
+    names.join('\n')
+  )
 }
 
 async function askShutDownAll(names: string[], affected: string[]): Promise<boolean> {

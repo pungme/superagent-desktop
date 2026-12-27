@@ -6,6 +6,7 @@ import { loadAll } from 'js-yaml'
 import { basename, delimiter, isAbsolute, join } from 'path'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
+import { askSecure, dropSecureAsks, QUESTION_MS } from './secure-ask'
 import { userShellPath } from './claude-cli'
 import { hiddenForms, hideForms, secretParts } from './key-hide'
 import { lookAt, PlaceTaken, writeKeyFile, writeKeyVariable, type Place } from './key-files'
@@ -345,7 +346,7 @@ async function toTrash(paths: string[], values: string[]): Promise<void> {
 
 // --- The agent's tools ------------------------------------------------------
 
-/** How long a use card waits: what is left of the call's five minutes is the command's. */
+/** How long the call waits for its card (which stays longer, secure-ask.ts): what is left of the five minutes is the command's. */
 const USE_WAIT_MS = 150_000
 
 /** A Codex session's own processes (agent.ts, handed in by index.ts). */
@@ -627,16 +628,40 @@ export function registerKeyTools(
         .join(' ; ')
       const names = uses.map((u) => `“${u.key}”`).join(', ')
       const short = label.length > 160 ? label.slice(0, 159) + '…' : label
-      const answer = await requestKeyUseApproval(
-        ctx.workspaceId,
-        ctx.chatId,
-        usePreview(uses, found, cwd),
-        { note: useNote(uses, script || !!cwd || files), says },
-        AbortSignal.any([extra.signal, AbortSignal.timeout(USE_WAIT_MS)])
+      const preview = usePreview(uses, found, cwd)
+      const card = { note: useNote(uses, script || !!cwd || files), says }
+      const same = (): boolean => {
+        try {
+          return (
+            commandHash(found, uses, cwd) === hash &&
+            ids.every((id, i) => vault().find(ctx.workspaceId, uses[i].key)?.id === id)
+          )
+        } catch {
+          return false // the program is gone
+        }
+      }
+      const answer = await askSecure(
+        {
+          chatId: ctx.chatId,
+          workspaceId: ctx.workspaceId,
+          // The card's own words too, but not what the agent says it is for: that is no part of what runs.
+          mark: `key ${hash} ${ids.join(',')} ${preview}`,
+          open: (signal, life) =>
+            requestKeyUseApproval(ctx.workspaceId, ctx.chatId, preview, card, signal, life),
+          about: `the use of ${names} in ${short}`,
+          thenCall: 'Call run_with_key again with exactly the same keys and commands.',
+          signed: true,
+          still: same
+        },
+        extra.signal,
+        USE_WAIT_MS
       )
-      if (answer === 'expired')
+      if (answer === 'cancelled') return text('Not run: the call was cancelled.')
+      if (answer === 'full')
+        return text('Not run: this chat already has several such questions open. Wait for those.')
+      if (answer === 'waiting')
         return text(
-          'Not run: nobody answered in time. Tell the person in one line what waits for their yes, and call again when they are there.'
+          `Not run yet: nobody has answered. The question stays open on the Mac and on the person's phone, ${Math.round(QUESTION_MS / 60_000)} minutes in all. Tell the person in one line what waits for their yes, then carry on with what does not need it, or end your turn: Superagent sends you a message when they answer. Do not ask again before that.`
         )
       if (answer === 'deny') {
         audit(ctx.chatId, `🔑 Did not use the key ${names}: you said no to ${short}`)
@@ -738,6 +763,7 @@ export function registerKeyIpc(): void {
     return ok
   })
   onDeskGone((chatId) => {
+    dropSecureAsks(chatId)
     for (const a of theVault
       ?.asks()
       .filter((x) => x.chatId === chatId || x.workspaceId === chatId) ?? []) {

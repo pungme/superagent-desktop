@@ -16,7 +16,7 @@ requests, `main/key-vault.ts` the store, `main/key-files.ts` file destinations, 
   cleared if it still holds it. No log, notice, event or error may carry it.
 - **run_with_key**: an argv, no shell. `pipe` = `/dev/fd/3` (kubectl takes it): not on disk, not in `ps`. `file` and `env` can be
   read by any process of the person's while the command runs, and the card says that. Printers, shells and inline code are
-  refused. Asked with kind `login`: Mac only, never Auto-allow, never the phone.
+  refused. Asked with kind `login`: never Auto-allow; the phone answers with a signature (below).
 - **Who may call** the three tools: only the chat's own agent process (peer-pid, as sign_in), or the real codex directly under
   an npm-installed Codex's node (`npmCodexChild`). A shell of the agent is one step further down and refused.
 
@@ -48,3 +48,27 @@ An agent wrote `~/.curlrc` / `~/.kube/kuberc`, and a command the person had allo
 - Tests: `shared/keys.test.ts`, `shared/key-guard.test.ts`, `main/key-run.test.ts`, `main/key-files.test.ts`, `main/keys.test.ts` (the review's attacks, with
   the real curl and kubectl); real data `e2e/keys-real.spec.ts` (COVE_PERF_DATA, KEYS_SHOTS: every project folder a scratch
   one, a made-up cluster, new random keys each run, a force quit, searches everything for the key).
+
+## Answered from the phone (2026-12-27): use of a key, use of a saved login
+
+"i should be able to do everzthing from ipad or ios man"
+
+- The notice of the request carries the whole card (`ask`, `SecureAsk` in companion-protocol.ts): names and the exact command, never
+  a value. A phone from before draws the notice's text; `approval.answer` (its old way) stays refused for these.
+- **A yes is signed** (`main/secure-answer.ts`, `companion/secure-approvals.ts`): the phone's own P-256 key (Secure Enclave, Face ID /
+  Touch ID / passcode for every signature) over this Mac, this phone, the request id, a digest of everything the card showed and
+  `allow-once`. The first key a phone sends after pairing is kept (`devices.approvalKey`, sealed with the phone's id) and the Mac shows a
+  notification; another one needs pairing again. The phone's id is the connection's, never the frame's.
+- **The Mac decides**: `resolveSecureGate` is the only way in, takes one answer, and looks again at the waiting card, its text and
+  its time. `resolveGate` refuses a phone for keys and logins as before. Never "Always" from the phone.
+- **What it does not prove**: that the key really sits in a Secure Enclave (no App Attest). A hostile program paired as a phone could
+  sign for itself; it needs the pairing, which needs the Mac.
+- A command over 60,000 characters stays on the Mac (`PHONE_COMMAND_MAX`). The key BOX stays on the Mac too: typing a key on the phone
+  is designed, not built.
+- **Waiting** (`main/secure-ask.ts`, `main/tool-call.ts`): Claude Code ends a silent tool call after 5 minutes, so with a phone paired
+  the card outlives the call: 15 minutes, then "Expired" with Show again (24 h, only if nothing changed). A late yes is kept in memory
+  for 10 minutes, once, for the very same command; the agent gets a message to call again. Hook questions wait 29 minutes
+  (`hookWait`): the hook says how long IT waits and the card always ends first, because a hook that gives up reads as "allowed".
+  The script asks again (`x-cove-late`) after its own time-out, and a held command is denied.
+- `shared/fixtures/companion/secure-answer.json` holds both apps to the same bytes. Tests: `secure-answer.test.ts`,
+  `companion/secure-approvals.test.ts` (replay, other phone, changed command, expired, answered at the Mac, old app), `hook-wait.test.ts`.
