@@ -434,11 +434,8 @@ try {
 if (mirrorAssets) {
   step(`Mirroring the Mac update feed onto ${MIRROR_TAG}`)
   runLoud('gh', ['release', 'upload', MIRROR_TAG, ...assets, '--clobber'])
-  const keep = new Set(assets.map((file) => basename(file)))
-  for (const name of mirrorAssets) {
-    if (/^SuperAgent-.+-arm64-mac\.zip(\.blockmap)?$/.test(name) && !keep.has(name))
-      run('gh', ['release', 'delete-asset', MIRROR_TAG, name, '--yes'])
-  }
+  // Keep older versioned downloads: publishing a new feed must not remove
+  // assets belonging to an earlier release.
   const mirrored = run('curl', [
     '-sL',
     `https://github.com/pungme/superagent-desktop/releases/download/${MIRROR_TAG}/latest-mac.yml`

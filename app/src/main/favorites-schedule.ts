@@ -1,7 +1,14 @@
 import { ipcMain } from 'electron'
 import { getDb, kvGet, kvSet } from './store'
 import { broadcastToWindows } from './util'
-import { LAST_SWEEP_KEY, isFavorite, setFavorite, sweepFavorites } from './favorites'
+import {
+  LAST_SWEEP_KEY,
+  isFavorite,
+  restoreFavorite,
+  setFavorite,
+  sweepFavorites,
+  type FavoriteRow
+} from './favorites'
 import { FAV_AUTO_KEY, FAV_KEEP_KEY, favAutoOn, favKeepDays } from '../shared/favorites'
 
 /**
@@ -62,5 +69,11 @@ export function chatIsFavorite(chatId: string): boolean {
 
 export function toggleFavorite(chatId: string, on: boolean): void {
   setFavorite(getDb(), chatId, on)
+  changed()
+}
+
+/** Undo: put back as it was, whoever had made it a favorite. */
+export function putFavoriteBack(chatId: string, was: FavoriteRow): void {
+  restoreFavorite(getDb(), chatId, was)
   changed()
 }

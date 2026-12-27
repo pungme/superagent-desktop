@@ -157,6 +157,7 @@ import {
   getChat,
   getChatProvider,
   getChatModel,
+  setChatPinned,
   setChatModel,
   getDb,
   getWorkspace,
@@ -281,7 +282,11 @@ import { restartPending } from './restart-resume'
 import { createFinishReporter, type FinishReporter } from './conductor-finish'
 import { finishKind, finishSig, reportableNow, type FinishItem } from '../shared/conductor-finish'
 import { PendingApprovals } from './pending-approvals'
-import { accountForChat, isLimitReply, listAccounts, setFollowProbe } from './accounts'
+import { accountForChat, isLimitReply, listAccounts, pickedByHand, accountSets, setFollowProbe } from './accounts'
+import { saidOfAnother, tookBack } from '../shared/person-intent'
+import { countSet } from './session-fields'
+import { favoriteRow } from './favorites'
+import { gateOf, KEEP_BY_HAND, registerSessionFields, type Op } from './session-fields-tools'
 import { setAttachmentSink } from './attachment-log'
 import { judgeIdle } from '../shared/conductor-keepgoing'
 import { ownRepos, projectRepos, refreshShip, shipOf, shipStale } from './ship-facts'
@@ -376,7 +381,7 @@ import {
   type ReviewInfo,
   clearedReview
 } from '../shared/conductor-review'
-import { briefRereviews, minorOpenWhy, replacedWhy, RESOLVED_WHY, reviewOutcome } from '../shared/review-words'
+import { briefRereviews, minorOpenWhy, replacedWhy, RESOLVED_WHY, reviewedLabel, reviewOutcome } from '../shared/review-words'
 import { CHECK_RESULTS, checkLine, checkTotals, describeCheck, readFindings, type ReviewCheck } from '../shared/review-check'
 import { addChecks, standing, type CheckInput, type Git, type Standing } from './review-check'
 import { matchHeld, sameBrief, startHeldHint, type HeldAgent } from '../shared/held-spawn'
@@ -5063,7 +5068,13 @@ export function changeGroups(
   const r = applyGroupAction(groupsOf(workspaceId), clean, by, () => randomUUID().slice(0, 8))
   if (!r.ok) return r
   const out = pruneGroups(r.groups, known)
+  const groupIn = (gs: AgentGroup[], id: string): string | undefined =>
+    gs.find((g) => g.members.includes(id))?.id
+  const named = 'members' in clean ? (clean.members ?? []) : []
+  const before = groupsOf(workspaceId)
   saveGroups(workspaceId, out)
+  for (const id of known)
+    if (named.includes(id) || groupIn(before, id) !== groupIn(out, id)) countSet(getDb(), id, 'group')
   broadcastToWindows('conductor:changed', { workspaceId })
   return { ...r, groups: out, group: r.group && out.find((g) => g.id === r.group!.id) }
 }
@@ -6273,7 +6284,15 @@ function registerCheckReview(server: McpServer, chatId: string): void {
   )
 }
 
-export function registerConductorTools(server: McpServer, ctx: { chatId: string | null }): void {
+export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | null }): void {
+  // Every handler by name: conductor_update_session goes through them, so a guard is written once.
+  const ops = new Map<string, Op>()
+  const server = {
+    registerTool: ((name: string, def: never, run: never) => {
+      ops.set(name, run)
+      return mcp.registerTool(name, def, run)
+    }) as McpServer['registerTool']
+  } as McpServer
   if (!ctx.chatId) return
   const info = conductorOfMain(getDb(), ctx.chatId)
   if (!info) return
@@ -7922,7 +7941,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         all_limited: z.boolean().optional()
       }
     },
-    async ({ ticket, key, chatId, account, all_limited }) => {
+    async ({ ticket, key, chatId, account, all_limited }, from) => {
       const { moveChatToAccount, moveLimitedChats } = await import('./account-move')
       if (all_limited) {
         const ids = listSessions(getDb(), ws).map((r) => r.chatId)
@@ -7935,7 +7954,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       }
       const s = find({ ticket, key, chatId })
       if (!s) return notFound()
-      const r = await moveChatToAccount(s.chatId, account, { busy: isGenerating(s.chatId) })
+      const r = await moveChatToAccount(s.chatId, account, { busy: isGenerating(s.chatId), atWrite: gateOf(from) })
       refresh()
       if (!r.ok) return said(r.error ?? 'Could not move it.', true)
       const label = (nameOf(s) || s.title)
@@ -7968,7 +7987,8 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         scope: z.enum(['agents', 'app_default']).optional()
       }
     },
-    async ({ ticket, key, chatId, model, agents, all, scope }) => {
+    async ({ ticket, key, chatId, model, agents, all, scope }, from) => {
+      const atWrite = gateOf(from)
       const { setAgentModel, resolveDefaultModel, modelSetLine } = await import('./model-set')
       const modelsFor = async (p: 'claude' | 'codex' | 'antigravity') => {
         if (p === 'claude') {
@@ -8018,7 +8038,8 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         providerOf: (id: string) => getChatProvider(id),
         modelsFor,
         getChatModel,
-        setChatModel,
+        // The list of models may have taken a while: looked at again when it is written.
+        setChatModel: (id: string, m: string | null) => atWrite(() => setChatModel(id, m)),
         busy: (id: string) => isGenerating(id),
         apply: applyModelChange
       }
@@ -8195,13 +8216,32 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       const person_confirmed =
         !!confirmedClaim &&
         !!mainChat &&
-        confirmedDoneByPerson(personMessages(mainChat), person_quote, Date.now())
+        confirmedDoneByPerson(personMessages(mainChat), person_quote, Date.now()) &&
+        // "mark #276 done" says nothing about this one.
+        !saidOfAnother(personMessages(mainChat), person_quote, Date.now(), {
+          ticket: s.ticket,
+          key: keyOf(s.chatId, s.title),
+          title: s.title
+        }) &&
+        // Nor "mark #275 done. Actually leave it."
+        !tookBack(personMessages(mainChat), person_quote, Date.now())
       if (state === 'done' && confirmedClaim && !person_confirmed)
         return said(
-          `Not marked done: person_confirmed needs person_quote, the person's own words (last 30 min, verbatim) saying it is finished. A question or "when it is done" is not that. Its card stays as it is.`,
+          `Not marked done: person_confirmed needs person_quote, the person's own words (last 30 min, verbatim) saying this agent is finished. A question, "when it is done" or words about another agent are not that. Its card stays as it is.`,
           true,
           s.chatId
         )
+      // A review's outcome is saved as its state: a mark would write over it, or make one up.
+      if (reviewedLabel(s.saved?.why) && state === 'done' && s.saved?.state === 'done')
+        return said(`${nameOf(s) || s.title} is Done already, with its verdict on its card.`, false, s.chatId)
+      if (reviewedLabel(s.saved?.why))
+        return said(
+          `Not marked: ${nameOf(s) || s.title} is a review, and its verdict stays as it was given. Record what a check of its findings showed with conductor_check_review, or ask for a new review.`,
+          true,
+          s.chatId
+        )
+      if (reviewedLabel(why) || reviewedLabel(note))
+        return said("Not marked: that is how a review's own outcome reads. Say it in other words.", true, s.chatId)
       // Done is strict (rules v6): the agent's own report must say so, unless the person did.
       if (state === 'done' && !person_confirmed) {
         const v = honestVerdictOf(s.chatId, s.saved)
@@ -8223,6 +8263,58 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       return said(`Marked ${(nameOf(s) || '')} "${s.title}" ${state}.`, false, s.chatId)
     }
   )
+
+  registerSessionFields(server, {
+    db: getDb,
+    op: (name) => ops.get(name)!,
+    find,
+    target: (chatId) => {
+      const row = findSession(getDb(), ws, { chatId })
+      const card = row && sessionsOf(now(), true).find((x) => x.chatId === chatId)
+      return row && card ? { row, card } : null
+    },
+    active: workingNow,
+    personSaid: () => personMessages(ctx.chatId!),
+    nameOf: ({ row }) => `${nameOf(row) || ''} "${row.title}"`.trim(),
+    groups: () => groupsOf(ws),
+    lastEvent: (chatId) => Math.max(0, ...tailChatEvents(chatId, 1).map((e) => e.ts)),
+    model: (chatId) => getChatModel(chatId),
+    accountSets: (chatId) => accountSets(chatId),
+    account: (chatId) => {
+      const p = getChatProvider(chatId)
+      if (listAccounts(p).length < 2) return null
+      const a = accountForChat(p, chatId)
+      return { id: a.id, name: a.name, picked: pickedByHand(chatId) }
+    },
+    moveAccountBack: async (chatId, id, picked, gate) => {
+      const { moveChatToAccount } = await import('./account-move')
+      const r = await moveChatToAccount(chatId, id, { resend: false, auto: !picked, busy: isGenerating(chatId), atWrite: gate })
+      refresh()
+      return { ok: r.ok, text: r.error ?? '' }
+    },
+    kv: { get: (k) => kvGet(k), set: (k, v) => kvSet(k, v), del: (k) => kvDel(k) },
+    setTitle: (chatId, title) => setChatTitle(chatId, title),
+    pin: {
+      read: (chatId) => ({ on: !!getChat(chatId)?.pinned, at: getChat(chatId)?.pinnedAt ?? null }),
+      write: (chatId, on, at) => {
+        setChatPinned(chatId, on)
+        if (on && at) getDb().prepare('UPDATE chats SET pinnedAt = ? WHERE id = ?').run(at, chatId)
+      }
+    },
+    favorite: {
+      read: (chatId) => !!getChat(chatId)?.favorite,
+      write: async (chatId, on, gate) => {
+        const { toggleFavorite } = await import('./favorites-schedule')
+        gate(() => toggleFavorite(chatId, on))
+      },
+      whole: (chatId) => favoriteRow(getDb(), chatId),
+      restore: async (chatId, was, gate) => {
+        const { putFavoriteBack } = await import('./favorites-schedule')
+        gate(() => putFavoriteBack(chatId, was))
+      }
+    },
+    refresh
+  })
 }
 
 /** What goes in front of a Main chat's agent: its job and the sessions now. */
@@ -9193,6 +9285,7 @@ export function registerConductorIpc(): void {
   // Conductor keeps this session going (on) or leaves it alone (off).
   ipcMain.handle('conductor:set-keepgoing', (_e, ws: string, chatId: string, on: unknown) => {
     const ok = setKeepOff(getDb(), String(chatId), on === false)
+    if (ok) kvSet(KEEP_BY_HAND + String(chatId), String(Date.now()))
     if (ok) changed(String(ws))
     return ok
   })

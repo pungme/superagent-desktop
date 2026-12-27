@@ -173,6 +173,11 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.login-project-chip small {
+  margin-left: 6px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
 .login-project-search {
   width: 100%;
   box-sizing: border-box;
