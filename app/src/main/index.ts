@@ -150,7 +150,7 @@ import {
   listSessions as listAgentSessions
 } from './agent'
 import { noteUserMessage } from './browser-ask'
-import { registerLoops, restoreLoopsAfterUpdate, saveLoopsForUpdate } from './loops'
+import { loopFor, registerLoops, restoreLoopsAfterUpdate, saveLoopsForUpdate } from './loops'
 import { allowQuit, flushAllTranscripts } from './transcripts'
 import { startGitReads } from './git-read'
 import { startStoreReads } from './store-reader'
@@ -177,6 +177,7 @@ import {
   agentWaitsOnLoad,
   setLiveAgentProbe,
   setLiveModelProbe,
+  setLoopProbe,
   setStoppedProbe,
   setTypingProbe,
   watchConductor,
@@ -185,6 +186,8 @@ import {
   restartRowFacts,
   isConductorWorker,
   sweepKeepUntilDone,
+  untilDoneOf,
+  untilDoneStopped,
   resumeAfterRestart,
   autoAllowState,
   setAutoAllow,
@@ -296,7 +299,7 @@ import {
   installStreamTestHook
 } from './computer-use'
 import { setComputerUseProbe } from './prompts'
-import { askFromDot, stopFromDot, stoppedRecently } from './companion/rpc'
+import { askFromDot, stopFromDot, stoppedAtOf, stoppedRecently } from './companion/rpc'
 import {
   backgroundOfChat,
   runningOfChat,
@@ -747,7 +750,19 @@ app.whenReady().then(async () => {
   setGeneratingProbe(
     !app.isPackaged && process.env.COVE_E2E_FAKE_WORKING === '1' ? () => true : chatIsGenerating
   )
-  setStoppedProbe((id) => stoppedRecently(id))
+  setStoppedProbe((id) => stoppedRecently(id), stoppedAtOf)
+  // A cut that takes over goes on with a new message; any other is a Stop.
+  agentBus.on('interrupted', (p: { chatId?: string; takingOver?: boolean }) => {
+    if (p.chatId && !p.takingOver) untilDoneStopped(p.chatId)
+  })
+  // Stop with no agent running, and Stop while a "stop, and do this instead" was still ending.
+  agentBus.on('stopped-idle', (p: { chatId: string; heard?: { on: boolean } }) => {
+    if (untilDoneOf(p.chatId).on) {
+      untilDoneStopped(p.chatId)
+      if (p.heard) p.heard.on = true
+    }
+  })
+  setLoopProbe((id) => loopFor(id)?.paused === false)
   // No background git fetch on battery (session-git.ts).
   setBatteryProbe(() => powerMonitor.isOnBatteryPower())
   {

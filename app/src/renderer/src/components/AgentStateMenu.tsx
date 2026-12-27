@@ -250,8 +250,8 @@ export function AgentStateMenu({
                   <span className="asm-check" aria-hidden="true">
                     {s.keepUntilDone ? '✓' : ''}
                   </span>
-                  <span className="asm-word">Keep going until done</span>
-                  <span className="asm-hint">Until DONE</span>
+                  <span className="asm-word">Until done</span>
+                  <span className="asm-hint">Sent on until DONE</span>
                 </button>
               </>
             )}

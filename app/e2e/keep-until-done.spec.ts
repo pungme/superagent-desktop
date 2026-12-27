@@ -47,7 +47,8 @@ process.stdin.on('data', (c) => {
     out({ type: 'assistant', message: { id: 'u' + Math.random(), role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'tool_use', id: 'tu' + n + Math.random(), name: 'Read', input: { file_path: '/tmp/x' + n } }] } })
     // A long job that stops after every step: six stops in a row (the old keeper stops at six, the
     // stall watcher at three), then it is honestly done.
-    if (text.includes('ASKME')) say('Two ways to go.\\n\\n\`\`\`ask\\n{"question":"Which way?","options":[{"label":"A"},{"label":"B"}]}\\n\`\`\`')
+    if (text.includes('QUIETJOB')) say('I looked at the header file.')
+    else if (text.includes('ASKME')) say('Two ways to go.\\n\\n\`\`\`ask\\n{"question":"Which way?","options":[{"label":"A"},{"label":"B"}]}\\n\`\`\`')
     else if (n < 8) say('Step ' + n + ' is in. Next I will do step ' + (n + 1) + '.')
     else say('Every step is in and checked.\\n\\nDONE')
     out({ type: 'result', subtype: 'success', is_error: false, result: 'done' })
@@ -163,7 +164,7 @@ test('keep going until done: an agent that stops seven times is sent on until DO
     await expect(page.getByTestId('conductor-main-here')).toBeVisible({ timeout: 10_000 })
     const card = page.locator('[data-testid="conductor-session"]', { hasText: 'Long migration' })
     await card.hover()
-    await expect(card.getByTestId('conductor-keeps-going')).toContainText('keeps going · 7')
+    await expect(card.getByTestId('conductor-keeps-going')).toContainText('until done · 7')
     // Its ⋯ menu holds the switch (the hover toolbar's state button).
     await card.hover()
     await card.locator('.cr-actions').waitFor({ state: 'visible' })
@@ -198,6 +199,21 @@ test('keep going until done: an agent that stops seven times is sent on until DO
     // The person's words: "keep it going" on 102 through the tool, and the switch off again.
     expect(await tool('conductor_keep_going_until_done', { ticket: 102, on: false })).toContain('no longer')
     await expect.poll(async () => (await sessions()).find((s) => s.ticket === 102)?.keepUntilDone ?? false).toBe(false)
+
+    // Main itself (Settings under its box). Nothing its agents left open: it is not pushed.
+    const mainSends = (): string[] =>
+      readFileSync(log, 'utf8').split('\n---\n').filter((m) => m.includes('Until done is on in this chat'))
+    const untilDone = (): Promise<{ on: boolean; note: string }> =>
+      page.evaluate((id) => window.cove.untilDoneGet(id), mainId)
+    expect(await untilDone()).toMatchObject({ on: false })
+    await page.evaluate((id) => window.cove.untilDoneSet(id, true), mainId)
+    await expect.poll(async () => (await untilDone()).note, { timeout: 20_000 }).toMatch(/^Nothing is left/)
+    expect(mainSends()).toHaveLength(0)
+    // An agent that stopped without finishing: Main is sent on, told it holds no new go.
+    await tool('conductor_spawn_session', { task: 'QUIETJOB look at the header.', title: 'Look at the header' })
+    await expect.poll(() => mainSends().length, { timeout: 40_000 }).toBeGreaterThan(0)
+    expect(mainSends()[0]).toContain('1 agent has stopped with work left')
+    expect(mainSends()[0]).toContain('This message is not a go')
   } finally {
     await app.close()
     for (const d of [data, proj, fake, home]) rmSync(d, { recursive: true, force: true })

@@ -218,14 +218,14 @@ export function SessionInspector({
                   onClick={() =>
                     void window.cove.conductorSetKeepUntilDone(workspaceId, session.chatId, !session.keepUntilDone)
                   }
-                  data-keytip={session.keepUntilDone ? 'Keeping it going until done' : 'Keep going until done'}
+                  data-keytip={session.keepUntilDone ? 'Until done is on' : 'Until done'}
                   data-keytip-keys="⌥⌘K"
                   data-keytip-hint={
                     session.keepUntilDone
                       ? 'It is sent on whenever it stops without DONE. Press to switch off'
-                      : 'Send it on whenever it stops without DONE. It never answers a question for you'
+                      : 'Send it on whenever it stops without DONE. It approves nothing, but can miss that a step is yours'
                   }
-                  aria-label="Keep going until done"
+                  aria-label="Until done"
                   aria-keyshortcuts="Alt+Meta+K"
                   aria-pressed={!!session.keepUntilDone}
                   data-testid="conductor-inspector-keep"
@@ -247,9 +247,9 @@ export function SessionInspector({
                   <span className="oa-keep-word">
                     {session.keepUntilDone
                       ? session.keepRunCount
-                        ? `Keeping going · ${session.keepRunCount}`
-                        : 'Keeping going'
-                      : 'Keep going'}
+                        ? `Until done · ${session.keepRunCount}`
+                        : 'Until done'
+                      : 'Until done'}
                   </span>
                 </button>
                 <button
