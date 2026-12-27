@@ -1,6 +1,7 @@
 import { onPaneInput, playingInput, type InputKind } from './keyboard-owner'
 import { sealedPanes } from './sign-in-seal'
 import { basePaneOf, HELD_MESSAGE, holdHooks, isHeld } from './login-hold'
+import { agentWorksOn } from './agent-page'
 import { detachPending, detachWhenCaptured, trackCapture } from './capture-guard'
 import {
   HANDS_OFF_MESSAGE,
@@ -252,7 +253,7 @@ export async function peek(
   return out
 }
 
-async function snap(
+export async function snap(
   page: { sendCommand<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T> },
   width: number
 ): Promise<Buffer | undefined> {
@@ -653,6 +654,7 @@ async function driverInner(paneId: string, opts: Quiet = {}): Promise<PageDriver
   }
   if (!opts.quiet) signalActivity(paneId)
   const page = await externalPage(paneId, external)
+  if (!opts.quiet && !opts.internal) agentWorksOn(paneId, page)
   if (!listening.has(page)) {
     listening.add(page)
     page.session.on((method, params) => {
