@@ -3,7 +3,7 @@ import { execFileSync } from 'child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { workMark } from './work-mark'
+import { workMark, WorkUnread } from './work-mark'
 
 const dir = mkdtempSync(join(tmpdir(), 'sa-mark-'))
 afterAll(() => rmSync(dir, { recursive: true }))
@@ -24,4 +24,13 @@ it('changes with a commit, an edit and a new file, in a folder of repositories t
     marks.push(...now)
   }
   expect(await workMark(join(dir, 'none'))).toBe('none')
+})
+
+it('git that fails is never "unchanged"; a branch without a commit is no failure', async () => {
+  const repo = join(dir, 'broken')
+  mkdirSync(repo)
+  execFileSync('git', ['init', '-q'], { cwd: repo })
+  expect(await workMark(repo)).toMatch(/^[0-9a-f]{64}$/)
+  writeFileSync(join(repo, '.git', 'HEAD'), 'nonsense')
+  await expect(workMark(repo)).rejects.toBeInstanceOf(WorkUnread)
 })

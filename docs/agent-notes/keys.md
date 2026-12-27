@@ -73,10 +73,11 @@ An agent wrote `~/.curlrc` / `~/.kube/kuberc`, and a command the person had allo
   (Antigravity, Windows, an older script) the injection check keeps its 2 minutes, phone or not; a permission has 580 s.
 - **A hook that lost the app says no** (review, 2026-12-27): once the question went out, a quit, a crash, a hang or an HTTP error
   prints a deny, in `cove-hook.sh`, the PowerShell one and Antigravity's `curl`. Only "could not connect" (curl 7: the app is not
-  running, nothing was asked) lets the tool go on; Antigravity's asking modes refuse then too. The PowerShell script has not been
-  run on a Windows machine.
+  running, nothing was asked) lets the tool go on; Antigravity's asking modes refuse then too. The words tell the agent
+  not to run it again: with the app gone a second try would run unasked. The PowerShell script ran in PowerShell 7 on a Mac, not
+  yet on Windows (`windows-paths.test.ts` does it there).
 - **A yes is for the files as they were** (`main/asked-files.ts`): the mark holds what the command's named files and folders contain
-  (scripts, `-f x.yaml`, `@body.json`, a project's package.json / Makefile …) and what an email's attachments contain. Changed while
+  (scripts, `-f x.yaml`, `@body.json`, a project's package.json / Makefile / Dockerfile …; not the whole project for a `.`) and what an email's attachments contain. Changed while
   the card was up, or before a late yes is used: asked anew. Not followed: what a script loads in its turn (the card says so).
 - **Stop takes the questions along** (`dropSecureAsks` on `interrupted` / `stopped-idle`): the open one, an unused yes, "Show again".
 - **Nothing hidden on a card**: `visible()` (keys, logins) and `cardText()` (every other card, in `requestApprovalOutcome`) spell out

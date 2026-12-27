@@ -242,6 +242,21 @@ test('close, delete and the clean-up questions, from a phone', async () => {
     expect(existsSync(join(holds, 'holds-work-1.txt'))).toBe(true)
     expect(git(proj, 'branch', '--list', 'holds-work')).toContain('holds-work')
 
+    // It landed on main while the question was up, its own branch untouched: no answer deletes it.
+    const landed = (await call('macAsk.open', { kind: 'delete', workspaceId: ws, chatId: ids[0] }))
+      .result!.ask!
+    git(proj, 'merge', '-q', '--no-edit', 'holds-work')
+    const told = (await answer(landed, 'keep')).result!
+    expect(told.text).toContain('nothing was done. Nothing in it would be lost now')
+    expect(told.ask).toBeUndefined()
+    // Longer than the Undo window: a delete that had started would be over.
+    await page.waitForTimeout(9_000)
+    expect(await status(ids[0])).toBeTruthy()
+    expect(existsSync(join(holds, 'holds-work-1.txt'))).toBe(true)
+    writeFileSync(join(holds, 'next.txt'), 'next')
+    git(holds, 'add', '.')
+    git(holds, 'commit', '-qm', 'next')
+
     // Nothing held: closed at once. Work held: asked, and asked again when it changed meanwhile.
     expect((await call('macAsk.open', { kind: 'close', workspaceId: ws, chatId: ids[1] })).ok).toBe(
       true
@@ -264,6 +279,16 @@ test('close, delete and the clean-up questions, from a phone', async () => {
     expect((await answer(again.ask!, 'close')).result!.text).toContain('Closed.')
     await expect.poll(() => status(ids[0])).toBe('closed')
     expect(existsSync(join(holds, 'more.txt'))).toBe(true)
+
+    // "Clean up now" is a yes to the agents it named: one that fell due meanwhile stays.
+    await page.evaluate(() => window.cove.conductorCleanupSetDays(30))
+    const due = await up('old-agents')
+    expect(due.items?.map((i) => i.title)).toEqual(['WD-3 Closed long ago'])
+    sql(`UPDATE chats SET conductorClosedAt=${Date.now() - 40 * 86_400_000} WHERE id='${ids[1]}'`)
+    expect((await answer(due, 'now')).ok).toBe(true)
+    await expect.poll(() => status(ids[2])).toBeUndefined()
+    expect(existsSync(olds)).toBe(false)
+    expect(await status(ids[1])).toBe('closed')
     phone.ws.close()
   } finally {
     await app.close().catch(() => undefined)

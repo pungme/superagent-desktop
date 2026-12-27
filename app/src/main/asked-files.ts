@@ -16,7 +16,7 @@ const ENTRIES_MAX = 20_000
 const SKIP = new Set(['node_modules', '.git'])
 
 /** Where a project tool finds what to run without being told. */
-const MANIFESTS = ['package.json', 'Makefile', 'makefile', 'GNUmakefile', 'justfile', 'Justfile', 'Taskfile.yml', 'Rakefile', 'pyproject.toml', 'docker-compose.yml', 'compose.yaml']
+const MANIFESTS = ['package.json', 'Makefile', 'makefile', 'GNUmakefile', 'justfile', 'Justfile', 'Taskfile.yml', 'Rakefile', 'Dockerfile', 'Containerfile', 'pyproject.toml', 'docker-compose.yml', 'docker-compose.yaml', 'compose.yml', 'compose.yaml']
 
 /** A file or folder's mark; 'none' when there is nothing. Throws when there is too much to look at. */
 export function fileMark(path: string): string {
@@ -73,10 +73,12 @@ const isDir = (p: string): boolean => {
 /** The paths a command's arguments could name: whole, after `=`, `@`, `:` or `,`, or behind a short flag (`-fdeploy.yaml`). */
 export function namedPaths(argv: string[], cwd: string | null): string[] {
   const out = new Set<string>()
+  const here = cwd && resolve(cwd)
   const put = (s: string): void => {
     if (!s || s.length > 4096 || s.includes('\0') || s.startsWith('/dev/')) return
-    if (isAbsolute(s)) out.add(resolve(s))
-    else if (cwd) out.add(resolve(cwd, s))
+    if (!isAbsolute(s) && !cwd) return
+    const p = resolve(cwd ?? '/', s)
+    if (p !== here) out.add(p)
   }
   for (const a of argv.slice(1)) {
     put(a)
@@ -84,7 +86,8 @@ export function namedPaths(argv: string[], cwd: string | null): string[] {
     for (const part of a.split(/[=@<:,]/)) put(part)
     if (/^-[A-Za-z]./.test(a)) put(a.slice(2).replace(/^@/, ''))
   }
-  // The folder itself is not a file the command names: a build tool's "." is its project (the card says so).
+  // Not the folder itself (`put`): a build tool's "." is the whole project, too much to read for one
+  // question. What such a tool runs by default is still in it.
   if (cwd) for (const m of MANIFESTS) out.add(join(cwd, m))
   return [...out]
 }

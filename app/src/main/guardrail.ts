@@ -161,20 +161,22 @@ function previewOf(toolName: string, input: unknown): string {
   // The hooks and the permission prompt look at the page first (`uploadCard`) and say more.
   if (toolName === UPLOAD_TOOL) return uploadPreview(o)
   if (toolName === 'mcp__cove-browser__mail_draft')
-    return `Save unsent draft${o.from ? ` from ${s(o.from)}` : ''} to ${Array.isArray(o.to) ? o.to.join(', ') : '(recipients)'}: ${s(o.subject)}`.slice(
-      0,
-      400
+    return cut(
+      `Save unsent draft${o.from ? ` from ${s(o.from)}` : ''} to ${Array.isArray(o.to) ? o.to.join(', ') : '(recipients)'}: ${s(o.subject)}`,
+      2000
     )
   if (toolName === 'mcp__cove-browser__mail_draft_many') {
     const list = Array.isArray(o.drafts) ? (o.drafts as Record<string, unknown>[]) : []
-    return `Save ${list.length} unsent drafts:\n${list
-      .slice(0, 8)
-      .map((d) => `${Array.isArray(d.to) ? d.to.join(', ') : '(no recipient)'}: ${s(d.subject)}`)
-      .join('\n')}`.slice(0, 600)
+    const lines = list.map((d) => 
+        `${Array.isArray(d.to) ? d.to.join(', ') : '(no recipient)'}: ${s(d.subject)}`
+    )
+    return cut(`Save ${list.length} unsent drafts:\n${lines.join('\n')}`, 4000)
   }
   // Ask mode can prompt for any tool; show the most telling argument.
   const pick =
     o.command ?? o.url ?? o.query ?? o.pattern ?? o.prompt ?? o.description ?? o.file_path
-  if (typeof pick === 'string' && pick.trim()) return `${toolName}: ${pick.slice(0, 300)}`
+  // A command (Monitor runs one too) is shown whole, like Bash's.
+  if (typeof pick === 'string' && pick.trim())
+    return `${toolName}: ${cut(pick, pick === o.command ? 20_000 : 2000)}`
   return toolName
 }

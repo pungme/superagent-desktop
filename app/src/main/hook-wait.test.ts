@@ -144,7 +144,12 @@ describe.skipIf(process.platform === 'win32')('the installed hook script', () =>
   })
   // Review 2026-12-27: the hook ended quietly here, and quietly reads as "allowed".
   const refusedPre = (out: string): void =>
-    expect(JSON.parse(out).hookSpecificOutput).toMatchObject({ hookEventName: 'PreToolUse', permissionDecision: 'deny' })
+    expect(JSON.parse(out).hookSpecificOutput).toEqual({
+      hookEventName: 'PreToolUse',
+      permissionDecision: 'deny',
+      // Not "try again": with the app gone a second try would run, unasked (re-review, 2026-12-27).
+      permissionDecisionReason: expect.stringMatching(/^(?!.*[Tt]ry again).*Do not run it again: tell the person/)
+    })
   it('the app quits or breaks while the card waits: a no, for both questions', async () => {
     for (const how of ['quit', 'error'] as const) {
       first = how
@@ -173,6 +178,11 @@ describe.skipIf(process.platform === 'win32')('the installed hook script', () =>
 describe('the Windows script', () => {
   // No PowerShell here to run it: only that the rule is in it.
   const ps = hookScriptFor('win32').body
+  it('tells the agent not to run it again, in the sh script’s words', () => {
+    const words = /Superagent stopped before[^'"]*/
+    expect(words.exec(ps)![0]).toBe(words.exec(hookScriptFor('darwin').body)![0])
+    expect(ps).not.toMatch(/try again/i)
+  })
   it('refuses on anything but "not running" once the question went out', () => {
     expect(ps.indexOf('$sent = $true')).toBeLessThan(ps.indexOf('SendAsync'))
     expect(ps).toContain('ConnectionRefused')

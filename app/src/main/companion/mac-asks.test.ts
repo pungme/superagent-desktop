@@ -9,7 +9,8 @@ import {
 import { MacAsks, OWN_MS } from './mac-asks'
 import type { WireMacAsk } from '../../shared/mac-asks'
 import type { CleanupCard } from '../../shared/cleanup-agent'
-import type { OneChoice, OneResult } from '../conductor-bulk-flow'
+import type { OneChoice, OneLook, OneResult } from '../conductor-bulk-flow'
+import { WorkUnread } from '../work-mark'
 import { closeAnywayConfirm } from '../../shared/close-guard'
 
 const A = 'iphone-1'
@@ -18,11 +19,12 @@ let did: unknown[] = []
 let held: { mark: string; reason: string } | null
 let mark: string
 let one: (choice?: OneChoice) => OneResult
+let look: OneLook
 let card: CleanupCard | null
 let old: ReturnType<MacAskDeps['oldAgents']>
 let told: WireMacAsk[][] = []
 
-const choose: OneResult = {
+const choose: Extract<OneResult, { kind: 'choose' }> = {
   kind: 'choose',
   title: 'WD-299 Backend latency fix',
   ticket: 299,
@@ -35,6 +37,7 @@ beforeEach(() => {
   held = { mark: 'm1', reason: 'site 2' }
   mark = 'work-1'
   one = (c) => (c ? { kind: 'started' } : choose)
+  look = choose
   card = null
   old = null
   linkMacAsks(
@@ -48,7 +51,14 @@ beforeEach(() => {
         did.push(['delete', choice ?? null])
         return one(choice)
       },
-      workMark: async () => mark,
+      lookOne: async () => {
+        did.push(['look'])
+        return look
+      },
+      workMark: async () => {
+        if (mark === 'unreadable') throw new WorkUnread('git timed out')
+        return mark
+      },
       cleanupCard: () => card,
       answerCleanup: async (a) => {
         did.push(a)
@@ -57,8 +67,8 @@ beforeEach(() => {
         return { text: 'You said yes: freed 6.0 GB of disk.' }
       },
       oldAgents: () => old,
-      answerOldAgents: async (c) => {
-        did.push(['old', c])
+      answerOldAgents: async (c, shown) => {
+        did.push(['old', c, ...(shown ? [shown.length] : [])])
         old = null
       },
       setDays: async (d) => void did.push(['days', d])
@@ -131,8 +141,59 @@ it('work that changed since: nothing is done, the question comes back as it read
   mark = 'work-2'
   did = []
   const again = (await answer(del.id, 'discard')).result!
-  expect(did).toEqual([['delete', null]]) // looked again, chose nothing
+  expect(did).toEqual([['look']])
   expect(again.ask!.id).not.toBe(del.id)
+})
+
+// Re-review 2026-12-27, M1: "nothing was done", while looking again had started the delete.
+it('delete: work that landed meanwhile deletes nothing, and the phone is told what is true', async () => {
+  for (const [now, says] of [
+    [{ kind: 'clear' }, /nothing was done\. Nothing in it would be lost now: delete it again/],
+    [{ kind: 'holds' }, /nothing was done\. It holds something to look at first/],
+    [{ kind: 'running' }, /stop it first/],
+    [{ kind: 'gone' }, /gone already/]
+  ] as [OneLook, RegExp][])
+    for (const button of ['merge', 'keep', 'discard']) {
+      mark = 'work-1'
+      one = (c) => (c ? { kind: 'started' } : choose)
+      const { ask } = (await open('delete')).result!
+      mark = 'work-2'
+      look = now
+      one = () => ({ kind: 'started' }) // what the real one does now, choice or not
+      did = []
+      const r = (await answer(ask!.id, button)).result!
+      expect(did).toEqual([['look']])
+      expect(r.text).toMatch(says)
+      expect(r.ask).toBeUndefined()
+    }
+})
+
+it('delete: landed on main without a new commit of its own is a change too', async () => {
+  const { ask } = (await open('delete')).result!
+  look = { kind: 'clear' }
+  one = () => ({ kind: 'started' })
+  did = []
+  expect((await answer(ask!.id, 'keep')).result!.text).toMatch(/nothing was done/)
+  expect(did).toEqual([['look'], ['look']])
+  look = { ...choose, unmerged: 4 }
+  one = (c) => (c ? { kind: 'started' } : choose)
+  const b = (await open('delete')).result!.ask!
+  expect((await answer(b.id, 'discard')).result!.ask!.text).toContain('4 commits')
+})
+
+it('work git cannot read counts as changed: nothing is closed or deleted', async () => {
+  const del = (await open('delete')).result!.ask!
+  mark = 'unreadable'
+  did = []
+  expect((await answer(del.id, 'discard')).result!.text).toMatch(
+    /could not read .* nothing was done/
+  )
+  expect(did).toEqual([])
+  // Asked while it cannot be read: no question that could be answered blind.
+  const r = (await open('delete')).result!
+  expect(r.text).toMatch(/could not read/)
+  expect(r.ask).toBeUndefined()
+  expect(did).toEqual([['delete', null]])
 })
 
 it('delete: the Mac’s three choices, and a merge that fails leaves the other two', async () => {
@@ -155,7 +216,7 @@ it('delete: the Mac’s three choices, and a merge that fails leaves the other t
   one = () => ({ kind: 'started' })
   did = []
   expect((await answer(r.ask!.id, 'discard')).result).toEqual({})
-  expect(did).toEqual([['delete', 'discard']])
+  expect(did).toEqual([['look'], ['delete', 'discard']])
   one = () => ({ kind: 'running' })
   expect((await open('delete')).result!.text).toMatch(/stop it first/)
 })
@@ -245,7 +306,7 @@ it('the other two clean-up cards, and the first question about old agents', asyn
     error: { code: 'bad-params' }
   })
   await answer(next.id, 'now')
-  expect(did.at(-1)).toEqual(['old', 'now'])
+  expect(did.at(-1)).toEqual(['old', 'now', 45]) // all it was about, the five not listed too
   expect(openMacAsks()).toEqual([])
 })
 

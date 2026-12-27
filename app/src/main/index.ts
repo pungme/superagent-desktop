@@ -26,6 +26,7 @@ import {
   bulkForPhone,
   answerFirstRun,
   deleteOneAgent,
+  lookOneAgent,
   oldAgentsAsk,
   setCleanupDays,
   setBulkPhones,
@@ -739,6 +740,7 @@ app.whenReady().then(async () => {
     {
       ...closeForPhone,
       deleteOne: deleteOneAgent,
+      lookOne: lookOneAgent,
       workMark: (chatId) => workMark(getChat(chatId)?.cwd),
       cleanupCard: () => cleanupView().card,
       answerCleanup,

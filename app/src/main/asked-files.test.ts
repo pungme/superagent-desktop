@@ -7,7 +7,7 @@ const h = vi.hoisted(() => ({ opened: 0, answer: 'once' as string, onOpen: (): v
 vi.mock('./store', () => ({ getChatIdBySession: () => undefined }))
 vi.mock('./util', () => ({ broadcastToWindows: () => {} }))
 
-import { attachmentMarks, changedSince, fileMark, filesNamed } from './asked-files'
+import { attachmentMarks, changedSince, fileMark, filesNamed, namedPaths } from './asked-files'
 import { commandHash } from './key-run'
 import { askAgain, askSecure, dropSecureAsks, type Question } from './secure-ask'
 import { cardText, toolPreview } from './guardrail'
@@ -107,4 +107,25 @@ it('nothing on a card is hidden or turned round', () => {
   const mail = 'mcp__cove-browser__mail_send'
   expect(cardText(mail, 'Hi ❤️ 👩‍💻\r\nBye')).toBe('Hi ❤️ 👩‍💻\nBye')
   expect(cardText(mail, 'pay\u202e 01')).toContain('\\u202e')
+})
+
+// Re-review 2026-12-27: "docker build ." read the whole project, and refused one with over 20,000 files.
+it('"." is not every file of the project, what the tool runs by default still counts', () => {
+  const d = mkdtempSync(join(dir, 'big-'))
+  for (let i = 0; i < 50; i++) writeFileSync(join(d, 'f' + i), '')
+  const forms = [['docker', 'build', '.'], ['aws', 's3', 'sync', './', 's3://b'], ['x', '--dir=.'], ['x', d]]
+  for (const argv of forms) expect(namedPaths(argv, d), argv.join(' ')).not.toContain(d)
+  const was = filesNamed([{ argv: forms[0] }], d)
+  writeFileSync(join(d, 'f0'), 'other')
+  expect(changedSince(was)).toBeNull()
+  writeFileSync(join(d, 'Dockerfile'), 'FROM a')
+  const before = JSON.stringify([...filesNamed([{ argv: forms[0] }], d)])
+  writeFileSync(join(d, 'Dockerfile'), 'FROM b')
+  expect(JSON.stringify([...filesNamed([{ argv: forms[0] }], d)])).not.toBe(before)
+  // A folder inside it, by name, is read as before.
+  mkdirSync(join(d, 'k8s'))
+  writeFileSync(join(d, 'k8s', 'a.yaml'), '1')
+  const k = filesNamed([{ argv: ['kubectl', 'apply', '-f', './k8s'] }], d)
+  writeFileSync(join(d, 'k8s', 'a.yaml'), '2')
+  expect(changedSince(k)).toBe(join(d, 'k8s'))
 })

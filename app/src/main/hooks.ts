@@ -1158,7 +1158,7 @@ if [ "$1" = "PreToolUse" ] || [ "$1" = "PermissionRequest" ]; then
   # so the guardrail can never wedge the agent. Once the question went out, silence is a no:
   # the app quit, crashed or hung while a person may have been looking at the card.
   refuse() {
-    why="Superagent stopped before this was answered, so it was not run. Try again, or ask the person."
+    why="Superagent stopped before this was answered, so it was not run. Do not run it again: tell the person that Superagent stopped."
     if [ "$1" = "PermissionRequest" ]; then
       printf '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"%s"}}}' "$why"
     else
@@ -1234,7 +1234,7 @@ try {
     if (($e -is [System.Net.Sockets.SocketException]) -and ($e.SocketErrorCode -eq [System.Net.Sockets.SocketError]::ConnectionRefused)) { $closed = $true }
   }
   if ($decision -and $sent -and -not $closed) {
-    $why = 'Superagent stopped before this was answered, so it was not run. Try again, or ask the person.'
+    $why = 'Superagent stopped before this was answered, so it was not run. Do not run it again: tell the person that Superagent stopped.'
     if ($HookEvent -eq 'PermissionRequest') {
       [Console]::Out.Write('{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"' + $why + '"}}}')
     } else {
