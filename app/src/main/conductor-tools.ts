@@ -162,6 +162,7 @@ import {
   chatModelSets,
   getDb,
   getWorkspace,
+  countWords,
   firstUserText,
   lastChatPreview,
   recentChatTexts,
@@ -276,7 +277,7 @@ import { createKeeper } from './conductor-keepgoing'
 import { createStallWatcher, type StallWatcher } from './conductor-stall'
 import { giveUpMessage, revivalNote } from '../shared/conductor-stall'
 import { createPersister, type Persister, type PersistLive } from './keep-until-done'
-import { costAskNotice } from '../shared/keep-until-done'
+import { costAskNotice, saysMoreToDo, UNTIL_DONE_OFF, type UntilDoneState } from '../shared/keep-until-done'
 import { keepRunCost, watchRunCosts } from './keep-run-cost'
 import { restartPending } from './restart-resume'
 import { createFinishReporter, type FinishReporter } from './conductor-finish'
@@ -2057,8 +2058,15 @@ function stateOfRow(r: SessionRow): AgentState {
 
 /** Whether a chat was stopped on purpose a moment ago; handed in by index.ts like the probe above. */
 let stoppedProbe: (chatId: string) => boolean = () => false
-export function setStoppedProbe(fn: (chatId: string) => boolean): void {
+/** A /loop runs in the chat (loops.ts, handed in by index.ts). */
+let loopProbe: (chatId: string) => boolean = () => false
+export function setLoopProbe(fn: (chatId: string) => boolean): void {
+  loopProbe = fn
+}
+let stoppedAtProbe: (chatId: string) => number = () => 0
+export function setStoppedProbe(fn: (chatId: string) => boolean, at?: (chatId: string) => number): void {
   stoppedProbe = fn
+  if (at) stoppedAtProbe = at
 }
 
 type Result = { content: { type: 'text'; text: string }[]; isError?: boolean }
@@ -3013,7 +3021,7 @@ function stallFacts(chatId: string): import('./conductor-stall').LiveFacts | nul
     background: closed ? 0 : backgroundOf(chatId),
     // Its own keep-going look, not the stall's (statusOfRow folds both into "Conductor nudge").
     keeperPending: keeperOnly(chatId),
-    // An agent with "keep going until done" is sent on by that switch alone (keep-until-done.ts).
+    // An agent with "Until done" is sent on by that switch alone (keep-until-done.ts).
     keepOff: r.keepOff || r.keepUntilDone,
     handMarked: !!getHandMark(db, chatId),
     held: spawnQueue.isHeld(chatId) || (watcher?.slot(info.workspaceId).waiting.includes(chatId) ?? false),
@@ -3024,7 +3032,44 @@ function stallFacts(chatId: string): import('./conductor-stall').LiveFacts | nul
 }
 let keeperOnly: (chatId: string) => boolean = () => false
 
-/** The live facts for "keep going until done" (null: the chat has no switch, or is gone). */
+/** Superagent checks this wait itself and tells the agent when it happened (conductor-waits.ts). */
+function waitIsWatched(chatId: string): boolean {
+  const spec = readWait(waitStore, chatId)?.spec
+  return (
+    !!spec &&
+    (spec.kind === 'agent' || spec.kind === 'release' || spec.kind === 'time' || (spec.kind === 'external' && !!spec.ci_run))
+  )
+}
+
+/** A Main's agents: how many work now, and how many stopped with something Main can move on. */
+function mainFacts(db: ReturnType<typeof getDb>, workspaceId: string): { working: number; open: number } {
+  let working = 0
+  let open = 0
+  for (const r of listSessions(db, workspaceId)) {
+    if (activeNow(r.chatId)) working++
+    // Waiting ones are watched, the person's own marks and questions are theirs.
+    else if (!getHandMark(db, r.chatId) && ['idle', 'ready'].includes(statusOfRow(r).state)) open++
+  }
+  return { working, open }
+}
+
+/** How long after an agent's turn end a Main with "Until done" looks where that leaves it. */
+const MAIN_LOOK_MS = process.env.COVE_USER_DATA && process.env.COVE_E2E_KEEP_SCALE ? 3_000 : 60_000
+
+/** Something about a chat's "Until done" changed: its card, and the settings under its message box. */
+function untilDoneChanged(chatId: string): void {
+  const db = getDb()
+  const info = conductorOfWorker(db, chatId)
+  if (info) broadcastToWindows('conductor:changed', { workspaceId: info.workspaceId })
+  broadcastToWindows('until-done:changed', { chatId, state: untilDoneOf(chatId) })
+}
+
+export function untilDoneOf(chatId: string): UntilDoneState {
+  const r = keepRunOf(getDb(), chatId)
+  return r ? { on: r.on, count: r.count, startedAt: r.startedAt, note: r.note } : UNTIL_DONE_OFF
+}
+
+/** The live facts for "Until done" (null: the chat has no switch, or is gone). */
 function persistLive(chatId: string): PersistLive | null {
   try {
     const db = getDb()
@@ -3033,7 +3078,8 @@ function persistLive(chatId: string): PersistLive | null {
     const info = conductorOfWorker(db, chatId)
     const closed = info
       ? (listSessions(db, info.workspaceId, { includeClosed: true }).find((x) => x.chatId === chatId)?.closedAt ?? null) != null
-      : false
+      : getChat(chatId)?.archivedAt != null
+    const main = info ? null : conductorOfMain(db, chatId)
     return {
       on: true,
       closed,
@@ -3046,22 +3092,40 @@ function persistLive(chatId: string): PersistLive | null {
         (info ? (watcher?.slot(info.workspaceId).waiting.includes(chatId) ?? false) : false),
       background: closed ? 0 : backgroundOf(chatId),
       limitScheduled: limitProbe.scheduled(chatId),
-      limitAsk: limitProbe.ask()
+      limitAsk: limitProbe.ask(),
+      waitWatched: !!info && waitIsWatched(chatId),
+      loop: loopProbe(chatId),
+      ...(main ? { main: mainFacts(db, main.workspaceId) } : {})
     }
   } catch {
     return null
   }
 }
 
-/** Switch "keep going until done" on or off for an agent (card menu, header, the Conductor's tools). */
-export function setKeepGoingUntilDone(chatId: string, on: boolean): boolean {
+/**
+ * Switch "Until done" on or off: an agent (card menu, header, the Conductor's tools) or any chat
+ * (Settings under the message box). An agent or Main is looked at right away. A plain chat that is
+ * idle is sent on only when its last words say there is more to do; else its run starts with the
+ * person's next message. `carryOn` false: never now (an opt-in carried over from the old switch).
+ */
+export function setKeepGoingUntilDone(chatId: string, on: boolean, carryOn = true): boolean {
   const db = getDb()
-  const ok = setKeepUntilDone(db, chatId, on)
-  if (!ok) return false
-  if (on) persist?.kick(chatId)
-  const info = conductorOfWorker(db, chatId)
-  if (info) broadcastToWindows('conductor:changed', { workspaceId: info.workspaceId })
+  const now =
+    carryOn &&
+    (!!conductorOfWorker(db, chatId) ||
+      !!conductorOfMain(db, chatId) ||
+      isGenerating(chatId) ||
+      saysMoreToDo(afterLastReply(tailChatEvents(chatId, 120)).reply ?? ''))
+  if (!setKeepUntilDone(db, chatId, on, on && now ? Date.now() : null)) return false
+  if (on && now) persist?.kick(chatId)
+  else persist?.switched(chatId)
+  untilDoneChanged(chatId)
   return true
+}
+
+/** The person pressed Stop in this chat: "Until done" goes off there. */
+export function untilDoneStopped(chatId: string): void {
+  persist?.personStopped(chatId)
 }
 
 /** After a start: agents with the switch on that are idle carry on by themselves. */
@@ -3345,10 +3409,10 @@ export function watchConductor(
   /** The agent_status call of each worker's running turn (its last one wins). */
   const turnStatus = new Map<string, AgentStatusCall>()
   // Keeps a session going when it goes idle early; the cap, loop stop and switch live there.
-  const send = async (chatId: string, text: string): Promise<{ ok: boolean }> => {
+  const send = async (chatId: string, text: string, mayGo?: () => boolean): Promise<{ ok: boolean }> => {
     const { askFromDot } = await import('./companion/rpc')
     // Everything Superagent says to an agent here is a notice, not the person: marked as such.
-    return askFromDot(chatId, text, [], 'superagent')
+    return askFromDot(chatId, text, [], 'superagent', undefined, mayGo)
   }
   // Agents still carrying a placeholder title from before ("WD-470 Check ticket") are named once.
   // A test instance only when its spec asks (COVE_E2E_RETITLE_MS), with its stand-in claude.
@@ -3466,7 +3530,7 @@ export function watchConductor(
     }
   })
   const stallNow = stall
-  // "Keep going until done": the agents with the switch are sent on until they report DONE.
+  // "Until done": the agents with the switch are sent on until they report DONE.
   persist?.stop()
   persist = createPersister({
     now: () => Date.now(),
@@ -3474,15 +3538,18 @@ export function watchConductor(
     runStore: {
       get: (id) => {
         const r = keepRunOf(getDb(), id)
-        return r ? { count: r.count, startedAt: r.startedAt } : null
+        return r ? { count: r.count, startedAt: r.startedAt, note: r.note } : null
       },
       bump: (id) => bumpKeepRun(getDb(), id),
       restart: (id) => restartKeepRun(getDb(), id),
       note: (id, note) => setKeepRunNote(getDb(), id, note)
     },
-    send: (chatId, text) =>
-      send(chatId, progress.unreadable(chatId) ? `${text} ${PROGRESS_ASK}` : text),
-    stopped: (id) => stoppedProbe(id),
+    send: (chatId, text, mayGo) =>
+      send(chatId, progress.unreadable(chatId) ? `${text} ${PROGRESS_ASK}` : text, mayGo),
+    // Only a plain Stop: a "stop, and do this instead" goes on with a new message.
+    stopped: (id) => Date.now() - stoppedAtProbe(id) < 60_000,
+    stoppedAt: (id) => stoppedAtProbe(id),
+    typing: (id) => typingProbe(id),
     isLimitText: (text) => isLimitReply(text),
     runCost: (id, since) => keepRunCost(id, since),
     costAsk: (id, spent) => void askKeepCost(id, spent),
@@ -3493,8 +3560,8 @@ export function watchConductor(
     turnOff: (chatId, why) => {
       try {
         setKeepUntilDone(getDb(), chatId, false)
-        setKeepRunNote(getDb(), chatId, '')
-        broadcastToWindows('conductor:changed', { workspaceId: conductorOfWorker(getDb(), chatId)?.workspaceId ?? '' })
+        setKeepRunNote(getDb(), chatId, `Switched off: ${why.charAt(0).toLowerCase()}${why.slice(1)}`)
+        untilDoneChanged(chatId)
         void import('./agent-log').then(({ agentLog }) => agentLog('keep-until-done', chatId.slice(0, 8), `switched off: ${why}`)).catch(() => undefined)
       } catch {
         // the store is gone (quitting)
@@ -3502,8 +3569,7 @@ export function watchConductor(
     },
     changed: (chatId) => {
       try {
-        const c = conductorOfWorker(getDb(), chatId)
-        if (c) broadcastToWindows('conductor:changed', { workspaceId: c.workspaceId })
+        untilDoneChanged(chatId)
       } catch {
         // the store is gone (quitting)
       }
@@ -3658,6 +3724,13 @@ export function watchConductor(
     try {
       stallNow.onEvent(chatId, data)
       persistNow.onEvent(chatId, data)
+      // An agent that stopped without a finish wakes nobody: a Main with "Until done" looks for itself,
+      // after the finish report, a nudge or a resume had their chance.
+      if (data.kind === 'turn_end') {
+        const main = conductorOfWorker(getDb(), chatId)?.chatId
+        if (main && keepRunOf(getDb(), main)?.on)
+          setTimeout(() => persistNow.lookAgain(main), MAIN_LOOK_MS).unref?.()
+      }
     } catch {
       // the store is gone (quitting)
     }
@@ -3919,8 +3992,16 @@ export function watchConductor(
     })
     touch(sessionId)
   }) as never)
-  hookBus.on('approval-end', (({ requestId }: { requestId: string }) => {
+  hookBus.on('approval-end', (({ requestId, outcome }: { requestId: string; outcome?: string }) => {
+    const card = approvals.get(requestId)
+    const tool = card?.toolName ?? ''
+    const step = `${tool} ${card?.preview ?? ''}`
     const chat = approvals.end(requestId)
+    // A no is a fact, whatever the agent says about it next. A prompt nobody answered counts too,
+    // but not a card of our own tools that simply went away ("use my browser?").
+    if (chat && (outcome === 'denied' || (outcome === 'expired' && !tool.startsWith('mcp__cove-browser__'))))
+      persist?.denied(chat, step, card?.at ?? 0)
+    if (chat && outcome === 'approved') persist?.allowed(chat, step)
     if (chat) touch(chat)
   }) as never)
 }
@@ -4087,12 +4168,8 @@ function messageCount(chatId: string): number {
       return hit.n
     }
     const grow = hit && top > hit.seq && now < hit.full
-    const r = db
-      .prepare(
-        "SELECT COUNT(*) AS n FROM chat_events WHERE chatId = ? AND seq > ? AND seq <= ? AND kind IN ('user', 'assistant')"
-      )
-      .get(chatId, grow ? hit.seq : 0, top) as { n: number }
-    const n = grow ? hit.n + r.n : r.n
+    const more = countWords(chatId, grow ? hit.seq : 0, top)
+    const n = grow ? hit.n + more : more
     countCache.set(chatId, { at: now, full: grow ? hit.full : now + recountAfter(), seq: top, n })
     return n
   } catch {
@@ -4372,6 +4449,10 @@ type ReviewOfRow = Pick<SessionRow, 'chatId' | 'reviewOf'>
 async function authorUnsaved(r: ReviewOfRow, c: ReviewCheck): Promise<boolean> {
   const cwd = authorCwd(r)
   if (!cwd || !existsSync(cwd)) return false
+  // A completely clean checkout has no unsaved work. Include ignored files:
+  // otherwise this shortcut could miss settings that ownWork protects.
+  // Avoid the close guard's commit/merge analysis when only edits matter here.
+  if ((await gitOut(cwd, ['status', '--porcelain', '--untracked-files=all', '--ignored'])) === '') return false
   // A checked file counts even when it now reads like the project's own (an undone fix does); others as in a close.
   const files = [...new Set(c.checks.flatMap((x) => (x.file ? [x.file] : [])))]
   if (files.length && (await gitOut(cwd, ['status', '--porcelain', '--', ...files.map((f) => `:(top,literal)${f}`)])) !== '') return true
@@ -6451,7 +6532,7 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
           .boolean()
           .optional()
           .describe(
-            'Switch on "Keep going until done" for the new agent: Superagent sends it on whenever its turn ends without DONE (a stall, a cut turn, a limit, a quiet "want me to continue?", a restart), up to 50 continues or 12 h. It still stops for an ask, a permission and a release / deploy / merge / mail / ticket go. Use it for long work the person wants carried through, or when they said "keep it going".'
+            'Switch on "Until done" for the new agent: Superagent sends it on whenever its turn ends without DONE (a stall, a cut turn, a limit, a quiet "want me to continue?", a restart), up to 50 continues or 12 h. It stops for an ask and a permission, and holds back when the words look like a release / deploy / merge / mail / ticket go, but can miss one: it is never a go. Use it for long work the person wants carried through, or when they said "keep it going".'
           ),
         newTopic: z
           .string()
@@ -6734,7 +6815,7 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
           .boolean()
           .optional()
           .describe(
-            'true: switch on "Keep going until done" for this agent (it is sent on whenever its turn ends without DONE, up to 50 continues or 12 h; it still stops for asks, permissions and release / deploy / merge / mail / ticket goes). false: switch it off. Leave out to keep it as it is.'
+            'true: switch on "Until done" for this agent (it is sent on whenever its turn ends without DONE, up to 50 continues or 12 h; it stops for an ask and a permission, and holds back when the words look like a release / deploy / merge / mail / ticket go, but can miss one: it is never a go). false: switch it off. Leave out to keep it as it is.'
           )
       }
     },
@@ -8062,7 +8143,7 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
     'conductor_keep_going_until_done',
     {
       description:
-        'Switch "Keep going until done" on or off for an agent (the same switch as its menu and header). On: Superagent sends the agent on whenever its turn ends without DONE (a stall, a cut or failed turn, a usage limit after the account switch, a quiet "want me to continue?" or "next I will…", a lost process, an app restart) with a growing pause, up to 50 continues or 12 h, then says so on its card. It still stops for an ask block, a permission, a release / deploy / merge / mail / ticket go, DONE, READY TO CHECK, or the person turning it off or stopping the agent. Use it when the person says "keep it going", "run it until it is done", "do not stop". Do it without asking.',
+        'Switch "Until done" on or off for an agent (the same switch as its menu, header and settings). On: Superagent sends the agent on whenever its turn ends without DONE (a stall, a cut or failed turn, a usage limit after the account switch, a quiet "want me to continue?" or "next I will…", a lost process, an app restart) with a growing pause, up to 50 continues or 12 h, or until 3 in a row change nothing, then says so on its card. It stops for an ask block, NEEDS YOU, an open or denied permission, DONE, READY TO CHECK, or the person turning it off or stopping the agent. It also holds back when the words look like a question or a release / deploy / merge / mail / ticket go, but can miss one: it is never a go. Use it when the person says "keep it going", "run it until it is done", "do not stop". Do it without asking.',
       inputSchema: { ...sessionRef, on: z.boolean().describe('true to keep it going until done, false to switch it off') }
     },
     async ({ ticket, key, chatId, on }) => {
@@ -9196,7 +9277,13 @@ export function registerConductorIpc(): void {
     if (ok) changed(String(ws))
     return ok
   })
-  // "Keep going until done" on an agent's card, its menu or its header.
+  // "Until done" in the settings under any chat's message box.
+  ipcMain.handle('until-done:get', (_e, chatId: string) => untilDoneOf(String(chatId)))
+  ipcMain.handle('until-done:set', (_e, chatId: string, on: unknown, carriedOver?: unknown) => {
+    setKeepGoingUntilDone(String(chatId), on === true, carriedOver !== true)
+    return untilDoneOf(String(chatId))
+  })
+  // "Until done" on an agent's card, its menu or its header.
   ipcMain.handle('conductor:set-keep-until-done', (_e, _ws: string, chatId: string, on: unknown) => {
     if (!conductorOfWorker(getDb(), String(chatId))) return false
     return setKeepGoingUntilDone(String(chatId), on === true)

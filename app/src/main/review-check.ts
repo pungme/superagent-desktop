@@ -129,6 +129,19 @@ export type Standing = Pick<ReviewCheck, 'onMain' | 'workOnMain' | 'authorHas' |
  * brought into its branch is not its work, and with everything on main it owes nothing.
  */
 export async function standing(git: Git, main: () => Promise<string>, c: ReviewCheck, author: string | null): Promise<Standing> {
+  // Findings often share a file and revision. Reuse those reads for this
+  // refresh only; a later refresh must see changes to the author's branch.
+  const run = git
+  const reads = new Map<string, Promise<string | null>>()
+  git = (args) => {
+    const key = JSON.stringify(args)
+    let result = reads.get(key)
+    if (!result) {
+      result = run(args)
+      reads.set(key, result)
+    }
+    return result
+  }
   const answered = [...latestChecks(c).values()].filter((x) => x.result !== 'open')
   const fixed = answered.filter((x) => x.result === 'fixed')
   const out: Standing = { onMain: c.onMain, workOnMain: c.workOnMain, authorHas: author === 'none', authorLanded: c.authorLanded }

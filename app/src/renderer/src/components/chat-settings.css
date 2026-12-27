@@ -145,6 +145,13 @@
   color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
 }
+/* Why it waits or stopped: readable, not an alarm. */
+.chat-setting-status {
+  margin-top: 4px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--text-primary);
+}
 .chat-setting-choices {
   display: inline-flex;
   flex-wrap: wrap;

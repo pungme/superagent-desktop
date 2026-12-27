@@ -59,7 +59,7 @@ import { AUTO_MODEL, autoHint, isAutoModel, type AutoPick } from '../../../share
 import { APPLE_LABEL, appleKindOf, type AppleModelRow } from '../../../shared/apple-chat'
 import { promptLink } from '../../../shared/prompt-link'
 import { chatNow, liveLine, stepLine, type LiveEntry } from '../../../shared/chat-now'
-import { AUTO_MAX_ROUNDS, AUTO_PROMPT, autoNext, saidDone } from '../../../shared/auto-mode'
+import { AUTO_PROMPT, saidDone } from '../../../shared/auto-mode'
 import { ConductorEscalations } from './ConductorEscalations'
 import { CleanupCard } from './CleanupCard'
 import { ConductorIconOffer } from './ConductorIconOffer'
@@ -142,7 +142,7 @@ import { chatAwaitsPerson, type TailRow } from '../../../shared/awaits-person'
 import { COMPACT_QUEUED_NOTICE, compactText, parseConductorSlash } from '../../../shared/conductor-slash'
 import { humanInterval, isLoopCommand } from '../../../shared/loop'
 import { ChatSettings } from './ChatSettings'
-import { useBrowserSetting, useConductorSettings } from '../hooks/useChatSettings'
+import { useBrowserSetting, useConductorSettings, useUntilDone } from '../hooks/useChatSettings'
 import { notableSettings } from '../lib/chat-settings'
 import type { ChatLoop } from '../../../preload'
 import { visibleTimeIds } from '../lib/message-time-groups'
@@ -2532,7 +2532,7 @@ const MessageRow = memo(function MessageRow({
               <span className="easy-loop-chip-mark" aria-hidden="true">
                 ↻
               </span>
-              Auto: asked whether anything is left
+              Asked whether anything is left
             </span>
           ) : (
             msg.role === 'user' ? (
@@ -7087,10 +7087,8 @@ export const EasyChat = memo(function EasyChat({
     workingLabel
   ])
 
-  // Auto mode: when a turn ends, ask the agent whether anything is left, and let it
-  // carry on, until it says it is done (shared/auto-mode.ts holds every reason to
-  // stop). Per chat, off by default, kept across restarts.
-  const [autoOn, setAutoOnState] = useState(false)
+  // "Until done": sent on until it says it is done. Main does it (shared/keep-until-done.ts).
+  const [untilDone, setUntilDone] = useUntilDone(chatId)
   // Compact was asked for while the agent was working: it runs when the turn ends.
   const [compactQueued, setCompactQueued] = useState(false)
   const compactWasWorkingRef = useRef(false)
@@ -7107,82 +7105,6 @@ export const EasyChat = memo(function EasyChat({
     }, 500)
     return () => clearTimeout(t)
   }, [generating, thinking, compactQueued])
-  const autoRoundsRef = useRef(0)
-  // What the agent answered the last Auto round: the same answer again ends Auto.
-  const autoLastReplyRef = useRef('')
-  const [autoRounds, setAutoRounds] = useState(0)
-  useEffect(() => {
-    setAutoOnState(!!chatId && localStorage.getItem(`cove.auto:${chatId}`) === '1')
-    autoRoundsRef.current = 0
-    setAutoRounds(0)
-  }, [chatId])
-  const setAuto = (on: boolean): void => {
-    setAutoOnState(on)
-    autoRoundsRef.current = 0
-    setAutoRounds(0)
-    if (chatId) {
-      if (on) localStorage.setItem(`cove.auto:${chatId}`, '1')
-      else localStorage.removeItem(`cove.auto:${chatId}`)
-    }
-  }
-  const autoWasWorkingRef = useRef(false)
-  useEffect(() => {
-    const working = generating || thinking
-    const ended = autoWasWorkingRef.current && !working
-    autoWasWorkingRef.current = working
-    if (!ended || !autoOn || !chatId) return
-    // The last turn: what the agent said, and what came last in the transcript.
-    let lastReply = ''
-    let lastUser = ''
-    let trailingSystem = false
-    let askedQuestion = false
-    for (let i = items.length - 1; i >= 0; i--) {
-      const it = items[i]
-      if (it.kind === 'msg' && it.msg.system) {
-        if (i === items.length - 1) trailingSystem = true
-        continue
-      }
-      if (it.kind === 'tool' && /ask/i.test(it.tool.name) && i >= items.length - 2)
-        askedQuestion = true
-      if (it.kind === 'msg' && it.msg.role === 'assistant' && !lastReply) lastReply = it.msg.text
-      if (it.kind === 'msg' && it.msg.role === 'user') {
-        lastUser = it.msg.text
-        break
-      }
-    }
-    // Something the person wrote starts the count again.
-    if (lastUser.trim() !== AUTO_PROMPT) {
-      autoRoundsRef.current = 0
-      autoLastReplyRef.current = ''
-    }
-    const decision = autoNext({
-      on: true,
-      rounds: autoRoundsRef.current,
-      lastReply,
-      askedQuestion,
-      needsYou: floatNeedsYou,
-      stopped: trailingSystem,
-      failed: false,
-      queued: queuedRef.current.length,
-      typing: input.trim().length > 0,
-      ready: readyRef.current && !suspendedRef.current,
-      previousReply: lastUser.trim() === AUTO_PROMPT ? autoLastReplyRef.current : '',
-      loopRunning: !!loop && !loop.paused
-    })
-    setAutoRounds(autoRoundsRef.current)
-    autoLastReplyRef.current = lastReply
-    if (!decision.send) return
-    // A beat, so the turn has settled and a person typing right now wins.
-    const t = setTimeout(() => {
-      if (generatingRef.current || !readyRef.current) return
-      if (inputRef.current && inputRef.current.value.trim()) return
-      autoRoundsRef.current += 1
-      setAutoRounds(autoRoundsRef.current)
-      submitRef.current?.(AUTO_PROMPT, [], { files: [], reply: null, keepComposer: true })
-    }, 900)
-    return () => clearTimeout(t)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [generating, thinking, autoOn, chatId])
   useEffect(() => {
     if (!floating) return
     const onSend = (e: Event): void => {
@@ -8557,9 +8479,7 @@ export const EasyChat = memo(function EasyChat({
   // What the settings button names, and the folded logo's hover card (lib/chat-settings.ts).
   const notable = notableSettings({
     mode: permissionMode,
-    keepGoing: autoOn,
-    rounds: autoRounds,
-    maxRounds: AUTO_MAX_ROUNDS,
+    untilDone,
     routing: conductorSettings.routing,
     selfAnswer: conductorSettings.selfAnswer,
     ownBrowser: browserSetting.ownName
@@ -10212,7 +10132,7 @@ export const EasyChat = memo(function EasyChat({
             </div>
           )}
         </div>
-        {/* Mode, Keep going, Routing, Answers and Browser: one button that names what matters. */}
+        {/* Mode, Until done, Routing, Answers and Browser: one button that names what matters. */}
         <ChatSettings
           open={controlMenu === 'settings'}
           onOpen={(o) => setControlMenu(o ? 'settings' : null)}
@@ -10220,10 +10140,9 @@ export const EasyChat = memo(function EasyChat({
           mode={permissionMode}
           modeChoices={MODE_OPTIONS}
           onPickMode={pickMode}
-          keepGoing={autoOn}
-          rounds={autoRounds}
-          maxRounds={AUTO_MAX_ROUNDS}
-          onKeepGoing={setAuto}
+          untilDone={untilDone}
+          onUntilDone={setUntilDone}
+          costKnown={provider === 'claude'}
           conductor={conductorSettings}
           browser={browserSetting}
         />

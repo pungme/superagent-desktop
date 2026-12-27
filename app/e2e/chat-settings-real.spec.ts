@@ -153,7 +153,14 @@ for (const part of ['conductor', 'chats'] as const)
       const main = page.locator('.easy-chat:visible').first()
       await expect(main.locator('textarea.easy-input')).toBeVisible({ timeout: 30_000 })
       await page.waitForTimeout(1500)
+      // The copy comes with whatever the person had open: a page beside Main leaves it 440px, folded.
+      const openTab = page.locator('[aria-label="Browser"].toolbar-btn.on:visible')
+      if (await openTab.count()) {
+        await openTab.first().click()
+        await page.waitForTimeout(1000)
+      }
       await shoot('conductor-wide', main)
+      await page.screenshot({ path: join(OUT!, `${tag}-conductor-window.png`) })
       if (BEFORE) {
         await size(1200, 800)
         await main.locator('.easy-input-agent').click()
@@ -218,6 +225,7 @@ for (const part of ['conductor', 'chats'] as const)
         )
         const own = [...new Set(ids)].filter((id) => id && !mains.includes(id))
         let wide = false
+        let opened = ''
         for (const id of own) {
           // By id: the list reorders as chats are opened.
           await rows
@@ -226,6 +234,7 @@ for (const part of ['conductor', 'chats'] as const)
             .click()
           await page.waitForTimeout(700)
           wide = (await chat.boundingBox())!.width > 930
+          opened = id
           if (wide) break
         }
         expect(wide).toBe(true)
@@ -243,11 +252,31 @@ for (const part of ['conductor', 'chats'] as const)
         await shoot('chat-meter', chat)
         await chat.getByTestId('chat-settings-button').click()
         // Routing and Answers are a Conductor's only (and Browser a project's).
-        await expect(chat.getByTestId('setting-keep-going')).toBeVisible()
+        await expect(chat.getByTestId('setting-until-done')).toBeVisible()
         await expect(chat.getByTestId('setting-mode')).toBeVisible()
         await expect(chat.getByTestId('setting-routing')).toHaveCount(0)
         await expect(chat.getByTestId('setting-answers')).toHaveCount(0)
         await shoot('chat-open', chat)
+        // Until done: running, waiting for the person, stopped without progress. The states come from
+        // main as they do in a run (e2e/until-done.spec.ts drives real ones).
+        const until = chat.getByTestId('setting-until-done')
+        await expect(until).toHaveAttribute('data-value', 'false')
+        for (const [name, count, note] of [
+          ['running', 3, ''],
+          ['waiting', 3, 'Waiting for you: it asked you a question'],
+          ['stopped', 7, 'Stopped, no progress: 3 tries in a row changed nothing']
+        ] as const) {
+          await app.evaluate(
+            ({ BrowserWindow }, p) =>
+              BrowserWindow.getAllWindows()[0].webContents.send('until-done:changed', {
+                chatId: p.id,
+                state: { on: true, count: p.count, startedAt: Date.now() - 72 * 60_000, note: p.note }
+              }),
+            { id: opened, count, note }
+          )
+          await expect(until).toContainText(`sent on ${count} of 50`)
+          await shoot(`until-done-${name}`, chat)
+        }
         await box.click()
         await expect(chat.getByTestId('chat-settings-panel')).toHaveCount(0)
 
@@ -285,7 +314,7 @@ for (const part of ['conductor', 'chats'] as const)
       await expect(panel.locator('.chat-setting')).toHaveCount(5)
       await inside()
       await shoot('conductor-wide-open', main)
-      const keep = panel.getByTestId('setting-keep-going')
+      const keep = panel.getByTestId('setting-until-done')
       // A pick reaches the app: Routing in main's store, Mode in the app's own setting.
       const routing = panel.getByTestId('setting-routing')
       const stored = (): Promise<string | undefined> =>
@@ -310,6 +339,11 @@ for (const part of ['conductor', 'chats'] as const)
       await keep.getByRole('button', { name: 'On', exact: true }).click()
       await expect(keep).toHaveAttribute('data-value', 'true')
       expect((await panel.boundingBox())!.height).toBe(h0)
+      // What On promises: it spots a step of the person's, it does not guard it.
+      await expect(keep.locator('.chat-setting-hints .on')).toContainText('can miss one')
+      await expect(keep.locator('.chat-setting-hints .on')).toContainText('It approves nothing: Mode and a Conductor’s Auto-allow decide what asks you first')
+      await inside()
+      await shoot('conductor-until-done-on', main)
       await page.keyboard.press('Escape')
       await expect(panel).toHaveCount(0)
       await expect(button).toBeFocused()
@@ -323,20 +357,29 @@ for (const part of ['conductor', 'chats'] as const)
         'bypassPermissions'
       )
       await page.keyboard.press('Escape')
-      await expect(button).toHaveAttribute('aria-label', /Keep going/)
+      await expect(button).toHaveAttribute('aria-label', /Until done/)
+      // How wide Main is at a window width depends on the data (its agents' column, a pane), and under
+      // 928px of chat the row folds into the logo. The narrowest window that still shows the row is
+      // where room is short, so it is looked for, never assumed.
+      const unfolded: number[] = []
       for (const w of [2200, 1800, 1700, 1650, 1600]) {
         await size(w, 1000)
         await checkRow(main, `conductor ${w}, four on`)
+        if (await button.isVisible()) unfolded.push(w)
       }
+      expect(unfolded.length, 'a window width at which Main shows its row').toBeGreaterThan(0)
+      const tight = Math.min(...unfolded)
 
       // All five changed: what does not fit is counted, never cut or wrapped.
+      await size(2200, 1000)
       await button.click()
       await panel.getByTestId('setting-browser').getByRole('button').nth(1).click()
       await button.click()
       await expect(panel).toHaveCount(0)
       await expect(button).toHaveAttribute('aria-label', /Auto routing, \w+/)
-      await size(1600, 1000)
-      await checkRow(main, 'conductor 1600, five on')
+      await size(tight, 1000)
+      await expect(button).toBeVisible()
+      await checkRow(main, `conductor ${tight}, five on`)
       await shoot('conductor-five', main)
       // Something else lands in the row (worktrees, a dev server): the end gives way to "+N".
       await main.locator('.easy-controls').evaluate((row) => {
@@ -346,7 +389,9 @@ for (const part of ['conductor', 'chats'] as const)
         row.append(d)
       })
       await expect(button).toContainText(/\+[1-4]/)
-      await checkRow(main, 'conductor 1600, five on, less room')
+      await expect(button).toBeVisible()
+      await checkRow(main, `conductor ${tight}, five on, less room`)
+      await shoot('conductor-five-less-room', main)
       await main.locator('#row-filler').evaluate((d) => d.remove())
       await expect(button).not.toContainText('+')
 
