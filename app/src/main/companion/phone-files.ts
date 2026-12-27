@@ -82,11 +82,13 @@ export function saveEdit(path: string, rev: string, text: string): WireFileSaved
   }
   const before = now()
   if (!before) return { saved: false, reason: 'gone' }
-  if (digest(before) !== rev) return { saved: false, reason: 'changed' }
   const out = Buffer.from(
     crlf(before.toString('utf8')) ? text.replace(/\r?\n/g, '\r\n') : text,
     'utf8'
   )
+  // Sent again after its answer got lost: it is in there already.
+  if (out.equals(before)) return { saved: true, rev: digest(out) }
+  if (digest(before) !== rev) return { saved: false, reason: 'changed' }
   // Written beside it and put in its place in one step: a full disk or a crash leaves the old file whole.
   const temp = join(
     dirname(path),

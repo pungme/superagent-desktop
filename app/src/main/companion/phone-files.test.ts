@@ -96,6 +96,12 @@ describe('saving', () => {
     expect(saveEdit(file(), a.rev, 'mine\n')).toEqual({ saved: false, reason: 'gone' })
     expect(readdirSync(join(project, 'src'))).toEqual([])
   })
+  it('takes a save sent again after its answer was lost', () => {
+    const a = opened(file())
+    const first = saveEdit(file(), a.rev, 'two\n')
+    expect(saveEdit(file(), a.rev, 'two\n')).toEqual(first)
+    expect(saveEdit(file(), a.rev, 'three\n')).toEqual({ saved: false, reason: 'changed' })
+  })
   it('keeps a script runnable', () => {
     chmodSync(file(), 0o755)
     saveEdit(file(), opened(file()).rev, '#!/bin/sh\n')
