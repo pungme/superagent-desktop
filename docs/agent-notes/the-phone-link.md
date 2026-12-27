@@ -118,10 +118,13 @@ Both are in `mergeWorktree`, so the window's Keep and the Conductor's merge have
 Tests: `chat-stop.test.ts`, `companion/chat-delete.test.ts` (real repos), `companion/e2e.test.ts`, iOS `ChatDeleteTests`, `ChatDeleteUITests`.
 Not covered: `app_delete_chat` (its approval says the changes go), and the window itself, which still uses `copyStatus`.
 - **Project panels on the phone** (2026-12-27, `packages.panels` 1, `companion/panels-rpc.ts`): editing a file, contacts,
-  card pictures, starting a simulator. `phone-files.ts`: a save names the version it opened (`rev`, sha256) and writes
-  nothing when the file is another by now; paths are resolved (links too) and must stay in the project, never `.git`.
+  card pictures, starting a simulator. `phone-files.ts`: a save names the version it opened (`rev`: the real
+  path and the bytes, hashed) and writes nothing when the file is another by now, or the same text in another place (the
+  chat's copy was cleared: the path then means the project's own file). `panels.contactSave` takes a `key` per sheet: the
+  same one again (its answer got lost) makes no second contact or note (`saveAgain`, kept in kv `phone.contactSaves`); paths are resolved (links too) and must stay in the project, never `.git`.
 - **A page in the person's own browser on the phone** (`main/agent-page.ts`): only a tab an agent's tool ran on, only on
   the site it was working on, never during a sealed sign-in, looked at again after the picture was taken. The pane may
-  show a tab of the person's (`adoptTab`), so never take the picture from the pane. Look only: `browser.nav` / `input`
-  are refused. Phones without the hello cap `agent-page` hear of no page there. `ClientConn.send` also drops `browser`
+  show a tab of the person's (`adoptTab`), so never take the picture from the pane. Look only: `browser.open` / `nav` /
+  `input` are refused. A page on another site is the agent's only when its step opened it or the page asked for it during
+  or just after its step (`agentActs`, `Page.frameRequestedNavigation`); an address the person types never is. Phones without the hello cap `agent-page` hear of no page there. `ClientConn.send` also drops `browser`
   and `simulator` frames of incognito chats, which used to go out.

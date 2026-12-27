@@ -17,6 +17,8 @@ import {
   getChat,
   getWorkspace,
   getWorkspacePath,
+  kvGet,
+  kvSet,
   removeCardAndTell,
   removeCardImage,
   saveCardImage
@@ -30,10 +32,8 @@ import {
   updateContact,
   type Contact
 } from '../contacts'
-import { normalizeUrl } from '../util'
-import { withoutStealingFocus } from '../browser'
-import { browserName, externalBrowserForPane, openExternalTab } from '../external-browser'
-import { agentPage, agentPagePicture, agentWorksOn } from '../agent-page'
+import { browserName, externalBrowserForPane } from '../external-browser'
+import { agentPagePicture } from '../agent-page'
 import {
   bootDevice,
   listDevices,
@@ -89,7 +89,9 @@ const contactSave = z.object({
   set: contactSet,
   /** What the phone last read of the things it changes. */
   was: contactSet.optional(),
-  note: z.string().max(500).optional()
+  note: z.string().max(500).optional(),
+  /** The phone's own name for this save: sent again after a lost answer, it is the same one. */
+  key: z.string().min(1).max(100).optional()
 })
 const cardImage = z.object({ id, path })
 const cardImageAdd = z.object({ id, name: z.string().max(200), data: z.string().max(1_400_000) })
@@ -100,7 +102,6 @@ const shot = z.object({
   maxWidth: z.number().optional(),
   have: z.string().max(100).optional()
 })
-const open = z.object({ chatId: id, url: z.string().min(1).max(4000) })
 
 const ok = (result: unknown = {}): RpcResult => ({ ok: true, result })
 const fail = (code: RpcErrorCode, message: string): RpcResult => ({
@@ -135,6 +136,102 @@ function movedOn(c: Contact, was: z.infer<typeof contactSet> | undefined): boole
   return Object.entries(fields).some(
     ([label, v]) => (c.fields[byLabel.get(label) ?? ''] ?? '') !== v
   )
+}
+
+type ContactSet = z.infer<typeof contactSet>
+interface PhoneSave {
+  key: string
+  contactId: string
+  /** As the phone sent it. */
+  set: ContactSet
+  /** What the contact held of it before, and after. */
+  was: ContactSet
+  after: ContactSet
+  note?: string
+}
+/** The latest saves from phones, kept over a restart: that is one way for an answer to get lost. */
+const SAVES_KEY = 'phone.contactSaves'
+const SAVES_KEPT = 20
+function phoneSaves(): PhoneSave[] {
+  try {
+    const all = JSON.parse(kvGet(SAVES_KEY) ?? '[]')
+    return Array.isArray(all) ? all : []
+  } catch {
+    return []
+  }
+}
+function keepSave(s: PhoneSave): void {
+  const others = phoneSaves().filter((x) => x.key !== s.key)
+  kvSet(SAVES_KEY, JSON.stringify([...others, s].slice(-SAVES_KEPT)))
+}
+
+const both = (a: ContactSet, b: ContactSet): ContactSet => ({
+  ...a,
+  ...b,
+  ...(a.fields || b.fields ? { fields: { ...a.fields, ...b.fields } } : {})
+})
+/** What a contact holds of the things `like` names; what a new one starts with for none. */
+function holds(c: Contact | null, like: ContactSet): ContactSet {
+  const { fields, ...plain } = like
+  const byLabel = new Map(c ? listFields(c.workspaceId).map((f) => [f.label, f.key]) : [])
+  const each = <T>(o: object, v: (k: string) => T): Record<string, T> =>
+    Object.fromEntries(Object.keys(o).map((k) => [k, v(k)]))
+  return {
+    ...each(plain, (k) => (c ? (c as never)[k] : k === 'status' ? 'not_sent' : '')),
+    ...(fields ? { fields: each(fields, (l) => c?.fields[byLabel.get(l) ?? ''] ?? '') } : {})
+  }
+}
+/** The things in `a` that `b` does not have, or has otherwise. */
+function differing(a: ContactSet, b: ContactSet): ContactSet {
+  const { fields, ...plain } = a
+  const rest = <T extends object>(x: T, y: object): T =>
+    Object.fromEntries(Object.entries(x).filter(([k, v]) => (y as never)[k] !== v)) as T
+  const f = rest(fields ?? {}, b.fields ?? {})
+  return { ...rest(plain, b), ...(Object.keys(f).length ? { fields: f } : {}) }
+}
+/** The things in `a` that `like` names. */
+function only(a: ContactSet, like: ContactSet): ContactSet {
+  const pick = <T extends object>(x: T, y: object): T =>
+    Object.fromEntries(Object.entries(x).filter(([k]) => k in y)) as T
+  const { fields, ...plain } = a
+  return {
+    ...pick(plain, like),
+    ...(fields && like.fields ? { fields: pick(fields, like.fields) } : {})
+  }
+}
+
+/**
+ * A save that was done before and whose answer never reached the phone. Only what the person changed
+ * since is new, and what they took back goes back to what it was; the note is written once.
+ */
+function saveAgain(
+  earlier: PhoneSave,
+  set: ContactSet,
+  was: ContactSet | undefined,
+  note: string | undefined
+): RpcResult {
+  const c = getContact(earlier.contactId)
+  if (!c) return fail('not-found', 'This contact was removed on the Mac.')
+  const wanted = both(earlier.was, set)
+  const change = differing(wanted, earlier.set)
+  if (movedOn(c, only(both(was ?? {}, earlier.after), change))) {
+    // The phone takes over what the Mac has now: that is what it changes from next time.
+    const now = holds(c, wanted)
+    keepSave({ ...earlier, set: now, was: now, after: now })
+    return ok({ saved: false, contact: forPhone(c) } satisfies WireContactSaved)
+  }
+  const more = note && note !== earlier.note ? note : undefined
+  const next = Object.keys(change).length || more ? updateContact(c.id, change, 'you', more) : c
+  if (!next) return fail('not-found', 'This contact was removed on the Mac.')
+  keepSave({
+    ...earlier,
+    set: wanted,
+    was: both(holds(c, set), earlier.was),
+    // Only what was written now: the rest may have changed on the Mac, and the phone has not seen that.
+    after: both(earlier.after, holds(next, change)),
+    note: note ?? earlier.note
+  })
+  return ok({ saved: true, contact: forPhone(next) } satisfies WireContactSaved)
 }
 
 /** The list carries the latest of each contact's history: the whole of it is for one screen. */
@@ -242,15 +339,11 @@ async function ownBrowser(method: string, params: unknown): Promise<RpcResult | 
       }
       return ok(result)
     }
-    case 'browser.open': {
-      const p = open.safeParse(params)
-      if (!p.success) return bad(p.error)
-      // Never in a tab of the person's that the pane happens to show.
-      const page = agentPage(base)?.page ?? (await openExternalTab(base, app))
-      agentWorksOn(base, page)
-      await withoutStealingFocus(() => page.loadURL(normalizeUrl(p.data.url)))
-      return ok({ url: await page.getURL() })
-    }
+    case 'browser.open':
+      return fail(
+        'unavailable',
+        `This conversation browses in ${name} on the Mac. Only its agent opens pages there; from here you can look at them.`
+      )
     default:
       return fail(
         'unavailable',
@@ -301,19 +394,27 @@ export async function panelsRpc(method: string, params: unknown): Promise<RpcRes
     case 'panels.contactSave': {
       const p = contactSave.safeParse(params)
       if (!p.success) return bad(p.error)
-      const { workspaceId, set, was, note } = p.data
+      const { workspaceId, set, was, note, key } = p.data
+      const earlier = key ? phoneSaves().find((s) => s.key === key) : undefined
+      if (earlier) return saveAgain(earlier, set, was, note)
+      const keep = (c: Contact, before: ContactSet): void => {
+        if (key) keepSave({ key, contactId: c.id, set, was: before, after: holds(c, set), note })
+      }
       if (!p.data.id) {
         if (!getWorkspace(workspaceId)) return fail('not-found', 'no such project')
         const made = addContact(workspaceId, set, 'you')
         if (!made) return fail('bad-params', 'A contact needs a name.')
+        keep(made, holds(null, set))
         return ok({ saved: true, contact: forPhone(made) } satisfies WireContactSaved)
       }
       const now = getContact(p.data.id)
       if (!now) return fail('not-found', 'This contact was removed on the Mac.')
       if (movedOn(now, was))
         return ok({ saved: false, contact: forPhone(now) } satisfies WireContactSaved)
+      const before = holds(now, set)
       const next = updateContact(now.id, set, 'you', note)
       if (!next) return fail('not-found', 'This contact was removed on the Mac.')
+      keep(next, before)
       return ok({ saved: true, contact: forPhone(next) } satisfies WireContactSaved)
     }
     case 'panels.contactRemove': {

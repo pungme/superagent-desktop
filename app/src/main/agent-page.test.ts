@@ -15,6 +15,7 @@ vi.mock('./browser', async () => {
 
 import {
   _resetAgentPages,
+  agentActs,
   agentPage,
   agentPagePicture,
   agentWorksOn,
@@ -36,6 +37,14 @@ class Tab extends EventEmitter {
     onClosed: (fn: () => void) => this.gone.push(fn)
   } as { on: unknown; onClosed: unknown; closed?: boolean }
   executeJavaScript = async (): Promise<unknown> => [this.url, 'Title of ' + this.url]
+  targetId = 'top'
+  asks(p: object = {}): void {
+    this.emit('cdp', 'Page.frameRequestedNavigation', {
+      frameId: 'top',
+      disposition: 'currentTab',
+      ...p
+    })
+  }
   go(url: string): void {
     this.url = url
     this.emit('cdp', 'Page.frameNavigated', { frame: { url } })
@@ -94,18 +103,50 @@ describe('the page of an agent in the person’s own browser', () => {
   it('follows the agent from site to site, and stops when the person takes the tab elsewhere', async () => {
     const t = tab('https://shop.example/')
     await works(t)
-    t.go('https://pay.example/')
+    await agentActs(t as never, true, async () => t.go('https://pay.example/'))
     expect(agentPage('w::c')?.url).toBe('https://pay.example/')
-    // Long after the agent's last step.
-    agentPage('w::c')!.at -= 60_000
     t.go('https://pay.example/receipt')
     expect(agentPage('w::c')?.url).toBe('https://pay.example/receipt')
+    // Typed in the address bar a moment after the agent's step: nothing in the page asked for it.
     t.go('https://bank.example/me')
     expect(agentPage('w::c')).toBeNull()
-    expect(phonePage(wire(), 'w', true)).toMatchObject({ open: false, url: '', title: '' })
+    expect(phonePage(wire(), 'w', true)).toMatchObject({
+      open: false,
+      url: '',
+      title: ''
+    })
     // The agent acts there again: it is its page again.
     await works(t)
     expect(agentPage('w::c')?.url).toBe('https://bank.example/me')
+  })
+  it('follows a link the agent clicked, also when the page arrives after the click', async () => {
+    const t = tab('https://shop.example/')
+    await works(t)
+    await agentActs(t as never, false, async () => t.asks())
+    t.go('https://pay.example/')
+    expect(agentPage('w::c')?.url).toBe('https://pay.example/')
+  })
+  it('does not take the person’s own click for the agent’s, nor an address typed while it works', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const t = tab('https://shop.example/')
+    await works(t)
+    await agentActs(t as never, false, async () => t.go('https://mail.example/typed'))
+    expect(agentPage('w::c')).toBeNull()
+    t.go('https://shop.example/')
+    vi.advanceTimersByTime(2_000)
+    t.asks()
+    t.go('https://mail.example/clicked')
+    expect(agentPage('w::c')).toBeNull()
+  })
+  it('lets nothing in that a frame in the page or a new tab asked for', async () => {
+    const t = tab('https://shop.example/')
+    await works(t)
+    await agentActs(t as never, false, async () => {
+      t.asks({ frameId: 'ad' })
+      t.asks({ disposition: 'newTab' })
+    })
+    t.go('https://mail.example/')
+    expect(agentPage('w::c')).toBeNull()
   })
   it('shows nothing that is not a web page, and nothing during a sign-in', async () => {
     await works(tab('about:blank'))
@@ -127,7 +168,6 @@ describe('the page of an agent in the person’s own browser', () => {
     await works(t)
     const good = await agentPagePicture('w::c', async () => Buffer.from('jpeg'))
     expect(good).toMatchObject({ url: 'https://shop.example/', app: 'Brave' })
-    agentPage('w::c')!.at -= 60_000
     const moved = await agentPagePicture('w::c', async () => {
       t.url = 'https://bank.example/me' // the event is not here yet
       return Buffer.from('jpeg')

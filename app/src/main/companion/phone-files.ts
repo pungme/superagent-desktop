@@ -12,15 +12,19 @@ import { basename, dirname, join, relative, sep } from 'path'
 import type { WireEditableFile, WireFileSaved } from '../../shared/companion-protocol'
 
 /**
- * Editing a project's text file from the phone. What the phone opened is named by a digest of the
- * file's bytes; a save goes through only while the file still is that one, so what an agent or the
- * person wrote on the Mac meanwhile is never replaced.
+ * Editing a project's text file from the phone. What the phone opened is named by where
+ * the file really is and a digest of its bytes; a save goes through only while it still is that one, so
+ * what an agent or the person wrote on the Mac meanwhile is never replaced.
  */
 
 /** The whole file has to fit one relay frame with room to spare, there and back. */
 export const EDIT_MAX_BYTES = 400_000
 
 const digest = (b: Buffer): string => createHash('sha256').update(b).digest('hex')
+/** Where the file really is, in the version's name: the same text in another file (the project's own,
+ *  when a chat's copy was cleared meanwhile) is not the version that was opened. */
+const place = (path: string): string => digest(Buffer.from(path, 'utf8')).slice(0, 24)
+const revOf = (path: string, b: Buffer): string => `${place(path)}.${digest(b)}`
 const within = (root: string, path: string): boolean => path === root || path.startsWith(root + sep)
 
 /**
@@ -69,7 +73,11 @@ export function openForEdit(path: string): WireEditableFile {
   // Something the phone could not give back exactly as it is.
   if (bytes.includes(0) || !Buffer.from(text, 'utf8').equals(bytes))
     return { ok: false, why: 'This file is not plain text, so it can only be edited on the Mac.' }
-  return { ok: true, text: crlf(text) ? text.replace(/\r\n/g, '\n') : text, rev: digest(bytes) }
+  return {
+    ok: true,
+    text: crlf(text) ? text.replace(/\r\n/g, '\n') : text,
+    rev: revOf(path, bytes)
+  }
 }
 
 export function saveEdit(path: string, rev: string, text: string): WireFileSaved {
@@ -80,6 +88,7 @@ export function saveEdit(path: string, rev: string, text: string): WireFileSaved
       return null
     }
   }
+  if (!rev.startsWith(place(path) + '.')) return { saved: false, reason: 'gone' }
   const before = now()
   if (!before) return { saved: false, reason: 'gone' }
   const out = Buffer.from(
@@ -87,8 +96,8 @@ export function saveEdit(path: string, rev: string, text: string): WireFileSaved
     'utf8'
   )
   // Sent again after its answer got lost: it is in there already.
-  if (out.equals(before)) return { saved: true, rev: digest(out) }
-  if (digest(before) !== rev) return { saved: false, reason: 'changed' }
+  if (out.equals(before)) return { saved: true, rev: revOf(path, out) }
+  if (revOf(path, before) !== rev) return { saved: false, reason: 'changed' }
   // Written beside it and put in its place in one step: a full disk or a crash leaves the old file whole.
   const temp = join(
     dirname(path),
@@ -98,7 +107,7 @@ export function saveEdit(path: string, rev: string, text: string): WireFileSaved
     writeFileSync(temp, out, { flag: 'wx' })
     chmodSync(temp, statSync(path).mode & 0o7777)
     const last = now()
-    if (!last || digest(last) !== rev) {
+    if (!last || revOf(path, last) !== rev) {
       unlinkSync(temp)
       return { saved: false, reason: last ? 'changed' : 'gone' }
     }
@@ -111,5 +120,5 @@ export function saveEdit(path: string, rev: string, text: string): WireFileSaved
     }
     throw err
   }
-  return { saved: true, rev: digest(out) }
+  return { saved: true, rev: revOf(path, out) }
 }

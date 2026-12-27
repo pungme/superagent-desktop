@@ -13,7 +13,8 @@ const s = vi.hoisted(() => ({
   contact: null as null | Record<string, unknown>,
   owner: null as string | null,
   open: [] as { chatId: string; udid: string }[],
-  bootFails: false
+  bootFails: false,
+  kv: {} as Record<string, string>
 }))
 
 vi.mock('electron', () => {
@@ -31,6 +32,8 @@ vi.mock('electron', () => {
   }
 })
 vi.mock('../store', () => ({
+  kvGet: (k: string) => s.kv[k],
+  kvSet: (k: string, v: string) => (s.kv[k] = v),
   announceBoard: (ws: string) => s.did.push(['announce', ws]),
   chatCwd: (id: string) => (id === 'c2' ? s.copy : s.project),
   getCard: (id: string) => (id === 'k1' ? { id, workspaceId: 'w1', images: s.images } : undefined),
@@ -47,34 +50,41 @@ vi.mock('../store', () => ({
   saveCardImage: (id: string, name: string) =>
     id === 'k1' ? (s.did.push(['image', name]), '/x') : null
 }))
+const tidy = (o: object): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === 'string' ? v.trim() : v]))
 vi.mock('../contacts', () => ({
-  addContact: (ws: string, set: { name?: string }) =>
-    set.name ? { id: 'new', workspaceId: ws, ...set, history: [] } : null,
+  // Kept trimmed, as the real ones are.
+  addContact: (ws: string, set: Record<string, unknown>) => {
+    if (!set.name) return null
+    s.did.push(['add', set.name])
+    const { fields: f, ...plain } = tidy(set)
+    return (s.contact = {
+      ...{ org: '', email: '', channel: '', ask: '', status: 'not_sent', followUp: '', notes: '' },
+      ...{ id: 'new', workspaceId: ws, history: [] },
+      ...plain,
+      fields: { budget: (f as Record<string, string>)?.Budget ?? '' }
+    })
+  },
   deleteContact: (id: string) => s.did.push(['removeContact', id]),
   getContact: () => s.contact,
   listContacts: () => [s.contact],
   listFields: () => [{ key: 'budget', label: 'Budget', type: 'number' }],
   updateContact: (id: string, set: object, by: string, note?: string) => {
     s.did.push(['update', id, set, by, note])
-    return { ...s.contact, ...set }
+    const { fields: f, ...plain } = tidy(set)
+    const old = s.contact!.fields as Record<string, string>
+    return (s.contact = {
+      ...s.contact,
+      ...plain,
+      fields: { budget: (f as Record<string, string>)?.Budget ?? old.budget }
+    })
   }
 }))
-vi.mock('../util', () => ({ normalizeUrl: (u: string) => 'https://' + u }))
-vi.mock('../browser', () => ({ withoutStealingFocus: (f: () => unknown) => f() }))
 vi.mock('../external-browser', () => ({
   browserName: () => 'Brave',
-  externalBrowserForPane: () => s.browser,
-  openExternalTab: async () => {
-    s.did.push(['newTab'])
-    return {
-      loadURL: async (u: string) => s.did.push(['load', u]),
-      getURL: async () => 'https://a.example/'
-    }
-  }
+  externalBrowserForPane: () => s.browser
 }))
 vi.mock('../agent-page', () => ({
-  agentPage: () => null,
-  agentWorksOn: () => s.did.push(['agents']),
   agentPagePicture: async () =>
     s.page && { jpeg: Buffer.from('jpeg'), url: s.page.url, title: 'T', app: 'Brave' }
 }))
@@ -129,6 +139,7 @@ beforeEach(() => {
   }
   writeFileSync(join(root, 'secret'), 'no')
   Object.assign(s, { did: [], browser: null, page: null, owner: null, open: [], bootFails: false })
+  s.kv = {}
   s.contact = {
     id: 'p1',
     workspaceId: 'w1',
@@ -222,6 +233,56 @@ describe('contacts', () => {
   })
 })
 
+describe('a contact save sent again because its answer got lost', () => {
+  const save = (p: object): Promise<Record<string, unknown>> =>
+    ask('panels.contactSave', { workspaceId: 'w1', key: 'one', ...p })
+
+  it('makes one contact, also with the name changed in between', async () => {
+    const a = await save({ set: { name: ' Mei ', org: 'Tern' } })
+    expect(await save({ set: { name: ' Mei ', org: 'Tern' } })).toEqual(a)
+    expect(await save({ set: { name: 'Mei Lin' } })).toMatchObject({
+      saved: true,
+      contact: { id: 'new', name: 'Mei Lin', org: '' }
+    })
+    expect(s.did.filter((d) => d[0] === 'add')).toHaveLength(1)
+    // Another sheet, another contact.
+    await save({ set: { name: 'Mei' }, key: 'two' })
+    expect(s.did.filter((d) => d[0] === 'add')).toHaveLength(2)
+  })
+  it('writes the note once, and is not mistaken for a change on the Mac', async () => {
+    const p = { id: 'p1', set: { notes: 'new ' }, was: { notes: 'old' }, note: 'Called' }
+    await save(p)
+    expect(await save(p)).toMatchObject({ saved: true, contact: { notes: 'new' } })
+    expect(s.did).toEqual([['update', 'p1', { notes: 'new ' }, 'you', 'Called']])
+    // With one thing more, only that is written.
+    const f = { fields: { Budget: '5' } }
+    await save({ ...p, set: { ...p.set, ...f }, was: { ...p.was, fields: { Budget: '10' } } })
+    expect(s.did.slice(1)).toEqual([['update', 'p1', f, 'you', undefined]])
+    // Taken back: what it was comes back.
+    await save({ ...p, set: f, was: { fields: { Budget: '10' } } })
+    expect(s.contact).toMatchObject({ notes: 'old', fields: { budget: '5' } })
+  })
+  it('still does not write over what changed on the Mac since', async () => {
+    const p = { id: 'p1', set: { notes: 'mine' }, was: { notes: 'old' }, note: 'Called' }
+    await save(p)
+    s.contact = { ...s.contact, notes: 'the Mac’s' }
+    // Nothing new from the phone: it was saved, and the Mac's later change stays.
+    expect(await save(p)).toMatchObject({ saved: true, contact: { notes: 'the Mac’s' } })
+    expect(await save({ ...p, set: { notes: 'mine 2' } })).toMatchObject({ saved: false })
+    expect(s.did).toHaveLength(1)
+    // Shown the Mac's, the person saves again.
+    expect(
+      await save({ ...p, set: { notes: 'mine 2' }, was: { notes: 'the Mac’s' } })
+    ).toMatchObject({ saved: true, contact: { notes: 'mine 2' } })
+    expect(s.did.slice(1)).toEqual([['update', 'p1', { notes: 'mine 2' }, 'you', undefined]])
+  })
+  it('says so when it was removed meanwhile', async () => {
+    await save({ set: { name: 'Mei' } })
+    s.contact = null
+    expect(await save({ set: { name: 'Mei' } })).toMatchObject({ error: 'not-found' })
+  })
+})
+
 describe('board', () => {
   it('reads and deletes only pictures the card names', async () => {
     expect(await ask('panels.cardImage', { id: 'k1', path: '/etc/passwd' })).toMatchObject({
@@ -272,15 +333,15 @@ describe('a page in the person’s own browser', () => {
       jpeg: ''
     })
   })
-  it('is only to look at, and an address opens in a tab of the agent’s own', async () => {
+  it('is only to look at: no page is opened, used or moved from the phone', async () => {
     s.browser = 'brave'
-    for (const m of ['browser.nav', 'browser.input'])
-      expect(await ask(m, { chatId: 'c1', action: 'back' })).toMatchObject({
+    s.page = { url: 'https://shop.example/' }
+    for (const m of ['browser.nav', 'browser.input', 'browser.open'])
+      expect(await ask(m, { chatId: 'c1', action: 'back', url: 'a.example' })).toMatchObject({
         error: 'unavailable',
         message: expect.stringContaining('Brave')
       })
-    await ask('browser.open', { chatId: 'c1', url: 'a.example' })
-    expect(s.did).toEqual([['newTab'], ['agents'], ['load', 'https://a.example']])
+    expect(s.did).toEqual([])
   })
 })
 

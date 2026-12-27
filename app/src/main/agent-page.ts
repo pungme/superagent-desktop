@@ -12,13 +12,18 @@ import type { WireBrowser } from '../shared/companion-protocol'
  * agent acts there again.
  */
 
-/** A page that moves this soon after the agent acted was moved by the agent (a link, a sign-in's redirects). */
-const AGENT_MOVES_MS = 30_000
+/** A page that asks to go somewhere this soon after a click or key of the agent's does so because of it. */
+const ACT_LASTS_MS = 1_500
+/** How long the page it asked for may take to arrive. */
+const ARRIVES_MS = 15_000
 
 interface Seen {
   page: ExternalPage
-  /** When a tool last ran on it. */
-  at: number
+  /** Steps of the agent's under way in it, and when the last one ended. */
+  acting: number
+  actedAt: number
+  /** Until when the next page to arrive is where the agent sent it. */
+  expects: number
   /** The site it was working on; null until its address is known. */
   site: string | null
   url: string
@@ -67,11 +72,10 @@ export function agentWorksOn(paneId: string, page: ExternalPage): void {
   const base = basePaneOf(paneId)
   let s = seen.get(base)
   if (s?.page !== page) {
-    s = { page, at: 0, site: null, url: '', title: '' }
+    s = { page, acting: 0, actedAt: 0, expects: 0, site: null, url: '', title: '' }
     seen.set(base, s)
     follow(base, s)
   }
-  s.at = Date.now()
   const known = s
   const was = shown(s)
   void look(s)
@@ -83,6 +87,30 @@ export function agentWorksOn(paneId: string, page: ExternalPage): void {
     .catch(() => undefined)
 }
 
+/**
+ * A step of the agent's on this page that can take it elsewhere. `goes`: it opens an address itself,
+ * so the page to arrive is the agent's without the page having asked for it. An address the person
+ * types never is: nothing in the page asked for that one.
+ */
+export async function agentActs<T>(
+  page: ExternalPage,
+  goes: boolean,
+  step: () => Promise<T>
+): Promise<T> {
+  const s = [...seen.values()].find((x) => x.page === page)
+  if (!s) return step()
+  s.acting++
+  if (goes) s.expects = Date.now() + ARRIVES_MS
+  try {
+    return await step()
+  } finally {
+    s.acting--
+    s.actedAt = Date.now()
+  }
+}
+
+const agentCaused = (s: Seen): boolean => s.acting > 0 || Date.now() - s.actedAt < ACT_LASTS_MS
+
 function follow(base: string, s: Seen): void {
   s.page.session.onClosed(() => {
     if (seen.get(base) !== s) return
@@ -91,12 +119,17 @@ function follow(base: string, s: Seen): void {
   })
   s.page.session.on((method, params) => {
     if (seen.get(base) !== s) return
-    if (method === 'Page.frameNavigated') {
+    if (method === 'Page.frameRequestedNavigation') {
+      const p = params as { frameId?: string; disposition?: string }
+      if (p.frameId !== s.page.targetId || (p.disposition ?? 'currentTab') !== 'currentTab') return
+      if (agentCaused(s)) s.expects = Date.now() + ARRIVES_MS
+    } else if (method === 'Page.frameNavigated') {
       const frame = params.frame as { parentId?: string; url?: string }
       if (frame.parentId || !frame.url) return
       s.url = frame.url
       s.title = ''
-      if (Date.now() - s.at < AGENT_MOVES_MS) s.site = siteOf(s.url)
+      if (Date.now() < s.expects) s.site = siteOf(s.url)
+      s.expects = 0
       tell(base)
     } else if (method === 'Page.loadEventFired') {
       void look(s)

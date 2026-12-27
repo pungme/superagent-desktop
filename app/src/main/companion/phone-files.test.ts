@@ -73,6 +73,14 @@ describe('which file a phone may write', () => {
 
 describe('saving', () => {
   const file = (): string => join(project, 'src', 'a.ts')
+  it('goes into the file that was opened, never one with the same text elsewhere', () => {
+    const twin = join(root, 'twin.ts')
+    writeFileSync(twin, 'one\n')
+    const { rev } = opened(file())
+    for (const text of ['two\n', 'one\n'])
+      expect(saveEdit(twin, rev, text)).toEqual({ saved: false, reason: 'gone' })
+    expect(readFileSync(twin, 'utf8')).toBe('one\n')
+  })
 
   it('writes what was typed, and again from the version it answered', () => {
     const a = opened(file())

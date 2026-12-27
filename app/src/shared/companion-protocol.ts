@@ -812,7 +812,8 @@ export type PanelsMethod =
   | 'panels.fileWrite'
   /** `{workspaceId}` → `WireContacts`. */
   | 'panels.contacts'
-  /** `{workspaceId, id?, set, was?, note?}` → `WireContactSaved`: new without an id. */
+  /** `{workspaceId, id?, set, was?, note?, key?}` → `WireContactSaved`: new without an id. The same
+   *  `key` again (its answer got lost) makes no second contact and no second note. */
   | 'panels.contactSave'
   /** `{id}`. */
   | 'panels.contactRemove'
