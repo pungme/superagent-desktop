@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } fr
 import type { Readable, Writable } from 'stream'
 import { homedir, tmpdir } from 'os'
 import { join } from 'path'
-import { app, ipcMain, WebContents } from 'electron'
+import { app, dialog, ipcMain, WebContents } from 'electron'
 import { kvByPrefix, kvDel, kvGet, kvSet, DESKTOP_WORKSPACE_ID } from './store'
 import { broadcastToWindows, workspaceIdFromPane } from './util'
 import { AGENT_BROWSER_KEY, agentBrowserOf } from '../shared/link-open'
@@ -246,11 +246,11 @@ export function yourBrowser(): Exclude<BrowserId, 'builtin'> | null {
 export async function switchBrowser(
   scope: string,
   id: BrowserId,
-  opts: { open?: boolean } = {}
+  opts: { open?: boolean; userInitiated?: boolean } = {}
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!installedBrowsers().some((b) => b.id === id)) return { ok: false, error: 'Not installed' }
   setBrowserFor(scope, id)
-  allowBrowserReopen(id)
+  if (opts.userInitiated) allowBrowserReopen(id)
   forgetExternalPages(scope)
   broadcastToWindows('browsers:changed', { scope, id })
   if (id === 'builtin' || !opts.open) return { ok: true }
@@ -476,7 +476,12 @@ const finishers = new Map<BrowserId, (why: string) => void>()
 export async function signInYourself(
   id: BrowserId,
   url = 'https://accounts.google.com',
-  opts: { cookieHost?: string; cookieNames?: readonly string[]; saveMs?: number; idleMs?: number } = {}
+  opts: {
+    cookieHost?: string
+    cookieNames?: readonly string[]
+    saveMs?: number
+    idleMs?: number
+  } = {}
 ): Promise<void> {
   const bin = executablePath(id)
   if (!bin) throw new Error(`${browserName(id)} isn't installed.`)
@@ -486,6 +491,8 @@ export async function signInYourself(
   // Claimed before the agent's copy is closed: an agent step landing in that
   // gap would otherwise start it again and take the profile back.
   signingIn.set(id, null)
+  const controlled = running.get(id)
+  if (controlled) signInHandovers.add(controlled)
   try {
     await stopBrowser(id)
   } catch (err) {
@@ -496,17 +503,23 @@ export async function signInYourself(
   mkdirSync(profile, { recursive: true })
   const cookies = join(profile, 'Default')
   const before = sessionCookieTime(cookies, opts.cookieHost, opts.cookieNames)
-  const proc = spawn(
-    bin,
-    [
-      ...(process.env.COVE_E2E_QUIET === '1' ? ['--headless=new'] : []),
-      `--user-data-dir=${profile}`,
-      '--no-first-run',
-      '--no-default-browser-check',
-      url
-    ],
-    { stdio: 'ignore', detached: true }
-  )
+  let proc: ChildProcess
+  try {
+    proc = spawn(
+      bin,
+      [
+        ...(process.env.COVE_E2E_QUIET === '1' ? ['--headless=new'] : []),
+        `--user-data-dir=${profile}`,
+        '--no-first-run',
+        '--no-default-browser-check',
+        url
+      ],
+      { stdio: 'ignore', detached: true }
+    )
+  } catch (err) {
+    signingIn.delete(id)
+    throw err
+  }
   signingIn.set(id, proc)
   const say = (state: 'signing-in' | 'signed-in' | 'off'): void =>
     broadcastToWindows('browsers:signing-in', {
@@ -562,8 +575,8 @@ export async function signInYourself(
     })
   }, SIGNED_IN_POLL_MS)
   const idle = setTimeout(finish, opts.idleMs ?? SIGN_IN_IDLE_MS)
-  await new Promise<void>((resolve) => {
-    proc.once('exit', () => {
+  await new Promise<void>((resolve, reject) => {
+    const cleanup = (): void => {
       clearInterval(poll)
       clearTimeout(idle)
       if (wait) clearInterval(wait)
@@ -571,7 +584,14 @@ export async function signInYourself(
       finishers.delete(id)
       signingIn.delete(id)
       say('off')
+    }
+    proc.once('exit', () => {
+      cleanup()
       resolve()
+    })
+    proc.once('error', (err) => {
+      cleanup()
+      reject(err)
     })
   })
 }
@@ -629,6 +649,8 @@ const closedByUser = new Map<BrowserId, number>()
 const starting = new Map<BrowserId, Promise<BrowserConnection>>()
 const startupFailures = new Map<BrowserId, Error>()
 const readyConnections = new WeakSet<BrowserConnection>()
+/** Connections intentionally stopped to give the profile to the person. */
+const signInHandovers = new WeakSet<BrowserConnection>()
 
 /** The user is back and asking: agents may open their browser again. */
 export function allowBrowserReopen(id?: BrowserId): void {
@@ -742,6 +764,10 @@ async function waitForBrowser(id: BrowserId, conn: BrowserConnection): Promise<B
     })
   ]).finally(() => clearTimeout(timer))
   if (!ready) {
+    if (signInHandovers.has(conn))
+      throw new Error(
+        `${browserName(id)} is being handed over for sign-in. Wait for sign-in to finish.`
+      )
     // A native dialog may be holding startup. Leave the browser and its profile
     // alone, and don't let tool retries launch it repeatedly if it exits.
     const error = new Error(
@@ -888,8 +914,9 @@ export function closeExternalBrowsers(): void {
  * everyday one rather than the agent's. `open -a` is only the last resort.
  */
 export async function showBrowserWindow(id: BrowserId, paneId?: string): Promise<void> {
-  // The user asked for the window: that is the "open it again" they were not given.
-  allowBrowserReopen(id)
+  // Also called by an agent before its handoff question is answered. Merely
+  // presenting that question must neither authorize retry nor launch another copy.
+  if (startupFailures.has(id)) return
   try {
     const page = paneId ? existingExternalPage(paneId) : undefined
     if (page) {
@@ -1080,7 +1107,7 @@ async function attach(
   await Promise.all([
     session.send('Page.enable'),
     session.send('Runtime.enable'),
-    session.send('Network.enable'),
+    session.send('Network.enable')
     // Nothing is injected into pages. Pipe control marks the browser as
     // automated (navigator.webdriver is true) and a human check is handed to
     // the person in a browser without remote control (watchTabs), not hidden.
@@ -1357,26 +1384,33 @@ export function registerExternalBrowserIpc(appIcon?: string): void {
   ipcMain.handle('browsers:continue-in-yours', async (_e, paneId: string, url: string) => {
     const id = yourBrowser()
     if (!id) return { ok: false, error: 'Brave, Chrome or Edge is needed to sign in to Google.' }
-    const r = await switchBrowser(scopeOfPane(String(paneId)), id)
+    const r = await switchBrowser(scopeOfPane(String(paneId)), id, { userInitiated: true })
     if (!r.ok) return r
     setHandsOff(String(paneId), false)
     void signInYourself(id, signInRetryUrl(String(url))).catch(() => undefined)
     return { ok: true, name: browserName(id) }
   })
-  ipcMain.handle('browsers:sign-in', (_e, id: BrowserId) => {
-    void signInYourself(id).catch(() => undefined)
-    return { ok: true }
+  ipcMain.handle('browsers:sign-in', async (_e, id: BrowserId) => {
+    try {
+      await signInYourself(id)
+      return { ok: true }
+    } catch (err) {
+      const error = (err as Error).message
+      dialog.showErrorBox('Could not open sign-in', error)
+      return { ok: false, error }
+    }
   })
   // The pane's "I'm signed in".
   ipcMain.handle('browsers:sign-in-done', () => finishSignIn())
   ipcMain.handle('browsers:get', (_e, scope: string) => browserFor(String(scope)))
   // Picked on the pill: open it now — the first time, this is where the user signs in.
   ipcMain.handle('browsers:set', (_e, scope: string, id: BrowserId) =>
-    switchBrowser(String(scope), id, { open: true })
+    switchBrowser(String(scope), id, { open: true, userInitiated: true })
   )
   ipcMain.handle('browsers:show', async (_e, paneId: string) => {
     const id = externalBrowserForPane(String(paneId))
     if (!id) return
+    allowBrowserReopen(id)
     await showBrowserWindow(id, String(paneId))
   })
   ipcMain.on('browsers:watch', (e, paneId: string) => {
