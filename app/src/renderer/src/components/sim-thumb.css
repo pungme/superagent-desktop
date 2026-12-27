@@ -36,7 +36,8 @@
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  /* The box has the picture's shape but for its 1px border: contain left a dark line on two sides. */
+  object-fit: cover;
 }
 .cr-sim-wait {
   display: block;
