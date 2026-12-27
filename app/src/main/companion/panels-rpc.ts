@@ -43,7 +43,8 @@ import {
   simOwners,
   touchSimulator
 } from '../simulator'
-import { reservationOver, reserveSimulator } from '../sim-handoff'
+import { holderOf, reservationOver, reserveSimulator, waitForSimulator } from '../sim-handoff'
+import { canTakeOver } from '../../shared/sim-handoff'
 import { makeRoomForBoot } from '../sim-cleanup'
 import { editablePath, openForEdit, saveEdit } from './phone-files'
 import type { RpcResult } from './rpc'
@@ -162,19 +163,27 @@ const lastFrame = new Map<string, string>()
 const starting = new Map<string, string>()
 const failed = new Map<string, string>()
 
+/** Another conversation works or tests on it. One that runs nothing hands it over, as between agents. */
+async function heldByWork(udid: string, chatId: string): Promise<boolean> {
+  const taken = simOwners.takenBy(chatId)
+  if (!taken.has(udid.toUpperCase()) && !taken.has(udid)) return false
+  const h = await holderOf(udid, chatId)
+  return !!h && !canTakeOver(h.kind)
+}
+
 async function simDevices(chatId: string): Promise<WireSimDevices> {
   const mine = openSimulators().find((s) => s.chatId === chatId)?.udid
-  const taken = simOwners.takenBy(chatId)
-  const devices = (await listDevices())
-    .filter((d) => simFamily(d) !== 'other')
-    .map((d) => ({
+  const known = (await listDevices()).filter((d) => simFamily(d) !== 'other')
+  const devices = await Promise.all(
+    known.map(async (d) => ({
       udid: d.udid,
       name: d.name,
       runtime: d.runtime,
       on: d.state === 'Booted',
       mine: d.udid === mine,
-      busy: taken.has(d.udid.toUpperCase()) || taken.has(d.udid)
+      busy: await heldByWork(d.udid, chatId)
     }))
+  )
   return { devices, starting: starting.get(chatId), failed: failed.get(chatId) }
 }
 
@@ -358,13 +367,15 @@ export async function panelsRpc(method: string, params: unknown): Promise<RpcRes
       const { chatId, udid } = p.data
       if (!getChat(chatId)) return fail('not-found', 'no such chat')
       if (starting.has(chatId)) return ok()
-      if (!(await listDevices()).some((d) => d.udid === udid && simFamily(d) !== 'other'))
-        return fail('not-found', 'That simulator is no longer on the Mac.')
-      if (!reserveSimulator(chatId, udid))
-        return fail(
-          'unavailable',
-          'Another conversation is using this simulator. Pick another one.'
-        )
+      const device = (await listDevices()).find((d) => d.udid === udid && simFamily(d) !== 'other')
+      if (!device) return fail('not-found', 'That simulator is no longer on the Mac.')
+      const inUse = 'Another conversation is using this simulator. Pick another one.'
+      if (await heldByWork(udid, chatId)) return fail('unavailable', inUse)
+      if (!reserveSimulator(chatId, udid)) {
+        // Held by one that runs nothing: handed over now.
+        const r = await waitForSimulator(chatId, device)
+        if (!r.took || !reserveSimulator(chatId, udid)) return fail('unavailable', inUse)
+      }
       failed.delete(chatId)
       starting.set(chatId, udid)
       void startSimulator(chatId, udid)

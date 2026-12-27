@@ -94,7 +94,16 @@ vi.mock('../simulator', () => ({
   simOwners: { takenBy: () => new Set(s.owner ? ['P'] : []) },
   touchSimulator: (id: string) => s.did.push(['touch', id])
 }))
-vi.mock('../sim-handoff', () => ({ reservationOver: () => {}, reserveSimulator: () => !s.owner }))
+vi.mock('../sim-handoff', () => ({
+  reservationOver: () => {},
+  reserveSimulator: () => !s.owner,
+  holderOf: async () => (s.owner ? { chatId: 'c9', name: '#9', kind: s.owner } : null),
+  waitForSimulator: async () => {
+    s.did.push(['handedOver'])
+    s.owner = null
+    return { took: true }
+  }
+}))
 vi.mock('../sim-cleanup', () => ({ makeRoomForBoot: async () => '' }))
 
 import { panelsRpc } from './panels-rpc'
@@ -277,13 +286,22 @@ describe('a page in the person’s own browser', () => {
 
 describe('simulators', () => {
   it('lists phones and pads, and says which are taken', async () => {
-    s.owner = 'other'
+    s.owner = 'working'
     expect(await ask('panels.simDevices', { chatId: 'c1' })).toMatchObject({
       devices: [{ udid: 'P', busy: true, mine: false, on: false }]
     })
     expect(await ask('panels.simStart', { chatId: 'c1', udid: 'P' })).toMatchObject({
       error: 'unavailable'
     })
+  })
+  it('takes one over from a conversation that runs nothing', async () => {
+    s.owner = 'idle'
+    expect(await ask('panels.simDevices', { chatId: 'c1' })).toMatchObject({
+      devices: [{ busy: false }]
+    })
+    await ask('panels.simStart', { chatId: 'c1', udid: 'P' })
+    await vi.waitFor(() => expect(s.open).toEqual([{ chatId: 'c1', udid: 'P' }]))
+    expect(s.did).toContainEqual(['handedOver'])
   })
   it('turns one on for this conversation', async () => {
     await ask('panels.simStart', { chatId: 'c1', udid: 'P' })
