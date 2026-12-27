@@ -53,7 +53,7 @@ export function isSystemNotice(m: { text?: string; source?: string }): boolean {
  * Conductor sends (its check failed, work not finished off, a report asked for, news) must arrive.
  */
 const GO_ON =
-  /^\s*\[Conductor\] (?:Yes, continue\b|Continue (?:with what you said comes next|from where you stopped)\b|Keep going until the task is done\b|If that question is one the task, the code or the docs settle\b)/
+  /^\s*\[Conductor\] (?:Yes, continue\b|Continue (?:with what you said comes next|from where you stopped)\b|Keep going until the task is done\b|If that question is one the task, the code or the docs settle\b)|^\s*\[Superagent\] Until done is on in this chat:/
 export function isNudge(text: string): boolean {
   return RESTART_MARK.test(text) || GO_ON.test(text)
 }
@@ -74,6 +74,8 @@ export function describeNotice(text: string): NoticeView {
     return view({ kind: 'keep-going', label: 'told it what it waited for already happened' })
   if (/^\s*\[Conductor\] Still waiting on /.test(text))
     return view({ kind: 'keep-going', label: 'asked whether it still waits' })
+  if (/^\s*\[Conductor\] Keep going until the task is done|^\s*\[Superagent\] Until done is on in this chat/.test(text))
+    return view({ kind: 'keep-going', label: 'Until done: sent on, not finished yet' })
   if (/^\s*\[Conductor\] Continue from where you stopped/.test(text))
     return view({ kind: 'keep-going', label: 'resumed it after it stalled' })
   if (/^\s*\[Conductor\]/.test(text))

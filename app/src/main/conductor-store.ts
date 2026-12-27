@@ -381,9 +381,9 @@ export function setKeepOff(db: Db, chatId: string, off: boolean): boolean {
 
 /**
  * "Keep going until done": the switch on a chat (a new run starts when it goes on). Returns false
- * for a chat that does not exist.
+ * for a chat that does not exist. `at` null: on, with no run until the person writes next.
  */
-export function setKeepUntilDone(db: Db, chatId: string, on: boolean, at = Date.now()): boolean {
+export function setKeepUntilDone(db: Db, chatId: string, on: boolean, at: number | null = Date.now()): boolean {
   return (
     db
       .prepare(

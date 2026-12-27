@@ -2597,7 +2597,7 @@ async function cutRun(
   dropHeld(id)
   session.killed = true // a deliberate interrupt is not a crash
   agentLog('interrupt', id, `chat=${chatId ?? '-'} why=${by.why ?? 'unspecified'}`)
-  agentBus.emit('interrupted', { chatId })
+  agentBus.emit('interrupted', { chatId, takingOver: !!by.takingOver })
   noteStopping(chatId, session.backend.pid)
   const ended = await session.backend.hardInterrupt().catch(() => true)
   if (!ended) {

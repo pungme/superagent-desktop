@@ -1,17 +1,17 @@
 /**
- * The set-and-forget settings of a chat (mode, Keep going, routing, answers, browser) live behind
+ * The set-and-forget settings of a chat (mode, Until done, routing, answers, browser) live behind
  * one button under the message box (components/ChatSettings.tsx). What is on the button itself is
  * decided here: the mode always, because it is how much the agent may do, and any other setting
  * that is not at its default, so nothing that gives an agent more room is only visible inside.
  */
+import { MAX_CONTINUES, type UntilDoneState } from '../../../shared/keep-until-done'
+
 export type ChatMode = 'bypassPermissions' | 'acceptEdits' | 'plan' | 'ask'
 
 export interface ChatSettingsState {
   mode: ChatMode
-  keepGoing: boolean
-  /** Rounds Keep going has used since the person last wrote, and its limit. */
-  rounds: number
-  maxRounds: number
+  /** "Until done" (shared/keep-until-done.ts): on, how often it was sent on, why it stands still. */
+  untilDone: UntilDoneState
   /** null: not a Conductor's Main chat. */
   routing: 'confirm' | 'auto' | null
   selfAnswer: boolean | null
@@ -20,7 +20,7 @@ export interface ChatSettingsState {
 }
 
 export interface Notable {
-  id: 'mode' | 'keep-going' | 'answers' | 'routing' | 'browser'
+  id: 'mode' | 'until-done' | 'answers' | 'routing' | 'browser'
   text: string
   /** Not at its default. */
   changed: boolean
@@ -42,10 +42,10 @@ export function notableSettings(s: ChatSettingsState): Notable[] {
       changed: s.mode !== 'bypassPermissions'
     }
   ]
-  if (s.keepGoing)
+  if (s.untilDone.on)
     out.push({
-      id: 'keep-going',
-      text: s.rounds > 0 ? `Keep going ${s.rounds}/${s.maxRounds}` : 'Keep going',
+      id: 'until-done',
+      text: s.untilDone.count > 0 ? `Until done ${s.untilDone.count}/${MAX_CONTINUES}` : 'Until done',
       changed: true
     })
   if (s.selfAnswer) out.push({ id: 'answers', text: 'Answers obvious', changed: true })

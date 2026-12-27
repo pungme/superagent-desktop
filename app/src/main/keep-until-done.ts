@@ -1,6 +1,7 @@
 import {
   afterTurn,
   freshPersistRun,
+  NO_PROGRESS_NOTE,
   noteContinued,
   persistDecision,
   type PersistDecision,
@@ -10,7 +11,7 @@ import {
 import { isNetworkFailure } from '../shared/network-failure'
 
 /**
- * "Keep going until done" (shared/keep-until-done.ts has the rules). Watches the turns of agents
+ * "Until done" (shared/keep-until-done.ts has the rules). Watches the turns of agents
  * that have the switch on: when one ends without an honest DONE it is sent on, with a growing
  * pause, up to the ceiling. Waits while the Mac is loaded or the network is down (a timer every
  * minute, never a spin). The count and the clock of a run are kept in the store, so a restart
@@ -32,7 +33,7 @@ export interface PersistDeps {
   facts: (chatId: string) => PersistLive | null
   /** The run kept in the store. */
   runStore: {
-    get: (chatId: string) => { count: number; startedAt: number | null } | null
+    get: (chatId: string) => { count: number; startedAt: number | null; note?: string } | null
     bump: (chatId: string) => void
     /** The person wrote: a new run. */
     restart: (chatId: string) => void
@@ -42,6 +43,10 @@ export interface PersistDeps {
   send: (chatId: string, text: string) => Promise<{ ok: boolean }>
   /** The person (or Main) pressed Stop a moment ago. */
   stopped: (chatId: string) => boolean
+  /** When it was last stopped, to tell "Stop" from "stop, and do this instead". */
+  stoppedAt?: (chatId: string) => number
+  /** The person is writing to it: nothing goes until they sent it or left it. */
+  typing?: (chatId: string) => boolean
   isLimitText: (text: string) => boolean
   /** Its last reply in the store (for the sweep after a start). */
   lastReply: (chatId: string) => string
@@ -64,6 +69,11 @@ export interface PersistDeps {
 
 /** While the Mac has no room (or is offline) a continue looks again this often. */
 export const ROOM_RETRY_MS = 60_000
+/** After a Stop: a message of the person's this soon means "do this instead", and the mode stays on. */
+export const STOP_GRACE_MS = 3_000
+
+/** While the person has a draft in the box, a continue looks again this often. */
+const TYPING_RETRY_MS = 15_000
 
 interface Turn {
   endedAt: number
@@ -80,6 +90,10 @@ export interface Persister {
   check: (chatId: string) => Promise<PersistDecision | null>
   /** A continue is about to go or just went: the card says Waiting, not Done. */
   pending: (chatId: string) => boolean
+  /** The person pressed Stop (the process may be gone, so no turn_end follows). */
+  personStopped: (chatId: string) => void
+  /** Something it goes by changed without a turn of its own (an agent of this Main stopped). */
+  lookAgain: (chatId: string) => void
   /** The switch just went on: look at the agent now, from its last reply. */
   kick: (chatId: string) => void
   /** After a start: every agent with the switch on that is idle is looked at, one by one. */
@@ -97,6 +111,17 @@ export function createPersister(deps: PersistDeps): Persister {
   const sending = new Map<string, number>()
   /** Said once per stop, so a long wait is not logged every minute. */
   const said = new Map<string, string>()
+  /** Stopped a moment ago: the switch goes off unless the person's next message is already coming. */
+  const stopping = new Map<string, ReturnType<typeof setTimeout>>()
+  /** When the person last wrote, so a Stop before that is not read as one of the new turn. */
+  const wroteAt = new Map<string, number>()
+
+  /** Why it waits or stopped, for the card and the panel; written only when it changes. */
+  function noteOn(chatId: string, note: string): void {
+    if ((deps.runStore.get(chatId)?.note ?? '') === note) return
+    deps.runStore.note(chatId, note)
+    deps.changed?.(chatId)
+  }
 
   function runOf(chatId: string): PersistRun {
     let r = runs.get(chatId)
@@ -168,6 +193,7 @@ export function createPersister(deps: PersistDeps): Persister {
     }
     if (d.act === 'none') {
       logOnce(chatId, `left alone: ${d.why}`)
+      if (d.note) noteOn(chatId, d.note)
       // A reason that can pass (a hand mark, a held spawn) is looked at again by its next turn;
       // the person's ask closes by their answer, which starts a new run.
       last.delete(chatId)
@@ -192,6 +218,13 @@ export function createPersister(deps: PersistDeps): Persister {
       schedule(chatId, deps.now() + ROOM_RETRY_MS)
       return { act: 'wait', at: deps.now() + ROOM_RETRY_MS, why: 'no room' }
     }
+    if (deps.typing?.(chatId)) {
+      logOnce(chatId, 'continue waits: the person is writing')
+      schedule(chatId, deps.now() + TYPING_RETRY_MS)
+      return { act: 'wait', at: deps.now() + TYPING_RETRY_MS, why: 'the person is writing' }
+    }
+    // Turned off, stopped or answered while the network was asked.
+    if (last.get(chatId) !== turn || !deps.facts(chatId)) return null
     sending.set(chatId, deps.now())
     const network = turn.endedOnNetwork && !turn.endedOnLimit
     const r = await deps.send(chatId, d.text).catch(() => ({ ok: false }))
@@ -222,8 +255,13 @@ export function createPersister(deps: PersistDeps): Persister {
         clearTimeout(timers.get(chatId))
         timers.delete(chatId)
         last.delete(chatId)
+        // It works again: why it stood still is over.
+        if (deps.facts(chatId)) noteOn(chatId, '')
         return
       }
+      wroteAt.set(chatId, deps.now())
+      clearTimeout(stopping.get(chatId))
+      stopping.delete(chatId)
       // The person (or Main) wrote: a new request, a new run with a fresh count and clock.
       runs.delete(chatId)
       last.delete(chatId)
@@ -252,12 +290,12 @@ export function createPersister(deps: PersistDeps): Persister {
       const c = current.get(chatId) ?? { reply: '', tools: 0 }
       current.delete(chatId)
       if (!deps.facts(chatId)) return
-      const stoppedByPerson = deps.stopped(chatId)
+      const wrote = wroteAt.get(chatId)
+      const stoppedByPerson =
+        deps.stopped(chatId) && !(wrote != null && deps.stoppedAt && deps.stoppedAt(chatId) <= wrote)
       sending.delete(chatId)
       if (stoppedByPerson) {
-        // Stop means stop, also after a restart: the switch goes off.
-        deps.turnOff?.(chatId, 'You stopped it')
-        last.delete(chatId)
+        personStopped(chatId)
         return
       }
       // Its answer to our continue has come: nothing of ours is on its way any more.
@@ -277,25 +315,63 @@ export function createPersister(deps: PersistDeps): Persister {
     }
   }
 
+  /** Its last turn as the store has it. */
+  const quietTurn = (chatId: string): Turn => ({
+    endedAt: deps.now() - 5_000,
+    ok: true,
+    reply: deps.lastReply(chatId),
+    tools: 0,
+    stoppedByPerson: false,
+    endedOnLimit: false,
+    endedOnNetwork: false
+  })
+
+  /**
+   * Stop means stop, also after a restart: nothing more is sent and the switch goes off, unless it
+   * was "stop, and do this instead" (their message is here within a moment). Told directly as well:
+   * a real Stop ends the process, and then no turn_end comes (2026-12-27, the e2e with a real Stop).
+   */
+  function personStopped(chatId: string): void {
+    if (!deps.facts(chatId)) return
+    last.delete(chatId)
+    current.delete(chatId)
+    sending.delete(chatId)
+    clearTimeout(timers.get(chatId))
+    timers.delete(chatId)
+    clearTimeout(stopping.get(chatId))
+    const t = setTimeout(() => {
+      stopping.delete(chatId)
+      runs.delete(chatId)
+      deps.turnOff?.(chatId, 'You stopped it')
+    }, STOP_GRACE_MS)
+    ;(t as { unref?: () => void }).unref?.()
+    stopping.set(chatId, t)
+  }
+
   function kick(chatId: string): void {
     runs.delete(chatId)
     said.delete(chatId)
+    clearTimeout(stopping.get(chatId))
+    stopping.delete(chatId)
     if (!deps.facts(chatId)) return
-    last.set(chatId, {
-      endedAt: deps.now() - 5_000,
-      ok: true,
-      reply: deps.lastReply(chatId),
-      tools: 0,
-      stoppedByPerson: false,
-      endedOnLimit: false,
-      endedOnNetwork: false
-    })
+    last.set(chatId, quietTurn(chatId))
     schedule(chatId, deps.now() + 1_000)
   }
 
   return {
     onEvent,
     check,
+    personStopped,
+    lookAgain(chatId) {
+      // Already looked at, or it stands still for a reason only the person ends.
+      if (last.has(chatId) || timers.has(chatId) || stopping.has(chatId)) return
+      const live = deps.facts(chatId)
+      const kept = deps.runStore.get(chatId)
+      if (!live || live.working || kept?.startedAt == null) return
+      if (/^(?:Stopped|Paused|Waiting for you)/.test(kept.note ?? '')) return
+      last.set(chatId, quietTurn(chatId))
+      schedule(chatId, deps.now() + 1_000)
+    },
     pending(chatId) {
       const at = sending.get(chatId)
       return (at !== undefined && deps.now() - at < 30_000) || timers.has(chatId)
@@ -305,6 +381,9 @@ export function createPersister(deps: PersistDeps): Persister {
       let i = 0
       for (const id of deps.switchedOn()) {
         const live = deps.facts(id)
+        const kept = deps.runStore.get(id)
+        // No run yet (it starts with the person's next message), or given up for lack of progress.
+        if (kept && (kept.startedAt == null || kept.note?.startsWith(NO_PROGRESS_NOTE))) continue
         // Working again (the restart resume got there first) or not an agent: nothing to do.
         if (!live || live.working || last.has(id)) continue
         const t = setTimeout(() => kick(id), i++ * staggerMs)
@@ -320,8 +399,9 @@ export function createPersister(deps: PersistDeps): Persister {
       }
     },
     stop() {
-      for (const t of timers.values()) clearTimeout(t)
+      for (const t of [...timers.values(), ...stopping.values()]) clearTimeout(t)
       timers.clear()
+      stopping.clear()
     }
   }
 }

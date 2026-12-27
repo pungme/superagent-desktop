@@ -2311,6 +2311,10 @@ setImmediate(() =>
     if (chatId) stoppedAt.set(chatId, Date.now())
   })
 )
+/** When it was last stopped on purpose (0: not in this run). */
+export function stoppedAtOf(chatId: string): number {
+  return stoppedAt.get(chatId) ?? 0
+}
 export function stoppedRecently(chatId: string, withinMs = 60_000): boolean {
   return Date.now() - (stoppedAt.get(chatId) ?? 0) < withinMs
 }

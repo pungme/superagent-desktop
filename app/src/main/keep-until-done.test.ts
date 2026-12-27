@@ -3,7 +3,10 @@ import { createPersister, type PersistLive } from './keep-until-done'
 
 let clock: number
 let sent: string[]
-let store: { count: number; startedAt: number; note: string }
+let typing: boolean
+let onIds: string[]
+let stoppedAt: number
+let store: { count: number; startedAt: number | null; note: string }
 let live: PersistLive | null
 let loaded: boolean
 let stopped: boolean
@@ -32,13 +35,16 @@ beforeEach(() => {
   live = { ...base }
   loaded = false
   stopped = false
+  stoppedAt = 0
+  typing = false
+  onIds = ['a', 'b']
   lastReply = ''
   off = []
   p = createPersister({
     now: () => Date.now(),
     facts: () => live,
     runStore: {
-      get: () => ({ count: store.count, startedAt: store.startedAt }),
+      get: () => ({ count: store.count, startedAt: store.startedAt, note: store.note }),
       bump: () => void store.count++,
       restart: () => {
         store.count = 0
@@ -53,9 +59,11 @@ beforeEach(() => {
       return { ok: true }
     },
     stopped: () => stopped,
+    stoppedAt: () => stoppedAt,
+    typing: () => typing,
     isLimitText: (t) => /hit your .*limit/i.test(t),
     lastReply: () => lastReply,
-    switchedOn: () => ['a', 'b'],
+    switchedOn: () => onIds,
     room: () => !loaded,
     turnOff: (_id, why) => void off.push(why),
     online: async () => true
@@ -225,5 +233,127 @@ describe('the cost line (token audit 2026-12-18, item 7)', () => {
     expect(sent).toHaveLength(1)
     expect(asked).toEqual([230])
     expect(store.note).toMatch(/^Paused at \$230 this run/)
+  })
+})
+
+describe('"Until done" in any chat', () => {
+  it('no progress: three tries, then it stops, says why, and a restart does not try again', async () => {
+    await turn('Next I will look.', true, 1)
+    for (let i = 0; i < 6; i++) {
+      await wait(11 * 60_000)
+      await turn('Next I will look.', true, 0)
+    }
+    await wait(60 * 60_000)
+    expect(sent).toHaveLength(3)
+    expect(store.note).toBe('Stopped, no progress: 3 tries in a row changed nothing')
+    lastReply = 'Next I will look.'
+    p.sweep(0)
+    await wait(60 * 60_000)
+    expect(sent).toHaveLength(3)
+    // The person writes: a new run, the reason is gone.
+    p.onEvent('a', { kind: 'user', text: 'look in the store' })
+    expect(store.note).toBe('')
+    await turn('Found it. Next I will fix it.')
+    await wait(5_000)
+    expect(sent).toHaveLength(4)
+  })
+
+  it('turned on with no run yet: a restart starts nothing by itself', async () => {
+    store.startedAt = null
+    lastReply = 'Next I will do more.'
+    p.sweep(0)
+    await wait(60 * 60_000)
+    expect(sent).toHaveLength(0)
+  })
+
+  it('a restart keeps the count and the clock', async () => {
+    onIds = ['a']
+    store.count = 49
+    lastReply = 'Next I will do more.'
+    p.sweep(8_000)
+    await wait(60 * 60_000)
+    expect(sent).toHaveLength(1)
+    expect(store.count).toBe(50)
+    await turn('Next I will do even more.')
+    await wait(60 * 60_000)
+    expect(sent).toHaveLength(1)
+    expect(store.note).toMatch(/50 continues/)
+  })
+
+  it('an open permission: nothing is sent, and the panel says it waits for the person', async () => {
+    live = { ...base, needsPerson: true }
+    await turn('Running the command.')
+    await wait(60 * 60_000)
+    expect(sent).toHaveLength(0)
+    expect(store.note).toMatch(/^Waiting for you: /)
+  })
+
+  it('a permission that opens during the pause is seen before anything goes', async () => {
+    await turn('Next I will do more.')
+    live = { ...base, needsPerson: true }
+    await wait(60_000)
+    expect(sent).toHaveLength(0)
+  })
+
+  it('switched off during the pause: nothing goes', async () => {
+    await turn('Next I will do more.')
+    live = null
+    await wait(60_000)
+    expect(sent).toHaveLength(0)
+  })
+
+  it('a Stop that ends the process (no turn end follows) switches it off, also during the pause', async () => {
+    p.onEvent('a', { kind: 'tool' })
+    p.personStopped('a')
+    await wait(10_000)
+    expect(off).toEqual(['You stopped it'])
+    await turn('Next I will do more.')
+    p.personStopped('a')
+    await wait(60 * 60_000)
+    expect(sent).toHaveLength(0)
+  })
+
+  it('looks again when an agent of Main stopped, but never past a stop or a question', async () => {
+    live = { ...base, main: { working: 0, open: 0 } }
+    await turn('Sent #12 its next step.')
+    expect(store.note).toMatch(/^Nothing is left/)
+    live = { ...base, main: { working: 0, open: 1 } }
+    lastReply = 'Sent #12 its next step.'
+    p.lookAgain('a')
+    await wait(10_000)
+    expect(sent).toHaveLength(1)
+    for (const note of ['Stopped, no progress: x', 'Paused at $210 this run', 'Waiting for you: x']) {
+      store.note = note
+      p.lookAgain('a')
+      await wait(60_000)
+    }
+    expect(sent).toHaveLength(1)
+  })
+
+  it('waits while the person is writing', async () => {
+    typing = true
+    await turn('Next I will do more.')
+    await wait(60_000)
+    expect(sent).toHaveLength(0)
+    typing = false
+    await wait(16_000)
+    expect(sent).toHaveLength(1)
+  })
+
+  it('"stop, and do this instead" keeps the mode on; a Stop with nothing after it does not', async () => {
+    stopped = true
+    stoppedAt = Date.now()
+    await turn('Half way', false)
+    p.onEvent('a', { kind: 'user', text: 'use the other file' })
+    await wait(500)
+    await turn('Changed it there. Next I will test it.')
+    await wait(10_000)
+    expect(off).toEqual([])
+    expect(sent).toHaveLength(1)
+    stoppedAt = Date.now()
+    await turn('Testing', false)
+    await wait(10_000)
+    expect(off).toEqual(['You stopped it'])
+    expect(sent).toHaveLength(1)
   })
 })

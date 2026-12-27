@@ -7,6 +7,7 @@ const transcriptFlushers = new Set<() => Promise<void>>()
 import type { TermTab } from '../shared/terminal'
 import type { ConductorSession } from '../shared/conductor'
 import type { AutoPick } from '../shared/auto-model'
+import type { UntilDoneState } from '../shared/keep-until-done'
 import type { AuthNotice, AuthWaitView } from '../shared/auth-expired'
 import type { AskVia, AskView } from '../shared/ask-link'
 import type { ChoiceSpec } from '../shared/ask-block'
@@ -2150,7 +2151,11 @@ export interface CoveApi {
   ) => Promise<{ ok: boolean; error?: string }>
   /** Conductor keeps the session going (true) or leaves it alone (false). */
   conductorSetKeepGoing: (workspaceId: string, chatId: string, on: boolean) => Promise<boolean>
-  /** "Keep going until done": the per-agent switch (keep-until-done.ts). */
+  /** "Until done" of any chat (shared/keep-until-done.ts). `carriedOver`: an opt-in of the old switch. */
+  untilDoneGet: (chatId: string) => Promise<UntilDoneState>
+  untilDoneSet: (chatId: string, on: boolean, carriedOver?: boolean) => Promise<UntilDoneState>
+  onUntilDoneChanged: (cb: (p: { chatId: string; state: UntilDoneState }) => void) => () => void
+  /** "Until done" of an agent, from its card. */
   conductorSetKeepUntilDone: (workspaceId: string, chatId: string, on: boolean) => Promise<boolean>
   /** The person marks an agent done, or not done (Idle), from its card. */
   conductorMark: (
@@ -3257,6 +3262,11 @@ const cove: CoveApi = {
   conductorAskReport: (ws, chatId) => ipcRenderer.invoke('conductor:ask-report', ws, chatId),
   conductorSetKeepGoing: (ws, chatId, on) =>
     ipcRenderer.invoke('conductor:set-keepgoing', ws, chatId, on),
+  untilDoneGet: (chatId) => ipcRenderer.invoke('until-done:get', chatId),
+  untilDoneSet: (chatId, on, carriedOver) =>
+    ipcRenderer.invoke('until-done:set', chatId, on, carriedOver),
+  onUntilDoneChanged: (cb) =>
+    subscribe('until-done:changed', (p) => cb(p as { chatId: string; state: UntilDoneState })),
   conductorSetKeepUntilDone: (ws, chatId, on) =>
     ipcRenderer.invoke('conductor:set-keep-until-done', ws, chatId, on),
   conductorReopen: (ws, chatId) => ipcRenderer.invoke('conductor:reopen', ws, chatId),

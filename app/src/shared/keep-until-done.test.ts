@@ -10,6 +10,9 @@ import {
   keepChip,
   noteContinued,
   persistDecision,
+  runLine,
+  saysMoreToDo,
+  UNTIL_DONE_OFF,
   waitsForGo,
   type PersistFacts
 } from './keep-until-done'
@@ -70,8 +73,23 @@ describe('keep going until done: continue', () => {
     const d = persistDecision(facts({ reply: '', ok: true }), run())
     expect(d.act).toBe('continue')
   })
-  it('WAITING ON its own build is sent on; WAITING ON CI too (backoff paces it)', () => {
-    expect(kind({ reply: 'Build started.\n\nWAITING ON the e2e run' })).toBe('continue')
+  it('a real wait is not retried blindly: watched ones are left, others looked at after 10, 20, 40 min', () => {
+    const reply = 'Pushed.\n\nWAITING ON CI'
+    expect(kind({ reply, waitWatched: true })).toBe('none')
+    expect(persistDecision(facts({ reply }), run())).toMatchObject({ act: 'wait', at: T0 + 600_000 })
+    const d = persistDecision(facts({ reply, now: T0 + 600_000 }), run())
+    expect(d.act === 'continue' && d.text).toMatch(/Look once whether that happened/)
+    const r = run()
+    afterTurn(r, { tools: 4, reply })
+    for (const words of ['Not yet.', 'CI is still running.', 'No change so far.']) {
+      noteContinued(r, T0, false)
+      afterTurn(r, { tools: 2, reply: `${words}\n\nWAITING ON CI` })
+    }
+    expect(persistDecision(facts({ reply }), r)).toMatchObject({
+      act: 'stop',
+      final: false,
+      note: 'Stopped, no progress: it still waits on CI'
+    })
   })
 })
 
@@ -97,6 +115,19 @@ describe('keep going until done: it still stops for the person', () => {
     ])
       expect(persistDecision(facts({ reply }), run()).act, reply).toBe('none')
     expect(waitsForGo('I ran the tests and fixed the header. Next I will add the chip.')).toBe(false)
+  })
+  it('any question that is not "shall I go on?", and a step handed to the person', () => {
+    for (const reply of [
+      'Should the menu open on hover or on click?',
+      'Tests pass. Shall I continue with the delete of the old rows in production?',
+      'Do you want me to continue with the red one or the blue one?',
+      'The build is in. Restart the app, then tell me what you see.',
+      'I need you to approve the certificate.'
+    ]) {
+      const d = persistDecision(facts({ reply }), run())
+      expect(d.act, reply).toBe('none')
+      if (d.act === 'none') expect(d.note, reply).toMatch(/^Waiting for you: /)
+    }
   })
   it('DONE and READY TO CHECK end the run, honestly', () => {
     const done = persistDecision(facts({ reply: 'Fixed and checked.\n\nDONE' }), run())
@@ -167,14 +198,78 @@ describe('keep going until done: limits, load, network, ceilings', () => {
   })
 })
 
+describe('no progress', () => {
+  it('stops after three continues that changed nothing, and says why', () => {
+    const r = run()
+    for (let i = 0; i < 3; i++) {
+      expect(persistDecision(facts({ reply: 'Still looking.', now: T0 + 3_600_000 }), r).act).toBe('continue')
+      noteContinued(r, T0, false)
+      afterTurn(r, { tools: 0, reply: 'Still looking.' })
+    }
+    expect(persistDecision(facts({ reply: 'Still looking.', now: T0 + 3_600_000 }), r)).toMatchObject({
+      act: 'stop',
+      final: false,
+      note: 'Stopped, no progress: 3 tries in a row changed nothing'
+    })
+    // Woken by something else and it moved: it may be sent on again.
+    afterTurn(r, { tools: 5, reply: 'Wrote the store. Next I will wire it.' })
+    expect(r.idleStrikes).toBe(0)
+  })
+})
+
+describe("a Conductor's Main", () => {
+  const reply = 'Sent #12 and #14 their next steps.'
+  it('follows its agents: silent while they work, over when nothing is open', () => {
+    expect(persistDecision(facts({ reply, main: { working: 2, open: 1 } }), run())).toMatchObject({
+      act: 'none',
+      note: 'Waiting: 2 agents are working and will report here'
+    })
+    expect(persistDecision(facts({ reply, main: { working: 0, open: 0 } }), run())).toMatchObject({
+      act: 'stop',
+      final: true
+    })
+  })
+  it('is told to go by check results and a go already given, and is handed no go', () => {
+    const d = persistDecision(facts({ reply, main: { working: 0, open: 2 } }), run())
+    expect(d.act).toBe('continue')
+    if (d.act !== 'continue') return
+    expect(d.text).toMatch(/2 agents have stopped with work left/)
+    expect(d.text).toMatch(/do not ask for it again/)
+    expect(d.text).toMatch(/This message is not a go/)
+    expect(d.text).toMatch(/release, deploy, merge, delete/)
+  })
+  it('a question it relayed stays open, and a cut turn is picked up even while agents work', () => {
+    expect(kind({ reply: 'Want me to merge #12 into main?', main: { working: 0, open: 2 } })).toBe('none')
+    expect(kind({ reply: '', ok: false, main: { working: 2, open: 0 } })).toBe('continue')
+  })
+})
+
+describe('what the settings panel says', () => {
+  it('count and time against their limits; time stops counting at a stop', () => {
+    expect(runLine(UNTIL_DONE_OFF, T0)).toBeNull()
+    expect(runLine({ on: true, count: 0, startedAt: T0, note: '' }, T0)).toBeNull()
+    expect(runLine({ on: true, count: 3, startedAt: T0, note: '' }, T0 + 72 * 60_000)).toBe('sent on 3 of 50 · 1 h 12 min of 12 h')
+    expect(runLine({ on: true, count: 3, startedAt: T0, note: 'Stopped, no progress: x' }, T0 + 9e6)).toBe('sent on 3 of 50')
+  })
+  it('turned on in an idle chat: only a reply that says there is more is carried on', () => {
+    expect(saysMoreToDo('Header done. Next I will do the footer.')).toBe(true)
+    expect(saysMoreToDo('Want me to continue with the rest?')).toBe(true)
+    expect(saysMoreToDo('Paris is the capital of France.')).toBe(false)
+    expect(saysMoreToDo('Next I will need your password.')).toBe(false)
+    expect(saysMoreToDo('')).toBe(false)
+  })
+})
+
 describe('the chip', () => {
   it('shows only while the switch is on, with the count, and turns amber at a stop', () => {
     expect(keepChip({})).toBeNull()
-    expect(keepChip({ keepUntilDone: true })).toMatchObject({ label: 'keeps going', stopped: false })
-    expect(keepChip({ keepUntilDone: true, keepRunCount: 3 })?.label).toBe('keeps going · 3')
+    expect(keepChip({ keepUntilDone: true })).toMatchObject({ label: 'until done', stopped: false })
+    expect(keepChip({ keepUntilDone: true, keepRunCount: 3 })?.label).toBe('until done · 3')
     const c = keepChip({ keepUntilDone: true, keepRunCount: 50, keepRunNote: 'Stopped after 50 continues; it is still not done' })
     expect(c?.stopped).toBe(true)
     expect(c?.title).toMatch(/Stopped after 50 continues/)
+    // A wait is not a stop.
+    expect(keepChip({ keepUntilDone: true, keepRunNote: 'Waiting on CI: it goes on when that happened' })?.stopped).toBe(false)
   })
 })
 

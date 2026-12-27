@@ -2,11 +2,17 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import type { BrowserChoice } from '../../../preload'
 import type { useBrowserSetting, useConductorSettings } from '../hooks/useChatSettings'
 import { namesThatFit, type ChatMode, type Notable } from '../lib/chat-settings'
+import {
+  LIMITS_TEXT,
+  MAX_NO_PROGRESS,
+  runLine,
+  type UntilDoneState
+} from '../../../shared/keep-until-done'
 import { SignInsDialog } from './SignInsDialog'
 import './chat-settings.css'
 
 /**
- * One button under the message box for the settings people set and forget: Mode, Keep going,
+ * One button under the message box for the settings people set and forget: Mode, Until done,
  * Routing and Answers (a Conductor's Main chat only) and Browser. They were five pills in a row of
  * seven on two lines (2026-12-21, "this is getting a lot now can we clean it up somehow"). The
  * button names the mode and whatever is not at its default (lib/chat-settings.ts); its panel has
@@ -37,8 +43,8 @@ function SettingRow<T extends string | boolean>({
   value: T
   choices: Choice<T>[]
   onPick: (v: T) => void
-  /** Beside the name: "round 2 of 6". */
-  note?: string
+  /** Beside the name: "sent on 3 of 50". */
+  note?: React.ReactNode
   /** An agent using the Mac may not press it (lib/agent-guard.ts). */
   agentOff?: boolean
   children?: React.ReactNode
@@ -106,6 +112,17 @@ function SettingRow<T extends string | boolean>({
   )
 }
 
+/** How far this run of Until done is against its limits; the time goes on while the panel is open. */
+function RunLine({ state }: { state: UntilDoneState }): React.JSX.Element | null {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 20_000)
+    return () => clearInterval(t)
+  }, [])
+  const line = runLine(state, now)
+  return line ? <>{line}</> : null
+}
+
 export function ChatSettings({
   open,
   onOpen,
@@ -113,10 +130,8 @@ export function ChatSettings({
   mode,
   modeChoices,
   onPickMode,
-  keepGoing,
-  rounds,
-  maxRounds,
-  onKeepGoing,
+  untilDone,
+  onUntilDone,
   conductor,
   browser
 }: {
@@ -126,10 +141,8 @@ export function ChatSettings({
   mode: ChatMode
   modeChoices: Choice<ChatMode>[]
   onPickMode: (m: ChatMode) => void
-  keepGoing: boolean
-  rounds: number
-  maxRounds: number
-  onKeepGoing: (on: boolean) => void
+  untilDone: UntilDoneState
+  onUntilDone: (on: boolean) => void
   conductor: ReturnType<typeof useConductorSettings>
   browser: ReturnType<typeof useBrowserSetting>
 }): React.JSX.Element {
@@ -298,24 +311,34 @@ export function ChatSettings({
             agentOff
           />
           <SettingRow
-            id="keep-going"
-            name="Keep going"
-            note={keepGoing && rounds > 0 ? `round ${rounds} of ${maxRounds}` : undefined}
-            value={keepGoing}
-            onPick={onKeepGoing}
+            id="until-done"
+            name="Until done"
+            note={<RunLine state={untilDone} />}
+            value={untilDone.on}
+            onPick={onUntilDone}
             choices={[
               {
                 value: false,
                 label: 'Off',
-                hint: `The agent stops when its turn ends. On asks it whether anything is left and lets it carry on, up to ${maxRounds} rounds`
+                hint: 'The agent stops when its turn ends, and you send it on'
               },
               {
                 value: true,
                 label: 'On',
-                hint: `After each turn it is asked if anything is left and carries on, up to ${maxRounds} rounds. Stops when done, when it asks you, or when you write`
+                hint: `${
+                  conductor.routing
+                    ? 'Carries on when its agents stop with work left'
+                    : 'Sent on when it stops, until it says it is done'
+                }. At most ${LIMITS_TEXT} or ${MAX_NO_PROGRESS} tries with no progress. Questions, permissions, releases and merges wait for you`
               }
             ]}
-          />
+          >
+            {untilDone.note && (
+              <div className="chat-setting-status" data-testid="until-done-note" role="status">
+                {untilDone.note}
+              </div>
+            )}
+          </SettingRow>
           {conductor.routing && (
             <SettingRow
               id="routing"

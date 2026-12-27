@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest'
+import { UNTIL_DONE_OFF } from '../../../shared/keep-until-done'
 import { namesThatFit, notableSettings, type ChatSettingsState } from './chat-settings'
 
 const base: ChatSettingsState = {
   mode: 'bypassPermissions',
-  keepGoing: false,
-  rounds: 0,
-  maxRounds: 6,
+  untilDone: UNTIL_DONE_OFF,
   routing: null,
   selfAnswer: null,
   ownBrowser: null
@@ -21,13 +20,13 @@ describe('what the settings button names', () => {
   })
   it('names every setting that is not at its default', () => {
     expect(
-      texts({ keepGoing: true, rounds: 2, routing: 'auto', selfAnswer: true, ownBrowser: 'Brave' })
-    ).toEqual(['Full access', 'Keep going 2/6', 'Answers obvious', 'Auto routing', 'Brave'])
+      texts({ untilDone: { on: true, count: 2, startedAt: 1, note: '' }, routing: 'auto', selfAnswer: true, ownBrowser: 'Brave' })
+    ).toEqual(['Full access', 'Until done 2/50', 'Answers obvious', 'Auto routing', 'Brave'])
   })
   it('marks only what was changed (named on the hover card of the folded logo)', () => {
     expect(notableSettings(base).some((n) => n.changed)).toBe(false)
     expect(notableSettings({ ...base, mode: 'ask' }).some((n) => n.changed)).toBe(true)
-    expect(notableSettings({ ...base, keepGoing: true }).some((n) => n.changed)).toBe(true)
+    expect(notableSettings({ ...base, untilDone: { ...UNTIL_DONE_OFF, on: true } }).some((n) => n.changed)).toBe(true)
   })
 })
 
