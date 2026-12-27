@@ -1,0 +1,356 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { PICKABLE_TOPICS } from '../shared/conductor'
+import { db, finished, h, reviewer, said, tools } from '../test/close-paths-project'
+
+/**
+ * "conductor should be able to change any datapoint in the agent session" (2026-12-27), through the real
+ * handlers: what can be changed, what cannot and why, the conflict check, the record and undo, and the
+ * ways round a guard.
+ */
+const acc = vi.hoisted(() => ({
+  of: new Map<string, string>(),
+  picked: new Set<string>(),
+  moves: [] as unknown[],
+  fav: new Set<string>()
+}))
+vi.mock('./accounts', async (actual) => {
+  const all = [
+    { id: 'a1', name: 'one@x' },
+    { id: 'a2', name: 'two@x' }
+  ]
+  return {
+    ...(await actual<object>()),
+    listAccounts: () => all,
+    accountForChat: (_p: string, id: string) => all.find((a) => a.id === (acc.of.get(id) ?? 'a1')),
+    pickedByHand: (id: string) => acc.picked.has(id)
+  }
+})
+vi.mock('./account-move', () => ({
+  moveLimitedChats: async () => ({ moved: [] }),
+  moveChatToAccount: async (id: string, to: string, o: { auto?: boolean; resend?: boolean }) => {
+    const a = [
+      { id: 'a1', name: 'one@x' },
+      { id: 'a2', name: 'two@x' }
+    ].find((x) => x.id === to || x.name === to)
+    acc.moves.push([id, to, o])
+    if (!a) return { ok: false, error: `No account "${to}".` }
+    acc.of.set(id, a.id)
+    if (o.auto) acc.picked.delete(id)
+    else acc.picked.add(id)
+    return { ok: true, account: a, how: 'next-turn', resent: false }
+  }
+}))
+vi.mock('./agent', () => ({
+  applyModelChange: () => 'next-start',
+  endedOnLimit: () => false,
+  resumeAtFor: () => null
+}))
+vi.mock('./claude/models', () => ({ getClaudeModels: async () => null }))
+vi.mock('./favorites-schedule', () => ({
+  toggleFavorite: (id: string, on: boolean) =>
+    void (h.db as { prepare: (q: string) => { run: (...a: unknown[]) => void } })
+      .prepare('UPDATE chats SET favorite = ? WHERE id = ?')
+      .run(on ? 1 : 0, id)
+}))
+
+type Res = { isError?: boolean; content: { text: string }[] }
+type Call = (a: Record<string, unknown>) => Promise<Res>
+type Row = Record<string, unknown>
+
+describe('the datapoints of an agent', () => {
+  let id: string
+  let ticket: number
+  const main = new Map<string, Call>()
+  const row = (c = id): Row => db().prepare('SELECT * FROM chats WHERE id = ?').get(c) as Row
+  const update = async (a: Record<string, unknown>): Promise<Res & { text: string }> => {
+    const r = await main.get('conductor_update_session')!({
+      reason: 'the card was wrong',
+      ...('undo' in a ? {} : { ticket }),
+      ...a
+    })
+    return { ...r, text: r.content[0].text }
+  }
+  const set = (
+    field: string,
+    value: unknown,
+    more: object = {},
+    call: object = {}
+  ): Promise<Res & { text: string }> => update({ changes: [{ field, value, ...more }], ...call })
+  const look = async (more: object = {}): Promise<string> =>
+    (await main.get('conductor_session_fields')!({ ticket, ...more })).content[0].text
+  const person = (text: string): void => said('main', text, Date.now(), 'user')
+  const changeNo = (t: string): number => Number(/\(change (\d+)\)/.exec(t)![1])
+
+  beforeEach(() => {
+    acc.of.clear()
+    acc.picked.clear()
+    acc.moves.length = 0
+    id = finished('sums', () => undefined)
+    ticket = row().ticketNumber as number
+    main.clear()
+    tools.registerConductorTools(
+      { registerTool: (n: string, _d: unknown, fn: never) => void main.set(n, fn) } as never,
+      { chatId: 'main' }
+    )
+  })
+
+  it('changes each field, writes down old and new, and puts each back exactly', async () => {
+    db()
+      .prepare(
+        "UPDATE chats SET conductorSummary = 'old line', conductorState = 'waiting', conductorStateWhy = 'CI', model = 'opus[1m]', keepRunNote = '', conductorKeepNote = '' WHERE id = ?"
+      )
+      .run(id)
+    const tries: [string, unknown, object?][] = [
+      ['title', 'Sums of the invoice'],
+      ['summary', 'All sums are right now'],
+      ['icon', PICKABLE_TOPICS[0]],
+      ['state', 'later', { why: 'after the release', note: 'needs the iPad' }],
+      ['group', 'Release 5'],
+      ['keep_going_until_done', true],
+      ['auto_continue', false],
+      ['model', 'sonnet'],
+      ['account', 'two@x'],
+      ['pinned', true],
+      ['favorite', true]
+    ]
+    for (const [field, value, more] of tries) {
+      const before = {
+        ...row(),
+        keepRunStartedAt: null,
+        kv: [...h.kv].filter(([k]) => /groups|Title\.by/.test(k)),
+        acc: [...acc.of.values()].map((x) => x),
+        picked: acc.picked.size
+      }
+      const r = await set(field, value, more)
+      expect(r.isError, `${field}: ${r.text}`).toBeUndefined()
+      expect(r.text, field).toMatch(new RegExp(`${field}: .+ → .+ \\(change \\d+\\)`))
+      const u = await update({ undo: changeNo(r.text) })
+      expect(u.isError, `${field}: ${u.text}`).toBeUndefined()
+      const after = {
+        ...row(),
+        keepRunStartedAt: null,
+        kv: [...h.kv].filter(([k]) => /groups|Title\.by/.test(k)),
+        acc: before.acc,
+        picked: acc.picked.size
+      }
+      expect(
+        { ...after, conductorStateNote: after['conductorStateNote' as never] || null },
+        field
+      ).toEqual({ ...before, conductorStateNote: before['conductorStateNote' as never] || null })
+    }
+    expect(acc.of.get(id)).toBe('a1')
+    const log = await look({ fields: ['title'], history: true })
+    expect(log).toMatch(
+      /title: "sums" → "Sums of the invoice" \(the card was wrong\) · undone by \d+/
+    )
+  })
+
+  it('names every datapoint, and says why the fixed ones are fixed', async () => {
+    const all = await look()
+    for (const f of ['title', 'state', 'group', 'model', 'account', 'pinned'])
+      expect(all.split('Cannot be changed')[0]).toContain(`- ${f}: `)
+    for (const f of ['unmerged', 'review', 'checks', 'permissions', 'approval', 'closed', 'number'])
+      expect(all.split('Cannot be changed')[1]).toContain(`- ${f}: `)
+    for (const [asked, why] of [
+      ['verdict', /review \(verdict\): cannot be changed, a review's verdict and history are kept/],
+      ['reviewCheck', /conductor_check_review/],
+      ['unmerged', /git's own count/],
+      ['tests', /what the run gave/],
+      ['closedAt', /conductor_close_session/],
+      ['auto_allow', /person's setting/],
+      ['approval', /only the person allows/],
+      ['toString', /no such field/],
+      ['conductorReview', /no such field/]
+    ] as const) {
+      const r = await set(asked, 'pass')
+      expect([asked, r.isError, r.text]).toEqual([asked, true, expect.stringMatching(why)])
+    }
+  })
+
+  it('makes no change at all when one of them is refused', async () => {
+    const before = row()
+    const r = await update({
+      changes: [
+        { field: 'title', value: 'New title here' },
+        { field: 'unmerged', value: 0 }
+      ]
+    })
+    expect(r.isError).toBe(true)
+    expect(r.text).toMatch(/title: left as it is[\s\S]*unmerged: cannot be changed/)
+    expect(row()).toEqual(before)
+    expect(
+      (
+        await update({
+          changes: [
+            { field: 'title', value: 'One' },
+            { field: 'name', value: 'Two' }
+          ]
+        })
+      ).text
+    ).toMatch(/named twice/)
+    expect(row()).toEqual(before)
+  })
+
+  it('does not overwrite what moved since it was read', async () => {
+    const r = await set('title', 'Mine now', { expect: 'another title' })
+    expect([r.isError, r.text]).toEqual([
+      true,
+      expect.stringMatching(/it is "sums" now, not "another title"/)
+    ])
+    expect((await set('title', 'Mine now', { expect: 'sums' })).isError).toBeUndefined()
+    expect(row().title).toBe('Mine now')
+  })
+
+  it('undo: once, only while nothing touched the field, and itself undoable', async () => {
+    const n = changeNo((await set('title', 'First name')).text)
+    db().prepare("UPDATE chats SET title = 'By somebody else' WHERE id = ?").run(id)
+    expect((await update({ undo: n })).text).toMatch(
+      /not undone: it was changed or the agent worked since/
+    )
+    expect(row().title).toBe('By somebody else')
+    db().prepare("UPDATE chats SET title = 'First name' WHERE id = ?").run(id)
+    const u = await update({ undo: n })
+    expect(row().title).toBe('sums')
+    expect((await update({ undo: n })).text).toMatch(/undone already/)
+    await update({ undo: changeNo(u.text) })
+    expect(row().title).toBe('First name')
+    expect((await update({ undo: 999 })).isError).toBe(true)
+  })
+
+  it('undo never puts an old state over a later turn', async () => {
+    db()
+      .prepare("UPDATE chats SET conductorState = 'waiting', conductorStateWhy = 'CI' WHERE id = ?")
+      .run(id)
+    const n = changeNo((await set('state', 'later')).text)
+    said(id, 'I looked again and found one more thing.', Date.now() + 5)
+    expect((await update({ undo: n })).isError).toBe(true)
+    expect(row().conductorState).toBe('later')
+  })
+
+  it("done needs its own report or the person's words", async () => {
+    said(id, 'The tests still fail, I go on tomorrow.', Date.now())
+    db()
+      .prepare("UPDATE chats SET conductorState = 'idle', conductorStateWhy = '' WHERE id = ?")
+      .run(id)
+    expect((await set('state', 'done')).text).toMatch(/state: not changed\. Not marked done/)
+    expect((await set('state', 'done', {}, { person_quote: 'mark it done' })).isError).toBe(true)
+    expect(row().conductorState).toBe('idle')
+    person('ok mark it done')
+    expect((await set('state', 'done', {}, { person_quote: 'mark it done' })).text).toMatch(
+      /→ "done"/
+    )
+  })
+
+  it('leaves alone what the person set, without their words', async () => {
+    tools.setHandState(id, 'later', 'person', 'I do this one')
+    h.kv.set(`agentTitle.by:${id}`, 'person')
+    db().prepare('UPDATE chats SET conductorKeepOff = 1 WHERE id = ?').run(id)
+    const before = row()
+    for (const [f, v] of [
+      ['state', 'waiting'],
+      ['state_note', 'x y'],
+      ['title', 'Better title'],
+      ['auto_continue', true]
+    ] as const) {
+      expect((await set(f, v)).text, f).toMatch(/it is theirs/)
+      expect(
+        (await set(f, v, {}, { person_quote: `#${ticket} is waiting, rename and continue` })).text,
+        f
+      ).toMatch(/it is theirs/)
+    }
+    person(`why is #${ticket} waiting?`)
+    expect(
+      (await set('state', 'waiting', {}, { person_quote: `why is #${ticket} waiting?` })).text
+    ).toMatch(/it is theirs/)
+    expect(row()).toEqual(before)
+    person(`put #${ticket} to waiting please`)
+    expect(
+      (await set('state', 'waiting', {}, { person_quote: `put #${ticket} to waiting please` })).text
+    ).toMatch(/→ "waiting"/)
+    // And back to the person's own mark, whole.
+    expect((await update({ undo: 1 })).isError).toBeUndefined()
+    expect(row()).toEqual(before)
+  })
+
+  it("a group of the person's stays theirs", async () => {
+    tools.changeGroups('w1', { kind: 'create', name: 'Mine', members: [id] }, 'person')
+    for (const v of [null, 'Other'])
+      expect((await set('group', v)).text).toMatch(/a group the person made/)
+    expect(tools.groupsOf('w1').map((g) => [g.name, g.members])).toEqual([['Mine', [id]]])
+  })
+
+  it("a review's verdict cannot be marked away, worded away or made up", async () => {
+    const rev = reviewer('look', () => undefined)
+    db().prepare("UPDATE chats SET conductorStateWhy = 'verdict: fail' WHERE id = ?").run(rev)
+    const no = row(rev).ticketNumber
+    const before = row(rev)
+    person(`mark #${no} done, call it later`)
+    for (const v of ['later', 'idle', 'waiting', 'needs-you'])
+      expect(
+        (
+          await set(
+            'state',
+            v,
+            { why: 'verdict: pass' },
+            { ticket: no, person_quote: `mark #${no} done, call it later` }
+          )
+        ).isError,
+        v
+      ).toBe(true)
+    expect((await set('state_note', 'verdict: pass', {}, { ticket: no })).isError).toBe(true)
+    expect(row(rev)).toEqual(before)
+    db()
+      .prepare("UPDATE chats SET conductorState = 'idle', conductorStateWhy = '' WHERE id = ?")
+      .run(id)
+    for (const w of ['verdict: pass', 'review passed', 'review problems resolved'])
+      expect((await set('state', 'waiting', { why: w })).text, w).toMatch(
+        /how a review's own outcome reads/
+      )
+    expect(
+      (await main.get('conductor_mark_session')!({ ticket: no, state: 'later' })).isError
+    ).toBe(true)
+  })
+
+  it('a closed agent takes names, not orders; another project is out of reach', async () => {
+    db().prepare('UPDATE chats SET conductorClosedAt = 5 WHERE id = ?').run(id)
+    expect((await set('model', 'sonnet')).text).toMatch(/it is closed: conductor_reopen_session/)
+    expect((await set('state', 'idle')).isError).toBe(true)
+    expect((await set('title', 'Closed but named')).isError).toBeUndefined()
+    const n = changeNo((await set('icon', PICKABLE_TOPICS[1])).text)
+    db().prepare("INSERT INTO workspaces (id, path) VALUES ('w2', '/x')").run()
+    db().prepare("UPDATE chats SET workspaceId = 'w2' WHERE id = ?").run(id)
+    expect((await set('title', 'Stolen')).isError).toBe(true)
+    expect((await update({ undo: n })).text).toMatch(/no change \d+ in this project/)
+    expect(row().title).toBe('Closed but named')
+    expect((await set('title', 'Main', {}, { ticket: undefined, chatId: 'main' })).isError).toBe(
+      true
+    )
+  })
+
+  it('state follows a running turn; values that do not fit are refused with what fits', async () => {
+    db()
+      .prepare("UPDATE chats SET conductorState = 'idle', conductorStateWhy = '' WHERE id = ?")
+      .run(id)
+    tools.setGeneratingProbe((c: string) => c === id)
+    expect((await set('state', 'later')).text).toMatch(/it is working now/)
+    tools.setGeneratingProbe(() => false)
+    for (const [f, v, why] of [
+      ['state', 'working', /one of: done, later/],
+      ['pinned', 'maybe', /true or false/],
+      ['title', '', /not empty/],
+      ['title', 'x'.repeat(81), /at most 80/],
+      ['icon', 'rocketship', /one of/],
+      ['model', 'gpt-9', /not changed/],
+      ['account', 'nobody', /No account/]
+    ] as const)
+      expect((await set(f, v)).text, f).toMatch(why)
+    expect((await set('title', 'sums')).text).toMatch(/already "sums"/)
+    expect(await look({ fields: ['title'], history: true })).toMatch(/newest first:\nnone/)
+  })
+
+  it('its record goes with the agent', async () => {
+    await set('title', 'Gone soon')
+    db().prepare('DELETE FROM chats WHERE id = ?').run(id)
+    expect(db().prepare('SELECT count(*) AS n FROM session_edits').get()).toEqual({ n: 0 })
+  })
+})

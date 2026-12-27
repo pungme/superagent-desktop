@@ -157,6 +157,7 @@ import {
   getChat,
   getChatProvider,
   getChatModel,
+  setChatPinned,
   setChatModel,
   getDb,
   getWorkspace,
@@ -280,7 +281,8 @@ import { restartPending } from './restart-resume'
 import { createFinishReporter, type FinishReporter } from './conductor-finish'
 import { finishKind, finishSig, reportableNow, type FinishItem } from '../shared/conductor-finish'
 import { PendingApprovals } from './pending-approvals'
-import { accountForChat, isLimitReply, listAccounts, setFollowProbe } from './accounts'
+import { accountForChat, isLimitReply, listAccounts, pickedByHand, setFollowProbe } from './accounts'
+import { registerSessionFields, type Op } from './session-fields-tools'
 import { setAttachmentSink } from './attachment-log'
 import { judgeIdle } from '../shared/conductor-keepgoing'
 import { ownRepos, projectRepos, refreshShip, shipOf, shipStale } from './ship-facts'
@@ -375,7 +377,7 @@ import {
   type ReviewInfo,
   clearedReview
 } from '../shared/conductor-review'
-import { briefRereviews, minorOpenWhy, replacedWhy, RESOLVED_WHY, reviewOutcome } from '../shared/review-words'
+import { briefRereviews, minorOpenWhy, replacedWhy, RESOLVED_WHY, reviewedLabel, reviewOutcome } from '../shared/review-words'
 import { CHECK_RESULTS, checkLine, checkTotals, describeCheck, readFindings, type ReviewCheck } from '../shared/review-check'
 import { addChecks, standing, type CheckInput, type Git, type Standing } from './review-check'
 import { matchHeld, sameBrief, startHeldHint, type HeldAgent } from '../shared/held-spawn'
@@ -6192,7 +6194,15 @@ function registerCheckReview(server: McpServer, chatId: string): void {
   )
 }
 
-export function registerConductorTools(server: McpServer, ctx: { chatId: string | null }): void {
+export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | null }): void {
+  // Every handler by name: conductor_update_session goes through them, so a guard is written once.
+  const ops = new Map<string, Op>()
+  const server = {
+    registerTool: ((name: string, def: never, run: never) => {
+      ops.set(name, run)
+      return mcp.registerTool(name, def, run)
+    }) as McpServer['registerTool']
+  } as McpServer
   if (!ctx.chatId) return
   const info = conductorOfMain(getDb(), ctx.chatId)
   if (!info) return
@@ -8121,6 +8131,17 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           true,
           s.chatId
         )
+      // A review's outcome is saved as its state: a mark would write over it, or make one up.
+      if (reviewedLabel(s.saved?.why) && state === 'done' && s.saved?.state === 'done')
+        return said(`${nameOf(s) || s.title} is Done already, with its verdict on its card.`, false, s.chatId)
+      if (reviewedLabel(s.saved?.why))
+        return said(
+          `Not marked: ${nameOf(s) || s.title} is a review, and its verdict stays as it was given. Record what a check of its findings showed with conductor_check_review, or ask for a new review.`,
+          true,
+          s.chatId
+        )
+      if (reviewedLabel(why) || reviewedLabel(note))
+        return said("Not marked: that is how a review's own outcome reads. Say it in other words.", true, s.chatId)
       // Done is strict (rules v6): the agent's own report must say so, unless the person did.
       if (state === 'done' && !person_confirmed) {
         const v = honestVerdictOf(s.chatId, s.saved)
@@ -8142,6 +8163,49 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       return said(`Marked ${(nameOf(s) || '')} "${s.title}" ${state}.`, false, s.chatId)
     }
   )
+
+  registerSessionFields(server, {
+    db: getDb,
+    op: (name) => ops.get(name)!,
+    find,
+    target: (chatId) => {
+      const row = findSession(getDb(), ws, { chatId })
+      const card = row && sessionsOf(now(), true).find((x) => x.chatId === chatId)
+      return row && card ? { row, card } : null
+    },
+    active: workingNow,
+    quoted: (q) => quotedByPerson(personMessages(ctx.chatId!), q, Date.now()),
+    nameOf: ({ row }) => `${nameOf(row) || ''} "${row.title}"`.trim(),
+    groups: () => groupsOf(ws),
+    lastEvent: (chatId) => Math.max(0, ...tailChatEvents(chatId, 1).map((e) => e.ts)),
+    model: (chatId) => getChatModel(chatId),
+    account: (chatId) => {
+      const p = getChatProvider(chatId)
+      if (listAccounts(p).length < 2) return null
+      const a = accountForChat(p, chatId)
+      return { id: a.id, name: a.name, picked: pickedByHand(chatId) }
+    },
+    moveAccountBack: async (chatId, id, picked) => {
+      const { moveChatToAccount } = await import('./account-move')
+      const r = await moveChatToAccount(chatId, id, { resend: false, auto: !picked, busy: isGenerating(chatId) })
+      refresh()
+      return { ok: r.ok, text: r.error ?? '' }
+    },
+    kv: { get: (k) => kvGet(k), set: (k, v) => kvSet(k, v), del: (k) => kvDel(k) },
+    setTitle: (chatId, title) => setChatTitle(chatId, title),
+    pin: {
+      read: (chatId) => ({ on: !!getChat(chatId)?.pinned, at: getChat(chatId)?.pinnedAt ?? null }),
+      write: (chatId, on, at) => {
+        setChatPinned(chatId, on)
+        if (on && at) getDb().prepare('UPDATE chats SET pinnedAt = ? WHERE id = ?').run(at, chatId)
+      }
+    },
+    favorite: {
+      read: (chatId) => !!getChat(chatId)?.favorite,
+      write: async (chatId, on) => (await import('./favorites-schedule')).toggleFavorite(chatId, on)
+    },
+    refresh
+  })
 }
 
 /** What goes in front of a Main chat's agent: its job and the sessions now. */

@@ -914,6 +914,8 @@ export function conductorPrompt(routing: ConductorRouting, opts: { selfAnswer?: 
       'bug even when it is about icons or layout); when the work turns out to be another kind, change ' +
       'it with conductor_set_session_icon without asking. Without one Superagent guesses from the ' +
       'title and the brief. ' +
+      'Anything else on a card that is wrong, you correct: conductor_session_fields shows every datapoint and why ' +
+      'some are fixed, conductor_update_session changes the others (several at once, with undo). ' +
       '"Keep going until done" is a switch per agent (its menu, its header): when the person says "keep it going", ' +
       '"do not stop", "run it until it is done" or the work is a long run they want carried through, switch it on ' +
       "with conductor_keep_going_until_done (or keep_going_until_done on conductor_spawn_session / " +

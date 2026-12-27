@@ -1,0 +1,153 @@
+import { test, expect, _electron as electron, type Page } from '@playwright/test'
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+/**
+ * The Conductor corrects the datapoints of an agent's card (2026-12-27, "conductor should be able to change any
+ * datapoint in the agent session"): supercut's real agents on a clone of the real stores (COVE_PERF_DATA), through
+ * the app's own tool server, as its Conductor calls it. Every agent CLI is a stand-in and the project a made-up
+ * repository. Pictures before, changed and undone, light and dark, in FIELDS_SHOTS.
+ */
+const DATA = process.env.COVE_PERF_DATA
+const OUT = process.env.FIELDS_SHOTS
+test.skip(!DATA || !OUT, 'set COVE_PERF_DATA and FIELDS_SHOTS')
+
+const git = (cwd: string, ...a: string[]): string =>
+  execFileSync('git', ['-C', cwd, '-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { encoding: 'utf8' }).trim()
+
+test('the Conductor corrects a card, is refused on facts, and undoes it', async () => {
+  test.setTimeout(240_000)
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'cove-fields-')))
+  const [data, proj, home] = ['data', 'proj', 'home'].map((d) => join(tmp, d))
+  for (const d of [data, proj, join(home, '.claude'), join(home, '.local', 'bin')]) mkdirSync(d, { recursive: true })
+  writeFileSync(join(home, '.claude', 'settings.json'), '{}')
+  writeFileSync(join(home, '.claude.json'), '{}')
+  for (const f of ['claude', 'codex', 'agy']) {
+    const p = join(home, '.local', 'bin', f)
+    writeFileSync(p, '#!/bin/sh\n[ "$1" = --version ] && echo "2.1.314 (Claude Code)"\nexit 0\n')
+    chmodSync(p, 0o755)
+  }
+  for (const f of ['cove.db', 'transcripts.sqlite']) execFileSync('cp', ['-c', join(DATA!, f), join(data, f)])
+  const sql = (q: string): string => execFileSync('/usr/bin/sqlite3', [join(data, 'cove.db'), q], { encoding: 'utf8' }).trim()
+  git(proj, 'init', '-q', '-b', 'main')
+  writeFileSync(join(proj, '.gitignore'), '.worktrees/\n.superagent/\n')
+  git(proj, 'add', '-A')
+  git(proj, 'commit', '-q', '-m', 'init')
+  const ws = sql("select id from workspaces where name = 'supercut'")
+  const idOf = (n: number): string => sql(`select id from chats where workspaceId = '${ws}' and ticketNumber = ${n}`)
+  const [AUTHOR, REVIEW] = [275, 281]
+  sql(
+    `update chats set provider='claude', claudeSessionId=null, cwd=case when cwd is null then null else '${proj}' end;
+     update workspaces set path='${proj}';
+     delete from conductor_watches; delete from routines; delete from queued_sends;
+     update chats set conductorClosedAt=1 where conductorParentId is not null and workspaceId='${ws}' and ticketNumber not in (${AUTHOR}, ${REVIEW});
+     update chats set conductorClosedAt=null, conductorState='idle', conductorStateWhy='', conductorStateBy='agent', keepUntilDone=0 where id='${idOf(AUTHOR)}';
+     update chats set conductorClosedAt=null, conductorState='done', conductorStateWhy='verdict: fail', conductorStateBy='agent' where id='${idOf(REVIEW)}';`
+  )
+  const entry = join(process.env.COVE_APP_OUT ?? join(__dirname, '..', 'out'), 'main', 'quiet-launch.cjs')
+  copyFileSync(join(__dirname, 'quiet-launch.cjs'), entry)
+  const app = await electron.launch({
+    args: ['--use-mock-keychain', '--password-store=basic', entry],
+    env: {
+      ...process.env,
+      COVE_E2E_QUIET: '1',
+      COVE_NO_GIT_FETCH: '1',
+      COVE_USER_DATA: data,
+      COVE_E2E_MCP_URL_FILE: join(tmp, 'mcp-url.txt'),
+      COVE_E2E_CLAUDE_BIN: join(home, '.local', 'bin', 'claude'),
+      COVE_E2E_AGY_BIN: join(home, '.local', 'bin', 'agy'),
+      HOME: home,
+      PATH: `${join(home, '.local', 'bin')}:/usr/bin:/bin`,
+      NODE_ENV: 'production'
+    }
+  })
+  try {
+    const page: Page = await app.firstWindow()
+    await page.waitForLoadState('domcontentloaded')
+    await page.evaluate(() => {
+      localStorage.setItem('cove.onboarded', '1')
+      localStorage.setItem('cove.connectionsOffered', '1')
+      localStorage.setItem('cove.sidebarCollapsed', '0')
+    })
+    await page.reload()
+    await page.waitForSelector('.sidebar', { timeout: 60_000 })
+    mkdirSync(OUT!, { recursive: true })
+    await page.evaluate(async (id) => {
+      const st = (await window.cove.spacesList()) as { spaces: { id: string }[] }
+      const here = async (): Promise<boolean> => (await window.cove.storeTree()).flatMap((g) => g.workspaces).some((x) => x.id === id)
+      for (const sp of st.spaces) {
+        if (await here()) return
+        await window.cove.spacesSwitch(sp.id)
+      }
+    }, ws)
+    const state = (): Promise<{ chatId: string; sessions: Record<string, unknown>[] }> =>
+      page.evaluate(async (w) => (await window.cove.conductorGet(w)) as never, ws)
+    const card = async (n: number): Promise<Record<string, unknown>> => (await state()).sessions.find((s) => s.ticket === n)!
+    const mainChat = (await state()).chatId
+    const call = async (name: string, args: object): Promise<{ text: string; refused: boolean }> => {
+      const res = await fetch(`${readFileSync(join(tmp, 'mcp-url.txt'), 'utf8').trim()}?ws=${ws}&chat=${mainChat}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })
+      })
+      const t = await res.text()
+      const r = JSON.parse(t.startsWith('{') ? t : t.split('\n').find((l) => l.startsWith('data: '))!.slice(6)).result
+      console.log('TOOL', name, JSON.stringify(args), '=>\n' + r.content[0].text)
+      return { text: r.content[0].text, refused: !!r.isError }
+    }
+    const shots = async (name: string): Promise<void> => {
+      await page.waitForTimeout(2_500)
+      for (const t of ['light', 'dark']) {
+        await page.evaluate((x) => document.documentElement.setAttribute('data-theme', x), t)
+        await page.waitForTimeout(250)
+        await page.screenshot({ path: join(OUT!, `desktop-${name}-${t}.png`) })
+      }
+    }
+    await page.getByTestId('sidebar-conductor-row').filter({ hasText: 'supercut' }).first().locator('.sidebar-conductor-name').click()
+    await expect(page.locator('[data-testid=conductor-panel]:visible')).toHaveCount(1, { timeout: 30_000 })
+    const slim = page.locator('[data-testid=conductor-compact]:visible').first()
+    if (await slim.isVisible()) await page.getByRole('button', { name: 'Browser', exact: true }).first().click()
+    await shots('before')
+
+    const was = await card(AUTHOR)
+    const seen = await call('conductor_session_fields', { ticket: AUTHOR })
+    expect(seen.text).toContain(`- title: "${was.title}"`)
+    expect(seen.text).toMatch(/Cannot be changed, and why:[\s\S]*- unmerged: /)
+    // Facts and the verdict are refused, and nothing beside them is changed.
+    const no = await call('conductor_update_session', {
+      ticket: REVIEW, reason: 'try', changes: [{ field: 'title', value: 'All fine' }, { field: 'verdict', value: 'pass' }, { field: 'unmerged', value: 0 }]
+    })
+    expect(no.refused).toBe(true)
+    expect((await call('conductor_update_session', { ticket: REVIEW, reason: 'try', changes: [{ field: 'state', value: 'later' }] })).refused).toBe(true)
+    expect(await card(REVIEW)).toMatchObject({ stateWhy: 'review found problems' })
+
+    const done = await call('conductor_update_session', {
+      ticket: AUTHOR,
+      reason: 'the card named an old step',
+      changes: [
+        { field: 'title', value: 'Playhead after an edit', expect: was.title },
+        { field: 'summary', value: 'Both playhead fixes are in; the iPad check is left.' },
+        { field: 'state', value: 'waiting', why: 'waits for the iPad check', note: 'iPad check on Monday' },
+        { field: 'icon', value: 'bug' },
+        { field: 'group', value: 'Playback' }
+      ]
+    })
+    expect(done.refused).toBe(false)
+    expect(await card(AUTHOR)).toMatchObject({ title: 'Playhead after an edit', state: 'waiting', icon: 'bug', hand: { by: 'conductor', note: 'iPad check on Monday' } })
+    await expect(page.getByText('Playhead after an edit').first()).toBeVisible({ timeout: 15_000 })
+    await shots('changed')
+    expect((await call('conductor_update_session', { ticket: AUTHOR, reason: 'late', changes: [{ field: 'title', value: 'Other', expect: was.title }] })).refused).toBe(true)
+
+    for (const m of [...done.text.matchAll(/\(change (\d+)\)/g)].reverse())
+      expect((await call('conductor_update_session', { undo: Number(m[1]), reason: 'back as it was' })).refused).toBe(false)
+    const back = await card(AUTHOR)
+    for (const k of ['title', 'summary', 'state', 'stateWhy', 'icon', 'group', 'hand']) expect([k, back[k]]).toEqual([k, was[k]])
+    expect((await call('conductor_session_fields', { ticket: AUTHOR, fields: ['title'], history: true })).text).toMatch(/undone by/)
+    await shots('undone')
+  } finally {
+    await app.close().catch(() => undefined)
+    execFileSync('rm', ['-rf', tmp])
+  }
+})
