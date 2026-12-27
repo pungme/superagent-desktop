@@ -34,7 +34,7 @@ export function untilDoneHint(o: { main: boolean; costKnown: boolean; mode: Chat
     `: at most ${limitsText(o.costKnown)} or ${MAX_NO_PROGRESS} tries with no progress.`,
     ' It waits when it spots a question or a step that is yours, but can miss one.',
     o.main ? ' A merge or release it says is next does not stop it.' : '',
-    ' It approves nothing: Mode decides what asks you first',
+    ' It approves nothing: Mode and a Conductor’s Auto-allow decide what asks you first',
     full ? ', and Full access runs most commands without asking' : ''
   ].join('')
 }

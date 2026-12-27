@@ -14,7 +14,7 @@ import { buildAppendedPrompt } from '../prompts'
 import { paneOpenPage } from '../chat-browser-tabs'
 import { describeRepoSet } from '../repo-set'
 import { findAgy } from '../claude-cli'
-import { clearTurn } from '../guardrail'
+import { promptSubmitted } from '../guardrail'
 import { forgetHookCalls, hookSawStep, needsHook } from './approvals'
 import { agyPoolLimitedUntil, limitFromEvent } from '../accounts'
 import { agyQuotaPool, agyRunModel } from '../../shared/agy-fallback'
@@ -651,8 +651,8 @@ export function startAntigravitySession(
       briefed = true
     }
     unanswered.push(body)
-    // A new turn clears whatever the last one read off the web.
-    if (gateKey()) clearTurn(gateKey())
+    // A new turn clears whatever the last one read off the web (not when "Until done" sends it on).
+    if (gateKey()) promptSubmitted(gateKey(), text)
     lifecycle('UserPromptSubmit')
     proc?.stdin.write(encodeUserTurn(body))
   }

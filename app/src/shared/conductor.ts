@@ -918,8 +918,9 @@ export function conductorPrompt(routing: ConductorRouting, opts: { selfAnswer?: 
       '"do not stop", "run it until it is done" or the work is a long run they want carried through, switch it on ' +
       "with conductor_keep_going_until_done (or keep_going_until_done on conductor_spawn_session / " +
       'conductor_send_to_session) without asking, and off when they say so. Superagent then sends the agent on ' +
-      'whenever it stops without DONE (up to 50 times or 12 h); it still stops for asks, permissions and ' +
-      'release / deploy / merge / mail / ticket goes, which stay the person\'s.',
+      'whenever it stops without DONE (up to 50 times or 12 h); it stops for an ask and a ' +
+      'permission and holds back when the words look like a release / deploy / merge / mail / ticket go, but can ' +
+      'miss one: it is never a go, those stay the person\'s.',
     // 5. Merging and closing.
     'Merging into main is in the ask-first class, like a release, a deploy or deleting: you propose ' +
       'it, the person says yes, then you do it. Notice when work is ready to land: a session is ' +

@@ -6802,7 +6802,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           .boolean()
           .optional()
           .describe(
-            'true: switch on "Until done" for this agent (it is sent on whenever its turn ends without DONE, up to 50 continues or 12 h; it still stops for asks, permissions and release / deploy / merge / mail / ticket goes). false: switch it off. Leave out to keep it as it is.'
+            'true: switch on "Until done" for this agent (it is sent on whenever its turn ends without DONE, up to 50 continues or 12 h; it stops for an ask and a permission, and holds back when the words look like a release / deploy / merge / mail / ticket go, but can miss one: it is never a go). false: switch it off. Leave out to keep it as it is.'
           )
       }
     },

@@ -50,7 +50,7 @@ describe('what "Until done" promises', () => {
       for (const mode of ['bypassPermissions', 'ask', 'acceptEdits', 'plan'] as const) {
         const hint = untilDoneHint({ main, costKnown: true, mode })
         expect(hint).toMatch(/can miss one/)
-        expect(hint).toMatch(/It approves nothing: Mode decides what asks you first/)
+        expect(hint).toMatch(/It approves nothing: Mode and a Conductor’s Auto-allow decide what asks you first/)
         expect(hint).not.toMatch(/wait for you|always|never/i)
       }
   })

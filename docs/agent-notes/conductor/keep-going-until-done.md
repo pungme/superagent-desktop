@@ -47,16 +47,18 @@ for you" as a promise there). What an action really needs is decided where it ru
 
 | What | Where it is enforced | Holds in Full access |
 |---|---|---|
-| Commands and edits | the chat's Mode: `claude/session.ts` `--permission-mode` + `hooks.ts` `decidePermission` / `permission_prompt`; `codex/session.ts` `codexPermissions`; `antigravity/approvals.ts` `agyVerdict` | no, Full runs them |
-| Commands and edits after reading a page or a mail | `guardrail.ts` `gateDecision` (Claude, Antigravity) | yes (Auto-allow lets ordinary ones through) |
+| Commands and edits | the chat's Mode: `claude/session.ts` `--permission-mode` + `hooks.ts` `decidePermission` / `permission_prompt`; `codex/session.ts` `codexPermissions`; `antigravity/approvals.ts` `agyVerdict`. A Conductor's Auto-allow answers its agents' ordinary prompts (`autoAllowDecide`) | no, Full runs them |
+| Commands, edits, mail drafts and uploads after `browser_read_page`, the mail tools or another chat's app | `guardrail.ts` `gateDecision` (Claude, Antigravity; Codex has none). Pages read another way (WebFetch, curl, a screenshot) do not set it | yes (Auto-allow lets ordinary ones through) |
 | Sending mail with `mail_send` | `mail-tools.ts`, every single one | yes |
-| Saved logins, keys, computer use, closing or deleting through app tools | their own `requestApproval` / consent | yes |
-| Closing an agent that holds work | `conductor_close_session`, the person's own words or click (`personsGo`) | yes |
-| `git push`, a deploy script, a post to Slack from the shell | nothing of its own: Mode only | **no** |
-| `conductor_merge_session` | its description says "only after the person agreed"; **the code does not check** | **no** |
+| Saved logins, keys, computer use | their own consent; a login set to Always and computer use once allowed do not ask again | yes |
+| `app_delete_chat`, `app_send_message`, `app_calendar_remove` | `requestApproval` in each (not every `app_*` tool asks: `app_stop_chat` does not) | yes |
+| Closing an agent that holds work, how keep or discard | `conductor_close_session`, the person's own words or click (`personsGo`) | yes |
+| `git push`, a deploy script, a post to Slack from the shell | nothing of its own: the rows above for commands only | **no** |
+| `conductor_merge_session`, and `conductor_close_session` with how merge | the instructions say "only after the person agreed"; **the code does not check** | **no** |
 
 The last two are how it was before this mode and are not changed by it. In Full access only the agent's rules and the words
 "This message is not a go" stand before them.
 
-A continue used to count as a new prompt and so ended the ask-first after a web read. `promptSubmitted` no longer lets this
-mode's messages do that. (The other nudges, stall and restart, still do.)
+A continue used to count as a new prompt and so ended the ask-first after a web read. `promptSubmitted` (Claude's hook and
+Antigravity's `deliver`) no longer lets this mode's messages do that. Superagent's other messages (stall and restart nudges,
+finish reports, watches) still do, as before.

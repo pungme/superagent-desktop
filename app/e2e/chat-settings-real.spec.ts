@@ -341,7 +341,7 @@ for (const part of ['conductor', 'chats'] as const)
       expect((await panel.boundingBox())!.height).toBe(h0)
       // What On promises: it spots a step of the person's, it does not guard it.
       await expect(keep.locator('.chat-setting-hints .on')).toContainText('can miss one')
-      await expect(keep.locator('.chat-setting-hints .on')).toContainText('It approves nothing: Mode decides what asks you first')
+      await expect(keep.locator('.chat-setting-hints .on')).toContainText('It approves nothing: Mode and a Conductor’s Auto-allow decide what asks you first')
       await inside()
       await shoot('conductor-until-done-on', main)
       await page.keyboard.press('Escape')

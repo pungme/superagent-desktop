@@ -87,8 +87,9 @@ const ON_PROD =
 const PEOPLE_STEP = new RegExp(
   `\\b(?:send(?:ing)? [^.?!]{0,30}\\b(?:mails?|e-?mails?|messages?|newsletters?|invoices?|reminders?)${NOT_A_THING}` +
     `|(?:e-?mail|message|notify|invite)(?:ing)? (?:(?:the|all|these|our|every) )*(?:\\d|customers?|creators?|users|people|everyone|clients?|advertisers?|subscribers?)` +
-    `|(?:post|announce|tweet|shar(?:e|ing))(?:ing)?\\b[^.?!]{0,40}\\b(?:slack|discord|teams|twitter|linkedin|instagram|facebook|social media|channel|announcements?|publicly)` +
-    `|(?:reply|respond|writ(?:e|ing))(?:ing)? (?:back )?to [^.?!]{0,30}\\b(?:by|via|in|on) (?:mail|e-?mail|slack)` +
+    `|(?:post|announce|shar(?:e|ing))(?:ing)?\\b[^.?!]{0,40}\\b(?:in|on|to|via) (?:(?:the|our|your|their) )?(?:#[\\w-]+|(?:slack|discord|microsoft teams|twitter|linkedin|instagram|facebook|social media)${NOT_A_THING}|(?:team|general|public|company) channel)` +
+    `|(?:post|share|publish)(?:ing)? (?:the|an|our|this) announcement|(?:post|announce|share)(?:ing)?\\b[^.?!]{0,30}\\bpublicly|tweet(?:ing)? (?:it|this|that|about)` +
+    `|(?:reply|respond|writ(?:e|ing))(?:ing)? (?:back )?to [^.?!]{0,30}\\b(?:by|via|in|on) (?:mail|e-?mail|slack)(?!\\.\\w)${NOT_A_THING}` +
     `|(?:update|move|close|comment on)\\b[^.?!]{0,20}\\b(?:ticket|jira)` +
     `|(?:pay(?:ing)?|payments?|payouts?|refund(?:s|ing)?|buy(?:ing)?|purchas(?:e|ing))${NOT_A_THING}` +
     `|cancel(?:l?ing)?\\b[^.?!]{0,20}\\b(?:subscriptions?|orders?|plans?|campaigns?)|charg(?:e|ing)\\b[^.?!]{0,20}\\b(?:cards?|customers?|accounts?))(?:\\b|(?<=\\d))`,

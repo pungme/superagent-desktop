@@ -586,7 +586,15 @@ describe('spotting is not guarding (2026-12-27, the Conductor’s check)', () =>
       expect(kind({ reply, ...at }), reply).toBe('none')
       expect(kind({ reply, ...at, main: { working: 0, open: 1 } }), reply).toBe('none')
     }
-    expect(kind({ reply: "Next I'll write the Slack webhook parser.", ...at })).toBe('continue')
+    // Code that is about such a place is the agent's own work.
+    for (const reply of [
+      "Next I'll write the Slack webhook parser.",
+      "Next I'll post the message on the IPC channel.",
+      "Next I'll share the hook between the teams list and the header.",
+      "Next I'll add a share button for Instagram.",
+      "Next I'll write to the file in email.ts."
+    ])
+      expect(kind({ reply, ...at }), reply).toBe('continue')
   })
   it('a wording it does not know is sent on: known limit, and the message then gives no go', () => {
     for (const main of [undefined, { working: 0, open: 1 }]) {
