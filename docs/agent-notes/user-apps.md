@@ -65,3 +65,30 @@ does get out; restart, change, Undo), `e2e/user-apps-names.spec.ts` (network log
 `e2e/user-apps-live.spec.ts` (CLAUDE_LIVE=1, a real agent). `shoot` in `e2e/_user-apps.ts` lays the native view over a page picture.
 
 Files besides those above: `main/user-apps.ts`, `AppPane.tsx`.
+
+## Choose the app's agent and find its chat (2026-12-28)
+
+- NewAppSheet uses the composer's agent-menu styles and ProviderLogo, with `envDetect` readiness.
+  The initial pick is the current default; `userApps.make(brief, provider)` writes only the new
+  chat's provider, before opening it or sending the brief. Missing/signed-out agents say why.
+- Existing apps keep EasyChat's agent/account picker and its normal session handoff. Its call to
+  `setChatProvider` passes `rememberDefault: false` (the fourth positional argument), so an app
+  choice leaves the default for other chats alone. It never replaces the app, data or history.
+- `changeApp` reveals the existing chat, including a folded one. ChatDesk consumes the request
+  once visible and focused, reveals a narrow split's chat too, then focuses the composer.
+  The bar's Change always opens/focuses; Hide the chat is a separate button. The shared appMenu
+  adds Change, so the sidebar gets it without an AppsSection edit.
+- Integration with #703 (`make-change-own-branch-my70kl7g`): retain its draft initialization in
+  NewAppSheet and its sharing menu items in lib/user-apps. Resolve `createUserApp`'s overlapping
+  signature by adding optional `provider` to its first argument; write the provider inside its
+  transaction immediately after `createChat`, only for non-received apps. Received apps must keep
+  #703's Claude assignment and main-process `receivedChatScope`/`setStaysOnAgent` checks.
+  EasyChat already checks `ownApp.origin === 'received'` at its agent menu and `pickProvider`,
+  hiding non-Claude options and refusing a non-Claude pick when #703's origin field is present.
+  No changes to the lock, permissions or network code are needed.
+- #711 (`sidebar-top-redesign-my7ecqzo`) changes AppsSection's header/create placement. This change
+  leaves that file alone; its app menu comes from lib/user-apps, so both sidebar edits can remain.
+- `e2e/user-app-agent-picker.spec.ts`: Codex app-server and Claude stream-json stand-ins; builds,
+  changes, provider switches, data/Undo retention, default isolation, Change focus and sheet/menu
+  pictures at 1440/800 px in light/dark. `COVE_PERF_DATA` clones data_copy output;
+  `APPS_SHOTS` keeps pictures. Readiness is controlled in the test; no real inference is used.

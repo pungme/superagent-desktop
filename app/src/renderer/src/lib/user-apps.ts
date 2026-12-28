@@ -8,6 +8,7 @@ interface Apps {
   apps: UserApp[]
   /** "What should your app do?" is open. */
   asking: boolean
+  changing: string | null
   /** Apps whose conversation is folded away, by app id: used as a tool, not worked on. */
   solo: Record<string, boolean>
   /** Apps whose page stopped by itself. */
@@ -16,7 +17,7 @@ interface Apps {
   note: { id: string; text: string } | null
 }
 const soloKey = (id: string): string => `appSolo:${id}`
-export const useUserApps = create<Apps>(() => ({ apps: [], asking: false, solo: {}, gone: {}, note: null }))
+export const useUserApps = create<Apps>(() => ({ apps: [], asking: false, changing: null, solo: {}, gone: {}, note: null }))
 const set = useUserApps.setState
 
 function take(apps: UserApp[]): void {
@@ -33,6 +34,13 @@ export const closeNewApp = (): void => set({ asking: false })
 
 /** Main shows it: the same way for a click here, ⌘K and an agent's tool. */
 export const openApp = (id: string): void => void window.cove.userApps.open(id)
+
+/** Reveal this app's existing conversation and put the cursor in its message box. */
+export function changeApp(id: string): void {
+  setAppSolo(id, false)
+  set({ changing: id })
+  openApp(id)
+}
 
 export function setAppSolo(id: string, on: boolean): void {
   if (on) localStorage.setItem(soloKey(id), '1')
@@ -68,6 +76,7 @@ export async function deleteApp(app: UserApp): Promise<void> {
 /** What can be done with an app, wherever it is right-clicked or its ··· is pressed. */
 export function appMenu(app: UserApp, x: number, y: number, rename: () => void): void {
   showLocalMenu(x, y, [
+    { label: 'Change', run: () => changeApp(app.id) },
     { label: 'Rename…', run: rename },
     { label: 'Undo last change', enabled: app.undo > 0, run: () => void undoApp(app.id) },
     { label: 'Move to Trash…', run: () => void deleteApp(app) }

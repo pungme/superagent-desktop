@@ -320,3 +320,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.uapp-agent { position: relative; flex-shrink: 0; }
+.uapp-agent .easy-control-menu { bottom: calc(100% + 8px); top: auto; left: 0; }
+.uapp-agent .easy-control-item:disabled { opacity: .55; cursor: default; }
+@media (max-width: 700px) { .uapp-agent-caption { display: none; } }

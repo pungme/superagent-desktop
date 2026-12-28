@@ -494,7 +494,7 @@ export interface CoveApi {
   /** The person's own apps (main/user-apps.ts). */
   userApps: {
     list: () => Promise<UserApp[]>
-    make: (brief: string) => Promise<{ id: string; chatId: string; error?: string } | null>
+    make: (brief: string, provider?: AgentProvider) => Promise<{ id: string; chatId: string; error?: string } | null>
     open: (id: string) => Promise<{ chatId: string } | null>
     rename: (id: string, name: string) => Promise<UserApp | null>
     undo: (id: string) => Promise<{ ok: true } | { ok: false; why: string }>
@@ -2484,7 +2484,7 @@ const cove: CoveApi = {
   onBrowserResync: (cb) => subscribe('browser:resync', () => cb()),
   userApps: {
     list: () => ipcRenderer.invoke('user-apps:list'),
-    make: (brief) => ipcRenderer.invoke('user-apps:make', brief),
+    make: (brief, provider) => ipcRenderer.invoke('user-apps:make', brief, provider),
     open: (id) => ipcRenderer.invoke('user-apps:open', id),
     rename: (id, name) => ipcRenderer.invoke('user-apps:rename', id, name),
     undo: (id) => ipcRenderer.invoke('user-apps:undo', id),

@@ -673,7 +673,7 @@ interface CoveState {
    * one, so it is dropped: the new agent cannot resume the other's thread, and
    * the recap hands it the conversation instead.
    */
-  setChatProvider: (workspaceId: string, chatId: string, p: AgentProvider) => Promise<void>
+  setChatProvider: (workspaceId: string, chatId: string, p: AgentProvider, rememberDefault?: boolean) => Promise<void>
 
   /** How much the agent may do without asking. Applies to newly started chats. */
   permissionMode: PermissionMode
@@ -1330,13 +1330,14 @@ export const useStore = create<CoveState>((set, get) => ({
     if (chat?.claudeSessionId) return 'claude'
     return get().provider
   },
-  setChatProvider: async (workspaceId, chatId, p) => {
+  setChatProvider: async (workspaceId, chatId, p, rememberDefault = true) => {
     const chat = (get().chats[workspaceId] ?? []).find((c) => c.id === chatId)
     if (get().chatProvider(workspaceId, chatId) === p && (!chat || chat.provider === p)) return
     // Both in one write: a session id kept without its backend is a Codex thread
     // that a later `claude --resume` looks for and never finds.
     await window.cove.chatUpdate(chatId, { provider: p, claudeSessionId: null })
     get().touchChat(workspaceId, chatId, { provider: p, claudeSessionId: null })
+    if (!rememberDefault) return
     // The default follows the last explicit choice, so the next new chat lands
     // where they just were rather than back on whatever they started with.
     localStorage.setItem('cove.provider', p)

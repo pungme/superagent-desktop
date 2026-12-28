@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { AGENT_PROVIDERS, type AgentProvider } from '../shared/agent-provider'
 import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -45,6 +46,7 @@ import {
   revealSpaceOfApp,
   setChatCwd,
   setChatTitle,
+  setChatProvider,
   spacesChanged
 } from './store'
 import { broadcastToWindows } from './util'
@@ -78,7 +80,7 @@ export function tellApps(): void {
 }
 
 /** A new, empty app with its own conversation. Nothing runs yet. */
-export function createUserApp(o: { name: string; icon?: string; color?: string }): UserApp {
+export function createUserApp(o: { name: string; icon?: string; color?: string; provider?: AgentProvider }): UserApp {
   let id = ''
   do id = randomBytes(6).toString('hex')
   while (appRow(getDb(), id))
@@ -86,6 +88,7 @@ export function createUserApp(o: { name: string; icon?: string; color?: string }
   mkdirSync(p.files, { recursive: true })
   const name = cleanAppName(o.name) || 'New app'
   const chatId = createChat(ensureDesktopWorkspace().workspaceId, p.files)
+  if (o.provider) setChatProvider(chatId, o.provider)
   setChatTitle(chatId, name)
   // Its name is the app's: never renamed from what is said in it.
   kvSet(`agentTitle.by:${chatId}`, 'person')
@@ -142,6 +145,7 @@ export const briefFrom = (title: string, brief: string): string =>
 /** "What should your app do?" answered, or an agent's `apps_create`: made, shown, and its agent on it. */
 export async function makeUserApp(o: {
   brief: string
+  provider?: AgentProvider
   name?: string
   icon?: string
   color?: string
@@ -270,10 +274,11 @@ export function registerUserApps(): void {
     BrowserWindow.fromWebContents(e.sender)
 
   ipcMain.handle('user-apps:list', () => listUserApps())
-  ipcMain.handle('user-apps:make', async (_e, brief: unknown) => {
+  ipcMain.handle('user-apps:make', async (_e, brief: unknown, provider?: AgentProvider) => {
     const text = String(brief ?? '').trim().slice(0, 20_000)
     if (!text) return null
-    const r = await makeUserApp({ brief: text })
+    if (provider !== undefined && !AGENT_PROVIDERS.includes(provider)) return null
+    const r = await makeUserApp({ brief: text, provider })
     return { id: r.app.id, chatId: r.app.chatId, error: r.error }
   })
   ipcMain.handle('user-apps:open', (_e, id: string) => openUserApp(String(id)))

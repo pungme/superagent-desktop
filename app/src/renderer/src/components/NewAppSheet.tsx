@@ -3,6 +3,7 @@ import { closeNewApp, sayInApp } from '../lib/user-apps'
 import { useStore } from '../state'
 import { ProviderLogo } from './ProviderLogo'
 import { FieldMic } from './FieldMic'
+import { AGENT_PROVIDERS, type AgentProvider } from '../../../shared/agent-provider'
 
 const IDEAS: [string, string][] = [
   ['Reading list', 'A reading list: books I want to read, am reading and finished, with a rating and a note for each.'],
@@ -17,7 +18,16 @@ export function NewAppSheet(): React.JSX.Element {
   const [files, setFiles] = useState<{ path: string; name: string }[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const provider = useStore((s) => s.provider)
+  const [provider, setProvider] = useState<AgentProvider>(() => useStore.getState().provider)
+  const [agents, setAgents] = useState<Awaited<ReturnType<typeof window.cove.envDetect>> | null>(null)
+  const [agentMenu, setAgentMenu] = useState(false)
+  const [detectFailed, setDetectFailed] = useState(false)
+  useEffect(() => {
+    let live = true
+    void window.cove.envDetect().then((a) => { if (live) setAgents(a) }).catch(() => { if (live) setDetectFailed(true) })
+    return () => { live = false }
+  }, [])
+  const ready = !!agents?.[provider].installed && !!agents?.[provider].loggedIn
   const enter = useStore((s) => s.enterOverlay)
   const exit = useStore((s) => s.exitOverlay)
   const box = useRef<HTMLTextAreaElement>(null)
@@ -34,11 +44,11 @@ export function NewAppSheet(): React.JSX.Element {
   }, [enter, exit])
 
   const make = async (): Promise<void> => {
-    if (busy || !text.trim()) return
+    if (busy || !text.trim() || !ready) return
     setBusy(true)
     setError('')
     const brief = text.trim() + (files.length ? `\n\nAttached files:\n${files.map((f) => f.path).join('\n')}` : '')
-    const made = await window.cove.userApps.make(brief).catch(() => null)
+    const made = await window.cove.userApps.make(brief, provider).catch(() => null)
     if (!made) {
       setBusy(false)
       setError('The app could not be started. Try again.')
@@ -73,6 +83,7 @@ export function NewAppSheet(): React.JSX.Element {
         onKeyDown={(e) => {
           if (e.key === 'Escape') {
             e.stopPropagation()
+            if (agentMenu) { setAgentMenu(false); return }
             closeNewApp()
           }
           if (e.key !== 'Tab') return
@@ -160,12 +171,30 @@ export function NewAppSheet(): React.JSX.Element {
           </p>
         )}
         <div className="uapp-sheet-foot">
-          <ProviderLogo provider={provider} size={15} />
-          <span>{AGENT[provider] ?? 'Your agent'} builds it while you watch</span>
+          <div className="uapp-agent easy-control">
+            <button className="easy-control-btn" aria-label="Agent for this app" aria-haspopup="menu" aria-expanded={agentMenu}
+              disabled={busy} onClick={() => setAgentMenu((v) => !v)}>
+              <ProviderLogo provider={provider} size={15} />
+              <span>{AGENT[provider]}</span><span aria-hidden="true">⌄</span>
+            </button>
+            {agentMenu && <div className="easy-control-menu easy-control-menu-wide easy-agent-menu" role="menu" aria-label="Agent for this app">
+              {AGENT_PROVIDERS.map((p) => {
+                const why = !agents ? (detectFailed ? 'Could not check — reopen this sheet to retry' : 'Checking…') : !agents[p].installed ? 'Not installed' : !agents[p].loggedIn ? 'Sign in in Settings → Agents' : ''
+                return <button key={p} role="menuitemradio" aria-checked={provider === p} disabled={!!why}
+                  className={`easy-control-item easy-agent-row${provider === p ? ' on' : ''}`}
+                  onClick={() => { setProvider(p); setAgentMenu(false) }}>
+                  <ProviderLogo provider={p} size={17} />
+                  <span className="easy-control-item-text"><span className="easy-control-item-label">{AGENT[p]}</span>
+                    <span className="easy-control-item-hint">{why || 'Builds and changes this app'}</span></span>
+                </button>
+              })}
+            </div>}
+          </div>
+          <span className="uapp-agent-caption">builds it while you watch</span>
           <button className="uapp-cancel" onClick={closeNewApp}>
             Cancel
           </button>
-          <button className="uapp-make" disabled={busy || !text.trim()} onClick={() => void make()}>
+          <button className="uapp-make" disabled={busy || !text.trim() || !ready} onClick={() => void make()}>
             Make it <kbd aria-hidden="true">⏎</kbd>
           </button>
         </div>

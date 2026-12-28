@@ -1,3 +1,4 @@
+import { useUserApps } from '../lib/user-apps'
 import {
   foldOfflineRuns,
   friendlyFailure,
@@ -8232,7 +8233,11 @@ export const EasyChat = memo(function EasyChat({
    * and main's recap hands the incoming agent the conversation so far — so the
    * chat continues rather than starting blank.
    */
+  const ownApp = useUserApps((s) => s.apps.find((a) => a.chatId === chatId))
+  // #703 adds origin to UserApp. Received apps must retain its Claude-only confinement.
+  const receivedApp = !!ownApp && 'origin' in ownApp && ownApp.origin === 'received'
   const pickProvider = (value: AgentProvider): void => {
+    if (receivedApp && value !== 'claude') return
     setControlMenu(null)
     if (value === provider) return
     resumeIdRef.current = null
@@ -8259,7 +8264,7 @@ export const EasyChat = memo(function EasyChat({
     // the effect on `provider` below reads what main decided. This chat's
     // choice, not the app's: clearing the global here was another way one
     // session reached into all the others.
-    void setChatProvider(workspaceId, chatId, value)
+    void setChatProvider(workspaceId, chatId, value, !ownApp)
   }
   /**
    * An account picked in the Agent menu, of this agent or another. Another agent's account
@@ -9939,7 +9944,7 @@ export const EasyChat = memo(function EasyChat({
           </button>
           {controlMenu === 'agent' && (
             <div className="easy-control-menu easy-control-menu-wide easy-agent-menu" role="menu">
-              {AGENT_PROVIDERS.map((p) => {
+              {AGENT_PROVIDERS.filter((p) => !receivedApp || p === 'claude').map((p) => {
                 const list = p === provider ? accounts.all : (accounts.byProvider[p] ?? [])
                 // An agent with a single account needs no row of its own for it.
                 const nested = list.length > 1
