@@ -3,14 +3,16 @@ import { beforeEach, expect, it, vi } from 'vitest'
 /** A second Move must not restart an agent that carries on, nor send its message twice (#725's review, 2026-12-28). */
 const h = vi.hoisted(() => ({
   busy: new Set<string>(),
+  /** A message held until a reset, as agent.ts keeps it: any move ends it. */
+  waits: null as number | null,
   applied: [] as { chat: string; to: string; resend: boolean; busy: boolean }[]
 }))
 vi.mock('./agent', () => ({
   // The last words in the chat stay the limit line until the agent says something.
   endedOnLimit: () => true,
-  resumeAtFor: () => null,
+  resumeAtFor: () => h.waits,
   applyAccountMove: (chat: string, to: string, resend: boolean, busy: boolean) =>
-    (h.applied.push({ chat, to, resend, busy }), resend ? 'restarted' : 'next-turn')
+    ((h.waits = null), h.applied.push({ chat, to, resend, busy }), resend ? 'restarted' : 'next-turn')
 }))
 vi.mock('./accounts', () => {
   const list = [
@@ -26,6 +28,7 @@ const all = (): ReturnType<typeof moveLimitedChats> => moveLimitedChats(['c'], '
 
 beforeEach(() => {
   h.busy.clear()
+  h.waits = null
   h.applied = []
   forgetCarryingOn()
   vi.useFakeTimers()
@@ -49,6 +52,19 @@ it('a second single move right after the first does not send the message again',
   await moveChatToAccount('c', 'a2', { busy: false })
   await moveChatToAccount('c', 'a1', { busy: false })
   expect(h.applied.map((a) => [a.resend, a.busy])).toEqual([[true, false], [false, true]])
+})
+
+it.each(['by hand', 'all at once'])('out again on the new account right after a Move: a pick %s sends, for it ends the wait for the reset', async (how) => {
+  await all()
+  // The new account is used up too, and so is every other: its message is held until the first reset.
+  vi.advanceTimersByTime(3_000)
+  h.waits = Date.now() + 3_600_000
+  if (how === 'by hand') expect(await moveChatToAccount('c', 'a2', { busy: false })).toMatchObject({ ok: true, resent: true })
+  else expect((await all()).moved).toHaveLength(1)
+  expect(h.applied.map((a) => a.resend)).toEqual([true, true])
+  // And once: the next Move finds no wait, only the old limit line.
+  expect((await all()).moved).toEqual([])
+  expect(h.applied).toHaveLength(2)
 })
 
 it('one that is stuck again later moves again', async () => {

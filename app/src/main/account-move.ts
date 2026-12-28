@@ -59,9 +59,13 @@ const CARRYING_ON_MS = 15_000
 const carryingOn = new Map<string, number>()
 export const forgetCarryingOn = (): void => carryingOn.clear()
 
-/** It ended on the limit line, or a message is held until a reset, and nothing carries it on yet. */
-const isStuck = (chatId: string, busy: boolean, ended: boolean): boolean =>
-  ended && !busy && Date.now() - (carryingOn.get(chatId) ?? -Infinity) >= CARRYING_ON_MS
+/**
+ * It ended on the limit line (`ended`), or a message is held until a reset (`waits`), and nothing carries it
+ * on yet. A move ends the wait it finds, so one that is there after a move is a new limit: the agent is stuck
+ * again, however short ago it was moved, and the pick must send (it also ends that wait).
+ */
+const isStuck = (chatId: string, busy: boolean, ended: boolean, waits: boolean): boolean =>
+  !busy && (waits || (ended && Date.now() - (carryingOn.get(chatId) ?? -Infinity) >= CARRYING_ON_MS))
 
 /**
  * Put a chat on `target` (an account id or name, or 'best': the preferred account
@@ -97,8 +101,9 @@ export async function moveChatToAccount(
   if (opts.atWrite) opts.atWrite(write)
   else write()
   broadcastToWindows('accounts:changed')
-  const ended = opts.resend === undefined && (endedOnLimit(chatId) || resumeAtFor(chatId) !== null)
-  const resend = opts.resend ?? isStuck(chatId, !!opts.busy, ended)
+  const waits = resumeAtFor(chatId) !== null
+  const ended = opts.resend === undefined && (waits || endedOnLimit(chatId))
+  const resend = opts.resend ?? isStuck(chatId, !!opts.busy, ended, waits)
   // Ended on the limit but moved a moment ago: it is starting, so it is treated as mid-turn, never cut.
   const how = applyAccountMove(chatId, to.id, resend, !!opts.busy || (ended && !resend))
   if (resend) carryingOn.set(chatId, Date.now())
@@ -128,8 +133,9 @@ export async function moveLimitedChats(
     // Working again: it carries on where it is, whatever its last words were.
     if (isBusy(chatId)) continue
     const on = accountForChat(provider, chatId)
-    const ended = endedOnLimit(chatId) || resumeAtFor(chatId) !== null
-    const stuck = isStuck(chatId, false, ended)
+    const waits = resumeAtFor(chatId) !== null
+    const ended = waits || endedOnLimit(chatId)
+    const stuck = isStuck(chatId, false, ended, waits)
     if (!stuck && (ended || !on.limitedUntil)) continue
     const r = await moveChatToAccount(chatId, target, { resend: stuck })
     if (r.ok && r.account) moved.push({ chatId, account: r.account.name })
