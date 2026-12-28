@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Card } from '../store'
-import { boardForPhone, bodyFromPhone } from './board-cards'
+import { boardForPhone, bodyFromPhone, sentWhole } from './board-cards'
 import { RELAY_FRAME_MAX, sealedLength } from './fit-frame'
 import { stringifyForPhone } from './wire-json'
 
@@ -42,6 +42,20 @@ describe('boardForPhone', () => {
     expect(sealedLength(JSON.stringify(out))).toBeLessThan(RELAY_FRAME_MAX)
     expect(out[10].body).toBe('short')
     expect(out[1].body).toMatch(/^1 start .*more characters on the Mac, [0-9a-f]{10}\]$/s)
+  })
+  it('texts of Done cards are cut first, open ones only if that is not enough', () => {
+    const mixed = (n: number): Card[] =>
+      cards(n).map((c, i) => ({ ...c, status: i % 2 ? 'done' : 'todo' }))
+    const open = (l: Card[]): number =>
+      Math.min(
+        ...l.filter((c) => c.status === 'todo' && c.body !== 'short').map((c) => c.body.length)
+      )
+    const list = mixed(600)
+    const out = boardForPhone(list)
+    expect(sealedLength(JSON.stringify(out))).toBeLessThan(RELAY_FRAME_MAX)
+    expect(out.filter((c, i) => c.status === 'todo' && c !== list[i])).toEqual([])
+    expect(out.some((c, i) => c.status === 'done' && c !== list[i])).toBe(true)
+    expect(open(boardForPhone(mixed(1400)))).toBeGreaterThan(200)
   })
   it('a save puts back what was cut, or is refused', () => {
     const list = cards(1200)
@@ -109,17 +123,36 @@ describe('a save belongs to the send it came from', () => {
     expect(again.bodyFromPhone(card, 'all new')).toBeNull()
     expect(again.bodyFromPhone(card, got.slice(0, got.indexOf('\n\n…')))).toBeNull()
   })
-  it('without the line: saved only if the phone had the whole text from another list', () => {
+  it('without the line: refused while this phone holds a cut text, however much of it is there', () => {
     const got = sent(SHORT)
-    sent(LONG)
-    expect(bodyFromPhone(card, edit(got.slice(0, got.indexOf('\n\n…'))))).toBeNull()
-    // The project's own list is short and went whole: its end may be rewritten.
-    expect(bodyFromPhone(card, edit(body))).toBe(edit(body))
-    expect(bodyFromPhone(card, body.slice(0, -300) + 'a new end')).toBe(
-      body.slice(0, -300) + 'a new end'
-    )
+    const bare = got.slice(0, got.indexOf('\n\n…'))
+    expect(bodyFromPhone(card, bare)).toBeNull()
+    // A note put on top on the Mac moves the old head to where the hidden part was.
+    expect(bodyFromPhone({ ...card, body: `STATUS: waiting. ${body}` }, bare)).toBeNull()
+    expect(bodyFromPhone(card, `${bare}${body.slice(-300)}`)).toBeNull()
     // Never sent cut: any text is the person's.
     expect(bodyFromPhone({ id: 'other', body }, 'all new')).toBe('all new')
+  })
+  it('sent whole, by the list or in an answer: that phone may write anything, another may not', () => {
+    const one = [{ ...cards(1)[0], id: 'two', body }]
+    for (const phone of ['a', 'b', 'c']) boardForPhone(one, SHORT, phone)
+    boardForPhone(one, undefined, 'a')
+    sentWhole('c', 'two')
+    expect(bodyFromPhone(card, 'Done, see the PR.', 'a')).toBe('Done, see the PR.')
+    expect(bodyFromPhone(card, 'Done, see the PR.', 'c')).toBe('Done, see the PR.')
+    expect(bodyFromPhone(card, 'Done, see the PR.', 'b')).toBeNull()
+  })
+  it('a list too big even without its texts is not sent, so nothing changes hands', () => {
+    boardForPhone([{ ...cards(1)[0], id: 'two', body }], 100, 'a')
+    expect(bodyFromPhone(card, 'short', 'a')).toBe('short')
+  })
+  it('words after the line are kept, after the rest', () => {
+    const got = sent(LONG)
+    expect(bodyFromPhone(card, `${got}\nCalled them, ok.`)).toBe(`${body}\nCalled them, ok.`)
+    expect(bodyFromPhone(card, `${got}Called them.`)).toBe(`${body}\nCalled them.`)
+    expect(bodyFromPhone(card, edit(`${got}\n\nOne\nTwo`))).toBe(edit(`${body}\n\nOne\nTwo`))
+    expect(bodyFromPhone(card, `${got}\n`)).toBe(body)
+    expect(bodyFromPhone(card, got + got)).toBeNull()
   })
   it('line breaks and emoji at the cut come back as they were', () => {
     for (const odd of ['\n', '\n\n\n', '😀', 'x😀', ' \n '])

@@ -14,7 +14,8 @@ import { personWroteAfter } from '../../shared/push-digest'
 import { isSystemNotice } from '../../shared/system-notice'
 import { handCard, todayAsk as todayAsk_ } from '../today'
 import { isMoreLine, MORE_LINE_WORDS, todayCards } from './today-cards'
-import { boardForPhone, bodyFromPhone, CUT_WORDS } from './board-cards'
+import { boardForPhone, bodyFromPhone, CUT_WORDS, sentWhole, tooLongWords } from './board-cards'
+import { CARD_BODY_MAX } from '../../shared/card-limits'
 import { duplicateChat } from '../chat-duplicate'
 import { discoverSkills } from '../skills'
 import { libraryRpc } from './library-rpc'
@@ -484,7 +485,12 @@ const MIRROR_IMAGE_BYTES = 140_000
 /** How long a pane keeps painting after the phone last touched it. */
 const PHONE_INPUT_HOLD_MS = 4000
 
-export async function handleRpc(method: RpcMethod, params: unknown): Promise<RpcResult> {
+export async function handleRpc(
+  method: RpcMethod,
+  params: unknown,
+  /** Which paired phone asks. */
+  phone = ''
+): Promise<RpcResult> {
   try {
     // A phone that knows an incognito chat's id (it cannot, but ids are only
     // names) is told there is no such chat, for every method that names one.
@@ -1065,7 +1071,7 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
       case 'board.list': {
         const p = boardList.safeParse(params)
         if (!p.success) return fail('bad-params', p.error.message)
-        return { ok: true, result: boardForPhone(listCards(p.data.workspaceId)) }
+        return { ok: true, result: boardForPhone(listCards(p.data.workspaceId), undefined, phone) }
       }
       case 'board.add': {
         const p = boardAdd.safeParse(params)
@@ -1084,13 +1090,16 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         const { id, ...patch } = p.data
         const now = patch.body === undefined ? undefined : getCard(id)
         if (now && patch.body !== undefined) {
-          const body = bodyFromPhone(now, patch.body)
+          const body = bodyFromPhone(now, patch.body, phone)
           if (body === null) return fail('unavailable', CUT_WORDS)
+          // The store cuts what is over: that would be the end of the text, which the phone may never have shown.
+          if (body.length > CARD_BODY_MAX) return fail('unavailable', tooLongWords(body.length))
           patch.body = body
         }
         const card = updateCard(id, patch)
         if (!card) return fail('not-found', 'no such card')
         broadcastToWindows('board:changed', { workspaceId: card.workspaceId })
+        sentWhole(phone, card.id)
         return { ok: true, result: card }
       }
       case 'board.move': {
@@ -1100,6 +1109,7 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         const card = moveCard(p.data.id, p.data.status, p.data.beforeId ?? null)
         if (!card) return fail('not-found', 'no such card')
         broadcastToWindows('board:changed', { workspaceId: card.workspaceId })
+        sentWhole(phone, card.id)
         return { ok: true, result: card }
       }
       case 'routines.setEnabled': {

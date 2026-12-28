@@ -1972,7 +1972,7 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
       expect(h.cards[5]).toMatchObject({ title: 'Renamed', body: 'long '.repeat(300) })
 
       // The list grows and is sent again, cut shorter; the card opened before that is saved.
-      const words = Array.from({ length: 900 }, (_, i) => `w${i} `).join('')
+      const words = Array.from({ length: 800 }, (_, i) => `w${i} `).join('')
       h.cards = Array.from({ length: 300 }, (_, i) => card(i, words))
       const open = async (): Promise<string> =>
         ((await ask('board.list', { workspaceId: 'w1' })) as { result: { body: string }[] })
@@ -1984,12 +1984,22 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
         await ask('board.update', { id: 'card-5', title: 'A', body: `Hi ${first}` })
       ).toMatchObject({ ok: true })
       expect(h.cards[5]).toMatchObject({ title: 'A', body: `Hi ${words}` })
+      // Notes typed after the line, one that fits and one that would push the end out.
+      const noted = await open()
+      expect(
+        await ask('board.update', { id: 'card-5', body: `${noted}\nCalled them.` })
+      ).toMatchObject({ ok: true })
+      expect(h.cards[5]).toMatchObject({ body: `Hi ${words}\nCalled them.` })
+      expect(
+        await ask('board.update', { id: 'card-5', body: `${'x'.repeat(600)}${await open()}` })
+      ).toMatchObject({ ok: false, error: { message: expect.stringMatching(/a card holds 4,000/) } })
+      expect(h.cards[5]).toMatchObject({ body: `Hi ${words}\nCalled them.` })
       // Saved again from the old text: the card is another by now, so said, not written.
       expect(await ask('board.update', { id: 'card-5', title: 'B', body: first })).toMatchObject({
         ok: false,
         error: { message: expect.stringMatching(/^Not saved/) }
       })
-      expect(h.cards[5]).toMatchObject({ title: 'A', body: `Hi ${words}` })
+      expect(h.cards[5]).toMatchObject({ title: 'A', body: `Hi ${words}\nCalled them.` })
 
       // Too many for one message even without their texts: said, not sent.
       h.cards = Array.from({ length: 9000 }, (_, i) => card(i, ''))

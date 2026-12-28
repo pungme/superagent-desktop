@@ -60,6 +60,19 @@ export function fitFrame(frame: ServerFrame, max: number): Fitted {
         })
         if (wire) return { wires: [wire], note: `${was}: its texts cut to ${keep}` }
       }
+      // Very many short lines: the first of them, and a line saying so.
+      const d = frame.event.data
+      if (d.kind === 'diff')
+        for (const lines of [5000, 1000, 200, 20]) {
+          const hunks = d.hunks.slice(0, lines).map((h) => ({
+            ...h,
+            removed: cutLines(h.removed, lines),
+            added: cutLines(h.added, lines)
+          }))
+          const data = cutStrings({ ...d, hunks }, 500)
+          const wire = fits({ ...frame, event: { ...frame.event, data } })
+          if (wire) return { wires: [wire], note: `${was}: its first ${lines} lines` }
+        }
       // Its number must arrive: the phone reads a missing one as a gap and asks for it again.
       const hidden = { ...frame, event: { ...frame.event, data: { kind: 'hidden' } as never } }
       return { wires: [stringifyForPhone(hidden)], note: `${was}: hidden` }
@@ -74,18 +87,45 @@ export function fitFrame(frame: ServerFrame, max: number): Fitted {
     case 'welcome':
     case 'chats':
     case 'chatsDelta': {
-      // The last words of each chat first, then the chats nobody touched for longest.
-      const bare = frame.chats.map((c) => (c.preview ? { ...c, preview: null } : c))
-      const wire = fits({ ...frame, chats: bare })
-      if (wire) return { wires: [wire], note: `${was}: without previews` }
-      for (let n = bare.length >> 1; n >= 1; n >>= 1) {
-        const wire = fits({ ...frame, chats: latest(bare, n) })
-        if (wire) return { wires: [wire], note: `${was}: only ${n} of ${bare.length} chats` }
-      }
+      const fit = fitChats(frame, max)
+      const wire = fits(fit.frame)
+      if (wire) return { wires: [wire], note: fit.note }
       break
     }
   }
   return { wires: [], note: `${was}: not sent` }
+}
+
+type ChatsFrame = Extract<ServerFrame, { t: 'welcome' | 'chats' | 'chatsDelta' }>
+
+/**
+ * The chat list as it can go: the last words of each chat left out first, then the chats nobody
+ * touched for longest. The session does this before it notes what the phone holds (chats-delta.ts),
+ * so a chat left out goes with the next list it is in.
+ */
+export function fitChats<F extends ChatsFrame>(frame: F, max: number): { frame: F; note?: string } {
+  const size = sealedLength(JSON.stringify(frame))
+  const fits = (f: F): boolean => sealedLength(stringifyForPhone(f)) <= max
+  if (size <= max || fits(frame)) return { frame }
+  const was = `'${frame.t}' of ${size} bytes is more than the link takes`
+  const bare = frame.chats.map((c) => ({ ...c, preview: undefined }))
+  let last: F = { ...frame, chats: bare }
+  if (fits(last)) return { frame: last, note: `${was}: without previews` }
+  for (let n = Math.floor(bare.length * 0.8); n >= 1; n = Math.floor(n * 0.8)) {
+    last = { ...frame, chats: latest(bare, n) }
+    if (fits(last)) return { frame: last, note: `${was}: only ${n} of ${bare.length} chats` }
+  }
+  // Not the chats but the projects: without a welcome the phone never gets in at all.
+  if (frame.t === 'welcome' && frame.tree.length)
+    for (const tree of [cutStrings(frame.tree, 2000), cutStrings(frame.tree, 200), []]) {
+      const fit = fitChats({ ...frame, tree }, max)
+      if (fits(fit.frame))
+        return {
+          frame: fit.frame,
+          note: `${was}: the projects ${tree.length ? 'cut' : 'left out'}`
+        }
+    }
+  return { frame }
 }
 
 /** The `n` used last, pinned ones first, in the order they came. */
@@ -106,6 +146,14 @@ function splitAt(text: string): number | null {
   const code = text.charCodeAt(at)
   return code >= 0xdc00 && code <= 0xdfff ? (at > 1 ? at - 1 : null) : at
 }
+
+const cutLines = (lines: string[], keep: number): string[] =>
+  lines.length > keep
+    ? [
+        ...lines.slice(0, keep),
+        `… [${(lines.length - keep).toLocaleString('en-US')} more lines, not sent to the phone]`
+      ]
+    : lines
 
 /** The same value with every longer string cut, and saying so. */
 function cutStrings<T>(value: T, keep: number): T {

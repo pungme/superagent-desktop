@@ -106,13 +106,16 @@ takes 8 MB and hid it.
   "19 more, 59 in all: see this project's Todo list" as the last card of a board that was cut (id `more:<project>`; ticking or
   handing it is refused in words).
 - `board-cards.ts`: a Todo list goes whole while it fits. The list of a folder holding other projects has all their cards
-  (1.5 MB): its long texts are cut to one length and say so. The phone saves a card's WHOLE text, and
-  two phones (or two sends) can hold two cuts, so the line itself says which: a count and a code over text and cut. A save
-  gets the rest of ITS send back, or is refused. Without the line it is saved only if it holds words from beyond the cut
-  (kv `companion.boardCuts`, the longest cut ever sent per card). Never keep one cut per card in memory instead.
+  (1.5 MB): its long texts are cut, those of Done cards first, and say so. The phone saves a card's WHOLE text, and two
+  phones (or two sends) can hold two cuts, so the line itself says which: a count and a code over text and cut. A save gets
+  the rest of ITS send back in the line's place (words typed after the line stay after it), or is refused. Without the line
+  it is refused while THAT phone holds a cut text (kv `companion.boardCuts.<device>`, ended only by sending that phone the
+  whole text). Never guess from the text. A save over `CARD_BODY_MAX` (shared/card-limits.ts) is refused too: the store
+  would cut the end off without a word.
 - `fit-frame.ts`, called for every frame in `ClientConn.write`: over 1,000,000 sealed characters (8 MB on the same Wi-Fi)
   an answer becomes an error in words, an event's texts are cut (its number must arrive), streaming text is split, a chat
-  list loses its previews and then its oldest chats, anything else is not sent. Each is a line in `companion.log`.
+  list loses its previews and then its oldest chats (`fitChats`, called before the session notes what the phone holds, or a
+  chat left out would never arrive), anything else is not sent. Each is a line in `companion.log`.
   `RelayClient.send` refuses what still gets past it.
 - Growing, not over yet (real data, sealed): chat list and welcome 398 KB, Conductor memory 428 KB, one Conductor 364 KB.
 - Tests: `fit-frame.test.ts`, `today-cards.test.ts`, `board-cards.test.ts`, `e2e.test.ts` ("thousands of long cards"); every
