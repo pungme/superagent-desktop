@@ -13,3 +13,9 @@ characters outside quotes and refuses what the shell gives meaning to. Three ind
 limits: ordinary SOURCE edited now can run in a later untainted turn, and a glob can read a symlink that already points
 outside the project. `agents.log` has `approval-card`, `auto-allow-held`, `injection-quiet` lines. Tests:
 `shared/injection-risk.test.ts`, `main/real-path.test.ts`; real data `e2e/held-real.spec.ts` (COVE_PERF_DATA, AA_SHOTS).
+
+**From the phone** (2026-12-28, `packages.agents` 1, `companion/auto-allow-phone.ts`): the list is every project's
+switch, nothing new behind it. Off, or "until a restart", is free. On, or keeping it after a restart, answers with a card
+(`what: 'auto-allow'`) that only that phone's own approval key can sign, once, within 2 minutes (the bytes of
+`secure-answer.ts`). `session.ts` refuses `agents.*` and `conductor.autoAllow` for the share sheet's send-only link.
+The unsigned `conductor.autoAllow` still works for phone apps from before; drop it once those are gone.

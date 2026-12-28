@@ -200,3 +200,11 @@ update, statistics, skills, connections (status only: no address, token or error
 - Stand-ins for a test run (COVE_USER_DATA only): `COVE_E2E_LID=1`, `COVE_E2E_FAKE_UPDATE=<version>` (installing only
   writes `fake-install.txt` in the data folder).
 - Tests: `companion/mac-settings-rpc.test.ts`; iOS `MacSettingsTests`, and `MacSettingsWalkUITests` (opt-in, against a paired test Mac).
+
+## Running a Conductor from the phone (2026-12-28, "ios should be able to do everything the desktop can do")
+`companion/agents-rpc.ts`, `packages.agents` 1: `agents.details` (last report whole up to 400 KB, else `reportCut`; steps;
+commits not on main), `agents.moveAccount` (one agent, or all on a used-up account), `agents.pullMain` (fast-forward only,
+its refusal in words from `pullProblem`), `agents.chats` (what a Conductor could take over), and the Auto-allow list (see
+auto-allow-and-the-injection-check.md). Filters and the Queued section are worked out on the phone from `conductor.get`.
+Sizes on real data: `e2e/phone-frame-sizes-real.spec.ts` (`AGENTS_DUMP` keeps what the phone got). Run it inside a
+`sandbox-exec` profile that denies writes outside the clone, with `SIZES_GUARDED=1`: the copy's agents point at real folders.
