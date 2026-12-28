@@ -126,7 +126,7 @@
 - **Simulator boots** (2026-12-25): each boot makes 22 of its programs ask fseventsd for the whole disk's
   history. On the old fseventsd (10 days up, 7 to 11 GB, a full core) that added load for minutes; on a fresh
   one five boots cost 2 to 16 % for a minute and no memory, so boots alone do not explain the 11 GB. One idle
-  simulator stays on for the next agent for ten minutes (`main/sim-warm.ts`), with 8 GB free, outside the cap of
+  simulator (two with 16 GB free) stays on for the next agent for ten minutes (`main/sim-warm.ts`), with 8 GB free, outside the cap of
   one unless the Mac is busy: 108 boots in four days of real calls would have been 69.
 - **Nothing synchronous over many files in main** (2026-12-25): the junk scan (`disk-sweep-rules.ts`) held it
   0.5 to 0.9 s every ten minutes; a reply's pictures 0.2 to 0.3 s (now `sips`, a process of its own,

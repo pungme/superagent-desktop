@@ -194,7 +194,7 @@ test.beforeAll(async () => {
   wsId = made.wsId
   chatId = made.chatId
   await window.click('.sidebar-item:has-text("e2e-project")')
-  await window.click('.workspace-toolbar:visible .toolbar-btn:has-text("Browser")')
+  await window.click('.toolbar-btn[data-tab="browser"]:visible')
   await expect(window.locator('.browser-address:visible')).toBeVisible({ timeout: 10_000 })
 })
 

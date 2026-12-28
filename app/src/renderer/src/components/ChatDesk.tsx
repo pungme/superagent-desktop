@@ -43,7 +43,17 @@ import { onGripPointerDown } from '../lib/split-drag'
 import { ProjectIcon, ProjectTile } from './ProjectIcon'
 import { useProjectIcon } from '../hooks/useProjectIcon'
 import './dock-big.css'
-import { settleTabs, type DeskTab, type DeskTabsOpen } from '../lib/desk-tabs'
+import {
+  chatBasis,
+  DIVIDER_W,
+  paneBasis,
+  paneMin,
+  settleTabs,
+  shareAt,
+  TAB_STRIP_W,
+  type DeskTab,
+  type DeskTabsOpen
+} from '../lib/desk-tabs'
 import { showLocalMenu } from '../lib/local-menu'
 
 const DESK_TABS: readonly DeskTab[] = ['files', 'board', 'term', 'browser']
@@ -687,6 +697,24 @@ export const ChatDesk = memo(function ChatDesk({
     // The label inside goes away on a narrow desk; the name must not.
     'aria-label': name
   })
+  /** One tab's button, in the strip (or, for Chats' Browser, in the header). */
+  const tabButton = (t: DeskTab): React.JSX.Element => {
+    const { name, title, cls, path } = TAB_LOOK[t]
+    return (
+      <button
+        key={t}
+        className={`toolbar-btn toolbar-icon ${cls} ${tabCls(t, tabsOpen[t])}`}
+        {...tabProps(t, name)}
+        aria-pressed={tabsOpen[t]}
+        title={t === 'browser' && browserOpen ? 'Hide the browser' : title}
+      >
+        <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">
+          <path d={path} />
+        </svg>
+        <span className="toolbar-label">{name}</span>
+      </button>
+    )
+  }
   const agentRevealAt = useStore((s) => s.agentRevealAt[deskKey] ?? 0)
   const prevTabs = useRef<{ key: string; open: DeskTabsOpen; file: string | null } | null>(null)
   useEffect(() => {
@@ -792,6 +820,10 @@ export const ChatDesk = memo(function ChatDesk({
       window.removeEventListener('cove:workspace-idle', onIdle)
     }
   }, [ws.kind, ws.path, ws.id, visible])
+  // Whether it ships is looked up before the Todo panel is opened, so its Builds tab is there at once.
+  useEffect(() => {
+    if (ws.kind !== 'browser' && visible) void window.cove.buildsGet(ws.id)
+  }, [ws.kind, ws.id, visible])
   // For a browser project, the header shows the site you're on, not the generic
   // name + scratch path. Track the live page title/URL.
   const [site, setSite] = useState<{ title: string; url: string }>({
@@ -848,9 +880,9 @@ export const ChatDesk = memo(function ChatDesk({
     // Opening only: asked to show the board twice, it stays shown.
     const onPane = (e: Event): void => {
       const pane = (e as CustomEvent<{ pane: string }>).detail?.pane
-      if (pane === 'board' || pane === 'contacts') pickTab('board', { onlyOpen: true })
-      if (pane === 'board' || pane === 'contacts') {
-        const tab = pane === 'contacts' ? 'contacts' : 'todo'
+      if (pane === 'board' || pane === 'contacts' || pane === 'builds') {
+        pickTab('board', { onlyOpen: true })
+        const tab = pane === 'board' ? 'todo' : pane
         localStorage.setItem(`deskTab:${ws.id}`, tab)
         window.dispatchEvent(
           new CustomEvent('cove:desk-tab', { detail: { workspaceId: ws.id, tab } })
@@ -937,6 +969,10 @@ export const ChatDesk = memo(function ChatDesk({
     return saved >= 0.22 && saved <= 0.6 ? saved : 0.32
   })
   const chatShare = uapp ? appShare : ratio
+  // The tabs' strip down the left edge. A window of a split keeps its tabs in its own small header,
+  // and an app, a docked agent and Chats have none.
+  const tabStrip = !(inSplit && tile) && !dock && !uapp && !plain
+  const stripW = tabStrip ? TAB_STRIP_W : 0
 
   // `want`: 620 for To-dos' columns; two panes side by side want room for both.
   const widenForBoard = useCallback(
@@ -945,14 +981,16 @@ export const ChatDesk = memo(function ChatDesk({
       const total = wrap?.getBoundingClientRect().width ?? 0
       if (!total) return
       setRatio((r) => {
-        const paneNow = total * (1 - r)
-        if (paneNow >= want) return r
-        const next = Math.max(0.2, Math.min(r, 1 - Math.min(want, total * 0.66) / total))
+        const chatNow = r * (total + stripW)
+        if (total - chatNow >= want) return r
+        // In a small window the pane stops at two thirds, strip included, so the chat keeps its third.
+        const chatNext = total - Math.min(want, (total + stripW) * 0.66 - stripW)
+        const next = Math.max(0.2, Math.min(r, shareAt(chatNext, total, stripW)))
         localStorage.setItem(`split:${ws.id}`, String(next))
         return next
       })
     },
-    [ws.id]
+    [ws.id, stripW]
   )
   // To-dos opened, or a pane opened beside the tab, get their room (never on a chat switch).
   const besideShown =
@@ -1052,9 +1090,8 @@ export const ChatDesk = memo(function ChatDesk({
         // so a fold half-way through never reads as "no room" and drops the agents for a frame
         // (that closed an opened agent).
         const left = document.querySelector('.content')?.getBoundingClientRect().left ?? 0
-        const room = byPerson
-          ? row.getBoundingClientRect().width
-          : row.getBoundingClientRect().width + left - (sidebar + 3)
+        const rowW = row.getBoundingClientRect().width - stripW
+        const room = byPerson ? rowW : rowW + left - (sidebar + 3)
         const split = splitRef.current
         const pad =
           conductorView && split
@@ -1083,7 +1120,11 @@ export const ChatDesk = memo(function ChatDesk({
         const next = roomFit(
           room,
           sidebar,
-          roomNeed(layout, pad + filesW, chrome ?? openChrome ?? undefined),
+          roomNeed(
+            layout,
+            pad + filesW + (layout === 'compact' ? DIVIDER_W : 0),
+            chrome ?? openChrome ?? undefined
+          ),
           auto
         )
         setFit((f) =>
@@ -1102,7 +1143,7 @@ export const ChatDesk = memo(function ChatDesk({
       window.removeEventListener('resize', measure)
       say(false)
     }
-  }, [roomOn, conductorView, deskKey, agentOpen, openChrome, filesOpen])
+  }, [roomOn, conductorView, deskKey, agentOpen, openChrome, filesOpen, stripW])
   // Not even room for Main's chat and an opened agent's: Main steps aside while the agent is open
   // (kept mounted at no width, like a floating chat: its agent lives in it). Back brings it.
   const mainAside = roomOn && conductorView && agentOpen && fit.hideAgents
@@ -1233,13 +1274,13 @@ export const ChatDesk = memo(function ChatDesk({
         const wrap = container.querySelector('.split-main')
         if (!wrap) return
         const rect = wrap.getBoundingClientRect()
-        const frac =
+        const share =
           layout === 'bottom'
-            ? (ev.clientY - rect.top) / rect.height
-            : (ev.clientX - rect.left) / rect.width
-        if (!Number.isFinite(frac)) return
-        if (uapp) setAppShare(Math.min(0.6, Math.max(0.22, 1 - frac)))
-        else setRatio(Math.min(0.8, Math.max(0.2, 1 - frac)))
+            ? (rect.bottom - ev.clientY) / rect.height
+            : shareAt(rect.right - ev.clientX, rect.width, stripW)
+        if (!Number.isFinite(share)) return
+        if (uapp) setAppShare(Math.min(0.6, Math.max(0.22, share)))
+        else setRatio(Math.min(0.8, Math.max(0.2, share)))
       }
       const up = (): void => {
         setDragging(false)
@@ -1263,7 +1304,7 @@ export const ChatDesk = memo(function ChatDesk({
       window.addEventListener('pointermove', move)
       window.addEventListener('pointerup', up)
     },
-    [ws.id, layout, uapp]
+    [ws.id, layout, uapp, stripW]
   )
 
   return (
@@ -1461,64 +1502,9 @@ export const ChatDesk = memo(function ChatDesk({
         // project has (Files, Todo, its name, path and branch): it is where the
         // Browser button and the Side by side / Browser first switch live.
         <div className={`workspace-toolbar${plain ? ' plain-toolbar' : ''}`}>
-          {/* Leads the toolbar because the pane it opens is the leftmost column. */}
-          {ws.kind !== 'browser' && !plain && (
-            <button
-              className={`toolbar-btn toolbar-icon tile-files-btn ${tabCls('files', tabsOpen.files)}`}
-              {...tabProps('files', 'Files')}
-              aria-pressed={tabsOpen.files}
-              title="Files · ⌥-click: open beside"
-            >
-              <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M1.8 4.2c0-.7.5-1.2 1.2-1.2h3l1.4 1.5H13c.7 0 1.2.5 1.2 1.2v6.1c0 .7-.5 1.2-1.2 1.2H3c-.7 0-1.2-.5-1.2-1.2z" />
-              </svg>
-              <span className="toolbar-label">Files</span>
-            </button>
-          )}
-          {/* Sits next to Files, top-left: both open a left-hand surface for this
-            project, so they read as a pair. */}
-          {!plain && (
-            <button
-              className={`toolbar-btn toolbar-icon tile-todo-btn ${tabCls('board', boardOpen)}`}
-              {...tabProps('board', 'Todo')}
-              aria-pressed={boardOpen}
-              title="Todo: what's left, and what the agent finished · ⌥-click: open beside"
-            >
-              <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M2.2 4.3l1.3 1.3 2.2-2.4M8 4.5h5.8M2.2 10.3l1.3 1.3 2.2-2.4M8 10.5h5.8" />
-              </svg>
-              <span className="toolbar-label">Todo</span>
-            </button>
-          )}
-          {!plain && (
-            <button
-              className={`toolbar-btn toolbar-icon tile-term-btn ${tabCls('term', termOpen)}`}
-              {...tabProps('term', 'Terminal')}
-              aria-pressed={termOpen}
-              title="Terminal: your own shell in this chat's folder (⌃`) · ⌥-click: open beside"
-            >
-              <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M2.4 3.4h11.2c.6 0 1 .4 1 1v7.2c0 .6-.4 1-1 1H2.4c-.6 0-1-.4-1-1V4.4c0-.6.4-1 1-1zM4.6 6.6l2 1.6-2 1.6M8.2 9.9h3" />
-              </svg>
-              <span className="toolbar-label">Terminal</span>
-            </button>
-          )}
-          {/* The third of the pair: the browser, without waiting for the agent to
-            open a page. A browser project's own toggle is on the right. */}
-          {ws.kind !== 'browser' && (
-            <button
-              className={`toolbar-btn toolbar-icon ${tabCls('browser', browserOpen)}`}
-              {...tabProps('browser', 'Browser')}
-              aria-pressed={browserOpen}
-              title={browserOpen ? 'Hide the browser' : 'Browser · ⌥-click: open beside'}
-            >
-              <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">
-                <circle cx="8" cy="8" r="6.2" />
-                <path d="M1.8 8h12.4M8 1.8c1.8 1.7 2.7 3.8 2.7 6.2S9.8 12.5 8 14.2C6.2 12.5 5.3 10.4 5.3 8S6.2 3.5 8 1.8z" />
-              </svg>
-              <span className="toolbar-label">Browser</span>
-            </button>
-          )}
+          {/* The project's name leads; its tabs stand in the strip beside the pane (below). Chats have only
+              the Browser, and one icon is not worth a strip. */}
+          {plain && tabButton('browser')}
           {plain ? (
             <>
               <span className="workspace-title" title={activeChat?.title || 'New chat'}>
@@ -1721,6 +1707,16 @@ export const ChatDesk = memo(function ChatDesk({
       {/* The chat stays mounted (stable position) whether or not the browser is
           open, so toggling the preview never disturbs the conversation. */}
       <div ref={containerRef} className="content-split">
+        {/* The tabs stand right beside the pane they open: panes open on the left. Always here, a
+            pane open or not, so an icon never moves. */}
+        {tabStrip && (
+          <div className="desk-tabs" role="group" aria-label="Panes">
+            {(ws.kind === 'browser'
+              ? (['board', 'term'] as const)
+              : (['files', 'board', 'term', 'browser'] as const)
+            ).map((t) => tabButton(t))}
+          </div>
+        )}
         {filesOpen && !dock && ws.kind !== 'browser' && (
           <div className="files-side" style={{ flexBasis: filesWidth }}>
             <FileTree cwd={filesRoot} workspaceId={ws.id} />
@@ -1764,9 +1760,9 @@ export const ChatDesk = memo(function ChatDesk({
                               ? 0
                               : appSolo
                                 ? '100%'
-                                : `${(1 - chatShare) * 100}%`,
+                                : paneBasis(chatShare, layout === 'side' ? stripW : 0),
                             // Beside the Conductor chat a page or To-dos keep a usable width too.
-                            ...(cdCompact ? { minWidth: `min(${VIEW_MIN}px, 100%)` } : {}),
+                            ...(cdCompact ? { minWidth: paneMin(agentsAside ? stripW : 0) } : {}),
                             // The agents take what the chat leaves, never less than their minimum.
                             ...(conductorView
                               ? {
@@ -1898,7 +1894,7 @@ export const ChatDesk = memo(function ChatDesk({
                           ? `${chatPx}px`
                           : '42%'
                       : paneOpen && !hidden && !mini
-                        ? `${chatShare * 100}%`
+                        ? chatBasis(chatShare, layout === 'side' ? stripW : 0)
                         : '100%',
                     // Never squeezed: the agents, the sidebar and the compact column give way
                     // first (`roomFit`).
@@ -2093,6 +2089,34 @@ export const ChatDesk = memo(function ChatDesk({
     </div>
   )
 })
+
+/** The desk's tabs as they look in the strip. A new pane is one more entry here (and in DeskTab). */
+const TAB_LOOK: Record<DeskTab, { name: string; title: string; cls: string; path: string }> = {
+  files: {
+    name: 'Files',
+    title: 'Files · ⌥-click: open beside',
+    cls: 'tile-files-btn',
+    path: 'M1.8 4.2c0-.7.5-1.2 1.2-1.2h3l1.4 1.5H13c.7 0 1.2.5 1.2 1.2v6.1c0 .7-.5 1.2-1.2 1.2H3c-.7 0-1.2-.5-1.2-1.2z'
+  },
+  board: {
+    name: 'Todo',
+    title: "Todo: what's left, and what the agent finished · ⌥-click: open beside",
+    cls: 'tile-todo-btn',
+    path: 'M2.2 4.3l1.3 1.3 2.2-2.4M8 4.5h5.8M2.2 10.3l1.3 1.3 2.2-2.4M8 10.5h5.8'
+  },
+  term: {
+    name: 'Terminal',
+    title: "Terminal: your own shell in this chat's folder (⌃`) · ⌥-click: open beside",
+    cls: 'tile-term-btn',
+    path: 'M2.4 3.4h11.2c.6 0 1 .4 1 1v7.2c0 .6-.4 1-1 1H2.4c-.6 0-1-.4-1-1V4.4c0-.6.4-1 1-1zM4.6 6.6l2 1.6-2 1.6M8.2 9.9h3'
+  },
+  browser: {
+    name: 'Browser',
+    title: 'Browser · ⌥-click: open beside',
+    cls: 'tile-browser-btn',
+    path: 'M14.2 8A6.2 6.2 0 1 1 1.8 8a6.2 6.2 0 0 1 12.4 0zM1.8 8h12.4M8 1.8c1.8 1.7 2.7 3.8 2.7 6.2S9.8 12.5 8 14.2C6.2 12.5 5.3 10.4 5.3 8S6.2 3.5 8 1.8z'
+  }
+}
 
 /** Narrower than this, a window of a split shows its page or simulator as a mini. */
 export const MINI_BELOW = 900

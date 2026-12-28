@@ -1,0 +1,13 @@
+# Separate from the phone relay: deploying this never changes relay code.
+name = "superagent-downloads"
+main = "worker.ts"
+compatibility_date = "2026-01-01"
+workers_dev = true
+
+[[durable_objects.bindings]]
+name = "COUNTS"
+class_name = "DownloadCounts"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["DownloadCounts"]

@@ -5,6 +5,7 @@ import { restoreKeyboard } from './keyboard-owner'
 import { registerTerminalIpc } from './terminal'
 import { setSelfWindow } from './self-guard'
 import { registerContactsIpc } from './contacts'
+import { registerBuildsIpc } from './builds'
 import { popupMenu, registerCtxMenuIpc } from './ctx-menu'
 import { openInSystemBrowser, registerLinkIpc } from './links'
 import { requestCompact, runPendingCompact, storeSpace, takeCompactResult } from './storage-compact'
@@ -31,6 +32,7 @@ import {
 } from './conductor-cleanup'
 import { registerSimCleanupIpc, setSimAgentProbe, startSimCleanup } from './sim-cleanup'
 import { registerSimWatchIpc, startSimWatch } from './sim-watch'
+import { registerSimLight } from './sim-light'
 import './harden'
 import { registerMicIpc } from './mic'
 import { registerDictationIpc } from './dictation'
@@ -819,6 +821,7 @@ app.whenReady().then(async () => {
     }
   })
   registerContactsIpc()
+  registerBuildsIpc()
   registerCtxMenuIpc()
   registerLinkIpc()
   registerEnvironmentIpc()
@@ -1039,6 +1042,7 @@ app.whenReady().then(async () => {
   }
   // A simulator whose SpringBoard crashes in a loop is restarted; the pop-ups can be hidden.
   registerSimWatchIpc()
+  registerSimLight()
   startSimWatch()
   // Menu-bar presence while a phone is paired; follows pairing/relay changes.
   // Quiet tests leave the menu bar alone too.

@@ -457,7 +457,7 @@ test('real data: wires, header toggles, ↓ strip, compact summaries, theme', as
     await page.getByRole('button', { name: 'Browser', exact: true }).first().click()
     await expect(compact).toHaveCount(0, { timeout: 10_000 })
     for (const name of ['Todo', 'Files'] as const) {
-      const btn = page.locator(`.workspace-toolbar:visible [title^="${name}"]`).first()
+      const btn = page.locator(`.desk-tabs:visible [title^="${name}"]`).first()
       await btn.click()
       await page.waitForTimeout(900)
       log[`toggles${name}`] = await toggles()

@@ -42,7 +42,7 @@ describe('ship words', () => {
     expect(
       shipWords([
         { onMain: true, tag: 'v2.1.3-beta.87' },
-        { onMain: true, testflight: 233 }
+        { onMain: true, testflight: '233' }
       ])
     ).toBe('in beta.87 and TestFlight 233')
     expect(shipWords([{ onMain: true, latestTag: 'v2.1.3-beta.87' }])).toBe('ships next beta')

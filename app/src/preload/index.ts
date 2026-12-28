@@ -1,3 +1,4 @@
+import type { BuildsPage } from '../shared/builds'
 import type { UserApp } from '../shared/user-apps'
 import type { CutWhy, EndStep } from '../shared/queued-interrupt'
 import type { LoginMeta, LoginInput } from '../shared/logins'
@@ -1150,6 +1151,9 @@ export interface CoveApi {
   simCrashDialogsHidden: () => Promise<boolean>
   simCrashGuard: () => Promise<boolean>
   simSetCrashGuard: (on: boolean) => Promise<boolean>
+  /** Simulators Superagent starts leave the wallpaper gallery off (main/sim-light.ts). */
+  simLight: () => Promise<boolean>
+  simSetLight: (on: boolean) => Promise<boolean>
   simSetCrashDialogsHidden: (hide: boolean) => Promise<boolean>
   /** Save the one-line "what it is at" for a chat; '' clears it. */
   chatSetNow: (chatId: string, text: string) => Promise<boolean>
@@ -1988,6 +1992,9 @@ export interface CoveApi {
   contactsFields: (workspaceId: string) => Promise<FieldDef[]>
   contactsRemoveField: (workspaceId: string, key: string) => Promise<boolean>
   onContactsChanged: (cb: (p: { workspaceId: string }) => void) => () => void
+  /** What the project's Builds page shows (shared/builds.ts); null before the first look ended. */
+  buildsGet: (workspaceId: string) => Promise<BuildsPage | null>
+  onBuildsChanged: (cb: (p: { workspaceId: string }) => void) => () => void
   conductorGet: (workspaceId: string) => Promise<ConductorState | null>
   /** The person's Conductor rules (shared/conductor-rules.ts): global + a project's, or all with none. */
   conductorRules: (
@@ -2748,6 +2755,8 @@ const cove: CoveApi = {
   simCrashDialogsHidden: () => ipcRenderer.invoke('sim:crash-dialogs'),
   simCrashGuard: () => ipcRenderer.invoke('sim:crash-guard'),
   simSetCrashGuard: (on) => ipcRenderer.invoke('sim:crash-guard-set', on),
+  simLight: () => ipcRenderer.invoke('sim:light'),
+  simSetLight: (on) => ipcRenderer.invoke('sim:light-set', on),
   simSetCrashDialogsHidden: (hide) => ipcRenderer.invoke('sim:crash-dialogs-set', hide),
   chatSetNow: (chatId, text) => ipcRenderer.invoke('chat:setNow', chatId, text),
   chatReorderPinned: (chatIds) => ipcRenderer.invoke('chat:reorder-pinned', chatIds),
@@ -3208,6 +3217,8 @@ const cove: CoveApi = {
   contactsFields: (ws) => ipcRenderer.invoke('contacts:fields', ws),
   contactsRemoveField: (ws, key) => ipcRenderer.invoke('contacts:remove-field', ws, key),
   onContactsChanged: (cb) => subscribe('contacts:changed', (p) => cb(p as { workspaceId: string })),
+  buildsGet: (ws) => ipcRenderer.invoke('builds:get', ws),
+  onBuildsChanged: (cb) => subscribe('builds:changed', (p) => cb(p as { workspaceId: string })),
   conductorGet: (ws) => ipcRenderer.invoke('conductor:get', ws),
   conductorRules: (ws) => ipcRenderer.invoke('conductor:rules', ws),
   conductorRuleAction: (a) => ipcRenderer.invoke('conductor:rule-action', a),

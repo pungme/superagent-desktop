@@ -14,6 +14,15 @@ then "or no its more like its add more to the split view?".
   of the settling. Lit with an outline (`.toolbar-btn.on.beside`). Files beside = the tree on the left plus any
   file it opens. Opening one beside widens the desk to 760px when it can; a desk under 640px (Main's view
   column) puts it below the tab instead (`.desk.beside-below`).
+- **The strip** (2026-12-28, "this could also be somewhere else right? redesign maybe", then "Strip on the left"):
+  the tabs stand in `.desk-tabs`, 46px down the left edge under the header, right beside the pane they open (panes
+  open on the left), so the header starts with the project's name. It is there with no pane open too: an icon never
+  moves. One entry in `TAB_LOOK` (ChatDesk) per tab. Its width comes out of the PANE: `chatBasis` / `paneBasis` /
+  `shareAt` (`lib/desk-tabs.ts`, `TAB_STRIP_W`) keep the chat as wide as without it, and the Conductor's `roomFit`
+  gets the row less the strip. The agents column's room leaves the strip out too
+  (`columnsRoom`): dragged wide it lay over the chat. The browser's bar packs closer under 560px (`.snug`) and keeps
+  the browser switch down to 360px. No strip in a split's window (tabs in its own small header), a docked agent, an app,
+  or Chats (its one Browser button leads the header). Find a tab in a test by `[data-tab="…"]`, not in the toolbar.
 - **The look** (2026-12-25, "it should be clear to the user which one is currently selected"; main.css
   `.toolbar-btn[data-tab]`): only the open pane's button has a box (18% of the accent, bolder glyph); the others are
   bare glyphs, hover is a faint box. Beside = an outline and a full-strength glyph. Never give the unselected ones a

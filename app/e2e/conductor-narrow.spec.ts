@@ -167,7 +167,8 @@ test('a narrow window never squeezes the Conductor chat or clips a button', asyn
           failures.push(`${tag}: the opened agent's chat ${r.open}px < ${CHAT_MIN}`)
         // Main steps aside only when both chats cannot have their room.
         if (r.mainAside && w >= 1050) failures.push(`${tag}: Main stepped aside with room for both`)
-        if (r.view > 0 && r.view < 300) failures.push(`${tag}: view beside the chat ${r.view}px`)
+        // The tabs' strip (46px) comes out of the pane, not the chat, in the smallest window.
+        if (r.view > 0 && r.view < (w <= 800 ? 274 : 300)) failures.push(`${tag}: view beside the chat ${r.view}px`)
         for (const c of r.clipped) failures.push(`${tag}: clipped ${c}`)
         for (const s of r.squeezed) failures.push(`${tag}: squeezed ${s}`)
         if (surface === 'opened' && (await page.locator('[data-testid=conductor-inspector]:visible').count()) !== 1)

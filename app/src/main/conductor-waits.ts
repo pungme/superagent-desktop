@@ -13,6 +13,8 @@
  * No Electron and no conductor-tools import: the store, the facts and the send are handed in.
  */
 import { execGit } from './git-read'
+import { buildHolding, readTestflightBuilds } from './testflight-builds'
+import { buildWordExact } from '../shared/testflight-build'
 import {
   checkWait,
   inferWait,
@@ -192,20 +194,24 @@ function run(cmd: string, args: string[], cwd?: string): Promise<string | null> 
 
 const releaseCache = new Map<
   string,
-  { at: number; tags: string[] | null; testflight: number | null }
+  { at: number; tags: string[] | null; testflight: number | null; unnumbered: boolean }
 >()
 
-/** The project's release tags and newest TestFlight build, from its repositories (cached 3 min). */
+/**
+ * The project's release tags and newest numbered TestFlight build, from its repositories (cached
+ * 3 min). `unnumbered`: a newer build is out whose number nothing here knows.
+ */
 export async function releaseFacts(
   repos: string[],
   now = Date.now()
-): Promise<{ tags: string[] | null; testflight: number | null }> {
+): Promise<{ tags: string[] | null; testflight: number | null; unnumbered: boolean }> {
   const key = repos.join('|')
   const hit = releaseCache.get(key)
   if (hit && now - hit.at < WAIT_TICK_MS) return hit
   const tags: string[] = []
   let any = false
   let testflight: number | null = null
+  let unnumbered = false
   for (const repo of repos) {
     const t = await run('git', ['-C', repo, 'tag', '--list', 'v*'])
     if (t != null) {
@@ -213,44 +219,37 @@ export async function releaseFacts(
       tags.push(...t.split('\n').filter(Boolean))
     }
     for (const base of ['origin/main', 'main']) {
-      const tf = await run('git', [
-        '-C',
-        repo,
-        'log',
-        base,
-        '-1',
-        '--format=%s',
-        '--grep=for TestFlight'
-      ])
-      if (tf == null) continue
-      const m = /\bbuild (\d+) for TestFlight/i.exec(tf)
-      if (m) testflight = Math.max(testflight ?? 0, Number(m[1]))
+      if ((await run('git', ['-C', repo, 'rev-parse', '--verify', '-q', base])) == null) continue
+      const { shipped } = await readTestflightBuilds(repo, base, now)
+      const numbered = shipped.find((b) => b.number != null)
+      if (numbered) testflight = Math.max(testflight ?? 0, numbered.number!)
+      if (shipped.length && shipped[0].number == null) unnumbered = true
       break
     }
   }
-  const entry = { at: now, tags: any ? tags : null, testflight }
+  const entry = { at: now, tags: any ? tags : null, testflight, unnumbered }
   releaseCache.set(key, entry)
   return entry
 }
 
 /**
- * A build of a commit of main, from the project's repos: the TestFlight build commit that holds
- * `sha` when there is one; else the tip's short id when main moved past `sha` (Xcode Cloud builds
+ * A build of a commit of main, from the project's repos: the TestFlight build that holds
+ * `sha` when there is one (its number, else "of 27 Dec (d86a4d5)"); else the tip's short id when main moved past `sha` (Xcode Cloud builds
  * the tip, so a build of `sha` alone never comes); null while `sha` is the tip.
  */
 export async function buildOfCommit(
   repos: string[],
   sha: string
-): Promise<{ build: number } | { newer: string } | null> {
+): Promise<{ build: number | string } | { newer: string } | null> {
   if (!/^[0-9a-f]{7,40}$/i.test(sha)) return null
   for (const repo of repos) {
     if ((await run('git', ['-C', repo, 'cat-file', '-e', `${sha}^{commit}`])) === null) continue
     for (const base of ['origin/main', 'main']) {
-      const tf = await run('git', ['-C', repo, 'log', base, '-1', '--format=%H%x09%s', '--grep=for TestFlight'])
-      if (tf == null) continue
-      const m = /^(\w+)\t.*\bbuild (\d+) for TestFlight/i.exec(tf.trim())
-      if (m && (await run('git', ['-C', repo, 'merge-base', '--is-ancestor', sha, m[1]])) !== null)
-        return { build: Number(m[2]) }
+      if ((await run('git', ['-C', repo, 'rev-parse', '--verify', '-q', base])) == null) continue
+      const builds = await readTestflightBuilds(repo, base)
+      // A title nobody could check against its build does not end a wait.
+      const held = await buildHolding(repo, { shipped: builds.shipped.filter((b) => b.sure) }, sha)
+      if (held) return { build: held.number ?? buildWordExact(held).replace(/^build /, '') }
       break
     }
     for (const base of ['origin/main', 'main']) {

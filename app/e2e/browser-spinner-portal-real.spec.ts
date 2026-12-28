@@ -95,7 +95,7 @@ test.beforeAll(async () => {
     await window.cove.chatCreate(ws.id)
   })
   await window.click('.sidebar-item:has-text("e2e-project")')
-  await window.click('.workspace-toolbar:visible .toolbar-btn:has-text("Browser")')
+  await window.click('.toolbar-btn[data-tab="browser"]:visible')
   await expect(window.locator('.browser-address:visible')).toBeVisible({ timeout: 10_000 })
 })
 
@@ -193,7 +193,7 @@ test('dark too, after the window reloads (the pane re-subscribes)', async () => 
   await window.click('.sidebar-item:has-text("e2e-project")')
   const addr = window.locator('.browser-address:visible')
   if (!(await addr.isVisible().catch(() => false)))
-    await window.click('.workspace-toolbar:visible .toolbar-btn:has-text("Browser")')
+    await window.click('.toolbar-btn[data-tab="browser"]:visible')
   await expect(addr).toBeVisible({ timeout: 10_000 })
   await expect.poll(spinning, { timeout: 10_000 }).toBe(false)
   await window.waitForTimeout(15_000)

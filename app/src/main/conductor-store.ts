@@ -489,6 +489,13 @@ export function setState(
   )
 }
 
+/** Put back exactly what `saved` held before (undo, or a new note beside the same mark); null = never judged. */
+export function restoreSaved(db: Db, chatId: string, s: SavedState | null): void {
+  db.prepare(
+    'UPDATE chats SET conductorState = ?, conductorStateWhy = ?, conductorStateBy = ?, conductorStateVersion = ?, conductorStateNote = ?, conductorStateAt = ? WHERE id = ? AND conductorParentId IS NOT NULL'
+  ).run(s?.state ?? null, s?.why ?? null, s?.by ?? null, s?.version ?? null, s?.note ?? '', s?.at ?? null, chatId)
+}
+
 /** The hand mark a chat carries now (person or Conductor), or null: judged states are not marks. */
 export function getHandMark(db: Db, chatId: string): SavedState | null {
   const r = db
