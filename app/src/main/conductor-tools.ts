@@ -3301,6 +3301,7 @@ async function waitFactsFor(chatId: string): Promise<WaitFacts | null> {
     agent: (ref) => agentWhere(info.workspaceId, ref),
     desktopTags: rel.tags,
     testflight: rel.testflight,
+    testflightUnnumbered: rel.unnumbered,
     installed: installedVersion(),
     ciRun: () => ci
   }
