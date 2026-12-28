@@ -56,7 +56,7 @@ export const contains = async (git: Git, rev: string, commit: string): Promise<b
   (await ask(git, ['rev-list', '--max-count=1', commit, `^${rev}`])) === ''
 
 /** `rev` has everything `commit` brings: in its history, or squashed or rebased (merging it would change nothing). */
-async function includes(git: Git, rev: string, commit: string): Promise<boolean> {
+export async function includes(git: Git, rev: string, commit: string): Promise<boolean> {
   if (await contains(git, rev, commit)) return true
   const merged = await git(['merge-tree', '--write-tree', rev, commit]) // null: a conflict, so not the same
   return !!merged && merged.split('\n')[0] === (await ask(git, ['rev-parse', `${rev}^{tree}`]))
@@ -125,7 +125,7 @@ export async function onlyMainNew(git: Git, main: string, seen: string, head: st
 }
 
 /** The commits on a branch that nobody looked at, newest first: what main brought in is not named. */
-async function unseenCommits(git: Git, main: string, seen: string[], head: string): Promise<string> {
+export async function unseenCommits(git: Git, main: string, seen: string[], head: string): Promise<string> {
   const line = (await ask(git, ['rev-list', '--first-parent', '--max-count=30', head, `^${main}`])).split('\n').filter(Boolean)
   const named: string[] = []
   for (const c of line) {

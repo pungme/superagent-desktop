@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { h, tools, git, commit, db, closed, said, finished, sweepTwice } from '../test/close-paths-project'
 import { sentBackLine, stateLabel, stateTone, type ConductorSession } from '../shared/conductor'
-import { reviewChip } from '../shared/conductor-review'
+import { reviewChip, reviewNote } from '../shared/conductor-review'
 import { addChecks } from './review-check'
 
 /**
@@ -579,6 +579,33 @@ describe('checking the findings of a failed review', { timeout: 90_000 }, () => 
       expect(await say(other, now, [at(major(sha)), at(blocker(sha)), { n: 3, result: 'not_a_problem', file: 'a.txt', quote: 'name of the row', evidence: why }])).toMatch(/^Recorded/)
       expect(await chipLater()).toBe('fixes checked')
     })
+  })
+
+  it('a failed review that names no finding is settled by nobody\'s word (#517: "FINDINGS: none")', async () => {
+    verdict('VERDICT: fail\nSUMMARY: No defect shown.\nNOT VERIFIED: saving on the live server\nFINDINGS: none', Date.now() - 3_600_000)
+    db().prepare('UPDATE chats SET conductorReview = ? WHERE id = ?').run(
+      JSON.stringify({ state: 'needs-fixes', verdict: 'fail', summary: 'SUMMARY: No defect shown.', rounds: 2, reviewerChatId: review, target: 'branch', signature: '1|a.txt', at: 1 }),
+      author
+    )
+    const at = head(wt('author'))
+    const evidence = 'Ran all of it on the live server three times, also after a restart: every time the total was right and nothing was lost. '.repeat(3)
+    for (const result of ['not_a_problem', 'fixed', 'open']) {
+      const out = await agent(other)({ review: no(review), revision: at, findings: [{ n: 1, result, fixed_in: at, file: 'a.txt', quote: 'lose the data at once', evidence }] })
+      expect(out.isError).toBe(true)
+      expect(out.content[0].text).toMatch(/nobody's word settles it: only a new review can.*could not check: saving on the live server/)
+    }
+    const s = (await card(author)).review
+    expect([reviewChip(s), reviewNote(s)]).toEqual(['not fully checked', 'The review could not check: saving on the live server'])
+  })
+
+  it('a number no card waits for says which review each red card has (#343 had #376, not #361)', async () => {
+    db().prepare('UPDATE chats SET conductorReview = ? WHERE id = ?').run(
+      JSON.stringify({ state: 'needs-fixes', verdict: 'fail', rounds: 2, reviewerChatId: review, reviewerTicket: no(review), target: 'branch', signature: '', at: 1 }),
+      author
+    )
+    const out = await agent(other)({ review: 9_999 })
+    expect(out.isError).toBe(true)
+    expect(out.content[0].text).toContain(`#${no(author)} has #${no(review)}`)
   })
 
   it('says where to check a deletion that was squashed with the work, and takes the joined lines', async () => {

@@ -39,3 +39,14 @@
 .cr-chips > .rv-chip {
   margin-left: 0;
 }
+/* What a review left open, under a card's chips: two lines at most, the whole text is its tooltip. */
+.rv-note {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin-top: 6px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--text-secondary, #6b6b70);
+}
