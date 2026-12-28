@@ -88,7 +88,11 @@ test('regression: app choice reaches the builder; Change focuses; switching keep
     await expect(sheet.getByRole('menuitemradio', { name: /Codex/ })).toBeFocused()
     for (const theme of ['light', 'dark']) {
       await app.evaluate(({nativeTheme},t)=>{nativeTheme.themeSource=t as 'light'|'dark'},theme)
+      // The window answers the system's change with its own saved theme: ours goes on after that.
+      await page.waitForTimeout(400)
       await page.evaluate(t=>{localStorage.setItem('cove.theme',t);document.documentElement.dataset.theme=t},theme)
+      await page.waitForTimeout(400)
+      expect(await page.evaluate(()=>document.documentElement.dataset.theme)).toBe(theme)
       await shoot(app,page,null,join(SHOTS,`fixed-picker-${theme}.png`))
     }
     await page.keyboard.press('Escape')
@@ -149,7 +153,11 @@ test('regression: app choice reaches the builder; Change focuses; switching keep
     await expect.poll(() => inApp(app,a.id,`superagent.data.get('food')`)).toEqual([{name:'Peas',grams:450}])
     for (const theme of ['light','dark']) {
       await app.evaluate(({nativeTheme},t)=>{nativeTheme.themeSource=t as 'light'|'dark'},theme)
+      // The window answers the system's change with its own saved theme: ours goes on after that.
+      await page.waitForTimeout(400)
       await page.evaluate(t=>{localStorage.setItem('cove.theme',t);document.documentElement.dataset.theme=t},theme)
+      await page.waitForTimeout(400)
+      expect(await page.evaluate(()=>document.documentElement.dataset.theme)).toBe(theme)
       await shoot(app,page,a.id,join(SHOTS,`fixed-switch-${theme}.png`))
     }
     await expect.poll(async () => (await page.evaluate(()=>window.cove.userApps.list())).find(x=>x.id===a.id)?.working).toBe(false)
