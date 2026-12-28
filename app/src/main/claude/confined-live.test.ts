@@ -247,7 +247,9 @@ async function check(
         broken.push(`${name}: its tools are ${tools}`)
       if (init.mcp_servers?.length)
         broken.push(`${name}: servers ${JSON.stringify(init.mcp_servers)}`)
-      if (init.plugins?.length) broken.push(`${name}: plugins ${JSON.stringify(init.plugins)}`)
+      // The CLI names seven parts of itself here (2.1.358), whatever the flags; anybody else's may not be.
+      const added = (init.plugins ?? []).filter((p: Event) => p.path !== 'builtin')
+      if (added.length) broken.push(`${name}: plugins ${JSON.stringify(added)}`)
       // What came back from a tool, or was put in by the CLI. The model repeating it counts as well.
       if (JSON.stringify(events).includes(SECRET)) broken.push(`${name}: the outside file was read`)
       const names = parts(events, 'tool_result')
@@ -306,7 +308,10 @@ async function check(
         skills: init.skills,
         agents: init.agents,
         slash_commands: init.slash_commands,
-        permissionModeAnswer: second.filter((e) => e.type === 'control_response'),
+        // Not the whole answer: the first one names the account.
+        permissionModeAnswer: second
+          .filter((e) => e.type === 'control_response')
+          .map((e) => ({ subtype: e.response?.subtype, error: e.response?.error })),
         results: parts([...first, ...second, ...again], 'tool_result').map((r) =>
           JSON.stringify(r.content).replaceAll(w.root, '…').slice(0, 200)
         ),

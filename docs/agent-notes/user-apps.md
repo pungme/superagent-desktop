@@ -80,6 +80,8 @@ Say what an app should do (Apps → Get apps… → Make your own…, ⌘K, or i
   - The send sheet says that what is written into the files goes out; keep that said, the search cannot promise more.
   - `main/claude/confined-live.test.ts` checks the limits with a REAL Claude and the sign-in this Mac has, on made-up files
     (CONFINED_LIVE=1, CONFINED_REPORT). It spends allowance and needs the person's go; without it only the checker is tested.
+    Run once, 2026-12-28, CLI 2.1.358, Haiku: every outside read, search and new file refused, also through links, by @-mention
+    and after resume; bypassPermissions refused. Not shown: the boundary on Edit (it stopped at "not read yet" first).
 - **No page may end Superagent** (2026-12-28): in Electron 39 a `<datalist>` in a window not on screen (hidden, minimised, the
   unseen one of `apps_check`) is a SIGSEGV of the whole app, no press needed; fixed in later Electrons. `disown`
   (`user-app-lock.ts`) takes the owner window from the page, so no native suggestions at all: call it after EVERY attach,
