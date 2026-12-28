@@ -934,6 +934,14 @@ const tailRead =
     stmt(
       `SELECT chatId, seq, ts, kind, data FROM chat_events WHERE chatId = ? AND ${where} ORDER BY seq DESC LIMIT ?`
     ).all(chatId, n) as ChatEventRow[]
+/** The events before number `before`, newest first, read one by one: stop when there are enough. */
+export function chatEventsBefore(chatId: string, before: number): IterableIterator<ChatEventRow> {
+  return db
+    .prepare(
+      'SELECT chatId, seq, ts, kind, data FROM chat_events WHERE chatId = ? AND seq < ? ORDER BY seq DESC'
+    )
+    .iterate(chatId, before) as IterableIterator<ChatEventRow>
+}
 /** What was said: the condition of the index `chat_events_words`, word for word (SQLite matches the text). */
 const WORDS = `kind IN ('assistant', 'user')`
 /** The same and the agent_status calls: the condition of `chat_events_said`. */
@@ -1159,13 +1167,38 @@ export function appendChatItems(chatId: string, items: unknown[]): Promise<void>
 }
 
 /** What the person sent from this Mac, as the log kept it (shared/lost-sends.ts). */
+/**
+ * "Edit & resend" from a phone took the messages `from` up to (not including) `to` out of the chat
+ * (companion/history-rpc.ts). The log only grows, so they stay in it, and this says they are gone.
+ * `key`: the phone's name for that send; the same one again cuts nothing.
+ */
+export interface ChatCut {
+  from: number
+  to: number
+  key: string
+}
+const cutsKey = (chatId: string): string => `chatCuts:${chatId}`
+export function chatCuts(chatId: string): ChatCut[] {
+  try {
+    return JSON.parse(kvGet(cutsKey(chatId)) ?? '[]') as ChatCut[]
+  } catch {
+    return []
+  }
+}
+export function addChatCut(chatId: string, cut: ChatCut): void {
+  kvSet(cutsKey(chatId), JSON.stringify([...chatCuts(chatId), cut].slice(-200)))
+}
+
 function sentLog(chatId: string): SentMessage[] {
+  // Taken out on purpose: not a lost message to put back.
+  const cuts = chatCuts(chatId)
   const rows = db
     .prepare("SELECT seq, ts, data FROM chat_events WHERE chatId=? AND kind='user' ORDER BY seq")
     .all(chatId) as { seq: number; ts: number; data: string }[]
   return rows.flatMap(({ seq, ts, data }) => {
     const e = JSON.parse(data)
     if (e.from !== 'desktop' || e.source || e.via) return []
+    if (cuts.some((c) => seq >= c.from && seq < c.to)) return []
     return [
       { seq, ts, id: e.id, text: e.text ?? '', imageCount: e.images?.length, replyTo: e.replyTo }
     ]
@@ -1553,6 +1586,7 @@ export function clearChat(chatId: string): void {
       "UPDATE chats SET data = '[]', claudeSessionId = NULL, agentSessions = NULL, updatedAt = ? WHERE id = ?"
     ).run(now, chatId)
   })()
+  kvDel(cutsKey(chatId))
   tails.forget(chatId)
   tellCleared([chatId])
 }
@@ -1576,7 +1610,10 @@ export function clearWorkspaceChats(workspaceId: string): string[] {
       "UPDATE chats SET data = '[]', claudeSessionId = NULL, agentSessions = NULL, updatedAt = ? WHERE workspaceId = ?"
     ).run(now, workspaceId)
   })()
-  for (const id of ids) void transcriptRequest('clear', id).catch(console.error)
+  for (const id of ids) {
+    void transcriptRequest('clear', id).catch(console.error)
+    kvDel(cutsKey(id))
+  }
   tails.forgetAll()
   tellCleared(ids)
   return ids
@@ -1724,6 +1761,7 @@ export function deleteChat(chatId: string): void {
   db.prepare('DELETE FROM chat_data WHERE id = ?').run(chatId)
   kvDel(pendingKey(chatId))
   kvDel(nowKey(chatId))
+  kvDel(cutsKey(chatId))
 }
 
 /**

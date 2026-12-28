@@ -811,6 +811,10 @@ export interface CoveApi {
   ) => () => void
   /** A chat's stored transcript grew while no window owned it (the phone). */
   onChatAppended: (cb: (p: { chatId: string }) => void) => () => void
+  /** From a phone: a message was pinned or unpinned, or the chat was cut back to before message `id`. */
+  onChatMarked: (
+    cb: (p: { chatId: string; id: string; pinned?: boolean; cut?: true }) => void
+  ) => () => void
   /** The worktrees a chat has, and how many repos it only reads through a link. */
   worktreeCopies: (
     cwd: string
@@ -2691,6 +2695,10 @@ const cove: CoveApi = {
       cb(p as { workspaceId: string; path: string; icon: string | null; name: string })
     ),
   onChatAppended: (cb) => subscribe('chat:appended', (p) => cb(p as { chatId: string })),
+  onChatMarked: (cb) =>
+    subscribe('chat:marked', (p) =>
+      cb(p as { chatId: string; id: string; pinned?: boolean; cut?: true })
+    ),
   worktreeCopies: (cwd) => ipcRenderer.invoke('worktree:copies', cwd),
   onWorktreeCopied: (cb) =>
     subscribe('worktree:copied', (p) => cb(p as { chatId: string; name: string; branch: string })),

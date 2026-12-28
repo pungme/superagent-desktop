@@ -69,6 +69,9 @@ export type WireEventData =
       via?: 'conductor' | 'agent'
     }
   | { kind: 'assistant'; id: string; text: string }
+  /** "Edit & resend": the events from number `from` up to this one are gone from the chat. A phone from
+   *  before does not know the kind and keeps showing them, as it does after an Edit in the window. */
+  | { kind: 'cut'; from: number }
   | { kind: 'thinking'; id: string; text: string }
   | {
       kind: 'tool'
@@ -752,7 +755,36 @@ export type AgentsMethod =
 
 /** B. Chat: nothing in a chat needs the Mac (rows 2, 7, 10, 25). Answered by main/companion/history-rpc.ts; a name not answered yet is refused as unknown. */
 export type HistoryMethod =
-  'history.before' | 'history.untilDone' | 'history.pins' | 'history.pin' | 'history.editResend'
+  | 'history.before'
+  | 'history.untilDone'
+  | 'history.pins'
+  | 'history.pin'
+  | 'history.editResend'
+  | 'history.files'
+
+/** `history.before`: events older than the ones asked with, oldest first. `atStart`: there are none before them. */
+export interface WireHistoryPage {
+  events: WireEvent[]
+  atStart: boolean
+}
+
+/** `history.untilDone`. `hint`: what it does, in the Mac's words. `max`: the most times it is sent on in one run. */
+export interface WireUntilDone {
+  on: boolean
+  count: number
+  max: number
+  note: string
+  hint: string
+}
+
+/** `history.pins`, in the order of the conversation. No `seq`: the phone's log does not have it. */
+export interface WirePin {
+  id: string
+  role: 'user' | 'assistant'
+  text: string
+  at?: number
+  seq?: number
+}
 
 /** `lists.archived`. */
 export interface WireArchive {

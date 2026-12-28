@@ -2077,7 +2077,7 @@ function noteSent(chatId: string, localId: string): void {
   }
 }
 
-async function sendToChat(
+export async function sendToChat(
   p: ChatSendParams & { source?: 'superagent'; via?: 'conductor' | 'agent'; silent?: boolean; mayGo?: () => boolean }
 ): Promise<Awaited<RpcResult>> {
   // Held while the chat is being deleted: it goes on if the chat stays, and finds it gone if not.

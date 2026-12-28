@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import Database from 'better-sqlite3'
 import { rideOutOtherPrograms } from './sqlite-retry'
+import { TranscriptMarks, type Pin } from './transcript-marks'
 import type { TranscriptPatch, TranscriptSnapshot, TranscriptAck, TranscriptTail } from '../shared/transcript'
 
 export const TRANSCRIPT_SCHEMA = `
@@ -116,5 +117,10 @@ export class TranscriptDatabase {
       this.db.exec('DELETE FROM transcript_items; UPDATE transcripts SET length=0, revision=revision+1, operation=NULL')
     })()
   }
+  private get marks(): TranscriptMarks { return new TranscriptMarks(this.db, this.legacy) }
+  /** From a phone (transcript-marks.ts): what is pinned, pin or unpin, cut back to the last message. */
+  pins(id: string): Pin[] { return this.ensure(id) ? this.marks.pins(id) : [] }
+  pin(id: string, to: { seq?: number; id?: string; on: boolean }): string | null { return this.ensure(id) ? this.marks.pin(id, to, to.on) : null }
+  cut(id: string, seq: number): { id: string; removed: number } | null { return this.ensure(id) ? this.marks.cut(id, seq) : null }
   close(): void { this.db.close(); this.legacy.close() }
 }

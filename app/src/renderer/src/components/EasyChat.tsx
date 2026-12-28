@@ -264,6 +264,16 @@ interface ChatMessage {
   tokensNew?: number
 }
 
+/** The conversation after a phone pinned or unpinned a message, or cut it back to before one. */
+function withMark(items: Item[], m: { id: string; pinned?: boolean; cut?: true }): Item[] {
+  const at = items.findIndex((it) => it.kind === 'msg' && it.msg.id === m.id)
+  if (at < 0) return items
+  if (m.cut) return items.slice(0, at)
+  return items.map((it, i) =>
+    i === at && it.kind === 'msg' ? { ...it, msg: { ...it.msg, pinned: m.pinned } } : it
+  )
+}
+
 /**
  * Copy on a reply. It says so for a moment afterwards: a button that does its
  * work silently reads as one that did nothing, and gets pressed again.
@@ -3699,6 +3709,7 @@ export const EasyChat = memo(function EasyChat({
   const hydratedRef = useRef(false)
   const transcriptWriter = useRef<TranscriptWriter<Item> | null>(null)
   const [persistenceError, setPersistenceError] = useState('')
+  const applyMarksRef = useRef<() => void>(() => undefined)
   // The keys of what this window last read or saved: what the Mac holds beyond them was added
   // by someone else (see mergeTranscripts).
   const baseKeysRef = useRef<Set<string>>(new Set())
@@ -3796,6 +3807,7 @@ export const EasyChat = memo(function EasyChat({
           ])
         }
         hydratedRef.current = true
+        applyMarksRef.current()
         setPersistenceError('')
         void restoreLost(saved)
       })
@@ -3887,6 +3899,29 @@ export const EasyChat = memo(function EasyChat({
       })
     })
   }, [chatId, adoptStored])
+
+  /**
+   * A phone pinned a message of this chat, or edited its last one (companion/history-rpc.ts): the same
+   * change here as Pin and Edit make. The Mac's copy has it already; without this the window would
+   * save its own over it. One that comes while the chat loads waits for it.
+   */
+  const marksRef = useRef<{ id: string; pinned?: boolean; cut?: true }[]>([])
+  const applyMarks = useCallback((): void => {
+    const marks = marksRef.current.splice(0)
+    if (!marks.length) return
+    setItems((prev) => marks.reduce((all, m) => withMark(all, m), prev))
+  }, [])
+  useEffect(() => {
+    applyMarksRef.current = applyMarks
+  }, [applyMarks])
+  useEffect(() => {
+    marksRef.current = []
+    return window.cove.onChatMarked?.(({ chatId: id, ...mark }) => {
+      if (id !== chatId) return
+      marksRef.current.push(mark)
+      if (hydratedRef.current) applyMarks()
+    })
+  }, [chatId, applyMarks])
 
   useEffect(() => {
     // Idle edits (sending, editing, clearing) settle quickly.
