@@ -256,6 +256,8 @@ export interface SkillPreview {
 export type SkillSource = { kind: 'folder' } | { kind: 'file' } | { kind: 'link'; url: string }
 
 interface Pending {
+  /** Where it was asked: the window's panel and the phone each keep one waiting install. */
+  from: 'mac' | 'phone'
   bundles: SkillBundle[]
   provider: AgentProvider
   projectPath?: string
@@ -309,66 +311,85 @@ async function readSource(source: SkillSource): Promise<SkillBundle[] | null> {
   return bundlesFromZip(readFileSync(path), name)
 }
 
+/** Read and check skills, write nothing: what `installPrepared` puts in place once the person says so. */
+export async function prepareSkills(
+  source: SkillSource,
+  p: AgentProvider,
+  projectPath?: string,
+  from: Pending['from'] = 'mac'
+): Promise<SkillPreview | { error: string } | null> {
+  try {
+    const bundles = await readSource(source)
+    if (!bundles) return null
+    const targets = skillTargets(p, homedir(), projectPath)
+    const token = randomUUID()
+    for (const [t, job] of pending) if (job.from === from) pending.delete(t)
+    pending.set(token, { from, bundles, provider: p, projectPath })
+    return {
+      token,
+      canProject: !!targets.project,
+      skills: bundles.map((b) => ({
+        name: b.name,
+        description: b.description,
+        hasScripts: hasScripts(b),
+        extraFiles: b.files.size - 1,
+        exists: {
+          global: alreadyThere(targets.global, b.name),
+          project: !!targets.project && alreadyThere(targets.project, b.name)
+        }
+      }))
+    }
+  } catch (err) {
+    return { error: err instanceof SkillError ? err.message : "Couldn't read that skill." }
+  }
+}
+
+export async function installPrepared(
+  token: string,
+  where: 'global' | 'project',
+  onConflict: OnConflict,
+  from: Pending['from'] = 'mac'
+): Promise<{ installed: string[] } | { error: string }> {
+  const job = pending.get(token)
+  if (!job || job.from !== from) return { error: 'Choose the skill again.' }
+  const targets = skillTargets(job.provider, homedir(), job.projectPath)
+  const target = where === 'project' ? targets.project : targets.global
+  if (!target) return { error: 'This agent has no project folder for skills.' }
+  try {
+    const installed = await installBundles(job.bundles, target, onConflict, trash)
+    pending.delete(token)
+    return { installed }
+  } catch (err) {
+    return { error: err instanceof SkillError ? err.message : "Couldn't install it." }
+  }
+}
+
+/** Move a skill to the Trash, if it is one that may be removed from here. */
+export async function removeSkill(
+  skill: { name: string; scope: 'global' | 'project'; kind: 'skill' | 'command' },
+  p: AgentProvider,
+  projectPath?: string
+): Promise<{ ok: true } | { error: string }> {
+  const path = removablePath(p, homedir(), projectPath, skill)
+  if (!path) return { error: "This one can't be removed from here." }
+  try {
+    await trash(path)
+    return { ok: true }
+  } catch {
+    return { error: "Couldn't move it to the Trash." }
+  }
+}
+
 export function registerSkillsIpc(): void {
   ipcMain.handle(
     'skills:addPrepare',
-    async (
-      e,
-      source: SkillSource,
-      provider?: AgentProvider,
-      projectPath?: string
-    ): Promise<SkillPreview | { error: string } | null> => {
-      if (!fromApp(e)) return null
-      const p = toProvider(provider)
-      try {
-        const bundles = await readSource(source)
-        if (!bundles) return null
-        const targets = skillTargets(p, homedir(), projectPath)
-        const token = randomUUID()
-        // One waiting install at a time is all the panel ever has.
-        pending.clear()
-        pending.set(token, { bundles, provider: p, projectPath })
-        return {
-          token,
-          canProject: !!targets.project,
-          skills: bundles.map((b) => ({
-            name: b.name,
-            description: b.description,
-            hasScripts: hasScripts(b),
-            extraFiles: b.files.size - 1,
-            exists: {
-              global: alreadyThere(targets.global, b.name),
-              project: !!targets.project && alreadyThere(targets.project, b.name)
-            }
-          }))
-        }
-      } catch (err) {
-        return { error: err instanceof SkillError ? err.message : "Couldn't read that skill." }
-      }
-    }
+    async (e, source: SkillSource, provider?: AgentProvider, projectPath?: string) =>
+      fromApp(e) ? prepareSkills(source, toProvider(provider), projectPath) : null
   )
   ipcMain.handle(
     'skills:addInstall',
-    async (
-      e,
-      token: string,
-      where: 'global' | 'project',
-      onConflict: OnConflict
-    ): Promise<{ installed: string[] } | { error: string }> => {
-      if (!fromApp(e)) return { error: 'Not allowed.' }
-      const job = pending.get(token)
-      if (!job) return { error: 'Choose the skill again.' }
-      const targets = skillTargets(job.provider, homedir(), job.projectPath)
-      const target = where === 'project' ? targets.project : targets.global
-      if (!target) return { error: 'This agent has no project folder for skills.' }
-      try {
-        const installed = await installBundles(job.bundles, target, onConflict, trash)
-        pending.delete(token)
-        return { installed }
-      } catch (err) {
-        return { error: err instanceof SkillError ? err.message : "Couldn't install it." }
-      }
-    }
+    async (e, token: string, where: 'global' | 'project', onConflict: OnConflict) =>
+      fromApp(e) ? installPrepared(token, where, onConflict) : { error: 'Not allowed.' }
   )
   ipcMain.handle('skills:addCancel', (_e, token: string) => {
     pending.delete(token)
@@ -380,17 +401,10 @@ export function registerSkillsIpc(): void {
       skill: { name: string; scope: 'global' | 'project'; kind: 'skill' | 'command' },
       provider?: AgentProvider,
       projectPath?: string
-    ): Promise<{ ok: true } | { error: string }> => {
-      if (!fromApp(e)) return { error: 'Not allowed.' }
-      const path = removablePath(toProvider(provider), homedir(), projectPath, skill)
-      if (!path) return { error: "This one can't be removed from here." }
-      try {
-        await trash(path)
-        return { ok: true }
-      } catch {
-        return { error: "Couldn't move it to the Trash." }
-      }
-    }
+    ) =>
+      fromApp(e)
+        ? removeSkill(skill, toProvider(provider), projectPath)
+        : { error: 'Not allowed.' }
   )
   ipcMain.handle('skills:list', (_e, projectPath?: string, provider?: AgentProvider) =>
     discoverSkills(projectPath, toProvider(provider))

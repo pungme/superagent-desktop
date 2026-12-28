@@ -872,21 +872,136 @@ export interface WireSimDevices {
   failed?: string
 }
 
+/** `mac.notifications`: which agent events raise a banner on the Mac and a push on every phone. */
+export interface WireNotifications {
+  done: boolean
+  needsYou: boolean
+}
+
+/** `mac.calendar`: an event with the time of its last change, which a save sends back as `base`. */
+export interface WireEditableEvent extends WireCalendarEvent {
+  updatedAt: number
+}
+
+export interface WireRoutineRun {
+  id: string
+  startedAt: number
+  endedAt: number | null
+  status: 'ok' | 'error' | 'running' | 'skipped'
+  tokens: number
+  summary: string | null
+}
+
+/** `mac.accountsOrder`. */
+export interface WireAccountsOrder {
+  /** 'smart': most allowance first, the person's order breaks ties. 'manual': their order, top first. */
+  order: 'smart' | 'manual'
+  /** Every agent's accounts in the one order used when one runs out. */
+  line: { id: string; provider: 'claude' | 'codex' | 'antigravity'; name: string; needsAuth: boolean }[]
+  /** The person made that order; false: each agent's accounts in turn. */
+  custom: boolean
+  /** Each agent's accounts in its order. The first is the one its new chats start on. */
+  accounts: Record<'claude' | 'codex' | 'antigravity', string[]>
+}
+
+/** `mac.awake`. */
+export interface WireAwake {
+  /** A MacBook. False: there is no lid and nothing to show. */
+  hasLid: boolean
+  on: boolean
+  /** Off, and macOS would ask for a password at the Mac: it cannot be turned on from the phone. */
+  needsMac: boolean
+  /** Under this battery percentage a closed Mac sleeps; 0 = never. */
+  floor: number
+  floors: number[]
+}
+
+/** `mac.limits`. */
+export interface WireLimits {
+  holdBack: boolean
+  maxAgents: number | 'none'
+  slots: number | 'auto' | 'none'
+  maxAgentChoices: number[]
+  slotChoices: number[]
+  /** What 'auto' is on this Mac. */
+  autoSlots: number
+}
+
+/** `mac.update`. */
+export interface WireUpdate {
+  current: string
+  /** Downloaded, and installed by a restart. */
+  ready: string | null
+  /** Chats at work now: the restart stops them, and they carry on after it. */
+  working: number
+  /** Routines running now: the restart cuts the run off. */
+  routines?: number
+  /** Incognito chats, deleted when Superagent quits. A number only. */
+  incognito?: number
+}
+
+/** `mac.skillPrepare`: read and checked, nothing written yet. */
+export interface WireSkillPreview {
+  token: string
+  canProject: boolean
+  skills: {
+    name: string
+    description: string
+    hasScripts: boolean
+    extraFiles: number
+    exists: { global: boolean; project: boolean }
+  }[]
+}
+
+/** `mac.connections`. Status only: never a key, a token or an address. */
+export interface WireConnections {
+  items: {
+    id: string
+    group: 'mac' | 'cloud' | 'claude'
+    name: string
+    status: 'connected' | 'sign-in' | 'off' | 'missing' | 'problem'
+    /** Who it is signed in as, or which account it belongs to. */
+    detail?: string
+  }[]
+  /** Still being asked: ask again in a moment. */
+  checking: boolean
+}
+
 /** E. This Mac and your day: settings, statistics, calendar, routines (rows 8, 13, 19, 21, 22, 23, 26, 27). Answered by main/companion/mac-settings-rpc.ts; a name not answered yet is refused as unknown. */
 export type MacSettingsMethod =
+  /** `{done?, needsYou?}` → `WireNotifications`; nothing given: only read. */
   | 'mac.notifications'
+  /** `{from, to}` (YYYY-MM-DD, `to` not included) → `WireEditableEvent[]`. */
   | 'mac.calendar'
+  /** `{id, base, …event}` changes one, `{key, …event}` adds one (the same `key` twice adds it once) → `WireEditableEvent`. */
   | 'mac.calendarSave'
+  /** `{id}` */
   | 'mac.calendarRemove'
+  /** `{id, prompt?, intervalMinutes?}` changes one, `{key, workspaceId, prompt, intervalMinutes}` adds one. */
   | 'mac.routineSave'
+  /** `{id}` */
   | 'mac.routineRemove'
+  /** `{id}` → `WireRoutineRun[]`, newest first. */
   | 'mac.routineRuns'
+  /** One of `{order}`, `{provider, ids}`, `{line: ids}` (empty: each agent in turn), or nothing → `WireAccountsOrder`. */
   | 'mac.accountsOrder'
+  /** `{on?, floor?}` → `WireAwake`. */
   | 'mac.awake'
+  /** `{holdBack?, maxAgents?, slots?}` → `WireLimits`. */
   | 'mac.limits'
+  /** → `WireUpdate`. */
+  | 'mac.update'
+  /** `{version}`, the one the person was shown: quits and restarts Superagent on it. */
   | 'mac.updateInstall'
+  /** `{days}` → what Settings → Statistics shows (main/store-reads.ts getDashboard). */
   | 'mac.statistics'
-  | 'mac.skills'
+  /** `{url, provider, workspaceId?}` → `WireSkillPreview`. */
+  | 'mac.skillPrepare'
+  /** `{token, where, onConflict}` → `{installed: string[]}`. */
+  | 'mac.skillInstall'
+  /** `{name, scope, kind, provider, workspaceId?}`: to the Mac's Trash. */
+  | 'mac.skillRemove'
+  /** `{again?}` → `WireConnections`. */
   | 'mac.connections'
 
 export type RpcMethod =

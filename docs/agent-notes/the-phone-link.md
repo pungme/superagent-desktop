@@ -151,3 +151,24 @@ any depth, stops Throw away. `ignoredOf` and `saveSuperagents` (close-guard-core
 The phone's Keep and Merge put `.superagent/` in the project's `info/exclude` first (`keepOutOfCommit`); the Mac's own Keep
 (`mergeWorktree`, `git add -A`) does not yet, and still commits one git does not ignore.
 Tests: `companion/chat-changes-rereview.test.ts` (cases N to T2).
+
+## This Mac's settings from the phone (2026-12-27, "i should be able to do everzthing from ipad or ios man")
+
+`mac.*` (`MacSettingsMethod` in shared/companion-protocol.ts; `companion/mac-settings-rpc.ts` loads
+`companion/mac-settings.ts`): notifications, calendar, routines, account order, lid and battery, busy-Mac limits, a waiting
+update, statistics, skills, connections (status only: no address, token or error text). Shown by the phone at
+`machine.packages.macSettings` >= 1.
+
+- The two notification switches live in kv `notify.done` / `notify.needsYou` (`main/notify-prefs.ts`), not in the window's
+  localStorage any more. A change from the phone sends `mac-settings:changed`; Settings re-reads.
+- The phone never makes the Mac open a password dialog: turning the lid setting on without its sudoers rule is refused
+  with `LID_AT_THE_MAC`. Turning it off removes that rule, so the phone warns first.
+- An add carries the phone's `key` (a repeat adds nothing twice); an edit carries `base` (updatedAt) and is refused
+  `gone` when the Mac's copy changed since.
+- An event's colour from the phone is hex, or the stored one unchanged (an agent may have written "blue"). Titles and
+  notes are cut like the Mac's own, never refused for length.
+- `mac.update` also counts running routines and incognito chats (a number only), which a restart ends; the phone's
+  question names them.
+- Stand-ins for a test run (COVE_USER_DATA only): `COVE_E2E_LID=1`, `COVE_E2E_FAKE_UPDATE=<version>` (installing only
+  writes `fake-install.txt` in the data folder).
+- Tests: `companion/mac-settings-rpc.test.ts`; iOS `MacSettingsTests`, and `MacSettingsWalkUITests` (opt-in, against a paired test Mac).

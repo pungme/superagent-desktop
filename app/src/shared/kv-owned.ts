@@ -20,6 +20,8 @@ const OWNED = [
   'dot.hotkey',
   'dot.talkHotkey',
   'app.hotkey',
+  // Which agent events notify (main/notify-prefs.ts): the phone changes them with no window open.
+  'notify.',
   'app.sidebarKey',
   'computer.',
   'companion.',

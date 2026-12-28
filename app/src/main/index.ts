@@ -56,6 +56,7 @@ import { webContents,
   screen
 } from 'electron'
 import { setBatteryProbe } from './session-git'
+import { startNotifyPrefs } from './notify-prefs'
 import { startGovernor, setGovernorExtras, macIsLoaded, setAgentRootsProbe, gate } from './governor'
 import {
   notePersonMessage,
@@ -662,6 +663,7 @@ app.whenReady().then(async () => {
   registerDeskIpc()
   registerImageSaveIpc()
   registerHookIpc()
+  startNotifyPrefs()
   registerAutomationIpc()
   registerLoginIpc(isDotWindow)
   registerLoginOffer()
