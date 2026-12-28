@@ -14,10 +14,12 @@ import { basename } from 'path'
 import { execGit } from './git-read'
 import { projectRepos } from './ship-facts'
 import { archivesOf, askGh, githubSlug, looksApple, titledCommits } from './testflight-builds'
+import { allProjects } from './dot-projects'
 import { getWorkspacePath, kvGet, kvSet } from './store'
 import { broadcastToWindows } from './util'
 import { testflightBuilds } from '../shared/testflight-build'
 import {
+  buildsShown,
   repoBuilds,
   runToOpen,
   type BuildsPage,
@@ -390,6 +392,25 @@ export function buildsOf(workspaceId: string): BuildsPage | null {
 export async function buildsNow(workspaceId: string): Promise<BuildsPage | null> {
   const page = kept(workspaceId)
   return old(page, Date.now()) ? lookAtBuilds(workspaceId) : page
+}
+
+let sweeping = false
+
+/**
+ * The projects that have the page, for the phone, which may never have had them open on this Mac. Those
+ * never looked at are, one after another in the background; one that shows no sign of shipping costs
+ * a few git reads.
+ */
+export function projectsWithBuilds(): { ids: string[]; looking: boolean } {
+  const projects = allProjects().filter((p) => p.path && !/^(browser|computer)$/.test(p.kind))
+  const unknown = projects.filter((p) => !kept(p.id))
+  if (unknown.length && !sweeping) {
+    sweeping = true
+    void (async () => {
+      for (const p of unknown) if (!kept(p.id)) await lookAtBuilds(p.id)
+    })().finally(() => (sweeping = false))
+  }
+  return { ids: projects.filter((p) => buildsShown(kept(p.id))).map((p) => p.id), looking: sweeping }
 }
 
 export function registerBuildsIpc(): void {

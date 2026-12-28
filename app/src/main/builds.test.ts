@@ -12,12 +12,16 @@ vi.mock('./store', () => ({
   kvSet: (k: string, v: string) => void kv.set(k, v),
   getWorkspacePath: (id: string) => paths.get(id)
 }))
+vi.mock('./dot-projects', () => ({
+  allProjects: () => [...paths.keys()].map((id) => ({ id, name: id, kind: 'app', path: paths.get(id) }))
+}))
 const told: string[] = []
 vi.mock('./util', () => ({
   broadcastToWindows: (_c: string, p: { workspaceId: string }) => told.push(p.workspaceId)
 }))
 
-import { buildsNow, buildsOf, lookAtBuilds, readProject } from './builds'
+import { buildsNow, buildsOf, lookAtBuilds, projectsWithBuilds, readProject } from './builds'
+import { buildsRpc } from './companion/builds-rpc'
 import { resetTestflightBuilds } from './testflight-builds'
 import { buildsShown, leftWord } from '../shared/builds'
 
@@ -416,5 +420,19 @@ describe('what is kept', () => {
     expect(await buildsNow('w1')).toEqual(page)
     expect(seen.calls.length).toBe(n)
     expect(JSON.parse(kv.get('builds.w1')!)).toEqual(page)
+  })
+  it('the phone is offered the page for the projects that ship, and no other', async () => {
+    const [ships, not] = [repo('desk', WORKFLOW), repo('notes')]
+    paths.clear()
+    paths.set('p1', ships)
+    paths.set('p2', not)
+    github(ships, { releases: [{ tag: 'v1.0.0', sha: g(ships, 'rev-parse', 'main') }] })
+    expect(projectsWithBuilds()).toEqual({ ids: [], looking: true })
+    await vi.waitFor(() => expect(projectsWithBuilds()).toEqual({ ids: ['p1'], looking: false }))
+    expect(await buildsRpc('builds.get', { workspaceId: 'p1' })).toMatchObject({
+      ok: true,
+      result: { page: { repos: [{ repo: 'desk' }] } }
+    })
+    expect(await buildsRpc('builds.get', {})).toMatchObject({ ok: false })
   })
 })

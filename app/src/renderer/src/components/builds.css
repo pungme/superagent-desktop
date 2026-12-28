@@ -215,7 +215,8 @@ a.bx-row:hover {
   /* The version has to stay readable: the word before its date goes first, never for a failure. */
   .bx-row .bx-sha,
   .bx-state.out,
-  .bx-state.built {
+  .bx-state.built,
+  .bx-note {
     display: none;
   }
   .bx-changes li > span:first-child {
