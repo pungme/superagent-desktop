@@ -156,19 +156,30 @@ Tests: `shared/turn-phase.test.ts`, `shared/quick-reply.test.ts`, `main/quick-re
 Four messages from the phone stood three minutes behind a compaction ("Answer me", "Working · 105s"). Measured on a data_copy
 (`.superagent/compaction-silence/`, `m2.py`, `replay.py`): opencrew's Conductor compacted 299 times in a week, median 155 s
 (upper bound: from the last thing it did), p90 227 s; the state block was 38 KB (about 17k tokens) on every message.
-- **The block says what changed** (`shared/state-changes.ts`, `buildStateBlock` `changesOnly`; 38,230 to 1,920 characters on that data).
+- **The block says what changed** (`shared/state-changes.ts`, `buildStateBlock` `changesOnly`; 38,230 to 1,785 characters on that data).
   Agents that changed or that the message names go whole, every other one by name and state; promises and watches the same,
   the rest as a count. Whole again: after a compaction, in a new run, when messages were dropped unread (`unread`), for "status?", every 25
-  messages or 2 h. A clock or a counter is no change (`steady`). Stale waits and titles always whole. **Claude only**: nobody
+  messages or 2 h. Only the clock and the counter Superagent writes itself are no change (`steady`: a promise's age, idle time, the Long
+  queue line's messages); a number in words is ("has 3 blockers" and "has 0 blockers"). "What is not named here stands", so **whatever
+  ended is said**: "None any more: …" for a section, watches, promises and withdrawn decisions by name. A new section of the block
+  belongs in `here` (`buildStateBlock`). Stale waits and titles always whole. **Claude only**: nobody
   hears of a compaction in Codex or Antigravity, so their blocks stay as they were.
 - A compaction forgets the block when it STARTS (`compactingBegan`): the first message sent meanwhile carries the whole one, once.
 - **`shared/tidy.ts`, `tidyPass` (agent.ts)**: from 70% of the room (280k) a Conductor is sent `/compact` between two turns once the person
-  was quiet for 3 min; from 85%, 45 s. A message of the person ends it (`endTidying`, a plain `interrupt`) while there is room;
-  the conversation stays as it was and the message begins the next turn. If the CLI does not end it within 3 s, the quick reply covers it.
-  agents.log: `tidy`, `tidy-ended`. That a real CLI ends `/compact` on `interrupt` is read from its own text ("Compaction canceled."),
+  was quiet for 3 min and nobody else wrote for one; from 85%, 45 s and no such minute. A message of the person ends it (`endTidying`, a plain `interrupt`) while there is room;
+  the conversation stays as it was and the message begins the next turn. If it is not over within 3 s, the quick reply answers and the chat says
+  that it waits, also when the CLI has not said `compacting` yet (`making`). The interrupt is never sent twice: a late one would cut the
+  person's own turn.
+- **It is no message** (`tidyPass` writes it itself, `own` in model-recovery.ts), so nothing may be sent again for it: no relaunch, no
+  "empty turn" retry, no limit or sign-in carry-on. A limit is only noted (`holdOut`); the next message then moves by itself. In the first
+  version an old answered order came back as the person's. A process that died gets one empty successor.
+- **One that made no room counts as failed, however it ended** (`tidyTries`, per chat, counted before it runs): 5, 15, 30 min apart, and
+  after three none until a turn has ended. "Made room" is a `compact_boundary` that leaves less than 70%. Before, one that failed was sent
+  again every five seconds.
+  agents.log: `tidy`, `tidy-ended`, `tidy-over`, `tidy-limit`. That a real CLI ends `/compact` on `interrupt` is read from its own text ("Compaction canceled."),
   not tried: no real session was allowed in this work.
 - **Said on the phone too**: `waits-for-room` records one notice per compaction ("Tidying up its memory, your message is next… (since 19:13)");
   an older app shows it as a line. The window has its own line with the seconds and gets no notice.
 - During a compaction a message behind a picture gets its quick reply as well; the side is told there is a picture it cannot see.
-Tests: `shared/state-changes.test.ts`, `shared/tidy.test.ts`, `main/agent-interrupt.test.ts` ("making room"), `e2e/answer-mid-work.spec.ts`,
+Tests: `shared/state-changes.test.ts`, `shared/tidy.test.ts`, `main/agent-interrupt.test.ts` ("making room"), `main/tidy-limit.test.ts` (the real accounts code), `e2e/answer-mid-work.spec.ts`,
 real data `main/state-block-real.test.ts` (COVE_PERF_DATA = a clone, BLOCK_OUT).

@@ -40,7 +40,7 @@ function networkLine(event: Record<string, unknown>): string | null {
  * The result of a turn we cut ourselves: over, its usage kept, never an error. `is_error` is left
  * out, so it is neither a failure nor proof that the account works.
  */
-const quietEnd = (event: Record<string, unknown>): Record<string, unknown> => ({
+export const quietEnd = (event: Record<string, unknown>): Record<string, unknown> => ({
   ...event,
   subtype: 'success',
   is_error: undefined,
@@ -87,8 +87,11 @@ export function startWithModelRecovery(
   let resume = opts.resumeSessionId
   let producedOutput = false
   let hasReply = false
-  type Pending = { text: string; images: AgentImage[]; paths: string[]; uuid?: string }
+  /** `own`: Superagent's own /compact. Nobody waits for it, so it is never sent again. */
+  type Pending = { text: string; images: AgentImage[]; paths: string[]; uuid?: string; own?: boolean }
   let pending: Pending[] = []
+  /** Ours was sent and has no result yet, also when an interrupt took it out of `pending`. */
+  let ownRuns = false
   const give = (b: AgentBackend, p: Pending): boolean =>
     p.uuid ? b.send(p.text, p.images, p.paths, p.uuid) : b.send(p.text, p.images, p.paths)
   // While the API is unreachable: one notice, rewritten in place with the count, and no relaunch
@@ -151,10 +154,13 @@ export function startWithModelRecovery(
     get writable() {
       return !stopped && !cutting && (backend?.writable ?? true)
     },
-    send(text, images, paths, uuid) {
+    send(text, images, paths, uuid, own) {
       if (stopped || cutting) return false
       interrupted = false
-      const entry: Pending = { text, images, paths, uuid }
+      const entry: Pending = { text, images, paths, uuid, own }
+      // Sent between two turns only: whatever is still listed was answered.
+      if (own) pending = []
+      ownRuns ||= !!own
       pending.push(entry)
       const accepted = backend ? give(backend, entry) : true
       if (!backend && !retryTimer)
@@ -248,7 +254,17 @@ export function startWithModelRecovery(
         })
     }, offlineProbeMs(offlineChecks))
   }
-  const recover = (reason: unknown, networkHint = false): boolean => {
+  /** Our own /compact is over, however it ended. What was sent behind it is still to be answered. */
+  const ownOver = (): void => {
+    ownRuns = false
+    cutTurn = false
+    if (pending[0]?.own) pending = pending.slice(1)
+    held = undefined
+    producedOutput = false
+    hasReply = false
+    limitSeen = false
+  }
+  const recover = (reason: unknown, networkHint = false, quiet = false): boolean => {
     if (stopped || cutting || interrupted || limitSeen || isUsageStop(reason)) return false
     if (networkHint || (typeof reason === 'string' && isNetworkFailure(reason))) {
       generation++
@@ -294,7 +310,7 @@ export function startWithModelRecovery(
     const old = backend
     backend = undefined
     old?.kill()
-    if (!announced) {
+    if (!announced && !quiet) {
       announced = true
       const detail =
         typeof reason === 'string'
@@ -362,6 +378,13 @@ export function startWithModelRecovery(
           const reason = [event.result, ...(Array.isArray(event.errors) ? event.errors : [])]
             .filter((r) => typeof r === 'string')
             .join('; ')
+          // One we were asked to end goes on as any turn that was cut (below).
+          if (event.type === 'result' && ownRuns && !cutTurn) {
+            ownOver()
+            if (!failed) backOnline()
+            host.event(event)
+            return
+          }
           // The CLI's network error line: held, and dropped when the try is retried.
           if (networkLine(event) !== null) {
             held = event
@@ -390,6 +413,7 @@ export function startWithModelRecovery(
             !compact
           const network = !!held || isNetworkFailure(reason)
           if (event.type === 'result') {
+            ownRuns = false
             const cut = cutTurn && (failed || empty) && !network
             cutTurn = false
             if (cut) {
@@ -435,6 +459,13 @@ export function startWithModelRecovery(
         },
         exit(code, reason) {
           if (!live()) return
+          if (ownRuns) {
+            interrupted = false
+            // It died in our own /compact: that turn is over, and an empty process takes its place, once.
+            ownOver()
+            host.event(quietEnd({ type: 'result' }))
+            if (recover('Provider disconnected', false, !pending.length)) return
+          }
           const network = !!held
           if (
             (code !== 0 || pending.length > 0) &&

@@ -53,8 +53,9 @@ export interface AgentBackend {
    * Deliver a user message. `imagePaths` are the on-disk copies of `images`
    * (the caller saves them either way), for a backend that prefers file paths
    * to inline base64. False if the session is no longer accepting messages.
+   * `own`: Superagent's own /compact, never sent again when it fails (model-recovery.ts).
    */
-  send(text: string, images: AgentImage[], imagePaths: string[], uuid?: string): boolean
+  send(text: string, images: AgentImage[], imagePaths: string[], uuid?: string, own?: boolean): boolean
   /** Take back a message sent with this `uuid`. True: the agent never read it, and never will. Claude only. */
   takeBack?(uuid: string): Promise<boolean>
   /**

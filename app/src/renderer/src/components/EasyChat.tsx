@@ -7489,11 +7489,12 @@ export const EasyChat = memo(function EasyChat({
     ro.observe(scrollEl)
     return () => ro.disconnect()
   }, [visible, vrows.length > 0])
-  // "Your message waits" got a second line: that row is below the list, so nothing above sees it grow.
+  // The "Working" row came (also with no new message: it tidies up its memory in a quiet moment), or "Your message
+  // waits" got a second line: they are below the list, so nothing above sees them grow.
   useLayoutEffect(() => {
     const el = scrollRef.current
-    if (el && (waitsForStep || finishesStep) && atBottomRef.current) el.scrollTop = el.scrollHeight
-  }, [waitsForStep, finishesStep])
+    if (el && (visiblyWorking || waitsForStep || finishesStep) && atBottomRef.current) el.scrollTop = el.scrollHeight
+  }, [visiblyWorking, waitsForStep, finishesStep])
   const pinWaiting = useCallback(() => {
     const el = scrollRef.current
     if (el && atBottomRef.current) el.scrollTop = el.scrollHeight

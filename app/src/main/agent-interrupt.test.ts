@@ -26,6 +26,8 @@ const state = vi.hoisted(() => ({
   notices: [] as string[],
   chats: new Set(['c1']),
   main: false,
+  limits: [] as unknown[],
+  heldOut: [] as string[],
   side: null as string | null,
   read: false,
   uuids: [] as (string | undefined)[],
@@ -92,8 +94,8 @@ vi.mock('./accounts', () => ({
     limitSaid(): void {}
     said(): void {}
     fellBack(): void {}
-    result(): null {
-      return null
+    result(e: { limit?: boolean }): unknown {
+      return e.limit ? { until: Date.now() + 3600_000, window: '5h' } : null
     }
   },
   limitFromEvent: () => null,
@@ -103,7 +105,9 @@ vi.mock('./accounts', () => ({
   markModelLimited: () => Date.now(),
   agyPoolLimitedUntil: () => null,
   recordUsage: () => undefined,
-  reportLimit: () => ({}),
+  reportLimit: (...a: unknown[]) => (state.limits.push(a.slice(5)), {}),
+  markLimited: (id: string) => (state.heldOut.push(id), Date.now()),
+  markBlocked: () => Date.now(),
   listAccounts: () => [],
   credentialsWorkAgain: async () => false,
   moveAfterAuthFailure: () => null,
@@ -193,7 +197,8 @@ const {
   setResendWithoutWindow,
   setQuickContext,
   agentBus,
-  tidyPass
+  tidyPass,
+  interruptAgent
 } = await import('./agent')
 const { noteActing } = await import('./acting-calls')
 
@@ -1101,7 +1106,7 @@ describe('a quick reply beside a Conductor’s turn', () => {
       compacting: (): void => void bus.push('compacting')
     }
     beforeEach(() => {
-      said.length = bus.length = 0
+      said.length = bus.length = state.limits.length = state.heldOut.length = 0
       state.onInterrupt = null
       for (const [k, f] of Object.entries(on)) agentBus.on(k, f)
     })
@@ -1129,6 +1134,185 @@ describe('a quick reply beside a Conductor’s turn', () => {
       return id
     }
     const compacts = (): number => state.procs[0].got.filter((t) => t === '/compact').length
+
+    // The independent review of 4fc1f0df + c7b65a3f (2026-12-28): its probes, as tests.
+    describe('the review', () => {
+      const all = (): number => state.procs.reduce((n, p) => n + p.got.filter((t) => t === '/compact').length, 0)
+      /** Ten seconds a step is enough: the pass runs every five in the app. */
+      const pass = async (ms: number, each?: () => Promise<void>): Promise<void> => {
+        for (let t = 0; t < ms; t += 5000) {
+          await vi.advanceTimersByTimeAsync(5000)
+          const before = all()
+          tidyPass()
+          if (all() > before) await each?.()
+        }
+      }
+      const host = (): SessionHost => state.procs.at(-1)!.host
+      const FAILS: [string, Record<string, unknown>][] = [
+        ['a failed status and an empty success', { type: 'result', subtype: 'success', is_error: false, result: '' }],
+        ['an error result', { type: 'result', subtype: 'error_during_execution', is_error: true, result: 'Error during compaction: overloaded' }],
+        ['a success that says "Not compacted"', { type: 'result', subtype: 'success', is_error: false, result: 'Not compacted' }],
+        ['a network error', { type: 'result', subtype: 'success', is_error: true, result: 'API Error: Connection error.' }]
+      ]
+      it.each(FAILS)('one that makes no room is not started again and again: %s', async (_n, res) => {
+        await long(300_000)
+        const at: number[] = []
+        const fails = async (): Promise<void> => {
+          at.push(Date.now())
+          host().event({ type: 'system', subtype: 'status', status: 'compacting' })
+          await vi.advanceTimersByTimeAsync(2000)
+          host().event({ type: 'system', subtype: 'status', status: null, compact_result: 'failed', compact_error: 'x' })
+          host().event({ ...res })
+        }
+        await vi.advanceTimersByTimeAsync(200_000)
+        await pass(3 * 3_600_000, fails)
+        // Three tries in three hours, five and then fifteen minutes apart; no process was started again for it.
+        expect([all(), state.procs.length]).toEqual([3, 1])
+        expect(at[1] - at[0]).toBeGreaterThanOrEqual(5 * 60_000)
+        expect(at[2] - at[1]).toBeGreaterThanOrEqual(15 * 60_000)
+        expect(sent.some(([, e]) => (e as { subtype?: string })?.subtype === 'model_recovery')).toBe(false)
+        // A turn has ended since: one more.
+        sendToAgent(state.procs.length ? findSessionByChat('c1')!.id : '', 'hi')
+        answerWith(300_000)
+        await pass(30 * 60_000, fails)
+        expect(all()).toBe(4)
+        // It works again: the count starts over.
+        sendToAgent(findSessionByChat('c1')!.id, 'hi')
+        answerWith(300_000)
+        await pass(40 * 60_000, async () => {
+          host().event({ type: 'system', subtype: 'compact_boundary', compact_metadata: { post_tokens: 30_000 } })
+          host().event({ type: 'result', subtype: 'success', result: '' })
+        })
+        expect(all()).toBe(5)
+        expect(state.details.filter((d) => d.startsWith('tidy-over')).at(-1)).toContain('made room')
+      })
+      it('one that ends with a boundary and no room made counts as failed', async () => {
+        await long(300_000)
+        await vi.advanceTimersByTimeAsync(200_000)
+        await pass(2 * 3_600_000, async () => {
+          host().event({ type: 'system', subtype: 'compact_boundary', compact_metadata: { post_tokens: 295_000 } })
+          host().event({ type: 'result', subtype: 'success', result: '' })
+        })
+        expect(all()).toBe(3)
+      })
+      it('its process dies: the compaction is not sent again, and what was sent behind it is, once', async () => {
+        const id = await long(345_000)
+        await vi.advanceTimersByTimeAsync(200_000)
+        tidyPass()
+        compacting()
+        sendToAgent(id, 'cloudflare?')
+        state.procs[0].alive = false
+        state.procs[0].host.exit(1)
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect([all(), state.procs.length, count('cloudflare?')]).toEqual([1, 2, 1])
+      })
+      it('its process dies after it was asked to end: the message goes on once, and its turn is its own', async () => {
+        const id = await long(290_000)
+        await vi.advanceTimersByTimeAsync(200_000)
+        tidyPass()
+        compacting()
+        sendToAgent(id, 'cloudflare?')
+        state.procs[0].alive = false
+        state.procs[0].host.exit(1)
+        await vi.advanceTimersByTimeAsync(10_000)
+        expect([all(), state.procs.length, count('cloudflare?')]).toEqual([1, 2, 1])
+        // A limit in that turn is the message's, and is acted on.
+        host().event({ type: 'result', subtype: 'success', is_error: true, result: 'usage limit', limit: true })
+        expect(state.limits).toHaveLength(1)
+      })
+      it('Stop during it: not again for five minutes', async () => {
+        const id = await long(300_000)
+        await vi.advanceTimersByTimeAsync(200_000)
+        tidyPass()
+        compacting()
+        state.onInterrupt = (p) => void setTimeout(() => cancels(p), 100)
+        interruptAgent(id)
+        await pass(4 * 60_000)
+        expect(all()).toBe(1)
+      })
+      it('a limit in it: noted, and nothing is ever sent again', async () => {
+        const resent: string[] = []
+        setResendWithoutWindow(async (_c, text) => (resent.push(text), true))
+        const id = await long(100_000)
+        sendToAgent(id, 'first')
+        sendToAgent(id, 'RELEASE THE BETA')
+        answerWith(300_000)
+        await vi.advanceTimersByTimeAsync(200_000)
+        tidyPass()
+        compacting()
+        const before = sent.length
+        host().event({ type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text: "You've hit your 5-hour limit" }] } })
+        host().event({ type: 'result', subtype: 'success', is_error: true, result: 'usage limit', limit: true })
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect([state.limits, resent, state.heldOut]).toEqual([[], [], ['claude:login']])
+        expect(JSON.stringify(sent.slice(before))).not.toMatch(/RELEASE|hit your|usage limit/)
+      })
+      it.each([
+        ['the interrupt gets lost', false],
+        ['the CLI ends it after all', true]
+      ])('a message just before it reports itself: %s', async (_n, ends) => {
+        const id = await long(290_000)
+        await vi.advanceTimersByTimeAsync(200_000)
+        tidyPass()
+        state.leanSays = 'ANSWER\nNo.'
+        sendToAgent(id, 'cloudflare?', [], { from: 'ios' })
+        await vi.advanceTimersByTimeAsync(1500)
+        compacting()
+        if (ends) cancels(state.procs[0])
+        await vi.advanceTimersByTimeAsync(4000)
+        expect([quick(), said.length]).toEqual(ends ? [[], 0] : [['No.'], 1])
+        expect(state.procs[0].got.filter((t) => t.includes('cloudflare?')).length - state.took.length).toBe(1)
+      })
+      it('ended for a message, and the turn after it makes room by itself: that is answered on the side too', async () => {
+        const id = await long(290_000)
+        await vi.advanceTimersByTimeAsync(200_000)
+        tidyPass()
+        compacting()
+        state.leanSays = 'ANSWER\nNo.'
+        state.onInterrupt = (p) => void setTimeout(() => cancels(p), 300)
+        sendToAgent(id, 'cloudflare?', [], { from: 'ios' })
+        await vi.advanceTimersByTimeAsync(5000)
+        expect(quick()).toEqual([])
+        compacting()
+        await vi.advanceTimersByTimeAsync(2000)
+        expect(quick()).toEqual(['No.'])
+      })
+      it('a picture during one the CLI does not end: the chat says that it waits', async () => {
+        const id = await long(290_000)
+        await vi.advanceTimersByTimeAsync(200_000)
+        tidyPass()
+        compacting()
+        sendToAgent(id, 'look', [{ mediaType: 'image/png', data: 'aGk=' }], { from: 'ios' })
+        await vi.advanceTimersByTimeAsync(2000)
+        expect(said).toEqual([])
+        await vi.advanceTimersByTimeAsync(2000)
+        expect(said).toHaveLength(1)
+        expect(said[0]).toContain('your message is next')
+      })
+      it('an ordinary chat gets no notice', async () => {
+        state.main = false
+        const id = startAgent(window_, { chatId: 'c1', provider: 'claude' })
+        sendToAgent(id, 'fix it', [], { from: 'ios' })
+        compacting()
+        await vi.advanceTimersByTimeAsync(10_000)
+        expect(said).toEqual([])
+      })
+      it.each([
+        [291_000, 0],
+        [345_000, 1]
+      ])('while agents report it waits a minute, unless it is nearly full: %i tokens', async (tokens, soon) => {
+        const id = await long(tokens)
+        await vi.advanceTimersByTimeAsync(200_000)
+        for (let i = 0; i < 4; i++) {
+          sendToAgent(id, `[Superagent] #${i} finished`, [], { from: 'desktop', source: 'superagent', standalone: true })
+          answerWith(tokens)
+          await pass(40_000)
+        }
+        expect(all()).toBe(soon)
+        await pass(30_000)
+        expect(all()).toBe(1)
+      })
+    })
 
     it('done by itself between two turns once the person is quiet, bare, and only when it got long', async () => {
       await long(200_000)

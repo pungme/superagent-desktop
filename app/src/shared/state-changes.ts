@@ -8,19 +8,38 @@
  */
 export type Units = Record<string, string>
 
-/** What only the clock or a counter moves is no change: "3 h old", "idle 40 min", "in ~29 min", "has 565 messages". */
+/**
+ * What only the clock or a counter moves is no change, in the fields Superagent writes itself and nowhere else:
+ * how old a promise is, how long an agent is idle, how many messages it has. A number in anybody's words (a
+ * report, a question) is what they say: "has 3 blockers" and "has 0 blockers" are not the same.
+ */
 export function steady(line: string): string {
-  return line
-    .replace(/~?\b\d+(?:\.\d+)?\s?(?:s|sec|secs|seconds?|m|min|mins|minutes?|h|hours?|days?)\b/g, '~')
-    .replace(/\b(has|got) \d+( messages)?/g, '$1 ~$2')
+  return (/^Long queue \(/.test(line) ? line.replace(/ has \d+ messages/g, ' has ~ messages') : line)
+    .replace(/; \d+ (?:min|h|days) old(, STALE)?\)$/, '; ~ old$1)')
+    .replace(/ · idle \d+ ?(?:min|h|days?)(?= · |$)/, ' · idle ~')
     .replace(/\s+/g, ' ')
     .trim()
 }
 
 const isItem = (l: string): boolean => l.startsWith('- ')
 
+/** The other lines of the agent list, by what they are about: a new one replaces the one before. */
+const NOTES: [RegExp, (m: RegExpMatchArray) => string][] = [
+  [/^(Overlap: .+?) both change /, (m) => m[1]],
+  [/^(Project|Piled|Long queue|Note|Chats not connected)\b/, (m) => m[1]],
+  [/^\d+ closed /, () => 'Closed agents'],
+  [/^(?:Sessions:|No sessions yet\.)$/, () => 'Sessions']
+]
+
 function keyOf(line: string, kind: 'agents' | 'lines'): string {
-  if (!isItem(line)) return steady(line)
+  if (!isItem(line)) {
+    if (kind === 'agents')
+      for (const [re, key] of NOTES) {
+        const m = line.match(re)
+        if (m) return key(m)
+      }
+    return steady(line)
+  }
   if (kind === 'agents') {
     const [name, title] = line.slice(2).split(' · ')
     return name === '—' ? `${name} ${title ?? ''}` : name
@@ -74,7 +93,9 @@ export function agentChanges(whole: string, prev: Units, message: string): strin
     } else if (changed || names.includes(key)) out.push(l)
     else same.push(agentWord(l))
   }
-  const gone = Object.keys(prev).filter((k) => !here.has(k) && isItem(prev[k]))
+  const left = Object.keys(prev).filter((k) => !here.has(k))
+  const gone = left.filter((k) => isItem(prev[k]))
+  const over = left.filter((k) => !isItem(prev[k]))
   // "Sessions:" stands in front of the lines below, in our words.
   const head = notes.filter((l) => /^Project: /.test(l))
   const rest = notes.filter((l) => !/^Project: |^Sessions:$/.test(l))
@@ -83,12 +104,13 @@ export function agentChanges(whole: string, prev: Units, message: string): strin
     ...(out.length ? ['Agents that changed since your last message, or that it names:', ...out] : []),
     ...(same.length ? [`${out.length ? 'Other agents' : 'Agents'}, unchanged (conductor_list_sessions has the whole list): ${same.join('; ')}`] : []),
     ...(gone.length ? [`Not in the list any more (closed or removed): ${gone.join(', ')}`] : []),
+    ...(over.length ? [`No longer so: ${over.join('; ')}`] : []),
     ...rest
   ].join('\n')
 }
 
-/** Any other list: its new and changed lines under their own heading, the rest as a count. */
-export function lineChanges(whole: string, prev: Units, message: string, again: string): string {
+/** Any other list: its new and changed lines under their own heading, the rest as a count, and by name what went. */
+export function lineChanges(whole: string, prev: Units, message: string, again: string, went: string): string {
   const names = namesIn(message)
   const groups: { head: string; items: string[] }[] = []
   for (const l of linesOf(whole)) {
@@ -115,7 +137,8 @@ export function lineChanges(whole: string, prev: Units, message: string, again: 
     const where = /^(Answered|Questions settled)/.test(g.head) ? 'never call these open' : again
     if (rest) out.push(`${title}: ${rest} ${show.length ? 'more ' : ''}as before${stale ? `, ${stale} of them STALE` : ''} (${where}).`)
   }
-  const gone = Object.keys(prev).filter((k) => !here.has(k) && isItem(prev[k]) && prev[k].includes(' (waiting on:'))
-  if (gone.length) out.push(`Promises no longer open: ${gone.map((k) => clip(k.slice(2), 90)).join('; ')}`)
+  // An answered question stays answered when it leaves the list.
+  const gone = Object.keys(prev).filter((k) => !here.has(k) && isItem(prev[k]) && (prev[k].includes(' (waiting on:') || k.startsWith('- ⏱')))
+  if (gone.length) out.push(`${went}: ${gone.map((k) => clip(k.slice(2), 90)).join('; ')}`)
   return out.join('\n')
 }

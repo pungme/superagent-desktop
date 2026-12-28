@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { steady } from './state-changes'
 import { buildStateBlock, CHANGES_REFRESH_EVERY, CHANGES_REFRESH_MS, type SentState, type StateBlockInput } from './conductor-state-block'
 
 const ASK = 'ASKS THE PERSON (relay it): {"question":"Release now?","agent":103}'
@@ -86,6 +87,61 @@ describe('the state block says what changed', () => {
     expect(chain({ now: CHANGES_REFRESH_MS })[1]).toContain('Land the rules')
     const many = chain(...Array.from({ length: CHANGES_REFRESH_EVERY }, () => ({})))
     expect(many.map((t, i) => (t.includes('Land the rules') ? i : -1)).filter((i) => i >= 0)).toEqual([0, CHANGES_REFRESH_EVERY])
+  })
+  // The independent review of 4fc1f0df + c7b65a3f (2026-12-28): its probe, as tests.
+  describe('the review: nothing that ended is left standing', () => {
+    const whole: Partial<StateBlockInput> = {
+      unreleased: 'NOT RELEASED YET: superagent-desktop: 4 commits', todos: ['Fix header'], groups: ['Phone: #1, #2'], git: 'Project git: main.',
+      load: ['Mac load 3 on 18 cores.', 'Heavy now: running #101 build.'], staleTitles: ['- #101'], pictures: ['/a.png'], otherConductors: ['Moff'], rules: 'Rules: be brief.',
+      watches: 'Open watches (Superagent checks these):\n- ⏱ #102 idle 3 min → look\n- ⏱ #101 done → tell',
+      manifest: `${manifest()}\nOverlap: #101 and #102 both change a.ts.\nOverlap: #101 and #103 both change b.ts.\n5 closed (list them).`
+    }
+    const second = (m: Partial<StateBlockInput>): string => chain({ ...whole, prev: null }, { ...whole, ...m })[2]
+    it('nothing changed: nothing is said to be over', () => {
+      expect(second({})).not.toMatch(/None any more|No longer|gone|Withdrawn/)
+    })
+    it.each([
+      ['unreleased', { unreleased: undefined }, 'None any more: Not released yet.'],
+      ['to-dos', { todos: [] }, 'None any more: Open to-dos.'],
+      ['groups', { groups: [] }, 'None any more: Groups in the agents list.'],
+      ['decisions', { memory: [] }, 'None any more: Recent decisions and directions.'],
+      ['decisions, named', { memory: [{ key: 'x', kind: 'decision', text: 'y', updatedAt: 1 }] }, 'do not follow these any more: betas.'],
+      ['stale waits', { staleWaits: undefined }, 'None any more: Stale waits.'],
+      ['stale titles', { staleTitles: [] }, 'None any more: Stale titles.'],
+      ['rules', { rules: undefined }, "None any more: Changes to your person's rules."],
+      ['pictures', { pictures: [] }, 'None any more: Pictures the person sent earlier.'],
+      ['other projects', { otherConductors: [] }, 'None any more: Other projects with a Conductor.'],
+      ['the Mac', { load: ['Mac load 9 on 18 cores.'] }, 'None any more: Heavy now.'],
+      ['all watches', { watches: undefined }, 'None any more: Open watches.'],
+      ['all watches, named', { watches: undefined }, 'removed): ⏱ #102 idle 3 min → look; ⏱ #101 done → tell'],
+      ['one watch', { watches: 'Open watches (Superagent checks these):\n- ⏱ #102 idle 3 min → look' }, 'Watches that are gone (fired, replaced or removed): ⏱ #101 done → tell'],
+      ['all promises', { promises: undefined }, 'None any more: Open promises.'],
+      ['one overlap', { manifest: whole.manifest!.replace(/Overlap: #101 and #103.*\n/, '') }, 'No longer so: Overlap: #101 and #103'],
+      ['the long queue', { manifest: whole.manifest!.replace(/Long queue.*\n/, '') }, 'No longer so: Long queue']
+    ] as [string, Partial<StateBlockInput>, string][])('%s', (_n, m, says) => expect(second(m)).toContain(says))
+    it('said once; the same section back again is new, not "unchanged"', () => {
+      const t = chain({ ...whole, prev: null }, { ...whole, unreleased: undefined }, { ...whole, unreleased: undefined }, whole)
+      expect(t[3]).not.toContain('None any more')
+      expect(t[4]).toContain('superagent-desktop: 4 commits')
+    })
+    it('a number in words is what they say; only a clock and a counter of ours are not', () => {
+      const line = (s: string): string => `- #1 · T · Working · ${s}`
+      for (const [a, b] of [
+        ['review has 3 blockers', 'review has 0 blockers'],
+        ['Release in 2 h?', 'Release in 20 min?'],
+        ['waits until 5 days', 'waits until 1 day'],
+        ['got 5 failures', 'got 0 failures'],
+        ['has 0 uncommitted files', 'has 7 uncommitted files'],
+        ['has 3 messages for you', 'has 1 messages for you']
+      ])
+        expect([a, steady(line(a)) === steady(line(b))]).toEqual([a, false])
+      const [, b] = chain({ manifest: manifest({ 101: 'Working · review has 0 blockers' }) })
+      expect(b).toContain('- #101 · Import · Working · review has 0 blockers')
+      expect(steady(line('idle 3 min'))).toBe(steady(line('idle 3 h')))
+      expect(steady('- Ship (waiting on: me; done when: in 2 h; 3 min old)')).toBe(steady('- Ship (waiting on: me; done when: in 2 h; 2 days old)'))
+      expect(steady('- Ship (waiting on: me; done when: in 2 h; 3 h old)')).not.toBe(steady('- Ship (waiting on: me; done when: in 3 h; 3 h old)'))
+      expect(steady('- Ship (waiting on: me; done when: x; 3 h old)')).not.toBe(steady('- Ship (waiting on: me; done when: x; 3 h old, STALE)'))
+    })
   })
   it('without changesOnly (Codex, Antigravity: nobody hears of their compactions) the lists stay whole', () => {
     for (const t of chain({ changesOnly: false }, { changesOnly: false })) expect(t).toContain('Land the rules')

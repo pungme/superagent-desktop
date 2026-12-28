@@ -15,8 +15,12 @@ export const QUIET_MS = 3 * 60_000
 export const QUIET_SOON_MS = 45_000
 /** Between two turns, not in the breath between a turn and its next message. */
 export const TURN_OVER_MS = 5000
-/** One was ended for a message: not again right away. */
-export const AGAIN_MS = 5 * 60_000
+/** No agent has reported for this long: reports come in bursts, and each would wait behind it. */
+export const NEWS_MS = 60_000
+/** After one: not again right away. After each one in a row that made no room, longer. */
+export const AGAIN_MS = [5 * 60_000, 15 * 60_000, 30 * 60_000]
+/** This many in a row made no room: no more until a turn has ended since. */
+export const MAX_TRIES = 3
 
 export interface TidyLook {
   /** Tokens in the conversation; 0: not known. */
@@ -27,8 +31,11 @@ export interface TidyLook {
   turnEndAt: number
   /** The person's last message; 0: none in this run. */
   personAt: number
-  /** The last one that was ended for a message. */
-  endedAt?: number
+  /** The last message that was not the person's (an agent's report, a notice). */
+  newsAt?: number
+  /** The last one, and how many in a row up to it made no room, whatever ended them. */
+  triedAt?: number
+  failed?: number
   /** Another quiet than QUIET_MS (a test run). */
   quietMs?: number
 }
@@ -39,9 +46,17 @@ export function tidyDue(o: TidyLook): boolean {
   const full = share(o)
   if (full < TIDY_FROM || !o.turnEndAt || o.now - o.turnEndAt < Math.min(TURN_OVER_MS, o.quietMs ?? TURN_OVER_MS)) return false
   const soon = full >= TIDY_SOON
-  if (o.endedAt && !soon && o.now - o.endedAt < AGAIN_MS) return false
+  if (o.triedAt) {
+    const failed = o.failed ?? 0
+    if (o.now - o.triedAt < AGAIN_MS[Math.min(Math.max(failed, 1), AGAIN_MS.length) - 1]) return false
+    if (failed >= MAX_TRIES && o.turnEndAt <= o.triedAt) return false
+  }
+  if (!soon && o.newsAt && o.now - o.newsAt < Math.min(NEWS_MS, o.quietMs ?? NEWS_MS)) return false
   return o.now - o.personAt >= (o.quietMs ?? (soon ? QUIET_SOON_MS : QUIET_MS))
 }
+
+/** It made room: it is over, not merely ended. */
+export const madeRoom = (o: { tokens: number; window?: number }): boolean => share(o) < TIDY_FROM
 
 /** There is room for their message and its answer: the compaction gives way. */
 export const givesWay = (o: { tokens: number; window?: number }): boolean => share(o) < TIDY_SOON

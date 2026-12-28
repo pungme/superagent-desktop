@@ -43,6 +43,9 @@ export interface SentState {
   units?: { agents: Units; promises: Units; watches: Units }
   /** Saved entries shown in full since the last whole block. */
   shown?: Record<string, string>
+  /** The sections that had something, and the decisions in the list. */
+  here?: string[]
+  decided?: string[]
 }
 
 export interface StateBlockInput {
@@ -177,6 +180,9 @@ export function wholeDue(prev: SentState | null | undefined, o: { session?: stri
   )
 }
 
+/** What a line about the Mac is about: its words up to the first number, colon or bracket. */
+const subjectOf = (l: string): string => l.split(/[:(\d]/)[0].trim() || l
+
 export function buildStateBlock(input: StateBlockInput): { text: string; sent: SentState } {
   const now = input.now ?? Date.now()
   const prev =
@@ -200,6 +206,26 @@ export function buildStateBlock(input: StateBlockInput): { text: string; sent: S
 
   const parts: string[] = []
   const memory = input.memory ?? []
+  // "What is not named here stands": so a section that was there and has nothing now says so.
+  const load = input.load ?? []
+  const here: Record<string, boolean> = {
+    "Changes to your person's rules": !!input.rules,
+    'Recent decisions and directions': memory.some((r) => DECIDED_KINDS.has(r.kind)),
+    'Open to-dos': !!input.todos?.length,
+    'Pictures the person sent earlier': !!input.pictures?.length,
+    'Other projects with a Conductor': !!input.otherConductors?.length,
+    'Project git': !!input.git,
+    'Not released yet': !!input.unreleased,
+    'Groups in the agents list': !!input.groups?.length,
+    'Open promises': /^Open promises/m.test(input.promises ?? ''),
+    'Open watches': !!input.watches,
+    'Stale waits': !!input.staleWaits?.length,
+    'Stale titles': !!input.staleTitles?.length
+  }
+  // The Mac's lines are sent as they are each time: one whose subject is not among them any more is over.
+  for (const l of load) here[subjectOf(l)] = true
+  const ended = units ? (prev?.here ?? []).filter((k) => !here[k]) : []
+  if (ended.length) parts.push(`None any more: ${ended.join('; ')}.`)
 
   // Rules changed since this conversation began: they replace the system prompt's, so first.
   if (input.rules)
@@ -213,6 +239,9 @@ export function buildStateBlock(input: StateBlockInput): { text: string; sent: S
 
   // Decisions first: always, they are what the person settled.
   const decided = memory.filter((r) => DECIDED_KINDS.has(r.kind)).slice(0, DECISIONS)
+  const kept = new Set(memory.map((r) => r.key))
+  const withdrawn = units ? (prev?.decided ?? []).filter((k) => !kept.has(k)) : []
+  if (withdrawn.length) parts.push(`Withdrawn or deleted, do not follow these any more: ${withdrawn.join('; ')}.`)
   if (decided.length) {
     const whole = `Recent decisions and directions (conductor_recall has the full text):\n${decided
       .map((r) => `- ${r.key}: ${oneLine(r.text, 160)}`)
@@ -329,10 +358,10 @@ export function buildStateBlock(input: StateBlockInput): { text: string; sent: S
     const whole = `Groups in the agents list (conductor_group):\n${input.groups.map((l) => `- ${l}`).join('\n')}`
     parts.push(input.changesOnly ? maybe('groups', whole, 'Groups in the agents list: unchanged since your last message.') : whole)
   }
-  parts.push(...(input.load ?? []))
-  const promises = units ? lineChanges(input.promises ?? '', units.promises, message, 'conductor_recall, kind "promise", has them') : input.promises
+  parts.push(...load)
+  const promises = units ? lineChanges(input.promises ?? '', units.promises, message, 'conductor_recall, kind "promise", has them', 'Promises no longer open') : input.promises
   if (promises) parts.push(promises)
-  const watches = units ? lineChanges(input.watches ?? '', units.watches, message, 'Superagent checks them') : input.watches
+  const watches = units ? lineChanges(input.watches ?? '', units.watches, message, 'Superagent checks them', 'Watches that are gone (fired, replaced or removed)') : input.watches
   if (watches) parts.push(watches)
   // Always whole and last: Main must never relay one of these as a wait.
   if (input.staleWaits?.length)
@@ -343,7 +372,8 @@ export function buildStateBlock(input: StateBlockInput): { text: string; sent: S
   if (input.staleTitles?.length) parts.push(`${STALE_TITLES_HEADER}\n${input.staleTitles.join('\n')}`)
 
   const sent: SentState = {
-    sig: { ...(prev?.sig ?? {}), ...sentSig },
+    // Said to be gone: when it comes back it is new, not "unchanged".
+    sig: input.changesOnly ? sentSig : { ...(prev?.sig ?? {}), ...sentSig },
     fullAt: fullDue || !prev ? now : prev.fullAt,
     sinceFull: fullDue || !prev ? 0 : prev.sinceFull + 1,
     session: input.session,
@@ -354,7 +384,9 @@ export function buildStateBlock(input: StateBlockInput): { text: string; sent: S
             promises: unitsOf(input.promises ?? '', 'lines'),
             watches: unitsOf(input.watches ?? '', 'lines')
           },
-          shown: nowShown
+          shown: nowShown,
+          here: Object.keys(here).filter((k) => here[k]),
+          decided: decided.map((r) => r.key)
         }
       : {})
   }

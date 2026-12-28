@@ -13,8 +13,15 @@ describe('when a Conductor makes room', () => {
     ['a turn that ended this second', { ...at, tokens: 345_000, turnEndAt: at.now - 1000 }, false],
     ['no turn yet in this run', { ...at, tokens: 345_000, turnEndAt: 0 }, false],
     ['size unknown', { ...at, tokens: 0 }, false],
-    ['ended for a message two minutes ago', { ...at, tokens: 290_000, endedAt: 98 * MIN }, false],
-    ['ended six minutes ago', { ...at, tokens: 290_000, endedAt: 94 * MIN }, true],
+    ['one ended two minutes ago', { ...at, tokens: 290_000, triedAt: 98 * MIN, failed: 1 }, false],
+    ['the same, nearly full', { ...at, tokens: 345_000, triedAt: 98 * MIN, failed: 1 }, false],
+    ['ended six minutes ago', { ...at, tokens: 290_000, triedAt: 94 * MIN, failed: 1 }, true],
+    ['the second in a row six minutes ago', { ...at, tokens: 290_000, triedAt: 94 * MIN, failed: 2 }, false],
+    ['the third, no turn since', { ...at, tokens: 290_000, triedAt: 20 * MIN, failed: 3, turnEndAt: 19 * MIN }, false],
+    ['the third, a turn since', { ...at, tokens: 290_000, triedAt: 20 * MIN, failed: 3 }, true],
+    ['one that made room a minute ago', { ...at, tokens: 290_000, triedAt: 99 * MIN, failed: 0 }, false],
+    ['a report half a minute ago', { ...at, tokens: 290_000, newsAt: 99.5 * MIN }, false],
+    ['a report half a minute ago, nearly full', { ...at, tokens: 345_000, newsAt: 99.5 * MIN }, true],
     ['a small window is full sooner', { ...at, tokens: 145_000, window: 200_000 }, true]
   ])('%s', (_, o, due) => expect(tidyDue(o)).toBe(due))
 

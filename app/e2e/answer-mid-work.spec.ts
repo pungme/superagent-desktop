@@ -1,5 +1,5 @@
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -83,7 +83,15 @@ const longStep = async () => { unread = []; status('requesting'); await step('sw
 const full = async () => { unread = []; status('requesting'); status('compacting'); await wait(12000); status(null); out({ type: 'system', subtype: 'compact_boundary', compact_metadata: { trigger: 'auto', pre_tokens: 401000, post_tokens: 71000 } }); status('requesting'); const u = unread; unread = null; take(u.map((m) => m.text)); out({ type: 'result', subtype: 'success', is_error: false, result: 'ok', duration_api_ms: 991 }) }
 let room = null
 const reply = (t, tokens = 290000) => { out({ type: 'assistant', message: { id: 'say' + n++, role: 'assistant', model: 'claude-opus-5-6', usage: { input_tokens: 5, cache_read_input_tokens: tokens }, content: [{ type: 'text', text: 'Reply to ' + t.split(' ').at(-1) }] } }); out({ type: 'result', subtype: 'success', is_error: false, result: 'ok', duration_api_ms: 992 }) }
-const compact = () => { unread = []; status('compacting'); room = setTimeout(() => { room = null; status(null); out({ type: 'system', subtype: 'compact_boundary', compact_metadata: { trigger: 'manual', pre_tokens: 290000, post_tokens: 30000 } }); out({ type: 'result', subtype: 'success', is_error: false, result: '', duration_api_ms: 993 }); const u = unread; unread = null; for (const m of u) reply(m.text, 30000) }, 60000) }
+// What an own /compact can do instead: fail in its two ways, or begin a moment after it was sent.
+const compact = () => {
+  const how = process.env.FAKE_TIDY
+  if (how === 'late') { unread = []; return setTimeout(compactNow, 1500) }
+  if (!how) { unread = []; return compactNow() }
+  status('compacting')
+  setTimeout(() => { status(null); out(how === 'text' ? { type: 'result', subtype: 'success', is_error: false, result: 'Not compacted', duration_api_ms: 1 } : { type: 'result', subtype: 'error_during_execution', is_error: true, result: 'Failed to generate conversation summary. Your conversation is unchanged.', duration_api_ms: 1 }) }, 1000)
+}
+const compactNow = () => { status('compacting'); room = setTimeout(() => { room = null; status(null); out({ type: 'system', subtype: 'compact_boundary', compact_metadata: { trigger: 'manual', pre_tokens: 290000, post_tokens: 30000 } }); out({ type: 'result', subtype: 'success', is_error: false, result: '', duration_api_ms: 993 }); const u = unread; unread = null; for (const m of u) reply(m.text, 30000) }, 60000) }
 let buf = ''
 process.stdin.on('data', (c) => {
   buf += c
@@ -203,9 +211,9 @@ async function conductor(env: Record<string, string>, run: (c: Ctx) => Promise<v
       await input.fill(text)
       await input.press(key)
     }
-    await run({ page, app, say, sent: () => readFileSync(join(tmp, 'log'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as string),
+    await run({ page, app, say, sent: () => (existsSync(join(tmp, 'log')) ? readFileSync(join(tmp, 'log'), 'utf8') : '').split('\n').filter(Boolean).map((l) => JSON.parse(l) as string),
       // What every phone reads of this chat, in order.
-      phoneLog: () => execFileSync('/usr/bin/sqlite3', ['-readonly', join(data, 'cove.db'), "select json_extract(data,'$.text') from chat_events where kind in ('user','assistant','notice') order by seq"], { encoding: 'utf8' }).split('\n').filter(Boolean)
+      phoneLog: () => execFileSync('/usr/bin/sqlite3', ['-readonly', join(data, 'cove.db'), "select json_extract(data,'$.text') from chat_events where kind in ('user','assistant','notice') order by seq"], { encoding: 'utf8', maxBuffer: 1 << 30 }).split('\n').filter(Boolean)
     })
   } finally {
     await app.close()
@@ -451,7 +459,7 @@ test('while it makes room: said within two seconds, and answered from the saved 
     // The phone says why nothing comes, once, where the message waits.
     const log = phoneLog()
     expect(log.filter((t) => /^Tidying up its memory, your message is next\. This takes one to three minutes \(since .+\)\.$/.test(t))).toHaveLength(1)
-    expect(log.findIndex((t) => t.startsWith('Tidying up'))).toBeLessThan(log.findIndex((t) => t.startsWith('Compacted:')))
+    expect(log.findLastIndex((t) => t.startsWith('Tidying up'))).toBeLessThan(log.findLastIndex((t) => t.startsWith('Compacted:')))
   })
 })
 
@@ -475,6 +483,76 @@ test('a window that opens on a turn already running knows its step', async () =>
     expect(await secs()).toBeGreaterThanOrEqual(6)
     await shoot(page, 'joined')
   })
+})
+
+const compacts = (sent: () => string[]): number => sent().filter((t) => t === '/compact').length
+/** Enough messages that the chat scrolls. */
+const fill = async ({ page, say }: Ctx): Promise<void> => {
+  for (let i = 0; i < 14; i++) await say(`a LONG n${i}`)
+  await expect(page.locator('.easy-msg:visible', { hasText: 'Reply to n13' })).toHaveCount(1, { timeout: 30_000 })
+}
+
+// The independent review of 4fc1f0df + c7b65a3f: its probes, as tests.
+for (const how of ['text', 'error'])
+  test(`a compaction of ours that makes no room is not started again and again (${how})`, async () => {
+    test.setTimeout(120_000)
+    await conductor({ FAKE_TIDY: how, COVE_E2E_TIDY_QUIET_MS: '3000' }, async ({ page, say, sent }) => {
+      await say('a LONG one')
+      await expect.poll(() => compacts(sent), { timeout: 40_000 }).toBe(1)
+      // By its words: a long chat draws only a part of its list, so their number says nothing.
+      const notices = (): Promise<string[]> => page.locator('[data-testid="system-notice"]:visible').allTextContents()
+      const before = await notices()
+      await page.waitForTimeout(45_000)
+      expect(compacts(sent)).toBe(1)
+      const later = (await notices()).filter((t) => !before.includes(t))
+      console.log(how, 'notices since:', JSON.stringify(later.map((t) => t.slice(0, 160))))
+      expect(later.filter((t) => /compact|summary|reconnect|session ended|error|tidying/i.test(t))).toEqual([])
+      // In a real project the app's own reminders come meanwhile, and the stand-in leaves those open.
+      if (!DATA) await expect(page.locator('.easy-thinking:visible')).toHaveCount(0)
+      await say('and a LONG two')
+      await expect(page.locator('.easy-msg:visible', { hasText: 'Reply to two' })).toHaveCount(1, { timeout: 5000 })
+    })
+  })
+
+test('a message sent before the compaction says that it began: answered on the side when that goes on', async () => {
+  test.setTimeout(120_000)
+  await conductor({ FAKE_SIDE: '1', FAKE_TIDY: 'late', COVE_E2E_TIDY_QUIET_MS: '3000' }, async ({ page, say, sent }) => {
+    await say('a LONG one')
+    await expect.poll(() => compacts(sent), { timeout: 40_000, intervals: [50] }).toBe(1)
+    const at = Date.now()
+    await say(Q)
+    await expect(page.locator('.easy-msg:visible', { hasText: 'No, from the saved chat.' })).toHaveCount(1, { timeout: 12_000 })
+    console.log('late start: answered after ms', Date.now() - at)
+    await expect(page.locator('[data-testid="sent-line"]:visible')).toHaveCount(0)
+    await shoot(page, 'late-answered')
+  })
+})
+
+test('"tidying up" comes into view in a long chat, and never pulls down who scrolled up', async () => {
+  test.setTimeout(150_000)
+  for (const up of [false, true])
+    await conductor({ COVE_E2E_TIDY_QUIET_MS: '4000' }, async (c) => {
+      const { page } = c
+      if (DATA) await c.say('a LONG one')
+      else await fill(c)
+      const scroll = page.locator('.easy-scroll:visible').first()
+      const place = (): Promise<{ top: number; left: number }> => scroll.evaluate((el) => ({ top: el.scrollTop, left: el.scrollHeight - el.clientHeight - el.scrollTop }))
+      await expect.poll(async () => (await place()).top, { timeout: 30_000 }).toBeGreaterThan(50)
+      if (up) {
+        await scroll.hover()
+        await page.mouse.wheel(0, -400)
+        await page.waitForTimeout(400)
+      }
+      const before = await place()
+      const row = page.locator('.easy-step-now:visible', { hasText: 'tidying up its memory' })
+      await expect(row).toHaveCount(1, { timeout: 40_000 })
+      await page.waitForTimeout(300)
+      const below = await row.evaluate((el) => el.getBoundingClientRect().bottom - el.closest('.easy-scroll')!.getBoundingClientRect().bottom)
+      console.log(up ? 'scrolled up' : 'at the end', 'before', before, 'after', await place(), 'row below the edge by', below)
+      if (up) expect(Math.abs((await place()).top - before.top)).toBeLessThan(2)
+      else expect(below).toBeLessThanOrEqual(1)
+      await shoot(page, up ? 'tidying-scrolled-up' : 'tidying-long')
+    })
 })
 
 // 2026-12-28, "The agent is hanging again": made room by itself while nobody wrote, and gives way to who writes.
