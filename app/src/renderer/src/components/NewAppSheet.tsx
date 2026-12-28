@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { closeNewApp, sayInApp } from '../lib/user-apps'
+import { closeNewApp, sayInApp, useUserApps } from '../lib/user-apps'
 import { useStore } from '../state'
 import { ProviderLogo } from './ProviderLogo'
 import { FieldMic } from './FieldMic'
@@ -13,7 +13,7 @@ const AGENT: Record<string, string> = { claude: 'Claude', codex: 'Codex', antigr
 
 /** "What should your app do?": one sentence, and an agent builds it while the person watches. */
 export function NewAppSheet(): React.JSX.Element {
-  const [text, setText] = useState('')
+  const [text, setText] = useState(() => useUserApps.getState().draft)
   const [files, setFiles] = useState<{ path: string; name: string }[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')

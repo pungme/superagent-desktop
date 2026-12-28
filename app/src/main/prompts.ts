@@ -502,6 +502,7 @@ export function setConductorProbe(fn: (chatId?: string) => string): void {
 
 /** The agent of an app's own conversation gets that app's rules (user-apps.ts), set there. */
 let userAppProbe: (chatId?: string) => string = () => ''
+export const userAppBrief = (chatId?: string): string => userAppProbe(chatId)
 export function setUserAppProbe(fn: (chatId?: string) => string): void {
   userAppProbe = fn
 }

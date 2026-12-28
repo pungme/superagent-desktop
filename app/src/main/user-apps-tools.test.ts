@@ -12,7 +12,8 @@ const h = vi.hoisted(() => ({
   provider: 'claude',
   cards: [] as string[]
 }))
-const app = { id: 'aaaaaaaaaaaa', name: 'Money', chatId: 'its-chat', empty: false, undo: 1, spaceId: 'home' }
+const app = { id: 'aaaaaaaaaaaa', origin: 'made', name: 'Money', chatId: 'its-chat', empty: false, undo: 1, spaceId: 'home' }
+vi.mock('./user-app-catalog', () => ({ addCatalogApp: () => null }))
 vi.mock('./app-hotkey', () => ({ bringAppForward: () => undefined }))
 vi.mock('./hooks', () => ({
   requestApprovalOutcome: async (_w: string, _s: string, tool: string, text: string) => {

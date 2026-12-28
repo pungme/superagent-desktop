@@ -1,6 +1,6 @@
 # Apps people make in Superagent (2026-12-25, "Build apps inside Superagent")
 
-Say what an app should do (Apps → New app…, ⌘K, or in any chat) and an agent builds it beside its conversation. Plan
+Say what an app should do (Apps → Get apps… → Make your own…, ⌘K, or in any chat) and an agent builds it beside its conversation. Plan
 `.superagent/user-apps/PLAN.md` (this is its phase 1), approved mockups `.superagent/user-apps/draft/`. An app is a row in
 `user_apps` (cove.db), a folder `<userData>/apps/<id>/` and a conversation in the Chats workspace whose cwd is `files/`.
 
@@ -57,11 +57,24 @@ Say what an app should do (Apps → New app…, ⌘K, or in any chat) and an age
 - One open app (`e2e/perf/user-apps-open-perf.spec.ts`, 2026-12-25): untouched adds 0 to a 0.6 % window; scrolling without a
   stop plus two presses a second 12 %.
 - Privileged schemes can be registered once: `registerPdfScheme()` does both.
-- Not built: mail and other data, network, links out, downloads, schedule, iPhone, sharing.
+- Get apps (`AppsPage.tsx`): ours are `main/catalog/*.html`, built in as text (`user-app-catalog.ts`); a new version
+  replaces only an unedited copy (`sourceHash`). Their preview pictures are renders of the pages with example entries.
+  Builds is not an app: Hide/Show is a flag in the window (`shared/app-catalog.ts`). Agent tool: `apps_get`.
+- Send to one person (`shared/user-app-package.ts`, `main/user-app-share.ts`): `.superagent-app` is JSON, checked all or
+  nothing, only page files (no `.md`, dot-files or agent instruction names). Nothing is written before Add. `origin:
+  'received'` stays through copies, and its chats are listed for good (`received_chats`).
+- **A stranger's app, its agent** (review 2026-12-28): ask mode is not enough (the person's allow rules, Auto-allow,
+  routines, Antigravity's free reads all get round it). `startAgent` sets `confined` (`receivedChatScope`): Claude only,
+  `claude --restricted`, file tools Read/Edit/Write/Glob/Grep in the app's folder, no MCP, no settings. A copy of the chat
+  or a chat whose app is gone gets no tool. Never give such a chat a tool or another agent without a new review. No agent tool sends or opens a file: data leaving, and a stranger's code coming in, are the person's.
+  The private-data search is a list of patterns: it warns, it proves nothing.
+- Not built: mail and other data, network, links out, downloads, schedule, iPhone, publishing to others.
 
 Tests: `main/user-app-files.test.ts`, `shared/user-apps.test.ts`, `e2e/user-apps.spec.ts` (confinement with a control that
 does get out; restart, change, Undo), `e2e/user-apps-names.spec.ts` (network log),
 `e2e/user-apps-safety.spec.ts` (cards, saves, small powers; COVE_APP_OUT = another build), `e2e/user-apps-window.spec.ts`, `e2e/user-apps-split.spec.ts`, `e2e/user-apps-real.spec.ts` (pictures),
 `e2e/user-apps-live.spec.ts` (CLAUDE_LIVE=1, a real agent). `shoot` in `e2e/_user-apps.ts` lays the native view over a page picture.
 
-Files besides those above: `main/user-apps.ts`, `AppPane.tsx`.
+Also `shared/user-app-package.test.ts`.
+
+Files besides those above: `main/user-apps.ts`, `AppPane.tsx`, `AppShareSheets.tsx`.

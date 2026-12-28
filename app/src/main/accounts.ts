@@ -1128,6 +1128,12 @@ function agentHasAllowance(p: AgentProvider): boolean {
  * An account ran dry mid-chat. Decide what happens — move the chat now (auto)
  * or leave the choice to the user (ask) — and tell the windows either way.
  */
+/** Chats that only ever run on the agent they are on (somebody else's app). */
+let staysOnAgent: (chatId: string) => boolean = () => false
+export function setStaysOnAgent(fn: (chatId: string) => boolean): void {
+  staysOnAgent = fn
+}
+
 export function reportLimit(
   chatId: string,
   provider: AgentProvider,
@@ -1160,8 +1166,9 @@ export function reportLimit(
   if (load().priority?.length) {
     // An order across agents: the next account in it, whichever agent it is.
     const next = nextInPriority(priorityList(), accountId, usableAccount)
-    agents = next && next.provider !== provider ? [next.provider] : []
-    if (mode === 'auto' && next) {
+    const stays = staysOnAgent(chatId)
+    agents = next && next.provider !== provider && !stays ? [next.provider] : []
+    if (mode === 'auto' && next && !(stays && next.provider !== provider)) {
       pinChatAccount(chatId, next.id)
       noteMoved(chatId, provider, accountId, next.id)
       if (next.provider === provider) switchedTo = next
@@ -1177,7 +1184,8 @@ export function reportLimit(
       noteMoved(chatId, provider, accountId, switchedTo.id)
     }
     // No account of this agent left: another agent that can take the chat.
-    agents = alternatives.length ? [] : agentsToTry(provider, agentHasAllowance)
+    agents =
+      alternatives.length || staysOnAgent(chatId) ? [] : agentsToTry(provider, agentHasAllowance)
     switchedToAgent = mode === 'auto' && !switchedTo && agents.length ? agents[0] : null
     if (switchedToAgent) {
       // The new agent's account is the one it picks when it starts.

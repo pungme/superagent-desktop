@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reading list</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f6f7;--card:#fff;--text:#1d1e23;--dim:#63646b;--line:rgba(0,0,0,.12);--acc:#a85a1c;--on:#fff;--soft:#f8ece1;--warn:#96530a}
+@media (prefers-color-scheme:dark){:root{--bg:#1e1f24;--card:#26272e;--text:#ededf0;--dim:#a3a4ac;--line:rgba(255,255,255,.14);--acc:#f0a56b;--on:#141519;--soft:#3a2c20;--warn:#f0b35a}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 -apple-system,system-ui,sans-serif}
+main{max-width:760px;margin:0 auto;padding:28px 20px 48px}h1{font-size:22px;margin:0 0 4px}h2{font-size:14px;margin:26px 0 8px;color:var(--dim)}p{margin:0}
+.sub{color:var(--dim);font-size:13px}form{display:flex;flex-wrap:wrap;gap:10px;margin:18px 0;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--dim);flex:1 1 120px}label.wide{flex-basis:220px}
+input,select,button{font:inherit;color:var(--text);height:36px;border:1px solid var(--line);border-radius:8px;background:var(--card);padding:0 10px;min-width:0}
+button{cursor:pointer;font-weight:600;font-size:13px}button.go{background:var(--acc);border-color:var(--acc);color:var(--on);align-self:flex-end;padding:0 18px}
+button.quiet{border-color:transparent;background:none;color:var(--dim);font-weight:500}:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+ul{list-style:none;margin:0;padding:0;background:var(--card);border:1px solid var(--line);border-radius:12px}ul:empty{display:none}
+li{display:flex;align-items:center;gap:10px;padding:10px 12px;border-bottom:1px solid var(--line)}li:last-child{border:0}li .t{flex:1;min-width:0;overflow-wrap:anywhere}
+.empty{border:1px dashed var(--line);border-radius:12px;padding:28px 16px;text-align:center;color:var(--dim)}[hidden]{display:none!important}
+.big{font-size:40px;font-weight:700;line-height:1.1}.hi{background:var(--soft);border-radius:12px;padding:14px 16px;margin:18px 0}
+</style>
+</head>
+<body>
+<main>
+<h1>Reading list</h1><p class="sub">Books to read, the one you are reading, and the ones you finished.</p>
+<form id="f"><label class="wide">Title<input id="title" required maxlength="160"></label><label class="wide">Author (optional)<input id="author" maxlength="120"></label><label>Where it is<select id="state"><option value="next">To read</option><option value="now">Reading</option><option value="done">Finished</option></select></label><button class="go">Add book</button></form>
+<p class="empty" id="empty">No books yet. Add the one you are reading now, or the next one you want.</p><div id="lists"></div>
+</main>
+<script>
+const $=i=>document.getElementById(i);
+const el=(t,c,...k)=>{const e=document.createElement(t);if(c)e.className=c;e.append(...k);return e};
+const button=(c,text,fn,label)=>{const b=el('button',c,text);b.type='button';b.onclick=fn;if(label)b.setAttribute('aria-label',label);return b};
+const day=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const show=s=>new Date(s+'T00:00').toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'});
+let books=superagent.data.get('books',[]);const NAMES={now:'Reading',next:'To read',done:'Finished'};
+const save=()=>superagent.data.set('books',books);
+function draw(){$('empty').hidden=!!books.length;const box=$('lists');box.replaceChildren();
+for(const k of['now','next','done']){const mine=books.filter(b=>b.state===k);if(!mine.length)continue;const ul=el('ul');
+for(const b of mine){const sel=el('select');sel.setAttribute('aria-label','Where '+b.title+' is');for(const[v,n]of Object.entries(NAMES))sel.add(new Option(n,v,false,v===b.state));
+sel.onchange=()=>{b.state=sel.value;if(b.state==='done')b.finished=day(new Date());save();draw()};
+const t=el('div','t',el('b','',b.title),el('p','sub',[b.author,b.state==='done'&&b.finished?'finished '+show(b.finished):''].filter(Boolean).join(' · ')));
+ul.append(el('li','',t,sel,button('quiet','Remove',()=>{books=books.filter(x=>x!==b);save();draw()},'Remove '+b.title)))}
+box.append(el('h2','',NAMES[k]+' · '+mine.length),ul)}}
+$('f').onsubmit=e=>{e.preventDefault();const title=$('title').value.trim();if(!title)return;books.unshift({title,author:$('author').value.trim(),state:$('state').value,finished:$('state').value==='done'?day(new Date()):''});save();$('title').value=$('author').value='';$('title').focus();draw()};draw();
+</script>
+</body>
+</html>

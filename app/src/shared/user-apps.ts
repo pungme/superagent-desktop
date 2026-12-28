@@ -60,6 +60,10 @@ export interface UserApp {
   spaceId: string | null
   position: number
   createdAt: number
+  /** Who wrote its files: your agent, us, or someone who sent it to you. */
+  origin: 'made' | 'ours' | 'received'
+  /** Which of ours it was added from. */
+  catalogId: string | null
   /** How many earlier versions Undo can go back to. */
   undo: number
   /** Nothing to show yet: its agent has not written the page. */

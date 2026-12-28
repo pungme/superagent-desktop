@@ -235,6 +235,9 @@ import { signInBus } from './google-signin'
 import { registerFilesIpc } from './files'
 import { registerPdfScheme, handlePdfScheme } from './pdf-scheme'
 import { registerUserApps } from './user-apps'
+import { catchAppFiles } from './user-app-share'
+
+catchAppFiles()
 
 registerPdfScheme()
 import { registerImageSaveIpc } from './image-save'

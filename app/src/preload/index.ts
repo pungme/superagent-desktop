@@ -1,5 +1,6 @@
 import type { BuildsPage } from '../shared/builds'
 import type { UserApp } from '../shared/user-apps'
+import type { Opened, Saved, ShareCheck } from '../main/user-app-share'
 import type { CutWhy, EndStep } from '../shared/queued-interrupt'
 import type { LoginMeta, LoginInput } from '../shared/logins'
 import type { KeyAnswer, KeyAnswerResult, KeyAskView, KeyMeta } from '../shared/keys'
@@ -494,6 +495,16 @@ export interface CoveApi {
   /** The person's own apps (main/user-apps.ts). */
   userApps: {
     list: () => Promise<UserApp[]>
+    addOurs: (catalogId: string) => Promise<{ id: string } | null>
+    shareCheck: (id: string) => Promise<ShareCheck | { why: string }>
+    shareSave: (id: string, o: { name: string; line: string; seen?: string[] }) => Promise<Saved>
+    shareCopy: (id: string) => Promise<{ id: string; error?: string } | null>
+    fileChoose: () => Promise<Opened>
+    fileRead: (path: string) => Promise<Opened>
+    fileWaiting: () => Promise<Opened>
+    fileAdd: (token: string) => Promise<{ id: string } | null>
+    fileCancel: (token: string) => void
+    onFile: (cb: () => void) => () => void
     make: (brief: string) => Promise<{ id: string; chatId: string; error?: string } | null>
     open: (id: string) => Promise<{ chatId: string } | null>
     rename: (id: string, name: string) => Promise<UserApp | null>
@@ -2484,6 +2495,16 @@ const cove: CoveApi = {
   onBrowserResync: (cb) => subscribe('browser:resync', () => cb()),
   userApps: {
     list: () => ipcRenderer.invoke('user-apps:list'),
+    addOurs: (id) => ipcRenderer.invoke('user-apps:add-ours', id),
+    shareCheck: (id) => ipcRenderer.invoke('user-apps:share-check', id),
+    shareSave: (id, o) => ipcRenderer.invoke('user-apps:share-save', id, o),
+    shareCopy: (id) => ipcRenderer.invoke('user-apps:share-copy', id),
+    fileChoose: () => ipcRenderer.invoke('user-apps:file-choose'),
+    fileRead: (path) => ipcRenderer.invoke('user-apps:file-read', path),
+    fileWaiting: () => ipcRenderer.invoke('user-apps:file-waiting'),
+    fileAdd: (token) => ipcRenderer.invoke('user-apps:file-add', token),
+    fileCancel: (token) => ipcRenderer.send('user-apps:file-cancel', token),
+    onFile: (cb) => subscribe('user-apps:file', () => cb()),
     make: (brief) => ipcRenderer.invoke('user-apps:make', brief),
     open: (id) => ipcRenderer.invoke('user-apps:open', id),
     rename: (id, name) => ipcRenderer.invoke('user-apps:rename', id, name),

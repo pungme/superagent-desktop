@@ -1,3 +1,4 @@
+import { confinedFolder, receivedChatScope } from './user-app-guard'
 import { isBeingDeleted, noteStopping } from './chat-stop'
 import { interjectionNote } from '../shared/interjection'
 import { startWithModelRecovery, type SessionStarter } from './model-recovery'
@@ -509,6 +510,20 @@ function safeChatProvider(chatId: string): AgentProvider {
 }
 
 export function startAgent(owner: WebContents | null, opts: AgentStartOptions): string {
+  // An app somebody sent: its agent reads a stranger's files. Claude only, shut in (session.ts),
+  // whatever the chat or the window says. Set here alone: nothing a caller passes counts.
+  const confined = receivedChatScope(opts.chatId)
+  opts = { ...opts, confined }
+  if (confined) {
+    const claude = !!opts.chatId && safeChatProvider(opts.chatId) === 'claude' && !isAppleModel(opts.model)
+    opts = {
+      ...opts,
+      cwd: confinedFolder(opts.chatId!, confined),
+      provider: 'claude',
+      permissionMode: 'acceptEdits',
+      model: claude ? opts.model : undefined
+    }
+  }
   if (owner) watchOwner(owner)
   const id = randomUUID()
   const meta = { id, chatId: opts.chatId, workspaceId: opts.workspaceId }
@@ -1024,7 +1039,7 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
   // A chat pinned to a cloud environment runs there, in tmux, and survives this Mac sleeping
   // (main/remote/). Claude only for now, and never a Conductor's Main (it needs this Mac's tools).
   const remoteEnv =
-    provider === 'claude' && opts.chatId
+    provider === 'claude' && opts.chatId && !confined
       ? remoteEnvs.envForChat(opts.chatId, !conductorOfMain(getStoreDb(), opts.chatId))
       : null
   // Apple's model picked in the menu (shared/apple-chat.ts): a plain chat on this Mac or Apple's

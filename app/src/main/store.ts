@@ -1,7 +1,7 @@
 import { ensureChatSpaceColumn, VISIBLE_CHATS_WHERE, chatInSpace, elsewhere } from './chat-spaces'
 import { AUTO_FROM_KEY, AUTO_PICK_KEY, isAutoModel, readAutoPick } from '../shared/auto-model'
 import { deskGone } from './terminal-gone'
-import { ensureUserApps } from './user-apps-store'
+import { ensureUserApps, isReceivedChat } from './user-apps-store'
 import {
   ensureArchiveColumn,
   setChatsArchived,
@@ -1605,10 +1605,20 @@ export function moveChat(chatId: string, toIndex: number): void {
  * next message hands the new session the conversation so far. A chat running in its own worktree keeps its branch,
  * and so stays where it is.
  */
+function carriesStrangersApp(chatId: string): boolean {
+  try {
+    return isReceivedChat(db, chatId)
+  } catch {
+    return false // a store without apps has none; the agent is confined to its folder anyway
+  }
+}
+
 export function moveChatToWorkspace(chatId: string, toWorkspaceId: string): boolean {
   const chat = getChat(chatId)
   if (!chat || chat.workspaceId === toWorkspaceId) return false
   if (chat.cwd && inWorktree(chat.cwd)) return false
+  // A stranger's words are never carried into a project (user-app-guard.ts).
+  if (carriesStrangersApp(chatId)) return false
   const position =
     ((
       db

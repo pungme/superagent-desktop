@@ -20,7 +20,7 @@ import {
   type AgentHit,
   type PaletteConductor
 } from '../../../shared/palette-conductor'
-import { askNewApp, openApp, useUserApps } from '../lib/user-apps'
+import { askNewApp, showApps, openApp, useUserApps } from '../lib/user-apps'
 import { AppTile } from './AppTile'
 import type { UserApp } from '../../../shared/user-apps'
 import { allSaved, readSaved } from '../lib/saved-prompts'
@@ -621,6 +621,13 @@ export function CommandPalette({
         app: a,
         run: () => openApp(a.id)
       })),
+      {
+        id: 'app.get',
+        label: 'Get apps…',
+        subtitle: 'Add one of ours, or open one somebody sent you',
+        keywords: 'apps store add freezer habits send receive',
+        run: showApps
+      },
       {
         id: 'app.new',
         label: 'New app…',

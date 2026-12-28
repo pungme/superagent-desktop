@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type { UserApp } from '../../../shared/user-apps'
+import type { Opened } from '../../../main/user-app-share'
 import { showLocalMenu } from './local-menu'
 import { useStore } from '../state'
 
@@ -8,6 +9,14 @@ interface Apps {
   apps: UserApp[]
   /** "What should your app do?" is open. */
   asking: boolean
+  /** Words the person already typed for it (the Apps page). */
+  draft: string
+  /** Where the Apps page is. */
+  view: { tab: 'get' | 'yours'; item: string | null }
+  /** "Send … to someone" is open, for this app. */
+  send: string | null
+  /** A received file, looked at and not yet added. */
+  received: Exclude<Opened, null> | null
   /** Apps whose conversation is folded away, by app id: used as a tool, not worked on. */
   solo: Record<string, boolean>
   /** Apps whose page stopped by itself. */
@@ -16,7 +25,7 @@ interface Apps {
   note: { id: string; text: string } | null
 }
 const soloKey = (id: string): string => `appSolo:${id}`
-export const useUserApps = create<Apps>(() => ({ apps: [], asking: false, solo: {}, gone: {}, note: null }))
+export const useUserApps = create<Apps>(() => ({ apps: [], asking: false, draft: '', view: { tab: 'get', item: null }, send: null, received: null, solo: {}, gone: {}, note: null }))
 const set = useUserApps.setState
 
 function take(apps: UserApp[]): void {
@@ -28,7 +37,31 @@ function take(apps: UserApp[]): void {
 export const appOfChat = (apps: UserApp[], chatId?: string | null): UserApp | undefined =>
   chatId ? apps.find((a) => a.chatId === chatId) : undefined
 
-export const askNewApp = (): void => set({ asking: true })
+export const askNewApp = (words?: unknown): void =>
+  set({ asking: true, draft: typeof words === 'string' ? words : '' })
+export const showApps = (): void => {
+  set({ view: { tab: 'get', item: null } })
+  useStore.getState().setOverlay('apps')
+}
+export const setAppsView = (v: Partial<Apps['view']>): void =>
+  set((s) => ({ view: { ...s.view, item: null, ...v } }))
+export const askSend = (id: string): void => set({ send: id })
+export const closeSend = (): void => set({ send: null })
+export const closeReceived = (): void => {
+  const got = useUserApps.getState().received
+  if (got && 'token' in got) window.cove.userApps.fileCancel(got.token)
+  set({ received: null })
+}
+/** A file by path, or one the person picks. */
+export async function openAppFile(path?: string): Promise<void> {
+  const got = await (path ? window.cove.userApps.fileRead(path) : window.cove.userApps.fileChoose())
+  if (got) set({ received: got })
+}
+export async function addOurApp(catalogId: string): Promise<void> {
+  const made = await window.cove.userApps.addOurs(catalogId)
+  // Added to be used, not worked on: its chat starts folded.
+  if (made) setAppSolo(made.id, true)
+}
 export const closeNewApp = (): void => set({ asking: false })
 
 /** Main shows it: the same way for a click here, ⌘K and an agent's tool. */
@@ -69,6 +102,7 @@ export async function deleteApp(app: UserApp): Promise<void> {
 export function appMenu(app: UserApp, x: number, y: number, rename: () => void): void {
   showLocalMenu(x, y, [
     { label: 'Rename…', run: rename },
+    { label: 'Send to someone…', run: () => askSend(app.id) },
     { label: 'Undo last change', enabled: app.undo > 0, run: () => void undoApp(app.id) },
     { label: 'Move to Trash…', run: () => void deleteApp(app) }
   ])
@@ -78,7 +112,10 @@ export function appMenu(app: UserApp, x: number, y: number, rename: () => void):
 export function startUserApps(): () => void {
   const api = window.cove.userApps
   void api.list().then(take)
+  const waiting = (): void => void api.fileWaiting().then((got) => got && set({ received: got }))
+  waiting()
   const offs = [
+    api.onFile(waiting),
     api.onChanged(take),
     api.onGone((id) => set((s) => ({ gone: { ...s.gone, [id]: true } }))),
     api.onOpen(({ chatId }) => {

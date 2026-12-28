@@ -35,7 +35,8 @@ test('a real agent makes, changes and keeps an app', async () => {
   ;({ app, page } = await r.launch(env))
   const composer = (): ReturnType<Page['locator']> => page.locator('textarea.easy-input:visible').first()
   try {
-    await page.getByTestId('new-app').click()
+    await page.getByTestId('get-apps').click()
+    await page.getByTestId('make-own').click()
     const ask = page.getByTestId('new-app-sheet').locator('textarea')
     await ask.fill('Keep a list of what’s in the freezer, with dates, and tell me what to use up first.')
     await ask.press('Enter')

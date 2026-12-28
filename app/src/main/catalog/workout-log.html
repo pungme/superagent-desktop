@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workout log</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f6f7;--card:#fff;--text:#1d1e23;--dim:#63646b;--line:rgba(0,0,0,.12);--acc:#a13b3b;--on:#fff;--soft:#f7e7e7;--warn:#96530a}
+@media (prefers-color-scheme:dark){:root{--bg:#1e1f24;--card:#26272e;--text:#ededf0;--dim:#a3a4ac;--line:rgba(255,255,255,.14);--acc:#f08a8a;--on:#141519;--soft:#3a2526;--warn:#f0b35a}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 -apple-system,system-ui,sans-serif}
+main{max-width:760px;margin:0 auto;padding:28px 20px 48px}h1{font-size:22px;margin:0 0 4px}h2{font-size:14px;margin:26px 0 8px;color:var(--dim)}p{margin:0}
+.sub{color:var(--dim);font-size:13px}form{display:flex;flex-wrap:wrap;gap:10px;margin:18px 0;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--dim);flex:1 1 120px}label.wide{flex-basis:220px}
+input,select,button{font:inherit;color:var(--text);height:36px;border:1px solid var(--line);border-radius:8px;background:var(--card);padding:0 10px;min-width:0}
+button{cursor:pointer;font-weight:600;font-size:13px}button.go{background:var(--acc);border-color:var(--acc);color:var(--on);align-self:flex-end;padding:0 18px}
+button.quiet{border-color:transparent;background:none;color:var(--dim);font-weight:500}:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+ul{list-style:none;margin:0;padding:0;background:var(--card);border:1px solid var(--line);border-radius:12px}ul:empty{display:none}
+li{display:flex;align-items:center;gap:10px;padding:10px 12px;border-bottom:1px solid var(--line)}li:last-child{border:0}li .t{flex:1;min-width:0;overflow-wrap:anywhere}
+.empty{border:1px dashed var(--line);border-radius:12px;padding:28px 16px;text-align:center;color:var(--dim)}[hidden]{display:none!important}
+.big{font-size:40px;font-weight:700;line-height:1.1}.hi{background:var(--soft);border-radius:12px;padding:14px 16px;margin:18px 0}
+</style>
+</head>
+<body>
+<main>
+<h1>Workout log</h1><p class="sub">What you did, and how each exercise is going.</p>
+<form id="f"><label class="wide">Exercise<input id="name" list="names" required maxlength="80"><datalist id="names"></datalist></label><label>Sets<input id="sets" type="number" min="1" max="99" value="3" required></label><label>Reps<input id="reps" type="number" min="1" max="999" value="8" required></label><label>Weight (optional)<input id="weight" type="number" min="0" step="0.5"></label><label>Day<input id="date" type="date" required></label><button class="go">Add</button></form>
+<p class="empty" id="empty">Nothing logged yet. Add the first exercise you did today.</p><div id="going"></div><div id="days"></div>
+</main>
+<script>
+const $=i=>document.getElementById(i);
+const el=(t,c,...k)=>{const e=document.createElement(t);if(c)e.className=c;e.append(...k);return e};
+const button=(c,text,fn,label)=>{const b=el('button',c,text);b.type='button';b.onclick=fn;if(label)b.setAttribute('aria-label',label);return b};
+const day=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const show=s=>new Date(s+'T00:00').toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'});
+let log=superagent.data.get('log',[]);const save=()=>superagent.data.set('log',log);
+const what=r=>r.sets+' × '+r.reps+(r.weight?' at '+r.weight:'');
+function draw(){$('empty').hidden=!!log.length;const by=new Map();for(const r of[...log].sort((a,b)=>a.date.localeCompare(b.date))){const k=r.name.toLowerCase();by.set(k,[...(by.get(k)||[]),r])}
+$('names').replaceChildren(...[...by.values()].map(v=>new Option(v.at(-1).name)));
+const going=$('going');going.replaceChildren();if(by.size){const ul=el('ul');for(const v of by.values()){const last=v.at(-1),before=v.at(-2),d=before&&last.weight!==''&&before.weight!==''?last.weight-before.weight:0;
+ul.append(el('li','',el('div','t',el('b','',last.name),el('p','sub','Last: '+what(last)+', '+show(last.date))),el('span','sub',d?(d>0?'+':'')+d+' since the time before':v.length+(v.length===1?' time':' times'))))}going.append(el('h2','','How it is going'),ul)}
+const days=$('days');days.replaceChildren();for(const date of[...new Set(log.map(r=>r.date))].sort().reverse()){const ul=el('ul');for(const r of log.filter(x=>x.date===date))ul.append(el('li','',el('div','t',el('b','',r.name),el('p','sub',what(r))),button('quiet','Remove',()=>{log=log.filter(x=>x!==r);save();draw()},'Remove '+r.name)));days.append(el('h2','',show(date)),ul)}}
+$('date').value=day(new Date());
+$('f').onsubmit=e=>{e.preventDefault();const name=$('name').value.trim();if(!name)return;const w=$('weight').value;log.push({name,sets:+$('sets').value,reps:+$('reps').value,weight:w===''?'':+w,date:$('date').value});save();$('name').value='';$('weight').value='';$('name').focus();draw()};draw();
+</script>
+</body>
+</html>

@@ -202,7 +202,7 @@ export function listSource(filesDir: string): { files: string[]; bytes: number; 
 
 /* ---------- Undo: whole versions of files/ ---------- */
 
-function fingerprint(dir: string): string {
+export function fingerprint(dir: string): string {
   const h = createHash('sha256')
   for (const f of listSource(dir).files) {
     h.update(f).update('\0')
