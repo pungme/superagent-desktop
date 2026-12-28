@@ -109,22 +109,27 @@ export function fitChats<F extends ChatsFrame>(frame: F, max: number): { frame: 
   if (size <= max || fits(frame)) return { frame }
   const was = `'${frame.t}' of ${size} bytes is more than the link takes`
   const bare = frame.chats.map((c) => ({ ...c, preview: undefined }))
-  let last: F = { ...frame, chats: bare }
-  if (fits(last)) return { frame: last, note: `${was}: without previews` }
-  for (let n = Math.floor(bare.length * 0.8); n >= 1; n = Math.floor(n * 0.8)) {
-    last = { ...frame, chats: latest(bare, n) }
-    if (fits(last)) return { frame: last, note: `${was}: only ${n} of ${bare.length} chats` }
-  }
-  // Not the chats but the projects: without a welcome the phone never gets in at all.
+  // Not only the chats may be too much, but the projects: without a welcome the phone never gets in
+  // at all. So the projects whole, then with shorter texts, then none; each once.
+  const trees: { of: object; note: string }[] = [{ of: {}, note: '' }]
   if (frame.t === 'welcome' && frame.tree.length)
-    for (const tree of [cutStrings(frame.tree, 2000), cutStrings(frame.tree, 200), []]) {
-      const fit = fitChats({ ...frame, tree }, max)
-      if (fits(fit.frame))
-        return {
-          frame: fit.frame,
-          note: `${was}: the projects ${tree.length ? 'cut' : 'left out'}`
-        }
+    trees.push(
+      { of: { tree: cutStrings(frame.tree, 2000) }, note: ', the projects cut' },
+      { of: { tree: cutStrings(frame.tree, 200) }, note: ', the projects cut' },
+      { of: { tree: [] }, note: ', without the projects' }
+    )
+  for (const { of, note } of trees) {
+    const base: F = { ...frame, ...of }
+    // Too much even without a single chat: no use trying fewer and fewer of them.
+    if (!fits({ ...base, chats: [] })) continue
+    const all: F = { ...base, chats: bare }
+    if (fits(all)) return { frame: all, note: `${was}: without previews${note}` }
+    for (let n = Math.floor(bare.length * 0.8); n >= 1; n = Math.floor(n * 0.8)) {
+      const some: F = { ...base, chats: latest(bare, n) }
+      if (fits(some))
+        return { frame: some, note: `${was}: only ${n} of ${bare.length} chats${note}` }
     }
+  }
   return { frame }
 }
 

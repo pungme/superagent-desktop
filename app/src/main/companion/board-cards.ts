@@ -36,40 +36,83 @@ const cutAt = (body: string, keep: number): number =>
   keep > 0 && /[\uD800-\uDBFF]/.test(body[keep - 1]) ? keep - 1 : keep
 
 /**
- * The cards of which a phone holds a cut text, per phone: a save from it without the line about the
- * rest cannot be told from one that means to drop the rest, so it is refused. Only sending THAT
- * phone the whole text ends it. In the database, as a card can stay open over a restart.
+ * What a phone holds of the cards it was sent cut, per phone. While `cut`, a save from it without the
+ * line about the rest cannot be told from one that means to drop the rest, so it is refused. Only
+ * sending THAT phone the whole text ends that. `at` stays after it: the last places its copies were
+ * cut (the words before and after), as an old copy can still be on its screen: a second list beside
+ * this one on an iPad, or an answer that got lost. In the database, to outlive a restart.
  */
-function heldCut(phone: string): Set<string> {
+interface Held {
+  cut: boolean
+  at: [before: string, after: string][]
+}
+const BEFORE = 24
+const PIECE = 16
+function heldBy(phone: string): Record<string, Held> {
   try {
-    return new Set(JSON.parse(kvGet(boardCutsKey(phone)) || '[]') as string[])
+    return JSON.parse(kvGet(boardCutsKey(phone)) || '{}') as Record<string, Held>
   } catch {
-    return new Set()
+    return {}
   }
 }
-function noteSent(phone: string, sent: { id: string; cut: boolean }[]): void {
-  const held = heldCut(phone)
+/** `keep`: where the text went cut; null: it went whole. */
+function noteSent(phone: string, sent: { id: string; body: string; keep: number | null }[]): void {
+  const held = heldBy(phone)
   let news = false
-  for (const { id, cut } of sent) {
-    if (held.has(id) === cut) continue
-    if (cut) held.add(id)
-    else held.delete(id)
+  for (const { id, body, keep } of sent) {
+    const was = held[id]
+    if (keep === null) {
+      if (!was?.cut) continue
+      was.cut = false
+    } else {
+      const before = body.slice(Math.max(0, keep - BEFORE), keep)
+      const after = body.slice(keep, keep + PIECE)
+      const at = was?.at ?? []
+      const known = at.some(([b, a]) => b === before && a === after)
+      if (was?.cut && known) continue
+      held[id] = { cut: true, at: known ? at : [...at.slice(-2), [before, after]] }
+    }
     news = true
   }
-  if (news) kvSet(boardCutsKey(phone), JSON.stringify([...held]))
+  if (news) kvSet(boardCutsKey(phone), JSON.stringify(held))
 }
 /** This phone is being sent the card's whole text. */
-export const sentWhole = (phone: string, id: string): void => noteSent(phone, [{ id, cut: false }])
+export const sentWhole = (phone: string, id: string): void =>
+  noteSent(phone, [{ id, body: '', keep: null }])
+
+/**
+ * An old cut copy with its line taken away: it has the words before the cut and nothing at all of
+ * what follows them in the card. A text the phone had whole keeps some of that, unless it is dropped
+ * from that very place on.
+ */
+function isOldCut(body: string, sent: string, [before, after]: Held['at'][number]): boolean {
+  if (before.length < BEFORE || !sent.includes(before)) return false
+  const there = body.indexOf(before + after)
+  // (Changed on the Mac right after the cut: the words before it still show the place.)
+  const keep = (there >= 0 ? there : body.lastIndexOf(before)) + BEFORE
+  if (keep < BEFORE || body.length - keep < PIECE) return false
+  const shown = body.slice(0, keep)
+  for (let i = keep; i + PIECE <= body.length; i += PIECE) {
+    const piece = body.slice(i, i + PIECE)
+    if (sent.includes(piece) && !shown.includes(piece)) return false
+  }
+  return true
+}
 
 export function boardForPhone(cards: Card[], max = RELAY_FRAME_MAX - ROOM, phone = ''): Card[] {
   const fits = (list: Card[]): boolean => sealedLength(stringifyForPhone(list)) <= max
-  const cutTo = ({ open, done }: (typeof LEVELS)[number]): Card[] =>
+  type Level = (typeof LEVELS)[number]
+  /** Where a text is cut; null: it goes whole, not worth a line as long as what it stands for. */
+  const keepOf = (c: Card, { open, done }: Level): number | null => {
+    const keep = cutAt(c.body, c.status === 'done' ? done : open)
+    return c.body.length - keep <= 80 ? null : keep
+  }
+  const cutTo = (level: Level): Card[] =>
     cards.map((c) => {
-      const keep = cutAt(c.body, c.status === 'done' ? done : open)
-      // Not worth a line that is as long as what it stands for.
-      if (c.body.length - keep <= 80) return c
-      return { ...c, body: c.body.slice(0, keep) + restLine(c.body, keep) }
+      const keep = keepOf(c, level)
+      return keep === null ? c : { ...c, body: c.body.slice(0, keep) + restLine(c.body, keep) }
     })
+  let level: Level | null = null
   let list: Card[] | null = fits(cards) ? cards : null
   // The first level that fits: each one is shorter than the one before.
   for (let from = 0, to = LEVELS.length - 1; !(list === cards) && from <= to;) {
@@ -77,6 +120,7 @@ export function boardForPhone(cards: Card[], max = RELAY_FRAME_MAX - ROOM, phone
     const tried = cutTo(LEVELS[mid])
     if (fits(tried)) {
       list = tried
+      level = LEVELS[mid]
       to = mid - 1
     } else from = mid + 1
   }
@@ -84,7 +128,7 @@ export function boardForPhone(cards: Card[], max = RELAY_FRAME_MAX - ROOM, phone
   if (!list) return cards
   noteSent(
     phone,
-    list.map((c, i) => ({ id: c.id, cut: c !== cards[i] }))
+    cards.map((c) => ({ id: c.id, body: c.body, keep: level && keepOf(c, level) }))
   )
   return list
 }
@@ -107,7 +151,10 @@ export function bodyFromPhone(
     return sent.slice(0, line.index) + card.body.slice(keep) + (after.trim() ? gap + after : '')
   }
   if (lines.length > 1) return null
-  return sent !== card.body && heldCut(phone).has(card.id) ? null : sent
+  if (sent === card.body) return sent
+  const held = heldBy(phone)[card.id]
+  if (!held) return sent
+  return held.cut || held.at.some((at) => isOldCut(card.body, sent, at)) ? null : sent
 }
 export const CUT_WORDS =
   'Not saved: the phone has only a part of this text, or it changed on the Mac meanwhile. Reload the list and keep the line that counts the characters on the Mac, or edit it on the Mac.'

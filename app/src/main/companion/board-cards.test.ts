@@ -142,6 +142,27 @@ describe('a save belongs to the send it came from', () => {
     expect(bodyFromPhone(card, 'Done, see the PR.', 'c')).toBe('Done, see the PR.')
     expect(bodyFromPhone(card, 'Done, see the PR.', 'b')).toBeNull()
   })
+  it('sent whole, but an old cut copy is still on that screen: without its line it is refused', () => {
+    const got = sent(SHORT)
+    const old = got.slice(0, got.indexOf('\n\n…'))
+    sentWhole('', 'two')
+    for (const now of [body, `STATUS: waiting. ${body}`, body.replace('n700 ', 'changed ')])
+      for (const text of [old, edit(old), `${old}\nCalled them.`])
+        expect(bodyFromPhone({ ...card, body: now }, text)).toBeNull()
+    // Changed on the Mac right behind the cut.
+    const next = `${old}NEW WORDS ${body.slice(old.length)}`
+    expect(bodyFromPhone({ ...card, body: next }, old)).toBeNull()
+  })
+  it('sent whole: rewriting and shortening work, at the other lengths a text may be cut at too', () => {
+    const got = sent(SHORT)
+    const at = got.indexOf('\n\n…')
+    sentWhole('', 'two')
+    const texts = [100, 250, 500, 1000, 2000, 3000, at - 30, at + 20, at + 300]
+      .filter((n) => n !== at)
+      .map((n) => body.slice(0, n))
+    texts.push('', 'Done, see the PR.', edit(body), body.slice(0, at) + 'X' + body.slice(at + 1))
+    for (const text of texts) expect(bodyFromPhone(card, text)).toBe(text)
+  })
   it('a list too big even without its texts is not sent, so nothing changes hands', () => {
     boardForPhone([{ ...cards(1)[0], id: 'two', body }], 100, 'a')
     expect(bodyFromPhone(card, 'short', 'a')).toBe('short')

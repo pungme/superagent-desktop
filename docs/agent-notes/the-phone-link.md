@@ -110,7 +110,8 @@ takes 8 MB and hid it.
   phones (or two sends) can hold two cuts, so the line itself says which: a count and a code over text and cut. A save gets
   the rest of ITS send back in the line's place (words typed after the line stay after it), or is refused. Without the line
   it is refused while THAT phone holds a cut text (kv `companion.boardCuts.<device>`, ended only by sending that phone the
-  whole text). Never guess from the text. A save over `CARD_BODY_MAX` (shared/card-limits.ts) is refused too: the store
+  whole text). An older cut copy can still be on its screen after that (two lists on an iPad, a lost answer), so the places
+  its last three copies were cut stay noted: a save that has the words before one and nothing of what follows is refused. A save over `CARD_BODY_MAX` (shared/card-limits.ts) is refused too: the store
   would cut the end off without a word.
 - `fit-frame.ts`, called for every frame in `ClientConn.write`: over 1,000,000 sealed characters (8 MB on the same Wi-Fi)
   an answer becomes an error in words, an event's texts are cut (its number must arrive), streaming text is split, a chat

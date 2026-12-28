@@ -100,6 +100,21 @@ describe('fitFrame', () => {
       fitChats({ t: 'chats', chats: woken }, MAX).frame.chats.some((c) => c.id === 'chat-0')
     ).toBe(true)
   })
+  it('a welcome of very many projects goes without them, at once, and with its chats', () => {
+    const tree = Array.from({ length: 6000 }, (_, i) => ({ id: `g${i}`, name: 'n'.repeat(180) }))
+    const from = performance.now()
+    const { wires, note } = sizes({
+      t: 'welcome',
+      machine: {},
+      tree,
+      chats: chats(9000, 'p'.repeat(300))
+    } as never)
+    expect(performance.now() - from).toBeLessThan(3000)
+    expect(note).toMatch(/without the projects$/)
+    const got = read(wires[0]) as { tree: unknown[]; chats: unknown[] }
+    expect(got.tree).toEqual([])
+    expect(got.chats.length).toBeGreaterThan(5000)
+  })
   it('a very long diff shows its first lines and says how many are missing', () => {
     const added = Array.from({ length: 200_000 }, (_, i) => `line ${i}`)
     const { wires } = sizes({
