@@ -96,7 +96,9 @@ test('app choice reaches the builder; Change focuses; switching keeps data and u
     await expect.poll(() => readFileSync(join(r.data, 'apps', a.id, 'files', 'index.html'), 'utf8')).toContain('Freezer updated')
     // Quiet windows defer refresh until focus returns; emit that event without showing a window.
     await page.waitForTimeout(350) // the source watcher coalesces saves for 250 ms
-    await app.evaluate(({ app, BrowserWindow }) => app.emit('browser-window-focus', {}, BrowserWindow.getAllWindows()[0]))
+    await app.evaluate(({ app, BrowserWindow }) => {
+      app.emit('browser-window-focus', {}, BrowserWindow.getAllWindows()[0])
+    })
     await expect.poll(() => inApp(app, a.id, 'document.title'), { timeout: 30_000 }).toBe('Freezer updated')
     await expect.poll(async () => (await page.evaluate(() => window.cove.userApps.list())).find(x => x.id === a.id)?.working).toBe(false)
     const before = (await page.evaluate(() => window.cove.userApps.list())).find(x => x.id === a.id)!

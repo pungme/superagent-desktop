@@ -33,14 +33,11 @@ export function AppsRow({ covered = false }: { covered?: boolean }): React.JSX.E
         <path d="M2.2 2.2h4.6v4.6H2.2zM9.2 2.2h4.6v4.6H9.2zM2.2 9.2h4.6v4.6H2.2zM9.2 9.2h4.6v4.6H9.2z" />
       </svg>
       Apps
-      {needs > 0 ? (
-        <span className="sidebar-dash-badge">{needs} needs you</span>
-      ) : unsaved ? (
-        <span className="sidebar-dash-badge">Not saved</span>
-      ) : (
-        apps.some((a) => a.working) && (
-          <span className="chat-tree-spinner" title="An app is being changed…" />
-        )
+      {/* Each of them on its own: an app that asks something must not hide that another one is not saved. */}
+      {unsaved && <span className="sidebar-dash-badge">Not saved</span>}
+      {needs > 0 && <span className="sidebar-dash-badge">{needs} needs you</span>}
+      {!unsaved && !needs && apps.some((a) => a.working) && (
+        <span className="chat-tree-spinner" title="An app is being changed…" />
       )}
     </button>
   )

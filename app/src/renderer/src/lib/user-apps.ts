@@ -60,7 +60,9 @@ export const closeReceived = (): void => {
 }
 /** A file by path, or one the person picks. */
 export async function openAppFile(path?: string): Promise<void> {
-  const got = await (path ? window.cove.userApps.fileRead(path) : window.cove.userApps.fileChoose())
+  const got = await (path ? window.cove.userApps.fileRead(path) : window.cove.userApps.fileChoose()).catch(
+    (): Opened => ({ why: 'The file could not be opened as an app.' })
+  )
   if (got) set({ received: got })
 }
 export async function addOurApp(catalogId: string): Promise<void> {
@@ -125,7 +127,11 @@ export function appMenu(app: UserApp, x: number, y: number, rename: () => void):
 export function startUserApps(): () => void {
   const api = window.cove.userApps
   void api.list().then(take)
-  const waiting = (): void => void api.fileWaiting().then((got) => got && set({ received: got }))
+  const waiting = (): void =>
+    void api
+      .fileWaiting()
+      .catch((): Opened => ({ why: 'The file could not be opened as an app.' }))
+      .then((got) => got && set({ received: got }))
   waiting()
   const offs = [
     api.onFile(waiting),

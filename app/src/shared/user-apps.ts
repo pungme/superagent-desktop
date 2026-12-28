@@ -76,7 +76,8 @@ export interface UserApp {
 
 /** One line of text for a name: no line breaks, no direction marks that could disguise it. */
 export function cleanAppName(raw: unknown): string {
-  return String(raw ?? '')
+  // Out of a file or a tool it can be anything, also something that cannot be made into words.
+  return (typeof raw === 'string' || typeof raw === 'number' ? String(raw) : '')
     .replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim()
@@ -87,7 +88,7 @@ export function cleanAppName(raw: unknown): string {
 export const toAppIcon = (v: unknown): AppIcon =>
   APP_ICONS.includes(v as AppIcon) ? (v as AppIcon) : 'app'
 export const toAppColor = (v: unknown): AppColor =>
-  Object.hasOwn(APP_COLORS, String(v)) ? (v as AppColor) : 'graphite'
+  typeof v === 'string' && Object.hasOwn(APP_COLORS, v) ? (v as AppColor) : 'graphite'
 
 /** A first name from what the person typed, until its agent gives it a better one. */
 export function nameFromWords(text: string): string {

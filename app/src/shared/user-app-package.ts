@@ -49,7 +49,7 @@ export function goodAppPath(path: string): boolean {
 }
 
 const cleanLine = (raw: unknown): string =>
-  String(raw ?? '')
+  (typeof raw === 'string' ? raw : '')
     .replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim()
@@ -87,6 +87,8 @@ export function readPackage(
         : 'This is not a Superagent app.'
     )
   }
+  for (const [what, v] of [['name', raw.name], ['description', raw.line]])
+    if (v != null && typeof v !== 'string') return no(`This app’s file is damaged: its ${what} is not text.`)
   const entries = Object.entries((raw.files ?? {}) as Record<string, unknown>)
   if (!entries.length || entries.length > APP_LIMITS.sourceFiles)
     return no('This app has no pages, or too many files.')
