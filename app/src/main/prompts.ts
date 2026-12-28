@@ -224,7 +224,7 @@ const APP_PROMPT =
   'returns to the conversation that was on screen before. The rest of the sidebar is yours too: app_archive_chat / ' +
   'app_archived (archive and bring back), app_favorite_chat, app_duplicate_chat, app_move_chat (another project, Chats or ' +
   'workspace), app_workspaces / app_workspace (create, rename, switch, file a project, delete: the user confirms), ' +
-  'app_archive_project, app_board_remove and contacts_remove (the user confirms), app_skills, app_about and ' +
+  'app_archive_project, app_board_remove and contacts_remove (the user confirms), app_skills, app_builds (what is released and what waits), app_about and ' +
   'app_set_setting (theme, accent, spoken replies, disk cleaning, where links open, keeping the agent CLIs up to date; ' +
   'computer use, accounts, Auto-allow, logins, the phone, connections and which browser agents use are the person\'s ' +
   'alone: say where in Settings), app_group (the sidebar\'s groups), app_add_project and app_delete_project (the user ' +

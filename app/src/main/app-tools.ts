@@ -762,6 +762,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
     archived: 'Archived',
     board: 'the todo board',
     contacts: 'the contacts',
+    builds: 'the builds',
     files: 'the files',
     browser: 'the browser',
     simulator: 'the simulator'
@@ -770,7 +771,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
     'app_open_view',
     {
       description:
-        'Show one of Superagent\'s screens. For the whole app: "settings" (with `section` for one page: general, agents, statistics, conductor, skills, keyboard, advanced, about), "computer" (the desktop), "chats" (conversations that belong to no project), "today", "routines" (every routine of every project), "archived" (archived chats and projects). For a project: its "board" (todo list), "contacts" (who it is reaching out to), "files", "browser" or "simulator"; give `project` to go to that project first ("show me the wepush board"), or leave it out for the project on screen.',
+        'Show one of Superagent\'s screens. For the whole app: "settings" (with `section` for one page: general, agents, statistics, conductor, skills, keyboard, advanced, about), "computer" (the desktop), "chats" (conversations that belong to no project), "today", "routines" (every routine of every project), "archived" (archived chats and projects). For a project: its "board" (todo list), "contacts" (who it is reaching out to), "builds" (what is out and what waits; only in a project that ships), "files", "browser" or "simulator"; give `project` to go to that project first ("show me the wepush board"), or leave it out for the project on screen.',
       inputSchema: {
         view: z.enum([
           'settings',
@@ -781,6 +782,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
           'archived',
           'board',
           'contacts',
+          'builds',
           'files',
           'browser',
           'simulator'
