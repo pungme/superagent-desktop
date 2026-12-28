@@ -20,7 +20,7 @@ export function realFolder(path: string): string {
 }
 
 /** `inner` is `outer` or inside it: the way there, or null. */
-function within(outer: string, inner: string): string | null {
+export function within(outer: string, inner: string): string | null {
   const way = relative(outer, inner)
   return way === '..' || /^\.\.[\\/]/.test(way) || isAbsolute(way) ? null : way
 }

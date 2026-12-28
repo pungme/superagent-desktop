@@ -26,6 +26,8 @@ vi.mock('electron', () => ({
   BrowserWindow: { getAllWindows: () => [] }
 }))
 vi.mock('./store', () => ({
+  // No other chat anywhere: whether one holds a copy is shared-copy-delete.test.ts.
+  getDb: () => ({ prepare: () => ({ all: () => [] }) }),
   chatIdByCwd: () => null,
   getChat: () => undefined,
   setChatCwd: () => undefined,
@@ -90,6 +92,7 @@ function deps(over: Partial<SweepDeps> = {}): SweepDeps & { removed: string[] } 
     now: () => Date.now(),
     projects: () => [{ workspaceId: 'ws', path: project }],
     chatCwds: () => [],
+    free: () => true,
     cwdsInUse: async () => [],
     removeCopy: async (p, wt, o) => {
       removed.push(wt)
@@ -363,4 +366,13 @@ describe('removeCopy and removeShellFolder', () => {
   })
 
   it('MIN_AGE_MS is an hour', () => expect(MIN_AGE_MS).toBe(3_600_000))
+})
+
+// 2026-12-28: a folder is never removed while any chat works in it (folder-use.ts).
+it('a chat that comes to work in a folder while the sweep looks at it keeps it', async () => {
+  const set = (await createWorktreeSet(project))!.path
+  age(set)
+  const [r] = await sweepAll(deps({ free: () => false }))
+  expect(r.shells).toEqual([])
+  expect(existsSync(set)).toBe(true)
 })

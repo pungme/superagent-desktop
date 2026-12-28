@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { h, tools, git, db, closed, said, conflict, ahead, edits, reviewer, finished, sweepTwice } from '../test/close-paths-project'
+import { h, tools, git, commit, db, closed, said, conflict, ahead, edits, reviewer, finished, sweepTwice } from '../test/close-paths-project'
 
 /**
  * What the person's "Close anyway" closes, and what it does not (close-paths.test.ts has the other paths).
@@ -284,5 +284,38 @@ describe('the person picked "Close anyway" for named agents (2026-12-25, asked t
     answer((await close(a, asMain)).text)
     expect((await close(a, asMain)).text).toMatch(/^Closed/)
     expect((await close(b, asMain)).isError).toBe(true)
+  })
+})
+
+// 2026-12-28: a folder is never removed while any other chat works in it (folder-use.ts).
+describe('a close that takes the folder, with another chat in it', () => {
+  it.each(['discard', 'merge'] as const)('how: %s closes the agent, keeps the folder and says so', async (how) => {
+    const server = new Map<string, (i: unknown) => Promise<{ content: { text: string }[] }>>()
+    tools.registerConductorTools(
+      { registerTool: (n: string, _d: unknown, fn: never) => void server.set(n, fn) } as never,
+      { chatId: 'main' }
+    )
+    const run = async (name: string, shared: boolean): Promise<string> => {
+      const id = finished(name, () => undefined)
+      if (shared)
+        db()
+          .prepare("INSERT INTO chats (id, workspaceId, title, updatedAt, cwd) VALUES (?, 'w1', 'Neighbour', 1, ?)")
+          .run(`beside-${name}`, join(h.proj, '.worktrees', name))
+      const t = (db().prepare('SELECT ticketNumber AS t FROM chats WHERE id = ?').get(id) as { t: number }).t
+      said('main', `close #${t}`, Date.now(), 'user')
+      if (how === 'merge') {
+        writeFileSync(join(h.proj, '.worktrees', name, `${name}.txt`), 'work')
+        commit(join(h.proj, '.worktrees', name), 'work')
+      }
+      const r = await server.get('conductor_close_session')!({ ticket: t, how, unsaved_ok: true })
+      expect(r.content[0].text).toMatch(/^Closed/)
+      expect(closed(id)).toBe(true)
+      return r.content[0].text
+    }
+    const kept = await run(`${how}-shared`, true)
+    expect(kept).toContain('“Neighbour” works there too')
+    expect(existsSync(join(h.proj, '.worktrees', `${how}-shared`, 'a.txt'))).toBe(true)
+    expect(await run(`${how}-alone`, false)).not.toContain('stays')
+    expect(existsSync(join(h.proj, '.worktrees', `${how}-alone`))).toBe(false)
   })
 })

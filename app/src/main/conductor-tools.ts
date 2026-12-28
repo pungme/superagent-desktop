@@ -8014,13 +8014,15 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
           )
         }
       }
+      let stays: string | undefined
       if (how === 'merge' && chat?.cwd) {
         const wsRow = getWorkspace(ws)
         if (!wsRow) return said('That project is gone.', true)
         const { mergeCopy } = await import('./chat-copy')
         const r = await whileMerging(ws, () =>
-          mergeCopy(wsRow.path, chat.cwd!, s.title || 'Conductor session')
+          mergeCopy(wsRow.path, chat.cwd!, s.title || 'Conductor session', { leaving: [s.chatId] })
         )
+        if (r.ok) stays = r.stays
         forgetGit(chat.cwd)
         if (!r.ok && r.reason !== 'nothing')
           return said(
@@ -8035,8 +8037,8 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
       if (how === 'discard' && chat?.cwd) {
         const wsRow = getWorkspace(ws)
         if (wsRow) {
-          const { removeCopy } = await import('./chat-copy')
-          await removeCopy(wsRow.path, chat.cwd)
+          const { removeAndSay } = await import('./chat-copy')
+          stays = (await removeAndSay(wsRow.path, chat.cwd, [s.chatId])).stays
         }
       }
       // Never with unsaved work in its folder: settled first, or it stays open (closeIfSafe). The
@@ -8081,10 +8083,10 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
         ws,
         sessionKey(s.chatId),
         'history',
-        `${prev?.text ?? `Title: ${s.title}`}\nStatus: ${how === 'merge' ? 'merged and closed' : how === 'discard' ? 'discarded and closed' : 'closed'} on ${new Date().toISOString().slice(0, 10)}`
+        `${prev?.text ?? `Title: ${s.title}`}\nStatus: ${how === 'merge' ? 'merged and closed' : how === 'discard' && !stays ? 'discarded and closed' : 'closed'} on ${new Date().toISOString().slice(0, 10)}`
       )
       refresh()
-      return said(`Closed ${(nameOf(s) || s.title)}.`, false, s.chatId)
+      return said(`Closed ${(nameOf(s) || s.title)}.${stays ? ` ${stays}` : ''}`, false, s.chatId)
     }
   )
 
@@ -8539,7 +8541,7 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
       if (!wsRow) return said('That project is gone.', true)
       const { mergeCopy } = await import('./chat-copy')
       const r = await whileMerging(ws, () =>
-        mergeCopy(wsRow.path, chat.cwd!, s.title || 'Conductor session')
+        mergeCopy(wsRow.path, chat.cwd!, s.title || 'Conductor session', { leaving: [s.chatId] })
       )
       if (r.ok || r.reason === 'nothing' || r.reason === 'late') refresh()
       if (!r.ok && r.reason !== 'nothing') {
@@ -9530,7 +9532,9 @@ export async function conductorMergeFor(
   if (!chat?.cwd || !wsRow) return { ok: false, error: 'no folder to merge' }
   if (!((await freshGit(chat.cwd)).unmerged ?? 0)) return { ok: false, error: 'nothing to merge' }
   const { mergeCopy } = await import('./chat-copy')
-  const r = await mergeCopy(wsRow.path, chat.cwd, chat.title || 'Conductor session')
+  const r = await mergeCopy(wsRow.path, chat.cwd, chat.title || 'Conductor session', {
+    leaving: [chatId]
+  })
   if (r.ok || r.reason === 'nothing' || r.reason === 'late') changed(workspaceId)
   if (!r.ok && r.reason !== 'nothing')
     return { ok: false, error: mergeWords(r) ?? String(r.reason) }

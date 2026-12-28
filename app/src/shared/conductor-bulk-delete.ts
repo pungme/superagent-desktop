@@ -91,7 +91,7 @@ export function flagWords(
       : 'changed files in your project folder (they stay)'
   if (reason === 'running') return 'still running'
   if (reason === 'unknown') return 'its folder could not be checked'
-  if (reason === 'shared') return 'its folder is shared with another chat'
+  if (reason === 'shared') return 'its folder is shared with another chat (only the chat goes)'
   if (reason === 'project-folder') return 'worked in your project folder (only the chat goes)'
   if (reason === 'outside-worktrees')
     return 'its folder is not a Superagent copy (only the chat goes)'

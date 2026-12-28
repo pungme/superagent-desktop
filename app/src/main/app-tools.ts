@@ -6,6 +6,7 @@ import { dotOwns, switchDotProject } from './dot-link'
 import { allProjects } from './dot-projects'
 import { broadcastToWindows } from './util'
 import { markTitledByPerson } from '../shared/agent-title'
+import { inWorktree } from '../shared/worktree-path'
 import { findProject } from '../shared/find-project'
 import { rankChats, searchWords, type FindableChat } from '../shared/find-chat'
 import { requestApproval, requestApprovalOutcome } from './hooks'
@@ -528,7 +529,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
     'app_delete_chat',
     {
       description:
-        'Delete a conversation for good: its messages, and its own copy of the project with any changes that were not kept. The user is asked to confirm each one. Not for this conversation itself.',
+        'Delete a conversation for good: its messages, and its own copy of the project with any changes that were not kept (the copy stays while another conversation works in it). The user is asked to confirm each one. Not for this conversation itself.',
       inputSchema: { chatId: z.string().min(1).max(100) }
     },
     async ({ chatId }) => {
@@ -536,17 +537,19 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       if (!chat) return said(`There is no conversation with the id "${chatId}".`, true)
       if (chatId === ctx.chatId)
         return said('That is this conversation; it cannot delete itself.', true)
+      const { copyStays } = await import('./chat-copy')
+      const kept = chat.cwd && inWorktree(chat.cwd) ? copyStays(chat.cwd, [chatId]) : undefined
       const yes = await requestApproval(
         ctx.workspaceId,
         ctx.sessionId,
         'mcp__cove-browser__app_delete_chat',
-        `Delete the conversation "${chat.title ?? 'New chat'}" for good.\nIts messages go, and any changes in its own copy of the project that were not kept.`,
+        `Delete the conversation "${chat.title ?? 'New chat'}" for good.\n${kept ? `Its messages go. ${kept}` : 'Its messages go, and any changes in its own copy of the project that were not kept.'}`,
         'permission'
       )
       if (!yes) return said('The user did not allow deleting it. Leave it as it is.', true)
       const { deleteChatFully } = await import('./companion/rpc')
-      await deleteChatFully(chatId, 'asked for through an agent')
-      return said(`Deleted "${chat.title ?? 'New chat'}".`)
+      const { stays } = await deleteChatFully(chatId, 'asked for through an agent')
+      return said(`Deleted "${chat.title ?? 'New chat'}".${stays ? ` ${stays}` : ''}`)
     }
   )
 

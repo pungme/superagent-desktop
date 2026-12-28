@@ -110,7 +110,7 @@ import { playingInput } from '../keyboard-owner'
 import { browserInputParams, deliverBrowserInput } from './browser-input'
 import { openSimulators, simStill, deviceLabel, sendSimInput } from '../simulator'
 import { listWorktrees } from '../files'
-import { copyKind, cutChatBranch, removeCopy } from '../chat-copy'
+import { copyKind, copyUse, cutChatBranch, removeAndSay } from '../chat-copy'
 import { deleteSettled, isBeingDeleted, stopAndWait } from '../chat-stop'
 import { deleteChatFromPhone } from './chat-delete'
 import { clearLazyCopy, lazyState, snapshotSharedFolder } from '../lazy-copy'
@@ -666,6 +666,7 @@ export async function handleRpc(
               const s = findSessionByChat(id)
               if (s) stopAgent(s.id, why, { quiet: true })
             }),
+          shared: (id, cwd) => copyUse(cwd, [id]).state !== 'free',
           remove: deleteChatFully
         })
         if ('refused' in r) return fail('unavailable', r.refused)
@@ -2315,19 +2316,24 @@ export function registerResendWithoutWindow(): void {
  * Delete a conversation the way the window does: its agent stopped, and its
  * copy of the project taken with it. Deleting only the row left the worktree
  * and its branch on disk, so the Mac kept showing a row for a conversation
- * that was gone.
+ * that was gone. The copy stays while another chat works in it; `stays` says so.
  */
-export async function deleteChatFully(chatId: string, why: string): Promise<boolean> {
+export async function deleteChatFully(
+  chatId: string,
+  why: string
+): Promise<{ deleted: boolean; stays?: string }> {
   const dying = getChat(chatId)
-  if (!dying) return false
+  if (!dying) return { deleted: false }
   const s = findSessionByChat(chatId)
   if (s) stopAgent(s.id, why)
-  if (dying.cwd && inWorktree(dying.cwd))
-    await removeCopy(worktreeProject(dying.cwd), dying.cwd)
+  const copy =
+    dying.cwd && inWorktree(dying.cwd)
+      ? await removeAndSay(worktreeProject(dying.cwd), dying.cwd, [chatId])
+      : undefined
   deleteChat(chatId)
   broadcastToWindows('projects:changed', {})
   pushChats()
-  return true
+  return { deleted: true, ...(copy?.stays ? { stays: copy.stays } : {}) }
 }
 
 export async function askFromDot(

@@ -249,7 +249,7 @@ import { registerUserApps } from './user-apps'
 
 registerPdfScheme()
 import { registerImageSaveIpc } from './image-save'
-import { registerChatCopyIpc, copyStatus, setChatCutProbe } from './chat-copy'
+import { registerChatCopyIpc, copyStatus, copyStays, setChatCutProbe } from './chat-copy'
 import {
   registerSimulatorIpc,
   stopAllSimStreams,
@@ -1099,17 +1099,19 @@ app.whenReady().then(async () => {
     // A chat with a copy of several repos lands in each one it changed, so say
     // which: "the project" is three repos there, and two of them may be untouched.
     const repos = (await copyStatus(p.projectPath, p.wtPath).catch(() => null))?.repos ?? []
+    const stays = copyStays(p.wtPath, [p.chatId])
     const { response } = await dialog.showMessageBox(win, {
       type: 'question',
       buttons: ['Keep', 'Cancel'],
       defaultId: 0,
       message: "Keep this chat's changes?",
       detail:
-        repos.length > 1
+        (repos.length > 1
           ? `They'll be added to ${listNames(repos)}, as one change in each. The chat closes.`
           : repos.length === 1
             ? `They'll be added to ${repos[0]} as one change. The chat closes.`
-            : "They'll be added to the project as one change. The chat closes."
+            : "They'll be added to the project as one change. The chat closes.") +
+        (stays ? ` ${stays} Everything changed there is added, whichever chat did it.` : '')
     })
     if (response === 0) win.webContents.send('chat:merge-worktree', p)
   }
@@ -1121,14 +1123,20 @@ app.whenReady().then(async () => {
     win: BrowserWindow,
     p: { chatId: string; workspaceId: string }
   ): Promise<void> => {
+    const cwd = getChat(p.chatId)?.cwd
+    const stays = cwd && inWorktree(cwd) ? copyStays(cwd, [p.chatId]) : undefined
     const { response } = await dialog.showMessageBox(win, {
       type: 'warning',
-      buttons: ['Throw away', 'Cancel'],
+      buttons: [stays ? 'Delete chat' : 'Throw away', 'Cancel'],
       defaultId: 1,
-      message: "Throw away this chat's changes?",
-      detail: "Everything it did is deleted. This can't be undone."
+      message: stays
+        ? "This chat's changes can't be thrown away. Delete the chat only?"
+        : "Throw away this chat's changes?",
+      detail: stays
+        ? `${stays} The conversation can't be brought back.`
+        : "Everything it did is deleted. This can't be undone."
     })
-    if (response === 0) win.webContents.send('chat:throw-away', p)
+    if (response === 0) win.webContents.send('chat:throw-away', { ...p, told: !!stays })
   }
   ipcMain.on(
     'chat:keep-request',

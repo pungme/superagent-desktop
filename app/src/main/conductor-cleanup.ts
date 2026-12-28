@@ -7,6 +7,7 @@ import { hookChildExit, killCleanupChildren, measureSize, trackChild } from './c
 import { gateJobs, loadSample } from './conductor-load'
 import { deleteChat, getChat, getDb, getWorkspace, kvGet, kvSet, markPendingBranch } from './store'
 import { forgetGit, freshGit } from './session-git'
+import { folderUse } from './folder-use'
 import {
   createBulkFlow,
   type BulkFlow,
@@ -871,6 +872,7 @@ export async function runFolderSweep(
           workspaceId: string
           path: string
         }[],
+      free: (path) => folderUse(db, path).state === 'free',
       chatCwds: () =>
         (
           db.prepare("SELECT cwd FROM chats WHERE cwd IS NOT NULL AND cwd <> ''").all() as {
@@ -1243,7 +1245,9 @@ function bulkFlow(): BulkFlow {
       if (!chat?.cwd || !wsRow)
         return { ok: false, why: 'Its folder is gone, so there is nothing to merge.' }
       const { mergeCopy } = await import('./chat-copy')
-      const r = await mergeCopy(wsRow.path, chat.cwd, chat.title || 'Conductor agent')
+      const r = await mergeCopy(wsRow.path, chat.cwd, chat.title || 'Conductor agent', {
+        leaving: [chatId]
+      })
       forgetGit(chat.cwd)
       if (r.ok || r.reason === 'nothing') {
         logLine(`card delete: merged ${chat.title} (${chatId})`)

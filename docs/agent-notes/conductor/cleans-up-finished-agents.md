@@ -28,3 +28,17 @@ stored (assistant events with id `cleanup-…`, `shared/housekeeping-event.ts`) 
 (`clipForPhone`; the iPhone skips unknown kinds, numbering stays gap-free) and are left out of `tailChatEvents` /
 `tailChatTexts`. Tests: shared/housekeeping-event.test.ts, companion/log.test.ts, e2e/conductor-cleanup.spec.ts;
 real data e2e/conductor-housekeeping-real.spec.ts (COVE_PERF_DATA, HK_PROJECT, HK_SHOTS).
+
+## A folder another chat works in is never removed (2026-12-28, data loss)
+
+Deleting a chat (window, phone, `app_delete_chat`, a branch row) took its worktree with `--force` though a second chat
+worked in it, unsaved files included; the clean-up only looked for the same spelling, and not at agents going in the same run.
+- **One check, `folderUse` (`main/folder-use.ts`)**: any other chat (open, closed, archived, incognito) in the folder, inside
+  it or above it; paths as the disk spells them (links, slashes, capitals). A chat in the project's own folder does not
+  hold its `.worktrees`. Anything it cannot read = `unknown` = the folder stays.
+- **One way to remove**: `removeCopy` (chat-copy.ts) asks it again right before each git call; `removeWorktree` demands `mayGo`.
+  Name the chats that go in `leaving`: left out, they all hold the folder. Never call `git worktree remove` elsewhere.
+- **Words** (`shared/folder-stays.ts`): say `stays` / `copyStays` before and after a delete. A shared copy asks no Keep /
+  Throw away, since nothing is lost; only the conversation goes. The phone's rule is in `companion/chat-delete.ts`.
+- Tests: `main/shared-copy-delete.test.ts` (each way, real store and git), the last blocks of conductor-cleanup-core,
+  conductor-bulk-delete-core and close-paths-picked, `e2e/shared-copy-delete.spec.ts` (SHARED_SHOTS).

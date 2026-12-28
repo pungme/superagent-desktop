@@ -474,9 +474,10 @@ export function judgeWorktree(f: WorktreeFacts, closed = false): Verdict {
   if (!f.inWorktreesDir || !f.belongsToProject) return { safe: false, reason: 'outside-worktrees' }
   if (f.isLink || f.resolved == null) return { safe: false, reason: f.isLink ? 'link' : 'unknown' }
   if (f.running !== false) return { safe: false, reason: f.running ? 'running' : 'unknown' }
+  // Before what is in it: a folder that stays loses nothing, so nobody is warned about its files.
+  if (f.sharedWithOther) return { safe: false, reason: 'shared' }
   if (f.dirty !== false) return { safe: false, reason: f.dirty ? 'dirty' : 'unknown' }
   if (f.merged !== true) return { safe: false, reason: f.merged === false ? 'unmerged' : 'unknown' }
-  if (f.sharedWithOther) return { safe: false, reason: 'shared' }
   return { safe: true, remove: true }
 }
 

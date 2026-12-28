@@ -33,6 +33,8 @@ export interface SweepDeps {
   projects: () => { workspaceId: string; path: string }[]
   /** Every chat's working folder (any chat, any state). */
   chatCwds: () => string[]
+  /** No chat works in it now (folder-use.ts): asked again right before a folder goes. */
+  free: (path: string) => boolean
   /** Working folders of every process (null: could not look, and the run does nothing). */
   cwdsInUse: () => Promise<string[] | null>
   /** chat-copy's guarded removal of a worktree or copy, with its branch. */
@@ -244,6 +246,8 @@ export async function sweepProject(
       continue
     }
 
+    if (!deps.free(path)) continue
+
     if (isShellFolder(path)) {
       if (removeShellFolder(path)) {
         out.shells.push(path)
@@ -307,6 +311,8 @@ export async function sweepProject(
       log(`sweep: kept ${path} (${branch ?? 'no branch'}): ${reason}`)
       continue
     }
+    // Git took its time: a chat may have come to work here.
+    if (!deps.free(path)) continue
     const r = rescueSuperagent(path, projectPath)
     if (!r.ok) {
       log(`sweep: left ${path}: could not move its .superagent`)

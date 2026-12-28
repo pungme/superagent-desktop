@@ -553,9 +553,10 @@ interface CoveState {
   /**
    * Delete a conversation. A worktree chat with unkept changes gets the native
    * Keep / Throw away / Cancel dialog first; `force` skips it (the user already
-   * confirmed a Throw away, or Keep just merged).
+   * confirmed a Throw away, or Keep just merged). Its copy stays while another
+   * chat works in it; the answer is why, in words.
    */
-  removeChat: (workspaceId: string, chatId: string, force?: boolean) => Promise<void>
+  removeChat: (workspaceId: string, chatId: string, force?: boolean) => Promise<string | undefined>
   /**
    * Keep a worktree chat's changes: squash them into the branch it was cut
    * from, then remove the chat. Returns worktree:merge's result verbatim.
@@ -1968,7 +1969,7 @@ export const useStore = create<CoveState>((set, get) => ({
     const projectPath = worktreeProject(chat.cwd)
     const title = chat.title?.trim()
     const message = title && title !== 'New chat' ? title : 'Keep chat changes'
-    let res = await window.cove.worktreeMerge(projectPath, chat.cwd, message)
+    let res = await window.cove.worktreeMerge(projectPath, chat.cwd, message, chatId)
     // Nothing to land is a branch whose work is already in the base (its
     // commits squashed in, or taken from main) — the delete guard still counts
     // those commits as unkept. Keep then refused and the chat stayed, though
@@ -1987,16 +1988,21 @@ export const useStore = create<CoveState>((set, get) => ({
     // A worktree chat with unkept work must not vanish on a stray click: ask
     // Keep / Throw away / Cancel first.
     let asked = false
-    if (!force && dying0?.cwd && inWorktree(dying0.cwd)) {
+    // Not when its copy stays for another chat in it: then nothing of it is lost.
+    const told =
+      !force && dying0?.cwd && inWorktree(dying0.cwd)
+        ? await window.cove.worktreeStays(dying0.cwd, chatId).catch(() => undefined)
+        : undefined
+    if (!force && !told && dying0?.cwd && inWorktree(dying0.cwd)) {
       const projectPath = worktreeProject(dying0.cwd)
       const st = await window.cove.worktreeStatus(projectPath, dying0.cwd).catch(() => null)
       if (st && (st.dirty || st.ahead > 0)) {
         asked = true
         const choice = await window.cove.chatConfirmUnkept()
-        if (choice === 'cancel') return
+        if (choice === 'cancel') return undefined
         if (choice === 'keep') {
           await keepChatChanges(workspaceId, chatId)
-          return // kept (and removed), or failed and the chat stays
+          return undefined // kept (and removed), or failed and the chat stays
         }
         // 'throw' falls through to the normal delete
       }
@@ -2010,10 +2016,10 @@ export const useStore = create<CoveState>((set, get) => ({
       dying0 &&
       (dying0.title || dying0.claudeSessionId) &&
       !window.confirm(
-        `Delete "${dying0.title ?? 'New chat'}"?\n\nThe conversation cannot be brought back.`
+        `Delete "${dying0.title ?? 'New chat'}"?\n\nThe conversation cannot be brought back.${told ? ` ${told}` : ''}`
       )
     )
-      return
+      return undefined
     // Free the chat's native browser view (workspace::chat) — a full Chromium
     // renderer that otherwise leaked for the life of the app, since only whole
     // workspaces were ever torn down (and even then by the bare id).
@@ -2024,12 +2030,13 @@ export const useStore = create<CoveState>((set, get) => ({
     const dying =
       (await window.cove.chatList(workspaceId)).find((c) => c.id === chatId) ??
       get().chats[workspaceId]?.find((c) => c.id === chatId)
+    let stays: string | undefined
     if (dying?.cwd && inWorktree(dying.cwd)) {
       const projectPath = worktreeProject(dying.cwd)
       // Await it, then tell the sidebar. Firing and forgetting left the branch
       // row on screen after its worktree was gone — the list is read from git,
       // and nothing had asked git again.
-      await window.cove.worktreeRemove(projectPath, dying.cwd)
+      stays = (await window.cove.worktreeRemove(projectPath, dying.cwd, chatId)).stays
       window.dispatchEvent(new CustomEvent('cove:workspace-idle', { detail: { workspaceId } }))
     }
     await window.cove.chatDelete(chatId)
@@ -2045,6 +2052,9 @@ export const useStore = create<CoveState>((set, get) => ({
         }
       }
     })
+    // "Throw away" was the answer, and another chat came to work in the copy since.
+    if (asked && stays) window.alert(`"${dying0?.title ?? 'New chat'}" is deleted. ${stays}`)
+    return stays
   },
   renameChat: async (workspaceId, chatId, title, opts) => {
     // An automatic name is written only over itself (it was just stored), so main does not take it
@@ -2411,6 +2421,25 @@ export async function keepChatChanges(workspaceId: string, chatId: string): Prom
       `into this one${res.repo ? ' in that repository' : ''}, resolve every conflict, check the ` +
       'project still builds, and commit the result. Tell me when it is ready to keep again.'
   )
+}
+
+/**
+ * Remove a branch that has no chat of its own in the sidebar, after `question`. Another chat can still work
+ * in its folder (an archived one, one in another project): then it stays, and the person reads why.
+ */
+export async function removeBranchFolder(
+  projectPath: string,
+  wtPath: string,
+  name: string,
+  question: string
+): Promise<void> {
+  const kept = (why: string): void => window.alert(`"${name}" was not removed.\n\n${why}`)
+  const stays = await window.cove.worktreeStays(wtPath).catch(() => undefined)
+  if (stays) return kept(stays)
+  if (!window.confirm(question)) return
+  const r = await window.cove.worktreeRemove(projectPath, wtPath)
+  window.dispatchEvent(new CustomEvent('cove:workspace-idle'))
+  if (r.stays) kept(r.stays)
 }
 
 // End-to-end tests reach state that only a running agent would otherwise set

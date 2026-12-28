@@ -23,6 +23,7 @@ vi.mock('electron', () => ({
   BrowserWindow: { getAllWindows: () => [] }
 }))
 vi.mock('./store', () => ({
+  getDb: () => db,
   chatIdByCwd: () => null,
   getChat: () => undefined,
   setChatCwd: () => undefined,
@@ -54,9 +55,9 @@ const deps = (extra: Partial<Deps> = {}): Deps => ({
   isRunning: (id) => running.has(id),
   cwdsInUse: async () => busyCwds,
   sizeOf: async () => 0,
-  removeCopy: async (p, w) => {
+  removeCopy: async (p, w, o) => {
     removed.push(w)
-    return removeCopy(p, w)
+    return removeCopy(p, w, o)
   },
   deleteChat: (id) => {
     deleted.push(id)
@@ -561,5 +562,55 @@ describe('loose things at the top of a copy of several repos', () => {
     expect(looseUnsaved(set)).toEqual([])
     writeFileSync(join(set, 'notes.md'), 'mine')
     expect(looseUnsaved(set)).toEqual(['notes.md'])
+  })
+})
+
+// 2026-12-28: a folder is never removed while any other chat works in it (folder-use.ts).
+describe('deleting an agent whose folder another chat works in', () => {
+  const insert = (cwd: string): void =>
+    void db
+      .prepare("INSERT INTO chats (id, workspaceId, title, updatedAt, cwd) VALUES ('plain', 'w1', 'Plain', 1, ?)")
+      .run(cwd)
+  const dirty = (name: string): string => {
+    const wt = worktree(name)
+    writeFileSync(join(wt, 'unsaved.txt'), 'only here')
+    return wt
+  }
+  const safe = (wt: string): void =>
+    expect(readFileSync(join(wt, 'unsaved.txt'), 'utf8')).toBe('only here')
+
+  it('says so instead of warning about its files, and only the agent goes', async () => {
+    const wt = dirty('shared-open')
+    const id = agent(wt, { closedDaysAgo: null })
+    insert(join(wt, 'sub'))
+    const [item] = (await plan({ kind: 'chats', ids: [id] })).items
+    expect(item).toMatchObject({
+      reason: 'shared',
+      hasFolder: false,
+      flag: 'its folder is shared with another chat (only the chat goes)'
+    })
+    const r = await applyBulk(db, 'w1', [id], new Set([id]), deps())
+    expect(r.removed.map((x) => x.chatId)).toEqual([id])
+    safe(wt)
+  })
+
+  it('a chat that starts between the question and the yes: the agent goes, unticked too, the folder stays', async () => {
+    const wt = dirty('shared-since')
+    const id = agent(wt)
+    expect((await plan({ kind: 'chats', ids: [id] })).items[0].outcome).toBe('go')
+    insert(wt)
+    const r = await applyBulk(db, 'w1', [id], new Set(), deps())
+    expect(r.kept).toEqual([])
+    expect(deleted).toEqual([id])
+    safe(wt)
+  })
+
+  it('of two in one folder, one kept because it runs: the folder stays', async () => {
+    const wt = dirty('shared-pair')
+    const [a, b] = [agent(wt), agent(wt)]
+    running.add(b)
+    const r = await applyBulk(db, 'w1', [a, b], new Set([a, b]), deps())
+    expect(r.removed.map((x) => x.chatId)).toEqual([a])
+    safe(wt)
   })
 })

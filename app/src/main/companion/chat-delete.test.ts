@@ -22,6 +22,8 @@ vi.mock('electron', () => ({
   BrowserWindow: { getAllWindows: () => [] }
 }))
 vi.mock('../store', () => ({
+  // No other chat anywhere: whether one holds a copy is shared-copy-delete.test.ts.
+  getDb: () => ({ prepare: () => ({ all: () => [] }) }),
   chatIdByCwd: () => null,
   getChat: () => undefined,
   setChatCwd: () => undefined,
@@ -67,6 +69,7 @@ const repo = (dir: string): string => {
 const ask = (answer?: ChangesAnswer): ReturnType<typeof deleteChatFromPhone> =>
   deleteChatFromPhone('c1', answer, {
     chat: () => ({ cwd: copy, title: 'Darken the footer' }),
+    shared: () => false,
     // Like the real one: true once the agent has exited.
     stop: async () => (await onStop()) !== false,
     // What deleteChatFully does with the copy.

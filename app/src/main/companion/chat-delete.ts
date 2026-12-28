@@ -13,7 +13,8 @@ import type { ChatDeleteResult } from '../../shared/companion-protocol'
  *
  * Without Throw away, the copy goes only when its agent has exited, nothing is in it that is not in the
  * project, judged again right before, and its ignored files are saved the way the Conductor's clean-up
- * saves them. Messages for the chat wait meanwhile (chat-stop.ts) and go on if it stays.
+ * saves them. A copy another chat works in stays whatever is answered, so there is nothing to ask, to save
+ * or to add to the project: only the conversation goes. Messages for the chat wait meanwhile (chat-stop.ts) and go on if it stays.
  */
 
 /** What the person answered. 'ask': nothing yet, and this phone can put the question. */
@@ -21,6 +22,8 @@ export type ChangesAnswer = 'ask' | 'keep' | 'throw'
 
 export interface ChatDeleteDeps {
   chat: (chatId: string) => { cwd?: string | null; title?: string | null } | null | undefined
+  /** Another chat works in this copy too, or the Mac cannot tell: the copy stays (folder-use.ts). */
+  shared: (chatId: string, cwd: string) => boolean
   /** Stop its agent. Resolves once it has exited; false when it would not in time. */
   stop: (chatId: string, why: string) => Promise<boolean>
   /** Delete the conversation and its copy (rpc.ts deleteChatFully). */
@@ -64,10 +67,11 @@ async function decide(
   answer: ChangesAnswer | undefined,
   deps: ChatDeleteDeps
 ): Promise<Answer> {
-  // Read each time: an agent in the project folder gets its copy when it first writes.
+  // The copy that goes with the chat, read each time: an agent in the project folder gets its copy when it
+  // first writes, and another chat may come to work in it.
   const copy = (): string | null => {
     const cwd = deps.chat(chatId)?.cwd
-    return cwd && inWorktree(cwd) ? cwd : null
+    return cwd && inWorktree(cwd) && !deps.shared(chatId, cwd) ? cwd : null
   }
   const look = async (): Promise<UnkeptWork> => {
     const cwd = copy()
@@ -111,7 +115,9 @@ async function decide(
 
   // Keep. Never merge from a copy git cannot vouch for: git would answer for the project around it.
   const cwd = copy()
-  if (why || !cwd) return stays(`${UNSAVED_IGNORED} Nothing was deleted.`)
+  // Another chat came to work in it since: it stays, so there is nothing to keep.
+  if (!cwd) return (await deps.stop(chatId, WHY)) ? done() : stays(STILL_RUNNING)
+  if (why) return stays(`${UNSAVED_IGNORED} Nothing was deleted.`)
   if (work.state === 'unknown')
     return stays(
       work.baseGone ? `${baseGoneWords(work.baseGone)} Nothing was deleted.` : UNREADABLE
