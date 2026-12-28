@@ -18,7 +18,7 @@ for a release stays a question in the chat. Agents read the same page with `app_
 - Links open only through `buildLink` (https, github.com or appstoreconnect.apple.com); iOS `BuildWords.link` is its copy.
 - `app_open_view` with `builds` says "no builds" for a project that ships nothing and opens nothing.
 - Nothing here fetches. GitHub is asked for main's tip and the commits this checkout lacks.
-- TestFlight: `testflight-builds.ts`. Xcode Cloud's result means "built", never "live with testers", and has no number.
+- TestFlight: `main/testflight-builds.ts`. Xcode Cloud's result means "built", never "live with testers", and has no number.
 - Time left: the middle of the last five runs that really released (a run that found nothing to release is short and
   does not count); nothing is said before there are three.
 - A repository deployed by hand (the relay) leaves no trace on GitHub, so it has no row.
