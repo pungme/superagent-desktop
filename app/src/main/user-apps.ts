@@ -198,7 +198,7 @@ export async function deleteUserApp(id: string): Promise<{ ok: true } | { ok: fa
   if (!a) return { ok: false, why: 'That app is gone.' }
   const { findSessionByChat, stopAgent } = await import('./agent')
   const s = findSessionByChat(a.chatId)
-  if (s) stopAgent(s.id, 'its app was deleted')
+  if (s) stopAgent(s.id, 'its app was deleted', { final: true })
   // Its last changes are written before the folder moves.
   flushAllAppData()
   forgetApp(id)

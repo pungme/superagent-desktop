@@ -120,3 +120,13 @@ Files besides those above: `main/user-apps.ts`, `AppPane.tsx`.
   with the verification artifacts, not applied to #703's branch.
 - The app chat’s unfolded agent menu drops its fixed minimum width so it fits narrow panes;
   the received-app integration test asserts its right edge stays inside the window at 800 px.
+
+### For the Apps page (#703): reuse from here
+
+- `changeApp(id)` (lib/user-apps.ts): opens the app, shows its own chat and puts the cursor in the box. It works for hidden,
+  archived and deleted chats. ChatDesk.tsx consumes `useUserApps.changing`.
+- `AppBar` / `AppActions` (AppPane.tsx): Change and Hide the chat. `appMenu` (lib/user-apps.ts) has Change too.
+- `NewAppSheet` holds the agent picker (its readiness check runs again at "Make it"); open it with `askNewApp()`.
+- `userApps.make(brief, provider?)`, `makeUserApp` and `createUserApp({ provider })`: the pick is this app's only.
+- `setChatProvider(ws, chat, provider, rememberDefault = false)` (state.ts): switch one chat, keep the default.
+- A phone's queue across a switch needs nothing from the page: main/phone-queue.ts.

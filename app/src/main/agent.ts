@@ -10,6 +10,7 @@ import { TurnPhase, type PhaseInfo } from '../shared/turn-phase'
 import { pressureNow } from './health'
 import { PASSED_ON, namesFiles, quickNote, quickPassedOn, withQuickNote, type Quick } from '../shared/quick-reply'
 import { isNudge } from '../shared/system-notice'
+import * as phoneQueue from './phone-queue'
 import { ACT_STEP_MAX_MS, MAIN_MOVE_MS, cutStepNote, isActingStep, type CutCall, type CutWhy, type EndStep } from '../shared/queued-interrupt'
 import { actingCall, forgetCallIds } from './acting-calls'
 import { OpenCalls } from './open-calls'
@@ -1169,7 +1170,8 @@ export function setResendWithoutWindow(fn: Resend): void {
 
 /** Send what a limit cut off, in a chat no window drives: silent so no second user bubble is logged. */
 function resendCarryOn(chatId: string, carry: CarryOn | null): void {
-  if (!carry || !resendWithoutWindow) return
+  // Nothing to send again: a phone's queued message is what comes next.
+  if (!carry || !resendWithoutWindow) return phoneQueue.unpark(chatId)
   void resendWithoutWindow(
     chatId,
     carry.text,
@@ -1250,7 +1252,7 @@ function scheduleResume(chatId: string, at: number, carry: CarryOn | null): bool
   const timer = setTimeout(() => {
     const r = resumes.get(chatId)
     resumes.delete(chatId)
-    if (!r?.carry) return
+    if (!r?.carry) return phoneQueue.unpark(chatId)
     agentLog('limit-resume', chatId.slice(0, 8), `chat=${chatId} quiet=${r.carry.quiet}`)
     const s = sessionOfChat(chatId)
     if (s?.owner && !s.owner.isDestroyed()) {
@@ -1320,12 +1322,15 @@ function carryOnAfterLimit(
 ): void {
   const s = sessions.get(id)
   if (!s) return
+  // What this agent was given is sent again from here, before anything a phone has queued.
+  phoneQueue.carriedOn(chatId)
   // The same conversation goes on (another account of this agent, or the same one after
   // its reset): a short carry-on. Another agent, or a message that never reached the
   // agent, gets the message itself.
   const fresh = undelivered || !!notice?.switchedToAgent || !canResume(chatId)
   const carry = limitCarryOn(s.lastSend, !fresh)
   if (notice && !notice.switchedTo && !notice.switchedToAgent && notice.resumeAt) {
+    phoneQueue.park(chatId)
     const first = scheduleResume(chatId, notice.resumeAt, carry)
     if (first && !(s.owner && !s.owner.isDestroyed())) {
       const said = allOutText(notice.resumeAt, undefined, undefined, notice.blocked)
@@ -1334,7 +1339,7 @@ function carryOnAfterLimit(
     }
     return
   }
-  if (s.owner && !s.owner.isDestroyed()) return
+  if (s.owner && !s.owner.isDestroyed()) return phoneQueue.windowRestarts(chatId)
   let said: string
   if (notice === null)
     said = modelMove
@@ -1362,13 +1367,15 @@ function carryOnAfterLimit(
     said = notice.switchedToAccount
       ? `${notice.account.name} is out of allowance; continuing on ${PROVIDER_LABEL[notice.switchedToAgent]} · ${notice.switchedToAccount.name}, which has the conversation so far.`
       : `${PROVIDER_LABEL[notice.provider]} is out of allowance; continuing on ${PROVIDER_LABEL[notice.switchedToAgent]}, which has the conversation so far.`
-  } else return
+  } else return phoneQueue.park(chatId)
   agentLog('carry-on', id, `chat=${chatId} ${said} resend=${carry ? (carry.quiet ? 'carry-on' : 'message') : 'none'}`)
   agentBus.emit('carry-on', { chatId, text: `↻ ${said}` })
   // After the failed result has gone by, as the window waits before it switches.
+  const release = phoneQueue.hold(chatId)
   setTimeout(() => {
     stopAgent(id, 'out of allowance: carrying on')
     resendCarryOn(chatId, carry)
+    release()
   }, 300)
 }
 
@@ -1422,6 +1429,8 @@ export function applyAccountMove(
     resendCarryOn(chatId, carry)
     return 'restarted'
   }
+  // The wait for the reset is over, and nothing is sent again: what a phone queued goes on this account.
+  if (pending) phoneQueue.unpark(chatId)
   return s ? 'restarted' : 'next-turn'
 }
 
@@ -1514,6 +1523,7 @@ onAuthRestored((accountId) => {
           text: w.carry.text,
           quiet: w.carry.quiet
         })
+      else phoneQueue.unpark(w.chatId)
       continue
     }
     if (s) stopAgent(s.id, 'signed in again: carrying on')
@@ -1544,14 +1554,20 @@ function startAuthRecovery(
   const tell = (n: Omit<import('../shared/auth-expired').AuthNotice, 'chatId' | 'account' | 'byWindow'>): void =>
     broadcastToWindows('accounts:auth', { chatId, account: { id: accountId, who }, byWindow, ...n })
   tell({ phase: 'checking' })
+  phoneQueue.carriedOn(chatId)
+  const release = phoneQueue.hold(chatId)
   /** Restart on the chat's account now and send again (main's side; the window does its own). */
   const sendOn = (said: string): void => {
-    if (byWindow) return
+    if (byWindow) {
+      phoneQueue.windowRestarts(chatId)
+      return release()
+    }
     noteCarryOn(chatId, `↻ ${said}`)
     setTimeout(() => {
       const now = sessions.get(id)
       if (now) stopAgent(id, 'sign-in refused: carrying on')
       resendCarryOn(chatId, carry)
+      release()
     }, 300)
   }
   void (async () => {
@@ -1580,6 +1596,8 @@ function startAuthRecovery(
       return
     }
     agentLog('auth-wait', id, `chat=${chatId} account=${accountId}`)
+    phoneQueue.park(chatId)
+    release()
     setAuthWait({
       chatId,
       accountId,
@@ -1592,7 +1610,7 @@ function startAuthRecovery(
     tell({ phase: 'waiting', note: signInExpiredText(who) })
     // The chat's line for those who see it without the card (the phone's chat, the saved log).
     noteCarryOn(chatId, `🔑 ${signInExpiredText(who)}`)
-  })().catch(() => undefined)
+  })().catch(release)
 }
 
 /** The restart a mid-run move waited for: never while another turn has started. */
@@ -2467,6 +2485,11 @@ function unpinIfOver(session: AgentSession): void {
   agentLog('model-unpin', session.id, `chat=${session.chatId ?? '-'} back to ${pin.original}`)
 }
 
+/** Kept back to go in with the next message: the agent does not have it yet. */
+export function isFolding(id: string): boolean {
+  return heldSends.has(id)
+}
+
 /** Forget what is held without sending — the session is going away. */
 function dropHeld(id: string): void {
   const h = heldSends.get(id)
@@ -2635,7 +2658,8 @@ const stoppedOnPurpose = new Set<string>()
 /** Stops the owning window takes as "asleep" (reason `stopped`): no notice, no restart, no carry-on. */
 const quietStops = new Set<string>()
 
-export function stopAgent(id: string, why = 'unspecified', opts: { quiet?: boolean } = {}): void {
+/** `final`: the chat is going away with its agent, so what a phone queued starts no other one. */
+export function stopAgent(id: string, why = 'unspecified', opts: { quiet?: boolean; final?: boolean } = {}): void {
   const session = sessions.get(id)
   dropHeld(id)
   if (session) {
@@ -2647,7 +2671,10 @@ export function stopAgent(id: string, why = 'unspecified', opts: { quiet?: boole
     forgetStuckSamples(id)
     noteStopping(session.chatId, session.backend.pid)
     session.backend.kill()
-    // Publish cancellation now: an idle replacement may exist before the process exits.
+    if (session.chatId && opts.final) phoneQueue.park(session.chatId)
+    else if (session.chatId && session.owner && !session.owner.isDestroyed()) phoneQueue.windowRestarts(session.chatId)
+    // Publish cancellation now: an idle replacement may exist before the process exits. A phone's queue
+    // does not go out on it here, inside the caller, but once the switch is complete (phone-queue.ts).
     agentBus.emit('turn-cancelled', { id, chatId: session.chatId, workspaceId: session.workspaceId })
   }
 }
@@ -2674,6 +2701,7 @@ export function releaseAgent(id: string, why = 'unspecified'): void {
 export function killAllAgents(): void {
   forNextRun.clear()
   for (const id of [...sessions.keys()]) stopAgent(id, 'the app is quitting')
+  phoneQueue.stopPhoneQueue()
 }
 
 /**

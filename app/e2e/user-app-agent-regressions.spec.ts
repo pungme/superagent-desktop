@@ -180,7 +180,8 @@ test('regression: app choice reaches the builder; Change focuses; switching keep
       return {workspaceId:home.workspaceId,chatId}
     })
     await app.evaluate(({BrowserWindow},target)=>BrowserWindow.getAllWindows()[0].webContents.send('dot:open-chat',target),normal)
-    const normalComposer = page.locator('textarea.easy-input:visible').first()
+    // By its chat: the first box on screen can still be the app's while the desk changes.
+    const normalComposer = page.locator(`[data-chat-view="${normal.chatId}"] textarea.easy-input:visible`).first()
     await expect(normalComposer).toBeVisible()
     await normalComposer.fill('normal-running-switch')
     await normalComposer.press('Enter')

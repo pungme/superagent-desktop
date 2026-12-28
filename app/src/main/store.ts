@@ -1911,13 +1911,11 @@ export function countQueuedSends(chatId: string): number {
   ).n
 }
 
-/** Claim every message waiting on this chat, oldest first, to send now. */
-export function takeQueuedSends(chatId: string): { id: string; text: string }[] {
-  const rows = db
-    .prepare('SELECT id, text FROM queued_sends WHERE chatId = ? ORDER BY createdAt ASC')
+/** Every message waiting on this chat, oldest first. Each is deleted once an agent has it (phone-queue.ts). */
+export function listQueuedSends(chatId: string): { id: string; text: string }[] {
+  return db
+    .prepare('SELECT id, text FROM queued_sends WHERE chatId = ? ORDER BY createdAt ASC, rowid ASC')
     .all(chatId) as { id: string; text: string }[]
-  if (rows.length) db.prepare('DELETE FROM queued_sends WHERE chatId = ?').run(chatId)
-  return rows
 }
 
 export function kvSet(key: string, value: string): void {

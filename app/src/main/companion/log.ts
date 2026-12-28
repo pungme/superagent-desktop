@@ -281,6 +281,7 @@ export function _resetLogForTests(): void {
   projectors.clear()
   generating.clear()
   generatingSession.clear()
+  cancelledSessions.clear()
 }
 
 /**
@@ -291,6 +292,8 @@ export function _resetLogForTests(): void {
  */
 const generating = new Map<string, string | undefined>() // chatId → workspaceId
 const generatingSession = new Map<string, string>() // chatId → session that owns the turn
+/** Stopped sessions whose process may still say something on its way out: it starts no turn. */
+const cancelledSessions = new Set<string>()
 /** Another live session runs this chat now: `id` is an old process on its way out. */
 function replacedBy(chatId: string, id: string): boolean {
   return listSessions().some((s) => s.chatId === chatId && s.id !== id)
@@ -357,7 +360,7 @@ export function startCompanionLog(): void {
       if (!chatId) return
       if (event.type === 'result' && !event.parent_tool_use_id && !replacedBy(chatId, id))
         setGenerating(chatId, workspaceId, false)
-      else if (startsTurnByItself(event) && !replacedBy(chatId, id))
+      else if (startsTurnByItself(event) && !cancelledSessions.has(id) && !replacedBy(chatId, id))
         setGenerating(chatId, workspaceId, true, id)
       let p = projectors.get(id)
       if (!p) {
@@ -515,7 +518,9 @@ export function startCompanionLog(): void {
   })
 
   agentBus.on('turn-cancelled', ({ id, chatId, workspaceId }: { id: string; chatId?: string; workspaceId?: string }) => {
-    if (chatId && generatingSession.get(chatId) === id) setGenerating(chatId, workspaceId, false)
+    if (!chatId) return
+    cancelledSessions.add(id)
+    if (generatingSession.get(chatId) === id) setGenerating(chatId, workspaceId, false)
   })
 
   agentBus.on(
@@ -532,6 +537,7 @@ export function startCompanionLog(): void {
       deliberate?: boolean
     }) => {
       projectors.delete(id)
+      cancelledSessions.delete(id)
       // A process that was replaced (an account switch starts the new one before the old
       // one has exited) says nothing about the chat's turn: the new run is still working.
       // Clearing it here made #181-#183 read "Not finished" with the limit question on
