@@ -2,7 +2,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  margin: 6px 12px 8px;
+  margin: 6px 12px 8px var(--cr-x, 12px);
   padding: 6px;
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -72,7 +72,7 @@
    it is the one thing the person asked to see on every agent that holds one, so it shows, a little smaller. */
 .cd-list .cd-tree.cards:not(.compact) .cr.slim > .cr-sim {
   display: flex !important;
-  margin: 2px 12px 8px;
+  margin: 2px 12px 8px var(--cr-x, 12px);
 }
 .cr.slim > .cr-sim.is-portrait .cr-sim-screen {
   width: auto;
