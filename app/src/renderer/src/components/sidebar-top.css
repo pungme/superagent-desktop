@@ -1,0 +1,95 @@
+/* Page destinations above the collections; scoped to the sidebar top. */
+.sidebar-top-nav {
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0 0 10px;
+}
+.sidebar .sidebar-top-nav .sidebar-dash-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: center;
+  justify-content: flex-start;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  margin: 0;
+  padding: 8px;
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 550;
+  border: 1px solid color-mix(in srgb, var(--text-primary) 6%, transparent);
+  border-radius: 8px;
+}
+.sidebar-top-nav .sidebar-dash-icon {
+  color: var(--text-secondary);
+}
+.sidebar .sidebar-top-nav .sidebar-dash-row:hover {
+  background: var(--hover);
+}
+.sidebar .sidebar-top-nav .sidebar-dash-row.on {
+  background: var(--active);
+  border-color: var(--border-strong);
+}
+.sidebar-top-nav .sidebar-dash-badge {
+  margin: 0;
+  font-size: 10px;
+}
+.sidebar-top-nav .sidebar-dash-row:focus-visible,
+.sidebar-top-section > .sidebar-group-head button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.sidebar .sidebar-top-section > .sidebar-group-head {
+  min-height: 32px;
+  padding-top: 3px;
+  padding-bottom: 3px;
+  gap: 4px;
+}
+.sidebar .sidebar-top-section {
+  margin-bottom: 4px;
+  border-radius: 0;
+}
+.sidebar .sidebar-top-section + .sidebar-top-section {
+  border-top: 1px solid var(--border);
+  padding-top: 4px;
+}
+.sidebar-top-section > .sidebar-group-head .sidebar-group-title {
+  font-size: 10px;
+  letter-spacing: 0.65px;
+  cursor: default;
+}
+.sidebar-top-section > .sidebar-group-head .sidebar-chats-caret {
+  opacity: 0.7;
+}
+.sidebar-top-section > .sidebar-group-head .sidebar-chats-toggle {
+  min-height: 26px;
+}
+.sidebar-top-section > .sidebar-group-head .sidebar-head-actions {
+  flex-shrink: 0;
+}
+.sidebar .sidebar-apps-create {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  width: auto;
+  min-height: 26px;
+  padding: 3px 5px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.sidebar .sidebar-apps-create:hover {
+  color: var(--text-primary);
+}
+
+/* At the minimum width both destinations still keep their icon beside the label. */
+@container (max-width: 210px) {
+  .sidebar .sidebar-top-nav .sidebar-dash-row {
+    padding-inline: 6px;
+    gap: 4px;
+  }
+}
