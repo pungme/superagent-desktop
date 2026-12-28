@@ -107,7 +107,7 @@ export const QUICK_SWITCH_TEXT =
   'Use what you already found and the results you already have, and finish from reading: ' +
   `${METHOD} ` +
   'Then report. Say in the first line: "Quick review: code read, tests not finished." Name what you did run and its result, give each finding with its file and line, and say which ones need a run to be sure. ' +
-  'End with VERDICT: pass with notes, or VERDICT: fail. Never a plain pass: what was not run is not passed.'
+  'End with VERDICT: pass with notes, or VERDICT: fail, then SUMMARY:, a line `NOT VERIFIED:` with what was not run, and FINDINGS:. Never a plain pass: what was not run is not passed.'
 
 /** Added to the receipt of a review agent's start, so the person hears once that there is a faster way. */
 export const FULL_REVIEW_HINT =

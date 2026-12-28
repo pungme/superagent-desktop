@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { h, tools, git, commit, db, said, finished, closed, sweepTwice } from '../test/close-paths-project'
-import { reviewChip } from '../shared/conductor-review'
+import { reviewChip, reviewNote, reviewerBrief } from '../shared/conductor-review'
 import { stateLabel, type ConductorSession } from '../shared/conductor'
 import { isNews, type FollowBatch, type FollowCard, type ReviewTold } from '../shared/review-followup'
 
@@ -372,7 +372,7 @@ describe('a failed review is followed up', { timeout: 90_000 }, () => {
       later(30)
       db().prepare("INSERT INTO chat_events (chatId, kind, ts, data) VALUES (?, 'tool_use', ?, '{}')").run(running, Date.now() - HOUR)
       expect(await again(other2, 900)).toMatch(/still under way/)
-      await tools.handleReviewTurn(running, 'VERDICT: pass\nSUMMARY: fine.\nFINDINGS: none', async () => ({ ok: true }))
+      await tools.handleReviewTurn(running, 'VERDICT: pass\nSUMMARY: fine.\nNOT VERIFIED: none\nFINDINGS: none', async () => ({ ok: true }))
       expect(stateOf(author)).toBe('verified')
       expect(await again(other2, 900)).toMatch(/^Review 3 of .* started/)
     })
@@ -426,6 +426,273 @@ describe('a failed review is followed up', { timeout: 90_000 }, () => {
       expect(await spawn(`Check the findings of #${reviewNo} and #900`, 'Check findings')).toMatch(/^Started/)
       expect(await spawn('Check the findings of #900 in depth', 'Look at the older review')).toMatch(/^No new session started: .* already checks these reviews/)
       expect(await spawn('Look at the colours of the login page', 'Login colours')).toMatch(/^Started/)
+    })
+  })
+
+  describe('a failed review that names no finding (#517, "i have to say this all the time can we not")', () => {
+    const LIVE = 'saving on the live server, no test account'
+    const NONE = `VERDICT: fail\nSUMMARY: No defect shown.\nNOT VERIFIED: ${LIVE}\nFINDINGS: none`
+    const asked = 'If it shows my photo before i should be able to use that'
+    let load = ''
+    beforeEach(() => {
+      load = join(h.proj, '..', `load-${Math.random()}`)
+      writeFileSync(load, '1 8')
+      vi.stubEnv('COVE_E2E_LOAD', load)
+      db().prepare('DELETE FROM chat_events').run()
+      const brief = reviewerBrief({ asked, claims: 'all works', criteria: 'It is saved after a restart', target: 'branch', ui: true, title: 'the work' })
+      const put1 = db().prepare('INSERT INTO chat_events (chatId, kind, ts, data) VALUES (?, ?, ?, ?)')
+      put1.run(review, 'user', Date.now() - 6 * HOUR, JSON.stringify({ text: brief }))
+      put1.run(review, 'assistant', Date.now() - 5 * HOUR, JSON.stringify({ text: NONE }))
+      h.kv.set(`conductor.reviewedRev:${review}`, reviewed)
+      put({ summary: NONE.split('\n').slice(1).join('\n'), signature: '1|a.txt', at: Date.now() - 6 * HOUR })
+    })
+    afterEach(() => void vi.unstubAllEnvs())
+    const answer = (text = 'The review is right that nobody tried it live. I did now: saved, restarted, still there.'): void => said(author, text, Date.now() - HOUR)
+    const told: string[] = []
+    /** The app's own follower on the real cards; every look is one a while later. */
+    const look = async (): Promise<void> => {
+      const f = createReviewFollower({
+        now: () => Date.now() + clock,
+        projects: () => [{ workspaceId: 'w1', mainChatId: 'main' }],
+        cards: () => cards(),
+        told: (id) => JSON.parse(h.kv.get(`conductor.reviewTold:${id}`) ?? 'null') as ReviewTold | null,
+        setTold: (id, t) => void h.kv.set(`conductor.reviewTold:${id}`, JSON.stringify(t)),
+        busy: () => false,
+        failed: () => false,
+        loaded: () => false,
+        send: async (_id, text) => (told.push(text), { ok: true }),
+        changed: () => undefined,
+        reviewAgain: tools.reviewAgain
+      })
+      await f.sweep()
+    }
+    const rv = (): { state: string; rounds: number; reviewerChatId: string; bound?: string } =>
+      JSON.parse((db().prepare('SELECT conductorReview AS r FROM chats WHERE id = ?').get(author) as { r: string }).r)
+    const verdictOf = async (text: string): Promise<string[]> => {
+      const id = rv().reviewerChatId
+      const out: string[] = []
+      db().prepare("INSERT INTO chat_events (chatId, kind, ts, data) VALUES (?, 'assistant', ?, ?)").run(id, Date.now(), JSON.stringify({ text }))
+      await tools.handleReviewTurn(id, text, async (_c, t) => (out.push(t), { ok: true }))
+      return out
+    }
+    beforeEach(() => void (told.length = 0))
+
+    it('says what it could not check, and waits for its author', async () => {
+      expect([chip(), reviewNote(card().review)]).toEqual(['not fully checked', `The review could not check: ${LIVE}`])
+      await look()
+      expect(rv().reviewerChatId).toBe(review)
+    })
+
+    it('once the author answered, one new review starts by itself, with what was asked and what is missing', async () => {
+      answer()
+      await look()
+      expect(told).toEqual([])
+      expect(chip()).toBe('reviewing')
+      expect(rv()).toMatchObject({ rounds: 3, bound: reviewed })
+      const brief = h.sent.find((x) => x.chatId === rv().reviewerChatId)!.text
+      for (const has of [asked, 'It is saved after a restart', `It could not check: ${LIVE}`, 'saved, restarted, still there', 'NOT VERIFIED:', 'in BOTH light and dark mode'])
+        expect(brief).toContain(has)
+      const first = rv().reviewerChatId
+      await look()
+      await look()
+      expect(rv().reviewerChatId).toBe(first)
+      expect(told).toEqual([])
+    })
+
+    it('its pass settles the card for that version only', async () => {
+      answer()
+      await look()
+      await verdictOf('VERDICT: pass\nSUMMARY: Saved live, twice.\nNOT VERIFIED: none\nFINDINGS: none')
+      expect(chip()).toBe('verified')
+      writeFileSync(join(wt('author'), 'later.txt'), 'nobody saw this\n')
+      await mainIs('new work since review')
+      expect(reviewNote(card().review)).toBe('Since its review: its folder has unsaved changes in later.txt')
+      commit(wt('author'), 'one more thing')
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 61_000 })
+      await vi.waitFor(() => expect((card(), reviewNote(card().review))).toMatch(/nobody looked at [0-9a-f]{8} "one more thing"/), { timeout: 20_000, interval: 50 })
+      await sweepTwice(Date.now() + 48 * HOUR)
+      expect(closed(author)).toBe(false)
+      git(wt('author'), 'reset', '-q', '--hard', 'HEAD~1')
+      await mainIs('verified')
+    })
+
+    it('work the author committed while it was reviewed is not covered by the pass', async () => {
+      answer()
+      await look()
+      fix()
+      const out = await verdictOf('VERDICT: pass\nSUMMARY: Fine.\nNOT VERIFIED: none\nFINDINGS: none')
+      expect(chip()).toBe('new work since review')
+      expect(out[0]).toMatch(/NOT settled: nobody looked at/)
+    })
+
+    it('a pass that still could not check it is no pass: the card stays, and says it', async () => {
+      answer()
+      await look()
+      const out = await verdictOf(`VERDICT: pass with notes\nSUMMARY: Looks right.\nNOT VERIFIED: ${LIVE}\nFINDINGS: none`)
+      expect([chip(), reviewNote(card().review)]).toEqual(['not fully checked', `The review could not check: ${LIVE}`])
+      expect(out[0]).toContain(`NOT settled: it could not check: ${LIVE}`)
+      land()
+      await sweepTwice(Date.now() + 48 * HOUR)
+      expect(closed(author)).toBe(false)
+      // One new review, not one after another.
+      const id = rv().reviewerChatId
+      said(author, 'The review is right, I tried it again.', Date.now() + 1_000)
+      await look()
+      expect(rv().reviewerChatId).toBe(id)
+    })
+
+    it('one that ends without a verdict changes nothing: the card says again what is open', async () => {
+      answer()
+      await look()
+      await verdictOf('I looked around.')
+      expect(chip()).toBe('reviewing')
+      const out = await verdictOf('I looked around again.')
+      expect(out[0]).toContain('NOT verified')
+      expect([chip(), reviewNote(card().review), rv().reviewerChatId]).toEqual(['not fully checked', `The review could not check: ${LIVE}`, review])
+    })
+
+    it('one that finds something is a fail like any other: its findings are named and checked one by one', async () => {
+      answer()
+      await look()
+      await verdictOf(REPORT)
+      expect(chip()).toBe('needs fixes')
+      reviewNo = no(rv().reviewerChatId)
+      expect(await check({})).toMatch(/found 2 problems/)
+    })
+
+    it('starts although the Conductor was told about the card before (#517 after beta.3)', async () => {
+      answer()
+      land()
+      const [c] = await cards()
+      h.kv.set(`conductor.reviewTold:${author}`, JSON.stringify({ reviewer: review, at: Date.now(), checks: 0, landed: true, head: c.head, answer: c.answer }))
+      await look()
+      expect([rv().rounds, told]).toEqual([3, []])
+    })
+
+    it('one by itself per card, also for a card at round 1; after that only by hand, past the cap too', async () => {
+      put({ rounds: 1 })
+      answer()
+      await look()
+      await verdictOf(NONE)
+      const second = rv().reviewerChatId
+      for (const n of [1, 2, 3]) {
+        said(author, `The review is right, tried again ${n}.`, Date.now() + n * 1000)
+        clock += HOUR
+        await look()
+      }
+      expect([rv().reviewerChatId, told]).toEqual([second, []])
+      const hand = async (): Promise<string> =>
+        (await main.get('conductor_review')!({ ticket: no(author), rereview_of: no(rv().reviewerChatId), asked: 'x', criteria: 'y' })).content[0].text
+      for (const round of [3, 4]) {
+        expect(await hand()).toMatch(new RegExp(`^Review ${round} of .* started`))
+        await verdictOf(NONE)
+      }
+      expect(chip()).toBe('not fully checked')
+    })
+
+    it('silent reviewers are replaced once; then the card says so', async () => {
+      answer()
+      const seen = new Set<string>()
+      const t0 = Date.now()
+      for (let n = 0; n < 6; n++) {
+        vi.useFakeTimers({ toFake: ['Date'], now: t0 + n * 49 * HOUR })
+        await look()
+        if (rv().reviewerChatId !== review) seen.add(rv().reviewerChatId)
+      }
+      expect(seen.size).toBe(2)
+      expect(reviewNote(card().review)).toBe(`Two new reviews ended without a word, so none starts by itself. The review could not check: ${LIVE}`)
+      expect(told).toEqual([])
+    })
+
+    it('findings without a level are findings: nothing starts by itself', async () => {
+      const t = `VERDICT: fail\nSUMMARY: It loses data.\nNOT VERIFIED: ${LIVE}\nFINDINGS:\n1. a.txt:2 the data is lost at once`
+      db().prepare("UPDATE chat_events SET data = ? WHERE chatId = ? AND kind = 'assistant'").run(JSON.stringify({ text: t }), review)
+      put({ summary: t })
+      expect(chip()).toBe('needs fixes')
+      answer()
+      await look()
+      expect(rv().reviewerChatId).toBe(review)
+    })
+
+    it('keeps to the limits: one at a time, six a day', async () => {
+      answer()
+      h.kv.set('conductor.extraReviews:w1', JSON.stringify(Array.from({ length: 6 }, (_, n) => ({ chatId: `x${n}`, at: Date.now() }))))
+      await look()
+      expect([rv().reviewerChatId, told]).toEqual([review, []])
+    })
+
+    it('when nobody knows any more what was asked, the Conductor is asked to start it', async () => {
+      db().prepare("DELETE FROM chat_events WHERE kind = 'user'").run()
+      h.kv.set(`conductor.reviewReport:${review}`, JSON.stringify({ ts: Date.now() - 5 * HOUR, text: NONE }))
+      answer()
+      await look()
+      expect(rv().reviewerChatId).toBe(review)
+      expect(told[0]).toContain(`rereview_of set to the review's number`)
+    })
+
+    it.each([['died without a word', true], ['was closed by the person', false]])('one that %s: starts once more %s', async (_how, more) => {
+      answer()
+      await look()
+      const first = rv().reviewerChatId
+      if (!more) db().prepare('UPDATE chats SET conductorClosedAt = 1 WHERE id = ?').run(first)
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 49 * HOUR })
+      await look()
+      expect(rv().reviewerChatId === first).toBe(false)
+      expect(rv().reviewerChatId === review).toBe(!more)
+    })
+  })
+
+  describe('what a pass settles (#708, round 4)', () => {
+    const LIVE = 'saving on the live server'
+    const later = (bound: boolean): void => put({ state: 'reviewing', rounds: 1, ...(bound ? { bound: reviewed } : {}) })
+    const reply = async (text: string): Promise<string[]> => {
+      const out: string[] = []
+      await tools.handleReviewTurn(review, text, async (_c, t) => (out.push(t), { ok: true }))
+      return out
+    }
+    const pass = (line: string, above = ''): string => `${above}VERDICT: pass\nSUMMARY: Fine.\n${line}FINDINGS: none`
+
+    it.each([true, false])('a clean pass does, for an extra review (%s) as for any other; one that left something out does not', async (bound) => {
+      later(bound)
+      await reply(pass('NOT VERIFIED: none\n'))
+      expect(chip()).toBe('verified')
+      later(bound)
+      const [t] = await reply(pass(`NOT VERIFIED: ${LIVE}\n`))
+      expect([chip(), reviewNote(card().review)]).toEqual(['not fully checked', `The review could not check: ${LIVE}`])
+      expect(t).toContain(`rereview_of: ${reviewNo}`)
+      expect(await check({})).toMatch(/nobody's word settles it/)
+      later(bound)
+      await reply(pass('', `- **Unverified:** ${LIVE}\n\n`))
+      expect(chip()).toBe('not fully checked')
+    })
+
+    it('a missing or unreadable line is asked for once; still missing, the card says so', async () => {
+      for (const line of ['', `NOT VERIFIED: none, except ${LIVE}\n`]) {
+        later(false)
+        put({ asked: 0 })
+        expect((await reply(pass(line)))[0]).toContain('Write `NOT VERIFIED: none`')
+        expect(chip()).toBe('reviewing')
+        await reply(pass(line))
+        expect([chip(), reviewNote(card().review)]).toEqual(['not fully checked', 'The review passed it but did not say that everything was checked'])
+        later(false)
+        put({ asked: 1 })
+        await reply(pass('NOT VERIFIED: none\n'))
+        expect(chip()).toBe('verified')
+      }
+    })
+
+    it('one that lists a blocker is a fail: its finding is checked like any other, and its author stays', async () => {
+      later(false)
+      await reply('VERDICT: pass with notes\nSUMMARY: Fine.\nNOT VERIFIED: none\nFINDINGS:\n[blocker] a.txt:2 data is lost')
+      expect(chip()).toBe('needs fixes')
+      land()
+      await sweepTwice(Date.now() + 72 * HOUR)
+      expect(closed(author)).toBe(false)
+    })
+
+    it('a pass stored before this stays as it is', () => {
+      put({ state: 'verified', verdict: 'pass', summary: 'SUMMARY: Fine.\nFINDINGS: none' })
+      expect(chip()).toBe('verified')
     })
   })
 

@@ -45,6 +45,8 @@ describe('the Stop hook script, run by sh as Claude Code runs it', () => {
       p.stdout.on('data', (d) => (out += d))
       p.stderr.on('data', (d) => (err += d))
       p.on('close', (code) => resolve({ code, out, err }))
+      // A hook with nothing to ask may be gone before it reads: that is its answer, not an error.
+      p.stdin.on('error', () => undefined)
       p.stdin.end(input)
     })
 

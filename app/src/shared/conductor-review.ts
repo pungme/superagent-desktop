@@ -5,6 +5,7 @@
  * and watching are in main/conductor-tools.ts.
  */
 
+import { UNSAID } from './review-check'
 import type { ReviewPhase } from './review-followup'
 
 /** What the work looked like when it was looked at: a changed signature means new work. */
@@ -38,6 +39,16 @@ export interface ReviewInfo {
   resolved?: boolean
   /** With `resolved`: minor points of it that are still open. */
   minorOpen?: number
+  /** The commit a review past the cap looks at: its pass counts for that version of the work only. */
+  bound?: string
+  /** After such a pass: what the author has that this review did not see, in words. */
+  newer?: string
+  /** A failed review that names no finding. Set as it is sent, never stored. */
+  nothingListed?: boolean
+  /** What the review could not check, in its own words (a fail's is read from its report as it is sent; a pass's is stored). */
+  unverified?: string
+  /** Extra reviews of this work that ended without a word: after the second none starts by itself. */
+  silent?: number
   /** Still `needs-fixes`, and somebody is at it (shared/review-followup.ts). Set as it is sent; older phones keep "needs fixes". */
   phase?: ReviewPhase
   at: number
@@ -58,11 +69,25 @@ export const clearedReview = (r: ReviewInfo, minorOpen: number): ReviewInfo => (
 
 export function reviewChip(r: ReviewInfo | undefined | null): string | null {
   if (!r) return null
+  if (r.newer) return 'new work since review'
   if (r.resolved) return r.minorOpen ? `${r.minorOpen} minor open` : 'fixes checked'
   if (r.state === 'reviewing') return 'reviewing'
   if (r.state === 'verified') return r.verdict === 'pass-with-notes' ? 'verified · notes' : 'verified'
   if (r.state !== 'needs-fixes') return 'review unclear'
-  return r.phase === 'fixing' ? 'being fixed' : r.phase === 'checking' ? 'checking fixes' : 'needs fixes'
+  if (r.phase) return r.phase === 'fixing' ? 'being fixed' : 'checking fixes'
+  return r.nothingListed && r.unverified ? 'not fully checked' : 'needs fixes'
+}
+
+/** The line under it: why it is not green when no finding says so. Null when the chip says it all. */
+export function reviewNote(r: ReviewInfo | undefined | null): string | null {
+  if (!r || r.resolved || r.state === 'reviewing') return null
+  if (r.newer) return `Since its review: ${r.newer}`
+  if (r.state !== 'needs-fixes' || !r.nothingListed) return null
+  const gone = (r.silent ?? 0) >= 2 ? 'Two new reviews ended without a word, so none starts by itself. ' : ''
+  if (r.unverified === UNSAID) return `${gone}The review passed it but did not say that everything was checked`
+  if (r.unverified) return `${gone}The review could not check: ${r.unverified}`
+  const said = /SUMMARY:\s*(.+)/i.exec(r.summary ?? '')?.[1].trim()
+  return `${gone}The review failed it without naming a problem${said ? `: ${said.length > 200 ? `${said.slice(0, 197).trimEnd()}…` : said}` : ''}`
 }
 
 // ---- when to review ---------------------------------------------------------------------------
@@ -87,6 +112,10 @@ export interface ReviewDecisionInput {
   review?: ReviewInfo | null
   /** The failed review's findings cannot be checked off one by one: one review past the cap is the only way out. */
   oneMore?: boolean
+  /** Somebody asked for it by its number: the cap is for what starts by itself. */
+  byHand?: boolean
+  /** That review named no finding: there are no fixes to wait for, an answer is enough. */
+  nothingListed?: boolean
 }
 
 export type ReviewDecision =
@@ -96,8 +125,8 @@ export type ReviewDecision =
 export function reviewDecision(i: ReviewDecisionInput): ReviewDecision {
   const no = (why: string): ReviewDecision => ({ review: false, why })
   if (i.isReviewer) return no('a reviewer is never reviewed')
-  if (i.oneMore && i.review?.state === 'needs-fixes' && i.review.rounds <= MAX_REVIEWS) {
-    if (i.review.signature === workSignature(i.unmerged, i.files)) return no('waiting for the fixes')
+  if (i.oneMore && i.review && (i.byHand || i.review.rounds <= MAX_REVIEWS)) {
+    if (i.review.state === 'needs-fixes' && i.review.rounds <= MAX_REVIEWS && !i.nothingListed && i.review.signature === workSignature(i.unmerged, i.files)) return no('waiting for the fixes')
     return { review: true, ui: touchesUi(i.files), round: i.review.rounds + 1 }
   }
   if (!i.unmerged && !i.files.length) return no('nothing to review')
@@ -217,6 +246,7 @@ export function reviewerBrief(b: BriefInput): string {
     'END with exactly this, and nothing after it:\n' +
       'VERDICT: pass | pass with notes | fail\n' +
       'SUMMARY: two sentences.\n' +
+      'NOT VERIFIED: what the criteria ask for and you could not check, and why, on one line; exactly `none` when you checked all of it. It is shown on the card as you write it, and a pass without `NOT VERIFIED: none` settles nothing. A fail for this alone has no finding: write it here.\n' +
       `FINDINGS: one per line as \`[blocker|major|minor] path/file.ts:123 what is wrong — evidence (the line, command output, screenshot path) — suggested fix\`; at most ${NIT_CAP} [minor] lines. Write \`none\` when there are none.`
   ].join('\n\n')
 }
