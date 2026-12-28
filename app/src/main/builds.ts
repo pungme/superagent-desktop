@@ -410,7 +410,10 @@ export function projectsWithBuilds(): { ids: string[]; looking: boolean } {
       for (const p of unknown) if (!kept(p.id)) await lookAtBuilds(p.id)
     })().finally(() => (sweeping = false))
   }
-  return { ids: projects.filter((p) => buildsShown(kept(p.id))).map((p) => p.id), looking: sweeping }
+  return {
+    ids: projects.filter((p) => buildsShown(kept(p.id))).map((p) => p.id),
+    looking: sweeping
+  }
 }
 
 export function registerBuildsIpc(): void {
