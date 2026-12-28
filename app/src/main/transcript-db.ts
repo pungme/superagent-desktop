@@ -121,6 +121,6 @@ export class TranscriptDatabase {
   /** From a phone (transcript-marks.ts): what is pinned, pin or unpin, cut back to the last message. */
   pins(id: string): Pin[] { return this.ensure(id) ? this.marks.pins(id) : [] }
   pin(id: string, to: { seq?: number; id?: string; on: boolean }): string | null { return this.ensure(id) ? this.marks.pin(id, to, to.on) : null }
-  cut(id: string, seq: number): { id: string; removed: number } | null { return this.ensure(id) ? this.marks.cut(id, seq) : null }
+  cut(id: string, at: { seq: number; to: number }): { id: string; removed: number } | null { return this.ensure(id) ? this.marks.cut(id, at) : null }
   close(): void { this.db.close(); this.legacy.close() }
 }

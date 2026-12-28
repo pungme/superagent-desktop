@@ -11,6 +11,8 @@ const s = vi.hoisted(() => ({
   sends: [] as { text: string; localId?: string }[],
   sendOk: true,
   worker: {} as Record<string, unknown>,
+  /** Runs while the worker has the request, before it answers. */
+  meanwhile: null as (() => void) | null,
   files: [] as string[],
   until: { on: false, count: 0, startedAt: null, note: '' }
 }))
@@ -19,16 +21,22 @@ vi.mock('../store', () => ({
   chatCuts: () => s.cuts,
   chatCwd: () => '/p',
   chatEventsBefore: (_: string, before: number) =>
-    s.rows.filter((r) => r.seq < before).reverse()[Symbol.iterator](),
+    s.rows
+      .filter((r) => r.seq < before)
+      .reverse()
+      [Symbol.iterator](),
   getChat: (id: string) => (id === 'c' ? { id, workspaceId: 'w' } : undefined),
   getChatProvider: () => 'claude',
   getWorkspacePath: () => '/p',
+  lastChatEventSeq: () => s.rows.at(-1)?.seq ?? 0,
   tailChatTexts: () => s.rows.filter((r) => r.kind === 'user' || r.kind === 'assistant')
 }))
 vi.mock('../files', () => ({ listProjectFilesShared: async () => s.files }))
 vi.mock('../transcripts', () => ({
   transcriptRequest: async (...a: unknown[]) => {
     s.asked.push(a)
+    await Promise.resolve()
+    s.meanwhile?.()
     return s.worker[a[0] as string]
   }
 }))
@@ -52,6 +60,7 @@ vi.mock('../conductor-tools', () => ({
   setKeepGoingUntilDone: (_: string, on: boolean) => ((s.until.on = on), true),
   untilDoneOf: () => s.until
 }))
+import { chatHistoryBus } from '../chat-history-bus'
 import { historyRpc, PAGE_BYTES, PAGE_EVENTS } from './history-rpc'
 
 function add(data: Record<string, unknown> & { kind: string }): Row {
@@ -66,7 +75,16 @@ const page = async (before: number): Promise<WireHistoryPage> => {
   return r.result as WireHistoryPage
 }
 beforeEach(() => {
-  Object.assign(s, { rows: [], cuts: [], busy: false, asked: [], told: [], sends: [], sendOk: true })
+  Object.assign(s, {
+    rows: [],
+    cuts: [],
+    busy: false,
+    asked: [],
+    told: [],
+    sends: [],
+    sendOk: true,
+    meanwhile: null
+  })
   s.worker = { cut: { id: 'u2', removed: 2 }, pin: 'a1', pins: [] }
   s.until = { on: false, count: 0, startedAt: null, note: '' }
 })
@@ -92,7 +110,12 @@ describe('older messages, page by page', () => {
     expect(got).toEqual(Array.from({ length: 1234 }, (_, i) => i + 1))
   })
   it('keeps the place of a step no answer could carry', async () => {
-    add({ kind: 'diff', id: 'd', file: 'a', hunks: [{ added: ['x'.repeat(2_000_000)], removed: [] }] })
+    add({
+      kind: 'diff',
+      id: 'd',
+      file: 'a',
+      hunks: [{ added: ['x'.repeat(2_000_000)], removed: [] }]
+    })
     const p = await page(2)
     expect(p.events).toHaveLength(1)
     expect(p.events[0].data).toMatchObject({ kind: 'notice' })
@@ -105,7 +128,8 @@ describe('older messages, page by page', () => {
       source: 'superagent',
       text: '[Superagent] heartbeat: nothing happened for 10 min.'
     })
-    for (let i = 0; i < PAGE_EVENTS + 5; i++) add({ kind: 'tool', id: `t${i}`, name: 'Bash', detail: '' })
+    for (let i = 0; i < PAGE_EVENTS + 5; i++)
+      add({ kind: 'tool', id: `t${i}`, name: 'Bash', detail: '' })
     const p = await page(s.rows.length + 1)
     expect(p.atStart).toBe(false)
     expect(new Set(p.events.map((e) => (e.data as { kind: string }).kind))).toEqual(
@@ -144,8 +168,28 @@ describe('Edit & resend', () => {
     expect(await edit()).toMatchObject({ ok: true })
     expect(cutsMade()).toBe(1)
     expect(s.cuts).toEqual([{ from: 3, to: 5, key: 'k1' }])
-    expect(s.rows.at(-1)!.data).toBe(JSON.stringify({ kind: 'cut', from: 3 }))
-    expect(s.told).toEqual([['chat:marked', { chatId: 'c', id: 'u2', cut: true }]])
+    expect(s.rows.at(-1)!.data).toBe(JSON.stringify({ kind: 'cut', from: 3, to: 5 }))
+    expect(s.told).toEqual([['chat:marked', { chatId: 'c', id: 'u2', cut: true, newer: [] }]])
+    expect(s.sends.map((x) => x.text)).toEqual(['second, better'])
+  })
+  it('keeps a message the Mac sends while the cut is on its way, everywhere', async () => {
+    s.meanwhile = () => {
+      s.meanwhile = null
+      add({ kind: 'user', id: 'u3', text: 'from the Mac, just now' })
+      s.busy = true
+    }
+    expect(await edit()).toMatchObject({ ok: true })
+    // The worker is told where the check ended, to refuse what it can still see.
+    expect(s.asked[0]).toEqual(['cut', 'c', { seq: 3, to: 5 }])
+    expect(s.cuts).toEqual([{ from: 3, to: 5, key: 'k1' }])
+    // On a phone that is there...
+    expect(JSON.parse(s.rows.at(-1)!.data)).toEqual({ kind: 'cut', from: 3, to: 5 })
+    // ...on one that reads back later...
+    const kinds = (await page(100)).events.map((e) => (e.data as { kind: string }).kind)
+    expect(kinds).toEqual(['user', 'assistant', 'hidden', 'hidden', 'user', 'cut'])
+    // ...and in the window.
+    expect(s.told).toEqual([['chat:marked', { chatId: 'c', id: 'u2', cut: true, newer: ['u3'] }]])
+    // The edit goes out too, once, after it.
     expect(s.sends.map((x) => x.text)).toEqual(['second, better'])
   })
   it('a repeated send cuts once and sends once, at the same time or later', async () => {
@@ -185,11 +229,14 @@ describe('Edit & resend', () => {
 })
 
 describe('the rest', () => {
-  it('pins by number and tells the windows; words when it is not there', async () => {
+  it('pins by number and tells the windows and the phones; words when it is not there', async () => {
+    const heard: string[] = []
+    chatHistoryBus.on('changed', (id) => heard.push(id))
     expect(await historyRpc('history.pin', { chatId: 'c', seq: 2, on: true })).toMatchObject({
       ok: true
     })
     expect(s.told).toEqual([['chat:marked', { chatId: 'c', id: 'a1', pinned: true }]])
+    expect(heard).toEqual(['c'])
     s.worker.pin = null
     expect(await historyRpc('history.pin', { chatId: 'c', seq: 2, on: true })).toMatchObject({
       ok: false

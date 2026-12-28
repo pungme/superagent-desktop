@@ -69,9 +69,10 @@ export type WireEventData =
       via?: 'conductor' | 'agent'
     }
   | { kind: 'assistant'; id: string; text: string }
-  /** "Edit & resend": the events from number `from` up to this one are gone from the chat. A phone from
-   *  before does not know the kind and keeps showing them, as it does after an Edit in the window. */
-  | { kind: 'cut'; from: number }
+  /** "Edit & resend": the events from number `from` up to, not including, `to` are gone from the chat. What
+   *  came after those, before this event, stays. A phone from before does not know the kind and keeps
+   *  showing them, as it does after an Edit in the window. */
+  | { kind: 'cut'; from: number; to: number }
   | { kind: 'thinking'; id: string; text: string }
   | {
       kind: 'tool'
@@ -666,6 +667,8 @@ export type ServerFrame =
   | { t: 'battery'; battery: WireBattery | null }
   /** Save for later: a chat's prompts set aside, whenever they change (on the Mac or a phone). */
   | { t: 'saved'; chatId: string; prompts: WireSavedPrompt[] }
+  /** A chat's pins or its "Until done" changed on the Mac or another phone: ask again if it is on screen. */
+  | { t: 'history'; chatId: string }
   /** The prompt library changed; only to a phone whose hello caps include 'prompts'. */
   | { t: 'prompts'; rev: string }
   /** Remote control: a piece of the Mac's screen, while a session is running. */

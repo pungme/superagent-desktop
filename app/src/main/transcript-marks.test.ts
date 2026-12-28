@@ -62,9 +62,9 @@ describe('pins from a phone', () => {
     fill([user('u1', 'go')], [['user', 'u1', 'go']])
     const { revision } = store.load('c')
     store.pin('c', { seq: 1, on: true })
-    expect(() =>
-      store.save('c', { revision, operation: 'x', length: 1, changes: [] })
-    ).toThrow('another window')
+    expect(() => store.save('c', { revision, operation: 'x', length: 1, changes: [] })).toThrow(
+      'another window'
+    )
   })
   it('says so when the message is not there', () => {
     fill([user('u1', 'go')], [['assistant', 'm1', 'gone']])
@@ -77,6 +77,12 @@ describe('pins from a phone', () => {
     fill([said('a', text)], [['assistant', 'm', text]])
     expect(store.pin('c', { seq: 1, on: true })).toBe('a')
     expect(store.pins('c')[0]).toMatchObject({ text, seq: 1 })
+  })
+  it('finds one with an emoji where the search words end', () => {
+    const text = `${'a'.repeat(39)}🐝 and more`
+    fill([said('a', text)], [['assistant', 'm', text]])
+    expect(store.pin('c', { seq: 1, on: true })).toBe('a')
+    expect(store.pins('c')).toEqual([{ id: 'a', role: 'assistant', text, seq: 1 }])
   })
 })
 
@@ -98,24 +104,29 @@ describe('cutting back for Edit & resend', () => {
       ],
       log
     )
-    expect(store.cut('c', 3)).toEqual({ id: 'u2', removed: 3 })
+    expect(store.cut('c', { seq: 3, to: 5 })).toEqual({ id: 'u2', removed: 3 })
     expect(items().map((i) => i.msg!.id)).toEqual(['u1', 'a1'])
     // Again: the last message is another one now, and nothing goes.
-    expect(store.cut('c', 3)).toBeNull()
+    expect(store.cut('c', { seq: 3, to: 5 })).toBeNull()
     expect(items()).toHaveLength(2)
   })
   it('touches nothing when the window has a newer message, or it is not the person’s', () => {
-    fill(
-      [user('u1', 'first'), said('a1', 'ok'), user('u2', 'second'), user('u3', 'just now')],
-      log
-    )
-    expect(store.cut('c', 3)).toBeNull()
-    expect(store.cut('c', 1)).toBeNull()
-    expect(store.cut('c', 2)).toBeNull()
+    fill([user('u1', 'first'), said('a1', 'ok'), user('u2', 'second'), user('u3', 'just now')], log)
+    expect(store.cut('c', { seq: 3, to: 5 })).toBeNull()
+    expect(store.cut('c', { seq: 1, to: 5 })).toBeNull()
+    expect(store.cut('c', { seq: 2, to: 5 })).toBeNull()
     expect(items()).toHaveLength(4)
+  })
+  it('touches nothing when a message was logged after the check, before the window saved it', () => {
+    fill(
+      [user('u1', 'first'), said('a1', 'ok'), user('u2', 'second')],
+      [...log, ['user', 'u3', 'just now']]
+    )
+    expect(store.cut('c', { seq: 3, to: 5 })).toBeNull()
+    expect(items()).toHaveLength(3)
   })
   it('does not offer the Conductor’s own words', () => {
     fill([user('u1', 'brief', { via: 'conductor' })], [['user', 'u1', 'brief']])
-    expect(store.cut('c', 1)).toBeNull()
+    expect(store.cut('c', { seq: 1, to: 5 })).toBeNull()
   })
 })

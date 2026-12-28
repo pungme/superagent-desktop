@@ -18,10 +18,12 @@ import {
   getChat,
   getChatProvider,
   getWorkspacePath,
+  lastChatEventSeq,
   tailChatTexts,
   type ChatEventRow
 } from '../store'
 import { listProjectFilesShared } from '../files'
+import { chatHistoryBus } from '../chat-history-bus'
 import { transcriptRequest } from '../transcripts'
 import { broadcastToWindows } from '../util'
 import { eventForPhone } from './event-view'
@@ -38,6 +40,12 @@ import type { RpcResult } from './rpc'
  * 1 = every method of `HistoryMethod` (2026-12-28).
  */
 export const HISTORY_LEVEL: number = 1
+
+/**
+ * Whether this call is one of this package's: they read and change whole chats, so only the app itself
+ * may make them, after its hello. session.ts refuses the share sheet's link and one that said nothing yet.
+ */
+export const isHistoryMethod = (method: string): boolean => method.startsWith('history.')
 
 /** The most events in one page of older ones. */
 export const PAGE_EVENTS = 400
@@ -110,7 +118,10 @@ export function pageBefore(chatId: string, before: number): WireHistoryPage {
     let size = sealedLength(JSON.stringify(e))
     // One event no page could carry (an enormous edit): its place stays, in words.
     if (size > PAGE_BYTES) {
-      e = { ...e, data: { kind: 'notice', text: 'A step too large to show here. It is on the Mac.' } }
+      e = {
+        ...e,
+        data: { kind: 'notice', text: 'A step too large to show here. It is on the Mac.' }
+      }
       size = 200
     }
     if (rows.length && (rows.length >= PAGE_EVENTS || bytes + size > PAGE_BYTES)) {
@@ -144,6 +155,16 @@ function lastOwnMessage(chatId: string): number | null {
   return null
 }
 
+/** The messages logged from number `from` on, by id, oldest first. */
+function messagesFrom(chatId: string, from: number): string[] {
+  const ids: string[] = []
+  for (const r of chatEventsBefore(chatId, Number.MAX_SAFE_INTEGER)) {
+    if (r.seq < from) break
+    if (r.kind === 'user') ids.unshift((JSON.parse(r.data) as { id: string }).id)
+  }
+  return ids
+}
+
 type EditParams = z.infer<typeof editParams>
 /** One at a time per send: a repeat that comes while the first is on its way hears what becomes of it. */
 const editing = new Map<string, Promise<RpcResult>>()
@@ -152,6 +173,10 @@ const editing = new Map<string, Promise<RpcResult>>()
  * The window's Edit, then its Send: the message and all after it go from the saved conversation, from
  * every open window and from the phones, and the new words are sent. The agent's own memory is not
  * rewound, as it is not on the Mac.
+ *
+ * "All after it" ends at what the log held when it was checked: the Mac can send in this chat while the
+ * worker cuts, and that message stays everywhere (`to`, `newer`). One that is logged before the worker
+ * gets to it makes the worker refuse.
  */
 async function editResend(p: EditParams): Promise<RpcResult> {
   const send = async (): Promise<RpcResult> => {
@@ -177,15 +202,17 @@ async function editResend(p: EditParams): Promise<RpcResult> {
       'unavailable',
       'this is not your last message any more, so nothing was removed. Send it as a new message instead.'
     )
-  const cut = await transcriptRequest<{ id: string } | null>('cut', p.chatId, p.seq)
+  const to = lastChatEventSeq(p.chatId) + 1
+  const cut = await transcriptRequest<{ id: string } | null>('cut', p.chatId, { seq: p.seq, to })
   if (!cut)
     return fail(
       'unavailable',
       'the chat on the Mac has moved on, so nothing was removed. Send it as a new message instead.'
     )
-  const e = record(p.chatId, { kind: 'cut', from: p.seq })
-  addChatCut(p.chatId, { from: p.seq, to: e.seq, key: p.localId })
-  broadcastToWindows('chat:marked', { chatId: p.chatId, id: cut.id, cut: true })
+  const newer = messagesFrom(p.chatId, to)
+  record(p.chatId, { kind: 'cut', from: p.seq, to })
+  addChatCut(p.chatId, { from: p.seq, to, key: p.localId })
+  broadcastToWindows('chat:marked', { chatId: p.chatId, id: cut.id, cut: true, newer })
   return send()
 }
 
@@ -198,7 +225,11 @@ async function filesFor(chatId: string, query: string): Promise<string[]> {
   const files = (await listProjectFilesShared(root)).filter((f) => !f.endsWith('/'))
   const hits = q ? files.filter((f) => f.toLowerCase().includes(q)) : files
   // The window lists them as they come. A phone shows fewer, so a match in the name goes first.
-  const inName = (f: string): boolean => f.slice(f.lastIndexOf('/') + 1).toLowerCase().includes(q)
+  const inName = (f: string): boolean =>
+    f
+      .slice(f.lastIndexOf('/') + 1)
+      .toLowerCase()
+      .includes(q)
   return [...hits.filter(inName), ...hits.filter((f) => !inName(f))].slice(0, FILES_SHOWN)
 }
 
@@ -219,7 +250,7 @@ async function untilDone(chatId: string, on?: boolean): Promise<RpcResult> {
 
 /** The answer to one of this package's methods, or null when the method is not one it answers. */
 export async function historyRpc(method: string, params: unknown): Promise<RpcResult | null> {
-  if (!method.startsWith('history.')) return null
+  if (!isHistoryMethod(method)) return null
   const named = chatParam.safeParse(params)
   if (!named.success) return fail('bad-params', named.error.message)
   if (!getChat(named.data.chatId)) return fail('not-found', 'no such chat')
@@ -247,8 +278,12 @@ export async function historyRpc(method: string, params: unknown): Promise<RpcRe
       const { chatId, seq, id: own, on } = p.data
       const done = await transcriptRequest<string | null>('pin', chatId, { seq, id: own, on })
       if (!done)
-        return fail('not-found', 'This message is not in the chat on the Mac, so it was not pinned.')
+        return fail(
+          'not-found',
+          'This message is not in the chat on the Mac, so it was not pinned.'
+        )
       broadcastToWindows('chat:marked', { chatId, id: done, pinned: on })
+      chatHistoryBus.emit('changed', chatId)
       return ok({ pins: await transcriptRequest<WirePin[]>('pins', chatId) })
     }
     case 'history.editResend': {

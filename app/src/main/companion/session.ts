@@ -28,6 +28,7 @@ import { connLog } from './conn-log'
 import { handleMacAskRpc, isMacAskMethod } from './mac-asks-live'
 import { handleSecureRpc, isSecureMethod } from './secure-approvals'
 import { handleRpc, listTree, listChats, listSplits } from './rpc'
+import { isHistoryMethod } from './history-rpc'
 import { openPanes } from '../browser'
 import { openAgentPages, phonePage } from '../agent-page'
 import { wireBrowser, notePhoneSeen } from './index'
@@ -151,6 +152,11 @@ export class ClientConn {
     // On the direct link nothing goes out, and nothing is acted on, before `hello` was right.
     if (this.direct && !this.helloDone) return false
     return this.deviceId !== null && !this.pairing
+  }
+
+  /** The app itself, signed in and past its hello: not the share sheet's link. */
+  get fullPhone(): boolean {
+    return this.deviceId !== null && this.helloDone && !this.sendOnly
   }
 
   /** Bytes this phone's link has not taken yet. */
@@ -723,6 +729,16 @@ export class ClientConn {
               ? { t: 'res', id: frame.id, ok: true, result: r.result }
               : { t: 'res', id: frame.id, ok: false, error: r.error }
           )
+          return
+        }
+        // Whole chats, to read and to change (history-rpc.ts): for the app itself, never the share sheet's link.
+        if (isHistoryMethod(frame.method) && !this.fullPhone) {
+          this.send({
+            t: 'res',
+            id: frame.id,
+            ok: false,
+            error: { code: 'unavailable', message: 'Open Superagent to do this.' }
+          })
           return
         }
         const res = await handleRpc(frame.method, frame.params, this.deviceId ?? undefined)

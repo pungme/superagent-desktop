@@ -50,6 +50,7 @@ import type { ReadArgs, ReadResult } from './store-reads'
 import { randomUUID } from 'crypto'
 import { toProvider, type AgentProvider } from '../shared/agent-provider'
 import { broadcastToWindows } from './util'
+import { chatHistoryBus } from './chat-history-bus'
 import { deskRoot } from './desk'
 import { readThumbnail } from './companion/attachments'
 import { ensureFavoriteColumns } from './favorites'
@@ -2909,6 +2910,9 @@ function registerStoreIpcTail(): void {
     const ack = await saveTranscriptPatch(chatId, patch)
     db.prepare('UPDATE chats SET updatedAt=? WHERE id=?').run(Date.now(), chatId)
     return ack
+  })
+  ipcMain.on('chat:pins-changed', (_e, chatId: string) => {
+    if (typeof chatId === 'string') chatHistoryBus.emit('changed', chatId)
   })
   // Compatibility for old callers; no renderer autosave sends a complete blob anymore.
   ipcMain.on('chat:save', (_e, chatId: string, data: string) => {

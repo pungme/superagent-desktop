@@ -44,7 +44,8 @@ const PIN_TEXT = 600
 const squash = (s: string | undefined): string => (s ?? '').replace(/\s+/g, '')
 /** A piece of the words as they stand inside the stored JSON, to let SQLite skip the rest. */
 function fragment(text: string): string {
-  const first = text.trim().split('\n')[0].slice(0, 40)
+  // Whole characters: half an emoji is found nowhere.
+  const first = Array.from(text.trim().split('\n')[0]).slice(0, 40).join('')
   return JSON.stringify(first).slice(1, -1)
 }
 
@@ -80,11 +81,7 @@ export class TranscriptMarks {
   }
 
   /** The saved messages with these words, newest first. */
-  private items(
-    chatId: string,
-    role: Role,
-    text: string
-  ): Hit[] {
+  private items(chatId: string, role: Role, text: string): Hit[] {
     const want = squash(text)
     const rows = this.db
       .prepare(
@@ -131,7 +128,9 @@ export class TranscriptMarks {
       if (kind !== 'msg' || !msg.pinned) return []
       const text = msg.text ?? ''
       const same = this.items(chatId, msg.role, text)
-      const seq = this.alike(chatId, msg.role, text)[same.findIndex((s) => s.item.msg.id === msg.id)]
+      const seq = this.alike(chatId, msg.role, text)[
+        same.findIndex((s) => s.item.msg.id === msg.id)
+      ]
       return [
         {
           id: msg.id,
@@ -151,53 +150,66 @@ export class TranscriptMarks {
     if (!hit) return null
     if (!!hit.item.msg.pinned === on) return hit.item.msg.id
     hit.item.msg.pinned = on
-    this.db.transaction(() => {
-      this.db
-        .prepare('UPDATE transcript_items SET data=? WHERE chatId=? AND position=?')
-        .run(JSON.stringify(hit.item), chatId, hit.position)
-      this.touch(chatId)
-    })()
+    this.db
+      .transaction(() => {
+        this.db
+          .prepare('UPDATE transcript_items SET data=? WHERE chatId=? AND position=?')
+          .run(JSON.stringify(hit.item), chatId, hit.position)
+        this.touch(chatId)
+      })
+      .immediate()
     return hit.item.msg.id
   }
 
   /**
    * What the window's Edit does: the person's last message and everything after it go. Only when the
-   * saved conversation's last message of theirs IS the one the phone shows; else nothing is touched.
+   * saved conversation's last message of theirs IS the one the phone shows, and nobody wrote in the
+   * chat since that was checked (a message numbered `to` or later); else nothing is touched.
    */
-  cut(chatId: string, seq: number): { id: string; removed: number } | null {
+  cut(
+    chatId: string,
+    { seq, to }: { seq: number; to: number }
+  ): { id: string; removed: number } | null {
     const e = this.said(chatId, seq)
     if (!e || e.role !== 'user') return null
-    return this.db.transaction(() => {
-      const rows = this.db
-        .prepare('SELECT position, data FROM transcript_items WHERE chatId=? ORDER BY position DESC')
-        .iterate(chatId) as IterableIterator<{ position: number; data: string }>
-      let at = -1
-      let id = ''
-      for (const r of rows) {
-        const { kind, msg } = JSON.parse(r.data) as { kind: string; msg: Msg }
-        if (kind !== 'msg' || msg.role !== 'user' || msg.system || isSystemNotice(msg)) continue
-        if (!msg.via && (msg.id === e.id || squash(msg.text) === squash(e.text))) {
-          at = r.position
-          id = msg.id
+    return this.db
+      .transaction(() => {
+        const newer = this.log
+          .prepare("SELECT 1 FROM chat_events WHERE chatId=? AND seq>=? AND kind='user' LIMIT 1")
+          .get(chatId, to)
+        if (newer) return null
+        const rows = this.db
+          .prepare(
+            'SELECT position, data FROM transcript_items WHERE chatId=? ORDER BY position DESC'
+          )
+          .iterate(chatId) as IterableIterator<{ position: number; data: string }>
+        let at = -1
+        let id = ''
+        for (const r of rows) {
+          const { kind, msg } = JSON.parse(r.data) as { kind: string; msg: Msg }
+          if (kind !== 'msg' || msg.role !== 'user' || msg.system || isSystemNotice(msg)) continue
+          if (!msg.via && (msg.id === e.id || squash(msg.text) === squash(e.text))) {
+            at = r.position
+            id = msg.id
+          }
+          break
         }
-        break
-      }
-      if (at < 0) return null
-      const removed = this.db
-        .prepare('DELETE FROM transcript_items WHERE chatId=? AND position>=?')
-        .run(chatId, at).changes
-      this.db.prepare('UPDATE transcripts SET length=? WHERE id=?').run(at, chatId)
-      this.touch(chatId)
-      return { id, removed }
-    })()
+        if (at < 0) return null
+        const removed = this.db
+          .prepare('DELETE FROM transcript_items WHERE chatId=? AND position>=?')
+          .run(chatId, at).changes
+        this.db.prepare('UPDATE transcripts SET length=? WHERE id=?').run(at, chatId)
+        this.touch(chatId)
+        return { id, removed }
+        // Asked for at once: it waits for another program that holds the file, instead of failing half way.
+      })
+      .immediate()
   }
 
   /** A window that read the copy before this must read it again before it saves. */
   private touch(chatId: string): void {
     this.db
-      .prepare(
-        'UPDATE transcripts SET revision=revision+1, operation=NULL, updatedAt=? WHERE id=?'
-      )
+      .prepare('UPDATE transcripts SET revision=revision+1, operation=NULL, updatedAt=? WHERE id=?')
       .run(Date.now(), chatId)
   }
 }

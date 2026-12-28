@@ -69,6 +69,7 @@ import { usePermissionKeys } from '../lib/use-permission-keys'
 import { SystemNoticeRow } from './SystemNotice'
 import { isSystemNotice } from '../../../shared/system-notice'
 import { applyQuiet, type QuietRow } from '../../../shared/quiet-turns'
+import { withMark, type ChatMark } from '../../../shared/chat-marks'
 import { alignBaseline, itemKeys, mergeTranscripts, storedFromTail, type Keyed } from '../../../shared/transcript-merge'
 import { TranscriptWriter } from '../../../shared/transcript-writer'
 import { lostSends, putBack, withEarly } from '../../../shared/lost-sends'
@@ -262,16 +263,6 @@ interface ChatMessage {
   /** What that turn added: output, plus input not read back from cache. This is
    *  the figure shown; absent on replies saved before it was recorded. */
   tokensNew?: number
-}
-
-/** The conversation after a phone pinned or unpinned a message, or cut it back to before one. */
-function withMark(items: Item[], m: { id: string; pinned?: boolean; cut?: true }): Item[] {
-  const at = items.findIndex((it) => it.kind === 'msg' && it.msg.id === m.id)
-  if (at < 0) return items
-  if (m.cut) return items.slice(0, at)
-  return items.map((it, i) =>
-    i === at && it.kind === 'msg' ? { ...it, msg: { ...it.msg, pinned: m.pinned } } : it
-  )
 }
 
 /**
@@ -3905,11 +3896,15 @@ export const EasyChat = memo(function EasyChat({
    * change here as Pin and Edit make. The Mac's copy has it already; without this the window would
    * save its own over it. One that comes while the chat loads waits for it.
    */
-  const marksRef = useRef<{ id: string; pinned?: boolean; cut?: true }[]>([])
+  const marksRef = useRef<ChatMark[]>([])
   const applyMarks = useCallback((): void => {
     const marks = marksRef.current.splice(0)
     if (!marks.length) return
-    setItems((prev) => marks.reduce((all, m) => withMark(all, m), prev))
+    const mark = (all: Item[]): Item[] =>
+      marks.reduce((list, m) => withMark(list as unknown as Keyed[], m), all as unknown as Keyed[]) as unknown as Item[]
+    // The next save reads this, and it may come before the change is drawn.
+    itemsRef.current = mark(itemsRef.current)
+    setItems(mark)
   }, [])
   useEffect(() => {
     applyMarksRef.current = applyMarks
@@ -7307,6 +7302,13 @@ export const EasyChat = memo(function EasyChat({
           : it
       )
     )
+    // Once it is drawn and saved: a phone with this chat open asks for the pins again.
+    setTimeout(() => {
+      void saveNow().then(
+        () => window.cove.chatPinsChanged?.(chatId),
+        () => undefined
+      )
+    }, 60)
   }
   const rowFnsRef = useRef({ onMsgWheel, beginReply, editMessage, submit, setLightbox, togglePin })
   useEffect(() => {
