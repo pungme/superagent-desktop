@@ -383,10 +383,11 @@ import {
   workSignature,
   type AgentEdits,
   type ReviewInfo,
-  clearedReview
+  clearedReview,
+  reviewNote
 } from '../shared/conductor-review'
 import { briefRereviews, minorOpenWhy, replacedWhy, RESOLVED_WHY, reviewedLabel, reviewOutcome, askInBrief } from '../shared/review-words'
-import { CHECK_RESULTS, checkLine, checkTotals, describeCheck, readFindings, squeeze, type ReviewCheck, listsNothing, unverifiedIn } from '../shared/review-check'
+import { CHECK_RESULTS, checkLine, checkTotals, describeCheck, readFindings, squeeze, type ReviewCheck, listsNothing, passLeaves, UNSAID, unverifiedIn } from '../shared/review-check'
 import { SUPERAGENT, addChecks, contains, filesNamed, headAt, onlyMainNew, reviewedHashes, standing, sure, undoneOnMain, type CheckInput, type Git, type Standing, includes, unseenCommits } from './review-check'
 import { CHECKING_MS, EXTRA_PER_DAY, aboutReview, reviewPhase, type FollowBatch, type FollowCard, type ReviewPhase, type ReviewTold } from '../shared/review-followup'
 import { createReviewFollower, type ReviewFollower } from './review-followup'
@@ -1171,6 +1172,8 @@ const hasOpenFindings = (author: SessionRow, rows: SessionRow[]): boolean =>
   // Its card says itself that something was never checked, whatever became of the reviewer's own card.
   !!author.review?.newer ||
   !!(author.review && leftOpenBy(author.review).nothingListed) ||
+  // A "pass" that lists a blocker: its reviewer's own card says passed.
+  !!(author.review?.state === 'needs-fixes' && author.review.verdict !== 'fail' && !authorCleared(author.review.reviewerChatId)) ||
   rows.some((r) => {
     if (r.reviewOf !== author.chatId || !openFindings(r, rows)) return false
     // Only minor points left and the fixes on main: the review keeps them in sight, its author may go.
@@ -1898,7 +1901,7 @@ const REPORT_ASK_COOLDOWN_MS = 6 * 60 * 60_000
 export const REPORT_REQUEST =
   '[Conductor] Your last turn ended without a status. Reply with one short report ending with exactly one line: DONE, READY TO CHECK: <what to look at>, WAITING ON <what>, or NEEDS YOU: <what> (with an ask block). Do not start new work.'
 export const VERDICT_REQUEST =
-  '[Conductor] Your review ended without a verdict. End with exactly: VERDICT: pass | pass with notes | fail, then SUMMARY: and FINDINGS: as briefed. Do not start new work.'
+  '[Conductor] Your review ended without a verdict. End with exactly: VERDICT: pass | pass with notes | fail, then SUMMARY:, NOT VERIFIED: (`none` when you checked everything) and FINDINGS: as briefed. Do not start new work.'
 
 const FINISH_LOOKS_PER_PASS = 4
 
@@ -2406,6 +2409,8 @@ export interface ReviewRequest {
   ui?: boolean
   /** The failed review whose points this one checks again, by number. */
   rereviewOf?: number
+  /** The Conductor asked for it, not the follow-up: the cap of reviews does not hold it. */
+  byHand?: boolean
 }
 
 /**
@@ -2455,6 +2460,29 @@ interface ExtraRunning {
   before: ReviewInfo
   at: number
 }
+/** kv, per author: the one review that starts by itself, and how many extra ones ended without a word. */
+const AUTO_REVIEW_KEY = 'conductor.autoReview:'
+interface AutoReview {
+  /** The last one started by itself. */
+  chatId?: string
+  silent: number
+  /** That one died without a word: it may be replaced, once. */
+  retry?: boolean
+}
+function autoReviewOf(author: string): AutoReview {
+  try {
+    return (JSON.parse(kvGet(AUTO_REVIEW_KEY + author) || 'null') as AutoReview | null) ?? { silent: 0 }
+  } catch {
+    return { silent: 0 }
+  }
+}
+const setAutoReview = (author: string, a: AutoReview): void => kvSet(AUTO_REVIEW_KEY + author, JSON.stringify(a))
+const MAX_SILENT = 2
+/** One per card, and one more when that one died without a word. */
+const autoReviewDue = (author: string): boolean => {
+  const a = autoReviewOf(author)
+  return a.silent < MAX_SILENT && (!a.chatId || !!a.retry)
+}
 /** No sign of life for this long, and neither running nor queued: it died without a word. */
 const EXTRA_SILENT_MS = 48 * 3_600_000
 /**
@@ -2481,9 +2509,13 @@ function extraRunning(ws: string): string | null {
       approvals.has(slot.chatId) ||
       Math.abs(Date.now() - Math.max(slot.at, lastEventAt(db, slot.chatId) ?? 0)) < EXTRA_SILENT_MS
     if (reviewer && reviewer.closedAt == null && alive()) return review.reviewerTicket != null ? `#${review.reviewerTicket}` : slot.chatId.slice(0, 8)
-    setReview(db, slot.holder, slot.before)
-    // It died without a word: the card may be named, or reviewed, once more. Closed or deleted, somebody decided so.
-    if (reviewer && reviewer.closedAt == null) kvDel(REVIEW_TOLD_KEY + slot.holder)
+    // It died without a word: replaced once, then the card says so. Closed or deleted, somebody decided so.
+    const died = !!reviewer && reviewer.closedAt == null
+    const auto = autoReviewOf(slot.holder)
+    const silent = auto.silent + (died ? 1 : 0)
+    if (died) setAutoReview(slot.holder, { ...auto, silent, retry: auto.chatId === slot.chatId })
+    setReview(db, slot.holder, silent ? { ...slot.before, silent } : slot.before)
+    if (died && silent < MAX_SILENT) kvDel(REVIEW_TOLD_KEY + slot.holder)
     if (review.promise) forget(db, ws, review.promise)
     changed(ws)
   }
@@ -2512,8 +2544,13 @@ async function startReviewNow(r: ReviewRequest): Promise<ReviewStart> {
   let ui = r.ui ?? true
   let round = 1
   // The findings of its last review cannot be checked off one by one: one more review is the only way out.
-  const again = author && r.rereviewOf && author.review?.reviewerTicket === r.rereviewOf ? failedReviewRef(rows, r.rereviewOf) : null
-  const oneMore = !!again && author?.review?.state === 'needs-fixes' && (await needsRereview(again))
+  const had = author?.review
+  const again: FailedReview | null =
+    author && had?.reviewerChatId && had.reviewerTicket != null && (had.reviewerTicket === r.rereviewOf || (r.byHand && r.rereviewOf && had.rounds >= MAX_REVIEWS))
+      ? (failedReviewRef(rows, had.reviewerTicket) ?? { chatId: had.reviewerChatId, reviewOf: author.chatId, ticket: had.reviewerTicket, closed: false, gone: true, why: undefined, author })
+      : null
+  // Asked for by hand past the cap, any other card may be looked at again too: none is stuck for good.
+  const oneMore = !!again && (had?.state === 'needs-fixes' ? await needsRereview(again) : had?.state !== 'reviewing' && !!r.byHand && had!.rounds >= MAX_REVIEWS)
   if (author) {
     const dec = reviewDecision({
       files: git.files ?? [],
@@ -2521,7 +2558,8 @@ async function startReviewNow(r: ReviewRequest): Promise<ReviewStart> {
       isReviewer: reviewOfChat(db, author.chatId) != null,
       review: author.review,
       oneMore,
-      nothingListed: oneMore && !!failedReport(again!) && listsNothing(failedReport(again!)!.text)
+      byHand: r.byHand,
+      nothingListed: oneMore && !!author.review && !!leftOpenBy(author.review).nothingListed
     })
     if (!dec.review)
       return { ok: false, text: `Not reviewed: ${dec.why}. Carry on without a reviewer.` }
@@ -2764,11 +2802,20 @@ export async function handleReviewTurn(
   const info = conductorOfWorker(db, chatId)
   if (!info) return true
   const parsed = parseVerdict(text)
+  const left = parsed && parsed.verdict !== 'fail' ? passLeaves(text) : null
+  if (left?.unclear && (review.asked ?? 0) < 1) {
+    setReview(db, holder, { ...review, asked: 1 })
+    await send(
+      chatId,
+      '[Superagent] Your pass settles nothing yet: it has no readable line that says everything was checked, or it names a blocker or major above its verdict. End again with VERDICT:, SUMMARY:, NOT VERIFIED: and FINDINGS: as briefed. Write `NOT VERIFIED: none`, and nothing more on that line, only if you checked every criterion yourself; else say there what you could not check. What is still a blocker or major goes under FINDINGS with VERDICT: fail.'
+    )
+    return true
+  }
   if (!parsed && (review.asked ?? 0) < 1) {
     setReview(db, holder, { ...review, asked: 1 })
     await send(
       chatId,
-      '[Superagent] Your review ended without a verdict line. End with exactly: VERDICT: pass | pass with notes | fail, then SUMMARY: and FINDINGS: as briefed.'
+      '[Superagent] Your review ended without a verdict line. End with exactly: VERDICT: pass | pass with notes | fail, then SUMMARY:, NOT VERIFIED: and FINDINGS: as briefed.'
     )
     return true
   }
@@ -2786,21 +2833,23 @@ export async function handleReviewTurn(
   // One past the cap that says nothing changes nothing: the card says again what the last verdict left open.
   const slot = !parsed && review.bound ? (JSON.parse(kvGet(EXTRA_RUNNING_KEY + info.workspaceId) || 'null') as ExtraRunning | null) : null
   if (slot?.chatId === chatId) Object.assign(done, slot.before, { bound: undefined, newer: undefined })
-  // A pass past the cap answers a review that could not finish: what is still unchecked is not passed, and it is
-  // about the version it saw.
-  const missing = parsed && review.bound && done.state === 'verified' ? unverifiedIn(parsed.summary) : undefined
-  if (missing) done.state = 'needs-fixes'
+  // What a pass could not check is not passed, and one past the cap is about the version it saw.
+  const missing = left && !left.severe ? (left.unverified ?? UNSAID) : undefined
+  if (left) done.state = 'needs-fixes'
+  if (missing) done.unverified = missing
+  if (parsed && autoReviewOf(holder).silent) setAutoReview(holder, { ...autoReviewOf(holder), silent: 0, retry: false })
+  if (left) done.newer = undefined
   else if (review.bound && done.state === 'verified') done.newer = await newerThan(info.workspaceId, holder, done)
   setReview(db, holder, done)
   // Failed work on Auto gets a bigger model for the fixes (shared/auto-model.ts).
   if (author && parsed?.verdict === 'fail') noteAutoMessage(author.chatId, '', true)
   const message = missing || done.newer
-    ? `[Superagent] The new review of "${title}"${author?.ticket != null ? ` (#${author.ticket})` : ''} passed what it saw, but the card is NOT settled: ${missing ? `it could not check: ${missing}` : done.newer}. Do not propose landing it as verified. ${missing ? 'Tell the person in one line what is still unchecked, unless you can get it checked.' : ''}\n\n${parsed!.summary}`
+    ? `[Superagent] The review of "${title}"${author?.ticket != null ? ` (#${author.ticket})` : ''} passed what it saw, but the card is NOT settled: ${missing === UNSAID ? 'it did not say that everything was checked, also when asked' : missing ? `it could not check: ${missing}` : done.newer}. Do not propose landing it as verified. ${missing ? 'Tell the person in one line what is still unchecked, unless you can get it checked. ' : ''}To have it looked at again: conductor_review with rereview_of: ${review.reviewerTicket}.\n\n${parsed!.summary}`
     : parsed
     ? verdictMessage({
         title,
         ticket: author?.ticket ?? null,
-        verdict: parsed.verdict,
+        verdict: left?.severe ? 'fail' : parsed.verdict,
         summary: parsed.summary,
         round: review.rounds,
         target: review.target,
@@ -4862,6 +4911,10 @@ async function reviewedCommit(r: FailedReview): Promise<string | null> {
 /** The findings of a failed review with what is recorded about them, or why they cannot be checked one by one. */
 async function reviewRecord(r: FailedReview): Promise<{ record: ReviewCheck } | { why: string; nothingListed?: boolean }> {
   const name = `#${r.ticket}`
+  const own = r.author?.review
+  // It passed, but not all of it was checked: its minor points checked off would not change that.
+  if (own?.state === 'needs-fixes' && own.reviewerChatId === r.chatId && own.unverified)
+    return { nothingListed: true, why: `${name} is not settled, and nobody's word settles it: ${reviewNote({ ...own, nothingListed: true })}. Only a new review can: conductor_review with rereview_of: ${r.ticket}.` }
   const last = reviewChecksOf(r.chatId).at(-1)
   let record: ReviewCheck | undefined
   {
@@ -4984,9 +5037,10 @@ export async function reviewAgain(ws: string, c: FollowCard): Promise<boolean> {
   const db = getDb()
   const ref = failedReviewRef(listSessions(db, ws, { includeClosed: true }), c.review)
   const ask = reviewAskOf(c.reviewer)
-  const report = ref && failedReport(ref)
-  if (!ask || !report || !listsNothing(report.text)) return false
-  const missing = unverifiedIn(report.text)
+  const own = ref?.author?.review
+  const report = ref && (failedReport(ref) ?? (own ? { ts: own.at, text: own.summary ?? '' } : null))
+  if (!ask || !report || !own || !autoReviewDue(c.chatId) || !leftOpenBy(own).nothingListed) return false
+  const missing = leftOpenBy(own).unverified
   const words = tailChatEvents(c.chatId, 60).flatMap((e) => {
     try {
       return e.kind === 'assistant' && e.ts > (report.ts ?? 0) ? [(JSON.parse(e.data) as { text?: string }).text?.trim() ?? ''] : []
@@ -5005,6 +5059,7 @@ export async function reviewAgain(ws: string, c: FollowCard): Promise<boolean> {
       `Its report:\n${report.text.trim().slice(0, 4000)}`,
     rereviewOf: c.review
   })
+  if (out.ok) setAutoReview(c.chatId, { silent: autoReviewOf(c.chatId).silent, chatId: out.chatId })
   if (!out.ok) return listSessions(db, ws).find((x) => x.chatId === c.chatId)?.review?.state === 'reviewing'
   const main = getConductor(db, ws)?.chatId
   const text = `Started a new review of ${c.ticket != null ? `#${c.ticket}` : c.title}: the last one named no problem${missing ? ' but could not check everything' : ''}.`
@@ -5045,6 +5100,7 @@ function lookIfNewer(ws: string, holder: string, r: ReviewInfo): void {
 /** What a failed review leaves open when it names no finding; read once per verdict. */
 const leftOpen = new Map<string, { of: string; words: Pick<ReviewInfo, 'nothingListed' | 'unverified'> }>()
 function leftOpenBy(r: ReviewInfo): Pick<ReviewInfo, 'nothingListed' | 'unverified'> {
+  if (r.state === 'needs-fixes' && r.unverified) return { nothingListed: true, unverified: r.unverified }
   if (r.state !== 'needs-fixes' || !r.reviewerChatId || (r.summary?.length ?? 0) >= SUMMARY_WHOLE) return {}
   const text = keptReport(r.reviewerChatId)?.text ?? r.summary ?? ''
   const hit = leftOpen.get(r.reviewerChatId)
@@ -5094,8 +5150,10 @@ export async function followCards(ws: string, now = Date.now()): Promise<FollowC
     const known = told?.reviewer === rv.reviewerChatId && told.checks === checks ? told : null
     if (activeNow(r.chatId) || approvals.has(r.chatId)) continue
     const words = lastWordsTs(r.chatId) ?? 0
+    // Its review named nothing and none was started by itself yet: what the Conductor was told before does not count.
+    const autoDue = !orphan && r.reviewOf !== 'main' && !!r.review && !!leftOpenBy(r.review).nothingListed && autoReviewDue(r.chatId)
     // On main and told: only a new word of its author could be news.
-    if (known?.landed && words <= known.at) continue
+    if (known?.landed && words <= known.at && !autoDue) continue
     if (now - words < RESTING_MS) continue
     const seen = followLooked.get(r.chatId)
     if (seen && seen.words === words && Math.abs(now - seen.at) < LOOK_EVERY_MS) {
@@ -5141,14 +5199,15 @@ export async function followCards(ws: string, now = Date.now()): Promise<FollowC
         : landed
           ? head === 'gone' || !(await sure(contains(git, from, head)))
           : !(await sure(onlyMainNew(git, m, from, head)))
-    if (!commits && answer <= (known?.answer ?? 0)) {
+    if (!commits && answer <= ((autoDue ? null : known)?.answer ?? 0)) {
       if (last?.by === SUPERAGENT) found({ ...card, kind: 'undone', landed: false, head: '' })
       else if (unsent && !answer) found({ ...card, kind: 'unsent', landed: false, head: '' })
       continue
     }
     const again = !record?.reviewed
     // Its extra review is used up: it stays red. Or it waits for its turn.
-    if (again && (rv.rounds > MAX_REVIEWS || !extraMayStart)) continue
+    if (again && (rv.rounds > MAX_REVIEWS || !extraMayStart || autoReviewOf(r.chatId).silent >= MAX_SILENT)) continue
+    if (again && nothingListed && !ofMain && !autoDue) continue // its own one has been
     found({
       ...card,
       ...(ofMain ? { ofMain } : nothingListed ? { nothingListed } : {}),
@@ -8085,7 +8144,7 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
     'conductor_review',
     {
       description:
-        "VERIFY work: start an independent REVIEWER agent in its own worktree, on an agent's branch (target 'branch', give its number) or on current origin/main (target 'main', for the combined result after several agents touched the same files or a shared stylesheet/schema). You write the brief: what the person asked in their own words, what the author claims, acceptance criteria, how to verify. The reviewer does not trust the author's summary, builds and runs the real production app, looks at the screens (screenshots in light and dark for anything visible), reads the risky parts of the diff, checks conflicts with recent pushes, never edits the author's code, and ends with VERDICT pass / pass with notes / fail plus findings. Do this yourself, without asking, before proposing to land a finished agent's work. Skip trivial changes (copy, comments, tests only). Limits: one reviewer per change, at most one re-review after fixes, never a reviewer of a reviewer (refused here). The verdict comes back to you as a [Superagent] message; a pending review is already recorded as a promise.",
+        "VERIFY work: start an independent REVIEWER agent in its own worktree, on an agent's branch (target 'branch', give its number) or on current origin/main (target 'main', for the combined result after several agents touched the same files or a shared stylesheet/schema). You write the brief: what the person asked in their own words, what the author claims, acceptance criteria, how to verify. The reviewer does not trust the author's summary, builds and runs the real production app, looks at the screens (screenshots in light and dark for anything visible), reads the risky parts of the diff, checks conflicts with recent pushes, never edits the author's code, and ends with VERDICT pass / pass with notes / fail plus findings. Do this yourself, without asking, before proposing to land a finished agent's work. Skip trivial changes (copy, comments, tests only). Limits: one reviewer per change, at most one re-review after fixes; a card that is still open or that got new work after that only by hand, with rereview_of (one at a time, six a day), never a reviewer of a reviewer (refused here). The verdict comes back to you as a [Superagent] message; a pending review is already recorded as a promise.",
       inputSchema: {
         ...sessionRef,
         target: z
@@ -8122,7 +8181,8 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
         const failed = listSessions(getDb(), ws).filter(
           (x) => x.reviewOf === author && x.ticket != null && reviewOutcome(x.saved?.why) === 'fail' && !authorCleared(x.chatId)
         )
-        if (failed.length && rereview_of !== 0 && !failed.some((x) => x.ticket === rereview_of))
+        const open = s.review?.state === 'needs-fixes' || s.review?.state === 'inconclusive' || s.review?.newer
+        if (failed.length && rereview_of !== 0 && !failed.some((x) => x.ticket === rereview_of) && !(open && s.review?.reviewerTicket === rereview_of))
           return said(
             `Not started: ${failed.map((x) => `#${x.ticket}`).join(', ')} found problems in this work. Call this again with rereview_of: ${failed[failed.length - 1].ticket} when the new review checks those points again, or rereview_of: 0 when it looks at something else.`,
             true,
@@ -8137,7 +8197,8 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
         criteria,
         how,
         ui,
-        rereviewOf: rereview_of ?? 0
+        rereviewOf: rereview_of ?? 0,
+        byHand: true
       })
       return said(r.text, !r.ok, author)
     }

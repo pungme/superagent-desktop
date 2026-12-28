@@ -45,6 +45,8 @@ export function createReviewFollower(d: FollowDeps): ReviewFollower {
     d.setBatch?.(ws, b)
   }
   let running = false
+  /** When a review was last tried per project: one that cannot start is not tried at every look. */
+  const tried = new Map<string, number>()
 
   /** Its turn is over. When it did not end well, its cards were never told. */
   const settle = (ws: string, b: FollowBatch, ok: boolean): void => {
@@ -67,11 +69,15 @@ export function createReviewFollower(d: FollowDeps): ReviewFollower {
       else return
     }
     if (failed || recent || d.busy(main)) return
-    const news = (await d.cards(ws)).filter((c) => isNews(c, d.told(c.chatId), now))
+    const all = await d.cards(ws)
+    const news = all.filter((c) => isNews(c, d.told(c.chatId), now))
+    // Whatever the Conductor was told before: this review never started (#517 was told about by the version before).
+    const own = all.find((c) => c.nothingListed && c.kind === 'rereview')
+    const start = own && d.reviewAgain && now - (tried.get(ws) ?? -BATCH_EVERY_MS) >= BATCH_EVERY_MS ? own : undefined
     // Reviews past the cap run one at a time: the next is named when that one is done.
-    const again = news.find((c) => c.nothingListed && c.kind === 'rereview') ?? news.find((c) => c.kind === 'rereview')
+    const again = own ?? news.find((c) => c.kind === 'rereview')
     let due = news.filter((c) => c.kind !== 'rereview' || c === again).slice(0, BATCH_MAX)
-    if (!due.length) return
+    if (!due.length && !start) return
     let heldBack = false
     const mayGo = (): boolean => !(heldBack = d.busy(main) || d.loaded())
     if (!mayGo()) return
@@ -85,10 +91,13 @@ export function createReviewFollower(d: FollowDeps): ReviewFollower {
         ...(c.answer ? { answer: c.answer } : {})
       })
     // Nothing for the Conductor to look at or decide: the review starts without it, and its verdict goes there.
-    if (again?.nothingListed && due.includes(again) && (await d.reviewAgain?.(ws, again).catch(() => false))) {
-      tell(again)
-      d.changed(ws)
-      due = due.filter((c) => c !== again)
+    if (start) {
+      tried.set(ws, now)
+      if (await d.reviewAgain!(ws, start).catch(() => false)) {
+        tell(start)
+        d.changed(ws)
+        due = due.filter((c) => c !== start)
+      }
       if (!due.length || !mayGo()) return
     }
     const batch: FollowBatch = { at: now, pending: true, cards: due.map((c) => c.chatId), reviews: due.map((c) => c.review) }

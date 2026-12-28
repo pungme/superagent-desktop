@@ -87,18 +87,66 @@ export function readFindings(report: string): { findings: Finding[]; unread: str
   return { findings, unread: unread.map((l) => l.trim()) }
 }
 
-const NOT_VERIFIED = /^[\s>*_`•-]*(?:not verified|unverified|could not (?:be )?verif(?:y|ied))[\s*_`]*:[\s*_`]*(.+)$/gim
+/** "NOT VERIFIED: …", also as a heading of its own with the words below it. */
+const NOT_VERIFIED = /^[\s>#*_`•–|-]*(?:not verified|unverified|could not (?:be )?verif(?:y|ied))[\s*_`]*(?::(.*))?$/i
+const NEXT_PART = /^[\s>#*_`-]*(?:verdict|summary|findings)\b/i
+const bare = (l: string): string => l.replace(/[*_`]+/g, '').replace(/^[\s>#•–|-]+/, '').trim()
+/** After "none" and a stop: only words that say it was all looked at. Anything else might be an exception. */
+const ALL_CHECKED = /^(?:(?:all|everything|every|each|of|it|the|them|criterion|criteria|point|points|was|were|is|are|i|have|has|been|checked|verified|tested)[\s.,;:)]*)*$/i
+
+/** Each NOT VERIFIED statement of a report, in order: `none`, `unclear` ("none, except…", nothing behind the label), or its words. */
+type Stated = { is: 'none' | 'unclear' } | { is: 'open'; words: string }
+function statedUnverified(report: string): Stated[] {
+  const lines = report.split('\n')
+  return lines.flatMap((l, n): Stated[] => {
+    const m = NOT_VERIFIED.exec(l)
+    if (!m) return []
+    let next = n + 1
+    while (next < lines.length && !lines[next].trim()) next++
+    const below = next < lines.length && !NEXT_PART.test(lines[next]) ? bare(lines[next]) : ''
+    const said = bare(m[1] ?? '') || below
+    if (!said) return [{ is: 'unclear' as const }]
+    const none = /^(?:none|nothing|n\/a|-+)(?:\s*$|\s*[.,;:(–—-]+\s*(.*)$)/i.exec(said)
+    // "nothing left unchecked", "none that matters": no gap to show, and no plain none either.
+    if (!none && /^(?:none|nothing)\b(?! of\b)/i.test(said)) return [{ is: 'unclear' as const }]
+    if (!none) return [{ is: 'open' as const, words: said.length > 220 ? `${said.slice(0, 217).trimEnd()}…` : said }]
+    return [{ is: ALL_CHECKED.test(none[1] ?? '') ? ('none' as const) : ('unclear' as const) }]
+  })
+}
 
 /** What a review says it could not check ("NOT VERIFIED: saving on the live server"), in its own words; undefined when nothing. */
 export function unverifiedIn(report: string): string | undefined {
-  const said = [...report.matchAll(NOT_VERIFIED)].at(-1)?.[1].replace(/[*_`]+/g, '').trim() ?? ''
-  if (!said || /^(?:none|nothing|n\/a|-)\b[.\s]*$/i.test(said)) return undefined
-  return said.length > 220 ? `${said.slice(0, 217).trimEnd()}…` : said
+  const last = statedUnverified(report).at(-1)
+  return last?.is === 'open' ? last.words : undefined
 }
+
+/** Kept as the words of a pass that never said it checked everything, also when asked. */
+export const UNSAID = 'It did not say that everything was checked.'
+/**
+ * What a pass leaves open. It settles a card only with a readable "NOT VERIFIED: none" and no blocker or major, read
+ * from the whole reply (#708, round 4: a real report said "Unverified: …" above its verdict and cleared a card).
+ * `unclear`: the reviewer is asked once. `severe`: it lists one below its verdict, so it is a fail whatever it calls itself.
+ */
+export function passLeaves(reply: string): { severe?: true; unverified?: string; unclear?: true } | null {
+  const at = [...reply.matchAll(/^[\s>*_`#-]*VERDICT\s*:/gim)].at(-1)?.index ?? 0
+  const severe = (t: string): boolean => readFindings(t).findings.some((f) => f.level !== 'minor')
+  if (severe(reply.slice(at))) return { severe: true }
+  const stated = statedUnverified(reply)
+  const open = stated.findLast((x) => x.is === 'open')
+  if (open?.is === 'open') return { unverified: open.words }
+  return !stated.length || stated.some((x) => x.is === 'unclear') || severe(reply.slice(0, at)) ? { unclear: true } : null
+}
+
 /** It failed the work and names no finding at all: nothing can be checked off, only another review can tell. */
 export function listsNothing(report: string): boolean {
   const { findings, unread } = readFindings(report)
-  return !findings.length && !unread.length
+  if (findings.length || unread.length) return false
+  // Findings without a level ("1. a.txt:2 …", "[P1] …") are findings too.
+  const lines = report.split('\n')
+  const n = lines.findLastIndex((l) => /^[\s>#*_`-]*findings[\s*_`]*(?::|$)/i.test(l))
+  if (n < 0) return true
+  const first = [lines[n].replace(/^[^:]*:?/, ''), ...lines.slice(n + 1)].map(bare).find(Boolean)
+  return !first || /^(?:none(?! of)|nothing|n\/a|no (?:\w+ )?(?:findings?|defects?|problems?|issues?)|-+)(?!\w)/i.test(first)
 }
 
 /** The check that counts for each finding. */

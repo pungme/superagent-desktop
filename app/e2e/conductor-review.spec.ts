@@ -42,7 +42,7 @@ process.stdin.on('data', (c) => {
     n++
     const say = (t) => out({ type: 'assistant', message: { id: 'a' + Math.random(), role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: t }] } })
     out({ type: 'assistant', message: { id: 'u' + Math.random(), role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'tool_use', id: 'tu' + n + Math.random(), name: 'Read', input: { file_path: '/tmp/x' + n } }] } })
-    if (text.includes('independent REVIEWER')) say(text.includes('FAILME') ? 'I built it and opened it. The header is unstyled.\\nVERDICT: fail\\nSUMMARY: Unstyled in dark mode.\\nFINDINGS: [blocker] header has no styles - shot.png - restore the css' : 'Built it, looked at light and dark.\\nVERDICT: pass\\nSUMMARY: Looks right in both.\\nFINDINGS: none')
+    if (text.includes('independent REVIEWER')) say(text.includes('FAILME') ? 'I built it and opened it. The header is unstyled.\\nVERDICT: fail\\nSUMMARY: Unstyled in dark mode.\\nFINDINGS: [blocker] header has no styles - shot.png - restore the css' : 'Built it, looked at light and dark.\\nVERDICT: pass\\nSUMMARY: Looks right in both.\\nNOT VERIFIED: none\\nFINDINGS: none')
     else say('Fixed the header. Done, and the tests pass.')
     out({ type: 'result', subtype: 'success', is_error: false, result: 'done' })
   }

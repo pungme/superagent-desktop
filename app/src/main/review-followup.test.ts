@@ -372,7 +372,7 @@ describe('a failed review is followed up', { timeout: 90_000 }, () => {
       later(30)
       db().prepare("INSERT INTO chat_events (chatId, kind, ts, data) VALUES (?, 'tool_use', ?, '{}')").run(running, Date.now() - HOUR)
       expect(await again(other2, 900)).toMatch(/still under way/)
-      await tools.handleReviewTurn(running, 'VERDICT: pass\nSUMMARY: fine.\nFINDINGS: none', async () => ({ ok: true }))
+      await tools.handleReviewTurn(running, 'VERDICT: pass\nSUMMARY: fine.\nNOT VERIFIED: none\nFINDINGS: none', async () => ({ ok: true }))
       expect(stateOf(author)).toBe('verified')
       expect(await again(other2, 900)).toMatch(/^Review 3 of .* started/)
     })
@@ -560,6 +560,60 @@ describe('a failed review is followed up', { timeout: 90_000 }, () => {
       expect(await check({})).toMatch(/found 2 problems/)
     })
 
+    it('starts although the Conductor was told about the card before (#517 after beta.3)', async () => {
+      answer()
+      land()
+      const [c] = await cards()
+      h.kv.set(`conductor.reviewTold:${author}`, JSON.stringify({ reviewer: review, at: Date.now(), checks: 0, landed: true, head: c.head, answer: c.answer }))
+      await look()
+      expect([rv().rounds, told]).toEqual([3, []])
+    })
+
+    it('one by itself per card, also for a card at round 1; after that only by hand, past the cap too', async () => {
+      put({ rounds: 1 })
+      answer()
+      await look()
+      await verdictOf(NONE)
+      const second = rv().reviewerChatId
+      for (const n of [1, 2, 3]) {
+        said(author, `The review is right, tried again ${n}.`, Date.now() + n * 1000)
+        clock += HOUR
+        await look()
+      }
+      expect([rv().reviewerChatId, told]).toEqual([second, []])
+      const hand = async (): Promise<string> =>
+        (await main.get('conductor_review')!({ ticket: no(author), rereview_of: no(rv().reviewerChatId), asked: 'x', criteria: 'y' })).content[0].text
+      for (const round of [3, 4]) {
+        expect(await hand()).toMatch(new RegExp(`^Review ${round} of .* started`))
+        await verdictOf(NONE)
+      }
+      expect(chip()).toBe('not fully checked')
+    })
+
+    it('silent reviewers are replaced once; then the card says so', async () => {
+      answer()
+      const seen = new Set<string>()
+      const t0 = Date.now()
+      for (let n = 0; n < 6; n++) {
+        vi.useFakeTimers({ toFake: ['Date'], now: t0 + n * 49 * HOUR })
+        await look()
+        if (rv().reviewerChatId !== review) seen.add(rv().reviewerChatId)
+      }
+      expect(seen.size).toBe(2)
+      expect(reviewNote(card().review)).toBe(`Two new reviews ended without a word, so none starts by itself. The review could not check: ${LIVE}`)
+      expect(told).toEqual([])
+    })
+
+    it('findings without a level are findings: nothing starts by itself', async () => {
+      const t = `VERDICT: fail\nSUMMARY: It loses data.\nNOT VERIFIED: ${LIVE}\nFINDINGS:\n1. a.txt:2 the data is lost at once`
+      db().prepare("UPDATE chat_events SET data = ? WHERE chatId = ? AND kind = 'assistant'").run(JSON.stringify({ text: t }), review)
+      put({ summary: t })
+      expect(chip()).toBe('needs fixes')
+      answer()
+      await look()
+      expect(rv().reviewerChatId).toBe(review)
+    })
+
     it('keeps to the limits: one at a time, six a day', async () => {
       answer()
       h.kv.set('conductor.extraReviews:w1', JSON.stringify(Array.from({ length: 6 }, (_, n) => ({ chatId: `x${n}`, at: Date.now() }))))
@@ -585,6 +639,60 @@ describe('a failed review is followed up', { timeout: 90_000 }, () => {
       await look()
       expect(rv().reviewerChatId === first).toBe(false)
       expect(rv().reviewerChatId === review).toBe(!more)
+    })
+  })
+
+  describe('what a pass settles (#708, round 4)', () => {
+    const LIVE = 'saving on the live server'
+    const later = (bound: boolean): void => put({ state: 'reviewing', rounds: 1, ...(bound ? { bound: reviewed } : {}) })
+    const reply = async (text: string): Promise<string[]> => {
+      const out: string[] = []
+      await tools.handleReviewTurn(review, text, async (_c, t) => (out.push(t), { ok: true }))
+      return out
+    }
+    const pass = (line: string, above = ''): string => `${above}VERDICT: pass\nSUMMARY: Fine.\n${line}FINDINGS: none`
+
+    it.each([true, false])('a clean pass does, for an extra review (%s) as for any other; one that left something out does not', async (bound) => {
+      later(bound)
+      await reply(pass('NOT VERIFIED: none\n'))
+      expect(chip()).toBe('verified')
+      later(bound)
+      const [t] = await reply(pass(`NOT VERIFIED: ${LIVE}\n`))
+      expect([chip(), reviewNote(card().review)]).toEqual(['not fully checked', `The review could not check: ${LIVE}`])
+      expect(t).toContain(`rereview_of: ${reviewNo}`)
+      expect(await check({})).toMatch(/nobody's word settles it/)
+      later(bound)
+      await reply(pass('', `- **Unverified:** ${LIVE}\n\n`))
+      expect(chip()).toBe('not fully checked')
+    })
+
+    it('a missing or unreadable line is asked for once; still missing, the card says so', async () => {
+      for (const line of ['', `NOT VERIFIED: none, except ${LIVE}\n`]) {
+        later(false)
+        put({ asked: 0 })
+        expect((await reply(pass(line)))[0]).toContain('Write `NOT VERIFIED: none`')
+        expect(chip()).toBe('reviewing')
+        await reply(pass(line))
+        expect([chip(), reviewNote(card().review)]).toEqual(['not fully checked', 'The review passed it but did not say that everything was checked'])
+        later(false)
+        put({ asked: 1 })
+        await reply(pass('NOT VERIFIED: none\n'))
+        expect(chip()).toBe('verified')
+      }
+    })
+
+    it('one that lists a blocker is a fail: its finding is checked like any other, and its author stays', async () => {
+      later(false)
+      await reply('VERDICT: pass with notes\nSUMMARY: Fine.\nNOT VERIFIED: none\nFINDINGS:\n[blocker] a.txt:2 data is lost')
+      expect(chip()).toBe('needs fixes')
+      land()
+      await sweepTwice(Date.now() + 72 * HOUR)
+      expect(closed(author)).toBe(false)
+    })
+
+    it('a pass stored before this stays as it is', () => {
+      put({ state: 'verified', verdict: 'pass', summary: 'SUMMARY: Fine.\nFINDINGS: none' })
+      expect(chip()).toBe('verified')
     })
   })
 
