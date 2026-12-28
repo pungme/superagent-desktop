@@ -214,9 +214,18 @@ test('every answer to the phone fits, on real data', async () => {
       'routines.list',
       'spaces.list',
       'accounts.list',
-      'prompts.list'
+      'prompts.list',
+      'lists.archived',
+      'lists.aheadBehind',
+      'mac.notifications',
+      'mac.accountsOrder',
+      'mac.limits',
+      'mac.update',
+      'builds.projects'
     ])
       await ask(method, method, {})
+    await ask('mac.statistics', 'mac.statistics', { days: 90 })
+    await ask('mac.calendar', 'mac.calendar', { from: '2026-12-01', to: '2027-02-01' })
     for (const s of w.tree.flatMap((g) => g.workspaces))
       for (const method of [
         'board.list',
@@ -225,7 +234,9 @@ test('every answer to the phone fits, on real data', async () => {
         'conductor.memory',
         'conductor.rules',
         'conductor.overview',
-        'skills.list'
+        'skills.list',
+        'panels.contacts',
+        'builds.get'
       ])
         await ask(`${method} ${s.name}`, method, { workspaceId: s.id })
     await ask('chat.search "the"', 'chat.search', { query: 'the' })
