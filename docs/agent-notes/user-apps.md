@@ -82,6 +82,8 @@ Say what an app should do (Apps → Get apps… → Make your own…, ⌘K, or i
     (CONFINED_LIVE=1, CONFINED_REPORT). It spends allowance and needs the person's go; without it only the checker is tested.
     Run once, 2026-12-28, CLI 2.1.358, Haiku: every outside read, search and new file refused, also through links, by @-mention
     and after resume; bypassPermissions refused. Not shown: the boundary on Edit (it stopped at "not read yet" first).
+    That run ended red: the check did not know the CLI's seven built-in plugins. The check was changed after it (they are allowed;
+    an Edit and a Write that need no read, and an AGENTS.md, were added) and has NOT been run with a real Claude since.
 - **No page may end Superagent** (2026-12-28): in Electron 39 a `<datalist>` in a window not on screen (hidden, minimised, the
   unseen one of `apps_check`) is a SIGSEGV of the whole app, no press needed; fixed in later Electrons. `disown`
   (`user-app-lock.ts`) takes the owner window from the page, so no native suggestions at all: call it after EVERY attach,
