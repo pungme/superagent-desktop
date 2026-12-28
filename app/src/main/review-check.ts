@@ -124,6 +124,24 @@ export async function onlyMainNew(git: Git, main: string, seen: string, head: st
   return includes(git, both, head)
 }
 
+/** The commits on a branch that nobody looked at, newest first: what main brought in is not named. */
+async function unseenCommits(git: Git, main: string, seen: string[], head: string): Promise<string> {
+  const line = (await ask(git, ['rev-list', '--first-parent', '--max-count=30', head, `^${main}`])).split('\n').filter(Boolean)
+  const named: string[] = []
+  for (const c of line) {
+    let looked = false
+    for (const s of seen) looked ||= await sure(onlyMainNew(git, main, s, c))
+    if (looked) break
+    const parent = await commitOf(git, (await git(['rev-parse', '--verify', '--quiet', `${c}^1`])) ?? '')
+    if (!parent || !(await sure(onlyMainNew(git, main, parent, c)))) named.push(c)
+  }
+  if (!named.length) named.push(head)
+  const said: string[] = []
+  for (const c of named.slice(0, 3)) said.push(await ask(git, ['log', '-1', '--abbrev=8', '--format=%h "%s"', c]))
+  const more = named.length - said.length
+  return `nobody looked at ${said.join(', ')}${more ? ` and ${more} more commit${more === 1 ? '' : 's'}` : ''} on its branch`
+}
+
 /** What a commit's change of a file took out and put in, by hunk, with one line around it. */
 function hunksOf(diff: string): { old: string; now: string; out: string[]; first: boolean; last: boolean }[] {
   return diff
@@ -195,8 +213,15 @@ export type Standing = Pick<ReviewCheck, 'onMain' | 'workOnMain' | 'authorHas' |
  * the fix back; the author's
  * side is asked anew each time: a new commit of its own is work nobody checked, until it is on main. What main
  * brought into its branch is not its work, and with everything on main it owes nothing.
+ * `tell` gets the one reason why the author's side does not have it, in words.
  */
-export async function standing(git: Git, main: () => Promise<string>, c: ReviewCheck, author: string | null): Promise<Standing> {
+export async function standing(
+  git: Git,
+  main: () => Promise<string>,
+  c: ReviewCheck,
+  author: string | null,
+  tell?: (why: string) => void
+): Promise<Standing> {
   // Findings often share a file and revision. Reuse those reads for this
   // refresh only; a later refresh must see changes to the author's branch.
   const run = git
@@ -216,8 +241,11 @@ export async function standing(git: Git, main: () => Promise<string>, c: ReviewC
   let ref: string | null = null
   const mainNow = async (): Promise<string> => (ref ??= await main())
   // Taken back on main since: not fixed, wherever else the fix still is.
-  if (fixed.length && (await undoneOnMain(git, await mainNow(), c)).length)
+  const back = fixed.length ? await undoneOnMain(git, await mainNow(), c) : []
+  if (back.length) {
+    tell?.(`finding ${back[0].n}: ${back[0].evidence}`.replace(/\.$/, ''))
     return { onMain: false, workOnMain: c.workOnMain, authorHas: false, authorLanded: undefined }
+  }
   if (!c.onMain || !c.workOnMain) {
     const m = await mainNow()
     out.onMain = await sure(
@@ -232,10 +260,15 @@ export async function standing(git: Git, main: () => Promise<string>, c: ReviewC
       (!!author && author !== 'gone' && (await sure(includes(git, m, author))))
   }
   // No folder, so nothing of its own but what is on main.
-  if (author === 'gone') out.authorHas = checkTotals(c).resolved && out.onMain && out.workOnMain
-  else if (author && author !== 'none' && checkTotals(c).resolved)
+  if (author === 'gone') {
+    out.authorHas = checkTotals(c).resolved && out.onMain && out.workOnMain
+    if (!out.authorHas) tell?.(`its folder was cleared away and ${out.onMain ? 'the reviewed work is' : 'the fixes are'} not on main`)
+  } else if (!author) tell?.('its folder could not be read')
+  else if (author !== 'none' && checkTotals(c).resolved)
     out.authorHas = await sure(
       (async () => {
+        // Stays when git gives no answer below.
+        tell?.(`git could not compare its branch (${author.slice(0, 8)}) with what was checked`)
         if (author === c.authorLanded) return true
         const m = await mainNow()
         if (out.onMain && out.workOnMain && (await includes(git, m, author))) {
@@ -245,9 +278,15 @@ export async function standing(git: Git, main: () => Promise<string>, c: ReviewC
         const base = await ask(git, ['merge-base', m, author])
         for (const x of answered) {
           // Gone from the author's branch: only main itself may have moved the line on, after the fix landed.
-          if (!(await stands(git, author, x)) && !(out.onMain && !(await stands(git, base, x)))) return false
+          if (!(await stands(git, author, x)) && !(out.onMain && !(await stands(git, base, x)))) {
+            tell?.(`its branch (${author.slice(0, 8)}) does not have what was checked for finding ${x.n} in ${x.file}`)
+            return false
+          }
           if (await onlyMainNew(git, m, x.revision, author)) continue
-          if (!c.authorLanded || !(await onlyMainNew(git, m, c.authorLanded, author))) return false
+          if (!c.authorLanded || !(await onlyMainNew(git, m, c.authorLanded, author))) {
+            if (tell) tell(await unseenCommits(git, m, [x.revision, ...(c.authorLanded ? [c.authorLanded] : [])], author))
+            return false
+          }
         }
         return true
       })()

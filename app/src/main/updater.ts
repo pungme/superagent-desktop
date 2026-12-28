@@ -2,7 +2,12 @@ import { allowQuit, flushAllTranscripts } from './transcripts'
 import { autoUpdater } from 'electron-updater'
 import { GitHubProvider } from 'electron-updater/out/providers/GitHubProvider'
 import { filterNonVersionEntries } from './update-feed'
-import { BrowserWindow, Notification, app, ipcMain, session } from 'electron'
+import {
+  RecoveringUpdateExecutor,
+  isUpdateSessionError,
+  UPDATE_REOPEN_MESSAGE
+} from './update-executor'
+import { BrowserWindow, Notification, app, ipcMain } from 'electron'
 import { is } from '@electron-toolkit/utils'
 import { appendFileSync } from 'fs'
 import { join } from 'path'
@@ -83,12 +88,7 @@ const OFFLINE_MARKERS = [
   'ERR_EMPTY_RESPONSE',
   'ERR_RESPONSE_HEADERS_TRUNCATED',
   'ERR_CONTENT_LENGTH_MISMATCH',
-  'ERR_SOCKET_NOT_CONNECTED',
-  // Electron's network service can occasionally get wedged after the app has
-  // been alive for days. In that state every updater request fails immediately
-  // with this otherwise-unspecific error until its pooled connections are
-  // closed. Treat it as recoverable and retry once below.
-  'net::ERR_FAILED'
+  'ERR_SOCKET_NOT_CONNECTED'
   // Still deliberately NOT a bare 'net::' catch-all: genuinely actionable errors
   // (ERR_CERT_*, ERR_SSL_*, ERR_BLOCKED_BY_CLIENT) must still surface on a manual
   // "Check for updates".
@@ -103,27 +103,17 @@ class VersionTagsOnlyProvider extends GitHubProvider {
   // httpRequest is protected in the base class; same signature.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   protected httpRequest(url: any, headers: any, token: any): Promise<string | null> {
-    return super.httpRequest(url, headers, token).then((body) =>
-      body && String(url).endsWith('.atom') ? filterNonVersionEntries(body) : body
-    )
+    return super
+      .httpRequest(url, headers, token)
+      .then((body) =>
+        body && String(url).endsWith('.atom') ? filterNonVersionEntries(body) : body
+      )
   }
 }
 
 export function startAutoUpdate(): void {
-  const checkForUpdates = async (): ReturnType<typeof autoUpdater.checkForUpdates> => {
-    try {
-      return await autoUpdater.checkForUpdates()
-    } catch (err) {
-      const message = String((err as Error)?.message ?? err)
-      if (!message.includes('net::ERR_FAILED')) throw err
-
-      // Do not make the user quit a days-old session just because Chromium's
-      // updater connection pool got stuck. Dropping those connections is safe
-      // for open pages; their next request transparently reconnects.
-      await session.defaultSession.closeAllConnections()
-      return autoUpdater.checkForUpdates()
-    }
-  }
+  const checkForUpdates = (): ReturnType<typeof autoUpdater.checkForUpdates> =>
+    autoUpdater.checkForUpdates()
 
   // Manual "check now" from Settings. Registered before the dev bail-out so the
   // invoke never dangles in dev — it just reports the current version. If a
@@ -139,9 +129,11 @@ export function startAutoUpdate(): void {
       return {
         current: app.getVersion(),
         latest: null,
-        error: isOfflineError(msg)
-          ? "Couldn't reach the update server — check your connection."
-          : msg
+        error: isUpdateSessionError(err)
+          ? UPDATE_REOPEN_MESSAGE
+          : isOfflineError(msg)
+            ? "Couldn't reach the update server — check your connection."
+            : msg
       }
     }
   })
@@ -259,6 +251,10 @@ export function startAutoUpdate(): void {
 
   if (is.dev) return
 
+  // The provider retains this executor; recovery changes only its network session.
+  // electron-updater exposes this runtime field but omits it from its declarations.
+  ;(autoUpdater as unknown as { httpExecutor: RecoveringUpdateExecutor }).httpExecutor =
+    new RecoveringUpdateExecutor((auth, callback) => autoUpdater.emit('login', auth, callback))
   autoUpdater.autoDownload = true
   autoUpdater.autoInstallOnAppQuit = true
   // electron-updater documents this as true by default, but Squirrel's staged
@@ -323,6 +319,10 @@ export function startAutoUpdate(): void {
     // Offline / DNS hiccup on a routine background check: log it, but don't paint
     // a red "Update failed" banner the user can't act on — it retries on its own,
     // and a manual "Check for updates" still reports the friendly version.
+    if (isUpdateSessionError(err)) {
+      broadcast('update:error', UPDATE_REOPEN_MESSAGE)
+      return
+    }
     if (isOfflineError(msg)) return
     // A release with no build for this OS yet (a Mac-only release seen from
     // Windows): nothing to update to, not a failure. It is picked up once a
