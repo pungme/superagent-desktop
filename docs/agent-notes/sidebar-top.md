@@ -31,8 +31,7 @@ run or a VoiceOver session. The renderer is English-only; there are no translate
 
 ## Follow-up before independent review
 
-- The disclosure-to-needs badge gap is at least 8px (margin-left, rather than an auto margin that can
-  collapse to zero). The data-copy spec measures it for 3 and 12 at every supported test width/theme.
+- The disclosure-to-needs badge gap is at least 8px (now a column-gap, see the review fixes below).
 - The first dark screenshot's Routines selection was real: the test had opened Routines before its
   reload and `cove.overlay` restored it. Baseline screenshots now explicitly clear that saved overlay.
   The spec captures Today, Routines, reload-restored versions, neither, and Settings, asserting both
@@ -40,3 +39,16 @@ run or a VoiceOver session. The renderer is English-only; there are no translate
 - Settings can cover either page without resetting overlay. `app/src/renderer/src/App.tsx` now passes
   pagesCovered to Sidebar so neither page claims to be selected while Settings is visible.
 - New evidence is in .superagent/sidebar-top/review-fixes-20261228; earlier pictures stay intact.
+
+## After the independent review of dd306413
+
+- At 200px the badge ran under the plus (a click on its edge started another Conductor) while the
+  heading's scrollWidth reported no overflow. Mark, title, caret and folded count are now one unit
+  (`.sidebar-conductor-line`); the badge sits beside it or wraps under the title when there is no room.
+  It always says "N need you" (the number-only narrow badge is gone). Do not put the badge back on a
+  line that cannot wrap: "128 need you" does not fit beside the title in a narrow sidebar.
+- Apps never cuts its label; at a sidebar of 220px or less the action reads "New" (`.sac-rest` hidden),
+  its accessible name stays "New app".
+- AppsSection takes `covered` (pagesCovered): no app is marked while Settings covers the desk.
+- The spec's `headingProblems` compares every pair of rectangles and asks elementFromPoint which button
+  is at each piece's edges: 200/220/324px, 0/3/12/128 needing you, 18 apps, folded and open, both themes.

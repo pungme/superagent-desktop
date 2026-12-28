@@ -21938,17 +21938,12 @@ body.cd-resizing * {
   text-transform: none;
   white-space: nowrap;
 }
-/* A narrow sidebar keeps the title whole: the badge drops to its number (the tooltip has words). */
+/* The title stays whole; a badge with no room beside it goes below (sidebar-top.css). */
 .sidebar-conductor {
   container-type: inline-size;
 }
 .sidebar-conductor .sidebar-group-title {
   flex: none;
-}
-@container (max-width: 200px) {
-  .scn-words {
-    display: none;
-  }
 }
 [data-theme='dark'] .sidebar-conductor-needs {
   background: rgba(245, 184, 61, 0.16);

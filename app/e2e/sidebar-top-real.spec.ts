@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -8,6 +8,68 @@ const DATA = process.env.COVE_PERF_DATA
 const OUT = process.env.TOP_SHOTS
 const DRAFT = process.env.TOP_DRAFT === '1'
 test.skip(!DATA || !OUT, 'set COVE_PERF_DATA and TOP_SHOTS')
+
+/**
+ * The Apps and Conductor headings, piece by piece. A flex child can run under its neighbour while the
+ * heading's scrollWidth says nothing overflows, so every pair of rectangles is compared, and points
+ * just inside each piece's edges are asked which button is there.
+ */
+const headingProblems = (
+  page: Page
+): Promise<{ problems: string[]; rects: Record<string, number[]> }> =>
+  page.evaluate(() => {
+    const problems: string[] = []
+    const rects: Record<string, number[]> = {}
+    for (const [section, action] of [
+      ['.sidebar-apps', 'new-app'],
+      ['.sidebar-conductor', 'sidebar-conductor-add']
+    ]) {
+      const head = document.querySelector(`${section} > .sidebar-group-head`)!
+      // Eighteen open apps push the Conductor heading under the footer: look at each one on screen.
+      head.scrollIntoView({ block: 'center' })
+      const box = head.getBoundingClientRect()
+      const toggle = head.querySelector('.sidebar-chats-toggle')!
+      const plus = head.querySelector(`[data-testid="${action}"]`)!
+      const parts = (
+        [
+          ['mark', '.sidebar-conductor-mark', toggle],
+          ['title', '.sidebar-group-title', toggle],
+          ['caret', '.sidebar-chats-caret', toggle],
+          ['count', '.sidebar-chats-count', toggle],
+          ['badge', '.sidebar-conductor-needs', toggle],
+          ['action', `[data-testid="${action}"]`, plus]
+        ] as [string, string, Element][]
+      ).flatMap(([name, sel, owner]) => {
+        const el = head.querySelector(sel)
+        return el ? [{ name: `${section} ${name}`, el, owner, r: el.getBoundingClientRect() }] : []
+      })
+      for (const { name, el, owner, r } of parts) {
+        rects[name] = [r.left, r.top, r.right, r.bottom].map((n) => Math.round(n * 100) / 100)
+        if (r.left < box.left || r.right > box.right || r.top < box.top || r.bottom > box.bottom)
+          problems.push(`${name} leaves the heading`)
+        if (name.endsWith('title') && el.scrollWidth > el.clientWidth)
+          problems.push(`${name} is cut`)
+        for (const x of [r.left + 2, (r.left + r.right) / 2, r.right - 2])
+          if (document.elementFromPoint(x, (r.top + r.bottom) / 2)?.closest('button') !== owner)
+            problems.push(`${name}: x=${x.toFixed(1)} belongs to something else`)
+      }
+      parts.forEach((a, i) =>
+        parts.slice(i + 1).forEach((b) => {
+          const dx = Math.max(a.r.left, b.r.left) - Math.min(a.r.right, b.r.right)
+          const dy = Math.max(a.r.top, b.r.top) - Math.min(a.r.bottom, b.r.bottom)
+          // On one line: 8px around the badge, 4px between the others (the mark has its own slot).
+          const names = [a.name, b.name]
+          const min = names.some((n) => n.endsWith('mark'))
+            ? 0
+            : names.some((n) => n.endsWith('badge'))
+              ? 7.9
+              : 3.9
+          if (dy < 0 && dx < min) problems.push(`${a.name} / ${b.name}: ${dx.toFixed(2)}px apart`)
+        })
+      )
+    }
+    return { problems, rects }
+  })
 
 test('sidebar top: real-data copy, themes, density and reachable controls', async () => {
   test.setTimeout(300_000)
@@ -54,9 +116,11 @@ test('sidebar top: real-data copy, themes, density and reachable controls', asyn
           ipcMain.handle('user-apps:list', () =>
             Array.from({ length: apps }, (_, i) => ({
               id: `sidebar-test-${i}`,
-              name: ['Spending', 'Reading list', 'Summer in Copenhagen'][i],
+              name:
+                ['Spending', 'Reading list', 'Summer in Copenhagen'][i] ??
+                `Long application ${i} for all our projects`,
               chatId: `sidebar-test-chat-${i}`,
-              icon: ['chart', 'book', 'plane'][i],
+              icon: ['chart', 'book', 'plane'][i % 3],
               color: 'blue',
               position: i,
               createdAt: 1,
@@ -232,12 +296,7 @@ test('sidebar top: real-data copy, themes, density and reachable controls', asyn
           const badge = page.getByTestId('sidebar-conductor-needs')
           if (needs) {
             await expect(badge).toContainText(String(needs))
-            const gap = await badge.evaluate((el) => {
-              const caret = el.parentElement!.querySelector('.sidebar-chats-caret')!
-              return el.getBoundingClientRect().left - caret.getBoundingClientRect().right
-            })
-            expect(gap).toBeGreaterThanOrEqual(8)
-            results.push({ theme, width, needs, disclosureToBadgeGap: gap })
+            await expect(badge).toContainText('need you')
           } else await expect(badge).toHaveCount(0)
           if (needs)
             await expect(
@@ -272,6 +331,7 @@ test('sidebar top: real-data copy, themes, density and reachable controls', asyn
               els.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.className)
             )
           expect(overflow).toEqual([])
+          expect((await headingProblems(page)).problems).toEqual([])
           const navHeights = await page
             .locator('.sidebar-top-nav > button')
             .evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height))
@@ -288,6 +348,37 @@ test('sidebar top: real-data copy, themes, density and reachable controls', asyn
           results.push({ theme, width, needs, apps, recentsOpen: needs === 12, overflow })
         }
     }
+    // Both headings folded and open, 18 apps, every count: rectangles and what is at each point.
+    for (const theme of ['light', 'dark'])
+      for (const width of [200, 220, 324])
+        for (const needs of [0, 3, 12, 128]) {
+          await mock(needs, 18)
+          await prepare(theme, width)
+          const toggles = [
+            page.getByTestId('sidebar-apps').locator('.sidebar-chats-toggle'),
+            page.getByTestId('sidebar-conductor').locator('.sidebar-chats-toggle').first()
+          ]
+          await expect(page.locator('.sidebar-apps [data-app-id]')).toHaveCount(18)
+          for (const folded of [false, true]) {
+            for (const t of toggles) {
+              if (folded) await t.press('Enter')
+              await expect(t).toHaveAttribute('aria-expanded', folded ? 'false' : 'true')
+            }
+            const tag = `${theme}-${width}-${needs}-${folded ? 'folded' : 'open'}`
+            await page.waitForTimeout(200)
+            const { problems, rects } = await headingProblems(page)
+            results.push({ headings: tag, problems, rects })
+            expect(problems, tag).toEqual([])
+            await shot(`heading-${tag}`)
+            await expect(page.getByRole('button', { name: 'New app', exact: true })).toHaveCount(1)
+            const mark = (await page
+              .locator('.sidebar-conductor .sidebar-conductor-mark')
+              .first()
+              .boundingBox())!
+            const add = (await page.getByTestId('sidebar-conductor-add').boundingBox())!
+            expect([mark.width, mark.height, add.width, add.height]).toEqual([28, 12, 20, 20])
+          }
+        }
     for (const theme of ['light', 'dark']) {
       await mock(12, 3)
       await prepare(theme, 200)
@@ -338,6 +429,53 @@ test('sidebar top: real-data copy, themes, density and reachable controls', asyn
     await add.press('Enter')
     await expect(page.getByRole('list', { name: 'Start a Conductor for' })).toHaveCount(0)
     writeFileSync(join(OUT!, 'checks.json'), JSON.stringify(results, null, 2))
+  } finally {
+    await app.close()
+  }
+})
+
+test('sidebar top: an open app is marked only while it is on screen', async () => {
+  test.skip(DRAFT, 'not part of the baseline drawings')
+  test.setTimeout(120_000)
+  const r = rig()
+  mkdirSync(OUT!, { recursive: true })
+  writeFileSync(join(r.pages, 'notes.html'), '<!doctype html><h1>Notes</h1>')
+  const { app, page } = await r.launch()
+  try {
+    const made = await page.evaluate(() => window.cove.userApps.make('page:notes'))
+    expect(made?.error).toBeUndefined()
+    const row = page.locator(`.sidebar-apps [data-app-id="${made!.id}"]`)
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate((theme) => {
+        localStorage.setItem('cove.theme', theme)
+        localStorage.setItem('cove.sidebarWidth', '324')
+      }, theme)
+      await page.reload()
+      await row.press('Enter')
+      // A keyboard focus ring is not a selection: keep it out of the pictures.
+      const picture = async (state: string): Promise<void> => {
+        await page.evaluate(() => (document.activeElement as HTMLElement)?.blur())
+        await page.screenshot({ path: join(OUT!, `app-${theme}-${state}.png`) })
+      }
+      const marked = async (): Promise<void> => {
+        await expect(row).toHaveAttribute('aria-current', 'true')
+        await expect(row).toHaveClass(/\bactive\b/)
+      }
+      await marked()
+      await picture('open')
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('cove:open-settings')))
+      await expect(page.locator('.settings-page')).toBeVisible()
+      await expect(row).not.toHaveAttribute('aria-current')
+      await expect(row).not.toHaveClass(/\bactive\b/)
+      await picture('settings')
+      await page
+        .locator('.settings-page')
+        .getByRole('button', { name: 'Done', exact: true })
+        .press('Enter')
+      await expect(page.locator('.settings-page')).toHaveCount(0)
+      await marked()
+      await picture('restored')
+    }
   } finally {
     await app.close()
   }

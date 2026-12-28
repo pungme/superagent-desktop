@@ -94,9 +94,53 @@
   }
 }
 
-/* Auto margins can collapse to zero inside the intrinsic-width heading button.
-   Keep the disclosure separate from the count, including two-digit narrow badges. */
+/* The Conductor heading: mark, title, disclosure and folded count are one line; the needs badge
+   sits beside them, or under the title when the plus leaves no room. Any width, count or fold state
+   keeps badge and plus apart, because the badge wraps instead of running under the action. */
+.sidebar-top-section > .sidebar-group-head .sidebar-chats-toggle:has(> .sidebar-conductor-line) {
+  flex-wrap: wrap;
+  column-gap: 8px;
+  padding-left: var(--sb-slot);
+}
+.sidebar-conductor-line {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  min-height: 26px;
+  margin-left: calc(-1 * var(--sb-slot));
+}
+.sidebar .sidebar-conductor-line > .sidebar-conductor-mark {
+  width: var(--sb-slot);
+  height: var(--sb-mark);
+  margin: 0;
+}
+.sidebar-conductor-line > .sidebar-chats-caret,
+.sidebar-conductor-line > .sidebar-chats-count {
+  margin-left: 4px;
+}
 .sidebar-top-section .sidebar-conductor-needs {
-  margin-left: 8px;
-  flex-shrink: 0;
+  flex: none;
+  margin-left: 0;
+}
+/* The plus stays level with the title when the badge is below it. */
+.sidebar-conductor.sidebar-top-section > .sidebar-group-head {
+  align-items: flex-start;
+}
+.sidebar-conductor.sidebar-top-section > .sidebar-group-head .sidebar-head-actions {
+  min-height: 26px;
+  margin-left: 4px;
+}
+
+/* Apps: the label is never cut; in a narrow sidebar the action shortens to "New" (it keeps the
+   accessible name "New app"). */
+.sidebar-apps.sidebar-top-section {
+  container-type: inline-size;
+}
+.sidebar-apps > .sidebar-group-head .sidebar-group-title {
+  flex: none;
+}
+@container (max-width: 200px) {
+  .sac-rest {
+    display: none;
+  }
 }

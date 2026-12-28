@@ -3350,15 +3350,17 @@ function ConductorSection(): React.JSX.Element | null {
           aria-label={`Conductor${needs > 0 ? `, ${needs} ${needs === 1 ? 'agent needs' : 'agents need'} you` : ''}`}
           title={open ? 'Hide the Conductors' : 'Show the Conductors'}
         >
-          <ConductorMark />
-          <span className="sidebar-group-title">Conductor</span>
-          <span
-            className="sidebar-chats-caret"
-            style={{ transform: open ? 'none' : 'rotate(-90deg)' }}
-          >
-            <Chevron size={11} />
+          <span className="sidebar-conductor-line">
+            <ConductorMark />
+            <span className="sidebar-group-title">Conductor</span>
+            <span
+              className="sidebar-chats-caret"
+              style={{ transform: open ? 'none' : 'rotate(-90deg)' }}
+            >
+              <Chevron size={11} />
+            </span>
+            {!open && <span className="sidebar-chats-count">{rows.length}</span>}
           </span>
-          {!open && <span className="sidebar-chats-count">{rows.length}</span>}
           {needs > 0 && (
             <span
               className="sidebar-conductor-needs"
@@ -3733,7 +3735,7 @@ export function Sidebar({ pagesCovered = false }: { pagesCovered?: boolean }): R
             </button>
           </nav>
           <RecentsSection />
-          <AppsSection />
+          <AppsSection covered={pagesCovered} />
           <ConductorSection />
           {/* Under Today: the fixed way in first, then what you made. */}
           <SplitsSection />
