@@ -1,3 +1,4 @@
+import { recoveringFetch } from './recovering-fetch'
 import { raiseOverlays } from './overlay-stack'
 import { APP_PLACE } from './pane-key-guard'
 import {
@@ -29,7 +30,6 @@ import {
   ipcMain,
   shell,
   app,
-  net,
   Menu,
   clipboard,
   dialog
@@ -231,7 +231,7 @@ async function fetchFavicon(id: string, url: string, onReady: () => void): Promi
     // served a page to "Chrome" then sees a favicon request from Electron on
     // the same connection — which is worse than either alone, and is the kind
     // of contradiction bot detection is built to spot.
-    const res = await net.fetch(url, {
+    const res = await recoveringFetch(url, {
       headers: { 'User-Agent': chromeUserAgent(app.userAgentFallback) }
     })
     if (!res.ok) return

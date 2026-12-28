@@ -15,6 +15,13 @@ test('updater recovers checks and verified downloads after its network service c
     external: ['electron', 'electron-updater/*'],
     outfile: join(dir, 'executor.cjs')
   })
+  buildSync({
+    entryPoints: [join(__dirname, '../src/main/recovering-fetch.ts')],
+    bundle: true,
+    platform: 'node',
+    external: ['electron'],
+    outfile: join(dir, 'fetch.cjs')
+  })
   writeFileSync(
     join(dir, 'main.cjs'),
     `globalThis.testRequire=require; const {app}=require('electron'); app.setPath('userData', ${JSON.stringify(join(dir, 'data'))}); app.whenReady().then(()=>app.dock?.hide());`
@@ -74,6 +81,10 @@ test('updater recovers checks and verified downloads after its network service c
           const closed = await old.request(opts).then(() => 'unexpected success', String)
           const check = (await fixed.request(opts)).length
           const defaultFetch = await net.fetch(url.href).then((r) => r.status, String)
+          const { recoveringFetch } = require(
+            require('node:path').join(require('node:path').dirname(executorPath), 'fetch.cjs')
+          )
+          const recoveredFetch = await recoveringFetch(url.href).then((r) => r.status)
           crash()
           await new Promise((r) => setTimeout(r, 500))
           const dest = require('node:path').join(app.getPath('userData'), 'download.zip')
@@ -91,7 +102,16 @@ test('updater recovers checks and verified downloads after its network service c
           const badHash = await fixed
             .download(url, dest, { cancellationToken: new CancellationToken(), sha512: 'wrong' })
             .then(() => 'unexpected success', String)
-          return { stale, closed, check, defaultFetch, downloaded, interruptedDownload, badHash }
+          return {
+            stale,
+            closed,
+            check,
+            defaultFetch,
+            recoveredFetch,
+            downloaded,
+            interruptedDownload,
+            badHash
+          }
         } finally {
           server.closeAllConnections()
           server.close()
@@ -107,6 +127,7 @@ test('updater recovers checks and verified downloads after its network service c
     expect(result.interruptedDownload).toBe(true)
     expect(result.badHash).toContain('checksum mismatch')
     expect(result.defaultFetch).toContain('net::ERR_FAILED')
+    expect(result.recoveredFetch).toBe(200)
   } finally {
     await instance.close()
   }
