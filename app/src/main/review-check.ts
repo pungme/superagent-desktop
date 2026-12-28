@@ -28,7 +28,7 @@ export interface CheckRequest {
   isAuthor: boolean
   /** Commits the checker made itself (its worktree's own log). */
   ownCommits: Set<string>
-  /** Where the author's branch stands now; null when unknown, 'none' when the review was of main itself. */
+  /** Where the author's branch stands now; null when unknown, 'none' when the review was of main itself, 'gone' when its folder was cleared away. */
   author: string | null
   items: CheckInput[]
   now: number
@@ -51,7 +51,8 @@ async function ask(git: Git, args: string[]): Promise<string> {
 async function commitOf(git: Git, ref: string): Promise<string | null> {
   return HASH.test(ref) ? (await git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])) || null : null
 }
-const contains = async (git: Git, rev: string, commit: string): Promise<boolean> =>
+/** `commit` is in the history of `rev`. */
+export const contains = async (git: Git, rev: string, commit: string): Promise<boolean> =>
   (await ask(git, ['rev-list', '--max-count=1', commit, `^${rev}`])) === ''
 
 /** `rev` has everything `commit` brings: in its history, or squashed or rebased (merging it would change nothing). */
@@ -97,7 +98,8 @@ async function onMain(git: Git, main: string, reviewed: string, x: FindingCheck)
   return !x.gone && !(await stands(git, base, x))
 }
 
-const sure = async (q: Promise<boolean>): Promise<boolean> => {
+/** A question git cannot answer counts as no. */
+export const sure = async (q: Promise<boolean>): Promise<boolean> => {
   try {
     return await q
   } catch (e) {
@@ -110,7 +112,7 @@ const sure = async (q: Promise<boolean>): Promise<boolean> => {
  * Everything in `head` was looked at in `seen`, but for what main brought in: `head` is what git itself makes of
  * `seen` and the main it holds. A conflict somebody settled by hand, or an edit slipped into a merge, is not.
  */
-async function onlyMainNew(git: Git, main: string, seen: string, head: string): Promise<boolean> {
+export async function onlyMainNew(git: Git, main: string, seen: string, head: string): Promise<boolean> {
   if (await includes(git, seen, head)) return true
   const base = await ask(git, ['merge-base', main, head])
   if (await contains(git, seen, base)) return false // no newer main in it: what is new is the author's
@@ -122,9 +124,75 @@ async function onlyMainNew(git: Git, main: string, seen: string, head: string): 
   return includes(git, both, head)
 }
 
+/** What a commit's change of a file took out and put in, by hunk, with one line around it. */
+function hunksOf(diff: string): { old: string; now: string; out: string[]; first: boolean; last: boolean }[] {
+  return diff
+    .split(/^(?=@@ )/m)
+    .slice(1)
+    .map((h) => {
+      const lines = h.split('\n').slice(1).filter((l) => /^[ +-]/.test(l))
+      const side = (skip: string): string => squeeze(lines.filter((l) => l[0] !== skip).map((l) => l.slice(1)).join('\n'))
+      return {
+        old: side('+'),
+        now: side('-'),
+        out: lines.filter((l) => l[0] === '-').map((l) => squeeze(l.slice(1))),
+        first: lines[0]?.[0] !== ' ',
+        last: lines.at(-1)?.[0] !== ' '
+      }
+    })
+}
+
+/**
+ * Main had this fix and has the old code again: the line the check quoted stands as before the fix, and what the
+ * fix replaced is back. Later work that wrote something else there is not that.
+ */
+async function undone(git: Git, main: string, x: FindingCheck, landed: boolean): Promise<boolean> {
+  if (await stands(git, main, x)) return false
+  if (!landed && !(await contains(git, main, x.fixedIn!))) return false
+  if (x.gone) return true // what the fix took out is there again
+  const at = async (rev: string): Promise<string | null> => {
+    const blob = await blobOf(git, rev, x.file!)
+    return blob ? await ask(git, ['cat-file', 'blob', blob]) : null
+  }
+  const [then, fix, now] = [await at(`${x.fixedIn}^1`), await at(x.fixedIn!), await at(main)]
+  if (now === null || then === null) return now === then // the fix made the file; without it there is none
+  const quote = squeeze(x.quote!)
+  const all = hunksOf(await ask(git, ['diff', '--no-color', '--no-ext-diff', '-U1', `${x.fixedIn}^1`, x.fixedIn!, '--', `:(top,literal)${x.file}`]))
+  const about = all.filter((h) => h.now.includes(quote) && !h.old.includes(quote))
+  const lines = (s: string | null): Set<string> => new Set((s ?? '').split('\n').map(squeeze))
+  const [had, has] = [lines(fix), lines(now)]
+  const body = squeeze(now)
+  return (about.length ? about : all).some(
+    (h) =>
+      h.out.some((l) => l.length >= MIN_QUOTE && has.has(l) && !had.has(l)) ||
+      (!!h.old && !squeeze(fix ?? '').includes(h.old) && (h.first ? body.startsWith(h.old) : h.last ? body.endsWith(h.old) : body.includes(h.old))) ||
+      // Lines only added at the end or the start of a file: it ends (starts) where it did before.
+      (!!h.old && !h.out.length && (h.last ? body.endsWith(h.old) : h.first && body.startsWith(h.old)))
+  )
+}
+
+/** The findings whose checked fix was taken back on main since: open again, with main as the evidence. */
+export async function undoneOnMain(git: Git, main: string, c: ReviewCheck, now = 0): Promise<FindingCheck[]> {
+  const out: FindingCheck[] = []
+  for (const x of latestChecks(c).values())
+    if (x.result === 'fixed' && x.file && x.quote && (await sure(undone(git, main, x, c.onMain))))
+      out.push({
+        n: x.n,
+        result: 'open',
+        evidence: `The fix ${x.fixedIn!.slice(0, 8)} was taken back on main: ${x.file} has the code from before it again.`,
+        revision: (await git(['rev-parse', main])) ?? main,
+        by: SUPERAGENT,
+        at: now
+      })
+  return out
+}
+/** Who wrote a check that Superagent itself made from git. */
+export const SUPERAGENT = 'Superagent'
+
 export type Standing = Pick<ReviewCheck, 'onMain' | 'workOnMain' | 'authorHas' | 'authorLanded'>
 /**
- * Where the checked fixes stand now. On main once is on main (later work may move the line on); the author's
+ * Where the checked fixes stand now. On main once is on main (later work may move the line on), unless main took
+ * the fix back; the author's
  * side is asked anew each time: a new commit of its own is work nobody checked, until it is on main. What main
  * brought into its branch is not its work, and with everything on main it owes nothing.
  */
@@ -147,6 +215,9 @@ export async function standing(git: Git, main: () => Promise<string>, c: ReviewC
   const out: Standing = { onMain: c.onMain, workOnMain: c.workOnMain, authorHas: author === 'none', authorLanded: c.authorLanded }
   let ref: string | null = null
   const mainNow = async (): Promise<string> => (ref ??= await main())
+  // Taken back on main since: not fixed, wherever else the fix still is.
+  if (fixed.length && (await undoneOnMain(git, await mainNow(), c)).length)
+    return { onMain: false, workOnMain: c.workOnMain, authorHas: false, authorLanded: undefined }
   if (!c.onMain || !c.workOnMain) {
     const m = await mainNow()
     out.onMain = await sure(
@@ -158,9 +229,11 @@ export async function standing(git: Git, main: () => Promise<string>, c: ReviewC
     out.workOnMain =
       author === 'none' ||
       (!!c.reviewed && (await sure(includes(git, m, c.reviewed)))) ||
-      (!!author && (await sure(includes(git, m, author))))
+      (!!author && author !== 'gone' && (await sure(includes(git, m, author))))
   }
-  if (author && author !== 'none' && checkTotals(c).resolved)
+  // No folder, so nothing of its own but what is on main.
+  if (author === 'gone') out.authorHas = checkTotals(c).resolved && out.onMain && out.workOnMain
+  else if (author && author !== 'none' && checkTotals(c).resolved)
     out.authorHas = await sure(
       (async () => {
         if (author === c.authorLanded) return true
@@ -182,8 +255,21 @@ export async function standing(git: Git, main: () => Promise<string>, c: ReviewC
   return out
 }
 
+/** The commit a branch stood on at a moment, from its own reflog ("<hash> HEAD@{<unix time>}" lines, newest first). */
+export function headAt(reflog: string, atMs: number): string | null {
+  for (const l of reflog.split('\n')) {
+    const m = /^([0-9a-f]{40}) .*@\{(\d+)\}$/.exec(l.trim())
+    if (m && Number(m[2]) * 1000 <= atMs) return m[1]
+  }
+  return null
+}
+
+/** Hashes a text names in a sentence about the review ("Re-review of 09b40cb8 failed"). */
+export const reviewedHashes = (text: string): string[] =>
+  [...text.matchAll(/[^\n]*?review[^\n]*/gi)].flatMap((l) => [...l[0].matchAll(/\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b/g)].map((m) => m[0]))
+
 /** The file a finding names ("Sources/EditorModel.swift:5344"), by its last part; null when it names none. */
-const filesNamed = (text: string): string[] =>
+export const filesNamed = (text: string): string[] =>
   [...text.matchAll(/[\w@+./-]*[\w@+-]\.[a-z]\w{0,9}(?=:\d)/gi)].map((m) => m[0].split('/').pop()!.toLowerCase())
 
 /** The record with these checks added, or why it was refused (then nothing is recorded). */

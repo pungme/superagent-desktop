@@ -143,6 +143,15 @@ export function describeNotice(text: string): NoticeView {
       label: 'finished and needs an independent review before it lands'
     })
 
+  if ((m = /^Review findings to settle: (\d+) cards?\./.exec(detail)))
+    return view({
+      kind: 'verdict',
+      label:
+        m[1] === '1'
+          ? 'an agent has answered its review, so the Conductor checks the findings'
+          : `${m[1]} agents have answered their reviews, so the Conductor checks the findings`
+    })
+
   const fin = parseFinishHead(detail)
   if (fin)
     return view({

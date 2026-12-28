@@ -335,6 +335,7 @@ export function createSpawnQueue(deps: {
       queue.filter((q) => !workspaceId || q.workspaceId === workspaceId).map((q) => ({ ...q })),
     isHeld: (chatId: string): boolean => queue.some((q) => q.chatId === chatId),
     async check(): Promise<void> {
+      if (!queue.length) return // the last one was started or dropped since this look was planned
       const next = nextFromQueue({
         queue,
         sample: deps.sample(),

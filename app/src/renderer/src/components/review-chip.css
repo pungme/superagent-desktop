@@ -11,6 +11,7 @@
   white-space: nowrap;
   color: var(--text-dim, #8a8a8f);
 }
+.rv-chip.checking,
 .rv-chip.reviewing {
   color: var(--accent, #7c6cf0);
   border-color: currentColor;
@@ -23,6 +24,8 @@
   color: #d1453b;
   border-color: currentColor;
 }
+/* Still open, with somebody at it: the warning colour, never a pass's green. */
+.rv-chip.fixing,
 .rv-chip.inconclusive {
   color: var(--warn, #c77a1a);
   border-color: currentColor;

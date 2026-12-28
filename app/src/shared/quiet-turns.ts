@@ -103,6 +103,8 @@ export function noticeLine(text: string): string {
     case 'review-needed':
       return `${ag} finished, starting a review`
     case 'verdict':
+      if ((m = /^Review findings to settle: (\d+) card/.exec(d)))
+        return m[1] === '1' ? 'An agent answered its review, let me check the fixes…' : `${m[1]} agents answered their reviews, let me check the fixes…`
       return `The review of ${ag} is in`
     case 'no-evidence':
       return `${ag} finished without real-data checks, asking for them`

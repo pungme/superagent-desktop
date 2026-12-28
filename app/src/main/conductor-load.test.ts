@@ -181,3 +181,11 @@ describe('room for one more agent (replaces the fixed cap of 4)', () => {
     q.stop()
   })
 })
+
+it('a look at a queue that has just emptied does nothing (it threw, and nobody caught it)', async () => {
+  const q = createSpawnQueue({ sample: () => ({ load1: 1, cores: 8 }), holdBack: () => true, room: () => true, start: async () => undefined })
+  q.hold({ chatId: 'a', workspaceId: 'w' })
+  q.drop('a')
+  await expect(q.check()).resolves.toBeUndefined()
+  q.stop()
+})
