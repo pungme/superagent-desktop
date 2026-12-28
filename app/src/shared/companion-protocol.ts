@@ -10,6 +10,7 @@
  * payloads), so this module must stay free of Electron and Node imports.
  */
 
+import type { WireMacAsk } from './mac-asks'
 import type { BulkSettled } from './conductor-bulk-delete'
 import type { TriageItem } from './conductor-triage'
 import type { Contact, FieldDef } from './contacts'
@@ -126,7 +127,11 @@ export type WireEventData =
       commands?: string[]
       models?: { id: string; label: string; hint: string; older?: true }[]
     }
-  | { kind: 'notice'; text: string }
+  /**
+   * `ask`: the notice is about a question a phone can answer (use of a key, a saved login), with all
+   * of its card. A phone from before draws `text`, which says to answer on the Mac.
+   */
+  | { kind: 'notice'; text: string; ask?: SecureAsk }
   /**
    * A file the agent handed to the user: a generated PDF, an export, a report.
    * Recorded when it opens one, so the conversation keeps it rather than the
@@ -164,7 +169,30 @@ export type WireEventData =
       id: string
       outcome: 'approved' | 'denied' | 'expired'
       by: 'desktop' | 'ios'
+      /** Nobody answered, and `approval.again` {id} can put it up once more. */
+      again?: boolean
     }
+
+/**
+ * A question only a verified answer may settle (main/secure-answer.ts). Never a key's value or a
+ * password: names, and the exact command. The phone digests what it shows and signs that, so every
+ * field here is in the digest: adding one means a new version of it on both sides.
+ */
+export interface SecureAsk {
+  /** This one request; never used again, not after a restart either. */
+  id: string
+  what: 'key' | 'login'
+  title: string
+  /** The whole command and how the key gets to it, or the sign-in with its page. Never cut. */
+  command: string
+  note: string
+  /** What the agent says it is for ('' when it said nothing): its claim, drawn as a quote. */
+  says: string
+  agent: string
+  project: string
+  chat: string
+  expiresAt: number
+}
 
 /** A persisted, replayable entry. `seq` is per chat and strictly increasing. */
 export interface WireEvent {
@@ -412,6 +440,13 @@ export interface WireMachine {
    */
   packages?: WirePackages
   /**
+   * 1 = a phone can answer keys and logins (main/companion/secure-approvals.ts):
+   * `approval.enroll` {key: P-256 public key, x9.63, base64} once per pairing;
+   * `approval.secure` {id, approve, digest, sig?} (sig: required for a yes);
+   * `approval.again` {id} puts a question nobody answered in time up once more.
+   */
+  approvals?: number
+  /**
    * The Conductor methods this Mac answers: 1 = get/routing/enable/messages/send/session/memory/merge,
    * 2 = also `conductor.overview` and `conductor.image`, and `route` on a Conductor receipt's tool event,
    * 3 = also `review` on each session of `conductor.get` ({state: reviewing|verified|needs-fixes|inconclusive, verdict, summary, …})
@@ -480,6 +515,10 @@ export interface WireMachine {
    * (2026-12-26, main/companion/chat-delete.ts): a chat with changes that were not kept is deleted
    * only with 'keep' or 'throw'. Without `changes` (an older phone) it is refused in words. A Mac
    * below 16 ignores `changes` and deletes: the phone must warn before it sends anything.
+   * 17 = the Mac's other questions on the phone (2026-12-27, main/companion/mac-asks.ts): the `macAsks`
+   * frame (hello cap 'mac-asks', all that are open), `macAsk.open {kind: 'close' | 'delete', workspaceId,
+   * chatId}` answering `{ask?, text?}` (neither: done), `macAsk.answer {id, button, ids?}` the same.
+   * `conductor.session` with 'close' stays as it was: an agent that holds work is refused.
    */
   conductor?: number
 }
@@ -628,6 +667,8 @@ export type ServerFrame =
   | { t: 'screen'; frame: WireScreenFrame }
   /** A delete of agents that waits for the person, for phones whose hello said 'bulk-delete'. */
   | { t: 'bulkDelete'; event: WireBulkEvent }
+  /** The clean-up questions open on the Mac, all of them, for phones whose hello said 'mac-asks'. */
+  | { t: 'macAsks'; asks: WireMacAsk[] }
   | { t: 'res'; id: string; ok: true; result?: unknown }
   | { t: 'res'; id: string; ok: false; error: { code: RpcErrorCode; message: string } }
   | { t: 'pong' }
@@ -1059,6 +1100,11 @@ export type RpcMethod =
   | 'chat.archive'
   | 'chat.delete'
   | 'approval.answer'
+  | 'approval.enroll'
+  | 'approval.secure'
+  | 'macAsk.open'
+  | 'macAsk.answer'
+  | 'approval.again'
   | 'routines.list'
   | 'routines.runNow'
   | 'board.list'

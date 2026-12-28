@@ -19,6 +19,8 @@ export interface PendingApproval {
   turnTrust?: boolean
   /** About a key (keys.ts): answered on its own card in the agent's chat, which shows all of it. */
   openOnly?: boolean
+  /** It stays up after the agent's turn ends (secure-ask.ts). */
+  outlives?: boolean
   /** The project it belongs to, so the card says so only while that project's switch is on. */
   workspaceId?: string
   at: number
@@ -33,10 +35,10 @@ export class PendingApprovals {
     preview: string,
     at = Date.now(),
     extra: Partial<
-      Pick<PendingApproval, 'toolName' | 'held' | 'workspaceId' | 'turnTrust' | 'openOnly'>
+      Pick<PendingApproval, 'toolName' | 'held' | 'workspaceId' | 'turnTrust' | 'openOnly' | 'outlives'>
     > = {}
   ): void {
-    this.byId.set(requestId, { requestId, chatId, preview: preview.slice(0, 4000), at, ...extra })
+    this.byId.set(requestId, { requestId, chatId, preview: preview.slice(0, 21_000), at, ...extra })
   }
 
   /** Answered, denied or expired: the chat it belonged to, if it was open. */
@@ -50,8 +52,9 @@ export class PendingApprovals {
   turnEnded(chatId: string): boolean {
     let dropped = false
     for (const [id, a] of this.byId)
-      // A key box stays open past the turn that asked (keys.ts): it ends when it is answered.
-      if (a.chatId === chatId && !id.startsWith('key-')) {
+      // A key box, and the use of a key or a login, stay open past the turn that asked (keys.ts,
+      // secure-ask.ts): they end when they are answered or run out.
+      if (a.chatId === chatId && !id.startsWith('key-') && !a.outlives) {
         this.byId.delete(id)
         dropped = true
       }

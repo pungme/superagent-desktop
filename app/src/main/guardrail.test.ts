@@ -86,6 +86,25 @@ describe('toolPreview', () => {
   it('shows the shell command', () => {
     expect(toolPreview('Bash', { command: 'rm -rf /tmp/x' })).toBe('rm -rf /tmp/x')
   })
+  it('shows a Monitor command whole, and says so when anything is cut (re-review, 2026-12-27)', () => {
+    const cmd = 'tail -f log; ' + '#'.repeat(300) + '\nrm -rf build'
+    expect(toolPreview('Monitor', { command: cmd })).toBe(`Monitor: ${cmd}`)
+    expect(toolPreview('Monitor', { command: 'a'.repeat(20_000) + '; rm -rf x' })).toMatch(
+      /10 more characters are not shown here\.$/
+    )
+    const cutBits: [string, unknown][] = [
+      ['WebFetch', { url: 'https://example.com/' + 'a'.repeat(5000) }],
+      ['mcp__cove-browser__mail_draft', { to: ['a@example.com'], subject: 's'.repeat(5000) }],
+      [
+        'mcp__cove-browser__mail_draft_many',
+        { drafts: Array.from({ length: 200 }, (_, i) => ({ to: [`p${i}@example.com`], subject: 'Hello' })) }
+      ]
+    ]
+    for (const [tool, input] of cutBits)
+      expect(toolPreview(tool, input), tool).toMatch(/\d+ more characters are not shown here\.$/)
+    const nine = Array.from({ length: 9 }, (_, i) => ({ to: [`p${i}@example.com`], subject: 'Hi' }))
+    expect(toolPreview('mcp__cove-browser__mail_draft_many', { drafts: nine })).toContain('p8@example.com')
+  })
   it('names the file for writes/edits', () => {
     expect(toolPreview('Write', { file_path: '/a/b.ts' })).toBe('Write /a/b.ts')
     expect(toolPreview('Edit', { file_path: '/a/b.ts' })).toBe('Edit /a/b.ts')

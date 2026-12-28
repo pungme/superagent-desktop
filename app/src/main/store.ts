@@ -278,6 +278,9 @@ export function initStore(): void {
     db.exec('ALTER TABLE devices ADD COLUMN nextSecret BLOB')
     db.exec('ALTER TABLE devices ADD COLUMN rotatedAt INTEGER')
   }
+  // Migration: the key a phone signs its answers with (companion/devices.ts), sealed.
+  if (devCols.length && !devCols.some((c) => c.name === 'approvalKey'))
+    db.exec('ALTER TABLE devices ADD COLUMN approvalKey BLOB')
 
   // Migration: add the project-kind column to pre-existing databases.
   const cols = db.prepare('PRAGMA table_info(workspaces)').all() as { name: string }[]

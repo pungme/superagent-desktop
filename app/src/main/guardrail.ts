@@ -18,6 +18,7 @@
  */
 
 import { isUntilDoneMessage } from '../shared/keep-until-done'
+import { visible } from '../shared/keys'
 import { UPLOAD_TOOL, uploadPreview } from './upload-approval'
 
 // MCP tools whose result is untrusted web or email text. Reading one taints the turn.
@@ -105,13 +106,40 @@ export function gateDecision(sessionId: string, toolName: string): GateNeed {
   return 'ask'
 }
 
+/** A text on a card that decides something is never cut without saying so. */
+const cut = (t: string, max: number): string =>
+  t.length > max
+    ? `${t.slice(0, max)}\n… ${t.length - max} more characters are not shown here.`
+    : t
+
+const MAIL = /__mail_/
+
+/**
+ * A card's text with nothing hidden or turned round in it (security review, 2026-12-27: a right-to-left
+ * mark made a command read as another one). Lines and tabs stay. An email keeps what emoji are made of.
+ */
+export function cardText(toolName: string, text: string): string {
+  const mail = MAIL.test(toolName)
+  return (mail ? text.replace(/\r\n/g, '\n') : text)
+    .split(
+      mail
+        ? /([\n\t\u00a0]|(?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}0-9#*])\ufe0f|(?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}\ufe0f])\u200d(?=\p{Extended_Pictographic}))/u
+        : /([\n\t])/
+    )
+    .map((part, i) => (i % 2 ? part : visible(part)))
+    .join('')
+}
+
 /** A short, human-readable preview of what the gated tool would do. */
-export function toolPreview(toolName: string, input: unknown): string {
+export const toolPreview = (toolName: string, input: unknown): string =>
+  cardText(toolName, previewOf(toolName, input))
+
+function previewOf(toolName: string, input: unknown): string {
   const o = (input ?? {}) as Record<string, unknown>
   const s = (v: unknown): string => (typeof v === 'string' ? v : '')
-  // The whole script (up to 4000 characters): the approval shows a plain line from its first real
+  // The whole script (up to 20,000 characters): the approval shows a plain line from its first real
   // command and the full text behind "Show all".
-  if (toolName === 'Bash') return s(o.command).slice(0, 4000) || '(shell command)'
+  if (toolName === 'Bash') return cut(s(o.command), 20_000) || '(shell command)'
   if (toolName === 'Write') return `Write ${s(o.file_path) || '(file)'}`
   if (toolName === 'Edit' || toolName === 'MultiEdit') return `Edit ${s(o.file_path) || '(file)'}`
   if (toolName === 'NotebookEdit') return `Edit ${s(o.notebook_path) || '(notebook)'}`
@@ -125,29 +153,30 @@ export function toolPreview(toolName: string, input: unknown): string {
       `Subject: ${s(o.subject)}`,
       files.length ? `Attached: ${files.join(', ')}` : '',
       '',
-      s(o.body).slice(0, 600)
+      cut(s(o.body), 8000)
     ]
       .filter((l, i, a) => l || (i > 0 && a[i - 1]))
       .join('\n')
-      .slice(0, 1200)
   }
   // The hooks and the permission prompt look at the page first (`uploadCard`) and say more.
   if (toolName === UPLOAD_TOOL) return uploadPreview(o)
   if (toolName === 'mcp__cove-browser__mail_draft')
-    return `Save unsent draft${o.from ? ` from ${s(o.from)}` : ''} to ${Array.isArray(o.to) ? o.to.join(', ') : '(recipients)'}: ${s(o.subject)}`.slice(
-      0,
-      400
+    return cut(
+      `Save unsent draft${o.from ? ` from ${s(o.from)}` : ''} to ${Array.isArray(o.to) ? o.to.join(', ') : '(recipients)'}: ${s(o.subject)}`,
+      2000
     )
   if (toolName === 'mcp__cove-browser__mail_draft_many') {
     const list = Array.isArray(o.drafts) ? (o.drafts as Record<string, unknown>[]) : []
-    return `Save ${list.length} unsent drafts:\n${list
-      .slice(0, 8)
-      .map((d) => `${Array.isArray(d.to) ? d.to.join(', ') : '(no recipient)'}: ${s(d.subject)}`)
-      .join('\n')}`.slice(0, 600)
+    const lines = list.map((d) => 
+        `${Array.isArray(d.to) ? d.to.join(', ') : '(no recipient)'}: ${s(d.subject)}`
+    )
+    return cut(`Save ${list.length} unsent drafts:\n${lines.join('\n')}`, 4000)
   }
   // Ask mode can prompt for any tool; show the most telling argument.
   const pick =
     o.command ?? o.url ?? o.query ?? o.pattern ?? o.prompt ?? o.description ?? o.file_path
-  if (typeof pick === 'string' && pick.trim()) return `${toolName}: ${pick.slice(0, 300)}`
+  // A command (Monitor runs one too) is shown whole, like Bash's.
+  if (typeof pick === 'string' && pick.trim())
+    return `${toolName}: ${cut(pick, pick === o.command ? 20_000 : 2000)}`
   return toolName
 }

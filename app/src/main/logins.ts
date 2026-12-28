@@ -20,7 +20,8 @@ import { registerLoginHand, siteOfFrame } from './login-hand'
 import { HELD_MESSAGE, holdHooks, isHeld } from './login-hold'
 import { callerAllowed } from './peer-pid'
 import { findOnDisk } from './login-disk'
-import { requestLoginApproval } from './hooks'
+import { requestLoginApproval, TOOL_WAIT_MS } from './hooks'
+import { askSecure } from './secure-ask'
 import { broadcastToWindows, workspaceIdFromPane } from './util'
 import {
   askLine,
@@ -289,7 +290,7 @@ export function registerLoginTools(
         login: z.string().describe('The login, by its name from logins_list')
       }
     },
-    async ({ login: key }) => {
+    async ({ login: key }, extra) => {
       // Only the agent process Superagent started for this chat, through its own tool
       // calls: not its shell (a curl with this address), not another project's agent
       // holding a copy of this chat's address. The token alone proves neither.
@@ -326,11 +327,32 @@ export function registerLoginTools(
         let how: 'once' | 'always' | 'remembered' = 'remembered'
         const pageAt = pageKey(at)!
         if (!vault().allowedAt(meta.id, project, pageAt)) {
-          const answer = await requestLoginApproval(
-            project,
-            ctx.chatId ?? ctx.basePane,
-            askLine(meta, origin!, pageAt)
+          const asker = ctx.chatId ?? ctx.basePane
+          const line = askLine(meta, origin!, pageAt)
+          const answer = await askSecure(
+            {
+              chatId: asker,
+              workspaceId: project,
+              mark: `login ${meta.id} ${meta.updatedAt} ${project} ${pageAt}`,
+              open: (signal, life) => requestLoginApproval(project, asker, line, signal, life),
+              about: `this: ${line}`,
+              thenCall: `Open ${pageAt} if it is not open any more, then call sign_in with “${meta.name}” again.`,
+              signed: true,
+              onAlways: () => vault().allow(meta.id, project, pageAt),
+              still: () => vault().list().some((l) => l.id === meta.id && l.updatedAt === meta.updatedAt)
+            },
+            extra.signal,
+            TOOL_WAIT_MS
           )
+          if (answer === 'cancelled') return text('Not signed in: the call was cancelled.')
+          if (answer === 'full')
+            return text(
+              'Not signed in: this chat already has several such questions open. Wait for those.'
+            )
+          if (answer === 'waiting')
+            return text(
+              "Not signed in yet: nobody has answered. The question stays open on the Mac and on the person's phone. Tell the person in one line what waits for their yes, then carry on with what does not need it, or end your turn: Superagent sends you a message when they answer. Do not ask again before that."
+            )
           if (answer === 'deny') {
             audit(ctx.chatId, auditLine(meta, origin!, 'once', 'denied'))
             return text(
@@ -342,6 +364,11 @@ export function registerLoginTools(
         }
         const record = vault().get(meta.id)
         if (!record) return text('Not signed in: that login was just removed.')
+        // The yes was for that page: another one opened meanwhile asks for itself.
+        if (pageKey(await (await loginPage(pane)).url()) !== pageAt)
+          return text(
+            'Not signed in: the page changed while the question was open. Open the sign-in page and call sign_in again.'
+          )
         if (await (await loginPage(pane)).devtoolsOpen())
           return text(
             'Not signed in: developer tools are open in this browser, and they would keep what is typed. Ask the person to close them, or hand the sign-in over with browser_ask_user.'
