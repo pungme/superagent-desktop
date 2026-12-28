@@ -16,6 +16,7 @@ button{cursor:pointer;font-weight:600;font-size:13px}button.go{background:var(--
 button.quiet{border-color:transparent;background:none;color:var(--dim);font-weight:500}:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
 ul{list-style:none;margin:0;padding:0;background:var(--card);border:1px solid var(--line);border-radius:12px}ul:empty{display:none}
 li{display:flex;align-items:center;gap:10px;padding:10px 12px;border-bottom:1px solid var(--line)}li:last-child{border:0}li .t{flex:1;min-width:0;overflow-wrap:anywhere}
+.names{display:flex;flex-wrap:wrap;gap:6px;flex-basis:100%}.names button{height:28px;border-radius:14px;padding:0 12px;font-weight:500;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .empty{border:1px dashed var(--line);border-radius:12px;padding:28px 16px;text-align:center;color:var(--dim)}[hidden]{display:none!important}
 .big{font-size:40px;font-weight:700;line-height:1.1}.hi{background:var(--soft);border-radius:12px;padding:14px 16px;margin:18px 0}
 </style>
@@ -23,7 +24,7 @@ li{display:flex;align-items:center;gap:10px;padding:10px 12px;border-bottom:1px 
 <body>
 <main>
 <h1>Workout log</h1><p class="sub">What you did, and how each exercise is going.</p>
-<form id="f"><label class="wide">Exercise<input id="name" list="names" required maxlength="80"><datalist id="names"></datalist></label><label>Sets<input id="sets" type="number" min="1" max="99" value="3" required></label><label>Reps<input id="reps" type="number" min="1" max="999" value="8" required></label><label>Weight (optional)<input id="weight" type="number" min="0" step="0.5"></label><label>Unit<select id="unit"><option>kg</option><option>lb</option></select></label><label>Day<input id="date" type="date" required></label><button class="go">Add</button></form>
+<form id="f"><label class="wide">Exercise<input id="name" required maxlength="80" autocomplete="off"></label><label>Sets<input id="sets" type="number" min="1" max="99" value="3" required></label><label>Reps<input id="reps" type="number" min="1" max="999" value="8" required></label><label>Weight (optional)<input id="weight" type="number" min="0" step="0.5"></label><label>Unit<select id="unit"><option>kg</option><option>lb</option></select></label><label>Day<input id="date" type="date" required></label><button class="go">Add</button><div id="names" class="names" role="group" aria-label="Exercises you did before" hidden></div></form>
 <p class="empty" id="empty">Nothing logged yet. Add the first exercise you did today.</p><div id="going"></div><div id="days"></div>
 </main>
 <script>
@@ -37,8 +38,10 @@ let log=superagent.data.get('log',[]);const save=()=>superagent.data.set('log',l
 const unitOf=r=>r.unit||$('unit').value,inKg=r=>unitOf(r)==='lb'?r.weight*0.45359237:r.weight;
 $('unit').value=superagent.data.get('unit','kg');$('unit').onchange=()=>{superagent.data.set('unit',$('unit').value);draw()};
 const what=r=>r.sets+' × '+r.reps+(r.weight?' at '+r.weight+' '+unitOf(r):'');
+// Drawn here and not a <datalist>: an app's page gets no native suggestions.
+let known=[];const suggest=()=>{const t=$('name').value.trim().toLowerCase(),hit=known.filter(n=>n.toLowerCase().includes(t)&&n.toLowerCase()!==t).slice(0,6);$('names').hidden=!hit.length;$('names').replaceChildren(...hit.map(n=>button('',n,()=>{$('name').value=n;suggest();$('sets').focus()})))};$('name').oninput=suggest;
 function draw(){$('empty').hidden=!!log.length;const by=new Map();for(const r of[...log].sort((a,b)=>a.date.localeCompare(b.date))){const k=r.name.toLowerCase();by.set(k,[...(by.get(k)||[]),r])}
-$('names').replaceChildren(...[...by.values()].map(v=>new Option(v.at(-1).name)));
+known=[...by.values()].sort((a,b)=>b.at(-1).date.localeCompare(a.at(-1).date)).map(v=>v.at(-1).name);suggest();
 const going=$('going');going.replaceChildren();if(by.size){const ul=el('ul');for(const v of by.values()){const last=v.at(-1),before=v.at(-2),d=before&&last.weight!==''&&before.weight!==''?Math.round((unitOf(last)===unitOf(before)?last.weight-before.weight:(inKg(last)-inKg(before))/(unitOf(last)==='lb'?0.45359237:1))*10)/10:0;
 ul.append(el('li','',el('div','t',el('b','',last.name),el('p','sub','Last: '+what(last)+', '+show(last.date))),el('span','sub',d?(d>0?'+':'')+d+' '+unitOf(last)+' since the time before':v.length+(v.length===1?' time':' times'))))}going.append(el('h2','','How it is going'),ul)}
 const days=$('days');days.replaceChildren();for(const date of[...new Set(log.map(r=>r.date))].sort().reverse()){const ul=el('ul');for(const r of log.filter(x=>x.date===date))ul.append(el('li','',el('div','t',el('b','',r.name),el('p','sub',what(r))),button('quiet','Remove',()=>{log=log.filter(x=>x!==r);save();draw()},'Remove '+r.name)));days.append(el('h2','',show(date)),ul)}}

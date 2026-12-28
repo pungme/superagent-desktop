@@ -89,6 +89,9 @@ export function rig(): Rig {
           ...(process.env as Record<string, string>),
           PATH: `${bin}:${process.env.PATH}`,
           COVE_E2E_QUIET: '1',
+          // Run by an agent, a spec inherits the address of the Superagent in use: never ask that one.
+          COVE_MCP_URL: '',
+          COVE_HOOK_URL: '',
           COVE_NO_GIT_FETCH: '1',
           COVE_USER_DATA: data,
           COVE_E2E_PROJECT: proj,

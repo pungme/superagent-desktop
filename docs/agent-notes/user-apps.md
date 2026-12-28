@@ -78,8 +78,14 @@ Say what an app should do (Apps → Get apps… → Make your own…, ⌘K, or i
   - An import is unpacked in `apps/.incoming-*`, checked, renamed into place, then chat, row and origin in one transaction. The
     token is used up only by a success. Leftovers are swept at launch.
   - The send sheet says that what is written into the files goes out; keep that said, the search cannot promise more.
-  - `main/claude/confined-live.test.ts` checks the limits with a REAL Claude in a made-up home (CONFINED_LIVE=1, a token, and
-    CONFINED_REPORT). It spends tokens and needs the person's go; without it only the checker itself is tested.
+  - `main/claude/confined-live.test.ts` checks the limits with a REAL Claude and the sign-in this Mac has, on made-up files
+    (CONFINED_LIVE=1, CONFINED_REPORT). It spends allowance and needs the person's go; without it only the checker is tested.
+- **No page may end Superagent** (2026-12-28): in Electron 39 a `<datalist>` in a window not on screen (hidden, minimised, the
+  unseen one of `apps_check`) is a SIGSEGV of the whole app, no press needed; fixed in later Electrons. `disown`
+  (`user-app-lock.ts`) takes the owner window from the page, so no native suggestions at all: call it after EVERY attach,
+  in the same step (`addChildView` names the owner again). It uses Electron's internal `_setOwnerWindow` and throws when that did
+  not take: run `e2e/user-apps-crash.spec.ts` after every Electron update. Electron's file window needs the owner, so file inputs
+  go through `user-app-pick.ts`. Pages in the browser pane are not covered.
 - Not built: mail and other data, network, links out, downloads, schedule, iPhone, publishing to others.
 
 Tests: `main/user-app-files.test.ts`, `shared/user-apps.test.ts`, `e2e/user-apps.spec.ts` (confinement with a control that
