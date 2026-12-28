@@ -12,6 +12,7 @@
 
 import type { BulkSettled } from './conductor-bulk-delete'
 import type { TriageItem } from './conductor-triage'
+import type { Contact, FieldDef } from './contacts'
 
 export const PROTOCOL_VERSION = 1
 
@@ -644,6 +645,8 @@ export interface WireBrowser {
   canGoBack: boolean
   canGoForward: boolean
   loading: boolean
+  /** The page is in the person's own browser app ("Brave"): to look at, not to use from the phone. */
+  app?: string
 }
 
 /** The iOS Simulator a conversation has open on the Mac, mirrored to the phone. */
@@ -806,15 +809,68 @@ export type ListsMethod =
 
 /** D. Project panels: files, board, contacts, browser and simulator (rows 14, 15, 16, 20, 24). Answered by main/companion/panels-rpc.ts; a name not answered yet is refused as unknown. */
 export type PanelsMethod =
+  /** `{workspaceId, path, chatId?}` → `WireEditableFile`: the whole file, and which version of it this is. */
+  | 'panels.fileOpen'
+  /** `{workspaceId, path, chatId?, rev, text}` → `WireFileSaved`. `rev` is the one that was opened. */
   | 'panels.fileWrite'
+  /** `{workspaceId}` → `WireContacts`. */
   | 'panels.contacts'
+  /** `{workspaceId, id?, set, was?, note?, key?}` → `WireContactSaved`: new without an id. The same
+   *  `key` again (its answer got lost) makes no second contact and no second note. */
   | 'panels.contactSave'
+  /** `{id}`. */
   | 'panels.contactRemove'
+  /** `{id}`: the card, with its pictures. */
   | 'panels.cardRemove'
-  | 'panels.cardImages'
-  | 'panels.cardTags'
-  | 'panels.cardHand'
+  /** `{id, path}` → `{data}`: one of the card's pictures, as a JPEG in base64. */
+  | 'panels.cardImage'
+  /** `{id, name, data}` → the card. */
+  | 'panels.cardImageAdd'
+  /** `{id, path}` → the card. */
+  | 'panels.cardImageRemove'
+  /** `{chatId}` → `WireSimDevices`. */
+  | 'panels.simDevices'
+  /** `{chatId, udid}`: turned on in the background; the `simulator` frame says when it is there. */
   | 'panels.simStart'
+
+export type WireEditableFile =
+  | { ok: true; text: string; rev: string }
+  /** It cannot be edited here, in words. */
+  | { ok: false; why: string }
+
+export type WireFileSaved =
+  | { saved: true; rev: string }
+  /** Nothing was written: the file is another than the one that was opened, or is gone. */
+  | { saved: false; reason: 'changed' | 'gone' }
+
+export interface WireContacts {
+  contacts: Contact[]
+  /** The project's own fields, in their order. */
+  fields: FieldDef[]
+}
+
+export type WireContactSaved =
+  | { saved: true; contact: Contact }
+  /** Changed on the Mac since the phone read it: nothing was written; this is how it is now. */
+  | { saved: false; contact: Contact }
+
+export interface WireSimDevices {
+  devices: {
+    udid: string
+    name: string
+    /** "iOS 27 0" */
+    runtime: string
+    on: boolean
+    /** This conversation has it. */
+    mine: boolean
+    /** Another conversation has it. */
+    busy: boolean
+  }[]
+  /** The one being turned on for this conversation. */
+  starting?: string
+  /** The last one could not be turned on, in words. */
+  failed?: string
+}
 
 /** E. This Mac and your day: settings, statistics, calendar, routines (rows 8, 13, 19, 21, 22, 23, 26, 27). Answered by main/companion/mac-settings-rpc.ts; a name not answered yet is refused as unknown. */
 export type MacSettingsMethod =
@@ -1039,6 +1095,8 @@ export interface WireBrowserShot {
   digest?: string
   /** The frame the phone said it holds is this one, so it was not sent again. */
   unchanged?: boolean
+  /** As on WireBrowser. */
+  app?: string
 }
 
 /**
