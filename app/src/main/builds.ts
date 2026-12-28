@@ -36,6 +36,8 @@ const READ_ENV = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT:
 const RUNNING_MS = 30_000
 const RETRY_MS = 2 * 60_000
 const IDLE_MS = 5 * 60_000
+/** For the phone's list of projects, which it asks for every ten minutes. */
+const LIST_MS = 8 * 60_000
 const AT_ONCE = 3
 /** Hundreds of new commits read from GitHub at most. */
 const PAGES = 3
@@ -431,16 +433,17 @@ let sweeping = false
 
 /**
  * The projects that have the page, for the phone, which may never have had them open on this Mac. Those
- * never looked at are, one after another in the background; one that shows no sign of shipping costs
- * a few git reads.
+ * never looked at or not lately are, one after another in the background, so one that starts or stops
+ * shipping is noticed; one that shows no sign of shipping costs a few git reads.
  */
 export function projectsWithBuilds(): { ids: string[]; looking: boolean } {
   const projects = allProjects().filter((p) => p.path && !/^(browser|computer)$/.test(p.kind))
-  const unknown = projects.filter((p) => !kept(p.id))
-  if (unknown.length && !sweeping) {
+  const due = (id: string): boolean => Date.now() - (kept(id)?.at ?? 0) >= LIST_MS
+  const todo = projects.filter((p) => due(p.id)).sort((a, b) => +!!kept(a.id) - +!!kept(b.id))
+  if (todo.length && !sweeping) {
     sweeping = true
     void (async () => {
-      for (const p of unknown) if (!kept(p.id)) await lookAtBuilds(p.id)
+      for (const p of todo) if (due(p.id)) await lookAtBuilds(p.id)
     })().finally(() => (sweeping = false))
   }
   return {

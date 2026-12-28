@@ -22,9 +22,9 @@ for a release stays a question in the chat. Agents read the same page with `app_
 - Time left: the middle of the last five runs that really released (a run that found nothing to release is short and
   does not count); nothing is said before there are three.
 - A repository deployed by hand (the relay) leaves no trace on GitHub, so it has no row.
-- **Phone** (`companion/builds-rpc.ts`, `packages.builds` 1): `builds.projects` says which projects have the page (it looks at
-  the ones never looked at, one by one), `builds.get` gives it. iOS: `BuildsView`, `Connection+Builds.swift`; entered from the
-  project's hold menu and the chat's ⋯ menu, beside Contacts. Its words are a copy of `dayWord` / `leftWord`: change both.
+- **Phone** (`companion/builds-rpc.ts`, `packages.builds` 1): `builds.projects` says which projects have the page (it looks
+  one by one at those not looked at for 8 min, so a project that starts or stops shipping is noticed), `builds.get` gives it. iOS: `BuildsView`, `Connection+Builds.swift`; entered from the
+  project's hold menu and the chat's ⋯ menu, beside Contacts. Its words are a copy of `dayWord` / `leftWord` / `waitingWord`: change both.
 
 Tests: `main/builds.test.ts` (real repositories, a stand-in `gh`), `e2e/builds-real.spec.ts` (COVE_PERF_DATA, BUILDS_REPOS,
 BUILDS_SHOTS: real and made-up projects, running, failed, many, narrow, offline, half answered, none).

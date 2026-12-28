@@ -569,3 +569,33 @@ describe('links', () => {
       expect(buildLink(bad)).toBeUndefined()
   })
 })
+
+describe('the phone hears of a change', () => {
+  afterEach(() => vi.useRealTimers())
+  it('a project that starts and one that stops shipping', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: NOW })
+    const [starts, stops] = [repo('starts'), repo('stops', WORKFLOW)]
+    paths.clear()
+    paths.set('q1', starts)
+    paths.set('q2', stops)
+    const out = (d: string): Hub => ({
+      releases: [{ tag: 'v1.0.0', sha: g(d, 'rev-parse', 'main') }]
+    })
+    github(stops, out(stops))
+    projectsWithBuilds()
+    await vi.waitFor(() => expect(projectsWithBuilds()).toEqual({ ids: ['q2'], looking: false }))
+
+    g(starts, 'tag', 'v1.0.0')
+    vi.setSystemTime(NOW + 86_400_000)
+    github(starts, out(starts))
+    projectsWithBuilds()
+    await vi.waitFor(() =>
+      expect(projectsWithBuilds()).toEqual({ ids: ['q1', 'q2'], looking: false })
+    )
+
+    vi.setSystemTime(NOW + 2 * 86_400_000)
+    github(starts, { permission: 'READ' })
+    projectsWithBuilds()
+    await vi.waitFor(() => expect(projectsWithBuilds()).toEqual({ ids: [], looking: false }))
+  })
+})
