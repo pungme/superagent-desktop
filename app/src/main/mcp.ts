@@ -1,5 +1,6 @@
 import { registerAppTools } from './app-tools'
 import { registerUserAppTools } from './user-apps-tools'
+import { strangersFileRefusal } from './user-app-guard'
 import { noteCreated } from './sim-created'
 import { registerConductorTools, registerWorkerTools } from './conductor-tools'
 import { registerNotifyTool } from './push-intent'
@@ -155,15 +156,25 @@ function openFileInApp(workspaceId: string, path: string, chatId: string | null)
  * Every text a tool returns to an agent is scrubbed of stored login secrets
  * (logins.ts scrubForAgent): a page that echoes a password back, a network list
  * with one in an address. Wraps registerTool once per server, so no tool, now or
- * added later, is left out.
+ * added later, is left out. The tools that are given a file or an address are kept out of a
+ * stranger's app here too (user-app-guard.ts), before anything opens.
  */
+const TAKES_A_PATH: Record<string, (a: Record<string, unknown>) => unknown> = {
+  open_file: (a) => a.path,
+  browser_navigate: (a) => a.url,
+  browser_open_tab: (a) => a.url,
+  browser_upload_file: (a) => a.paths
+}
 function scrubOutputs(server: McpServer, chatId: string | null): void {
   const register = server.registerTool.bind(server) as (...a: unknown[]) => unknown
   ;(server as unknown as { registerTool: (...a: unknown[]) => unknown }).registerTool = (
     ...args: unknown[]
   ) => {
     const handler = args[args.length - 1] as (...h: unknown[]) => Promise<unknown>
+    const given = TAKES_A_PATH[String(args[0])]
     const wrapped = async (...h: unknown[]): Promise<unknown> => {
+      const no = given && strangersFileRefusal(given((h[0] ?? {}) as Record<string, unknown>), chatId)
+      if (no) return { isError: true, content: [{ type: 'text', text: no }] }
       let out: { content?: { type: string; text?: string }[] }
       try {
         out = (await noteActing(chatId, String(args[0]), h, () => handler(...h))) as typeof out

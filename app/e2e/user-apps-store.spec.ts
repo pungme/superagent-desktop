@@ -1,4 +1,4 @@
-import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
+import { test, expect } from '@playwright/test'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { inApp, rig, shoot } from './_user-apps'
@@ -114,6 +114,8 @@ for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
       })
       await send.click()
       await expect(sheet).toContainText('Goes out')
+      await expect(sheet).toContainText('Anything written into those files goes too')
+      await expect(sheet).toContainText('It does not find everything')
       await both('05-send')
       const file = join(out, 'Freezer.superagent-app')
       await app.evaluate(({ dialog }, file) => {

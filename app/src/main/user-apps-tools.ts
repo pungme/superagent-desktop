@@ -8,6 +8,7 @@ import { bringAppForward } from './app-hotkey'
 import { isTainted, markTainted } from './guardrail'
 import { requestApprovalOutcome } from './hooks'
 import { activeSpaceId, getChat, spaceOfChat, tailChatTexts } from './store'
+import { strangersAppRefusal } from './user-app-guard'
 import { checkApp } from './user-app-view'
 import {
   changeUserApp,
@@ -160,7 +161,7 @@ export function registerUserAppTools(
       said(
         everyUserApp()
           .filter(here)
-          .map((a) => `${a.id}  ·  ${a.name}${a.empty ? '  ·  not built yet' : ''}`)
+          .map((a) => `${a.id}  ·  ${a.name}${a.empty ? '  ·  not built yet' : ''}${a.origin === 'received' ? '  ·  somebody else made and named this one' : ''}`)
           .join('\n') || 'There are no apps yet. apps_create makes one.'
       )
   )
@@ -192,6 +193,8 @@ export function registerUserAppTools(
     async (a) => {
       const it = pick(a.id)
       if (!it) return none(a.id)
+      const closed = strangersAppRefusal(it, ctx.chatId)
+      if (closed) return said(closed, true)
       if (it.empty) return said('It has no index.html yet.', true)
       const code = onCard(a.run ?? '')
       const no = await refused(
@@ -229,9 +232,6 @@ export function registerUserAppTools(
     async (a) => {
       const it = pick(a.id)
       if (!it) return none(a.id)
-      // A stranger's page is read in its own chat only, which can do nothing with what it says.
-      if (it.origin === 'received' && it.chatId !== ctx.chatId)
-        return said('Somebody else wrote this app. It can only be looked at from its own chat.', true)
       const no = await refused(it, 'apps_change', `Change the name, icon or colour of your app “${it.name}”${a.name ? ` (new name: “${a.name}”)` : ''}`)
       if (no) return no
       const n = changeUserApp(it.id, a)

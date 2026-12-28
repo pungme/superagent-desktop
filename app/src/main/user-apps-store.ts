@@ -72,13 +72,19 @@ export function appRowByChat(db: Db, chatId: string): AppRow | undefined {
   const r = db.prepare('SELECT * FROM user_apps WHERE chatId = ?').get(chatId)
   return r ? row(r) : undefined
 }
-export function addAppRow(db: Db, a: Omit<AppRow, 'position' | 'origin' | 'catalogId' | 'version' | 'sourceHash'>): void {
+export function addAppRow(
+  db: Db,
+  a: Omit<AppRow, 'position' | 'origin' | 'catalogId' | 'version' | 'sourceHash'> &
+    Partial<Pick<AppRow, 'origin' | 'sourceHash'>>
+): void {
   const { p } = db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS p FROM user_apps').get() as {
     p: number
   }
+  const origin = a.origin ?? 'made'
+  if (origin === 'received') markReceivedChat(db, a.chatId)
   db.prepare(
-    'INSERT INTO user_apps (id, name, icon, color, chatId, spaceId, position, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-  ).run(a.id, a.name, a.icon, a.color, a.chatId, a.spaceId, p, a.createdAt)
+    'INSERT INTO user_apps (id, name, icon, color, chatId, spaceId, position, createdAt, origin, sourceHash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run(a.id, a.name, a.icon, a.color, a.chatId, a.spaceId, p, a.createdAt, origin, a.sourceHash ?? null)
 }
 export function setAppRow(
   db: Db,

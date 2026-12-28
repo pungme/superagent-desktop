@@ -498,11 +498,11 @@ export interface CoveApi {
     addOurs: (catalogId: string) => Promise<{ id: string } | null>
     shareCheck: (id: string) => Promise<ShareCheck | { why: string }>
     shareSave: (id: string, o: { name: string; line: string; seen?: string[] }) => Promise<Saved>
-    shareCopy: (id: string) => Promise<{ id: string; error?: string } | null>
+    shareCopy: (id: string) => Promise<{ id: string; error?: string } | { why: string } | null>
     fileChoose: () => Promise<Opened>
     fileRead: (path: string) => Promise<Opened>
     fileWaiting: () => Promise<Opened>
-    fileAdd: (token: string) => Promise<{ id: string } | null>
+    fileAdd: (token: string) => Promise<{ id: string } | { why: string } | null>
     fileCancel: (token: string) => void
     onFile: (cb: () => void) => () => void
     make: (brief: string) => Promise<{ id: string; chatId: string; error?: string } | null>

@@ -375,3 +375,5 @@
 .appsp-found small { color: var(--text-tertiary); }
 .appsp-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .appsp-error { color: var(--danger, #c0392b); }
+.appsp-files { font-size: 12.5px; color: var(--text-secondary); overflow-wrap: anywhere; }
+.appsp-files summary { width: fit-content; }

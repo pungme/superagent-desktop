@@ -1609,7 +1609,7 @@ function carriesStrangersApp(chatId: string): boolean {
   try {
     return isReceivedChat(db, chatId)
   } catch {
-    return false // a store without apps has none; the agent is confined to its folder anyway
+    return true // cannot tell: it stays where it is
   }
 }
 

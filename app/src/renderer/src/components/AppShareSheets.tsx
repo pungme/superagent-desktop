@@ -76,8 +76,11 @@ export function SendAppSheet({ id }: { id: string }): React.JSX.Element | null {
   }
   const copy = async (): Promise<void> => {
     setBusy(true)
-    await window.cove.userApps.shareCopy(id)
-    closeSend()
+    setError('')
+    const r = await window.cove.userApps.shareCopy(id)
+    setBusy(false)
+    if (r && 'why' in r) setError(r.why)
+    else closeSend()
   }
 
   return (
@@ -122,14 +125,28 @@ export function SendAppSheet({ id }: { id: string }): React.JSX.Element | null {
           </label>
           <h3>Goes out</h3>
           <p>
-            The app itself
-            {check
-              ? ` (${check.files} ${check.files === 1 ? 'file' : 'files'}, ${kb(check.bytes)})`
-              : ''}
-            , its name and icon.
+            The app’s own files, its name and icon. <b>Anything written into those files goes too</b>
+            , like a name, an amount or a picture.
           </p>
+          {check && (
+            <details className="appsp-files">
+              <summary>
+                {check.files.length} {check.files.length === 1 ? 'file' : 'files'},{' '}
+                {kb(check.bytes)}
+              </summary>
+              {check.files.join(', ')}
+            </details>
+          )}
           <h3>Stays on this Mac</h3>
-          <p>Everything you entered in it, the chat that made it, and older versions.</p>
+          <p>
+            The entries Superagent saves beside the app while you use it, the chat that made it, and
+            older versions.
+          </p>
+          <p className="appsp-note" data-testid="share-limits">
+            Superagent looks through the files for a few private things, like email addresses and
+            amounts. It does not find everything, and it cannot look inside pictures. If your agent
+            built your own details into the app, make a copy without them first.
+          </p>
           {check && check.skipped.length > 0 && (
             <p className="appsp-note">
               Not sent, because Superagent does not open them: {check.skipped.join(', ')}
@@ -175,6 +192,15 @@ export function SendAppSheet({ id }: { id: string }): React.JSX.Element | null {
             </button>
             {!findings.length && (
               <button
+                className="appsp-bt"
+                disabled={busy || !check}
+                onClick={() => void copy()}
+              >
+                Make a copy without my data
+              </button>
+            )}
+            {!findings.length && (
+              <button
                 className="appsp-bt go"
                 disabled={busy || !check}
                 onClick={() => void save(false)}
@@ -193,6 +219,7 @@ export function SendAppSheet({ id }: { id: string }): React.JSX.Element | null {
 export function ReceivedAppSheet(): React.JSX.Element | null {
   const got = useUserApps((s) => s.received)
   const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
   if (!got) return null
   if ('why' in got)
     return (
@@ -208,8 +235,11 @@ export function ReceivedAppSheet(): React.JSX.Element | null {
     )
   const add = async (): Promise<void> => {
     setBusy(true)
+    setError('')
     const made = await window.cove.userApps.fileAdd(got.token)
     setBusy(false)
+    // Still open, with the same file: Add tries again.
+    if (made && 'why' in made) return setError(made.why)
     closeReceived()
     if (!made) return
     setAppSolo(made.id, true)
@@ -235,6 +265,11 @@ export function ReceivedAppSheet(): React.JSX.Element | null {
         Your agent can only read and change this app’s own files: no commands, no internet, nothing
         else of yours. It needs Claude.
       </p>
+      {error && (
+        <p className="appsp-error" role="alert">
+          {error}
+        </p>
+      )}
       <div className="appsp-foot">
         <button className="appsp-bt quiet" onClick={closeReceived}>
           Cancel

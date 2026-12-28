@@ -23,7 +23,7 @@ li{display:flex;align-items:center;gap:10px;padding:10px 12px;border-bottom:1px 
 <body>
 <main>
 <h1>Reading list</h1><p class="sub">Books to read, the one you are reading, and the ones you finished.</p>
-<form id="f"><label class="wide">Title<input id="title" required maxlength="160"></label><label class="wide">Author (optional)<input id="author" maxlength="120"></label><label>Where it is<select id="state"><option value="next">To read</option><option value="now">Reading</option><option value="done">Finished</option></select></label><button class="go">Add book</button></form>
+<form id="f"><label class="wide">Title<input id="title" required maxlength="160"></label><label class="wide">Author (optional)<input id="author" maxlength="120"></label><label>Reading status<select id="state"><option value="next">To read</option><option value="now">Reading</option><option value="done">Finished</option></select></label><button class="go">Add book</button></form>
 <p class="empty" id="empty">No books yet. Add the one you are reading now, or the next one you want.</p><div id="lists"></div>
 </main>
 <script>
@@ -36,7 +36,7 @@ let books=superagent.data.get('books',[]);const NAMES={now:'Reading',next:'To re
 const save=()=>superagent.data.set('books',books);
 function draw(){$('empty').hidden=!!books.length;const box=$('lists');box.replaceChildren();
 for(const k of['now','next','done']){const mine=books.filter(b=>b.state===k);if(!mine.length)continue;const ul=el('ul');
-for(const b of mine){const sel=el('select');sel.setAttribute('aria-label','Where '+b.title+' is');for(const[v,n]of Object.entries(NAMES))sel.add(new Option(n,v,false,v===b.state));
+for(const b of mine){const sel=el('select');sel.setAttribute('aria-label','Reading status of '+b.title);for(const[v,n]of Object.entries(NAMES))sel.add(new Option(n,v,false,v===b.state));
 sel.onchange=()=>{b.state=sel.value;if(b.state==='done')b.finished=day(new Date());save();draw()};
 const t=el('div','t',el('b','',b.title),el('p','sub',[b.author,b.state==='done'&&b.finished?'finished '+show(b.finished):''].filter(Boolean).join(' · ')));
 ul.append(el('li','',t,sel,button('quiet','Remove',()=>{books=books.filter(x=>x!==b);save();draw()},'Remove '+b.title)))}

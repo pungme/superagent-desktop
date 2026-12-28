@@ -1,6 +1,17 @@
 import { randomUUID } from 'node:crypto'
 import { app, dialog, type BrowserWindow } from 'electron'
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { dirname, join } from 'node:path'
 import {
   APP_FILE_EXT,
@@ -12,30 +23,53 @@ import {
   type AppPackage,
   type Finding
 } from '../shared/user-app-package'
-import { fingerprint, keepVersion, listSource, readData } from './user-app-files'
+import { APP_LIMITS, type UserApp } from '../shared/user-apps'
+import {
+  fingerprint,
+  keepVersion,
+  listSource,
+  readBounded,
+  readData,
+  readSourceFile
+} from './user-app-files'
 import { flushAllAppData } from './user-app-view'
-import { setAppRow } from './user-apps-store'
 import { createUserApp, openUserApp, pathsOf, tellApps, userApp } from './user-apps'
-import { getDb } from './store'
 
 /**
- * Sending an app to one person, and opening one somebody sent. Only the app's own pages go: never
- * what was typed into it, its chat or its earlier versions.
+ * Sending an app to one person, and opening one somebody sent. Only the app's own files go: never
+ * what it saved for the person, its chat or its earlier versions. What is written INTO those files
+ * goes with them, whatever the search finds.
  */
-function sources(id: string): { files: Record<string, Uint8Array>; skipped: string[] } {
+function sources(
+  id: string
+): { files: Record<string, Uint8Array>; skipped: string[] } | { why: string } {
   const dir = pathsOf(id).files
+  const big = { why: 'This app is too big to send: it can be 5 MB in all, and 2 MB for one file.' }
+  const list = listSource(dir)
+  if (list.over) return big
   const files: Record<string, Uint8Array> = {}
   const skipped: string[] = []
-  for (const f of listSource(dir).files) {
-    if (goodAppPath(f)) files[f] = readFileSync(join(dir, f))
-    else skipped.push(f)
+  // Counted by what was read, not by what the list said a moment ago.
+  let left: number = APP_LIMITS.sourceBytes
+  for (const f of list.files) {
+    if (!goodAppPath(f)) {
+      skipped.push(f)
+      continue
+    }
+    const r = readSourceFile(dir, f, Math.min(APP_LIMITS.fileBytes, left))
+    if (!r.ok)
+      return r.why === 'big'
+        ? big
+        : { why: `Nothing was sent: “${f}” changed while it was read, or is a link to another file.` }
+    files[f] = r.body
+    left -= r.body.length
   }
   return { files, skipped }
 }
 
 export interface ShareCheck {
   name: string
-  files: number
+  files: string[]
   bytes: number
   skipped: string[]
   /** Files that can hold rows of things: the person is told to look. */
@@ -49,16 +83,16 @@ function examine(
 ): { check: ShareCheck; files: Record<string, Uint8Array> } | { why: string } {
   const a = userApp(id)
   if (!a) return { why: 'That app is gone.' }
-  if (listSource(pathsOf(id).files).over)
-    return { why: 'This app is too big to send: it can be 5 MB in all.' }
-  const { files, skipped } = sources(id)
+  const got = sources(id)
+  if ('why' in got) return got
+  const { files, skipped } = got
   if (!files['index.html']) return { why: 'There is nothing to send yet: the app has no page.' }
   flushAllAppData()
   return {
     files,
     check: {
       name: a.name,
-      files: Object.keys(files).length,
+      files: Object.keys(files),
       bytes: Object.values(files).reduce((n, b) => n + b.length, 0),
       skipped,
       dataFiles: Object.keys(files).filter((f) => /\.(json|csv|txt)$/i.test(f)),
@@ -100,9 +134,15 @@ export async function saveShare(
   }
   const r = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options)
   if (r.canceled || !r.filePath) return { cancelled: true }
+  // Beside it first, then in its place: a full disk leaves no half file under its name.
+  const part = join(dirname(r.filePath), `.${randomUUID()}.part`)
   try {
-    writeFileSync(r.filePath, packApp({ name, line: o.line, icon: a.icon, color: a.color, files }))
+    writeFileSync(part, packApp({ name, line: o.line, icon: a.icon, color: a.color, files }), {
+      flag: 'wx'
+    })
+    renameSync(part, r.filePath)
   } catch {
+    rmSync(part, { force: true })
     return { why: 'The file could not be written there.' }
   }
   return { saved: r.filePath }
@@ -126,12 +166,17 @@ export type Opened = Received | { why: string } | null
 
 export function readShareFile(path: string): Opened {
   let text: string
+  let fd: number | undefined
   try {
-    const st = statSync(path)
-    if (!st.isFile() || st.size > APP_FILE_MAX) return { why: 'This file is too big to be an app.' }
-    text = readFileSync(path, 'utf8')
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
+    if (!fstatSync(fd).isFile()) return { why: 'The file could not be read.' }
+    const body = readBounded(fd, APP_FILE_MAX)
+    if (!body) return { why: 'This file is too big to be an app.' }
+    text = body.toString('utf8')
   } catch {
     return { why: 'The file could not be read.' }
+  } finally {
+    if (fd !== undefined) closeSync(fd)
   }
   const r = readPackage(text)
   if (!r.ok) return { why: r.why }
@@ -160,24 +205,54 @@ export async function chooseShareFile(win: BrowserWindow | null): Promise<Opened
   return r.canceled || !r.filePaths[0] ? null : readShareFile(r.filePaths[0])
 }
 
-function write(id: string, files: Record<string, Uint8Array>): void {
-  const root = pathsOf(id).files
-  for (const [path, bytes] of Object.entries(files)) {
-    mkdirSync(dirname(join(root, path)), { recursive: true })
-    writeFileSync(join(root, path), bytes, { flag: 'wx' })
+const STAGED = '.incoming-'
+const appsRoot = (): string => join(app.getPath('userData'), 'apps')
+
+/** Unpacked beside the apps, whole or not at all, and only then an app. */
+function install(
+  p: { name: string; icon?: string; color?: string; files: Record<string, Uint8Array> },
+  origin: 'made' | 'received'
+): UserApp {
+  mkdirSync(appsRoot(), { recursive: true })
+  const dir = mkdtempSync(join(appsRoot(), STAGED))
+  try {
+    for (const [path, bytes] of Object.entries(p.files)) {
+      mkdirSync(dirname(join(dir, path)), { recursive: true })
+      writeFileSync(join(dir, path), bytes, { flag: 'wx' })
+    }
+    const { files, bytes } = listSource(dir)
+    const sent = Object.values(p.files)
+    if (files.length !== sent.length || bytes !== sent.reduce((n, b) => n + b.length, 0))
+      throw new Error('not everything was written')
+    const { name, icon, color } = p
+    const made = createUserApp({ name, icon, color }, { dir, origin, sourceHash: fingerprint(dir) })
+    try {
+      keepVersion(pathsOf(made.id))
+    } catch (e) {
+      console.error('[user-apps] no first version kept', made.id, e) // it works, without that Undo step
+    }
+    return made
+  } finally {
+    rmSync(dir, { recursive: true, force: true }) // gone already when it became the app
   }
 }
 
+/** What a crash in the middle of an unpacking left behind. */
+export function sweepStaged(): void {
+  try {
+    for (const n of readdirSync(appsRoot()))
+      if (n.startsWith(STAGED)) rmSync(join(appsRoot(), n), { recursive: true, force: true })
+  } catch {
+    // no apps yet
+  }
+}
+
+/** Throws when it could not be added: then nothing of it is there, and the same token works again. */
 export function addReceived(token: string): { id: string } | null {
   const p = waiting.get(token)
   if (!p) return null
+  const { id } = install(p, 'received')
   waiting.delete(token)
-  const { id } = createUserApp(p)
-  // Marked before a file lands, and before its chat can start an agent.
-  setAppRow(getDb(), id, { origin: 'received' })
-  write(id, p.files)
-  keepVersion(pathsOf(id))
-  setAppRow(getDb(), id, { sourceHash: fingerprint(pathsOf(id).files) })
   tellApps()
   openUserApp(id)
   return { id }
@@ -190,13 +265,17 @@ export function cancelReceived(token: string): void {
 const CLEAN_BRIEF = `This is a copy of one of my apps that I want to send to someone else. Take everything that is mine out of its files: names, amounts, dates, addresses, account numbers, keys, and any list of my own things written into the code or into data files. It must start empty and still work, asking for what it needs. Keep what it does and how it looks. When you are done, say in a few lines what you took out, and anything you were not sure about.`
 
 /** A second app with the same pages and none of the entries, for its agent to take the person's data out of. */
-export async function shareCopy(id: string): Promise<{ id: string; error?: string } | null> {
+export async function shareCopy(
+  id: string
+): Promise<{ id: string; error?: string } | { why: string } | null> {
   const a = userApp(id)
   if (!a) return null
-  const made = createUserApp({ name: `${a.name} to share`, icon: a.icon, color: a.color })
-  if (a.origin === 'received') setAppRow(getDb(), made.id, { origin: 'received' })
-  write(made.id, sources(id).files)
-  keepVersion(pathsOf(made.id))
+  const got = sources(id)
+  if ('why' in got) return got
+  const made = install(
+    { name: `${a.name} to share`, icon: a.icon, color: a.color, files: got.files },
+    a.origin === 'received' ? 'received' : 'made'
+  )
   tellApps()
   openUserApp(made.id)
   const { askFromDot } = await import('./companion/rpc')

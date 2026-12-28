@@ -68,6 +68,18 @@ Say what an app should do (Apps → Get apps… → Make your own…, ⌘K, or i
   `claude --restricted`, file tools Read/Edit/Write/Glob/Grep in the app's folder, no MCP, no settings. A copy of the chat
   or a chat whose app is gone gets no tool. Never give such a chat a tool or another agent without a new review. No agent tool sends or opens a file: data leaving, and a stranger's code coming in, are the person's.
   The private-data search is a list of patterns: it warns, it proves nothing.
+- **After the second review (2026-12-28, FAIL on 8d0c8dff)**:
+  - One rule for who may read a received app: `strangersAppRefusal` in `main/user-app-guard.ts` (only its own confined chat,
+    no approval can change it). Every tool that returns something from an app calls it BEFORE asking or drawing. Tools that take a
+    path or address go through `strangersFileRefusal` (`TAKES_A_PATH` in mcp.ts). A new tool of either kind must be added there.
+  - Provenance that cannot be read = `'chat'` (no tools), never an ordinary agent. A test's store needs an empty usable db, not `{}`.
+  - Export reads only through `readSourceFile` (`user-app-files.ts`): no-follow on the whole path, folder chain compared before
+    and after, hard links refused, size counted on the bytes read. Off macOS the open follows parent folders and the compare catches it.
+  - An import is unpacked in `apps/.incoming-*`, checked, renamed into place, then chat, row and origin in one transaction. The
+    token is used up only by a success. Leftovers are swept at launch.
+  - The send sheet says that what is written into the files goes out; keep that said, the search cannot promise more.
+  - `main/claude/confined-live.test.ts` checks the limits with a REAL Claude in a made-up home (CONFINED_LIVE=1, a token, and
+    CONFINED_REPORT). It spends tokens and needs the person's go; without it only the checker itself is tested.
 - Not built: mail and other data, network, links out, downloads, schedule, iPhone, publishing to others.
 
 Tests: `main/user-app-files.test.ts`, `shared/user-apps.test.ts`, `e2e/user-apps.spec.ts` (confinement with a control that
@@ -75,6 +87,6 @@ does get out; restart, change, Undo), `e2e/user-apps-names.spec.ts` (network log
 `e2e/user-apps-safety.spec.ts` (cards, saves, small powers; COVE_APP_OUT = another build), `e2e/user-apps-window.spec.ts`, `e2e/user-apps-split.spec.ts`, `e2e/user-apps-real.spec.ts` (pictures),
 `e2e/user-apps-live.spec.ts` (CLAUDE_LIVE=1, a real agent). `shoot` in `e2e/_user-apps.ts` lays the native view over a page picture.
 
-Also `shared/user-app-package.test.ts`.
+Also `shared/user-app-package.test.ts`, `main/user-app-export.test.ts`, `main/user-app-share.test.ts`, `main/user-app-guard.test.ts`.
 
 Files besides those above: `main/user-apps.ts`, `AppPane.tsx`, `AppShareSheets.tsx`.

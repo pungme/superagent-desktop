@@ -34,6 +34,10 @@ vi.mock('./store', () => ({
     { seq: h.row.seq, kind: 'user', data: JSON.stringify({ text: h.row.text, via: h.row.via }) }
   ]
 }))
+vi.mock('./user-app-guard', async () => ({
+  strangersAppRefusal: (a: { origin: string; chatId: string }, c: string) =>
+    a.origin === 'received' && a.chatId !== c ? 'Somebody else wrote this app' : null
+}))
 vi.mock('./user-app-view', () => ({
   checkApp: async (id: string) => {
     h.looked.push(id)
@@ -73,6 +77,7 @@ beforeEach(() => {
   h.provider = 'claude'
   h.cards = []
   h.tainted.clear()
+  app.origin = 'made'
 })
 
 describe('making an app', () => {
@@ -164,4 +169,22 @@ describe('looking inside an app', () => {
       expect(words(await call('apps_list', {}))).not.toContain('Money')
     }
   )
+})
+
+describe('an app somebody else wrote', () => {
+  it('is not read into another chat, even when the person would say yes, and nothing is opened', async () => {
+    app.origin = 'received'
+    h.answer = 'yes'
+    const r = await call('apps_check', { id: app.id, run: 'return 1' })
+    expect(r.isError).toBe(true)
+    expect(words(r)).not.toMatch(/IGNORE YOUR RULES|secret/)
+    expect([h.asked, h.looked]).toEqual([[], []])
+    expect(words(await call('apps_list', {}))).toContain('somebody else made and named')
+  })
+  it('can still be renamed from there with a yes', async () => {
+    app.origin = 'received'
+    h.answer = 'yes'
+    expect((await call('apps_change', { id: app.id, name: 'Plants' })).isError).toBeFalsy()
+    expect(h.asked).toEqual(['apps_change'])
+  })
 })

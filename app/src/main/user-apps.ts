@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   APPS_CHANGED,
@@ -21,6 +21,7 @@ import {
   readShareFile,
   saveShare,
   shareCopy,
+  sweepStaged,
   takeAppFile
 } from './user-app-share'
 import { appPaths, keepVersion, listSource, undoSteps, undoVersion, type AppPaths } from './user-app-files'
@@ -91,27 +92,47 @@ export function tellApps(): void {
   broadcastToWindows(APPS_CHANGED, listUserApps())
 }
 
-/** A new, empty app with its own conversation. Nothing runs yet. */
-export function createUserApp(o: { name: string; icon?: string; color?: string }): UserApp {
+/**
+ * A new app with its own conversation. Nothing runs yet. Empty, or with `staged`: a finished folder
+ * that becomes its files. Then the files are in place first, and the chat, the app and where it came
+ * from are written in one step: there is never half an app, or one whose origin is not known.
+ */
+export function createUserApp(
+  o: { name: string; icon?: string; color?: string },
+  staged?: { dir: string; origin: AppRow['origin']; sourceHash?: string }
+): UserApp {
   let id = ''
   do id = randomBytes(6).toString('hex')
-  while (appRow(getDb(), id))
+  while (appRow(getDb(), id) || existsSync(pathsOf(id).dir))
   const p = pathsOf(id)
-  mkdirSync(p.files, { recursive: true })
   const name = cleanAppName(o.name) || 'New app'
-  const chatId = createChat(ensureDesktopWorkspace().workspaceId, p.files)
-  setChatTitle(chatId, name)
-  // Its name is the app's: never renamed from what is said in it.
-  kvSet(`agentTitle.by:${chatId}`, 'person')
-  addAppRow(getDb(), {
-    id,
-    name,
-    icon: toAppIcon(o.icon),
-    color: toAppColor(o.color),
-    chatId,
-    spaceId: activeSpaceId(),
-    createdAt: Date.now()
-  })
+  try {
+    if (staged) {
+      mkdirSync(p.dir, { recursive: true })
+      renameSync(staged.dir, p.files)
+    } else mkdirSync(p.files, { recursive: true })
+    const add = (): void => {
+      const chatId = createChat(ensureDesktopWorkspace().workspaceId, p.files)
+      setChatTitle(chatId, name)
+      // Its name is the app's: never renamed from what is said in it.
+      kvSet(`agentTitle.by:${chatId}`, 'person')
+      addAppRow(getDb(), {
+        id,
+        name,
+        icon: toAppIcon(o.icon),
+        color: toAppColor(o.color),
+        chatId,
+        spaceId: activeSpaceId(),
+        createdAt: Date.now(),
+        ...(staged ? { origin: staged.origin, sourceHash: staged.sourceHash ?? null } : {})
+      })
+    }
+    getDb().transaction(add)()
+  } catch (e) {
+    // This folder was made a moment ago, by this call, under an id nobody else has.
+    rmSync(p.dir, { recursive: true, force: true })
+    throw e
+  }
   broadcastToWindows('projects:changed', {})
   tellApps()
   return userApp(id)!
@@ -286,6 +307,7 @@ export function userAppPrompt(chatId?: string): string {
 
 export function registerUserApps(): void {
   setUserAppsRoot(root())
+  sweepStaged()
   onAppUnsaved(tellApps)
   setUserAppProbe(userAppPrompt)
   setStaysOnAgent((chatId) => !!receivedChatScope(chatId))
@@ -298,11 +320,23 @@ export function registerUserApps(): void {
   ipcMain.handle('user-apps:share-save', (e, id: string, o: { name?: unknown; line?: unknown; seen?: unknown }) =>
     saveShare(winOf(e), String(id), { name: String(o?.name ?? ''), line: String(o?.line ?? ''), seen: Array.isArray(o?.seen) ? o.seen.map(String) : [] })
   )
-  ipcMain.handle('user-apps:share-copy', (_e, id: string) => shareCopy(String(id)))
+  ipcMain.handle('user-apps:share-copy', (_e, id: string) =>
+    shareCopy(String(id)).catch((e) => {
+      console.error('[user-apps] could not copy', id, e)
+      return { why: 'The copy could not be made. Free some space if the disk is full, then try again.' }
+    })
+  )
   ipcMain.handle('user-apps:file-choose', (e) => chooseShareFile(winOf(e)))
   ipcMain.handle('user-apps:file-read', (_e, path: unknown) => readShareFile(String(path)))
   ipcMain.handle('user-apps:file-waiting', () => takeAppFile())
-  ipcMain.handle('user-apps:file-add', (_e, token: string) => addReceived(String(token)))
+  ipcMain.handle('user-apps:file-add', (_e, token: string) => {
+    try {
+      return addReceived(String(token))
+    } catch (e) {
+      console.error('[user-apps] could not add a received app', e)
+      return { why: 'It could not be added, and nothing of it was kept. Free some space if the disk is full, then press Add again.' }
+    }
+  })
   ipcMain.on('user-apps:file-cancel', (_e, token: string) => cancelReceived(String(token)))
   onAppFile(() => {
     broadcastToWindows('user-apps:file', null)
