@@ -125,8 +125,8 @@ export async function agentsRpc(
       return ok({ rules: autoAllowRules() })
     }
     case 'agents.autoAllowRule': {
-      const { autoAllowRules, setAutoAllow } = await import('../conductor-tools')
-      return autoAllowRule(phone, params, { rules: autoAllowRules, set: setAutoAllow })
+      const { autoAllowRules, projectFolder, setAutoAllow } = await import('../conductor-tools')
+      return autoAllowRule(phone, params, { rules: autoAllowRules, set: setAutoAllow, folder: projectFolder })
     }
     default:
       return null

@@ -7,6 +7,7 @@ const MAC = 'ab'.repeat(32)
 const h = vi.hoisted(() => ({
   keys: new Map<string, string>(),
   rules: [] as WireAutoAllowRule[],
+  folder: '/p/',
   did: [] as unknown[][],
   details: null as AgentDetails | null,
   pull: { ok: true } as { ok: boolean; error?: string },
@@ -32,6 +33,7 @@ vi.mock('../conductor-tools', () => ({
   },
   conductorPullMain: async () => h.pull,
   connectableChats: () => [{ chatId: 'c9', title: 'Old chat' }],
+  projectFolder: (ws: string) => h.folder + ws,
   autoAllowRules: () => h.rules.map((r) => ({ ...r })),
   setAutoAllow: async (ws: string, on: boolean, keep: boolean) => {
     h.did.push(['set', ws, on, keep])
@@ -72,6 +74,7 @@ beforeEach(() => {
   vi.useRealTimers()
   h.keys.clear()
   h.did = []
+  h.folder = '/p/'
   h.details = null
   h.pull = { ok: true }
   h.moved = { moved: [] }
@@ -135,6 +138,16 @@ describe('Auto-allow from a phone', () => {
     const shown = { ...ask, project: 'api' }
     expect(await p.rule(p.sign(shown))).toMatchObject({ ok: false, error: { code: 'unavailable' } })
     expect(await p.rule(p.sign(ask))).toMatchObject({ ok: false, error: { code: 'gone' } })
+    expect(sets()).toEqual([])
+  })
+  it('says which folder, signed with the rest, and a folder that changed meanwhile ends it', async () => {
+    const p = new Phone('iphone')
+    const ask = await p.ask()
+    expect(ask.command.startsWith('Folder: /p/w1\n\n')).toBe(true)
+    expect(await p.rule(p.sign({ ...ask, command: ask.command.replace('/p/w1', '/p/w2') }))).toMatchObject({ ok: false, error: { code: 'unavailable' } })
+    const again = await p.ask()
+    h.folder = '/moved/'
+    expect(await p.rule(p.sign(again))).toMatchObject({ ok: false, error: { code: 'gone' } })
     expect(sets()).toEqual([])
   })
   it('runs out, and an older card goes when a newer one, or an off, takes its place', async () => {

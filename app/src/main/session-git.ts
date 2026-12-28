@@ -561,6 +561,12 @@ export function forgetGit(cwd?: string): void {
 export function pullProblem(said: string, name: string): string {
   if (/non-fast-forward|not possible to fast-forward|diverg/i.test(said))
     return `${name} on this Mac has commits of its own, so it cannot simply move forward. Nothing was changed. Ask an agent to merge the two.`
+  const untracked = /untracked working tree files would be overwritten[^\n]*\n((?:\t[^\n]*\n?)+)/i.exec(said)
+  if (untracked) {
+    const files = untracked[1].split('\n').map((l) => l.trim()).filter(Boolean)
+    const named = files.slice(0, 3).join(', ') + (files.length > 3 ? ` and ${files.length - 3} more` : '')
+    return `The pull would replace files in the project folder that git does not keep there (${named}). Nothing was changed. Move or rename them first.`
+  }
   if (/would be overwritten|unmerged files|not concluded your merge|you have unstaged/i.test(said))
     return `Files in the project folder have changes that are not committed, and the pull would touch them. Nothing was changed. Commit them first.`
   if (/refusing to fetch into|checked out at/i.test(said))
@@ -572,18 +578,23 @@ export function pullProblem(said: string, name: string): string {
 
 export async function pullMain(
   repo: string,
-  name: string
+  name: string,
+  /** Why not now, in words; asked once the fetch is in, right before any file changes. */
+  notNow: () => string | null = () => null
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   await fetchNow(repo)
   const upstream = `origin/${name}`
   const cur = (await git(repo, ['symbolic-ref', '--short', '-q', 'HEAD']))?.trim()
+  const held = notNow()
+  if (held) return { ok: false, error: held }
   const out = await new Promise<string | null>((res) =>
     execFile(
       'git',
       [
         '-C',
         repo,
-        ...(cur === name ? ['merge', '--ff-only', upstream] : ['fetch', '.', `${upstream}:${name}`])
+        // An ignored file here that main keeps now (a local .env) is refused, never replaced.
+        ...(cur === name ? ['merge', '--ff-only', '--no-overwrite-ignore', upstream] : ['fetch', '.', `${upstream}:${name}`])
       ],
       { timeout: 30_000, encoding: 'utf8' },
       (err, _o, e) => res(err ? pullProblem(String(e || err.message), name) : null)

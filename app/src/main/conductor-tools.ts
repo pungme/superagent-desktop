@@ -275,7 +275,7 @@ import {
   type SentCheck
 } from '../shared/ready-check'
 import { describeApproval } from '../shared/approval-words'
-import { resolve } from 'path'
+import { dirname, resolve, sep } from 'path'
 import { setConductorProbe } from './prompts'
 import { addPersonWaitApprovalProbe, answeredItself, waitsOnPerson } from './person-wait'
 import { createKeeper } from './conductor-keepgoing'
@@ -417,7 +417,7 @@ import {
 } from './conductor-watches'
 import { describeCond, parseTime, promiseReminderDue, waitsOnLoad, type WatchCond } from '../shared/conductor-watch'
 import { sleepingHint } from '../shared/agent-sleep'
-import { appendFileSync, existsSync, readFileSync, statSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { loadRouted } from './routed-images'
 import { allProjects } from './dot-projects'
 import { findProject } from '../shared/find-project'
@@ -5567,6 +5567,43 @@ function mainBehindOf(info: ConductorInfo): MainBehind | undefined {
     : undefined
 }
 
+/**
+ * Why a pull has to wait: a chat (an agent, Main, or any other) is mid-turn in this checkout, so its files
+ * would change under it. A chat of this project in the folder above the repository counts too: from there it
+ * works in this one. A copy of its own (a worktree) is another checkout and does not.
+ */
+function workingIn(repo: string, workspaceId: string): string | null {
+  const real = (p: string): string => {
+    try {
+      return realpathSync(p)
+    } catch {
+      return resolve(p)
+    }
+  }
+  const here = real(repo)
+  // A chat with no folder of its own runs in its project's.
+  const rows = getDb()
+    .prepare(
+      `SELECT c.id, c.workspaceId ws, COALESCE(c.incognito, 0) incognito, COALESCE(c.cwd, w.path) dir
+         FROM chats c JOIN workspaces w ON w.id = c.workspaceId`
+    )
+    .all() as { id: string; ws: string; incognito: number; dir: string | null }[]
+  for (const c of rows) {
+    if (!c.dir || !isGenerating(c.id)) continue
+    const dir = real(c.dir)
+    const above = c.ws === workspaceId && here.startsWith(dir.endsWith(sep) ? dir : dir + sep)
+    if (!above && checkoutOf(dir) !== here) continue
+    const who = c.incognito ? 'A chat' : nameOfChat(c.id)
+    return `${who} is working in this folder, and a pull would change files under it. Nothing was changed. Pull when it is finished.`
+  }
+  return null
+}
+
+/** The checkout a folder belongs to: the nearest one up with a `.git` (a folder, or a worktree's file). */
+function checkoutOf(dir: string): string {
+  for (let d = dir; ; d = dirname(d)) if (existsSync(join(d, '.git')) || d === dirname(d)) return d
+}
+
 /** Pull (fast-forward) the project's local main from its remote, when the person asks. */
 export async function conductorPullMain(
   workspaceId: string
@@ -5574,7 +5611,8 @@ export async function conductorPullMain(
   const info = getConductor(getDb(), workspaceId)
   const g = info ? behindFact(info) : null
   if (!g?.repo || !g.localBase) return { ok: false, error: 'main is not behind' }
-  const r = await pullMain(g.repo, g.localBase)
+  const repo = g.repo
+  const r = await pullMain(repo, g.localBase, () => workingIn(repo, workspaceId))
   changed(workspaceId)
   return r.ok ? { ok: true } : { ok: false, error: r.error }
 }
@@ -9370,6 +9408,9 @@ export function autoAllowRules(): WireAutoAllowRule[] {
     .map(({ gone: _gone, ...r }) => r)
 }
 
+/** Where a project is on this Mac, for the card that turns its Auto-allow on. */
+export const projectFolder = (workspaceId: string): string => getWorkspace(workspaceId)?.path ?? ''
+
 /** Confirm or Auto, from the phone. */
 export function setConductorRouting(workspaceId: string, mode: 'auto' | 'confirm'): boolean {
   if (!getConductor(getDb(), workspaceId)) return false
@@ -9448,6 +9489,8 @@ export async function conductorRemove(
   const snap = removeConductor(db, workspaceId, { renameMainTo: endedTitle() })
   if (!snap) return { ok: false, running: 0, error: 'no Conductor in this project' }
   removed.set(workspaceId, snap)
+  // Auto-allow goes with it: a Conductor started here later asks again. Undo does not turn it back on.
+  if (autoAllow?.isOn(workspaceId)) void setAutoAllow(workspaceId, false)
   setTimeout(() => {
     if (removed.get(workspaceId) === snap) removed.delete(workspaceId)
   }, REMOVE_KEEP_MS).unref?.()
@@ -9997,6 +10040,8 @@ export function registerConductorIpc(): void {
   // Settings → Conductor: may the Conductor answer low-risk asks from the person's saved decisions?
   // Auto-allow: per Conductor, off at start unless "Keep on" (shared/auto-allow.ts).
   autoAllow = new AutoAllow({ get: (k) => kvGet(k), set: (k, v) => kvSet(k, v) })
+  // Kept on by a Conductor removed before removal cleared it.
+  autoAllow.dropWithout((ws) => !!getConductor(getDb(), ws))
   void import('./hooks').then(({ setAutoAllowProbe, setAutoAllowOnProbe }) => {
     setAutoAllowProbe(autoAllowDecide)
     setAutoAllowOnProbe((sessionId) => {
