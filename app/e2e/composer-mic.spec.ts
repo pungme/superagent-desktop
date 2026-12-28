@@ -82,7 +82,7 @@ test('the floating chat has a mic in its box and in the whole chat', async () =>
   await win.click('.sidebar-item:has-text("e2e-project")')
   await win.waitForSelector('textarea.easy-input', { timeout: 20_000 })
   await expect(win.locator('.easy-mic:visible')).toHaveCount(1) // the main composer, as before
-  await win.locator('.workspace-toolbar:visible .toolbar-btn:has-text("Browser")').click()
+  await win.locator('.toolbar-btn[data-tab="browser"]:visible').click()
   const address = win.locator('.browser-address:visible')
   await address.fill(`http://127.0.0.1:${(site!.address() as AddressInfo).port}/`)
   await address.press('Enter')

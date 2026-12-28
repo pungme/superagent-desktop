@@ -440,7 +440,7 @@ test('click latency on a real store: Conductor, agents, chats, panes', async () 
     const agents = info.agents.filter((a) => a.id)
     const toolbar = (label: string): Locator =>
       page.locator(
-        `.workspace-toolbar:visible .toolbar-btn:has(.toolbar-label:text-is("${label}"))`
+        `.desk-tabs:visible .toolbar-btn:has(.toolbar-label:text-is("${label}"))`
       )
 
     // Conductor → another project's Conductor, from the sidebar (the click the person reported as slow).

@@ -152,7 +152,7 @@ test('Chrome is offered, and picking it starts it on a profile of its own', asyn
 })
 
 test('the pane shows Chrome live', async () => {
-  const browserBtn = window.locator('.workspace-toolbar:visible .toolbar-btn:has-text("Browser")')
+  const browserBtn = window.locator('.toolbar-btn[data-tab="browser"]:visible')
   if ((await browserBtn.getAttribute('title')) !== 'Hide the browser') await browserBtn.click()
   await expect(window.locator('.external-pane-view img')).toBeVisible({ timeout: 15_000 })
 })

@@ -1,3 +1,5 @@
+import { CHAT_MIN, VIEW_MIN } from '../../../shared/conductor-split'
+
 /**
  * The desk's four buttons (Files, Todo, Terminal, Browser) are tabs: one shows at a time.
  * "this should be like tabs where when i select it switch between them" (2026-12-21). Before,
@@ -43,4 +45,37 @@ export function settleTabs(
   // The newest wins; with none (or several at once) the one the desk shows in front.
   const keep = fresh.length === 1 ? fresh[0] : frontTab(open)!
   return { keep, close: othersOpen(keep, open) }
+}
+
+/** Width of the tabs' strip down the left edge, border included (`.desk-tabs` in main.css). */
+export const TAB_STRIP_W = 46
+
+/**
+ * The chat's share is of the row as it would be without the strip, so the strip's width comes out
+ * of the pane and the chat stays as wide as it was. `strip` is 0 where there is none.
+ */
+export function chatBasis(share: number, strip: number): string {
+  return strip ? `calc(${share * 100}% + ${share * strip}px)` : `${share * 100}%`
+}
+
+/** What `chatBasis` leaves the pane. */
+export function paneBasis(share: number, strip: number): string {
+  return strip ? `calc(${(1 - share) * 100}% - ${share * strip}px)` : `${(1 - share) * 100}%`
+}
+
+const DIVIDER_W = 6
+
+/**
+ * The pane's minimum beside the Conductor's chat: VIEW_MIN. In a window so small that the agents
+ * column stepped aside (pass the strip then, else 0) the strip's width comes out of it: at 800px the
+ * chat's own minimum would push its right end off the window.
+ */
+export function paneMin(strip: number): string {
+  if (!strip) return `min(${VIEW_MIN}px, 100%)`
+  return `max(${VIEW_MIN - strip}px, min(${VIEW_MIN}px, 100% - ${CHAT_MIN + DIVIDER_W}px))`
+}
+
+/** The share that makes the chat `chat` px wide in a row `row` px wide (the strip not counted in it). */
+export function shareAt(chat: number, row: number, strip: number): number {
+  return chat / (row + strip)
 }

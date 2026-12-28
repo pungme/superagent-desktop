@@ -1,6 +1,6 @@
 # The Terminal pane (2026-12-16, Niels: "a native terminal in Superagent … to unlock certain databases")
 
-The person's OWN shell beside the chat, like the board: desk toolbar button "Terminal", View → Toggle Terminal
+The person's OWN shell beside the chat, like the board: desk tab "Terminal" (the strip on the left), View → Toggle Terminal
 (⌃`), ⌘K "Toggle terminal". `components/TerminalPane.tsx` (xterm.js, own `terminal.css`, colours in
 `lib/terminal-theme.ts`, light and dark) draws; `main/terminal-core.ts` (the manager, no Electron, tested with a fake
 pty) + `main/terminal.ts` (IPC, node-pty) run; `shared/terminal.ts` the rules (shell, environment, kept output).

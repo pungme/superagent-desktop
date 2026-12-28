@@ -2204,6 +2204,12 @@ html:not(.platform-win):not(.platform-linux)
   border-bottom: 1px solid var(--border);
 }
 
+/* One height whatever chips and buttons it holds: the tabs' strip under it must not move. */
+.workspace-toolbar:not(.tile-head) {
+  box-sizing: border-box;
+  min-height: 38px;
+}
+
 .toolbar-chat-slot {
   display: flex;
   align-items: center;
@@ -2678,10 +2684,6 @@ html:not(.platform-win):not(.platform-linux)
   clip-path: inset(50%);
   white-space: nowrap;
 }
-/* Files, Todo, Browser read as one set. */
-.workspace-toolbar > .toolbar-btn.toolbar-icon + .toolbar-btn.toolbar-icon {
-  margin-left: -6px;
-}
 
 .toolbar-btn.on {
   background: var(--accent-soft);
@@ -2746,6 +2748,28 @@ html:not(.platform-win):not(.platform-linux)
   flex: 1;
   min-height: 0;
   display: flex;
+}
+/* Files, Todo, Terminal, Browser: down the left edge, right beside the pane they open. Its width is
+   TAB_STRIP_W in lib/desk-tabs.ts, which takes it out of the pane and not out of the chat. */
+.desk-tabs {
+  box-sizing: border-box;
+  flex: 0 0 46px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding-top: 8px;
+  border-right: 1px solid var(--border);
+}
+.desk-tabs .toolbar-btn.toolbar-icon {
+  width: 32px;
+  height: 30px;
+  padding: 0;
+  flex-shrink: 0;
+}
+.desk-tabs .toolbar-ic {
+  width: 16px;
+  height: 16px;
 }
 
 /* ---------- Easy mode chat ---------- */
