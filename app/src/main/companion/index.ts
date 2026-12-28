@@ -25,6 +25,7 @@ import {
   getChatProvider,
   getWorkspace,
   setChatTitle,
+  isIncognitoChat,
   tailChatEvents,
   getDb,
   watchKv
@@ -199,6 +200,8 @@ export function startCompanion(): void {
     for (const c of conns.values()) if (c.authenticated) c.send({ t: 'saved', chatId, prompts })
   })
   chatHistoryBus.on('changed', (chatId: string) => {
+    // An incognito chat is not on the phone: not even its id goes there.
+    if (isIncognitoChat(chatId)) return
     for (const c of conns.values()) if (c.authenticated && c.fullPhone) c.send({ t: 'history', chatId })
   })
   // The prompt library: a phone that shows it hears that there is a new version, and asks for it.
