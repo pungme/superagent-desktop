@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { inApp, openFromPage, rig, shoot } from './_user-apps'
 
@@ -107,18 +107,14 @@ for (const theme of ['light', 'dark'] as const)
       await page.waitForTimeout(300)
       await shoot(app, page, id, at('change-2-asking'))
       await page.locator('.uapp-desk button.easy-send:visible').click()
+      const source = join(r.data, 'apps', id, 'files', 'index.html')
+      await expect.poll(() => readFileSync(source, 'utf8'), { timeout: 30_000 }).toContain('4 of 7 packed')
       // A quiet window is never in front, and a changed app refreshes when its window is.
-      await expect
-        .poll(
-          async () => {
-            await app.evaluate(({ app, BrowserWindow }) =>
-              app.emit('browser-window-focus', {}, BrowserWindow.getAllWindows()[0])
-            )
-            return text()
-          },
-          { timeout: 30_000 }
-        )
-        .toContain('4 of 7 packed')
+      await page.waitForTimeout(500)
+      await app.evaluate(({ app, BrowserWindow }) => {
+        app.emit('browser-window-focus', {}, BrowserWindow.getAllWindows()[0])
+      })
+      await expect.poll(text, { timeout: 10_000 }).toContain('4 of 7 packed')
       await page.waitForTimeout(1500)
       await shoot(app, page, id, at('change-3-after'))
       await size(800, 760)

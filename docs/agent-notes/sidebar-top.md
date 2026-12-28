@@ -52,3 +52,8 @@ run or a VoiceOver session. The renderer is English-only; there are no translate
 - AppsSection takes `covered` (pagesCovered): no app is marked while Settings covers the desk.
 - The spec's `headingProblems` compares every pair of rectangles and asks elementFromPoint which button
   is at each piece's edges: 200/220/324px, 0/3/12/128 needing you, 18 apps, folded and open, both themes.
+
+## Apps is one row (2026-12-28, later the same day)
+
+The Apps section, its New app action and `.sac-rest` are gone: `AppsRow.tsx` is the third button of the nav, across
+the full width under Today and Routines, or in line with them from 380px (a sidebar of about 400px). See user-apps.md.

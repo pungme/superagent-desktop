@@ -838,12 +838,12 @@ export const SHOT_TTL_MS = 5 * 60_000
 const SHOTS_MAX = 6
 
 /** The full-window view open when the app last ran, if any. */
-function savedOverlay(): 'today' | 'computer' | 'chats' | 'routines' | null {
+function savedOverlay(): 'today' | 'computer' | 'chats' | 'routines' | 'apps' | null {
   try {
     const o = localStorage.getItem('cove.overlay')
     // Computer was the home screen until Today took its place.
     if (o === 'computer' || o === 'today') return 'today'
-    return o === 'chats' || o === 'routines' ? o : null
+    return o === 'chats' || o === 'routines' || o === 'apps' ? o : null
   } catch {
     return null
   }

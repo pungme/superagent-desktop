@@ -168,7 +168,7 @@ export function AppActions({
         <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">
           <path d="M5.5 3L2.5 6l3 3M2.8 6h6.7a3.7 3.7 0 0 1 0 7.4H6" />
         </svg>
-        {onRename && 'Undo last change'}
+        {onRename && <span className="uapp-act-words">Undo last change</span>}
       </button>
       <button className="uapp-act" title="Reload the app" aria-label="Reload the app" onClick={() => window.cove.userApps.reload(app.id)}>
         <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">

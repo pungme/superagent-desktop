@@ -111,6 +111,15 @@ export function rig(): Rig {
         localStorage.setItem('cove.sidebarCollapsed', '0')
         localStorage.setItem('cove.connectionsOffered', '1')
       })
+      // The stand-in is signed in: the "What should your app do?" sheet starts no agent that is not.
+      await app.evaluate(({ ipcMain }) => {
+        ipcMain.removeHandler('env:detect')
+        ipcMain.handle('env:detect', () => ({
+          claude: { installed: true, loggedIn: true },
+          codex: { installed: true, loggedIn: false },
+          antigravity: { installed: false, loggedIn: false }
+        }))
+      })
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900))
       await page.reload()
       await page.waitForSelector('.sidebar', { timeout: 60_000 })

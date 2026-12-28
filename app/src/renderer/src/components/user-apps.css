@@ -278,6 +278,7 @@
   white-space: nowrap;
 }
 @media (max-width: 900px) {
+  .uapp-act-words,
   .uapp-where:not(.unsaved) {
     display: none;
   }
@@ -298,6 +299,7 @@
 .appsp-scroll { flex: 1; min-height: 0; overflow: auto; }
 .appsp-col { max-width: 860px; margin: 0 auto; padding: 24px 24px 40px; }
 .appsp-search { width: 100%; box-sizing: border-box; height: 42px; padding: 0 14px; border: 1px solid var(--border); border-radius: 12px; background: none; color: var(--text-primary); font: inherit; font-size: 14px; }
+.appsp-search:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .appsp h2 { margin: 26px 0 2px; font-size: 13px; }
 .appsp-note { margin: 0 0 8px; font-size: 12.5px; color: var(--text-secondary); }
 .appsp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); column-gap: 24px; }

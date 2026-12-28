@@ -105,11 +105,6 @@ test('app choice reaches the builder; Change focuses; switching keeps data and u
     const settings = page.getByRole('button', { name: 'Show the settings', exact: true })
     if (await settings.isVisible()) await settings.click()
     await page.locator('button[title="Which agent and account run this chat"]:visible').click()
-    if (SHOTS) {
-      mkdirSync(SHOTS, { recursive: true })
-      await page.waitForTimeout(400)
-      await shoot(app, page, a.id, join(SHOTS, 'agent-change.png'))
-    }
     await page.locator('.easy-agent-group[data-provider="claude"] > button.easy-agent-row:visible').click()
     await expect(page.locator('button[title="Which agent and account run this chat"]:visible')).toContainText('Claude')
     await expect.poll(() => inApp(app, a.id, `superagent.data.get('food')`)).toEqual([{ name: 'Peas', grams: 450 }])
@@ -141,6 +136,14 @@ test('app choice reaches the builder; Change focuses; switching keeps data and u
       await openFromPage(page, a.id)
       await expect(bar).toBeVisible()
       if (SHOTS) await shoot(app, page, a.id, join(SHOTS, `bar-${theme}-${width}.png`))
+      if (SHOTS && width === 1440) {
+        const pill = page.locator('button[title="Which agent and account run this chat"]:visible')
+        if (await settings.isVisible()) await settings.click()
+        await pill.click()
+        await page.waitForTimeout(400)
+        await shoot(app, page, a.id, join(SHOTS, `agent-change-${theme}.png`))
+        await pill.click()
+      }
       await bar.getByRole('button', { name: 'Hide the chat', exact: true }).click()
       const conductor = page.getByTestId('sidebar-conductor-row').filter({ hasText: 'superagent' }).first()
       if (await conductor.count()) {
