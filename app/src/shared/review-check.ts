@@ -13,6 +13,13 @@ export interface Finding {
   text: string
 }
 
+/** The one entry of a failed review that lists nothing: what the checker has to answer for. */
+export const wholeFinding = (report: string): Finding => ({
+  n: 1,
+  level: 'major',
+  text: `The review failed this work without listing findings. Its report:\n${report.trim().slice(0, 4000) || '(not kept)'}`
+})
+
 export const CHECK_RESULTS = ['fixed', 'not_a_problem', 'open'] as const
 export type CheckResult = (typeof CHECK_RESULTS)[number]
 
@@ -47,6 +54,8 @@ export interface ReviewCheck {
   workOnMain: boolean
   /** What was checked is all the author has now, fixes included: only then is its card cleared. */
   authorHas: boolean
+  /** Failed without a list of findings: `findings` holds one entry of ours, answered by one check of all of the work. */
+  whole?: true
   /** The author's commit that was on main with everything settled: that far it owes nothing, whatever main does next. */
   authorLanded?: string
 }
@@ -132,6 +141,7 @@ export function checkLine(c: ReviewCheck): string | undefined {
   const t = checkTotals(c)
   const shas = [...new Set(t.fixed.map((f) => f.fixedIn!.slice(0, 8)))]
   const by = [...new Set([...latestChecks(c).values()].map((x) => x.by))]
+  if (c.whole) return `The review listed no findings · ${t.settled ? 'the whole work' : 'still open,'} checked by ${by.join(' and ')}${t.settled ? ` at ${latestChecks(c).get(1)!.revision.slice(0, 8)}` : ''}`
   return [
     t.openSevere ? `${t.openSevere} of ${t.total} still open` : '',
     t.fixed.length
@@ -150,6 +160,9 @@ export function checkLine(c: ReviewCheck): string | undefined {
 /** The same code whatever its indentation and line breaks. */
 export const squeeze = (s: string): string => s.replace(/\s+/g, ' ').trim()
 
+/** A check of a whole work has no finding to point at: its evidence says in full what was run. */
+export const WHOLE_REASON = 200
+
 /** The findings with what is recorded about each, for the agent that checks them. */
 export function describeCheck(name: string, c: ReviewCheck): string {
   const last = latestChecks(c)
@@ -161,6 +174,11 @@ export function describeCheck(name: string, c: ReviewCheck): string {
         ? 'not checked'
         : `${x.result.replace(/_/g, ' ')}${x.fixedIn ? ` in ${x.fixedIn.slice(0, 8)}` : ''}, by ${x.by} at ${x.revision.slice(0, 8)}: ${x.evidence}`
       return `${f.n}. [${f.level}] ${f.text}\n   ${now}`
-    })
+    }),
+    ...(c.whole && !checkTotals(c).settled
+      ? [
+          `It can be settled with ONE check of the whole work: read all of it and run what the report says was missing, then record finding 1 as not_a_problem with the revision, a file of this work, a quote of its code, and as evidence (at least ${WHOLE_REASON} characters) what you ran and what it showed. Anything wrong, or not possible to check: record it as open. Not by the author, nor by anybody who changed these files.`
+        ]
+      : [])
   ].join('\n')
 }

@@ -386,7 +386,7 @@ import {
   clearedReview
 } from '../shared/conductor-review'
 import { briefRereviews, minorOpenWhy, replacedWhy, RESOLVED_WHY, reviewedLabel, reviewOutcome } from '../shared/review-words'
-import { CHECK_RESULTS, checkLine, checkTotals, describeCheck, readFindings, squeeze, type ReviewCheck } from '../shared/review-check'
+import { CHECK_RESULTS, checkLine, checkTotals, describeCheck, readFindings, squeeze, type ReviewCheck, wholeFinding } from '../shared/review-check'
 import { SUPERAGENT, addChecks, contains, filesNamed, headAt, onlyMainNew, reviewedHashes, standing, sure, undoneOnMain, type CheckInput, type Git, type Standing } from './review-check'
 import { CHECKING_MS, EXTRA_PER_DAY, aboutReview, reviewPhase, type FollowBatch, type FollowCard, type ReviewPhase, type ReviewTold } from '../shared/review-followup'
 import { createReviewFollower, type ReviewFollower } from './review-followup'
@@ -4857,11 +4857,9 @@ async function reviewRecord(r: FailedReview): Promise<{ record: ReviewCheck } | 
         return {
           why: `${name} cannot be checked point by point: its report names a finding outside its list, so one could be missed. Use conductor_review with rereview_of: ${r.ticket}. The lines:\n${unread.slice(0, 5).map((l) => `> ${l.slice(0, 200)}`).join('\n')}`
         }
-      if (!findings.length)
-        return {
-          why: `${name} listed no findings as [blocker], [major] or [minor] lines, so they cannot be checked one by one. Use conductor_review with rereview_of: ${r.ticket}.`
-        }
-      record = { verdictAt: verdict.ts, reviewed: null, findings, checks: [], onMain: false, workOnMain: false, authorHas: false }
+      // It failed the work and named nothing: one check of all of it, by somebody else, can answer that.
+      const whole = !findings.length
+      record = { verdictAt: verdict.ts, reviewed: null, ...(whole ? { whole } : {}), findings: whole ? [wholeFinding(verdict.text)] : findings, checks: [], onMain: false, workOnMain: false, authorHas: false }
     }
   }
   return { record: record.reviewed ? record : { ...record, reviewed: await reviewedCommit(r) } }
@@ -4870,7 +4868,7 @@ async function reviewRecord(r: FailedReview): Promise<{ record: ReviewCheck } | 
 /** Its findings cannot be checked off one by one (no list, or the reviewed version is unknown): only another review can tell. */
 async function needsRereview(r: FailedReview): Promise<boolean> {
   const got = await reviewRecord(r)
-  return 'why' in got || !got.record.reviewed
+  return 'why' in got || !got.record.reviewed || !!got.record.whole // that one may have either: a check or a new review
 }
 
 // ---- following failed reviews up (shared/review-followup.ts) ------------------------------------------------
@@ -5032,7 +5030,8 @@ export async function followCards(ws: string, now = Date.now()): Promise<FollowC
       else if (unsent && !answer) found({ ...card, kind: 'unsent', landed: false, head: '' })
       continue
     }
-    const again = !record?.reviewed
+    // One without findings gets its extra review first; with that used up, one check of the whole work can settle it.
+    const again = !record?.reviewed || (!!record.whole && rv.rounds <= MAX_REVIEWS)
     // Its extra review is used up: it stays red. Or it waits for its turn.
     if (again && (rv.rounds > MAX_REVIEWS || !extraMayStart)) continue
     found({
@@ -5096,7 +5095,14 @@ async function checkReview(
   const rows = listSessions(db, ws, { includeClosed: true })
   const name = `#${i.review}`
   const r = failedReviewRef(rows, i.review)
-  if (!r) return said(`${name} is not a review of this project.`, true)
+  if (!r) {
+    // A deleted review's number is easily an older one: the card names the one that counts.
+    const red = rows.filter((x) => x.closedAt == null && x.review?.state === 'needs-fixes' && x.review.reviewerTicket != null && !authorCleared(x.review.reviewerChatId))
+    return said(
+      `${name} is not a review any card still waits for.${red.length ? ` The cards that say "needs fixes" and their review: ${red.map((x) => `#${x.ticket} has #${x.review!.reviewerTicket}`).join(', ')}.` : ''}`,
+      true
+    )
+  }
   // Closed, its author's card may still say "needs fixes" because of it.
   if (r.closed && !(r.author?.closedAt == null && r.author?.review?.state === 'needs-fixes' && r.author.review.reviewerChatId === r.chatId))
     return said(`${name} is closed: its card is gone, there is nothing to change.`, true)
@@ -5124,6 +5130,8 @@ async function checkReview(
     ownCommits,
     author: await authorHead(r),
     items: i.findings,
+    // "3|a.ts,b.ts", as the review was started.
+    workFiles: r.author?.review?.reviewerChatId === r.chatId ? r.author.review.signature?.split('|')[1]?.split(',').filter(Boolean) : undefined,
     now: Date.now()
   })
   if (!out.ok) return said(`Nothing recorded for ${name}:\n- ${out.why.join('\n- ')}`, true)

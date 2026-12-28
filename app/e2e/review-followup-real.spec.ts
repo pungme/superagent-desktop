@@ -189,8 +189,17 @@ test('the real cards that say "needs fixes" are followed up', async () => {
       report.labelsAtStart = start
       await page.waitForTimeout(8_000)
       report.labelsAfter = await chips()
-      await page.locator('[data-testid=review-chip]:visible').first().scrollIntoViewIfNeeded()
+      const cleared = page.locator('[data-testid=review-chip]:visible', { hasText: 'fixes checked' })
+      if (await cleared.count()) await cleared.nth(2).evaluate((e) => e.scrollIntoView({ block: 'center' }))
       await shots('labels')
+      if (CHECKS) {
+        const answers: string[] = []
+        for (const c of JSON.parse(readFileSync(CHECKS, 'utf8')) as { ws: string; args: object }[]) answers.push(await call(c.ws, 'conductor_check_review', c.args))
+        report.answers = answers
+        await page.waitForTimeout(3_000)
+        report.labelsAfterChecks = await chips()
+        await shots('checked')
+      }
       const dirOf = (t: string): string => join(tmp, LABELS_OF, '.worktrees', basename(rows.find((r) => r.ticket === Number(t))!.cwd!))
       const [edit, fresh, own] = [process.env.FOLLOW_EDIT, process.env.FOLLOW_NEW, process.env.FOLLOW_COMMIT]
       if (edit) appendFileSync(join(dirOf(edit), 'README.md'), 'an edit nobody looked at\n')
