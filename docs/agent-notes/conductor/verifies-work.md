@@ -13,3 +13,34 @@
   `main/quick-review-tool.test.ts`. Measured on a small branch, 8 runs each: quick 33 to 44 s,
   full 6.5 to 22 min, switched while running 95 s after the request. Both found all 4 real planted bugs; quick mostly missed the
   speed limits and side effects that full runs measured (`.superagent/slow-answers/QUICK.md`).
+- **A failed review is followed up without the person** (2026-12-28, "so many agent said needs fixes can u check it all
+  please", "i have to say this all the time can we not"). On the real data 24 open cards said "needs fixes"; all authors had
+  the findings and had answered, nobody was ever asked to look, and for 21 the reviewer's chat (with the findings) was already
+  deleted, so `conductor_check_review` said "not a review of this project". Now: a fail's report is kept in kv
+  `conductor.reviewReport:<reviewer>`; `failedReviewRef` / `reviewRecord` (conductor-tools) find a deleted review through its
+  author's card (its `summary`, unless cut at 3,000 characters), and `reviewedCommit` reads the reviewed commit from the
+  author's reflog at the review's start (never when the Conductor named a later commit). `followCards` lists cards with news
+  (the author answered with commits, it landed, a new commit after a check that left something open), `createReviewFollower`
+  (main/review-followup.ts, rules and words in shared/review-followup.ts) tells Main once per state, one message per project,
+  at most every 10 minutes, not while the Mac is loaded; kv `conductor.reviewTold:<author>` survives a restart. Findings that
+  cannot be checked one by one get ONE review past the cap (`oneMore`). The chip says "being fixed" / "checking fixes"
+  (`ReviewInfo.phase`, sent only; `state` stays `needs-fixes`, so landing and older phones read it as before) and falls back to
+  "needs fixes" after a day without a recorded check. Nothing here clears a card: only `addChecks` or a new verdict does.
+  An author whose folder was cleaned away is cleared once work and fixes are on main (`authorHead` = 'gone'). Tests:
+  `main/review-followup.test.ts`, `shared/review-followup.test.ts`; real data `e2e/review-followup-real.spec.ts`.
+  After review #708 (same day): checks are tied to the reviewer's LAST failed verdict, the newer of its chat and the kept report
+  (`lastFailure`), so a later blocker is never covered, also once that chat is deleted. A checked fix that main took back
+  becomes an `open` check by "Superagent" (`undoneOnMain`: the quoted line is gone and what the fix replaced is back; later work
+  that wrote something else there is not that). An answer in words counts once (`answeredAt`, `ReviewTold.answer`). A failed
+  review whose author was deleted is a card of its own (kind `orphan`) and nothing automatic closes it (`orphanedFail`).
+  Reviews past the cap: one at a time per project, `EXTRA_PER_DAY` 6 (kv `conductor.extraReviews:<ws>`), every reviewer goes
+  through the spawn queue when the Mac is busy, one checking agent per message (`FollowBatch.checker`). The message never goes
+  while Main works or the person types (`mayGo`, asked again at delivery), and it stays pending in kv
+  `conductor.followBatch:<ws>` until Main's turn on it ends well; a failed or cut turn makes its cards untold.
+  Second round: a failed check of main stays open whatever its age (`mainFail`) until its findings are recorded as gone from
+  main or a review with its `rereview_of` gave a verdict. The extra review under way sits in its own kv
+  `conductor.extraRunning:<ws>`, apart from the daily count, until its verdict; deleted, closed or 48 h without a sign of life
+  (`EXTRA_SILENT_MS`) it frees the way and the author's card says "needs fixes" again. An expired "being fixed" is kept too
+  (`conductor.fixingOver:<author>`).
+- **Ignored files never hold a label red** (2026-12-28, "you should be able to update the label now. if its actually done"). Eight opencrew cards stayed "needs fixes" with every finding settled and nothing of their own: the label's check used the close guard's `ownWork`, which counts ignored files that differ from the project's checkout (build output, `.env.local`, a data cache). It now asks `uncommittedWork` (close-guard-core.ts): tracked edits and new files only, by name. `ownWork` and closing are unchanged. `standing` takes `tell`, and `stillRed` puts the one real reason (file, commit, finding) in the tool's answer, also when it is called with `review` alone. Real data: `e2e/review-followup-real.spec.ts` with FOLLOW_LABELS_OF=opencrew (stand-ins for the ignored files, by name), then FOLLOW_EDIT / FOLLOW_NEW / FOLLOW_COMMIT for the must-stay-red cards.
+- **A failed review that names no finding is settled only by a new review** (#517: "FINDINGS: none", could not check live saving). Nobody's word settles it: an earlier "one check of the whole work" took any 200 characters as proof and was removed (#708, round 3). Once its author has answered, the follow-up starts the one extra re-review itself (`reviewAgain` in conductor-tools.ts, dep of `review-followup.ts`), within startReview's limits: one at a time, six a day, once per card whatever its round (kv `conductor.autoReview:`), one replacement when that one dies silently, then the card says so. What the Conductor was told before (`reviewTold`) never blocks it. By hand (`conductor_review`, rereview_of) a card can always be reviewed again, past the cap too. Findings without a level ("1. a.txt:2 …", "[P1] …") count as findings. Where it cannot start, the Conductor is asked as before. The new reviewer gets the old ask and criteria, the author's last words and what was not checked, on the author's exact commit, or main when all of it is there. Its verdict is bound to that commit (`ReviewInfo.bound`): work the review did not see turns a pass into "new work since review" (`newer`, looked at every 60 s). **What a pass settles** (`passLeaves`, every review, from the whole reply): only a readable `NOT VERIFIED: none` with no blocker or major. A gap named anywhere under that label keeps the card open; a missing or unclear line is asked for once, then the card says so; a pass that lists a blocker is a fail. Passes stored before are left alone. The card says "not fully checked" and "The review could not check: ..." (`reviewNote`), never a bare red label, and is not folded to a slim row. A review that ends without a verdict puts the card back as it was. A number no card waits for (#361) is answered with the review each red card really has (#343 has #376). Tests: `main/review-followup.test.ts`, `main/check-review.test.ts`; real data `e2e/review-followup-real.spec.ts` (FOLLOW_AGAIN=<ticket>, FOLLOW_VERDICT=<file>).

@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { h, tools, git, commit, db, closed, said, finished, sweepTwice } from '../test/close-paths-project'
 import { sentBackLine, stateLabel, stateTone, type ConductorSession } from '../shared/conductor'
-import { reviewChip } from '../shared/conductor-review'
+import { reviewChip, reviewNote } from '../shared/conductor-review'
 import { addChecks } from './review-check'
 
 /**
@@ -360,7 +360,7 @@ describe('checking the findings of a failed review', { timeout: 90_000 }, () => 
     const told = await say(other, sha, [major(sha), blocker(sha)])
     expect(stateLabel(await card())).toBe('Reviewed · 1 minor point open')
     expect(await chip()).toBe('needs fixes')
-    expect(told).toContain('its branch does not hold these fixes')
+    expect(told).toMatch(/The author's own card still says "needs fixes": its branch \([0-9a-f]{8}\) does not have what was checked for finding 1 in a\.txt\./)
     // It takes the fix over: cleared at the next look. Then it writes on: nobody checked that.
     git(wt('author'), 'merge', '-q', '--ff-only', 'third')
     await later(61_000, '1 minor open')
@@ -481,7 +481,90 @@ describe('checking the findings of a failed review', { timeout: 90_000 }, () => 
       expect(await chipLater()).toBe('fixes checked')
       write('new.txt', 'not committed\n')
       expect(await chipLater()).toBe('needs fixes')
-      expect(await say(other, sha, [major(sha)])).toContain('unsaved changes')
+      expect(await say(other, sha, [major(sha)])).toContain('still says "needs fixes": its folder has unsaved changes in new.txt.')
+    })
+
+    /** What the six opencrew folders hold (2026-12-28, "you should be able to update the label now"): git ignores all of it. */
+    const localFiles = (): void => {
+      writeFileSync(join(h.proj, '.git', 'info', 'exclude'), '.worktrees/\n.superagent/\n.env.local\n*.xcconfig\n.e2e-firebase.json\nbacon/\npublic/\n*-debug.log\n')
+      for (const d of ['.superagent', 'bacon', 'public', 'Config']) mkdirSync(join(wt('author'), d), { recursive: true })
+      for (const f of ['.superagent/shot.png', '.env.local', 'Config/Secrets.xcconfig', '.e2e-firebase.json', 'bacon/chains.json', 'public/index.html', 'firestore-debug.log'])
+        write(f, 'only here\n')
+      // The project has one of them too, with other contents.
+      mkdirSync(join(h.proj, 'bacon'), { recursive: true })
+      writeFileSync(join(h.proj, 'bacon', 'chains.json'), 'the older one of the project\n')
+      expect(git(wt('author'), 'status', '--porcelain')).toBe('')
+    }
+    const SIX: [string, () => void][] = [
+      ['on main itself, nothing of its own (#424, #446, #465)', () => (squash('author'), void git(wt('author'), 'reset', '-q', '--hard', 'main'))],
+      ['its own commits squashed, then main merged in (#444, #448)', () => {
+        squash('author')
+        mainMoves('b.txt')
+        gitAs(wt('author'), 'merge', '-q', '--no-edit', 'main')
+      }],
+      ['no branch, standing on a commit of main (#442)', () => {
+        squash('author')
+        git(wt('author'), 'checkout', '-q', '--detach', 'main')
+        mainMoves('b.txt')
+      }]
+    ]
+    for (const [name, land] of SIX)
+      it(`clears with ignored files in its folder: ${name}`, async () => {
+        const sha = fix()
+        land()
+        localFiles()
+        await settle(sha)
+        expect(reviewChip((await card(author)).review)).toBe('fixes checked')
+        expect(await chipLater()).toBe('fixes checked')
+        // Real work beside them still holds it, and the answer names it.
+        write('src.ts', 'not committed\n')
+        expect(await chipLater()).toBe('needs fixes')
+        expect((await agent(other)({ review: no(review) })).content[0].text).toMatch(/still says "needs fixes": its folder has unsaved changes in src\.ts\.$/)
+        git(wt('author'), 'add', 'src.ts')
+        expect(await chipLater()).toBe('needs fixes')
+        commit(wt('author'), 'one more feature')
+        expect(await chipLater()).toBe('needs fixes')
+        const told = (await agent(other)({ review: no(review) })).content[0].text
+        expect(told).toContain(`nobody looked at ${head(wt('author')).slice(0, 8)} "one more feature" on its branch.`)
+      })
+
+    it('a record from before, red because of ignored files, clears by itself without a new check', async () => {
+      const sha = fix()
+      squash('author')
+      localFiles()
+      await settle(sha)
+      const key = `conductor.reviewChecks:${review}`
+      const old = JSON.parse(h.kv.get(key)!) as { authorHas: boolean }[]
+      h.kv.set(key, JSON.stringify([...old.slice(0, -1), { ...old.at(-1), authorHas: false }]))
+      expect(reviewChip((await card(author)).review)).toBe('needs fixes')
+      expect(await chipLater()).toBe('fixes checked')
+    })
+
+    it('an edit to a tracked file stays red beside ignored ones, and a half-done merge does too', async () => {
+      const sha = fix()
+      localFiles()
+      await settle(sha)
+      expect(await chipLater()).toBe('fixes checked')
+      write('a.txt', 'total = one + two\nsave the data first\nname of the row\nand more\n')
+      expect(await chipLater()).toBe('needs fixes')
+      expect((await agent(other)({ review: no(review) })).content[0].text).toContain('its folder has unsaved changes in a.txt.')
+      git(wt('author'), 'checkout', '-q', '--', 'a.txt')
+      mainMoves('a.txt', 'main went another way\n')
+      expect(() => gitAs(wt('author'), 'merge', '-q', 'main')).toThrow()
+      expect(await chipLater()).toBe('needs fixes')
+    })
+
+    it('names only the commits nobody looked at: not the checked ones, not what main brought in', async () => {
+      const sha = fix()
+      await settle(sha)
+      write('c.txt', 'one\n')
+      commit(wt('author'), 'first new')
+      mainMoves('b.txt')
+      gitAs(wt('author'), 'merge', '-q', '--no-edit', 'main')
+      write('d.txt', 'two\n')
+      commit(wt('author'), 'second new')
+      const told = (await agent(other)({ review: no(review) })).content[0].text
+      expect(told).toMatch(/nobody looked at [0-9a-f]{8} "second new", [0-9a-f]{8} "first new" on its branch\.$/)
     })
 
     it('when the review is closed already, new work of its author can still be checked', async () => {
@@ -496,6 +579,33 @@ describe('checking the findings of a failed review', { timeout: 90_000 }, () => 
       expect(await say(other, now, [at(major(sha)), at(blocker(sha)), { n: 3, result: 'not_a_problem', file: 'a.txt', quote: 'name of the row', evidence: why }])).toMatch(/^Recorded/)
       expect(await chipLater()).toBe('fixes checked')
     })
+  })
+
+  it('a failed review that names no finding is settled by nobody\'s word (#517: "FINDINGS: none")', async () => {
+    verdict('VERDICT: fail\nSUMMARY: No defect shown.\nNOT VERIFIED: saving on the live server\nFINDINGS: none', Date.now() - 3_600_000)
+    db().prepare('UPDATE chats SET conductorReview = ? WHERE id = ?').run(
+      JSON.stringify({ state: 'needs-fixes', verdict: 'fail', summary: 'SUMMARY: No defect shown.', rounds: 2, reviewerChatId: review, target: 'branch', signature: '1|a.txt', at: 1 }),
+      author
+    )
+    const at = head(wt('author'))
+    const evidence = 'Ran all of it on the live server three times, also after a restart: every time the total was right and nothing was lost. '.repeat(3)
+    for (const result of ['not_a_problem', 'fixed', 'open']) {
+      const out = await agent(other)({ review: no(review), revision: at, findings: [{ n: 1, result, fixed_in: at, file: 'a.txt', quote: 'lose the data at once', evidence }] })
+      expect(out.isError).toBe(true)
+      expect(out.content[0].text).toMatch(/nobody's word settles it: only a new review can.*could not check: saving on the live server/)
+    }
+    const s = (await card(author)).review
+    expect([reviewChip(s), reviewNote(s)]).toEqual(['not fully checked', 'The review could not check: saving on the live server'])
+  })
+
+  it('a number no card waits for says which review each red card has (#343 had #376, not #361)', async () => {
+    db().prepare('UPDATE chats SET conductorReview = ? WHERE id = ?').run(
+      JSON.stringify({ state: 'needs-fixes', verdict: 'fail', rounds: 2, reviewerChatId: review, reviewerTicket: no(review), target: 'branch', signature: '', at: 1 }),
+      author
+    )
+    const out = await agent(other)({ review: 9_999 })
+    expect(out.isError).toBe(true)
+    expect(out.content[0].text).toContain(`#${no(author)} has #${no(review)}`)
   })
 
   it('says where to check a deletion that was squashed with the work, and takes the joined lines', async () => {
