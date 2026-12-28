@@ -35,3 +35,7 @@
   color: var(--text-secondary, #6b6b70);
   border-color: currentColor;
 }
+/* In a card's chip row it comes first and the row has its own gap: no indent of its own. */
+.cr-chips > .rv-chip {
+  margin-left: 0;
+}
