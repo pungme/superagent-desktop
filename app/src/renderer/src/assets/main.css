@@ -12022,16 +12022,19 @@ html:not(.platform-win):not(.platform-linux)
 }
 /* About: which version this is, in a card of its own above the rows. */
 .settings-about {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
+  gap: 12px 16px;
   padding: 16px;
   margin-bottom: 18px;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--bg-panel);
+}
+.settings-about-id {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .settings-about-app {
   font-size: 15px;
@@ -12049,11 +12052,19 @@ html:not(.platform-win):not(.platform-linux)
   color: var(--text-tertiary);
 }
 .settings-about-update {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 6px;
+  display: contents;
 }
+.settings-about-update > button {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: end;
+}
+.settings-about-update > .settings-update-msg {
+  grid-column: 1 / -1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 
 .settings-body {
   padding: 8px 16px;
