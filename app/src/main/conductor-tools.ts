@@ -337,7 +337,7 @@ import {
   type AskWhy,
   type CloseSettle
 } from '../shared/close-guard'
-import { ownWork, settleForClose } from './close-guard-core'
+import { settleForClose, uncommittedWork } from './close-guard-core'
 import { finishLineLine, finishLineMessage, shouldTellFinishLine } from '../shared/finish-line'
 import {
   agentStatus,
@@ -4651,22 +4651,48 @@ async function authorHead(r: ReviewOfRow): Promise<string | null> {
   return gitOut(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'])
 }
 type ReviewOfRow = Pick<SessionRow, 'chatId' | 'reviewOf'>
-/** Unsaved changes in the author's copy: Keep would commit them, and nobody has looked at them. */
-async function authorUnsaved(r: ReviewOfRow, c: ReviewCheck): Promise<boolean> {
+/**
+ * Unsaved changes in the author's copy, in words: Keep would commit them, and nobody has looked at them. Ignored files
+ * are not among them (build output, local settings): they never reach the branch, so no label waits for them.
+ */
+async function authorUnsaved(r: ReviewOfRow, c: ReviewCheck): Promise<string | null> {
   const cwd = authorCwd(r)
-  if (!cwd || !existsSync(cwd)) return false
-  // A completely clean checkout has no unsaved work. Include ignored files:
-  // otherwise this shortcut could miss settings that ownWork protects.
-  // Avoid the close guard's commit/merge analysis when only edits matter here.
-  if ((await gitOut(cwd, ['status', '--porcelain', '--untracked-files=all', '--ignored'])) === '') return false
+  if (!cwd || !existsSync(cwd)) return null
+  if ((await gitOut(cwd, ['status', '--porcelain', '--untracked-files=all'])) === '') return null
   // A checked file counts even when it now reads like the project's own (an undone fix does); others as in a close.
   const files = [...new Set(c.checks.flatMap((x) => (x.file ? [x.file] : [])))]
-  if (files.length && (await gitOut(cwd, ['status', '--porcelain', '--', ...files.map((f) => `:(top,literal)${f}`)])) !== '') return true
-  return (await ownWork(cwd)).files > 0
+  const dirty = async (of: string[]): Promise<boolean> =>
+    of.length > 0 && (await gitOut(cwd, ['status', '--porcelain', '--', ...of.map((f) => `:(top,literal)${f}`)])) !== ''
+  const checked: string[] = []
+  if (await dirty(files)) for (const f of files) if (await dirty([f])) checked.push(f)
+  try {
+    const all = checked.length ? checked : await uncommittedWork(cwd)
+    if (!all.length) return null
+    const more = all.length - 3
+    return `its folder has unsaved changes in ${all.slice(0, 3).join(', ')}${more > 0 ? ` and ${more} more file${more === 1 ? '' : 's'}` : ''}`
+  } catch {
+    return 'its folder stands half way through a merge or could not be read'
+  }
 }
-async function standingNow(path: string, r: ReviewOfRow, c: ReviewCheck, main: () => Promise<string>): Promise<Standing> {
-  const now = await standing(gitIn(path), main, c, await authorHead(r))
-  return now.authorHas && (await authorUnsaved(r, c)) ? { ...now, authorHas: false } : now
+async function standingNow(
+  path: string,
+  r: ReviewOfRow,
+  c: ReviewCheck,
+  main: () => Promise<string>,
+  tell?: (why: string) => void
+): Promise<Standing> {
+  const now = await standing(gitIn(path), main, c, await authorHead(r), tell)
+  const unsaved = now.authorHas ? await authorUnsaved(r, c) : null
+  if (unsaved) tell?.(unsaved)
+  return unsaved ? { ...now, authorHas: false } : now
+}
+/** " The author's own card still says…" with the file or commit that holds it; empty when nothing does. */
+async function stillRed(path: string, r: ReviewOfRow, c: ReviewCheck): Promise<string> {
+  if (!checkTotals(c).resolved) return ''
+  let why = ''
+  const now = await standingNow(path, r, c, () => knownMainOf(path), (w) => (why = w))
+  if (now.authorHas) return c.authorHas ? '' : ' The author\'s own card clears within a minute.'
+  return ` The author's own card still says "needs fixes": ${why}.`
 }
 
 /** A file can be large: more room than gitOut. */
@@ -5079,7 +5105,7 @@ async function checkReview(
   const { record } = got
   const verdict = { ts: record.verdictAt }
   const git = gitIn(project.path)
-  if (!i.findings?.length) return said(describeCheck(name, record))
+  if (!i.findings?.length) return said(describeCheck(name, record) + (await stillRed(project.path, r, record)).replace(/^ /, '\n'))
   if (!i.revision) return said('Not recorded: give `revision`, the commit you looked at.', true)
 
   const ownCommits = new Set<string>()
@@ -5123,10 +5149,9 @@ async function checkReview(
   const promise = r.author?.review?.reviewerChatId === r.chatId ? r.author.review.promise : undefined
   if (promise && t.resolved && next.authorHas) forget(db, ws, promise)
   changed(ws)
+  const red = next.authorHas ? '' : await stillRed(project.path, r, next)
   return said(
-    `Recorded. ${name}'s card now says "${t.settled ? 'problems resolved' : t.resolved ? `${t.openMinor} minor point${t.openMinor === 1 ? '' : 's'} open` : 'problems found'}": ${checkLine(next)}.${
-      t.resolved && !next.authorHas ? ' The author\'s own card still says "needs fixes": its branch does not hold these fixes, or has newer work of its own (or unsaved changes) that you did not look at.' : ''
-    }${
+    `Recorded. ${name}'s card now says "${t.settled ? 'problems resolved' : t.resolved ? `${t.openMinor} minor point${t.openMinor === 1 ? '' : 's'} open` : 'problems found'}": ${checkLine(next)}.${red}${
       t.settled ? '' : ` Still open:\n${describeCheck(name, { ...next, findings: next.findings.filter((f) => (next.checks.filter((c) => c.n === f.n).at(-1)?.result ?? 'open') === 'open') }).split('\n').slice(1).join('\n')}`
     }`
   )

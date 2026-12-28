@@ -1,5 +1,5 @@
 import { test, expect, _electron as electron, type Page } from '@playwright/test'
-import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { execFile, execFileSync } from 'node:child_process'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -18,6 +18,8 @@ const OUT = process.env.FOLLOW_SHOTS
 const LABEL = process.env.FOLLOW_LABEL ?? 'after'
 const REPOS: Record<string, string> = JSON.parse(process.env.FOLLOW_REPOS ?? '{}')
 const CHECKS = process.env.FOLLOW_CHECKS
+/** One project's cards, and what their labels say by themselves: with real work added later in FOLLOW_EDIT, FOLLOW_NEW and FOLLOW_COMMIT (tickets). */
+const LABELS_OF = process.env.FOLLOW_LABELS_OF
 test.skip(!DATA || !OUT, 'set COVE_PERF_DATA, FOLLOW_SHOTS and FOLLOW_REPOS')
 
 const run = promisify(execFile)
@@ -64,7 +66,7 @@ test('the real cards that say "needs fixes" are followed up', async () => {
     execFileSync('/usr/bin/sqlite3', ['-json', join(data, 'cove.db'),
       `select c.id, w.name ws, w.path path, c.ticketNumber ticket, json_extract(c.conductorReview,'$.reviewerTicket') review, c.cwd cwd, json_extract(c.conductorReview,'$.at') at
        from chats c join workspaces w on w.id = c.workspaceId where c.conductorClosedAt is null and c.archivedAt is null and json_extract(c.conductorReview,'$.state') = 'needs-fixes' order by 2, 4`], { encoding: 'utf8' }) || '[]'
-  ) as Row[]
+  ).filter((r: Row) => !LABELS_OF || r.ws === LABELS_OF) as Row[]
 
   // The real commits by reference, a small checkout of each author's branch, and that branch's own reflog.
   const git = async (cwd: string, ...a: string[]): Promise<string> => (await run('git', ['-C', cwd, ...a], { encoding: 'utf8', maxBuffer: 64 << 20 })).stdout.trim()
@@ -91,6 +93,18 @@ test('the real cards that say "needs fixes" are followed up', async () => {
       await git(proj, 'worktree', 'add', '-q', '--no-checkout', '-b', `agent-${r.ticket}`, dir, head)
       await small(dir, [])
       copyFileSync(log, await git(dir, 'rev-parse', '--path-format=absolute', '--git-path', 'logs/HEAD'))
+      // What git ignores in the real folder, by name only: every file here is a stand-in.
+      const ignored = (await git(r.cwd!, 'ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory')).split('\0').filter((f) => f && !/node_modules|\.next|\/build\/|\.gradle/.test(f))
+      for (const f of ignored) {
+        const at = join(dir, f.endsWith('/') ? join(f, 'only-here.json') : f)
+        mkdirSync(join(at, '..'), { recursive: true })
+        writeFileSync(at, 'a stand-in')
+        // A folder of which only some kinds are ignored (pictures): this stand-in is not one of them.
+        if (!(await git(dir, 'check-ignore', at).catch(() => ''))) rmSync(at)
+      }
+      expect(await git(dir, 'status', '--porcelain'), `#${r.ticket}`).toBe('')
+      // Really uncommitted work there: the same here, in a file this small checkout has.
+      if (await git(r.cwd!, '--no-optional-locks', 'status', '--porcelain')) appendFileSync(join(dir, 'README.md'), 'its own edit\n')
       sql(`update chats set cwd = '${dir}' where id = '${r.id}'`)
     }
   }
@@ -169,8 +183,35 @@ test('the real cards that say "needs fixes" are followed up', async () => {
         await page.screenshot({ path: join(OUT!, `${LABEL}-${name}-${t}.png`) })
       }
     }
-    await show('opencrew')
+    await show(LABELS_OF ?? 'opencrew')
     await page.waitForTimeout(2_000)
+    if (LABELS_OF) {
+      report.labelsAtStart = start
+      await page.waitForTimeout(8_000)
+      report.labelsAfter = await chips()
+      await page.locator('[data-testid=review-chip]:visible').first().scrollIntoViewIfNeeded()
+      await shots('labels')
+      const dirOf = (t: string): string => join(tmp, LABELS_OF, '.worktrees', basename(rows.find((r) => r.ticket === Number(t))!.cwd!))
+      const [edit, fresh, own] = [process.env.FOLLOW_EDIT, process.env.FOLLOW_NEW, process.env.FOLLOW_COMMIT]
+      if (edit) appendFileSync(join(dirOf(edit), 'README.md'), 'an edit nobody looked at\n')
+      if (fresh) writeFileSync(join(dirOf(fresh), 'new.ts'), 'a file nobody looked at\n')
+      if (own) {
+        appendFileSync(join(dirOf(own), 'README.md'), 'a commit nobody looked at\n')
+        await git(dirOf(own), '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qam', 'nobody looked at this')
+      }
+      // Looked at once a minute, and shown with the look after it.
+      await page.waitForTimeout(62_000)
+      await chips()
+      await page.waitForTimeout(8_000)
+      report.labelsWithNewWork = await chips()
+      const said: Record<string, string> = {}
+      for (const t of [edit, fresh, own].filter(Boolean)) said[`#${t}`] = (await call(LABELS_OF, 'conductor_check_review', { review: rows.find((r) => r.ticket === Number(t))!.review })).split('\n').at(-1)!
+      report.said = said
+      await shots('new-work')
+      writeFileSync(join(OUT!, `${LABEL}.json`), JSON.stringify(report, null, 2))
+      console.log(JSON.stringify(report, null, 2))
+      return
+    }
     // Two sweeps, so that a second message would show.
     await page.waitForTimeout(Number(process.env.FOLLOW_WAIT_MS) || 65_000)
     report.messagesToConductors = told().length
