@@ -3430,7 +3430,7 @@ function ConductorSection(): React.JSX.Element | null {
   )
 }
 
-export function Sidebar(): React.JSX.Element {
+export function Sidebar({ pagesCovered = false }: { pagesCovered?: boolean }): React.JSX.Element {
   const sidebarKey = useSidebarKey()
   const tree = useStore((s) => s.tree)
   const needsYouCount = useStore((s) => s.guardrailAsks.length)
@@ -3442,6 +3442,7 @@ export function Sidebar(): React.JSX.Element {
     )
   )
   const overlay = useStore((s) => s.overlay)
+  const visiblePage = pagesCovered ? null : overlay
   const refresh = useStore((s) => s.refresh)
   const addGroup = useStore((s) => s.addGroup)
   const setActive = useStore((s) => s.setActive)
@@ -3682,8 +3683,8 @@ export function Sidebar(): React.JSX.Element {
         <div className="sidebar-scroll">
           <nav className="sidebar-top-nav" aria-label="Workspace pages">
             <button
-              className={`sidebar-dash-row ${overlay === 'today' ? 'on' : ''}`}
-              aria-current={overlay === 'today' ? 'page' : undefined}
+              className={`sidebar-dash-row ${visiblePage === 'today' ? 'on' : ''}`}
+              aria-current={visiblePage === 'today' ? 'page' : undefined}
               onClick={() => window.dispatchEvent(new CustomEvent('cove:open-today'))}
             >
               <svg
@@ -3705,9 +3706,9 @@ export function Sidebar(): React.JSX.Element {
               )}
             </button>
             <button
-              className={`sidebar-dash-row ${overlay === 'routines' ? 'on' : ''}`}
+              className={`sidebar-dash-row ${visiblePage === 'routines' ? 'on' : ''}`}
               data-testid="sidebar-routines"
-              aria-current={overlay === 'routines' ? 'page' : undefined}
+              aria-current={visiblePage === 'routines' ? 'page' : undefined}
               onClick={() => window.dispatchEvent(new CustomEvent('cove:open-routines'))}
             >
               <svg

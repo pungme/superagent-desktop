@@ -93,3 +93,10 @@
     gap: 4px;
   }
 }
+
+/* Auto margins can collapse to zero inside the intrinsic-width heading button.
+   Keep the disclosure separate from the count, including two-digit narrow badges. */
+.sidebar-top-section .sidebar-conductor-needs {
+  margin-left: 8px;
+  flex-shrink: 0;
+}

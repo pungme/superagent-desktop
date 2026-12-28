@@ -22,6 +22,9 @@ test('sidebar top: real-data copy, themes, density and reachable controls', asyn
   const { app, page } = await r.launch()
   const results: object[] = []
   try {
+    // The person's active workspace can change between data copies. Test the large Default one.
+    await page.evaluate(() => window.cove.spacesSwitch('default'))
+    await page.reload()
     await expect(page.getByTestId('sidebar-conductor-row').first()).toBeVisible({ timeout: 60000 })
     const overview = await page.evaluate(() => window.cove.conductorOverview())
     const spaces = await page.evaluate(() => window.cove.spacesList())
@@ -84,6 +87,7 @@ test('sidebar top: real-data copy, themes, density and reachable controls', asyn
       await page.evaluate(
         ({ theme, width, folded }) => {
           localStorage.setItem('cove.theme', theme)
+          localStorage.removeItem('cove.overlay')
           localStorage.setItem('cove.sidebarWidth', String(width))
           localStorage.setItem('sidebar.recentsCollapsed', folded ? '1' : '0')
           localStorage.setItem('sidebar.appsCollapsed', '0')
@@ -160,12 +164,55 @@ test('sidebar top: real-data copy, themes, density and reachable controls', asyn
       await page.keyboard.press('Enter')
       await expect(page.getByTestId('new-app-sheet')).toBeVisible()
       await page.getByRole('button', { name: 'Cancel', exact: true }).click()
-      for (const name of ['Today', 'Routines']) {
-        const button = page.locator('.sidebar-top-nav').getByRole('button', { name, exact: true })
+      const nav = page.locator('.sidebar-top-nav')
+      const checkSelection = async (
+        selected: 'Today' | 'Routines' | null,
+        tag: string
+      ): Promise<void> => {
+        await page.mouse.move(1100, 800)
+        await page.evaluate(() => (document.activeElement as HTMLElement)?.blur())
+        for (const name of ['Today', 'Routines']) {
+          const button = nav.getByRole('button', { name, exact: true })
+          if (selected === name) {
+            await expect(button).toHaveAttribute('aria-current', 'page')
+            await expect(button).toHaveClass(/\bon\b/)
+          } else {
+            await expect(button).not.toHaveAttribute('aria-current', 'page')
+            await expect(button).not.toHaveClass(/\bon\b/)
+          }
+        }
+        await expect(page.locator('.today-host .today')).toHaveCount(selected === 'Today' ? 1 : 0)
+        await expect(page.getByTestId('routines-overview')).toHaveCount(
+          selected === 'Routines' ? 1 : 0
+        )
+        const fills = await nav
+          .locator('button')
+          .evaluateAll((els) => els.map((el) => getComputedStyle(el).backgroundColor))
+        if (selected) expect(fills[0]).not.toBe(fills[1])
+        else expect(fills[0]).toBe(fills[1])
+        results.push({ theme, selection: tag, selected, fills })
+        await shot(`selection-${theme}-${tag}`)
+        await page.screenshot({ path: join(OUT!, `window-${theme}-${tag}.png`) })
+      }
+      await checkSelection(null, 'neither')
+      for (const name of ['Today', 'Routines'] as const) {
+        const button = nav.getByRole('button', { name, exact: true })
         await button.focus()
         await page.keyboard.press('Enter')
-        await expect(button).toHaveAttribute('aria-current', 'page')
+        await checkSelection(name, name.toLowerCase())
+        // Reload restores the actual page; it must also restore only its highlight.
+        await page.reload()
+        await expect(page.getByTestId('workspace-switcher')).toBeVisible()
+        await page.addStyleTag({
+          content: `.sidebar { background: ${theme === 'dark' ? '#242426' : '#ededee'} !important }`
+        })
+        await checkSelection(name, `${name.toLowerCase()}-restored`)
       }
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('cove:open-settings')))
+      await expect(page.locator('.settings-page')).toBeVisible()
+      await checkSelection(null, 'settings')
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('cove:close-dashboard')))
+      await checkSelection(null, 'closed')
       await page.getByTestId('workspace-switcher').focus()
       await page.keyboard.press('ArrowDown')
       await expect(page.locator('.ws-switch-menu')).toBeVisible()
@@ -183,8 +230,15 @@ test('sidebar top: real-data copy, themes, density and reachable controls', asyn
           )
           await page.keyboard.press('Escape')
           const badge = page.getByTestId('sidebar-conductor-needs')
-          if (needs) await expect(badge).toContainText(String(needs))
-          else await expect(badge).toHaveCount(0)
+          if (needs) {
+            await expect(badge).toContainText(String(needs))
+            const gap = await badge.evaluate((el) => {
+              const caret = el.parentElement!.querySelector('.sidebar-chats-caret')!
+              return el.getBoundingClientRect().left - caret.getBoundingClientRect().right
+            })
+            expect(gap).toBeGreaterThanOrEqual(8)
+            results.push({ theme, width, needs, disclosureToBadgeGap: gap })
+          } else await expect(badge).toHaveCount(0)
           if (needs)
             await expect(
               page.getByTestId('sidebar-conductor').locator('.sidebar-chats-toggle').first()
@@ -234,6 +288,29 @@ test('sidebar top: real-data copy, themes, density and reachable controls', asyn
           results.push({ theme, width, needs, apps, recentsOpen: needs === 12, overflow })
         }
     }
+    for (const theme of ['light', 'dark']) {
+      await mock(12, 3)
+      await prepare(theme, 200)
+      await page.evaluate(() => {
+        const row = document.createElement('button')
+        row.className = 'sidebar-item uapp-row uapp-new'
+        row.dataset.testid = 'get-apps-layout-fixture'
+        row.innerHTML =
+          '<span class="uapp-plus" aria-hidden="true">+</span><span class="sidebar-item-name">Get apps…</span>'
+        document.querySelector('.sidebar-apps')!.append(row)
+      })
+      const row = page.getByTestId('get-apps-layout-fixture')
+      await expect(row).toBeVisible()
+      expect(await row.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+      const bounds = (await row.boundingBox())!
+      const conductorHead = (await page
+        .locator('.sidebar-conductor > .sidebar-group-head')
+        .boundingBox())!
+      expect(conductorHead.y).toBeGreaterThanOrEqual(bounds.y + bounds.height)
+      await shot(`get-apps-room-${theme}`)
+      results.push({ theme, getAppsRowFits: true, width: 200 })
+    }
+    await prepare('dark', 460, false)
     // The pinned rows and project list still render below the redesigned area.
     await page.getByTestId('projects-head').scrollIntoViewIfNeeded()
     await shot('projects-and-pinned-dark')

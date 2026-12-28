@@ -13,8 +13,9 @@ profile-style switcher, its 30px icon and all actions. The project rows, dock an
   collection headings and separators, consistent spacing, keyboard focus rings. At minimum width,
   buttons tighten their padding to keep icons and names together. No workspace sizing changes.
 - #703 / make-change-own-branch-my70kl7g was read, not imported. It changes both Apps entry points to
-  Get apps and showApps. When integrating, keep this single header action, replace its words and handler
-  with that branch's Get apps action, and preserve its active-page treatment. Its page is outside this change.
+  Get apps and showApps. Leave room for its separate Get apps… row under Apps: this layout has no fixed
+  section height, and the compatibility fixture checks that row at 200px without overlapping Conductor.
+  Keep New app creation distinct when integrating the Get apps entry. Its page is outside this change.
 
 Opt-in real-data test: `app/e2e/sidebar-top-real.spec.ts`, COVE_PERF_DATA from data_copy and TOP_SHOTS
 pointing to the project's .superagent/sidebar-top. It clones the stores, uses _user-apps.ts's fake
@@ -27,3 +28,15 @@ build and loads compact.css/paired.css/grouped.css from TOP_SHOTS for the altern
 The hidden renderer capture has a fixed sidebar backdrop instead of macOS vibrancy and omits the native
 traffic lights. The switcher is checked below the reserved titlebar region. This is not a native Windows
 run or a VoiceOver session. The renderer is English-only; there are no translated sidebar resources.
+
+## Follow-up before independent review
+
+- The disclosure-to-needs badge gap is at least 8px (margin-left, rather than an auto margin that can
+  collapse to zero). The data-copy spec measures it for 3 and 12 at every supported test width/theme.
+- The first dark screenshot's Routines selection was real: the test had opened Routines before its
+  reload and `cove.overlay` restored it. Baseline screenshots now explicitly clear that saved overlay.
+  The spec captures Today, Routines, reload-restored versions, neither, and Settings, asserting both
+  the rendered page and class/aria-current/computed button backgrounds in both themes.
+- Settings can cover either page without resetting overlay. `app/src/renderer/src/App.tsx` now passes
+  pagesCovered to Sidebar so neither page claims to be selected while Settings is visible.
+- New evidence is in .superagent/sidebar-top/review-fixes-20261228; earlier pictures stay intact.
