@@ -8,6 +8,7 @@ import {
   parseSplits,
   prunedSplits,
   resized,
+  splitFrom,
   splitRects,
   withTile,
   withoutTile,
@@ -175,5 +176,20 @@ describe('saved splits', () => {
     const out = prunedSplits(list, (t) => t.chat !== 'a')
     expect(out).toHaveLength(1)
     expect(out[0].tiles).toEqual([B, C])
+  })
+})
+
+describe('a split changed from the iPad', () => {
+  it('keeps the keys on the chat that had them', () => {
+    const r = splitFrom(split([A, B], { focus: 1 }), [split([B, C, A])])
+    expect(r).toMatchObject({ split: { focus: 0, tiles: [B, C, A] }, moved: false })
+  })
+  it('gives them to a window that is there when that chat left', () => {
+    const r = splitFrom(split([A, B, C], { focus: 2 }), [split([A, B])])
+    expect(r).toMatchObject({ split: { focus: 1 }, moved: true })
+  })
+  it('is gone when it was taken apart, and another one does not take its place', () => {
+    expect(splitFrom(split(), [split([C, D], { id: 'other' })]).split).toBeNull()
+    expect(splitFrom(null, [split()]).split).toBeNull()
   })
 })

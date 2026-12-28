@@ -318,6 +318,11 @@ function setGenerating(chatId: string, workspaceId: string | undefined, on: bool
   if (was !== on) logBus.emit('busy', { chatId, workspaceId })
 }
 
+/** A chat whose agent was stopped for good: no exit is reported for a stop that was asked for. */
+export function turnStopped(chatId: string, workspaceId: string): void {
+  setGenerating(chatId, workspaceId, false)
+}
+
 export function startCompanionLog(): void {
   if (started) return
   started = true

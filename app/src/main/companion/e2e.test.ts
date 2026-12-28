@@ -362,7 +362,10 @@ vi.mock('../files', () => ({
   listWorktrees: async () => []
 }))
 // Saving ignored files, on real repos: chat-delete.test.ts.
-vi.mock('../close-guard-core', () => ({ saveIgnoredFiles: async () => true }))
+vi.mock('../close-guard-core', () => ({
+  saveIgnoredFiles: async () => true,
+  saveSuperagents: async () => true
+}))
 vi.mock('../chat-copy', () => ({
   copyKind: () => 'repo',
   // The first message cuts a branch on a real project. Here there is no repo to

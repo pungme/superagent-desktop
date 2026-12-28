@@ -152,6 +152,11 @@ import { isChatActive } from './reaper'
 import { loopCommand, loopFor, setUnattendedSend } from '../loops'
 import { pushChats } from './index'
 import { SPACES_METHODS, handleSpacesRpc } from './spaces-rpc'
+import { agentsRpc } from './agents-rpc'
+import { historyRpc } from './history-rpc'
+import { listsRpc } from './lists-rpc'
+import { panelsRpc } from './panels-rpc'
+import { macSettingsRpc } from './mac-settings-rpc'
 import { broadcastToWindows } from '../util'
 import type {
   RpcMethod,
@@ -180,6 +185,15 @@ import { inWorktree, worktreeProject } from '../../shared/worktree-path'
 
 export type RpcResult =
   { ok: true; result?: unknown } | { ok: false; error: { code: RpcErrorCode; message: string } }
+
+/** The phone's work packages, each with its methods in its own file. */
+const PACKAGES = [
+  agentsRpc,
+  historyRpc,
+  listsRpc,
+  panelsRpc,
+  macSettingsRpc
+]
 
 const fail = (code: RpcErrorCode, message: string): RpcResult => ({
   ok: false,
@@ -490,6 +504,10 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
     if ((SPACES_METHODS as readonly string[]).includes(method)) {
       const done = await handleSpacesRpc(method, params)
       if (done) return done as RpcResult
+    }
+    for (const answer of PACKAGES) {
+      const done = await answer(method, params)
+      if (done) return done
     }
     switch (method) {
       case 'tree.list':
