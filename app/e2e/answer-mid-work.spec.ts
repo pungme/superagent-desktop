@@ -146,7 +146,7 @@ async function shoot(page: Page, name: string): Promise<void> {
   }
 }
 
-type Ctx = { page: Page; app: ElectronApplication; say: (text: string, key?: string) => Promise<void>; sent: () => string[] }
+type Ctx = { page: Page; app: ElectronApplication; say: (text: string, key?: string) => Promise<void>; sent: () => string[]; phoneLog: () => string[] }
 async function conductor(env: Record<string, string>, run: (c: Ctx) => Promise<void>): Promise<void> {
   const tmp = mkdtempSync(join(tmpdir(), 'cove-ans-'))
   const [data, proj, home] = ['data', 'proj', 'home'].map((d) => join(tmp, d))
@@ -203,7 +203,10 @@ async function conductor(env: Record<string, string>, run: (c: Ctx) => Promise<v
       await input.fill(text)
       await input.press(key)
     }
-    await run({ page, app, say, sent: () => readFileSync(join(tmp, 'log'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as string) })
+    await run({ page, app, say, sent: () => readFileSync(join(tmp, 'log'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as string),
+      // What every phone reads of this chat, in order.
+      phoneLog: () => execFileSync('/usr/bin/sqlite3', ['-readonly', join(data, 'cove.db'), "select json_extract(data,'$.text') from chat_events where kind in ('user','assistant','notice') order by seq"], { encoding: 'utf8' }).split('\n').filter(Boolean)
+    })
   } finally {
     await app.close()
   }
@@ -436,7 +439,7 @@ test('a picture, then a question about it: no guess on the side, and both wait',
 
 test('while it makes room: said within two seconds, and answered from the saved conversation', async () => {
   test.setTimeout(120_000)
-  await conductor({ FAKE_SIDE: '1' }, async ({ page, say }) => {
+  await conductor({ FAKE_SIDE: '1' }, async ({ page, say, phoneLog }) => {
     await say('FULL up')
     await expect(page.locator('[data-testid="sent-line"]:visible')).toContainText('Tidying up its memory', { timeout: 30_000 })
     await say(Q)
@@ -445,6 +448,10 @@ test('while it makes room: said within two seconds, and answered from the saved 
     await shoot(page, 'quick-making-room')
     await page.waitForTimeout(12_000)
     await expect(page.locator('.easy-msg:visible', { hasText: 'From the turn itself.' })).toHaveCount(0)
+    // The phone says why nothing comes, once, where the message waits.
+    const log = phoneLog()
+    expect(log.filter((t) => /^Tidying up its memory, your message is next\. This takes one to three minutes \(since .+\)\.$/.test(t))).toHaveLength(1)
+    expect(log.findIndex((t) => t.startsWith('Tidying up'))).toBeLessThan(log.findIndex((t) => t.startsWith('Compacted:')))
   })
 })
 
