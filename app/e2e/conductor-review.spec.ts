@@ -190,7 +190,7 @@ test('conductor verifies: a reviewer in its own worktree, pass and fail routed, 
     expect(readFileSync(log, 'utf8')).toContain('FAILME make the header look right')
     expect(git(proj, 'worktree', 'list')).toMatch(/review-/)
     // Same work, still failed: no second review until it is fixed.
-    expect(await tool('conductor_review', { ticket: 101, asked: 'x', criteria: 'y' })).toContain(
+    expect(await tool('conductor_review', { ticket: 101, rereview_of: 102, asked: 'x', criteria: 'y' })).toContain(
       'waiting for the fixes'
     )
     // A reviewer is never reviewed.
@@ -210,6 +210,7 @@ test('conductor verifies: a reviewer in its own worktree, pass and fail routed, 
     expect(
       await tool('conductor_review', {
         ticket: 101,
+        rereview_of: 102,
         asked: 'make the header look right',
         criteria: 'Header is styled in light and dark'
       })
@@ -221,7 +222,7 @@ test('conductor verifies: a reviewer in its own worktree, pass and fail routed, 
     await expect(row.getByTestId('review-chip')).toHaveText('verified')
     writeFileSync(join(author, 'src', 'Header.tsx'), 'export const H = 3\n')
     git(author, 'commit', '-q', '-am', 'more')
-    expect(await tool('conductor_review', { ticket: 101, asked: 'x', criteria: 'y' })).toContain(
+    expect(await tool('conductor_review', { ticket: 101, rereview_of: 102, asked: 'x', criteria: 'y' })).toContain(
       'cap'
     )
 
