@@ -1,5 +1,6 @@
 import type { WirePackages } from '../../shared/companion-protocol'
 import { AGENTS_LEVEL } from './agents-rpc'
+import { BUILDS_LEVEL } from './builds-rpc'
 import { HISTORY_LEVEL } from './history-rpc'
 import { LISTS_LEVEL } from './lists-rpc'
 import { PANELS_LEVEL } from './panels-rpc'
@@ -12,7 +13,8 @@ export function packageLevels(): WirePackages | undefined {
     history: HISTORY_LEVEL,
     lists: LISTS_LEVEL,
     panels: PANELS_LEVEL,
-    macSettings: MAC_SETTINGS_LEVEL
+    macSettings: MAC_SETTINGS_LEVEL,
+    builds: BUILDS_LEVEL
   }
   const on = Object.entries(levels).filter(([, level]) => level > 0)
   return on.length ? Object.fromEntries(on) : undefined

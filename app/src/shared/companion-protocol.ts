@@ -413,6 +413,8 @@ export interface WirePackages {
   lists?: number
   panels?: number
   macSettings?: number
+  /** The Builds page (`builds.*`). */
+  builds?: number
 }
 
 export interface WireMachine {
@@ -1045,7 +1047,21 @@ export type MacSettingsMethod =
   /** `{again?}` → `WireConnections`. */
   | 'mac.connections'
 
+/** The Builds page, read-only. Answered by main/companion/builds-rpc.ts. */
+export type BuildsMethod =
+  /** → `WireBuildsProjects`: which projects have the page; the phone offers it for no other. */
+  | 'builds.projects'
+  /** `{workspaceId}` → `{page: BuildsPage | null}` (shared/builds.ts). */
+  | 'builds.get'
+
+export interface WireBuildsProjects {
+  ids: string[]
+  /** Some projects were never looked at and are now: ask again in a while. */
+  looking: boolean
+}
+
 export type RpcMethod =
+  | BuildsMethod
   | AgentsMethod
   | HistoryMethod
   | ListsMethod
