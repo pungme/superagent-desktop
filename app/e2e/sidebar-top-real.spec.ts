@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { rig } from './_user-apps'
+import { openFromPage, rig } from './_user-apps'
 
 const DATA = process.env.COVE_PERF_DATA
 const OUT = process.env.TOP_SHOTS
@@ -10,7 +10,7 @@ const DRAFT = process.env.TOP_DRAFT === '1'
 test.skip(!DATA || !OUT, 'set COVE_PERF_DATA and TOP_SHOTS')
 
 /**
- * The Apps and Conductor headings, piece by piece. A flex child can run under its neighbour while the
+ * The Conductor heading, piece by piece. A flex child can run under its neighbour while the
  * heading's scrollWidth says nothing overflows, so every pair of rectangles is compared, and points
  * just inside each piece's edges are asked which button is there.
  */
@@ -21,11 +21,9 @@ const headingProblems = (
     const problems: string[] = []
     const rects: Record<string, number[]> = {}
     for (const [section, action] of [
-      ['.sidebar-apps', 'new-app'],
       ['.sidebar-conductor', 'sidebar-conductor-add']
     ]) {
       const head = document.querySelector(`${section} > .sidebar-group-head`)!
-      // Eighteen open apps push the Conductor heading under the footer: look at each one on screen.
       head.scrollIntoView({ block: 'center' })
       const box = head.getBoundingClientRect()
       const toggle = head.querySelector('.sidebar-chats-toggle')!
@@ -126,7 +124,8 @@ test('sidebar top: real-data copy, themes, density and reachable controls', asyn
               createdAt: 1,
               updatedAt: 1,
               working: false,
-              unsaved: false
+              // The Apps row says it when one of them could not save.
+              unsaved: needs === 12 && i === 0
             }))
           )
           ipcMain.removeHandler('spaces:list')
@@ -223,11 +222,19 @@ test('sidebar top: real-data copy, themes, density and reachable controls', asyn
       await shot(`after-${theme}`)
       const heading = await page.locator('.sidebar-conductor > .sidebar-group-head').boundingBox()
       results.push({ theme, conductorHeadingY: heading!.y })
-      await expect(page.getByRole('button', { name: 'New app', exact: true })).toHaveCount(1)
-      await page.getByRole('button', { name: 'New app', exact: true }).focus()
+      // One Apps row, no section of its own: it opens the page, and the page creates an app.
+      await expect(page.locator('.sidebar-top-nav > button')).toHaveCount(3)
+      const appsRow = page.getByTestId('sidebar-apps')
+      await appsRow.focus()
+      await page.keyboard.press('Enter')
+      await expect(appsRow).toHaveAttribute('aria-current', 'page')
+      await shot(`selection-${theme}-apps`)
+      await page.getByTestId('make-own').focus()
       await page.keyboard.press('Enter')
       await expect(page.getByTestId('new-app-sheet')).toBeVisible()
       await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await page.getByTestId('apps-page').getByRole('button', { name: 'Close' }).click()
+      await expect(appsRow).not.toHaveAttribute('aria-current')
       const nav = page.locator('.sidebar-top-nav')
       const checkSelection = async (
         selected: 'Today' | 'Routines' | null,
@@ -287,7 +294,18 @@ test('sidebar top: real-data copy, themes, density and reachable controls', asyn
           const apps = needs === 3 ? 0 : 3
           await mock(needs, apps, needs === 0)
           await prepare(theme, width, needs !== 12)
-          await expect(page.locator('.sidebar-apps .uapp-row[data-app-id]')).toHaveCount(apps)
+          const rows = await page
+            .locator('.sidebar-top-nav > button')
+            .evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON() as DOMRect))
+          // Apps stands under the other two, as wide as both; beside them where the sidebar is wide.
+          if (width > 400) expect(rows[2].top).toBe(rows[0].top)
+          else {
+            expect(rows[2].top).toBeGreaterThanOrEqual(rows[0].bottom)
+            expect(Math.abs(rows[2].right - rows[1].right)).toBeLessThan(1)
+          }
+          const appsRow = page.getByTestId('sidebar-apps')
+          if (needs === 12) await expect(appsRow).toContainText('Not saved')
+          else await expect(appsRow).toHaveText('Apps')
           await page.getByTestId('workspace-switcher').click()
           await expect(page.locator('.ws-switch-pick')).toHaveCount(
             needs === 0 ? 1 : spaces.spaces.length
@@ -348,17 +366,17 @@ test('sidebar top: real-data copy, themes, density and reachable controls', asyn
           results.push({ theme, width, needs, apps, recentsOpen: needs === 12, overflow })
         }
     }
-    // Both headings folded and open, 18 apps, every count: rectangles and what is at each point.
+    // The heading folded and open, 18 apps, every count: rectangles and what is at each point.
     for (const theme of ['light', 'dark'])
       for (const width of [200, 220, 324])
         for (const needs of [0, 3, 12, 128]) {
           await mock(needs, 18)
           await prepare(theme, width)
           const toggles = [
-            page.getByTestId('sidebar-apps').locator('.sidebar-chats-toggle'),
             page.getByTestId('sidebar-conductor').locator('.sidebar-chats-toggle').first()
           ]
-          await expect(page.locator('.sidebar-apps [data-app-id]')).toHaveCount(18)
+          // However many apps there are, they take one row.
+          await expect(page.locator('.sidebar [data-app-id]')).toHaveCount(0)
           for (const folded of [false, true]) {
             for (const t of toggles) {
               if (folded) await t.press('Enter')
@@ -370,7 +388,7 @@ test('sidebar top: real-data copy, themes, density and reachable controls', asyn
             results.push({ headings: tag, problems, rects })
             expect(problems, tag).toEqual([])
             await shot(`heading-${tag}`)
-            await expect(page.getByRole('button', { name: 'New app', exact: true })).toHaveCount(1)
+            await expect(page.getByTestId('sidebar-apps')).toHaveCount(1)
             const mark = (await page
               .locator('.sidebar-conductor .sidebar-conductor-mark')
               .first()
@@ -379,28 +397,7 @@ test('sidebar top: real-data copy, themes, density and reachable controls', asyn
             expect([mark.width, mark.height, add.width, add.height]).toEqual([28, 12, 20, 20])
           }
         }
-    for (const theme of ['light', 'dark']) {
-      await mock(12, 3)
-      await prepare(theme, 200)
-      await page.evaluate(() => {
-        const row = document.createElement('button')
-        row.className = 'sidebar-item uapp-row uapp-new'
-        row.dataset.testid = 'get-apps-layout-fixture'
-        row.innerHTML =
-          '<span class="uapp-plus" aria-hidden="true">+</span><span class="sidebar-item-name">Get apps…</span>'
-        document.querySelector('.sidebar-apps')!.append(row)
-      })
-      const row = page.getByTestId('get-apps-layout-fixture')
-      await expect(row).toBeVisible()
-      expect(await row.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
-      const bounds = (await row.boundingBox())!
-      const conductorHead = (await page
-        .locator('.sidebar-conductor > .sidebar-group-head')
-        .boundingBox())!
-      expect(conductorHead.y).toBeGreaterThanOrEqual(bounds.y + bounds.height)
-      await shot(`get-apps-room-${theme}`)
-      results.push({ theme, getAppsRowFits: true, width: 200 })
-    }
+    await mock(12, 3)
     await prepare('dark', 460, false)
     // The pinned rows and project list still render below the redesigned area.
     await page.getByTestId('projects-head').scrollIntoViewIfNeeded()
@@ -408,12 +405,9 @@ test('sidebar top: real-data copy, themes, density and reachable controls', asyn
     await page.locator('.sidebar-scroll').evaluate((el) => {
       el.scrollTop = 0
     })
-    const appsToggle = page.getByTestId('sidebar-apps').locator('.sidebar-chats-toggle')
-    await appsToggle.click()
-    await expect(page.locator('.sidebar-apps [data-app-id]')).toHaveCount(0)
-    await expect(page.getByTestId('new-app')).toBeVisible()
-    await appsToggle.press('Enter')
-    await expect(page.locator('.sidebar-apps [data-app-id]')).toHaveCount(3)
+    await page.getByTestId('sidebar-apps').click()
+    await expect(page.locator('.appsp-mine')).toHaveCount(3)
+    await page.getByTestId('apps-page').getByRole('button', { name: 'Close' }).click()
     const conductorToggle = page
       .getByTestId('sidebar-conductor')
       .locator('.sidebar-chats-toggle')
@@ -444,14 +438,15 @@ test('sidebar top: an open app is marked only while it is on screen', async () =
   try {
     const made = await page.evaluate(() => window.cove.userApps.make('page:notes'))
     expect(made?.error).toBeUndefined()
-    const row = page.locator(`.sidebar-apps [data-app-id="${made!.id}"]`)
+    // The app is on the page; the sidebar's Apps row stays lit while one is open.
+    const row = page.getByTestId('sidebar-apps')
     for (const theme of ['light', 'dark']) {
       await page.evaluate((theme) => {
         localStorage.setItem('cove.theme', theme)
         localStorage.setItem('cove.sidebarWidth', '324')
       }, theme)
       await page.reload()
-      await row.press('Enter')
+      await openFromPage(page, made!.id)
       // A keyboard focus ring is not a selection: keep it out of the pictures.
       const picture = async (state: string): Promise<void> => {
         await page.evaluate(() => (document.activeElement as HTMLElement)?.blur())
@@ -459,14 +454,14 @@ test('sidebar top: an open app is marked only while it is on screen', async () =
       }
       const marked = async (): Promise<void> => {
         await expect(row).toHaveAttribute('aria-current', 'true')
-        await expect(row).toHaveClass(/\bactive\b/)
+        await expect(row).toHaveClass(/\bon\b/)
       }
       await marked()
       await picture('open')
       await page.evaluate(() => window.dispatchEvent(new CustomEvent('cove:open-settings')))
       await expect(page.locator('.settings-page')).toBeVisible()
       await expect(row).not.toHaveAttribute('aria-current')
-      await expect(row).not.toHaveClass(/\bactive\b/)
+      await expect(row).not.toHaveClass(/\bon\b/)
       await picture('settings')
       await page
         .locator('.settings-page')
