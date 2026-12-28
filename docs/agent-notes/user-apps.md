@@ -154,3 +154,16 @@ their own app they can prompt and change things like with normal superagent stuf
   APPS_SHOTS): 0 / 3 / 18 apps, create, change by chat, 800px, sidebar 200 / 220 / 324 / 460, light and dark.
 - Reuse: `changeApp(id)`, `AppBar` / `AppActions`, `appMenu`, `userApps.make(brief, provider?)`,
   `setChatProvider(ws, chat, provider, rememberDefault = false)`.
+
+## After the review of b580a5a3 (2026-12-28)
+
+- **The phone and a received app.** The phone sends its mode with every message; `sendToChatOnce` (`companion/rpc.ts`)
+  compares only what such an app would really start on (never the mode, never Apple's model or an empty one), or each
+  message stops the change before it. The chat is named Claude's before its first start. `chat.setAgent` refuses another
+  agent and stops nothing. Tests `main/received-app-phone.test.ts`, `e2e/user-app-phone.spec.ts` (relay repo).
+- **"Not saved" and "needs you" stand side by side** in the Apps row: neither hides the other.
+- **A file that cannot be read is always said** (`readPackage`, `openAppFile`): a name that is not text is a damaged file.
+- **Agent changed mid-request** (any chat, `pickByHand` in EasyChat): "Not finished: you switched to Codex." and "Send it
+  again", once and only on a press (`lib/stopped-by-switch.ts`); a new turn takes the offer away. Nothing is offered for what
+  main or a restart still hands to the next run. A switch from the phone does not say it yet.
+  `e2e/user-app-review-703.spec.ts` (COVE_PERF_DATA, APPS_SHOTS).
