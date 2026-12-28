@@ -116,7 +116,7 @@ const RETRY = {
   overloaded: 'The model is overloaded. Trying again',
   refused: 'The model turned the request down. Trying again'
 }
-const ROOM_WHY = 'The conversation is full. This takes one to three minutes.'
+const ROOM_WHY = 'The conversation got long. This takes one to three minutes.'
 const SLOW_WHY = 'The model takes long to answer. In a long conversation that happens.'
 
 /**
@@ -148,7 +148,7 @@ export function waitingLine(
 /** The same in a few words, beside "Working" when nobody waits for an answer. A running step has its own words. */
 export function phaseWords(info: PhaseInfo): string | null {
   if (info.retry) return RETRY[info.retry].replace(/^(No|The)/, (w) => w.toLowerCase())
-  if (info.phase === 'compacting') return 'making room in the full conversation'
+  if (info.phase === 'compacting') return 'tidying up its memory'
   if (info.calls.length) return `running ${info.calls[0].what.replace(/\s+/g, ' ').slice(0, 60)}`
   if (info.phase === 'starting') return 'starting'
   if (info.phase === 'writing') return 'writing'

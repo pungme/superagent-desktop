@@ -150,3 +150,25 @@ whole conversation from the cache. The person's Conductors hold 239k tokens on a
 356k), so one costs about $0.05 at list price on Opus 5.6 ($0.08 at 400k), and a day about 20M cached tokens, $4.30 (58M when every
 message was asked on the side; the 140k and 11M said earlier were a test conversation's size).
 Tests: `shared/turn-phase.test.ts`, `shared/quick-reply.test.ts`, `main/quick-reply.test.ts`, `main/agent-interrupt.test.ts`, `e2e/answer-mid-work.spec.ts`.
+
+## Making room happens while nobody waits, and gives way to who writes (2026-12-28, "The agent is hanging again")
+
+Four messages from the phone stood three minutes behind a compaction ("Answer me", "Working · 105s"). Measured on a data_copy
+(`.superagent/compaction-silence/`, `m2.py`, `replay.py`): opencrew's Conductor compacted 299 times in a week, median 155 s
+(upper bound: from the last thing it did), p90 227 s; the state block was 38 KB (about 17k tokens) on every message.
+- **The block says what changed** (`shared/state-changes.ts`, `buildStateBlock` `changesOnly`; 38,230 to 1,920 characters on that data).
+  Agents that changed or that the message names go whole, every other one by name and state; promises and watches the same,
+  the rest as a count. Whole again: after a compaction, in a new run, when messages were dropped unread (`unread`), for "status?", every 25
+  messages or 2 h. A clock or a counter is no change (`steady`). Stale waits and titles always whole. **Claude only**: nobody
+  hears of a compaction in Codex or Antigravity, so their blocks stay as they were.
+- A compaction forgets the block when it STARTS (`compactingBegan`): the first message sent meanwhile carries the whole one, once.
+- **`shared/tidy.ts`, `tidyPass` (agent.ts)**: from 70% of the room (280k) a Conductor is sent `/compact` between two turns once the person
+  was quiet for 3 min; from 85%, 45 s. A message of the person ends it (`endTidying`, a plain `interrupt`) while there is room;
+  the conversation stays as it was and the message begins the next turn. If the CLI does not end it within 3 s, the quick reply covers it.
+  agents.log: `tidy`, `tidy-ended`. That a real CLI ends `/compact` on `interrupt` is read from its own text ("Compaction canceled."),
+  not tried: no real session was allowed in this work.
+- **Said on the phone too**: `waits-for-room` records one notice per compaction ("Tidying up its memory, your message is next… (since 19:13)");
+  an older app shows it as a line. The window has its own line with the seconds and gets no notice.
+- During a compaction a message behind a picture gets its quick reply as well; the side is told there is a picture it cannot see.
+Tests: `shared/state-changes.test.ts`, `shared/tidy.test.ts`, `main/agent-interrupt.test.ts` ("making room"), `e2e/answer-mid-work.spec.ts`,
+real data `main/state-block-real.test.ts` (COVE_PERF_DATA = a clone, BLOCK_OUT).

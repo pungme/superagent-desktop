@@ -81,6 +81,9 @@ const take = (texts) => { for (const t of texts) if (t.endsWith('cloudflare acco
 const longStep = async () => { unread = []; status('requesting'); await step('swift test', 12000); const u = unread; unread = null; take(u.map((m) => m.text)); out({ type: 'result', subtype: 'success', is_error: false, result: 'ok', duration_api_ms: 990 }) }
 // In one breath, as 2.1.358 says it.
 const full = async () => { unread = []; status('requesting'); status('compacting'); await wait(12000); status(null); out({ type: 'system', subtype: 'compact_boundary', compact_metadata: { trigger: 'auto', pre_tokens: 401000, post_tokens: 71000 } }); status('requesting'); const u = unread; unread = null; take(u.map((m) => m.text)); out({ type: 'result', subtype: 'success', is_error: false, result: 'ok', duration_api_ms: 991 }) }
+let room = null
+const reply = (t, tokens = 290000) => { out({ type: 'assistant', message: { id: 'say' + n++, role: 'assistant', model: 'claude-opus-5-6', usage: { input_tokens: 5, cache_read_input_tokens: tokens }, content: [{ type: 'text', text: 'Reply to ' + t.split(' ').at(-1) }] } }); out({ type: 'result', subtype: 'success', is_error: false, result: 'ok', duration_api_ms: 992 }) }
+const compact = () => { unread = []; status('compacting'); room = setTimeout(() => { room = null; status(null); out({ type: 'system', subtype: 'compact_boundary', compact_metadata: { trigger: 'manual', pre_tokens: 290000, post_tokens: 30000 } }); out({ type: 'result', subtype: 'success', is_error: false, result: '', duration_api_ms: 993 }); const u = unread; unread = null; for (const m of u) reply(m.text, 30000) }, 60000) }
 let buf = ''
 process.stdin.on('data', (c) => {
   buf += c
@@ -104,10 +107,14 @@ process.stdin.on('data', (c) => {
       if (cancelled) unread = unread.filter((x) => x.uuid !== m.request.message_uuid)
       out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { cancelled } } })
     }
+    // Its own words for an interrupted /compact; the conversation stays as it was.
+    if (m.type === 'control_request' && m.request.subtype === 'interrupt' && room) { clearTimeout(room); room = null; fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify('CANCELED') + '\\n'); status(null); out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'Compaction canceled.' }); for (const t of (unread || []).splice(0)) reply(t.text); unread = null }
     if (m.type !== 'user') continue
     const text = [].concat(m.message.content).map((p) => p.text || p).join('')
     fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(text) + '\\n')
     if (unread) { unread.push({ uuid: m.uuid, text }); continue }
+    if (text === '/compact') { compact(); continue }
+    if (/ LONG \\w+$/.test(text)) reply(text)
     if (text.endsWith('TEST it')) void longStep()
     if (text.endsWith('FULL up')) void full()
     if (text.endsWith('bro answer me')) asked = true
@@ -233,7 +240,8 @@ test('an answer between two steps is a message, and a message without one says w
     // Sent while the CLI makes room: said as that, not as read.
     await page.waitForTimeout(500)
     await say('bro answer me')
-    await expect(line).toContainText('Making room first, then your message', { timeout: 10_000 })
+    await expect(line).toContainText('Tidying up its memory, your message is next', { timeout: 10_000 })
+    await shoot(page, 'waits-for-room')
     // Whole, with its time, in the Conductor's normal column.
     expect(await line.locator('span').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
     await expect(line).toHaveText(/ · \d+s$/)
@@ -289,7 +297,7 @@ test('stopped while it makes room: the next message does not say it still does',
   await conductor({}, async ({ page, say }) => {
     const line = page.locator('[data-testid="sent-line"]:visible')
     await say('COMPACT now')
-    await expect(line).toContainText('Making room', { timeout: 30_000 })
+    await expect(line).toContainText('Tidying up its memory', { timeout: 30_000 })
     await page.locator('textarea.easy-input:visible').first().press('Meta+.')
     await expect(page.locator('[data-testid="system-notice"]:visible').filter({ hasText: 'Stopped.' })).toHaveCount(1, { timeout: 15_000 })
     await say('BUILD it')
@@ -430,9 +438,9 @@ test('while it makes room: said within two seconds, and answered from the saved 
   test.setTimeout(120_000)
   await conductor({ FAKE_SIDE: '1' }, async ({ page, say }) => {
     await say('FULL up')
-    await expect(page.locator('[data-testid="sent-line"]:visible')).toContainText('Making room first', { timeout: 30_000 })
+    await expect(page.locator('[data-testid="sent-line"]:visible')).toContainText('Tidying up its memory', { timeout: 30_000 })
     await say(Q)
-    await expect(page.locator('[data-testid="sent-line"]:visible')).toContainText('Making room first', { timeout: 2000 })
+    await expect(page.locator('[data-testid="sent-line"]:visible')).toContainText('Tidying up its memory', { timeout: 2000 })
     await expect(page.locator('.easy-msg:visible', { hasText: 'No, from the saved chat.' })).toHaveCount(1, { timeout: 8000 })
     await shoot(page, 'quick-making-room')
     await page.waitForTimeout(12_000)
@@ -459,5 +467,28 @@ test('a window that opens on a turn already running knows its step', async () =>
     await expect(page.locator('.easy-step-waiting:visible')).toContainText('npm run build', { timeout: 3000 })
     expect(await secs()).toBeGreaterThanOrEqual(6)
     await shoot(page, 'joined')
+  })
+})
+
+// 2026-12-28, "The agent is hanging again": made room by itself while nobody wrote, and gives way to who writes.
+test('a long conversation is tidied up in a quiet moment, and the person who writes meanwhile is answered at once', async () => {
+  test.setTimeout(120_000)
+  await conductor({ COVE_E2E_TIDY_QUIET_MS: '3000' }, async ({ page, say, sent }) => {
+    await say('a LONG one')
+    await expect(page.locator('.easy-msg:visible', { hasText: 'Reply to one' })).toHaveCount(1, { timeout: 30_000 })
+    await expect.poll(() => sent().filter((t) => t === '/compact').length, { timeout: 15_000 }).toBe(1)
+    // Said beside "Working", in plain words.
+    await expect(page.locator('.easy-step-now:visible')).toContainText('tidying up its memory', { timeout: 10_000 })
+    await shoot(page, 'tidying')
+    const at = Date.now()
+    await say('and a LONG two')
+    await expect(page.locator('.easy-msg:visible', { hasText: 'Reply to two' })).toHaveCount(1, { timeout: 5000 })
+    console.log('answered after ms', Date.now() - at)
+    expect(sent().filter((t) => t === 'CANCELED')).toHaveLength(1)
+    expect(sent().filter((t) => t.endsWith('and a LONG two'))).toHaveLength(1)
+    await expect(page.getByText('Compaction canceled')).toHaveCount(0)
+    await page.waitForTimeout(1500)
+    await expect(page.locator('[data-testid="sent-line"]:visible')).toHaveCount(0)
+    await shoot(page, 'gave-way')
   })
 })

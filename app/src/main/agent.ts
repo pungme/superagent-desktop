@@ -75,6 +75,7 @@ import {
 } from './accounts'
 import { forgetKeyProcess, recordKeyTurn } from './key-spend'
 import { isBareCompact } from '../shared/conductor-slash'
+import { givesWay, tidyDue, tidyingLine } from '../shared/tidy'
 import { accountWho, authRefreshedNote, authSwitchNote, signInExpiredText } from '../shared/auth-expired'
 import {
   authWaitBus,
@@ -217,6 +218,17 @@ interface AgentSession {
   background?: number
   /** `endStep` is ending its step: what is sent meanwhile waits for that, in order. */
   handing?: boolean
+  /** Tokens in the conversation, by its last request; the model's window (shared/tidy.ts). */
+  context?: number
+  window?: number
+  /** When its last turn ended, and when the person last wrote. */
+  turnEndAt?: number
+  personAt?: number
+  /** Superagent's own /compact runs, between two turns; when one was last ended for a message. */
+  tidying?: boolean
+  tidyEndedAt?: number
+  /** The compaction (by its start) a waiting message was told about. */
+  tidySaid?: number
   /** Started from Auto (shared/auto-model.ts): its pick is looked at again before each message. */
   auto?: boolean
 }
@@ -243,6 +255,9 @@ const agyFallbackTried = new Map<string, Set<string>>()
  *  - 'resume-lost' { id, chatId, workspaceId }
  *  - 'user'        { id, chatId, workspaceId, text, images, from, localId }
  *  - 'started'     { id, chatId, workspaceId }
+ *  - 'compacting'  { chatId, workspaceId }: its conversation starts to be compacted ('compacted' at the end)
+ *  - 'waits-for-room' { chatId, text }: a message of the person waits for that
+ *  - 'unread'      { chatId }: messages it was given were dropped unread and are sent again
  *  - 'interrupted' { chatId }                           a deliberate hard interrupt
  *  - 'stopped-idle' { chatId, heard? }                  a Stop with nothing (more) to interrupt
  */
@@ -690,6 +705,7 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
       if (session && event) {
         session.phase.event(event, session.calls.list().length)
         if (event.type === 'result' && !event.parent_tool_use_id) session.quicks = []
+        noteRoom(session, event)
       }
       if (session && event?.type === 'system' && event.subtype === 'background_tasks_changed')
         session.background = Array.isArray(event.tasks) ? event.tasks.length : 0
@@ -1819,6 +1835,11 @@ export function sendToAgent(
   }
   const origText = text
   announceSend(session, text, images, origin)
+  if (personTyped && !skipWrite) {
+    session.personAt = Date.now()
+    endTidying(session)
+    sayTidying(session)
+  }
   // The account this session runs on is out (a "continue" typed after the limit, a
   // nudge, a message from the phone): move first and send it there, rather than
   // asking the same account again and getting the same limit line back.
@@ -1966,6 +1987,76 @@ export function setQuickContext(probe: typeof quickContext): void {
   quickContext = probe
 }
 
+/** Keep how full the conversation is, and say when it starts to be compacted. */
+function noteRoom(session: AgentSession, event: Record<string, unknown>): void {
+  if (event.parent_tool_use_id) return
+  const { chatId, workspaceId } = session
+  if (event.type === 'assistant') {
+    const u = (event.message as { usage?: Record<string, number> } | undefined)?.usage
+    const tokens = (u?.input_tokens ?? 0) + (u?.cache_read_input_tokens ?? 0) + (u?.cache_creation_input_tokens ?? 0)
+    if (tokens) session.context = tokens
+  } else if (event.type === 'result') {
+    session.turnEndAt = Date.now()
+    session.tidying = false
+    const windows = Object.values((event.modelUsage ?? {}) as Record<string, { contextWindow?: number }>).map((m) => m?.contextWindow ?? 0)
+    // A small model beside it (titles) has a small window: the conversation is on the largest.
+    if (windows.some((w) => w > 0)) session.window = Math.max(...windows)
+  } else if (event.type === 'system' && event.subtype === 'compact_boundary') {
+    session.context = (event.compact_metadata as { post_tokens?: number } | undefined)?.post_tokens ?? 0
+  } else if (event.type === 'system' && event.subtype === 'status' && event.status === 'compacting') {
+    if (session.tidySaid !== undefined && session.tidySaid !== session.phase.since) session.tidySaid = undefined
+    agentBus.emit('compacting', { chatId, workspaceId })
+    sayTidying(session)
+  }
+}
+
+/** A message of the person waits for a compaction: said in the chat, once, so the phone shows it too. */
+function sayTidying(session: AgentSession): void {
+  const { chatId, phase } = session
+  if (!chatId || phase.phase !== 'compacting' || !session.owed.waiting || session.tidySaid === phase.since) return
+  // Ours is being ended for them: they are next at once.
+  if (session.tidying === false && session.tidyEndedAt && session.tidyEndedAt >= phase.since) return
+  session.tidySaid = phase.since
+  agentBus.emit('waits-for-room', { chatId, text: tidyingLine(phase.since) })
+}
+
+/** The person wrote while Superagent's own compaction runs, and there is room: it gives way to them. */
+function endTidying(session: AgentSession): void {
+  if (!session.tidying || !givesWay({ tokens: session.context ?? 0, window: session.window })) return
+  session.tidying = false
+  session.tidyEndedAt = Date.now()
+  agentLog('tidy-ended', session.id, `chat=${session.chatId} tokens=${session.context}`)
+  // Its turn ends (`Compaction canceled`), the conversation stays as it was, and the message is read next.
+  session.backend.interrupt()
+}
+
+/** Conductors whose conversation got long are compacted now, if this is a quiet moment (shared/tidy.ts). */
+export function tidyPass(now = Date.now(), quietMs?: number): void {
+  for (const s of [...sessions.values()]) {
+    const { id, chatId } = s
+    if (!chatId || !s.localClaude || s.inTurn || s.killed || s.handing || s.moveAfterTurn || s.modelAfterTurn) continue
+    if (s.phase.phase !== 'idle' || !s.backend.writable || cutRuns.has(id) || heldSends.has(id) || forNextRun.has(chatId)) continue
+    if (!tidyDue({ tokens: s.context ?? 0, window: s.window, now, turnEndAt: s.turnEndAt ?? 0, personAt: s.personAt ?? 0, endedAt: s.tidyEndedAt, quietMs })) continue
+    if (!isMainChat(chatId) || authWaitOf(chatId) || limitedAccountOf(s)) continue
+    agentLog('tidy', id, `chat=${chatId} tokens=${s.context}`)
+    const again = s.lastSend
+    s.tidying = true
+    if (!sendToAgent(id, '/compact', [], { from: 'desktop', source: 'superagent', silent: true, standalone: true })) s.tidying = false
+    // What a limit would send again is the last real message.
+    s.lastSend = again
+  }
+}
+
+let tidyTimer: ReturnType<typeof setInterval> | undefined
+export function startTidying(): void {
+  // Test-only: COVE_E2E_* is stripped from a packaged build (harden.ts).
+  const quiet = Number(process.env.COVE_E2E_TIDY_QUIET_MS) || undefined
+  tidyTimer ??= setInterval(() => tidyPass(Date.now(), quiet), quiet ? 500 : 5000)
+}
+
+/** An ended compaction is over in a moment; one that is not gets the quick reply after all. */
+const GIVE_WAY_MS = 3000
+
 const isShell = (name: string | undefined): boolean => name === 'Bash'
 /**
  * What the person writes to a Conductor is answered beside its turn (shared/quick-reply.ts), whoever sent it:
@@ -2001,13 +2092,23 @@ function startQuick(session: AgentSession, sent: NextSend, midTurn: boolean): vo
       if (!same() || !session.owed.open(mine) || newer() || !session.inTurn) return
       await new Promise((r) => setTimeout(r, 200))
     }
+    // Superagent's own compaction gives way to it (endTidying): then it begins the next turn, which answers it.
+    if (session.tidyEndedAt && at - session.tidyEndedAt < GIVE_WAY_MS) {
+      while (session.phase.phase === 'compacting' && Date.now() - at < GIVE_WAY_MS) await new Promise((r) => setTimeout(r, 100))
+      if (session.phase.phase !== 'compacting') return
+    }
     if (!same() || !session.owed.open(mine)) return
     // "What is wrong here?" after a picture nobody has looked at yet: the side would be guessing.
-    if (session.owed.unseenBefore(mine, session.phase.phase === 'compacting')) return
+    // Making room, nothing is looked at for minutes, and silence is worse: it is answered with that said
+    // ("Answer me" behind a picture stood there for three minutes, 2026-12-28).
+    const roomy = session.phase.phase === 'compacting'
+    const unseen = session.owed.unseenBefore(mine, roomy)
+    if (unseen && !roomy) return
     session.quickSince = Date.now()
     try {
       const end = await quickReply({
         message: text,
+        unseen,
         opens: !midTurn,
         working: () => !midTurn && session.phase.callsFrom >= at,
         live: () => [runsNow(session), quickContext!.live(chatId)].filter(Boolean).join('\n'),
@@ -2039,7 +2140,7 @@ function startQuick(session: AgentSession, sent: NextSend, midTurn: boolean): vo
 
 /** The running step, in words for the side question. */
 function runsNow(session: AgentSession): string {
-  if (session.phase.phase === 'compacting') return 'The Conductor makes room in its full conversation (one to three minutes), then goes on.'
+  if (session.phase.phase === 'compacting') return 'The Conductor tidies up its memory (one to three minutes), then goes on.'
   const at = session.calls.running()
   return at ? `A step runs since ${Math.round((Date.now() - at.since) / 1000)} s, no result yet: ${at.what.slice(0, 300)}` : ''
 }
@@ -2554,6 +2655,8 @@ export async function endStep(
   if (cutRuns.has(id) || sessions.get(id) !== session) return 'busy'
   if (ended) {
     session.unanswered.take()
+    // The state block in front of them went with them.
+    agentBus.emit('unread', { chatId })
     session.stepsEnded = (session.stepsEnded ?? 0) + 1
     session.mid = []
     leaveForNextRun(session, true, lost, open)

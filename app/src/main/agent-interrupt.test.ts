@@ -33,7 +33,8 @@ const state = vi.hoisted(() => ({
   sideAsked: [] as string[],
   lean: [] as string[],
   leanSays: null as string | null,
-  onTake: null as ((p: Proc) => void) | null
+  onTake: null as ((p: Proc) => void) | null,
+  onInterrupt: null as ((p: Proc) => void) | null
 }))
 vi.mock('electron', () => ({
   ipcMain: {
@@ -135,7 +136,7 @@ const start = vi.hoisted(() => (_opts: unknown, _ctx: unknown, host: SessionHost
       state.sideAsked.push(q)
       return state.side
     },
-    interrupt: () => undefined,
+    interrupt: () => state.onInterrupt?.(proc),
     backgroundStep: async (toolUseId) => {
       state.asked.push(toolUseId)
       if (state.moves instanceof Error) throw state.moves
@@ -191,7 +192,8 @@ const {
   killAllAgents,
   setResendWithoutWindow,
   setQuickContext,
-  agentBus
+  agentBus,
+  tidyPass
 } = await import('./agent')
 const { noteActing } = await import('./acting-calls')
 
@@ -1088,5 +1090,154 @@ describe('a quick reply beside a Conductor’s turn', () => {
     host.event({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'tu' }] } })
     host.event({ type: 'assistant', message: { id: 'm2', content: [{ type: 'text', text: 'Stopping it.' }] } })
     expect(promisedOf('c1')).toEqual([])
+  })
+
+  /** 2026-12-28, "The agent is hanging again": four messages waited three minutes behind a compaction. */
+  describe('making room', () => {
+    const said: string[] = []
+    const bus: string[] = []
+    const on = {
+      'waits-for-room': (p: { text: string }): void => void said.push(p.text),
+      compacting: (): void => void bus.push('compacting')
+    }
+    beforeEach(() => {
+      said.length = bus.length = 0
+      state.onInterrupt = null
+      for (const [k, f] of Object.entries(on)) agentBus.on(k, f)
+    })
+    afterEach(() => {
+      state.onInterrupt = null
+      for (const [k, f] of Object.entries(on)) agentBus.off(k, f)
+    })
+    const compacting = (): void => state.procs[0].host.event({ type: 'system', subtype: 'status', status: 'compacting' })
+    const answerWith = (tokens: number): void => {
+      const { host } = state.procs[0]
+      host.event({ type: 'assistant', message: { id: `m${tokens}`, content: [{ type: 'text', text: 'Yes.' }], usage: { input_tokens: 5, cache_read_input_tokens: tokens } } })
+      host.event({ type: 'result', subtype: 'success', result: 'Yes.', modelUsage: { a: { contextWindow: 1_000_000 }, b: { contextWindow: 200_000 } } })
+    }
+    /** As the CLI does with an interrupted /compact: its turn ends with an error, the conversation stays. */
+    const cancels = (p: Proc): void => {
+      p.host.event({ type: 'system', subtype: 'status', status: null })
+      p.host.event({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'Compaction canceled.' })
+    }
+    const long = async (tokens: number): Promise<string> => {
+      const id = startAgent(window_, { chatId: 'c1', provider: 'claude' })
+      state.procs[0].host.event({ type: 'system', subtype: 'init', session_id: 's' })
+      sendToAgent(id, 'hello')
+      answerWith(tokens)
+      await vi.advanceTimersByTimeAsync(100)
+      return id
+    }
+    const compacts = (): number => state.procs[0].got.filter((t) => t === '/compact').length
+
+    it('done by itself between two turns once the person is quiet, bare, and only when it got long', async () => {
+      await long(200_000)
+      await vi.advanceTimersByTimeAsync(600_000)
+      tidyPass()
+      expect(compacts()).toBe(0)
+      killAllAgents()
+      state.procs.length = 0
+      await long(290_000)
+      await vi.advanceTimersByTimeAsync(170_000)
+      tidyPass()
+      expect(compacts()).toBe(0)
+      await vi.advanceTimersByTimeAsync(15_000)
+      tidyPass()
+      tidyPass()
+      expect(compacts()).toBe(1)
+      // The room it made is known: not again.
+      compacting()
+      state.procs[0].host.event({ type: 'system', subtype: 'compact_boundary', compact_metadata: { pre_tokens: 290_000, post_tokens: 30_000 } })
+      state.procs[0].host.event({ type: 'result', subtype: 'success', result: '' })
+      await vi.advanceTimersByTimeAsync(600_000)
+      tidyPass()
+      expect(compacts()).toBe(1)
+      expect(bus).toEqual(['compacting'])
+    })
+
+    it('never in a turn, never in a chat that is no Conductor', async () => {
+      const id = await long(300_000)
+      sendToAgent(id, '[Superagent] news', [], { from: 'desktop', source: 'superagent', standalone: true })
+      await vi.advanceTimersByTimeAsync(600_000)
+      tidyPass()
+      expect(compacts()).toBe(0)
+      answerWith(300_000)
+      state.main = false
+      await vi.advanceTimersByTimeAsync(600_000)
+      tidyPass()
+      expect(compacts()).toBe(0)
+    })
+
+    it('gives way to the person: ended at once, their messages read in order, once each, nothing on the side', async () => {
+      const id = await long(290_000)
+      await vi.advanceTimersByTimeAsync(200_000)
+      tidyPass()
+      compacting()
+      let ended = 0
+      state.onInterrupt = (p) => {
+        ended++
+        setTimeout(() => cancels(p), 300)
+      }
+      for (const t of ['ALPHA', 'BRAVO', 'CHARLIE']) {
+        sendToAgent(id, t, [], { from: 'ios' })
+        await vi.advanceTimersByTimeAsync(50)
+      }
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(ended).toBe(1)
+      expect(state.procs).toHaveLength(1)
+      expect(state.procs[0].got.join('\n').match(/ALPHA|BRAVO|CHARLIE/g)).toEqual(['ALPHA', 'BRAVO', 'CHARLIE'])
+      expect([state.lean, quick(), said]).toEqual([[], [], []])
+      // Not again in the same breath.
+      answerWith(295_000)
+      await vi.advanceTimersByTimeAsync(200_000)
+      tidyPass()
+      expect(compacts()).toBe(1)
+    })
+
+    it('the CLI does not end it: the quick reply answers within seconds after all', async () => {
+      const id = await long(290_000)
+      await vi.advanceTimersByTimeAsync(200_000)
+      tidyPass()
+      compacting()
+      state.leanSays = 'ANSWER\nNo.'
+      sendToAgent(id, 'cloudflare?', [], { from: 'ios' })
+      await vi.advanceTimersByTimeAsync(6000)
+      expect(quick()).toEqual(['No.'])
+    })
+
+    it('one that cannot wait goes on, and the chat says so once, with the time', async () => {
+      const id = await long(350_000)
+      await vi.advanceTimersByTimeAsync(50_000)
+      tidyPass()
+      expect(compacts()).toBe(1)
+      compacting()
+      let ended = 0
+      state.onInterrupt = () => void ended++
+      sendToAgent(id, 'one', [], { from: 'ios' })
+      sendToAgent(id, 'two', [], { from: 'ios' })
+      expect(ended).toBe(0)
+      expect(said).toHaveLength(1)
+      expect(said[0]).toMatch(/^Tidying up its memory, your message is next\. This takes one to three minutes \(since \d/)
+    })
+
+    it('19:13 on 28 Dec: behind a picture, in a compaction of the CLI: said, answered on the side, all read once', async () => {
+      const id = startAgent(window_, { chatId: 'c1', provider: 'claude' })
+      const { host } = state.procs[0]
+      sendToAgent(id, 'the name is not filled in', [{ mediaType: 'image/png', data: 'aGk=' }], { from: 'ios' })
+      host.event({ type: 'assistant', message: { id: 'm', content: [{ type: 'tool_use', id: 'tu', name: 'Bash', input: { command: 'ls' } }] } })
+      host.event({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'tu' }] } })
+      compacting()
+      expect(said).toHaveLength(1)
+      state.leanSays = 'ORDER'
+      sendToAgent(id, 'Answer me', [], { from: 'ios' })
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(state.lean[0]).toMatch(/carries a picture or a file you cannot see/)
+      expect(quick()).toHaveLength(1)
+      expect(said).toHaveLength(1)
+      host.event({ type: 'system', subtype: 'compact_boundary', compact_metadata: { pre_tokens: 364_000, post_tokens: 62_000 } })
+      // Taken back and sent again with what was said: one copy is left to read.
+      const copies = state.procs[0].got.filter((t) => t.includes('Answer me') && !t.includes('This is about their message'))
+      expect(copies.length - state.took.length).toBe(1)
+    })
   })
 })

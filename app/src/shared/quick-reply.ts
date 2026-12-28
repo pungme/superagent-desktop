@@ -31,9 +31,12 @@ export function quickQuestion(message: string, live: string): string {
   return `${RULES}\n\nRight now, from Superagent (newer than the conversation):\n${live.slice(0, 3000)}\n\nThe person's message:\n${message.slice(0, 4000)}`
 }
 
+const UNSEEN =
+  'An earlier message of the person carries a picture or a file you cannot see. If this message is about it, or could be: UNSURE, or ORDER when it asks for something. Never describe or guess what it shows.'
+
 /** The same to a fresh model, which has only the end of the saved conversation. */
-export function quickFromSaved(message: string, live: string, saved: string): string {
-  return `${RULES}\n\nWhat you can see is the end of the conversation of a project's Conductor with the person, newest last. You speak as that Conductor.\n<conversation>\n${saved.slice(-14_000)}\n</conversation>\n\nRight now, from Superagent (newer than the conversation):\n${live.slice(0, 3000)}\n\nThe person's message:\n${message.slice(0, 4000)}`
+export function quickFromSaved(message: string, live: string, saved: string, unseen = false): string {
+  return `${RULES}${unseen ? `\n${UNSEEN}` : ''}\n\nWhat you can see is the end of the conversation of a project's Conductor with the person, newest last. You speak as that Conductor.\n<conversation>\n${saved.slice(-14_000)}\n</conversation>\n\nRight now, from Superagent (newer than the conversation):\n${live.slice(0, 3000)}\n\nThe person's message:\n${message.slice(0, 4000)}`
 }
 
 const MAX = 600
