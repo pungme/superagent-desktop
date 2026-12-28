@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { h, tools, git, commit, db, said, finished, closed } from '../test/close-paths-project'
+import { h, tools, git, commit, db, said, finished, closed, sweepTwice } from '../test/close-paths-project'
 import { reviewChip } from '../shared/conductor-review'
 import { stateLabel, type ConductorSession } from '../shared/conductor'
 import { isNews, type FollowBatch, type FollowCard, type ReviewTold } from '../shared/review-followup'
@@ -353,6 +353,51 @@ describe('a failed review is followed up', { timeout: 90_000 }, () => {
       expect(await again(other2, 900)).toMatch(/^Review 3 of .* started/)
     })
 
+    const HAD = 'needs-fixes'
+    const stateOf = (id: string): string => (JSON.parse((db().prepare('SELECT conductorReview AS r FROM chats WHERE id = ?').get(id) as { r: string }).r) as { state: string }).state
+    const startOne = async (): Promise<string> => {
+      load('1 8')
+      unreadable()
+      second()
+      expect(await again(author, reviewNo)).toMatch(/^Review 3 of .* started/)
+      return (JSON.parse(h.kv.get('conductor.extraRunning:w1')!) as { chatId: string }).chatId
+    }
+    const later = (hours: number): void => void vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + hours * HOUR })
+
+    it('one under way keeps its place however long it takes, and gives it back with its verdict', async () => {
+      const running = await startOne()
+      later(25)
+      expect(await again(other2, 900)).toMatch(/^Not started: the extra review #\d+ is still under way/)
+      // Days later it still speaks.
+      later(30)
+      db().prepare("INSERT INTO chat_events (chatId, kind, ts, data) VALUES (?, 'tool_use', ?, '{}')").run(running, Date.now() - HOUR)
+      expect(await again(other2, 900)).toMatch(/still under way/)
+      await tools.handleReviewTurn(running, 'VERDICT: pass\nSUMMARY: fine.\nFINDINGS: none', async () => ({ ok: true }))
+      expect(stateOf(author)).toBe('verified')
+      expect(await again(other2, 900)).toMatch(/^Review 3 of .* started/)
+    })
+
+    it('one held for a busy Mac keeps its place too', async () => {
+      load('1000 8')
+      unreadable()
+      second()
+      expect(await again(author, reviewNo)).toMatch(/^Queued: review 3/)
+      later(72)
+      expect(await again(other2, 900)).toMatch(/still under way/)
+    })
+
+    it.each(['deleted', 'closed', 'silent for two days'])('one that was %s frees the way, and its author says "needs fixes" again', async (how) => {
+      const running = await startOne()
+      expect(stateOf(author)).toBe('reviewing')
+      if (how === 'deleted') db().prepare('DELETE FROM chats WHERE id = ?').run(running)
+      else if (how === 'closed') db().prepare('UPDATE chats SET conductorClosedAt = 1 WHERE id = ?').run(running)
+      else later(49)
+      expect((await cards()).map((c) => c.chatId)).toContain(author)
+      expect(stateOf(author)).toBe(HAD)
+      expect(chip()).toBe('needs fixes')
+      expect(await again(other2, 900)).toMatch(/^Review 3 of .* started/)
+    })
+
     it('wait for a busy Mac like every other agent, with their brief kept', async () => {
       load('1000 8')
       unreadable()
@@ -382,6 +427,64 @@ describe('a failed review is followed up', { timeout: 90_000 }, () => {
       expect(await spawn('Check the findings of #900 in depth', 'Look at the older review')).toMatch(/^No new session started: .* already checks these reviews/)
       expect(await spawn('Look at the colours of the login page', 'Login colours')).toMatch(/^Started/)
     })
+  })
+
+  describe('a failed check of main', () => {
+    beforeEach(() => {
+      db().prepare("UPDATE chats SET conductorReviewOf = 'main', conductorReview = (SELECT conductorReview FROM chats WHERE id = ?) WHERE id = ?").run(author, review)
+      db().prepare("UPDATE chats SET conductorReview = json_set(conductorReview, '$.target', 'main') WHERE id = ?").run(review)
+      db().prepare('UPDATE chats SET conductorReview = NULL WHERE id = ?').run(author)
+      said(review, REPORT, Date.now() - 30 * HOUR)
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 48 * HOUR })
+    })
+    const tidyAll = async (): Promise<void> => {
+      await sweepTwice()
+      await tools.tidyProject('w1', { personAsked: true })
+      await main.get('conductor_close_session')!({ ticket: reviewNo })
+    }
+
+    it('stays, however old, whatever its card says and whatever else reviewed main since', async () => {
+      await tidyAll()
+      expect(closed(review)).toBe(false)
+      db().prepare("UPDATE chats SET conductorStateWhy = 'checked by the Conductor' WHERE id = ?").run(review)
+      db().prepare("UPDATE chats SET conductorReviewOf = 'main', conductorStateWhy = 'verdict: pass', conductorReview = NULL WHERE id = ?").run(other)
+      h.kv.set(`conductor.rereviewOf:${other}`, '0')
+      db().prepare("INSERT INTO chat_events (chatId, kind, ts, data) VALUES (?, 'user', ?, '{}')").run(other, Date.now() - HOUR)
+      await tidyAll()
+      expect(closed(review)).toBe(false)
+      expect(chip2()).toBe('needs fixes')
+    })
+
+    it('goes once its findings are recorded as gone from main, not before', async () => {
+      h.kv.set(`conductor.reviewedRev:${review}`, reviewed)
+      const sha = fix()
+      land()
+      await check({ revision: sha, findings: [all(sha)[0]] })
+      await tidyAll()
+      expect(closed(review)).toBe(false)
+      await check({ revision: sha, findings: all(sha) })
+      await sweepTwice()
+      expect(closed(review)).toBe(true)
+    })
+
+    it('goes once a review of the same points gave its own verdict', async () => {
+      db().prepare("UPDATE chats SET conductorReviewOf = 'main', conductorStateWhy = 'verdict: pass' WHERE id = ?").run(other)
+      h.kv.set(`conductor.rereviewOf:${other}`, String(reviewNo))
+      db().prepare("INSERT INTO chat_events (chatId, kind, ts, data) VALUES (?, 'user', ?, '{}')").run(other, Date.now() - HOUR)
+      expect(await cards()).toEqual([])
+      await sweepTwice()
+      expect(closed(review)).toBe(true)
+    })
+
+    it('without a readable list is asked about once main has moved on', async () => {
+      db().prepare('DELETE FROM chat_events').run()
+      db().prepare("UPDATE chats SET conductorReview = json_set(conductorReview, '$.summary', 'It does not start.') WHERE id = ?").run(review)
+      h.kv.set(`conductor.reviewedRev:${review}`, head(h.proj))
+      expect(await cards()).toEqual([])
+      land()
+      expect(await cards()).toMatchObject([{ kind: 'rereview', ofMain: true, review: reviewNo }])
+    })
+    const chip2 = (): string | null => reviewChip(card(review).review)
   })
 
   it('a folder that was cleaned away: the verdict is checked on main, and a closed or cleared card is no news', async () => {

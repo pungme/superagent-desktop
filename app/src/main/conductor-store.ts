@@ -590,6 +590,12 @@ export function conductorWrote(db: Db, chatId: string, since: number, limit: num
     .map((e) => ({ ts: e.ts, text: e.text ?? '' }))
 }
 
+/** When a chat's last event was kept; null when it has none. */
+export function lastEventAt(db: Db, chatId: string): number | null {
+  const r = db.prepare('SELECT ts FROM chat_events WHERE chatId = ? ORDER BY seq DESC LIMIT 1').get(chatId) as { ts: number } | undefined
+  return r?.ts ?? null
+}
+
 /** When a chat's first message was kept; null when it has none. */
 export function firstEventAt(db: Db, chatId: string): number | null {
   const r = db.prepare('SELECT ts FROM chat_events WHERE chatId = ? ORDER BY seq LIMIT 1').get(chatId) as

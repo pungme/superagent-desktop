@@ -58,6 +58,8 @@ export interface FollowCard {
   head: string
   /** When the author last answered the review in words. */
   answer?: number
+  /** It was a check of main itself: the reviewer's own card, without an author. */
+  ofMain?: boolean
 }
 
 /** More commits on the branch count as news again only after this long: an author commits all day. */
@@ -84,6 +86,9 @@ export function isNews(c: Omit<FollowCard, 'title' | 'ticket' | 'review'>, told:
 export const aboutReview = (text: string, ticket: number | null): boolean =>
   /\bfindings?\b|\b(?:the|this|that|your|my) (?:re-?)?review(?:er)?\b/i.test(text) || (ticket != null && new RegExp(`#${ticket}\\b`).test(text))
 
+/** Findings whose day for fixing was seen to be over: no clock set back brings "being fixed" back for them. */
+const fixingOver = new Set<string>()
+
 export type ReviewPhase = 'fixing' | 'checking'
 
 /** What a card that still owes a failed review says; undefined is the plain "needs fixes". */
@@ -101,6 +106,9 @@ export function reviewPhase(i: {
   // A moment that lies ahead (the clock was set back) shows nothing.
   const fresh = (at: number): boolean => i.now >= at && i.now - at < CHECKING_MS
   if (t?.head && !t.expired && t.reviewer === i.reviewer && t.at > (i.lastCheckAt ?? 0) && fresh(t.at)) return 'checking'
+  const episode = `${i.reviewer} ${i.sentAt}`
+  if (i.working && i.sentAt != null && i.now - i.sentAt >= CHECKING_MS) fixingOver.add(episode)
+  if (fixingOver.has(episode)) return undefined
   if (i.working && i.sentAt != null && i.sentAt > (i.lastCheckAt ?? 0) && fresh(i.sentAt)) return 'fixing'
   return undefined
 }
@@ -110,7 +118,7 @@ const name = (c: FollowCard): string => `${c.ticket != null ? `#${c.ticket} ` : 
 /** One message for all cards of a project that have news. */
 export function followText(cards: FollowCard[]): string {
   const list = (kind: FollowKind): FollowCard[] => cards.filter((c) => c.kind === kind)
-  const line = (c: FollowCard): string => `- review #${c.review} of ${name(c)}${c.landed ? ', on main' : c.kind === 'unsent' || c.kind === 'orphan' ? '' : ', on its branch'}`
+  const line = (c: FollowCard): string => `- review #${c.review} of ${c.ofMain ? 'main, ' : ''}${name(c)}${c.landed ? ', on main' : c.kind === 'unsent' || c.kind === 'orphan' ? '' : ', on its branch'}`
   const check = list('check')
   const again = list('rereview')
   const unsent = list('unsent')
@@ -128,7 +136,7 @@ export function followText(cards: FollowCard[]): string {
       : '',
     again.length
       ? `ANSWERED, BUT THE FINDINGS CANNOT BE CHECKED OFF ONE BY ONE (no readable list, or the reviewed version is not known any more):\n${again.map(line).join('\n')}\n` +
-        `For each: call conductor_review for that agent with rereview_of set to the review's number. One more review is allowed for this; Superagent names the next one when it is done.`
+        `For each: call conductor_review for that agent${again.some((c) => c.ofMain) ? " (target 'main' where the review was of main)" : ''} with rereview_of set to the review's number. One more review is allowed for this; Superagent names the next one when it is done.`
       : '',
     undone.length
       ? `A CHECKED FIX WAS TAKEN BACK ON MAIN, so the finding is open again:\n${undone.map(line).join('\n')}\nFor each: conductor_check_review with the number shows which; send it to the author.`

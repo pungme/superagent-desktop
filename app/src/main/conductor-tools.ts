@@ -119,6 +119,7 @@ import {
   findingsSentAt,
   findingsSentTo,
   firstEventAt,
+  lastEventAt,
   reviewerBriefText,
   reviewOfChat,
   setReview,
@@ -1088,11 +1089,11 @@ export function agentSeenAt(
  * is in (`r` is Done). Null when the review still matters.
  */
 function reviewedGone(r: SessionRow, rows: SessionRow[]): string | undefined {
-  const failed = reviewOutcome(r.saved?.why) === 'fail'
+  const failed = reviewOutcome(r.saved?.why) === 'fail' || owedByMain(r)
   // A failed review is replaced only by a re-review of the same points: another reviewer with another
   // brief says nothing about what this one found.
   const newer = failed
-    ? replacedBy(r, r.saved?.why, rows)
+    ? replacedBy(r, 'verdict: fail', rows)
     : rows.find(
         (x) =>
           x.chatId !== r.chatId &&
@@ -1139,6 +1140,20 @@ function openFindings(r: SessionRow, rows: SessionRow[]): SessionRow | null {
   if (reviewedGone(r, rows)) return null
   return rows.find((x) => x.chatId === r.reviewOf) ?? null
 }
+/**
+ * A check of main keeps its fail on its own row, which may say something else by now ("checked by the Conductor").
+ * Only a later pass of its own takes that back.
+ */
+function owedByMain(r: SessionRow): boolean {
+  const said = reviewOutcome(r.saved?.why)
+  return r.reviewOf === 'main' && r.review?.state === 'needs-fixes' && said !== 'pass' && said !== 'pass-with-notes'
+}
+/**
+ * A failed check of main has no author who holds it open, and no age settles it: it stays until its findings are
+ * recorded as gone from main, or a review of the same points gave its own verdict (reviewedGone).
+ */
+const mainFail = (r: SessionRow, rows: SessionRow[]): boolean =>
+  r.closedAt == null && r.reviewOf === 'main' && (reviewOutcome(r.saved?.why) === 'fail' || owedByMain(r)) && !reviewedGone(r, rows)
 /** A failed review whose author was deleted: nobody is left to answer it, so nothing automatic closes it either. */
 const orphanedFail = (r: SessionRow, rows: SessionRow[]): boolean =>
   r.closedAt == null &&
@@ -1818,7 +1833,7 @@ export async function autoCloseSweep(now = Date.now()): Promise<string[]> {
       const ship = shipOf(r.chatId)
       const doneAt = lastWordsTs(r.chatId)
       if (doneAt == null) continue
-      if (openFindings(r, rowsOfProject) || orphanedFail(r, rowsOfProject) || hasOpenFindings(r, rowsOfProject)) continue
+      if (openFindings(r, rowsOfProject) || orphanedFail(r, rowsOfProject) || mainFail(r, rowsOfProject) || hasOpenFindings(r, rowsOfProject)) continue
       if (pointsOpenOn(r) && !reviewedGone(r, rowsOfProject)) continue
       const gone = isReviewerRow(r) ? reviewedGone(r, rowsOfProject) : undefined
       const d = autoCloseDecision({
@@ -1933,7 +1948,7 @@ export async function tidyProject(
     if (isReviewerRow(r)) {
       const gone = reviewedGone(r, rows)
       const verdict = st.state === 'done'
-      if (openFindings(r, rows) || orphanedFail(r, rows) || (pointsOpenOn(r) && !gone)) continue
+      if (openFindings(r, rows) || orphanedFail(r, rows) || mainFail(r, rows) || (pointsOpenOn(r) && !gone)) continue
       if ((verdict && (gone || opts.personAsked)) || (opts.personAsked && gone)) {
         if (await close(r)) out.closedReviewers++
       } else if (opts.personAsked && st.state === 'idle' && !gone) {
@@ -2428,12 +2443,53 @@ function extraReviewsOf(ws: string, now = Date.now()): ExtraReview[] {
     return [] // the store is gone (quitting)
   }
 }
+/** kv, per project: the one review past the cap that is under way, however long it takes. */
+const EXTRA_RUNNING_KEY = 'conductor.extraRunning:'
+interface ExtraRunning {
+  chatId: string
+  /** The author whose work it looks at, and what its card said before. */
+  holder: string
+  before: ReviewInfo
+  at: number
+}
+/** No sign of life for this long, and neither running nor queued: it died without a word. */
+const EXTRA_SILENT_MS = 48 * 3_600_000
+/**
+ * The number (or id) of the extra review under way; null when there is none. It ends with its verdict. Deleted,
+ * closed or dead without one, the slot is free too, and its author's card says "needs fixes" again.
+ */
+function extraRunning(ws: string): string | null {
+  let slot: ExtraRunning | null = null
+  try {
+    slot = JSON.parse(kvGet(EXTRA_RUNNING_KEY + ws) || 'null') as ExtraRunning | null
+  } catch {
+    return null // the store is gone (quitting)
+  }
+  if (!slot) return null
+  const db = getDb()
+  const rows = listSessions(db, ws, { includeClosed: true })
+  const review = rows.find((x) => x.chatId === slot.holder)?.review
+  const waits = review?.state === 'reviewing' && review.reviewerChatId === slot.chatId
+  if (waits) {
+    const reviewer = rows.find((x) => x.chatId === slot.chatId)
+    const alive = (): boolean =>
+      activeNow(slot.chatId) ||
+      spawnQueue.isHeld(slot.chatId) ||
+      approvals.has(slot.chatId) ||
+      Math.abs(Date.now() - Math.max(slot.at, lastEventAt(db, slot.chatId) ?? 0)) < EXTRA_SILENT_MS
+    if (reviewer && reviewer.closedAt == null && alive()) return review.reviewerTicket != null ? `#${review.reviewerTicket}` : slot.chatId.slice(0, 8)
+    setReview(db, slot.holder, slot.before)
+    if (review.promise) forget(db, ws, review.promise)
+    changed(ws)
+  }
+  kvDel(EXTRA_RUNNING_KEY + ws)
+  return null
+}
 /** Why no review past the cap may start now: another one is under way, or the day's are used up. Null: one may. */
-function extraReviewBlocked(ws: string, rows: SessionRow[]): string | null {
-  const had = extraReviewsOf(ws)
-  const running = rows.find((x) => x.closedAt == null && x.review?.state === 'reviewing' && had.some((h) => h.chatId === x.review!.reviewerChatId))
-  if (running) return `the extra review ${running.review!.reviewerTicket != null ? `#${running.review!.reviewerTicket} ` : ''}is still under way, and they go one at a time`
-  return had.length >= EXTRA_PER_DAY ? `${EXTRA_PER_DAY} extra reviews were started in the last 24 hours, and that is the limit` : null
+function extraReviewBlocked(ws: string): string | null {
+  const running = extraRunning(ws)
+  if (running) return `the extra review ${running} is still under way, and they go one at a time`
+  return extraReviewsOf(ws).length >= EXTRA_PER_DAY ? `${EXTRA_PER_DAY} extra reviews were started in the last 24 hours, and that is the limit` : null
 }
 
 async function startReviewNow(r: ReviewRequest): Promise<ReviewStart> {
@@ -2441,6 +2497,7 @@ async function startReviewNow(r: ReviewRequest): Promise<ReviewStart> {
   const info = getConductor(db, r.workspaceId)
   const project = getWorkspace(r.workspaceId)
   if (!info || !project) return { ok: false, text: 'That project has no Conductor.' }
+  extraRunning(r.workspaceId) // an extra review that died gives its author's card back first
   const rows = listSessions(db, r.workspaceId, { includeClosed: true })
   const author = r.author ? rows.find((x) => x.chatId === r.author) : undefined
   if (r.author && !author)
@@ -2463,7 +2520,7 @@ async function startReviewNow(r: ReviewRequest): Promise<ReviewStart> {
     if (!dec.review)
       return { ok: false, text: `Not reviewed: ${dec.why}. Carry on without a reviewer.` }
     if (oneMore) {
-      const blocked = extraReviewBlocked(r.workspaceId, rows)
+      const blocked = extraReviewBlocked(r.workspaceId)
       if (blocked) {
         kvDel(REVIEW_TOLD_KEY + author.chatId) // named again when it may start
         return { ok: false, text: `Not started: ${blocked}. Superagent names this one again when it can start; do nothing for it now.` }
@@ -2518,7 +2575,11 @@ async function startReviewNow(r: ReviewRequest): Promise<ReviewStart> {
     at: Date.now()
   }
   setReview(db, holder, review)
-  if (oneMore) kvSet(EXTRA_REVIEWS_KEY + r.workspaceId, JSON.stringify([...extraReviewsOf(r.workspaceId), { chatId, at: Date.now() }]))
+  if (oneMore) {
+    kvSet(EXTRA_REVIEWS_KEY + r.workspaceId, JSON.stringify([...extraReviewsOf(r.workspaceId), { chatId, at: Date.now() }]))
+    const slot: ExtraRunning = { chatId, holder, before: author!.review!, at: Date.now() }
+    kvSet(EXTRA_RUNNING_KEY + r.workspaceId, JSON.stringify(slot))
+  }
   remember(
     db,
     r.workspaceId,
@@ -4830,6 +4891,8 @@ function checkerOf(ws: string, brief: string): SessionRow | null {
   const r = listSessions(getDb(), ws).find((x) => x.chatId === b.checker && x.closedAt == null)
   return r && (b.pending || activeNow(r.chatId) || spawnQueue.isHeld(r.chatId)) ? r : null
 }
+/** kv, per author: when it got the findings whose day for fixing is over (the same as `ReviewTold.expired`). */
+const FIXING_OVER_KEY = 'conductor.fixingOver:'
 /** Being fixed, or its fixes being checked; undefined when neither can be shown. */
 function phaseOf(r: SessionRow): ReviewPhase | undefined {
   const rv = r.review
@@ -4840,12 +4903,14 @@ function phaseOf(r: SessionRow): ReviewPhase | undefined {
   const told = toldOf(r.chatId)
   // Written down once the day is over, so that a clock set back does not start it again.
   if (told && !told.expired && Date.now() - told.at >= CHECKING_MS) kvSet(REVIEW_TOLD_KEY + r.chatId, JSON.stringify(Object.assign(told, { expired: true })))
+  const sentAt = since != null ? findingsSent(r.chatId, rv.reviewerTicket ?? null, since) : null
+  if (sentAt != null && Date.now() - sentAt >= CHECKING_MS && kvGet(FIXING_OVER_KEY + r.chatId) !== String(sentAt)) kvSet(FIXING_OVER_KEY + r.chatId, String(sentAt))
   return reviewPhase({
     now: Date.now(),
     reviewer: rv.reviewerChatId,
     told,
     lastCheckAt,
-    sentAt: since != null ? findingsSent(r.chatId, rv.reviewerTicket ?? null, since) : null,
+    sentAt: sentAt != null && kvGet(FIXING_OVER_KEY + r.chatId) !== String(sentAt) ? sentAt : null,
     working
   })
 }
@@ -4862,6 +4927,7 @@ export async function followCards(ws: string, now = Date.now()): Promise<FollowC
   const { copyKind } = await import('./chat-copy')
   if (!path || copyKind(path) !== 'repo') return []
   const db = getDb()
+  const extraMayStart = !extraReviewBlocked(ws) // first: it gives a dead one's card back
   const rows = listSessions(db, ws, { includeClosed: true })
   const git = gitIn(path)
   let mainRef: string | null = null
@@ -4873,7 +4939,6 @@ export async function followCards(ws: string, now = Date.now()): Promise<FollowC
   }
   // Kept while the chats are there: a reviewer may be deleted before anybody looked at what it found.
   for (const r of rows) if (r.reviewOf && reviewOutcome(r.saved?.why) === 'fail') keepReport(r.chatId)
-  const extraMayStart = !extraReviewBlocked(ws, rows)
   for (const r of rows) {
     const orphan = orphanedFail(r, rows)
     const rv = orphan
@@ -4882,6 +4947,7 @@ export async function followCards(ws: string, now = Date.now()): Promise<FollowC
         ? r.review
         : null
     if (r.closedAt != null || !rv?.reviewerChatId || rv.reviewerTicket == null) continue
+    if (r.reviewOf === 'main' && !mainFail(r, rows)) continue // settled, or another review took its place
     if (authorCleared(rv.reviewerChatId) || (orphan && findingsResolved(rv.reviewerChatId))) continue
     const check = reviewCheckOf(rv.reviewerChatId)
     const checks = check?.checks.length ?? 0
@@ -4926,8 +4992,10 @@ export async function followCards(ws: string, now = Date.now()): Promise<FollowC
     }
     const landed = ofMain || head === 'gone' || (await sure(contains(git, m, head)))
     // Looked at once already, or main itself was reviewed: news is a commit on main in one of the files it named.
+    // A check of main without a readable list of findings: main has moved since at all.
+    const looked = ofMain && !from ? kvGet(REVIEWED_REV_KEY + rv.reviewerChatId) : null
     const commits = !from
-      ? !ofMain
+      ? !looked || looked !== (await git(['rev-parse', m]))
       : landed && (check || ofMain)
         ? await touchedOnMain(git, record, from, m)
         : landed
@@ -4943,6 +5011,7 @@ export async function followCards(ws: string, now = Date.now()): Promise<FollowC
     if (again && (rv.rounds > MAX_REVIEWS || !extraMayStart)) continue
     found({
       ...card,
+      ...(ofMain ? { ofMain } : {}),
       kind: again ? 'rereview' : 'check',
       landed,
       head: ofMain ? ((await git(['rev-parse', m])) ?? 'main') : head,
@@ -4955,6 +5024,8 @@ export async function followCards(ws: string, now = Date.now()): Promise<FollowC
 async function touchedOnMain(git: Git, record: ReviewCheck | null, from: string, main: string): Promise<boolean> {
   const named = new Set((record?.findings ?? []).flatMap((f) => filesNamed(f.text)))
   const touched = (await git(['log', '--format=', '--name-only', '-m', '--first-parent', `${from}..${main}`]))?.split('\n') ?? []
+  // Findings that name no file can be about any of them.
+  if (!named.size) return touched.some(Boolean)
   return touched.some((f) => named.has(f.split('/').pop()!.toLowerCase()))
 }
 /**
@@ -5082,8 +5153,7 @@ function rereviews(x: SessionRow, r: SessionRow, rows: SessionRow[]): boolean {
 }
 const failedAt = new Map<string, { at: number; ts: number | null }>()
 function replacedBy(r: SessionRow, why: string | undefined, rows: SessionRow[]): string | undefined {
-  if (r.closedAt != null || !r.reviewOf || r.reviewOf === 'main' || reviewOutcome(why) !== 'fail')
-    return undefined
+  if (r.closedAt != null || !r.reviewOf || reviewOutcome(why) !== 'fail') return undefined
   try {
     const at = verdictFailedAt(r.chatId)
     if (at == null) return undefined
@@ -7639,9 +7709,10 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
       const points = picked || byNumber ? null : pointsOpenOn(s)
       if (points && (findings || !reviewedGone(s, listSessions(getDb(), ws, { includeClosed: true }))))
         return said(openPointsNext(nameOf(s) || s.title, checkLine(points) ?? ''), true, s.chatId)
-      if (!picked && !byNumber && orphanedFail(s, listSessions(getDb(), ws, { includeClosed: true })))
+      const everyone = listSessions(getDb(), ws, { includeClosed: true })
+      if (!picked && !byNumber && (orphanedFail(s, everyone) || mainFail(s, everyone)))
         return said(
-          `Not closed: ${nameOf(s) || s.title} found problems, its author was deleted, and nobody has looked at them since. Next: conductor_check_review with its number.`,
+          `Not closed: ${nameOf(s) || s.title} found problems ${s.reviewOf === 'main' ? 'in main' : '(its author was deleted)'}, and nobody has shown that they are gone. Next: conductor_check_review with its number.`,
           true,
           s.chatId
         )

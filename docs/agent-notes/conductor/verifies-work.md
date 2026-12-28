@@ -37,3 +37,8 @@
   through the spawn queue when the Mac is busy, one checking agent per message (`FollowBatch.checker`). The message never goes
   while Main works or the person types (`mayGo`, asked again at delivery), and it stays pending in kv
   `conductor.followBatch:<ws>` until Main's turn on it ends well; a failed or cut turn makes its cards untold.
+  Second round: a failed check of main stays open whatever its age (`mainFail`) until its findings are recorded as gone from
+  main or a review with its `rereview_of` gave a verdict. The extra review under way sits in its own kv
+  `conductor.extraRunning:<ws>`, apart from the daily count, until its verdict; deleted, closed or 48 h without a sign of life
+  (`EXTRA_SILENT_MS`) it frees the way and the author's card says "needs fixes" again. An expired "being fixed" is kept too
+  (`conductor.fixingOver:<author>`).

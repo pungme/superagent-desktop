@@ -57,6 +57,12 @@ describe('what the card says meanwhile', () => {
     expect(reviewPhase({ ...at, told: told(), now: 500 })).toBeUndefined()
     expect(reviewPhase({ ...at, told: told({ expired: true }), now: 2000 })).toBeUndefined()
     expect(reviewPhase({ ...at, sentAt: 11_000, working: true })).toBeUndefined()
+    const fixing = { ...at, reviewer: 'long', sentAt: 5000, working: true }
+    expect(reviewPhase({ ...fixing, now: 6000 })).toBe('fixing')
+    expect(reviewPhase({ ...fixing, now: 5000 + CHECKING_MS })).toBeUndefined()
+    expect(reviewPhase({ ...fixing, now: 6000 })).toBeUndefined()
+    // Sent the findings again: a new day.
+    expect(reviewPhase({ ...fixing, sentAt: 5500, now: 6000 })).toBe('fixing')
   })
   it('never reads as settled', () => {
     expect([reviewChip(rv()), reviewChip(rv('fixing')), reviewChip(rv('checking'))]).toEqual(['needs fixes', 'being fixed', 'checking fixes'])
