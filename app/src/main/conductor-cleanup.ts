@@ -11,10 +11,12 @@ import {
   createBulkFlow,
   type BulkFlow,
   type OneChoice,
+  type OneLook,
   type OneResult
 } from './conductor-bulk-flow'
 import type { BulkFilter } from '../shared/conductor-bulk-delete'
 import type { WireBulkEvent } from '../shared/companion-protocol'
+import { macAsksChanged } from './companion/mac-asks-live'
 import { BulkAsks } from './conductor-bulk-asks'
 import { triageAgents } from './conductor-triage-core'
 import { lostWords, type TriageItem } from '../shared/conductor-triage'
@@ -440,6 +442,7 @@ function changedAll(workspaceIds: Iterable<string>): void {
   for (const workspaceId of new Set(workspaceIds))
     broadcastToWindows('conductor:changed', { workspaceId })
   broadcastToWindows('projects:changed', {})
+  macAsksChanged('old-agents')
 }
 
 /** What a run would do, for the person to read first. Changes nothing. */
@@ -583,8 +586,13 @@ export async function setCleanupDays(raw: unknown): Promise<number> {
 }
 
 /** The first-run question: 'now' cleans up and lets it run quietly after; 'keep' turns it off. */
-export async function answerFirstRun(choice: 'now' | 'keep'): Promise<RunResult | null> {
+/** `shown`: the agents that were on the card. Only those go now, however many are due by then. */
+export async function answerFirstRun(
+  choice: 'now' | 'keep',
+  shown?: string[]
+): Promise<RunResult | null> {
   const s = read()
+  const only = shown ?? s.proposal?.items.map((i) => i.chatId) ?? null
   if (choice === 'keep') {
     s.first = 'keep'
     s.proposal = null
@@ -597,7 +605,7 @@ export async function answerFirstRun(choice: 'now' | 'keep'): Promise<RunResult 
   s.proposal = null
   write(s)
   changedConductors()
-  return runCleanup(cleanupDays() || 30, null)
+  return runCleanup(cleanupDays() || 30, only)
 }
 
 /** The kept notice was seen: stop showing it. The closed card keeps its label. */
@@ -1086,6 +1094,25 @@ export function setBulkPhones(fn: (e: WireBulkEvent) => void): void {
   tellPhones = fn
 }
 
+/** One agent's Delete, from the Mac's card or a phone. Never throws. */
+export async function deleteOneAgent(ws: string, chatId: string, choice?: OneChoice): Promise<OneResult> {
+  try {
+    return await bulkFlow().deleteOne(ws, chatId, choice)
+  } catch (err) {
+    logLine(`card delete failed: ${String(err)}`)
+    return { kind: 'failed', why: 'Something went wrong. Nothing was deleted.' }
+  }
+}
+
+/** The look alone, for a question that has to be asked again. */
+export const lookOneAgent = (ws: string, chatId: string): Promise<OneLook> => bulkFlow().lookOne(ws, chatId)
+
+/** "Clean up old agents?" when it waits for the person, for the phones (companion/mac-asks-live.ts). */
+export function oldAgentsAsk(): ConductorCleanupProposal | null {
+  const s = peek()
+  return s.first === 'ask' && cleanupDays() > 0 ? s.proposal : null
+}
+
 /** The phone's side of the same confirmation: what is open, the check, the answer and the Undo. */
 export const bulkForPhone = {
   state: () => bulkAsks.snapshot(),
@@ -1295,12 +1322,7 @@ export function registerConductorCleanupIpc(): void {
       if (typeof ws !== 'string' || typeof chatId !== 'string') return { kind: 'gone' }
       const c: OneChoice | undefined =
         choice === 'merge' || choice === 'keep' || choice === 'discard' ? choice : undefined
-      try {
-        return await bulkFlow().deleteOne(ws, chatId, c)
-      } catch (err) {
-        logLine(`card delete failed: ${String(err)}`)
-        return { kind: 'failed', why: 'Something went wrong. Nothing was deleted.' }
-      }
+      return deleteOneAgent(ws, chatId, c)
     }
   )
   ipcMain.handle('conductor:triage-start', (_e, requestId: unknown) =>

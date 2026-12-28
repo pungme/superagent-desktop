@@ -14,6 +14,7 @@ import { buildAppendedPrompt } from '../prompts'
 import { paneOpenPage } from '../chat-browser-tabs'
 import { describeRepoSet } from '../repo-set'
 import { workspaceMcpUrl } from '../mcp'
+import { toolPreview } from '../guardrail'
 import { requestApproval, reportAgentLifecycle } from '../hooks'
 import { computerShellVerdict } from '../computer-guard'
 import type { AgentBackend, AgentStartOptions, SessionContext, SessionHost } from '../agent-backend'
@@ -172,7 +173,7 @@ export function startCodexSession(
           return
         }
         const reason = typeof p.reason === 'string' && p.reason ? `\n${p.reason}` : ''
-        void decide('Bash', command.slice(0, 400) + reason).then((ok) =>
+        void decide('Bash', toolPreview('Bash', { command }) + reason).then((ok) =>
           req.respond({ decision: ok ? 'accept' : 'decline' })
         )
         return

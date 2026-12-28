@@ -7,8 +7,8 @@ import { createRoot } from 'react-dom/client'
 import { markPlatform, translateKeyHints } from './lib/platform'
 import { startOverlayGuard, startAutoOverlayLock } from './overlay-guard'
 import { ErrorBoundary } from './components/ErrorBoundary'
-import { useStore, applyAccent, applySavedIcon, type Accent } from './state'
-import { isMainOwnedKey } from '../../shared/kv-owned'
+import { useStore, adoptSplits, applyAccent, applySavedIcon, type Accent } from './state'
+import { isMainOwnedKey, isSharedKey } from '../../shared/kv-owned'
 import { watchIntervals, watchSight } from './lib/sight'
 import { installAgentGuard } from './lib/agent-guard'
 
@@ -35,7 +35,12 @@ async function hydrateStorage(): Promise<void> {
     }
     const durable = await window.cove.kvAll()
     for (const [k, v] of Object.entries(durable)) {
-      if (localStorage.getItem(k) === null) localStorage.setItem(k, v)
+      const mine = localStorage.getItem(k)
+      if (mine === null || (isSharedKey(k) && mine !== v)) {
+        localStorage.setItem(k, v)
+        // The store read its copy when it was loaded, before this.
+        if (k === 'cove.splits') adoptSplits(v, true)
+      }
     }
     // Seed keys that predate the mirror (first run after this feature ships).
     for (let i = 0; i < localStorage.length; i++) {

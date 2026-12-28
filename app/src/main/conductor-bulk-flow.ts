@@ -59,6 +59,14 @@ export type OneResult =
   | { kind: 'gone' }
   | { kind: 'failed'; why: string }
 
+/** The same look without the delete: what a Delete would meet now. Starts nothing, shows nothing. */
+export type OneLook =
+  | Extract<OneResult, { kind: 'choose' | 'running' | 'gone' }>
+  /** Nothing would be lost: a Delete would go at once. */
+  | { kind: 'clear' }
+  /** Something a Delete would show first (unsaved files, an unreadable folder…). */
+  | { kind: 'holds' }
+
 export interface FlowDeps {
   plan: (workspaceId: string, filter: BulkFilter) => Promise<BulkPlan>
   /** Shows the confirmation in a window; the ids of the agents ticked, or null when cancelled. */
@@ -99,6 +107,8 @@ export interface BulkFlow {
    * person's answer to the unmerged question.
    */
   deleteOne: (workspaceId: string, chatId: string, choice?: OneChoice) => Promise<OneResult>
+  /** What `deleteOne` would meet, for asking again after a change. Never deletes. */
+  lookOne: (workspaceId: string, chatId: string) => Promise<OneLook>
   /** The Undo toast: true when a batch was waiting and is cancelled. */
   undo: (batchId: string) => boolean
 }
@@ -192,25 +202,57 @@ export function createBulkFlow(d: FlowDeps): BulkFlow {
 
   const quietly = (p: Promise<unknown>): void => void p.catch(() => undefined)
 
+  type Seen =
+    | { kind: 'running' | 'gone' }
+    | { kind: 'item'; plan: BulkPlan; item: BulkPlan['items'][number]; branch: BranchRead }
+  type BranchRead = Promise<{ unmerged: number | null; branch: string | null } | null>
+  const see = async (workspaceId: string, chatId: string): Promise<Seen> => {
+    if (d.prepare?.(chatId) === 'working') return { kind: 'running' }
+    // The branch's commit count is read beside the plan, not after it: the two git reads used to
+    // run one behind the other before the window heard anything. Never blocks, never throws.
+    const branch: BranchRead = d.unmergedOf
+      ? d.unmergedOf(chatId).then(
+          (g) => g,
+          () => null
+        )
+      : Promise.resolve(null)
+    const plan = await d.plan(workspaceId, { kind: 'chats', ids: [chatId] })
+    const item = plan.items[0]
+    if (!item) return { kind: 'gone' }
+    if (item.outcome === 'refuse') return { kind: 'running' }
+    return { kind: 'item', plan, item, branch }
+  }
+  const choice3 = async (
+    item: BulkPlan['items'][number],
+    branch: BranchRead
+  ): Promise<Extract<OneResult, { kind: 'choose' }>> => {
+    const g = await branch
+    return {
+      kind: 'choose',
+      title: item.title,
+      ticket: item.ticket,
+      unmerged: g?.unmerged ?? null,
+      branch: g?.branch ?? null
+    }
+  }
+
+  const lookOne = async (workspaceId: string, chatId: string): Promise<OneLook> => {
+    const seen = await see(workspaceId, chatId)
+    if (seen.kind !== 'item') return { kind: seen.kind }
+    if (seen.item.outcome === 'go') return { kind: 'clear' }
+    if (seen.item.reason !== 'unmerged') return { kind: 'holds' }
+    return choice3(seen.item, seen.branch)
+  }
+
   const deleteOne = async (
     workspaceId: string,
     chatId: string,
     choice?: OneChoice
   ): Promise<OneResult> => {
     const filter: BulkFilter = { kind: 'chats', ids: [chatId] }
-    if (d.prepare?.(chatId) === 'working') return { kind: 'running' }
-    // The branch's commit count is read beside the plan, not after it: the two git reads used to
-    // run one behind the other before the window heard anything. Never blocks, never throws.
-    const branchRead = d.unmergedOf
-      ? d.unmergedOf(chatId).then(
-          (g) => g,
-          () => null
-        )
-      : Promise.resolve(null)
-    let plan = await d.plan(workspaceId, filter)
-    let item = plan.items[0]
-    if (!item) return { kind: 'gone' }
-    if (item.outcome === 'refuse') return { kind: 'running' }
+    const seen = await see(workspaceId, chatId)
+    if (seen.kind !== 'item') return { kind: seen.kind }
+    let { plan, item } = seen
     const batch = (): string => `one-${Date.now().toString(36)}-${++seq}`
     const label = nameOf(item)
     if (item.outcome === 'go') {
@@ -222,16 +264,7 @@ export function createBulkFlow(d: FlowDeps): BulkFlow {
       quietly(confirmThenRun(workspaceId, filter, plan))
       return { kind: 'asked' }
     }
-    if (!choice) {
-      const g = await branchRead
-      return {
-        kind: 'choose',
-        title: item.title,
-        ticket: item.ticket,
-        unmerged: g?.unmerged ?? null,
-        branch: g?.branch ?? null
-      }
-    }
+    if (!choice) return choice3(item, seen.branch)
     if (choice === 'keep') {
       quietly(run(workspaceId, batch(), [chatId], new Set([chatId]), new Set([chatId]), label))
       return { kind: 'started' }
@@ -263,5 +296,5 @@ export function createBulkFlow(d: FlowDeps): BulkFlow {
     f()
     return true
   }
-  return { start, deleteOne, undo }
+  return { start, deleteOne, lookOne, undo }
 }

@@ -995,6 +995,20 @@ export class CdpSession {
     })
   }
 
+  /** Told once when the tab is gone: closed, let go, or its browser quit. */
+  onClosed(fn: () => void): void {
+    if (this.closed) return fn()
+    const off = this.conn.on((method, params) => {
+      if (method !== 'Target.detachedFromTarget' || params.sessionId !== this.sessionId) return
+      off()
+      fn()
+    })
+    this.conn.proc.once('exit', () => {
+      off()
+      fn()
+    })
+  }
+
   /** The session of a frame attached from this one (`Target.setAutoAttach`). */
   child(sessionId: string): CdpSession {
     let c = this.children.get(sessionId)

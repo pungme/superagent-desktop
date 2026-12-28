@@ -1,4 +1,5 @@
 import { ensureChatSpaceColumn, VISIBLE_CHATS_WHERE, chatInSpace, elsewhere } from './chat-spaces'
+import { CARD_BODY_MAX } from '../shared/card-limits'
 import { AUTO_FROM_KEY, AUTO_PICK_KEY, isAutoModel, readAutoPick } from '../shared/auto-model'
 import { deskGone } from './terminal-gone'
 import { ensureUserApps, isReceivedChat } from './user-apps-store'
@@ -277,6 +278,9 @@ export function initStore(): void {
     db.exec('ALTER TABLE devices ADD COLUMN nextSecret BLOB')
     db.exec('ALTER TABLE devices ADD COLUMN rotatedAt INTEGER')
   }
+  // Migration: the key a phone signs its answers with (companion/devices.ts), sealed.
+  if (devCols.length && !devCols.some((c) => c.name === 'approvalKey'))
+    db.exec('ALTER TABLE devices ADD COLUMN approvalKey BLOB')
 
   // Migration: add the project-kind column to pre-existing databases.
   const cols = db.prepare('PRAGMA table_info(workspaces)').all() as { name: string }[]
@@ -2186,7 +2190,7 @@ export function addCard(
     // the board with no way to say what it was — so the invariant lives here
     // too, where it can't be bypassed.
     title: title.trim().slice(0, 200) || 'Untitled',
-    body: (opts.body ?? '').slice(0, 4000),
+    body: (opts.body ?? '').slice(0, CARD_BODY_MAX),
     status,
     chatId: opts.chatId ?? null,
     branch: opts.branch ?? null,
@@ -2231,7 +2235,7 @@ export function updateCard(
   const next: Card = {
     ...existing,
     title: patch.title === undefined ? existing.title : patch.title.trim().slice(0, 200),
-    body: patch.body === undefined ? existing.body : patch.body.slice(0, 4000),
+    body: patch.body === undefined ? existing.body : patch.body.slice(0, CARD_BODY_MAX),
     status,
     chatId: patch.chatId === undefined ? existing.chatId : patch.chatId,
     branch: patch.branch === undefined ? existing.branch : patch.branch,

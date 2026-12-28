@@ -49,7 +49,12 @@ import {
 } from './simulator'
 import { withoutStealingFocus } from './browser'
 import { waitForPersonToPause } from './keyboard-owner'
-import { shutDownAllSimulators, deleteSimulatorsWithConsent, makeRoomForBoot } from './sim-cleanup'
+import {
+  shutDownAllSimulators,
+  deleteSimulatorsText,
+  deleteSimulatorsWithConsent,
+  makeRoomForBoot
+} from './sim-cleanup'
 import { reservationOver, reserveSimulator, simulatorWentOn, waitForSimulator } from './sim-handoff'
 import { starting } from './sim-gate'
 import { deviceWord } from '../shared/sim-handoff'
@@ -99,6 +104,7 @@ import { gitBranch } from './files'
 import { cutRepo } from './chat-copy'
 import { isRepoSet, linkedRepos, setMembers } from './repo-set'
 import { pushOpenFile } from './companion'
+import { inToolCall } from './tool-call'
 import { requestApproval, requestApprovalOutcome } from './hooks'
 import {
   decideBrowserUse,
@@ -177,7 +183,9 @@ function scrubOutputs(server: McpServer, chatId: string | null): void {
       if (no) return { isError: true, content: [{ type: 'text', text: no }] }
       let out: { content?: { type: string; text?: string }[] }
       try {
-        out = (await noteActing(chatId, String(args[0]), h, () => handler(...h))) as typeof out
+        out = (await inToolCall(chatId, String(args[0]), h, () =>
+          noteActing(chatId, String(args[0]), h, () => handler(...h))
+        )) as typeof out
       } catch (e) {
         if (e instanceof Error) e.message = scrubForAgent(e.message)
         throw e
@@ -617,13 +625,22 @@ function buildServer(
     'sim_delete',
     {
       description:
-        "Delete the simulators nobody needs: shut down, not used by any conversation, not marked Keep, not Apple's stock devices. Use it when the user asks to delete or clean up simulators; the shell route (simctl delete in a loop) is refused. The user is asked in a dialog and may decline.",
+        "Delete the simulators nobody needs: shut down, not used by any conversation, not marked Keep, not Apple's stock devices. Use it when the user asks to delete or clean up simulators; the shell route (simctl delete in a loop) is refused. The user is asked, here or on their phone, and may decline.",
       inputSchema: {}
     },
     async () => {
-      const r = await deleteSimulatorsWithConsent()
+      // A card, not a dialog of the Mac's: it reaches the phone too.
+      const r = await deleteSimulatorsWithConsent((names) =>
+        requestApproval(
+          workspaceIdFromPane(PANE_ID),
+          CHAT_ID ?? PANE_ID,
+          'mcp__cove-browser__sim_delete',
+          deleteSimulatorsText(names),
+          'permission'
+        )
+      )
       const text = r.declined
-        ? 'The user declined in the dialog; nothing was deleted. Do not try another way.'
+        ? 'The user did not allow it; nothing was deleted. Do not try another way.'
         : r.deleted
           ? `Deleted ${r.deleted} simulator${r.deleted === 1 ? '' : 's'} (${Math.round(r.freedBytes / 1e6)} MB freed).`
           : 'Nothing to delete: every simulator is running, in use, kept, stock or recently used.'
