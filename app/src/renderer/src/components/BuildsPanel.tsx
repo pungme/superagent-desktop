@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
 import {
   CHANNEL_WORD,
+  buildLink,
   dayWord,
   leftWord,
   stateWord,
+  uncheckedWord,
   waitingWord,
   type Build,
   type BuildsPage,
@@ -27,15 +29,9 @@ export function BuildsPanel({ page }: { page: BuildsPage }): React.JSX.Element {
   }, [])
   return (
     <div className="bx" data-testid="builds-panel">
-      {!page.checked && (
-        <p className="bx-stale">
-          {page.checkedAt
-            ? `GitHub can't be reached. Last checked ${dayWord(page.checkedAt, now)}.`
-            : "GitHub hasn't been checked, so newer builds may be missing."}
-        </p>
-      )}
+      {!page.checked && <p className="bx-stale">{uncheckedWord(page, now)}</p>}
       {page.repos.map((r) => (
-        <Repo key={r.repo} r={r} now={now} />
+        <Repo key={r.repo} r={r} checked={page.checked} now={now} />
       ))}
     </div>
   )
@@ -60,8 +56,9 @@ function Row({ b, label, now }: { b: Build; label: string; now: number }): React
       <Sha sha={b.sha} />
     </>
   )
-  return b.url ? (
-    <a className="bx-row" href={b.url} target="_blank" rel="noreferrer" title="Open its page">
+  const url = buildLink(b.url)
+  return url ? (
+    <a className="bx-row" href={url} target="_blank" rel="noreferrer" title="Open its page">
       {inside}
     </a>
   ) : (
@@ -69,7 +66,15 @@ function Row({ b, label, now }: { b: Build; label: string; now: number }): React
   )
 }
 
-function Repo({ r, now }: { r: RepoBuilds; now: number }): React.JSX.Element {
+function Repo({
+  r,
+  checked,
+  now
+}: {
+  r: RepoBuilds
+  checked: boolean
+  now: number
+}): React.JSX.Element {
   const [all, setAll] = useState(false)
   const [past, setPast] = useState(false)
   const shown = all ? r.waiting : r.waiting.slice(0, SHORT)
@@ -93,11 +98,15 @@ function Repo({ r, now }: { r: RepoBuilds; now: number }): React.JSX.Element {
             <i className="bx-dot now" />
             <b>{r.running.title}</b>
             <span>
-              {r.running.out ? 'is out, finishing up' : 'is being built'} ·{' '}
+              {r.running.out
+                ? 'is out, finishing up · '
+                : r.running.queued
+                  ? ''
+                  : 'is being built · '}
               {leftWord(r.running, now)}
             </span>
-            {r.running.url && (
-              <a href={r.running.url} target="_blank" rel="noreferrer">
+            {buildLink(r.running.url) && (
+              <a href={buildLink(r.running.url)} target="_blank" rel="noreferrer">
                 Open
               </a>
             )}
@@ -129,8 +138,8 @@ function Repo({ r, now }: { r: RepoBuilds; now: number }): React.JSX.Element {
               failed {dayWord(r.failed.at, now)}
               {r.failed.step ? ` at “${r.failed.step}”` : ''}
             </span>
-            {r.failed.url && (
-              <a href={r.failed.url} target="_blank" rel="noreferrer">
+            {buildLink(r.failed.url) && (
+              <a href={buildLink(r.failed.url)} target="_blank" rel="noreferrer">
                 See why
               </a>
             )}
@@ -138,7 +147,7 @@ function Repo({ r, now }: { r: RepoBuilds; now: number }): React.JSX.Element {
         </div>
       )}
 
-      <p className={`bx-label ${r.waitingTotal ? 'some' : ''}`}>{waitingWord(r)}</p>
+      <p className={`bx-label ${r.waitingTotal ? 'some' : ''}`}>{waitingWord(r, checked)}</p>
       {shown.length > 0 && (
         <ul className="bx-changes">
           {shown.map((c) => (
