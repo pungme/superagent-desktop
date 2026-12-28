@@ -41,7 +41,7 @@ process.stdin.on('data', (c) => {
     if (msg.type !== 'user') continue
     const t = typeof msg.message.content === 'string' ? msg.message.content : msg.message.content.map((p) => p.text || '').join('')
     fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(t) + '\\n')
-    out({ type: 'assistant', message: { id: 'a' + Math.random(), role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: '[quiet]' }] } })
+    out({ type: 'assistant', message: { id: 'a' + Math.random(), role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: /You are an independent REVIEWER/.test(t) && fs.existsSync(process.env.FAKE_VERDICT) ? fs.readFileSync(process.env.FAKE_VERDICT, 'utf8') : '[quiet]' }] } })
     out({ type: 'result', subtype: 'success', is_error: false, result: 'done' })
   }
 })
@@ -72,6 +72,7 @@ test('the real cards that say "needs fixes" are followed up', async () => {
   const git = async (cwd: string, ...a: string[]): Promise<string> => (await run('git', ['-C', cwd, ...a], { encoding: 'utf8', maxBuffer: 64 << 20 })).stdout.trim()
   sql("update chats set cwd = null, claudeSessionId = null; delete from conductor_watches; delete from routines; delete from queued_sends;")
   sql(`update workspaces set path = '${join(tmp, 'empty')}'`)
+  if (process.env.FOLLOW_AGAIN) sql("delete from kv where key like 'conductor.followBatch:%' or key like 'conductor.extra%'; update kv set value = 'claude' where key = 'cove.provider'") // the stand-in speaks Claude's protocol only
   for (const name of [...new Set(rows.map((r) => r.ws))]) {
     const real = REPOS[name]
     if (!real) throw new Error(`FOLLOW_REPOS has no path for ${name}`)
@@ -120,7 +121,7 @@ test('the real cards that say "needs fixes" are followed up', async () => {
     env: {
       ...process.env,
       COVE_E2E_LOAD: load, COVE_E2E_QUIET: '1', COVE_NO_GIT_FETCH: '1', COVE_USER_DATA: data, COVE_E2E_MCP_URL_FILE: join(tmp, 'mcp-url.txt'),
-      COVE_E2E_CLAUDE_BIN: join(bin, 'claude'), COVE_E2E_AGY_BIN: join(bin, 'agy'), FAKE_LOG: log,
+      COVE_E2E_CLAUDE_BIN: join(bin, 'claude'), COVE_E2E_AGY_BIN: join(bin, 'agy'), FAKE_LOG: log, FAKE_VERDICT: process.env.FOLLOW_VERDICT ?? '',
       HOME: home, PATH: `${bin}:/usr/bin:/bin`, NODE_ENV: 'production'
     }
   })
@@ -199,6 +200,40 @@ test('the real cards that say "needs fixes" are followed up', async () => {
         await page.waitForTimeout(3_000)
         report.labelsAfterChecks = await chips()
         await shots('checked')
+      }
+      // A card whose review named no finding (FOLLOW_AGAIN): its new review starts by itself; FOLLOW_VERDICT is what that says.
+      const AGAIN = process.env.FOLLOW_AGAIN
+      if (AGAIN) {
+        const one = async (): Promise<{ chip: string; review?: { state: string; rounds: number; reviewerTicket?: number } }> =>
+          await page.evaluate(async ([id, t]) => {
+            const s = (await window.cove.conductorGet(id))!.sessions.find((x) => x.ticket === Number(t))!
+            const { state, rounds, reviewerTicket, newer, unverified } = s.review as never
+            return { status: s.status, review: { state, rounds, reviewerTicket, newer, unverified } } as never
+          }, [wsOf(LABELS_OF).id, AGAIN])
+        report.againBefore = await one()
+        const row = page.locator('.cr-card, .cr-row, [data-testid=conductor-session]').filter({ hasText: `#${AGAIN}` }).first()
+        const look = async (name: string): Promise<void> => {
+          await row.scrollIntoViewIfNeeded()
+          await row.hover()
+          await page.waitForTimeout(900)
+          await shots(name)
+        }
+        await look('again-before')
+        const was = (report.againBefore as { review: { reviewerTicket: number } }).review.reviewerTicket
+        await expect.poll(async () => (await one()).review?.reviewerTicket, { timeout: 100_000, intervals: [2_000] }).not.toBe(was)
+        await expect.poll(async () => (await one()).review?.state, { timeout: 60_000, intervals: [2_000] }).not.toBe('reviewing')
+        report.againAfter = await one()
+        await look('again-after')
+        await page.mouse.move(700, 60)
+        await page.waitForTimeout(700)
+        await shots('again-card')
+        const got = readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as string)
+        const briefs = got.filter((t) => /You are an independent REVIEWER/.test(t))
+        report.reviewsStarted = briefs.length
+        writeFileSync(join(OUT!, `${LABEL}-brief.txt`), briefs.join('\n\n=====\n\n'))
+        writeFileSync(join(OUT!, `${LABEL}.json`), JSON.stringify(report, null, 2))
+        console.log(JSON.stringify(report, null, 2))
+        return
       }
       const dirOf = (t: string): string => join(tmp, LABELS_OF, '.worktrees', basename(rows.find((r) => r.ticket === Number(t))!.cwd!))
       const [edit, fresh, own] = [process.env.FOLLOW_EDIT, process.env.FOLLOW_NEW, process.env.FOLLOW_COMMIT]

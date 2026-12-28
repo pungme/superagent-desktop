@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { h, tools, git, commit, db, closed, said, finished, sweepTwice } from '../test/close-paths-project'
 import { sentBackLine, stateLabel, stateTone, type ConductorSession } from '../shared/conductor'
-import { reviewChip } from '../shared/conductor-review'
+import { reviewChip, reviewNote } from '../shared/conductor-review'
 import { addChecks } from './review-check'
 
 /**
@@ -581,65 +581,21 @@ describe('checking the findings of a failed review', { timeout: 90_000 }, () => 
     })
   })
 
-  describe('a failed review that lists no findings (#517: "FINDINGS: none", 2026-12-28)', () => {
-    const NONE = 'VERDICT: fail\nSUMMARY: No defect shown, but saving on the live server was not tried.\nFINDINGS: none'
-    const ran = 'Read all of the change, ran its tests and saved a row on the live server three times, also after a restart: every time the total was right and nothing was lost. Then took the network away while saving: it said so and saved later.'
-    const whole = (o: object = {}): object => ({ n: 1, result: 'not_a_problem', file: 'a.txt', quote: 'lose the data at once', evidence: ran, ...o })
-    beforeEach(() => {
-      verdict(NONE, Date.now() - 3_600_000)
-      db().prepare('UPDATE chats SET conductorReview = ? WHERE id = ?').run(
-        JSON.stringify({ state: 'needs-fixes', verdict: 'fail', rounds: 2, reviewerChatId: review, target: 'branch', signature: '1|a.txt', at: 1 }),
-        author
-      )
-    })
-
-    it('one check of the whole work by somebody else settles it; the verdict stays', async () => {
-      const at = head(wt('author'))
-      const list = (await agent(other)({ review: no(review) })).content[0].text
-      expect(list).toContain('saving on the live server was not tried')
-      expect(list).toContain('ONE check of the whole work')
-      expect(await say(other, at, [whole()])).toMatch(/^Recorded.*problems resolved/)
-      expect(reviewChip((await card(author)).review)).toBe('fixes checked')
-      expect(sentBackLine(await card())).toBe(`The review listed no findings · the whole work checked by #${no(other)} at ${at.slice(0, 8)}`)
-      expect(db().prepare('SELECT conductorStateWhy AS w FROM chats WHERE id = ?').get(review)).toEqual({ w: 'verdict: fail' })
-      expect(JSON.parse(h.kv.get(`conductor.reviewReport:${review}`)!).text).toContain('VERDICT: fail')
-      // New work nobody looked at: red again.
-      writeFileSync(join(wt('author'), 'c.txt'), 'new\n')
-      commit(wt('author'), 'more')
-      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 61_000 })
-      await card(author)
-      await new Promise((r) => setTimeout(r, 1_500))
-      expect(reviewChip((await card(author)).review)).toBe('needs fixes')
-    })
-
-    it('is no shortcut: not for the author, not for who changed the files, not without proof, not for another commit', async () => {
-      const at = head(wt('author'))
-      expect(await say(author, at, [whole()])).toMatch(/cannot clear it/)
-      expect(await say(other, at, [whole({ evidence: 'Looks right to me, nothing is wrong here' })])).toMatch(/at least 200 characters/)
-      expect(await say(other, at, [whole({ result: 'fixed', fixed_in: at })])).toMatch(/no single fix to name/)
-      expect(await say(other, at, [whole({ quote: 'nothing like this' })])).toMatch(/does not contain that quote/)
-      expect(await say(other, at, [whole({ file: 'b.txt' })])).toMatch(/not part of the reviewed work/)
-      expect(await say(other, head(h.proj), [whole()])).toMatch(/does not hold all of the reviewed work/)
-      fix(wt('other'))
-      expect(await say(other, at, [whole()])).toMatch(/changed a\.txt itself/)
-      expect(reviewChip((await card(author)).review)).toBe('needs fixes')
-    })
-
-    it('a look that finds something wrong is recorded as open and stays red', async () => {
-      await say(other, head(wt('author')), [{ n: 1, result: 'open', evidence: 'Saving on the live server fails: the row is gone after a restart' }])
-      expect(reviewChip((await card(author)).review)).toBe('needs fixes')
-      expect(sentBackLine(await card())).toContain('The review listed no findings · still open, checked by')
-    })
-
-    it('a review with findings is never settled this way, also when its reviewer comes back with some', async () => {
-      const at = head(wt('author'))
-      await say(other, at, [whole()])
-      verdict(REPORT, Date.now() - 60_000)
-      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 31_000 })
-      expect(reviewChip((await card(author)).review)).toBe('needs fixes')
-      expect(await say(other, at, [whole()])).toMatch(/Still open:/)
-      expect(reviewChip((await card(author)).review)).toBe('needs fixes')
-    })
+  it('a failed review that names no finding is settled by nobody\'s word (#517: "FINDINGS: none")', async () => {
+    verdict('VERDICT: fail\nSUMMARY: No defect shown.\nNOT VERIFIED: saving on the live server\nFINDINGS: none', Date.now() - 3_600_000)
+    db().prepare('UPDATE chats SET conductorReview = ? WHERE id = ?').run(
+      JSON.stringify({ state: 'needs-fixes', verdict: 'fail', summary: 'SUMMARY: No defect shown.', rounds: 2, reviewerChatId: review, target: 'branch', signature: '1|a.txt', at: 1 }),
+      author
+    )
+    const at = head(wt('author'))
+    const evidence = 'Ran all of it on the live server three times, also after a restart: every time the total was right and nothing was lost. '.repeat(3)
+    for (const result of ['not_a_problem', 'fixed', 'open']) {
+      const out = await agent(other)({ review: no(review), revision: at, findings: [{ n: 1, result, fixed_in: at, file: 'a.txt', quote: 'lose the data at once', evidence }] })
+      expect(out.isError).toBe(true)
+      expect(out.content[0].text).toMatch(/nobody's word settles it: only a new review can.*could not check: saving on the live server/)
+    }
+    const s = (await card(author)).review
+    expect([reviewChip(s), reviewNote(s)]).toEqual(['not fully checked', 'The review could not check: saving on the live server'])
   })
 
   it('a number no card waits for says which review each red card has (#343 had #376, not #361)', async () => {

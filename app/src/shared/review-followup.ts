@@ -58,6 +58,8 @@ export interface FollowCard {
   head: string
   /** When the author last answered the review in words. */
   answer?: number
+  /** Its review named no finding: Superagent starts the one more review itself. */
+  nothingListed?: boolean
   /** It was a check of main itself: the reviewer's own card, without an author. */
   ofMain?: boolean
 }

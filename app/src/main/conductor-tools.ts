@@ -385,9 +385,9 @@ import {
   type ReviewInfo,
   clearedReview
 } from '../shared/conductor-review'
-import { briefRereviews, minorOpenWhy, replacedWhy, RESOLVED_WHY, reviewedLabel, reviewOutcome } from '../shared/review-words'
-import { CHECK_RESULTS, checkLine, checkTotals, describeCheck, readFindings, squeeze, type ReviewCheck, wholeFinding } from '../shared/review-check'
-import { SUPERAGENT, addChecks, contains, filesNamed, headAt, onlyMainNew, reviewedHashes, standing, sure, undoneOnMain, type CheckInput, type Git, type Standing } from './review-check'
+import { briefRereviews, minorOpenWhy, replacedWhy, RESOLVED_WHY, reviewedLabel, reviewOutcome, askInBrief } from '../shared/review-words'
+import { CHECK_RESULTS, checkLine, checkTotals, describeCheck, readFindings, squeeze, type ReviewCheck, listsNothing, unverifiedIn } from '../shared/review-check'
+import { SUPERAGENT, addChecks, contains, filesNamed, headAt, onlyMainNew, reviewedHashes, standing, sure, undoneOnMain, type CheckInput, type Git, type Standing, includes, unseenCommits } from './review-check'
 import { CHECKING_MS, EXTRA_PER_DAY, aboutReview, reviewPhase, type FollowBatch, type FollowCard, type ReviewPhase, type ReviewTold } from '../shared/review-followup'
 import { createReviewFollower, type ReviewFollower } from './review-followup'
 import { matchHeld, sameBrief, startHeldHint, type HeldAgent } from '../shared/held-spawn'
@@ -627,7 +627,7 @@ function statusOfRow(
     saved: r.saved,
     waitOver: closed ? undefined : waitOver(r.chatId),
     reviewer: isReviewerRow(r),
-    review: r.review?.state === 'needs-fixes' && authorCleared(r.review.reviewerChatId) ? 'verified' : (r.review?.state ?? null),
+    review: r.review?.state === 'needs-fixes' && authorCleared(r.review.reviewerChatId) ? 'verified' : r.review && (r.review.newer || leftOpenBy(r.review).nothingListed) ? 'inconclusive' : (r.review?.state ?? null),
     unmerged,
     ...(ship?.offMain ? { offMain: ship.offMain } : {}),
     ...(ship?.words ? { shipped: ship.words } : {}),
@@ -1168,6 +1168,9 @@ const orphanedFail = (r: SessionRow, rows: SessionRow[]): boolean =>
  * or the review (and its red card) would go with it at the next look.
  */
 const hasOpenFindings = (author: SessionRow, rows: SessionRow[]): boolean =>
+  // Its card says itself that something was never checked, whatever became of the reviewer's own card.
+  !!author.review?.newer ||
+  !!(author.review && leftOpenBy(author.review).nothingListed) ||
   rows.some((r) => {
     if (r.reviewOf !== author.chatId || !openFindings(r, rows)) return false
     // Only minor points left and the fixes on main: the review keeps them in sight, its author may go.
@@ -2479,6 +2482,8 @@ function extraRunning(ws: string): string | null {
       Math.abs(Date.now() - Math.max(slot.at, lastEventAt(db, slot.chatId) ?? 0)) < EXTRA_SILENT_MS
     if (reviewer && reviewer.closedAt == null && alive()) return review.reviewerTicket != null ? `#${review.reviewerTicket}` : slot.chatId.slice(0, 8)
     setReview(db, slot.holder, slot.before)
+    // It died without a word: the card may be named, or reviewed, once more. Closed or deleted, somebody decided so.
+    if (reviewer && reviewer.closedAt == null) kvDel(REVIEW_TOLD_KEY + slot.holder)
     if (review.promise) forget(db, ws, review.promise)
     changed(ws)
   }
@@ -2515,7 +2520,8 @@ async function startReviewNow(r: ReviewRequest): Promise<ReviewStart> {
       unmerged: git.unmerged ?? 0,
       isReviewer: reviewOfChat(db, author.chatId) != null,
       review: author.review,
-      oneMore
+      oneMore,
+      nothingListed: oneMore && !!failedReport(again!) && listsNothing(failedReport(again!)!.text)
     })
     if (!dec.review)
       return { ok: false, text: `Not reviewed: ${dec.why}. Carry on without a reviewer.` }
@@ -2536,8 +2542,11 @@ async function startReviewNow(r: ReviewRequest): Promise<ReviewStart> {
     return { ok: false, text: 'Reviewers need a project that is one git repository.' }
 
   const target: 'branch' | 'main' = author ? 'branch' : 'main'
-  // Its work is on main and its branch has nothing of its own: what counts is main as it is now.
-  const base = author && git.branch && !(oneMore && !git.unmerged) ? git.branch : await mainRefOf(project.path)
+  // One past the cap answers for the author's version as it is now: its very commit, or main once all of it is there.
+  const mainRef = author && git.branch && !oneMore ? '' : await mainRefOf(project.path)
+  const own = oneMore ? await authorHead(again!) : null
+  const ownStands = !!own && own !== 'gone' && own !== 'none' && !(await sure(includes(gitIn(project.path), mainRef, own)))
+  const base = ownStands ? own : author && git.branch && !oneMore ? git.branch : mainRef
   const title = author ? author.title || 'Untitled' : 'the combined result on main'
   const wt = await createWorktree(project.path, {
     newBranch: `review-${Date.now().toString(36)}`,
@@ -2554,6 +2563,7 @@ async function startReviewNow(r: ReviewRequest): Promise<ReviewStart> {
   kvSet(REREVIEW_KEY + chatId, String(r.rereviewOf ?? 0))
   const looksAt = await gitOut(wt.path, ['rev-parse', 'HEAD'])
   if (looksAt) kvSet(REVIEWED_REV_KEY + chatId, looksAt)
+  kvSet(REVIEW_ASK_KEY + chatId, JSON.stringify({ asked: r.asked, criteria: r.criteria, ui: r.ui } satisfies ReviewAsk))
   setChatCwd(chatId, wt.path)
   const reviewed = { reviewer: true, title: getChat(chatId)?.title ?? '', brief: '' }
   if (!pickAutoModel(chatId, info.chatId, reviewed)) pickSpawnModel(chatId, reviewed)
@@ -2572,6 +2582,7 @@ async function startReviewNow(r: ReviewRequest): Promise<ReviewStart> {
     target,
     signature,
     promise: promiseKey(what),
+    ...(oneMore && looksAt ? { bound: looksAt } : {}),
     at: Date.now()
   }
   setReview(db, holder, review)
@@ -2600,7 +2611,7 @@ async function startReviewNow(r: ReviewRequest): Promise<ReviewStart> {
     claims: r.claims,
     criteria: r.criteria,
     how: [r.how?.trim(), judgedNote].filter(Boolean).join('\n') || undefined,
-    target: base === git.branch ? target : 'main',
+    target: ownStands || base === git.branch ? target : 'main',
     branch: git.branch,
     ui,
     title
@@ -2635,7 +2646,7 @@ async function startReviewNow(r: ReviewRequest): Promise<ReviewStart> {
   return {
     ok: true,
     chatId,
-    text: `Review ${round} of ${title} started: reviewer ${ticket != null ? ticketLabel(ticket) : ''} (its own worktree on ${base}). It is recorded as a promise; its verdict comes back to you as a [Superagent] message. Never propose landing before it passes.`
+    text: `Review ${round} of ${title} started: reviewer ${ticket != null ? ticketLabel(ticket) : ''} (its own worktree on ${base === own ? base.slice(0, 8) : base}). It is recorded as a promise; its verdict comes back to you as a [Superagent] message. Never propose landing before it passes.`
   }
 }
 
@@ -2772,10 +2783,20 @@ export async function handleReviewTurn(
         summary: parsed.summary
       }
     : { ...review, state: 'inconclusive', summary: 'The reviewer ended without a verdict.' }
+  // One past the cap that says nothing changes nothing: the card says again what the last verdict left open.
+  const slot = !parsed && review.bound ? (JSON.parse(kvGet(EXTRA_RUNNING_KEY + info.workspaceId) || 'null') as ExtraRunning | null) : null
+  if (slot?.chatId === chatId) Object.assign(done, slot.before, { bound: undefined, newer: undefined })
+  // A pass past the cap answers a review that could not finish: what is still unchecked is not passed, and it is
+  // about the version it saw.
+  const missing = parsed && review.bound && done.state === 'verified' ? unverifiedIn(parsed.summary) : undefined
+  if (missing) done.state = 'needs-fixes'
+  else if (review.bound && done.state === 'verified') done.newer = await newerThan(info.workspaceId, holder, done)
   setReview(db, holder, done)
   // Failed work on Auto gets a bigger model for the fixes (shared/auto-model.ts).
   if (author && parsed?.verdict === 'fail') noteAutoMessage(author.chatId, '', true)
-  const message = parsed
+  const message = missing || done.newer
+    ? `[Superagent] The new review of "${title}"${author?.ticket != null ? ` (#${author.ticket})` : ''} passed what it saw, but the card is NOT settled: ${missing ? `it could not check: ${missing}` : done.newer}. Do not propose landing it as verified. ${missing ? 'Tell the person in one line what is still unchecked, unless you can get it checked.' : ''}\n\n${parsed!.summary}`
+    : parsed
     ? verdictMessage({
         title,
         ticket: author?.ticket ?? null,
@@ -3779,7 +3800,8 @@ export function watchConductor(
     failed: (id) => failedMainTurns.has(id),
     loaded: () => macIsLoaded(),
     send,
-    changed
+    changed,
+    reviewAgain
   })
   // The safety net: on start, every 30 s and a minute after each finish, any agent that finished and
   // has no report in Main's chat gets one (shared/conductor-finish.ts, main/conductor-finish.ts).
@@ -4655,7 +4677,7 @@ type ReviewOfRow = Pick<SessionRow, 'chatId' | 'reviewOf'>
  * Unsaved changes in the author's copy, in words: Keep would commit them, and nobody has looked at them. Ignored files
  * are not among them (build output, local settings): they never reach the branch, so no label waits for them.
  */
-async function authorUnsaved(r: ReviewOfRow, c: ReviewCheck): Promise<string | null> {
+async function authorUnsaved(r: ReviewOfRow, c: Pick<ReviewCheck, 'checks'>): Promise<string | null> {
   const cwd = authorCwd(r)
   if (!cwd || !existsSync(cwd)) return null
   if ((await gitOut(cwd, ['status', '--porcelain', '--untracked-files=all'])) === '') return null
@@ -4838,7 +4860,7 @@ async function reviewedCommit(r: FailedReview): Promise<string | null> {
 }
 
 /** The findings of a failed review with what is recorded about them, or why they cannot be checked one by one. */
-async function reviewRecord(r: FailedReview): Promise<{ record: ReviewCheck } | { why: string }> {
+async function reviewRecord(r: FailedReview): Promise<{ record: ReviewCheck } | { why: string; nothingListed?: boolean }> {
   const name = `#${r.ticket}`
   const last = reviewChecksOf(r.chatId).at(-1)
   let record: ReviewCheck | undefined
@@ -4857,9 +4879,12 @@ async function reviewRecord(r: FailedReview): Promise<{ record: ReviewCheck } | 
         return {
           why: `${name} cannot be checked point by point: its report names a finding outside its list, so one could be missed. Use conductor_review with rereview_of: ${r.ticket}. The lines:\n${unread.slice(0, 5).map((l) => `> ${l.slice(0, 200)}`).join('\n')}`
         }
-      // It failed the work and named nothing: one check of all of it, by somebody else, can answer that.
-      const whole = !findings.length
-      record = { verdictAt: verdict.ts, reviewed: null, ...(whole ? { whole } : {}), findings: whole ? [wholeFinding(verdict.text)] : findings, checks: [], onMain: false, workOnMain: false, authorHas: false }
+      if (!findings.length)
+        return {
+          nothingListed: true,
+          why: `${name} failed the work without naming a finding, so there is nothing to check off, and nobody's word settles it: only a new review can. Superagent starts that one itself once the author has answered (once per card, one at a time); to start it now, use conductor_review with rereview_of: ${r.ticket}.${unverifiedIn(verdict.text) ? ` What it could not check: ${unverifiedIn(verdict.text)}` : ''}`
+        }
+      record = { verdictAt: verdict.ts, reviewed: null, findings, checks: [], onMain: false, workOnMain: false, authorHas: false }
     }
   }
   return { record: record.reviewed ? record : { ...record, reviewed: await reviewedCommit(r) } }
@@ -4868,7 +4893,7 @@ async function reviewRecord(r: FailedReview): Promise<{ record: ReviewCheck } | 
 /** Its findings cannot be checked off one by one (no list, or the reviewed version is unknown): only another review can tell. */
 async function needsRereview(r: FailedReview): Promise<boolean> {
   const got = await reviewRecord(r)
-  return 'why' in got || !got.record.reviewed || !!got.record.whole // that one may have either: a check or a new review
+  return 'why' in got || !got.record.reviewed
 }
 
 // ---- following failed reviews up (shared/review-followup.ts) ------------------------------------------------
@@ -4939,6 +4964,96 @@ function phaseOf(r: SessionRow): ReviewPhase | undefined {
   })
 }
 
+/** kv, per reviewer: what it was asked, for the review that has to look again when its chat is gone. */
+const REVIEW_ASK_KEY = 'conductor.reviewAsk:'
+type ReviewAsk = { asked: string; criteria: string; ui?: boolean }
+function reviewAskOf(reviewer: string): ReviewAsk | null {
+  try {
+    const kept = JSON.parse(kvGet(REVIEW_ASK_KEY + reviewer) || 'null') as ReviewAsk | null
+    return kept ?? askInBrief(reviewerBriefText(getDb(), reviewer))
+  } catch {
+    return null
+  }
+}
+/**
+ * The one more review of a card whose review named no finding, started without anybody asking (2026-12-28, "i have to
+ * say this all the time can we not"). The rules are startReview's: one at a time, a few a day, once per card.
+ * False: it did not start, so the Conductor is asked to.
+ */
+export async function reviewAgain(ws: string, c: FollowCard): Promise<boolean> {
+  const db = getDb()
+  const ref = failedReviewRef(listSessions(db, ws, { includeClosed: true }), c.review)
+  const ask = reviewAskOf(c.reviewer)
+  const report = ref && failedReport(ref)
+  if (!ask || !report || !listsNothing(report.text)) return false
+  const missing = unverifiedIn(report.text)
+  const words = tailChatEvents(c.chatId, 60).flatMap((e) => {
+    try {
+      return e.kind === 'assistant' && e.ts > (report.ts ?? 0) ? [(JSON.parse(e.data) as { text?: string }).text?.trim() ?? ''] : []
+    } catch {
+      return []
+    }
+  })
+  const out = await startReview({
+    workspaceId: ws,
+    author: c.chatId,
+    ...ask,
+    claims: words.filter(Boolean).slice(-2).join('\n\n').slice(-3000),
+    how:
+      `This is the one re-review of #${c.review}, which failed this work without naming a finding. ${missing ? `It could not check: ${missing}\nTry exactly that first.` : 'Find out first what it was missing.'} ` +
+      'Give your own verdict on the work as it is now. A pass needs every criterion checked by you: what you cannot check goes on the NOT VERIFIED line, and then it is no pass. ' +
+      `Its report:\n${report.text.trim().slice(0, 4000)}`,
+    rereviewOf: c.review
+  })
+  if (!out.ok) return listSessions(db, ws).find((x) => x.chatId === c.chatId)?.review?.state === 'reviewing'
+  const main = getConductor(db, ws)?.chatId
+  const text = `Started a new review of ${c.ticket != null ? `#${c.ticket}` : c.title}: the last one named no problem${missing ? ' but could not check everything' : ''}.`
+  if (main) {
+    broadcastToWindows('chat:notice', { chatId: main, text })
+    void import('./companion/log').then(({ record }) => record(main, { kind: 'notice', text })).catch(() => undefined)
+  }
+  return true
+}
+
+/** What the author has that the review of `bound` did not see; undefined when nothing. On main already counts as seen. */
+async function newerThan(ws: string, holder: string, r: ReviewInfo): Promise<string | undefined> {
+  const path = getWorkspace(ws)?.path
+  if (!path || !r.bound) return undefined
+  const ref: ReviewOfRow = { chatId: r.reviewerChatId ?? '', reviewOf: holder }
+  const head = await authorHead(ref)
+  if (head === 'gone') return undefined
+  if (!head) return 'its folder could not be read'
+  const git = gitIn(path)
+  const main = await knownMainOf(path)
+  if (!(await sure(contains(git, main, head))) && !(await sure(onlyMainNew(git, main, r.bound, head))))
+    return unseenCommits(git, main, [r.bound], head).catch(() => 'git could not compare its branch with what was reviewed')
+  return (await authorUnsaved(ref, { checks: [] })) ?? undefined
+}
+/** Looks now and then whether such a pass still covers what its author has, and keeps the answer on the card. */
+const boundLooked = new Map<string, number>()
+function lookIfNewer(ws: string, holder: string, r: ReviewInfo): void {
+  if (!r.bound || Math.abs(Date.now() - (boundLooked.get(holder) ?? 0)) < 60_000) return
+  boundLooked.set(holder, Date.now())
+  void (async () => {
+    const newer = await newerThan(ws, holder, r)
+    const now = getReview(getDb(), holder)
+    if (!now || now.reviewerChatId !== r.reviewerChatId || now.state !== 'verified' || now.newer === newer) return
+    setReview(getDb(), holder, { ...now, newer })
+    changed(ws)
+  })().catch(() => undefined)
+}
+/** What a failed review leaves open when it names no finding; read once per verdict. */
+const leftOpen = new Map<string, { of: string; words: Pick<ReviewInfo, 'nothingListed' | 'unverified'> }>()
+function leftOpenBy(r: ReviewInfo): Pick<ReviewInfo, 'nothingListed' | 'unverified'> {
+  if (r.state !== 'needs-fixes' || !r.reviewerChatId || (r.summary?.length ?? 0) >= SUMMARY_WHOLE) return {}
+  const text = keptReport(r.reviewerChatId)?.text ?? r.summary ?? ''
+  const hit = leftOpen.get(r.reviewerChatId)
+  if (hit?.of === text) return hit.words
+  const words = text && listsNothing(text) ? { nothingListed: true, unverified: unverifiedIn(text) } : {}
+  leftOpen.set(r.reviewerChatId, { of: text, words })
+  return words
+}
+
 /** An author that just ended its turn may be sent on; its findings are looked at once it rests. */
 const RESTING_MS = 2 * 60_000
 const LOOK_EVERY_MS = 5 * 60_000
@@ -5005,7 +5120,8 @@ export async function followCards(ws: string, now = Date.now()): Promise<FollowC
     const answer = ofMain || orphan ? 0 : answeredAt(r.chatId, Math.max(failed ?? rv.at, last?.at ?? 0), sent, rv.reviewerTicket)
     const got = await reviewRecord(ref)
     const record = 'record' in got ? got.record : null
-    const from = last?.revision ?? record?.reviewed ?? null
+    const nothingListed = 'why' in got && !!got.nothingListed
+    const from = last?.revision ?? record?.reviewed ?? (nothingListed && !ofMain ? await reviewedCommit(ref) : null)
     const head = await authorHead(ref)
     if (!head) continue
     const m = await main()
@@ -5030,13 +5146,12 @@ export async function followCards(ws: string, now = Date.now()): Promise<FollowC
       else if (unsent && !answer) found({ ...card, kind: 'unsent', landed: false, head: '' })
       continue
     }
-    // One without findings gets its extra review first; with that used up, one check of the whole work can settle it.
-    const again = !record?.reviewed || (!!record.whole && rv.rounds <= MAX_REVIEWS)
+    const again = !record?.reviewed
     // Its extra review is used up: it stays red. Or it waits for its turn.
     if (again && (rv.rounds > MAX_REVIEWS || !extraMayStart)) continue
     found({
       ...card,
-      ...(ofMain ? { ofMain } : {}),
+      ...(ofMain ? { ofMain } : nothingListed ? { nothingListed } : {}),
       kind: again ? 'rereview' : 'check',
       landed,
       head: ofMain ? ((await git(['rev-parse', m])) ?? 'main') : head,
@@ -5130,8 +5245,6 @@ async function checkReview(
     ownCommits,
     author: await authorHead(r),
     items: i.findings,
-    // "3|a.ts,b.ts", as the review was started.
-    workFiles: r.author?.review?.reviewerChatId === r.chatId ? r.author.review.signature?.split('|')[1]?.split(',').filter(Boolean) : undefined,
     now: Date.now()
   })
   if (!out.ok) return said(`Nothing recorded for ${name}:\n- ${out.why.join('\n- ')}`, true)
@@ -5459,7 +5572,11 @@ function sessionsOfNow(info: ConductorInfo, includeClosed: boolean): ConductorSe
       const mine = reviewCheckOf(r.review.reviewerChatId)
       if (mine) lookIfLanded(info.workspaceId, { chatId: r.review.reviewerChatId, reviewOf: r.chatId }, mine)
     }
-    const phase = phaseOf(r)
+    if (r.closedAt == null && r.review?.bound && r.review.state === 'verified') lookIfNewer(info.workspaceId, r.chatId, r.review)
+    const leftOpen = r.review ? leftOpenBy(r.review) : {}
+    // No finding, so no fixes anybody could be checking: such a card says what is unchecked instead.
+    const at = phaseOf(r)
+    const phase = leftOpen.nothingListed && at === 'checking' ? undefined : at
     if (newer) state.stateWhy = replacedWhy(newer)
     else if (check) {
       lookIfLanded(info.workspaceId, r, check)
@@ -5524,9 +5641,11 @@ function sessionsOfNow(info: ConductorInfo, includeClosed: boolean): ConductorSe
       review:
         r.review?.state === 'needs-fixes' && authorCleared(r.review.reviewerChatId)
           ? clearedReview(r.review, checkTotals(reviewCheckOf(r.review.reviewerChatId!)!).openMinor)
-          : r.review && phase
-            ? { ...r.review, phase }
-            : (r.review ?? undefined),
+          : r.review?.newer && r.review.state === 'verified'
+            ? { ...r.review, state: 'inconclusive' } // phones from before `newer` say "review unclear", not "verified"
+            : r.review
+              ? { ...r.review, ...(phase ? { phase } : {}), ...leftOpen }
+              : undefined,
       reviewCheck: check ? checkLine(check) : undefined,
       sentBackTo: state.state === 'done' ? sentBackTo(r, state.stateWhy) : undefined,
       // A closed card says when the cleanup removes it, or why it was kept.

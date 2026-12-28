@@ -4,7 +4,7 @@
  * quoted line has to stand differently in the reviewed revision than after the fix. Whoever wrote the
  * reviewed work, or the fix, cannot clear it. A question git cannot answer is a refusal, never a yes.
  */
-import { WHOLE_REASON, checkTotals, latestChecks, squeeze, type CheckResult, type Finding, type FindingCheck, type ReviewCheck } from '../shared/review-check'
+import { checkTotals, latestChecks, squeeze, type CheckResult, type Finding, type FindingCheck, type ReviewCheck } from '../shared/review-check'
 
 export type Git = (args: string[]) => Promise<string | null>
 
@@ -32,8 +32,6 @@ export interface CheckRequest {
   author: string | null
   items: CheckInput[]
   now: number
-  /** The files the review was about, when they were written down. */
-  workFiles?: string[]
 }
 
 const HASH = /^[0-9a-f]{7,40}$/i
@@ -58,7 +56,7 @@ export const contains = async (git: Git, rev: string, commit: string): Promise<b
   (await ask(git, ['rev-list', '--max-count=1', commit, `^${rev}`])) === ''
 
 /** `rev` has everything `commit` brings: in its history, or squashed or rebased (merging it would change nothing). */
-async function includes(git: Git, rev: string, commit: string): Promise<boolean> {
+export async function includes(git: Git, rev: string, commit: string): Promise<boolean> {
   if (await contains(git, rev, commit)) return true
   const merged = await git(['merge-tree', '--write-tree', rev, commit]) // null: a conflict, so not the same
   return !!merged && merged.split('\n')[0] === (await ask(git, ['rev-parse', `${rev}^{tree}`]))
@@ -127,7 +125,7 @@ export async function onlyMainNew(git: Git, main: string, seen: string, head: st
 }
 
 /** The commits on a branch that nobody looked at, newest first: what main brought in is not named. */
-async function unseenCommits(git: Git, main: string, seen: string[], head: string): Promise<string> {
+export async function unseenCommits(git: Git, main: string, seen: string[], head: string): Promise<string> {
   const line = (await ask(git, ['rev-list', '--first-parent', '--max-count=30', head, `^${main}`])).split('\n').filter(Boolean)
   const named: string[] = []
   for (const c of line) {
@@ -323,30 +321,6 @@ export async function addChecks(r: CheckRequest): Promise<{ ok: true; record: Re
   }
 }
 
-/**
- * A review without findings is answered for the whole work (2026-12-28, "every red label needs a way to be settled"):
- * why this check cannot do that, or null. The revision has to hold all that was reviewed, the quote has to be from
- * it, and whoever changed any of its files is no judge of it.
- */
-async function notWhole(r: CheckRequest, reviewed: string, revision: string): Promise<string | null> {
-  const { git } = r
-  if (!(await includes(git, revision, reviewed))) return `${revision.slice(0, 8)} does not hold all of the reviewed work (${reviewed.slice(0, 8)}); look at a commit that does`
-  // As written down when the review began; else what the branch changed since it left main (nothing once that landed).
-  const files = new Set(
-    r.workFiles?.length ? r.workFiles : (await ask(git, ['diff', '--name-only', await ask(git, ['merge-base', r.main, reviewed]), reviewed])).split('\n').filter(Boolean)
-  )
-  if (!files.size) return 'which files the review was about is not known, so nobody can be told apart from who made them; it takes a new review (conductor_review with rereview_of)'
-  for (const i of r.items) {
-    const file = i.file?.trim().replace(/^\.\//, '') ?? ''
-    if (i.result !== 'open' && file && !files.has(file)) return `${file} is not part of the reviewed work; quote code of the work itself`
-  }
-  for (const f of files) {
-    const own = await ownChanges(git, r.ownCommits, f)
-    if (own.length) return `${r.by} changed ${f} itself (${own[0].commit.slice(0, 8)}), which is part of this work; somebody else has to check it`
-  }
-  return null
-}
-
 async function judge(r: CheckRequest): Promise<{ ok: true; record: ReviewCheck } | { ok: false; why: string[] }> {
   const { git, record } = r
   const revision = await commitOf(git, r.revision)
@@ -354,10 +328,6 @@ async function judge(r: CheckRequest): Promise<{ ok: true; record: ReviewCheck }
   const reviewed = record.reviewed ? await commitOf(git, record.reviewed) : null
   const why: string[] = []
   const add: FindingCheck[] = []
-  if (record.whole && reviewed && !r.isAuthor && r.items.some((i) => i.result !== 'open')) {
-    const no = await notWhole(r, reviewed, revision)
-    if (no) return { ok: false, why: [no] }
-  }
   for (const i of r.items) {
     const no = (w: string): void => void why.push(`finding ${i.n}: ${w}`)
     const finding: Finding | undefined = record.findings.find((f) => f.n === i.n)
@@ -378,10 +348,6 @@ async function judge(r: CheckRequest): Promise<{ ok: true; record: ReviewCheck }
       no('the version that was reviewed is not known or no longer in git, so nothing can be compared with it; it takes a new review (conductor_review with rereview_of)')
       continue
     }
-    if (record.whole && (i.result !== 'not_a_problem' || base.evidence.length < WHOLE_REASON)) {
-      no(`the review listed no findings, so there is no single fix to name: record not_a_problem, with at least ${WHOLE_REASON} characters on what you ran for the whole work and what it showed`)
-      continue
-    }
     const file = i.file?.trim().replace(/^\.\//, '') ?? ''
     const quote = i.quote?.trim() ?? ''
     if (!file || squeeze(quote).length < MIN_QUOTE) {
@@ -389,7 +355,7 @@ async function judge(r: CheckRequest): Promise<{ ok: true; record: ReviewCheck }
       continue
     }
     const named = filesNamed(finding.text)
-    const elsewhere = !record.whole && named.length > 0 && !named.includes(file.split('/').pop()!.toLowerCase())
+    const elsewhere = named.length > 0 && !named.includes(file.split('/').pop()!.toLowerCase())
     const then = await has(git, reviewed, file, quote)
     const now = await has(git, revision, file, quote)
     const own = await ownChanges(git, r.ownCommits, file)
