@@ -240,7 +240,7 @@ test.beforeAll(async () => {
   chatId = made.chatId
   await window.click('.sidebar-item:has-text("e2e-project")')
   // On screen and sized, as it is when a person has the browser open.
-  await window.click('.workspace-toolbar:visible .toolbar-btn:has-text("Browser")')
+  await window.click('.toolbar-btn[data-tab="browser"]:visible')
   await expect(window.locator('.browser-address:visible')).toBeVisible({ timeout: 10_000 })
   expect(await tool('browser_navigate', { url: siteUrl })).toContain('Now at')
   await expect.poll(() => js('window.innerWidth > 200')).toBe(true)

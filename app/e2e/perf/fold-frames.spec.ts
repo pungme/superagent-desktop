@@ -83,7 +83,7 @@ test('sidebar fold frames: Files open and close beside the Conductor', async () 
         cl.add = (...t: string[]) => add(...t.filter((x) => x !== 'sidebar-snap'))
       })
     const files = page
-      .locator('.workspace-toolbar:visible .toolbar-btn:has(.toolbar-label:text-is("Files"))')
+      .locator('.desk-tabs:visible .toolbar-btn:has(.toolbar-label:text-is("Files"))')
       .first()
     const cdp = await page.context().newCDPSession(page)
     const tag = process.env.FOLD_SLIDE ? 'slide' : 'snap'
