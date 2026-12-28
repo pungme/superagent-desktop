@@ -819,6 +819,10 @@ export const ChatDesk = memo(function ChatDesk({
       window.removeEventListener('cove:workspace-idle', onIdle)
     }
   }, [ws.kind, ws.path, ws.id, visible])
+  // Whether it ships is looked up before the Todo panel is opened, so its Builds tab is there at once.
+  useEffect(() => {
+    if (ws.kind !== 'browser' && visible) void window.cove.buildsGet(ws.id)
+  }, [ws.kind, ws.id, visible])
   // For a browser project, the header shows the site you're on, not the generic
   // name + scratch path. Track the live page title/URL.
   const [site, setSite] = useState<{ title: string; url: string }>({
@@ -875,9 +879,9 @@ export const ChatDesk = memo(function ChatDesk({
     // Opening only: asked to show the board twice, it stays shown.
     const onPane = (e: Event): void => {
       const pane = (e as CustomEvent<{ pane: string }>).detail?.pane
-      if (pane === 'board' || pane === 'contacts') pickTab('board', { onlyOpen: true })
-      if (pane === 'board' || pane === 'contacts') {
-        const tab = pane === 'contacts' ? 'contacts' : 'todo'
+      if (pane === 'board' || pane === 'contacts' || pane === 'builds') {
+        pickTab('board', { onlyOpen: true })
+        const tab = pane === 'board' ? 'todo' : pane
         localStorage.setItem(`deskTab:${ws.id}`, tab)
         window.dispatchEvent(
           new CustomEvent('cove:desk-tab', { detail: { workspaceId: ws.id, tab } })

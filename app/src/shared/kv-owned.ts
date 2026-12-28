@@ -8,6 +8,8 @@
  * on. Main is the only writer of these; the mirror never reads or writes them.
  */
 const OWNED = [
+  // Each project's Builds page as last read (main/builds.ts).
+  'builds.',
   // The prompt library, one row per prompt (main/prompt-library.ts).
   'promptLibrary.',
   // The PR auto-fix chats whose push guard is armed (main/pr-autofix.ts), kept across restarts.
