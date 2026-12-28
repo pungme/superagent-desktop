@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   chatBasis,
+  columnsRoom,
+  DIVIDER_W,
   frontTab,
   othersOpen,
   paneBasis,
@@ -11,6 +13,13 @@ import {
   TAB_STRIP_W,
   type DeskTabsOpen
 } from './desk-tabs'
+import {
+  CHAT_MIN,
+  clampCompact,
+  COMPACT_MAX,
+  roomNeed,
+  VIEW_MIN
+} from '../../../shared/conductor-split'
 
 const none: DeskTabsOpen = { files: false, board: false, term: false, browser: false }
 const open = (...t: (keyof DeskTabsOpen)[]): DeskTabsOpen =>
@@ -80,8 +89,19 @@ describe('the strip takes its width from the pane, not from the chat', () => {
       }
   })
 
+  // 2026-12-28: a column dragged to 464px lay 47px over the chat in a 1440px window.
+  it('an agents column dragged wide never lies over the chat', () => {
+    for (const tree of [0, 220, 264])
+      for (let row = tree + TAB_STRIP_W + roomNeed('compact', DIVIDER_W); row <= 2400; row += 7) {
+        const column = clampCompact(COMPACT_MAX, columnsRoom(row, tree, TAB_STRIP_W))
+        const rest = tree + TAB_STRIP_W + VIEW_MIN + DIVIDER_W + CHAT_MIN
+        expect(rest + column).toBeLessThanOrEqual(row)
+      }
+  })
+
   it('the stylesheet draws the strip at that width', () => {
     const css = readFileSync(join(__dirname, '../assets/main.css'), 'utf8')
+    expect(css).toMatch(new RegExp(`\\.split-divider \\{\\s*width: ${DIVIDER_W}px`))
     expect(css).toMatch(new RegExp(`\\.desk-tabs \\{[^}]*flex: 0 0 ${TAB_STRIP_W}px`))
   })
 })

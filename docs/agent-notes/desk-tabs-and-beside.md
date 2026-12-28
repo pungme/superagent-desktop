@@ -19,7 +19,9 @@ then "or no its more like its add more to the split view?".
   open on the left), so the header starts with the project's name. It is there with no pane open too: an icon never
   moves. One entry in `TAB_LOOK` (ChatDesk) per tab. Its width comes out of the PANE: `chatBasis` / `paneBasis` /
   `shareAt` (`lib/desk-tabs.ts`, `TAB_STRIP_W`) keep the chat as wide as without it, and the Conductor's `roomFit`
-  gets the row less the strip. No strip in a split's window (tabs in its own small header), a docked agent, an app,
+  gets the row less the strip. The agents column's room leaves the strip out too
+  (`columnsRoom`): dragged wide it lay over the chat. The browser's bar packs closer under 560px (`.snug`) and keeps
+  the browser switch down to 360px. No strip in a split's window (tabs in its own small header), a docked agent, an app,
   or Chats (its one Browser button leads the header). Find a tab in a test by `[data-tab="…"]`, not in the toolbar.
 - **The look** (2026-12-25, "it should be clear to the user which one is currently selected"; main.css
   `.toolbar-btn[data-tab]`): only the open pane's button has a box (18% of the accent, bolder glyph); the others are

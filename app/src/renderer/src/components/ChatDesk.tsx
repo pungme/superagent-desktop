@@ -45,6 +45,7 @@ import { useProjectIcon } from '../hooks/useProjectIcon'
 import './dock-big.css'
 import {
   chatBasis,
+  DIVIDER_W,
   paneBasis,
   paneMin,
   settleTabs,
@@ -1119,7 +1120,11 @@ export const ChatDesk = memo(function ChatDesk({
         const next = roomFit(
           room,
           sidebar,
-          roomNeed(layout, pad + filesW, chrome ?? openChrome ?? undefined),
+          roomNeed(
+            layout,
+            pad + filesW + (layout === 'compact' ? DIVIDER_W : 0),
+            chrome ?? openChrome ?? undefined
+          ),
           auto
         )
         setFit((f) =>

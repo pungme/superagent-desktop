@@ -63,7 +63,13 @@ export function paneBasis(share: number, strip: number): string {
   return strip ? `calc(${(1 - share) * 100}% - ${share * strip}px)` : `${(1 - share) * 100}%`
 }
 
-const DIVIDER_W = 6
+/** The bar between the pane and the chat (`.split-divider` in main.css). */
+export const DIVIDER_W = 6
+
+/** What a row `row` px wide has for the pane, the Conductor's chat and its agents column. */
+export function columnsRoom(row: number, tree: number, strip: number): number {
+  return row - tree - strip - DIVIDER_W
+}
 
 /**
  * The pane's minimum beside the Conductor's chat: VIEW_MIN. In a window so small that the agents

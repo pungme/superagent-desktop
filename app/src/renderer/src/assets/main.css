@@ -5539,6 +5539,20 @@ html:not(.platform-win):not(.platform-linux)
   font-size: 12px;
   color: var(--text-tertiary);
 }
+/* With Builds there are three tabs: in a narrow pane the count shows whole on one line or not at all
+   (it wrapped to four lines). Too long for the row, it drops to a second line the height cuts off. */
+.board-tabs:has(.board-tab:nth-child(3)) + .board-sub {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  height: 1.4em;
+  line-height: 1.4;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.board-tabs:has(.board-tab:nth-child(3)) + .board-sub::before {
+  content: '\200b';
+}
 .board-head-spacer {
   flex: 1;
 }
@@ -8893,9 +8907,34 @@ html:not(.platform-win):not(.platform-linux)
   flex-shrink: 0;
 }
 
-/* A narrow pane: the label, then the screen-size and zoom controls give way, so the
-   address, ↗ and ✕ stay inside the pane. */
-.browser-toolbar.tight .pane-source {
+/* A narrow pane: the browser switch drops its chevron, then it, the screen-size and the zoom
+   controls give way, so the address, ↗ and ✕ stay inside the pane. The switch stays down to 360px:
+   beside the tabs' strip an ordinary window's pane is under 460. */
+.browser-toolbar.tight .pane-source-icon + svg {
+  display: none;
+}
+/* The same controls closer together (like the big page's bar, dock-big.css): the room is the address's. */
+.browser-toolbar.snug:not(.tighter) {
+  gap: 2px;
+}
+.browser-toolbar.snug:not(.tighter) .browser-nav-btn {
+  width: 24px;
+}
+.browser-toolbar.snug:not(.tighter) .browser-vp-btn {
+  width: 20px;
+}
+.browser-toolbar.snug:not(.tighter) .browser-zoom {
+  gap: 0;
+}
+.browser-toolbar.snug:not(.tighter) .browser-zoom .browser-nav-btn {
+  width: 20px;
+}
+.browser-toolbar.snug:not(.tighter) .browser-zoom-level {
+  min-width: 0;
+  padding: 0 2px;
+  font-size: 10.5px;
+}
+.browser-toolbar.tighter .pane-source {
   display: none;
 }
 .browser-toolbar.tighter .browser-viewport,
