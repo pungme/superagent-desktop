@@ -184,6 +184,13 @@ describe('a failed review is followed up', { timeout: 90_000 }, () => {
     expect(await cards()).toMatchObject([{ kind: 'check', landed: true, checks: 1 }])
   })
 
+  it('what was found while the Conductor got busy is found again at the next look, not five minutes later', async () => {
+    h.kv.set(`conductor.reviewedRev:${review}`, reviewed)
+    fix()
+    const [c] = await cards()
+    expect(await tools.followCards('w1', Date.now() + clock + 30_000)).toEqual([c])
+  })
+
   it('findings the author never got are named once, not when they were sent', async () => {
     h.kv.set(`conductor.reviewedRev:${review}`, reviewed)
     expect(await cards()).toMatchObject([{ kind: 'unsent', review: reviewNo }])

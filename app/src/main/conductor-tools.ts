@@ -4853,7 +4853,8 @@ function phaseOf(r: SessionRow): ReviewPhase | undefined {
 /** An author that just ended its turn may be sent on; its findings are looked at once it rests. */
 const RESTING_MS = 2 * 60_000
 const LOOK_EVERY_MS = 5 * 60_000
-const followLooked = new Map<string, { at: number; words: number }>()
+/** `card`: what that look found; it may still wait for the Conductor to be free. */
+const followLooked = new Map<string, { at: number; words: number; card?: FollowCard }>()
 
 /** Cards that still say "needs fixes" and whose author has answered (or never got the findings). */
 export async function followCards(ws: string, now = Date.now()): Promise<FollowCard[]> {
@@ -4866,6 +4867,10 @@ export async function followCards(ws: string, now = Date.now()): Promise<FollowC
   let mainRef: string | null = null
   const main = async (): Promise<string> => (mainRef ??= await knownMainOf(path))
   const out: FollowCard[] = []
+  const found = (c: FollowCard): void => {
+    out.push(c)
+    followLooked.set(c.chatId, { ...followLooked.get(c.chatId)!, card: c })
+  }
   // Kept while the chats are there: a reviewer may be deleted before anybody looked at what it found.
   for (const r of rows) if (r.reviewOf && reviewOutcome(r.saved?.why) === 'fail') keepReport(r.chatId)
   const extraMayStart = !extraReviewBlocked(ws, rows)
@@ -4888,7 +4893,10 @@ export async function followCards(ws: string, now = Date.now()): Promise<FollowC
     if (known?.landed && words <= known.at) continue
     if (now - words < RESTING_MS) continue
     const seen = followLooked.get(r.chatId)
-    if (seen && seen.words === words && Math.abs(now - seen.at) < LOOK_EVERY_MS) continue
+    if (seen && seen.words === words && Math.abs(now - seen.at) < LOOK_EVERY_MS) {
+      if (seen.card?.reviewer === rv.reviewerChatId && seen.card.checks === checks && (seen.card.kind !== 'rereview' || extraMayStart)) out.push(seen.card)
+      continue
+    }
     followLooked.set(r.chatId, { at: now, words })
     const card = { chatId: r.chatId, title: r.title, ticket: r.ticket, reviewer: rv.reviewerChatId, review: rv.reviewerTicket, checks }
     const ref: FailedReview = failedReviewRef(rows, rv.reviewerTicket) ?? {
@@ -4899,7 +4907,7 @@ export async function followCards(ws: string, now = Date.now()): Promise<FollowC
     const sent = failed != null && !ofMain && !orphan ? findingsSent(r.chatId, rv.reviewerTicket, failed) : null
     const unsent = !ofMain && !orphan && !checks && failed != null && now - failed > BATCH_WAIT_MS && sent == null
     if (!ofMain && !orphan && words <= (failed ?? rv.at)) {
-      if (unsent) out.push({ ...card, kind: 'unsent', landed: false, head: '' })
+      if (unsent) found({ ...card, kind: 'unsent', landed: false, head: '' })
       continue
     }
     const last = check?.checks.at(-1)
@@ -4913,7 +4921,7 @@ export async function followCards(ws: string, now = Date.now()): Promise<FollowC
     const m = await main()
     if (orphan) {
       const landed = !!from && (await sure(contains(git, m, from)))
-      if (!check || (await touchedOnMain(git, record, from!, m))) out.push({ ...card, kind: 'orphan', landed, head })
+      if (!check || (await touchedOnMain(git, record, from!, m))) found({ ...card, kind: 'orphan', landed, head })
       continue
     }
     const landed = ofMain || head === 'gone' || (await sure(contains(git, m, head)))
@@ -4926,14 +4934,14 @@ export async function followCards(ws: string, now = Date.now()): Promise<FollowC
           ? head === 'gone' || !(await sure(contains(git, from, head)))
           : !(await sure(onlyMainNew(git, m, from, head)))
     if (!commits && answer <= (known?.answer ?? 0)) {
-      if (last?.by === SUPERAGENT) out.push({ ...card, kind: 'undone', landed: false, head: '' })
-      else if (unsent && !answer) out.push({ ...card, kind: 'unsent', landed: false, head: '' })
+      if (last?.by === SUPERAGENT) found({ ...card, kind: 'undone', landed: false, head: '' })
+      else if (unsent && !answer) found({ ...card, kind: 'unsent', landed: false, head: '' })
       continue
     }
     const again = !record?.reviewed
     // Its extra review is used up: it stays red. Or it waits for its turn.
     if (again && (rv.rounds > MAX_REVIEWS || !extraMayStart)) continue
-    out.push({
+    found({
       ...card,
       kind: again ? 'rereview' : 'check',
       landed,
