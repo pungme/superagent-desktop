@@ -17,6 +17,8 @@ import { isMoreLine, MORE_LINE_WORDS, todayCards } from './today-cards'
 import { boardForPhone, bodyFromPhone, CUT_WORDS, sentWhole, tooLongWords } from './board-cards'
 import { CARD_BODY_MAX } from '../../shared/card-limits'
 import { duplicateChat } from '../chat-duplicate'
+import { receivedChatScope } from '../user-app-guard'
+import { isAppleModel } from '../../shared/apple-chat'
 import { discoverSkills } from '../skills'
 import { libraryRpc } from './library-rpc'
 import { addSavedPrompt, listSaved, removeSavedPrompt } from '../saved-prompts'
@@ -634,6 +636,13 @@ export async function handleRpc(
         const p = chatSetAgent.safeParse(params)
         if (!p.success) return fail('bad-params', p.error.message)
         if (!getChat(p.data.chatId)) return fail('not-found', 'no such chat')
+        // Somebody else's app stays with Claude: nothing is stopped for a switch that cannot be.
+        if (receivedChatScope(p.data.chatId)) {
+          if (p.data.provider !== 'claude')
+            return fail('unavailable', 'Somebody else made this app, so its agent is always Claude.')
+          setChatProvider(p.data.chatId, 'claude')
+          return { ok: true }
+        }
         const running = findSessionByChat(p.data.chatId)
         if (running) stopAgent(running.id, 'phone: switched agent')
         // An agent that ran this chat before resumes its own thread and is told
@@ -2233,10 +2242,19 @@ async function sendToChatOnce(
   // so the next message differed again and the session was stopped and restarted each
   // time, killing whatever the agent had running in the background (its monitors:
   // "didn't finish before the previous session ended", 2026-11-27).
+  //
+  // An app somebody else made runs shut in, whatever is asked (startAgent): only what it would really
+  // start on counts. The phone sends its own mode with every message, and each one stopped the turn
+  // before it, unfinished (2026-12-28).
+  const shutIn = !!receivedChatScope(chat.id)
+  // It is Claude's from the first message on: named only once it ran, the next one saw another model.
+  if (shutIn && getChatProvider(chat.id) !== 'claude') setChatProvider(chat.id, 'claude')
   const sessionProvider = getChatProvider(chat.id)
+  const phoneModel = shutIn && (!p.model || isAppleModel(p.model)) ? undefined : p.model
   const askedModel =
-    p.model !== undefined && modelBelongsTo(p.model, sessionProvider) ? p.model : undefined
-  const askedMode = modeBelongsTo(p.permissionMode, sessionProvider) ? p.permissionMode : undefined
+    phoneModel !== undefined && modelBelongsTo(phoneModel, sessionProvider) ? phoneModel : undefined
+  const askedMode =
+    !shutIn && modeBelongsTo(p.permissionMode, sessionProvider) ? p.permissionMode : undefined
   if (session && !session.owned && (askedModel !== undefined || askedMode !== undefined)) {
     const cur = getSessionOpts(session.id)
     const wantModel = askedModel ?? cur?.model ?? ''
@@ -2276,7 +2294,7 @@ async function sendToChatOnce(
       // pinned to a model runs on it no matter which device pressed send.
       model: startModel(
         provider,
-        p.model,
+        phoneModel,
         getChatModel(chat.id) ?? undefined,
         kvGet('cove.model') || undefined
       )
