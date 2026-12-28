@@ -117,7 +117,7 @@ test('a permission card shows though the app’s chat is folded away', async () 
   try {
     const { id, chatId } = await made(r, app, page)
     const card = page.locator('.easy-guard')
-    await page.getByRole('button', { name: 'Change', exact: true }).click()
+    await page.getByRole('button', { name: 'Hide the chat' }).click()
     await expect.poll(() => chatWidth(page)).toBe(0)
     await ask(app, chatId)
     await expect.poll(() => clear(app, page, id), { message: 'chat folded' }).toBe('clear')
@@ -168,7 +168,7 @@ test('the app’s small window is never over a permission card', async () => {
     await page.evaluate((k) => {
       localStorage.setItem(k, JSON.stringify({ corner: 3, w: 560, h: 700, small: false }))
     }, `mini:${chatId}:surface`)
-    await tile.getByRole('button', { name: 'Change', exact: true }).click()
+    await tile.getByRole('button', { name: 'Hide the chat' }).click()
     await tile.getByRole('button', { name: 'Change', exact: true }).click()
     await expect(mini).toHaveCount(1)
     await page.waitForTimeout(500)

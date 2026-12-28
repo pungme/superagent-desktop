@@ -88,17 +88,17 @@ test('from the sidebar: ask, watch it built, fold the chat, undo, rename, find, 
     await page.keyboard.press('Escape')
     await fits()
 
-    // Change folds the chat away and brings back the same mounted conversation.
+    // Hide folds the chat away; Change brings back the same mounted conversation, ready to type in.
     await composer.fill('draft stays')
     const wide = (await pane.boundingBox())!.width
-    const change = page.getByRole('button', { name: 'Change', exact: true })
-    await change.click()
+    await bar.getByRole('button', { name: 'Hide the chat' }).click()
     await expect
       .poll(async () => (await pane.boundingBox())!.width)
       .toBeGreaterThan(wide + 200)
     await fits()
-    await change.click()
+    await page.getByRole('button', { name: 'Change', exact: true }).click()
     await expect(composer).toHaveValue('draft stays')
+    await expect(composer).toBeFocused()
 
     // One change, then Undo.
     await composer.fill('page:two')

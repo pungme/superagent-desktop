@@ -68,7 +68,7 @@ import {
   getChatModel,
   addQueuedSend,
   cancelQueuedSend,
-  takeQueuedSends,
+  listQueuedSends,
   agentSaidInChat
 } from '../store'
 import { modeBelongsTo, modelBelongsTo, startModel, toProvider } from '../../shared/agent-provider'
@@ -118,6 +118,7 @@ import { refreshKeptCopy } from '../warm-copy'
 import { nativeImage, BrowserWindow } from 'electron'
 import { statSync } from 'fs'
 import { extname, resolve, sep, join } from 'path'
+import * as phoneQueue from '../phone-queue'
 import {
   agentPidsOf,
   markContextLost,
@@ -128,6 +129,8 @@ import {
   takeBackSends,
   agentBus,
   findSessionByChat,
+  isFolding,
+  listSessions,
   getSessionOpts,
   setResendWithoutWindow,
   AgentStartOptions
@@ -554,6 +557,7 @@ export async function handleRpc(
         if (!p.success) return fail('bad-params', p.error.message)
         const s = findSessionByChat(p.data.chatId)
         if (!s) {
+          phoneQueue.keep(p.data.chatId)
           // Between two runs: what waited for the next one is taken back, "Until done" included.
           const on = stoppedIdle(p.data.chatId)
           if (takeBackSends(p.data.chatId) || on) return { ok: true }
@@ -576,11 +580,14 @@ export async function handleRpc(
         if (!getChat(p.data.chatId)) return fail('not-found', 'no such chat')
         // Nothing running to wait for: send it now instead of queuing it
         // forever, the same rule the composer itself applies before holding.
-        if (!isGenerating(p.data.chatId)) {
+        // Between two agents the older ones are still here: it goes behind them.
+        const between = !isGenerating(p.data.chatId) && phoneQueue.onItsWay(p.data.chatId)
+        if (!between && !isGenerating(p.data.chatId)) {
           const sent = await sendToChat({ chatId: p.data.chatId, text: p.data.text })
           return sent.ok ? { ok: true, result: { id: null, sent: true } } : sent
         }
         const id = addQueuedSend(p.data.chatId, p.data.text)
+        if (between) phoneQueue.idle(p.data.chatId)
         return { ok: true, result: { id } }
       }
       case 'chat.cancelQueuedSend': {
@@ -2077,7 +2084,17 @@ function noteSent(chatId: string, localId: string): void {
   }
 }
 
-async function sendToChat(
+/** A message on its way in goes before what waits: it may stop the running agent and start another. */
+async function sendToChat(p: Parameters<typeof sendToChatNow>[0]): Promise<Awaited<RpcResult>> {
+  const release = phoneQueue.hold(p.chatId)
+  try {
+    return await sendToChatNow(p)
+  } finally {
+    release()
+  }
+}
+
+async function sendToChatNow(
   p: ChatSendParams & { source?: 'superagent'; via?: 'conductor' | 'agent'; silent?: boolean; mayGo?: () => boolean }
 ): Promise<Awaited<RpcResult>> {
   // Held while the chat is being deleted: it goes on if the chat stays, and finds it gone if not.
@@ -2321,7 +2338,7 @@ export async function deleteChatFully(chatId: string, why: string): Promise<bool
   const dying = getChat(chatId)
   if (!dying) return false
   const s = findSessionByChat(chatId)
-  if (s) stopAgent(s.id, why)
+  if (s) stopAgent(s.id, why, { final: true })
   if (dying.cwd && inWorktree(dying.cwd))
     await removeCopy(worktreeProject(dying.cwd), dying.cwd)
   deleteChat(chatId)
@@ -2378,6 +2395,7 @@ function stoppedIdle(chatId: string): boolean {
 export async function stopFromDot(chatId: string): Promise<boolean> {
   const s = findSessionByChat(chatId)
   if (!s) {
+    phoneQueue.keep(chatId)
     const on = stoppedIdle(chatId)
     return takeBackSends(chatId) || on
   }
@@ -2416,21 +2434,46 @@ export function stoppedRecently(chatId: string, withinMs = 60_000): boolean {
 // (see log.ts), so it fires whether or not any window or phone is connected —
 // that independence from both is the entire point of storing this on the Mac
 // instead of in the phone's own memory.
+//
+// When exactly, and when a row is deleted: phone-queue.ts. The deps are set here and not in
+// agent.ts, which this module and it import each other.
+phoneQueue.setPhoneQueueDeps({
+  rows: listQueuedSends,
+  remove: (chatId, id) => void cancelQueuedSend(chatId, id),
+  generating: isGenerating,
+  settling: (chatId) => (isBeingDeleted(chatId) ? deleteSettled(chatId) : null),
+  send: async (chatId, row) => {
+    // Shown before, and its agent was stopped before it had it: again, without a second bubble.
+    const again = inLog(chatId, row.id)
+    const r = await sendToChat({ chatId, text: row.text, ...(again ? { silent: true } : { localId: row.id }) })
+    return r.ok && ((r.result as { sessionId?: string } | undefined)?.sessionId ?? null)
+  },
+  live: (id) => listSessions().some((s) => s.id === id),
+  folding: isFolding
+})
+/** Chats with a turn running, as `busy` last said. */
+const turns = new Set<string>()
 logBus.on('busy', ({ chatId }: { chatId?: string; workspaceId?: string }) => {
-  if (!chatId || isGenerating(chatId)) return // a start, not a finish
-  if (interruptedChats.delete(chatId)) return // stopped, not finished — leave it queued for next time
-  void (async () => {
-    // Its agent may have been stopped for a delete: they stay queued until that is decided.
-    if (isBeingDeleted(chatId)) {
-      await deleteSettled(chatId)
-      if (isGenerating(chatId)) return // its next turn's end sends them
-    }
-    const rows = takeQueuedSends(chatId)
-    // One at a time — sending the next before the first lands would let two
-    // race into the branch-creation step `sendToChat` does for a chat's very
-    // first message.
-    for (const row of rows) await sendToChat({ chatId, text: row.text, localId: row.id })
-  })()
+  if (!chatId) return
+  if (isGenerating(chatId)) {
+    // A Stop pressed while nothing ran says nothing about the turn that starts now.
+    if (!turns.has(chatId)) interruptedChats.delete(chatId)
+    turns.add(chatId)
+    return phoneQueue.turnStarted(chatId)
+  }
+  // `busy` also reports background tasks, and an exit a second time (reaper.ts): only a turn that
+  // was running can end. The second one sent the queue right after a Stop.
+  if (!turns.delete(chatId)) return
+  if (interruptedChats.delete(chatId)) return phoneQueue.keep(chatId) // stopped, not finished: left for next time
+  phoneQueue.idle(chatId)
+})
+setImmediate(() => {
+  agentBus?.on('event', ({ id }: { id: string }) => phoneQueue.heard(id))
+  agentBus?.on('interrupted', ({ chatId }: { chatId?: string }) => chatId && phoneQueue.interrupted(chatId))
+  agentBus?.on('turn-cancelled', ({ id }: { id: string }) => phoneQueue.ended(id, 'cut'))
+  agentBus?.on('exit', ({ id, deliberate }: { id: string; deliberate?: boolean }) =>
+    phoneQueue.ended(id, deliberate ? 'cut' : 'died')
+  )
 })
 
 function permissionModeSetting(): AgentStartOptions['permissionMode'] {

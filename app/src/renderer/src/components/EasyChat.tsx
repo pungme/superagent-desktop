@@ -1,3 +1,4 @@
+import { useUserApps } from '../lib/user-apps'
 import {
   foldOfflineRuns,
   friendlyFailure,
@@ -3586,9 +3587,16 @@ export const EasyChat = memo(function EasyChat({
   // Which agent runs THIS chat — its own if it has ever run, else the default.
   // Per chat rather than global, because the session id a chat holds belongs to
   // one backend: switching globally would orphan every other open conversation.
-  const provider = useStore((s) => s.chatProvider(workspaceId, chatId))
+  const ownApp = useUserApps((s) => s.apps.find((a) => a.chatId === chatId))
+  const receivedApp = !!ownApp && 'origin' in ownApp && ownApp.origin === 'received'
+  const storedProvider = useStore((s) => s.chatProvider(workspaceId, chatId))
+  const provider = receivedApp ? 'claude' : storedProvider
   const effectiveModel = startModel(provider, undefined, chatModel ?? undefined, model) ?? ''
   const setChatProvider = useStore((s) => s.setChatProvider)
+  useEffect(() => {
+    if (receivedApp && storedProvider !== 'claude')
+      void setChatProvider(workspaceId, chatId, 'claude', false)
+  }, [receivedApp, storedProvider, workspaceId, chatId, setChatProvider])
   // Read again whenever the agent changes: a switch moves the pick with it (main
   // keeps each agent's own and restores it), whoever made it — the picker here,
   // the phone, or a limit that carried the chat on.
@@ -8233,6 +8241,7 @@ export const EasyChat = memo(function EasyChat({
    * chat continues rather than starting blank.
    */
   const pickProvider = (value: AgentProvider): void => {
+    if (receivedApp && value !== 'claude') return
     setControlMenu(null)
     if (value === provider) return
     resumeIdRef.current = null
@@ -8259,7 +8268,7 @@ export const EasyChat = memo(function EasyChat({
     // the effect on `provider` below reads what main decided. This chat's
     // choice, not the app's: clearing the global here was another way one
     // session reached into all the others.
-    void setChatProvider(workspaceId, chatId, value)
+    void setChatProvider(workspaceId, chatId, value, !ownApp)
   }
   /**
    * An account picked in the Agent menu, of this agent or another. Another agent's account
@@ -8469,7 +8478,9 @@ export const EasyChat = memo(function EasyChat({
     return { added, processed, legacy }
   }, [items, liveTokens])
   const sessionTokens = sessionUsage.added || sessionUsage.processed
-  const modeLabel = MODE_OPTIONS.find((m) => m.value === permissionMode)?.label ?? 'Full'
+  const modeLabel = receivedApp
+    ? 'Only this app'
+    : (MODE_OPTIONS.find((m) => m.value === permissionMode)?.label ?? 'Full')
   const conductorSettings = useConductorSettings(workspaceId, chatId, conductorMain)
   const browserSetting = useBrowserSetting(
     workspaceId,
@@ -8479,6 +8490,7 @@ export const EasyChat = memo(function EasyChat({
   // What the settings button names, and the folded logo's hover card (lib/chat-settings.ts).
   const notable = notableSettings({
     mode: permissionMode,
+    confined: receivedApp,
     untilDone,
     routing: conductorSettings.routing,
     selfAnswer: conductorSettings.selfAnswer,
@@ -8582,6 +8594,7 @@ export const EasyChat = memo(function EasyChat({
         agentDrag ? ` agent-drag${agentDrag.over ? ' agent-drag-over' : ''}` : ''
       }`}
       data-chat-view={chatId}
+      data-user-app={ownApp ? '' : undefined}
       data-conductor-main={conductorMain ? '' : undefined}
       data-selected={focused ? '' : undefined}
       data-floating={floating ? '' : undefined}
@@ -9939,7 +9952,7 @@ export const EasyChat = memo(function EasyChat({
           </button>
           {controlMenu === 'agent' && (
             <div className="easy-control-menu easy-control-menu-wide easy-agent-menu" role="menu">
-              {AGENT_PROVIDERS.map((p) => {
+              {AGENT_PROVIDERS.filter((p) => !receivedApp || p === 'claude').map((p) => {
                 const list = p === provider ? accounts.all : (accounts.byProvider[p] ?? [])
                 // An agent with a single account needs no row of its own for it.
                 const nested = list.length > 1
@@ -10107,7 +10120,7 @@ export const EasyChat = memo(function EasyChat({
                   </span>
                 </button>
               )}
-              {appleRows && appleRows.length > 0 && (
+              {!receivedApp && appleRows && appleRows.length > 0 && (
                 <>
                   <div className="easy-model-section" data-testid="apple-models">
                     Apple
@@ -10138,6 +10151,7 @@ export const EasyChat = memo(function EasyChat({
           onOpen={(o) => setControlMenu(o ? 'settings' : null)}
           notable={notable}
           mode={permissionMode}
+          confined={receivedApp}
           modeChoices={MODE_OPTIONS}
           onPickMode={pickMode}
           untilDone={untilDone}

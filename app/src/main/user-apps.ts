@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { AGENT_PROVIDERS, type AgentProvider } from '../shared/agent-provider'
 import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -58,6 +59,7 @@ import {
   revealSpaceOfApp,
   setChatCwd,
   setChatTitle,
+  setChatProvider,
   spacesChanged
 } from './store'
 import { broadcastToWindows } from './util'
@@ -98,7 +100,7 @@ export function tellApps(): void {
  * from are written in one step: there is never half an app, or one whose origin is not known.
  */
 export function createUserApp(
-  o: { name: string; icon?: string; color?: string },
+  o: { name: string; icon?: string; color?: string; provider?: AgentProvider },
   staged?: { dir: string; origin: AppRow['origin']; sourceHash?: string }
 ): UserApp {
   let id = ''
@@ -113,6 +115,9 @@ export function createUserApp(
     } else mkdirSync(p.files, { recursive: true })
     const add = (): void => {
       const chatId = createChat(ensureDesktopWorkspace().workspaceId, p.files)
+      // Somebody else's app is worked on by a confined Claude, whatever the default agent is.
+      if (staged?.origin === 'received') setChatProvider(chatId, 'claude')
+      else if (o.provider) setChatProvider(chatId, o.provider)
       setChatTitle(chatId, name)
       // Its name is the app's: never renamed from what is said in it.
       kvSet(`agentTitle.by:${chatId}`, 'person')
@@ -151,6 +156,7 @@ function chatOf(a: AppRow): string {
     false,
     a.spaceId ?? undefined
   )
+  if (a.origin === 'received') setChatProvider(chatId, 'claude')
   setChatTitle(chatId, a.name)
   kvSet(`agentTitle.by:${chatId}`, 'person')
   setAppRow(getDb(), a.id, { chatId })
@@ -177,6 +183,7 @@ export const briefFrom = (title: string, brief: string): string =>
 /** "What should your app do?" answered, or an agent's `apps_create`: made, shown, and its agent on it. */
 export async function makeUserApp(o: {
   brief: string
+  provider?: AgentProvider
   name?: string
   icon?: string
   color?: string
@@ -229,7 +236,7 @@ export async function deleteUserApp(id: string): Promise<{ ok: true } | { ok: fa
   if (!a) return { ok: false, why: 'That app is gone.' }
   const { findSessionByChat, stopAgent } = await import('./agent')
   const s = findSessionByChat(a.chatId)
-  if (s) stopAgent(s.id, 'its app was deleted')
+  if (s) stopAgent(s.id, 'its app was deleted', { final: true })
   // Its last changes are written before the folder moves.
   flushAllAppData()
   forgetApp(id)
@@ -343,10 +350,11 @@ export function registerUserApps(): void {
     BrowserWindow.getAllWindows()[0]?.show()
   })
   updateCatalogApps()
-  ipcMain.handle('user-apps:make', async (_e, brief: unknown) => {
+  ipcMain.handle('user-apps:make', async (_e, brief: unknown, provider?: AgentProvider) => {
     const text = String(brief ?? '').trim().slice(0, 20_000)
     if (!text) return null
-    const r = await makeUserApp({ brief: text })
+    if (provider !== undefined && !AGENT_PROVIDERS.includes(provider)) return null
+    const r = await makeUserApp({ brief: text, provider })
     return { id: r.app.id, chatId: r.app.chatId, error: r.error }
   })
   ipcMain.handle('user-apps:open', (_e, id: string) => openUserApp(String(id)))

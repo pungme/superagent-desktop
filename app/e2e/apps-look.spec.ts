@@ -107,7 +107,18 @@ for (const theme of ['light', 'dark'] as const)
       await page.waitForTimeout(300)
       await shoot(app, page, id, at('change-2-asking'))
       await page.locator('.uapp-desk button.easy-send:visible').click()
-      await expect.poll(text, { timeout: 30_000 }).toContain('4 of 7 packed')
+      // A quiet window is never in front, and a changed app refreshes when its window is.
+      await expect
+        .poll(
+          async () => {
+            await app.evaluate(({ app, BrowserWindow }) =>
+              app.emit('browser-window-focus', {}, BrowserWindow.getAllWindows()[0])
+            )
+            return text()
+          },
+          { timeout: 30_000 }
+        )
+        .toContain('4 of 7 packed')
       await page.waitForTimeout(1500)
       await shoot(app, page, id, at('change-3-after'))
       await size(800, 760)

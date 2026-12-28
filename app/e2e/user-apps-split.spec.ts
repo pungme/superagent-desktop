@@ -5,7 +5,7 @@ import { inApp, openFromPage, rig, shoot } from './_user-apps'
 
 /**
  * An app in a narrow window of a split has that window to itself, exactly on its box; Change shows
- * its chat there with the app as a mini, and again gives the app the room back. Light and dark. APPS_SHOTS=<dir> saves pictures, with
+ * its chat there with the app as a mini, and Hide the chat gives the app the room back. Light and dark. APPS_SHOTS=<dir> saves pictures, with
  * APPS_PAGE=<html> for a page worth looking at.
  */
 const SHOTS = process.env.APPS_SHOTS
@@ -99,7 +99,7 @@ test('an app in a narrow split window', async () => {
       await page.waitForTimeout(600)
       await expect.poll(off, { timeout: 10_000 }).toBeLessThanOrEqual(1)
       if (SHOTS) await shoot(app, page, id, join(SHOTS, `4-split-change-${t}.png`))
-      await change.click()
+      await mine.getByRole('button', { name: 'Hide the chat' }).click()
       await expect(mini).toHaveCount(0)
       // The window gets narrower: the page follows.
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1100, 760))

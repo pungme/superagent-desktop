@@ -84,6 +84,7 @@ vi.mock('./store', () => {
     },
     getChat: (id: string) => h.db.prepare('SELECT * FROM chats WHERE id = ?').get(id),
     setChatTitle: (id: string, t: string) => run('UPDATE chats SET title = ? WHERE id = ?', t, id),
+    setChatProvider: (id: string, p: string) => run('UPDATE chats SET provider = ? WHERE id = ?', p, id),
     kvSet: () => undefined
   }
 })
@@ -124,7 +125,7 @@ beforeEach(() => {
   mkdirSync(join(h.root, 'outside'))
   writeFileSync(join(h.root, 'outside', 'a.js'), SECRET)
   h.db = new Database(':memory:')
-  h.db.exec('CREATE TABLE chats (id TEXT PRIMARY KEY, title TEXT, archivedAt INTEGER)')
+  h.db.exec('CREATE TABLE chats (id TEXT PRIMARY KEY, title TEXT, archivedAt INTEGER, provider TEXT)')
   h.db.exec('CREATE TABLE spaces (id TEXT PRIMARY KEY)')
   ensureUserApps(h.db)
   h.failWrite = ''
@@ -141,6 +142,8 @@ it('a received app is all there, marked, and its chat shut in', () => {
   const made = addReceived(token)!
   const a = everyUserApp()[0]
   expect(a).toMatchObject({ id: made.id, origin: 'received', name: 'Theirs', empty: false })
+  // A confined Claude works on it, whatever the default agent is.
+  expect(h.db.prepare('SELECT provider FROM chats WHERE id = ?').get(a.chatId)).toEqual({ provider: 'claude' })
   expect(readFileSync(join(pathsOf(a.id).files, 'js', 'a.js'), 'utf8')).toBe('y')
   expect(receivedChatScope(a.chatId)).toBe('app')
   expect(appsOnDisk()).toEqual([a.id])

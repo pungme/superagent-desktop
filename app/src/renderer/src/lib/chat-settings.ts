@@ -10,6 +10,8 @@ export type ChatMode = 'bypassPermissions' | 'acceptEdits' | 'plan' | 'ask'
 
 export interface ChatSettingsState {
   mode: ChatMode
+  /** The chat of an app somebody else made: its agent reaches that app's files and nothing else, whatever the mode. */
+  confined?: boolean
   /** "Until done" (shared/keep-until-done.ts): on, how often it was sent on, why it stands still. */
   untilDone: UntilDoneState
   /** null: not a Conductor's Main chat. */
@@ -49,11 +51,13 @@ const MODE_WORDS: Record<ChatMode, string> = {
 /** What the button names, most important first (the end gives way to "+N" when there is no room). */
 export function notableSettings(s: ChatSettingsState): Notable[] {
   const out: Notable[] = [
-    {
-      id: 'mode',
-      text: MODE_WORDS[s.mode] ?? MODE_WORDS.bypassPermissions,
-      changed: s.mode !== 'bypassPermissions'
-    }
+    s.confined
+      ? { id: 'mode', text: 'Only this app', changed: true }
+      : {
+          id: 'mode',
+          text: MODE_WORDS[s.mode] ?? MODE_WORDS.bypassPermissions,
+          changed: s.mode !== 'bypassPermissions'
+        }
   ]
   if (s.untilDone.on)
     out.push({
@@ -63,7 +67,7 @@ export function notableSettings(s: ChatSettingsState): Notable[] {
     })
   if (s.selfAnswer) out.push({ id: 'answers', text: 'Answers obvious', changed: true })
   if (s.routing === 'auto') out.push({ id: 'routing', text: 'Auto routing', changed: true })
-  if (s.ownBrowser) out.push({ id: 'browser', text: s.ownBrowser, changed: true })
+  if (s.ownBrowser && !s.confined) out.push({ id: 'browser', text: s.ownBrowser, changed: true })
   return out
 }
 

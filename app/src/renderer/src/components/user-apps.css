@@ -352,3 +352,12 @@ button.appsp-tile:hover { background: var(--hover); }
 .appsp-error { color: var(--danger, #c0392b); }
 .appsp-files { font-size: 12.5px; color: var(--text-secondary); overflow-wrap: anywhere; }
 .appsp-files summary { width: fit-content; }
+
+/* ---------- which agent builds it ---------- */
+.uapp-agent { position: relative; flex-shrink: 0; }
+.uapp-agent .easy-control-menu { bottom: calc(100% + 8px); top: auto; left: 0; }
+.uapp-agent .easy-control-item:disabled { opacity: .55; cursor: default; }
+@media (max-width: 700px) { .uapp-agent-caption { display: none; } }
+
+/* An app can leave its chat a narrow pane: fit the unfolded agent menu to that pane. */
+.easy-chat[data-user-app] .easy-controls.unfolded .easy-agent-menu { min-width: 0; }

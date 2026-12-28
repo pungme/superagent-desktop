@@ -473,6 +473,19 @@ export const ChatDesk = memo(function ChatDesk({
   // An app has such a window to itself (its own chat beside another one would leave it a corner);
   // Change shows the chat there, with the app as the mini.
   const [tileChat, setTileChat] = useState(false)
+  const changingApp = useUserApps((s) => s.changing)
+  useEffect(() => {
+    if (!uapp || changingApp !== uapp.id || !visible || !focused) return
+    setTileChat(true)
+    let next = 0
+    const frame = requestAnimationFrame(() => {
+      next = requestAnimationFrame(() => {
+        window.dispatchEvent(new CustomEvent('cove:command-focus-composer'))
+        useUserApps.setState({ changing: null })
+      })
+    })
+    return () => { cancelAnimationFrame(frame); cancelAnimationFrame(next) }
+  }, [changingApp, uapp?.id, visible, focused])
   // Its agent asks for something (a permission, a key, a sign-in): the chat comes out from behind the
   // app, with nothing of the app over it, until that is answered.
   const [chatAsks, setChatAsks] = useState(false)

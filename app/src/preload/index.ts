@@ -505,7 +505,7 @@ export interface CoveApi {
     fileAdd: (token: string) => Promise<{ id: string } | { why: string } | null>
     fileCancel: (token: string) => void
     onFile: (cb: () => void) => () => void
-    make: (brief: string) => Promise<{ id: string; chatId: string; error?: string } | null>
+    make: (brief: string, provider?: AgentProvider) => Promise<{ id: string; chatId: string; error?: string } | null>
     open: (id: string) => Promise<{ chatId: string } | null>
     rename: (id: string, name: string) => Promise<UserApp | null>
     undo: (id: string) => Promise<{ ok: true } | { ok: false; why: string }>
@@ -2510,7 +2510,7 @@ const cove: CoveApi = {
     fileAdd: (token) => ipcRenderer.invoke('user-apps:file-add', token),
     fileCancel: (token) => ipcRenderer.send('user-apps:file-cancel', token),
     onFile: (cb) => subscribe('user-apps:file', () => cb()),
-    make: (brief) => ipcRenderer.invoke('user-apps:make', brief),
+    make: (brief, provider) => ipcRenderer.invoke('user-apps:make', brief, provider),
     open: (id) => ipcRenderer.invoke('user-apps:open', id),
     rename: (id, name) => ipcRenderer.invoke('user-apps:rename', id, name),
     undo: (id) => ipcRenderer.invoke('user-apps:undo', id),
