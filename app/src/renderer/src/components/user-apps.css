@@ -1,5 +1,5 @@
-/* Apps people make in Superagent: the sidebar section, the "What should your app do?" sheet, and
-   an app's bar and pane. Approved mockups: .superagent/user-apps/draft. */
+/* Apps people make in Superagent: the "What should your app do?" sheet,
+   an app's bar and pane, and the Apps page. Approved mockups: .superagent/user-apps/draft. */
 .uapp-tile {
   flex: none;
   display: grid;
@@ -19,42 +19,6 @@
   stroke-width: 2.1;
   stroke-linecap: round;
   stroke-linejoin: round;
-}
-.sidebar-apps {
-  margin-bottom: 6px;
-}
-.sidebar .sidebar-item.uapp-row {
-  width: 100%;
-  box-sizing: border-box;
-  min-height: 32px;
-  padding-block: 4px;
-  gap: 0;
-  text-align: left;
-  font: inherit;
-}
-.uapp-row > .uapp-tile {
-  margin-left: -3px;
-  margin-right: calc(var(--sb-slot) - 19px);
-}
-.uapp-row > .sidebar-item-name {
-  flex: 1;
-}
-.sidebar-item.uapp-new {
-  border: 0;
-  background: none;
-  color: var(--text-secondary);
-}
-.sidebar-item.uapp-new:hover {
-  background: var(--hover);
-  color: var(--text-primary);
-}
-.uapp-plus {
-  display: flex;
-  width: var(--sb-slot);
-}
-.uapp-row:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
 }
 
 /* ---------- the sheet ---------- */
@@ -309,6 +273,10 @@
   border-radius: 0;
   box-shadow: none;
 }
+.uapp-back {
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
 @media (max-width: 900px) {
   .uapp-where:not(.unsaved) {
     display: none;
@@ -327,15 +295,23 @@
 .appsp-bar button { -webkit-app-region: no-drag; }
 .appsp-space { flex: 1; }
 .appsp-back { border: 0; background: none; color: var(--text-secondary); font: inherit; }
-.appsp-seg { display: flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--hover); }
-.appsp-seg button { border: 0; background: none; border-radius: 6px; padding: 3px 11px; font-size: 12.5px; color: var(--text-secondary); }
-.appsp-seg button[aria-selected='true'] { background: var(--bg-content); color: var(--text-primary); box-shadow: 0 0 0 0.5px var(--border); }
 .appsp-scroll { flex: 1; min-height: 0; overflow: auto; }
 .appsp-col { max-width: 860px; margin: 0 auto; padding: 24px 24px 40px; }
 .appsp-search { width: 100%; box-sizing: border-box; height: 42px; padding: 0 14px; border: 1px solid var(--border); border-radius: 12px; background: none; color: var(--text-primary); font: inherit; font-size: 14px; }
 .appsp h2 { margin: 26px 0 2px; font-size: 13px; }
 .appsp-note { margin: 0 0 8px; font-size: 12.5px; color: var(--text-secondary); }
 .appsp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); column-gap: 24px; }
+.appsp-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; margin-top: 10px; }
+.appsp-mine { position: relative; min-width: 0; border: 1px solid var(--border); border-radius: 12px; }
+.appsp-tile { width: 100%; min-height: 60px; box-sizing: border-box; display: flex; align-items: center; gap: 12px; padding: 10px 40px 10px 11px; border: 0; border-radius: 11px; background: none; color: inherit; font: inherit; text-align: left; }
+button.appsp-tile:hover { background: var(--hover); }
+.appsp-tile > span:last-child { display: flex; flex-direction: column; min-width: 0; }
+.appsp-tile b { font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.appsp-tile small { font-size: 12px; color: var(--text-secondary); }
+.appsp-tile small.warn { color: var(--uapp-warn); font-weight: 600; }
+.appsp-tile input { flex: 1; min-width: 0; }
+.appsp-more { position: absolute; right: 6px; top: 50%; translate: 0 -50%; display: flex; padding: 7px; border: 0; border-radius: 7px; background: none; color: var(--text-secondary); }
+.appsp-more:hover { background: var(--hover); color: var(--text-primary); }
 .appsp-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; min-width: 0; }
 .appsp-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 6px 8px; margin-left: -8px; border: 0; border-radius: 10px; background: none; color: inherit; font: inherit; text-align: left; }
 .appsp-open:hover { background: var(--hover); }
@@ -350,7 +326,6 @@
 .appsp-bt:disabled { opacity: 0.4; }
 .appsp button:focus-visible, .appsp-sheet button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .appsp-none { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 40px 0 10px; }
-.appsp-own { margin: 22px 0 0 -13px; }
 .appsp-head { display: flex; align-items: center; gap: 14px; margin-bottom: 20px; flex-wrap: wrap; }
 .appsp-head > div { flex: 1; min-width: 160px; }
 .appsp-head h1, .appsp-head h2 { margin: 0; font-size: 20px; overflow-wrap: anywhere; }

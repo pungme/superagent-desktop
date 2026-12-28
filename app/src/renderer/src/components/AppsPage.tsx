@@ -10,6 +10,7 @@ import { APP_FILE_EXT } from '../../../shared/user-app-package'
 import type { UserApp } from '../../../shared/user-apps'
 import {
   addOurApp,
+  appMenu,
   askNewApp,
   askSend,
   deleteApp,
@@ -20,6 +21,7 @@ import {
 } from '../lib/user-apps'
 import { useEscapeClose } from '../hooks/useEscapeClose'
 import { useStore } from '../state'
+import { AppName } from './AppName'
 import { AppTile } from './AppTile'
 import { APP_PICTURES } from './app-pictures'
 
@@ -32,13 +34,15 @@ const madeBy = (a: UserApp): string =>
       ? 'From someone else'
       : 'Made by you'
 
-/** Get apps: ours, ready to add, and your own. The one box searches, or becomes a wish. */
+/** Apps: the person's own first, one click each, then ours to add. The box searches both, or becomes a wish. */
 export function AppsPage(): React.JSX.Element {
   const view = useUserApps((s) => s.view)
   const apps = useUserApps((s) => s.apps)
   const setOverlay = useStore((s) => s.setOverlay)
   const modal = useUserApps((s) => s.asking || !!s.send || !!s.received)
+  const asks = useStore((s) => s.guardrailAsks)
   const [q, setQ] = useState('')
+  const [renaming, setRenaming] = useState<string | null>(null)
   const [hidden, setHidden] = useState(() => localStorage.getItem(BUILDS_HIDDEN_KEY) === '1')
   useEscapeClose(() => (view.item ? setAppsView({ item: null }) : setOverlay(null)), !modal)
 
@@ -50,7 +54,9 @@ export function AppsPage(): React.JSX.Element {
   const added = (c: CatalogApp): UserApp | undefined => apps.find((a) => a.catalogId === c.id)
   const found = (name: string, line: string): boolean =>
     `${name} ${line}`.toLowerCase().includes(q.trim().toLowerCase())
-  const ours = CATALOG.filter((c) => found(c.name, c.line))
+  const mineFound = apps.filter((a) => found(a.name, CATALOG.find((c) => c.id === a.catalogId)?.line ?? ''))
+  // An added one is above, among the person's own.
+  const ours = CATALOG.filter((c) => !added(c) && found(c.name, c.line))
   const builds = found(BUILDS.name, BUILDS.line)
 
   const row = (
@@ -71,17 +77,65 @@ export function AppsPage(): React.JSX.Element {
       {actions}
     </div>
   )
-  const addButton = (c: CatalogApp): React.JSX.Element => {
-    const have = added(c)
-    return have ? (
-      <button className="appsp-bt" onClick={() => openApp(have.id)}>
-        Open
-      </button>
+  const addButton = (c: CatalogApp): React.JSX.Element => (
+    <button className="appsp-bt" aria-label={`Add ${c.name}`} onClick={() => void addOurApp(c.id)}>
+      Add
+    </button>
+  )
+  const state = (a: UserApp): React.JSX.Element =>
+    asks.some((x) => x.sessionId === a.chatId) ? (
+      <small className="warn">Needs you</small>
+    ) : a.unsaved ? (
+      <small className="warn">Not saved</small>
     ) : (
-      <button className="appsp-bt" onClick={() => void addOurApp(c.id)}>
-        Add
-      </button>
+      <small>{a.working ? (a.empty ? 'Being built…' : 'Being changed…') : madeBy(a)}</small>
     )
+  const own = (a: UserApp): React.JSX.Element => (
+    <div
+      key={a.id}
+      className="appsp-mine"
+      data-app-id={a.id}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        appMenu(a, e.clientX, e.clientY, () => setRenaming(a.id))
+      }}
+    >
+      {renaming === a.id ? (
+        <div className="appsp-tile">
+          <AppTile app={a} size={38} />
+          <AppName app={a} done={() => setRenaming(null)} className="uapp-bar-rename" />
+        </div>
+      ) : (
+        <button className="appsp-tile" title={a.name} onClick={() => openApp(a.id)}>
+          <AppTile app={a} size={38} />
+          <span>
+            <b>{a.name}</b>
+            {state(a)}
+          </span>
+        </button>
+      )}
+      <button
+        className="appsp-more"
+        aria-label={`More for ${a.name}`}
+        aria-haspopup="menu"
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect()
+          appMenu(a, r.left, r.bottom + 4, () => setRenaming(a.id))
+        }}
+      >
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+          <path d="M3.5 8h.01M8 8h.01M12.5 8h.01" />
+        </svg>
+      </button>
+    </div>
+  )
+  // Return does what the list shows first.
+  const enter = (): void => {
+    if (!q.trim()) return
+    if (mineFound[0]) openApp(mineFound[0].id)
+    else if (ours[0]) setAppsView({ item: ours[0].id })
+    else if (builds) setAppsView({ item: 'builds' })
+    else askNewApp(q.trim())
   }
   const buildsButton = (
     <button className="appsp-bt" onClick={() => showBuilds(hidden)}>
@@ -143,7 +197,7 @@ export function AppsPage(): React.JSX.Element {
             <dd>
               {isBuilds
                 ? 'In projects that ship builds, beside Todo and Contacts. It shows itself there; other projects never see it.'
-                : 'In your sidebar, under Apps.'}
+                : 'On this page, and with ⌘K from anywhere.'}
             </dd>
             <dt>Made by</dt>
             <dd>
@@ -157,7 +211,7 @@ export function AppsPage(): React.JSX.Element {
             <dd>
               {isBuilds
                 ? 'It is gone from every project until you show it again. Nothing is deleted.'
-                : 'Ask your agent to change it. That agent can then read what you keep in it.'}
+                : 'Write what to change in the chat beside it. That agent can then read what you keep in it.'}
             </dd>
           </dl>
         </div>
@@ -184,25 +238,14 @@ export function AppsPage(): React.JSX.Element {
             ‹ Apps
           </button>
         ) : (
-          <>
-            <b>Apps</b>
-            <div className="appsp-seg" role="tablist">
-              {(['get', 'yours'] as const).map((t) => (
-                <button
-                  key={t}
-                  role="tab"
-                  aria-selected={view.tab === t}
-                  onClick={() => setAppsView({ tab: t })}
-                >
-                  {t === 'get' ? 'Get apps' : 'Yours'}
-                </button>
-              ))}
-            </div>
-          </>
+          <b>Apps</b>
         )}
         <span className="appsp-space" />
-        <button className="appsp-bt quiet" onClick={() => void openAppFile()}>
-          Open an app file…
+        <button className="appsp-bt" onClick={() => void openAppFile()}>
+          Add from a file…
+        </button>
+        <button className="appsp-bt go" data-testid="make-own" onClick={() => askNewApp(q.trim())}>
+          Create an app
         </button>
         <button className="appsp-bt quiet" aria-label="Close" onClick={() => setOverlay(null)}>
           ✕
@@ -212,42 +255,32 @@ export function AppsPage(): React.JSX.Element {
         <div className="appsp-col">
           {view.item ? (
             item(view.item)
-          ) : view.tab === 'yours' ? (
-            <>
-              {apps.map((a) =>
-                row(
-                  a.id,
-                  a,
-                  a.name,
-                  madeBy(a),
-                  <>
-                    <button className="appsp-bt" onClick={() => askSend(a.id)}>
-                      Send to someone…
-                    </button>
-                    <button className="appsp-bt" onClick={() => openApp(a.id)}>
-                      Open
-                    </button>
-                  </>
-                )
-              )}
-              {!apps.length && (
-                <p className="appsp-note">No apps yet. Add one of ours, or have one made.</p>
-              )}
-            </>
           ) : (
             <>
-              <Search q={q} setQ={setQ} />
+              <Search q={q} setQ={setQ} enter={enter} />
+              {(mineFound.length > 0 || !apps.length) && !(q.trim() && !apps.length) && (
+                <section aria-label="Your apps">
+                  <h2>Your apps</h2>
+                  {apps.length ? (
+                    <div className="appsp-tiles">{mineFound.map(own)}</div>
+                  ) : (
+                    <p className="appsp-note">
+                      None yet. Create one by saying what you want, or add a ready one below.
+                    </p>
+                  )}
+                </section>
+              )}
               {(ours.length > 0 || builds) && (
-                <>
-                  <h2>From Superagent</h2>
-                  <p className="appsp-note">Made and checked by us.</p>
+                <section aria-label="Ready to add">
+                  <h2>Ready to add</h2>
+                  <p className="appsp-note">Made and checked by Superagent. You can change each one later.</p>
                   <div className="appsp-grid">
                     {ours.map((c) => row(c.id, c, c.name, c.line, addButton(c)))}
                     {builds && row('builds', BUILDS_TILE, BUILDS.name, BUILDS.line, buildsButton)}
                   </div>
-                </>
+                </section>
               )}
-              {!ours.length && !builds && (
+              {!mineFound.length && !ours.length && !builds && (
                 <div className="appsp-none">
                   <b>Nothing here does that yet</b>
                   <p className="appsp-note">Your agent can make it from the words you typed.</p>
@@ -256,13 +289,6 @@ export function AppsPage(): React.JSX.Element {
                   </button>
                 </div>
               )}
-              <button
-                className="appsp-bt quiet appsp-own"
-                data-testid="make-own"
-                onClick={() => askNewApp(q.trim())}
-              >
-                Make your own…
-              </button>
             </>
           )}
         </div>
@@ -271,7 +297,15 @@ export function AppsPage(): React.JSX.Element {
   )
 }
 
-function Search({ q, setQ }: { q: string; setQ: (q: string) => void }): React.JSX.Element {
+function Search({
+  q,
+  setQ,
+  enter
+}: {
+  q: string
+  setQ: (q: string) => void
+  enter: () => void
+}): React.JSX.Element {
   const box = useRef<HTMLInputElement>(null)
   useEffect(() => box.current?.focus(), [])
   return (
@@ -282,6 +316,7 @@ function Search({ q, setQ }: { q: string; setQ: (q: string) => void }): React.JS
       placeholder="Search, or say what you need"
       value={q}
       onChange={(e) => setQ(e.target.value)}
+      onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && enter()}
     />
   )
 }

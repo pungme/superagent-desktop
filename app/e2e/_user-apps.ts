@@ -1,4 +1,4 @@
-import { _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
+import { _electron as electron, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -117,6 +117,16 @@ export function rig(): Rig {
       return { app, page }
     }
   }
+}
+
+/** One of the person's apps on the Apps page, which the sidebar's one row opens. */
+export async function onAppsPage(page: Page, id: string): Promise<Locator> {
+  if (!(await page.getByTestId('apps-page').isVisible())) await page.getByTestId('sidebar-apps').click()
+  return page.locator(`.appsp-mine[data-app-id="${id}"]`)
+}
+/** Opened from there, the way a person does. */
+export async function openFromPage(page: Page, id: string): Promise<void> {
+  await (await onAppsPage(page, id)).locator('.appsp-tile').click()
 }
 
 /** Runs a script in an app's own page (its main world, as its own code would run). */

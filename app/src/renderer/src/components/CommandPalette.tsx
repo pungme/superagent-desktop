@@ -623,16 +623,16 @@ export function CommandPalette({
       })),
       {
         id: 'app.get',
-        label: 'Get apps…',
-        subtitle: 'Add one of ours, or open one somebody sent you',
+        label: 'Apps',
+        subtitle: 'Your apps, ready ones to add, and one somebody sent you',
         keywords: 'apps store add freezer habits send receive',
         run: showApps
       },
       {
         id: 'app.new',
-        label: 'New app…',
+        label: 'Create an app…',
         subtitle: 'Say what it should do, and it is built for you',
-        keywords: 'make create build app tool',
+        keywords: 'make new create build app tool',
         run: askNewApp
       }
     ],
@@ -952,7 +952,7 @@ export function CommandPalette({
           title: 'Conductors',
           items: directory.slice(0, MAX_CONDUCTORS).map((c) => conductorItem(c, 'conductors'))
         },
-        { title: 'Apps', items: appItems.slice(-6) },
+        { title: 'Apps', items: [...appItems.slice(0, -2).slice(0, 6), ...appItems.slice(-2)] },
         { title: 'Saved for later', items: savedItems.slice(0, 5) },
         { title: 'Current chat', items: currentChatCommands },
         { title: 'Navigate', items: navigateCommands }

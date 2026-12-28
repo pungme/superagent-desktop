@@ -103,7 +103,7 @@ export function registerUserAppTools(
     'apps_create',
     {
       description:
-        'Make the person an app of their own in Superagent: a small tool or page they keep in the sidebar under Apps (a tracker, a dashboard, a planner, a calculator, a list), with a conversation of its own that builds it now and changes it later. Use it when the person asks for an app or a small tool for themselves, instead of writing an HTML file. Not for a website, a product or code in a project. `brief` is all its agent gets: what the app should do in the person\'s words, everything you know that it needs, and the full path of any file it should start from. Apps have no internet, mail or schedule yet. If a ready-made one does the job (apps_get lists them), offer that first. It opens beside its conversation; do not build it here as well.',
+        'Make the person an app of their own in Superagent: a small tool or page they keep on the Apps page (a tracker, a dashboard, a planner, a calculator, a list), with a conversation of its own that builds it now and changes it later. Use it when the person asks for an app or a small tool for themselves, instead of writing an HTML file. Not for a website, a product or code in a project. `brief` is all its agent gets: what the app should do in the person\'s words, everything you know that it needs, and the full path of any file it should start from. Apps have no internet, mail or schedule yet. If a ready-made one does the job (apps_get lists them), offer that first. It opens beside its conversation; do not build it here as well.',
       inputSchema: {
         brief: z.string().min(1).max(12_000),
         name: z.string().max(40).optional().describe('1 to 3 words'),
@@ -137,8 +137,8 @@ export function registerUserAppTools(
         from: { chatId: ctx.chatId, title: chat?.title ?? '' }
       })
       return r.error
-        ? said(`"${r.app.name}" is in the sidebar under Apps (id ${r.app.id}), but its agent did not start: ${r.error}`, true)
-        : said(`"${r.app.name}" is in the sidebar under Apps (id ${r.app.id}) and is being built in its own conversation, which is open now. Tell the person that in one line.`)
+        ? said(`"${r.app.name}" is on the Apps page (id ${r.app.id}), but its agent did not start: ${r.error}`, true)
+        : said(`"${r.app.name}" is on the Apps page (id ${r.app.id}) and is being built in its own conversation, which is open now. Tell the person that in one line.`)
     }
   )
   server.registerTool(
@@ -151,7 +151,7 @@ export function registerUserAppTools(
       const c = CATALOG.find((x) => x.id === a.app)!
       if ((await ask('apps_get', `Add the ready-made app “${c.name}” to your Apps`)) !== 'yes')
         return said('The person did not say yes, so nothing was added.', true)
-      return addCatalogApp(c.id) ? said(`${c.name} is in the sidebar under Apps and open.`) : said('It could not be added.', true)
+      return addCatalogApp(c.id) ? said(`${c.name} is on the Apps page and open.`) : said('It could not be added.', true)
     }
   )
   server.registerTool(
@@ -226,7 +226,7 @@ export function registerUserAppTools(
   server.registerTool(
     'apps_change',
     {
-      description: "Change an app's name, icon or colour in the sidebar.",
+      description: "Change an app's name, icon or colour.",
       inputSchema: { id, name: z.string().min(1).max(40).optional(), icon, color }
     },
     async (a) => {

@@ -60,7 +60,7 @@ for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
         dialog.showMessageBox = (async () => ({ response: 0, checkboxChecked: false })) as never
       })
       const sheet = page.locator('.appsp-sheet')
-      await page.getByTestId('get-apps').click()
+      await page.getByTestId('sidebar-apps').click()
       const store = page.getByTestId('apps-page')
       await expect(store).toBeVisible()
       await both('01-get-apps')
@@ -82,7 +82,7 @@ for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
       // Add each of ours and use it.
       const ids: Record<string, string> = {}
       for (const [catalog, words] of Object.entries(USE)) {
-        await page.getByTestId('get-apps').click()
+        await page.getByTestId('sidebar-apps').click()
         await store.locator(`[data-app="${catalog}"]`).getByRole('button', { name: 'Add' }).click()
         await expect(page.getByTestId('app-pane')).toBeVisible()
         await expect(store).toBeHidden()
@@ -105,14 +105,18 @@ for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
         await both(`2-${catalog}-used`, id)
       }
 
-      // Yours, and sending one that has nothing of the person's in it.
-      await page.getByTestId('get-apps').click()
-      await store.getByRole('tab', { name: 'Yours' }).click()
+      // The person's own come first, and what is added is no longer among the ready ones.
+      await page.getByTestId('sidebar-apps').click()
+      await expect(store.locator('.appsp-mine')).toHaveCount(5)
+      await expect(store.locator('section').first()).toHaveAttribute('aria-label', 'Your apps')
+      await expect(store.locator('[data-app="freezer"]')).toHaveCount(0)
       await both('04-yours')
-      const send = store.locator(`[data-app="${ids.freezer}"]`).getByRole('button', {
-        name: 'Send to someone…'
-      })
-      await send.click()
+      // Sending one that has nothing of the person's in it.
+      const send = async (): Promise<void> => {
+        await store.getByRole('button', { name: 'More for Freezer' }).click()
+        await page.getByText('Send to someone…').click()
+      }
+      await send()
       await expect(sheet).toContainText('Goes out')
       await expect(sheet).toContainText('Anything written into those files goes too')
       await expect(sheet).toContainText('It does not find everything')
@@ -137,7 +141,7 @@ for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
         readFileSync(own, 'utf8') +
           '\n<!-- ask anna.private@somewhere.org, IBAN DE89 3704 0044 0532 0130 00 -->\n'
       )
-      await send.click()
+      await send()
       await expect(page.getByTestId('share-findings')).toContainText('anna.private@somewhere.org')
       await expect(sheet.getByRole('button', { name: 'Save as a file…' })).toBeHidden()
       await both('06-send-found')
@@ -173,8 +177,8 @@ for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
         await app.evaluate(({ dialog }, path) => {
           dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [path] })) as never
         }, path)
-        await page.getByTestId('get-apps').click()
-        await store.getByRole('button', { name: 'Open an app file…' }).click()
+        await page.getByTestId('sidebar-apps').click()
+        await store.getByRole('button', { name: 'Add from a file…' }).click()
       }
       await open(bad)
       await expect(sheet).toContainText('cannot be opened')
@@ -198,8 +202,7 @@ for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
       await page.waitForTimeout(700)
       await both('09-received-open', got.id)
       const composer = page.locator('textarea.easy-input:visible')
-      // A new app opens with its chat folded: Change brings it out.
-      await page.getByTestId('app-bar').getByRole('button', { name: 'Change', exact: true }).click()
+      // Its chat is beside it from the start.
       await expect.poll(async () => (await composer.boundingBox())?.width ?? 0).toBeGreaterThan(200)
       await composer.fill('make the title bigger')
       await composer.press('Enter')

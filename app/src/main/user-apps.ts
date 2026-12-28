@@ -293,7 +293,7 @@ export function userAppPrompt(chatId?: string): string {
       'Tell the person in one or two short lines what changed.'
     ].join(' ')
   return [
-    `THIS CONVERSATION BUILDS ONE APP: "${a.name}" (id ${a.id}), a small personal tool shown beside this chat and in the sidebar under Apps.`,
+    `THIS CONVERSATION BUILDS ONE APP: "${a.name}" (id ${a.id}), a small personal tool shown beside this chat and on the Apps page.`,
     `Your working folder is the app: ${files}. Superagent shows index.html from it and reloads it as you save. Write it now, without asking what to build first; make sensible choices and say them in one line.`,
     'Plain HTML, CSS and JavaScript only: one index.html, more files beside it when it helps. No npm, no build step, no server, no browser_navigate and no open_file to show it: it is already on screen.',
     'It has NO network and no other powers: no CDN, web font, remote picture, API, link that opens, download, alert(), confirm(), prompt(), iframe or worker works. A <datalist> shows no suggestions: draw them in the page. A file input gives files, never a folder (webkitdirectory). Draw icons as inline SVG, use the system font, write confirmations in the page. If what the person wants needs the internet, mail or a schedule, say plainly that apps cannot do that yet and build the part that works.',

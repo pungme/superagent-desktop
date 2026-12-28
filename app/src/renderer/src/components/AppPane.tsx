@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { UserApp } from '../../../shared/user-apps'
-import { appBack, appMenu, setAppSolo, undoApp, useUserApps } from '../lib/user-apps'
+import { appBack, appMenu, setAppSolo, showApps, undoApp, useUserApps } from '../lib/user-apps'
 import { useStore } from '../state'
-import { AppName } from './AppsSection'
+import { AppName } from './AppName'
 import { AppTile } from './AppTile'
 
 /**
@@ -111,6 +111,9 @@ export function AppBar({ app }: { app: UserApp }): React.JSX.Element {
   const { working } = app
   return (
     <div className="workspace-toolbar plain-toolbar uapp-bar" data-testid="app-bar">
+      <button className="uapp-act uapp-back" title="All your apps" onClick={showApps}>
+        ‹ Apps
+      </button>
       <AppTile app={app} />
       {renaming ? (
         <AppName app={app} done={() => setRenaming(false)} className="uapp-bar-rename" />

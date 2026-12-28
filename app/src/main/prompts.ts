@@ -204,7 +204,7 @@ const INLINE_IMAGE_PROMPT =
   'inside the project folder so the phone can fetch it.'
 
 const APP_PROMPT =
-  'When the person asks for an app, a tracker, a dashboard or another small tool of their own, make it with apps_create (it lives in the sidebar under Apps); the apps_* tools list, open, change and undo them. ' +
+  'When the person asks for an app, a tracker, a dashboard or another small tool of their own, make it with apps_create (it lives on the Apps page); the apps_* tools list, open, change and undo them. ' +
   'You can drive Superagent itself with the app_* tools, so the user can ask for things rather than click for ' +
   'them. "Go to the wepush chat about e2e testing", "open that project", "what is running?", "start a chat in ' +
   'the portal to fix the header", "tell the api chat to rerun the tests", "stop it", "rename this", "open ' +

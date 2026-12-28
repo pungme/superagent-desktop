@@ -24,7 +24,7 @@ test('from the sidebar: ask, watch it built, fold the chat, undo, rename, find, 
     }, trashed)
     const composer = page.locator('textarea.easy-input:visible')
 
-    await page.getByTestId('get-apps').click()
+    await page.getByTestId('sidebar-apps').click()
     await page.getByTestId('make-own').click()
     const sheet = page.getByTestId('new-app-sheet')
     const ask = sheet.locator('textarea')
@@ -39,14 +39,13 @@ test('from the sidebar: ask, watch it built, fold the chat, undo, rename, find, 
     await ask.press('Enter')
     await expect(sheet).toBeHidden()
 
-    // Its page and its conversation, side by side; in the sidebar under Apps, not under Chats.
+    // Its page and its conversation, side by side; the sidebar's one Apps row is lit, and it is not under Chats.
     const pane = page.getByTestId('app-pane')
     const bar = page.getByTestId('app-bar')
     await expect(pane).toBeVisible()
     await expect(composer).toHaveAttribute('placeholder', 'Change this app…', { timeout: 30_000 })
-    const row = page.locator('.uapp-row[data-app-id]')
-    await expect(row).toHaveCount(1)
-    await expect(row).toHaveClass(/active/)
+    const apps = page.getByTestId('sidebar-apps')
+    await expect(apps).toHaveClass(/\bon\b/)
     await expect(page.locator('.sidebar-chat-row')).toHaveCount(0)
     const [a] = await page.evaluate(() => window.cove.userApps.list())
     const source = join(r.data, 'apps', a.id, 'files', 'index.html')
@@ -113,12 +112,30 @@ test('from the sidebar: ask, watch it built, fold the chat, undo, rename, find, 
     expect(readFileSync(source, 'utf8')).toContain('One')
     await expect(undo).toBeDisabled()
 
-    // Renamed from its row.
-    await row.dblclick()
+    // Renamed on the Apps page, which the app's own bar leads back to; one click opens it again.
+    await bar.getByRole('button', { name: '‹ Apps' }).click()
+    const mine = page.locator('.appsp-mine')
+    await expect(mine).toHaveCount(1)
+    await mine.click({ button: 'right' })
+    await page.getByText('Rename…').click()
     await page.getByLabel('App name').fill('Freezer')
     await page.getByLabel('App name').press('Enter')
-    await expect(row).toContainText('Freezer')
+    await expect(mine).toContainText('Freezer')
+    await mine.locator('.appsp-tile').click()
     await expect(bar).toContainText('Freezer')
+    await fits()
+
+    // In the smallest window the chat goes under its app, both with room to use.
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(800, 700))
+    await expect
+      .poll(async () => {
+        const [a, c] = [(await pane.boundingBox())!, (await composer.boundingBox())!]
+        return c.y >= a.y + a.height && c.width > 300 && a.height > 200
+      })
+      .toBe(true)
+    await fits()
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900))
+    await fits()
 
     // Another place takes the page off screen; ⌘K brings the app back.
     await page.getByTestId('sidebar-routines').click()
@@ -134,9 +151,10 @@ test('from the sidebar: ask, watch it built, fold the chat, undo, rename, find, 
     await fits()
 
     // To the Trash, with its files, under its own name.
-    await row.click({ button: 'right' })
+    await apps.click()
+    await mine.click({ button: 'right' })
     await page.getByText('Move to Trash…').click()
-    await expect(row).toHaveCount(0)
+    await expect(mine).toHaveCount(0)
     await expect(pane).toBeHidden()
     expect(readdirSync(trashed)).toEqual([`Freezer (Superagent app ${a.id})`])
     expect(existsSync(join(r.data, 'apps', a.id))).toBe(false)

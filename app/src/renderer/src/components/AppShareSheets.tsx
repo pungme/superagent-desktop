@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { APP_TOUCHES } from '../../../shared/app-catalog'
 import type { ShareCheck } from '../../../main/user-app-share'
-import { closeReceived, closeSend, openApp, setAppSolo, useUserApps } from '../lib/user-apps'
+import { closeReceived, closeSend, openApp, useUserApps } from '../lib/user-apps'
 import { useStore } from '../state'
 import { AppTile } from './AppTile'
 
@@ -242,7 +242,6 @@ export function ReceivedAppSheet(): React.JSX.Element | null {
     if (made && 'why' in made) return setError(made.why)
     closeReceived()
     if (!made) return
-    setAppSolo(made.id, true)
     openApp(made.id)
   }
   return (

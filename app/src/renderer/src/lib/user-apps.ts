@@ -11,8 +11,8 @@ interface Apps {
   asking: boolean
   /** Words the person already typed for it (the Apps page). */
   draft: string
-  /** Where the Apps page is. */
-  view: { tab: 'get' | 'yours'; item: string | null }
+  /** The app the Apps page shows on its own, or its whole list. */
+  view: { item: string | null }
   /** "Send … to someone" is open, for this app. */
   send: string | null
   /** A received file, looked at and not yet added. */
@@ -25,7 +25,7 @@ interface Apps {
   note: { id: string; text: string } | null
 }
 const soloKey = (id: string): string => `appSolo:${id}`
-export const useUserApps = create<Apps>(() => ({ apps: [], asking: false, draft: '', view: { tab: 'get', item: null }, send: null, received: null, solo: {}, gone: {}, note: null }))
+export const useUserApps = create<Apps>(() => ({ apps: [], asking: false, draft: '', view: { item: null }, send: null, received: null, solo: {}, gone: {}, note: null }))
 const set = useUserApps.setState
 
 function take(apps: UserApp[]): void {
@@ -40,11 +40,15 @@ export const appOfChat = (apps: UserApp[], chatId?: string | null): UserApp | un
 export const askNewApp = (words?: unknown): void =>
   set({ asking: true, draft: typeof words === 'string' ? words : '' })
 export const showApps = (): void => {
-  set({ view: { tab: 'get', item: null } })
+  set({ view: { item: null } })
   useStore.getState().setOverlay('apps')
 }
 export const setAppsView = (v: Partial<Apps['view']>): void =>
-  set((s) => ({ view: { ...s.view, item: null, ...v } }))
+  set((s) => ({ view: { ...s.view, ...v } }))
+const showAbout = (id: string): void => {
+  set({ view: { item: id } })
+  useStore.getState().setOverlay('apps')
+}
 export const askSend = (id: string): void => set({ send: id })
 export const closeSend = (): void => set({ send: null })
 export const closeReceived = (): void => {
@@ -58,9 +62,7 @@ export async function openAppFile(path?: string): Promise<void> {
   if (got) set({ received: got })
 }
 export async function addOurApp(catalogId: string): Promise<void> {
-  const made = await window.cove.userApps.addOurs(catalogId)
-  // Added to be used, not worked on: its chat starts folded.
-  if (made) setAppSolo(made.id, true)
+  await window.cove.userApps.addOurs(catalogId)
 }
 export const closeNewApp = (): void => set({ asking: false })
 
@@ -104,6 +106,7 @@ export function appMenu(app: UserApp, x: number, y: number, rename: () => void):
     { label: 'Rename…', run: rename },
     { label: 'Send to someone…', run: () => askSend(app.id) },
     { label: 'Undo last change', enabled: app.undo > 0, run: () => void undoApp(app.id) },
+    { label: 'About this app', run: () => showAbout(app.id) },
     { label: 'Move to Trash…', run: () => void deleteApp(app) }
   ])
 }
