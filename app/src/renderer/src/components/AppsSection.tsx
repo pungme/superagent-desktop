@@ -34,11 +34,12 @@ export function AppName({ app, done, className }: { app: UserApp; done: () => vo
   )
 }
 
-/** Apps: what the person had made for them, one click from anywhere. */
-export function AppsSection(): React.JSX.Element {
+/** Apps: what the person had made for them, one click from anywhere. While Settings covers the desk no app is
+ *  on screen, so none is marked. */
+export function AppsSection({ covered = false }: { covered?: boolean }): React.JSX.Element {
   const apps = useUserApps((s) => s.apps)
   const asks = useStore((s) => s.guardrailAsks)
-  const onScreen = useStore((s) => (s.overlay === 'chats' ? s.activeChatId : null))
+  const onScreen = useStore((s) => (s.overlay === 'chats' && !covered ? s.activeChatId : null))
   const [renaming, setRenaming] = useState<string | null>(null)
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('sidebar.appsCollapsed') === '1')
   const toggle = (): void =>
@@ -47,7 +48,7 @@ export function AppsSection(): React.JSX.Element {
       return !v
     })
   return (
-    <div className="sidebar-chats sidebar-apps" data-testid="sidebar-apps">
+    <div className="sidebar-chats sidebar-apps sidebar-top-section" data-testid="sidebar-apps">
       <div className="sidebar-group-head tabs-head sidebar-chats-head">
         <button
           className="sidebar-chats-toggle"
@@ -73,10 +74,13 @@ export function AppsSection(): React.JSX.Element {
           {collapsed && apps.length > 0 && <span className="sidebar-chats-count">{apps.length}</span>}
         </button>
         <span className="sidebar-head-actions">
-          <button className="group-add" title="New app" aria-label="New app" onClick={askNewApp}>
+          <button className="group-add sidebar-apps-create" data-testid="new-app" title="New app" aria-label="New app" onClick={askNewApp}>
             <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
               <path d="M8 3v10M3 8h10" />
             </svg>
+            <span>
+              New<span className="sac-rest"> app…</span>
+            </span>
           </button>
         </span>
       </div>
@@ -119,16 +123,6 @@ export function AppsSection(): React.JSX.Element {
             </div>
           )
         })}
-      {!collapsed && (
-        <button className="sidebar-item uapp-row uapp-new" data-testid="new-app" onClick={askNewApp}>
-          <span className="uapp-plus" aria-hidden="true">
-            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
-              <path d="M8 3v10M3 8h10" />
-            </svg>
-          </span>
-          <span className="sidebar-item-name">New app…</span>
-        </button>
-      )}
     </div>
   )
 }

@@ -1100,7 +1100,7 @@ function App(): React.JSX.Element {
       {autoFold && sidebarPeek && <SidebarPeekCloser onClose={() => setSidebarPeek(false)} />}
       {/* Kept mounted while collapsed so the width can animate (and so the tree
           doesn't rebuild its expansion state on every toggle). */}
-      <Sidebar />
+      <Sidebar pagesCovered={settingsOpen} />
       <SidebarResizer onCollapse={collapseSidebar} />
       {/* The Computer's own menubar is its top chrome and takes the drag
           region with it, so the 8px title strip would read as a gap above it. */}

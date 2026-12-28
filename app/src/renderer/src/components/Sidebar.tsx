@@ -1,3 +1,4 @@
+import './sidebar-top.css'
 import { cmdKey, ctrlKey } from '../lib/platform'
 import { visiblePoll } from '../lib/sight'
 import { useSidebarKey } from '../lib/sidebar-key'
@@ -2716,7 +2717,7 @@ function RecentsSection(): React.JSX.Element | null {
   if (all.length === 0) return null
   const shown = more ? all : all.slice(0, RECENTS_SHOWN)
   return (
-    <div className="sidebar-recents sidebar-chats" data-testid="sidebar-recents">
+    <div className="sidebar-recents sidebar-chats sidebar-top-section" data-testid="sidebar-recents">
       {/* Headed exactly like Conductor and Chats: the same row, a small mark, the caret. */}
       <div className="sidebar-group-head tabs-head sidebar-chats-head">
         <button
@@ -3169,7 +3170,7 @@ function ConductorEmpty(): React.JSX.Element {
     </button>
   )
   return (
-    <div className="sidebar-chats sidebar-conductor" data-testid="sidebar-conductor-empty">
+    <div className="sidebar-chats sidebar-conductor sidebar-top-section" data-testid="sidebar-conductor-empty">
       <div className="sidebar-group-head tabs-head sidebar-chats-head">
         <span className="sidebar-chats-toggle as-label">
           <ConductorMark />
@@ -3336,7 +3337,7 @@ function ConductorSection(): React.JSX.Element | null {
   return (
     <div
       ref={listRef}
-      className="sidebar-chats sidebar-conductor"
+      className="sidebar-chats sidebar-conductor sidebar-top-section"
       data-testid="sidebar-conductor"
       onPointerDown={open ? onPointerDown : undefined}
     >
@@ -3346,17 +3347,20 @@ function ConductorSection(): React.JSX.Element | null {
           className="sidebar-chats-toggle"
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
+          aria-label={`Conductor${needs > 0 ? `, ${needs} ${needs === 1 ? 'agent needs' : 'agents need'} you` : ''}`}
           title={open ? 'Hide the Conductors' : 'Show the Conductors'}
         >
-          <ConductorMark />
-          <span className="sidebar-group-title">Conductor</span>
-          <span
-            className="sidebar-chats-caret"
-            style={{ transform: open ? 'none' : 'rotate(-90deg)' }}
-          >
-            <Chevron size={11} />
+          <span className="sidebar-conductor-line">
+            <ConductorMark />
+            <span className="sidebar-group-title">Conductor</span>
+            <span
+              className="sidebar-chats-caret"
+              style={{ transform: open ? 'none' : 'rotate(-90deg)' }}
+            >
+              <Chevron size={11} />
+            </span>
+            {!open && <span className="sidebar-chats-count">{rows.length}</span>}
           </span>
-          {!open && <span className="sidebar-chats-count">{rows.length}</span>}
           {needs > 0 && (
             <span
               className="sidebar-conductor-needs"
@@ -3428,7 +3432,7 @@ function ConductorSection(): React.JSX.Element | null {
   )
 }
 
-export function Sidebar(): React.JSX.Element {
+export function Sidebar({ pagesCovered = false }: { pagesCovered?: boolean }): React.JSX.Element {
   const sidebarKey = useSidebarKey()
   const tree = useStore((s) => s.tree)
   const needsYouCount = useStore((s) => s.guardrailAsks.length)
@@ -3440,6 +3444,7 @@ export function Sidebar(): React.JSX.Element {
     )
   )
   const overlay = useStore((s) => s.overlay)
+  const visiblePage = pagesCovered ? null : overlay
   const refresh = useStore((s) => s.refresh)
   const addGroup = useStore((s) => s.addGroup)
   const setActive = useStore((s) => s.setActive)
@@ -3678,55 +3683,59 @@ export function Sidebar(): React.JSX.Element {
         onDragEnd={onDragEnd}
       >
         <div className="sidebar-scroll">
-          <button
-            className={`sidebar-dash-row ${overlay === 'today' ? 'on' : ''}`}
-            onClick={() => window.dispatchEvent(new CustomEvent('cove:open-today'))}
-          >
-            <svg
-              className="sidebar-dash-icon"
-              viewBox="0 0 16 16"
-              width="14"
-              height="14"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.4"
-              strokeLinecap="round"
+          <nav className="sidebar-top-nav" aria-label="Workspace pages">
+            <button
+              className={`sidebar-dash-row ${visiblePage === 'today' ? 'on' : ''}`}
+              aria-current={visiblePage === 'today' ? 'page' : undefined}
+              onClick={() => window.dispatchEvent(new CustomEvent('cove:open-today'))}
             >
-              <circle cx="8" cy="8" r="3" />
-              <path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1" />
-            </svg>
-            Today
-            {needsYouCount > 0 && (
-              <span className="sidebar-dash-badge">{needsYouCount} needs you</span>
-            )}
-          </button>
-          <button
-            className={`sidebar-dash-row ${overlay === 'routines' ? 'on' : ''}`}
-            data-testid="sidebar-routines"
-            onClick={() => window.dispatchEvent(new CustomEvent('cove:open-routines'))}
-          >
-            <svg
-              className="sidebar-dash-icon"
-              viewBox="0 0 16 16"
-              width="14"
-              height="14"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.4"
-              strokeLinecap="round"
-              strokeLinejoin="round"
+              <svg
+                className="sidebar-dash-icon"
+                viewBox="0 0 16 16"
+                width="14"
+                height="14"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.4"
+                strokeLinecap="round"
+              >
+                <circle cx="8" cy="8" r="3" />
+                <path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1" />
+              </svg>
+              Today
+              {needsYouCount > 0 && (
+                <span className="sidebar-dash-badge">{needsYouCount} needs you</span>
+              )}
+            </button>
+            <button
+              className={`sidebar-dash-row ${visiblePage === 'routines' ? 'on' : ''}`}
+              data-testid="sidebar-routines"
+              aria-current={visiblePage === 'routines' ? 'page' : undefined}
+              onClick={() => window.dispatchEvent(new CustomEvent('cove:open-routines'))}
             >
-              <path d="M13.5 8a5.5 5.5 0 1 1-1.8-4.1" />
-              <path d="M13.8 2.2v3h-3" />
-              <path d="M8 5v3l2 1.2" />
-            </svg>
-            Routines
-            {failedRoutines > 0 && (
-              <span className="sidebar-dash-badge">{failedRoutines} failed</span>
-            )}
-          </button>
+              <svg
+                className="sidebar-dash-icon"
+                viewBox="0 0 16 16"
+                width="14"
+                height="14"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M13.5 8a5.5 5.5 0 1 1-1.8-4.1" />
+                <path d="M13.8 2.2v3h-3" />
+                <path d="M8 5v3l2 1.2" />
+              </svg>
+              Routines
+              {failedRoutines > 0 && (
+                <span className="sidebar-dash-badge">{failedRoutines} failed</span>
+              )}
+            </button>
+          </nav>
           <RecentsSection />
-          <AppsSection />
+          <AppsSection covered={pagesCovered} />
           <ConductorSection />
           {/* Under Today: the fixed way in first, then what you made. */}
           <SplitsSection />
