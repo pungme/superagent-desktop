@@ -280,6 +280,7 @@ export function _resetLogForTests(): void {
   backfilled.clear()
   projectors.clear()
   generating.clear()
+  generatingSession.clear()
 }
 
 /**
@@ -289,6 +290,7 @@ export function _resetLogForTests(): void {
  * turns too.
  */
 const generating = new Map<string, string | undefined>() // chatId → workspaceId
+const generatingSession = new Map<string, string>() // chatId → session that owns the turn
 /** Another live session runs this chat now: `id` is an old process on its way out. */
 function replacedBy(chatId: string, id: string): boolean {
   return listSessions().some((s) => s.chatId === chatId && s.id !== id)
@@ -311,10 +313,11 @@ export function generatingIn(workspaceId: string): boolean {
   for (const w of generating.values()) if (w === workspaceId) return true
   return false
 }
-function setGenerating(chatId: string, workspaceId: string | undefined, on: boolean): void {
+function setGenerating(chatId: string, workspaceId: string | undefined, on: boolean, sessionId?: string): void {
   const was = generating.has(chatId)
   if (on) generating.set(chatId, workspaceId)
-  else generating.delete(chatId)
+  else { generating.delete(chatId); generatingSession.delete(chatId) }
+  if (on && sessionId) generatingSession.set(chatId, sessionId)
   if (was !== on) logBus.emit('busy', { chatId, workspaceId })
 }
 
@@ -355,7 +358,7 @@ export function startCompanionLog(): void {
       if (event.type === 'result' && !event.parent_tool_use_id && !replacedBy(chatId, id))
         setGenerating(chatId, workspaceId, false)
       else if (startsTurnByItself(event) && !replacedBy(chatId, id))
-        setGenerating(chatId, workspaceId, true)
+        setGenerating(chatId, workspaceId, true, id)
       let p = projectors.get(id)
       if (!p) {
         p = new TranscriptProjector()
@@ -445,7 +448,7 @@ export function startCompanionLog(): void {
       via?: 'conductor' | 'agent'
     }) => {
       if (!chatId) return
-      setGenerating(chatId, workspaceId, true)
+      setGenerating(chatId, workspaceId, true, id)
       const data: WireEventData = {
         kind: 'user',
         id: localId ?? `u-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -469,8 +472,8 @@ export function startCompanionLog(): void {
 
   // An automatic resend (after an account/model/provider switch, reset, or retry): the
   // person's bubble is already in the log, so only mark the turn active again.
-  agentBus.on('resend', ({ chatId, workspaceId }: { chatId?: string; workspaceId?: string }) => {
-    if (chatId) setGenerating(chatId, workspaceId, true)
+  agentBus.on('resend', ({ id, chatId, workspaceId }: { id: string; chatId?: string; workspaceId?: string }) => {
+    if (chatId) setGenerating(chatId, workspaceId, true, id)
   })
 
   // The CLI tries the first-choice model again every turn, so this would
@@ -509,6 +512,10 @@ export function startCompanionLog(): void {
         kind: 'notice',
         text: 'This conversation could not be resumed; the agent started fresh.'
       })
+  })
+
+  agentBus.on('turn-cancelled', ({ id, chatId, workspaceId }: { id: string; chatId?: string; workspaceId?: string }) => {
+    if (chatId && generatingSession.get(chatId) === id) setGenerating(chatId, workspaceId, false)
   })
 
   agentBus.on(

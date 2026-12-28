@@ -81,10 +81,16 @@ Files besides those above: `main/user-apps.ts`, `AppPane.tsx`.
 - Integration with #703 (`make-change-own-branch-my70kl7g`): retain its draft initialization in
   NewAppSheet and its sharing menu items in lib/user-apps. Resolve `createUserApp`'s overlapping
   signature by adding optional `provider` to its first argument; write the provider inside its
-  transaction immediately after `createChat`, only for non-received apps. Received apps must keep
-  #703's Claude assignment and main-process `receivedChatScope`/`setStaysOnAgent` checks.
+  transaction immediately after `createChat`. #703 at `a6971e6b` does NOT assign Claude; add
+  `if (staged?.origin === 'received' || o.provider) setChatProvider(chatId, staged?.origin === 'received' ? 'claude' : o.provider!)`.
+  In `chatOf`, immediately after the replacement `createChat(...)`, add
+  `if (a.origin === 'received') setChatProvider(chatId, 'claude')`.
+  Preserve main-process `receivedChatScope`/`setStaysOnAgent` checks unchanged.
   EasyChat already checks `ownApp.origin === 'received'` at its agent menu and `pickProvider`,
   hiding non-Claude options and refusing a non-Claude pick when #703's origin field is present.
+  Its effective provider is always Claude for a received app; legacy incorrect stored choices
+  are normalized to Claude without changing the global default. This also labels the composer
+  correctly before the stored choice has been repaired.
   No changes to the lock, permissions or network code are needed.
 - #711 (`sidebar-top-redesign-my7ecqzo`) changes AppsSection's header/create placement. This change
   leaves that file alone; its app menu comes from lib/user-apps, so both sidebar edits can remain.
@@ -92,3 +98,25 @@ Files besides those above: `main/user-apps.ts`, `AppPane.tsx`.
   changes, provider switches, data/Undo retention, default isolation, Change focus and sheet/menu
   pictures at 1440/800 px in light/dark. `COVE_PERF_DATA` clones data_copy output;
   `APPS_SHOTS` keeps pictures. Readiness is controlled in the test; no real inference is used.
+
+### Review fixes (review-716)
+
+- `stopAgent` publishes `turn-cancelled` after killing the outgoing process. The companion log
+  tracks the session owning the turn, clears that turn and broadcasts idle immediately, including
+  when an idle replacement already exists. Cancellation cannot clear a newer session's turn.
+- The sheet focuses the selected ready agent on opening, arrows skip unavailable agents and
+  wrap, and Escape closes only the menu and restores focus. Make rechecks readiness before
+  creating anything; failures keep the brief and attachments, with an explanation and retry.
+- `e2e/user-app-agent-regressions.spec.ts` keeps Codex signed in for the reviewer's later flow,
+  asserts idle and successful Undo after a running switch without another message, and covers
+  normal chats and signed-out submission separately. The original reviewer edges probe remains
+  unchanged: its old-bug assertion (lines 94–107) is expected to fail after the readiness fix.
+- Trial integration conflicts: main/user-apps.ts, preload/index.ts, renderer/components/user-apps.css,
+  renderer/lib/user-apps.ts, and this note. Retain #703's transactional staging, file/catalog/share
+  API and draft state; retain this branch's optional provider, Change request and menu actions.
+- #703's `user-app-share.test.ts` store mock also needs `setChatProvider` writing a `provider`
+  column in its in-memory chats table. The trial adds that column and asserts received creation
+  records Claude; it preserves all existing assertions. The trial-only integration patch is kept
+  with the verification artifacts, not applied to #703's branch.
+- The app chat’s unfolded agent menu drops its fixed minimum width so it fits narrow panes;
+  the received-app integration test asserts its right edge stays inside the window at 800 px.

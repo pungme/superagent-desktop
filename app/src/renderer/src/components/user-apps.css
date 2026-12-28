@@ -325,3 +325,6 @@
 .uapp-agent .easy-control-menu { bottom: calc(100% + 8px); top: auto; left: 0; }
 .uapp-agent .easy-control-item:disabled { opacity: .55; cursor: default; }
 @media (max-width: 700px) { .uapp-agent-caption { display: none; } }
+
+/* An app can leave its chat a narrow pane: fit the unfolded agent menu to that pane. */
+.easy-chat[data-user-app] .easy-controls.unfolded .easy-agent-menu { min-width: 0; }

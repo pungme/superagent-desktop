@@ -3587,9 +3587,16 @@ export const EasyChat = memo(function EasyChat({
   // Which agent runs THIS chat — its own if it has ever run, else the default.
   // Per chat rather than global, because the session id a chat holds belongs to
   // one backend: switching globally would orphan every other open conversation.
-  const provider = useStore((s) => s.chatProvider(workspaceId, chatId))
+  const ownApp = useUserApps((s) => s.apps.find((a) => a.chatId === chatId))
+  const receivedApp = !!ownApp && 'origin' in ownApp && ownApp.origin === 'received'
+  const storedProvider = useStore((s) => s.chatProvider(workspaceId, chatId))
+  const provider = receivedApp ? 'claude' : storedProvider
   const effectiveModel = startModel(provider, undefined, chatModel ?? undefined, model) ?? ''
   const setChatProvider = useStore((s) => s.setChatProvider)
+  useEffect(() => {
+    if (receivedApp && storedProvider !== 'claude')
+      void setChatProvider(workspaceId, chatId, 'claude', false)
+  }, [receivedApp, storedProvider, workspaceId, chatId, setChatProvider])
   // Read again whenever the agent changes: a switch moves the pick with it (main
   // keeps each agent's own and restores it), whoever made it — the picker here,
   // the phone, or a limit that carried the chat on.
@@ -8233,9 +8240,6 @@ export const EasyChat = memo(function EasyChat({
    * and main's recap hands the incoming agent the conversation so far — so the
    * chat continues rather than starting blank.
    */
-  const ownApp = useUserApps((s) => s.apps.find((a) => a.chatId === chatId))
-  // #703 adds origin to UserApp. Received apps must retain its Claude-only confinement.
-  const receivedApp = !!ownApp && 'origin' in ownApp && ownApp.origin === 'received'
   const pickProvider = (value: AgentProvider): void => {
     if (receivedApp && value !== 'claude') return
     setControlMenu(null)
@@ -8587,6 +8591,7 @@ export const EasyChat = memo(function EasyChat({
         agentDrag ? ` agent-drag${agentDrag.over ? ' agent-drag-over' : ''}` : ''
       }`}
       data-chat-view={chatId}
+      data-user-app={ownApp ? '' : undefined}
       data-conductor-main={conductorMain ? '' : undefined}
       data-selected={focused ? '' : undefined}
       data-floating={floating ? '' : undefined}

@@ -2647,6 +2647,8 @@ export function stopAgent(id: string, why = 'unspecified', opts: { quiet?: boole
     forgetStuckSamples(id)
     noteStopping(session.chatId, session.backend.pid)
     session.backend.kill()
+    // Publish cancellation now: an idle replacement may exist before the process exits.
+    agentBus.emit('turn-cancelled', { id, chatId: session.chatId, workspaceId: session.workspaceId })
   }
 }
 
