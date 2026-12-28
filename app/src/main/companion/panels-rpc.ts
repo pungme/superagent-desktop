@@ -46,6 +46,7 @@ import {
 import { holderOf, reservationOver, reserveSimulator, waitForSimulator } from '../sim-handoff'
 import { canTakeOver } from '../../shared/sim-handoff'
 import { makeRoomForBoot } from '../sim-cleanup'
+import { sentWhole } from './board-cards'
 import { editablePath, openForEdit, saveEdit } from './phone-files'
 import type { RpcResult } from './rpc'
 
@@ -249,7 +250,8 @@ function jpegOf(img: Electron.NativeImage, width: number, max: number): Buffer |
   while (out.length > max && quality > 30) out = img.toJPEG((quality -= 12))
   return out
 }
-const CARD_IMAGE_BYTES = 600_000
+/** Base64 twice over, it must stay under the relay's limit (fit-frame.ts), as `PHONE_IMAGE_BYTES` in rpc.ts. */
+const CARD_IMAGE_BYTES = 540_000
 const PAGE_IMAGE_BYTES = 140_000
 
 /** The frame each conversation's phone was last sent, for one that does not say what it holds. */
@@ -354,7 +356,12 @@ async function ownBrowser(method: string, params: unknown): Promise<RpcResult | 
 const OWN_BROWSER = new Set(['browser.screenshot', 'browser.open', 'browser.nav', 'browser.input'])
 
 /** The answer to one of this package's methods, or null when the method is not one it answers. */
-export async function panelsRpc(method: string, params: unknown): Promise<RpcResult | null> {
+export async function panelsRpc(
+  method: string,
+  params: unknown,
+  /** Which paired phone asks. */
+  phone = ''
+): Promise<RpcResult | null> {
   if (OWN_BROWSER.has(method)) return ownBrowser(method, params)
   if (method === 'sim.input') {
     // Used from the phone, it is in use: not handed on or turned off as idle.
@@ -447,14 +454,14 @@ export async function panelsRpc(method: string, params: unknown): Promise<RpcRes
       if (nativeImage.createFromBuffer(bytes).isEmpty())
         return fail('bad-params', 'That is not a picture.')
       if (!saveCardImage(p.data.id, p.data.name, bytes)) return fail('not-found', 'no such card')
-      return cardNow(p.data.id)
+      return cardNow(p.data.id, phone)
     }
     case 'panels.cardImageRemove': {
       const p = cardImage.safeParse(params)
       if (!p.success) return bad(p.error)
       // removeCardImage deletes the file it is given, so only one the card names.
       if (getCard(p.data.id)?.images.includes(p.data.path)) removeCardImage(p.data.id, p.data.path)
-      return cardNow(p.data.id)
+      return cardNow(p.data.id, phone)
     }
     case 'panels.simDevices': {
       const p = chat.safeParse(params)
@@ -487,9 +494,10 @@ export async function panelsRpc(method: string, params: unknown): Promise<RpcRes
   }
 }
 
-function cardNow(cardId: string): RpcResult {
+function cardNow(cardId: string, phone: string): RpcResult {
   const card = getCard(cardId)
   if (!card) return fail('not-found', 'no such card')
   announceBoard(card.workspaceId)
+  sentWhole(phone, card.id)
   return ok(card)
 }

@@ -94,6 +94,34 @@
 - Tests: `direct-link.test.ts`, `e2e.test.ts` ("same Wi-Fi"), iOS `DirectLinkTests`; numbers:
   `scripts/phone-link-bench.mjs <relay url | direct>` (`WIFI_RTT_MS`).
 
+## No message over 1 MB (2026-12-28)
+
+`today.get` sent every open card of every board whole (808 cards, 1.2 MB). The self-hosted relay closes the Mac's link on
+a message over 1,048,576 characters (1009). The Cloudflare worker takes up to 32 MiB from the Mac, but the iPhone's
+`URLSessionWebSocketTask` is left at its default `maximumMessageSize` of 1 MiB and fails with "Message too long": also there
+the link drops, the phone reconnects, asks again (Today asks every 15 s), and says the Mac is offline. The same-Wi-Fi link
+takes 8 MB and hid it.
+
+- `today-cards.ts`: title, project, chat; the texts empty (shipped apps need every field), at most 40 a board, and a line
+  "19 more, 59 in all: see this project's Todo list" as the last card of a board that was cut (id `more:<project>`; ticking or
+  handing it is refused in words).
+- `board-cards.ts`: a Todo list goes whole while it fits. The list of a folder holding other projects has all their cards
+  (1.5 MB): its long texts are cut, those of Done cards first, and say so. The phone saves a card's WHOLE text, and two
+  phones (or two sends) can hold two cuts, so the line itself says which: a count and a code over text and cut. A save gets
+  the rest of ITS send back in the line's place (words typed after the line stay after it), or is refused. Without the line
+  it is refused while THAT phone holds a cut text (kv `companion.boardCuts.<device>`, ended only by sending that phone the
+  whole text). An older cut copy can still be on its screen after that (two lists on an iPad, a lost answer), so the places
+  its last three copies were cut stay noted: a save that has the words before one and nothing of what follows is refused. A save over `CARD_BODY_MAX` (shared/card-limits.ts) is refused too: the store
+  would cut the end off without a word.
+- `fit-frame.ts`, called for every frame in `ClientConn.write`: over 1,000,000 sealed characters (8 MB on the same Wi-Fi)
+  an answer becomes an error in words, an event's texts are cut (its number must arrive), streaming text is split, a chat
+  list loses its previews and then its oldest chats (`fitChats`, called before the session notes what the phone holds, or a
+  chat left out would never arrive), anything else is not sent. Each is a line in `companion.log`.
+  `RelayClient.send` refuses what still gets past it.
+- Growing, not over yet (real data, sealed): chat list and welcome 398 KB, Conductor memory 428 KB, one Conductor 364 KB.
+- Tests: `fit-frame.test.ts`, `today-cards.test.ts`, `board-cards.test.ts`, `e2e.test.ts` ("thousands of long cards"); every
+  answer's size on real data: `e2e/phone-frame-sizes-real.spec.ts` (COVE_PERF_DATA, SIZES_OUT).
+
 ## The relay is closed for the day (2026-12-25)
 
 Close code 4413 (`CLOSE_QUOTA` in relay-client.ts): the Mac waits instead of redialling every 30 s. `quotaWaitMs`: right after midnight UTC, or a look every half hour (a plan bought elsewhere, a clock that differs), every minute for 20 minutes after Plus checkout opens. Wake and unlock (`kick()`) do not cut it short; Reconnect in Settings (`kick(true)`) does. Tests: `companion/relay-quota.test.ts` (a stand-in socket).

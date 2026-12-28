@@ -4,6 +4,7 @@ import { baseOf, planChats, type ChatsBase } from './chats-delta'
 import { app } from 'electron'
 import { join } from 'path'
 import { stringifyForPhone } from './wire-json'
+import { DIRECT_FRAME_MAX, RELAY_FRAME_MAX, fitChats, fitFrame } from './fit-frame'
 import { createHash } from 'crypto'
 import { Sealer, Opener, aadFor, probe, newToken, DeviceKeys } from './crypto'
 import { machineId } from './identity'
@@ -177,6 +178,12 @@ export class ClientConn {
       if (frame.t === 'welcome') frame = { ...frame, tree: [], chats: [] }
       else if (!SEND_ONLY_HEARS.has(frame.t)) return
     }
+    // Shortened first, if it must be: the next list is compared with what this phone was really sent.
+    if (frame.t === 'welcome' || frame.t === 'chats') {
+      const fit = fitChats(frame, this.frameMax)
+      if (fit.note) connLog(`conn ${this.id}: ${fit.note}`)
+      frame = fit.frame
+    }
     if (frame.t === 'delta') return this.addText(frame.chatId, frame.text)
     if (frame.t === 'browser') {
       // An incognito chat is the Mac's only, and so is what it browses.
@@ -241,12 +248,21 @@ export class ClientConn {
     this.write(frame)
   }
 
+  private get frameMax(): number {
+    return this.direct ? DIRECT_FRAME_MAX : RELAY_FRAME_MAX
+  }
+
   private write(frame: ServerFrame): void {
     if (!this.sealer) return
-    const wire = stringifyForPhone(frame)
-    const sealed = this.sealer.seal(wire)
-    this.bytes.add(frame.t, sealed.length)
-    this.relay.send(this.id, sealed)
+    // Never more than the way there takes: one message too big ends the link for good, as the phone
+    // comes back and asks for the same again (fit-frame.ts).
+    const { wires, note } = fitFrame(frame, this.frameMax)
+    if (note) connLog(`conn ${this.id}: ${note}`)
+    for (const wire of wires) {
+      const sealed = this.sealer.seal(wire)
+      this.bytes.add(frame.t, sealed.length)
+      this.relay.send(this.id, sealed)
+    }
   }
 
   /** The chat list this phone holds, to send the next one as what changed. */
@@ -688,7 +704,7 @@ export class ClientConn {
           )
           return
         }
-        const res = await handleRpc(frame.method, frame.params)
+        const res = await handleRpc(frame.method, frame.params, this.deviceId ?? undefined)
         this.send(
           res.ok
             ? { t: 'res', id: frame.id, ok: true, result: res.result }

@@ -132,9 +132,14 @@ export class RelayClient extends EventEmitter implements PhoneLink {
       this.ws.terminate()
       return
     }
-    if (data.length > RELAY_MAX_FRAME)
-      connLog(`conn ${conn}: a frame of ${data.length} bytes is more than the relay takes`)
-    this.pacer.send(conn, JSON.stringify({ t: 'msg', c: conn, d: data }))
+    const text = JSON.stringify({ t: 'msg', c: conn, d: data })
+    // ClientConn cuts what it sends to size (fit-frame.ts). This is for whatever does not come from
+    // there: one frame lost, not the link of every phone.
+    if (Buffer.byteLength(text) > RELAY_MAX_FRAME) {
+      connLog(`conn ${conn}: a frame of ${data.length} bytes is more than the relay takes: not sent`)
+      return
+    }
+    this.pacer.send(conn, text)
   }
 
   /** `flush`: let what was just sent (a `bye`) out first. Otherwise what still waits is not sent. */

@@ -1,6 +1,7 @@
 import { timingSafeEqual } from 'crypto'
 import { connLog } from './conn-log'
-import { getDb } from '../store'
+import { getDb, kvDel } from '../store'
+import { boardCutsKey } from './board-cuts-key'
 import { protect, unprotect, machineId } from './identity'
 import { deriveKeys, hashToken, newSecret, DeviceKeys } from './crypto'
 import { derivePushKey } from './push-crypto'
@@ -89,6 +90,7 @@ export function commitRekey(id: string, now = Date.now()): void {
 
 export function removeDevice(id: string): void {
   getDb().prepare('DELETE FROM devices WHERE id = ?').run(id)
+  kvDel(boardCutsKey(id))
   keyCache.delete(id)
   pushKeyCache.delete(id)
   nextKeyCache.delete(id)
