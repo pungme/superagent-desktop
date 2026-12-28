@@ -1,5 +1,5 @@
 import { useUserApps } from '../lib/user-apps'
-import { sendAgainOf, type TurnSend } from '../lib/stopped-by-switch'
+import { joinedTurn, sendAgainOf, withSend, type TurnSend } from '../lib/stopped-by-switch'
 import {
   foldOfflineRuns,
   friendlyFailure,
@@ -5870,6 +5870,8 @@ export const EasyChat = memo(function EasyChat({
               if (!info?.inTurn || turnOver || disposed || agentIdRef.current !== id) return
               // What was said before this view came is not here: its end is no empty turn.
               streamedThisTurnRef.current = true
+              turnSendsRef.current = joinedTurn(turnSendsRef.current)
+              turnInFlightRef.current = true
               setGenerating(true)
               setJoinedAt(info.turnAt || null)
               const calls = info.calls.filter((c) => !returned.has(c.id))
@@ -5900,8 +5902,11 @@ export const EasyChat = memo(function EasyChat({
                 }
               }
             ])
-            if (!turnInFlightRef.current) turnSendsRef.current = []
-            if (source !== 'superagent') turnSendsRef.current.push({ text, images: [], partial: !!imageCount })
+            const starts = !turnInFlightRef.current
+            // Superagent's own words are not the person's to send again.
+            if (source !== 'superagent')
+              turnSendsRef.current = withSend(turnSendsRef.current, { text, images: [], partial: !!imageCount }, starts)
+            else if (starts) turnSendsRef.current = []
             turnInFlightRef.current = true
             setGenerating(true)
             setThinking(true)
@@ -6735,8 +6740,17 @@ export const EasyChat = memo(function EasyChat({
     // notification clears them.
     if (!interjecting) setRunningAgents((prev) => prev.filter((a) => a.background))
     const payload = images.map((im) => ({ mediaType: im.mediaType, data: im.data }))
-    if (!interjecting) turnSendsRef.current = []
-    turnSendsRef.current.push({ text: asWritten, images: payload, replyTo: reply ?? undefined })
+    const sent: TurnSend = { text: asWritten, images: payload, replyTo: reply ?? undefined }
+    turnSendsRef.current = withSend(turnSendsRef.current, sent, !interjecting)
+    // Main may run a turn this view has not joined. Asked before the message goes, so the answer is
+    // about before it (`mainTurn` is up to two seconds old: a turn just over would still count).
+    if (!interjecting)
+      void window.cove
+        .agentPhase?.(chatId)
+        .then((info) => {
+          if (info?.inTurn && turnSendsRef.current[0] === sent) turnSendsRef.current = joinedTurn(turnSendsRef.current)
+        })
+        .catch(() => undefined)
     setSwitchOffer(null)
     if (!interjecting) {
       inFlightSendRef.current = { text: agentText, images: payload, replyTo: reply ?? undefined }

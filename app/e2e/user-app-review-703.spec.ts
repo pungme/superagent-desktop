@@ -234,6 +234,77 @@ test('the offer goes with a new message, is sent once when pressed at once, and 
   }
 })
 
+for (const kind of ['app', 'ordinary', 'opened-first']) {
+  test(`a request that ran before its chat was opened, one message added: the note, and no button: ${kind}`, async () => {
+    test.setTimeout(150_000)
+    const { r, app, page } = await start('light')
+    try {
+      // Begun by main in a chat no window shows, as from the phone or the start screen.
+      const { chatId, workspaceId } = await page.evaluate(async (kind) => {
+        const { workspaceId } = await window.cove.desktopChatHome()
+        if (kind !== 'app') {
+          const chatId = await window.cove.chatCreate(workspaceId)
+          await window.cove.chatUpdate(chatId, { provider: 'claude' })
+          return { chatId, workspaceId }
+        }
+        const m = (await window.cove.userApps.make('Water the plants', 'claude'))!
+        const a = (await window.cove.userApps.list()).find((x) => x.id === m.id)!
+        return { chatId: a.chatId, workspaceId }
+      }, kind)
+      const first = `${kind}-original`
+      const open = (): Promise<void> =>
+        app.evaluate(
+          ({ BrowserWindow }, t) => BrowserWindow.getAllWindows()[0].webContents.send('dot:open-chat', t),
+          { chatId, workspaceId }
+        )
+      if (kind === 'opened-first') {
+        await open()
+        await expect(page.locator(`[data-chat-view="${chatId}"] textarea.easy-input:visible`).first()).toBeVisible()
+      }
+      if (kind !== 'app') {
+        expect(await page.evaluate(([id, t]) => window.cove.chatSendFirst(id, t), [chatId, first])).toEqual({ ok: true })
+        await expect.poll(() => told(r, first), { timeout: 20_000 }).toEqual(['claude'])
+        if (kind === 'ordinary') await open()
+      } else await expect.poll(() => told(r, 'Water the plants'), { timeout: 20_000 }).toEqual(['claude'])
+      const chat = page.locator(`[data-chat-view="${chatId}"]`)
+      await expect(chat.locator('textarea.easy-input:visible').first()).toBeVisible()
+      const runs = (): Promise<boolean> =>
+        page.evaluate(async (id) => (await window.cove.agentPhase(id))?.inTurn ?? false, chatId)
+      expect(await runs(), `${kind}: it runs while the chat opens`).toBe(true)
+      const added = `${kind}-addition`
+      await say(chat, added)
+      await expect.poll(() => told(r, added), { timeout: 5000 }).toEqual(['claude'])
+      expect(await runs(), `${kind}: it still runs`).toBe(true)
+      await pick(page, 'codex')
+      await expect(chat.getByText(NOTE)).toBeVisible()
+      await page.waitForTimeout(2500)
+      if (SHOTS) await shoot(app, page, null, join(SHOTS, `joined-${kind}-light.png`))
+      await expect(chat.getByTestId('switch-offer')).toHaveCount(0)
+      expect(told(r, added), `${kind}: nothing went by itself`).toEqual(['claude'])
+    } finally {
+      await app.close()
+    }
+  })
+}
+
+test('a turn this window began is offered again after the button was pressed and the agent changed once more', async () => {
+  test.setTimeout(120_000)
+  const { r, app, page } = await start('light')
+  try {
+    const { chat } = await own(page)
+    await say(chat, 'all-of-it')
+    await expect.poll(() => told(r, 'all-of-it'), { timeout: 20_000 }).toEqual(['claude'])
+    await pick(page, 'codex')
+    const offer = chat.getByTestId('switch-offer')
+    await offer.getByRole('button', { name: 'Send it again' }).click()
+    await expect.poll(() => told(r, 'all-of-it'), { timeout: 20_000 }).toEqual(['claude', 'codex'])
+    await pick(page, 'claude')
+    await expect(offer).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
 test('a file whose name is not text says so in words, and adds nothing', async () => {
   test.setTimeout(90_000)
   const { r, app, page } = await start('light')

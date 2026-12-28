@@ -81,12 +81,19 @@ for (const theme of ['light','dark']) test(`received app stays Claude in menu an
   console.log('REVIEW received menu: Claude only')
   for(const provider of ['codex','antigravity'] as const){
    await page.evaluate(async ({chatId,provider})=>{await window.cove.chatUpdate(chatId,{provider,claudeSessionId:null})}, {chatId:a.chatId,provider})
-   const before=readFileSync(r.log,'utf8').split('\n').filter(l=>l.includes('"start":true')).length
+   const lines=()=>readFileSync(r.log,'utf8').split('\n').filter(Boolean).map(l=>JSON.parse(l) as {start?:true;text?:string;pid:number;cwd:string;args:string[]})
+   const before=lines().length
    const sid=await page.evaluate(({chatId,provider})=>window.cove.agentStart({chatId,provider,cwd:'/tmp',permissionMode:'bypassPermissions'}),{chatId:a.chatId,provider})
-   await expect.poll(()=>readFileSync(r.log,'utf8').split('\n').filter(l=>l.includes('"start":true')).length).toBeGreaterThan(before)
-   const last=readFileSync(r.log,'utf8').split('\n').filter(l=>l.includes('"start":true')).map(l=>JSON.parse(l)).at(-1)
-   expect(last.cwd).toContain(`/apps/${a.id}/files`)
-   expect(last.args).toEqual(expect.arrayContaining(['--restricted','--safe-mode','--strict-mcp-config']))
+   // Other chats start agents too. Which process this request got: the one that is given its words, wherever it runs.
+   const words=`who-got-this-${provider}`
+   await page.evaluate(({sid,words})=>window.cove.agentSend(sid,words),{sid,words})
+   await expect.poll(()=>lines().filter(l=>l.text?.includes(words)).length).toBe(1)
+   const now=lines(),got=now.find(l=>l.text?.includes(words))!
+   const started=now.slice(before).find(l=>l.start&&l.pid===got.pid)
+   expect(started,'a new start, made by this request').toBeTruthy()
+   expect(started!.cwd).toContain(`/apps/${a.id}/files`)
+   expect(now.slice(before).filter(l=>/^(\/private)?\/tmp(\/|$)/.test(l.cwd)),'nothing runs in the folder it asked for').toEqual([])
+   expect(started!.args).toEqual(expect.arrayContaining(['--restricted','--safe-mode','--strict-mcp-config']))
    console.log('REVIEW requested '+provider+': Claude stand-in started, confined flags and app folder verified')
    await page.evaluate(id=>window.cove.agentStop(id),sid)
    await page.reload()

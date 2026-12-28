@@ -17,7 +17,7 @@ if (args[0] === 'mcp' || args[0] === 'update' || !args.includes('stream-json')) 
 const r = args.indexOf('--resume')
 const sid = r >= 0 ? args[r + 1] : 's-' + process.pid
 const out = (o) => process.stdout.write(JSON.stringify({ session_id: sid, ...o }) + '\\n')
-fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ start: true, cwd: process.cwd(), args }) + '\\n')
+fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ start: true, pid: process.pid, cwd: process.cwd(), args }) + '\\n')
 out({ type: 'system', subtype: 'init', model: 'claude-opus-5-6', tools: [] })
 let buf = '', ms = 0
 process.on('SIGINT', () => process.exit(0))
@@ -29,7 +29,7 @@ process.stdin.on('data', (c) => {
     let m; try { m = JSON.parse(line) } catch { continue }
     if (m.type !== 'user') continue
     const text = [].concat(m.message.content).map((p) => p.text || p).join('')
-    fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ text, cwd: process.cwd() }) + '\\n')
+    fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ text, pid: process.pid, cwd: process.cwd() }) + '\\n')
     // FAKE_MAP: [[words, page, answer], …] for a run whose words are looked at.
     const known = JSON.parse(process.env.FAKE_MAP || '[]').find((k) => text.includes(k[0]))
     const page = known ? known[1] : (/page:([a-z0-9]+)/.exec(text) || [])[1]
@@ -112,7 +112,9 @@ export function rig(): Rig {
         localStorage.setItem('cove.connectionsOffered', '1')
       })
       // The stand-in is signed in: the "What should your app do?" sheet starts no agent that is not.
-      await app.evaluate(({ ipcMain }) => {
+      // Answered a moment later: at once, it failed now and then with "promise was garbage collected".
+      await app.evaluate(async ({ ipcMain }) => {
+        await new Promise((r) => setImmediate(r))
         ipcMain.removeHandler('env:detect')
         ipcMain.handle('env:detect', () => ({
           claude: { installed: true, loggedIn: true },

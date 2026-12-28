@@ -96,7 +96,9 @@ test('app choice reaches the builder; Change focuses; switching keeps data and u
     await expect.poll(() => readFileSync(join(r.data, 'apps', a.id, 'files', 'index.html'), 'utf8')).toContain('Freezer updated')
     // Quiet windows defer refresh until focus returns; emit that event without showing a window.
     await page.waitForTimeout(350) // the source watcher coalesces saves for 250 ms
-    await app.evaluate(({ app, BrowserWindow }) => {
+    // Answered a moment later: at once, 3 of 4 runs failed with "promise was garbage collected".
+    await app.evaluate(async ({ app, BrowserWindow }) => {
+      await new Promise((r) => setImmediate(r))
       app.emit('browser-window-focus', {}, BrowserWindow.getAllWindows()[0])
     })
     await expect.poll(() => inApp(app, a.id, 'document.title'), { timeout: 30_000 }).toBe('Freezer updated')

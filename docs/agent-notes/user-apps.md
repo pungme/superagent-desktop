@@ -164,6 +164,7 @@ their own app they can prompt and change things like with normal superagent stuf
 - **"Not saved" and "needs you" stand side by side** in the Apps row: neither hides the other.
 - **A file that cannot be read is always said** (`readPackage`, `openAppFile`): a name that is not text is a damaged file.
 - **Agent changed mid-request** (any chat, `pickByHand` in EasyChat): "Not finished: you switched to Codex." and "Send it
-  again", once and only on a press (`lib/stopped-by-switch.ts`); a new turn takes the offer away. Nothing is offered for what
+  again", once and only on a press (`lib/stopped-by-switch.ts`); a new turn takes the offer away. No button for a
+  turn this window did not see begin (`joinedTurn`, `withSend`): it would send only the part added here. Nothing is offered for what
   main or a restart still hands to the next run. A switch from the phone does not say it yet.
   `e2e/user-app-review-703.spec.ts` (COVE_PERF_DATA, APPS_SHOTS).
