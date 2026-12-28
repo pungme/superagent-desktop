@@ -257,6 +257,8 @@ function workerWorkspace(chatId: string): string | null {
 import { conductorPrompt } from '../shared/conductor'
 import { ORDER_KEY, applyOrder, parseOrder } from '../shared/conductor-order'
 import type { PaletteAgent, PaletteConductor } from '../shared/palette-conductor'
+import type { WireAutoAllowRule } from '../shared/companion-protocol'
+import type { MoveResult } from './account-move'
 import { parseBefore } from '../shared/conductor-bulk-delete'
 import { clipTail, forConductor, pendingAsk, type ChoiceSpec } from '../shared/ask-block'
 import { askSig, askThread, withAskRef } from '../shared/ask-link'
@@ -9304,6 +9306,70 @@ export function conductorStateFor(workspaceId: string): ConductorState | null {
   return stateOf(workspaceId)
 }
 
+/** One agent (or the Main chat) to another account: its card's choice, on the Mac and on the phone. */
+export async function moveAgentAccount(chatId: string, target: string): Promise<MoveResult> {
+  const { moveChatToAccount } = await import('./account-move')
+  const r = await moveChatToAccount(chatId, target, { busy: isGenerating(chatId) })
+  const wsId =
+    conductorOfWorker(getDb(), chatId)?.workspaceId ?? conductorOfMain(getDb(), chatId)?.workspaceId
+  if (wsId) broadcastToWindows('conductor:changed', { workspaceId: wsId })
+  return r
+}
+
+/** Every agent of the project (and its Main) that is stuck on a used-up account. */
+export async function moveLimitedAgents(
+  workspaceId: string,
+  target: string
+): Promise<{ moved: { chatId: string; account: string }[]; error?: string }> {
+  const { moveLimitedChats } = await import('./account-move')
+  const main = getConductor(getDb(), workspaceId)?.chatId
+  const ids = [...(main ? [main] : []), ...listSessions(getDb(), workspaceId).map((r) => r.chatId)]
+  const r = await moveLimitedChats(ids, target, (id) => isGenerating(id))
+  broadcastToWindows('conductor:changed', { workspaceId })
+  return r
+}
+
+/** The project's Main chat, or null without a Conductor. */
+export const conductorChatOf = (workspaceId: string): string | null =>
+  getConductor(getDb(), workspaceId)?.chatId ?? null
+
+/** How many commits of an agent are not on main, as its card says (from the kept git look; never asks git itself). */
+export const unmergedOf = (chatId: string): number =>
+  cachedGit(getChat(chatId)?.cwd ?? null, 60_000).unmerged ?? 0
+
+/** Whether a chat is this project's agent or its Main: what the phone may name in a call about it. */
+export function inConductor(workspaceId: string, chatId: string): boolean {
+  return (
+    conductorOfWorker(getDb(), chatId)?.workspaceId === workspaceId ||
+    getConductor(getDb(), workspaceId)?.chatId === chatId
+  )
+}
+
+/** The project's chats a Conductor could take over (never an earlier Conductor's own chat, never an incognito one). */
+export function connectableChats(workspaceId: string): { chatId: string; title: string }[] {
+  const former = new Set(formerMainsOf(workspaceId))
+  const rows = getDb()
+    .prepare(
+      `SELECT id, title FROM chats
+        WHERE workspaceId = ? AND conductorParentId IS NULL AND COALESCE(incognito, 0) = 0 AND archivedAt IS NULL
+          AND COALESCE(title, '') <> '' AND id <> COALESCE((SELECT conductorChatId FROM workspaces WHERE id = ?), '')
+        ORDER BY updatedAt DESC`
+    )
+    .all(workspaceId, workspaceId) as { id: string; title: string }[]
+  return rows.filter((r) => !former.has(r.id)).map((r) => ({ chatId: r.id, title: r.title }))
+}
+
+/** Every Conductor's Auto-allow switch by project. An archived project's only while it is on: it still counts. */
+export function autoAllowRules(): WireAutoAllowRule[] {
+  const rows = getDb()
+    .prepare('SELECT id, name, archivedAt FROM workspaces WHERE conductorChatId IS NOT NULL ORDER BY name')
+    .all() as { id: string; name: string; archivedAt: number | null }[]
+  return rows
+    .map((w) => ({ workspaceId: w.id, project: w.name, ...autoAllowState(w.id), gone: w.archivedAt != null }))
+    .filter((r) => r.on || !r.gone)
+    .map(({ gone: _gone, ...r }) => r)
+}
+
 /** Confirm or Auto, from the phone. */
 export function setConductorRouting(workspaceId: string, mode: 'auto' | 'confirm'): boolean {
   if (!getConductor(getDb(), workspaceId)) return false
@@ -9992,23 +10058,12 @@ export function registerConductorIpc(): void {
       return null
     }
   })
-  ipcMain.handle('conductor:set-account', async (_e, chatId: string, target: string) => {
-    const id = String(chatId)
-    const { moveChatToAccount } = await import('./account-move')
-    const r = await moveChatToAccount(id, String(target || 'best'), { busy: isGenerating(id) })
-    const wsId = conductorOfWorker(getDb(), id)?.workspaceId ?? conductorOfMain(getDb(), id)?.workspaceId
-    if (wsId) broadcastToWindows('conductor:changed', { workspaceId: wsId })
-    return r
-  })
-  ipcMain.handle('conductor:move-limited', async (_e, ws: string, target: string) => {
-    const workspaceId = String(ws)
-    const { moveLimitedChats } = await import('./account-move')
-    const main = getConductor(getDb(), workspaceId)?.chatId
-    const ids = [...(main ? [main] : []), ...listSessions(getDb(), workspaceId).map((r) => r.chatId)]
-    const r = await moveLimitedChats(ids, String(target || 'best'), (id) => isGenerating(id))
-    broadcastToWindows('conductor:changed', { workspaceId })
-    return r
-  })
+  ipcMain.handle('conductor:set-account', (_e, chatId: string, target: string) =>
+    moveAgentAccount(String(chatId), String(target || 'best'))
+  )
+  ipcMain.handle('conductor:move-limited', (_e, ws: string, target: string) =>
+    moveLimitedAgents(String(ws), String(target || 'best'))
+  )
   ipcMain.handle('conductor:send', async (_e, chatId: string, text: string, pics?: unknown, saved?: unknown) => {
     if (!conductorOfWorker(getDb(), String(chatId))) return { ok: false, error: 'not a session' }
     let t = String(text ?? '').trim()

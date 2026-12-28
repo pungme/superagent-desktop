@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { execFileSync } from 'child_process'
-import { mkdtempSync, rmSync, writeFileSync, utimesSync, existsSync } from 'fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, utimesSync, existsSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { forgetGit, freshGit, setGitFetchEnabled, fetchNow, pullMain, STALE_AFTER } from './session-git'
@@ -200,6 +200,21 @@ describe('the remote ref is fresh, or the number says so', () => {
     commit(other, 'theirs.txt', 'y\n')
     run(other, 'push', '-q', 'origin', 'main')
     const r = await pullMain(me, 'main')
-    expect(r.ok).toBe(false)
+    expect(r).toEqual({ ok: false, error: expect.stringMatching(/^main on this Mac has commits of its own.*Nothing was changed/) })
+    // The same when main is not the branch on screen.
+    const mine = run(me, 'rev-parse', 'main').trim()
+    run(me, 'checkout', '-q', '-b', 'side')
+    expect(await pullMain(me, 'main')).toEqual({ ok: false, error: expect.stringMatching(/commits of its own/) })
+    expect(run(me, 'rev-parse', 'main').trim()).toBe(mine)
+  })
+  it('Pull leaves a change that is not committed alone, and says so', async () => {
+    commit(other, 'late.txt', 'theirs\n')
+    run(other, 'push', '-q', 'origin', 'main')
+    run(me, 'checkout', '-q', 'main')
+    writeFileSync(join(me, 'late.txt'), 'mine, not committed\n')
+    const was = run(me, 'rev-parse', 'main').trim()
+    expect(await pullMain(me, 'main')).toEqual({ ok: false, error: expect.stringMatching(/not committed.*Nothing was changed/) })
+    expect(run(me, 'rev-parse', 'main').trim()).toBe(was)
+    expect(readFileSync(join(me, 'late.txt'), 'utf8')).toBe('mine, not committed\n')
   })
 })

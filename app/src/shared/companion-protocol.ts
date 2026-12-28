@@ -194,6 +194,10 @@ export interface SecureAsk {
   expiresAt: number
 }
 
+/** The same card for turning on Auto-allow from a phone (main/companion/auto-allow-phone.ts). `what` is in the
+ *  digest and its id is known there only: a signature for one is no good for the other. */
+export type AutoAllowAsk = Omit<SecureAsk, 'what'> & { what: 'auto-allow' }
+
 /** A persisted, replayable entry. `seq` is per chat and strictly increasing. */
 export interface WireEvent {
   chatId: string
@@ -743,12 +747,46 @@ export interface WireWorktree {
 
 /** A. Agents: run a whole Conductor from the phone (rows 3, 4, 5, 11, 12, 17, 18). Answered by main/companion/agents-rpc.ts; a name not answered yet is refused as unknown. */
 export type AgentsMethod =
+  /** {chatId} -> WireAgentDetails */
   | 'agents.details'
+  /** {workspaceId, chatId?, to: account id | 'best'} -> WireAccountMove. Without chatId: every agent stuck on a used-up account. */
   | 'agents.moveAccount'
-  | 'agents.mainStatus'
+  /** {workspaceId} -> {}; refused in words when it is no plain fast-forward. That main is behind is `mainBehind` of `conductor.get`. */
   | 'agents.pullMain'
+  /** {workspaceId} -> {chats}: the project's chats a Conductor could take over, newest first. */
+  | 'agents.chats'
+  /** {} -> {rules: WireAutoAllowRule[]} */
   | 'agents.autoAllowRules'
+  /** {workspaceId, on, keep} -> {rules, ask?}; `ask`: nothing changed yet, sign it: {id, digest, sig} -> {rules}. */
   | 'agents.autoAllowRule'
+
+/** One Conductor's Auto-allow switch. */
+export interface WireAutoAllowRule {
+  workspaceId: string
+  project: string
+  on: boolean
+  /** Stays on after Superagent restarts. */
+  keep: boolean
+}
+
+/** What an agent did (shared/agent-card.ts AgentDetails), cut to what a phone's link takes. */
+export interface WireAgentDetails {
+  report?: { text: string; at: number }
+  /** The report is longer than what is here. */
+  reportCut?: boolean
+  steps: { at: number; tool?: string; text: string }[]
+  instruction?: { text: string; at: number; notice?: boolean }
+  background: number
+  commits: { sha: string; subject: string; at: number }[]
+  /** Commits not on main in all; `commits` holds the newest. */
+  unmerged: number
+}
+
+export interface WireAccountMove {
+  moved: { chatId: string; account: string }[]
+  /** Why nothing, or not everything, moved. */
+  why?: string
+}
 
 /** B. Chat: nothing in a chat needs the Mac (rows 2, 7, 10, 25). Answered by main/companion/history-rpc.ts; a name not answered yet is refused as unknown. */
 export type HistoryMethod =

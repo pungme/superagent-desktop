@@ -557,6 +557,19 @@ export function forgetGit(cwd?: string): void {
  * Bring the local main up to origin/main, only when it can be a fast-forward. Fetches first. Never
  * called by itself: the person asks (the "main is N behind" note's Pull button).
  */
+/** Why git would not move main forward, in words. Nothing was changed: it is a fast-forward or nothing. */
+export function pullProblem(said: string, name: string): string {
+  if (/non-fast-forward|not possible to fast-forward|diverg/i.test(said))
+    return `${name} on this Mac has commits of its own, so it cannot simply move forward. Nothing was changed. Ask an agent to merge the two.`
+  if (/would be overwritten|unmerged files|not concluded your merge|you have unstaged/i.test(said))
+    return `Files in the project folder have changes that are not committed, and the pull would touch them. Nothing was changed. Commit them first.`
+  if (/refusing to fetch into|checked out at/i.test(said))
+    return `${name} is open in another folder, so it cannot be moved from here. Nothing was changed.`
+  if (/index\.lock|another git process/i.test(said))
+    return 'Another git command is working in this project. Try again in a moment.'
+  return said.split('\n').find((l) => /^(error|fatal):/.test(l)) ?? said.split('\n')[0]
+}
+
 export async function pullMain(
   repo: string,
   name: string
@@ -573,7 +586,7 @@ export async function pullMain(
         ...(cur === name ? ['merge', '--ff-only', upstream] : ['fetch', '.', `${upstream}:${name}`])
       ],
       { timeout: 30_000, encoding: 'utf8' },
-      (err, _o, e) => res(err ? String(e || err.message).split('\n')[0] : null)
+      (err, _o, e) => res(err ? pullProblem(String(e || err.message), name) : null)
     )
   )
   if (out !== null) return { ok: false, error: out }
