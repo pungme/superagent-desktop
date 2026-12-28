@@ -1,6 +1,6 @@
 # A phone's queued messages (2026-12-28, review of #716)
 
-`stopAgent` says at once that the turn is over (`turn-cancelled`), so nothing reads as working after a switch. The
+`stopAgent` (`main/agent.ts`) says at once that the turn is over (`turn-cancelled`), so nothing reads as working after a switch. The
 phone's queue used to go out on that very signal, inside the caller: to the agent being left (the switch was undone), or
 under a replacement that then took its place (the message was gone). `main/phone-queue.ts` now decides:
 
@@ -11,7 +11,7 @@ under a replacement that then took its place (the message was gone). `main/phone
   goes out until another turn has run.
 - Stop from the phone or the dot: stays queued, goes after the next turn. `busy` is also emitted for background tasks and
   a second time on an exit (reaper.ts), and that second one sent the queue right after a Stop: only a turn that was
-  running counts as an end (`turns` in rpc.ts).
+  running counts as an end (`turns` in companion/rpc.ts).
 - A row is deleted once its agent emitted an event after taking it. Cut before that, it goes to the next agent without a
   second bubble. An agent that dies at start is not started again for it; the row waits for the next turn.
 

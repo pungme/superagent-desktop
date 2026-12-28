@@ -35,7 +35,11 @@ for (const theme of ['light','dark']) test(`received app stays Claude in menu an
   expect(await page.evaluate(async id=>(await window.cove.chatListAll()).find(c=>c.id===id)?.provider,a.chatId)).toBe('claude')
   expect(await page.evaluate(()=>localStorage.getItem('cove.provider'))).toBe('codex')
   await expect(composer).toHaveAttribute('placeholder',/Change this app/)
-  await inApp(app,a.id,`superagent.data.set('retained',42)`)
+  // Its page may not be open yet, and then nothing is written (25 of 32 runs): wait until it is.
+  await expect.poll(async()=>{
+   const said=await inApp(app,a.id,`superagent.data.set('retained',42); superagent.data.get('retained')`)
+   return said
+  }).toBe(42)
   const oldChat=a.chatId
   await page.evaluate(id=>window.cove.chatDelete(id),oldChat)
   await (await onAppsPage(page, a.id)).click({button:'right'})
