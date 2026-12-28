@@ -12,6 +12,7 @@
 
 import type { BulkSettled } from './conductor-bulk-delete'
 import type { TriageItem } from './conductor-triage'
+import type { Contact, FieldDef } from './contacts'
 
 export const PROTOCOL_VERSION = 1
 
@@ -378,6 +379,14 @@ export interface WireBattery {
   pluggedIn: boolean
 }
 
+export interface WirePackages {
+  agents?: number
+  history?: number
+  lists?: number
+  panels?: number
+  macSettings?: number
+}
+
 export interface WireMachine {
   name: string
   appVersion: string
@@ -397,6 +406,11 @@ export interface WireMachine {
    * `prompts.examples`. A phone with the hello cap 'prompts' hears `{t:'prompts', rev}` on a change.
    */
   promptLibrary?: number
+  /**
+   * What this Mac answers of each phone work package (main/companion/<name>-rpc.ts), each with a
+   * level of its own. A package at 0, or a Mac from before, is absent: the phone shows nothing of it.
+   */
+  packages?: WirePackages
   /**
    * The Conductor methods this Mac answers: 1 = get/routing/enable/messages/send/session/memory/merge,
    * 2 = also `conductor.overview` and `conductor.image`, and `route` on a Conductor receipt's tool event,
@@ -631,6 +645,8 @@ export interface WireBrowser {
   canGoBack: boolean
   canGoForward: boolean
   loading: boolean
+  /** The page is in the person's own browser app ("Brave"): to look at, not to use from the phone. */
+  app?: string
 }
 
 /** The iOS Simulator a conversation has open on the Mac, mirrored to the phone. */
@@ -682,7 +698,200 @@ export interface WireWorktree {
   chatTitle?: string
 }
 
+/** A. Agents: run a whole Conductor from the phone (rows 3, 4, 5, 11, 12, 17, 18). Answered by main/companion/agents-rpc.ts; a name not answered yet is refused as unknown. */
+export type AgentsMethod =
+  | 'agents.details'
+  | 'agents.moveAccount'
+  | 'agents.mainStatus'
+  | 'agents.pullMain'
+  | 'agents.autoAllowRules'
+  | 'agents.autoAllowRule'
+
+/** B. Chat: nothing in a chat needs the Mac (rows 2, 7, 10, 25). Answered by main/companion/history-rpc.ts; a name not answered yet is refused as unknown. */
+export type HistoryMethod =
+  'history.before' | 'history.untilDone' | 'history.pins' | 'history.pin' | 'history.editResend'
+
+/** `lists.archived`. */
+export interface WireArchive {
+  chats: { id: string; archivedAt: number }[]
+  /** `chats`: how many conversations are kept with it. */
+  projects: { id: string; archivedAt: number; chats: number }[]
+}
+
+/** `lists.changes`: a chat's own copy of the project against the project. */
+export interface WireChatChanges {
+  /** 'unknown': the Mac cannot tell; `why` says so in words. */
+  state: 'none' | 'changes' | 'unknown'
+  /** The branch it was cut from and is kept on. */
+  base: string | null
+  commits: number
+  /** The first of them; `total` counts all. A copy of several repos: `repo/path`. */
+  files: { path: string; how: 'added' | 'changed' | 'deleted' }[]
+  total: number
+  /** The changed repos, in a project that is a folder of them. */
+  repos?: string[]
+  /** What was looked at: `lists.throwChanges` takes away this and nothing newer. */
+  rev: string
+  /** Its agent is at work now: neither Keep nor Throw away until it is done. */
+  working?: boolean
+  why?: string
+}
+
+export interface WireKeepResult {
+  kept: boolean
+  /** There was nothing the project did not have. */
+  nothing?: boolean
+  repos?: string[]
+  /** It did not go through, in words; nothing was changed unless they say so. */
+  why?: string
+  /** The reason is a clash: the agent can be asked to sort it out. */
+  clash?: boolean
+  repo?: string
+}
+
+export interface WireThrowResult {
+  thrown: boolean
+  why?: string
+  /** Something was written since `rev`: look again. */
+  moved?: boolean
+}
+
+/** `lists.branchInfo`. */
+export interface WireBranchLoss {
+  branch: string
+  base: string | null
+  /** Commits that are in no other place the Mac compared it with (`base`), and their first lines. */
+  commits: number
+  subjects: string[]
+  /** Files in its folder that were never committed. */
+  unsaved: number
+  folder: string | null
+  rev: string
+  /** It cannot be deleted, in words. */
+  refused?: string
+  /** `lists.mergeBranch` works on it. */
+  canMerge?: boolean
+}
+
+/** C. Lists and branches: tidy projects and chats from the phone (rows 6, 9, 28 to 31). Answered by main/companion/lists-rpc.ts; a name not answered yet is refused as unknown. */
+export type ListsMethod =
+  /** When each archived chat and project was archived, newest first: `WireArchive`. The lists carry `archived`. */
+  | 'lists.archived'
+  /** `{workspaceId, archived}`. Refused in words while something in it runs. (Chats: `chat.archive`.) */
+  | 'lists.archiveProject'
+  /** `{chatId}` → `WireChatChanges`: what the chat's own copy holds that is not in the project. */
+  | 'lists.changes'
+  /** `{chatId}` → `WireKeepResult`. The chat stays, and goes on from the project as it is then. */
+  | 'lists.keepChanges'
+  /** `{chatId, rev}` → `WireThrowResult`. `rev` is the one the person was shown. The chat stays. */
+  | 'lists.throwChanges'
+  /** `{workspaceId, groupId, before}`: before that project, or last in the group for null. Answers nothing; the tree is pushed. */
+  | 'lists.moveProject'
+  /** `{groupId, before}`: before that group, or last for null. */
+  | 'lists.moveGroup'
+  /** `{[workspaceId]: {ahead, behind}}` for the projects with an upstream, as of the Mac's last fetch. */
+  | 'lists.aheadBehind'
+  /** `{chatId}`: empty the conversation; the chat stays. Its agent stops. */
+  | 'lists.clearChat'
+  /** `{workspaceId, branch}` → `WireBranchLoss`: what deleting it would lose. */
+  | 'lists.branchInfo'
+  /** `{workspaceId, branch}` → `WireKeepResult`: a branch with a folder and no chat, merged and removed. */
+  | 'lists.mergeBranch'
+  /** `{workspaceId, branch, rev}` → `WireThrowResult`, `rev` from `lists.branchInfo`. */
+  | 'lists.deleteBranch'
+  /** `{id?, chatIds}` → `{id}` | `{gone: true}`: a split's windows, new without an id. */
+  | 'lists.saveSplit'
+  /** `{id}`: the split is taken apart; its chats stay. */
+  | 'lists.removeSplit'
+
+/** D. Project panels: files, board, contacts, browser and simulator (rows 14, 15, 16, 20, 24). Answered by main/companion/panels-rpc.ts; a name not answered yet is refused as unknown. */
+export type PanelsMethod =
+  /** `{workspaceId, path, chatId?}` → `WireEditableFile`: the whole file, and which version of it this is. */
+  | 'panels.fileOpen'
+  /** `{workspaceId, path, chatId?, rev, text}` → `WireFileSaved`. `rev` is the one that was opened. */
+  | 'panels.fileWrite'
+  /** `{workspaceId}` → `WireContacts`. */
+  | 'panels.contacts'
+  /** `{workspaceId, id?, set, was?, note?, key?}` → `WireContactSaved`: new without an id. The same
+   *  `key` again (its answer got lost) makes no second contact and no second note. */
+  | 'panels.contactSave'
+  /** `{id}`. */
+  | 'panels.contactRemove'
+  /** `{id}`: the card, with its pictures. */
+  | 'panels.cardRemove'
+  /** `{id, path}` → `{data}`: one of the card's pictures, as a JPEG in base64. */
+  | 'panels.cardImage'
+  /** `{id, name, data}` → the card. */
+  | 'panels.cardImageAdd'
+  /** `{id, path}` → the card. */
+  | 'panels.cardImageRemove'
+  /** `{chatId}` → `WireSimDevices`. */
+  | 'panels.simDevices'
+  /** `{chatId, udid}`: turned on in the background; the `simulator` frame says when it is there. */
+  | 'panels.simStart'
+
+export type WireEditableFile =
+  | { ok: true; text: string; rev: string }
+  /** It cannot be edited here, in words. */
+  | { ok: false; why: string }
+
+export type WireFileSaved =
+  | { saved: true; rev: string }
+  /** Nothing was written: the file is another than the one that was opened, or is gone. */
+  | { saved: false; reason: 'changed' | 'gone' }
+
+export interface WireContacts {
+  contacts: Contact[]
+  /** The project's own fields, in their order. */
+  fields: FieldDef[]
+}
+
+export type WireContactSaved =
+  | { saved: true; contact: Contact }
+  /** Changed on the Mac since the phone read it: nothing was written; this is how it is now. */
+  | { saved: false; contact: Contact }
+
+export interface WireSimDevices {
+  devices: {
+    udid: string
+    name: string
+    /** "iOS 27 0" */
+    runtime: string
+    on: boolean
+    /** This conversation has it. */
+    mine: boolean
+    /** Another conversation has it. */
+    busy: boolean
+  }[]
+  /** The one being turned on for this conversation. */
+  starting?: string
+  /** The last one could not be turned on, in words. */
+  failed?: string
+}
+
+/** E. This Mac and your day: settings, statistics, calendar, routines (rows 8, 13, 19, 21, 22, 23, 26, 27). Answered by main/companion/mac-settings-rpc.ts; a name not answered yet is refused as unknown. */
+export type MacSettingsMethod =
+  | 'mac.notifications'
+  | 'mac.calendar'
+  | 'mac.calendarSave'
+  | 'mac.calendarRemove'
+  | 'mac.routineSave'
+  | 'mac.routineRemove'
+  | 'mac.routineRuns'
+  | 'mac.accountsOrder'
+  | 'mac.awake'
+  | 'mac.limits'
+  | 'mac.updateInstall'
+  | 'mac.statistics'
+  | 'mac.skills'
+  | 'mac.connections'
+
 export type RpcMethod =
+  | AgentsMethod
+  | HistoryMethod
+  | ListsMethod
+  | PanelsMethod
+  | MacSettingsMethod
   | 'tree.list'
   | 'chat.list'
   | 'chat.send'
@@ -883,6 +1092,8 @@ export interface WireBrowserShot {
   digest?: string
   /** The frame the phone said it holds is this one, so it was not sent again. */
   unchanged?: boolean
+  /** As on WireBrowser. */
+  app?: string
 }
 
 /**

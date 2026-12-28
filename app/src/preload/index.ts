@@ -771,6 +771,8 @@ export interface CoveApi {
   onOpenFile: (
     cb: (p: { workspaceId: string; path: string; chatId?: string | null }) => void
   ) => () => void
+  /** The saved splits were changed from the phone (companion/lists-rpc.ts): the whole list, as stored. */
+  onSplitsChanged: (cb: (raw: string) => void) => () => void
   /** The project list changed in main (e.g. the agent cloned a repo) — refresh. */
   onProjectsChanged: (cb: (p: { activate?: string }) => void) => () => void
   /** A project's name and icon (shared/project-look.ts): what it is now, its folder's name, whether Undo has something. */
@@ -2672,6 +2674,7 @@ const cove: CoveApi = {
     subscribe('app:open-file', (p) =>
       cb(p as { workspaceId: string; path: string; chatId?: string | null })
     ),
+  onSplitsChanged: (cb) => subscribe('splits:changed', (p) => cb((p as { raw: string }).raw)),
   onProjectsChanged: (cb) => subscribe('projects:changed', (p) => cb(p as { activate?: string })),
   projectLookGet: (id) => ipcRenderer.invoke('project:look-get', id),
   projectLookSet: (id, change) => ipcRenderer.invoke('project:look-set', id, change),
