@@ -5,6 +5,7 @@ import { restoreKeyboard } from './keyboard-owner'
 import { registerTerminalIpc } from './terminal'
 import { setSelfWindow } from './self-guard'
 import { registerContactsIpc } from './contacts'
+import { registerBuildsIpc } from './builds'
 import { popupMenu, registerCtxMenuIpc } from './ctx-menu'
 import { openInSystemBrowser, registerLinkIpc } from './links'
 import { requestCompact, runPendingCompact, storeSpace, takeCompactResult } from './storage-compact'
@@ -820,6 +821,7 @@ app.whenReady().then(async () => {
     }
   })
   registerContactsIpc()
+  registerBuildsIpc()
   registerCtxMenuIpc()
   registerLinkIpc()
   registerEnvironmentIpc()

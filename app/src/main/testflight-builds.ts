@@ -10,6 +10,7 @@
  */
 import { execGit } from './git-read'
 import { GH_CANDIDATES } from './pr-autofix'
+import type { ArchiveRun } from '../shared/builds'
 import {
   archiveState,
   testflightBuilds,
@@ -55,28 +56,55 @@ async function realGh(args: string[]): Promise<string | null> {
   return null
 }
 let gh = realGh
+/** `gh` for the Builds page too (builds.ts), so a test's stand-in answers both. */
+export const askGh = (args: string[]): Promise<string | null> => gh(args)
 
 const QUERY = `query($owner:String!,$name:String!,$tip:GitObjectID!,$after:String){
   repository(owner:$owner,name:$name){object(oid:$tip){... on Commit{history(first:100,after:$after){
     pageInfo{hasNextPage endCursor}
-    nodes{oid checkSuites(first:10){nodes{app{slug} checkRuns(first:20){nodes{name status conclusion}}}}}
+    nodes{oid checkSuites(first:10){nodes{app{slug} checkRuns(first:20){nodes{name status conclusion startedAt completedAt detailsUrl}}}}}
   }}}}
 }`
+
+interface RunTimes {
+  startedAt?: string | null
+  completedAt?: string | null
+  detailsUrl?: string | null
+}
 
 interface History {
   pageInfo: { hasNextPage: boolean; endCursor: string | null }
   nodes: {
     oid: string
     checkSuites: {
-      nodes: { app: { slug: string } | null; checkRuns: { nodes: CheckRun[] } }[]
+      nodes: { app: { slug: string } | null; checkRuns: { nodes: (CheckRun & RunTimes)[] } }[]
     } | null
   }[]
 }
 
+const ms = (iso?: string | null): number | undefined => (iso && Date.parse(iso)) || undefined
+
+/** When the archive behind `state` ran, and its page. */
+function archiveRun(runs: (CheckRun & RunTimes)[], state: ArchiveState): ArchiveRun | null {
+  const r = runs.find((x) => archiveState([x]) === state)
+  if (!r) return null
+  const url = /^https:\/\//.test(r.detailsUrl ?? '') ? r.detailsUrl! : undefined
+  return {
+    startedAt: ms(r.startedAt),
+    completedAt: ms(r.completedAt),
+    url,
+    name: r.name.split('|').pop()?.trim()
+  }
+}
+
 /** Xcode Cloud's archives on the commits behind `tip`; null when GitHub could not say. */
-async function askGithub(slug: string, tip: string): Promise<Map<string, ArchiveState> | null> {
+async function askGithub(
+  slug: string,
+  tip: string
+): Promise<{ found: Map<string, ArchiveState>; runs: Map<string, ArchiveRun> } | null> {
   const [owner, name] = slug.split('/')
   const found = new Map<string, ArchiveState>()
+  const seen = new Map<string, ArchiveRun>()
   let after: string | null = null
   for (let page = 0; page < PAGES; page++) {
     const out = await gh([
@@ -104,16 +132,19 @@ async function askGithub(slug: string, tip: string): Promise<Map<string, Archive
         .filter((s) => s.app?.slug === 'xcode-cloud')
         .flatMap((s) => s.checkRuns.nodes)
       const state = archiveState(runs)
-      if (state) found.set(c.oid, state)
+      if (!state) continue
+      found.set(c.oid, state)
+      const run = archiveRun(runs, state)
+      if (run) seen.set(c.oid, run)
     }
     // Further back only where Xcode Cloud builds and none of these came out.
     if (!found.size || [...found.values()].includes('success') || !h.pageInfo.hasNextPage) break
     after = h.pageInfo.endCursor
   }
-  return found
+  return { found, runs: seen }
 }
 
-interface Asked {
+export interface Asked {
   tip: string
   /** First look at this tip, and the last one. */
   since: number
@@ -121,6 +152,7 @@ interface Asked {
   ok: boolean
   /** What the last good answer said; kept when a later look fails, so a failed build stays failed. */
   archives: Map<string, ArchiveState>
+  runs: Map<string, ArchiveRun>
 }
 const asked = new Map<string, Asked>()
 const asking = new Map<string, Promise<Asked>>()
@@ -133,20 +165,21 @@ function stillGood(a: Asked, tip: string, now: number): boolean {
   return now - a.at < (moving ? SOON : LATER)
 }
 
-function archivesOf(slug: string, tip: string, now: number): Promise<Asked> {
+export function archivesOf(slug: string, tip: string, now: number): Promise<Asked> {
   const had = asked.get(slug)
   if (had && stillGood(had, tip, now)) return Promise.resolve(had)
   const key = `${slug}@${tip}`
   const going = asking.get(key)
   if (going) return going
   const p = askGithub(slug, tip)
-    .then((archives) => {
+    .then((said) => {
       const a: Asked = {
         tip,
         since: had?.tip === tip ? had.since : now,
         at: now,
-        ok: archives !== null,
-        archives: archives ?? had?.archives ?? new Map()
+        ok: said !== null,
+        archives: said?.found ?? had?.archives ?? new Map(),
+        runs: said?.runs ?? had?.runs ?? new Map()
       }
       asked.set(slug, a)
       return a
@@ -156,21 +189,21 @@ function archivesOf(slug: string, tip: string, now: number): Promise<Asked> {
   return p
 }
 
-async function githubSlug(repo: string): Promise<string | null> {
+export async function githubSlug(repo: string): Promise<string | null> {
   const url = (await git(repo, ['config', '--get', 'remote.origin.url']))?.trim() ?? ''
   const m = /github\.com[:/]+([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(url)
   return m ? `${m[1]}/${m[2]}` : null
 }
 
 /** An Apple project at the root of the tree: the only kind Xcode Cloud builds. */
-async function looksApple(repo: string, base: string): Promise<boolean> {
+export async function looksApple(repo: string, base: string): Promise<boolean> {
   const names = (await git(repo, ['ls-tree', '--name-only', base]))?.split('\n') ?? []
   return names.some(
     (n) => n === 'ci_scripts' || n === 'project.yml' || /\.xc(?:odeproj|workspace)$/.test(n)
   )
 }
 
-async function titledCommits(repo: string, base: string): Promise<TitledCommit[]> {
+export async function titledCommits(repo: string, base: string): Promise<TitledCommit[]> {
   const out = await git(repo, [
     'log',
     base,
