@@ -28,7 +28,7 @@ export interface CheckRequest {
   isAuthor: boolean
   /** Commits the checker made itself (its worktree's own log). */
   ownCommits: Set<string>
-  /** Where the author's branch stands now; null when unknown, 'none' when the review was of main itself. */
+  /** Where the author's branch stands now; null when unknown, 'none' when the review was of main itself, 'gone' when its folder was cleared away. */
   author: string | null
   items: CheckInput[]
   now: number
@@ -51,7 +51,8 @@ async function ask(git: Git, args: string[]): Promise<string> {
 async function commitOf(git: Git, ref: string): Promise<string | null> {
   return HASH.test(ref) ? (await git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])) || null : null
 }
-const contains = async (git: Git, rev: string, commit: string): Promise<boolean> =>
+/** `commit` is in the history of `rev`. */
+export const contains = async (git: Git, rev: string, commit: string): Promise<boolean> =>
   (await ask(git, ['rev-list', '--max-count=1', commit, `^${rev}`])) === ''
 
 /** `rev` has everything `commit` brings: in its history, or squashed or rebased (merging it would change nothing). */
@@ -97,7 +98,8 @@ async function onMain(git: Git, main: string, reviewed: string, x: FindingCheck)
   return !x.gone && !(await stands(git, base, x))
 }
 
-const sure = async (q: Promise<boolean>): Promise<boolean> => {
+/** A question git cannot answer counts as no. */
+export const sure = async (q: Promise<boolean>): Promise<boolean> => {
   try {
     return await q
   } catch (e) {
@@ -110,7 +112,7 @@ const sure = async (q: Promise<boolean>): Promise<boolean> => {
  * Everything in `head` was looked at in `seen`, but for what main brought in: `head` is what git itself makes of
  * `seen` and the main it holds. A conflict somebody settled by hand, or an edit slipped into a merge, is not.
  */
-async function onlyMainNew(git: Git, main: string, seen: string, head: string): Promise<boolean> {
+export async function onlyMainNew(git: Git, main: string, seen: string, head: string): Promise<boolean> {
   if (await includes(git, seen, head)) return true
   const base = await ask(git, ['merge-base', main, head])
   if (await contains(git, seen, base)) return false // no newer main in it: what is new is the author's
@@ -158,9 +160,11 @@ export async function standing(git: Git, main: () => Promise<string>, c: ReviewC
     out.workOnMain =
       author === 'none' ||
       (!!c.reviewed && (await sure(includes(git, m, c.reviewed)))) ||
-      (!!author && (await sure(includes(git, m, author))))
+      (!!author && author !== 'gone' && (await sure(includes(git, m, author))))
   }
-  if (author && author !== 'none' && checkTotals(c).resolved)
+  // No folder, so nothing of its own but what is on main.
+  if (author === 'gone') out.authorHas = checkTotals(c).resolved && out.onMain && out.workOnMain
+  else if (author && author !== 'none' && checkTotals(c).resolved)
     out.authorHas = await sure(
       (async () => {
         if (author === c.authorLanded) return true
@@ -182,8 +186,21 @@ export async function standing(git: Git, main: () => Promise<string>, c: ReviewC
   return out
 }
 
+/** The commit a branch stood on at a moment, from its own reflog ("<hash> HEAD@{<unix time>}" lines, newest first). */
+export function headAt(reflog: string, atMs: number): string | null {
+  for (const l of reflog.split('\n')) {
+    const m = /^([0-9a-f]{40}) .*@\{(\d+)\}$/.exec(l.trim())
+    if (m && Number(m[2]) * 1000 <= atMs) return m[1]
+  }
+  return null
+}
+
+/** Hashes a text names in a sentence about the review ("Re-review of 09b40cb8 failed"). */
+export const reviewedHashes = (text: string): string[] =>
+  [...text.matchAll(/[^\n]*?review[^\n]*/gi)].flatMap((l) => [...l[0].matchAll(/\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b/g)].map((m) => m[0]))
+
 /** The file a finding names ("Sources/EditorModel.swift:5344"), by its last part; null when it names none. */
-const filesNamed = (text: string): string[] =>
+export const filesNamed = (text: string): string[] =>
   [...text.matchAll(/[\w@+./-]*[\w@+-]\.[a-z]\w{0,9}(?=:\d)/gi)].map((m) => m[0].split('/').pop()!.toLowerCase())
 
 /** The record with these checks added, or why it was refused (then nothing is recorded). */

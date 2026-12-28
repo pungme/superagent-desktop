@@ -5,6 +5,8 @@
  * and watching are in main/conductor-tools.ts.
  */
 
+import type { ReviewPhase } from './review-followup'
+
 /** What the work looked like when it was looked at: a changed signature means new work. */
 export const workSignature = (unmerged: number, files: string[]): string =>
   `${unmerged}|${[...files].sort().join(',')}`
@@ -36,6 +38,8 @@ export interface ReviewInfo {
   resolved?: boolean
   /** With `resolved`: minor points of it that are still open. */
   minorOpen?: number
+  /** Still `needs-fixes`, and somebody is at it (shared/review-followup.ts). Set as it is sent; older phones keep "needs fixes". */
+  phase?: ReviewPhase
   at: number
 }
 
@@ -57,7 +61,8 @@ export function reviewChip(r: ReviewInfo | undefined | null): string | null {
   if (r.resolved) return r.minorOpen ? `${r.minorOpen} minor open` : 'fixes checked'
   if (r.state === 'reviewing') return 'reviewing'
   if (r.state === 'verified') return r.verdict === 'pass-with-notes' ? 'verified · notes' : 'verified'
-  return r.state === 'needs-fixes' ? 'needs fixes' : 'review unclear'
+  if (r.state !== 'needs-fixes') return 'review unclear'
+  return r.phase === 'fixing' ? 'being fixed' : r.phase === 'checking' ? 'checking fixes' : 'needs fixes'
 }
 
 // ---- when to review ---------------------------------------------------------------------------
@@ -80,6 +85,8 @@ export interface ReviewDecisionInput {
   isReviewer: boolean
   /** Its current review, if any. */
   review?: ReviewInfo | null
+  /** The failed review's findings cannot be checked off one by one: one review past the cap is the only way out. */
+  oneMore?: boolean
 }
 
 export type ReviewDecision =
@@ -89,6 +96,10 @@ export type ReviewDecision =
 export function reviewDecision(i: ReviewDecisionInput): ReviewDecision {
   const no = (why: string): ReviewDecision => ({ review: false, why })
   if (i.isReviewer) return no('a reviewer is never reviewed')
+  if (i.oneMore && i.review?.state === 'needs-fixes' && i.review.rounds <= MAX_REVIEWS) {
+    if (i.review.signature === workSignature(i.unmerged, i.files)) return no('waiting for the fixes')
+    return { review: true, ui: touchesUi(i.files), round: i.review.rounds + 1 }
+  }
   if (!i.unmerged && !i.files.length) return no('nothing to review')
   if (isTrivialChange(i.files)) return no('trivial change (copy, comments or tests only)')
   const r = i.review
@@ -335,7 +346,7 @@ export function verdictMessage(i: VerdictRouteInput): string {
           : 'The author agent is gone: start ONE fixer agent (conductor_spawn_session) on the branch with these findings, then review once more.'
     return (
       head +
-      `This is a FAIL. Do not propose landing it. ${next} ${i.round >= MAX_REVIEWS ? 'This was already the re-review: the cap is reached, so tell the person plainly that it still fails and show the findings; do not review again. ' : ''}Tell the person in two lines that the review failed and what is wrong (never hide a fail), and keep the promise open until it is fixed.`
+      `This is a FAIL. Do not propose landing it. ${next} ${i.round >= MAX_REVIEWS ? 'This was already the re-review: the cap is reached, so tell the person plainly that it still fails and show the findings; do not review again: once the agent has answered, check each finding yourself and record it with conductor_check_review, or its card says "needs fixes" for good. ' : ''}Tell the person in two lines that the review failed and what is wrong (never hide a fail), and keep the promise open until it is fixed.`
     )
   }
   return (

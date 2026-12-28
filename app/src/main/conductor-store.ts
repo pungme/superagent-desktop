@@ -564,6 +564,32 @@ export function failedVerdict(
   return hit ? { ts: hit.ts, text: eventText(hit.data) } : null
 }
 
+/** When the Conductor last handed this review's findings to the author after `since`; null when it did not. */
+export function findingsSentAt(db: Db, author: string, ticket: number | null, since: number): number | null {
+  const got = db
+    .prepare("SELECT ts, data FROM chat_events WHERE chatId = ? AND kind = 'user' AND ts >= ? ORDER BY seq DESC LIMIT 200")
+    .all(author, since) as { ts: number; data: string }[]
+  return (
+    got.find((r) => {
+      const e = eventOf(r.data)
+      return e.via === 'conductor' && handsOverFindings(e.text ?? '', ticket)
+    })?.ts ?? null
+  )
+}
+
+/** What the Conductor wrote to an agent from `since` on, oldest first. */
+export function conductorWrote(db: Db, chatId: string, since: number, limit: number): { ts: number; text: string }[] {
+  return (
+    db
+      .prepare("SELECT ts, data FROM chat_events WHERE chatId = ? AND kind = 'user' AND ts >= ? ORDER BY seq LIMIT 60")
+      .all(chatId, since) as { ts: number; data: string }[]
+  )
+    .map((r) => ({ ts: r.ts, ...eventOf(r.data) }))
+    .filter((e) => e.via === 'conductor')
+    .slice(0, limit)
+    .map((e) => ({ ts: e.ts, text: e.text ?? '' }))
+}
+
 /** When a chat's first message was kept; null when it has none. */
 export function firstEventAt(db: Db, chatId: string): number | null {
   const r = db.prepare('SELECT ts FROM chat_events WHERE chatId = ? ORDER BY seq LIMIT 1').get(chatId) as
