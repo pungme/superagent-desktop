@@ -204,7 +204,7 @@ test('conductor verifies: a reviewer in its own worktree, pass and fail routed, 
     const row = page.locator('[data-testid="conductor-session"]', { hasText: 'Fix header' })
     await expect(row.getByTestId('review-chip')).toHaveText('needs fixes')
 
-    // Fixed: ONE re-review, which passes; then the cap holds.
+    // Fixed: ONE re-review, which passes; then the cap holds for what nobody asked for by number.
     writeFileSync(join(author, 'src', 'Header.tsx'), 'export const H = 2\n')
     git(author, 'commit', '-q', '-am', 'fix header')
     expect(
@@ -222,9 +222,14 @@ test('conductor verifies: a reviewer in its own worktree, pass and fail routed, 
     await expect(row.getByTestId('review-chip')).toHaveText('verified')
     writeFileSync(join(author, 'src', 'Header.tsx'), 'export const H = 3\n')
     git(author, 'commit', '-q', '-am', 'more')
-    expect(await tool('conductor_review', { ticket: 101, rereview_of: 102, asked: 'x', criteria: 'y' })).toContain(
+    expect(await tool('conductor_review', { ticket: 101, rereview_of: 0, asked: 'x', criteria: 'y' })).toContain(
       'cap'
     )
+    // Asked for by the review's number it still starts: no card is stuck for good (2026-12-28).
+    expect(await tool('conductor_review', { ticket: 101, rereview_of: 102, asked: 'x', criteria: 'y' })).toContain(
+      'Review 3 of Fix header started'
+    )
+    await expect.poll(async () => (await sess(101))?.review?.state, { timeout: 30_000 }).toBe('verified')
 
     // A check of the combined result on main: a pass.
     expect(
