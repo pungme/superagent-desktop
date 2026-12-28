@@ -46,6 +46,8 @@ export interface RunningBuild {
   changes: number
   /** Already published while the rest of the run goes on. */
   out?: boolean
+  /** Asked for, not started: it waits for a machine or for someone's go. */
+  queued?: true
 }
 
 export interface RepoBuilds {
@@ -71,11 +73,25 @@ export interface BuildsPage {
   checked: boolean
   /** The last look GitHub answered. */
   checkedAt?: number
+  /** Repositories GitHub has answered about, those that ship nothing included: a later look it does
+   *  not answer changes nothing about them. */
+  answered?: string[]
 }
 
 /** Whether a project has a Builds page: only one that really ships something. */
 export function buildsShown(page: BuildsPage | null | undefined): page is BuildsPage {
   return !!page && page.repos.length > 0
+}
+
+/** The only links the page opens, here and on the phone: GitHub's and App Store Connect's pages. */
+export function buildLink(url: string | null | undefined): string | undefined {
+  try {
+    const u = new URL(url ?? '')
+    const known = u.host === 'github.com' || u.host === 'appstoreconnect.apple.com'
+    return known && u.protocol === 'https:' && !u.username && !u.password ? url! : undefined
+  } catch {
+    return undefined
+  }
 }
 
 export const MAX_WAITING = 50
@@ -119,6 +135,7 @@ export interface ArchiveRun {
   url?: string
   /** "Archive - iOS" */
   name?: string
+  queued?: true
 }
 
 export interface RepoFacts {
@@ -138,6 +155,12 @@ const VERSION = /v?(\d+\.\d+(?:\.\d+)*(?:-[0-9A-Za-z][\w.]*)?)/
 const versionIn = (s: string): string | null => VERSION.exec(s)?.[1]?.replace(/\.$/, '') ?? null
 
 const isRunning = (r: GithubRun): boolean => r.status !== 'completed'
+/** GitHub's words for a run or check that has not started. */
+export const isQueued = (status: string): boolean =>
+  /^(queued|waiting|pending|requested)$/i.test(status)
+/** The run under way. One that has not started counts only as the newest: newer ones went past it. */
+const goingRun = (runs: GithubRun[]): GithubRun | undefined =>
+  runs.find((r) => isRunning(r) && !isQueued(r.status)) ?? runs.slice(0, 1).find(isRunning)
 const isFailed = (r: GithubRun): boolean =>
   /^(failure|timed_out|startup_failure)$/.test(r.conclusion ?? '')
 
@@ -239,6 +262,11 @@ export function labelOf(f: Pick<RepoFacts, 'repo' | 'releases' | 'archives'>): s
   return f.repo
 }
 
+const link = (url?: string): { url?: string } => {
+  const ok = buildLink(url)
+  return ok ? { url: ok } : {}
+}
+
 /** One repository's part of the page, or null when it ships nothing. */
 export function repoBuilds(f: RepoFacts): RepoBuilds | null {
   // A tag that names no version ("windows-beta", a place for downloads) is no release beside ones that do.
@@ -257,7 +285,7 @@ export function repoBuilds(f: RepoFacts): RepoBuilds | null {
     state: 'out',
     at: r.at,
     sha: r.sha,
-    ...(r.url ? { url: r.url } : {})
+    ...link(r.url)
   }))
   const worked = f.runs.filter((r) => !isRunning(r) && r.conclusion === 'success')
   if (!releases.length)
@@ -269,7 +297,7 @@ export function repoBuilds(f: RepoFacts): RepoBuilds | null {
         state: 'out',
         at: r.updatedAt,
         sha: r.sha,
-        url: r.url
+        ...link(r.url)
       })
   // A failed run whose release came out all the same (a later part failed) is that release.
   const failedRuns: Build[] = f.runs
@@ -281,7 +309,7 @@ export function repoBuilds(f: RepoFacts): RepoBuilds | null {
       state: 'failed',
       at: r.updatedAt,
       sha: r.sha,
-      url: r.url
+      ...link(r.url)
     }))
 
   // GitHub knows no build numbers, so the day names one, and its commit says which of that day.
@@ -302,7 +330,7 @@ export function repoBuilds(f: RepoFacts): RepoBuilds | null {
       state: b.sure ? 'built' : 'said',
       at: a?.completedAt ?? b.at,
       sha: b.sha,
-      ...(a?.url ? { url: a.url } : {})
+      ...link(a?.url)
     }
   })
   const after = f.testflight?.after
@@ -317,13 +345,13 @@ export function repoBuilds(f: RepoFacts): RepoBuilds | null {
           state: 'failed',
           at: afterRun?.completedAt ?? afterAt,
           sha: after.sha,
-          ...(afterRun?.url ? { url: afterRun.url } : {})
+          ...link(afterRun?.url)
         }
       : undefined
   if (failedBuild) failedRuns.push(failedBuild)
 
   const good = [...published, ...archived].sort((a, b) => b.at - a.at)
-  const run = f.runs.find(isRunning)
+  const run = goingRun(f.runs)
   if (!good.length && !run && after?.state !== 'running' && !failedRuns.length) return null
   const past = [...good, ...failedRuns].sort((a, b) => b.at - a.at)
   const out = (['stable', 'release', 'beta', 'testflight'] as const).flatMap((ch) => {
@@ -349,11 +377,12 @@ export function repoBuilds(f: RepoFacts): RepoBuilds | null {
         ? (versionIn(bySha.get(run.sha)!.tag) ?? runName(run))
         : runName(run),
       startedAt: run.startedAt,
-      url: run.url,
+      ...link(run.url),
       ...(usualMs ? { usualMs } : {}),
       steps: stepsOf(f.jobs ?? []),
       changes: 0,
-      ...(bySha.has(run.sha) ? { out: true } : {})
+      ...(bySha.has(run.sha) ? { out: true } : {}),
+      ...(isQueued(run.status) ? { queued: true } : {})
     }
   } else if (after?.state === 'running') {
     inRun = heldBy(open, [after.sha])
@@ -366,10 +395,11 @@ export function repoBuilds(f: RepoFacts): RepoBuilds | null {
     running = {
       title: 'TestFlight build',
       startedAt: afterRun?.startedAt ?? afterAt,
-      ...(afterRun?.url ? { url: afterRun.url } : {}),
+      ...link(afterRun?.url),
       ...(usualMs ? { usualMs } : {}),
       steps: [],
-      changes: 0
+      changes: 0,
+      ...(afterRun?.queued ? { queued: true } : {})
     }
   }
   if (running) running.changes = open.filter((c) => inRun.has(c.sha) && isWork(c)).length
@@ -400,7 +430,7 @@ export function repoBuilds(f: RepoFacts): RepoBuilds | null {
 
 /** The run whose jobs the page needs: the one that goes on, else the newest when it failed. */
 export function runToOpen(runs: GithubRun[]): GithubRun | null {
-  const going = runs.find(isRunning)
+  const going = goingRun(runs)
   if (going) return going
   const last = runs[0]
   return last && isFailed(last) ? last : null
@@ -447,7 +477,11 @@ export function stateWord(b: Build): string {
 }
 
 /** How long a running build still takes; how long it has run when the usual time is not known. */
-export function leftWord(r: Pick<RunningBuild, 'startedAt' | 'usualMs'>, now: number): string {
+export function leftWord(
+  r: Pick<RunningBuild, 'startedAt' | 'usualMs' | 'queued'>,
+  now: number
+): string {
+  if (r.queued) return 'waiting to start'
   const ran = Math.max(0, now - r.startedAt)
   if (!r.usualMs) {
     const m = Math.floor(ran / 60_000)
@@ -458,11 +492,26 @@ export function leftWord(r: Pick<RunningBuild, 'startedAt' | 'usualMs'>, now: nu
   return ran < r.usualMs * 1.15 ? 'almost done' : 'taking longer than usual'
 }
 
-export function waitingWord(r: Pick<RepoBuilds, 'waitingTotal' | 'running' | 'out'>): string {
+/** What waits. `checked` is the page's: without GitHub's whole answer nothing is said to be complete. */
+export function waitingWord(
+  r: Pick<RepoBuilds, 'waitingTotal' | 'running' | 'out'>,
+  checked: boolean
+): string {
   const n = r.waitingTotal
+  if (!checked)
+    return n
+      ? `${n} ${n === 1 ? 'change' : 'changes'} not in a build, as far as is known`
+      : 'Not known whether changes are waiting'
   if (n) return `${n} ${n === 1 ? 'change' : 'changes'} not in a build yet`
   if (r.running) return 'Nothing else is waiting'
   return r.out.length ? 'Everything is in the last build' : 'Nothing is waiting'
+}
+
+/** What an unchecked page says about itself. */
+export function uncheckedWord(page: BuildsPage, now: number): string {
+  return page.checkedAt
+    ? `GitHub couldn't be fully checked. Last checked ${dayWord(page.checkedAt, now)}.`
+    : "GitHub couldn't be fully checked, so newer builds may be missing."
 }
 
 /** The page as text, for an agent. */
@@ -477,7 +526,7 @@ export function buildsText(page: BuildsPage | null, project: string, now: number
     ),
     ...(r.running
       ? [
-          `  Running now: ${r.running.title}, ${leftWord(r.running, now)}, ${r.running.changes} new changes in it` +
+          `  ${r.running.queued ? 'Asked for' : 'Running now'}: ${r.running.title}, ${leftWord(r.running, now)}, ${r.running.changes} new changes in it` +
             (r.running.out ? ', already published while the rest finishes' : ''),
           ...r.running.steps.map((s) => `    ${s.state}: ${s.name}`)
         ]
@@ -486,16 +535,15 @@ export function buildsText(page: BuildsPage | null, project: string, now: number
       ? [
           `  Failed: ${r.failed.title}, ${dayWord(r.failed.at, now)}` +
             (r.failed.step ? `, at "${r.failed.step}"` : '') +
-            (r.failed.url ? ` ${r.failed.url}` : '')
+            (buildLink(r.failed.url) ? ` ${r.failed.url}` : '')
         ]
       : []),
-    `  ${waitingWord(r)}`,
+    `  ${waitingWord(r, page.checked)}`,
     ...r.waiting.map((c) => `    ${c.title} (${c.sha.slice(0, 7)})`),
     ...(r.waitingTotal > r.waiting.length
       ? [`    and ${r.waitingTotal - r.waiting.length} more`]
       : [])
   ])
-  if (!page.checked)
-    lines.push('GitHub could not be asked just now, so newer builds may be missing.')
+  if (!page.checked) lines.push(uncheckedWord(page, now))
   return lines.join('\n')
 }

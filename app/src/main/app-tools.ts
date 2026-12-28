@@ -808,6 +808,16 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
               : `No project is called "${project}".`,
             true
           )
+        if (view === 'builds') {
+          const [{ buildsNow }, { buildsShown }] = await Promise.all([
+            import('./builds'),
+            import('../shared/builds')
+          ])
+          if (!buildsShown(await buildsNow(match.id)))
+            return said(
+              `${match.name} has no builds or releases Superagent knows of, so it has no Builds page. Nothing was opened.`
+            )
+        }
         if (revealSpaceOf(match.id)) spacesChanged()
         askToOpen(match.id, '')
         where = ` of ${match.name}`
@@ -816,6 +826,10 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       }
       if (process.env.COVE_E2E_QUIET !== '1') bringAppForward()
       broadcastToWindows('app:open-view', { view, ...(view === 'settings' && section ? { section } : {}) })
+      if (view === 'builds' && !project)
+        return said(
+          'Asked for the builds of the project on screen; only a project that ships has them, elsewhere its todo list shows. Give `project` to be sure.'
+        )
       return said(
         `Superagent is now showing ${VIEW_NAMES[view]}${view === 'settings' && section ? ` (${section})` : ''}${where}.`
       )

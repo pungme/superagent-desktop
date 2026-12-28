@@ -19,7 +19,7 @@ vi.mock('./util', () => ({
 
 import { buildsNow, buildsOf, lookAtBuilds, readProject } from './builds'
 import { resetTestflightBuilds } from './testflight-builds'
-import { buildsShown, leftWord } from '../shared/builds'
+import { buildsShown, buildsText, leftWord, repoBuilds, waitingWord } from '../shared/builds'
 
 const NOW = Date.UTC(2026, 11, 28, 12)
 const dirs: string[] = []
@@ -68,7 +68,14 @@ const iso = (ms: number): string => new Date(ms).toISOString()
 interface Hub {
   permission?: string
   tip?: string
-  releases?: { tag: string; sha: string; at?: number; pre?: boolean; assets?: string[] }[]
+  releases?: {
+    tag: string
+    sha: string
+    at?: number
+    pre?: boolean
+    assets?: string[]
+    url?: string
+  }[]
   runs?: {
     id: number
     sha: string
@@ -79,6 +86,8 @@ interface Hub {
     min?: number
   }[]
   jobs?: unknown[]
+  /** What GitHub does not answer: part of a call's words. */
+  silent?: string
   history?: { oid: string; title: string; parent: string }[]
   archives?: Record<string, { status: string; conclusion: string | null }>
 }
@@ -88,7 +97,7 @@ function github(d: string, hub: Hub | null): { calls: string[] } {
   resetTestflightBuilds(async (args) => {
     const all = args.join(' ')
     seen.calls.push(all)
-    if (!hub) return null
+    if (!hub || (hub.silent && all.includes(hub.silent))) return null
     if (all.includes('/jobs')) return JSON.stringify({ jobs: hub.jobs ?? [] })
     if (all.includes('/runs?'))
       return JSON.stringify({
@@ -168,7 +177,7 @@ function github(d: string, hub: Hub | null): { calls: string[] } {
               isPrerelease: !!r.pre,
               isDraft: false,
               publishedAt: iso(r.at ?? NOW - 3_600_000),
-              url: `https://github.com/rel/${r.tag}`,
+              url: r.url ?? `https://github.com/rel/${r.tag}`,
               tagCommit: { oid: r.sha },
               releaseAssets: { nodes: (r.assets ?? []).map((name) => ({ name })) }
             }))
@@ -311,7 +320,7 @@ describe('a repository that releases', () => {
     github(d, {
       releases: [{ tag: 'v1.0.1', sha: one }],
       runs: [
-        { id: 2, sha: two, status: 'queued', conclusion: null, start: NOW - 180_000 },
+        { id: 2, sha: two, status: 'in_progress', conclusion: null, start: NOW - 180_000 },
         { id: 1, sha: one }
       ]
     })
@@ -416,5 +425,128 @@ describe('what is kept', () => {
     expect(await buildsNow('w1')).toEqual(page)
     expect(seen.calls.length).toBe(n)
     expect(JSON.parse(kv.get('builds.w1')!)).toEqual(page)
+  })
+})
+
+describe('what GitHub did not say is not claimed (review of 28 Dec)', () => {
+  const ALL_CLEAR = 'Everything is in the last build'
+
+  it('a failed build is no release while Xcode Cloud cannot be asked, and the good page stays', async () => {
+    const d = repo('ios', { 'project.yml': 'name: App\n' })
+    const a = commit(d, 'Release one for TestFlight')
+    const b = commit(d, 'Release two for TestFlight')
+    const hub: Hub = {
+      archives: {
+        [b]: { status: 'COMPLETED', conclusion: 'FAILURE' },
+        [a]: { status: 'COMPLETED', conclusion: 'SUCCESS' }
+      }
+    }
+    github(d, hub)
+    const good = await readProject(d, null, NOW)
+    expect(good.repos[0].failed?.sha).toBe(b)
+    // As after a restart: nothing remembered, and only the archives go unanswered.
+    github(d, { ...hub, silent: 'checkSuites' })
+    const first = await readProject(d, null, NOW)
+    expect(first.checked).toBe(false)
+    expect(buildsText(first, 'x', NOW)).not.toContain(ALL_CLEAR)
+    const kept = await readProject(d, good, NOW)
+    expect(kept.repos).toEqual(good.repos)
+    expect(kept.checked).toBe(false)
+  })
+
+  it("commits of GitHub's main that could not be read are not left out silently", async () => {
+    const d = repo('desk', WORKFLOW)
+    const sha = commit(d, 'Release 1.0.0')
+    github(d, {
+      tip: 'c'.repeat(40),
+      releases: [{ tag: 'v1.0.0', sha }],
+      silent: 'messageHeadline'
+    })
+    const page = await readProject(d, null, NOW)
+    expect(page.checked).toBe(false)
+    expect(buildsText(page, 'x', NOW)).not.toContain(ALL_CLEAR)
+  })
+
+  it('more new commits than were read: the same', async () => {
+    const d = repo('desk', WORKFLOW)
+    const sha = commit(d, 'Release 1.0.0')
+    github(d, {
+      tip: 'c'.repeat(40),
+      releases: [{ tag: 'v1.0.0', sha }],
+      history: [{ oid: 'c'.repeat(40), title: 'Later work', parent: 'b'.repeat(40) }]
+    })
+    expect((await readProject(d, null, NOW)).checked).toBe(false)
+  })
+
+  it('offline, no all-clear under the warning', async () => {
+    const d = repo('desk')
+    g(d, 'tag', 'v1.0.0')
+    github(d, null)
+    const page = await readProject(d, null, NOW)
+    expect(waitingWord(page.repos[0], page.checked)).not.toBe(ALL_CLEAR)
+    expect(buildsText(page, 'x', NOW)).not.toContain(ALL_CLEAR)
+    expect(waitingWord(page.repos[0], true)).toBe(ALL_CLEAR)
+  })
+
+  it("offline, someone else's clone stays without the page it did not have online", async () => {
+    const d = repo('library')
+    g(d, 'tag', 'v1.0.0')
+    github(d, { permission: 'READ' })
+    const had = await readProject(d, null, NOW)
+    expect(buildsShown(had)).toBe(false)
+    github(d, null)
+    expect(buildsShown(await readProject(d, had, NOW + 3_600_000))).toBe(false)
+  })
+})
+
+describe('a run that has not started', () => {
+  const run = (id: number, status: string, conclusion: string | null, daysAgo: number): object => ({
+    id,
+    status,
+    conclusion,
+    sha: `${id}`.repeat(40),
+    title: `Release 1.0.${id}`,
+    startedAt: NOW - daysAgo * 86_400_000,
+    updatedAt: NOW - daysAgo * 86_400_000 + 1_200_000,
+    url: 'https://github.com/x/y'
+  })
+  const page = (runs: object[]): ReturnType<typeof repoBuilds> =>
+    repoBuilds({ repo: 'desk', commits: [], releases: [], runs: runs as never })
+
+  it('waits to start; no time is made up for it', () => {
+    const r = page([run(2, 'waiting', null, 20), run(1, 'completed', 'success', 30)])!
+    expect(r.running?.queued).toBe(true)
+    expect(leftWord(r.running!, NOW)).toBe('waiting to start')
+  })
+  it('one that newer runs went past is left out', () => {
+    const r = page([run(3, 'completed', 'failure', 1), run(2, 'queued', null, 20)])!
+    expect(r.running).toBeUndefined()
+    expect(r.failed?.title).toBe('1.0.3')
+  })
+})
+
+describe('links', () => {
+  it('only GitHub and App Store Connect, over https', async () => {
+    const d = repo('desk', WORKFLOW)
+    const one = commit(d, 'Release 1.0.0')
+    const two = commit(d, 'Release 1.0.1')
+    github(d, {
+      releases: [
+        { tag: 'v1.0.0', sha: one, url: 'file:///Applications/Calculator.app' },
+        { tag: 'v1.0.1', sha: two, url: 'https://github.com.evil.example/x', at: NOW }
+      ]
+    })
+    const [r] = (await readProject(d, null, NOW)).repos
+    expect(r.past.map((b) => b.url)).toEqual([undefined, undefined])
+    const { buildLink } = await import('../shared/builds')
+    expect(buildLink('https://github.com/a/b')).toBe('https://github.com/a/b')
+    expect(buildLink('https://appstoreconnect.apple.com/x')).toBeTruthy()
+    for (const bad of [
+      'http://github.com/a',
+      'https://user@evil.example/github.com',
+      'javascript:1',
+      ''
+    ])
+      expect(buildLink(bad)).toBeUndefined()
   })
 })

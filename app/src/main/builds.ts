@@ -29,11 +29,14 @@ import {
 } from '../shared/builds'
 
 const READ_ENV = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' }
-/** How old the kept page may be: while something runs, after a look that failed, and else. */
+/** How old the kept page may be: while something runs, after a look that failed or while a run waits to
+ *  start, and else. */
 const RUNNING_MS = 30_000
 const RETRY_MS = 2 * 60_000
 const IDLE_MS = 5 * 60_000
 const AT_ONCE = 3
+/** Hundreds of new commits read from GitHub at most. */
+const PAGES = 3
 
 function git(repo: string, args: string[]): Promise<string | null> {
   return new Promise((resolve) => {
@@ -94,8 +97,9 @@ const REPO_QUERY = `query($owner:String!,$name:String!,$ref:String!){
       tagName isPrerelease isDraft publishedAt url tagCommit{oid} releaseAssets(first:12){nodes{name}}}}
   }
 }`
-const HISTORY_QUERY = `query($owner:String!,$name:String!,$tip:GitObjectID!){
-  repository(owner:$owner,name:$name){object(oid:$tip){... on Commit{history(first:100){
+const HISTORY_QUERY = `query($owner:String!,$name:String!,$tip:GitObjectID!,$after:String){
+  repository(owner:$owner,name:$name){object(oid:$tip){... on Commit{history(first:100,after:$after){
+    pageInfo{hasNextPage endCursor}
     nodes{oid committedDate messageHeadline parents(first:3){nodes{oid}}}
   }}}}
 }`
@@ -127,37 +131,49 @@ const graphql = (query: string, vars: Record<string, string>): string[] => [
   ...Object.entries(vars).flatMap(([k, v]) => ['-f', `${k}=${v}`])
 ]
 
-/** Commits of GitHub's main this checkout has not fetched. */
+interface NewCommits {
+  pageInfo?: { hasNextPage: boolean; endCursor: string | null }
+  nodes: {
+    oid: string
+    committedDate: string
+    messageHeadline: string
+    parents: { nodes: { oid: string }[] }
+  }[]
+}
+
+/** Commits of GitHub's main this checkout has not fetched; `whole`: all of them, down to ones it has. */
 async function newerCommits(
+  repo: string,
   owner: string,
   name: string,
   tip: string,
   have: Set<string>
-): Promise<GitCommit[]> {
-  const a = await ask<{
-    data: {
-      repository: {
-        object: {
-          history: {
-            nodes: {
-              oid: string
-              committedDate: string
-              messageHeadline: string
-              parents: { nodes: { oid: string }[] }
-            }[]
-          }
-        }
-      }
-    }
-  }>(graphql(HISTORY_QUERY, { owner, name, tip }))
-  return (a?.data?.repository?.object?.history?.nodes ?? [])
-    .filter((c) => !have.has(c.oid))
-    .map((c) => ({
-      sha: c.oid,
-      parents: c.parents.nodes.map((p) => p.oid),
-      at: Date.parse(c.committedDate),
-      title: c.messageHeadline
-    }))
+): Promise<{ commits: GitCommit[]; whole: boolean }> {
+  const found = new Map<string, GitCommit>()
+  let after: string | null = null
+  for (let page = 0; page < PAGES; page++) {
+    const a: { data?: { repository?: { object?: { history?: NewCommits } } } } | null = await ask(
+      graphql(HISTORY_QUERY, { owner, name, tip, ...(after ? { after } : {}) })
+    )
+    const h = a?.data?.repository?.object?.history
+    if (!h?.nodes) break
+    for (const c of h.nodes)
+      if (!have.has(c.oid))
+        found.set(c.oid, {
+          sha: c.oid,
+          parents: c.parents.nodes.map((p) => p.oid),
+          at: Date.parse(c.committedDate),
+          title: c.messageHeadline
+        })
+    const commits = [...found.values()]
+    const loose = commits.flatMap((c) => c.parents).filter((p) => !found.has(p) && !have.has(p))
+    // `have` ends a thousand commits back, so a parent it lacks may still be here.
+    if (found.has(tip) && (!loose.length || (await git(repo, ['rev-list', '--no-walk', ...loose]))))
+      return { commits, whole: true }
+    after = h.pageInfo?.hasNextPage ? h.pageInfo.endCursor : null
+    if (!after) break
+  }
+  return { commits: [...found.values()], whole: false }
 }
 
 async function runsOf(slug: string, workflows: string[]): Promise<GithubRun[] | null> {
@@ -213,7 +229,8 @@ async function taggedReleases(repo: string): Promise<GithubRelease[]> {
   })
 }
 
-/** One repository: its part of the page (null: it ships nothing), and whether GitHub had to be asked and answered. */
+/** One repository: its part of the page (null: it ships nothing), and whether that is the whole truth:
+ *  GitHub had nothing to say, or answered everything asked. */
 export async function readRepo(
   repo: string,
   now = Date.now()
@@ -246,8 +263,11 @@ export async function readRepo(
   if (answer) {
     const tip = answer.ref?.target.oid
     const have = new Set(commits.map((c) => c.sha))
-    if (tip && !have.has(tip))
-      commits = [...(await newerCommits(owner, name, tip, have)), ...commits]
+    if (tip && !have.has(tip)) {
+      const newer = await newerCommits(repo, owner, name, tip, have)
+      if (!newer.whole) checked = false
+      commits = [...newer.commits, ...commits]
+    }
     releases = answer.releases.nodes.flatMap((r) =>
       r.isDraft || !r.publishedAt || !r.tagCommit
         ? []
@@ -274,6 +294,7 @@ export async function readRepo(
 
   const asked =
     answer && (apple || titled.length) ? await archivesOf(slug!, commits[0].sha, now) : null
+  if (asked && !asked.ok) checked = false
   return {
     checked,
     builds: repoBuilds({
@@ -309,15 +330,24 @@ export async function readProject(
 ): Promise<BuildsPage> {
   const repos = projectRepos(path)
   const rows: (RepoBuilds | null)[] = []
+  // A page from before `answered`, once checked: every repository was answered about.
+  const answered = new Set(had?.answered ?? (had?.checkedAt ? repos.map((r) => basename(r)) : []))
   let checked = true
   let next = 0
   const worker = async (): Promise<void> => {
     while (next < repos.length) {
       const i = next++
       const r = await readRepo(repos[i], now)
-      const old = had?.repos.find((x) => x.repo === basename(repos[i])) ?? null
-      if (!r.checked) checked = false
-      rows[i] = r.checked ? r.builds : (old ?? r.builds)
+      const name = basename(repos[i])
+      const old = had?.repos.find((x) => x.repo === name) ?? null
+      if (r.checked) {
+        answered.add(name)
+        rows[i] = r.builds
+        continue
+      }
+      checked = false
+      // What GitHub once said stays, "ships nothing" too; else the best guess there is.
+      rows[i] = answered.has(name) ? old : (r.builds ?? old)
     }
   }
   await Promise.all(Array.from({ length: Math.min(AT_ONCE, repos.length) }, worker))
@@ -327,6 +357,7 @@ export async function readProject(
     repos: rows.filter((r): r is RepoBuilds => !!r).sort((a, b) => newest(b) - newest(a)),
     at: now,
     checked,
+    answered: [...answered],
     ...(checkedAt ? { checkedAt } : {})
   }
 }
@@ -352,7 +383,9 @@ function kept(workspaceId: string): BuildsPage | null {
 
 function old(p: BuildsPage | null, now: number): boolean {
   if (!p) return true
-  const life = p.repos.some((r) => r.running) ? RUNNING_MS : p.checked ? IDLE_MS : RETRY_MS
+  const runs = p.repos.flatMap((r) => r.running ?? [])
+  const soon = !p.checked || runs.length > 0
+  const life = p.checked && runs.some((r) => !r.queued) ? RUNNING_MS : soon ? RETRY_MS : IDLE_MS
   return now - p.at >= life
 }
 

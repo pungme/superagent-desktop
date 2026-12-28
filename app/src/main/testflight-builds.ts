@@ -10,7 +10,7 @@
  */
 import { execGit } from './git-read'
 import { GH_CANDIDATES } from './pr-autofix'
-import type { ArchiveRun } from '../shared/builds'
+import { isQueued, type ArchiveRun } from '../shared/builds'
 import {
   archiveState,
   testflightBuilds,
@@ -86,13 +86,14 @@ const ms = (iso?: string | null): number | undefined => (iso && Date.parse(iso))
 
 /** When the archive behind `state` ran, and its page. */
 function archiveRun(runs: (CheckRun & RunTimes)[], state: ArchiveState): ArchiveRun | null {
-  const r = runs.find((x) => archiveState([x]) === state)
+  const those = runs.filter((x) => archiveState([x]) === state)
+  const r = those.find((x) => !isQueued(x.status)) ?? those[0]
   if (!r) return null
-  const url = /^https:\/\//.test(r.detailsUrl ?? '') ? r.detailsUrl! : undefined
   return {
     startedAt: ms(r.startedAt),
     completedAt: ms(r.completedAt),
-    url,
+    url: r.detailsUrl ?? undefined,
+    ...(isQueued(r.status) ? { queued: true as const } : {}),
     name: r.name.split('|').pop()?.trim()
   }
 }

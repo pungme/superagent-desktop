@@ -49,6 +49,8 @@ if (!name) {
   const r = spawnSync(${JSON.stringify(REAL_GH)}, args, { env: { ...process.env, HOME: ${JSON.stringify(process.env.HOME)} } })
   fs.writeSync(1, r.stdout || ''); process.exit(r.status ?? 1)
 }
+// Repositories GitHub only half answers about: their releases, not their runs or Xcode Cloud's results.
+if (name.startsWith('half-') && /\\/runs\\?|checkSuites/.test(all)) process.exit(1)
 const f = JSON.parse(fs.readFileSync(F + '/' + name + '.json', 'utf8'))
 const say = (o) => console.log(JSON.stringify(o))
 if (all.includes('/jobs')) say({ jobs: f.jobs || [] })
@@ -240,18 +242,19 @@ const WORK = [
 test('the Builds tab: real repositories, made-up ones, and none where nothing ships', async () => {
   test.setTimeout(150_000)
   const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'cove-builds-')))
-  const [data, home, fix, sa, studio, many, handbook, empty] = [
+  const [data, home, fix, sa, studio, many, half, handbook, empty] = [
     'data',
     'home',
     'fix',
     'superagent',
     'studio',
     'many',
+    'half',
     'handbook',
     'empty'
   ].map((d) => join(tmp, d))
   const bin = join(home, '.local', 'bin')
-  for (const d of [data, bin, fix, sa, studio, many, handbook, empty])
+  for (const d of [data, bin, fix, sa, studio, many, half, handbook, empty])
     mkdirSync(d, { recursive: true })
   for (const f of ['claude', 'codex', 'agy', 'gh']) {
     writeFileSync(join(bin, f), f === 'gh' ? GH(fix) : '#!/bin/sh\nexit 0\n')
@@ -293,6 +296,8 @@ test('the Builds tab: real repositories, made-up ones, and none where nothing sh
     failed: '3.1.1'
   })
   make(studio, fix, 'studio-ios', { ios: 'failed', after: ['Dark icons on the home screen'] })
+  make(half, fix, 'half-mac', { releases: [{ v: '3.1.0', hoursAgo: 30, files: mac }] })
+  make(half, fix, 'half-ios', { ios: 'failed', after: ['Dark icons on the home screen'] })
   for (let i = 1; i <= 14; i++)
     if (i % 2)
       make(many, fix, `a-rather-long-service-name-${i}`, {
@@ -324,6 +329,7 @@ test('the Builds tab: real repositories, made-up ones, and none where nothing sh
   for (const [id, path] of [
     ['Studio', studio],
     ['Many repos', many],
+    ['Half answered', half],
     ['Handbook', handbook]
   ])
     sql(
@@ -438,7 +444,9 @@ test('the Builds tab: real repositories, made-up ones, and none where nothing sh
     // Something runs there, so it is looked at again after half a minute; the tool asks for that look.
     await expect(async () => {
       await call('app_builds', { project: 'Studio' })
-      await expect(panel()).toContainText("GitHub can't be reached", { timeout: 2_000 })
+      await expect(panel()).toContainText("GitHub couldn't be fully checked. Last checked", {
+        timeout: 2_000
+      })
     }).toPass({ timeout: 45_000 })
     await expect(tab()).toHaveCount(1)
     await shots('offline')
@@ -448,8 +456,21 @@ test('the Builds tab: real repositories, made-up ones, and none where nothing sh
     await expect(panel().locator('.bx-repo')).toHaveCount(7, { timeout: 30_000 })
     await shots('many')
 
-    // Ships nothing: asked for by name it is Todo that opens, without a tab, and GitHub never heard of it.
-    await call('app_open_view', { view: 'builds', project: 'Handbook' })
+    // Half an answer and nothing known from before: never the all-clear, on the page or to an agent.
+    const unsure = await call('app_builds', { project: 'Half answered' })
+    expect(unsure).toContain('Not known whether changes are waiting')
+    expect(unsure).not.toContain('Everything is in the last build')
+    await call('app_open_view', { view: 'builds', project: 'Half answered' })
+    await expect(panel()).toContainText('newer builds may be missing', { timeout: 30_000 })
+    await expect(panel()).toContainText('Not known whether changes are waiting')
+    await expect(panel()).not.toContainText('Everything is in the last build')
+    await shots('unchecked')
+
+    // Ships nothing: the tool says so and stays where it is; its Todo has no such tab, and GitHub never heard of it.
+    const none = await call('app_open_view', { view: 'builds', project: 'Handbook' })
+    expect(none).toContain('Handbook has no builds')
+    await expect(panel()).toContainText('newer builds may be missing')
+    await call('app_open_view', { view: 'board', project: 'Handbook' })
     await expect(page.locator('.board-add-input:visible')).toHaveCount(1, { timeout: 15_000 })
     await page.waitForTimeout(1500)
     await expect(tab()).toHaveCount(0)
