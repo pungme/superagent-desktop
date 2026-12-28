@@ -98,12 +98,14 @@ test('the real cards that say "needs fixes" are followed up', async () => {
   const entry = join(process.env.COVE_APP_OUT ?? join(__dirname, '..', 'out'), 'main', 'quiet-launch.cjs')
   copyFileSync(join(__dirname, 'quiet-launch.cjs'), entry)
   const log = join(tmp, 'said.log')
+  const load = join(tmp, 'load.txt')
+  writeFileSync(load, '1 8') // a calm Mac, whatever this one does
   writeFileSync(log, '')
   const app = await electron.launch({
     args: ['--use-mock-keychain', '--password-store=basic', entry],
     env: {
       ...process.env,
-      COVE_E2E_QUIET: '1', COVE_NO_GIT_FETCH: '1', COVE_USER_DATA: data, COVE_E2E_MCP_URL_FILE: join(tmp, 'mcp-url.txt'),
+      COVE_E2E_LOAD: load, COVE_E2E_QUIET: '1', COVE_NO_GIT_FETCH: '1', COVE_USER_DATA: data, COVE_E2E_MCP_URL_FILE: join(tmp, 'mcp-url.txt'),
       COVE_E2E_CLAUDE_BIN: join(bin, 'claude'), COVE_E2E_AGY_BIN: join(bin, 'agy'), FAKE_LOG: log,
       HOME: home, PATH: `${bin}:/usr/bin:/bin`, NODE_ENV: 'production'
     }
@@ -199,7 +201,14 @@ test('the real cards that say "needs fixes" are followed up', async () => {
       // One review past the cap, only where the findings cannot be checked off one by one, and only one at a time.
       const again = async (ticket: number, review: number): Promise<string> =>
         (await call('opencrew', 'conductor_review', { ticket, rereview_of: review, asked: 'Own photo in sign-up', criteria: 'Each point of the last review holds' })).slice(0, 130)
-      report.oneMoreReview = [await again(517, 548), await again(517, 548), await again(343, 376)]
+      // On a busy Mac first: two at once, the first is held and the second waits for it.
+      writeFileSync(load, '1000 8')
+      const heard = readFileSync(log, 'utf8').length
+      report.busyReviews = await Promise.all([again(488, 507), again(511, 516)])
+      await page.waitForTimeout(3_000)
+      report.briefsSentWhileBusy = readFileSync(log, 'utf8').length - heard
+      writeFileSync(load, '1 8')
+      report.oneMoreReview = [await again(517, 548), await again(343, 376)]
     }
     writeFileSync(join(OUT!, `${LABEL}.json`), JSON.stringify(report, null, 2))
     console.log(JSON.stringify(report, null, 2))

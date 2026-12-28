@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CHECKING_MS, SAME_CARD_MS, followText, isNews, reviewPhase, type FollowCard, type ReviewTold } from './review-followup'
+import { CHECKING_MS, SAME_CARD_MS, aboutReview, followText, isNews, reviewPhase, type FollowCard, type ReviewTold } from './review-followup'
 import { reviewChip, reviewDecision, type ReviewInfo } from './conductor-review'
 import { describeNotice } from './system-notice'
 import { noticeLine } from './quiet-turns'
@@ -22,9 +22,18 @@ describe('when a failed review is news for the Conductor', () => {
     expect(isNews(card({ head: 'h2' }), told(), 1001)).toBe(false)
     expect(isNews(card({ head: 'h2' }), told(), 1000 + SAME_CARD_MS)).toBe(true)
     expect(isNews(card({ reviewer: 'r2' }), told({ landed: true }), 1001)).toBe(true)
+    // A new answer of its author in words, also when all it did is on main.
+    expect(isNews(card({ answer: 9 }), told({ landed: true, answer: 5 }), 1001)).toBe(true)
+    expect(isNews(card({ answer: 5 }), told({ landed: true, answer: 5 }), 1e12)).toBe(false)
+    expect(isNews(card({ kind: 'undone', head: '' }), told({ head: '' }), 1e12)).toBe(false)
     // It was only told to send the findings: the answer to them is news.
     expect(isNews(card(), told({ head: '' }), 1001)).toBe(true)
   })
+})
+
+it('tells an answer to the review from words about other work', () => {
+  for (const t of ['The finding is not a problem', 'I do not agree with the review.', 'As for #481: fixed']) expect(aboutReview(t, 481)).toBe(true)
+  for (const t of ['The header is done as well.', 'Pushed #4812.', 'Preview is up']) expect(aboutReview(t, 481)).toBe(false)
 })
 
 describe('what the card says meanwhile', () => {
@@ -43,6 +52,11 @@ describe('what the card says meanwhile', () => {
     expect(reviewPhase({ ...at, told: told(), now: 1000 + CHECKING_MS })).toBeUndefined()
     expect(reviewPhase({ ...at, told: told({ head: '' }) })).toBeUndefined()
     expect(reviewPhase({ ...at, told: told({ reviewer: 'older' }) })).toBeUndefined()
+  })
+  it('a clock that is set back brings no label back', () => {
+    expect(reviewPhase({ ...at, told: told(), now: 500 })).toBeUndefined()
+    expect(reviewPhase({ ...at, told: told({ expired: true }), now: 2000 })).toBeUndefined()
+    expect(reviewPhase({ ...at, sentAt: 11_000, working: true })).toBeUndefined()
   })
   it('never reads as settled', () => {
     expect([reviewChip(rv()), reviewChip(rv('fixing')), reviewChip(rv('checking'))]).toEqual(['needs fixes', 'being fixed', 'checking fixes'])

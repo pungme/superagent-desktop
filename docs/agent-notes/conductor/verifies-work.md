@@ -28,3 +28,12 @@
   "needs fixes" after a day without a recorded check. Nothing here clears a card: only `addChecks` or a new verdict does.
   An author whose folder was cleaned away is cleared once work and fixes are on main (`authorHead` = 'gone'). Tests:
   `main/review-followup.test.ts`, `shared/review-followup.test.ts`; real data `e2e/review-followup-real.spec.ts`.
+  After review #708 (same day): checks are tied to the reviewer's LAST failed verdict, the newer of its chat and the kept report
+  (`lastFailure`), so a later blocker is never covered, also once that chat is deleted. A checked fix that main took back
+  becomes an `open` check by "Superagent" (`undoneOnMain`: the quoted line is gone and what the fix replaced is back; later work
+  that wrote something else there is not that). An answer in words counts once (`answeredAt`, `ReviewTold.answer`). A failed
+  review whose author was deleted is a card of its own (kind `orphan`) and nothing automatic closes it (`orphanedFail`).
+  Reviews past the cap: one at a time per project, `EXTRA_PER_DAY` 6 (kv `conductor.extraReviews:<ws>`), every reviewer goes
+  through the spawn queue when the Mac is busy, one checking agent per message (`FollowBatch.checker`). The message never goes
+  while Main works or the person types (`mayGo`, asked again at delivery), and it stays pending in kv
+  `conductor.followBatch:<ws>` until Main's turn on it ends well; a failed or cut turn makes its cards untold.

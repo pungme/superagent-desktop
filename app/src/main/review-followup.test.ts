@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { h, tools, git, commit, db, said, finished } from '../test/close-paths-project'
+import { h, tools, git, commit, db, said, finished, closed } from '../test/close-paths-project'
 import { reviewChip } from '../shared/conductor-review'
-import type { ConductorSession } from '../shared/conductor'
-import type { FollowCard, ReviewTold } from '../shared/review-followup'
+import { stateLabel, type ConductorSession } from '../shared/conductor'
+import { isNews, type FollowBatch, type FollowCard, type ReviewTold } from '../shared/review-followup'
+
 import { createReviewFollower, type FollowDeps } from './review-followup'
 
 /** Why "needs fixes" stayed for good (2026-12-28): real git, the real tools; the counts are in .superagent/needs-fixes. */
@@ -50,6 +51,14 @@ describe('a failed review is followed up', { timeout: 90_000 }, () => {
     db().prepare('DELETE FROM chat_events WHERE chatId = ?').run(review)
     git(h.proj, 'worktree', 'remove', '--force', wt('review'))
   }
+  /** An id no other test had: the app remembers some answers per chat for half a minute. */
+  let nth = 0
+  const own = (id: string): string => {
+    const now = `${id}-${++nth}`
+    db().prepare('UPDATE chats SET id = ? WHERE id = ?').run(now, id)
+    h.events.set(now, h.events.get(id) ?? [])
+    return now
+  }
   let clock = 0
   /** Later than every throttle of the looks at git. */
   const cards = async (): Promise<FollowCard[]> => tools.followCards('w1', Date.now() + (clock += 10 * 60_000))
@@ -61,12 +70,12 @@ describe('a failed review is followed up', { timeout: 90_000 }, () => {
   beforeEach(() => {
     clock = 0
     db().exec('CREATE TABLE chat_events (seq INTEGER PRIMARY KEY, chatId TEXT, kind TEXT, ts INTEGER, data TEXT)')
-    author = finished('author', (d) => {
+    author = own(finished('author', (d) => {
       writeFileSync(join(d, 'a.txt'), 'total = one\nlose the data at once\n')
       commit(d, 'the work')
-    })
+    }))
     other = finished('other', () => undefined)
-    review = finished('review', () => undefined)
+    review = own(finished('review', () => undefined))
     reviewNo = no(review)
     reviewed = head(wt('author'))
     db().prepare("UPDATE chats SET title = 'Review: the work', conductorReviewOf = ?, conductorStateWhy = 'verdict: fail' WHERE id = ?").run(author, review)
@@ -145,22 +154,21 @@ describe('a failed review is followed up', { timeout: 90_000 }, () => {
     await mainIs('fixes checked')
   })
 
-  it('news is an answer with commits: not silence, not words alone, not main coming in', async () => {
+  it('news is an answer, in words or in commits: not silence, not other work, not main coming in', async () => {
     h.kv.set(`conductor.reviewedRev:${review}`, reviewed)
     wrote(`Review #${reviewNo} failed, fix both findings`, Date.now() - 4 * HOUR)
-    expect(await cards()).toEqual([])
-    said(author, 'I do not agree with the review.', Date.now() - HOUR)
     expect(await cards()).toEqual([])
     writeFileSync(join(h.proj, 'b.txt'), 'other work\n')
     commit(h.proj, 'other work')
     git(wt('author'), '-c', 'user.email=t@t', '-c', 'user.name=t', 'merge', '-q', '--no-edit', 'main')
     expect(await cards()).toEqual([])
     const sha = fix()
-    expect(await cards()).toMatchObject([{ kind: 'check', review: reviewNo, landed: false, head: sha, checks: 0 }])
+    const [first] = await cards()
+    expect(first).toMatchObject({ kind: 'check', review: reviewNo, landed: false, head: sha, checks: 0 })
     land()
     expect(await cards()).toMatchObject([{ kind: 'check', landed: true }])
     // Main was told; nothing new happens, so nothing is looked at.
-    const t: ReviewTold = { reviewer: review, at: Date.now(), checks: 0, landed: true, head: sha }
+    const t: ReviewTold = { reviewer: review, at: Date.now(), checks: 0, landed: true, head: sha, answer: first.answer }
     h.kv.set(`conductor.reviewTold:${author}`, JSON.stringify(t))
     expect(await cards()).toEqual([])
     expect(chip()).toBe('checking fixes')
@@ -182,6 +190,191 @@ describe('a failed review is followed up', { timeout: 90_000 }, () => {
     wrote(`Review #${reviewNo} failed, fix both findings`, Date.now() - 4 * HOUR)
     vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 31_000 })
     expect(await cards()).toEqual([])
+  })
+
+  // ---- review #708: each of these failed on c1586272 ------------------------------------------------------
+
+  it('failed again by the same reviewer, whose chat is then deleted: the old checks do not cover the new finding', async () => {
+    h.kv.set(`conductor.reviewedRev:${review}`, reviewed)
+    const sha = fix()
+    await check({ revision: sha, findings: all(sha) })
+    expect(chip()).toBe('fixes checked')
+    const newer = 'VERDICT: fail\nFINDINGS:\n[blocker] a.txt:2 a new loss of data remains'
+    db().prepare("INSERT INTO chat_events (chatId, kind, ts, data) VALUES (?, 'assistant', ?, ?)").run(review, Date.now() + 1000, JSON.stringify({ text: newer }))
+    await tools.handleReviewTurn(review, newer, async () => ({ ok: true }))
+    expect(chip()).toBe('needs fixes')
+    deleteReviewer()
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 61_000 })
+    expect(chip()).toBe('needs fixes')
+    expect(await check({})).toContain('a new loss of data remains')
+    // The commit it had in front of it when it failed again is no fix for what it found there.
+    expect(await check({ revision: sha, findings: [{ ...all(sha)[1], n: 1 }] })).toMatch(/already there when the review found the problem/)
+    expect(chip()).toBe('needs fixes')
+  })
+
+  it('a second fail that is not in its chat yet, or was never dated, is not covered either', async () => {
+    h.kv.set(`conductor.reviewedRev:${review}`, reviewed)
+    const sha = fix()
+    await check({ revision: sha, findings: all(sha) })
+    await tools.handleReviewTurn(review, 'VERDICT: fail\nFINDINGS:\n[major] a.txt:1 another one', async () => ({ ok: true }))
+    expect(chip()).toBe('needs fixes')
+    // Checks whose own verdict is not known any more prove nothing.
+    h.kv.delete(`conductor.reviewReport:${review}`)
+    deleteReviewer()
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 61_000 })
+    expect(chip()).toBe('needs fixes')
+  })
+
+  const undo = (sha: string): void => void git(h.proj, '-c', 'user.email=t@t', '-c', 'user.name=t', 'revert', '--no-edit', sha)
+  it.each(['gone', 'there'])('a checked fix that main takes back is open again, its author %s, and the Conductor hears of it once', async (folder) => {
+    h.kv.set(`conductor.reviewedRev:${review}`, reviewed)
+    const sha = fix()
+    land()
+    await check({ revision: sha, findings: all(sha) })
+    expect(chip()).toBe('fixes checked')
+    undo(sha)
+    if (folder === 'gone') git(h.proj, 'worktree', 'remove', '--force', wt('author'))
+    await mainIs('needs fixes')
+    expect(await check({})).toMatch(/open, by Superagent at [0-9a-f]{8}: The fix [0-9a-f]{8} was taken back on main/)
+    const [c, ...more] = await cards()
+    expect([c.kind, more.length]).toEqual(['undone', 0])
+    // Fixed anew: it takes a new check to clear it.
+    writeFileSync(join(h.proj, 'a.txt'), 'total = one + two\nsave the data first\n')
+    commit(h.proj, 'fix it again')
+    await mainIs('needs fixes')
+    expect(await cards()).toMatchObject([{ kind: 'check' }])
+    await check({ revision: head(h.proj), findings: all(head(h.proj)) })
+    if (folder === 'gone') expect(chip()).toBe('fixes checked')
+  })
+
+  it('half of a fix taken back opens that finding; later work over the same lines opens none', async () => {
+    h.kv.set(`conductor.reviewedRev:${review}`, reviewed)
+    const sha = fix()
+    land()
+    await check({ revision: sha, findings: all(sha) })
+    git(h.proj, 'worktree', 'remove', '--force', wt('author'))
+    writeFileSync(join(h.proj, 'a.txt'), 'total = sum(all)\nkeep every byte\n')
+    commit(h.proj, 'other work')
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 61_000 })
+    chip()
+    await new Promise((r) => setTimeout(r, 1_500))
+    expect(chip()).toBe('fixes checked')
+    writeFileSync(join(h.proj, 'a.txt'), 'total = one + two\nlose the data at once\n')
+    commit(h.proj, 'back to the old one')
+    await mainIs('needs fixes')
+    expect(await check({})).toMatch(/1\. \[major\][^\n]*\n {3}fixed in[^]*2\. \[blocker\][^\n]*\n {3}open, by Superagent/)
+  })
+
+  it('an author who answers without a commit is heard, once per answer', async () => {
+    h.kv.set(`conductor.reviewedRev:${review}`, reviewed)
+    wrote(`Review #${reviewNo} failed, fix both findings`, Date.now() - 4 * HOUR)
+    said(author, 'The finding is not a problem; please independently check the existing code.', Date.now() - HOUR)
+    const [c, ...more] = await cards()
+    expect([c.kind, more.length, isNews(c, null, Date.now())]).toEqual(['check', 0, true])
+    const t: ReviewTold = { reviewer: review, at: Date.now(), checks: 0, landed: c.landed, head: c.head, answer: c.answer }
+    h.kv.set(`conductor.reviewTold:${author}`, JSON.stringify(t))
+    expect(await cards()).toEqual([])
+    said(author, 'The header is done as well.', Date.now())
+    expect(await cards()).toEqual([])
+    said(author, `As I said about #${reviewNo}: the caller saves it already.`, Date.now() + 1000)
+    const [next] = await cards()
+    expect(isNews(next, t, Date.now())).toBe(true)
+  })
+
+  it('its author was deleted: the failed review is still followed up, stays open, and can be settled', async () => {
+    h.kv.set(`conductor.reviewedRev:${review}`, reviewed)
+    const sha = fix()
+    db().prepare('DELETE FROM chats WHERE id = ?').run(author)
+    expect(await cards()).toMatchObject([{ kind: 'orphan', chatId: review, review: reviewNo, landed: false }])
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 48 * HOUR })
+    await tools.autoCloseSweep()
+    await tools.autoCloseSweep()
+    await tools.tidyProject('w1', { personAsked: true })
+    expect((await main.get('conductor_close_session')!({ ticket: reviewNo })).content[0].text).toMatch(/^Not closed/)
+    expect(closed(review)).toBe(false)
+    land()
+    await check({ revision: sha, findings: all(sha) })
+    expect(stateLabel(card(review))).toBe('Reviewed · problems resolved')
+    expect(await cards()).toEqual([])
+  })
+
+  describe('reviews past the cap', () => {
+    const load = (cores: string): void => {
+      writeFileSync(join(h.proj, '.git', 'load'), cores)
+      process.env.COVE_E2E_LOAD = join(h.proj, '.git', 'load')
+    }
+    afterEach(() => {
+      for (const q of tools.spawnQueue.held()) tools.spawnQueue.drop(q.chatId)
+      delete process.env.COVE_E2E_LOAD
+    })
+    /** A second author whose review nobody can check point by point either. */
+    let other2 = ''
+    const second = (): void => {
+      const id = finished('second', (d) => {
+        writeFileSync(join(d, 'z.txt'), 'other\n')
+        commit(d, 'other work')
+      })
+      other2 = own(id)
+      db().prepare('UPDATE chats SET conductorReview = ? WHERE id = ?').run(
+        JSON.stringify({ state: 'needs-fixes', verdict: 'fail', summary: 'It does not work.', rounds: 2, reviewerChatId: 'long-gone', reviewerTicket: 900, target: 'branch', signature: '', at: Date.now() - 6 * HOUR }),
+        other2
+      )
+      said(other2, 'The review is right, fixed.', Date.now() - HOUR)
+    }
+    const again = async (a: string, n: number): Promise<string> =>
+      (await main.get('conductor_review')!({ ticket: no(a), rereview_of: n, asked: 'x', criteria: 'y' })).content[0].text
+    const unreadable = (): void => {
+      db().prepare('DELETE FROM chat_events').run()
+      put({ summary: 'It does not work.', signature: 'old', at: Date.now() - 6 * HOUR })
+      said(author, 'The review is right, fixed.', Date.now() - HOUR)
+    }
+
+    it('run one at a time, also when two are asked for at once, and the next is named when that one is done', async () => {
+      load('1 8')
+      unreadable()
+      second()
+      expect((await cards()).map((c) => c.kind)).toEqual(['rereview', 'rereview'])
+      h.kv.set(`conductor.reviewTold:${other2}`, JSON.stringify({ reviewer: 'long-gone', at: Date.now(), checks: 0, landed: false, head: 'x' }))
+      const both = await Promise.all([again(author, reviewNo), again(other2, 900)])
+      expect(both[0]).toMatch(/^Review 3 of .* started/)
+      expect(both[1]).toMatch(/^Not started: the extra review #\d+ is still under way/)
+      // Not lost: it counts as not told, and comes when the way is free.
+      expect(h.kv.get(`conductor.reviewTold:${other2}`)).toBeUndefined()
+      expect(await cards()).toEqual([])
+      put({ state: 'verified' })
+      expect(await cards()).toMatchObject([{ kind: 'rereview', chatId: other2 }])
+      expect(await again(other2, 900)).toMatch(/^Review 3 of .* started/)
+    })
+
+    it('wait for a busy Mac like every other agent, with their brief kept', async () => {
+      load('1000 8')
+      unreadable()
+      expect(await again(author, reviewNo)).toMatch(/^Queued: review 3/)
+      expect(h.sent).toEqual([])
+      const [q] = tools.spawnQueue.held('w1')
+      await tools.spawnQueue.release(q.chatId)
+      expect(h.sent.map((s) => s.chatId)).toEqual([q.chatId])
+    })
+
+    it('have a limit per day that survives a restart', async () => {
+      load('1 8')
+      unreadable()
+      h.kv.set('conductor.extraReviews:w1', JSON.stringify(Array.from({ length: 6 }, (_, n) => ({ chatId: `x${n}`, at: Date.now() - n * HOUR }))))
+      expect(await cards()).toEqual([])
+      expect(await again(author, reviewNo)).toMatch(/^Not started: 6 extra reviews .* limit/)
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 23.5 * HOUR })
+      expect(await cards()).toMatchObject([{ kind: 'rereview' }])
+    })
+
+    it('one agent checks a whole batch: a second one for the same reviews is refused while the first is at it', async () => {
+      load('1 8')
+      h.kv.set('conductor.followBatch:w1', JSON.stringify({ at: Date.now(), pending: true, cards: [author], reviews: [reviewNo, 900] }))
+      const spawn = async (task: string, title: string): Promise<string> =>
+        (await main.get('conductor_spawn_session')!({ task, title, role: 'reviewer', newTopic: 'its own job' })).content[0].text
+      expect(await spawn(`Check the findings of #${reviewNo} and #900`, 'Check findings')).toMatch(/^Started/)
+      expect(await spawn('Check the findings of #900 in depth', 'Look at the older review')).toMatch(/^No new session started: .* already checks these reviews/)
+      expect(await spawn('Look at the colours of the login page', 'Login colours')).toMatch(/^Started/)
+    })
   })
 
   it('a folder that was cleaned away: the verdict is checked on main, and a closed or cleared card is no news', async () => {
@@ -233,7 +426,7 @@ describe('waking the Conductor', () => {
     expect(sent[0]).toContain('22 cards')
   })
 
-  it('waits for a loaded Mac and for the Conductor, but not for ever; a send that fails is tried again', async () => {
+  it('waits for a loaded Mac and for the Conductor; a send that fails is tried again', async () => {
     let [loaded, busy, ok] = [true, true, false]
     const s = setup({ loaded: () => loaded, busy: () => busy })
     let tries = 0
@@ -243,16 +436,90 @@ describe('waking the Conductor', () => {
     loaded = false
     await f.sweep()
     expect(tries).toBe(0)
-    s.t.now += 11 * 60_000
-    await f.sweep()
-    expect([tries, s.told.size]).toEqual([1, 0])
-    ok = true
     busy = false
+    await f.sweep()
+    expect([tries, [...s.told.values()].filter(Boolean).length]).toEqual([1, 0])
+    ok = true
     await f.sweep()
     expect(tries).toBe(1)
     s.t.now += 11 * 60_000
     await f.sweep()
     expect([tries, s.sent.length, s.told.size]).toEqual([2, 1, 22])
+  })
+
+  it('never cuts in, however long the Conductor works or the person types, also when that begins at the last moment', async () => {
+    let busy = true
+    const s = setup({ busy: () => busy })
+    const f = createReviewFollower(s.d)
+    for (let n = 0; n < 40; n++) {
+      await f.sweep()
+      s.t.now += HOUR
+    }
+    expect(s.sent).toHaveLength(0)
+    busy = false
+    // The person starts to type while the message is on its way (sendToChat asks `mayGo` right before delivery).
+    s.d.send = async (_i, x, mayGo) => {
+      busy = true
+      const go = mayGo()
+      if (go) s.sent.push(x)
+      return { ok: go }
+    }
+    await f.sweep()
+    expect([s.sent.length, [...s.told.values()].filter(Boolean).length]).toEqual([0, 0])
+    busy = false
+    s.d.send = async (_i, x) => (s.sent.push(x), { ok: true })
+    s.t.now += 30_000
+    await f.sweep()
+    expect(s.sent).toHaveLength(1)
+  })
+
+  it('a turn that fails long after the message still counts as not told', async () => {
+    let failed = false
+    const s = setup({ failed: () => failed })
+    const f = createReviewFollower(s.d)
+    await f.sweep()
+    s.t.now += 11 * 60_000
+    failed = true
+    await f.sweep()
+    failed = false
+    s.t.now += 11 * 60_000
+    await f.sweep()
+    expect(s.sent).toHaveLength(2)
+    // And when it failed and worked again between two looks.
+    f.ended('m', false)
+    s.t.now += 11 * 60_000
+    await f.sweep()
+    expect(s.sent).toHaveLength(3)
+    f.ended('m', true)
+    s.t.now += 11 * 60_000
+    await f.sweep()
+    expect(s.sent).toHaveLength(3)
+  })
+
+  it('the app was closed in the middle of that turn: asked again after the start, but not when it had ended well', async () => {
+    let batch: FollowBatch | null = null
+    const kept = { batch: () => batch, setBatch: (_w: string, b: FollowBatch) => void (batch = b) }
+    const s = setup(kept)
+    await createReviewFollower(s.d).sweep()
+    const restart = async (): Promise<void> => {
+      const f = createReviewFollower(s.d)
+      for (let n = 0; n < 30; n++) {
+        await f.sweep()
+        s.t.now += 60_000
+      }
+      f.ended('m', true)
+    }
+    await restart()
+    expect(s.sent).toHaveLength(2)
+    await restart()
+    expect(s.sent).toHaveLength(2)
+  })
+
+  it('names one review past the cap at a time', async () => {
+    const s = setup()
+    s.d.cards = async () => [1, 2, 3].map((n) => ({ chatId: `a${n}`, title: `A${n}`, ticket: n, reviewer: `r${n}`, review: 100 + n, kind: 'rereview', checks: 0, landed: true, head: 'h' }))
+    await createReviewFollower(s.d).sweep()
+    expect([...s.told.keys()]).toEqual(['a1'])
   })
 
   it("the Conductor's turn on it failed (a limit): asked again when it works", async () => {

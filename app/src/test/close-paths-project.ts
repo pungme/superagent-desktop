@@ -72,6 +72,7 @@ vi.mock('../main/store', () => ({
     ;(h.db as Database.Database).prepare('INSERT INTO chats (id, workspaceId, updatedAt) VALUES (?, ?, 1)').run(id, ws)
     return id
   },
+  setChatCwd: (id: string, cwd: string) => void (h.db as Database.Database).prepare('UPDATE chats SET cwd = ? WHERE id = ?').run(cwd, id),
   listChatEvents: () => [],
   lastChatPreview: () => null,
   recentChatTexts: () => [],

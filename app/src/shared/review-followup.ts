@@ -16,6 +16,22 @@ export interface ReviewTold {
   landed: boolean
   /** The author's commit then ("gone" without a folder); '' when the Conductor was only told to send the findings. */
   head: string
+  /** When the author last answered the review in words, as known then. */
+  answer?: number
+  /** The day for looking is over: a clock set back does not bring it back. */
+  expired?: boolean
+}
+
+/** The last message to a project's Conductor, kept until its turn on it has ended well. */
+export interface FollowBatch {
+  at: number
+  /** The Conductor's turn on it has not ended yet: cut short or failed, its cards count as not told. */
+  pending: boolean
+  cards: string[]
+  /** The reviews it named. */
+  reviews: number[]
+  /** The one agent started to check them. */
+  checker?: string
 }
 
 export type FollowKind =
@@ -25,6 +41,10 @@ export type FollowKind =
   | 'rereview'
   /** Its author never got the findings. */
   | 'unsent'
+  /** A fix that was checked has been taken back on main. */
+  | 'undone'
+  /** Its author was deleted: nobody is left to answer. */
+  | 'orphan'
 
 export interface FollowCard {
   chatId: string
@@ -36,6 +56,8 @@ export interface FollowCard {
   checks: number
   landed: boolean
   head: string
+  /** When the author last answered the review in words. */
+  answer?: number
 }
 
 /** More commits on the branch count as news again only after this long: an author commits all day. */
@@ -46,14 +68,21 @@ export const BATCH_EVERY_MS = 10 * 60_000
 export const CHECKING_MS = 24 * 60 * 60_000
 /** Cards named in one message; the rest come with the next. */
 export const BATCH_MAX = 30
+/** Reviews past the cap a project may start in a day; they also run one at a time. */
+export const EXTRA_PER_DAY = 6
 
 /** Is there something the Conductor was not told yet? Never twice for the same facts. */
 export function isNews(c: Omit<FollowCard, 'title' | 'ticket' | 'review'>, told: ReviewTold | null, now: number): boolean {
   if (!told || told.reviewer !== c.reviewer || told.checks !== c.checks) return true
-  if (c.kind === 'unsent' || told.landed) return false
+  if ((c.answer ?? 0) > (told.answer ?? 0)) return true
+  if (c.kind === 'unsent' || c.kind === 'undone' || told.landed) return false
   if (c.landed || !told.head) return true
   return c.head !== told.head && now - told.at >= SAME_CARD_MS
 }
+
+/** The author's words are about the review ("the finding is not a problem", "#281"), not about other work. */
+export const aboutReview = (text: string, ticket: number | null): boolean =>
+  /\bfindings?\b|\b(?:the|this|that|your|my) (?:re-?)?review(?:er)?\b/i.test(text) || (ticket != null && new RegExp(`#${ticket}\\b`).test(text))
 
 export type ReviewPhase = 'fixing' | 'checking'
 
@@ -69,8 +98,10 @@ export function reviewPhase(i: {
   working: boolean
 }): ReviewPhase | undefined {
   const t = i.told
-  if (t?.head && t.reviewer === i.reviewer && t.at > (i.lastCheckAt ?? 0) && i.now - t.at < CHECKING_MS) return 'checking'
-  if (i.working && i.sentAt != null && i.sentAt > (i.lastCheckAt ?? 0) && i.now - i.sentAt < CHECKING_MS) return 'fixing'
+  // A moment that lies ahead (the clock was set back) shows nothing.
+  const fresh = (at: number): boolean => i.now >= at && i.now - at < CHECKING_MS
+  if (t?.head && !t.expired && t.reviewer === i.reviewer && t.at > (i.lastCheckAt ?? 0) && fresh(t.at)) return 'checking'
+  if (i.working && i.sentAt != null && i.sentAt > (i.lastCheckAt ?? 0) && fresh(i.sentAt)) return 'fixing'
   return undefined
 }
 
@@ -79,10 +110,12 @@ const name = (c: FollowCard): string => `${c.ticket != null ? `#${c.ticket} ` : 
 /** One message for all cards of a project that have news. */
 export function followText(cards: FollowCard[]): string {
   const list = (kind: FollowKind): FollowCard[] => cards.filter((c) => c.kind === kind)
-  const line = (c: FollowCard): string => `- review #${c.review} of ${name(c)}${c.landed ? ', on main' : c.kind === 'unsent' ? '' : ', on its branch'}`
+  const line = (c: FollowCard): string => `- review #${c.review} of ${name(c)}${c.landed ? ', on main' : c.kind === 'unsent' || c.kind === 'orphan' ? '' : ', on its branch'}`
   const check = list('check')
   const again = list('rereview')
   const unsent = list('unsent')
+  const undone = list('undone')
+  const orphan = list('orphan')
   return [
     `[Superagent] Review findings to settle: ${cards.length} card${cards.length === 1 ? '' : 's'}. This is yours; do not ask the person.`,
     check.length
@@ -95,7 +128,14 @@ export function followText(cards: FollowCard[]): string {
       : '',
     again.length
       ? `ANSWERED, BUT THE FINDINGS CANNOT BE CHECKED OFF ONE BY ONE (no readable list, or the reviewed version is not known any more):\n${again.map(line).join('\n')}\n` +
-        `For each: call conductor_review for that agent with rereview_of set to the review's number. One more review is allowed for this, one at a time.`
+        `For each: call conductor_review for that agent with rereview_of set to the review's number. One more review is allowed for this; Superagent names the next one when it is done.`
+      : '',
+    undone.length
+      ? `A CHECKED FIX WAS TAKEN BACK ON MAIN, so the finding is open again:\n${undone.map(line).join('\n')}\nFor each: conductor_check_review with the number shows which; send it to the author.`
+      : '',
+    orphan.length
+      ? `THE AUTHOR WAS DELETED, AND NOBODY LOOKED AT THE FINDINGS SINCE:\n${orphan.map(line).join('\n')}\n` +
+        `For each: conductor_check_review with the review's number, look at every finding in the current main and record it there. Start an agent for what is still wrong on main; if that work never reached main, record the finding as open and say so.`
       : '',
     unsent.length
       ? `THE AUTHOR DOES NOT SEEM TO HAVE THE FINDINGS:\n${unsent.map(line).join('\n')}\nIf you have not sent them, send them now (conductor_send_to_session); if you have, do nothing.`

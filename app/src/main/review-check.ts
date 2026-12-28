@@ -124,9 +124,75 @@ export async function onlyMainNew(git: Git, main: string, seen: string, head: st
   return includes(git, both, head)
 }
 
+/** What a commit's change of a file took out and put in, by hunk, with one line around it. */
+function hunksOf(diff: string): { old: string; now: string; out: string[]; first: boolean; last: boolean }[] {
+  return diff
+    .split(/^(?=@@ )/m)
+    .slice(1)
+    .map((h) => {
+      const lines = h.split('\n').slice(1).filter((l) => /^[ +-]/.test(l))
+      const side = (skip: string): string => squeeze(lines.filter((l) => l[0] !== skip).map((l) => l.slice(1)).join('\n'))
+      return {
+        old: side('+'),
+        now: side('-'),
+        out: lines.filter((l) => l[0] === '-').map((l) => squeeze(l.slice(1))),
+        first: lines[0]?.[0] !== ' ',
+        last: lines.at(-1)?.[0] !== ' '
+      }
+    })
+}
+
+/**
+ * Main had this fix and has the old code again: the line the check quoted stands as before the fix, and what the
+ * fix replaced is back. Later work that wrote something else there is not that.
+ */
+async function undone(git: Git, main: string, x: FindingCheck, landed: boolean): Promise<boolean> {
+  if (await stands(git, main, x)) return false
+  if (!landed && !(await contains(git, main, x.fixedIn!))) return false
+  if (x.gone) return true // what the fix took out is there again
+  const at = async (rev: string): Promise<string | null> => {
+    const blob = await blobOf(git, rev, x.file!)
+    return blob ? await ask(git, ['cat-file', 'blob', blob]) : null
+  }
+  const [then, fix, now] = [await at(`${x.fixedIn}^1`), await at(x.fixedIn!), await at(main)]
+  if (now === null || then === null) return now === then // the fix made the file; without it there is none
+  const quote = squeeze(x.quote!)
+  const all = hunksOf(await ask(git, ['diff', '--no-color', '--no-ext-diff', '-U1', `${x.fixedIn}^1`, x.fixedIn!, '--', `:(top,literal)${x.file}`]))
+  const about = all.filter((h) => h.now.includes(quote) && !h.old.includes(quote))
+  const lines = (s: string | null): Set<string> => new Set((s ?? '').split('\n').map(squeeze))
+  const [had, has] = [lines(fix), lines(now)]
+  const body = squeeze(now)
+  return (about.length ? about : all).some(
+    (h) =>
+      h.out.some((l) => l.length >= MIN_QUOTE && has.has(l) && !had.has(l)) ||
+      (!!h.old && !squeeze(fix ?? '').includes(h.old) && (h.first ? body.startsWith(h.old) : h.last ? body.endsWith(h.old) : body.includes(h.old))) ||
+      // Lines only added at the end or the start of a file: it ends (starts) where it did before.
+      (!!h.old && !h.out.length && (h.last ? body.endsWith(h.old) : h.first && body.startsWith(h.old)))
+  )
+}
+
+/** The findings whose checked fix was taken back on main since: open again, with main as the evidence. */
+export async function undoneOnMain(git: Git, main: string, c: ReviewCheck, now = 0): Promise<FindingCheck[]> {
+  const out: FindingCheck[] = []
+  for (const x of latestChecks(c).values())
+    if (x.result === 'fixed' && x.file && x.quote && (await sure(undone(git, main, x, c.onMain))))
+      out.push({
+        n: x.n,
+        result: 'open',
+        evidence: `The fix ${x.fixedIn!.slice(0, 8)} was taken back on main: ${x.file} has the code from before it again.`,
+        revision: (await git(['rev-parse', main])) ?? main,
+        by: SUPERAGENT,
+        at: now
+      })
+  return out
+}
+/** Who wrote a check that Superagent itself made from git. */
+export const SUPERAGENT = 'Superagent'
+
 export type Standing = Pick<ReviewCheck, 'onMain' | 'workOnMain' | 'authorHas' | 'authorLanded'>
 /**
- * Where the checked fixes stand now. On main once is on main (later work may move the line on); the author's
+ * Where the checked fixes stand now. On main once is on main (later work may move the line on), unless main took
+ * the fix back; the author's
  * side is asked anew each time: a new commit of its own is work nobody checked, until it is on main. What main
  * brought into its branch is not its work, and with everything on main it owes nothing.
  */
@@ -149,6 +215,9 @@ export async function standing(git: Git, main: () => Promise<string>, c: ReviewC
   const out: Standing = { onMain: c.onMain, workOnMain: c.workOnMain, authorHas: author === 'none', authorLanded: c.authorLanded }
   let ref: string | null = null
   const mainNow = async (): Promise<string> => (ref ??= await main())
+  // Taken back on main since: not fixed, wherever else the fix still is.
+  if (fixed.length && (await undoneOnMain(git, await mainNow(), c)).length)
+    return { onMain: false, workOnMain: c.workOnMain, authorHas: false, authorLanded: undefined }
   if (!c.onMain || !c.workOnMain) {
     const m = await mainNow()
     out.onMain = await sure(
