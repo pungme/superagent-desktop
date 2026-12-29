@@ -28,14 +28,18 @@ An agent wrote `~/.curlrc` / `~/.kube/kuberc`, and a command the person had allo
   first "Always" was removed in this review). It is for ONE command to the letter (`main/key-always.ts`): program, arguments, folder,
   how the key is given, the files it names, and for a script the code in its folder (node_modules, linked folders and usual settings
   files too). Anything changed asks again. It counts for every agent of the project, and the card says so.
-  - **Pinned or no Always, never a weaker one** (review #750): only python, node, ruby and perl running a file they are given, wherever
-    the interpreter lives (a venv), and programs that are not scripts themselves. Nothing for `-m`, perl/ruby `-S`, npm, make, a program
-    starting with `#!` (pyenv's shims, a deploy in ~/bin), any other program inside the project; the card says why.
-  - **The whole command is judged, not its first word** (third review: `arch -arm64 python3 x.py`; `startsAnother` in key-always.ts). No
-    Always for a launcher by name (`LAUNCHER` in shared/keys.ts), or when the arguments hold a file that can be started or is code, an
-    interpreter or runner by name (what a link really is counts), or any program by name where a launcher takes it. kubectl's own words
-    (`get node`, `cp`), curl's and psql's are left alone. Left open: another program's plain name further on, behind other words
-    (`foo a b bar`), because `aws s3 cp` looks the same.
+  - **Offered for two things only** (four reviews each found one more program that starts another: `arch python3 x.py`, `lockf`, sqlite3's
+    `.shell`, a kubeconfig with `exec:`). (1) python, node, ruby and perl running a file they are given, wherever the interpreter lives (a
+    venv); not `-m`, `-S`, nor a script given another program to start. (2) The short list in `main/key-programs.ts`: kubectl, curl, aws, each only
+    in the forms that start nothing and read no settings from a file. All else is "Allow once" with one sentence why. Never go back to a
+    list of bad programs. psql is left out on purpose (`\!`, `\copy … program`, .psqlrc, service files).
+  - **Adding a program**: read its documentation for every way it starts a program or takes settings from a file or the environment, refuse
+    those forms, and add a row per form to `key-always.test.ts`. kubectl: `--kubeconfig` only as `{key}`, whose content has no exec,
+    auth-provider or file names; no plugins, editors, diff, `-k`. aws: known services only, no `help`, no settings file as the key; its whole
+    install folder counts (`whole`). curl: what `guardArgs` allows, the system's one only.
+  - **A program counts by its real file** (`isReally`): the system's own, or one that holds the text only the real one has. A copy, a link or a
+    script (pyenv, Homebrew's aws) under a listed name gets none. A program built to deceive passes; what is in the file is still pinned.
+  - **A stricter rule raises `ALWAYS_RULE`** (key-vault.ts): what an older one gave leaves the vault at the next start.
   - **The question's mark holds the code's mark**: code swapped while the card is up is another question, and `same()` looks again after the yes.
   - **Swapped after the check and put back**: `stampOf` compares inode and ctime before and after each command; a change drops the Always
     and tells the person. It ran once by then. A folder moved away and back is seen by its ctime moving without its mtime; one also written in

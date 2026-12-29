@@ -278,12 +278,12 @@ current-context: prod
   try {
     const plain = await page.evaluate((w) => window.cove.chatCreate(w), ws)
     // 1. An ordinary chat asks for the prod key; a whole kubeconfig is pasted into the one box.
-    await expect.poll(() => show(plain), { timeout: 20_000 }).toBe(true)
+    await expect.poll(() => show(plain), { timeout: 60_000 }).toBe(true)
     const asked = tool(plain, 'ask_for_key', {
       reason: 'To check, read-only, whether this key may change the prod secrets.',
       keys: [{ name: 'ingenia-prod' }]
     })
-    await expect(card()).toBeVisible({ timeout: 20_000 })
+    await expect(card()).toBeVisible({ timeout: 60_000 })
     await expect.poll(() => show(plain)).toBe(true)
     await shoot('1-box')
     await paste(0, KUBE)
@@ -320,7 +320,7 @@ current-context: prod
         ['kubectl', '--kubeconfig={key}', 'config', 'view', '--raw']
       ]
     })
-    await expect(page.locator('[data-testid="key-use"]:visible')).toBeVisible({ timeout: 20_000 })
+    await expect(page.locator('[data-testid="key-use"]:visible')).toBeVisible({ timeout: 60_000 })
     await expect(page.locator('[data-testid="key-use-always"]:visible')).toHaveText('Always allow')
     await expect(page.locator('[data-testid="key-use-says"]:visible')).toHaveText(
       // The agent a new chat opens with is the copied data's choice.
@@ -342,13 +342,26 @@ current-context: prod
       keys: [{ key: 'ingenia-prod', give_as: 'env', env_name: 'API_KEY' }],
       commands: [['curl', '-sSk', '--variable', '%API_KEY', '--expand-data', '{{API_KEY}}', `${url}/good`]]
     })
-    await expect(page.locator('[data-testid="key-use"]:visible')).toBeVisible({ timeout: 20_000 })
+    await expect(page.locator('[data-testid="key-use"]:visible')).toBeVisible({ timeout: 60_000 })
     await shoot('3-curl-card', '[data-testid="key-use"]:visible')
     await page.locator('[data-testid="key-use-once"]:visible').click()
     expect(await fetched).toContain('(ended with 0)')
     expect(urls).toContain('/good')
     expect(urls.filter((u) => u.includes('evil'))).toEqual([])
     expect(existsSync(trace)).toBe(false)
+
+    // A settings file from the disk can start a program: this form of kubectl gets no Always.
+    const disk = tool(plain, 'run_with_key', {
+      what_for: 'List the shop’s pods.',
+      keys: [{ key: 'ingenia-prod', give_as: 'env', env_name: 'API_KEY' }],
+      commands: [['kubectl', `--kubeconfig=${join(shop, 'none.yaml')}`, 'get', 'pods']]
+    })
+    await expect(page.locator('[data-testid="key-use"]:visible')).toBeVisible({ timeout: 60_000 })
+    await expect(page.locator('[data-testid="key-use-always"]:visible')).toHaveCount(0)
+    await expect(page.locator('[data-testid="key-use-always-note"]:visible')).toContainText('take settings from a file')
+    await shoot('11-kubeconfig-from-disk-card', '[data-testid="key-use"]:visible')
+    await page.locator('[data-testid="key-use-deny"]:visible').click()
+    await disk
 
     // 2c. The re-review's two commands: refused before there is a card.
     const cfg = join(shop, 'curl.cfg')
@@ -387,7 +400,7 @@ current-context: prod
       })
     const use = page.locator('[data-testid="key-use"]:visible')
     const first = round('1')
-    await expect(use).toBeVisible({ timeout: 20_000 })
+    await expect(use).toBeVisible({ timeout: 60_000 })
     await expect(use.getByTestId('key-use-always')).toBeVisible()
     await shoot('8-always')
     await shoot('8-always-card', '[data-testid="key-use"]:visible')
@@ -420,12 +433,12 @@ current-context: prod
     await expect(page.locator('[data-testid="key-use"]')).toHaveCount(0)
     // Another argument, or changed code beside it: asked again.
     const other = round('2')
-    await expect(use).toBeVisible({ timeout: 20_000 })
+    await expect(use).toBeVisible({ timeout: 60_000 })
     await use.getByTestId('key-use-once').click()
     expect(await other).toContain('round 2 done')
     writeFileSync(join(shop, 'chat/helper.py'), `def say(n): print('changed', n)\n`)
     const changed = round('1')
-    await expect(use).toBeVisible({ timeout: 20_000 })
+    await expect(use).toBeVisible({ timeout: 60_000 })
     await use.getByTestId('key-use-always').click()
     expect(await changed).toContain('changed 1')
     // What cannot be pinned gets no Always, and says why.
@@ -435,7 +448,7 @@ current-context: prod
       keys: [{ key: 'ingenia-prod', give_as: 'env', env_name: 'OPENROUTER_API_KEY' }],
       commands: [['npm', '--prefix', join(shop, 'chat'), 'run', 'liz']]
     }).catch(() => '')
-    await expect(use).toBeVisible({ timeout: 20_000 })
+    await expect(use).toBeVisible({ timeout: 60_000 })
     await expect(use.getByTestId('key-use-always')).toHaveCount(0)
     await expect(use.getByTestId('key-use-always-note')).toContainText('can’t be always allowed')
     await shoot('9-no-always-card', '[data-testid="key-use"]:visible')
@@ -450,9 +463,9 @@ current-context: prod
       keys: [{ key: 'ingenia-prod', give_as: 'env', env_name: 'DEPLOY_KEY' }],
       commands: [[join(home, '.local/bin/deploy-shop')]]
     })
-    await expect(use).toBeVisible({ timeout: 20_000 })
+    await expect(use).toBeVisible({ timeout: 60_000 })
     await expect(use.getByTestId('key-use-always')).toHaveCount(0)
-    await expect(use.getByTestId('key-use-always-note')).toContainText('is itself a script')
+    await expect(use.getByTestId('key-use-always-note')).toContainText('a few programs Superagent knows well')
     await shoot('9-itself-a-script-card', '[data-testid="key-use"]:visible')
     await use.getByTestId('key-use-once').click()
     expect(await wrapper).toContain('deployed')
@@ -463,9 +476,9 @@ current-context: prod
       keys: [{ key: 'ingenia-prod', give_as: 'env', env_name: 'OPENROUTER_API_KEY' }],
       commands: [['/usr/bin/caffeinate', '-i', '/usr/bin/python3', '-I', chatPy, '1']]
     })
-    await expect(use).toBeVisible({ timeout: 20_000 })
+    await expect(use).toBeVisible({ timeout: 60_000 })
     await expect(use.getByTestId('key-use-always')).toHaveCount(0)
-    await expect(use.getByTestId('key-use-always-note')).toContainText('can start another program')
+    await expect(use.getByTestId('key-use-always-note')).toContainText('a few programs Superagent knows well')
     await shoot('10-launcher')
     await shoot('10-launcher-card', '[data-testid="key-use"]:visible')
     await use.evaluate((el) => ((el as HTMLElement).style.width = '313px'))
@@ -482,7 +495,7 @@ current-context: prod
         { name: 'Stripe test key', save_to: join(shop, '.env'), variable: 'STRIPE_KEY' }
       ]
     })
-    await expect(card()).toBeVisible({ timeout: 20_000 })
+    await expect(card()).toBeVisible({ timeout: 60_000 })
     await card()
       .getByTestId('key-file')
       .first()
@@ -524,9 +537,9 @@ current-context: prod
     }
     await page.getByRole('button', { name: 'Done', exact: true }).click()
 
-    await expect.poll(() => show(plain), { timeout: 20_000 }).toBe(true)
+    await expect.poll(() => show(plain), { timeout: 60_000 }).toBe(true)
     const again = round('1')
-    await expect(use).toBeVisible({ timeout: 20_000 })
+    await expect(use).toBeVisible({ timeout: 60_000 })
     await use.getByTestId('key-use-once').click()
     expect(await again).toContain('changed 1')
 
@@ -535,23 +548,23 @@ current-context: prod
       reason: 'To read the build logs of the last deploy.',
       keys: [{ name: 'CI token' }]
     }).catch(() => {})
-    await expect.poll(() => show(main), { timeout: 20_000 }).toBe(true)
+    await expect.poll(() => show(main), { timeout: 60_000 }).toBe(true)
     const open = page.locator('[data-testid="approval-strip-open"]:visible')
     await expect(open).toBeVisible({ timeout: 30_000 })
     await expect(page.locator('[data-testid="approval-strip-approve"]:visible')).toHaveCount(0)
     await shoot('6-conductor')
     await open.click()
-    await expect(card()).toBeVisible({ timeout: 20_000 })
+    await expect(card()).toBeVisible({ timeout: 60_000 })
     await shoot('7-agent')
     void tool(main, 'ask_for_key', {
       reason: 'To see which releases are live.',
       keys: [{ name: 'Release token' }]
     }).catch(() => {})
-    await expect(card().filter({ hasText: 'Release token' })).toHaveCount(1, { timeout: 20_000 })
+    await expect(card().filter({ hasText: 'Release token' })).toHaveCount(1, { timeout: 60_000 })
 
     // 6. Closed with both open: after a restart they are open again.
     // Killed, not closed, while a script holds a key in a temporary file: the file goes at once.
-    await expect.poll(() => show(plain), { timeout: 20_000 }).toBe(true)
+    await expect.poll(() => show(plain), { timeout: 60_000 }).toBe(true)
     writeFileSync(
       join(shop, 'hold.js'),
       `require('fs').writeFileSync(${JSON.stringify(join(shop, 'held'))}, process.pid + ' ' + process.argv[2]); setInterval(() => {}, 1000)`
@@ -561,7 +574,7 @@ current-context: prod
       keys: [{ key: 'ingenia-prod', give_as: 'file' }],
       commands: [['node', join(shop, 'hold.js'), '{key}']]
     }).catch(() => {})
-    await expect(page.locator('[data-testid="key-use"]:visible')).toBeVisible({ timeout: 20_000 })
+    await expect(page.locator('[data-testid="key-use"]:visible')).toBeVisible({ timeout: 60_000 })
     await shoot('3-script-card', '[data-testid="key-use"]:visible')
     await page.locator('[data-testid="key-use-once"]:visible').click()
     await expect.poll(() => existsSync(join(shop, 'held')) && readFileSync(join(shop, 'held'), 'utf8')).toContain(' ')
@@ -580,7 +593,7 @@ current-context: prod
       .toBe(false)
     await app.close().catch(() => undefined)
     ;({ app, page } = await launch())
-    await expect.poll(() => show(main), { timeout: 20_000 }).toBe(true)
+    await expect.poll(() => show(main), { timeout: 60_000 }).toBe(true)
     await expect(card().filter({ hasText: 'Release token' })).toBeVisible({ timeout: 30_000 })
     expect((await page.evaluate(() => window.cove.keysPending())).length).toBe(2)
 

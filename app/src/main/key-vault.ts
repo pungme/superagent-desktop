@@ -25,10 +25,15 @@ export interface KeyRecord {
   lastUsedAt?: number
   useCount: number
   /** Commands the person said "Always" to: by mark, with the line Settings shows. */
-  allowed?: { id: string; hash: string; what: string; label: string; at: number }[]
+  allowed?: { id: string; hash: string; what: string; label: string; at: number; rule?: number }[]
 }
 
 const ALLOWED_MAX = 50
+/**
+ * Which rule offered an "Always" (key-always.ts, key-programs.ts). Raise it when the rule gets stricter:
+ * what an older one gave is taken out of the vault, so it neither counts nor stands in Settings.
+ */
+export const ALWAYS_RULE = 2
 
 interface VaultFile {
   gen: number
@@ -78,6 +83,7 @@ export class KeyVault {
           if (typeof kept === 'number') this.data.gen = kept
           this.save()
         }
+        this.dropOldRule()
         return this.data
       }
     } catch {
@@ -85,6 +91,21 @@ export class KeyVault {
     }
     this.unreadable = true
     return (this.data = empty())
+  }
+
+  private dropOldRule(): void {
+    let gone = false
+    for (const k of this.data?.keys ?? []) {
+      const now = k.allowed?.filter((a) => a.rule === ALWAYS_RULE)
+      if (now?.length === k.allowed?.length) continue
+      gone = true
+      k.allowed = now
+    }
+    try {
+      if (gone) this.save()
+    } catch {
+      // Not written: taken out here, and again at the next start.
+    }
   }
 
   private save(): void {
@@ -183,7 +204,7 @@ export class KeyVault {
     this.setAllowed(keys, (k) =>
       [
         ...(k.allowed ?? []).filter((a) => a.what !== what),
-        { id: randomUUID(), hash, what, label, at: this.now() }
+        { id: randomUUID(), hash, what, label, at: this.now(), rule: ALWAYS_RULE }
       ].slice(-ALLOWED_MAX)
     )
     this.halted.delete(hash)

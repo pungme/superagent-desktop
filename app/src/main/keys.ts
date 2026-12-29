@@ -2,7 +2,6 @@ import { app, clipboard, ipcMain, shell } from 'electron'
 import { createHash, randomUUID } from 'crypto'
 import { existsSync, readFileSync, realpathSync, statSync } from 'fs'
 import { tmpdir } from 'os'
-import { loadAll } from 'js-yaml'
 import { basename, delimiter, isAbsolute, join } from 'path'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
@@ -13,6 +12,7 @@ import { hiddenForms, hideForms, secretParts } from './key-hide'
 import { lookAt, PlaceTaken, writeKeyFile, writeKeyVariable, type Place } from './key-files'
 import { commandHash, findProgram, runWithKeys, sweepKeyRuns } from './key-run'
 import { sameStamp, stampOf, standingFor, type Stamp } from './key-always'
+import { readYaml } from './key-programs'
 import { KeyVault } from './key-vault'
 import { hookBus, requestKeyUseApproval, TOOL_WAIT_MS } from './hooks'
 import { agentPidsFor, audit, cipher, keyGens, setKeyScrub, trusted } from './logins'
@@ -648,7 +648,17 @@ export function registerKeyTools(
       // Taken now, as the card shows it: code that changes while it is up is not what "Always" is for.
       const standsFor = (): ReturnType<typeof standingFor> =>
         vault().guarded()
-          ? standingFor(hash, found, cwd, agentDirs, (n) => findProgram(n, path, folder))
+          ? standingFor(
+              hash,
+              found,
+              cwd,
+              agentDirs,
+              (n) => findProgram(n, path, folder),
+              uses.map((use) => ({
+                use,
+                value: vault().find(ctx.workspaceId, use.key)?.value ?? ''
+              }))
+            )
           : { no: 'It can’t be always allowed: Superagent can’t reach the Keychain on this Mac.' }
       const standing = standsFor()
       const codeAsShown = (): boolean => {
@@ -727,7 +737,7 @@ export function registerKeyTools(
       }
       // Which files run, for a yes nobody is there to give: compared again after each command.
       const pinned = answer === 'always' && !('no' in standing) ? standing : null
-      const stamp = (): Stamp | null => pinned && stampOf(found, cwd, pinned.places)
+      const stamp = (): Stamp | null => pinned && stampOf(found, cwd, pinned)
       const stamped = stamp()
       // What they said yes to is what runs: a program swapped while the card was open is another program.
       if (!same())
@@ -798,13 +808,6 @@ export function registerKeyTools(
 /** Programs that read a kubeconfig: a template that cannot be checked never reaches them. */
 const KUBE_TOOL =
   /(^|\/)(kubectl|oc|helm|helmfile|kustomize|k9s|stern|flux|argocd|skaffold|tilt|terraform|tofu)$/i
-
-/** Every document of a YAML or JSON text; throws when it is neither. */
-function readYaml(t: string): unknown[] {
-  const docs: unknown[] = []
-  loadAll(t, (d) => docs.push(d))
-  return docs
-}
 
 /** An argument that names a file which is there: what is in it is not on the card. */
 function namesFile(arg: string): boolean {

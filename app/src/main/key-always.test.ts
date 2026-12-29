@@ -11,17 +11,33 @@ import {
 } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { standingFor, type Standing } from './key-always'
+import { stampOf, sameStamp, standingFor, type Standing } from './key-always'
+import { isReally, type Given } from './key-programs'
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'sa-always-')))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
 const proj = join(root, 'proj')
 const bin = join(root, 'bin')
 for (const d of [proj, bin, join(proj, 's'), join(proj, 's/deep')]) mkdirSync(d)
-for (const n of ['python3', 'node', 'npm', 'bun', 'make', 'kubectl', 'curl', 'terraform', 'perl', 'ruby', 'aws', 'arch', 'lldb', 'other', 'top']) {
-  writeFileSync(join(bin, n), 'a binary')
-  chmodSync(join(bin, n), 0o755)
+/** What key-programs.ts looks for in a program the person owns, as in the real ones. */
+const REAL: Record<string, string> = {
+  python3: 'Py_BytesMain',
+  node: 'Usage: node [options]',
+  perl: 'perl_parse',
+  ruby: 'ruby_run_node',
+  kubectl: 'path\tk8s.io/kubernetes/cmd/kubectl\n'
 }
+const program = (p: string, holds = 'a binary'): string => {
+  writeFileSync(p, `\x7f ${holds} \0`)
+  chmodSync(p, 0o755)
+  return p
+}
+for (const n of ['python3', 'node', 'npm', 'bun', 'make', 'kubectl', 'terraform', 'perl', 'ruby', 'other', 'psql', 'mytool'])
+  program(join(bin, n), REAL[n])
+mkdirSync(join(root, 'aws-cli/awscli/data'), { recursive: true })
+writeFileSync(join(root, 'aws-cli/awscli/data/cli.json'), '{}')
+writeFileSync(join(root, 'aws-cli/lib.dylib'), '1')
+symlinkSync(program(join(root, 'aws-cli/aws'), 'awscli.clidriver'), join(bin, 'aws'))
 writeFileSync(join(proj, 's/x.py'), 'print(1)')
 writeFileSync(join(proj, 's/x.js'), '1')
 for (const n of ['x.pl', 'x.rb']) writeFileSync(join(proj, n), '')
@@ -29,24 +45,22 @@ writeFileSync(join(proj, 'tool'), '#!/bin/sh\n')
 chmodSync(join(proj, 'tool'), 0o755)
 symlinkSync(join(bin, 'npm'), join(bin, 'python3.99'))
 
-const find = (n: string): string | null => (existsSync(join(bin, n)) ? join(bin, n) : null)
-const look = (argv: string[], cwd: string | null = proj): Standing =>
-  standingFor(
-    'h',
-    [{ argv, path: argv[0].includes('/') ? argv[0] : join(bin, argv[0]) }],
-    cwd,
-    [proj],
-    find
-  )
+const find = (n: string): string | null =>
+  [bin, '/usr/bin'].map((d) => join(d, n)).find((p) => existsSync(p)) ?? null
+const KEY: Given = [{ use: { key: 'K', as: 'pipe' }, value: 'users: [{name: u, user: {token: made-up}}]' }]
+const look = (argv: string[], cwd: string | null = proj, given = KEY): Standing =>
+  standingFor('h', [{ argv, path: argv[0].includes('/') ? argv[0] : find(argv[0])! }], cwd, [proj], find, given)
+const why = (...a: Parameters<typeof look>): string => (look(...a) as { no?: string }).no ?? 'Always'
+/** Only the system's curl counts. */
+const CURL = process.platform !== 'win32' && existsSync('/usr/bin/curl')
 
 it('is offered for a plain command and for a script it can keep an eye on', () => {
   for (const [argv, cwd, script] of [
     [['kubectl', '--kubeconfig={key}', 'get', 'pods'], null, false],
-    [['curl', '-sS', 'https://example.com'], null, false],
-    [['python3', '-I', join(proj, 's/x.py'), '1'], proj, true],
+        [['python3', '-I', join(proj, 's/x.py'), '1'], proj, true],
     [['node', 's/x.js'], proj, true]
   ] as [string[], string | null, boolean][])
-    expect(look(argv, cwd), argv.join(' ')).toEqual({ hash: expect.any(String), script, places: script ? [join(proj, 's')] : [] })
+    expect(look(argv, cwd), argv.join(' ')).toEqual({ hash: expect.any(String), script, places: script ? [join(proj, 's')] : [], whole: [] })
 })
 
 it('is not offered when what runs is not named in the command', () => {
@@ -70,53 +84,175 @@ it('is not offered when what runs is not named in the command', () => {
     expect(look(argv), argv.join(' ')).toHaveProperty('no')
 })
 
-it('ordinary commands keep theirs, also with words that are programs’ names too', () => {
+const kube = (...args: string[]): string[] => ['kubectl', '--kubeconfig={key}', ...args]
+
+it('ordinary commands of the listed programs keep theirs', () => {
   for (const argv of [
-    ['kubectl', '--kubeconfig={key}', 'get', 'pods'],
-    ['kubectl', '--kubeconfig={key}', 'get', 'node'],
-    ['kubectl', '--kubeconfig={key}', 'top', 'node'],
-    ['kubectl', '--kubeconfig={key}', 'cp', 'a:/x', '/tmp/x'],
-    ['kubectl', '--kubeconfig={key}', 'exec', 'web', '--', 'python3', 'x.py'], // in the cluster
+    kube('get', 'pods'),
+    kube('get', 'node'),
+    kube('-n', 'shop', 'get', 'pods', '-o', 'wide'),
+    kube('-nkube-system', 'get', 'pods', '-lk8s-app=dns'),
+    kube('auth', 'can-i', '--list'),
+    kube('cp', 'a:/x', '/tmp/x'),
+    kube('exec', 'web', '--', 'python3', 'x.py', '-k'), // in the cluster
+    kube('create', 'secret', 'generic', 'x', '--from-literal=a=b'),
+    kube('create', '-f', '/tmp/none.yaml'),
+    ['kubectl', '--kubeconfig', '{key1}', 'config', 'view'],
     ['aws', 's3', 'ls'],
     ['aws', '--profile', 'prod', 's3', 'cp', 's3://a/b', '/tmp/none'],
-    ['aws', 'sts', 'get-caller-identity'],
-    ['curl', '-sS', '-d', '{"prompt": "make a node haiku"}', 'https://example.com/python3'],
-    ['curl', '-H', 'Authorization: Bearer {{K}}', 'https://example.com']
+    ['aws', '--region=eu-west-1', '--no-cli-pager', 'sts', 'get-caller-identity']
   ])
     expect(look(argv, null), argv.join(' ')).toHaveProperty('hash')
   // A script's own words are its own.
   expect(look(['python3', 's/x.py', 'make a haiku'])).toHaveProperty('hash')
 })
 
-it('a command that can start another program gets none, wherever that program stands', () => {
-  const x = join(proj, 's/x.py')
-  const code = join(root, 'plain.jl')
-  writeFileSync(code, '')
-  symlinkSync(join(bin, 'python3'), join(bin, 'snake'))
+it('kubectl gets none where it starts a program or takes settings from a file', () => {
   for (const argv of [
-    ['arch', '-arm64', 'whatever'],
-    ['lldb', '-o', 'run'],
-    ['arch'],
-    ['other', join(bin, 'curl')], // any program by its path
-    ['other', `--with=${join(bin, 'curl')}`],
-    ['other', 'curl', 'x'], // by its name, where a launcher takes it
-    ['other', '-t', '5', 'curl'],
-    ['other', 'run', 'prod', '--', 'curl'],
-    ['other', '5', '6', 'python3', 'y'], // an interpreter anywhere
-    ['other', '5', '6', 'Python3', 'y'],
-    ['other', '5', '6', 'snake', 'y'], // by what it really is
-    ['other', '--shell=node'],
-    ['other', '-c', 'python3 y'],
-    ['other', x], // code, for an interpreter nobody listed
-    ['other', code],
-    ['python3', x, 'python3', 'y'],
-    ['python3', x, join(bin, 'curl')],
-    // Not even under the name of a program that starts nothing.
-    ['curl', 'python3', x]
+    ['kubectl', `--kubeconfig=${join(proj, 'kc.yaml')}`, 'get', 'pods'], // review 4: exec: in it
+    ['kubectl', '--kubeconfig', '/tmp/kc.yaml', 'get', 'pods'],
+    kube('get', 'pods', '--kubeconfig=/tmp/kc.yaml'), // the last one counts
+    kube('exec', '-n', '--', '--kubeconfig=/tmp/kc.yaml', 'web', 'ls'), // `--` as a value
+    kube('apply', '-n', '--', '-k', '/tmp/x'),
+    kube('evilplugin'),
+    kube('--odd', 'get', 'pods'),
+    kube('create', 'evilplugin'),
+    kube('create', 'cm', 'x', '--edit'),
+    kube('edit', 'cm', 'x'),
+    kube('apply', 'edit-last-applied', 'cm/x'),
+    kube('diff', '-f', '/tmp/x'),
+    kube('debug', 'web'),
+    kube('plugin', 'list'),
+    kube('kustomize', '/tmp/x'),
+    kube('apply', '-Rk', '/tmp/x'),
+    kube('apply', '--kustomize=/tmp/x'),
+    kube('get', 'pods', '--kuberc=/tmp/x'),
+    kube()
   ])
-    expect((look(argv, argv[0] === 'python3' ? proj : null) as { no?: string }).no, argv.join(' ')).toContain(
-      'can start another program'
-    )
+    expect(why(argv, null), argv.join(' ')).toContain('start another program, or take settings from a file')
+  expect(why(kube('get', 'pods'), proj)).toContain('take settings from a file')
+})
+
+it('kubectl gets none when the key itself, or the text around it, starts a program or names files', () => {
+  const as = (value: string, use: object = {}): string =>
+    why(kube('get', 'pods'), null, [{ use: { key: 'K', as: 'pipe', ...use }, value }])
+  const user = (u: string): string => `users: [{name: u, user: ${u}}]`
+  expect(as(user('{token: x}'))).toBe('Always')
+  for (const u of ['{exec: {command: /tmp/x}}', '{"\\x65xec": {command: /tmp/x}}', '{auth-provider: {name: gcp}}', '{tokenFile: /tmp/x}', '{client-key: /tmp/x}', '{Client-Certificate: /tmp/x}'])
+    expect(as(user(u)), u).toContain('take settings from a file')
+  expect(as('{exec: {command: /tmp/x}}', { template: 'users: [{name: u, user: {{key}}}]' })).toContain('take settings')
+  // Its value would be the name of a file; KUBERC and others are settings.
+  expect(as('/tmp/kc.yaml', { as: 'env', env: 'KUBECONFIG' })).toContain('take settings')
+  expect(as('x', { env: 'KUBECTL_KUBERC' })).toContain('take settings')
+  expect(as(user('{token: x}'), { env: 'KUBECONFIG' })).toBe('Always')
+})
+
+it('aws gets none where it starts a program or takes settings from a file', () => {
+  for (const argv of [
+    ['aws', 'ssm', 'start-session', '--target', 'i-1'],
+    ['aws', 'ecs', 'execute-command'],
+    ['aws', 'codeartifact', 'login'],
+    ['aws', 'sso', 'login'],
+    ['aws', 'configure', 'list'],
+    ['aws', 'myalias'],
+    ['aws', '--reg', 's3', 'ssm', 'start-session'], // shortened: the service is another word
+    ['aws', 's3', 'help'],
+    ['aws', 's3', 'ls', '--help'],
+    ['aws', 'iam', 'wizard', 'new-role'],
+    ['aws', 's3', 'ls', '--cli-auto'],
+    ['aws', 'lambda', 'invoke', '--payload', 'file://$API_KEY/x']
+  ])
+    expect(why(argv, null), argv.join(' ')).toContain('start another program, or take settings from a file')
+  const as = (env: string): string => why(['aws', 's3', 'ls'], null, [{ use: { key: 'K', as: 'file', env }, value: 'x' }])
+  expect(as('AWS_SECRET_ACCESS_KEY')).toBe('Always')
+  for (const e of ['AWS_CONFIG_FILE', 'AWS_SHARED_CREDENTIALS_FILE', 'AWS_PROFILE', 'BOTO_CONFIG']) expect(as(e), e).toContain('take settings')
+})
+
+it('aws: anything changed in its folder asks again, also between two looks', () => {
+  const argv = ['aws', 's3', 'ls']
+  const was = look(argv, null) as Extract<Standing, { hash: string }>
+  expect(was.whole).toEqual([join(root, 'aws-cli')])
+  expect(look(argv, null)).toEqual(was)
+  const c = [{ argv, path: join(bin, 'aws') }]
+  const stamp = stampOf(c, null, was)
+  expect(sameStamp(stamp, stampOf(c, null, was))).toBe(true)
+  writeFileSync(join(root, 'aws-cli/lib.dylib'), '2')
+  expect((look(argv, null) as { hash: string }).hash).not.toBe(was.hash)
+  expect(sameStamp(stamp, stampOf(c, null, was))).toBe(false)
+  // Laid out in another way: what it loads is not known.
+  mkdirSync(join(root, 'alone'))
+  expect(why([program(join(root, 'alone/aws'), 'awscli'), 's3', 'ls'], null)).toContain('what it loads')
+})
+
+it.skipIf(!CURL)('curl keeps its own, and gets none for a file that is not found on the card', () => {
+  const curl = (...a: string[]): string => why(['curl', '-q', ...a, 'https://example.com/python3'], null)
+  for (const a of [
+    ['-sS', '-d', '{"prompt": "make a node haiku", "to": "a@b.c"}'],
+    ['-H', 'Authorization: Bearer {{K}}'],
+    ['--variable', '%K', '--expand-data', '{{K}}'],
+    ['--variable', '%K', '--expand-header', 'Authorization: Bearer {{K}}'],
+    ['-F', 'f=@/tmp/x']
+  ])
+    expect(curl(...a), a.join(' ')).toBe('Always')
+  for (const a of [
+    ['-F', 'f=@/tmp/x;type=text/plain'],
+    ['-sFf=@"/tmp/x"'],
+    ['--variable', 'A=@/tmp/', '--expand-data', '{{A}}x']
+  ])
+    expect(curl(...a), a.join(' ')).toContain('take settings from a file')
+})
+
+it('everything else gets none, whatever stands behind it (review 4)', () => {
+  const x = join(proj, 's/x.py')
+  symlinkSync(join(bin, 'python3'), join(bin, 'snake'))
+  program(join(bin, 'keeper'), REAL.node) // node, copied under another name
+  for (const argv of [
+    ['sqlite3', ':memory:', `.shell ${join(proj, 'tool')}`],
+    ['sqlite3', ':memory:', `.shell sh ${join(proj, 's/plain')}`],
+    ['sqlite3', ':memory:', '.shell mytool'],
+    ['apply', `${join(proj, 'tool')} %1`, 'a'],
+    ['lockf', '/tmp/l', 'sh', join(proj, 's/plain')],
+    ['lockf', '/tmp/l', 'mytool'],
+    ['keeper', join(proj, 's/job')],
+    ['arch', '-arm64', 'python3', x],
+    ['caffeinate', 'python3', x],
+    ['snake', x],
+    ['uname', '-s'],
+    ['mytool'],
+    ['psql', '-X', '-c', 'select 1'],
+    ['npm', 'run', 'x'],
+    ['constructor']
+  ]) {
+    const path = find(argv[0]) ?? join(bin, 'other')
+    const s = standingFor('h', [{ argv, path }], null, [proj], find, KEY)
+    expect((s as { no?: string }).no, argv.join(' ')).toContain('a few programs Superagent knows well')
+  }
+})
+
+it('a program counts by its real file: a copy or a link under a listed name is not that program', () => {
+  const as = join(root, 'as')
+  mkdirSync(as)
+  for (const n of ['curl', 'kubectl', 'aws', 'python3', 'node']) {
+    const args = n === 'python3' || n === 'node' ? [join(proj, 's/x.py')] : ['s3', 'ls']
+    program(join(as, n), 'sqlite3')
+    expect(why([join(as, n), ...args]), `copy ${n}`).toContain('can’t tell what this program really is')
+    writeFileSync(join(as, n), `#!/bin/sh\n# ${REAL[n] ?? 'awscli'}\n`) // pyenv's python3, Homebrew's aws
+    expect(why([join(as, n), ...args]), `script ${n}`).toContain('can’t tell what this program really is')
+    rmSync(join(as, n))
+    symlinkSync(join(bin, 'other'), join(as, n))
+    expect(why([join(as, n), ...args]), `link ${n}`).toContain('It can’t be always allowed')
+  }
+})
+
+it('a script that is given another program to start gets none', () => {
+  const x = join(proj, 's/x.py')
+  for (const argv of [
+    ['python3', x, 'python3', 'y'],
+    ['python3', x, '--with=node'],
+    ['python3', x, 'snake'],
+    ['python3', x, join(bin, 'other')]
+  ])
+    expect(why(argv), argv.join(' ')).toContain('given another program')
 })
 
 it('code beside the script counts, down its folders and compiled too; data does not', () => {
@@ -137,4 +273,15 @@ it('code beside the script counts, down its folders and compiled too; data does 
   expect(hash()).not.toBe(was)
   for (let i = 0; i < 4001; i++) writeFileSync(join(proj, 's/deep', `m${i}.py`), '')
   expect(look(argv)).toHaveProperty('no')
+})
+
+it.skipIf(process.platform !== 'darwin')('the real programs of this Mac are known for what they are, and for nothing else', () => {
+  const home = process.env.HOME
+  const there: [string, string][] = [
+    ['node', process.execPath],
+    ...['python3', 'perl', 'ruby', 'curl'].map((n): [string, string] => [n.replace('3', ''), `/usr/bin/${n}`]),
+    ...['/usr/local/bin', '/opt/homebrew/bin', `${home}/.local/bin`].map((d): [string, string] => ['kubectl', join(d, 'kubectl')])
+  ]
+  for (const [kind, p] of there) if (existsSync(p)) expect(isReally(kind, realpathSync(p)), p).toBe(true)
+  for (const kind of ['python', 'kubectl', 'aws', 'curl', 'ruby', 'perl']) expect(isReally(kind, process.execPath), kind).toBe(false)
 })

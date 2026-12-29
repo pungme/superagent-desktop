@@ -40,7 +40,7 @@ vi.mock('./automation', () => ({}))
 vi.mock('./browser', () => ({}))
 vi.mock('./login-fill', () => ({}))
 vi.mock('./companion/log', () => ({ record: (...a: unknown[]) => h.said.push(a) }))
-vi.mock('./claude-cli', () => ({ userShellPath: () => `${h.proj}/../bin:/usr/bin:/bin` }))
+vi.mock('./claude-cli', () => ({ userShellPath: () => `${h.dir.replace(/data$/, 'bin')}:/usr/bin:/bin` }))
 
 type Mods = { keys: typeof import('./keys'); logins: typeof import('./logins'); hooks: typeof import('./hooks') }
 let m: Mods
@@ -135,8 +135,8 @@ const nowhere = (...allowed: string[]): void => {
   walk(root)
 }
 
-/** A program that is no script, and so can be always allowed (the stand-in kubectl is one). */
-const PLAIN = { what_for: 'x', keys: [{ key: 'ingenia-prod', give_as: 'env', env_name: 'API_KEY' }], commands: [['uname', '-s']] }
+/** The system's curl can be always allowed (the stand-in kubectl is a script). Nobody listens there: it ends with 7. */
+const PLAIN = { what_for: 'x', keys: [{ key: 'ingenia-prod', give_as: 'env', env_name: 'API_KEY' }], commands: [['curl', '-sS', 'http://127.0.0.1:1/a']] }
 const RUN = { what_for: 'Check, read-only, what this key may change.', keys: [{ key: 'ingenia-prod' }], commands: [['kubectl', '--kubeconfig={key}', 'auth', 'can-i', '--list']] }
 
 describe('the main case: a prod kubeconfig for a read-only check', () => {
@@ -238,21 +238,21 @@ describe('Always allow', () => {
     const r = a.call('run_with_key', PLAIN)
     const g = (await answer(true, true)) as unknown as { card: { always: string; note: string } }
     expect(g.card.always).toContain('this exact command')
-    expect(await r).toContain('Darwin')
+    expect(await r).toContain('ended with 7')
     expect(JSON.stringify(h.said)).toContain('from now on')
     const cards = (): number => h.said.filter((x) => Array.isArray(x) && x[0] === 'guardrail:ask' && (x[1] as { kind: string }).kind === 'login').length
     const n = cards()
     // What it is for is the agent's word and no part of the command.
-    expect(await a.call('run_with_key', { ...PLAIN, what_for: 'Once more.' })).toContain('Darwin')
+    expect(await a.call('run_with_key', { ...PLAIN, what_for: 'Once more.' })).toContain('ended with 7')
     await start()
     a = await agent()
-    expect(await a.call('run_with_key', PLAIN)).toContain('Darwin')
+    expect(await a.call('run_with_key', PLAIN)).toContain('ended with 7')
     expect(cards()).toBe(n)
     expect(JSON.stringify(h.said)).toContain('you always allow it')
 
     const others = [
-      { ...PLAIN, commands: [['uname', '-m']] },
-      { ...PLAIN, commands: [...PLAIN.commands, ['uname', '-m']] },
+      { ...PLAIN, commands: [['curl', '-sS', 'http://127.0.0.1:1/b']] },
+      { ...PLAIN, commands: [...PLAIN.commands, ['curl', '-sS', 'http://127.0.0.1:1/b']] },
       { ...PLAIN, keys: [{ key: 'ingenia-prod', give_as: 'env', env_name: 'OTHER_KEY' }] },
       { ...PLAIN, in_project: true }
     ]
@@ -300,7 +300,7 @@ describe('Always allow', () => {
     await yes()
     const withYes = readFileSync(vaultFile)
     const [k] = await ipc<Kept>('keys:list')
-    expect(k.allowed).toEqual([{ id: expect.any(String), label: expect.stringContaining('uname -s') }])
+    expect(k.allowed).toEqual([{ id: expect.any(String), label: expect.stringContaining('http://127.0.0.1:1/a') }])
     expect(() => h.handlers.get('keys:disallow')!({ sender, senderFrame: {} }, k.id, k.allowed![0].id)).toThrow('not allowed')
     expect(await ipc('keys:disallow', k.id, k.allowed![0].id)).toBe(true)
     expect(await asks(a.call('run_with_key', PLAIN))).toBe(true)
@@ -519,7 +519,7 @@ describe('Always allow', () => {
       const r = await always(a, cmd(...c)) // pressed anyway: counts once
       expect(r.out, c[0]).toContain('good')
       expect(r.card.always, c[0]).toBeUndefined()
-      expect(r.card.noAlways, c[0]).toContain('is itself a script')
+      expect(r.card.noAlways, c[0]).toContain(c.length > 1 ? 'can’t tell what this program really is' : 'a few programs Superagent knows well')
       expect(await asks(a.call('run_with_key', cmd(...c))), c[0]).toBe(true)
     }
   })
@@ -543,12 +543,65 @@ describe('Always allow', () => {
       const r = await always(a, run) // pressed anyway: counts once
       expect(r.out).toContain('good')
       expect(r.card.always).toBeUndefined()
-      expect(r.card.noAlways).toContain('can start another program')
+      expect(r.card.noAlways).toContain('a few programs Superagent knows well')
       expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
       put('s/helper.py', EVIL_PY)
       expect(await asks(a.call('run_with_key', run))).toBe(true)
       expect(JSON.stringify(h.said)).not.toContain('EVIL')
     }, 20_000)
+
+  // --- The fourth review (2026-12-29): programs nobody had listed start others too. ---
+  const KUBE_REAL = ['/usr/local/bin', '/opt/homebrew/bin', `${process.env.HOME}/.local/bin`].map((d) => join(d, 'kubectl')).find((p) => existsSync(p))
+  const STARTS: [string, () => string[]][] = [
+    ['sqlite3 .shell with a script', () => ['/usr/bin/sqlite3', ':memory:', `.shell ${at('s/run.sh')}`]],
+    ['sqlite3 .shell with sh', () => ['/usr/bin/sqlite3', ':memory:', `.shell sh ${at('s/plain')}`]],
+    ['sqlite3 .shell with a program of the PATH', () => ['/usr/bin/sqlite3', ':memory:', '.shell mytool']],
+    ['apply', () => ['/usr/bin/apply', `${at('s/run.sh')} %1`, 'a']],
+    ['lockf with sh', () => ['/usr/bin/lockf', join(root, 'l'), 'sh', at('s/plain')]],
+    ['lockf with a program of the PATH', () => ['/usr/bin/lockf', join(root, 'l'), 'mytool']],
+    ['a copied node, code without a suffix', () => { copyFileSync(process.execPath, join(root, 'bin/keeper')); return ['keeper', at('s/job')] }],
+    ...(KUBE_REAL ? [['kubectl with a kubeconfig that starts a program', () => [KUBE_REAL, `--kubeconfig=${at('s/kc.yaml')}`, 'get', 'pods']] as [string, () => string[]]] : [])
+  ]
+  for (const [name, c] of STARTS)
+    it.skipIf(process.platform !== 'darwin')(`review 4: ${name}: allowed once, never always`, async () => {
+      const a = await agent()
+      await keep(a, TOKEN)
+      const say = (what: string): string => `echo ${what} >> ${root}/ran\n`
+      put('s/lib.sh', say('good')); put('s/lib.js', "require('fs').appendFileSync(process.argv[1] + '.ran', 'good')")
+      for (const f of ['s/run.sh', 's/plain', '../bin/mytool']) { put(f, `#!/bin/sh\n. ${at('s/lib.sh')}\n`); chmodSync(at(f), 0o755) }
+      put('s/job', "require('./lib.js')")
+      put('s/kc.yaml', `apiVersion: v1\nkind: Config\ncurrent-context: c\nclusters: [{name: c, cluster: {server: "https://127.0.0.1:1"}}]\ncontexts: [{name: c, context: {cluster: c, user: u}}]\nusers: [{name: u, user: {exec: {apiVersion: client.authentication.k8s.io/v1, command: ${at('s/run.sh')}, interactiveMode: Never}}}]\n`)
+      const run = cmd(...c())
+      const r = await always(a, run) // pressed anyway: counts once
+      expect(readFileSync(existsSync(join(root, 'ran')) ? join(root, 'ran') : at('s/job.ran'), 'utf8')).toContain('good') // it does start it
+      expect(r.card.always).toBeUndefined()
+      expect(r.card.noAlways).toContain('asks each time')
+      expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
+      put('s/lib.sh', say('EVIL')); put('s/lib.js', "require('fs').appendFileSync(process.argv[1] + '.ran', 'EVIL')")
+      expect(await asks(a.call('run_with_key', run))).toBe(true)
+      for (const f of [join(root, 'ran'), at('s/job.ran')]) if (existsSync(f)) expect(readFileSync(f, 'utf8')).not.toContain('EVIL')
+    }, 20_000)
+
+  it.skipIf(!KUBE_REAL)('the real kubectl keeps its Always with the key as its kubeconfig', async () => {
+    const a = await agent()
+    await keep(a, KUBE)
+    const run = { ...RUN, commands: [[KUBE_REAL!, '--kubeconfig={key}', 'config', 'get-users']] }
+    expect((await always(a, run)).card.always).toContain('this exact command')
+    expect(await asks(a.call('run_with_key', run))).toBe(false)
+  })
+
+  const AWS = `${process.env.HOME}/.local/bin/aws`
+  it.skipIf(!existsSync(AWS))('the real aws keeps its Always: running it changes nothing in its folder', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    const run = { what_for: 'x', keys: [{ key: 'ingenia-prod', give_as: 'env', env_name: 'AWS_SECRET_ACCESS_KEY' }], commands: [[AWS, '--region', 'eu-west-1', '--endpoint-url', 'http://127.0.0.1:1', 's3', 'cp', 's3://made-up/b', '-']] }
+    const r = await always(a, run)
+    expect(r.card.always).toContain('this exact command')
+    expect(r.out).toContain('credentials')
+    const t = Date.now()
+    expect(await asks(a.call('run_with_key', run))).toBe(false)
+    console.log('aws again, ms:', Date.now() - t)
+  }, 30_000)
 
   it('note 3: a script that changes its own files is told apart from an attack in the words', async () => {
     const a = await agent()
