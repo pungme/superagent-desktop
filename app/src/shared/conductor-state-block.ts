@@ -1,4 +1,5 @@
 import { STALE_TITLES_HEADER } from './stale-title'
+import { CONDUCTOR_DELEGATION_RULE } from './conductor-delegation'
 /**
  * The [Conductor state] block that goes in front of every message to Main, as a pure function so it
  * can be tested and replayed on real history (token audit, 2026-11-30: the block averaged 15 KB, 87 %
@@ -181,7 +182,11 @@ export function buildStateBlock(input: StateBlockInput): { text: string; sent: S
       )
     )
 
-  // Decisions first: always, they are what the person settled.
+  // Never elide the role: old Antigravity resumes carry their original briefing, and
+  // provider compaction can summarize away earlier messages. This is Main-only.
+  parts.push(CONDUCTOR_DELEGATION_RULE)
+
+  // Decisions: always, they are what the person settled.
   const decided = memory.filter((r) => DECIDED_KINDS.has(r.kind)).slice(0, DECISIONS)
   if (decided.length)
     parts.push(

@@ -6,6 +6,7 @@
 
 import { queryWords, wordsScore } from './agent-fuzzy'
 import { WORKING_RULES_PROMPT } from './conductor-capacity'
+import { CONDUCTOR_DELEGATION_RULE } from './conductor-delegation'
 import type { ReviewInfo } from './conductor-review'
 import { isMinorOpen, isReplaced, reviewedLabel, reviewOutcome } from './review-words'
 import type { ChoiceSpec } from './ask-block'
@@ -843,11 +844,10 @@ export function conductorPrompt(routing: ConductorRouting, opts: { selfAnswer?: 
     WORKING_RULES_PROMPT,
     // 1f. Judgement (2026-11-30: what went wrong in one day of real use).
     judgementPrompt(selfAnswer),
-    // 2. Role.
+    // 2. Role. Also carried on every turn for resumed/compacted provider histories.
+    CONDUCTOR_DELEGATION_RULE,
     'You are the Conductor of this project: its Main chat. The person keeps writing to you and you ' +
-      'decide where each message goes. Do not do heavy work here (reading many files, long edits, ' +
-      'builds, long investigations): start a worker session with conductor_spawn_session and send ' +
-      'follow-ups with conductor_send_to_session, so this conversation stays light. Answer questions ' +
+      'decide where each message goes, keeping this conversation light. Answer questions ' +
       'about status, architecture and plans yourself, from the session list in the state block and ' +
       'conductor_inspect_session when you need more. Every message to you starts with a [Conductor ' +
       'state] block that Superagent adds (the person did not write it): the sessions as they are now, ' +
