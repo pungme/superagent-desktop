@@ -168,3 +168,35 @@ their own app they can prompt and change things like with normal superagent stuf
   turn this window did not see begin (`joinedTurn`, `withSend`): it would send only the part added here. Nothing is offered for what
   main or a restart still hands to the next run. A switch from the phone does not say it yet.
   `e2e/user-app-review-703.spec.ts` (COVE_PERF_DATA, APPS_SHOTS).
+
+## Apps in the project strip (2026-12-29)
+
+Files, Todo, Terminal, Browser, Contacts and Builds are built-in apps. AppsPage groups them below the
+person's own apps. Add/Remove controls membership in both Your apps and the project icon strip;
+Remove never calls userApps.delete or removes any content. A removed own app waits under Ready to add.
+Move to Trash remains a separate explicit action in the app menu. Builds still appears in the strip
+only for projects that ship builds.
+
+- `shared/strip-apps.ts` defines membership and built-in descriptions. `cove.stripApps.v1` is mirrored
+  to the existing durable kv store. Main resolves migration through `strip-apps:startup`, independently
+  of the renderer settings mirror. An existing database schema is captured before initialization;
+  fresh stores get zero tools and existing stores retain the tools
+  (including the old Builds-hidden preference). A failed startup read saves nothing; saved empty lists
+  remain empty. Existing/new own apps are included unless removed. `orderedApps` supplies the same
+  personal-apps-first, then canonical tools order to both surfaces, including after remove/re-add.
+- `lib/strip-apps.ts` shares changes with the page, desks and other windows. Removing an open app closes
+  its drawing; terminal sessions, browser tabs, files, todos and app data remain in their existing owners.
+- ChatDesk shows one Add apps button at zero, and scrolls the strip when it does not fit. Existing menu,
+  file, browser and agent reveal paths are independent of membership. Temporary tools offer Keep in
+  the bar. Contacts/Builds keep their project BoardPanel views. An own app uses the existing AppPane
+  beside the project chat; Change opens its own conversation, as does a pending guardrail ask.
+- No changes to user-app-view.ts, user-app-guard.ts or user-app-lock.ts. No new app powers. The startup IPC reads/writes only navigation membership.
+- Phone unchanged: its existing project views remain; Mac membership and the own-app strip are not
+  mirrored to iOS. This is not a version change or release.
+
+Checks: `shared/strip-apps.test.ts`, existing `lib/desk-tabs.test.ts`, typecheck, production build,
+`e2e/strip-apps-real.spec.ts` with COVE_PERF_DATA from data_copy and STRIP_SHOTS pointing to
+`.superagent/strip-apps`. The test clones both stores, uses a scratch HOME and stand-in agents, and
+checks fresh/upgrade/restart, Add/Remove, temporary Files/Browser/Terminal/Contacts, own app data across
+removal and restart, and 0/4/12 apps in light/dark at wide/narrow widths, plus actual scrolling with 20 apps. Screenshots include an own
+native app next to the real project chat. No live stores or real agent runs are used.

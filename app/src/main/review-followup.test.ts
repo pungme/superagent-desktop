@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from 'vitest'
 import { rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { h, tools, git, commit, db, said, finished, closed, sweepTwice } from '../test/close-paths-project'
@@ -379,6 +379,9 @@ describe('a failed review is followed up', { timeout: 90_000 }, () => {
 
     it('one held for a busy Mac keeps its place too', async () => {
       load('1000 8')
+      onTestFinished(() => void vi.unstubAllEnvs())
+      vi.stubEnv('COVE_E2E_FREEMEM', '6400')
+      vi.stubEnv('COVE_E2E_MEMPRESSURE', '4')
       unreadable()
       second()
       expect(await again(author, reviewNo)).toMatch(/^Queued: review 3/)
@@ -400,6 +403,9 @@ describe('a failed review is followed up', { timeout: 90_000 }, () => {
 
     it('wait for a busy Mac like every other agent, with their brief kept', async () => {
       load('1000 8')
+      onTestFinished(() => void vi.unstubAllEnvs())
+      vi.stubEnv('COVE_E2E_FREEMEM', '6400')
+      vi.stubEnv('COVE_E2E_MEMPRESSURE', '4')
       unreadable()
       expect(await again(author, reviewNo)).toMatch(/^Queued: review 3/)
       expect(h.sent).toEqual([])

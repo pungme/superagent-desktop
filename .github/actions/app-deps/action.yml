@@ -1,12 +1,13 @@
 # Node and the app's node_modules. `npm ci` takes about 4 minutes on a Windows runner (unpacking, then
-# building the native modules), and the result only depends on the lockfile and the postinstall line: it is
-# kept and unpacked instead. A change to either installs from scratch, as before. Saved right after the install, so a job
-# whose tests then fail keeps it too.
+# building the native modules), and the result only depends on the lockfile, the postinstall line and the
+# script it runs: it is kept and unpacked instead (app/scripts/deps-key.mjs is the key; it leaves out the
+# app's own version, which the lockfile repeats, so a release finds what the push before it kept). A change
+# to any of them installs from scratch, as before. Saved right after the install, so a job whose tests then
+# fail keeps it too.
 #
-# Of package.json the key takes only the postinstall line (its version changes with every release). That
-# package.json and the lockfile agree is still checked on every Windows run: the typecheck job installs
-# with `npm ci --ignore-scripts`, which fails when they do not. The install scripts themselves (the native
-# modules) only run here, when the cache has nothing for the key.
+# That package.json and the lockfile agree is still checked on every Windows run and every release: the
+# typecheck jobs install with `npm ci --ignore-scripts`, which fails when they do not. The install scripts
+# themselves (the native modules) only run here, when the cache has nothing for the key.
 name: App dependencies
 description: Node 22 and app/node_modules, from the cache when the lockfile and postinstall did not change
 runs:
@@ -15,15 +16,18 @@ runs:
     - uses: actions/setup-node@v4
       with:
         node-version: 22
-    - id: postinstall
+    - id: deps
       shell: bash
       working-directory: app
-      run: node -e "const s = require('./package.json').scripts.postinstall ?? ''; console.log('hash=' + require('crypto').createHash('sha256').update(s).digest('hex').slice(0, 16))" >> "$GITHUB_OUTPUT"
+      run: |
+        key=$(node scripts/deps-key.mjs)
+        [ "${#key}" -gt 20 ] || { echo "no key for the modules cache"; exit 1; }
+        echo "$key" >> "$GITHUB_OUTPUT"
     - id: modules
       uses: actions/cache/restore@v4
       with:
         path: app/node_modules
-        key: app-modules-${{ runner.os }}-${{ runner.arch }}-node22-${{ steps.postinstall.outputs.hash }}-${{ hashFiles('app/package-lock.json', 'app/scripts/fix-node-pty.mjs') }}
+        key: app-modules-${{ runner.os }}-${{ runner.arch }}-node22-${{ steps.deps.outputs.hash }}
     - if: steps.modules.outputs.cache-hit != 'true'
       shell: bash
       working-directory: app

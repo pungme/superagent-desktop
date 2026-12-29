@@ -1,5 +1,3 @@
-import { CHAT_MIN, VIEW_MIN } from '../../../shared/conductor-split'
-
 /**
  * The desk's four buttons (Files, Todo, Terminal, Browser) are tabs: one shows at a time.
  * "this should be like tabs where when i select it switch between them" (2026-12-21). Before,
@@ -69,16 +67,6 @@ export const DIVIDER_W = 6
 /** What a row `row` px wide has for the pane, the Conductor's chat and its agents column. */
 export function columnsRoom(row: number, tree: number, strip: number): number {
   return row - tree - strip - DIVIDER_W
-}
-
-/**
- * The pane's minimum beside the Conductor's chat: VIEW_MIN. In a window so small that the agents
- * column stepped aside (pass the strip then, else 0) the strip's width comes out of it: at 800px the
- * chat's own minimum would push its right end off the window.
- */
-export function paneMin(strip: number): string {
-  if (!strip) return `min(${VIEW_MIN}px, 100%)`
-  return `max(${VIEW_MIN - strip}px, min(${VIEW_MIN}px, 100% - ${CHAT_MIN + DIVIDER_W}px))`
 }
 
 /** The share that makes the chat `chat` px wide in a row `row` px wide (the strip not counted in it). */

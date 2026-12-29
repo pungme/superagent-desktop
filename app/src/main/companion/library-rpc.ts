@@ -3,6 +3,7 @@ import { z } from 'zod'
 import type { RpcErrorCode, WireLibraryPrompt } from '../../shared/companion-protocol'
 import {
   MAX_NAME,
+  MAX_PROMPTS,
   MAX_TEXT,
   blanksIn,
   promptProblem,
@@ -28,7 +29,7 @@ import {
  */
 
 /** The most prompts a phone is sent, and the size of library it may still add to. */
-export const MAX_PROMPTS = 1000
+export { MAX_PROMPTS }
 /** A list is one frame, and both relays drop one over 2 MB. */
 export const LIST_BYTES = 300_000
 /** What of a long prompt the list carries; the phone asks `prompts.get` for the whole. */

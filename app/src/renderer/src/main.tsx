@@ -1,3 +1,5 @@
+import './assets/motion.css'
+import { STRIP_APPS_KEY } from '../../shared/strip-apps'
 import './assets/main.css'
 import './assets/polish.css'
 import './assets/settings-agents.css'
@@ -35,6 +37,7 @@ async function hydrateStorage(): Promise<void> {
     }
     const durable = await window.cove.kvAll()
     for (const [k, v] of Object.entries(durable)) {
+      if (k === STRIP_APPS_KEY) continue // resolved independently by main below
       const mine = localStorage.getItem(k)
       if (mine === null || (isSharedKey(k) && mine !== v)) {
         localStorage.setItem(k, v)
@@ -45,10 +48,18 @@ async function hydrateStorage(): Promise<void> {
     // Seed keys that predate the mirror (first run after this feature ships).
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i)!
-      if (durable[k] !== localStorage.getItem(k)) window.cove.kvSet(k, localStorage.getItem(k)!)
+      if (k !== STRIP_APPS_KEY && durable[k] !== localStorage.getItem(k))
+        window.cove.kvSet(k, localStorage.getItem(k)!)
     }
   } catch {
     // No mirror (e.g. tests, stale main) — plain localStorage still works.
+  }
+  try {
+    const raw = await window.cove.stripAppsStartup(localStorage.getItem(STRIP_APPS_KEY))
+    localStorage.setItem(STRIP_APPS_KEY, raw)
+  } catch {
+    // Unknown startup state: keep a saved choice, or show legacy tools in memory only.
+    // Do not turn a failed/empty settings read into a permanently empty membership.
   }
   const origSet = Storage.prototype.setItem
   const origRemove = Storage.prototype.removeItem

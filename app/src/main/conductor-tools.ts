@@ -6585,15 +6585,22 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
     // memory is a help, never a blocker
   }
   const sessions = sessionsOf(info)
-  const prev = sentState.get(chatId) ?? null
+  const now = Date.now()
+  // Only what changed, where a compaction is heard of (Claude's `compact_boundary`). A question about
+  // where things stand gets the whole list.
+  const changesOnly = mainIsClaude(chatId)
+  const prev = changesOnly && statusQuestionIn(message) ? null : (sentState.get(chatId) ?? null)
   const seen = seenDone.get(chatId) ?? new Map<string, string>()
   const doneSig = (x: ConductorSession): string => `${x.state ?? x.status}|${x.summary}`
-  const manifest = buildManifest({
+  const listed = {
     project: ws?.name ?? 'this project',
     routing: info.routing,
     sessions,
     unlinked: listUnlinked(getDb(), info.workspaceId),
-    mainBehind: mainBehindOf(info),
+    mainBehind: mainBehindOf(info)
+  }
+  const manifest = buildManifest({
+    ...listed,
     // A Done agent Main already saw whole (summary, pictures) gets one short line from then on.
     shortDone: (x) => groupOf(x) === 'done' && seen.get(x.chatId) === doneSig(x)
   })
@@ -6660,6 +6667,8 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
   }
   const { text, sent } = buildStateBlock({
     manifest,
+    ...(changesOnly ? { changesOnly, manifestWhole: buildManifest(listed) } : {}),
+    now,
     otherConductors,
     groups: groupLines,
     load,
@@ -6706,7 +6715,6 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
   if (rel) extra.push(releaseOrderNote(rel))
   if (mainOrderOpen(message, personLines.get(chatId) ?? [], Date.now())) extra.push(MAIN_ORDER_NOTE)
   // The same order again, and a question about where things stand (boss-gate.ts).
-  const now = Date.now()
   const lines = personLines.get(chatId) ?? []
   const again = repeatedAsk(message, lines, now)
   if (again) extra.push(repeatNote(again, now))
@@ -6732,12 +6740,36 @@ function rulesDriftSafe(chatId: string, workspaceId: string): string | undefined
  */
 export function afterCompact(chatId: string, pre?: number, post?: number): boolean {
   if (!conductorOfMain(getDb(), chatId)) return false
-  sentState.delete(chatId)
-  seenDone.delete(chatId)
+  // What was sent while it compacted is read after it: the block in there is whole already.
+  if (!compactingNow.delete(chatId)) forgetSentState(chatId)
   const line = compactedLine(pre, post)
   broadcastToWindows('chat:notice', { chatId, text: line })
   void import('./companion/log').then(({ record }) => record(chatId, { kind: 'notice', text: line }))
   return true
+}
+
+/**
+ * The agent of this Main no longer has the last state block, or may never have read it (a new run, a step
+ * ended with messages waiting, a compaction that starts): the next one goes whole.
+ */
+export function forgetSentState(chatId: string): void {
+  sentState.delete(chatId)
+  seenDone.delete(chatId)
+}
+
+/** Its conversation is being compacted: the first message sent meanwhile carries the whole block. */
+export function compactingBegan(chatId: string): void {
+  forgetSentState(chatId)
+  compactingNow.add(chatId)
+}
+const compactingNow = new Set<string>()
+
+function mainIsClaude(chatId: string): boolean {
+  try {
+    return getChatProvider(chatId) === 'claude'
+  } catch {
+    return false // unknown: whole blocks, as before
+  }
 }
 
 /** Per Main chat: what the last state block carried, so unchanged sections go as one line. */

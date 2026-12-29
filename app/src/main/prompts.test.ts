@@ -262,3 +262,13 @@ describe('the Chrome for Testing keychain briefing', () => {
     }
   })
 })
+
+describe('the prompt library tools briefing', () => {
+  it('tells every agent about app_prompts and app_prompts_add without auto-sending', () => {
+    for (const provider of ['claude', 'codex', 'antigravity'] as const) {
+      const p = buildAppendedPrompt({ provider, workspaceId: 'w1' })
+      expect(p).toContain('app_prompts / app_prompts_add')
+      expect(p).toContain('never sent automatically')
+    }
+  })
+})

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { narrowReport, sizeWindow } from './narrow-checks'
-import { CHAT_MIN } from '../src/shared/conductor-split'
+import { CHAT_MIN, TOOL_MIN } from '../src/shared/conductor-split'
 
 /**
  * The Conductor in a narrow window (review #236, beta.88: at the 800px minimum the chat column was
@@ -125,8 +125,13 @@ test('a narrow window never squeezes the Conductor chat or clips a button', asyn
       localStorage.setItem('cove.onboarded', '1')
       localStorage.setItem('cove.connectionsOffered', '1')
       localStorage.removeItem('cove.sidebarCollapsed')
-      // A wide sidebar, like a person's: the narrow window has to fold it to keep the chat.
+      // A wide sidebar, like a person's: it stays, the agents step aside to keep the chat.
       localStorage.setItem('cove.sidebarWidth', '320')
+      // The strip's tools, as an existing install has them (a new one starts with none).
+      localStorage.setItem(
+        'cove.stripApps.v1',
+        JSON.stringify({ builtins: ['files', 'board', 'term', 'browser'], removed: [] })
+      )
       // The plain agent has no report, so it is Stopped, which the list folds away (rules v10).
       localStorage.setItem('cove.stoppedOpen', '1')
     })
@@ -159,16 +164,20 @@ test('a narrow window never squeezes the Conductor chat or clips a button', asyn
         const r = await narrowReport(page)
         const tag = `${surface}@${w}`
         console.log('NARROW', tag, JSON.stringify(r))
-        if (!r.mainAside && r.chat < CHAT_MIN - 1) failures.push(`${tag}: chat ${r.chat}px < ${CHAT_MIN}`)
+        // The sidebar never folds by itself (2026-12-29): beside a 320px one the smallest windows
+        // have less than CHAT_MIN, and the chat then gets all that is left (105 = strip and margins,
+        // 40 more round an opened agent).
+        const chatMin = Math.min(CHAT_MIN, w - 320 - 105)
+        const openMin = Math.min(CHAT_MIN, w - 320 - 145)
+        if (!r.mainAside && r.chat < chatMin - 1) failures.push(`${tag}: chat ${r.chat}px < ${chatMin}`)
         if (r.box > 0 ? r.box < 200 : !r.mainAside) failures.push(`${tag}: message box ${r.box}px`)
         // Every message box on screen, an opened agent's own included (review #245: "Messag / e").
-        if (r.boxMin > 0 && r.boxMin < 300) failures.push(`${tag}: a message box is ${r.boxMin}px`)
-        if (surface === 'opened' && r.open < CHAT_MIN - 1)
-          failures.push(`${tag}: the opened agent's chat ${r.open}px < ${CHAT_MIN}`)
+        if (r.boxMin > 0 && r.boxMin < Math.min(300, openMin - 65)) failures.push(`${tag}: a message box is ${r.boxMin}px`)
+        if (surface === 'opened' && r.open < openMin - 1)
+          failures.push(`${tag}: the opened agent's chat ${r.open}px < ${openMin}`)
         // Main steps aside only when both chats cannot have their room.
-        if (r.mainAside && w >= 1050) failures.push(`${tag}: Main stepped aside with room for both`)
-        // The tabs' strip (46px) comes out of the pane, not the chat, in the smallest window.
-        if (r.view > 0 && r.view < (w <= 800 ? 274 : 300)) failures.push(`${tag}: view beside the chat ${r.view}px`)
+        if (r.mainAside && w >= 1400) failures.push(`${tag}: Main stepped aside with room for both`)
+        if (r.view > 0 && r.view < TOOL_MIN) failures.push(`${tag}: view beside the chat ${r.view}px`)
         for (const c of r.clipped) failures.push(`${tag}: clipped ${c}`)
         for (const s of r.squeezed) failures.push(`${tag}: squeezed ${s}`)
         if (surface === 'opened' && (await page.locator('[data-testid=conductor-inspector]:visible').count()) !== 1)
@@ -176,24 +185,12 @@ test('a narrow window never squeezes the Conductor chat or clips a button', asyn
       }
     }
     await sweep('conductor')
-    // The sidebar comes back by itself with the room (it was folded for the narrow window only).
-    expect(await page.evaluate(() => localStorage.getItem('cove.sidebarCollapsed'))).not.toBe('1')
-    expect((await narrowReport(page)).sidebar).toBeGreaterThan(200)
-
-    // Showing the folded sidebar at 800 lays it over the content: the chat keeps its width, and a
-    // click on the content puts it away again.
-    await sizeWindow(app, page, 800)
-    await page.locator('.sidebar-show').click()
-    await expect(page.locator('.app.sidebar-peek')).toHaveCount(1)
-    await page.waitForTimeout(400)
-    const peek = await narrowReport(page)
-    expect(peek.sidebar).toBeGreaterThan(200)
-    expect(peek.chat).toBeGreaterThanOrEqual(CHAT_MIN - 1)
-    // On the agents, right of the sidebar laid over the chat.
-    await page.locator('.split-main.conductor > .split-side.desk:visible').first().click({ position: { x: 200, y: 20 } })
-    await expect(page.locator('.app.sidebar-peek')).toHaveCount(0)
-    // The person's own setting was never touched.
-    expect(await page.evaluate(() => localStorage.getItem('cove.sidebarCollapsed'))).not.toBe('1')
+    // The sidebar stayed through every width: it is the person's to hide.
+    for (const w of [800, 900, 1100]) {
+      await sizeWindow(app, page, w)
+      expect((await narrowReport(page)).sidebar).toBeGreaterThan(200)
+      await expect(page.locator('.app.sidebar-collapsed')).toHaveCount(0)
+    }
     await sizeWindow(app, page, 1440)
 
     await page.locator('.tile-todo-btn:visible').first().click()

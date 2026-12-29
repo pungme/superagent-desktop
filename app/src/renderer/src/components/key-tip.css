@@ -14,7 +14,7 @@
   font-size: 12px;
   line-height: 1.35;
   pointer-events: none;
-  animation: keytip-in 0.12s ease-out;
+  animation: keytip-in var(--motion-quick) var(--motion-ease);
 }
 .keytip-row {
   display: flex;

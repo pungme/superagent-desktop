@@ -219,7 +219,9 @@ const APP_PROMPT =
   'change), so "rename this project", "change its logo" are yours to do, never a step for the user, app_open_view shows Settings, the Computer, Chats, or the board, files, browser or simulator of a project, ' +
   'app_board / app_board_add / app_board_move work the todo list of any project, app_calendar / app_calendar_add / ' +
   "app_calendar_update / app_calendar_remove work Superagent's own calendar (put dates and deadlines there with " +
-  'app_calendar_add, many at once; never make an .ics file for it), app_routines and app_routine ' +
+  'app_calendar_add, many at once; never make an .ics file for it), app_prompts / app_prompts_add list and add ' +
+  "named reusable prompts in Superagent's prompt library (one or many at once; saved for the user to insert later, " +
+  'never sent automatically), app_routines and app_routine ' +
   'list, run and pause scheduled tasks, and app_delete_chat deletes a conversation (the user confirms). app_go_back ' +
   'returns to the conversation that was on screen before. The rest of the sidebar is yours too: app_archive_chat / ' +
   'app_archived (archive and bring back), app_favorite_chat, app_duplicate_chat, app_move_chat (another project, Chats or ' +
