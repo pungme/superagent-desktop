@@ -6366,6 +6366,16 @@ html:not(.platform-win):not(.platform-linux)
   min-height: 0;
   display: flex;
   flex-direction: column;
+  container: files-file / inline-size;
+}
+/* A narrow file keeps its name readable: tighter tabs, and the folder goes (it is in the tooltip). */
+@container files-file (max-width: 339px) {
+  .files-desk-file .file-viewer-tab {
+    padding: 3px 7px;
+  }
+  .files-desk-file .file-viewer-path {
+    display: none;
+  }
 }
 @container (max-width: 439px) {
   .files-desk-in.both {

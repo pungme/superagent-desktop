@@ -1150,9 +1150,8 @@ export const ChatDesk = memo(function ChatDesk({
     !!activeChat
   // A narrow window never squeezes the Conductor chat (review #236: 230px at the 800px window,
   // "M e s s a g e" one letter per line). The agents narrow to their compact cards first (CSS
-  // minimums below), then the sidebar folds (App, `cove:conductor-room`). With a tool open the
-  // sidebar is never folded: the compact agents step aside, then the tool goes above the chat
-  // (`toolRoomFit`).
+  // minimums below), then step aside (`roomFit`); a tool goes above the chat after that
+  // (`toolRoomFit`). The sidebar is never folded for room: that is the person's choice.
   // An agent opened in this project's list (the inspector's docked chat): it needs a chat's room.
   const agentOpen = useStore((s) => isMain && !!s.dock && s.dock.ws === ws.id)
   // What the inspector draws round its docked chat, measured once it is there.
@@ -1210,7 +1209,7 @@ export const ChatDesk = memo(function ChatDesk({
         const next: RoomFit =
           layout === 'compact'
             ? toolRoomFit(room)
-            : roomFit(room, sidebar, roomNeed(layout, pad, chrome ?? openChrome ?? undefined), auto)
+            : roomFit(room, roomNeed(layout, pad, chrome ?? openChrome ?? undefined))
         setFit((f) =>
           f.collapseSidebar === next.collapseSidebar &&
           f.hideAgents === next.hideAgents &&
@@ -1236,6 +1235,9 @@ export const ChatDesk = memo(function ChatDesk({
   // (kept mounted at no width, like a floating chat: its agent lives in it). Back brings it.
   const mainAside = roomOn && conductorView && agentOpen && fit.hideAgents
   const agentsAside = roomOn && fit.hideAgents && !mainAside
+  // The full view's agents stepped aside: laid out but not drawn, so an agent picked in the sidebar
+  // or a receipt still opens here (its inspector needs a real size to dock the chat over).
+  const deskAside = conductorView && agentsAside
 
   // While the floating chat is open the page moves over to make room for it
   // (FloatChat sends how much); the floating chat itself stays where it is.
@@ -1808,7 +1810,7 @@ export const ChatDesk = memo(function ChatDesk({
               comes back on screen. */}
           {/* Main with nothing on its desk but the file tree: the desk stays, hidden, so the agents
               list kept in it is not built again when the tree closes (`deskKept`). */}
-          {(paneOpen || deskKept) && !hidden && !mini && !(conductorView && agentsAside) && (
+          {(paneOpen || deskKept) && !hidden && !mini && (
             <>
               {/* The desk. One card is the working surface — the page you're on or
                 the file you opened — and the simulator is a second card beside
@@ -1817,9 +1819,12 @@ export const ChatDesk = memo(function ChatDesk({
               <div
                 className={`split-side desk${besideEl && besideBelow ? ' beside-below' : ''}`}
                 ref={deskSideRef}
+                inert={deskAside}
                 style={
                   deskKept
                     ? { display: 'none' }
+                    : deskAside
+                      ? { position: 'absolute', inset: 0, visibility: 'hidden' }
                     : bigPage
                       ? // The page takes what the chat beside it leaves (dock-big.css).
                         { flexBasis: 0, flexGrow: 1, minWidth: 0 }
@@ -1945,7 +1950,7 @@ export const ChatDesk = memo(function ChatDesk({
                   </div>
                 )}
               </div>
-              {!floating && !big && !deskKept && !appSolo && (
+              {!floating && !big && !deskKept && !deskAside && !appSolo && (
                 <div
                   className={`split-divider ${layout === 'bottom' ? 'horiz' : ''} ${dragging ? 'dragging' : ''}`}
                   onPointerDown={onDividerDown}
@@ -1979,8 +1984,7 @@ export const ChatDesk = memo(function ChatDesk({
                       : paneOpen && !hidden && !mini
                         ? chatBasis(chatShare, layout === 'side' ? stripW : 0)
                         : '100%',
-                    // Never squeezed: the agents, the sidebar and the compact column give way
-                    // first (`roomFit`).
+                    // Never squeezed: the agents give way first (`roomFit`).
                     ...(conductorView || cdCompact ? { minWidth: `min(${CHAT_MIN}px, 100%)` } : {}),
                     ...(toolStacked ? { minHeight: 'min(260px, 60%)' } : {}),
                     ...(conductorView && agentsAside ? { maxWidth: 'none' } : {}),

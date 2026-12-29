@@ -137,7 +137,8 @@ async function sweep({ sidebar, tree, opened }: Case): Promise<void> {
           agents: box('.cd-compact-col'),
           inspector: box('.oa-chat-slot'),
           controls: [...document.querySelectorAll('.split-side-chat .easy-input-row button')]
-            .filter(vis)
+            // Main stepped aside for an opened agent: mounted at no width, not on screen.
+            .filter((b) => vis(b) && !b.closest('[data-aside]'))
             .map((b) => {
               const r = b.getBoundingClientRect()
               const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
@@ -182,6 +183,52 @@ async function sweep({ sidebar, tree, opened }: Case): Promise<void> {
     }
     await closeAll()
     await page.evaluate((id) => window.cove.conductorSend(id, 'layout verification'), agent)
+    // No tool open: the agents step aside, never the sidebar, and one picked there still opens.
+    const inspector = page.getByTestId('conductor-inspector').filter({ visible: true })
+    const look = async (width: number, theme: string, step: string) => {
+      const m = await settled()
+      results.push({ width, theme, step, ...m })
+      if ([800, 900, 1100, 1440].includes(width))
+        await page.screenshot({
+          path: join(shots!, `${before ? 'before' : 'after2'}-${tag}-${width}-${theme}-${step}.png`)
+        })
+      if (before) return m
+      const at = `${tag} ${width} ${theme} ${step}`
+      expect.soft(m.folded, `${at}: sidebar folded`).toBe(false)
+      expect.soft(m.sidebar?.w, `${at}: sidebar width`).toBeGreaterThanOrEqual(sidebar - 2)
+      if (m.inspector) {
+        expect.soft(m.inspector.right, `${at}: agent's right edge`).toBeLessThanOrEqual(m.win.w)
+        expect
+          .soft(m.inspector.w, `${at}: agent's chat`)
+          .toBeGreaterThanOrEqual(Math.min(439, m.win.w - sidebar - 145))
+      } else expect.soft(m.chat, `${at}: a chat on screen`).toBeTruthy()
+      if (m.chat) {
+        expect.soft(m.chat.right, `${at}: chat's right edge`).toBeLessThanOrEqual(m.win.w)
+        expect
+          .soft(m.chat.w, `${at}: chat width`)
+          .toBeGreaterThanOrEqual(Math.min(439, m.win.w - sidebar - (m.inspector ? 145 : 105)))
+        expect.soft(m.controls.length, `${at}: composer controls`).toBeGreaterThanOrEqual(3)
+        for (const k of m.controls)
+          expect.soft(k.reachable && k.right <= m.win.w, `${at}: ${k.name}`).toBe(true)
+      }
+      return m
+    }
+    const closed = async (width: number, theme: string): Promise<void> => {
+      if (opened) {
+        await inspector.first().waitFor()
+        await look(width, theme, 'closed-agent')
+        return
+      }
+      await look(width, theme, 'closed')
+      if (before) return
+      await page.getByTestId('sidebar-conductor-agent').filter({ visible: true }).first().click()
+      await expect(inspector).toHaveCount(1)
+      const m = await look(width, theme, 'picked-agent')
+      expect.soft(!!m.inspector, `${tag} ${width} ${theme}: the picked agent's chat`).toBe(true)
+      await page.locator('[aria-label="Back to all agents"]:visible').first().click()
+      await expect(inspector).toHaveCount(0)
+      await expect(page.locator('.split-side-chat .easy-input-row:visible').first()).toBeVisible()
+    }
     const steps = ['files', 'preview', 'hide-tree', 'show-tree', 'board', 'term', 'browser']
     for (const width of WIDTHS) {
       if (opened) {
@@ -252,6 +299,7 @@ async function sweep({ sidebar, tree, opened }: Case): Promise<void> {
             )
             .toBeLessThan(3)
         await closeAll()
+        await closed(width, theme)
       }
     }
     // The person's explicit sidebar choice survives every tool switch.
@@ -267,6 +315,7 @@ async function sweep({ sidebar, tree, opened }: Case): Promise<void> {
           )
         }
         await closeAll()
+        expect((await settled()).folded, `sidebar ${collapsed}, tools closed`).toBe(collapsed)
       }
     }
   } finally {
