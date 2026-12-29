@@ -1,14 +1,14 @@
 /* The hero, alive: everyday jobs being finished in the Superagent window, with the same chat on the iPhone.
+   Main first delegates three everyday jobs to agents and shows their states.
    1. Fourteen receipts become one expense report (PDF), and the email that sends it is allowed from the phone.
    2. A dinner plan with a shopping list is made, opens beside the chat, and is changed by asking from the phone.
    Drawn in HTML at the app's own size (1440x900 window, 402x874 phone) and scaled to fit. Phone widths get the app's
    stacked layout (result above, chat below; 560x860, sidebar folded) and no iPhone, so the words stay readable.
-   The pictures in the page (shots/hero-*) stay for reduced motion and no-JS. All names and numbers are made up. */
+   Reduced motion holds the Conductor still; the pictures (shots/hero-*) stay for no-JS. All names and numbers are made up. */
 (() => {
   const mock = document.querySelector('.mock'), win = mock && mock.querySelector('.mock-win')
   if (!win) return
   const reduce = matchMedia('(prefers-reduced-motion: reduce)')
-  if (reduce.matches) return
   const narrow = matchMedia('(max-width: 734px)')
 
   const css = `
@@ -49,7 +49,7 @@
 .hl-pane { position: absolute; left: 0; top: 0; bottom: 0; width: 765px; overflow: hidden; border-right: 1px solid var(--line); background: var(--bg); transform: translateX(-100%); transition: transform .75s cubic-bezier(.22,.8,.24,1); }
 .hl-chat { position: absolute; right: 0; top: 0; bottom: 0; left: 0; display: flex; flex-direction: column; background: var(--bg); transition: left .75s cubic-bezier(.22,.8,.24,1), top .75s cubic-bezier(.22,.8,.24,1); }
 .hl-desk.open .hl-pane { transform: none; } .hl-desk.open .hl-chat { left: 765px; }
-.hl-desk.snap .hl-pane, .hl-desk.snap .hl-chat { transition: none; }
+.hl-desk.snap .hl-pane, .hl-desk.snap .hl-chat, .hl-desk.conductor .hl-pane, .hl-desk.conductor .hl-chat { transition: none; }
 .hl-fade { transition: opacity .35s ease; } .hl-gone { opacity: 0 !important; }
 
 /* chat */
@@ -123,6 +123,30 @@
 .hl-plist { position: absolute; inset: 54px 0 0; background: var(--bg); padding: 14px 20px; } .hl-plist h5 { font-size: 32px; line-height: 38px; font-weight: 700; letter-spacing: -.02em; margin: 0 0 12px; color: var(--ink); } .hl-plist div { display: flex; gap: 14px; padding: 14px 0; border-bottom: 1px solid var(--line); } .hl-plist svg { width: 24px; height: 24px; flex: none; color: var(--mut); margin-top: 2px; } .hl-plist b, .hl-plist small { display: block; } .hl-plist b { font-size: 18px; } .hl-plist small { font-size: 15px; color: var(--mut); }
 .hl-touch { position: absolute; width: 46px; height: 46px; border-radius: 23px; background: rgba(140,140,148,.45); left: 50%; top: 50%; margin: -23px 0 0 -23px; animation: hl-touch .7s ease-out forwards; pointer-events: none; } @keyframes hl-touch { 0% { transform: scale(.4); opacity: 0 } 25% { opacity: 1 } 100% { transform: scale(1.6); opacity: 0 } }
 .hl-in { animation: hl-in .45s cubic-bezier(.2,.8,.2,1) both; } @keyframes hl-in { from { opacity: 0; transform: translateY(8px) } to { opacity: 1; transform: none } }
+
+
+/* Conductor list: the flat cards, coloured states and connecting spine from a864222d. */
+.hl-conductor { padding: 32px 38px; height: 100%; background: var(--bg); }
+.hl-conductor h3 { font-size: 30px; letter-spacing: -.03em; margin: 0; }
+.hl-conductor > p { color: var(--mut); margin: 6px 0 25px; font-size: 16px; }
+.hl-agent-list { border-left: 1px solid var(--line); padding-left: 26px; margin-left: 6px; }
+.hl-agent-card { position: relative; border: 1px solid var(--line); border-radius: 12px; background: var(--soft); padding: 16px 18px; margin: 0 0 16px; }
+.hl-agent-card::before { content: ''; position: absolute; width: 26px; height: 1px; background: var(--line); left: -27px; top: 28px; }
+.hl-agent-card b { display: block; font-size: 19px; }
+.hl-agent-card small { display: block; font-size: 15px; color: var(--mut); margin-top: 6px; }
+.hl-agent-state { display: block; font-size: 14px; color: #4381e5; margin-bottom: 8px; }
+.hl-agent-card[data-state="done"] .hl-agent-state { color: #25885a; }
+.hl-agent-card[data-state="needs"] .hl-agent-state { color: #b77822; }
+.hl-agent-card[data-state="working"] { border-color: #739cde; }
+.hl-agent-card[data-state="done"] { border-color: var(--line); }
+.m .hl-conductor { padding: 20px 24px; }
+.m .hl-conductor h3 { font-size: 26px; }
+.m .hl-conductor > p { margin: 4px 0 14px; }
+.m .hl-agent-card { padding: 10px 14px; margin-bottom: 10px; }
+.m .hl-agent-card b { font-size: 18px; }
+.m .hl-agent-card small { margin-top: 2px; }
+.m .hl-agent-state { margin-bottom: 2px; }
+@media (prefers-reduced-motion: reduce) { .hl *, .hl *::before { animation: none !important; transition: none !important; } }
 
 /* phone widths: the app's stacked layout, result above and chat below, sidebar folded */
 .hl-mac.m { border-radius: 12px; } .m .hl-stage { width: 560px; height: 860px; border-radius: 18px; } .m .hl-side { display: none; }
@@ -241,6 +265,7 @@
 
   /* a fresh chat on both screens */
   const open = (id, title) => {
+    desk.classList.toggle('conductor', id === 'conductor')
     desk.classList.add('snap'); desk.classList.remove('open'); globe.classList.remove('on')
     void desk.offsetWidth; desk.classList.remove('snap')
     pane.replaceChildren(); msgs.replaceChildren(); pmsgs.replaceChildren(); idle(); pidle()
@@ -252,11 +277,36 @@
     open(id, title); desk.classList.remove('hl-gone'); pmsgs.classList.remove('hl-gone'); await sleep(360)
   }
 
+  /* Main delegates one everyday request to several agents, before the existing result scenes. */
+  const conductor = () => {
+    open('conductor', 'Main · Conductor');
+    desk.classList.remove('hl-gone'); pmsgs.classList.remove('hl-gone');
+    plist.classList.add('hl-gone');
+    both('Help me get ready for the week: dinners, receipts, and a birthday invitation.', true);
+    both('I’ll hand each job to an agent and keep everything together here.');
+    show(`<div class="hl-conductor"><h3>Agents</h3><p>Three jobs, one main chat.</p><div class="hl-agent-list">
+      <div class="hl-agent-card" data-state="working"><span class="hl-agent-state">Working · Planning</span><b>Dinners this week</b><small>Seven dinners and a shopping list for four.</small></div>
+      <div class="hl-agent-card" data-state="working"><span class="hl-agent-state">Working · Reading receipts</span><b>November expenses</b><small>Turning 14 receipts into one report.</small></div>
+      <div class="hl-agent-card" data-state="needs"><span class="hl-agent-state">Needs you · Party time</span><b>Birthday invitation</b><small>What time should the party start?</small></div>
+    </div></div>`);
+    step('conductor');
+  }
+
   /* ---------- the story ---------- */
   const ask1 = 'Turn these receipts into my expense report and email it to Marta in finance.'
   const send1 = () => { idle(); say(msgs, receipts(5)); say(pmsgs, receipts(4)); both(ask1, true); plist.classList.add('hl-gone') }
   const play = async (first) => {
     const my = ++gen, live = () => my === gen && !stopped
+
+    conductor();
+    await sleep(2800); if (!live()) return;
+    const dinner = pane.querySelector('.hl-agent-card');
+    dinner.dataset.state = 'done'; dinner.querySelector('.hl-agent-state').textContent = 'Done · Ready to open';
+    both('The dinner plan is ready. The receipts agent is still working.');
+    await sleep(3600); if (!live()) return;
+    await fadeTo('report', 'November expenses'); if (!live()) return;
+    send1(); working(msgs); working(pmsgs);
+    first = true;
 
     /* 1. receipts in, one PDF out, sent */
     let w = []
@@ -332,17 +382,17 @@
   }
 
   /* ---------- start ---------- */
-  const alt = mock.querySelector('.mock-mac img')?.alt
+  const alt = 'Superagent: Main delegates dinners, an expense report and a birthday invitation to three agents, showing their working, done and needs-you states, with the same chat on iPhone.'
   mac.setAttribute('role', 'img'); mac.setAttribute('aria-label', alt || 'Superagent finishing everyday jobs')
   win.append(mac); win.after(phone)
   mock.classList.add('live')
-  open('report', 'November expenses'); send1(); working(msgs); working(pmsgs); step('work'); fit()
+  conductor(); fit()
   new ResizeObserver(fit).observe(mock)
   new IntersectionObserver((es) => { visible = es[0].isIntersecting }, { threshold: 0.15 }).observe(mock)
   reduce.addEventListener('change', () => {
     if (!reduce.matches || stopped) return
     stopped = true; gen++
-    mac.remove(); phone.remove(); mock.classList.remove('live'); window.__heroStatic && window.__heroStatic()
+    conductor(); fit()
   })
-  loop()
+  if (!reduce.matches) loop()
 })()
