@@ -1,8 +1,10 @@
 import { execFile } from 'child_process'
+import { existsSync } from 'fs'
 import { ipcMain } from 'electron'
 import os from 'os'
 import { kvGet, kvSet } from './store'
 import { Notification } from 'electron'
+import { broadcastToWindows } from './util'
 import {
   BATTERY_FLOORS,
   DEFAULT_BATTERY_FLOOR,
@@ -72,6 +74,13 @@ function run(cmd: string, args: string[], timeout = 15_000): Promise<{ ok: boole
 
 /** Never against the real system from a test run. */
 const inert = (): boolean => !!process.env.COVE_USER_DATA || process.platform !== 'darwin'
+/** A test run that wants to see the switch work: every command "succeeds" and none is run. */
+const standIn = (): boolean => !!process.env.COVE_USER_DATA && process.env.COVE_E2E_LID === '1'
+
+/** Whether it can be turned on with nobody at the Mac: macOS's permission is already installed. */
+export function lidAwakeAllowed(): boolean {
+  return standIn() || (!inert() && existsSync(RULE_PATH))
+}
 
 export function lidAwakeEnabled(): boolean {
   return kvGet(KEY) === '1'
@@ -83,10 +92,18 @@ async function setDisableSleep(on: boolean): Promise<boolean> {
   return (await run('/usr/bin/sudo', ['-n', PMSET, '-a', 'disablesleep', on ? '1' : '0'])).ok
 }
 
+export const LID_AT_THE_MAC =
+  'macOS asks for an administrator password first, and only at the Mac. Turn it on there: Settings → General → Power.'
+
 export type LidAwakeResult = { ok: true; enabled: boolean } | { ok: false; error: string }
 
-export async function setLidAwake(on: boolean): Promise<LidAwakeResult> {
+/** `ask` false (the phone): never open macOS's password dialog, which only somebody at the Mac can answer. */
+export async function setLidAwake(on: boolean, ask = true): Promise<LidAwakeResult> {
   if (process.platform !== 'darwin') return { ok: false, error: 'This is for a MacBook.' }
+  if (standIn()) {
+    kvSet(KEY, on ? '1' : '0')
+    return { ok: true, enabled: on }
+  }
   if (inert()) return { ok: false, error: 'Not available in a test run.' }
   if (!on) {
     await setDisableSleep(false)
@@ -96,6 +113,7 @@ export async function setLidAwake(on: boolean): Promise<LidAwakeResult> {
     return { ok: true, enabled: false }
   }
   if (!(await setDisableSleep(true))) {
+    if (!ask) return { ok: false, error: LID_AT_THE_MAC }
     const user = safeUser(os.userInfo().username)
     if (!user) return { ok: false, error: 'Your macOS user name cannot be used in the rule.' }
     // macOS's own password dialog; the prompt names what is being asked for.
@@ -193,28 +211,37 @@ export function releaseLidAwake(): void {
   }
 }
 
+/** Whether this Mac has a lid to close. Not a Mac: the setting is for a MacBook's lid, so it is not shown at all. */
+export async function macHasLid(): Promise<boolean> {
+  if (process.platform !== 'darwin') return false
+  if (inert()) return true
+  return new Promise<boolean>((resolve) =>
+    execFile(PMSET, ['-g', 'batt'], { timeout: 5000 }, (_e, out) =>
+      resolve(hasLid(String(out ?? '')))
+    )
+  )
+}
+
+export function setBatteryFloor(floor: number): number {
+  const v = BATTERY_FLOORS.includes(Number(floor)) ? Number(floor) : DEFAULT_BATTERY_FLOOR
+  kvSet(FLOOR_KEY, String(v))
+  letGo = false
+  void applyBatteryFloor()
+  return v
+}
+
+/** From the phone: the same two switches, and an open Settings page shows the change. */
+export async function setLidAwakeFromPhone(on: boolean): Promise<LidAwakeResult> {
+  const r = await setLidAwake(on, false)
+  broadcastToWindows('mac-settings:changed')
+  return r
+}
+
 export function registerLidAwakeIpc(): void {
   ipcMain.handle('power:lid-awake', () => lidAwakeEnabled())
-  ipcMain.handle('power:has-lid', () =>
-    // Not a Mac: the setting is for a MacBook's lid, so it is not shown at all.
-    process.platform !== 'darwin'
-      ? false
-      : inert()
-      ? true
-      : new Promise<boolean>((resolve) =>
-          execFile(PMSET, ['-g', 'batt'], { timeout: 5000 }, (_e, out) =>
-            resolve(hasLid(String(out ?? '')))
-          )
-        )
-  )
+  ipcMain.handle('power:has-lid', () => macHasLid())
   ipcMain.handle('power:set-lid-awake', (_e, on: boolean) => setLidAwake(!!on))
   ipcMain.handle('power:battery-floor', () => batteryFloor())
-  ipcMain.handle('power:set-battery-floor', (_e, floor: number) => {
-    const v = BATTERY_FLOORS.includes(Number(floor)) ? Number(floor) : DEFAULT_BATTERY_FLOOR
-    kvSet(FLOOR_KEY, String(v))
-    letGo = false
-    void applyBatteryFloor()
-    return v
-  })
+  ipcMain.handle('power:set-battery-floor', (_e, floor: number) => setBatteryFloor(floor))
   void applyLidAwake()
 }

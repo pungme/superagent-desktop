@@ -10,6 +10,7 @@ import {
   compactSlim,
   readCompactWidth
 } from '../../../shared/conductor-split'
+import { columnsRoom } from '../lib/desk-tabs'
 
 /**
  * The agents as compact cards, in a column right of the Conductor chat while a page, To-dos or
@@ -39,9 +40,12 @@ export function ConductorCompactColumn({
     if (!row) return
     // The file tree sits in the same row but is not the chat's or the view's room: leave it out, or
     // Files + To-dos hand this column space the chat's composer needs (it covered Attach/Mic/Send).
+    // So do the tabs' strip and the divider between the view and the chat (2026-12-28: a column
+    // dragged wide lay over the chat's right end).
     const measure = (): void => {
       const tree = row.querySelector<HTMLElement>(':scope > .files-side')?.offsetWidth ?? 0
-      setRowW(row.clientWidth - tree || Infinity)
+      const strip = row.querySelector<HTMLElement>(':scope > .desk-tabs')?.offsetWidth ?? 0
+      setRowW(row.clientWidth ? columnsRoom(row.clientWidth, tree, strip) : Infinity)
     }
     const ro = new ResizeObserver(measure)
     ro.observe(row)

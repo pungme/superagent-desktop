@@ -7,8 +7,10 @@ import { isRepoSet, setMembers } from './repo-set'
 import { trackChild } from './cleanup-children'
 import {
   isMerged,
+  ignoreFromAgents,
   keepOutOfGit,
   looseUnsaved,
+  rescueSuperagent,
   real,
   savedMarker,
   undocumented,
@@ -112,11 +114,48 @@ async function gitDir(path: string): Promise<string | null> {
   return isAbsolute(d) ? d : join(path, d)
 }
 
-/**
- * `reviewer`: commits the copy only stands on (its author's) are not its work (own-commits.ts), so
- * `merged` then means "no commits of its own are off main".
- */
-async function look(path: string, reviewer = false): Promise<Look> {
+/** Submodules that are checked out here: git answers for them only from inside. */
+async function submodulesOf(path: string): Promise<string[]> {
+  const index = await git(path, ['ls-files', '-s', '-z'])
+  if (index.code !== 0) throw new CannotTell('unreadable')
+  return index.out
+    .split('\0')
+    .filter((l) => l.startsWith('160000 '))
+    .map((l) => l.slice(l.indexOf('\t') + 1))
+    .filter((p) => existsSync(join(path, p, '.git')))
+}
+
+/** Ignored files that are not rebuildable, also those inside submodules (`lib/local.env`). */
+async function allIgnored(path: string): Promise<string[]> {
+  const ign = await git(path, [
+    'ls-files',
+    '-z',
+    '--others',
+    '--ignored',
+    '--exclude-standard',
+    '--directory'
+  ])
+  if (ign.code !== 0) throw new CannotTell('unreadable')
+  const listed = unsavedIgnored(ign.out.split('\0').filter(Boolean))
+  const out = listed.length ? await undocumented(path, listed) : []
+  for (const sub of await submodulesOf(path))
+    out.push(...(await allIgnored(join(path, sub))).map((p) => `${sub}/${p}`))
+  return out
+}
+
+/** Ignored files that are not rebuildable and not saved yet. */
+async function ignoredOf(path: string): Promise<string[]> {
+  const ignored = await allIgnored(path)
+  const saved = await savedMarker(path)
+  if (!saved) return ignored
+  return ignored.filter((p) => {
+    const k = p.replace(/\/+$/, '')
+    return !saved[k] || fingerprint(join(path, k)) !== saved[k]
+  })
+}
+
+/** The uncommitted edits and new files git sees; ignored ones are not among them. */
+async function changesOf(path: string): Promise<Pick<Look, 'tracked' | 'untracked'>> {
   const top = await git(path, ['rev-parse', '--show-toplevel'])
   if (top.code !== 0 || real(top.out.trim()) !== real(path)) throw new CannotTell('unreadable')
   const gd = await gitDir(path)
@@ -138,23 +177,16 @@ async function look(path: string, reviewer = false): Promise<Look> {
     if (xy === '??') untracked.push(rel)
     else if (xy !== '!!') tracked.push(rel)
   }
-  const ign = await git(path, [
-    'ls-files',
-    '-z',
-    '--others',
-    '--ignored',
-    '--exclude-standard',
-    '--directory'
-  ])
-  if (ign.code !== 0) throw new CannotTell('unreadable')
-  const listed = unsavedIgnored(ign.out.split('\0').filter(Boolean))
-  let ignored = listed.length ? await undocumented(path, listed) : []
-  const saved = await savedMarker(path)
-  if (saved)
-    ignored = ignored.filter((p) => {
-      const k = p.replace(/\/+$/, '')
-      return !saved[k] || fingerprint(join(path, k)) !== saved[k]
-    })
+  return { tracked, untracked }
+}
+
+/**
+ * `reviewer`: commits the copy only stands on (its author's) are not its work (own-commits.ts), so
+ * `merged` then means "no commits of its own are off main".
+ */
+async function look(path: string, reviewer = false): Promise<Look> {
+  const { tracked, untracked } = await changesOf(path)
+  const ignored = await ignoredOf(path)
   const m = await isMerged(path)
   if (m === null) throw new CannotTell('unreadable')
   const merged =
@@ -187,13 +219,16 @@ async function saveIgnored(
   dest: string,
   write: boolean,
   budget: { files: number; bytes: number },
-  onFirstCopy: () => Promise<void>
+  onFirstCopy: () => Promise<void>,
+  /** Refuse a git repository in there, whose history this copy leaves out. */
+  wholeOnly = false
 ): Promise<'same' | 'copied'> {
   const walk = async (p: string, r: string): Promise<'same' | 'copied'> => {
     const s = lstatSync(p)
     if (s.isDirectory()) {
       let any: 'same' | 'copied' = 'same'
       for (const e of readdirSync(p)) {
+        if (e === '.git' && wholeOnly) throw new CannotTell('save-failed', `a repository in ${r}`)
         if (e === '.DS_Store' || e === '.git') continue
         if ((await walk(join(p, e), `${r}/${e}`)) === 'copied') any = 'copied'
       }
@@ -244,17 +279,8 @@ interface Tally {
   details: string[]
 }
 
-/**
- * What is the agent's own in one repo: tracked edits and new files the project's own checkout does not
- * have in the same form (a copy starts as the project's folder, edits and all: those are the project's,
- * not the agent's), settings files that differ from the project's, and commits not on main. Reads only.
- */
-export async function ownWork(
-  path: string,
-  reviewer = false
-): Promise<{ files: number; unmerged: boolean }> {
-  const l = await look(path, reviewer)
-  const main = await mainCheckoutOf(path)
+/** Of these edits and new files, the ones that are the agent's own: the project's checkout does not have them the same. */
+async function ownOf(path: string, main: string | null, l: Pick<Look, 'tracked' | 'untracked'>): Promise<string[]> {
   const differs = async (rel: string): Promise<boolean> => {
     if (!main) return true
     const clean = rel.replace(/\/+$/, '')
@@ -266,13 +292,37 @@ export async function ownWork(
     if (haveMine !== haveTheirs) return true
     return !(await sameFile(mine, theirs))
   }
-  let files = 0
-  for (const rel of l.tracked) if (safeRel(rel) && (await differs(rel))) files++
+  const own: string[] = []
+  for (const rel of l.tracked) if (safeRel(rel) && (await differs(rel))) own.push(rel)
   for (const u of l.untracked) {
     if (!safeRel(u.replace(/\/+$/, '')) || u.split('/').includes('.superagent')) continue
     if (leftoverKind(u, false) !== 'work') continue
-    if (await differs(u)) files++
+    if (await differs(u)) own.push(u)
   }
+  return own
+}
+
+/**
+ * The edits and new files of its own nobody committed, by name. Without the ignored ones: build output and local
+ * settings never reach a branch, so no review is about them. Closing still minds those (`ownWork`). Reads only;
+ * throws when the folder cannot be read or stands half way through a merge.
+ */
+export async function uncommittedWork(path: string): Promise<string[]> {
+  return ownOf(path, await mainCheckoutOf(path), await changesOf(path))
+}
+
+/**
+ * What is the agent's own in one repo: tracked edits and new files the project's own checkout does not
+ * have in the same form (a copy starts as the project's folder, edits and all: those are the project's,
+ * not the agent's), settings files that differ from the project's, and commits not on main. Reads only.
+ */
+export async function ownWork(
+  path: string,
+  reviewer = false
+): Promise<{ files: number; unmerged: boolean }> {
+  const l = await look(path, reviewer)
+  const main = await mainCheckoutOf(path)
+  let files = (await ownOf(path, main, l)).length
   if (l.ignored.length) {
     const budget = { files: 0, bytes: 0 }
     for (const rel of l.ignored) {
@@ -291,6 +341,101 @@ export async function ownWork(
 async function hasIdentity(path: string): Promise<boolean> {
   const r = await git(path, ['config', 'user.email'])
   return r.code === 0 && !!r.out.trim()
+}
+
+/** Copies these ignored files into `<rescueDir>/<label>` unless the project has the same; how many. */
+async function copyIgnored(
+  t: Pick<CloseTarget, 'projectPath' | 'title' | 'ticket'>,
+  path: string,
+  ignored: string[],
+  rescueDir: string,
+  label: string,
+  wholeOnly = false,
+  /** false: only see that it can be done, within the limits. */
+  write = true
+): Promise<number> {
+  const main = await mainCheckoutOf(path)
+  const dest = join(rescueDir, label)
+  const budget = { files: 0, bytes: 0 }
+  let copied = 0
+  let noted = false
+  const first = async (): Promise<void> => {
+    if (noted) return
+    noted = true
+    ignoreFromAgents(t.projectPath)
+    await mkdir(rescueDir, { recursive: true, mode: 0o700 })
+    keepOutOfGit(t.projectPath)
+    await writeFile(
+      join(rescueDir, 'README.txt'),
+      `Saved by Superagent before the agent "${t.title}"${t.ticket != null ? ` (#${t.ticket})` : ''} was closed.\nFiles keep their folder layout. Nothing here is needed unless you want it back.\n`
+    )
+  }
+  for (const rel of ignored) {
+    if (!safeRel(rel.replace(/\/+$/, ''))) continue
+    const r = await saveIgnored(path, rel.replace(/\/+$/, ''), main, dest, write, budget, first, wholeOnly)
+    if (r === 'copied') copied++
+  }
+  if (write && !(await writeSavedMarker(path, ignored))) throw new CannotTell('save-failed')
+  return copied
+}
+
+/**
+ * The same save for a copy that is deleted from the phone (companion/chat-delete.ts): its ignored files
+ * (a .env, local data; never what can be rebuilt) go to the project's .superagent first. false: not all of
+ * them could be saved, so the copy must stay. Its .superagent moves with rescueSuperagent, not here.
+ */
+export async function saveIgnoredFiles(
+  t: Pick<CloseTarget, 'projectPath' | 'title'> & { cwd: string }
+): Promise<boolean> {
+  try {
+    const set = isRepoSet(t.cwd)
+    const members = set ? setMembers(t.cwd) : [{ name: '', path: t.cwd }]
+    let rescueDir = join(t.projectPath, '.superagent', 'from-agents', `${basename(t.cwd)}-unsaved`)
+    // An earlier copy of the same name may have left its own there.
+    for (let i = 2; existsSync(rescueDir); i++) rescueDir = rescueDir.replace(/(-unsaved)(-\d+)?$/, `$1-${i}`)
+    // All of them are counted before the first is written, so a try over the limit leaves no half copy.
+    const found: { path: string; name: string; ignored: string[] }[] = []
+    for (const m of members) found.push({ ...m, ignored: await ignoredOf(m.path) })
+    for (const write of [false, true])
+      for (const m of found)
+        if (m.ignored.length)
+          await copyIgnored({ ...t, ticket: null }, m.path, m.ignored, rescueDir, m.name, true, write)
+    return true
+  } catch (e) {
+    console.error('[chat-delete] could not save the ignored files of', t.cwd, e)
+    return false
+  }
+}
+
+/** Folders below a checkout, at any depth and in submodules too, that hold a `.superagent` git does not have. */
+async function keepsakesIn(path: string): Promise<string[]> {
+  const r = await git(path, ['ls-files', '-z', '--others', '--', ':(glob)**/.superagent/**'])
+  if (r.code !== 0) throw new CannotTell('unreadable')
+  const out = new Set<string>()
+  for (const f of r.out.split('\0').filter(Boolean)) {
+    const at = f.split('/').indexOf('.superagent')
+    out.add(f.split('/').slice(0, at).join('/'))
+  }
+  for (const sub of await submodulesOf(path))
+    for (const k of await keepsakesIn(join(path, sub))) out.add(k ? `${sub}/${k}` : sub)
+  return [...out]
+}
+
+/**
+ * Every `.superagent` of a copy that is about to go moves to the project (rescueSuperagent), those deeper
+ * than its own walk looks included. false: not all could be moved, so the copy must stay.
+ */
+export async function saveSuperagents(cwd: string, projectPath: string): Promise<boolean> {
+  try {
+    const members = isRepoSet(cwd) ? setMembers(cwd) : [{ name: '', path: cwd }]
+    const also: string[] = []
+    for (const m of members)
+      for (const k of await keepsakesIn(m.path)) also.push([m.name, k].filter(Boolean).join('/'))
+    return rescueSuperagent(cwd, projectPath, { also }).ok
+  } catch (e) {
+    console.error('[chat-delete] could not look for .superagent folders in', cwd, e)
+    return false
+  }
 }
 
 async function settleMember(
@@ -376,26 +521,7 @@ async function settleMember(
 
   // Settings and data files: the same as the project's, or a copy in the project's .superagent.
   if (l.ignored.length) {
-    const main = await mainCheckoutOf(path)
-    const dest = join(rescueDir, label)
-    const budget = { files: 0, bytes: 0 }
-    let noted = false
-    const first = async (): Promise<void> => {
-      if (noted) return
-      noted = true
-      await mkdir(rescueDir, { recursive: true, mode: 0o700 })
-      keepOutOfGit(t.projectPath)
-      await writeFile(
-        join(rescueDir, 'README.txt'),
-        `Saved by Superagent before the agent "${t.title}"${t.ticket != null ? ` (#${t.ticket})` : ''} was closed.\nFiles keep their folder layout. Nothing here is needed unless you want it back.\n`
-      )
-    }
-    for (const rel of l.ignored) {
-      if (!safeRel(rel.replace(/\/+$/, ''))) continue
-      const r = await saveIgnored(path, rel.replace(/\/+$/, ''), main, dest, true, budget, first)
-      if (r === 'copied') tally.copied++
-    }
-    if (!(await writeSavedMarker(path, l.ignored))) throw new CannotTell('save-failed')
+    tally.copied += await copyIgnored(t, path, l.ignored, rescueDir, label)
     if (tally.copied) tally.details.push(`Copies in ${rescueDir}`)
   }
 

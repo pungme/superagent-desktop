@@ -31,6 +31,8 @@ export interface PushEvent {
   macOnly?: boolean
   /** A saved login's ask: answered at the Mac only, yes or no. */
   login?: boolean
+  /** The phone this goes to can answer it itself, in the app, after Face ID. */
+  secure?: 'key' | 'login'
   /** With it: its own title, when it is about a key and not a sign-in (shared/keys.ts). */
   line?: string
   /**
@@ -73,6 +75,13 @@ export function composePush(e: PushEvent): {
   let category: string
   switch (e.kind) {
     case 'approval':
+      if (e.secure) {
+        // No button here: the whole command is read in the app, and Face ID comes before a yes.
+        title = e.secure === 'key' ? `${agent} asks to use a key` : `${agent} asks to sign in`
+        body = `${e.detail ? `${e.detail.slice(0, 120)}. ` : ''}Open to read it and answer.`
+        category = 'DONE'
+        break
+      }
       if (e.login) {
         title = e.line ?? LOGIN_PHONE_LINE
         body = e.detail
@@ -82,9 +91,9 @@ export function composePush(e: PushEvent): {
         break
       }
       if (e.macOnly) {
-        // No Approve to press: the Mac only takes this yes at the Mac.
+        // No Approve to press: a phone's yes needs its Face ID, in the app.
         title = `${agent} wants to use your Mac`
-        body = 'Allow it on your Mac. Open Superagent here to say no.'
+        body = 'Open to allow it with Face ID, or answer on your Mac.'
         category = 'DONE'
         break
       }

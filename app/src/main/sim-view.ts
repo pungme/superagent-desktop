@@ -46,7 +46,13 @@ export interface SimViewModule {
     w: number,
     h: number,
     radius: number,
-    rotation: number
+    rotation: number,
+    /** The hinge side is square (a folded Duo), and what covers the screen: 0 wide for nothing. */
+    square: number,
+    cutX: number,
+    cutY: number,
+    cutW: number,
+    cutH: number
   ): void
   setVisible(id: number, on: boolean): void
   detach(id: number): void
@@ -102,7 +108,8 @@ export interface SimViewController {
   setBounds: (
     udid: string,
     rect: { x: number; y: number; width: number; height: number },
-    radius: number,
+    /** shared/device-frame.ts `ScreenCut`, in CSS pixels. */
+    cut: number[],
     rotation: number
   ) => void
   setVisible: (udid: string, on: boolean) => void
@@ -297,7 +304,7 @@ export function createSimViewController(opts: {
   const setBounds = (
     udid: string,
     rect: { x: number; y: number; width: number; height: number },
-    radius: number,
+    cut: number[],
     rotation: number
   ): void => {
     const a = attached.get(udid)
@@ -308,7 +315,22 @@ export function createSimViewController(opts: {
     const zoom = a.win.webContents.getZoomFactor()
     const r = scaleToWindowPixels(rect, zoom)
     try {
-      m.setBounds(a.id, r.x, r.y, r.width, r.height, (radius || 0) * (zoom || 1), rotation || 0)
+      const [radius = 0, square = 0, ...box] = cut
+      const [cx = 0, cy = 0, cw = 0, ch = 0] = box.map((n) => n * (zoom || 1))
+      m.setBounds(
+        a.id,
+        r.x,
+        r.y,
+        r.width,
+        r.height,
+        radius * (zoom || 1),
+        rotation || 0,
+        square,
+        cx,
+        cy,
+        cw,
+        ch
+      )
     } catch {
       /* gone mid-update */
     }
@@ -365,9 +387,9 @@ export function registerSimViewIpc(toPoints: ToPoints, onGone: (udid: string) =>
       _e,
       udid: string,
       rect: { x: number; y: number; width: number; height: number },
-      radius: number,
+      cut: number[],
       rotation: number
-    ) => ctrl.setBounds(udid, rect, radius, rotation)
+    ) => ctrl.setBounds(udid, rect, cut, rotation)
   )
 
   ipcMain.on('sim:view-visible', (_e, udid: string, on: boolean) => ctrl.setVisible(udid, on))

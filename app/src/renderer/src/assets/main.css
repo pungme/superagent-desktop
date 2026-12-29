@@ -2166,6 +2166,12 @@ html:not(.platform-win):not(.platform-linux)
   border-bottom: 1px solid var(--border);
 }
 
+/* One height whatever chips and buttons it holds: the tabs' strip under it must not move. */
+.workspace-toolbar:not(.tile-head) {
+  box-sizing: border-box;
+  min-height: 38px;
+}
+
 .toolbar-chat-slot {
   display: flex;
   align-items: center;
@@ -2630,10 +2636,6 @@ html:not(.platform-win):not(.platform-linux)
   clip-path: inset(50%);
   white-space: nowrap;
 }
-/* Files, Todo, Browser read as one set. */
-.workspace-toolbar > .toolbar-btn.toolbar-icon + .toolbar-btn.toolbar-icon {
-  margin-left: -6px;
-}
 
 .toolbar-btn.on {
   background: var(--accent-soft);
@@ -2642,30 +2644,31 @@ html:not(.platform-win):not(.platform-linux)
 /* Files, Todo, Terminal, Browser are the desk's tabs, so they look like the app's other tabs: only
    the one on screen has a box, the rest are bare glyphs ("it should be clear to the user which one is
    currently selected"). With a box on every button the selected one was 2% darker than its
-   neighbours, and a hovered neighbour darker still. Hover stays well under the selected fill. */
-.toolbar-btn[data-tab] {
+   neighbours, and a hovered neighbour darker still. Hover stays well under the selected fill.
+   The strip's other icons (Contacts, Builds, own apps, Add apps) look the same. */
+:is(.toolbar-btn[data-tab], .desk-tabs .toolbar-btn) {
   background: transparent;
 }
-.toolbar-btn[data-tab]:hover {
+:is(.toolbar-btn[data-tab], .desk-tabs .toolbar-btn):hover {
   background: var(--hover);
 }
-.toolbar-btn[data-tab].on {
+:is(.toolbar-btn[data-tab], .desk-tabs .toolbar-btn).on {
   background: color-mix(in srgb, var(--accent) 18%, transparent);
   color: var(--accent);
 }
-.toolbar-btn[data-tab].on .toolbar-ic {
+:is(.toolbar-btn[data-tab], .desk-tabs .toolbar-btn).on .toolbar-ic {
   stroke-width: 1.6;
 }
 /* The pane opened beside the tab (⌥-click): open too, so a full-strength glyph in a clear outline;
    the fill stays with the tab. */
-.toolbar-btn[data-tab].on.beside {
+:is(.toolbar-btn[data-tab], .desk-tabs .toolbar-btn).on.beside {
   background: transparent;
   box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 45%, transparent);
 }
-.toolbar-btn[data-tab].on.beside:hover {
+:is(.toolbar-btn[data-tab], .desk-tabs .toolbar-btn).on.beside:hover {
   background: var(--hover);
 }
-.toolbar-btn[data-tab]:focus-visible {
+:is(.toolbar-btn[data-tab], .desk-tabs .toolbar-btn):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -2698,6 +2701,31 @@ html:not(.platform-win):not(.platform-linux)
   flex: 1;
   min-height: 0;
   display: flex;
+}
+/* Files, Todo, Terminal, Browser: down the left edge, right beside the pane they open. Its width is
+   TAB_STRIP_W in lib/desk-tabs.ts, which takes it out of the pane and not out of the chat. */
+.desk-tabs {
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  box-sizing: border-box;
+  flex: 0 0 46px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding-top: 8px;
+  border-right: 1px solid var(--border);
+}
+.desk-tabs .toolbar-btn.toolbar-icon {
+  width: 32px;
+  height: 30px;
+  padding: 0;
+  flex-shrink: 0;
+}
+.desk-tabs .toolbar-ic {
+  width: 16px;
+  height: 16px;
 }
 
 /* ---------- Easy mode chat ---------- */
@@ -2918,9 +2946,8 @@ html:not(.platform-win):not(.platform-linux)
   white-space: pre-wrap;
   word-wrap: break-word;
   touch-action: pan-y; /* let a horizontal swipe engage reply, vertical still scrolls */
-  /* Each bubble is keyed by id and mounts once, so this plays exactly when the
-     message first appears — on send, on receive, and once for each on chat load. */
-  animation: easy-msg-in 0.24s cubic-bezier(0.22, 0.72, 0.24, 1) both;
+  /* seenRows suppresses this for history and virtualized remounts. */
+  animation: easy-msg-in var(--motion-special) var(--motion-ease) both;
 }
 /* Assistant (received) rises up from the left edge; a soft arrival. */
 @keyframes easy-msg-in {
@@ -3647,7 +3674,7 @@ html:not(.platform-win):not(.platform-linux)
   flex-direction: column;
   max-width: 100%;
   padding-left: 3px;
-  animation: easy-tools-reveal 0.16s ease;
+  animation: easy-tools-reveal var(--motion-normal) var(--motion-ease);
 }
 
 .easy-toolrow {
@@ -5461,6 +5488,20 @@ html:not(.platform-win):not(.platform-linux)
   font-size: 12px;
   color: var(--text-tertiary);
 }
+/* With Builds there are three tabs: in a narrow pane the count shows whole on one line or not at all
+   (it wrapped to four lines). Too long for the row, it drops to a second line the height cuts off. */
+.board-tabs:has(.board-tab:nth-child(3)) + .board-sub {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  height: 1.4em;
+  line-height: 1.4;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.board-tabs:has(.board-tab:nth-child(3)) + .board-sub::before {
+  content: '\200b';
+}
 .board-head-spacer {
   flex: 1;
 }
@@ -6084,8 +6125,8 @@ html:not(.platform-win):not(.platform-linux)
 .desk-card-sim .sim-pane {
   background: transparent;
 }
-.desk-card-sim .sim-screen {
-  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.32);
+.desk-card-sim .sim-device-frame > .df-body {
+  filter: drop-shadow(0 14px 24px rgba(0, 0, 0, 0.32));
 }
 .desk-divider {
   width: 8px;
@@ -6226,6 +6267,64 @@ html:not(.platform-win):not(.platform-linux)
 @media (prefers-reduced-motion: reduce) {
   .files-side {
     animation: none;
+  }
+}
+
+/* The Conductor's Files pane: the tree, and beside it the file it opened. A pane too narrow for
+   both puts the tree above the file, so neither is cut and the chat keeps its width. */
+.files-desk {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  container-type: inline-size;
+}
+.files-desk-in {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+.files-desk-tree {
+  flex: 1 1 auto;
+  min-height: 0;
+  border-right: 0;
+  animation: none;
+}
+.files-desk-in.both > .files-desk-tree {
+  flex: 0 1 220px; /* flex-basis overridden inline by the saved width */
+  max-width: max(160px, calc(100% - 340px)); /* the file keeps its name and View/Edit/Source */
+  border-right: 1px solid var(--border);
+}
+.files-desk-file {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  container: files-file / inline-size;
+}
+/* A narrow file keeps its name readable: tighter tabs, and the folder goes (it is in the tooltip). */
+@container files-file (max-width: 339px) {
+  .files-desk-file .file-viewer-tab {
+    padding: 3px 7px;
+  }
+  .files-desk-file .file-viewer-path {
+    display: none;
+  }
+}
+@container (max-width: 439px) {
+  .files-desk-in.both {
+    flex-direction: column;
+  }
+  .files-desk-in.both > .files-desk-tree {
+    flex: 0 0 38% !important; /* over the inline saved width */
+    max-width: none;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .files-desk-in.both .files-divider {
+    display: none;
   }
 }
 
@@ -6423,7 +6522,8 @@ html:not(.platform-win):not(.platform-linux)
   justify-content: center;
   background: rgba(0, 0, 0, 0.4);
   backdrop-filter: blur(4px);
-  animation: fade-in 0.14s ease;
+  /* The panel supplies the feedback; the backdrop lands immediately. */
+  animation: none;
 }
 
 .new-project {
@@ -6434,7 +6534,7 @@ html:not(.platform-win):not(.platform-linux)
   border-radius: 16px;
   padding: 24px;
   box-shadow: 0 20px 60px var(--shadow);
-  animation: dialog-pop 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: motion-reveal var(--motion-normal) var(--motion-ease);
 }
 
 .new-project.new-group {
@@ -8760,9 +8860,38 @@ html:not(.platform-win):not(.platform-linux)
   flex-shrink: 0;
 }
 
-/* A narrow pane: the label, then the screen-size and zoom controls give way, so the
-   address, ↗ and ✕ stay inside the pane. */
-.browser-toolbar.tight .pane-source {
+/* A narrow pane: the browser switch drops its chevron, then it, the screen-size and the zoom
+   controls give way, so the address, ↗ and ✕ stay inside the pane. The switch stays down to 360px:
+   beside the tabs' strip an ordinary window's pane is under 460. */
+.browser-toolbar.tight .pane-source-icon + svg {
+  display: none;
+}
+/* The same controls closer together (like the big page's bar, dock-big.css): the room is the address's. */
+.browser-toolbar.snug:not(.tighter) {
+  gap: 2px;
+}
+.browser-toolbar.snug:not(.tighter) .browser-nav-btn {
+  width: 24px;
+}
+/* Its hover box reaches 4px out; with the smaller gap that lay 2px over Back. */
+.browser-toolbar.snug:not(.tighter) button.pane-source {
+  margin-right: -2px;
+}
+.browser-toolbar.snug:not(.tighter) .browser-vp-btn {
+  width: 20px;
+}
+.browser-toolbar.snug:not(.tighter) .browser-zoom {
+  gap: 0;
+}
+.browser-toolbar.snug:not(.tighter) .browser-zoom .browser-nav-btn {
+  width: 20px;
+}
+.browser-toolbar.snug:not(.tighter) .browser-zoom-level {
+  min-width: 0;
+  padding: 0 2px;
+  font-size: 10.5px;
+}
+.browser-toolbar.tighter .pane-source {
   display: none;
 }
 .browser-toolbar.tighter .browser-viewport,
@@ -9959,7 +10088,7 @@ html:not(.platform-win):not(.platform-linux)
 .sim-stage.sim-turned {
   overflow: hidden;
 }
-/* The size itself is computed in the component — see turnedSize. */
+/* The size itself is computed in the component — see screenSize. */
 .sim-screen:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
@@ -9968,12 +10097,12 @@ html:not(.platform-win):not(.platform-linux)
   cursor: pointer;
 }
 .sim-screen {
-  max-width: 100%;
-  max-height: 100%;
+  /* Sized in the component, to its frame. Never limited to the box around it: a turned one is laid
+     out upright, longer than the box is high. */
+  flex: none;
   /* The real radius is set inline, proportional to the device — this is only
      the fallback for the moment before the first frame reports its size. */
   border-radius: 28px;
-  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.45);
   /* A tap is a tap, not a text selection or an image drag. */
   user-select: none;
   -webkit-user-drag: none;
@@ -9988,6 +10117,13 @@ html:not(.platform-win):not(.platform-linux)
      the rise must not touch the rotation even while it plays. */
   animation: sim-screen-in 0.32s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
 }
+/* The device around it rises with it. */
+.sim-device-frame > svg {
+  animation: sim-screen-in 0.32s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+}
+.sim-device-frame > .df-body {
+  filter: drop-shadow(0 8px 20px rgba(0, 0, 0, 0.35));
+}
 @keyframes sim-screen-in {
   from {
     opacity: 0;
@@ -9996,7 +10132,8 @@ html:not(.platform-win):not(.platform-linux)
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .sim-screen {
+  .sim-screen,
+  .sim-device-frame > svg {
     animation: none;
   }
 }
@@ -11143,6 +11280,12 @@ html:not(.platform-win):not(.platform-linux)
   white-space: nowrap;
 }
 
+/* Pointing only tints a row. It must not choose what Return opens: the list drops down
+   under a pointer that is just resting there. */
+.omnibox-item:hover {
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+}
+
 .omnibox-item.active {
   background: var(--accent-soft);
 }
@@ -11642,16 +11785,19 @@ html:not(.platform-win):not(.platform-linux)
 }
 /* About: which version this is, in a card of its own above the rows. */
 .settings-about {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
+  gap: 12px 16px;
   padding: 16px;
   margin-bottom: 18px;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--bg-panel);
+}
+.settings-about-id {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .settings-about-app {
   font-size: 15px;
@@ -11669,11 +11815,19 @@ html:not(.platform-win):not(.platform-linux)
   color: var(--text-tertiary);
 }
 .settings-about-update {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 6px;
+  display: contents;
 }
+.settings-about-update > button {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: end;
+}
+.settings-about-update > .settings-update-msg {
+  grid-column: 1 / -1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 
 /* A row is a line in a card. Rows that follow one another join into one card —
    the first rounds the top, the last rounds the bottom — and anything else
@@ -12728,6 +12882,11 @@ html:not(.platform-win):not(.platform-linux)
   padding: 5px 10px;
   border-radius: 999px;
   cursor: pointer;
+}
+/* Clear of the screen's round corner, which cut its end off. */
+.sim-snip-cancel {
+  top: max(10px, 3%);
+  right: 6%;
 }
 .browser-snip-cancel:hover,
 .sim-snip-cancel:hover {
@@ -14875,11 +15034,7 @@ html:not(.platform-win):not(.platform-linux)
    box. The box is clear: it only takes the pointer and the keys, and gives the
    layout a size, since it has no pixels of its own to size itself from. */
 .sim-screen.sim-native {
-  flex: 0 0 auto;
-  max-width: none;
-  max-height: none;
   background: transparent;
-  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.45);
   outline: none;
   touch-action: none;
 }
@@ -18067,7 +18222,7 @@ button.easy-run-agent {
     0 1px 3px rgba(0, 0, 0, 0.18);
   outline: none;
   font-size: 13px;
-  animation: ctx-in 90ms ease-out;
+  animation: motion-reveal var(--motion-quick) var(--motion-ease);
 }
 @keyframes ctx-in {
   from {
@@ -20373,6 +20528,10 @@ body.cd-resizing * {
     box-shadow 0.14s ease,
     transform 0.1s ease;
 }
+/* No agents: the two lines only, no blank room where the agent stack would be. */
+.sidebar-conductor-row:not(:has(.sc-stack)) {
+  height: 52px;
+}
 .sidebar-conductor-row:last-child {
   margin-bottom: 2px;
 }
@@ -20657,16 +20816,6 @@ body.cd-resizing * {
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
-/* No agents: one empty card outline, so every row keeps the same rhythm. */
-.sc-empty {
-  width: 20px;
-  height: 20px;
-  border-radius: 6px;
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
-}
-[data-theme='dark'] .sc-empty {
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
-}
 /* The state only: "Needs you", "2 need you · 3 working", "10 waiting · 2 done". The loudest state
    always shows; each next one shows only when it fits whole: the line wraps and only its first
    row is visible, so a count never ends in an ellipsis. */
@@ -20704,40 +20853,17 @@ body.cd-resizing * {
 [data-theme='dark'] .sidebar-conductor-count.ask .sc-label {
   color: #f5c04a;
 }
-/* The header: the Conductor's mark, the title, and a quiet badge when agents need you. */
+/* The header: the Conductor's mark, and the title. */
 .sidebar-conductor-mark {
   flex: none;
   margin-right: 2px;
   color: var(--text-tertiary);
 }
-.sidebar-conductor-needs {
-  margin-left: auto;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: rgba(232, 163, 23, 0.14);
-  color: #a86f00;
-  font-size: 10.5px;
-  font-weight: 600;
-  line-height: 15px;
-  letter-spacing: 0;
-  text-transform: none;
-  white-space: nowrap;
-}
-/* A narrow sidebar keeps the title whole: the badge drops to its number (the tooltip has words). */
 .sidebar-conductor {
   container-type: inline-size;
 }
 .sidebar-conductor .sidebar-group-title {
   flex: none;
-}
-@container (max-width: 200px) {
-  .scn-words {
-    display: none;
-  }
-}
-[data-theme='dark'] .sidebar-conductor-needs {
-  background: rgba(245, 184, 61, 0.16);
-  color: #f5c04a;
 }
 /* ===== end Sidebar → Conductor rows ===== */
 
@@ -22240,3 +22366,8 @@ html.platform-win .app.sidebar-collapsed .content-titlebar {
 .easy-account-key-btn.ghost:hover {
   background: var(--hover);
 }
+
+.strip-app-surface { display: flex; flex-direction: column; flex: 1; min-height: 0; height: 100%; }
+.strip-app-head { display: flex; gap: 8px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+.strip-app-head b { flex: 1; }
+.strip-app-head button { color: inherit; background: transparent; border: 0; cursor: pointer; }

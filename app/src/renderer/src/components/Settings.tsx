@@ -1,3 +1,4 @@
+import { useMotionChange } from '../lib/motion'
 import { isMac } from '../lib/platform'
 import { useAutoAllow } from './AutoAllow'
 import { AccountSignInButton } from './SignInCard'
@@ -30,6 +31,7 @@ import { StatisticsPanel } from './StatisticsPanel'
 import { MailConnection } from './MailConnection'
 import { CloudConnections } from './CloudConnections'
 import { LoginsSettings } from './LoginsSettings'
+import { loginFormTouched } from '../lib/new-login-site'
 import { CloudEnvSettings } from './CloudEnvSettings'
 import {
   DEFAULT_SIDEBAR_KEY,
@@ -1592,21 +1594,34 @@ function SimulatorCleanup(): React.JSX.Element | null {
   }, [load])
   const [hidden, setHidden] = useState<boolean | null>(null)
   const [guard, setGuard] = useState<boolean | null>(null)
+  const [light, setLight] = useState<boolean | null>(null)
   useEffect(() => {
     void window.cove.simCrashDialogsHidden?.().then(setHidden)
     void window.cove.simCrashGuard?.().then(setGuard)
+    void window.cove.simLight?.().then(setLight)
   }, [])
   if (st === undefined) return null
   const guardRow = (
-    <Row id="advanced.sim-loop">
-      <Toggle
-        checked={guard !== false}
-        onChange={(v) => {
-          setGuard(v)
-          void window.cove.simSetCrashGuard(v).then(setGuard)
-        }}
-      />
-    </Row>
+    <>
+      <Row id="advanced.sim-light">
+        <Toggle
+          checked={light !== false}
+          onChange={(v) => {
+            setLight(v)
+            void window.cove.simSetLight(v).then(setLight)
+          }}
+        />
+      </Row>
+      <Row id="advanced.sim-loop">
+        <Toggle
+          checked={guard !== false}
+          onChange={(v) => {
+            setGuard(v)
+            void window.cove.simSetCrashGuard(v).then(setGuard)
+          }}
+        />
+      </Row>
+    </>
   )
   const popups = (
     <Row id="advanced.sim-popups">
@@ -2055,9 +2070,13 @@ export function Settings({
   const [hasLid, setHasLid] = useState(true)
   const [batteryFloor, setBatteryFloorState] = useState(20)
   useEffect(() => {
-    void window.cove.lidAwake?.().then((on) => setLidAwakeState(!!on))
+    const load = (): void => {
+      void window.cove.lidAwake?.().then((on) => setLidAwakeState(!!on))
+      void window.cove.batteryFloor?.().then((f) => setBatteryFloorState(f))
+    }
+    load()
     void window.cove.hasLid?.().then((yes) => setHasLid(yes !== false))
-    void window.cove.batteryFloor?.().then((f) => setBatteryFloorState(f))
+    return window.cove.onMacSettingsChanged?.(load)
   }, [])
   const toggleLidAwake = async (on: boolean): Promise<void> => {
     setLidAwakeError('')
@@ -2138,6 +2157,7 @@ export function Settings({
   const [active, setActive] = useState(0)
   const searchRef = useRef<HTMLInputElement>(null)
   const { page: pageRef, land, absent } = useSettingLanding()
+  useMotionChange(pageRef, `${section}:${searching}`)
   const goTo = (id: SectionId): void => {
     setSection(id)
     setQuery('')
@@ -2177,7 +2197,10 @@ export function Settings({
   useEffect(() => {
     if (section !== 'advanced') return
     let alive = true
-    void window.cove.governorSettings?.().then((g) => alive && setGov(g))
+    const limits = (): void =>
+      void window.cove.governorSettings?.().then((g) => alive && setGov(g))
+    limits()
+    const off = window.cove.onMacSettingsChanged?.(limits)
     void window.cove.governorLoad?.().then((m) => alive && setCores(m.cores))
     const cpu = (): void => {
       void window.cove.perfUsage?.().then((u) => alive && setUsage({ cpu: u.cpu }))
@@ -2187,6 +2210,7 @@ export function Settings({
     return () => {
       alive = false
       stop()
+      off?.()
     }
   }, [section])
   /** Measured on entering Advanced, not on every render — du walks gigabytes. */
@@ -2267,17 +2291,22 @@ export function Settings({
     }
   }
   const [devMode, setDevMode] = useState(localStorage.getItem('cove.devMode') === '1')
-  const [notifyDone, setNotifyDone] = useState(localStorage.getItem('cove.notifyDone') !== '0')
-  const [notifyNeedsYou, setNotifyNeedsYou] = useState(
-    localStorage.getItem('cove.notifyNeedsYou') !== '0'
-  )
+  const [notifyDone, setNotifyDone] = useState(true)
+  const [notifyNeedsYou, setNotifyNeedsYou] = useState(true)
+  useEffect(() => {
+    const load = (): void =>
+      void window.cove.notifyPrefs?.().then((p) => {
+        setNotifyDone(p.done)
+        setNotifyNeedsYou(p.needsYou)
+      })
+    load()
+    return window.cove.onMacSettingsChanged?.(load)
+  }, [])
   const toggleNotifyDone = (v: boolean): void => {
-    localStorage.setItem('cove.notifyDone', v ? '1' : '0')
     setNotifyDone(v)
     window.cove.setNotifyPrefs({ done: v })
   }
   const toggleNotifyNeedsYou = (v: boolean): void => {
-    localStorage.setItem('cove.notifyNeedsYou', v ? '1' : '0')
     setNotifyNeedsYou(v)
     window.cove.setNotifyPrefs({ needsYou: v })
   }
@@ -2351,13 +2380,13 @@ export function Settings({
     )
   }
 
-  // Escape clears a search, then closes the page; ⌘F goes to the search (from the menu bar too,
-  // lib/app-shortcuts.ts find()).
+  // Escape clears a search, then closes the page (not over a half-filled login: Done or Cancel does);
+  // ⌘F goes to the search (from the menu bar too, lib/app-shortcuts.ts find()).
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
         if (searching) setQuery('')
-        else onClose()
+        else if (!loginFormTouched()) onClose()
       } else if (
         e.key.toLowerCase() === 'f' &&
         (isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey) &&

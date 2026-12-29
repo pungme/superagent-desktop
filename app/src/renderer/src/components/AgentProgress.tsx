@@ -95,7 +95,7 @@ export function ProgressPill({
         aria-hidden="true"
         data-testid="agent-progress-bar"
         data-pct={progress.pct}
-        style={{ width: `${progress.pct}%` }}
+        style={{ transform: `scaleX(${Math.max(0, Math.min(100, progress.pct)) / 100})` }}
       />
       <span className="cr-meter-w">{word}</span>
       {reason && <span className="cr-meter-r">{reason}</span>}

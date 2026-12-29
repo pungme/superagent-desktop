@@ -105,14 +105,12 @@ describe('available memory, the way macOS counts it', () => {
     expect(!r.ok && r.why).toBe(`Mac under memory pressure (critical): ${(mb / 1024).toFixed(1)} GB available`)
   })
 
-  it('low available memory alone holds, with green pressure', () => {
-    const r = room(availableMbFromVmStat(squeezedMac), '1')
-    expect(r).toMatchObject({ ok: false, kind: 'memory', short: 'low memory' })
-    expect(!r.ok && r.why).toMatch(/^Mac low on memory: 0\.\d GB available, an agent needs about 250 MB$/)
+  it('low available memory alone holds nobody while pressure is green', () => {
+    expect(room(availableMbFromVmStat(squeezedMac), '1')).toEqual({ ok: true })
   })
 
-  it('warn pressure holds even with cache left', () => {
-    expect(room(availableMbFromVmStat(personsMac), '2')).toMatchObject({ ok: false, short: 'memory pressure' })
+  it('warn pressure holds nobody', () => {
+    expect(room(availableMbFromVmStat(personsMac), '2')).toEqual({ ok: true })
   })
 
   it('no file-backed line (older macOS): inactive + speculative stand in for the cache', () => {

@@ -14,11 +14,11 @@ import { buildAppendedPrompt } from '../prompts'
 import { paneOpenPage } from '../chat-browser-tabs'
 import { describeRepoSet } from '../repo-set'
 import { findAgy } from '../claude-cli'
-import { clearTurn } from '../guardrail'
+import { promptSubmitted } from '../guardrail'
 import { forgetHookCalls, hookSawStep, needsHook } from './approvals'
 import { agyPoolLimitedUntil, limitFromEvent } from '../accounts'
 import { agyQuotaPool, agyRunModel } from '../../shared/agy-fallback'
-import { killProcessTree, DETACH_FOR_TREE_KILL } from '../kill-tree'
+import { killProcessTree, killProcessTreeAndWait, DETACH_FOR_TREE_KILL } from '../kill-tree'
 import { modelBelongsTo, resolveProviderModel } from '../../shared/agent-provider'
 import {
   AntigravityTranslator,
@@ -234,6 +234,7 @@ export function startAntigravitySession(
   sweepSidecars(sidecarRoot())
 
   let proc: ChildProcessWithoutNullStreams | null = null
+  let lastProc: ChildProcessWithoutNullStreams | null = null
   /** Sub-agents being followed; each entry stops its follower. */
   const following = new Set<() => void>()
   /** kill() or hardInterrupt(): the session is over, whatever the process does next. */
@@ -387,6 +388,7 @@ export function startAntigravitySession(
       }
     ) as ChildProcessWithoutNullStreams
     proc = p
+    lastProc = p
     lowerAgentPriority(p.pid)
 
     /** Whether the chat has been told this process is up. */
@@ -651,8 +653,8 @@ export function startAntigravitySession(
       briefed = true
     }
     unanswered.push(body)
-    // A new turn clears whatever the last one read off the web.
-    if (gateKey()) clearTurn(gateKey())
+    // A new turn clears whatever the last one read off the web (not when "Until done" sends it on).
+    if (gateKey()) promptSubmitted(gateKey(), text)
     lifecycle('UserPromptSubmit')
     proc?.stdin.write(encodeUserTurn(body))
   }
@@ -709,6 +711,13 @@ export function startAntigravitySession(
       if (await waitGone(p, 1500)) return true
       killProcessTree(p, 'SIGKILL')
       return true
+    },
+    async killAndWait() {
+      ended = true
+      const p = proc ?? lastProc
+      if (!p) { finish(0); return true }
+      p.stdin.end()
+      return killProcessTreeAndWait(p)
     },
     kill() {
       ended = true

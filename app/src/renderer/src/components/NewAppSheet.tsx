@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { closeNewApp, sayInApp } from '../lib/user-apps'
+import { closeNewApp, sayInApp, useUserApps } from '../lib/user-apps'
 import { useStore } from '../state'
 import { ProviderLogo } from './ProviderLogo'
 import { FieldMic } from './FieldMic'
+import { AGENT_PROVIDERS, type AgentProvider } from '../../../shared/agent-provider'
 
 const IDEAS: [string, string][] = [
   ['Reading list', 'A reading list: books I want to read, am reading and finished, with a rating and a note for each.'],
@@ -13,11 +14,29 @@ const AGENT: Record<string, string> = { claude: 'Claude', codex: 'Codex', antigr
 
 /** "What should your app do?": one sentence, and an agent builds it while the person watches. */
 export function NewAppSheet(): React.JSX.Element {
-  const [text, setText] = useState('')
+  const [text, setText] = useState(() => useUserApps.getState().draft)
   const [files, setFiles] = useState<{ path: string; name: string }[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const provider = useStore((s) => s.provider)
+  const [provider, setProvider] = useState<AgentProvider>(() => useStore.getState().provider)
+  const [agents, setAgents] = useState<Awaited<ReturnType<typeof window.cove.envDetect>> | null>(null)
+  const [agentMenu, setAgentMenu] = useState(false)
+  const agentButton = useRef<HTMLButtonElement>(null)
+  const agentList = useRef<HTMLDivElement>(null)
+  const making = useRef(false)
+  useEffect(() => {
+    if (agentMenu) {
+      const menu = agentList.current
+      ;(menu?.querySelector<HTMLElement>('[aria-checked="true"]:not(:disabled)') ?? menu?.querySelector<HTMLElement>('button:not(:disabled)'))?.focus()
+    }
+  }, [agentMenu])
+  const closeAgentMenu = (): void => { setAgentMenu(false); agentButton.current?.focus() }
+  const [detectFailed, setDetectFailed] = useState(false)
+  useEffect(() => {
+    let live = true
+    void window.cove.envDetect().then((a) => { if (live) setAgents(a) }).catch(() => { if (live) setDetectFailed(true) })
+    return () => { live = false }
+  }, [])
   const enter = useStore((s) => s.enterOverlay)
   const exit = useStore((s) => s.exitOverlay)
   const box = useRef<HTMLTextAreaElement>(null)
@@ -34,12 +53,22 @@ export function NewAppSheet(): React.JSX.Element {
   }, [enter, exit])
 
   const make = async (): Promise<void> => {
-    if (busy || !text.trim()) return
+    if (making.current || !text.trim()) return
+    making.current = true
     setBusy(true)
     setError('')
+    const current = await window.cove.envDetect().catch(() => null)
+    if (current) setAgents(current)
+    if (!current?.[provider].installed || !current[provider].loggedIn) {
+      setError(!current ? 'Could not check the agent. Try again.' : !current[provider].installed ? `${AGENT[provider]} is not installed.` : `Sign in to ${AGENT[provider]} in Settings → Agents, then try again.`)
+      making.current = false
+      setBusy(false)
+      return
+    }
     const brief = text.trim() + (files.length ? `\n\nAttached files:\n${files.map((f) => f.path).join('\n')}` : '')
-    const made = await window.cove.userApps.make(brief).catch(() => null)
+    const made = await window.cove.userApps.make(brief, provider).catch(() => null)
     if (!made) {
+      making.current = false
       setBusy(false)
       setError('The app could not be started. Try again.')
       return
@@ -73,6 +102,7 @@ export function NewAppSheet(): React.JSX.Element {
         onKeyDown={(e) => {
           if (e.key === 'Escape') {
             e.stopPropagation()
+            if (agentMenu) { e.preventDefault(); closeAgentMenu(); return }
             closeNewApp()
           }
           if (e.key !== 'Tab') return
@@ -160,8 +190,39 @@ export function NewAppSheet(): React.JSX.Element {
           </p>
         )}
         <div className="uapp-sheet-foot">
-          <ProviderLogo provider={provider} size={15} />
-          <span>{AGENT[provider] ?? 'Your agent'} builds it while you watch</span>
+          <div className="uapp-agent easy-control">
+            <button ref={agentButton} className="easy-control-btn" aria-label="Agent for this app" aria-haspopup="menu" aria-expanded={agentMenu}
+              disabled={busy} onKeyDown={(e) => {
+                if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                  e.preventDefault()
+                  if (!agentMenu) setAgentMenu(true)
+                  else agentList.current?.querySelector<HTMLElement>('button:not(:disabled)')?.focus()
+                }
+              }} onClick={() => setAgentMenu((v) => !v)}>
+              <ProviderLogo provider={provider} size={15} />
+              <span>{AGENT[provider]}</span><span aria-hidden="true">⌄</span>
+            </button>
+            {agentMenu && <div ref={agentList} onKeyDown={(e) => {
+              if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
+              e.preventDefault()
+              const items = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')]
+              const at = items.indexOf(document.activeElement as HTMLButtonElement)
+              const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : (at + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
+              items[next]?.focus()
+            }} className="easy-control-menu easy-control-menu-wide easy-agent-menu" role="menu" aria-label="Agent for this app">
+              {AGENT_PROVIDERS.map((p) => {
+                const why = !agents ? (detectFailed ? 'Could not check — reopen this sheet to retry' : 'Checking…') : !agents[p].installed ? 'Not installed' : !agents[p].loggedIn ? 'Sign in in Settings → Agents' : ''
+                return <button key={p} role="menuitemradio" aria-checked={provider === p} disabled={!!why}
+                  className={`easy-control-item easy-agent-row${provider === p ? ' on' : ''}`}
+                  onClick={() => { setProvider(p); setError(''); closeAgentMenu() }}>
+                  <ProviderLogo provider={p} size={17} />
+                  <span className="easy-control-item-text"><span className="easy-control-item-label">{AGENT[p]}</span>
+                    <span className="easy-control-item-hint">{why || 'Builds and changes this app'}</span></span>
+                </button>
+              })}
+            </div>}
+          </div>
+          <span className="uapp-agent-caption">builds it while you watch</span>
           <button className="uapp-cancel" onClick={closeNewApp}>
             Cancel
           </button>

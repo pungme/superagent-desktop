@@ -5,6 +5,7 @@ import { bringAppForward } from './app-hotkey'
 import { dotOwns, switchDotProject } from './dot-link'
 import { allProjects } from './dot-projects'
 import { broadcastToWindows } from './util'
+import { markTitledByPerson } from '../shared/agent-title'
 import { findProject } from '../shared/find-project'
 import { rankChats, searchWords, type FindableChat } from '../shared/find-chat'
 import { requestApproval, requestApprovalOutcome } from './hooks'
@@ -12,6 +13,7 @@ import {
   addCalendarEvent,
   addCard,
   chatsMentioning,
+  activeSpaceId,
   createChat,
   DESKTOP_WORKSPACE_ID,
   ensureDesktopWorkspace,
@@ -32,6 +34,7 @@ import {
   updateCalendarEvent
 } from './store'
 import { isChatActive } from './companion/reaper'
+import { receivedChatScope } from './user-app-guard'
 import type { LookResult } from './project-look'
 import { registerMoreAppTools } from './app-tools-more'
 
@@ -86,7 +89,8 @@ async function findable(words: string[]): Promise<(FindableChat & { running: boo
           : (projects.get(c.workspaceId) ?? ''),
       updatedAt: c.updatedAt,
       saidWords: [...(said.get(c.id)?.words ?? [])],
-      snippet: said.get(c.id)?.snippet,
+      // What was said about a stranger's app stays in that chat (user-app-guard.ts).
+      snippet: receivedChatScope(c.id) ? undefined : said.get(c.id)?.snippet,
       running: isChatActive(c.id)
     }))
     .filter((c) => c.projectName)
@@ -225,6 +229,8 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
           true
         )
       if (revealSpaceOf(match.id)) spacesChanged()
+      // Before the wait for the person's yes: they may switch workspace meanwhile.
+      const space = activeSpaceId()
       const text = message?.trim()
       if (text) {
         const o = await mayMessage(`a new chat in ${match.name}`, text, extra.signal)
@@ -234,7 +240,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       const wsId =
         match.id === DESKTOP_WORKSPACE_ID ? ensureDesktopWorkspace().workspaceId : match.id
       if (!getWorkspace(wsId)) return said('That project is gone.', true)
-      const chatId = createChat(wsId)
+      const chatId = createChat(wsId, undefined, false, space)
       if (wsId !== DESKTOP_WORKSPACE_ID) markPendingBranch(chatId)
       broadcastToWindows('projects:changed', {})
       showChat(wsId, chatId)
@@ -327,7 +333,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       if (!getChat(chatId)) return said(`There is no conversation with the id "${chatId}".`, true)
       setChatTitle(chatId, title.trim())
       // Asked by the person (app_* tools act on their word): theirs, never renamed for them.
-      kvSet(`agentTitle.by:${chatId}`, 'person')
+      markTitledByPerson(kvSet, chatId)
       broadcastToWindows('projects:changed', {})
       return said(`Renamed to "${title.trim()}".`)
     }
@@ -758,6 +764,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
     archived: 'Archived',
     board: 'the todo board',
     contacts: 'the contacts',
+    builds: 'the builds',
     files: 'the files',
     browser: 'the browser',
     simulator: 'the simulator'
@@ -766,7 +773,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
     'app_open_view',
     {
       description:
-        'Show one of Superagent\'s screens. For the whole app: "settings" (with `section` for one page: general, agents, statistics, conductor, skills, keyboard, advanced, about), "computer" (the desktop), "chats" (conversations that belong to no project), "today", "routines" (every routine of every project), "archived" (archived chats and projects). For a project: its "board" (todo list), "contacts" (who it is reaching out to), "files", "browser" or "simulator"; give `project` to go to that project first ("show me the wepush board"), or leave it out for the project on screen.',
+        'Show one of Superagent\'s screens. For the whole app: "settings" (with `section` for one page: general, agents, statistics, conductor, skills, keyboard, advanced, about), "computer" (the desktop), "chats" (conversations that belong to no project), "today", "routines" (every routine of every project), "archived" (archived chats and projects). For a project: its "board" (todo list), "contacts" (who it is reaching out to), "builds" (what is out and what waits; only in a project that ships), "files", "browser" or "simulator"; give `project` to go to that project first ("show me the wepush board"), or leave it out for the project on screen.',
       inputSchema: {
         view: z.enum([
           'settings',
@@ -777,6 +784,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
           'archived',
           'board',
           'contacts',
+          'builds',
           'files',
           'browser',
           'simulator'
@@ -802,6 +810,16 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
               : `No project is called "${project}".`,
             true
           )
+        if (view === 'builds') {
+          const [{ buildsNow }, { buildsShown }] = await Promise.all([
+            import('./builds'),
+            import('../shared/builds')
+          ])
+          if (!buildsShown(await buildsNow(match.id)))
+            return said(
+              `${match.name} has no builds or releases Superagent knows of, so it has no Builds page. Nothing was opened.`
+            )
+        }
         if (revealSpaceOf(match.id)) spacesChanged()
         askToOpen(match.id, '')
         where = ` of ${match.name}`
@@ -810,6 +828,10 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       }
       if (process.env.COVE_E2E_QUIET !== '1') bringAppForward()
       broadcastToWindows('app:open-view', { view, ...(view === 'settings' && section ? { section } : {}) })
+      if (view === 'builds' && !project)
+        return said(
+          'Asked for the builds of the project on screen; only a project that ships has them, elsewhere its todo list shows. Give `project` to be sure.'
+        )
       return said(
         `Superagent is now showing ${VIEW_NAMES[view]}${view === 'settings' && section ? ` (${section})` : ''}${where}.`
       )

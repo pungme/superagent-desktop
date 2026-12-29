@@ -1,12 +1,14 @@
 /**
  * Reads, from git, what each of a project's repositories has on main that no release holds yet
  * (shared/release-overview.ts says it). Desktop-style repos release by version tag; the iOS repo by
- * its "build N for TestFlight" commit. A repo with neither is not reported. Read-only, in the
+ * its TestFlight builds (testflight-builds.ts). A repo with neither is not reported. Read-only, in the
  * background, cached: it runs in front of every message to Main and must never hold one up.
  */
 import { execGit } from './git-read'
 import { isBookkeeping, sinceWord, type RepoUnreleased } from '../shared/release-overview'
+import { buildWordExact } from '../shared/testflight-build'
 import { projectRepos } from './ship-facts'
+import { notShipped, readTestflightBuilds } from './testflight-builds'
 
 const READ_ENV = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' }
 
@@ -48,14 +50,21 @@ export async function readRepoUnreleased(repo: string, name: string): Promise<Re
   const base = await baseOf(repo)
   if (!base) return null
   const fmt = ['log', '--no-merges', '--format=%H%x09%ct%x09%s']
-  // iOS: the newest TestFlight build commit.
-  const tf = await git(repo, ['log', base, '-1', '--format=%H%x09%s', '-E', '--grep=build [0-9]+ for (TestFlight|App Store)'])
-  const m = tf ? /^(\w+)\t.*\bbuild (\d+) for (?:TestFlight|App Store)/i.exec(tf.trim()) : null
-  if (m) {
-    const out = await git(repo, [...fmt, `${m[1]}..${base}`])
+  // iOS: what no TestFlight build holds.
+  const builds = await readTestflightBuilds(repo, base)
+  if (builds.shipped.length) {
+    const out = await git(repo, [...fmt, base, ...notShipped(builds)])
     if (out === null) return null
     const { subjects, newestAt } = parseLog(out)
-    return { repo: name, since: `TestFlight ${m[2]}`, kind: 'testflight', count: subjects.length, subjects, newestAt }
+    return {
+      repo: name,
+      since: `TestFlight ${buildWordExact(builds.shipped[0])}`,
+      kind: 'testflight',
+      count: subjects.length,
+      subjects,
+      newestAt,
+      ...(builds.after ? { build: { sha: builds.after.sha.slice(0, 7), state: builds.after.state } } : {})
+    }
   }
   // Desktop and others: the newest version tag that is on main.
   const tags =

@@ -99,7 +99,7 @@ test.beforeAll(async () => {
   })
   await window.click('.sidebar-item:has-text("e2e-project")')
   await window.waitForSelector('textarea.easy-input:visible', { timeout: 20_000 })
-  await window.click('.workspace-toolbar:visible .toolbar-btn:has-text("Browser")')
+  await window.click('.toolbar-btn[data-tab="browser"]:visible')
   await expect(window.locator('.browser-address:visible')).toBeVisible({ timeout: 10_000 })
   // What macOS does with the keyboard, for every page there is and will be.
   await app.evaluate(({ app: electronApp, webContents, BrowserWindow }) => {

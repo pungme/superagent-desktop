@@ -23,8 +23,8 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  /* Under the title, like row 2; a hair of room for the chips' borders. */
-  margin-left: 28px;
+  /* On the tile's left edge, like every line of the card; a hair of room for the chips' borders. */
+  margin-left: 0;
   padding: 1px 0;
 }
 .cr-compact .rm-row {

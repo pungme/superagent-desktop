@@ -27,6 +27,7 @@ const ArchivedView = lazy(() =>
 const RoutinesOverview = lazy(() =>
   import('./components/RoutinesOverview').then((m) => ({ default: m.RoutinesOverview }))
 )
+const AppsPage = lazy(() => import('./components/AppsPage').then((m) => ({ default: m.AppsPage })))
 const Onboarding = lazy(() =>
   import('./components/Onboarding').then((m) => ({ default: m.Onboarding }))
 )
@@ -66,13 +67,16 @@ import { ComputerPanel } from './components/ComputerPanel'
 import { StartScreen } from './components/StartScreen'
 import { CommandPalette } from './components/CommandPalette'
 import { NewAppSheet } from './components/NewAppSheet'
+import { ReceivedAppSheet, SendAppSheet } from './components/AppShareSheets'
 import { startUserApps, useUserApps } from './lib/user-apps'
 import './components/user-apps.css'
 import { PromptLibraryHost } from './components/PromptLibrary'
 import { ArchiveToast } from './components/ArchiveToast'
 import { PdfModal } from './components/PdfModal'
 import { setNewLoginSite } from './lib/new-login-site'
-import { useStore, useOverlayLock, keepChatChanges, keepErrorText, SHOT_TTL_MS, ACCENTS, type Accent } from './state'
+import { keepErrorText } from '../../shared/keep-words'
+import { sendFirst } from './lib/send-first'
+import { useStore, spaceOnScreen, useOverlayLock, keepChatChanges, SHOT_TTL_MS, ACCENTS, type Accent } from './state'
 
 const SIDEBAR_MIN = 200
 const SIDEBAR_MAX = 460
@@ -550,6 +554,7 @@ function App(): React.JSX.Element {
   const [paletteOpen, setPaletteOpen] = useState(false)
   // Apps people made (Apps in the sidebar).
   const askingApp = useUserApps((s) => s.asking)
+  const sendingApp = useUserApps((s) => s.send)
   useEffect(() => startUserApps(), [])
   // Keyboard Shortcuts (⌘/, ?, Help menu): the cheat sheet.
   const [sheetOpen, setSheetOpen] = useState(false)
@@ -672,21 +677,16 @@ function App(): React.JSX.Element {
     // A conversation that belongs to no project: straight into Chats with a
     // fresh one open, rather than open Chats, then find its + New chat.
     const newChatInChats = async (incognito = false, prompt?: string): Promise<void> => {
+      // The workspace it was asked for in, read before anything is waited for: a switch in that
+      // moment must not take the chat along ("it create a new chat in another workspace").
+      const space = spaceOnScreen()
       const home = await window.cove.desktopChatHome?.()
       if (!home) return
-      show('chats')
-      await useStore.getState().newChat(home.workspaceId, { incognito })
-      // A starter from the start screen: sent once the new chat's composer is up.
-      if (prompt)
-        setTimeout(
-          () =>
-            window.dispatchEvent(
-              new CustomEvent('cove:work-on', {
-                detail: { workspaceId: home.workspaceId, text: prompt }
-              })
-            ),
-          600
-        )
+      // Switched away already: the chat is made where it was asked for, this page stays as it is.
+      if (spaceOnScreen() === space) show('chats')
+      const chatId = await useStore.getState().newChat(home.workspaceId, { incognito, space })
+      // A starter from the start screen: it goes to this chat, also when the person has moved on.
+      if (prompt) sendFirst(chatId, prompt)
     }
     const onNewChat = (e: Event): void => {
       const d = (e as CustomEvent<{ incognito?: boolean; prompt?: string } | undefined>).detail
@@ -919,12 +919,6 @@ function App(): React.JSX.Element {
   useEffect(() => {
     startHookListener()
     startGuardrailListener()
-    // Main owns the banner gate but the persisted preference lives here — push it
-    // at startup so a pref set last run holds before any agent finishes.
-    window.cove.setNotifyPrefs({
-      done: localStorage.getItem('cove.notifyDone') !== '0',
-      needsYou: localStorage.getItem('cove.notifyNeedsYou') !== '0'
-    })
     startBrowsingListener()
     startRoutinesListener()
     // Dev-server chips: keep the ones still listening, drop the rest. On a
@@ -1109,7 +1103,7 @@ function App(): React.JSX.Element {
       {autoFold && sidebarPeek && <SidebarPeekCloser onClose={() => setSidebarPeek(false)} />}
       {/* Kept mounted while collapsed so the width can animate (and so the tree
           doesn't rebuild its expansion state on every toggle). */}
-      <Sidebar />
+      <Sidebar pagesCovered={settingsOpen} />
       <SidebarResizer onCollapse={collapseSidebar} />
       {/* The Computer's own menubar is its top chrome and takes the drag
           region with it, so the 8px title strip would read as a gap above it. */}
@@ -1247,6 +1241,14 @@ function App(): React.JSX.Element {
             </Suspense>
           </div>
         )}
+        {/* Apps: ours to add, and your own. */}
+        {overlay === 'apps' && !settingsOpen && (
+          <div className="today-host">
+            <Suspense fallback={null}>
+              <AppsPage />
+            </Suspense>
+          </div>
+        )}
         {/* Routines: every project's scheduled runs on one page. */}
         {overlay === 'routines' && !settingsOpen && (
           <div className="today-host">
@@ -1289,6 +1291,8 @@ function App(): React.JSX.Element {
       {intro}
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
       {askingApp && <NewAppSheet />}
+      {sendingApp && <SendAppSheet key={sendingApp} id={sendingApp} />}
+      <ReceivedAppSheet />
       <PromptLibraryHost
         onOpen={() => setPaletteOpen(false)}
         onInsert={() => setSettingsOpen(false)}

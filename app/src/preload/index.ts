@@ -1,4 +1,6 @@
+import type { BuildsPage } from '../shared/builds'
 import type { UserApp } from '../shared/user-apps'
+import type { Opened, Saved, ShareCheck } from '../main/user-app-share'
 import type { CutWhy, EndStep } from '../shared/queued-interrupt'
 import type { LoginMeta, LoginInput } from '../shared/logins'
 import type { KeyAnswer, KeyAnswerResult, KeyAskView, KeyMeta } from '../shared/keys'
@@ -7,6 +9,7 @@ const transcriptFlushers = new Set<() => Promise<void>>()
 import type { TermTab } from '../shared/terminal'
 import type { ConductorSession } from '../shared/conductor'
 import type { AutoPick } from '../shared/auto-model'
+import type { UntilDoneState } from '../shared/keep-until-done'
 import type { AuthNotice, AuthWaitView } from '../shared/auth-expired'
 import type { AskVia, AskView } from '../shared/ask-link'
 import type { ChoiceSpec } from '../shared/ask-block'
@@ -19,7 +22,7 @@ import type {
   ConductorFoldersView,
   FolderChoice
 } from '../shared/conductor-cleanup'
-import type { BulkAsk, BulkFilter } from '../shared/conductor-bulk-delete'
+import type { BulkAsk, BulkFilter, BulkSettled } from '../shared/conductor-bulk-delete'
 import type { BulkEvent } from '../main/conductor-bulk-flow'
 import type { TriageEvent } from '../shared/conductor-triage'
 import type { Contact, FieldDef } from '../shared/contacts'
@@ -143,6 +146,8 @@ export interface Workspace {
   browserUrl: string | null
   lastSessionId: string | null
   kind: 'app' | 'browser'
+  /** The workspace (Space) it is filed in. */
+  spaceId?: string | null
 }
 
 /** A person's workspace (work, hobby…); `active` is the one on screen. */
@@ -472,7 +477,17 @@ export interface CoveApi {
   /** The person's own apps (main/user-apps.ts). */
   userApps: {
     list: () => Promise<UserApp[]>
-    make: (brief: string) => Promise<{ id: string; chatId: string; error?: string } | null>
+    addOurs: (catalogId: string) => Promise<{ id: string } | null>
+    shareCheck: (id: string) => Promise<ShareCheck | { why: string }>
+    shareSave: (id: string, o: { name: string; line: string; seen?: string[] }) => Promise<Saved>
+    shareCopy: (id: string) => Promise<{ id: string; error?: string } | { why: string } | null>
+    fileChoose: () => Promise<Opened>
+    fileRead: (path: string) => Promise<Opened>
+    fileWaiting: () => Promise<Opened>
+    fileAdd: (token: string) => Promise<{ id: string } | { why: string } | null>
+    fileCancel: (token: string) => void
+    onFile: (cb: () => void) => () => void
+    make: (brief: string, provider?: AgentProvider) => Promise<{ id: string; chatId: string; error?: string } | null>
     open: (id: string) => Promise<{ chatId: string } | null>
     rename: (id: string, name: string) => Promise<UserApp | null>
     undo: (id: string) => Promise<{ ok: true } | { ok: false; why: string }>
@@ -566,12 +581,16 @@ export interface CoveApi {
   onDeskMenuAction: (cb: (p: { action: string; paths: string[] }) => void) => () => void
   /** Which agent events raise a native banner. */
   setNotifyPrefs: (prefs: { done?: boolean; needsYou?: boolean }) => void
+  notifyPrefs: () => Promise<{ done: boolean; needsYou: boolean }>
+  /** Notifications, power or the busy-Mac limits were changed from the phone: read them again. */
+  onMacSettingsChanged: (cb: () => void) => () => void
   /** Copy dropped files/folders into a project directory; returns created paths. */
   filesImport: (destDir: string, sources: string[]) => Promise<string[]>
   /** Tail of the latest assistant reply, for the done-notification body. */
   /** Append to the activity log (dashboard). */
   eventsRecord: (kind: string, workspaceId?: string, n?: number) => void
   /** Durable localStorage mirror (SQLite) — see kv handlers in store.ts. */
+  stripAppsStartup: (local: string | null) => Promise<string>
   kvAll: () => Promise<Record<string, string>>
   kvSet: (key: string, value: string) => void
   kvDel: (key: string) => void
@@ -722,7 +741,14 @@ export interface CoveApi {
     | { ok: true; committed: boolean; repos?: string[] }
     | {
         ok: false
-        reason: 'not-worktree' | 'base-dirty' | 'nothing' | 'conflict' | 'error'
+        reason:
+          | 'not-worktree'
+          | 'base-dirty'
+          | 'nothing'
+          | 'conflict'
+          | 'error'
+          | 'nested'
+          | 'late'
         detail?: string
         /** The repo that refused, in a folder of them. */
         repo?: string
@@ -742,6 +768,8 @@ export interface CoveApi {
   onOpenFile: (
     cb: (p: { workspaceId: string; path: string; chatId?: string | null }) => void
   ) => () => void
+  /** The saved splits were changed from the phone (companion/lists-rpc.ts): the whole list, as stored. */
+  onSplitsChanged: (cb: (raw: string) => void) => () => void
   /** The project list changed in main (e.g. the agent cloned a repo) — refresh. */
   onProjectsChanged: (cb: (p: { activate?: string }) => void) => () => void
   /** A project's name and icon (shared/project-look.ts): what it is now, its folder's name, whether Undo has something. */
@@ -846,7 +874,7 @@ export interface CoveApi {
   }>
   simTakeFree: (chatId: string, udid: string) => Promise<boolean>
   /** Conductor cards: which conversation holds which RUNNING device. */
-  simHolders: () => Promise<Record<string, { udid: string; name: string }>>
+  simHolders: () => Promise<Record<string, { udid: string; name: string; model?: string }>>
   /** A small picture of a device, at most one grab per 2 s for everyone asking. */
   simThumb: (udid: string) => Promise<{ url: string; width: number; height: number } | null>
   onOpenSimulator: (
@@ -925,7 +953,9 @@ export interface CoveApi {
   /** An agent (or anything else) added, changed or removed calendar events. */
   onCalendarChanged: (cb: () => void) => () => void
   /** iOS Simulator: devices, lifecycle, a frame stream, and input. */
-  simList: () => Promise<{ udid: string; name: string; state: string; runtime: string }[]>
+  simList: () => Promise<
+    { udid: string; name: string; state: string; runtime: string; deviceTypeIdentifier?: string }[]
+  >
   simBoot: (udid: string) => Promise<boolean>
   simShutdown: (udid: string) => Promise<boolean>
   simStreamStart: (udid: string, fps?: number) => void
@@ -945,7 +975,8 @@ export interface CoveApi {
   simViewBounds: (
     udid: string,
     rect: { x: number; y: number; width: number; height: number },
-    radius: number,
+    /** shared/device-frame.ts `ScreenCut`, in CSS pixels. */
+    cut: number[],
     rotation: number
   ) => void
   simViewVisible: (udid: string, on: boolean) => void
@@ -1037,7 +1068,12 @@ export interface CoveApi {
   spacesList: () => Promise<SpacesState>
   /** The icon each workspace wears, by id (shared/space-icon.ts). */
   spacesIcons: () => Promise<Record<string, SpaceIcon>>
-  spacesCreate: (name: string, andSwitch?: boolean) => Promise<SpacesState & { id: string }>
+  /** `id`: a UUID of the caller's for it, so it can be named before the answer (store `createSpace`). */
+  spacesCreate: (
+    name: string,
+    andSwitch?: boolean,
+    id?: string
+  ) => Promise<SpacesState & { id: string }>
   spacesRename: (id: string, name: string) => Promise<SpacesState>
   spacesDelete: (id: string) => Promise<SpacesState>
   spacesSwitch: (id: string) => Promise<SpacesState>
@@ -1098,6 +1134,9 @@ export interface CoveApi {
   simCrashDialogsHidden: () => Promise<boolean>
   simCrashGuard: () => Promise<boolean>
   simSetCrashGuard: (on: boolean) => Promise<boolean>
+  /** Simulators Superagent starts leave the wallpaper gallery off (main/sim-light.ts). */
+  simLight: () => Promise<boolean>
+  simSetLight: (on: boolean) => Promise<boolean>
   simSetCrashDialogsHidden: (hide: boolean) => Promise<boolean>
   /** Save the one-line "what it is at" for a chat; '' clears it. */
   chatSetNow: (chatId: string, text: string) => Promise<boolean>
@@ -1148,7 +1187,15 @@ export interface CoveApi {
   chatMove: (chatId: string, toIndex: number) => Promise<boolean>
   /** Messages mentioning `query` across every conversation, newest first. */
   chatSearch: (query: string, limit?: number) => Promise<ChatSearchHit[]>
-  chatCreate: (workspaceId: string, cwd?: string, incognito?: boolean) => Promise<string>
+  /** `spaceId`: the workspace (Space) a loose chat was started in; without it, the one on screen. */
+  chatCreate: (
+    workspaceId: string,
+    cwd?: string,
+    incognito?: boolean,
+    spaceId?: string
+  ) => Promise<string>
+  /** The person's first message to a chat that is not on screen; refused once it has any. */
+  chatSendFirst: (chatId: string, text: string) => Promise<{ ok: boolean; error?: string }>
   /** Move a conversation to another workspace — Chats, to take it out of its project. */
   chatMoveToWorkspace: (chatId: string, toWorkspaceId: string) => Promise<boolean>
   /** Put a chat in another workspace (Space): same as the chat menu's Move to Workspace. */
@@ -1906,6 +1953,9 @@ export interface CoveApi {
   contactsFields: (workspaceId: string) => Promise<FieldDef[]>
   contactsRemoveField: (workspaceId: string, key: string) => Promise<boolean>
   onContactsChanged: (cb: (p: { workspaceId: string }) => void) => () => void
+  /** What the project's Builds page shows (shared/builds.ts); null before the first look ended. */
+  buildsGet: (workspaceId: string) => Promise<BuildsPage | null>
+  onBuildsChanged: (cb: (p: { workspaceId: string }) => void) => () => void
   conductorGet: (workspaceId: string) => Promise<ConductorState | null>
   /** The person's Conductor rules (shared/conductor-rules.ts): global + a project's, or all with none. */
   conductorRules: (
@@ -2050,7 +2100,11 @@ export interface CoveApi {
   ) => Promise<{ ok: boolean; error?: string }>
   /** Conductor keeps the session going (true) or leaves it alone (false). */
   conductorSetKeepGoing: (workspaceId: string, chatId: string, on: boolean) => Promise<boolean>
-  /** "Keep going until done": the per-agent switch (keep-until-done.ts). */
+  /** "Until done" of any chat (shared/keep-until-done.ts). `carriedOver`: an opt-in of the old switch. */
+  untilDoneGet: (chatId: string) => Promise<UntilDoneState>
+  untilDoneSet: (chatId: string, on: boolean, carriedOver?: boolean) => Promise<UntilDoneState>
+  onUntilDoneChanged: (cb: (p: { chatId: string; state: UntilDoneState }) => void) => () => void
+  /** "Until done" of an agent, from its card. */
   conductorSetKeepUntilDone: (workspaceId: string, chatId: string, on: boolean) => Promise<boolean>
   /** The person marks an agent done, or not done (Idle), from its card. */
   conductorMark: (
@@ -2105,7 +2159,7 @@ export interface CoveApi {
     choice?: import('../main/conductor-bulk-flow').OneChoice
   ) => Promise<import('../main/conductor-bulk-flow').OneResult>
   onConductorBulkAsk: (cb: (p: BulkAsk) => void) => () => void
-  onConductorBulkEvent: (cb: (e: BulkEvent) => void) => () => void
+  onConductorBulkEvent: (cb: (e: BulkEvent | BulkSettled) => void) => () => void
   /** Saves the Conductors' order (project ids, first to last): sidebar, ⌥⌘↑/↓, ⌘1–9, the phone. */
   conductorReorder: (ids: string[]) => Promise<boolean>
   onConductorChanged: (cb: (p: { workspaceId: string }) => void) => () => void
@@ -2368,7 +2422,17 @@ const cove: CoveApi = {
   onBrowserResync: (cb) => subscribe('browser:resync', () => cb()),
   userApps: {
     list: () => ipcRenderer.invoke('user-apps:list'),
-    make: (brief) => ipcRenderer.invoke('user-apps:make', brief),
+    addOurs: (id) => ipcRenderer.invoke('user-apps:add-ours', id),
+    shareCheck: (id) => ipcRenderer.invoke('user-apps:share-check', id),
+    shareSave: (id, o) => ipcRenderer.invoke('user-apps:share-save', id, o),
+    shareCopy: (id) => ipcRenderer.invoke('user-apps:share-copy', id),
+    fileChoose: () => ipcRenderer.invoke('user-apps:file-choose'),
+    fileRead: (path) => ipcRenderer.invoke('user-apps:file-read', path),
+    fileWaiting: () => ipcRenderer.invoke('user-apps:file-waiting'),
+    fileAdd: (token) => ipcRenderer.invoke('user-apps:file-add', token),
+    fileCancel: (token) => ipcRenderer.send('user-apps:file-cancel', token),
+    onFile: (cb) => subscribe('user-apps:file', () => cb()),
+    make: (brief, provider) => ipcRenderer.invoke('user-apps:make', brief, provider),
     open: (id) => ipcRenderer.invoke('user-apps:open', id),
     rename: (id, name) => ipcRenderer.invoke('user-apps:rename', id, name),
     undo: (id) => ipcRenderer.invoke('user-apps:undo', id),
@@ -2424,8 +2488,11 @@ const cove: CoveApi = {
   onDeskMenuAction: (cb) =>
     subscribe('desk:menu-action', (p) => cb(p as { action: string; paths: string[] })),
   setNotifyPrefs: (prefs) => ipcRenderer.send('notify:prefs', prefs),
+  notifyPrefs: () => ipcRenderer.invoke('notify:get'),
+  onMacSettingsChanged: (cb) => subscribe('mac-settings:changed', () => cb()),
   filesImport: (destDir, sources) => ipcRenderer.invoke('files:import', destDir, sources),
   eventsRecord: (kind, workspaceId, n) => ipcRenderer.send('events:record', kind, workspaceId, n),
+  stripAppsStartup: (local) => ipcRenderer.invoke('strip-apps:startup', local),
   kvAll: () => ipcRenderer.invoke('kv:all'),
   kvSet: (key, value) => ipcRenderer.send('kv:set', key, value),
   kvDel: (key) => ipcRenderer.send('kv:del', key),
@@ -2492,8 +2559,8 @@ const cove: CoveApi = {
   simNoteClosed: (chatId) => ipcRenderer.invoke('sim:note-closed', chatId),
   simStreamStop: (udid) => ipcRenderer.send('sim:stream-stop', udid),
   simViewAttach: (udid) => ipcRenderer.invoke('sim:view-attach', udid),
-  simViewBounds: (udid, rect, radius, rotation) =>
-    ipcRenderer.send('sim:view-bounds', udid, rect, radius, rotation),
+  simViewBounds: (udid, rect, cut, rotation) =>
+    ipcRenderer.send('sim:view-bounds', udid, rect, cut, rotation),
   simViewVisible: (udid, on) => ipcRenderer.send('sim:view-visible', udid, on),
   simViewDetach: (udid) => ipcRenderer.send('sim:view-detach', udid),
   simHidReady: (udid) => ipcRenderer.invoke('sim:hid-ready', udid),
@@ -2548,6 +2615,7 @@ const cove: CoveApi = {
     subscribe('app:open-file', (p) =>
       cb(p as { workspaceId: string; path: string; chatId?: string | null })
     ),
+  onSplitsChanged: (cb) => subscribe('splits:changed', (p) => cb((p as { raw: string }).raw)),
   onProjectsChanged: (cb) => subscribe('projects:changed', (p) => cb(p as { activate?: string })),
   projectLookGet: (id) => ipcRenderer.invoke('project:look-get', id),
   projectLookSet: (id, change) => ipcRenderer.invoke('project:look-set', id, change),
@@ -2593,7 +2661,8 @@ const cove: CoveApi = {
   storeParked: () => ipcRenderer.invoke('store:parked'),
   spacesList: () => ipcRenderer.invoke('spaces:list'),
   spacesIcons: () => ipcRenderer.invoke('spaces:icons'),
-  spacesCreate: (name, andSwitch) => ipcRenderer.invoke('spaces:create', name, andSwitch),
+  spacesCreate: (name, andSwitch, id) =>
+    ipcRenderer.invoke('spaces:create', name, andSwitch, id),
   spacesRename: (id, name) => ipcRenderer.invoke('spaces:rename', id, name),
   spacesDelete: (id) => ipcRenderer.invoke('spaces:delete', id),
   spacesSwitch: (id) => ipcRenderer.invoke('spaces:switch', id),
@@ -2629,6 +2698,8 @@ const cove: CoveApi = {
   simCrashDialogsHidden: () => ipcRenderer.invoke('sim:crash-dialogs'),
   simCrashGuard: () => ipcRenderer.invoke('sim:crash-guard'),
   simSetCrashGuard: (on) => ipcRenderer.invoke('sim:crash-guard-set', on),
+  simLight: () => ipcRenderer.invoke('sim:light'),
+  simSetLight: (on) => ipcRenderer.invoke('sim:light-set', on),
   simSetCrashDialogsHidden: (hide) => ipcRenderer.invoke('sim:crash-dialogs-set', hide),
   chatSetNow: (chatId, text) => ipcRenderer.invoke('chat:setNow', chatId, text),
   chatReorderPinned: (chatIds) => ipcRenderer.invoke('chat:reorder-pinned', chatIds),
@@ -2651,8 +2722,9 @@ const cove: CoveApi = {
   favoritesSweep: () => ipcRenderer.invoke('favorites:sweep'),
   chatMove: (chatId, toIndex) => ipcRenderer.invoke('chat:move', chatId, toIndex),
   chatSearch: (query, limit) => ipcRenderer.invoke('chat:search', query, limit),
-  chatCreate: (workspaceId, cwd, incognito) =>
-    ipcRenderer.invoke('chat:create', workspaceId, cwd, incognito),
+  chatCreate: (workspaceId, cwd, incognito, spaceId) =>
+    ipcRenderer.invoke('chat:create', workspaceId, cwd, incognito, spaceId),
+  chatSendFirst: (chatId, text) => ipcRenderer.invoke('chat:send-first', chatId, text),
   chatMoveToSpace: (chatId, spaceId) => ipcRenderer.invoke('chat:move-to-space', chatId, spaceId),
   chatMoveToWorkspace: (chatId, toWorkspaceId) =>
     ipcRenderer.invoke('chat:move-to-workspace', chatId, toWorkspaceId),
@@ -3080,6 +3152,8 @@ const cove: CoveApi = {
   contactsFields: (ws) => ipcRenderer.invoke('contacts:fields', ws),
   contactsRemoveField: (ws, key) => ipcRenderer.invoke('contacts:remove-field', ws, key),
   onContactsChanged: (cb) => subscribe('contacts:changed', (p) => cb(p as { workspaceId: string })),
+  buildsGet: (ws) => ipcRenderer.invoke('builds:get', ws),
+  onBuildsChanged: (cb) => subscribe('builds:changed', (p) => cb(p as { workspaceId: string })),
   conductorGet: (ws) => ipcRenderer.invoke('conductor:get', ws),
   conductorRules: (ws) => ipcRenderer.invoke('conductor:rules', ws),
   conductorRuleAction: (a) => ipcRenderer.invoke('conductor:rule-action', a),
@@ -3129,6 +3203,11 @@ const cove: CoveApi = {
   conductorAskReport: (ws, chatId) => ipcRenderer.invoke('conductor:ask-report', ws, chatId),
   conductorSetKeepGoing: (ws, chatId, on) =>
     ipcRenderer.invoke('conductor:set-keepgoing', ws, chatId, on),
+  untilDoneGet: (chatId) => ipcRenderer.invoke('until-done:get', chatId),
+  untilDoneSet: (chatId, on, carriedOver) =>
+    ipcRenderer.invoke('until-done:set', chatId, on, carriedOver),
+  onUntilDoneChanged: (cb) =>
+    subscribe('until-done:changed', (p) => cb(p as { chatId: string; state: UntilDoneState })),
   conductorSetKeepUntilDone: (ws, chatId, on) =>
     ipcRenderer.invoke('conductor:set-keep-until-done', ws, chatId, on),
   conductorReopen: (ws, chatId) => ipcRenderer.invoke('conductor:reopen', ws, chatId),
@@ -3157,7 +3236,8 @@ const cove: CoveApi = {
   conductorDeleteOne: (ws, chatId, choice) =>
     ipcRenderer.invoke('conductor:delete-one', ws, chatId, choice),
   onConductorBulkAsk: (cb) => subscribe('conductor:bulk-ask', (p) => cb(p as BulkAsk)),
-  onConductorBulkEvent: (cb) => subscribe('conductor:bulk-event', (p) => cb(p as BulkEvent)),
+  onConductorBulkEvent: (cb) =>
+    subscribe('conductor:bulk-event', (p) => cb(p as BulkEvent | BulkSettled)),
   onConductorChanged: (cb) =>
     subscribe('conductor:changed', (p) => cb(p as { workspaceId: string })),
   onConductorCue: (cb) =>

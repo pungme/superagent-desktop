@@ -21,8 +21,9 @@ import { createHash } from 'crypto'
 import { EventEmitter } from 'events'
 import { SimOwners, type OwnerStore } from './sim-owners'
 import { starting } from './sim-gate'
+import { jpegSize } from './jpeg-size'
 import { simulatorsToShutDown } from '../shared/sim-cleanup'
-import { forgetWarm, warmSimulator } from './sim-warm'
+import { forgetWarm, warmSimulators } from './sim-warm'
 
 const run = promisify(execFile)
 
@@ -1395,12 +1396,11 @@ export function shutDownSimulatorsOnQuit(): void {
   // real app's list of who owns which simulator, and on its quit shut down the simulators live
   // agents were using (2026-12-01: every quit of a real-data spec took the running agents' devices).
   if (process.env.COVE_USER_DATA && process.env.COVE_E2E_SIM_IDLE !== '1') return
-  // The one left on for the next agent (sim-warm.ts) has no owner any more, and no next agent now.
-  const warm = warmSimulator()?.udid
+  // Those left on for the next agent (sim-warm.ts) have no owner any more, and no next agent now.
   const udids = simulatorsToShutDown(
     simOwners.entries().map(([udid]) => udid),
     simByChat.values(),
-    warm ? [warm] : []
+    warmSimulators().map((w) => w.udid)
   )
   if (!udids.length || process.platform !== 'darwin') return
   try {
@@ -1439,8 +1439,9 @@ function nudge(udid: string): void {
  * A card's picture without touching the main thread: simctl writes the screenshot, `sips` (a child
  * process) shrinks it, main only reads ~8 KB. The full-size decode+resize grabFrame does costs ~100 ms of
  * main-thread CPU per grab, which is fine for a pane at 2 fps and wrong for cards on a 17-agent list.
+ * Width and height are the picture's own; 0 when unreadable, and the card goes by the device's name.
  */
-async function grabThumb(
+export async function grabThumb(
   udid: string
 ): Promise<{ url: string; width: number; height: number } | null> {
   const big = join(tmpdir(), `sa-simt-${udid.slice(0, 8)}.jpg`)
@@ -1451,16 +1452,14 @@ async function grabThumb(
       ['simctl', 'io', udid, 'screenshot', '--type=jpeg', ...(await litDisplayArgs(udid)), big],
       { timeout: 15_000 }
     )
-    const { stdout } = await run(
+    await run(
       'sips',
       ['--resampleWidth', '200', '-s', 'formatOptions', '60', big, '--out', small],
       { timeout: 10_000 }
     )
-    const m = /pixelWidth:\s*(\d+)[\s\S]*pixelHeight:\s*(\d+)/.exec(String(stdout))
     const buf = readFileSync(small)
-    // Size in the device's own proportions (points do not matter to a picture of 200 px).
-    const [w, h] = m ? [Number(m[1]), Number(m[2])] : [200, 430]
-    return { url: `data:image/jpeg;base64,${buf.toString('base64')}`, width: w, height: h }
+    const { width, height } = jpegSize(buf) ?? { width: 0, height: 0 }
+    return { url: `data:image/jpeg;base64,${buf.toString('base64')}`, width, height }
   } catch {
     return null
   } finally {
@@ -1500,15 +1499,18 @@ async function thumbOf(
   return t.frame
 }
 
+/** `model`: the device type's id, which a renamed simulator keeps. */
+type Holders = Record<string, { udid: string; name: string; model?: string }>
+
 /** Which conversation holds which RUNNING device, for the Conductor's cards. No simctl call when fresh. */
-let holdersCache: { at: number; v: Record<string, { udid: string; name: string }> } | null = null
-async function runningHolders(): Promise<Record<string, { udid: string; name: string }>> {
+let holdersCache: { at: number; v: Holders } | null = null
+async function runningHolders(): Promise<Holders> {
   if (holdersCache && Date.now() - holdersCache.at < 5000) return holdersCache.v
   const v = await runningHoldersNow()
   holdersCache = { at: Date.now(), v }
   return v
 }
-async function runningHoldersNow(): Promise<Record<string, { udid: string; name: string }>> {
+async function runningHoldersNow(): Promise<Holders> {
   // Only the booted devices (a few lines of JSON), never the full list every few seconds.
   let list: SimDevice[] = []
   try {
@@ -1516,19 +1518,19 @@ async function runningHoldersNow(): Promise<Record<string, { udid: string; name:
       timeout: 10_000
     })
     const j = JSON.parse(String(stdout)) as {
-      devices: Record<string, { udid: string; name: string; state: string }[]>
+      devices: Record<string, SimDevice[]>
     }
     list = Object.values(j.devices)
       .flat()
-      .map((d) => ({ udid: d.udid, name: d.name, state: d.state, runtime: '' }))
+      .map((d) => ({ ...d, runtime: '' }))
   } catch {
     list = lastDevices
   }
   const byUdid = new Map(list.map((d) => [d.udid.toUpperCase(), d] as const))
-  const out: Record<string, { udid: string; name: string }> = {}
+  const out: Holders = {}
   for (const [chatId, udid] of simulatorsByChat()) {
     const d = byUdid.get(udid.toUpperCase())
-    if (d && d.state === 'Booted') out[chatId] = { udid: d.udid, name: d.name }
+    if (d && d.state === 'Booted') out[chatId] = { udid: d.udid, name: d.name, model: d.deviceTypeIdentifier }
   }
   return out
 }

@@ -418,7 +418,7 @@ test('Browser first: the chat comes back beside the page, with the prompt in it'
     r.end('<title>Shop</title><h1>Plants that arrive happy</h1>')
   })
   await new Promise<void>((r) => site.listen(0, '127.0.0.1', () => r()))
-  await page.locator('.workspace-toolbar:visible .toolbar-btn:has-text("Browser")').click()
+  await page.locator('.toolbar-btn[data-tab="browser"]:visible').click()
   const address = page.locator('.browser-address:visible')
   await address.fill(`http://127.0.0.1:${(site.address() as AddressInfo).port}/`)
   await address.press('Enter')

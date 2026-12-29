@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync, statSync } from 'fs'
+import { existsSync, readFileSync, readdirSync, statSync, type Dirent } from 'fs'
 import { join, extname } from 'path'
 import { nativeImage } from 'electron'
 
@@ -123,13 +123,15 @@ function findAppIcons(root: string, maxDepth: number): string[] {
     const next: string[] = []
     for (const dir of level) {
       if (++visited > MAX_DIRS_VISITED) break
-      let entries: string[]
+      let entries: Dirent[]
       try {
-        entries = readdirSync(dir)
+        // With their kinds: a stat of every file in 1500 folders held main 0.3 s (2026-12-27).
+        entries = readdirSync(dir, { withFileTypes: true })
       } catch {
         continue
       }
-      for (const name of entries) {
+      for (const e of entries) {
+        const name = e.name
         if (name.startsWith('.') || SKIP_DIRS.has(name)) continue
         const p = join(dir, name)
         if (name.endsWith('.appiconset')) {
@@ -141,7 +143,7 @@ function findAppIcons(root: string, maxDepth: number): string[] {
           continue
         }
         try {
-          if (statSync(p).isDirectory()) next.push(p)
+          if (e.isDirectory() || (e.isSymbolicLink() && statSync(p).isDirectory())) next.push(p)
         } catch {
           // unreadable entry (permissions, broken symlink) — skip it
         }

@@ -303,7 +303,7 @@ test('a clash in one repo keeps nothing in any, and says which repo', async () =
   const dialog = window.waitForEvent('dialog')
   await send('chat:merge-worktree', { chatId: c.id, workspaceId: wsId })
   const d = await dialog
-  expect(d.message()).toContain('clash with something already in api')
+  expect(d.message()).toContain('clash with api as it is now')
   await d.dismiss() // not handing it to the agent here
 
   expect(subjects('docs')).toEqual(['first']) // could have landed; did not

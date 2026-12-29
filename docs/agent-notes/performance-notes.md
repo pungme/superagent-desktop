@@ -126,7 +126,7 @@
 - **Simulator boots** (2026-12-25): each boot makes 22 of its programs ask fseventsd for the whole disk's
   history. On the old fseventsd (10 days up, 7 to 11 GB, a full core) that added load for minutes; on a fresh
   one five boots cost 2 to 16 % for a minute and no memory, so boots alone do not explain the 11 GB. One idle
-  simulator stays on for the next agent for ten minutes (`main/sim-warm.ts`), with 8 GB free, outside the cap of
+  simulator (two with 16 GB free) stays on for the next agent for ten minutes (`main/sim-warm.ts`), with 8 GB free, outside the cap of
   one unless the Mac is busy: 108 boots in four days of real calls would have been 69.
 - **Nothing synchronous over many files in main** (2026-12-25): the junk scan (`disk-sweep-rules.ts`) held it
   0.5 to 0.9 s every ten minutes; a reply's pictures 0.2 to 0.3 s (now `sips`, a process of its own,
@@ -163,3 +163,14 @@
   the agent's turn ended or its 20 minute lease ran out, 15 minutes on average, with others waiting.
 - **Kept message pictures are tidied once per 400** (`companion/attachments.ts` PRUNE_SLACK): at its cap the folder's
   4,000 files were looked up for every picture an agent saw.
+- **A beachball names itself: `stall-trace` in memory.log** (2026-12-27, "sometimes hangs with the rainbow spinner").
+  `stall main=` says only that main stood still; `main/stall-watch.ts` looks from a worker WHILE it does (V8's inspector,
+  `connectToMainThread`) and writes the function main was in. Read those lines first. `COVE_STALL_TRACE_MS=150` in a test
+  run catches the small ones too. macOS `sample` on the app cannot name our JavaScript, and its first run stops the
+  app for seconds itself: do not count a stall that began with it.
+- **What was said is indexed** (`chat_events_said`, `chat_events_words` in store.ts, 2026-12-27). One `COUNT` over a long
+  chat read all its tool rows: 0.9 to 3.2 s with the file out of the Mac's cache, and every chat is counted again each
+  30 to 60 minutes. A query on `kind` must repeat the index's condition word for word (`WORDS`, `SAID`), or SQLite does
+  not use it; `store-words-index.test.ts` checks the plans. Measure store reads cold: on a fresh `cp -c` clone.
+- **The disk sweep runs in full every ten minutes while under 15 % of the disk is free**, not once a day. Whatever it
+  does on main is a hang with a rhythm: read async, and `breathe()` between looks.

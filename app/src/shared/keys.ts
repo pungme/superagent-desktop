@@ -100,14 +100,17 @@ export function cleanKeyName(raw: string): string | null {
 
 export const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,99}$/
 
-// Every control character, and the marks that reorder or hide text, spelled out: on a card a person
-// decides from, nothing may look like something else.
+// Every control character and every letter that shows nothing, looks like a space or reorders the rest
+// (blank Hangul and Braille, variation selectors, tags, no-break spaces), spelled out: on a card a
+// person decides from, nothing may look like something else.
 const INVISIBLE =
-  // eslint-disable-next-line no-control-regex
-  /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g
+  /(?! )[\p{Cc}\p{Cf}\p{Zs}\p{Zl}\p{Zp}\p{Co}\p{Cs}\p{Default_Ignorable_Code_Point}\u2800]/gu
 
 export function visible(s: string): string {
-  return s.replace(INVISIBLE, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))
+  return s.replace(INVISIBLE, (c) => {
+    const n = c.codePointAt(0)!.toString(16)
+    return n.length > 4 ? `\\u{${n}}` : '\\u' + n.padStart(4, '0')
+  })
 }
 
 /** The agent's reason: one plain line. */

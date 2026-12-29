@@ -58,8 +58,16 @@ function allOut(list: Account[]): string {
 export async function moveChatToAccount(
   chatId: string,
   target: string,
-  opts: { resend?: boolean; busy?: boolean; auto?: boolean } = {}
+  opts: {
+    resend?: boolean
+    busy?: boolean
+    auto?: boolean
+    /** The write goes through this: it throws when the move is no longer to be made. */
+    atWrite?: <R>(write: () => R) => R
+  } = {}
 ): Promise<MoveResult> {
+  // Waited for first: from the look at the accounts to the restart nothing else can move it.
+  const { applyAccountMove, endedOnLimit, resumeAtFor } = await import('./agent')
   const provider = getChatProvider(chatId)
   const list = listAccounts(provider)
   if (list.length < 2 && target !== 'best')
@@ -71,10 +79,11 @@ export async function moveChatToAccount(
       : findAccount(list, target)
   if (!to) return { ok: false, error: target === 'best' ? allOut(list) : `No account "${target}".` }
   // Superagent's own move (`auto`) is not the person's pick: it can go back up the order.
-  if (opts.auto) pinChatAccount(chatId, to.id)
-  else pickChatAccount(chatId, to.id)
+  const write = (): void =>
+    opts.auto ? pinChatAccount(chatId, to.id) : pickChatAccount(chatId, to.id)
+  if (opts.atWrite) opts.atWrite(write)
+  else write()
   broadcastToWindows('accounts:changed')
-  const { applyAccountMove, endedOnLimit, resumeAtFor } = await import('./agent')
   // Stuck: it ended on the limit line, or a message is held until a reset.
   const resend = opts.resend ?? (endedOnLimit(chatId) || resumeAtFor(chatId) !== null)
   const how = applyAccountMove(chatId, to.id, resend, !!opts.busy)

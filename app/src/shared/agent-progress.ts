@@ -349,10 +349,6 @@ export function typicalRun(durations: number[]): number | undefined {
   return d.length % 2 ? d[mid] : (d[mid - 1] + d[mid]) / 2
 }
 
-/** The line in every worker's brief that asks for something to read progress from. */
-export const PROGRESS_BRIEF =
-  'Progress: keep a task list (TodoWrite, or TaskCreate/TaskUpdate) for work of more than one step and mark each step done as you go; the Conductor shows it as your progress. If you keep no list, end each reply with one line "Progress: <done>/<total> steps".'
-
 /** Added to the Conductor's nudges when the agent has given nothing to read progress from. */
 export const PROGRESS_ASK =
   'You have no to-do list on your card: call agent_todos now with the steps you plan and keep it current (without that tool, end your reply with one line "Progress: <done>/<total> steps").'

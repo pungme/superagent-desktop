@@ -11,6 +11,8 @@ export interface QuickDeps {
   live: () => string
   /** The end of the saved conversation. */
   saved: () => string
+  /** An earlier message has a picture or a file it cannot see: it is told so. */
+  unseen?: boolean
   /** The running agent's own side question; null: no answer, or it cannot. */
   side: (question: string) => Promise<string | null>
   /** A fresh model with no tools. */
@@ -60,7 +62,7 @@ export async function quickReply(d: QuickDeps): Promise<QuickEnd> {
     // A compaction holds the side question back until it is over; so may a slow request.
     if (!asked && (d.state().compacting || open === 0 || now() - began >= SIDE_ALONE_MS)) {
       asked = true
-      ask(d.oneShot(quickFromSaved(d.message, d.live(), d.saved())))
+      ask(d.oneShot(quickFromSaved(d.message, d.live(), d.saved(), d.unseen)))
     }
     if ((asked && open === 0 && !got) || now() - began > QUICK_GIVE_UP_MS) return 'none'
     await wait(LOOK_MS)

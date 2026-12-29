@@ -3,8 +3,9 @@ import { settingMark } from '../lib/settings-index'
 import { SettingIcon } from './SettingRow'
 import type { LoginMeta } from '../../../preload'
 import { KeysSettings } from './KeysSettings'
-import { newLoginSite, setNewLoginSite } from '../lib/new-login-site'
+import { newLoginSite, setLoginFormTouched, setNewLoginSite } from '../lib/new-login-site'
 import '../assets/logins.css'
+import { LoginProjectPicker, type LoginProject } from './LoginProjectPicker'
 
 /**
  * Settings → Logins: the sign-ins agents may use without seeing them. Add, edit,
@@ -54,6 +55,15 @@ const host = (o: string): string => {
   }
 }
 
+/** The website of a browser project, '' for a blank tab. */
+const site = (url: string | null): string => {
+  try {
+    return url ? new URL(url).host : ''
+  } catch {
+    return ''
+  }
+}
+
 export function LoginsSettings({
   activeWorkspaceId
 }: {
@@ -66,14 +76,26 @@ export function LoginsSettings({
   })
   const [logins, setLogins] = useState<LoginMeta[] | null>(null)
   const [neverSave, setNeverSave] = useState<string[]>([])
-  const [projects, setProjects] = useState<{ id: string; name: string }[]>([])
+  const [projects, setProjects] = useState<LoginProject[]>([])
+  const [error, setError] = useState('')
   // Opened from a sign-in page with nothing saved: the form is there, for that site.
   const [draft, setDraft] = useState<Draft | null>(() => {
-    const site = newLoginSite()
-    return site ? { ...blank(activeWorkspaceId), name: host(site), sites: site } : null
+    const at = newLoginSite()
+    return at ? { ...blank(activeWorkspaceId), name: host(at), sites: at } : null
   })
   useEffect(() => setNewLoginSite(null), [])
-  const [error, setError] = useState('')
+  // The form as it was opened, to tell a half-filled one (Escape must not throw it away).
+  const [opened, setOpened] = useState(draft)
+  const open = (d: Draft): void => {
+    setError('')
+    setOpened(d)
+    setDraft(d)
+  }
+  const touched = !!draft && JSON.stringify(draft) !== JSON.stringify(opened)
+  useEffect(() => {
+    setLoginFormTouched(touched)
+    return () => setLoginFormTouched(false)
+  }, [touched])
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
   // "Last used 3 min ago" is measured from when the list was read.
   const [now, setNow] = useState(0)
@@ -84,7 +106,16 @@ export function LoginsSettings({
     setGuard(r.guard)
     setLogins(r.logins)
     setNeverSave(r.neverSave)
-    setProjects(tree.flatMap((g) => g.workspaces).map((w) => ({ id: w.id, name: w.name })))
+    setProjects(
+      tree
+        .flatMap((g) => g.workspaces)
+        .map((w) => ({
+          id: w.id,
+          name: w.name,
+          // A browser project's folder is an id in the app's own data: its website says more.
+          path: w.kind === 'browser' ? site(w.browserUrl) : w.path
+        }))
+    )
     setNow(Date.now())
   }, [])
   useEffect(() => {
@@ -101,9 +132,8 @@ export function LoginsSettings({
     return (id: string): string => m.get(id) ?? 'a removed project'
   }, [projects])
 
-  const edit = (l: LoginMeta): void => {
-    setError('')
-    setDraft({
+  const edit = (l: LoginMeta): void =>
+    open({
       id: l.id,
       name: l.name,
       sites: l.origins.join('\n'),
@@ -114,7 +144,6 @@ export function LoginsSettings({
       everywhere: l.scope === 'global',
       projects: l.scope === 'global' ? [] : l.scope
     })
-  }
 
   const save = async (): Promise<void> => {
     if (!draft) return
@@ -185,10 +214,7 @@ export function LoginsSettings({
           <button
             className="settings-agent-btn"
             data-testid="logins-add"
-            onClick={() => {
-              setError('')
-              setDraft(blank(activeWorkspaceId))
-            }}
+            onClick={() => open(blank(activeWorkspaceId))}
           >
             Add login
           </button>
@@ -283,25 +309,11 @@ export function LoginsSettings({
                 </label>
               </div>
               {!draft.everywhere && (
-                <div className="logins-projects">
-                  {projects.map((p) => (
-                    <label key={p.id} className="logins-check">
-                      <input
-                        type="checkbox"
-                        checked={draft.projects.includes(p.id)}
-                        onChange={(e) =>
-                          setDraft({
-                            ...draft,
-                            projects: e.target.checked
-                              ? [...draft.projects, p.id]
-                              : draft.projects.filter((x) => x !== p.id)
-                          })
-                        }
-                      />
-                      {p.name}
-                    </label>
-                  ))}
-                </div>
+                <LoginProjectPicker
+                  projects={projects}
+                  selected={draft.projects}
+                  onChange={(ids) => setDraft({ ...draft, projects: ids })}
+                />
               )}
             </div>
           </div>

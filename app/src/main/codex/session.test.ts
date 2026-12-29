@@ -45,7 +45,7 @@ vi.mock('./client', () => ({
   }
 }))
 import { startCodexSession } from './session'
-import { reportAgentLifecycle } from '../hooks'
+import { reportAgentLifecycle, requestApproval } from '../hooks'
 
 function run(model?: string) {
   const events: Record<string, unknown>[] = []
@@ -212,4 +212,19 @@ it('an interrupt does not wait for a server that never answers', async () => {
   } finally {
     vi.useRealTimers()
   }
+})
+
+it('a long command is on the card whole, and a very long one says how much is not', async () => {
+  const { client } = run('m')
+  await settle()
+  const ask = async (command: string): Promise<string> => {
+    vi.mocked(requestApproval).mockReset().mockResolvedValue(false)
+    const respond = vi.fn()
+    client.emit('request', { method: 'item/commandExecution/requestApproval', params: { command }, respond, respondError: vi.fn() })
+    await vi.waitFor(() => expect(respond).toHaveBeenCalledWith({ decision: 'decline' }))
+    return vi.mocked(requestApproval).mock.calls[0][3]
+  }
+  const long = `echo ${'a'.repeat(900)}; rm -rf /tmp/x`
+  expect(await ask(long)).toBe(long)
+  expect(await ask('b'.repeat(20_010))).toMatch(/10 more characters are not shown here/)
 })

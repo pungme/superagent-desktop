@@ -1,7 +1,7 @@
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { inApp, rig, shoot, type Rig } from './_user-apps'
+import { inApp, onAppsPage, openFromPage, rig, shoot, type Rig } from './_user-apps'
 
 /**
  * What the security review of the first version found (2026-12-25): a permission card is never under
@@ -102,7 +102,7 @@ async function inSplit(page: Page, id: string): Promise<void> {
   })
   await page.reload()
   await page.waitForSelector('.sidebar')
-  await page.locator(`.uapp-row[data-app-id="${id}"]`).click()
+  await openFromPage(page, id)
   await page
     .locator(`.sidebar [data-chat-id="${chat}"], .sidebar [data-root-chat-id="${chat}"]`)
     .first()
@@ -117,7 +117,7 @@ test('a permission card shows though the app’s chat is folded away', async () 
   try {
     const { id, chatId } = await made(r, app, page)
     const card = page.locator('.easy-guard')
-    await page.getByRole('button', { name: 'Change', exact: true }).click()
+    await page.getByRole('button', { name: 'Hide the chat' }).click()
     await expect.poll(() => chatWidth(page)).toBe(0)
     await ask(app, chatId)
     await expect.poll(() => clear(app, page, id), { message: 'chat folded' }).toBe('clear')
@@ -168,7 +168,7 @@ test('the app’s small window is never over a permission card', async () => {
     await page.evaluate((k) => {
       localStorage.setItem(k, JSON.stringify({ corner: 3, w: 560, h: 700, small: false }))
     }, `mini:${chatId}:surface`)
-    await tile.getByRole('button', { name: 'Change', exact: true }).click()
+    await tile.getByRole('button', { name: 'Hide the chat' }).click()
     await tile.getByRole('button', { name: 'Change', exact: true }).click()
     await expect(mini).toHaveCount(1)
     await page.waitForTimeout(500)
@@ -188,7 +188,8 @@ test('an app out of sight says in the sidebar that its agent waits', async () =>
     const { id, chatId } = await made(r, app, page)
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('cove:new-chat')))
     await ask(app, chatId)
-    await expect(page.locator(`.uapp-row[data-app-id="${id}"]`)).toContainText('Needs you')
+    await expect(page.getByTestId('sidebar-apps')).toContainText('1 needs you')
+    await expect(await onAppsPage(page, id)).toContainText('Needs you')
   } finally {
     await app.close()
   }
@@ -359,14 +360,16 @@ test('the message box beside an app keeps its words on one line, clear of the ic
       [1440, 'light', 'Change this app…'],
       [1200, 'light', /^(Change this app|Edit)…$/],
       [1100, 'light', /^(Change this app|Edit)…$/],
-      [960, 'light', 'Edit…'],
-      [960, 'dark', 'Edit…']
+      // The narrowest with the chat beside the app, then with it under the app, as wide as the desk.
+      [1040, 'light', /^(Change this app|Edit)…$/],
+      [960, 'light', 'Change this app…'],
+      [960, 'dark', 'Change this app…']
     ] as const) {
       await app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setSize(w, 900), w)
       await app.evaluate(({ nativeTheme }, t) => (nativeTheme.themeSource = t), t)
       await page.evaluate((t) => localStorage.setItem('cove.theme', t), t)
       await page.reload()
-      await page.locator(`.uapp-row[data-app-id="${id}"]`).click()
+      await openFromPage(page, id)
       const box = page.locator('.uapp-desk textarea.easy-input:visible')
       await expect(box).toHaveAttribute('placeholder', words)
       await page.waitForTimeout(600)

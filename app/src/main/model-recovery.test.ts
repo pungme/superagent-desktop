@@ -226,7 +226,7 @@ describe('offline: one line, no relaunch until the network answers', () => {
     const ids = new Set(notices(r.events).map((e) => e.noticeId))
     expect(ids.size).toBe(1)
     expect(notices(r.events)[0]).toMatchObject({ update: false, offline: true })
-    expect(String(notices(r.events)[0].message)).toMatch(/^Offline: waiting for the network/)
+    expect(String(notices(r.events)[0].message)).toMatch(/^Connection to Claude dropped/)
     expect(r.events.filter((e) => e.type === 'result')).toHaveLength(0)
 
     online = true
@@ -251,7 +251,7 @@ describe('offline: one line, no relaunch until the network answers', () => {
     })
     const last = notices(r.events).at(-1)!
     expect(last).toMatchObject({ update: true, offline: false, noticeId: [...ids][0] })
-    expect(String(last.message)).toMatch(/Back online, carrying on/)
+    expect(String(last.message)).toMatch(/Connection restored.*Carrying on/)
     await vi.advanceTimersByTimeAsync(10 * 60_000)
     expect(r.launches).toHaveLength(2)
   })

@@ -54,7 +54,7 @@ test.beforeAll(async () => {
   await window.click('.sidebar-item:has-text("e2e-project")')
   await window.waitForSelector('textarea.easy-input', { timeout: 20_000 })
   // A page on the desk.
-  await window.locator('.workspace-toolbar:visible .toolbar-btn:has-text("Browser")').click()
+  await window.locator('.toolbar-btn[data-tab="browser"]:visible').click()
   const address = window.locator('.browser-address:visible')
   await expect(address).toBeVisible({ timeout: 10_000 })
   await address.fill(siteUrl)
