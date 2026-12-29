@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -24,8 +25,20 @@ const h = vi.hoisted(() => ({
   ipc: new Map<string, (...a: unknown[]) => unknown>(),
   asked: [] as string[],
   /** Runs while the person reads the question of app_delete_chat. */
-  onAsk: () => {}
+  onAsk: () => {},
+  /** Runs before one repo's worktree goes. */
+  onRemove: (async () => {}) as (wt: string) => Promise<void>
 }))
+vi.mock('./files', async (actual) => {
+  const files = await actual<typeof import('./files')>()
+  return {
+    ...files,
+    removeWorktree: async (...a: Parameters<typeof files.removeWorktree>) => {
+      await h.onRemove(a[1])
+      return files.removeWorktree(...a)
+    }
+  }
+})
 vi.mock('electron', async () => {
   const { EventEmitter } = await import('node:events')
   return {
@@ -269,7 +282,13 @@ describe('what is said before', () => {
   it('the phone is not asked about them, and Keep adds nothing to the project', async () => {
     const a = chat(copy, 'Going')
     chat(copy, 'Staying')
-    expect(await phone('ask')(a)).toEqual({ ok: true, result: { deleted: true } })
+    expect(await phone('ask')(a)).toEqual({
+      ok: true,
+      result: {
+        deleted: true,
+        stays: 'Its folder stays, with everything in it: “Staying” works there too.'
+      }
+    })
     const b = chat(copy, 'Going too')
     await phone('keep')(b)
     expect(git(project, 'log', '--format=%s')).toBe('first')
@@ -353,6 +372,40 @@ describe('a copy of a folder of repos', () => {
       removed: false
     })
     expect(existsSync(join(set, 'api', 'unsaved.txt'))).toBe(true)
+  })
+
+  it('a chat that comes when one repo has gone finds every repo, and what went is said', async () => {
+    const many = join(h.dir, `half-${n}`)
+    for (const r of ['api', 'web']) repo(join(many, r))
+    const set = (await createWorktreeSet(many, { newBranch: 'both' }))!.path
+    for (const r of ['api', 'web']) {
+      await cutRepo(set, r)
+      writeFileSync(join(set, r, 'unsaved.txt'), 'only here\n')
+    }
+    const a = chat(set, 'Going')
+    h.onRemove = async (wt) => {
+      if (!wt.endsWith('web')) return
+      while (existsSync(join(set, 'api'))) await new Promise((r) => setTimeout(r, 5))
+      chat(set, 'Newcomer')
+    }
+    try {
+      expect(await phone('throw')(a)).toEqual({
+        ok: true,
+        result: {
+          deleted: true,
+          stays:
+            'Its folder was removed only in part: “Newcomer” came to work there meanwhile. Its copy of api is gone, with what was not kept in it; the rest stays.'
+        }
+      })
+    } finally {
+      h.onRemove = async () => {}
+    }
+    expect(store.getChat(a)).toBeFalsy()
+    expect(readFileSync(join(set, 'web', 'unsaved.txt'), 'utf8')).toBe('only here\n')
+    // The project's own repo again, as in a copy that never changed it; a new cut keeps the branch's name.
+    expect(lstatSync(join(set, 'api')).isSymbolicLink()).toBe(true)
+    expect(realpathSync(join(set, 'api'))).toBe(realpathSync(join(many, 'api')))
+    expect(await cutRepo(set, 'api')).toMatchObject({ ok: true, branch: 'both' })
   })
 
   it('one of links only goes with its last chat, not before', async () => {

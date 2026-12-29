@@ -1,8 +1,9 @@
+import { stripAppsStartup } from './strip-apps-startup'
 import { ensureChatSpaceColumn, VISIBLE_CHATS_WHERE, chatInSpace, elsewhere } from './chat-spaces'
 import { CARD_BODY_MAX } from '../shared/card-limits'
 import { AUTO_FROM_KEY, AUTO_PICK_KEY, isAutoModel, readAutoPick } from '../shared/auto-model'
 import { deskGone } from './terminal-gone'
-import { ensureUserApps } from './user-apps-store'
+import { ensureUserApps, isReceivedChat } from './user-apps-store'
 import {
   ensureArchiveColumn,
   setChatsArchived,
@@ -98,6 +99,7 @@ export interface Space {
 }
 
 let db: Database.Database
+let hadStore: boolean | undefined
 
 /** Shared connection to cove.db. Call after initStore() has run (during app startup). */
 export function getDb(): Database.Database {
@@ -134,6 +136,12 @@ export function initStore(): void {
   // Another program on the file (a backup, a copy tool) is waited out, at open and at every write
   // later, instead of failing (sqlite-retry.ts).
   db = rideOutOtherPrograms(new Database(dbPath, { timeout: 5000 }), { log: healthLog })
+  // Capture before CREATE TABLE or automatic project seeding, and retain across init retries.
+  hadStore ??= !!db
+    .prepare(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name IN ('kv', 'chats', 'workspaces') LIMIT 1"
+    )
+    .get()
   db.pragma('journal_mode = WAL')
   db.exec(`
     CREATE TABLE IF NOT EXISTS groups (
@@ -1610,10 +1618,20 @@ export function moveChat(chatId: string, toIndex: number): void {
  * next message hands the new session the conversation so far. A chat running in its own worktree keeps its branch,
  * and so stays where it is.
  */
+function carriesStrangersApp(chatId: string): boolean {
+  try {
+    return isReceivedChat(db, chatId)
+  } catch {
+    return true // cannot tell: it stays where it is
+  }
+}
+
 export function moveChatToWorkspace(chatId: string, toWorkspaceId: string): boolean {
   const chat = getChat(chatId)
   if (!chat || chat.workspaceId === toWorkspaceId) return false
   if (chat.cwd && inWorktree(chat.cwd)) return false
+  // A stranger's words are never carried into a project (user-app-guard.ts).
+  if (carriesStrangersApp(chatId)) return false
   const position =
     ((
       db
@@ -1916,13 +1934,11 @@ export function countQueuedSends(chatId: string): number {
   ).n
 }
 
-/** Claim every message waiting on this chat, oldest first, to send now. */
-export function takeQueuedSends(chatId: string): { id: string; text: string }[] {
-  const rows = db
-    .prepare('SELECT id, text FROM queued_sends WHERE chatId = ? ORDER BY createdAt ASC')
+/** Every message waiting on this chat, oldest first. Each is deleted once an agent has it (phone-queue.ts). */
+export function listQueuedSends(chatId: string): { id: string; text: string }[] {
+  return db
+    .prepare('SELECT id, text FROM queued_sends WHERE chatId = ? ORDER BY createdAt ASC, rowid ASC')
     .all(chatId) as { id: string; text: string }[]
-  if (rows.length) db.prepare('DELETE FROM queued_sends WHERE chatId = ?').run(chatId)
-  return rows
 }
 
 export function kvSet(key: string, value: string): void {
@@ -2721,6 +2737,10 @@ function registerStoreIpcTail(): void {
   // shutdown can corrupt — which then resets it wholesale (happened 2026-08-06:
   // onboarding reappeared, pane state lost). SQLite in WAL mode survives kills;
   // the renderer restores any missing keys from here at startup.
+  ipcMain.handle('strip-apps:startup', (_e, local: string | null) => {
+    if (hadStore === undefined) throw new Error('Store startup is not ready')
+    return stripAppsStartup(db, hadStore, typeof local === 'string' ? local : null)
+  })
   ipcMain.handle('kv:all', () => {
     const rows = db.prepare('SELECT key, value FROM kv').all() as {
       key: string

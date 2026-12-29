@@ -207,7 +207,11 @@ vi.mock('../store', () => ({
   createChat: (workspaceId: string) => (h.created.push(workspaceId), 'c-new'),
   spaceOfChat: () => 'default',
   deleteChat: () => undefined,
-  takeQueuedSends: () => h.queued.splice(0),
+  listQueuedSends: () => [...h.queued],
+  cancelQueuedSend: (_chatId: string, id: string) => {
+    h.queued = h.queued.filter((q) => q.id !== id)
+    return true
+  },
   setChatTitle: () => undefined,
   setChatSession: () => undefined,
   lastChatPreview: () => null,
@@ -317,6 +321,7 @@ vi.mock('../agent', () => ({
     })
     return true
   },
+  isFolding: () => false,
   agentPidsOf: () => [],
   hardInterruptAgent: async () => true,
   stopAgent: (id: string) => {
@@ -1114,6 +1119,45 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
       phone.ws.close()
     }
   )
+
+  it('a Stop leaves the queue for the turn after the next one, though an exit says "not busy" twice', async () => {
+    const phone = new FakePhone(secret)
+    await phone.connect()
+    phone.send({ t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/0.1' })
+    await phone.until((f) => f.t === 'welcome')
+    const s = { id: 's-stop', chatId: 'c1', workspaceId: 'w1', owned: false }
+    const turn = (id: string): unknown => h.agentBus.emit('user', { ...s, id, text: 'x', images: [], from: 'ios' })
+    // What the tests before sent is with its agent.
+    for (const { id } of h.sent) h.agentBus.emit('event', { id, event: { type: 'system' } })
+    await vi.waitFor(() => expect(h.queued).toHaveLength(0))
+    for (const [id, x] of h.sessions) if (x.chatId === 'c1') h.sessions.delete(id)
+    h.agentBus.emit('exit', { ...s, code: null, deliberate: true })
+    h.sessions.set(s.id, s)
+    try {
+      turn(s.id)
+      phone.send({ t: 'req', id: 'q1', method: 'chat.interrupt', params: { chatId: 'c1' } })
+      await phone.until((f) => f.t === 'res' && f.id === 'q1')
+      h.queued.push({ id: 'q-stop', text: 'after stop' })
+      const before = h.sent.length
+      h.sessions.delete(s.id)
+      h.agentBus.emit('exit', { ...s, code: null, deliberate: true })
+      logBus.emit('busy', { chatId: 'c1' }) // reaper.ts
+      await new Promise((r) => setTimeout(r, 100))
+      expect(h.sent.length).toBe(before)
+      expect(h.queued).toHaveLength(1)
+      turn('s-next')
+      h.agentBus.emit('exit', { ...s, id: 's-next', code: null, deliberate: true })
+      await vi.waitFor(() => expect(h.sent.slice(before).map((x) => x.text)).toEqual(['after stop']))
+      // The agent says something: it has it, and only now the row goes.
+      expect(h.queued).toHaveLength(1)
+      h.agentBus.emit('event', { id: h.sent.at(-1)!.id, chatId: 'c1', event: { type: 'system' } })
+      await vi.waitFor(() => expect(h.queued).toHaveLength(0))
+    } finally {
+      h.queued = []
+      for (const [id, x] of h.sessions) if (x.chatId === 'c1') h.sessions.delete(id)
+    }
+    phone.ws.close()
+  })
 
   it('the phone can duplicate a conversation', async () => {
     const phone = new FakePhone(secret)

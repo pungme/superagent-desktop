@@ -1203,6 +1203,8 @@ export interface ChatDeleteResult {
   unkept?: { readable: boolean; repos: string[]; why?: string }
   /** Keep did not go through, in words. The chat and its copy are still there. */
   notKept?: string
+  /** Deleted, but its folder stayed (another chat works there, or the Mac could not tell), in words. */
+  stays?: string
 }
 
 export interface ChatSendParams {

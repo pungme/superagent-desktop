@@ -8,6 +8,7 @@ import { ContactsPanel } from './ContactsPanel'
 import { useBuilds } from '../hooks/useBuilds'
 import { BuildsPanel } from './BuildsPanel'
 import { buildsShown } from '../../../shared/builds'
+import { useStripApps, setAppAdded } from '../lib/strip-apps'
 import { when } from '../lib/relative-time'
 
 type Status = BoardCard['status']
@@ -47,11 +48,13 @@ export function BoardPanel({
   const [picked, setTab] = useState<Tab>(() => asTab(localStorage.getItem(tabKey)))
   // Only a project that ships has Builds; when it no longer does, the panel is on Todo.
   const builds = useBuilds(workspaceId)
+  const membership = useStripApps()
   const ships = buildsShown(builds)
   const tab = picked === 'builds' && !ships && builds !== undefined ? 'todo' : picked
   const pickTab = (t: Tab): void => {
     localStorage.setItem(tabKey, t)
     setTab(t)
+    window.dispatchEvent(new CustomEvent('cove:desk-tab', { detail: { workspaceId, tab: t } }))
   }
   // Asked for by name ("show me the contacts"): ChatDesk opens the panel and says which tab.
   useEffect(() => {
@@ -180,7 +183,7 @@ export function BoardPanel({
         >
           Contacts
         </button>
-        {(ships || tab === 'builds') && (
+        {((ships && membership.builtins.includes('builds')) || tab === 'builds') && (
           <button
             role="tab"
             aria-selected={tab === 'builds'}
@@ -198,6 +201,14 @@ export function BoardPanel({
             ? 'Claude adds work here as it goes — or type your own'
             : `${done} of ${cards.length} done`}
         </span>
+      )}
+      {!membership.builtins.includes(tab === 'todo' ? 'board' : tab) && (
+        <button
+          className="toolbar-btn"
+          onClick={() => setAppAdded(tab === 'todo' ? 'board' : tab, true, true)}
+        >
+          Keep in the bar
+        </button>
       )}
       <div className="board-head-spacer" />
       <button className="board-close" onClick={onClose} title="Close">

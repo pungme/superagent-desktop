@@ -73,7 +73,7 @@ import { revealWorkspace } from '../lib/reveal-workspace'
 import { useConductorReorder } from './conductor-reorder'
 import '../assets/conductor-reorder.css'
 import '../assets/favorites.css'
-import { AppsSection } from './AppsSection'
+import { AppsRow } from './AppsRow'
 import { useUserApps } from '../lib/user-apps'
 import { KindIcon, ProjectIcon, ProjectTile } from './ProjectIcon'
 import { useProjectIcon } from '../hooks/useProjectIcon'
@@ -1918,7 +1918,7 @@ function ChatsSection(): React.JSX.Element {
     })
   const [editing, setEditing] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
-  // Pinned ones are already listed under Pinned, and an app's own under Apps.
+  // Pinned ones are already listed under Pinned, and an app's own is on the Apps page.
   const apps = useUserApps((s) => s.apps)
   const list = (chats ?? [])
     .filter((c) => !apps.some((a) => a.chatId === c.id))
@@ -2974,12 +2974,15 @@ function ConductorRow({
             </span>
           ))}
         </span>
-        <AgentStack
-          ws={row.workspaceId}
-          agents={row.agents ?? []}
-          total={row.total}
-          openAgent={openAgent}
-        />
+        {/* No agents, no row for them: the words already say so (the person, 2026-12-29). */}
+        {(row.total > 0 || (row.agents ?? []).length > 0) && (
+          <AgentStack
+            ws={row.workspaceId}
+            agents={row.agents ?? []}
+            total={row.total}
+            openAgent={openAgent}
+          />
+        )}
       </span>
     </div>
   )
@@ -3050,7 +3053,6 @@ function AgentStack({
         </button>
       ))}
       {more > 0 && <span className="sc-plus">+{more}</span>}
-      {count === 0 && <span className="sc-empty" />}
     </span>
   )
 }
@@ -3361,16 +3363,6 @@ function ConductorSection(): React.JSX.Element | null {
             </span>
             {!open && <span className="sidebar-chats-count">{rows.length}</span>}
           </span>
-          {needs > 0 && (
-            <span
-              className="sidebar-conductor-needs"
-              data-testid="sidebar-conductor-needs"
-              title={`${needs} ${needs === 1 ? 'agent needs' : 'agents need'} you`}
-            >
-              {needs}
-              <span className="scn-words"> {needs === 1 ? 'needs' : 'need'} you</span>
-            </span>
-          )}
         </button>
         {without.length > 0 && (
           <span className="sidebar-head-actions">
@@ -3733,9 +3725,9 @@ export function Sidebar({ pagesCovered = false }: { pagesCovered?: boolean }): R
                 <span className="sidebar-dash-badge">{failedRoutines} failed</span>
               )}
             </button>
+            <AppsRow covered={pagesCovered} />
           </nav>
           <RecentsSection />
-          <AppsSection covered={pagesCovered} />
           <ConductorSection />
           {/* Under Today: the fixed way in first, then what you made. */}
           <SplitsSection />

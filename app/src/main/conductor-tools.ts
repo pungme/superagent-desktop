@@ -296,6 +296,7 @@ import { judgeIdle } from '../shared/conductor-keepgoing'
 import { ownRepos, projectRepos, refreshShip, shipOf, shipStale } from './ship-facts'
 import { refreshUnreleased, unreleasedOf } from './release-overview'
 import { unreleasedBlock } from '../shared/release-overview'
+import { ALL_ADDED } from '../shared/folder-stays'
 import {
   WAIT_TICK_MS,
   checkWaits,
@@ -6585,15 +6586,22 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
     // memory is a help, never a blocker
   }
   const sessions = sessionsOf(info)
-  const prev = sentState.get(chatId) ?? null
+  const now = Date.now()
+  // Only what changed, where a compaction is heard of (Claude's `compact_boundary`). A question about
+  // where things stand gets the whole list.
+  const changesOnly = mainIsClaude(chatId)
+  const prev = changesOnly && statusQuestionIn(message) ? null : (sentState.get(chatId) ?? null)
   const seen = seenDone.get(chatId) ?? new Map<string, string>()
   const doneSig = (x: ConductorSession): string => `${x.state ?? x.status}|${x.summary}`
-  const manifest = buildManifest({
+  const listed = {
     project: ws?.name ?? 'this project',
     routing: info.routing,
     sessions,
     unlinked: listUnlinked(getDb(), info.workspaceId),
-    mainBehind: mainBehindOf(info),
+    mainBehind: mainBehindOf(info)
+  }
+  const manifest = buildManifest({
+    ...listed,
     // A Done agent Main already saw whole (summary, pictures) gets one short line from then on.
     shortDone: (x) => groupOf(x) === 'done' && seen.get(x.chatId) === doneSig(x)
   })
@@ -6660,6 +6668,8 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
   }
   const { text, sent } = buildStateBlock({
     manifest,
+    ...(changesOnly ? { changesOnly, manifestWhole: buildManifest(listed) } : {}),
+    now,
     otherConductors,
     groups: groupLines,
     load,
@@ -6706,7 +6716,6 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
   if (rel) extra.push(releaseOrderNote(rel))
   if (mainOrderOpen(message, personLines.get(chatId) ?? [], Date.now())) extra.push(MAIN_ORDER_NOTE)
   // The same order again, and a question about where things stand (boss-gate.ts).
-  const now = Date.now()
   const lines = personLines.get(chatId) ?? []
   const again = repeatedAsk(message, lines, now)
   if (again) extra.push(repeatNote(again, now))
@@ -6732,12 +6741,36 @@ function rulesDriftSafe(chatId: string, workspaceId: string): string | undefined
  */
 export function afterCompact(chatId: string, pre?: number, post?: number): boolean {
   if (!conductorOfMain(getDb(), chatId)) return false
-  sentState.delete(chatId)
-  seenDone.delete(chatId)
+  // What was sent while it compacted is read after it: the block in there is whole already.
+  if (!compactingNow.delete(chatId)) forgetSentState(chatId)
   const line = compactedLine(pre, post)
   broadcastToWindows('chat:notice', { chatId, text: line })
   void import('./companion/log').then(({ record }) => record(chatId, { kind: 'notice', text: line }))
   return true
+}
+
+/**
+ * The agent of this Main no longer has the last state block, or may never have read it (a new run, a step
+ * ended with messages waiting, a compaction that starts): the next one goes whole.
+ */
+export function forgetSentState(chatId: string): void {
+  sentState.delete(chatId)
+  seenDone.delete(chatId)
+}
+
+/** Its conversation is being compacted: the first message sent meanwhile carries the whole block. */
+export function compactingBegan(chatId: string): void {
+  forgetSentState(chatId)
+  compactingNow.add(chatId)
+}
+const compactingNow = new Set<string>()
+
+function mainIsClaude(chatId: string): boolean {
+  try {
+    return getChatProvider(chatId) === 'claude'
+  } catch {
+    return false // unknown: whole blocks, as before
+  }
 }
 
 /** Per Main chat: what the last state block carried, so unchanged sections go as one line. */
@@ -8022,7 +8055,7 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
         const r = await whileMerging(ws, () =>
           mergeCopy(wsRow.path, chat.cwd!, s.title || 'Conductor session', { leaving: [s.chatId] })
         )
-        if (r.ok) stays = r.stays
+        if (r.ok && r.stays) stays = `${r.stays} ${ALL_ADDED}`
         forgetGit(chat.cwd)
         if (!r.ok && r.reason !== 'nothing')
           return said(
@@ -8551,7 +8584,12 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
           true
         )
       }
-      return said(`Merged ${label} into the main branch. The session stays open.`, false, s.chatId)
+      const also = r.ok && r.stays ? ` ${r.stays} ${ALL_ADDED}` : ''
+      return said(
+        `Merged ${label} into the main branch. The session stays open.${also}`,
+        false,
+        s.chatId
+      )
     }
   )
 
@@ -9522,7 +9560,7 @@ export function conductorForgetFor(workspaceId: string, key: string): boolean {
 export async function conductorMergeFor(
   workspaceId: string,
   chatId: string
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; error?: string; stays?: string }> {
   const db = getDb()
   if (!getConductor(db, workspaceId) || !conductorOfWorker(db, chatId))
     return { ok: false, error: 'not a session of this Conductor' }
@@ -9538,7 +9576,7 @@ export async function conductorMergeFor(
   if (r.ok || r.reason === 'nothing' || r.reason === 'late') changed(workspaceId)
   if (!r.ok && r.reason !== 'nothing')
     return { ok: false, error: mergeWords(r) ?? String(r.reason) }
-  return { ok: true }
+  return r.ok && r.stays ? { ok: true, stays: `${r.stays} ${ALL_ADDED}` } : { ok: true }
 }
 
 /** A session's latest messages, for the phone's inspector (only sessions of a Conductor). */

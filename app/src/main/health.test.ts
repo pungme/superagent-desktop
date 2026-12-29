@@ -34,6 +34,15 @@ describe('pressureVerdict', () => {
     expect(pressureVerdict({ ...calm, freeKB: 0.5 * GB, swapUsedKB: 2 * GB })).toBe('low-memory')
   })
 
+  it('believes macOS over the guess: little free and old swap are fine while it says so', () => {
+    const real = { ...calm, freeKB: 0.2 * GB, swapUsedKB: 2 * GB }
+    expect(pressureVerdict({ ...real, macLevel: 1 })).toBe('ok')
+    expect(pressureVerdict({ ...real, swapUsedKB: SWAPPING_KB, macLevel: 1 })).toBe('ok')
+    expect(pressureVerdict({ ...real, macLevel: 2 })).toBe('low-memory')
+    expect(pressureVerdict({ ...real, swapUsedKB: SWAPPING_KB, macLevel: 4 })).toBe('swapping')
+    expect(pressureVerdict({ ...real, load1: 40, macLevel: 1 })).toBe('overloaded')
+  })
+
   it('calls a load far past the core count overloaded', () => {
     expect(pressureVerdict({ ...calm, load1: 40 })).toBe('overloaded')
     expect(pressureVerdict({ ...calm, load1: 30 })).toBe('ok')

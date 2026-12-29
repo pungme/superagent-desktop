@@ -2,7 +2,7 @@ import { spawn, ChildProcessWithoutNullStreams } from 'child_process'
 import { lowerAgentPriority } from '../agent-priority'
 import { EventEmitter } from 'events'
 import { agentEnv, findCodex } from '../claude-cli'
-import { killProcessTree, DETACH_FOR_TREE_KILL } from '../kill-tree'
+import { killProcessTree, killProcessTreeAndWait, DETACH_FOR_TREE_KILL } from '../kill-tree'
 
 /**
  * A JSON-RPC client for `codex app-server --stdio`.
@@ -184,6 +184,12 @@ export class CodexClient extends EventEmitter {
 
   notify(method: string, params: Record<string, unknown>): void {
     this.write({ jsonrpc: '2.0', method, params })
+  }
+
+  async stopAndWait(): Promise<boolean> {
+    this.closed = true
+    this.failPending(new Error('stopped'))
+    return this.proc ? killProcessTreeAndWait(this.proc) : true
   }
 
   stop(): void {

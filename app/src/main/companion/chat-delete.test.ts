@@ -77,6 +77,7 @@ const ask = (answer?: ChangesAnswer): ReturnType<typeof deleteChatFromPhone> =>
       removals++
       if (copy) await removeCopy(root, copy)
       deleted.push(id)
+      return {}
     }
   })
 

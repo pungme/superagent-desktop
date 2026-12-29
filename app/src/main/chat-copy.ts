@@ -47,7 +47,12 @@ import { chatIdByCwd, getChat, getDb, setChatCwd, takePendingBranch } from './st
 import { folderUse } from './folder-use'
 import { broadcastToWindows } from './util'
 import { inWorktree, worktreeProject } from '../shared/worktree-path'
-import { folderStaysWords, type FolderUse, type RemoveResult } from '../shared/folder-stays'
+import {
+  folderStaysWords,
+  partlyGoneWords,
+  type FolderUse,
+  type RemoveResult
+} from '../shared/folder-stays'
 
 /**
  * A chat's own copy of its project: making it, asking what is in it, keeping
@@ -461,24 +466,52 @@ export async function removeCopy(
   wtPath: string,
   opts: RemoveCopyOptions = {}
 ): Promise<boolean> {
-  const mayGo = (): boolean => copyUse(wtPath, opts.leaving).state === 'free'
+  return (await takeCopy(projectPath, wtPath, opts)).removed
+}
+
+/** removeCopy, with why it stopped (`held`) and the repos that had gone by then. */
+async function takeCopy(
+  projectPath: string,
+  wtPath: string,
+  opts: RemoveCopyOptions
+): Promise<{ removed: boolean; held?: FolderUse; gone?: string[] }> {
+  // Once held, held: a copy is never taken on where a chat came and went.
+  let held: FolderUse | undefined
+  const mayGo = (): boolean => {
+    if (held) return false
+    const use = copyUse(wtPath, opts.leaving)
+    if (use.state !== 'free') held = use
+    return !held
+  }
   const how = { keepBranch: opts.keepBranch, mayGo }
-  if (!mayGo()) return false
+  if (!mayGo()) return { removed: false, held }
   if (!isRepoSet(wtPath)) {
     const ok = await removeWorktree(projectPath, wtPath, how)
-    if (!ok && !mayGo()) return false
+    if (!ok && !mayGo()) return { removed: false, held }
     // git takes the worktree; a folder of links it leaves (or one that never had a .git) and the
     // copy's .json go too, so nothing of the copy is left in .worktrees.
     const shell = removeShellFolder(wtPath)
     removeMetaOf(wtPath)
-    return ok || shell
+    return { removed: ok || shell }
   }
-  const results = await Promise.all(
-    setMembers(wtPath).map((m) => removeWorktree(m.repo, m.path, how))
-  )
-  if (!mayGo()) return false
+  const members = setMembers(wtPath)
+  // Read while its repos are there: what the next one cut in it is called, should it stay.
+  const meta = readSetMeta(wtPath) ?? setBranch(wtPath)
+  const results = await Promise.all(members.map((m) => removeWorktree(m.repo, m.path, how)))
+  if (!mayGo()) {
+    // Whoever came finds every repo there: the ones that went are the project's own again.
+    const gone = members.filter((_, i) => results[i])
+    if (gone.length && !readSetMeta(wtPath)) writeSetMeta(wtPath, meta)
+    for (const m of gone)
+      try {
+        if (!existsSync(m.path)) linkPath(m.repo, m.path)
+      } catch (err) {
+        console.log(`[worktree] could not link ${m.name} back into ${wtPath}:`, err)
+      }
+    return { removed: false, held, gone: gone.map((m) => m.name) }
+  }
   removeSetDir(wtPath)
-  return results.every(Boolean)
+  return { removed: results.every(Boolean) }
 }
 
 export interface CopyStatus {
@@ -689,8 +722,13 @@ export async function removeAndSay(
   wtPath: string,
   leaving: readonly string[] = []
 ): Promise<RemoveResult> {
-  const removed = await removeCopy(projectPath, wtPath, { leaving })
-  const stays = !removed && existsSync(wtPath) ? copyStays(wtPath, leaving) : undefined
+  const { removed, held, gone } = await takeCopy(projectPath, wtPath, { leaving })
+  const stays =
+    !held || !existsSync(wtPath)
+      ? undefined
+      : gone?.length
+        ? partlyGoneWords(held, gone)
+        : folderStaysWords(held)
   return stays ? { removed, stays } : { removed }
 }
 

@@ -23,6 +23,10 @@ describe('what the settings button names', () => {
       texts({ untilDone: { on: true, count: 2, startedAt: 1, note: '' }, routing: 'auto', selfAnswer: true, ownBrowser: 'Brave' })
     ).toEqual(['Full access', 'Until done 2/50', 'Answers obvious', 'Auto routing', 'Brave'])
   })
+  it('never says Full access where the agent is shut into an app somebody else made', () => {
+    for (const mode of ['bypassPermissions', 'ask', 'plan'] as const)
+      expect(texts({ mode, confined: true, ownBrowser: 'Brave' })).toEqual(['Only this app'])
+  })
   it('marks only what was changed (named on the hover card of the folded logo)', () => {
     expect(notableSettings(base).some((n) => n.changed)).toBe(false)
     expect(notableSettings({ ...base, mode: 'ask' }).some((n) => n.changed)).toBe(true)

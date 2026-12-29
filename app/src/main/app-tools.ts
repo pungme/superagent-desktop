@@ -35,6 +35,7 @@ import {
   updateCalendarEvent
 } from './store'
 import { isChatActive } from './companion/reaper'
+import { receivedChatScope } from './user-app-guard'
 import type { LookResult } from './project-look'
 import { registerMoreAppTools } from './app-tools-more'
 
@@ -89,7 +90,8 @@ async function findable(words: string[]): Promise<(FindableChat & { running: boo
           : (projects.get(c.workspaceId) ?? ''),
       updatedAt: c.updatedAt,
       saidWords: [...(said.get(c.id)?.words ?? [])],
-      snippet: said.get(c.id)?.snippet,
+      // What was said about a stranger's app stays in that chat (user-app-guard.ts).
+      snippet: receivedChatScope(c.id) ? undefined : said.get(c.id)?.snippet,
       running: isChatActive(c.id)
     }))
     .filter((c) => c.projectName)

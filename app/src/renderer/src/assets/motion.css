@@ -1,0 +1,42 @@
+/* Shared, finite feedback. Geometry and hit targets settle immediately. */
+:root {
+  --motion-quick: 120ms;
+  --motion-normal: 180ms;
+  --motion-special: 240ms;
+  --motion-ease: cubic-bezier(0.22, 0.8, 0.24, 1);
+  --motion-exit: cubic-bezier(0.4, 0, 1, 1);
+}
+@keyframes motion-reveal {
+  from { opacity: 0.72; }
+  to { opacity: 1; }
+}
+/* These surfaces exist only after an explicit open. No route, transcript or list
+   entrance selector: mounting saved content must never replay an arrival. */
+.usage-popover,
+.branch-menu,
+.easy-mention-menu,
+.cal-modal,
+.rov-runs,
+.rov-saved {
+  animation: motion-reveal var(--motion-normal) var(--motion-ease);
+}
+/* Local control feedback only. Navigation and agent cards keep their existing
+   press styles, so a press never composites an entire card or desk. */
+:where(.settings-page, .today, .rov, .appsp, .easy-input-row) button:enabled:active {
+  opacity: 0.78;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-quick: 0ms;
+    --motion-normal: 0ms;
+    --motion-special: 0ms;
+  }
+}
+.app-asleep .usage-popover,
+.app-asleep .branch-menu,
+.app-asleep .easy-mention-menu,
+.app-asleep .cal-modal,
+.app-asleep .rov-runs,
+.app-asleep .rov-saved {
+  animation: none;
+}

@@ -1,0 +1,235 @@
+import { test, expect } from '@playwright/test'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { inApp, rig, shoot } from './_user-apps'
+
+/**
+ * Get apps, and sending one to a person. Every input goes to the hidden test copy's own pages, and
+ * its agent is a stand-in. SHOTS=<folder> also takes the pictures.
+ */
+const SHOTS = process.env.SHOTS
+
+// Fills the first form the page shows, the way a person would, and submits it.
+const USE: Record<string, string[]> = {
+  freezer: ['Peas', 'Bread', 'Soup'],
+  'reading-list': ['The Overstory', 'Piranesi', 'Stoner'],
+  'workout-log': ['Squat', 'Deadlift', 'Bench press'],
+  birthdays: ['Alex', 'Sam', 'Noor'],
+  habits: ['Stretch', 'Read', 'Walk']
+}
+const fill = (words: string[]): string => `(async () => {
+  const wait = () => new Promise((r) => setTimeout(r, 250))
+  let n = 0
+  for (const w of ${JSON.stringify(words)}) {
+    const form = document.querySelector('form')
+    if (!form) return 'no form'
+    for (const [i, el] of [...form.querySelectorAll('input')].entries()) {
+      if (el.type === 'date' && el.value) continue
+      if (el.type === 'date') el.value = '2026-0' + (3 + n) + '-1' + n
+      else if (el.type === 'number') el.value = String(3 + n)
+      else if (i === 0) el.value = w
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    form.requestSubmit()
+    await wait()
+    n++
+  }
+  return document.body.innerText
+})()`
+
+// Each theme from the start: switching a hidden window's theme leaves pictures of the old one.
+for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
+  test(`add ours, use each, send one, open a received one (${theme})`, async () => {
+    test.setTimeout(400_000)
+    const r = rig()
+    const out = join(r.tmp, 'out')
+    mkdirSync(out)
+    if (SHOTS) mkdirSync(SHOTS, { recursive: true })
+    const { app, page } = await r.launch()
+    await app.evaluate(({ nativeTheme }, t) => (nativeTheme.themeSource = t), theme)
+    await page.evaluate((t) => localStorage.setItem('cove.theme', t), theme)
+    await page.reload()
+    await page.waitForSelector('.sidebar', { timeout: 60_000 })
+    const both = async (name: string, id: string | null = null): Promise<void> => {
+      if (!SHOTS) return
+      await page.waitForTimeout(600)
+      await shoot(app, page, id, join(SHOTS, `${name}-${theme}.png`))
+    }
+    try {
+      await app.evaluate(({ dialog }) => {
+        dialog.showMessageBox = (async () => ({ response: 0, checkboxChecked: false })) as never
+      })
+      const sheet = page.locator('.appsp-sheet')
+      await page.getByTestId('sidebar-apps').click()
+      const store = page.getByTestId('apps-page')
+      await expect(store).toBeVisible()
+      await both('01-get-apps')
+      await store.getByRole('textbox').fill('plants to water')
+      await expect(store).toContainText('Nothing here does that yet')
+      await both('02-nothing-found')
+      await store.getByRole('button', { name: 'Have it made' }).click()
+      await expect(page.getByTestId('new-app-sheet').locator('textarea')).toHaveValue(
+        'plants to water'
+      )
+      await page.keyboard.press('Escape')
+      await expect(page.getByTestId('new-app-sheet')).toBeHidden()
+      await expect(store).toBeVisible()
+      await store.getByRole('textbox').fill('')
+      await store.locator('[data-app="freezer"] .appsp-open').click()
+      await both('03-app-page')
+      await page.keyboard.press('Escape')
+
+      // Add each of ours and use it.
+      const ids: Record<string, string> = {}
+      for (const [catalog, words] of Object.entries(USE)) {
+        await page.getByTestId('sidebar-apps').click()
+        await store.locator(`[data-app="${catalog}"]`).getByRole('button', { name: 'Add' }).click()
+        await expect(page.getByTestId('app-pane')).toBeVisible()
+        await expect(store).toBeHidden()
+        const find = (): Promise<string | undefined> =>
+          page.evaluate(
+            async (c) => (await window.cove.userApps.list()).find((a) => a.catalogId === c)?.id,
+            catalog
+          )
+        await expect.poll(find).toBeTruthy()
+        const id = (ids[catalog] = (await find())!)
+        await expect
+          .poll(() => inApp(app, id, 'document.readyState'), { timeout: 30_000 })
+          .toBe('complete')
+        await page.waitForTimeout(700)
+        await both(`1-${catalog}-empty`, id)
+        const text = String(await inApp(app, id, fill(words)))
+        expect(text, catalog).toContain(words[0])
+        expect(text, catalog).not.toMatch(/undefined|NaN|\[object|Invalid Date|threw:/)
+        await page.waitForTimeout(700)
+        await both(`2-${catalog}-used`, id)
+      }
+
+      // The person's own come first, and what is added is no longer among the ready ones.
+      await page.getByTestId('sidebar-apps').click()
+      await expect(store.locator('.appsp-mine')).toHaveCount(5)
+      await expect(store.locator('section').first()).toHaveAttribute('aria-label', 'Your apps')
+      await expect(store.locator('[data-app="freezer"]')).toHaveCount(0)
+      await both('04-yours')
+      // Sending one that has nothing of the person's in it.
+      const send = async (): Promise<void> => {
+        await store.getByRole('button', { name: 'More for Freezer' }).click()
+        await page.getByText('Send to someone…').click()
+      }
+      await send()
+      await expect(sheet).toContainText('Goes out')
+      await expect(sheet).toContainText('Anything written into those files goes too')
+      await expect(sheet).toContainText('It does not find everything')
+      await both('05-send')
+      const file = join(out, 'Freezer.superagent-app')
+      await app.evaluate(({ dialog }, file) => {
+        dialog.showSaveDialog = (async () => ({ canceled: false, filePath: file })) as never
+      }, file)
+      await sheet.getByRole('button', { name: 'Save as a file…' }).click()
+      await expect(sheet).toContainText('Saved')
+      await sheet.getByRole('button', { name: 'Done' }).click()
+      expect(existsSync(file)).toBe(true)
+      // What was typed into it never leaves.
+      const sent = JSON.parse(readFileSync(file, 'utf8')) as { files: Record<string, string> }
+      expect(Object.keys(sent.files)).toEqual(['index.html'])
+      expect(Buffer.from(sent.files['index.html'], 'base64').toString()).not.toContain('Peas')
+
+      // One with a private line written into the page is held back, and says what.
+      const own = join(r.data, 'apps', ids.freezer, 'files', 'index.html')
+      writeFileSync(
+        own,
+        readFileSync(own, 'utf8') +
+          '\n<!-- ask anna.private@somewhere.org, IBAN DE89 3704 0044 0532 0130 00 -->\n'
+      )
+      await send()
+      await expect(page.getByTestId('share-findings')).toContainText('anna.private@somewhere.org')
+      await expect(sheet.getByRole('button', { name: 'Save as a file…' })).toBeHidden()
+      await both('06-send-found')
+      await page.keyboard.press('Escape')
+      await expect(sheet).toBeHidden()
+      await expect(store).toBeVisible()
+
+      // A received file: looked at first, nothing kept until Add.
+      const pack = (files: Record<string, string>): string =>
+        JSON.stringify({
+          superagentApp: 1,
+          name: 'Plant watering',
+          line: 'Which plant wants water today',
+          icon: 'leaf',
+          color: 'green',
+          files: Object.fromEntries(
+            Object.entries(files).map(([k, v]) => [k, Buffer.from(v).toString('base64')])
+          )
+        })
+      const good = join(out, 'Plants.superagent-app')
+      writeFileSync(
+        good,
+        pack({
+          'index.html':
+            '<!doctype html><meta name="color-scheme" content="light dark"><title>Plants</title><h1>Plants</h1>'
+        })
+      )
+      const bad = join(out, 'Bad.superagent-app')
+      writeFileSync(bad, pack({ 'index.html': '<h1>x</h1>', '_agents/hooks.json': '{}' }))
+      const count = (): Promise<number> =>
+        page.evaluate(async () => (await window.cove.userApps.list()).length)
+      const open = async (path: string): Promise<void> => {
+        await app.evaluate(({ dialog }, path) => {
+          dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [path] })) as never
+        }, path)
+        await page.getByTestId('sidebar-apps').click()
+        await store.getByRole('button', { name: 'Add from a file…' }).click()
+      }
+      await open(bad)
+      await expect(sheet).toContainText('cannot be opened')
+      await both('07-refused')
+      await sheet.getByRole('button', { name: 'Close' }).click()
+      await open(good)
+      await expect(sheet).toContainText('Someone else made this')
+      await both('08-received')
+      expect(await count()).toBe(5)
+      await sheet.getByRole('button', { name: 'Cancel' }).click()
+      expect(await count()).toBe(5)
+      await open(good)
+      await sheet.getByRole('button', { name: 'Add' }).click()
+      await expect.poll(count).toBe(6)
+      await expect(page.getByTestId('app-pane')).toBeVisible()
+
+      // Its agent is started shut into the app's folder, whatever the person's usual mode is.
+      const got = await page.evaluate(async () =>
+        (await window.cove.userApps.list()).find((a) => a.origin === 'received')!
+      )
+      await page.waitForTimeout(700)
+      await both('09-received-open', got.id)
+      const composer = page.locator('textarea.easy-input:visible')
+      // Its chat is beside it from the start.
+      await expect.poll(async () => (await composer.boundingBox())?.width ?? 0).toBeGreaterThan(200)
+      await composer.fill('make the title bigger')
+      await composer.press('Enter')
+      const started = (): { args: string[]; cwd: string }[] =>
+        readFileSync(r.log, 'utf8')
+          .split('\n')
+          .filter(Boolean)
+          .map((l) => JSON.parse(l))
+          .filter((l) => l.start && l.cwd.includes(got.id))
+      await expect.poll(() => started().length, { timeout: 30_000 }).toBeGreaterThan(0)
+      for (const s of started()) {
+        expect(s.args).toEqual(
+          expect.arrayContaining(['--restricted', '--safe-mode', '--strict-mcp-config'])
+        )
+        expect(s.args.slice(-2)).toEqual(['--tools', 'Read,Edit,Write,Glob,Grep'])
+        expect(s.args.join(' ')).not.toMatch(/bypassPermissions|--mcp-config |--add-dir/)
+        expect(s.cwd.endsWith(join('apps', got.id, 'files'))).toBe(true)
+      }
+      await expect(
+        page.locator('p:visible', { hasText: 'It is ready, beside this chat.' })
+      ).toBeVisible({
+        timeout: 30_000
+      })
+      await page.waitForTimeout(1500)
+      // Without the app's own view laid over, the chat is what shows.
+      await both('10-received-chat')
+    } finally {
+      await app.close()
+    }
+  })

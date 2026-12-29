@@ -774,8 +774,8 @@ Windows 10 and 11, yes: see [Platforms](#platforms) for what is Mac-only for now
   Or let CI do it, which is now the usual way — see CLAUDE.md for the short
   version. Pushing to main releases NOTHING on its own: the trigger is
   app/package.json's version changing, with a matching notes-<version>.md
-  beside it. .github/workflows/release.yml then runs this same script on a
-  macOS runner (proven since 1.9.1-beta.18; all five secrets are set).
+  beside it. .github/workflows/release.yml then runs the parts of this same script
+  in jobs side by side; the release is a draft until every check passed.
 
   The channel is the version, not a branch — 1.9.1-beta.19 publishes as a
   GitHub prerelease (the beta channel), 1.9.2 publishes as latest — so betas

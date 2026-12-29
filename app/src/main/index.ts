@@ -156,6 +156,7 @@ import {
   setTurnPrefixProbe,
   setApprovalOpenProbe,
   setQuickContext,
+  startTidying,
   promisedOf,
   agentPidsOf,
   listSessions as listAgentSessions
@@ -177,6 +178,8 @@ import {
   restoreHeldSpawns,
   conductorTurnPrefix,
   afterCompact,
+  compactingBegan,
+  forgetSentState,
   setGeneratingProbe,
   setBackgroundProbe,
   setCleanupProbes,
@@ -246,6 +249,9 @@ import { signInBus } from './google-signin'
 import { registerFilesIpc } from './files'
 import { registerPdfScheme, handlePdfScheme } from './pdf-scheme'
 import { registerUserApps } from './user-apps'
+import { catchAppFiles } from './user-app-share'
+
+catchAppFiles()
 
 registerPdfScheme()
 import { registerImageSaveIpc } from './image-save'
@@ -763,6 +769,16 @@ app.whenReady().then(async () => {
       if (chatId) afterCompact(chatId, pre, post)
     }
   )
+  // Its last state block is gone, or was never read: the next one goes whole (shared/conductor-state-block.ts).
+  agentBus.on('compacting', ({ chatId }: { chatId?: string }) => chatId && compactingBegan(chatId))
+  for (const gone of ['started', 'unread'])
+    agentBus.on(gone, ({ chatId }: { chatId?: string }) => chatId && forgetSentState(chatId))
+  // In the log, so every phone shows it; the window has its own line with the seconds (WaitingLine).
+  agentBus.on('waits-for-room', ({ chatId, text }: { chatId: string; text: string }) => {
+    void import('./companion/log').then(({ record }) => record(chatId, { kind: 'notice', text }))
+  })
+  // Conductors make room between turns while the person is quiet (shared/tidy.ts).
+  startTidying()
   // Agents started while the Mac was busy are still held after a restart; booted simulators are
   // named and matched to their agent in Main's state block.
   restoreHeldSpawns()

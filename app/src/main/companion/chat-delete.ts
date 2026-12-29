@@ -27,7 +27,7 @@ export interface ChatDeleteDeps {
   /** Stop its agent. Resolves once it has exited; false when it would not in time. */
   stop: (chatId: string, why: string) => Promise<boolean>
   /** Delete the conversation and its copy (rpc.ts deleteChatFully). */
-  remove: (chatId: string, why: string) => Promise<unknown>
+  remove: (chatId: string, why: string) => Promise<{ stays?: string }>
 }
 
 /** For a phone from before the question: it shows this as it is, and has deleted nothing. */
@@ -78,8 +78,8 @@ async function decide(
     return cwd ? unkeptWork(worktreeProject(cwd), cwd) : NONE
   }
   const done = async (): Promise<Answer> => {
-    await deps.remove(chatId, WHY)
-    return { deleted: true }
+    const { stays: kept } = await deps.remove(chatId, WHY)
+    return { deleted: true, ...(kept ? { stays: kept } : {}) }
   }
   /** Not deleted, in words. An older phone shows them only as an error. */
   const stays = (words: string): Answer =>

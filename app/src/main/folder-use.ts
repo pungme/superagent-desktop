@@ -23,11 +23,22 @@ function onDisk(path: string, seen?: Map<string, string>): string {
     const code = (e as NodeJS.ErrnoException).code
     const up = dirname(path)
     // Not there (any more): its nearest folder that is. Anything else is not an answer.
-    if ((code !== 'ENOENT' && code !== 'ENOTDIR') || up === path) throw e
-    out = onDisk(up, seen) + path.slice(up.length).replace(/[\\/]+$/, '')
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') throw e
+    // Not even its root (a Windows drive or share that is gone): as written, it is no folder that is there.
+    out = up === path ? path : onDisk(up, seen) + path.slice(up.length).replace(/[\\/]+$/, '')
   }
   seen?.set(path, out)
   return out
+}
+
+/** One line in the log for each chat and path: one of these keeps every folder, and nobody would know why. */
+const logged = new Set<string>()
+function logUnsure(who: string, path: string, e: unknown): void {
+  const key = `${who} ${path}`
+  if (logged.has(key)) return
+  logged.add(key)
+  const why = (e as NodeJS.ErrnoException)?.code ?? String(e)
+  console.log(`[folder-use] folders are kept, cannot read ${path} (${who}): ${why}`)
 }
 
 interface Row {
@@ -63,7 +74,8 @@ export function folderUse(
       let here: string
       try {
         here = onDisk(at, paths)
-      } catch {
+      } catch (e) {
+        logUnsure(`chat ${r.id}`, at, e)
         unsure = true
         continue
       }
@@ -79,7 +91,8 @@ export function folderUse(
         }
     }
     return unsure ? { state: 'unknown' } : { state: 'free' }
-  } catch {
+  } catch (e) {
+    logUnsure('the folder itself', folder, e)
     return { state: 'unknown' }
   }
 }

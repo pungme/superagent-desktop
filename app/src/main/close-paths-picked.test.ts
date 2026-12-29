@@ -1,7 +1,9 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { afterEach, describe, it, expect, beforeEach, vi } from 'vitest'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { h, tools, git, commit, db, closed, said, conflict, ahead, edits, reviewer, finished, sweepTwice } from '../test/close-paths-project'
+
+const sessionGit = await import('./session-git')
 
 /**
  * What the person's "Close anyway" closes, and what it does not (close-paths.test.ts has the other paths).
@@ -289,6 +291,7 @@ describe('the person picked "Close anyway" for named agents (2026-12-25, asked t
 
 // 2026-12-28: a folder is never removed while any other chat works in it (folder-use.ts).
 describe('a close that takes the folder, with another chat in it', () => {
+  afterEach(() => void vi.restoreAllMocks())
   it.each(['discard', 'merge'] as const)('how: %s closes the agent, keeps the folder and says so', async (how) => {
     const server = new Map<string, (i: unknown) => Promise<{ content: { text: string }[] }>>()
     tools.registerConductorTools(
@@ -315,7 +318,39 @@ describe('a close that takes the folder, with another chat in it', () => {
     const kept = await run(`${how}-shared`, true)
     expect(kept).toContain('“Neighbour” works there too')
     expect(existsSync(join(h.proj, '.worktrees', `${how}-shared`, 'a.txt'))).toBe(true)
+    // A merge commits the neighbour's edits too: said, not left to be found.
+    expect(kept.includes('whichever chat did it')).toBe(how === 'merge')
     expect(await run(`${how}-alone`, false)).not.toContain('stays')
     expect(existsSync(join(h.proj, '.worktrees', `${how}-alone`))).toBe(false)
+  })
+
+  it.each(['conductor_merge_session', 'the phone'])('%s: says whose work came along, or nothing', async (by) => {
+    const server = new Map<string, (i: unknown) => Promise<{ content: { text: string }[] }>>()
+    tools.registerConductorTools(
+      { registerTool: (n: string, _d: unknown, fn: never) => void server.set(n, fn) } as never,
+      { chatId: 'main' }
+    )
+    const merge = async (name: string, shared: boolean): Promise<string> => {
+      const id = finished(name, () => undefined)
+      const at = join(h.proj, '.worktrees', name)
+      if (shared)
+        db()
+          .prepare("INSERT INTO chats (id, workspaceId, title, updatedAt, cwd) VALUES (?, 'w1', 'Neighbour', 1, ?)")
+          .run(`beside-${name}`, at)
+      writeFileSync(join(at, `${name}.txt`), 'work')
+      commit(at, 'work')
+      vi.spyOn(sessionGit, 'freshGit').mockResolvedValue({ branch: name, unmerged: 1 })
+      if (by === 'the phone') {
+        const r = await tools.conductorMergeFor('w1', id)
+        expect(r.ok).toBe(true)
+        return r.stays ?? ''
+      }
+      const t = (db().prepare('SELECT ticketNumber AS t FROM chats WHERE id = ?').get(id) as { t: number }).t
+      return (await server.get('conductor_merge_session')!({ ticket: t })).content[0].text
+    }
+    const tag = by === 'the phone' ? 'p' : 'm'
+    expect(await merge(`${tag}-shared`, true)).toMatch(/“Neighbour” works there too\. Everything changed there was added, whichever chat did it\./)
+    expect(existsSync(join(h.proj, '.worktrees', `${tag}-shared`, 'a.txt'))).toBe(true)
+    expect(await merge(`${tag}-alone`, false)).not.toMatch(/stays,|whichever/)
   })
 })

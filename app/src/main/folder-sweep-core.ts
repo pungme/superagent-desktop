@@ -246,7 +246,10 @@ export async function sweepProject(
       continue
     }
 
-    if (!deps.free(path)) continue
+    if (!deps.free(path)) {
+      log(`sweep: kept ${path}: another chat works there, or the Mac cannot tell`)
+      continue
+    }
 
     if (isShellFolder(path)) {
       if (removeShellFolder(path)) {

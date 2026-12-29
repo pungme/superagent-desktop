@@ -28,7 +28,8 @@ vi.mock('./computer-tools', () => ({ setShellGapProbe: () => undefined }))
 vi.mock('./conductor-store', () => ({ conductorOfMain: () => null }))
 vi.mock('./store', () => ({
   clearChatSession: () => undefined,
-  getDb: () => ({}),
+  // A store with nothing in it: one that cannot be read starts a chat with no tools.
+  getDb: () => ({ prepare: () => ({ get: () => undefined }) }),
   getChat: () => undefined,
   swapAgentSession: () => null,
   takeCatchUp: () => null,
