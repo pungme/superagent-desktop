@@ -21,7 +21,7 @@ export const CATALOG: CatalogApp[] = [
     line: 'What’s in the freezer, and what to use up first',
     icon: 'food',
     color: 'blue',
-    version: 1
+    version: 2
   },
   {
     id: 'reading-list',
@@ -29,7 +29,7 @@ export const CATALOG: CatalogApp[] = [
     line: 'Books to read, reading and finished',
     icon: 'book',
     color: 'orange',
-    version: 1
+    version: 2
   },
   {
     id: 'workout-log',
@@ -37,7 +37,7 @@ export const CATALOG: CatalogApp[] = [
     line: 'Sets and weights, and how each exercise is going',
     icon: 'run',
     color: 'red',
-    version: 1
+    version: 2
   },
   {
     id: 'birthdays',
@@ -45,7 +45,7 @@ export const CATALOG: CatalogApp[] = [
     line: 'Whose birthday is next, and how old they turn',
     icon: 'gift',
     color: 'pink',
-    version: 1
+    version: 2
   },
   {
     id: 'habits',
@@ -53,7 +53,7 @@ export const CATALOG: CatalogApp[] = [
     line: 'One tick a day for the things you want to keep up',
     icon: 'check',
     color: 'green',
-    version: 1
+    version: 2
   }
 ]
 

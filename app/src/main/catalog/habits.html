@@ -2,44 +2,330 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Habits</title>
+<!-- One paper punch card per habit, one hole a day. The cards keep their colours in the dark. -->
 <style>
-:root{color-scheme:light dark;--bg:#f6f6f7;--card:#fff;--text:#1d1e23;--dim:#63646b;--line:rgba(0,0,0,.12);--acc:#146b49;--on:#fff;--soft:#e3f1ea;--warn:#96530a}
-@media (prefers-color-scheme:dark){:root{--bg:#1e1f24;--card:#26272e;--text:#ededf0;--dim:#a3a4ac;--line:rgba(255,255,255,.14);--acc:#6fcf9b;--on:#141519;--soft:#1f352a;--warn:#f0b35a}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 -apple-system,system-ui,sans-serif}
-main{max-width:760px;margin:0 auto;padding:28px 20px 48px}h1{font-size:22px;margin:0 0 4px}h2{font-size:14px;margin:26px 0 8px;color:var(--dim)}p{margin:0}
-.sub{color:var(--dim);font-size:13px}form{display:flex;flex-wrap:wrap;gap:10px;margin:18px 0;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
-label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--dim);flex:1 1 120px}label.wide{flex-basis:220px}
-input,select,button{font:inherit;color:var(--text);height:36px;border:1px solid var(--line);border-radius:8px;background:var(--card);padding:0 10px;min-width:0}
-button{cursor:pointer;font-weight:600;font-size:13px}button.go{background:var(--acc);border-color:var(--acc);color:var(--on);align-self:flex-end;padding:0 18px}
-button.quiet{border-color:transparent;background:none;color:var(--dim);font-weight:500}:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
-ul{list-style:none;margin:0;padding:0;background:var(--card);border:1px solid var(--line);border-radius:12px}ul:empty{display:none}
-li{display:flex;align-items:center;gap:10px;padding:10px 12px;border-bottom:1px solid var(--line)}li:last-child{border:0}li .t{flex:1;min-width:0;overflow-wrap:anywhere}
-.empty{border:1px dashed var(--line);border-radius:12px;padding:28px 16px;text-align:center;color:var(--dim)}[hidden]{display:none!important}
-.big{font-size:40px;font-weight:700;line-height:1.1}.hi{background:var(--soft);border-radius:12px;padding:14px 16px;margin:18px 0}
-.week{display:flex;gap:4px}.dot{width:30px;height:30px;padding:0;border-radius:50%;color:var(--dim)}.dot.on{background:var(--acc);border-color:var(--acc);color:var(--on)}li{flex-wrap:wrap}li .t{flex:1 1 160px}
+:root {
+  color-scheme: light dark;
+  --desk: #e9ede7; --ink: #17211c; --dim: #55625b; --edge: #b9c4bc; --hole: #f3f6f1;
+  --print: #1d1712; --focus: #17211c;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --desk: #121a17; --ink: #eef3ef; --dim: #9dada4; --edge: #3a4942; --hole: #0b110f; --focus: #eef3ef }
+}
+.c0 { --stock: #ff9270 } .c1 { --stock: #ffc84a } .c2 { --stock: #7fd6a4 } .c3 { --stock: #8cc4f7 } .c4 { --stock: #cfaef5 } .c5 { --stock: #f7a8c4 }
+@media (prefers-color-scheme: dark) {
+  .c0 { --stock: #ee7f5e } .c1 { --stock: #e9b13a } .c2 { --stock: #66bf8d } .c3 { --stock: #74ade2 } .c4 { --stock: #b897e0 } .c5 { --stock: #e08fae }
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { margin: 0; background: var(--desk); color: var(--ink); font: 15px/1.4 -apple-system, "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased }
+main { max-width: 1240px; margin: 0 auto; padding: 26px 16px 96px }
+button, input { font: inherit; color: inherit }
+button { border: 0; background: none; padding: 0; cursor: pointer }
+:focus { outline: 0 }
+:focus-visible { outline: 2.5px solid var(--focus); outline-offset: 2px }
+
+header { padding: 0 4px 22px }
+h1 { margin: 0; font-size: clamp(34px, 9vw, 60px); line-height: 1; font-weight: 800; letter-spacing: -.035em; text-wrap: balance }
+.date { margin: 0 0 8px; color: var(--dim); font-weight: 550 }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 350px), 1fr)); gap: 16px; align-items: start; margin: 0; padding: 0; list-style: none }
+
+/* A card: coloured stock, one corner cut off so it can only go in the right way round. */
+.wrap { filter: drop-shadow(0 1px 0 #0001) drop-shadow(0 8px 10px #17211c26) }
+@media (prefers-color-scheme: dark) { .wrap { filter: drop-shadow(0 8px 12px #0009) } }
+.card { position: relative; background: var(--stock); color: var(--print); --focus: #1d1712; border-radius: 10px; padding: 16px 16px 12px; clip-path: polygon(22px 0, 100% 0, 100% 100%, 0 100%, 0 22px) }
+.top { display: flex; align-items: center; gap: 14px; min-height: 68px }
+.name { flex: 1; min-width: 0; text-align: left; padding-left: 8px }
+.name b { display: block; font-size: 23px; line-height: 1.12; font-weight: 750; letter-spacing: -.02em }
+.name span { display: block; margin-top: 4px; font-size: 13.5px; font-weight: 550; opacity: .78 }
+
+/* Today's hole, the one big thing to press. */
+.today { flex: none; position: relative; width: 68px; height: 68px; border-radius: 50%; border: 2px dashed currentColor; font-size: 13px; font-weight: 700; transition: transform .15s, background .15s }
+.today:hover { background: #ffffff55 }
+.today:active { transform: scale(.93) }
+.today.on, .slot.on { border: 0; background: var(--hole); box-shadow: inset 0 3px 4px #00000059, inset 0 0 0 1px #0000004d, 0 1px 0 #ffffff59 }
+.today.on { color: var(--ink) }
+.today svg { width: 26px; display: block; margin: auto }
+
+.month { display: grid; grid-template-columns: repeat(16, 1fr); gap: 5px 3px; margin: 14px 0 10px }
+.slot { height: 28px; border-radius: 4px; border: 1px solid #1d171266; font: 600 10px/1 ui-monospace, "SF Mono", Menlo, Consolas, monospace; letter-spacing: -.04em; text-align: center }
+.slot:not(:disabled):hover { background: #ffffff66 }
+.slot.now { border: 2px solid var(--print) }
+.slot.on.now { outline: 1.5px solid var(--print); outline-offset: 1.5px }
+.slot.on { font-size: 0 }
+.slot:disabled { cursor: default; border-color: #1d171233; color: #1d171280 }
+.slot:focus-visible { outline: 2.5px solid var(--print); outline-offset: 2px; position: relative }
+
+.foot { display: flex; align-items: center; font-size: 13px; font-weight: 600; min-height: 28px }
+.foot .m { min-width: 96px; text-align: center }
+.foot .more { margin-left: auto }
+.foot button { min-width: 28px; height: 28px; border-radius: 7px; padding: 0 8px }
+.foot button:hover:not(:disabled) { background: #1d17121f }
+.foot button:disabled { opacity: .3; cursor: default }
+
+.stamp { position: absolute; right: 90px; top: 44px; padding: 3px 10px; border: 3px solid #b3201a; border-radius: 6px; color: #b3201a; font-size: 17px; font-weight: 850; transform: rotate(-9deg); mix-blend-mode: multiply; pointer-events: none }
+
+.edit { border-top: 1px dashed #1d171266; margin-top: 8px; padding: 12px 0 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px }
+.edit input { flex: 1 1 100%; height: 38px; padding: 0 12px; border: 0; border-radius: 8px; background: #ffffffa6; font-weight: 600 }
+.inks { display: flex; gap: 7px }
+.inks button { width: 28px; height: 28px; border-radius: 50%; background: var(--stock); border: 2px solid #1d171255 }
+.inks button[aria-checked=true] { border: 3px solid var(--print) }
+.edit .text { margin-left: auto; height: 34px; padding: 0 10px; border-radius: 8px; font-weight: 650; font-size: 13.5px }
+.edit .text:hover { background: #1d17121f }
+
+/* The blank card, where a new habit is written. */
+.blank .card { background: none; clip-path: none; border: 2px dashed var(--edge); color: var(--ink); --focus: var(--ink); padding: 14px 14px 14px 22px; transition: border-color .15s }
+.wrap.blank { filter: none }
+.blank .card:focus-within { border-color: var(--ink) }
+.blank form { display: flex; align-items: center; gap: 10px }
+.blank input { flex: 1; min-width: 0; height: 44px; border: 0; background: none; font-size: 20px; font-weight: 700; letter-spacing: -.02em }
+.blank input::placeholder { color: var(--dim); opacity: 1 }
+.go { height: 40px; padding: 0 18px; border-radius: 20px; background: var(--ink); color: var(--desk); font-weight: 700; transition: opacity .15s }
+.blank input:placeholder-shown + .go { opacity: 0; pointer-events: none }
+
+/* Nothing yet: the same blank card, big, on real stock. */
+.fresh .cards { max-width: 560px; grid-template-columns: minmax(0, 1fr) }
+.fresh .blank .card { background: var(--stock); border: 0; color: var(--print); --focus: var(--print); clip-path: polygon(22px 0, 100% 0, 100% 100%, 0 100%, 0 22px); padding: 18px 16px 16px }
+.fresh .wrap.blank { filter: drop-shadow(0 10px 14px #17211c33) }
+.fresh .blank form { padding: 0 0 0 8px; border-bottom: 2px solid var(--print); margin-bottom: 18px }
+.fresh .blank input { font-size: 23px; height: 54px }
+.fresh .blank input::placeholder { color: #1d1712b3 }
+.fresh .go { background: var(--print); color: #fff }
+.blank .month { margin: 0 }
+.ideas { margin: 22px 4px 0 }
+.ideas p { margin: 0 0 10px; color: var(--dim); font-weight: 550 }
+.ideas div { display: flex; flex-wrap: wrap; gap: 8px }
+.ideas button { height: 38px; padding: 0 15px; border-radius: 19px; border: 1.5px solid var(--edge); font-weight: 600; font-size: 14px }
+.ideas button:hover { border-color: var(--ink) }
+
+.toast { position: fixed; left: 50%; bottom: 18px; translate: -50% 0; display: flex; align-items: center; gap: 6px; max-width: calc(100% - 32px); padding: 6px 6px 6px 18px; border-radius: 24px; background: var(--ink); color: var(--desk); font-weight: 600; font-size: 14px; box-shadow: 0 8px 30px #0005 }
+.toast span { padding: 6px 8px 6px 0; overflow-wrap: anywhere }
+.toast button { height: 34px; padding: 0 15px; border-radius: 17px; background: var(--desk); color: var(--ink); font-weight: 700 }
+.chad { position: fixed; z-index: 9; border-radius: 50%; pointer-events: none; background: var(--stock) }
 </style>
 </head>
 <body>
-<main>
-<h1>Habits</h1><p class="sub">One tick a day for the things you want to keep up.</p>
-<form id="f"><label class="wide">A habit<input id="name" required maxlength="80" placeholder="Walk for 20 minutes"></label><button class="go">Add</button></form>
-<p class="empty" id="empty">No habits yet. Start with one you can do today.</p><ul id="list"></ul>
+<main id="main">
+  <header><p class="date" id="date"></p><h1 id="title" aria-live="polite"></h1></header>
+  <ul class="cards" id="cards"></ul>
+  <div class="ideas" id="ideas" hidden><p>Or start with one of these</p><div></div></div>
 </main>
+<div class="toast" id="toast" role="status" hidden><span></span><button type="button">Undo</button></div>
+
 <script>
-const $=i=>document.getElementById(i);
-const el=(t,c,...k)=>{const e=document.createElement(t);if(c)e.className=c;e.append(...k);return e};
-const button=(c,text,fn,label)=>{const b=el('button',c,text);b.type='button';b.onclick=fn;if(label)b.setAttribute('aria-label',label);return b};
-const day=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
-const show=s=>new Date(s+'T00:00').toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'});
-let habits=superagent.data.get('habits',[]);const save=()=>superagent.data.set('habits',habits);
-const back=n=>{const d=new Date();d.setDate(d.getDate()-n);return d};
-function streak(h){let n=h.done.includes(day(new Date()))?0:1,c=0;while(h.done.includes(day(back(n)))){c++;n++}return c}
-function draw(){$('empty').hidden=!!habits.length;$('list').replaceChildren(...habits.map(h=>{const days=el('div','week');
-for(let n=6;n>=0;n--){const d=back(n),k=day(d),on=h.done.includes(k);const b=button('dot'+(on?' on':''),d.toLocaleDateString(undefined,{weekday:'narrow'}),()=>{h.done=on?h.done.filter(x=>x!==k):[...h.done,k];save();draw()},h.name+', '+show(k));b.setAttribute('aria-pressed',on);days.append(b)}
-const s=streak(h);return el('li','',el('div','t',el('b','',h.name),el('p','sub',s?s+(s===1?' day':' days')+' in a row':h.done.length?'Start again today':'Not started')),days,button('quiet','Remove',()=>{habits=habits.filter(x=>x!==h);save();draw()},'Remove '+h.name))}))}
-$('f').onsubmit=e=>{e.preventDefault();const name=$('name').value.trim();if(!name)return;habits.push({name,done:[]});save();$('name').value='';draw()};draw();
+const $ = (id) => document.getElementById(id)
+const el = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids); return e }
+const button = (cls, text, label, fn) => { const b = el('button', cls, text); b.type = 'button'; if (label) b.setAttribute('aria-label', label); b.onclick = fn; return b }
+const calm = matchMedia('(prefers-reduced-motion: reduce)')
+// A long word gets smaller first, and then a hyphen: never a loose letter on the next line.
+const soft = (t, from = 7) => t.replace(/[\p{L}\p{N}]+/gu, (w) => { const c = [...w]; return c.length < from ? w : c.map((x, i) => (i > 2 && i < c.length - 2 ? '\u00AD' + x : x)).join('') })
+const fits = (e, least, text = e.textContent) => { e.dataset.fit = least; e.dataset.text = e.textContent = text; return e }
+function fit() {
+  for (const e of document.querySelectorAll('[data-fit]')) {
+    e.style.fontSize = ''; if (e.textContent !== e.dataset.text) e.textContent = e.dataset.text
+    let size = parseFloat(getComputedStyle(e).fontSize)
+    const least = size * e.dataset.fit
+    while (e.scrollWidth > e.clientWidth && size > least) e.style.fontSize = (size -= .5) + 'px'
+    if (e.scrollWidth > e.clientWidth) e.textContent = soft(e.dataset.text)
+  }
+}
+addEventListener('resize', fit)
+const pad = (n) => String(n).padStart(2, '0')
+const iso = (d) => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
+const today = () => iso(new Date())
+const daysAgo = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return iso(d) }
+const plural = (n, one) => n + ' ' + one + (n === 1 ? '' : 's')
+const IDEAS = ['Walk 20 minutes', 'Read ten pages', 'Stretch', 'Drink more water', 'In bed by eleven']
+const COLOURS = ['Red', 'Yellow', 'Green', 'Blue', 'Purple', 'Pink']
+
+// Kept: [{ name, done: ['2026-01-31', …], colour? }]. Colour is a number in COLOURS; older cards have none.
+let habits = superagent.data.get('habits', [])
+let editing = null, undo = null, timer, drawn = today()
+const monthOf = new Map() // habit → the month its card shows, 0 = this one, -1 = the one before
+const save = () => superagent.data.set('habits', habits)
+const colourOf = (h) => h.colour ?? habits.indexOf(h) % COLOURS.length
+
+function streak(h) {
+  const done = new Set(h.done)
+  let n = done.has(today()) ? 0 : 1, count = 0
+  while (done.has(daysAgo(n))) { count++; n++ }
+  return count
+}
+function status(h) {
+  const s = streak(h)
+  if (s > 1) return s + ' days in a row'
+  if (!h.done.length) return 'New card'
+  const month = h.done.filter((d) => d.startsWith(today().slice(0, 7))).length
+  return month ? plural(month, 'day') + ' this month' : 'A fresh start today'
+}
+
+function toggle(h, day) {
+  const on = !h.done.includes(day)
+  h.done = on ? [...h.done, day] : h.done.filter((d) => d !== day)
+  save(); draw()
+  if (on) punched(h, day)
+}
+
+// The hole opens, the card gives a little, and the bit of paper falls out.
+function punched(h, day) {
+  if (calm.matches) return
+  const card = document.querySelector(`[data-card="${habits.indexOf(h)}"]`)
+  const holes = [card.querySelector(`[data-day="${day}"]`), day === today() && card.querySelector('.today')].filter(Boolean)
+  card.animate([{ transform: 'none' }, { transform: 'translateY(3px) scale(.988)' }, { transform: 'none' }], { duration: 260, easing: 'ease-out' })
+  for (const hole of holes) {
+    hole.animate([{ transform: 'scale(.2)' }, { transform: 'scale(1.09)', offset: .6 }, { transform: 'none' }], { duration: 300, easing: 'ease-out' })
+    const r = hole.getBoundingClientRect(), chad = el('i', 'chad c' + colourOf(h))
+    Object.assign(chad.style, { left: r.x + 'px', top: r.y + 'px', width: r.width + 'px', height: r.height + 'px', borderRadius: hole.classList.contains('slot') ? '4px' : '50%' })
+    document.body.append(chad)
+    const side = Math.random() * 90 - 45
+    chad.animate([{ transform: 'none', opacity: 1 }, { transform: `translate(${side * .4}px, -26px) rotate(${side}deg)`, opacity: 1, offset: .25 }, { transform: `translate(${side}px, 260px) rotate(${side * 7}deg) scale(.7)`, opacity: 0 }], { duration: 850, easing: 'cubic-bezier(.35,.1,.7,1)' }).onfinish = () => chad.remove()
+  }
+  if (day === today() && habits.length > 1 && habits.every((x) => x.done.includes(day)))
+    document.querySelectorAll('.today').forEach((b, i) => b.animate([{ transform: 'none' }, { transform: 'scale(1.16)' }, { transform: 'none' }], { duration: 380, delay: 320 + i * 90, easing: 'ease-out' }))
+}
+
+function monthGrid(h) {
+  const now = new Date(), first = new Date(now.getFullYear(), now.getMonth() + (monthOf.get(h) || 0), 1)
+  const count = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate(), i = habits.indexOf(h)
+  const grid = el('div', 'month')
+  grid.setAttribute('role', 'group')
+  const name = first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
+  grid.setAttribute('aria-label', h.name + ', ' + name + '. Arrow keys move between days.')
+  let stop = null
+  for (let n = 1; n <= count; n++) {
+    const date = new Date(first.getFullYear(), first.getMonth(), n), day = iso(date), on = h.done.includes(day)
+    const b = button('slot' + (on ? ' on' : '') + (day === today() ? ' now' : ''), String(n), date.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }), () => toggle(h, day))
+    b.dataset.day = day; b.dataset.key = i + day; b.tabIndex = -1
+    b.setAttribute('aria-pressed', on); b.disabled = day > today()
+    if (!b.disabled) stop = b
+    grid.append(b)
+  }
+  if (stop) stop.tabIndex = 0
+  grid.onkeydown = (e) => {
+    const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -16, ArrowDown: 16 }[e.key], all = [...grid.children]
+    const to = step && all[all.indexOf(document.activeElement) + step]
+    if (step) e.preventDefault()
+    if (to && !to.disabled) { all.forEach((b) => (b.tabIndex = -1)); to.tabIndex = 0; to.focus() }
+  }
+  return { grid, name: first.toLocaleDateString(undefined, first.getFullYear() === now.getFullYear() ? { month: 'long' } : { month: 'short', year: 'numeric' }), full: [...grid.children].every((b) => b.classList.contains('on')) }
+}
+
+const TICK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>'
+
+function cardFor(h, i) {
+  const on = h.done.includes(today()), m = monthGrid(h)
+  const hole = button('today' + (on ? ' on' : ''), on ? '' : 'Today', h.name + (on ? ', done today' : ', punch today'), () => toggle(h, today()))
+  if (on) hole.innerHTML = TICK
+  hole.dataset.key = 'today' + i; hole.setAttribute('aria-pressed', on)
+  if (i < 9) hole.title = 'Key ' + (i + 1)
+  const turn = (by) => () => { monthOf.set(h, (monthOf.get(h) || 0) + by); draw() }
+  const before = button('', '‹', 'Month before', turn(-1)), after = button('', '›', 'Month after', turn(1))
+  before.dataset.key = 'before' + i; after.dataset.key = 'after' + i; after.disabled = !(monthOf.get(h) || 0)
+  const more = button('more', editing === h ? 'Done' : 'Edit', (editing === h ? 'Done with ' : 'Edit ') + h.name, () => {
+    if (editing === h) return finish()
+    if (editing) finish()
+    editing = h; draw(); document.querySelector('.edit input').select()
+  })
+  more.dataset.key = 'more' + i; more.setAttribute('aria-expanded', editing === h)
+  const card = el('div', 'card c' + colourOf(h),
+    el('div', 'top', el('div', 'name', fits(el('b'), .7, h.name), el('span', '', status(h))), hole),
+    m.grid,
+    el('div', 'foot', before, el('span', 'm', m.name), after, more))
+  if (m.full) card.append(el('span', 'stamp', 'Full card'))
+  if (editing === h) card.append(editor(h))
+  card.dataset.card = i
+  return el('li', 'wrap', card)
+}
+
+// Keeps the name as it stands in the box and closes it.
+function finish() {
+  const v = document.querySelector('.edit input').value.trim(), i = habits.indexOf(editing)
+  if (v) editing.name = v
+  editing = null; save(); draw(); document.querySelector(`[data-key="more${i}"]`)?.focus()
+}
+function editor(h) {
+  const name = el('input'); name.value = h.name; name.maxLength = 80; name.setAttribute('aria-label', 'Name'); name.dataset.key = 'name'
+  name.onkeydown = (e) => { if (e.key === 'Enter') finish(); if (e.key === 'Escape') { editing = null; draw(); document.querySelector(`[data-key="more${habits.indexOf(h)}"]`).focus() } }
+  const inks = el('div', 'inks'); inks.setAttribute('role', 'radiogroup'); inks.setAttribute('aria-label', 'Card colour')
+  COLOURS.forEach((c, n) => {
+    const b = button('c' + n, '', c, () => { h.name = name.value.trim() || h.name; h.colour = n; save(); draw() })
+    b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', n === colourOf(h)); b.dataset.key = 'ink' + n; inks.append(b)
+  })
+  const remove = button('text', 'Remove', 'Remove ' + h.name, () => {
+    const at = habits.indexOf(h)
+    // Each card keeps the colour it has when the one above it goes.
+    habits.forEach((x) => (x.colour = colourOf(x)))
+    habits = habits.filter((x) => x !== h); editing = null; save(); draw()
+    toast('“' + h.name + '” removed', () => { habits.splice(at, 0, h); save(); draw() })
+  })
+  return el('div', 'edit', name, inks, remove)
+}
+
+function toast(text, back) {
+  undo = back
+  $('toast').firstElementChild.textContent = soft(text, 19); $('toast').hidden = false
+  clearTimeout(timer); timer = setTimeout(() => ($('toast').hidden = true), 9000)
+}
+$('toast').lastElementChild.onclick = () => { $('toast').hidden = true; undo?.(); undo = null }
+
+function add(text) {
+  const name = text.trim()
+  if (!name) return
+  const used = habits.map(colourOf)
+  habits.forEach((x) => (x.colour = colourOf(x)))
+  const free = COLOURS.findIndex((_, n) => !used.includes(n))
+  habits.push({ name, done: [], colour: free < 0 ? habits.length % COLOURS.length : free })
+  save(); $('new').value = ''; draw()
+  const card = document.querySelector(`[data-card="${habits.length - 1}"]`)
+  card.scrollIntoView({ block: 'nearest', behavior: calm.matches ? 'auto' : 'smooth' })
+  if (!calm.matches) card.animate([{ transform: 'translateY(-18px) rotate(-2deg)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 320, easing: 'cubic-bezier(.2,.9,.3,1.2)' })
+}
+
+// The blank card is made once, so what is being written in it survives a redraw.
+const blank = el('li', 'wrap blank')
+{
+  const input = el('input'); input.id = 'new'; input.maxLength = 80; input.autocomplete = 'off'; input.setAttribute('aria-label', 'A new habit')
+  const form = el('form', '', input, el('button', 'go', 'Add'))
+  form.onsubmit = (e) => { e.preventDefault(); add(input.value) }
+  const slots = el('div', 'month'); slots.setAttribute('aria-hidden', 'true')
+  for (let n = 1; n <= 31; n++) slots.append(el('span', 'slot', String(n)))
+  slots.querySelectorAll('.slot').forEach((s) => (s.style.lineHeight = '26px'))
+  blank.append(el('div', 'card', form, slots))
+}
+$('ideas').lastElementChild.append(...IDEAS.map((t) => button('', t, '', () => add(t))))
+
+function draw() {
+  const key = document.activeElement?.dataset.key, none = !habits.length
+  const left = habits.filter((h) => !h.done.includes(today())).length
+  drawn = today()
+  $('main').classList.toggle('fresh', none)
+  $('date').textContent = new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })
+  $('title').textContent = none ? 'A card for each habit. A hole for each day.' : left ? left + ' left today' : 'All done today'
+  blank.querySelector('.month').hidden = !none
+  blank.firstElementChild.className = 'card c' + (none ? 1 : 0)
+  // Everything but the blank card is made again; that one stays, with its cursor.
+  for (const li of [...$('cards').children]) if (li !== blank) li.remove()
+  if (!blank.isConnected) $('cards').append(blank)
+  blank.before(...habits.map(cardFor))
+  blank.querySelector('input').placeholder = none ? 'Write your first habit' : 'Add a habit'
+  $('ideas').hidden = !none
+  fit()
+  if (key) document.querySelector(`[data-key="${key}"]`)?.focus()
+}
+
+// 1 to 9 punch today's hole of that card.
+document.addEventListener('keydown', (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest?.('input')) return
+  const h = habits[+e.key - 1]
+  if (h && e.key.length === 1) { e.preventDefault(); toggle(h, today()) }
+})
+const newDay = () => { if (drawn !== today() && !editing) draw() }
+document.addEventListener('visibilitychange', newDay)
+setInterval(newDay, 30000)
+draw()
 </script>
 </body>
 </html>

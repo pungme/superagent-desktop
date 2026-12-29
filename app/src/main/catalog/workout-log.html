@@ -2,51 +2,354 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Workout log</title>
+<!-- The bar in front of you, loaded as last time. One press per set; the rest is written down for you. -->
 <style>
-:root{color-scheme:light dark;--bg:#f6f6f7;--card:#fff;--text:#1d1e23;--dim:#63646b;--line:rgba(0,0,0,.12);--acc:#a13b3b;--on:#fff;--soft:#f7e7e7;--warn:#96530a}
-@media (prefers-color-scheme:dark){:root{--bg:#1e1f24;--card:#26272e;--text:#ededf0;--dim:#a3a4ac;--line:rgba(255,255,255,.14);--acc:#f08a8a;--on:#141519;--soft:#3a2526;--warn:#f0b35a}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 -apple-system,system-ui,sans-serif}
-main{max-width:760px;margin:0 auto;padding:28px 20px 48px}h1{font-size:22px;margin:0 0 4px}h2{font-size:14px;margin:26px 0 8px;color:var(--dim)}p{margin:0}
-.sub{color:var(--dim);font-size:13px}form{display:flex;flex-wrap:wrap;gap:10px;margin:18px 0;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
-label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--dim);flex:1 1 120px}label.wide{flex-basis:220px}
-input,select,button{font:inherit;color:var(--text);height:36px;border:1px solid var(--line);border-radius:8px;background:var(--card);padding:0 10px;min-width:0}
-button{cursor:pointer;font-weight:600;font-size:13px}button.go{background:var(--acc);border-color:var(--acc);color:var(--on);align-self:flex-end;padding:0 18px}
-button.quiet{border-color:transparent;background:none;color:var(--dim);font-weight:500}:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
-ul{list-style:none;margin:0;padding:0;background:var(--card);border:1px solid var(--line);border-radius:12px}ul:empty{display:none}
-li{display:flex;align-items:center;gap:10px;padding:10px 12px;border-bottom:1px solid var(--line)}li:last-child{border:0}li .t{flex:1;min-width:0;overflow-wrap:anywhere}
-.names{display:flex;flex-wrap:wrap;gap:6px;flex-basis:100%}.names button{height:28px;border-radius:14px;padding:0 12px;font-weight:500;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.empty{border:1px dashed var(--line);border-radius:12px;padding:28px 16px;text-align:center;color:var(--dim)}[hidden]{display:none!important}
-.big{font-size:40px;font-weight:700;line-height:1.1}.hi{background:var(--soft);border-radius:12px;padding:14px 16px;margin:18px 0}
+:root {
+  color-scheme: light dark;
+  --floor: #e4e5e8; --ink: #141416; --dim: #5b5d64; --card: #fff; --line: #14141624; --bar: #c4c6cc; --red: #d9230f; --good: #0b7a3e;
+  --pit: #141416; --chalk: #f5f5f2; --grey: #a3a4ab; --well: #ffffff14; --hot: #f0301b;
+  --num: "DIN Condensed", "Bahnschrift Condensed", Bahnschrift, "Arial Narrow", "Helvetica Neue", sans-serif;
+}
+@media (prefers-color-scheme: dark) { :root { --floor: #0b0b0c; --ink: #f5f5f2; --dim: #9fa0a8; --card: #18181b; --line: #ffffff24; --bar: #48494f; --red: #ff5a45; --good: #5fd68f; --pit: #1b1b1f } }
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { margin: 0; background: var(--floor); color: var(--ink); font: 500 15px/1.4 -apple-system, "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased }
+button, input { font: inherit; color: inherit }
+button { border: 0; background: none; padding: 0; cursor: pointer }
+:focus { outline: 0 }
+:focus-visible { outline: 3px solid var(--red); outline-offset: 2px }
+main { max-width: 1240px; margin: 0 auto; padding: 12px 12px 90px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px }
+@media (min-width: 760px) { main { grid-template-columns: minmax(330px, 5fr) minmax(0, 6fr); padding: 20px; gap: 20px; align-items: start } .pit { position: sticky; top: 20px } }
+
+/* The platform: black in the light as well. */
+.pit { background: var(--pit); color: var(--chalk); border-radius: 22px; padding: 18px 18px 20px; overflow: hidden }
+.ask { display: flex; align-items: center; gap: 8px; border-radius: 13px; background: var(--well); padding: 4px 4px 4px 14px }
+.ask input { flex: 1; min-width: 0; height: 40px; border: 0; background: none; padding: 0; font-weight: 600; font-size: 16px }
+.ask input:focus-visible { outline: 0 } .ask:focus-within { box-shadow: 0 0 0 2px var(--chalk) }
+.ask input::placeholder { color: var(--grey); opacity: 1 }
+.ask button { height: 40px; padding: 0 16px; border-radius: 10px; background: var(--chalk); color: #141416; font-weight: 700 }
+.ask input:placeholder-shown + button { display: none }
+.chips { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px }
+.chips button { height: 34px; padding: 0 13px; border-radius: 9px; background: var(--well); font-weight: 650; font-size: 14px }
+.chips button:hover { background: #ffffff2b }
+
+h1 { margin: 22px 0 0; font: 700 clamp(40px, 11.5vw, 62px)/.92 var(--num); letter-spacing: -.005em; text-transform: uppercase }
+@media (min-width: 760px) { h1 { font-size: clamp(42px, 5vw, 66px) } }
+.last { margin: 2px 0 0; color: var(--grey); min-height: 21px } .last b { color: var(--chalk) }
+.iron { display: block; width: calc(100% + 36px); margin: 14px -18px 0; height: 150px }
+.side { margin: 2px 0 0; text-align: center; color: var(--grey); font-size: 13.5px; min-height: 19px }
+
+.dials { display: grid; grid-template-columns: 3fr 2fr; gap: 10px; margin-top: 12px }
+.dial { background: var(--well); border-radius: 16px; padding: 10px 8px 8px; text-align: center; min-width: 0 }
+.dial > div { display: flex; align-items: center }
+.dial input { flex: 1; min-width: 0; width: 0; height: 66px; padding: 8px 0 0; border: 0; border-radius: 10px; background: none; text-align: center; font: 700 62px/1 var(--num); font-variant-numeric: tabular-nums }
+.reps input { font-size: 62px }
+.dial input::placeholder { color: #ffffff4d; opacity: 1 }
+.dial .step { flex: none; width: 36px; height: 52px; border-radius: 11px; font: 400 26px/1 -apple-system, system-ui, sans-serif; background: var(--well) }
+.dial .step:hover { background: #ffffff2b } .dial .step:active { scale: .93 }
+.dial p { margin: 0; color: var(--grey); font-weight: 600; font-size: 13.5px }
+.dial p button { padding: 1px 8px; border-radius: 7px; font-weight: 700 } .dial p button[aria-checked=true] { background: var(--chalk); color: #141416 }
+
+.go { display: block; width: 100%; height: 66px; margin-top: 10px; padding-top: 5px; border-radius: 16px; background: var(--hot); color: #fff; font: 700 32px/1 var(--num); letter-spacing: .01em; transition: transform .1s }
+.go:hover { background: #ff432e } .go:active { transform: scale(.98) }
+.go:focus-visible, .pit button:focus-visible, .dial input:focus-visible { outline: 3px solid var(--chalk) }
+.done { display: flex; align-items: center; gap: 10px; min-height: 32px; margin-top: 12px }
+.tally { display: flex; gap: 5px; flex-wrap: wrap } .tally i { width: 11px; height: 26px; border-radius: 3px; background: var(--hot) }
+.rest { margin-left: auto; color: var(--grey); font-weight: 600; white-space: nowrap } .rest b { font: 700 25px/1 var(--num); color: var(--chalk); font-variant-numeric: tabular-nums; margin-left: 5px; vertical-align: -3px }
+.day { display: flex; align-items: center; justify-content: center; gap: 4px; margin: 10px 0 -8px; color: var(--grey); font-weight: 600; font-size: 13.5px }
+.day button { width: 32px; height: 30px; border-radius: 8px } .day button:hover:not(:disabled) { background: var(--well) } .day button:disabled { opacity: .3; cursor: default } .day span { min-width: 120px; text-align: center }
+
+/* How each one is going. */
+h2 { margin: 4px 4px 10px; font: 700 25px/1 var(--num); text-transform: uppercase; letter-spacing: .01em }
+.lifts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 158px), 1fr)); gap: 10px }
+.lift { background: var(--card); border-radius: 16px; padding: 14px; text-align: left; display: flex; flex-direction: column; min-width: 0; transition: translate .15s }
+.lift:hover { translate: 0 -2px } .lift[aria-pressed=true] { box-shadow: 0 0 0 2.5px var(--ink) }
+.lift > b { font-weight: 700; font-size: 15px }
+.lift strong { font: 700 42px/1 var(--num); margin-top: 9px } .lift strong small { font-size: 21px; margin-left: 3px; color: var(--dim) }
+.bars { display: flex; align-items: flex-end; gap: 3px; height: 46px; margin: 4px 0 9px } .bars i { flex: 1; max-width: 16px; border-radius: 2.5px; background: var(--bar) } .bars i:last-child { background: var(--red) }
+.lift > span { color: var(--dim); font-size: 13px } .lift .up { color: var(--good); font-weight: 650 }
+.log { background: var(--card); border-radius: 16px; padding: 4px 14px; margin: 0 0 12px; list-style: none }
+.log h3 { margin: 10px 0 2px; font-size: 13px; font-weight: 650; color: var(--dim) }
+.log li { display: flex; align-items: baseline; gap: 10px; padding: 8px 0 } .log li + li { border-top: 1px solid var(--line) }
+.log li b { flex: 1; min-width: 0; font-weight: 650 } .log li span { white-space: nowrap; font-variant-numeric: tabular-nums }
+.log li button { width: 26px; height: 26px; border-radius: 7px; color: var(--dim); flex: none } .log li button:hover { background: var(--line); color: var(--ink) }
+.more { height: 38px; padding: 0 16px; border-radius: 10px; box-shadow: inset 0 0 0 1.5px var(--line); font-weight: 650 }
+.soon { border: 2px dashed var(--bar); border-radius: 18px; padding: 24px 22px; color: var(--dim) } .soon svg { display: block; width: 120px; margin-bottom: 12px } .soon b { display: block; color: var(--ink); font-size: 16px }
+
+.toast { position: fixed; z-index: 5; left: 50%; bottom: 18px; translate: -50% 0; display: flex; align-items: center; gap: 6px; max-width: calc(100% - 24px); padding: 6px 6px 6px 16px; border-radius: 13px; background: var(--chalk); color: #141416; font-weight: 650; font-size: 14px; box-shadow: 0 0 0 1px #0002, 0 8px 30px #0008 }
+.toast span { padding: 6px 8px 6px 0; overflow-wrap: anywhere }
+.toast button { height: 34px; padding: 0 14px; border-radius: 9px; background: #141416; color: var(--chalk); font-weight: 700 }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important } }
 </style>
 </head>
 <body>
 <main>
-<h1>Workout log</h1><p class="sub">What you did, and how each exercise is going.</p>
-<form id="f"><label class="wide">Exercise<input id="name" required maxlength="80" autocomplete="off"></label><label>Sets<input id="sets" type="number" min="1" max="99" value="3" required></label><label>Reps<input id="reps" type="number" min="1" max="999" value="8" required></label><label>Weight (optional)<input id="weight" type="number" min="0" step="0.5"></label><label>Unit<select id="unit"><option>kg</option><option>lb</option></select></label><label>Day<input id="date" type="date" required></label><button class="go">Add</button><div id="names" class="names" role="group" aria-label="Exercises you did before" hidden></div></form>
-<p class="empty" id="empty">Nothing logged yet. Add the first exercise you did today.</p><div id="going"></div><div id="days"></div>
+  <section class="pit" id="pit">
+    <form class="ask" id="add"><input id="new" maxlength="110" autocomplete="off" aria-label="An exercise, or a whole line like squat 80 3x5"><button>Go</button></form>
+    <div class="chips" id="chips"></div>
+    <h1 id="name"></h1>
+    <p class="last" id="last" aria-live="polite"></p>
+    <svg class="iron" id="iron" viewBox="0 0 400 150" aria-hidden="true"></svg>
+    <p class="side" id="side"></p>
+    <div id="work">
+      <div class="dials">
+        <div class="dial"><div><button class="step" type="button" data-by="-1" data-for="weight" aria-label="Less weight">−</button><input id="weight" inputmode="decimal" maxlength="6" aria-label="Weight" placeholder="0"><button class="step" type="button" data-by="1" data-for="weight" aria-label="More weight">+</button></div>
+          <p role="radiogroup" aria-label="Unit"><button type="button" role="radio" data-unit="kg">kg</button><button type="button" role="radio" data-unit="lb">lb</button></p></div>
+        <div class="dial reps"><div><button class="step" type="button" data-by="-1" data-for="reps" aria-label="Fewer reps">−</button><input id="reps" inputmode="numeric" maxlength="3" aria-label="Reps"><button class="step" type="button" data-by="1" data-for="reps" aria-label="More reps">+</button></div><p>reps</p></div>
+      </div>
+      <button class="go" id="go" type="button">Set done</button>
+      <div class="done"><div class="tally" id="tally"></div><span class="rest" id="rest" hidden>Rest<b></b></span></div>
+      <div class="day"><button type="button" id="before" aria-label="Day before">‹</button><span id="day"></span><button type="button" id="after" aria-label="Day after">›</button></div>
+    </div>
+  </section>
+  <div id="book"></div>
 </main>
+<div class="toast" id="toast" role="status" hidden><span></span><button type="button">Undo</button></div>
+
 <script>
-const $=i=>document.getElementById(i);
-const el=(t,c,...k)=>{const e=document.createElement(t);if(c)e.className=c;e.append(...k);return e};
-const button=(c,text,fn,label)=>{const b=el('button',c,text);b.type='button';b.onclick=fn;if(label)b.setAttribute('aria-label',label);return b};
-const day=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
-const show=s=>new Date(s+'T00:00').toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'});
-let log=superagent.data.get('log',[]);const save=()=>superagent.data.set('log',log);
-// Each entry keeps the unit it was lifted in; ones from before units follow the choice.
-const unitOf=r=>r.unit||$('unit').value,inKg=r=>unitOf(r)==='lb'?r.weight*0.45359237:r.weight;
-$('unit').value=superagent.data.get('unit','kg');$('unit').onchange=()=>{superagent.data.set('unit',$('unit').value);draw()};
-const what=r=>r.sets+' × '+r.reps+(r.weight?' at '+r.weight+' '+unitOf(r):'');
-// Drawn here and not a <datalist>: an app's page gets no native suggestions.
-let known=[];const suggest=()=>{const t=$('name').value.trim().toLowerCase(),hit=known.filter(n=>n.toLowerCase().includes(t)&&n.toLowerCase()!==t).slice(0,6);$('names').hidden=!hit.length;$('names').replaceChildren(...hit.map(n=>button('',n,()=>{$('name').value=n;suggest();$('sets').focus()})))};$('name').oninput=suggest;
-function draw(){$('empty').hidden=!!log.length;const by=new Map();for(const r of[...log].sort((a,b)=>a.date.localeCompare(b.date))){const k=r.name.toLowerCase();by.set(k,[...(by.get(k)||[]),r])}
-known=[...by.values()].sort((a,b)=>b.at(-1).date.localeCompare(a.at(-1).date)).map(v=>v.at(-1).name);suggest();
-const going=$('going');going.replaceChildren();if(by.size){const ul=el('ul');for(const v of by.values()){const last=v.at(-1),before=v.at(-2),d=before&&last.weight!==''&&before.weight!==''?Math.round((unitOf(last)===unitOf(before)?last.weight-before.weight:(inKg(last)-inKg(before))/(unitOf(last)==='lb'?0.45359237:1))*10)/10:0;
-ul.append(el('li','',el('div','t',el('b','',last.name),el('p','sub','Last: '+what(last)+', '+show(last.date))),el('span','sub',d?(d>0?'+':'')+d+' '+unitOf(last)+' since the time before':v.length+(v.length===1?' time':' times'))))}going.append(el('h2','','How it is going'),ul)}
-const days=$('days');days.replaceChildren();for(const date of[...new Set(log.map(r=>r.date))].sort().reverse()){const ul=el('ul');for(const r of log.filter(x=>x.date===date))ul.append(el('li','',el('div','t',el('b','',r.name),el('p','sub',what(r))),button('quiet','Remove',()=>{log=log.filter(x=>x!==r);save();draw()},'Remove '+r.name)));days.append(el('h2','',show(date)),ul)}}
-$('date').value=day(new Date());
-$('f').onsubmit=e=>{e.preventDefault();const name=$('name').value.trim();if(!name)return;const w=$('weight').value;log.push({name,sets:+$('sets').value,reps:+$('reps').value,weight:w===''?'':+w,unit:$('unit').value,date:$('date').value});save();$('name').value='';$('weight').value='';$('name').focus();draw()};draw();
+const $ = (id) => document.getElementById(id)
+const el = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids); return e }
+const button = (cls, text, label, fn) => { const b = el('button', cls, text); b.type = 'button'; if (label) b.setAttribute('aria-label', label); b.onclick = fn; return b }
+const calm = matchMedia('(prefers-reduced-motion: reduce)')
+// A long word gets smaller first, and then a hyphen: never a loose letter on the next line.
+const soft = (t, from = 7) => t.replace(/[\p{L}\p{N}]+/gu, (w) => { const c = [...w]; return c.length < from ? w : c.map((x, i) => (i > 2 && i < c.length - 2 ? '\u00AD' + x : x)).join('') })
+const fits = (e, least, text = e.textContent) => { e.dataset.fit = least; e.dataset.text = e.textContent = text; return e }
+function fit() {
+  for (const e of document.querySelectorAll('[data-fit]')) {
+    e.style.fontSize = ''; if (e.textContent !== e.dataset.text) e.textContent = e.dataset.text
+    let size = parseFloat(getComputedStyle(e).fontSize)
+    const least = size * e.dataset.fit
+    while (e.scrollWidth > e.clientWidth && size > least) e.style.fontSize = (size -= .5) + 'px'
+    if (e.scrollWidth > e.clientWidth) e.textContent = soft(e.dataset.text)
+  }
+}
+addEventListener('resize', fit)
+const pad = (n) => String(n).padStart(2, '0')
+const iso = (d) => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
+const today = () => iso(new Date())
+const show = (s) => (s === today() ? 'Today' : new Date(s + 'T00:00').toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', ...(s.slice(0, 4) === today().slice(0, 4) ? {} : { year: 'numeric' }) }))
+const shift = (s, n) => { const d = new Date(s + 'T00:00'); d.setDate(d.getDate() + n); return iso(d) }
+const round = (n) => Math.round(n * 100) / 100
+const LB = 0.45359237
+const COMMON = ['Squat', 'Bench press', 'Deadlift', 'Row', 'Overhead press', 'Pull-up', 'Push-up', 'Biceps curl']
+
+// Kept: [{ name, sets, reps, weight: number or '', unit?, date: '2026-01-31' }] and the unit last chosen.
+// Entries from before units existed follow that choice.
+let log = superagent.data.get('log', [])
+let unit = superagent.data.get('unit', 'kg')
+let now = null // what is on the bar: { name, weight, reps, unit }
+let day = today(), drawn = today(), rested = 0, all = false, undo = null, timer
+const save = () => superagent.data.set('log', log)
+const unitOf = (r) => r.unit || unit
+const inUnit = (r, u) => (unitOf(r) === u ? +r.weight : u === 'lb' ? r.weight / LB : r.weight * LB)
+const same = (a, b) => a.toLowerCase() === b.toLowerCase()
+const of = (name) => log.map((r, i) => [r, i]).filter(([r]) => same(r.name, name)).sort(([a, i], [b, j]) => a.date.localeCompare(b.date) || i - j).map(([r]) => r)
+const lifted = (r) => (r.weight ? round(+r.weight) + ' ' + unitOf(r) : '')
+const what = (r) => [lifted(r), r.sets + ' × ' + r.reps].filter(Boolean).join(', ')
+
+const barbell = (n) => /squat|bench|dead ?lift|press|row|clean|snatch|jerk|thrust|barbell|rdl|good ?morning/i.test(n) && !/dumb|\bdb\b|leg press|machine|cable|goblet|split|kettle|push.?up/i.test(n)
+const step = () => (now.unit === 'lb' ? 5 : 2.5)
+// Plates, big to small: weight, colour, how tall and how thick they are drawn.
+const PLATES = {
+  kg: { bar: 20, all: [[25, '#d8301f', 132, 17], [20, '#2463d1', 132, 15], [15, '#f2c230', 116, 13], [10, '#2f9e58', 98, 12], [5, '#eceef0', 74, 9], [2.5, '#d8301f', 58, 7], [1.25, '#9da0a8', 46, 6]] },
+  lb: { bar: 45, all: [[45, '#2463d1', 132, 17], [35, '#f2c230', 118, 14], [25, '#2f9e58', 102, 12], [10, '#eceef0', 76, 9], [5, '#d8301f', 60, 7], [2.5, '#9da0a8', 46, 6]] }
+}
+let onBar = ''
+function drawIron(settle) {
+  const w = +now?.weight || 0, u = now?.unit || unit, rect = (x, y, wd, h, r, fill, more = '') => `<rect x="${x}" y="${y}" width="${wd}" height="${h}" rx="${r}" fill="${fill}" ${more}/>`
+  let out = '', side = '', key = ''
+  if (now && !barbell(now.name)) {
+    if (w) { // a dumbbell, bigger with the weight
+      const h = Math.min(120, 46 + w * (u === 'lb' ? .9 : 2)), t = 20 + h / 6
+      out = rect(150, 67, 100, 16, 5, '#9da0a8')
+      for (const s of [-1, 1]) out += rect(s < 0 ? 152 - t : 248, 75 - h / 2, t, h, 7, '#3c3d44') + rect(s < 0 ? 146 - t * 1.6 : 254 + t, 75 - h * .4, t * .6, h * .8, 5, '#55565e')
+    } else out = rect(0, 44, 400, 11, 0, '#9da0a8') + rect(128, 38, 44, 23, 7, '#55565e') + rect(228, 38, 44, 23, 7, '#55565e') // the bar over your head
+    key = 'other' + !!w
+  } else {
+    const { bar, all: kinds } = PLATES[u], on = []
+    let left = Math.max(0, (w - bar) / 2)
+    for (const p of kinds) while (left >= p[0] - .001 && on.length < 9) { on.push(p); left -= p[0] }
+    out = rect(0, 70, 400, 10, 0, '#8d9098') + rect(0, 66.5, 92, 17, 3, '#b9bcc4') + rect(308, 66.5, 92, 17, 3, '#b9bcc4') + rect(90, 58, 8, 34, 3, '#d4d6db') + rect(302, 58, 8, 34, 3, '#d4d6db')
+    let x = 89
+    const squeeze = Math.min(1, 86 / on.reduce((n, p) => n + p[3] + 2, 0))
+    on.forEach(([kg, colour, h, t], i) => {
+      const wd = t * squeeze
+      x -= wd + 1.5
+      for (const [px, s] of [[x, -1], [400 - x - wd, 1]]) out += `<g class="plate" data-n="${i}" data-s="${s}">${rect(px, 75 - h / 2, wd, h, 4, colour)}${rect(px, 75 - h / 2, wd * .3, h, 3, '#fff', 'opacity=".22"')}</g>`
+    })
+    if (w > bar) side = on.length ? 'Each side: ' + on.map((p) => p[0]).join(' + ') : ''
+    else if (now && w === bar) side = 'Just the bar'
+    key = on.map((p) => p[0]).join()
+  }
+  $('iron').setAttribute('viewBox', key.startsWith('otherf') ? '0 10 400 80' : '0 0 400 150'); $('iron').style.height = key.startsWith('otherf') ? '80px' : ''
+  $('iron').innerHTML = out; $('side').textContent = side
+  // Plates that were not there slide on from outside.
+  if (settle && !calm.matches && key !== onBar) {
+    const was = onBar.split(',').filter(Boolean), is = key.split(',')
+    let keep = 0
+    while (was[keep] && was[keep] === is[keep]) keep++
+    document.querySelectorAll('.plate').forEach((p) => +p.dataset.n >= keep && p.animate([{ transform: `translateX(${p.dataset.s * 90}px)`, opacity: 0 }, { transform: `translateX(${p.dataset.s * -2}px)`, opacity: 1, offset: .8 }, { transform: 'none' }], { duration: 230, delay: (p.dataset.n - keep) * 45, fill: 'backwards', easing: 'ease-out' }))
+  }
+  onBar = key
+}
+
+/** Put an exercise on the bar, set up as it was last time. */
+function load(name, given = {}) {
+  const mine = of(name), last = mine.at(-1)
+  const u = given.unit || (last ? unitOf(last) : unit)
+  now = { name: last ? last.name : name[0].toUpperCase() + name.slice(1), weight: given.weight ?? (last ? last.weight : barbell(name) && !given.sets ? PLATES[u].bar : ''), reps: given.reps || (last ? last.reps : 8), unit: u }
+  draw(true)
+}
+
+function setDone(sets = 1) {
+  now.weight = clean($('weight').value); now.reps = Math.max(1, parseInt($('reps').value) || 1)
+  const before = of(now.name), top = Math.max(0, ...before.map((r) => (r.weight ? inUnit(r, now.unit) : 0)))
+  const last = log.findLast((r) => r.date === day && same(r.name, now.name)), was = log.map((r) => ({ ...r }))
+  if (last && +last.weight === +now.weight && last.reps === now.reps && unitOf(last) === now.unit) last.sets += sets
+  else log.push({ name: now.name, sets, reps: now.reps, weight: now.weight, unit: now.unit, date: day })
+  save(); if (day === today()) rested = Date.now()
+  const best = before.length && +now.weight > top + .01
+  draw()
+  toast(best ? 'Heaviest yet: ' + round(+now.weight) + ' ' + now.unit : now.name + ', ' + what({ ...now, sets }) , () => { log = was; rested = 0; save(); draw() })
+  if (calm.matches) return
+  $('iron').animate([{ transform: 'none' }, { transform: 'translateY(-16px)' }, { transform: 'translateY(3px)' }, { transform: 'none' }], { duration: 420, easing: 'ease-in-out' })
+  $('tally').lastElementChild?.animate([{ transform: 'scaleY(0)' }, { transform: 'scaleY(1.25)' }, { transform: 'none' }], { duration: 300, delay: 140, fill: 'backwards' })
+  if (best) document.querySelectorAll('.plate').forEach((p) => p.animate([{ filter: 'none' }, { filter: 'brightness(1.9)' }, { filter: 'none' }], { duration: 260, iterations: 3, delay: 300 }))
+}
+const clean = (v) => { const n = parseFloat(String(v).replace(',', '.')); return n > 0 ? round(n) : '' }
+
+/** "squat 80 3x5" is all of it, "squat" only what to put on the bar. */
+function read(text) {
+  let t = ' ' + text.trim().replace(/\s+/g, ' ') + ' '
+  const out = {}
+  t = t.replace(/ (\d{1,2}) ?[x×] ?(\d{1,3})(?= )/i, (_, s, r) => { out.sets = Math.max(1, +s); out.reps = Math.max(1, +r); return ' ' })
+  t = t.replace(/ (?:at |@ ?)?(\d{1,4}(?:[.,]\d{1,2})?) ?(kgs?|lbs?)?(?= )/i, (all, w, u) => { if (!t.slice(0, t.indexOf(all)).trim() && !u) return all; out.weight = clean(w); if (u) out.unit = u.slice(0, 2).toLowerCase(); return ' ' })
+  out.name = t.replace(/ (at|@|,)(?= )/g, '').replace(/\s+/g, ' ').trim().replace(/,$/, '').slice(0, 80)
+  return out
+}
+
+function names() { // the ones trained last come first
+  const seen = new Map()
+  for (const r of [...log].sort((a, b) => b.date.localeCompare(a.date))) if (!seen.has(r.name.toLowerCase())) seen.set(r.name.toLowerCase(), r.name)
+  return [...seen.values()]
+}
+
+function chips() {
+  const t = read($('new').value).name.toLowerCase(), known = names(), typed = $('new').value.trim()
+  const pool = [...known, ...COMMON.filter((c) => !known.some((k) => same(k, c)))]
+  const list = typed ? pool.filter((n) => n.toLowerCase().includes(t) && n.toLowerCase() !== t).slice(0, 5) : known.length || now ? [] : COMMON
+  $('chips').hidden = !list.length
+  $('chips').replaceChildren(...list.map((n) => button('', n, '', () => { const g = read($('new').value); $('new').value = ''; if (g.sets) { load(n, g); setDone(g.sets) } else load(n, g); $('go').focus() })))
+}
+
+function draw(settle) {
+  const key = document.activeElement?.dataset.key
+  drawn = today()
+  $('new').placeholder = now ? 'Next exercise' : 'Squat, or squat 80 3x5'
+  $('work').hidden = !now
+  if (!now) { fits($('name'), .55, 'What are you lifting?'); $('last').textContent = 'Press one. Then once for every set.' }
+  else {
+    fits($('name'), .55, now.name)
+    const earlier = of(now.name).filter((r) => r.date < day), last = earlier.at(-1), l = $('last')
+    if (!last) l.textContent = of(now.name).length ? 'First day' : 'First time'
+    else l.replaceChildren('Last time ', el('b', '', what(last)), ', ' + show(last.date))
+    if (document.activeElement !== $('weight')) $('weight').value = now.weight === '' ? '' : round(+now.weight)
+    if (document.activeElement !== $('reps')) $('reps').value = now.reps
+    document.querySelectorAll('[data-unit]').forEach((b) => b.setAttribute('aria-checked', b.dataset.unit === now.unit))
+    const sets = log.filter((r) => r.date === day && same(r.name, now.name)).reduce((n, r) => n + +r.sets, 0)
+    $('tally').replaceChildren(...Array.from({ length: Math.min(sets, 20) }, () => el('i')))
+    $('tally').setAttribute('role', 'img'); $('tally').setAttribute('aria-label', sets + (sets === 1 ? ' set' : ' sets') + ' done')
+  }
+  $('day').textContent = show(day); $('after').disabled = day >= today()
+  drawIron(settle); chips(); tick(); book(); fit()
+  if (key) document.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus()
+}
+
+function book() {
+  const box = $('book'), known = names()
+  box.replaceChildren()
+  if (!known.length) {
+    const s = el('div', 'soon'); s.innerHTML = '<svg viewBox="0 0 120 50" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="4 4" aria-hidden="true"><path d="M3 48V34h16v14M25 48V28h16v20M47 48V30h16v18M69 48V18h16v30M91 48V6h16v42"/></svg>'
+    s.append(el('b', '', 'Every exercise gets its own card'), 'With what you lifted, and whether it’s going up.')
+    return box.append(s)
+  }
+  const lifts = el('div', 'lifts')
+  for (const name of known) {
+    const mine = of(name), last = mine.at(-1), u = unitOf(last), heavy = mine.some((r) => +r.weight)
+    // One bar a day: the most lifted then, or the most reps when there is no weight.
+    const days = new Map()
+    for (const r of mine) days.set(r.date, Math.max(days.get(r.date) || 0, heavy ? (r.weight ? inUnit(r, u) : 0) : +r.reps))
+    const v = [...days.values()].slice(-10), lo = Math.min(...v), hi = Math.max(...v), d = v.length > 1 ? Math.round((v.at(-1) - v.at(-2)) * 10) / 10 : 0
+    const bars = el('div', 'bars', ...v.map((x) => { const i = el('i'); i.style.height = (hi === lo ? 60 : 28 + 72 * (x - lo) / (hi - lo)) + '%'; return i }))
+    const big = el('strong', '', String(round(Math.round(v.at(-1) * 10) / 10)), el('small', '', heavy ? u : 'reps'))
+    const b = button('lift', '', '', () => { day = today(); load(last.name); $('pit').scrollIntoView({ block: 'start', behavior: calm.matches ? 'auto' : 'smooth' }) })
+    b.append(fits(el('b'), .8, last.name), big, bars, el('span', d > 0 ? 'up' : '', d ? (d > 0 ? '+' : '−') + Math.abs(d) + ' ' + (heavy ? u : Math.abs(d) === 1 ? 'rep' : 'reps') + ' since last time' : v.length > 1 ? 'Same as last time' : 'First day'))
+    b.setAttribute('aria-pressed', !!now && same(now.name, name)); b.dataset.key = 'l' + name
+    lifts.append(b)
+  }
+  box.append(el('h2', '', 'How it’s going'), lifts)
+  const dates = [...new Set(log.map((r) => r.date))].sort().reverse(), head = el('h2', '', 'What you did')
+  head.style.marginTop = '26px'; box.append(head)
+  for (const date of all ? dates : dates.slice(0, 5)) {
+    const ul = el('ul', 'log', el('h3', '', show(date)))
+    for (const r of log.filter((x) => x.date === date)) ul.append(el('li', '', fits(el('b'), .8, r.name), el('span', '', what(r)), button('', '×', 'Remove ' + r.name + ', ' + what(r), () => {
+      const at = log.indexOf(r); log = log.filter((x) => x !== r); save(); draw()
+      toast(r.name + ' removed', () => { log.splice(at, 0, r); save(); draw() })
+    })))
+    box.append(ul)
+  }
+  if (!all && dates.length > 5) box.append(button('more', 'Show all ' + dates.length + ' days', '', () => { all = true; draw() }))
+}
+
+function tick() {
+  const s = Math.floor((Date.now() - rested) / 1000)
+  $('rest').hidden = !rested || s > 900
+  $('rest').lastElementChild.textContent = Math.floor(s / 60) + ':' + pad(s % 60)
+}
+function toast(text, back) {
+  undo = back
+  $('toast').firstElementChild.textContent = soft(text, 19); $('toast').hidden = false
+  clearTimeout(timer); timer = setTimeout(() => ($('toast').hidden = true), 6000)
+}
+$('toast').lastElementChild.onclick = () => { $('toast').hidden = true; undo?.(); undo = null }
+
+document.querySelectorAll('.step').forEach((b) => (b.onclick = () => {
+  const by = +b.dataset.by
+  if (b.dataset.for === 'reps') now.reps = Math.min(999, Math.max(1, now.reps + by))
+  else if (now.weight === '' && by > 0 && barbell(now.name)) now.weight = PLATES[now.unit].bar
+  else now.weight = Math.max(0, round((+now.weight || 0) + by * step())) || ''
+  draw(true)
+}))
+$('weight').oninput = () => { now.weight = clean($('weight').value); drawIron(true) }
+$('reps').oninput = () => { now.reps = Math.min(999, Math.max(1, parseInt($('reps').value) || 1)) }
+for (const i of ['weight', 'reps']) { $(i).onfocus = () => $(i).select(); $(i).onblur = () => { $(i).value = i === 'reps' ? now.reps : now.weight }; $(i).onkeydown = (e) => { if (e.key === 'Enter') { $(i).blur(); setDone() } } }
+document.querySelectorAll('[data-unit]').forEach((b) => (b.onclick = () => {
+  if (b.dataset.unit === now.unit) return
+  // Entries without a unit were read in the old choice: write that down before it changes.
+  if (log.some((r) => !r.unit)) { log.forEach((r) => (r.unit = unitOf(r))); save() }
+  const to = b.dataset.unit
+  if (now.weight) { const v = to === 'lb' ? now.weight / LB : now.weight * LB, s = to === 'lb' ? 5 : 2.5; now.weight = Math.round(v / s) * s }
+  unit = now.unit = to; superagent.data.set('unit', unit); draw(true)
+}))
+$('go').onclick = () => setDone()
+$('before').onclick = () => { day = shift(day, -1); draw() }
+$('after').onclick = () => { if (day < today()) { day = shift(day, 1); draw() } }
+$('new').oninput = chips
+$('new').onkeydown = (e) => { if (e.key === 'Escape') { $('new').value = ''; chips() } }
+$('add').onsubmit = (e) => {
+  e.preventDefault()
+  const g = read($('new').value)
+  if (!g.name) return
+  $('new').value = ''; load(g.name, g)
+  if (g.sets) setDone(g.sets)
+  $('go').focus()
+}
+setInterval(() => { tick(); if (drawn !== today()) { if (day === drawn) day = today(); draw() } }, 1000)
+
+// Opens on what you did last.
+if (log.length) load(log.reduce((a, b) => (b.date >= a.date ? b : a)).name); else draw()
 </script>
 </body>
 </html>
