@@ -13336,6 +13336,11 @@ html:not(.platform-win):not(.platform-linux)
   border-radius: 999px;
   cursor: pointer;
 }
+/* Clear of the screen's round corner, which cut its end off. */
+.sim-snip-cancel {
+  top: max(10px, 3%);
+  right: 6%;
+}
 .browser-snip-cancel:hover,
 .sim-snip-cancel:hover {
   background: rgba(0, 0, 0, 0.8);

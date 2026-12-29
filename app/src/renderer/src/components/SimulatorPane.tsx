@@ -1,8 +1,10 @@
 import { isMac } from '../lib/platform'
 import { cmdKey, ctrlKey } from '../lib/platform'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useStore } from '../state'
 import { cornersCss, deviceShape, outerSize, screenCut } from '../../../shared/device-frame'
+import { cropOf, pictureTurn } from '../../../shared/snip-crop'
+import { noteSimTurn, readSimTurn } from '../lib/sim-orientation'
 import { DeviceFrame } from './DeviceFrame'
 
 interface Device {
@@ -143,7 +145,7 @@ export function SimulatorPane({
    * snip began, swapped for a native-resolution still once one arrives (the
    * mirror's frames are downscaled for IPC; the crop deserves the real pixels).
    */
-  const [snipStill, setSnipStill] = useState<string | null>(null)
+  const [snipStill, setSnipStill] = useState<{ url: string; w: number; h: number } | null>(null)
   /** Where the picture sits in the stage, so the layer can cover exactly it. */
   const [snipBox, setSnipBox] = useState<{
     left: number
@@ -158,7 +160,7 @@ export function SimulatorPane({
   const snipLayerRef = useRef<HTMLDivElement>(null)
   /** Bumped when a snip starts or ends, so a still that arrives late is dropped. */
   const snipSeq = useRef(0)
-  const frameUrlRef = useRef<string | null>(null)
+  const frameRef = useRef<typeof frame>(null)
   const dragRef = useRef<{ x: number; y: number; at: number } | null>(null)
   /** Where the device has been dragged to so far, and where the pointer is now. */
   const sentRef = useRef<{ x: number; y: number } | null>(null)
@@ -197,7 +199,7 @@ export function SimulatorPane({
   )
 
   useEffect(() => {
-    frameUrlRef.current = frame?.url ?? null
+    frameRef.current = frame
   }, [frame])
 
   const endSnip = useCallback((): void => {
@@ -209,9 +211,10 @@ export function SimulatorPane({
     setSnipBox(null)
   }, [])
 
-  /** Measure the picture against the stage — the layer is positioned in the stage. */
+  /** Measure the frame's opening against the stage — the layer is positioned in the stage. The
+      opening, not the picture: a picture just swapped in may still be rising into place. */
   const placeSnip = useCallback((): void => {
-    const shot = shotRef.current
+    const shot = shotRef.current?.parentElement
     const stage = stageRef.current
     if (!shot || !stage) return
     const r = shot.getBoundingClientRect()
@@ -225,11 +228,11 @@ export function SimulatorPane({
     const onStart = (e: Event): void => {
       const d = (e as CustomEvent<{ workspaceId?: string; source: string }>).detail
       if (d?.source !== 'sim' || d.workspaceId !== workspaceId) return
-      if (!udid || (!frameUrlRef.current && !nativeRef.current)) return
+      if (!udid || (!frameRef.current?.url && !nativeRef.current)) return
       const seq = ++snipSeq.current
       // Keys go to the device while the picture has focus; not during a snip.
       shotRef.current?.blur()
-      const begin = (still: string): void => {
+      const begin = (still: { url: string; w: number; h: number }): void => {
         setSnipStill(still)
         setSnipRect(null)
         snipStartRef.current = null
@@ -237,11 +240,18 @@ export function SimulatorPane({
       }
       // Streamed: freeze on the frame showing now. Embedded there is no frame
       // in the page to freeze on, so the snip starts once the still is here.
-      if (frameUrlRef.current) begin(frameUrlRef.current)
-      void window.cove.simScreenshot(udid).then((url) => {
+      const now = frameRef.current
+      if (now?.url) begin({ url: now.url, w: now.width, h: now.height })
+      void window.cove.simScreenshot(udid).then(async (url) => {
         if (!url || seq !== snipSeq.current) return
-        if (frameUrlRef.current) setSnipStill(url)
-        else begin(url)
+        // Read before it is shown: its shape says which way up it is drawn (shared/snip-crop.ts).
+        const img = new Image()
+        img.src = url
+        await img.decode().catch(() => {})
+        if (!img.naturalWidth || seq !== snipSeq.current) return
+        const still = { url, w: img.naturalWidth, h: img.naturalHeight }
+        if (now?.url) setSnipStill(still)
+        else begin(still)
       })
     }
     window.addEventListener('cove:start-snip', onStart)
@@ -296,29 +306,28 @@ export function SimulatorPane({
       endSnip()
       return
     }
-    const layerW = layer.clientWidth
-    const layerH = layer.clientHeight
+    const box = layer.getBoundingClientRect()
     const img = new Image()
     img.onload = (): void => {
-      // The still fills the layer (the picture's rect); selection → its pixels.
-      const sx = img.naturalWidth / layerW
-      const sy = img.naturalHeight / layerH
+      const [w, h] = [img.naturalWidth, img.naturalHeight]
+      const part = cropOf(
+        {
+          x: rect.x / box.width,
+          y: rect.y / box.height,
+          w: rect.w / box.width,
+          h: rect.h / box.height
+        },
+        w,
+        h,
+        pictureTurn(orientation, w, h)
+      )
       const canvas = document.createElement('canvas')
-      canvas.width = Math.max(1, Math.round(rect.w * sx))
-      canvas.height = Math.max(1, Math.round(rect.h * sy))
+      canvas.width = part.width
+      canvas.height = part.height
       const ctx = canvas.getContext('2d')
       if (ctx) {
-        ctx.drawImage(
-          img,
-          rect.x * sx,
-          rect.y * sy,
-          rect.w * sx,
-          rect.h * sy,
-          0,
-          0,
-          canvas.width,
-          canvas.height
-        )
+        ctx.setTransform(...part.transform)
+        ctx.drawImage(img, 0, 0)
         // Hand the crop to the active chat's composer (it listens and focuses).
         window.dispatchEvent(
           new CustomEvent('cove:attach-image', { detail: { url: canvas.toDataURL('image/png') } })
@@ -327,7 +336,7 @@ export function SimulatorPane({
       endSnip()
     }
     img.onerror = endSnip
-    img.src = still
+    img.src = still.url
   }
 
   const device = devices.find((d) => d.udid === udid)
@@ -1079,10 +1088,11 @@ export function SimulatorPane({
   // device (or a switched screen) first shows, then now and then.
   const hasFrame = !!frame
   useEffect(() => {
-    if (!udid || !hasFrame) return
+    // Not during a snip: the frozen picture stays the way it was.
+    if (!udid || !hasFrame || snipping) return
     let alive = true
     const check = (): void => {
-      void window.cove.simOrientation?.(udid).then((o) => {
+      void readSimTurn(udid).then((o) => {
         if (!alive || !o) return
         setOrientation(o)
         localStorage.setItem(`cove.simOrientation:${udid}`, o)
@@ -1094,7 +1104,7 @@ export function SimulatorPane({
       alive = false
       clearInterval(t)
     }
-  }, [udid, hasFrame, frame?.width, frame?.height])
+  }, [udid, hasFrame, snipping, frame?.width, frame?.height])
   /**
    * A foldable has two screens; the smaller lit means it is folded. Asked when
    * a device first shows and whenever the picture changes size (a fold swaps
@@ -1176,6 +1186,10 @@ export function SimulatorPane({
     frame && stageBox ? Math.min((stageBox.w - 20) / held.w, (stageBox.h - 28) / held.h) : 0
   /** The screen as laid out, always upright: a turned one is turned by its transform. */
   const screenSize = scale > 0 ? { width: shape.w * scale, height: shape.h * scale } : null
+  // The selection layer follows its frame when the pane changes size.
+  useLayoutEffect(() => {
+    if (snipping) placeSnip()
+  }, [snipping, placeSnip, screenSize?.width, screenSize?.height])
   // Anything HTML that has to be seen over the screen. A native layer is drawn
   // above the whole page, so it steps aside for these, as the browser's does.
   const overlayOpen = useStore((s) => s.overlayCount > 0)
@@ -1238,12 +1252,15 @@ export function SimulatorPane({
 
   const turn = (next: 'portrait' | 'left' | 'right'): void => {
     if (!udid) return
+    // The frozen picture would no longer be what the device shows.
+    if (snipping) endSnip()
     // Turned at once for the feel of it, except on an unfolded foldable, which
     // is known not to turn: there the picture waits for the device's answer
     // rather than flipping onto its side and back.
     if (!(foldable && !folded)) {
       setOrientation(next)
       localStorage.setItem(`cove.simOrientation:${udid}`, next)
+      noteSimTurn(udid, next)
     }
     const asked = udid
     void simInput({
@@ -1259,7 +1276,7 @@ export function SimulatorPane({
       for (const wait of [700, 1500]) {
         await new Promise((r) => setTimeout(r, wait))
         if (udidRef.current !== asked) return
-        const real = await window.cove.simOrientation?.(asked)
+        const real = await readSimTurn(asked)
         if (!real || udidRef.current !== asked) continue
         setOrientation(real)
         localStorage.setItem(`cove.simOrientation:${asked}`, real)
@@ -1289,6 +1306,9 @@ export function SimulatorPane({
     ...(landscape ? { transform: `rotate(${orientation === 'left' ? 90 : -90}deg)` } : {}),
     ...(screenSize ?? {})
   }
+  /** A still that is already drawn the way the device is held: laid out as seen, and not turned again. */
+  const stillFlat =
+    !!snipStill && landscape && pictureTurn(orientation, snipStill.w, snipStill.h) === 'portrait'
 
   // Windows / Linux: no Xcode, so no simulator. Say so in the pane, never an error.
   if (!isMac)
@@ -1536,12 +1556,18 @@ export function SimulatorPane({
                 className={`sim-screen ${tappable ? 'live' : ''}`}
                 style={{
                   ...screenStyle,
-                  // Pinned to its measured size while snipping, so swapping in the
-                  // native-resolution still cannot resize the picture under the
-                  // selection layer.
-                  ...(snipping && snipBox ? { width: snipBox.width, height: snipBox.height } : {})
+                  ...(stillFlat
+                    ? {
+                        transform: 'none',
+                        width: shape.h * scale,
+                        height: shape.w * scale,
+                        borderRadius: cornersCss(shape, orientation)
+                      }
+                    : {}),
+                  // Frozen where it is: it does not rise into place again.
+                  ...(snipStill ? { animation: 'none' } : {})
                 }}
-                src={snipStill ?? frame.url}
+                src={snipStill?.url ?? frame.url}
                 alt={`${device?.name ?? 'iOS Simulator'} screen`}
                 draggable={false}
                 tabIndex={0}
