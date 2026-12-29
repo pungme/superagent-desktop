@@ -90,6 +90,7 @@ export type SessionStarter = (
 /** Per chat: the process being ended, until it is confirmed gone. */
 interface Ending {
   gone: Promise<boolean>
+  there: () => boolean
   /** Look again, and try to end it again. */
   recheck: () => Promise<boolean>
 }
@@ -106,7 +107,9 @@ export function startWithModelRecovery(
   let generation = 0
   let retiring: Promise<boolean> | undefined
   let terminationBlocked = false
-  let recheckEnding: (() => Promise<boolean>) | undefined
+  let lingering: Ending | undefined
+  /** One line per block, however often it is said. */
+  let blockedNotice = ''
   let recheckTimer: ReturnType<typeof setTimeout> | undefined
   let rechecking = false
   /** Given up until the next message; what was sent is still in `pending`. */
@@ -259,7 +262,11 @@ export function startWithModelRecovery(
       if (!terminationBlocked || stopped || cutting) return false
       interrupted = false
       pending.push({ text, images, paths, uuid })
-      lookAgain(true)
+      // At once: trying to end it again takes seconds, and nothing reads this message meanwhile.
+      queueMicrotask(() => {
+        if (terminationBlocked && !stopped && lingering?.there()) sayBlocked()
+        lookAgain()
+      })
       return true
     },
     takeKept() {
@@ -349,13 +356,14 @@ export function startWithModelRecovery(
     // One that could not be ended stays: nothing may start beside it. But it may have gone since.
     const end: Ending = {
       gone,
+      there: () => stillThere(pid),
       recheck: async () => {
-        const ok = !stillThere(pid) || ((await old.killAndWait?.().catch(() => false)) ?? false)
+        const ok = !end.there() || ((await old.killAndWait?.().catch(() => false)) ?? false)
         if (ok && chat && ending.get(chat) === end) ending.delete(chat)
         return ok
       }
     }
-    recheckEnding = end.recheck
+    lingering = end
     if (!chat) return
     ending.set(chat, end)
     void gone.then((ok) => {
@@ -363,31 +371,33 @@ export function startWithModelRecovery(
     })
   }
   /** Is the process that would not end gone by now? Then what waits goes to a new one. */
-  const lookAgain = (say: boolean): void => {
-    if (rechecking || stopped || !recheckEnding) return
+  const lookAgain = (): void => {
+    if (rechecking || stopped || !lingering) return
     rechecking = true
     if (recheckTimer) clearTimeout(recheckTimer)
-    void recheckEnding()
+    void lingering.recheck()
       .catch(() => false)
       .then((gone) => {
         rechecking = false
         if (stopped || !terminationBlocked) return
-        if (!gone) return blocked(say)
+        if (!gone) return blocked(false)
         terminationBlocked = false
+        blockedNotice = ''
         retiring = undefined
         if (pending.length) relaunch()
       })
   }
+  const sayBlocked = (): void =>
+    pauseTurn(
+      'The previous agent process has not stopped. No second one is started beside it; Superagent looks again every two minutes. Your messages are kept in this open chat and go in once it is gone.',
+      (blockedNotice ||= offlineNotice || `blocked-${Date.now()}`)
+    )
   const blocked = (say = true): void => {
     terminationBlocked = true
     relaunching = false
-    if (say)
-      pauseTurn(
-        'The previous agent process has not stopped. No second one is started beside it; Superagent looks again every two minutes. Your messages are kept in this open chat and go in once it is gone.',
-        offlineNotice
-      )
+    if (say) sayBlocked()
     if (recheckTimer) clearTimeout(recheckTimer)
-    recheckTimer = setTimeout(() => lookAgain(false), RECHECK_MS)
+    recheckTimer = setTimeout(lookAgain, RECHECK_MS)
     recheckTimer.unref?.()
   }
   const relaunch = (): void => {
@@ -707,7 +717,7 @@ export function startWithModelRecovery(
   const prior = opts.chatId ? ending.get(opts.chatId) : undefined
   if (prior) {
     // One that could not be ended then may be gone by now.
-    recheckEnding = prior.recheck
+    lingering = prior
     retiring = prior.gone.then((ok) => ok || prior.recheck())
     relaunch()
   } else launch(opts)
