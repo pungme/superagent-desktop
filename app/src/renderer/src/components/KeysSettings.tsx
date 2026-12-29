@@ -78,7 +78,7 @@ export function KeysSettings({
               </span>
             ))}
             {unsaved === k.id && (
-              <span className="logins-meta key-unsaved" role="alert" data-testid="key-unsaved">
+              <span className="key-unsaved" role="alert" data-testid="key-unsaved">
                 That could not be saved. It asks until Superagent restarts; press Ask again once
                 more to keep it that way.
               </span>
