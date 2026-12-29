@@ -1,4 +1,5 @@
 import { allowQuit, flushAllTranscripts } from './transcripts'
+import { drainBeforeQuit } from './quit-drain'
 import { autoUpdater } from 'electron-updater'
 import { GitHubProvider } from 'electron-updater/out/providers/GitHubProvider'
 import { filterNonVersionEntries } from './update-feed'
@@ -210,6 +211,9 @@ export function startAutoUpdate(): void {
         logLine('warn', `restart: flush failed: ${String(err)}`)
       }
       allowQuit()
+      // app.exit() below skips quit handlers. Drain native terminal callbacks while
+      // Node is alive, before destroying windows or starting the 1.2s fallback.
+      await drainBeforeQuit()
       try {
         // Squirrel's ShipIt installs only once THIS process is gone, and it
         // gives up if the app is still running when it goes to swap the bundle
