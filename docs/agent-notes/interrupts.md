@@ -195,23 +195,37 @@ settle the parent. Without the UUID list, only the oldest outstanding Claude tur
 Codex and Antigravity retain their prior turn-wide settlement of steering messages.
 Continuations resume acknowledged work and explicitly say not to repeat completed actions.
 
-`claude/retry-policy.ts`: defaults of 60 s for first byte and two transport retries, preserving
-explicit overrides. **Early replacement was removed after review #739.** Retry frames only reach
-the chat; they cannot kill foreground work, a task just announced, or a sub-agent, including before
-the task snapshot arrives. Recovery waits for a terminal failure, so it costs the rest of the CLI's
-retry/timeout cycle compared with replacing it at retry frame 2. Total wait is not bounded by the
-60 s default alone: CLI retry delays and explicit overrides still apply; live timing was not tested.
+**How long a dead connection takes** (CLI 2.1.358 against a local server, `.superagent/conductor-fills/dead/wait.mjs`):
+
+| Connection | One CLI run, its own defaults | With `claude/retry-policy.ts` | Until the pause |
+|---|---|---|---|
+| Reset each time | 180 s | 9.5 s | about 2 min, six runs |
+| Taken, never answered | 782 s | 482 s | about 8 min, one run |
+| Stalls after the first bytes | 361 s | 361 s | about 6 min, one run |
+
+`claudeRetryEnv` sets `CLAUDE_CODE_MAX_RETRIES=4` and `API_TIMEOUT_MS=300000` (the CLI's second wait, 10 min by default); explicit
+settings win. **The first wait stays the CLI's own 180 s.** 60 s was set once and taken out in a19c6f21, with the retry limit by
+mistake: a large Conductor's healthy request can take longer (one took 137 s by its transcript) and no log had the real times. Now
+agents.log has `first-answer` (10 s or more, with the tokens) and `api-retry`: choose a shorter one from those, not from a guess.
+**Early replacement was removed after review #739**: retry frames only reach the chat; they cannot kill foreground work, a task
+just announced, or a sub-agent. Recovery waits for a terminal failure.
 
 Every terminal recovery path waits for `killAndWait`: on POSIX the process group must be gone,
 not just its parent; after 4 s the remaining group gets SIGKILL, followed by up to 5 s confirmation.
 On Windows it waits for successful `taskkill /T /F` completion. Failed confirmation pauses recovery
-rather than allowing overlapping processes. Claude, Codex and Antigravity implement this contract.
+rather than allowing overlapping processes, and says so. It is no longer for good: `recheck` looks whether the process is there
+(signal 0) and tries to end it again, every 2 min, at every message and at every new start of the chat. Meanwhile `blocked` is
+true and a message goes to `keep`, not `send`; all of it goes in, in order, once the old one is gone.
 
-Terminal connection replacements back off 2, 4, 8, 16, 30 s, then pause after five automatic retries.
-DNS success, metadata and partial output do not reset this budget; a successful answer does.
-At the limit, a chat notice says the queue is kept **in the open chat** and a new message can trigger
-one more attempt. Text, picture data/paths, order and IDs stay pending. Stop/takeback keep their
-existing rules. This budget does not change account-limit or permission handling.
+Terminal connection replacements back off 2, 4, 8, 16, 30 s, then pause after five automatic retries, or after 5 minutes of
+silence in total (`SILENT_MAX_MS`: "No response from API", "stream idle"; those two were not recognised as a connection failure
+until #742's second review and retried without end). Any other failure pauses after ten retries (about 3 min; an overloaded provider
+gets that long), and with nobody waiting after five. DNS success, metadata and partial output do not reset a budget; a
+successful answer does. While the network itself is away (DNS) nothing is started and it goes on by itself when it is back.
+**A pause ends the turn** (one quiet result, then the notice): no "Working", no "Waiting for the agent to read it". Text, picture
+data/paths, order and IDs stay pending (`kept`); a new message brings one more attempt with all of it. Superagent's own /compact
+never goes in front of kept messages. A session that is stopped with kept messages (another account or model, asleep, its view
+closed) leaves them to the chat's next run (`takeKept`, `forNextRun`). Stop/takeback keep their rules.
 
 `turn-phase.ts` prioritizes connection feedback over memory hints. The pressure measurement and
 memory wording are main's 915ed1e6 version; this branch's duplicate pressure helper was removed.
@@ -234,7 +248,7 @@ restart gating. That is larger than a small safe change here, so it is explicitl
 
 Tests: `main/model-recovery-queue.test.ts`, `main/model-recovery-review.test.ts`,
 `main/reviewer-739-corrected.test.ts` (unchanged acceptance), `main/kill-tree-recovery.test.ts`,
-`main/claude/retry-policy.test.ts`,
+`main/claude/retry-policy.test.ts`, `main/model-recovery-dead.test.ts` (each kind of dead connection, a process that will not end),
 `shared/chat-pressure.test.ts`, existing recovery/interrupt/tidy tests;
 `e2e/conductor-recovery-real.spec.ts` (COVE_PERF_DATA clone, RECOVERY_SHOTS; the retry case now
 ends with a terminal failure too; not rerun in the targeted-tests-only review follow-up),

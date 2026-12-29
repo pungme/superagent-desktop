@@ -383,7 +383,7 @@ export function startWithModelRecovery(
     relaunching = false
     if (say)
       pauseTurn(
-        'The previous agent process has not stopped, so no second one is started beside it. Superagent looks again every two minutes. Your messages are kept in this open chat and go in once it is gone.',
+        'The previous agent process has not stopped. No second one is started beside it; Superagent looks again every two minutes. Your messages are kept in this open chat and go in once it is gone.',
         offlineNotice
       )
     if (recheckTimer) clearTimeout(recheckTimer)
