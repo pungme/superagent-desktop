@@ -150,3 +150,92 @@ whole conversation from the cache. The person's Conductors hold 239k tokens on a
 356k), so one costs about $0.05 at list price on Opus 5.6 ($0.08 at 400k), and a day about 20M cached tokens, $4.30 (58M when every
 message was asked on the side; the 140k and 11M said earlier were a test conversation's size).
 Tests: `shared/turn-phase.test.ts`, `shared/quick-reply.test.ts`, `main/quick-reply.test.ts`, `main/agent-interrupt.test.ts`, `e2e/answer-mid-work.spec.ts`.
+
+## Making room happens while nobody waits, and gives way to who writes (2026-12-28, "The agent is hanging again")
+
+Four messages from the phone stood three minutes behind a compaction ("Answer me", "Working · 105s"). Measured on a data_copy
+(`.superagent/compaction-silence/`, `m2.py`, `replay.py`): opencrew's Conductor compacted 299 times in a week, median 155 s
+(upper bound: from the last thing it did), p90 227 s; the state block was 38 KB (about 17k tokens) on every message.
+- **The block says what changed** (`shared/state-changes.ts`, `buildStateBlock` `changesOnly`; 38,230 to 1,785 characters on that data).
+  Agents that changed or that the message names go whole, every other one by name and state; promises and watches the same,
+  the rest as a count. Whole again: after a compaction, in a new run, when messages were dropped unread (`unread`), for "status?", every 25
+  messages or 2 h. Only the clock and the counter Superagent writes itself are no change (`steady`: a promise's age, idle time, the Long
+  queue line's messages); a number in words is ("has 3 blockers" and "has 0 blockers"). "What is not named here stands", so **whatever
+  ended is said**: "None any more: …" for a section, watches, promises and withdrawn decisions by name. A new section of the block
+  belongs in `here` (`buildStateBlock`). Stale waits and titles always whole. **Claude only**: nobody
+  hears of a compaction in Codex or Antigravity, so their blocks stay as they were.
+- A compaction forgets the block when it STARTS (`compactingBegan`): the first message sent meanwhile carries the whole one, once.
+- **`shared/tidy.ts`, `tidyPass` (agent.ts)**: from 70% of the room (280k) a Conductor is sent `/compact` between two turns once the person
+  was quiet for 3 min and nobody else wrote for one; from 85%, 45 s and no such minute. A message of the person ends it (`endTidying`, a plain `interrupt`) while there is room;
+  the conversation stays as it was and the message begins the next turn. If it is not over within 3 s, the quick reply answers and the chat says
+  that it waits, also when the CLI has not said `compacting` yet (`making`). The interrupt is never sent twice: a late one would cut the
+  person's own turn.
+- **It is no message** (`tidyPass` writes it itself, `own` in model-recovery.ts), so nothing may be sent again for it: no relaunch, no
+  "empty turn" retry, no limit or sign-in carry-on. A limit is only noted (`holdOut`); the next message then moves by itself. In the first
+  version an old answered order came back as the person's. A process that died gets one empty successor.
+- **One that made no room counts as failed, however it ended** (`tidyTries`, per chat, counted before it runs): 5, 15, 30 min apart, and
+  after three none until a turn has ended. "Made room" is a `compact_boundary` that leaves less than 70%. Before, one that failed was sent
+  again every five seconds.
+  agents.log: `tidy`, `tidy-ended`, `tidy-over`, `tidy-limit`. That a real CLI ends `/compact` on `interrupt` is read from its own text ("Compaction canceled."),
+  not tried: no real session was allowed in this work.
+- **Said on the phone too**: `waits-for-room` records one notice per compaction ("Tidying up its memory, your message is next… (since 19:13)");
+  an older app shows it as a line. The window has its own line with the seconds and gets no notice.
+- During a compaction a message behind a picture gets its quick reply as well; the side is told there is a picture it cannot see.
+Tests: `shared/state-changes.test.ts`, `shared/tidy.test.ts`, `main/agent-interrupt.test.ts` ("making room"), `main/tidy-limit.test.ts` (the real accounts code), `e2e/answer-mid-work.spec.ts`,
+real data `main/state-block-real.test.ts` (COVE_PERF_DATA = a clone, BLOCK_OUT).
+
+## Connection recovery keeps unread messages (2026-12-29)
+
+`model-recovery.ts` used to replace its entire pending list with a continuation after any output,
+losing later follow-ups and pictures. It now retains unread entries, with stable UUIDs (including
+folded sends), and consumes Claude's `--replay-user-messages` acknowledgements without drawing a
+second bubble. A result's `user_message_uuids` settles only those messages; child results do not
+settle the parent. Without the UUID list, only the oldest outstanding Claude turn is settled:
+`requesting` is an API-call boundary, and a storage echo does not prove the message was answered.
+Codex and Antigravity retain their prior turn-wide settlement of steering messages.
+Continuations resume acknowledged work and explicitly say not to repeat completed actions.
+
+`claude/retry-policy.ts`: defaults of 60 s for first byte and two transport retries, preserving
+explicit overrides. **Early replacement was removed after review #739.** Retry frames only reach
+the chat; they cannot kill foreground work, a task just announced, or a sub-agent, including before
+the task snapshot arrives. Recovery waits for a terminal failure, so it costs the rest of the CLI's
+retry/timeout cycle compared with replacing it at retry frame 2. Total wait is not bounded by the
+60 s default alone: CLI retry delays and explicit overrides still apply; live timing was not tested.
+
+Every terminal recovery path waits for `killAndWait`: on POSIX the process group must be gone,
+not just its parent; after 4 s the remaining group gets SIGKILL, followed by up to 5 s confirmation.
+On Windows it waits for successful `taskkill /T /F` completion. Failed confirmation pauses recovery
+rather than allowing overlapping processes. Claude, Codex and Antigravity implement this contract.
+
+Terminal connection replacements back off 2, 4, 8, 16, 30 s, then pause after five automatic retries.
+DNS success, metadata and partial output do not reset this budget; a successful answer does.
+At the limit, a chat notice says the queue is kept **in the open chat** and a new message can trigger
+one more attempt. Text, picture data/paths, order and IDs stay pending. Stop/takeback keep their
+existing rules. This budget does not change account-limit or permission handling.
+
+`turn-phase.ts` prioritizes connection feedback over memory hints. The pressure measurement and
+memory wording are main's 915ed1e6 version; this branch's duplicate pressure helper was removed.
+
+### Full app restart remains a separate durability gap
+
+The recovery `pending`/`request`/`stored` collections, held bursts and `forNextRun` queues exist only
+in memory. A full quit/crash loses their order, IDs, images/paths and storage/answer status. The
+restart snapshot records chat IDs and selected `promised` text only (`promisedOf` filters on that
+flag). Ordinary unpromised queued messages are not included. `restartMessage` normalizes whitespace
+and clips each promised text at 4,000 characters; `lastInstruction` can retrieve only one text and
+returns `images: []`. Transcript bubbles and saved attachment files may survive, but they are not
+a durable delivery queue. A crash can also precede the one-second debounced/30-second heartbeat
+snapshot. The restart picker may skip stopped chats or chats needing the person's answer.
+
+Lossless restart needs a transactional per-chat outbox and attachment references, with settlement
+and restoration coordinated across send, Stop/takeback, compaction, account/provider moves and
+restart gating. That is larger than a small safe change here, so it is explicitly deferred (board
+42fed999-1cc8-4c32-88bc-43b34fb31eec). No lossless full-app-restart claim is made.
+
+Tests: `main/model-recovery-queue.test.ts`, `main/model-recovery-review.test.ts`,
+`main/reviewer-739-corrected.test.ts` (unchanged acceptance), `main/kill-tree-recovery.test.ts`,
+`main/claude/retry-policy.test.ts`,
+`shared/chat-pressure.test.ts`, existing recovery/interrupt/tidy tests;
+`e2e/conductor-recovery-real.spec.ts` (COVE_PERF_DATA clone, RECOVERY_SHOTS; the retry case now
+ends with a terminal failure too; not rerun in the targeted-tests-only review follow-up),
+`main/recovery-prompt-real.test.ts` (clone, BLOCK_OUT). These use stand-ins, not live agents.

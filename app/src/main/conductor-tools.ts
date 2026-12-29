@@ -1,3 +1,4 @@
+import { workMark } from './work-mark'
 import { pendingFromEvents } from './pending-person-messages'
 import { apiReachable } from './net-probe'
 import { defaultBranch, failedLog, forgetPr, ghReady, prFacts, registerFixerFromBrief } from './pr-autofix'
@@ -115,8 +116,11 @@ import {
   remember,
   failedVerdict,
   failedVerdictAt,
+  conductorWrote,
+  findingsSentAt,
   findingsSentTo,
   firstEventAt,
+  lastEventAt,
   reviewerBriefText,
   reviewOfChat,
   setReview,
@@ -157,6 +161,7 @@ import {
   getChat,
   getChatProvider,
   getChatModel,
+  setChatPinned,
   setChatModel,
   getDb,
   getWorkspace,
@@ -281,7 +286,11 @@ import { restartPending } from './restart-resume'
 import { createFinishReporter, type FinishReporter } from './conductor-finish'
 import { finishKind, finishSig, reportableNow, type FinishItem } from '../shared/conductor-finish'
 import { PendingApprovals } from './pending-approvals'
-import { accountForChat, isLimitReply, listAccounts, setFollowProbe } from './accounts'
+import { accountForChat, isLimitReply, listAccounts, pickedByHand, accountSets, setFollowProbe } from './accounts'
+import { saidOfAnother, tookBack } from '../shared/person-intent'
+import { countSet } from './session-fields'
+import { favoriteRow } from './favorites'
+import { gateOf, KEEP_BY_HAND, registerSessionFields, type Op } from './session-fields-tools'
 import { setAttachmentSink } from './attachment-log'
 import { judgeIdle } from '../shared/conductor-keepgoing'
 import { ownRepos, projectRepos, refreshShip, shipOf, shipStale } from './ship-facts'
@@ -329,7 +338,7 @@ import {
   type AskWhy,
   type CloseSettle
 } from '../shared/close-guard'
-import { ownWork, settleForClose } from './close-guard-core'
+import { settleForClose, uncommittedWork } from './close-guard-core'
 import { finishLineLine, finishLineMessage, shouldTellFinishLine } from '../shared/finish-line'
 import {
   agentStatus,
@@ -365,6 +374,7 @@ import {
   combinedRequestText,
   ownFilesOf,
   parseVerdict,
+  MAX_REVIEWS,
   reviewDecision,
   reviewerBrief,
   reviewRequestText,
@@ -374,11 +384,14 @@ import {
   workSignature,
   type AgentEdits,
   type ReviewInfo,
-  clearedReview
+  clearedReview,
+  reviewNote
 } from '../shared/conductor-review'
-import { briefRereviews, minorOpenWhy, replacedWhy, RESOLVED_WHY, reviewOutcome } from '../shared/review-words'
-import { CHECK_RESULTS, checkLine, checkTotals, describeCheck, readFindings, type ReviewCheck } from '../shared/review-check'
-import { addChecks, standing, type CheckInput, type Git, type Standing } from './review-check'
+import { briefRereviews, minorOpenWhy, replacedWhy, RESOLVED_WHY, reviewedLabel, reviewOutcome, askInBrief } from '../shared/review-words'
+import { CHECK_RESULTS, checkLine, checkTotals, describeCheck, readFindings, squeeze, type ReviewCheck, listsNothing, passLeaves, UNSAID, unverifiedIn } from '../shared/review-check'
+import { SUPERAGENT, addChecks, contains, filesNamed, headAt, onlyMainNew, reviewedHashes, standing, sure, undoneOnMain, type CheckInput, type Git, type Standing, includes, unseenCommits } from './review-check'
+import { CHECKING_MS, EXTRA_PER_DAY, aboutReview, reviewPhase, type FollowBatch, type FollowCard, type ReviewPhase, type ReviewTold } from '../shared/review-followup'
+import { createReviewFollower, type ReviewFollower } from './review-followup'
 import { matchHeld, sameBrief, startHeldHint, type HeldAgent } from '../shared/held-spawn'
 import {
   isRecent,
@@ -616,7 +629,7 @@ function statusOfRow(
     saved: r.saved,
     waitOver: closed ? undefined : waitOver(r.chatId),
     reviewer: isReviewerRow(r),
-    review: r.review?.state === 'needs-fixes' && authorCleared(r.review.reviewerChatId) ? 'verified' : (r.review?.state ?? null),
+    review: r.review?.state === 'needs-fixes' && authorCleared(r.review.reviewerChatId) ? 'verified' : r.review && (r.review.newer || leftOpenBy(r.review).nothingListed) ? 'inconclusive' : (r.review?.state ?? null),
     unmerged,
     ...(ship?.offMain ? { offMain: ship.offMain } : {}),
     ...(ship?.words ? { shipped: ship.words } : {}),
@@ -1078,11 +1091,11 @@ export function agentSeenAt(
  * is in (`r` is Done). Null when the review still matters.
  */
 function reviewedGone(r: SessionRow, rows: SessionRow[]): string | undefined {
-  const failed = reviewOutcome(r.saved?.why) === 'fail'
+  const failed = reviewOutcome(r.saved?.why) === 'fail' || owedByMain(r)
   // A failed review is replaced only by a re-review of the same points: another reviewer with another
   // brief says nothing about what this one found.
   const newer = failed
-    ? replacedBy(r, r.saved?.why, rows)
+    ? replacedBy(r, 'verdict: fail', rows)
     : rows.find(
         (x) =>
           x.chatId !== r.chatId &&
@@ -1100,7 +1113,8 @@ function reviewedGone(r: SessionRow, rows: SessionRow[]): string | undefined {
   if (check && hasOpenPoints(check)) return undefined
   if (!r.reviewOf || r.reviewOf === 'main') return undefined
   const author = rows.find((x) => x.chatId === r.reviewOf)
-  if (!author) return 'its author is gone'
+  // Its author was deleted and its problems were never shown to be gone: it stays until somebody looked (followCards).
+  if (!author) return failed ? undefined : 'its author is gone'
   if (author.closedAt != null) return 'its author is closed'
   if (author.saved?.state === 'done' && statusOfRow(author).state === 'done') {
     if (!failed) return 'it landed'
@@ -1128,12 +1142,39 @@ function openFindings(r: SessionRow, rows: SessionRow[]): SessionRow | null {
   if (reviewedGone(r, rows)) return null
   return rows.find((x) => x.chatId === r.reviewOf) ?? null
 }
+/**
+ * A check of main keeps its fail on its own row, which may say something else by now ("checked by the Conductor").
+ * Only a later pass of its own takes that back.
+ */
+function owedByMain(r: SessionRow): boolean {
+  const said = reviewOutcome(r.saved?.why)
+  return r.reviewOf === 'main' && r.review?.state === 'needs-fixes' && said !== 'pass' && said !== 'pass-with-notes'
+}
+/**
+ * A failed check of main has no author who holds it open, and no age settles it: it stays until its findings are
+ * recorded as gone from main, or a review of the same points gave its own verdict (reviewedGone).
+ */
+const mainFail = (r: SessionRow, rows: SessionRow[]): boolean =>
+  r.closedAt == null && r.reviewOf === 'main' && (reviewOutcome(r.saved?.why) === 'fail' || owedByMain(r)) && !reviewedGone(r, rows)
+/** A failed review whose author was deleted: nobody is left to answer it, so nothing automatic closes it either. */
+const orphanedFail = (r: SessionRow, rows: SessionRow[]): boolean =>
+  r.closedAt == null &&
+  !!r.reviewOf &&
+  r.reviewOf !== 'main' &&
+  reviewOutcome(r.saved?.why) === 'fail' &&
+  !rows.some((x) => x.chatId === r.reviewOf) &&
+  !reviewedGone(r, rows)
 
 /**
  * An open failed review of this agent's work that it has not answered: nothing automatic closes the agent,
  * or the review (and its red card) would go with it at the next look.
  */
 const hasOpenFindings = (author: SessionRow, rows: SessionRow[]): boolean =>
+  // Its card says itself that something was never checked, whatever became of the reviewer's own card.
+  !!author.review?.newer ||
+  !!(author.review && leftOpenBy(author.review).nothingListed) ||
+  // A "pass" that lists a blocker: its reviewer's own card says passed.
+  !!(author.review?.state === 'needs-fixes' && author.review.verdict !== 'fail' && !authorCleared(author.review.reviewerChatId)) ||
   rows.some((r) => {
     if (r.reviewOf !== author.chatId || !openFindings(r, rows)) return false
     // Only minor points left and the fixes on main: the review keeps them in sight, its author may go.
@@ -1799,7 +1840,7 @@ export async function autoCloseSweep(now = Date.now()): Promise<string[]> {
       const ship = shipOf(r.chatId)
       const doneAt = lastWordsTs(r.chatId)
       if (doneAt == null) continue
-      if (openFindings(r, rowsOfProject) || hasOpenFindings(r, rowsOfProject)) continue
+      if (openFindings(r, rowsOfProject) || orphanedFail(r, rowsOfProject) || mainFail(r, rowsOfProject) || hasOpenFindings(r, rowsOfProject)) continue
       if (pointsOpenOn(r) && !reviewedGone(r, rowsOfProject)) continue
       const gone = isReviewerRow(r) ? reviewedGone(r, rowsOfProject) : undefined
       const d = autoCloseDecision({
@@ -1861,7 +1902,7 @@ const REPORT_ASK_COOLDOWN_MS = 6 * 60 * 60_000
 export const REPORT_REQUEST =
   '[Conductor] Your last turn ended without a status. Reply with one short report ending with exactly one line: DONE, READY TO CHECK: <what to look at>, WAITING ON <what>, or NEEDS YOU: <what> (with an ask block). Do not start new work.'
 export const VERDICT_REQUEST =
-  '[Conductor] Your review ended without a verdict. End with exactly: VERDICT: pass | pass with notes | fail, then SUMMARY: and FINDINGS: as briefed. Do not start new work.'
+  '[Conductor] Your review ended without a verdict. End with exactly: VERDICT: pass | pass with notes | fail, then SUMMARY:, NOT VERIFIED: (`none` when you checked everything) and FINDINGS: as briefed. Do not start new work.'
 
 const FINISH_LOOKS_PER_PASS = 4
 
@@ -1914,7 +1955,7 @@ export async function tidyProject(
     if (isReviewerRow(r)) {
       const gone = reviewedGone(r, rows)
       const verdict = st.state === 'done'
-      if (openFindings(r, rows) || (pointsOpenOn(r) && !gone)) continue
+      if (openFindings(r, rows) || orphanedFail(r, rows) || mainFail(r, rows) || (pointsOpenOn(r) && !gone)) continue
       if ((verdict && (gone || opts.personAsked)) || (opts.personAsked && gone)) {
         if (await close(r)) out.closedReviewers++
       } else if (opts.personAsked && st.state === 'idle' && !gone) {
@@ -2347,6 +2388,10 @@ const gitOut = (cwd: string, args: string[], timeout = 20_000): Promise<string |
 /** What "current main" is for a check: origin/main after a fetch, else the project's own branch. */
 async function mainRefOf(projectPath: string): Promise<string> {
   await gitOut(projectPath, ['fetch', '--quiet', 'origin'], 30_000)
+  return knownMainOf(projectPath)
+}
+/** The same without asking the network: main as this Mac last saw it. */
+async function knownMainOf(projectPath: string): Promise<string> {
   for (const ref of ['origin/main', 'origin/master'])
     if ((await gitOut(projectPath, ['rev-parse', '--verify', '--quiet', ref])) !== null) return ref
   return (await gitOut(projectPath, ['symbolic-ref', '--short', 'HEAD'])) || 'HEAD'
@@ -2365,6 +2410,8 @@ export interface ReviewRequest {
   ui?: boolean
   /** The failed review whose points this one checks again, by number. */
   rereviewOf?: number
+  /** The Conductor asked for it, not the follow-up: the cap of reviews does not hold it. */
+  byHand?: boolean
 }
 
 /**
@@ -2386,13 +2433,109 @@ function judgedReviewNote(chatId: string, cwd: string | null | undefined): strin
   return rec ? judgedForReviewer(rec.entries, judgedChanges(judgedKv, chatId, cwd)) : ''
 }
 
-export async function startReview(
-  r: ReviewRequest
-): Promise<{ ok: boolean; text: string; chatId?: string }> {
+type ReviewStart = { ok: boolean; text: string; chatId?: string }
+/** One start at a time per project: two calls at once would each see that no other review runs. */
+const reviewStarts = new Map<string, Promise<unknown>>()
+export function startReview(r: ReviewRequest): Promise<ReviewStart> {
+  const next = (reviewStarts.get(r.workspaceId) ?? Promise.resolve()).then(() => startReviewNow(r))
+  reviewStarts.set(r.workspaceId, next.catch(() => undefined))
+  return next
+}
+
+/** kv, per project: the reviews started past the cap, of the last day. */
+const EXTRA_REVIEWS_KEY = 'conductor.extraReviews:'
+type ExtraReview = { chatId: string; at: number }
+function extraReviewsOf(ws: string, now = Date.now()): ExtraReview[] {
+  try {
+    return (JSON.parse(kvGet(EXTRA_REVIEWS_KEY + ws) || '[]') as ExtraReview[]).filter((x) => Math.abs(now - x.at) < 24 * 3_600_000)
+  } catch {
+    return [] // the store is gone (quitting)
+  }
+}
+/** kv, per project: the one review past the cap that is under way, however long it takes. */
+const EXTRA_RUNNING_KEY = 'conductor.extraRunning:'
+interface ExtraRunning {
+  chatId: string
+  /** The author whose work it looks at, and what its card said before. */
+  holder: string
+  before: ReviewInfo
+  at: number
+}
+/** kv, per author: the one review that starts by itself, and how many extra ones ended without a word. */
+const AUTO_REVIEW_KEY = 'conductor.autoReview:'
+interface AutoReview {
+  /** The last one started by itself. */
+  chatId?: string
+  silent: number
+  /** That one died without a word: it may be replaced, once. */
+  retry?: boolean
+}
+function autoReviewOf(author: string): AutoReview {
+  try {
+    return (JSON.parse(kvGet(AUTO_REVIEW_KEY + author) || 'null') as AutoReview | null) ?? { silent: 0 }
+  } catch {
+    return { silent: 0 }
+  }
+}
+const setAutoReview = (author: string, a: AutoReview): void => kvSet(AUTO_REVIEW_KEY + author, JSON.stringify(a))
+const MAX_SILENT = 2
+/** One per card, and one more when that one died without a word. */
+const autoReviewDue = (author: string): boolean => {
+  const a = autoReviewOf(author)
+  return a.silent < MAX_SILENT && (!a.chatId || !!a.retry)
+}
+/** No sign of life for this long, and neither running nor queued: it died without a word. */
+const EXTRA_SILENT_MS = 48 * 3_600_000
+/**
+ * The number (or id) of the extra review under way; null when there is none. It ends with its verdict. Deleted,
+ * closed or dead without one, the slot is free too, and its author's card says "needs fixes" again.
+ */
+function extraRunning(ws: string): string | null {
+  let slot: ExtraRunning | null = null
+  try {
+    slot = JSON.parse(kvGet(EXTRA_RUNNING_KEY + ws) || 'null') as ExtraRunning | null
+  } catch {
+    return null // the store is gone (quitting)
+  }
+  if (!slot) return null
+  const db = getDb()
+  const rows = listSessions(db, ws, { includeClosed: true })
+  const review = rows.find((x) => x.chatId === slot.holder)?.review
+  const waits = review?.state === 'reviewing' && review.reviewerChatId === slot.chatId
+  if (waits) {
+    const reviewer = rows.find((x) => x.chatId === slot.chatId)
+    const alive = (): boolean =>
+      activeNow(slot.chatId) ||
+      spawnQueue.isHeld(slot.chatId) ||
+      approvals.has(slot.chatId) ||
+      Math.abs(Date.now() - Math.max(slot.at, lastEventAt(db, slot.chatId) ?? 0)) < EXTRA_SILENT_MS
+    if (reviewer && reviewer.closedAt == null && alive()) return review.reviewerTicket != null ? `#${review.reviewerTicket}` : slot.chatId.slice(0, 8)
+    // It died without a word: replaced once, then the card says so. Closed or deleted, somebody decided so.
+    const died = !!reviewer && reviewer.closedAt == null
+    const auto = autoReviewOf(slot.holder)
+    const silent = auto.silent + (died ? 1 : 0)
+    if (died) setAutoReview(slot.holder, { ...auto, silent, retry: auto.chatId === slot.chatId })
+    setReview(db, slot.holder, silent ? { ...slot.before, silent } : slot.before)
+    if (died && silent < MAX_SILENT) kvDel(REVIEW_TOLD_KEY + slot.holder)
+    if (review.promise) forget(db, ws, review.promise)
+    changed(ws)
+  }
+  kvDel(EXTRA_RUNNING_KEY + ws)
+  return null
+}
+/** Why no review past the cap may start now: another one is under way, or the day's are used up. Null: one may. */
+function extraReviewBlocked(ws: string): string | null {
+  const running = extraRunning(ws)
+  if (running) return `the extra review ${running} is still under way, and they go one at a time`
+  return extraReviewsOf(ws).length >= EXTRA_PER_DAY ? `${EXTRA_PER_DAY} extra reviews were started in the last 24 hours, and that is the limit` : null
+}
+
+async function startReviewNow(r: ReviewRequest): Promise<ReviewStart> {
   const db = getDb()
   const info = getConductor(db, r.workspaceId)
   const project = getWorkspace(r.workspaceId)
   if (!info || !project) return { ok: false, text: 'That project has no Conductor.' }
+  extraRunning(r.workspaceId) // an extra review that died gives its author's card back first
   const rows = listSessions(db, r.workspaceId, { includeClosed: true })
   const author = r.author ? rows.find((x) => x.chatId === r.author) : undefined
   if (r.author && !author)
@@ -2401,15 +2544,33 @@ export async function startReview(
   const git = authorCwd && existsSync(authorCwd) ? await freshGit(authorCwd) : {}
   let ui = r.ui ?? true
   let round = 1
+  // The findings of its last review cannot be checked off one by one: one more review is the only way out.
+  const had = author?.review
+  const again: FailedReview | null =
+    author && had?.reviewerChatId && had.reviewerTicket != null && (had.reviewerTicket === r.rereviewOf || (r.byHand && r.rereviewOf && had.rounds >= MAX_REVIEWS))
+      ? (failedReviewRef(rows, had.reviewerTicket) ?? { chatId: had.reviewerChatId, reviewOf: author.chatId, ticket: had.reviewerTicket, closed: false, gone: true, why: undefined, author })
+      : null
+  // Asked for by hand past the cap, any other card may be looked at again too: none is stuck for good.
+  const oneMore = !!again && (had?.state === 'needs-fixes' ? await needsRereview(again) : had?.state !== 'reviewing' && !!r.byHand && had!.rounds >= MAX_REVIEWS)
   if (author) {
     const dec = reviewDecision({
       files: git.files ?? [],
       unmerged: git.unmerged ?? 0,
       isReviewer: reviewOfChat(db, author.chatId) != null,
-      review: author.review
+      review: author.review,
+      oneMore,
+      byHand: r.byHand,
+      nothingListed: oneMore && !!author.review && !!leftOpenBy(author.review).nothingListed
     })
     if (!dec.review)
       return { ok: false, text: `Not reviewed: ${dec.why}. Carry on without a reviewer.` }
+    if (oneMore) {
+      const blocked = extraReviewBlocked(r.workspaceId)
+      if (blocked) {
+        kvDel(REVIEW_TOLD_KEY + author.chatId) // named again when it may start
+        return { ok: false, text: `Not started: ${blocked}. Superagent names this one again when it can start; do nothing for it now.` }
+      }
+    }
     ui = r.ui ?? dec.ui
     round = dec.round
   } else if (rows.some((x) => x.reviewOf === 'main' && x.review?.state === 'reviewing'))
@@ -2420,7 +2581,11 @@ export async function startReview(
     return { ok: false, text: 'Reviewers need a project that is one git repository.' }
 
   const target: 'branch' | 'main' = author ? 'branch' : 'main'
-  const base = author && git.branch ? git.branch : await mainRefOf(project.path)
+  // One past the cap answers for the author's version as it is now: its very commit, or main once all of it is there.
+  const mainRef = author && git.branch && !oneMore ? '' : await mainRefOf(project.path)
+  const own = oneMore ? await authorHead(again!) : null
+  const ownStands = !!own && own !== 'gone' && own !== 'none' && !(await sure(includes(gitIn(project.path), mainRef, own)))
+  const base = ownStands ? own : author && git.branch && !oneMore ? git.branch : mainRef
   const title = author ? author.title || 'Untitled' : 'the combined result on main'
   const wt = await createWorktree(project.path, {
     newBranch: `review-${Date.now().toString(36)}`,
@@ -2437,6 +2602,7 @@ export async function startReview(
   kvSet(REREVIEW_KEY + chatId, String(r.rereviewOf ?? 0))
   const looksAt = await gitOut(wt.path, ['rev-parse', 'HEAD'])
   if (looksAt) kvSet(REVIEWED_REV_KEY + chatId, looksAt)
+  kvSet(REVIEW_ASK_KEY + chatId, JSON.stringify({ asked: r.asked, criteria: r.criteria, ui: r.ui } satisfies ReviewAsk))
   setChatCwd(chatId, wt.path)
   const reviewed = { reviewer: true, title: getChat(chatId)?.title ?? '', brief: '' }
   if (!pickAutoModel(chatId, info.chatId, reviewed)) pickSpawnModel(chatId, reviewed)
@@ -2455,9 +2621,15 @@ export async function startReview(
     target,
     signature,
     promise: promiseKey(what),
+    ...(oneMore && looksAt ? { bound: looksAt } : {}),
     at: Date.now()
   }
   setReview(db, holder, review)
+  if (oneMore) {
+    kvSet(EXTRA_REVIEWS_KEY + r.workspaceId, JSON.stringify([...extraReviewsOf(r.workspaceId), { chatId, at: Date.now() }]))
+    const slot: ExtraRunning = { chatId, holder, before: author!.review!, at: Date.now() }
+    kvSet(EXTRA_RUNNING_KEY + r.workspaceId, JSON.stringify(slot))
+  }
   remember(
     db,
     r.workspaceId,
@@ -2478,11 +2650,25 @@ export async function startReview(
     claims: r.claims,
     criteria: r.criteria,
     how: [r.how?.trim(), judgedNote].filter(Boolean).join('\n') || undefined,
-    target,
+    target: ownStands || base === git.branch ? target : 'main',
     branch: git.branch,
     ui,
     title
   })
+  // A busy Mac holds a reviewer like any other agent: it is made, and its brief goes when there is room.
+  const room = roomNow(activeAgents(r.workspaceId))
+  const ahead = spawnQueue.held(r.workspaceId).length
+  if (!room.ok || (holdBackOn() && ahead > 0)) {
+    const why = room.ok ? { why: `${ahead} held agent${ahead === 1 ? '' : 's'} go first`, short: 'in line' } : { why: room.why, short: room.short }
+    kvSet(HELD_KEY + chatId, JSON.stringify({ task: brief, since: Date.now(), ...why }))
+    spawnQueue.hold({ chatId, workspaceId: r.workspaceId })
+    changed(r.workspaceId)
+    return {
+      ok: true,
+      chatId,
+      text: `Queued: review ${round} of ${title}, reviewer ${ticket != null ? ticketLabel(ticket) : ''}, waits (${why.why}) and begins by itself. It is recorded as a promise; its verdict comes back to you. Do not start another one for this.`
+    }
+  }
   noteConductorSend(chatId, brief)
   const sent = await askFromDot(chatId, brief)
   changed(r.workspaceId)
@@ -2499,7 +2685,7 @@ export async function startReview(
   return {
     ok: true,
     chatId,
-    text: `Review ${round} of ${title} started: reviewer ${ticket != null ? ticketLabel(ticket) : ''} (its own worktree on ${base}). It is recorded as a promise; its verdict comes back to you as a [Superagent] message. Never propose landing before it passes.`
+    text: `Review ${round} of ${title} started: reviewer ${ticket != null ? ticketLabel(ticket) : ''} (its own worktree on ${base === own ? base.slice(0, 8) : base}). It is recorded as a promise; its verdict comes back to you as a [Superagent] message. Never propose landing before it passes.`
   }
 }
 
@@ -2595,15 +2781,42 @@ export async function handleReviewTurn(
   if (!of) return false
   const holder = of === 'main' ? chatId : of
   const review = getReview(db, holder)
+  // Kept apart from its chat: a finished reviewer is deleted days before its findings are settled.
+  if (parseVerdict(text)?.verdict === 'fail') {
+    const before = keptReport(chatId)
+    const stored = failedVerdict(db, chatId)
+    // The chat may not have this message yet: then what it has is the verdict before.
+    const now: KeptReport = stored && squeeze(stored.text) === squeeze(text) ? stored : { ts: Date.now(), text }
+    const again = (!!before && squeeze(before.text) !== squeeze(text)) || (!!stored && failedVerdictAt(db, chatId, 'first') !== stored.ts)
+    // It failed the work before: what it looked at now is where that work stands now, not where it began.
+    if (again) now.rev = null
+    kvSet(REVIEW_REPORT_KEY + chatId, JSON.stringify(now))
+    failedAt.delete(chatId)
+    if (again) {
+      const path = getWorkspace(conductorOfWorker(db, chatId)?.workspaceId ?? '')?.path
+      const head = of === 'main' ? (path ? await gitOut(path, ['rev-parse', await knownMainOf(path)]) : null) : await authorHead({ chatId, reviewOf: of })
+      const kept = keptReport(chatId)
+      if (head && head !== 'gone' && kept?.ts === now.ts) kvSet(REVIEW_REPORT_KEY + chatId, JSON.stringify({ ...kept, rev: head }))
+    }
+  }
   if (!review || review.state !== 'reviewing' || review.reviewerChatId !== chatId) return true
   const info = conductorOfWorker(db, chatId)
   if (!info) return true
   const parsed = parseVerdict(text)
+  const left = parsed && parsed.verdict !== 'fail' ? passLeaves(text) : null
+  if (left?.unclear && (review.asked ?? 0) < 1) {
+    setReview(db, holder, { ...review, asked: 1 })
+    await send(
+      chatId,
+      '[Superagent] Your pass settles nothing yet: it has no readable line that says everything was checked, or it names a blocker or major above its verdict. End again with VERDICT:, SUMMARY:, NOT VERIFIED: and FINDINGS: as briefed. Write `NOT VERIFIED: none`, and nothing more on that line, only if you checked every criterion yourself; else say there what you could not check. What is still a blocker or major goes under FINDINGS with VERDICT: fail.'
+    )
+    return true
+  }
   if (!parsed && (review.asked ?? 0) < 1) {
     setReview(db, holder, { ...review, asked: 1 })
     await send(
       chatId,
-      '[Superagent] Your review ended without a verdict line. End with exactly: VERDICT: pass | pass with notes | fail, then SUMMARY: and FINDINGS: as briefed.'
+      '[Superagent] Your review ended without a verdict line. End with exactly: VERDICT: pass | pass with notes | fail, then SUMMARY:, NOT VERIFIED: and FINDINGS: as briefed.'
     )
     return true
   }
@@ -2618,14 +2831,26 @@ export async function handleReviewTurn(
         summary: parsed.summary
       }
     : { ...review, state: 'inconclusive', summary: 'The reviewer ended without a verdict.' }
+  // One past the cap that says nothing changes nothing: the card says again what the last verdict left open.
+  const slot = !parsed && review.bound ? (JSON.parse(kvGet(EXTRA_RUNNING_KEY + info.workspaceId) || 'null') as ExtraRunning | null) : null
+  if (slot?.chatId === chatId) Object.assign(done, slot.before, { bound: undefined, newer: undefined })
+  // What a pass could not check is not passed, and one past the cap is about the version it saw.
+  const missing = left && !left.severe ? (left.unverified ?? UNSAID) : undefined
+  if (left) done.state = 'needs-fixes'
+  if (missing) done.unverified = missing
+  if (parsed && autoReviewOf(holder).silent) setAutoReview(holder, { ...autoReviewOf(holder), silent: 0, retry: false })
+  if (left) done.newer = undefined
+  else if (review.bound && done.state === 'verified') done.newer = await newerThan(info.workspaceId, holder, done)
   setReview(db, holder, done)
   // Failed work on Auto gets a bigger model for the fixes (shared/auto-model.ts).
   if (author && parsed?.verdict === 'fail') noteAutoMessage(author.chatId, '', true)
-  const message = parsed
+  const message = missing || done.newer
+    ? `[Superagent] The review of "${title}"${author?.ticket != null ? ` (#${author.ticket})` : ''} passed what it saw, but the card is NOT settled: ${missing === UNSAID ? 'it did not say that everything was checked, also when asked' : missing ? `it could not check: ${missing}` : done.newer}. Do not propose landing it as verified. ${missing ? 'Tell the person in one line what is still unchecked, unless you can get it checked. ' : ''}To have it looked at again: conductor_review with rereview_of: ${review.reviewerTicket}.\n\n${parsed!.summary}`
+    : parsed
     ? verdictMessage({
         title,
         ticket: author?.ticket ?? null,
-        verdict: parsed.verdict,
+        verdict: left?.severe ? 'fail' : parsed.verdict,
         summary: parsed.summary,
         round: review.rounds,
         target: review.target,
@@ -3296,6 +3521,7 @@ async function waitFactsFor(chatId: string): Promise<WaitFacts | null> {
     agent: (ref) => agentWhere(info.workspaceId, ref),
     desktopTags: rel.tags,
     testflight: rel.testflight,
+    testflightUnnumbered: rel.unnumbered,
     installed: installedVersion(),
     ciRun: () => ci
   }
@@ -3608,6 +3834,25 @@ export function watchConductor(
         .catch(() => undefined)
     }
   })
+  // Failed reviews whose author has answered: the Conductor is asked once to look (shared/review-followup.ts).
+  follower = createReviewFollower({
+    now: () => Date.now(),
+    projects: () =>
+      (getDb().prepare('SELECT id, conductorChatId AS main FROM workspaces WHERE conductorChatId IS NOT NULL').all() as { id: string; main: string }[]).map(
+        (w) => ({ workspaceId: w.id, mainChatId: w.main })
+      ),
+    cards: (ws) => followCards(ws),
+    told: toldOf,
+    setTold: (id, t) => kvSet(REVIEW_TOLD_KEY + id, JSON.stringify(t)),
+    batch: followBatchOf,
+    setBatch: (ws, b) => kvSet(FOLLOW_BATCH_KEY + ws, JSON.stringify(b)),
+    busy: (id) => isGenerating(id) || typingProbe(id),
+    failed: (id) => failedMainTurns.has(id),
+    loaded: () => macIsLoaded(),
+    send,
+    changed,
+    reviewAgain
+  })
   // The safety net: on start, every 30 s and a minute after each finish, any agent that finished and
   // has no report in Main's chat gets one (shared/conductor-finish.ts, main/conductor-finish.ts).
   try {
@@ -3616,12 +3861,14 @@ export function watchConductor(
     // no store in this run
   }
   const sweeper = finisher
+  const following = follower
   if (finishSweepTimer) clearInterval(finishSweepTimer)
   finishSweepTimer = setInterval(() => {
     sweeper?.sweep()
     reviveSweep()
     // The store may be gone (quitting).
     void autoCloseSweep().catch(() => undefined)
+    void following.sweep().catch(() => undefined)
   }, 30_000)
   finishSweepTimer.unref?.()
   setTimeout(() => sweeper?.sweep(), 10_000).unref?.()
@@ -3821,6 +4068,11 @@ export function watchConductor(
     if (data.kind === 'turn_end') {
       if (data.ok === false) failedMainTurns.add(chatId)
       else failedMainTurns.delete(chatId)
+      try {
+        follower?.ended(chatId, data.ok !== false)
+      } catch {
+        // the store is gone (quitting): a message without its turn's end is sent again after the start
+      }
       // A permission prompt cannot outlive its turn: a lost approval-end must not leave the card
       // amber with nothing to answer.
       approvals.turnEnded(chatId)
@@ -3968,7 +4220,8 @@ export function watchConductor(
     workspaceId,
     toolName,
     kind,
-    macOnly
+    macOnly,
+    outlives
   }: {
     requestId: string
     sessionId: string
@@ -3977,6 +4230,7 @@ export function watchConductor(
     toolName?: string
     kind?: string
     macOnly?: boolean
+    outlives?: boolean
   }) => {
     const held = heldReason(String(kind ?? 'permission'), String(toolName ?? ''), { macOnly })
     approvals.open(requestId, sessionId, String(preview ?? ''), Date.now(), {
@@ -3984,6 +4238,7 @@ export function watchConductor(
       ...(held ? { held } : {}),
       ...(kind === 'guardrail' && !macOnly ? { turnTrust: true } : {}),
       ...(/__(ask_for_key|run_with_key)$/.test(String(toolName ?? '')) ? { openOnly: true } : {}),
+      ...(outlives ? { outlives: true } : {}),
       ...(workspaceId ? { workspaceId } : {})
     })
     touch(sessionId)
@@ -4390,13 +4645,38 @@ function sentBackTo(r: SessionRow, why: string | undefined): string | undefined 
   return to
 }
 
+/** A failed verdict kept apart from its chat; `rev`: what it looked at, when that is not where it was started. */
+type KeptReport = { ts: number; text: string; rev?: string | null }
+function keptReport(chatId: string): KeptReport | null {
+  try {
+    return JSON.parse(kvGet(REVIEW_REPORT_KEY + chatId) || 'null') as KeptReport | null
+  } catch {
+    return null
+  }
+}
+/** Its last failed verdict: the newer of what its chat holds and what was kept, so also after the chat was deleted. */
+function lastFailure(chatId: string): KeptReport | null {
+  const kept = keptReport(chatId)
+  const said = failedVerdict(getDb(), chatId)
+  if (!said || !kept) return said ?? kept
+  if (squeeze(said.text) === squeeze(kept.text)) return { ...kept, ...said }
+  return said.ts >= kept.ts ? said : kept
+}
+/** Keeps it while the chat is there: checks are tied to this very verdict, and the chat may be deleted any day. */
+function keepReport(chatId: string): KeptReport | null {
+  const last = lastFailure(chatId)
+  if (last && keptReport(chatId)?.ts !== last.ts) kvSet(REVIEW_REPORT_KEY + chatId, JSON.stringify(last))
+  return last
+}
+
 /** When a reviewer last gave a failed verdict; kept 30 s. Null when unknown. */
 function verdictFailedAt(chatId: string): number | null {
   let hit = failedAt.get(chatId)
-  if (!hit || Date.now() - hit.at >= 30_000) {
+  // (Also when the clock was set back since.)
+  if (!hit || Math.abs(Date.now() - hit.at) >= 30_000) {
     let ts: number | null = null
     try {
-      ts = failedVerdictAt(getDb(), chatId, 'last')
+      ts = lastFailure(chatId)?.ts ?? null
     } catch {
       // the store is gone (quitting), or a test's stand-in store
     }
@@ -4418,10 +4698,14 @@ function reviewChecksOf(chatId: string): ReviewCheck[] {
     return [] // the store is gone (quitting)
   }
 }
-/** The checks of its LAST failed verdict: a reviewer that looked again and failed it again is asked anew. */
+/**
+ * The checks of its LAST failed verdict: a reviewer that looked again and failed it again is asked anew, also when
+ * its chat is deleted since. A verdict nobody can date (`null`) is matched only by checks of that same one.
+ */
 function reviewCheckOf(chatId: string): ReviewCheck | null {
   const last = reviewChecksOf(chatId).at(-1)
-  return last && last.verdictAt === verdictFailedAt(chatId) ? last : null
+  if (!last) return null
+  return last.verdictAt === verdictFailedAt(chatId) ? last : null
 }
 const hasOpenPoints = (c: ReviewCheck): boolean => c.checks.length > 0 && !checkTotals(c).settled
 const findingsResolved = (chatId: string): boolean => {
@@ -4433,30 +4717,57 @@ function authorCleared(chatId: string | null | undefined): boolean {
   const c = chatId ? reviewCheckOf(chatId) : null
   return !!c && c.authorHas && checkTotals(c).resolved
 }
-/** What the author of a reviewed work has committed by now ('none': main itself was reviewed). */
+/** What the author of a reviewed work has committed by now ('none': main itself was reviewed; 'gone': its folder was cleared away). */
 const authorCwd = (r: ReviewOfRow): string | null => (r.reviewOf && r.reviewOf !== 'main' ? (getChat(r.reviewOf)?.cwd ?? null) : null)
 async function authorHead(r: ReviewOfRow): Promise<string | null> {
   if (r.reviewOf === 'main') return 'none'
   const cwd = authorCwd(r)
-  return cwd ? gitOut(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']) : null
+  if (!cwd || !existsSync(cwd)) return r.reviewOf ? 'gone' : null
+  return gitOut(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'])
 }
 type ReviewOfRow = Pick<SessionRow, 'chatId' | 'reviewOf'>
-/** Unsaved changes in the author's copy: Keep would commit them, and nobody has looked at them. */
-async function authorUnsaved(r: ReviewOfRow, c: ReviewCheck): Promise<boolean> {
+/**
+ * Unsaved changes in the author's copy, in words: Keep would commit them, and nobody has looked at them. Ignored files
+ * are not among them (build output, local settings): they never reach the branch, so no label waits for them.
+ */
+async function authorUnsaved(r: ReviewOfRow, c: Pick<ReviewCheck, 'checks'>): Promise<string | null> {
   const cwd = authorCwd(r)
-  if (!cwd || !existsSync(cwd)) return false
-  // A completely clean checkout has no unsaved work. Include ignored files:
-  // otherwise this shortcut could miss settings that ownWork protects.
-  // Avoid the close guard's commit/merge analysis when only edits matter here.
-  if ((await gitOut(cwd, ['status', '--porcelain', '--untracked-files=all', '--ignored'])) === '') return false
+  if (!cwd || !existsSync(cwd)) return null
+  if ((await gitOut(cwd, ['status', '--porcelain', '--untracked-files=all'])) === '') return null
   // A checked file counts even when it now reads like the project's own (an undone fix does); others as in a close.
   const files = [...new Set(c.checks.flatMap((x) => (x.file ? [x.file] : [])))]
-  if (files.length && (await gitOut(cwd, ['status', '--porcelain', '--', ...files.map((f) => `:(top,literal)${f}`)])) !== '') return true
-  return (await ownWork(cwd)).files > 0
+  const dirty = async (of: string[]): Promise<boolean> =>
+    of.length > 0 && (await gitOut(cwd, ['status', '--porcelain', '--', ...of.map((f) => `:(top,literal)${f}`)])) !== ''
+  const checked: string[] = []
+  if (await dirty(files)) for (const f of files) if (await dirty([f])) checked.push(f)
+  try {
+    const all = checked.length ? checked : await uncommittedWork(cwd)
+    if (!all.length) return null
+    const more = all.length - 3
+    return `its folder has unsaved changes in ${all.slice(0, 3).join(', ')}${more > 0 ? ` and ${more} more file${more === 1 ? '' : 's'}` : ''}`
+  } catch {
+    return 'its folder stands half way through a merge or could not be read'
+  }
 }
-async function standingNow(path: string, r: ReviewOfRow, c: ReviewCheck, main: () => Promise<string>): Promise<Standing> {
-  const now = await standing(gitIn(path), main, c, await authorHead(r))
-  return now.authorHas && (await authorUnsaved(r, c)) ? { ...now, authorHas: false } : now
+async function standingNow(
+  path: string,
+  r: ReviewOfRow,
+  c: ReviewCheck,
+  main: () => Promise<string>,
+  tell?: (why: string) => void
+): Promise<Standing> {
+  const now = await standing(gitIn(path), main, c, await authorHead(r), tell)
+  const unsaved = now.authorHas ? await authorUnsaved(r, c) : null
+  if (unsaved) tell?.(unsaved)
+  return unsaved ? { ...now, authorHas: false } : now
+}
+/** " The author's own card still says…" with the file or commit that holds it; empty when nothing does. */
+async function stillRed(path: string, r: ReviewOfRow, c: ReviewCheck): Promise<string> {
+  if (!checkTotals(c).resolved) return ''
+  let why = ''
+  const now = await standingNow(path, r, c, () => knownMainOf(path), (w) => (why = w))
+  if (now.authorHas) return c.authorHas ? '' : ' The author\'s own card clears within a minute.'
+  return ` The author's own card still says "needs fixes": ${why}.`
 }
 
 /** A file can be large: more room than gitOut. */
@@ -4469,21 +4780,32 @@ const gitIn =
       )
     )
 
+/** Main as it is now, asked from the network at most once a minute per project. */
+const fetchedAt = new Map<string, number>()
+async function mainLately(path: string): Promise<string> {
+  if (Math.abs(Date.now() - (fetchedAt.get(path) ?? 0)) < 60_000) return knownMainOf(path)
+  fetchedAt.set(path, Date.now())
+  return mainRefOf(path)
+}
+
 /** Checked fixes: look now and then whether they reached main, and whether the author's work still has them. */
 const landingLooked = new Map<string, number>()
 function lookIfLanded(ws: string, r: ReviewOfRow, c: ReviewCheck): void {
-  if (!c.checks.length || Date.now() - (landingLooked.get(r.chatId) ?? 0) < 60_000) return
+  if (!c.checks.length || Math.abs(Date.now() - (landingLooked.get(r.chatId) ?? 0)) < 60_000) return
   landingLooked.set(r.chatId, Date.now())
   const path = getWorkspace(ws)?.path
   if (!path) return
   void (async () => {
-    const now = await standingNow(path, r, c, () => mainRefOf(path))
-    if (now.onMain === c.onMain && now.workOnMain === c.workOnMain && now.authorHas === c.authorHas && now.authorLanded === c.authorLanded) return
+    const main = await mainLately(path)
+    // A checked fix that main took back: open again, and the record says why.
+    const back = await undoneOnMain(gitIn(path), main, c, Date.now())
+    const now = await standingNow(path, r, c, async () => main)
+    if (!back.length && now.onMain === c.onMain && now.workOnMain === c.workOnMain && now.authorHas === c.authorHas && now.authorLanded === c.authorLanded) return
     const all = reviewChecksOf(r.chatId)
     const last = all.at(-1)
     // Checked again meanwhile: the next look takes that one.
     if (!last || last.verdictAt !== c.verdictAt || last.checks.length !== c.checks.length) return
-    kvSet(REVIEW_CHECK_KEY + r.chatId, JSON.stringify([...all.slice(0, -1), { ...last, ...now }]))
+    kvSet(REVIEW_CHECK_KEY + r.chatId, JSON.stringify([...all.slice(0, -1), { ...last, ...now, checks: [...last.checks, ...back] }]))
     changed(ws)
   })().catch(() => undefined)
 }
@@ -4523,6 +4845,416 @@ const CHECK_REVIEW_FIELDS = {
 const CHECK_REVIEW_WORDS =
   "A review card says \"problems found\" and the problems may be fixed since: call this with `review` alone to get its numbered findings, look at each one in the current code yourself, then call it again with `revision` and `findings`. Superagent verifies the commits and the quoted code, keeps who checked what, and the card changes by itself: \"problems resolved\" only when every finding is answered, \"2 minor points open\" when just those are left, otherwise how many are still open. The original verdict is kept. An author saying \"fixed\" is not a check, and whoever wrote the reviewed work or the fix cannot clear it. The author's own card is cleared once its branch has what you checked. A finding that is still there: record it as open."
 
+/** kv: a failed review's whole report, for when its chat is deleted. */
+const REVIEW_REPORT_KEY = 'conductor.reviewReport:'
+/** `ReviewInfo.summary` is cut at 3,000 characters: one that long may have lost its last findings. */
+const SUMMARY_WHOLE = 2950
+
+/** A failed review by its number, also when its own chat is gone: its author's card still names it. */
+interface FailedReview extends ReviewOfRow {
+  ticket: number
+  closed: boolean
+  /** Its chat was deleted. */
+  gone: boolean
+  why: string | undefined
+  /** Whoever carries the "needs fixes": the author, or the review itself when it looked at main. */
+  author: SessionRow | undefined
+}
+function failedReviewRef(rows: SessionRow[], ticket: number): FailedReview | null {
+  const r = rows.find((x) => x.ticket === ticket)
+  if (r)
+    return r.reviewOf
+      ? { chatId: r.chatId, reviewOf: r.reviewOf, ticket, closed: r.closedAt != null, gone: false, why: r.saved?.why, author: rows.find((x) => x.chatId === r.reviewOf) }
+      : null
+  const author = rows.find((x) => x.review?.state === 'needs-fixes' && x.review.reviewerTicket === ticket && x.review.reviewerChatId)
+  return author
+    ? { chatId: author.review!.reviewerChatId!, reviewOf: author.chatId, ticket, closed: author.closedAt != null, gone: true, why: 'verdict: fail', author }
+    : null
+}
+
+/** Its report: from its chat, else as kept at the verdict, else what the author's card carries of it. */
+function failedReport(r: FailedReview): { ts: number | null; text: string } | null {
+  // Its own card may say something else by now ("not finished"); the author's still names its fail.
+  const owed = r.author?.review?.state === 'needs-fixes' && r.author.review.reviewerChatId === r.chatId
+  if (reviewOutcome(r.why) !== 'fail' && !owed) return null
+  const last = keepReport(r.chatId)
+  if (last) return last
+  const summary = r.author?.review?.reviewerChatId === r.chatId ? (r.author.review.summary ?? '') : ''
+  return summary && summary.length < SUMMARY_WHOLE ? { ts: null, text: summary } : null
+}
+
+/**
+ * The commit a reviewer was started on. Written down since 2026-12-26; before that from where its own branch
+ * began, or where its author's stood at that moment, unless the Conductor named a later commit for it.
+ */
+async function reviewedCommit(r: FailedReview): Promise<string | null> {
+  const again = keptReport(r.chatId)?.rev
+  if (again !== undefined) return again
+  const known = kvGet(REVIEWED_REV_KEY + r.chatId)
+  if (known) return known
+  const cwd = getChat(r.chatId)?.cwd
+  const branch = cwd ? await gitOut(cwd, ['rev-parse', '--abbrev-ref', 'HEAD']) : null
+  const log = cwd && branch ? await gitOut(cwd, ['reflog', 'show', '--format=%H %gs', `refs/heads/${branch}`]) : null
+  // Only when it never moved: a copy taken elsewhere since does not say what was read.
+  const start = /^(\w+) branch: Created from [^\n]*$/.exec(log ?? '')?.[1]
+  if (start) return start
+  const own = authorCwd(r)
+  const at = r.author?.review?.reviewerChatId === r.chatId ? r.author.review.at : null
+  if (!own || at == null || !existsSync(own)) return null
+  const stood = headAt((await gitOut(own, ['reflog', 'show', '--date=unix', '--format=%H %gd', 'HEAD'])) ?? '', at)
+  if (!stood) return null
+  const git = gitIn(own)
+  for (const { text } of conductorWrote(getDb(), r.reviewOf!, at, 3))
+    for (const h of reviewedHashes(text)) {
+      const full = await git(['rev-parse', '--verify', '--quiet', `${h}^{commit}`])
+      if (full && full !== stood && (await sure(contains(git, full, stood)))) return null
+    }
+  return stood
+}
+
+/** The findings of a failed review with what is recorded about them, or why they cannot be checked one by one. */
+async function reviewRecord(r: FailedReview): Promise<{ record: ReviewCheck } | { why: string; nothingListed?: boolean }> {
+  const name = `#${r.ticket}`
+  const own = r.author?.review
+  // It passed, but not all of it was checked: its minor points checked off would not change that.
+  if (own?.state === 'needs-fixes' && own.reviewerChatId === r.chatId && own.unverified)
+    return { nothingListed: true, why: `${name} is not settled, and nobody's word settles it: ${reviewNote({ ...own, nothingListed: true })}. Only a new review can: conductor_review with rereview_of: ${r.ticket}.` }
+  const last = reviewChecksOf(r.chatId).at(-1)
+  let record: ReviewCheck | undefined
+  {
+    const verdict = failedReport(r)
+    if (!verdict)
+      return {
+        why: r.gone || r.author?.review?.state === 'needs-fixes'
+          ? `${name}'s report is no longer kept in full, so its findings cannot be checked one by one. Use conductor_review with rereview_of: ${r.ticket}.`
+          : `${name} has no failed verdict to check.`
+      }
+    if (last && last.verdictAt === verdict.ts) record = last
+    else {
+      const { findings, unread } = readFindings(verdict.text)
+      if (unread.length)
+        return {
+          why: `${name} cannot be checked point by point: its report names a finding outside its list, so one could be missed. Use conductor_review with rereview_of: ${r.ticket}. The lines:\n${unread.slice(0, 5).map((l) => `> ${l.slice(0, 200)}`).join('\n')}`
+        }
+      if (!findings.length)
+        return {
+          nothingListed: true,
+          why: `${name} failed the work without naming a finding, so there is nothing to check off, and nobody's word settles it: only a new review can. Superagent starts that one itself once the author has answered (once per card, one at a time); to start it now, use conductor_review with rereview_of: ${r.ticket}.${unverifiedIn(verdict.text) ? ` What it could not check: ${unverifiedIn(verdict.text)}` : ''}`
+        }
+      record = { verdictAt: verdict.ts, reviewed: null, findings, checks: [], onMain: false, workOnMain: false, authorHas: false }
+    }
+  }
+  return { record: record.reviewed ? record : { ...record, reviewed: await reviewedCommit(r) } }
+}
+
+/** Its findings cannot be checked off one by one (no list, or the reviewed version is unknown): only another review can tell. */
+async function needsRereview(r: FailedReview): Promise<boolean> {
+  const got = await reviewRecord(r)
+  return 'why' in got || !got.record.reviewed
+}
+
+// ---- following failed reviews up (shared/review-followup.ts) ------------------------------------------------
+
+/** kv, per card: when the Conductor was asked to look at its findings, and what was known then. */
+const REVIEW_TOLD_KEY = 'conductor.reviewTold:'
+function toldOf(chatId: string): ReviewTold | null {
+  try {
+    return JSON.parse(kvGet(REVIEW_TOLD_KEY + chatId) || 'null') as ReviewTold | null
+  } catch {
+    return null
+  }
+}
+/** When the author last got the findings; a no is asked again after 30 s. */
+const sentAtOf = new Map<string, { at: number; since: number; ts: number | null }>()
+function findingsSent(author: string, ticket: number | null, since: number): number | null {
+  const hit = sentAtOf.get(author)
+  if (hit && hit.since === since && (hit.ts != null || Math.abs(Date.now() - hit.at) < 30_000)) return hit.ts
+  let ts: number | null = null
+  try {
+    ts = findingsSentAt(getDb(), author, ticket, since)
+  } catch {
+    // the store is gone (quitting), or a test's stand-in store
+  }
+  sentAtOf.set(author, { at: Date.now(), since, ts })
+  return ts
+}
+/** kv, per project: the last message about cards to its Conductor. */
+const FOLLOW_BATCH_KEY = 'conductor.followBatch:'
+function followBatchOf(ws: string): FollowBatch | null {
+  try {
+    return JSON.parse(kvGet(FOLLOW_BATCH_KEY + ws) || 'null') as FollowBatch | null
+  } catch {
+    return null
+  }
+}
+let follower: ReviewFollower | null = null
+/** The reviews of the last message this brief names: a second agent for them is refused while the first one checks. */
+const batchReviewsIn = (b: FollowBatch | null, brief: string): number[] =>
+  (b?.reviews ?? []).filter((n) => new RegExp(`#${n}\\b`).test(brief))
+function checkerOf(ws: string, brief: string): SessionRow | null {
+  const b = followBatchOf(ws)
+  if (!b?.checker || !batchReviewsIn(b, brief).length) return null
+  const r = listSessions(getDb(), ws).find((x) => x.chatId === b.checker && x.closedAt == null)
+  return r && (b.pending || activeNow(r.chatId) || spawnQueue.isHeld(r.chatId)) ? r : null
+}
+/** kv, per author: when it got the findings whose day for fixing is over (the same as `ReviewTold.expired`). */
+const FIXING_OVER_KEY = 'conductor.fixingOver:'
+/** Being fixed, or its fixes being checked; undefined when neither can be shown. */
+function phaseOf(r: SessionRow): ReviewPhase | undefined {
+  const rv = r.review
+  if (r.closedAt != null || rv?.state !== 'needs-fixes' || !rv.reviewerChatId) return undefined
+  const lastCheckAt = reviewCheckOf(rv.reviewerChatId)?.checks.at(-1)?.at ?? null
+  const working = activeNow(r.chatId)
+  const since = working ? (lastCheckAt ?? verdictFailedAt(rv.reviewerChatId)) : null
+  const told = toldOf(r.chatId)
+  // Written down once the day is over, so that a clock set back does not start it again.
+  if (told && !told.expired && Date.now() - told.at >= CHECKING_MS) kvSet(REVIEW_TOLD_KEY + r.chatId, JSON.stringify(Object.assign(told, { expired: true })))
+  const sentAt = since != null ? findingsSent(r.chatId, rv.reviewerTicket ?? null, since) : null
+  if (sentAt != null && Date.now() - sentAt >= CHECKING_MS && kvGet(FIXING_OVER_KEY + r.chatId) !== String(sentAt)) kvSet(FIXING_OVER_KEY + r.chatId, String(sentAt))
+  return reviewPhase({
+    now: Date.now(),
+    reviewer: rv.reviewerChatId,
+    told,
+    lastCheckAt,
+    sentAt: sentAt != null && kvGet(FIXING_OVER_KEY + r.chatId) !== String(sentAt) ? sentAt : null,
+    working
+  })
+}
+
+/** kv, per reviewer: what it was asked, for the review that has to look again when its chat is gone. */
+const REVIEW_ASK_KEY = 'conductor.reviewAsk:'
+type ReviewAsk = { asked: string; criteria: string; ui?: boolean }
+function reviewAskOf(reviewer: string): ReviewAsk | null {
+  try {
+    const kept = JSON.parse(kvGet(REVIEW_ASK_KEY + reviewer) || 'null') as ReviewAsk | null
+    return kept ?? askInBrief(reviewerBriefText(getDb(), reviewer))
+  } catch {
+    return null
+  }
+}
+/**
+ * The one more review of a card whose review named no finding, started without anybody asking (2026-12-28, "i have to
+ * say this all the time can we not"). The rules are startReview's: one at a time, a few a day, once per card.
+ * False: it did not start, so the Conductor is asked to.
+ */
+export async function reviewAgain(ws: string, c: FollowCard): Promise<boolean> {
+  const db = getDb()
+  const ref = failedReviewRef(listSessions(db, ws, { includeClosed: true }), c.review)
+  const ask = reviewAskOf(c.reviewer)
+  const own = ref?.author?.review
+  const report = ref && (failedReport(ref) ?? (own ? { ts: own.at, text: own.summary ?? '' } : null))
+  if (!ask || !report || !own || !autoReviewDue(c.chatId) || !leftOpenBy(own).nothingListed) return false
+  const missing = leftOpenBy(own).unverified
+  const words = tailChatEvents(c.chatId, 60).flatMap((e) => {
+    try {
+      return e.kind === 'assistant' && e.ts > (report.ts ?? 0) ? [(JSON.parse(e.data) as { text?: string }).text?.trim() ?? ''] : []
+    } catch {
+      return []
+    }
+  })
+  const out = await startReview({
+    workspaceId: ws,
+    author: c.chatId,
+    ...ask,
+    claims: words.filter(Boolean).slice(-2).join('\n\n').slice(-3000),
+    how:
+      `This is the one re-review of #${c.review}, which failed this work without naming a finding. ${missing ? `It could not check: ${missing}\nTry exactly that first.` : 'Find out first what it was missing.'} ` +
+      'Give your own verdict on the work as it is now. A pass needs every criterion checked by you: what you cannot check goes on the NOT VERIFIED line, and then it is no pass. ' +
+      `Its report:\n${report.text.trim().slice(0, 4000)}`,
+    rereviewOf: c.review
+  })
+  if (out.ok) setAutoReview(c.chatId, { silent: autoReviewOf(c.chatId).silent, chatId: out.chatId })
+  if (!out.ok) return listSessions(db, ws).find((x) => x.chatId === c.chatId)?.review?.state === 'reviewing'
+  const main = getConductor(db, ws)?.chatId
+  const text = `Started a new review of ${c.ticket != null ? `#${c.ticket}` : c.title}: the last one named no problem${missing ? ' but could not check everything' : ''}.`
+  if (main) {
+    broadcastToWindows('chat:notice', { chatId: main, text })
+    void import('./companion/log').then(({ record }) => record(main, { kind: 'notice', text })).catch(() => undefined)
+  }
+  return true
+}
+
+/** What the author has that the review of `bound` did not see; undefined when nothing. On main already counts as seen. */
+async function newerThan(ws: string, holder: string, r: ReviewInfo): Promise<string | undefined> {
+  const path = getWorkspace(ws)?.path
+  if (!path || !r.bound) return undefined
+  const ref: ReviewOfRow = { chatId: r.reviewerChatId ?? '', reviewOf: holder }
+  const head = await authorHead(ref)
+  if (head === 'gone') return undefined
+  if (!head) return 'its folder could not be read'
+  const git = gitIn(path)
+  const main = await knownMainOf(path)
+  if (!(await sure(contains(git, main, head))) && !(await sure(onlyMainNew(git, main, r.bound, head))))
+    return unseenCommits(git, main, [r.bound], head).catch(() => 'git could not compare its branch with what was reviewed')
+  return (await authorUnsaved(ref, { checks: [] })) ?? undefined
+}
+/** Looks now and then whether such a pass still covers what its author has, and keeps the answer on the card. */
+const boundLooked = new Map<string, number>()
+function lookIfNewer(ws: string, holder: string, r: ReviewInfo): void {
+  if (!r.bound || Math.abs(Date.now() - (boundLooked.get(holder) ?? 0)) < 60_000) return
+  boundLooked.set(holder, Date.now())
+  void (async () => {
+    const newer = await newerThan(ws, holder, r)
+    const now = getReview(getDb(), holder)
+    if (!now || now.reviewerChatId !== r.reviewerChatId || now.state !== 'verified' || now.newer === newer) return
+    setReview(getDb(), holder, { ...now, newer })
+    changed(ws)
+  })().catch(() => undefined)
+}
+/** What a failed review leaves open when it names no finding; read once per verdict. */
+const leftOpen = new Map<string, { of: string; words: Pick<ReviewInfo, 'nothingListed' | 'unverified'> }>()
+function leftOpenBy(r: ReviewInfo): Pick<ReviewInfo, 'nothingListed' | 'unverified'> {
+  if (r.state === 'needs-fixes' && r.unverified) return { nothingListed: true, unverified: r.unverified }
+  if (r.state !== 'needs-fixes' || !r.reviewerChatId || (r.summary?.length ?? 0) >= SUMMARY_WHOLE) return {}
+  const text = keptReport(r.reviewerChatId)?.text ?? r.summary ?? ''
+  const hit = leftOpen.get(r.reviewerChatId)
+  if (hit?.of === text) return hit.words
+  const words = text && listsNothing(text) ? { nothingListed: true, unverified: unverifiedIn(text) } : {}
+  leftOpen.set(r.reviewerChatId, { of: text, words })
+  return words
+}
+
+/** An author that just ended its turn may be sent on; its findings are looked at once it rests. */
+const RESTING_MS = 2 * 60_000
+const LOOK_EVERY_MS = 5 * 60_000
+/** `card`: what that look found; it may still wait for the Conductor to be free. */
+const followLooked = new Map<string, { at: number; words: number; card?: FollowCard }>()
+
+/** Cards that still say "needs fixes" and whose author has answered (or never got the findings). */
+export async function followCards(ws: string, now = Date.now()): Promise<FollowCard[]> {
+  const path = getWorkspace(ws)?.path
+  const { copyKind } = await import('./chat-copy')
+  if (!path || copyKind(path) !== 'repo') return []
+  const db = getDb()
+  const extraMayStart = !extraReviewBlocked(ws) // first: it gives a dead one's card back
+  const rows = listSessions(db, ws, { includeClosed: true })
+  const git = gitIn(path)
+  let mainRef: string | null = null
+  const main = async (): Promise<string> => (mainRef ??= await knownMainOf(path))
+  const out: FollowCard[] = []
+  const found = (c: FollowCard): void => {
+    out.push(c)
+    followLooked.set(c.chatId, { ...followLooked.get(c.chatId)!, card: c })
+  }
+  // Kept while the chats are there: a reviewer may be deleted before anybody looked at what it found.
+  for (const r of rows) if (r.reviewOf && reviewOutcome(r.saved?.why) === 'fail') keepReport(r.chatId)
+  for (const r of rows) {
+    const orphan = orphanedFail(r, rows)
+    const rv = orphan
+      ? { reviewerChatId: r.chatId, reviewerTicket: r.ticket, rounds: MAX_REVIEWS, at: r.updatedAt ?? 0 }
+      : r.review?.state === 'needs-fixes'
+        ? r.review
+        : null
+    if (r.closedAt != null || !rv?.reviewerChatId || rv.reviewerTicket == null) continue
+    if (r.reviewOf === 'main' && !mainFail(r, rows)) continue // settled, or another review took its place
+    if (authorCleared(rv.reviewerChatId) || (orphan && findingsResolved(rv.reviewerChatId))) continue
+    const check = reviewCheckOf(rv.reviewerChatId)
+    const checks = check?.checks.length ?? 0
+    const told = toldOf(r.chatId)
+    const known = told?.reviewer === rv.reviewerChatId && told.checks === checks ? told : null
+    if (activeNow(r.chatId) || approvals.has(r.chatId)) continue
+    const words = lastWordsTs(r.chatId) ?? 0
+    // Its review named nothing and none was started by itself yet: what the Conductor was told before does not count.
+    const autoDue = !orphan && r.reviewOf !== 'main' && !!r.review && !!leftOpenBy(r.review).nothingListed && autoReviewDue(r.chatId)
+    // On main and told: only a new word of its author could be news.
+    if (known?.landed && words <= known.at && !autoDue) continue
+    if (now - words < RESTING_MS) continue
+    const seen = followLooked.get(r.chatId)
+    if (seen && seen.words === words && Math.abs(now - seen.at) < LOOK_EVERY_MS) {
+      if (seen.card?.reviewer === rv.reviewerChatId && seen.card.checks === checks && (seen.card.kind !== 'rereview' || extraMayStart)) out.push(seen.card)
+      continue
+    }
+    followLooked.set(r.chatId, { at: now, words })
+    const card = { chatId: r.chatId, title: r.title, ticket: r.ticket, reviewer: rv.reviewerChatId, review: rv.reviewerTicket, checks }
+    const ref: FailedReview = failedReviewRef(rows, rv.reviewerTicket) ?? {
+      chatId: rv.reviewerChatId, reviewOf: r.chatId, ticket: rv.reviewerTicket, closed: false, gone: true, why: undefined, author: r
+    }
+    const ofMain = ref.reviewOf === 'main'
+    const failed = verdictFailedAt(rv.reviewerChatId)
+    const sent = failed != null && !ofMain && !orphan ? findingsSent(r.chatId, rv.reviewerTicket, failed) : null
+    const unsent = !ofMain && !orphan && !checks && failed != null && now - failed > BATCH_WAIT_MS && sent == null
+    if (!ofMain && !orphan && words <= (failed ?? rv.at)) {
+      if (unsent) found({ ...card, kind: 'unsent', landed: false, head: '' })
+      continue
+    }
+    const last = check?.checks.at(-1)
+    // An answer in words counts like one in commits: "the finding is not a problem" has to be looked at too.
+    const answer = ofMain || orphan ? 0 : answeredAt(r.chatId, Math.max(failed ?? rv.at, last?.at ?? 0), sent, rv.reviewerTicket)
+    const got = await reviewRecord(ref)
+    const record = 'record' in got ? got.record : null
+    const nothingListed = 'why' in got && !!got.nothingListed
+    const from = last?.revision ?? record?.reviewed ?? (nothingListed && !ofMain ? await reviewedCommit(ref) : null)
+    const head = await authorHead(ref)
+    if (!head) continue
+    const m = await main()
+    if (orphan) {
+      const landed = !!from && (await sure(contains(git, m, from)))
+      if (!check || (await touchedOnMain(git, record, from!, m))) found({ ...card, kind: 'orphan', landed, head })
+      continue
+    }
+    const landed = ofMain || head === 'gone' || (await sure(contains(git, m, head)))
+    // Looked at once already, or main itself was reviewed: news is a commit on main in one of the files it named.
+    // A check of main without a readable list of findings: main has moved since at all.
+    const looked = ofMain && !from ? kvGet(REVIEWED_REV_KEY + rv.reviewerChatId) : null
+    const commits = !from
+      ? !looked || looked !== (await git(['rev-parse', m]))
+      : landed && (check || ofMain)
+        ? await touchedOnMain(git, record, from, m)
+        : landed
+          ? head === 'gone' || !(await sure(contains(git, from, head)))
+          : !(await sure(onlyMainNew(git, m, from, head)))
+    if (!commits && answer <= ((autoDue ? null : known)?.answer ?? 0)) {
+      if (last?.by === SUPERAGENT) found({ ...card, kind: 'undone', landed: false, head: '' })
+      else if (unsent && !answer) found({ ...card, kind: 'unsent', landed: false, head: '' })
+      continue
+    }
+    const again = !record?.reviewed
+    // Its extra review is used up: it stays red. Or it waits for its turn.
+    if (again && (rv.rounds > MAX_REVIEWS || !extraMayStart || autoReviewOf(r.chatId).silent >= MAX_SILENT)) continue
+    if (again && nothingListed && !ofMain && !autoDue) continue // its own one has been
+    found({
+      ...card,
+      ...(ofMain ? { ofMain } : nothingListed ? { nothingListed } : {}),
+      kind: again ? 'rereview' : 'check',
+      landed,
+      head: ofMain ? ((await git(['rev-parse', m])) ?? 'main') : head,
+      ...(answer ? { answer } : {})
+    })
+  }
+  return out
+}
+/** Main changed one of the files the findings name since `from`. */
+async function touchedOnMain(git: Git, record: ReviewCheck | null, from: string, main: string): Promise<boolean> {
+  const named = new Set((record?.findings ?? []).flatMap((f) => filesNamed(f.text)))
+  const touched = (await git(['log', '--format=', '--name-only', '-m', '--first-parent', `${from}..${main}`]))?.split('\n') ?? []
+  // Findings that name no file can be about any of them.
+  if (!named.size) return touched.some(Boolean)
+  return touched.some((f) => named.has(f.split('/').pop()!.toLowerCase()))
+}
+/**
+ * When the author last answered the review in words after `since`: its last message about the review, else its
+ * first one after it got the findings. 0: it only spoke about other work.
+ */
+function answeredAt(author: string, since: number, sent: number | null, ticket: number | null): number {
+  let first = 0
+  let about = 0
+  for (const e of tailChatEvents(author, 120)) {
+    if (e.kind !== 'assistant' || e.ts <= since) continue
+    let text = ''
+    try {
+      text = (JSON.parse(e.data) as { text?: string }).text?.trim() ?? ''
+    } catch {
+      continue
+    }
+    if (!text) continue
+    if (aboutReview(text, ticket)) about = Math.max(about, e.ts)
+    if (sent != null && e.ts > sent && !first) first = e.ts
+  }
+  return Math.max(about, first)
+}
+/** A verdict this old with the findings not sent: the Conductor is reminded. */
+const BATCH_WAIT_MS = 15 * 60_000
+
 /** Record a check of a failed review's findings, by an agent or by Main itself. */
 async function checkReview(
   ws: string,
@@ -4539,40 +5271,25 @@ async function checkReview(
       true
     )
   const rows = listSessions(db, ws, { includeClosed: true })
-  const r = rows.find((x) => x.ticket === i.review)
-  if (!r?.reviewOf) return said(`#${i.review} is not a review of this project.`, true)
   const name = `#${i.review}`
-  // Closed, its author's card may still say "needs fixes" because of it.
-  const author = rows.find((x) => x.chatId === r.reviewOf)
-  if (r.closedAt != null && !(author?.closedAt == null && author?.review?.state === 'needs-fixes' && author.review.reviewerChatId === r.chatId))
-    return said(`${name} is closed: its card is gone, there is nothing to change.`, true)
-  const verdict = reviewOutcome(r.saved?.why) === 'fail' ? failedVerdict(db, r.chatId) : null
-  if (!verdict) return said(`${name} has no failed verdict to check.`, true)
-  const git = gitIn(project.path)
-
-  let record = reviewChecksOf(r.chatId).at(-1)
-  if (!record || record.verdictAt !== verdict.ts) {
-    const { findings, unread } = readFindings(verdict.text)
-    if (unread.length)
-      return said(
-        `${name} cannot be checked point by point: its report names a finding outside its list, so one could be missed. Use conductor_review with rereview_of: ${i.review}. The lines:\n${unread.slice(0, 5).map((l) => `> ${l.slice(0, 200)}`).join('\n')}`,
-        true
-      )
-    if (!findings.length)
-      return said(
-        `${name} listed no findings as [blocker], [major] or [minor] lines, so they cannot be checked one by one. Use conductor_review with rereview_of: ${i.review}.`,
-        true
-      )
-    // Reviewers from before it was written down: where their own branch began (only while git still has that entry).
-    const cwd = getChat(r.chatId)?.cwd
-    const branch = cwd ? await gitOut(cwd, ['rev-parse', '--abbrev-ref', 'HEAD']) : null
-    const log = cwd && branch ? await gitOut(cwd, ['reflog', 'show', '--format=%H %gs', `refs/heads/${branch}`]) : null
-    // Only when it never moved: a copy taken elsewhere since does not say what was read.
-    const start = /^(\w+) branch: Created from [^\n]*$/.exec(log ?? '')?.[1]
-    const reviewed = kvGet(REVIEWED_REV_KEY + r.chatId) || start || null
-    record = { verdictAt: verdict.ts, reviewed, findings, checks: [], onMain: false, workOnMain: false, authorHas: false }
+  const r = failedReviewRef(rows, i.review)
+  if (!r) {
+    // A deleted review's number is easily an older one: the card names the one that counts.
+    const red = rows.filter((x) => x.closedAt == null && x.review?.state === 'needs-fixes' && x.review.reviewerTicket != null && !authorCleared(x.review.reviewerChatId))
+    return said(
+      `${name} is not a review any card still waits for.${red.length ? ` The cards that say "needs fixes" and their review: ${red.map((x) => `#${x.ticket} has #${x.review!.reviewerTicket}`).join(', ')}.` : ''}`,
+      true
+    )
   }
-  if (!i.findings?.length) return said(describeCheck(name, record))
+  // Closed, its author's card may still say "needs fixes" because of it.
+  if (r.closed && !(r.author?.closedAt == null && r.author?.review?.state === 'needs-fixes' && r.author.review.reviewerChatId === r.chatId))
+    return said(`${name} is closed: its card is gone, there is nothing to change.`, true)
+  const got = await reviewRecord(r)
+  if ('why' in got) return said(got.why, true)
+  const { record } = got
+  const verdict = { ts: record.verdictAt }
+  const git = gitIn(project.path)
+  if (!i.findings?.length) return said(describeCheck(name, record) + (await stillRed(project.path, r, record)).replace(/^ /, '\n'))
   if (!i.revision) return said('Not recorded: give `revision`, the commit you looked at.', true)
 
   const ownCommits = new Set<string>()
@@ -4610,12 +5327,15 @@ async function checkReview(
   if (same && same.checks.length > record.checks.length) landingLooked.delete(r.chatId)
   else landingLooked.set(r.chatId, Date.now())
   failedAt.delete(r.chatId)
-  changed(ws)
+  followLooked.delete(r.reviewOf === 'main' ? r.chatId : r.reviewOf!)
   const t = checkTotals(next)
+  // Settled: what the Conductor promised to follow up is done.
+  const promise = r.author?.review?.reviewerChatId === r.chatId ? r.author.review.promise : undefined
+  if (promise && t.resolved && next.authorHas) forget(db, ws, promise)
+  changed(ws)
+  const red = next.authorHas ? '' : await stillRed(project.path, r, next)
   return said(
-    `Recorded. ${name}'s card now says "${t.settled ? 'problems resolved' : t.resolved ? `${t.openMinor} minor point${t.openMinor === 1 ? '' : 's'} open` : 'problems found'}": ${checkLine(next)}.${
-      t.resolved && !next.authorHas ? ' The author\'s own card still says "needs fixes": its branch does not hold these fixes, or has newer work of its own (or unsaved changes) that you did not look at.' : ''
-    }${
+    `Recorded. ${name}'s card now says "${t.settled ? 'problems resolved' : t.resolved ? `${t.openMinor} minor point${t.openMinor === 1 ? '' : 's'} open` : 'problems found'}": ${checkLine(next)}.${red}${
       t.settled ? '' : ` Still open:\n${describeCheck(name, { ...next, findings: next.findings.filter((f) => (next.checks.filter((c) => c.n === f.n).at(-1)?.result ?? 'open') === 'open') }).split('\n').slice(1).join('\n')}`
     }`
   )
@@ -4642,8 +5362,7 @@ function rereviews(x: SessionRow, r: SessionRow, rows: SessionRow[]): boolean {
 }
 const failedAt = new Map<string, { at: number; ts: number | null }>()
 function replacedBy(r: SessionRow, why: string | undefined, rows: SessionRow[]): string | undefined {
-  if (r.closedAt != null || !r.reviewOf || r.reviewOf === 'main' || reviewOutcome(why) !== 'fail')
-    return undefined
+  if (r.closedAt != null || !r.reviewOf || reviewOutcome(why) !== 'fail') return undefined
   try {
     const at = verdictFailedAt(r.chatId)
     if (at == null) return undefined
@@ -4916,6 +5635,11 @@ function sessionsOfNow(info: ConductorInfo, includeClosed: boolean): ConductorSe
       const mine = reviewCheckOf(r.review.reviewerChatId)
       if (mine) lookIfLanded(info.workspaceId, { chatId: r.review.reviewerChatId, reviewOf: r.chatId }, mine)
     }
+    if (r.closedAt == null && r.review?.bound && r.review.state === 'verified') lookIfNewer(info.workspaceId, r.chatId, r.review)
+    const leftOpen = r.review ? leftOpenBy(r.review) : {}
+    // No finding, so no fixes anybody could be checking: such a card says what is unchecked instead.
+    const at = phaseOf(r)
+    const phase = leftOpen.nothingListed && at === 'checking' ? undefined : at
     if (newer) state.stateWhy = replacedWhy(newer)
     else if (check) {
       lookIfLanded(info.workspaceId, r, check)
@@ -4980,7 +5704,11 @@ function sessionsOfNow(info: ConductorInfo, includeClosed: boolean): ConductorSe
       review:
         r.review?.state === 'needs-fixes' && authorCleared(r.review.reviewerChatId)
           ? clearedReview(r.review, checkTotals(reviewCheckOf(r.review.reviewerChatId!)!).openMinor)
-          : (r.review ?? undefined),
+          : r.review?.newer && r.review.state === 'verified'
+            ? { ...r.review, state: 'inconclusive' } // phones from before `newer` say "review unclear", not "verified"
+            : r.review
+              ? { ...r.review, ...(phase ? { phase } : {}), ...leftOpen }
+              : undefined,
       reviewCheck: check ? checkLine(check) : undefined,
       sentBackTo: state.state === 'done' ? sentBackTo(r, state.stateWhy) : undefined,
       // A closed card says when the cleanup removes it, or why it was kept.
@@ -5063,7 +5791,13 @@ export function changeGroups(
   const r = applyGroupAction(groupsOf(workspaceId), clean, by, () => randomUUID().slice(0, 8))
   if (!r.ok) return r
   const out = pruneGroups(r.groups, known)
+  const groupIn = (gs: AgentGroup[], id: string): string | undefined =>
+    gs.find((g) => g.members.includes(id))?.id
+  const named = 'members' in clean ? (clean.members ?? []) : []
+  const before = groupsOf(workspaceId)
   saveGroups(workspaceId, out)
+  for (const id of known)
+    if (named.includes(id) || groupIn(before, id) !== groupIn(out, id)) countSet(getDb(), id, 'group')
   broadcastToWindows('conductor:changed', { workspaceId })
   return { ...r, groups: out, group: r.group && out.find((g) => g.id === r.group!.id) }
 }
@@ -5851,15 +6585,22 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
     // memory is a help, never a blocker
   }
   const sessions = sessionsOf(info)
-  const prev = sentState.get(chatId) ?? null
+  const now = Date.now()
+  // Only what changed, where a compaction is heard of (Claude's `compact_boundary`). A question about
+  // where things stand gets the whole list.
+  const changesOnly = mainIsClaude(chatId)
+  const prev = changesOnly && statusQuestionIn(message) ? null : (sentState.get(chatId) ?? null)
   const seen = seenDone.get(chatId) ?? new Map<string, string>()
   const doneSig = (x: ConductorSession): string => `${x.state ?? x.status}|${x.summary}`
-  const manifest = buildManifest({
+  const listed = {
     project: ws?.name ?? 'this project',
     routing: info.routing,
     sessions,
     unlinked: listUnlinked(getDb(), info.workspaceId),
-    mainBehind: mainBehindOf(info),
+    mainBehind: mainBehindOf(info)
+  }
+  const manifest = buildManifest({
+    ...listed,
     // A Done agent Main already saw whole (summary, pictures) gets one short line from then on.
     shortDone: (x) => groupOf(x) === 'done' && seen.get(x.chatId) === doneSig(x)
   })
@@ -5926,6 +6667,8 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
   }
   const { text, sent } = buildStateBlock({
     manifest,
+    ...(changesOnly ? { changesOnly, manifestWhole: buildManifest(listed) } : {}),
+    now,
     otherConductors,
     groups: groupLines,
     load,
@@ -5972,7 +6715,6 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
   if (rel) extra.push(releaseOrderNote(rel))
   if (mainOrderOpen(message, personLines.get(chatId) ?? [], Date.now())) extra.push(MAIN_ORDER_NOTE)
   // The same order again, and a question about where things stand (boss-gate.ts).
-  const now = Date.now()
   const lines = personLines.get(chatId) ?? []
   const again = repeatedAsk(message, lines, now)
   if (again) extra.push(repeatNote(again, now))
@@ -5998,12 +6740,36 @@ function rulesDriftSafe(chatId: string, workspaceId: string): string | undefined
  */
 export function afterCompact(chatId: string, pre?: number, post?: number): boolean {
   if (!conductorOfMain(getDb(), chatId)) return false
-  sentState.delete(chatId)
-  seenDone.delete(chatId)
+  // What was sent while it compacted is read after it: the block in there is whole already.
+  if (!compactingNow.delete(chatId)) forgetSentState(chatId)
   const line = compactedLine(pre, post)
   broadcastToWindows('chat:notice', { chatId, text: line })
   void import('./companion/log').then(({ record }) => record(chatId, { kind: 'notice', text: line }))
   return true
+}
+
+/**
+ * The agent of this Main no longer has the last state block, or may never have read it (a new run, a step
+ * ended with messages waiting, a compaction that starts): the next one goes whole.
+ */
+export function forgetSentState(chatId: string): void {
+  sentState.delete(chatId)
+  seenDone.delete(chatId)
+}
+
+/** Its conversation is being compacted: the first message sent meanwhile carries the whole block. */
+export function compactingBegan(chatId: string): void {
+  forgetSentState(chatId)
+  compactingNow.add(chatId)
+}
+const compactingNow = new Set<string>()
+
+function mainIsClaude(chatId: string): boolean {
+  try {
+    return getChatProvider(chatId) === 'claude'
+  } catch {
+    return false // unknown: whole blocks, as before
+  }
 }
 
 /** Per Main chat: what the last state block carried, so unchanged sections go as one line. */
@@ -6273,7 +7039,15 @@ function registerCheckReview(server: McpServer, chatId: string): void {
   )
 }
 
-export function registerConductorTools(server: McpServer, ctx: { chatId: string | null }): void {
+export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | null }): void {
+  // Every handler by name: conductor_update_session goes through them, so a guard is written once.
+  const ops = new Map<string, Op>()
+  const server = {
+    registerTool: ((name: string, def: never, run: never) => {
+      ops.set(name, run)
+      return mcp.registerTool(name, def, run)
+    }) as McpServer['registerTool']
+  } as McpServer
   if (!ctx.chatId) return
   const info = conductorOfMain(getDb(), ctx.chatId)
   if (!info) return
@@ -6554,6 +7328,13 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         )
       if (held?.kind === 'held')
         return promoteHeld(held.agent, { brief: held.stub ? null : task, now: !!startNow })
+      const checking = checkerOf(c.workspaceId, rawTask)
+      if (checking)
+        return said(
+          `No new session started: ${nameOf(checking) || checking.title} already checks these reviews, and one agent does them all. Send it what is missing (conductor_send_to_session).`,
+          true,
+          checking.chatId
+        )
       // Superagent checks itself whether this belongs to an agent that already has it (the same
       // ticket, a quoted report, a screenshot of its card, the same title): a clear match becomes a
       // send there, a weaker one is refused with the candidates for Main to decide.
@@ -6578,6 +7359,8 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       if (!pickAutoModel(chatId, c.chatId, { ...job, difficulty })) pickSpawnModel(chatId, job)
       const ticket = connectChat(getDb(), c.workspaceId, chatId)
       if (role === 'reviewer') kvSet(REVIEW_ROLE_KEY + chatId, '1')
+      const batch = followBatchOf(c.workspaceId)
+      if (batch && batchReviewsIn(batch, rawTask).length) kvSet(FOLLOW_BATCH_KEY + c.workspaceId, JSON.stringify({ ...batch, checker: chatId }))
       if (keep_going_until_done) setKeepUntilDone(getDb(), chatId, true)
       if (judged_tests?.length) nameJudged(chatId, judged_tests)
       queueHidden(chatId, guarded.hidden)
@@ -6959,10 +7742,15 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         const words = sent.content[0]?.text ?? ''
         return said(`Check failed, sent back to ${(nameOf(s) || '')} "${s.title}": ${words}`, !!sent.isError)
       }
+      const rv = s.review
+      const owes =
+        rv?.state === 'needs-fixes' && rv.reviewerTicket != null && !authorCleared(rv.reviewerChatId)
+          ? ` Its card still says "needs fixes" from review #${rv.reviewerTicket}: record what you saw of each finding with conductor_check_review.`
+          : ''
       return said(
         out.state === 'done'
-          ? `Checked and Done: ${(nameOf(s) || '')} "${s.title}" (it closes by itself once it is on main).`
-          : `Checked: ${(nameOf(s) || '')} "${s.title}" now shows the person's one step: ${out.why}.`,
+          ? `Checked and Done: ${(nameOf(s) || '')} "${s.title}" (it closes by itself once it is on main).${owes}`
+          : `Checked: ${(nameOf(s) || '')} "${s.title}" now shows the person's one step: ${out.why}.${owes}`,
         false,
         s.chatId
       )
@@ -7168,6 +7956,13 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       const points = picked || byNumber ? null : pointsOpenOn(s)
       if (points && (findings || !reviewedGone(s, listSessions(getDb(), ws, { includeClosed: true }))))
         return said(openPointsNext(nameOf(s) || s.title, checkLine(points) ?? ''), true, s.chatId)
+      const everyone = listSessions(getDb(), ws, { includeClosed: true })
+      if (!picked && !byNumber && (orphanedFail(s, everyone) || mainFail(s, everyone)))
+        return said(
+          `Not closed: ${nameOf(s) || s.title} found problems ${s.reviewOf === 'main' ? 'in main' : '(its author was deleted)'}, and nobody has shown that they are gone. Next: conductor_check_review with its number.`,
+          true,
+          s.chatId
+        )
       if (findings && !byNumber)
         return said(openFindingsNext(nameOf(s) || s.title, nameOf(findings) || findings.title), true, s.chatId)
       // (Also while it works, for example on tidying the files it was just told about.)
@@ -7385,7 +8180,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
     'conductor_review',
     {
       description:
-        "VERIFY work: start an independent REVIEWER agent in its own worktree, on an agent's branch (target 'branch', give its number) or on current origin/main (target 'main', for the combined result after several agents touched the same files or a shared stylesheet/schema). You write the brief: what the person asked in their own words, what the author claims, acceptance criteria, how to verify. The reviewer does not trust the author's summary, builds and runs the real production app, looks at the screens (screenshots in light and dark for anything visible), reads the risky parts of the diff, checks conflicts with recent pushes, never edits the author's code, and ends with VERDICT pass / pass with notes / fail plus findings. Do this yourself, without asking, before proposing to land a finished agent's work. Skip trivial changes (copy, comments, tests only). Limits: one reviewer per change, at most one re-review after fixes, never a reviewer of a reviewer (refused here). The verdict comes back to you as a [Superagent] message; a pending review is already recorded as a promise.",
+        "VERIFY work: start an independent REVIEWER agent in its own worktree, on an agent's branch (target 'branch', give its number) or on current origin/main (target 'main', for the combined result after several agents touched the same files or a shared stylesheet/schema). You write the brief: what the person asked in their own words, what the author claims, acceptance criteria, how to verify. The reviewer does not trust the author's summary, builds and runs the real production app, looks at the screens (screenshots in light and dark for anything visible), reads the risky parts of the diff, checks conflicts with recent pushes, never edits the author's code, and ends with VERDICT pass / pass with notes / fail plus findings. Do this yourself, without asking, before proposing to land a finished agent's work. Skip trivial changes (copy, comments, tests only). Limits: one reviewer per change, at most one re-review after fixes; a card that is still open or that got new work after that only by hand, with rereview_of (one at a time, six a day), never a reviewer of a reviewer (refused here). The verdict comes back to you as a [Superagent] message; a pending review is already recorded as a promise.",
       inputSchema: {
         ...sessionRef,
         target: z
@@ -7422,7 +8217,8 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         const failed = listSessions(getDb(), ws).filter(
           (x) => x.reviewOf === author && x.ticket != null && reviewOutcome(x.saved?.why) === 'fail' && !authorCleared(x.chatId)
         )
-        if (failed.length && rereview_of !== 0 && !failed.some((x) => x.ticket === rereview_of))
+        const open = s.review?.state === 'needs-fixes' || s.review?.state === 'inconclusive' || s.review?.newer
+        if (failed.length && rereview_of !== 0 && !failed.some((x) => x.ticket === rereview_of) && !(open && s.review?.reviewerTicket === rereview_of))
           return said(
             `Not started: ${failed.map((x) => `#${x.ticket}`).join(', ')} found problems in this work. Call this again with rereview_of: ${failed[failed.length - 1].ticket} when the new review checks those points again, or rereview_of: 0 when it looks at something else.`,
             true,
@@ -7437,7 +8233,8 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         criteria,
         how,
         ui,
-        rereviewOf: rereview_of ?? 0
+        rereviewOf: rereview_of ?? 0,
+        byHand: true
       })
       return said(r.text, !r.ok, author)
     }
@@ -7922,7 +8719,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         all_limited: z.boolean().optional()
       }
     },
-    async ({ ticket, key, chatId, account, all_limited }) => {
+    async ({ ticket, key, chatId, account, all_limited }, from) => {
       const { moveChatToAccount, moveLimitedChats } = await import('./account-move')
       if (all_limited) {
         const ids = listSessions(getDb(), ws).map((r) => r.chatId)
@@ -7935,7 +8732,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       }
       const s = find({ ticket, key, chatId })
       if (!s) return notFound()
-      const r = await moveChatToAccount(s.chatId, account, { busy: isGenerating(s.chatId) })
+      const r = await moveChatToAccount(s.chatId, account, { busy: isGenerating(s.chatId), atWrite: gateOf(from) })
       refresh()
       if (!r.ok) return said(r.error ?? 'Could not move it.', true)
       const label = (nameOf(s) || s.title)
@@ -7968,7 +8765,8 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         scope: z.enum(['agents', 'app_default']).optional()
       }
     },
-    async ({ ticket, key, chatId, model, agents, all, scope }) => {
+    async ({ ticket, key, chatId, model, agents, all, scope }, from) => {
+      const atWrite = gateOf(from)
       const { setAgentModel, resolveDefaultModel, modelSetLine } = await import('./model-set')
       const modelsFor = async (p: 'claude' | 'codex' | 'antigravity') => {
         if (p === 'claude') {
@@ -8018,7 +8816,8 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         providerOf: (id: string) => getChatProvider(id),
         modelsFor,
         getChatModel,
-        setChatModel,
+        // The list of models may have taken a while: looked at again when it is written.
+        setChatModel: (id: string, m: string | null) => atWrite(() => setChatModel(id, m)),
         busy: (id: string) => isGenerating(id),
         apply: applyModelChange
       }
@@ -8195,13 +8994,32 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       const person_confirmed =
         !!confirmedClaim &&
         !!mainChat &&
-        confirmedDoneByPerson(personMessages(mainChat), person_quote, Date.now())
+        confirmedDoneByPerson(personMessages(mainChat), person_quote, Date.now()) &&
+        // "mark #276 done" says nothing about this one.
+        !saidOfAnother(personMessages(mainChat), person_quote, Date.now(), {
+          ticket: s.ticket,
+          key: keyOf(s.chatId, s.title),
+          title: s.title
+        }) &&
+        // Nor "mark #275 done. Actually leave it."
+        !tookBack(personMessages(mainChat), person_quote, Date.now())
       if (state === 'done' && confirmedClaim && !person_confirmed)
         return said(
-          `Not marked done: person_confirmed needs person_quote, the person's own words (last 30 min, verbatim) saying it is finished. A question or "when it is done" is not that. Its card stays as it is.`,
+          `Not marked done: person_confirmed needs person_quote, the person's own words (last 30 min, verbatim) saying this agent is finished. A question, "when it is done" or words about another agent are not that. Its card stays as it is.`,
           true,
           s.chatId
         )
+      // A review's outcome is saved as its state: a mark would write over it, or make one up.
+      if (reviewedLabel(s.saved?.why) && state === 'done' && s.saved?.state === 'done')
+        return said(`${nameOf(s) || s.title} is Done already, with its verdict on its card.`, false, s.chatId)
+      if (reviewedLabel(s.saved?.why))
+        return said(
+          `Not marked: ${nameOf(s) || s.title} is a review, and its verdict stays as it was given. Record what a check of its findings showed with conductor_check_review, or ask for a new review.`,
+          true,
+          s.chatId
+        )
+      if (reviewedLabel(why) || reviewedLabel(note))
+        return said("Not marked: that is how a review's own outcome reads. Say it in other words.", true, s.chatId)
       // Done is strict (rules v6): the agent's own report must say so, unless the person did.
       if (state === 'done' && !person_confirmed) {
         const v = honestVerdictOf(s.chatId, s.saved)
@@ -8223,6 +9041,58 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       return said(`Marked ${(nameOf(s) || '')} "${s.title}" ${state}.`, false, s.chatId)
     }
   )
+
+  registerSessionFields(server, {
+    db: getDb,
+    op: (name) => ops.get(name)!,
+    find,
+    target: (chatId) => {
+      const row = findSession(getDb(), ws, { chatId })
+      const card = row && sessionsOf(now(), true).find((x) => x.chatId === chatId)
+      return row && card ? { row, card } : null
+    },
+    active: workingNow,
+    personSaid: () => personMessages(ctx.chatId!),
+    nameOf: ({ row }) => `${nameOf(row) || ''} "${row.title}"`.trim(),
+    groups: () => groupsOf(ws),
+    lastEvent: (chatId) => Math.max(0, ...tailChatEvents(chatId, 1).map((e) => e.ts)),
+    model: (chatId) => getChatModel(chatId),
+    accountSets: (chatId) => accountSets(chatId),
+    account: (chatId) => {
+      const p = getChatProvider(chatId)
+      if (listAccounts(p).length < 2) return null
+      const a = accountForChat(p, chatId)
+      return { id: a.id, name: a.name, picked: pickedByHand(chatId) }
+    },
+    moveAccountBack: async (chatId, id, picked, gate) => {
+      const { moveChatToAccount } = await import('./account-move')
+      const r = await moveChatToAccount(chatId, id, { resend: false, auto: !picked, busy: isGenerating(chatId), atWrite: gate })
+      refresh()
+      return { ok: r.ok, text: r.error ?? '' }
+    },
+    kv: { get: (k) => kvGet(k), set: (k, v) => kvSet(k, v), del: (k) => kvDel(k) },
+    setTitle: (chatId, title) => setChatTitle(chatId, title),
+    pin: {
+      read: (chatId) => ({ on: !!getChat(chatId)?.pinned, at: getChat(chatId)?.pinnedAt ?? null }),
+      write: (chatId, on, at) => {
+        setChatPinned(chatId, on)
+        if (on && at) getDb().prepare('UPDATE chats SET pinnedAt = ? WHERE id = ?').run(at, chatId)
+      }
+    },
+    favorite: {
+      read: (chatId) => !!getChat(chatId)?.favorite,
+      write: async (chatId, on, gate) => {
+        const { toggleFavorite } = await import('./favorites-schedule')
+        gate(() => toggleFavorite(chatId, on))
+      },
+      whole: (chatId) => favoriteRow(getDb(), chatId),
+      restore: async (chatId, was, gate) => {
+        const { putFavoriteBack } = await import('./favorites-schedule')
+        gate(() => putFavoriteBack(chatId, was))
+      }
+    },
+    refresh
+  })
 }
 
 /** What goes in front of a Main chat's agent: its job and the sessions now. */
@@ -8608,6 +9478,34 @@ export function conductorEnableFor(workspaceId: string, adopt: string[]): Conduc
   return stateOf(workspaceId)
 }
 
+/** The same close as the Mac's card, for a phone that shows the Mac's own question (companion/mac-asks-live.ts). */
+export const closeForPhone = {
+  isAgent: (workspaceId: string, chatId: string): boolean =>
+    conductorOfWorker(getDb(), chatId)?.workspaceId === workspaceId,
+  held: async (
+    _workspaceId: string,
+    chatId: string
+  ): Promise<{ mark: string; words: ReturnType<typeof closeAnywayConfirm> } | null> => {
+    const held = await heldWork(chatId)
+    if (!held) return null
+    return {
+      mark: `${held.kind} ${held.reason} ${await workMark(getChat(chatId)?.cwd)}`,
+      words: closeAnywayConfirm(nameOfChat(chatId), held.kind, held.reason)
+    }
+  },
+  keepOpen: async (workspaceId: string, chatId: string): Promise<void> => {
+    const held = await heldWork(chatId)
+    if (held) markNotFinished(chatId, held.words)
+    changed(workspaceId)
+  },
+  close: (workspaceId: string, chatId: string): void => {
+    closeSession(getDb(), chatId)
+    void shutDownSimulatorsOf(chatId).catch(() => undefined)
+    forgetHeld(chatId)
+    changed(workspaceId)
+  }
+}
+
 /** Close, reopen, connect or disconnect a session, from the phone. */
 export async function conductorSessionAction(
   workspaceId: string,
@@ -8622,7 +9520,7 @@ export async function conductorSessionAction(
   } else {
     if (!conductorOfWorker(db, chatId)) return false
     if (action === 'close') {
-      // The phone cannot show the confirm: an agent that holds work stays open until it is closed on the Mac.
+      // An older app cannot show the confirm (newer ones: closeForPhone): an agent that holds work stays open.
       const held = await heldWork(chatId)
       if (held) {
         markNotFinished(chatId, held.words)
@@ -8801,7 +9699,7 @@ export function conductorOverview(): ConductorOverview[] {
       idle: count('idle'),
       done: count('done'),
       reviewing: live.filter((r) => r.review?.state === 'reviewing').length,
-      needsFixes: live.filter((r) => r.review?.state === 'needs-fixes').length,
+      needsFixes: live.filter((r) => r.review?.state === 'needs-fixes' && !authorCleared(r.review.reviewerChatId) && !phaseOf(r)).length,
       ...(asks.length ? { asks } : {}),
       ...(moving.length ? { progress: moving } : {}),
       ...lead(live, states),
@@ -9193,6 +10091,7 @@ export function registerConductorIpc(): void {
   // Conductor keeps this session going (on) or leaves it alone (off).
   ipcMain.handle('conductor:set-keepgoing', (_e, ws: string, chatId: string, on: unknown) => {
     const ok = setKeepOff(getDb(), String(chatId), on === false)
+    if (ok) kvSet(KEEP_BY_HAND + String(chatId), String(Date.now()))
     if (ok) changed(String(ws))
     return ok
   })

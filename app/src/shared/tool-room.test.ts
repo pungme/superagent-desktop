@@ -1,31 +1,22 @@
 import { describe, it, expect } from 'vitest'
-import { toolRoomFit, CHAT_MIN, TOOL_MIN, COMPACT_FLOOR, ROOM_SLACK } from './conductor-split'
+import { toolRoomFit, CHAT_MIN, TOOL_MIN, COMPACT_FLOOR } from './conductor-split'
 
-describe('tool room preserves the sidebar before compact agents', () => {
-  const minimum = CHAT_MIN + TOOL_MIN + 6
-  it('narrows tools, then hides agents without folding the sidebar', () => {
-    expect(toolRoomFit(minimum + COMPACT_FLOOR, 300, false)).toEqual({
-      collapseSidebar: false,
-      hideAgents: false
-    })
-    expect(toolRoomFit(minimum + 10, 300, false)).toEqual({
-      collapseSidebar: false,
-      hideAgents: true
-    })
+describe('a tool open in the Conductor', () => {
+  const both = CHAT_MIN + TOOL_MIN + 6
+  it('never folds the sidebar, whatever the width', () => {
+    for (let room = 0; room <= 2000; room += 5)
+      expect(toolRoomFit(room).collapseSidebar).toBe(false)
   })
-  it('folds only when the tool and readable chat cannot fit', () => {
-    expect(toolRoomFit(minimum - 1, 300, false)).toEqual({
-      collapseSidebar: true,
-      hideAgents: true
+  it('narrows the tool, then hides the agents, then puts the tool above the chat', () => {
+    expect(toolRoomFit(both + COMPACT_FLOOR)).toMatchObject({ hideAgents: false, stackTool: false })
+    expect(toolRoomFit(both + COMPACT_FLOOR - 1)).toMatchObject({
+      hideAgents: true,
+      stackTool: false
     })
-    expect(toolRoomFit(minimum + ROOM_SLACK, 300, true).collapseSidebar).toBe(false)
-    expect(toolRoomFit(minimum + 1, 300, true).collapseSidebar).toBe(true)
+    expect(toolRoomFit(both)).toMatchObject({ hideAgents: true, stackTool: false })
+    expect(toolRoomFit(both - 1)).toMatchObject({ hideAgents: true, stackTool: true })
   })
-  it('never folds a sidebar hidden by the person or an unmeasured row', () => {
-    expect(toolRoomFit(600, 0, false).collapseSidebar).toBe(false)
-    expect(toolRoomFit(0, 300, false)).toEqual({ collapseSidebar: false, hideAgents: false })
-  })
-  it('reserves an explicitly opened second file tree', () => {
-    expect(toolRoomFit(minimum + 100, 300, false, 220).collapseSidebar).toBe(true)
+  it('an unmeasured row changes nothing', () => {
+    expect(toolRoomFit(0)).toEqual({ collapseSidebar: false, hideAgents: false, stackTool: false })
   })
 })

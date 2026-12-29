@@ -47,6 +47,36 @@ export function killProcessTreeForSure(proc: ChildProcess, graceMs = 4000): void
   proc.once('exit', () => clearTimeout(timer))
 }
 
+/** Recovery must observe the whole group gone, even if its parent exits first. */
+export async function killProcessTreeAndWait(proc: ChildProcess, graceMs = 4000): Promise<boolean> {
+  const pid = proc.pid
+  if (pid == null) return true // spawn failed before there was a process
+  if (process.platform === 'win32') {
+    // taskkill /T /F completes after terminating the tree; a failed command is not proof.
+    return new Promise(resolve => {
+      execFile('taskkill', ['/pid', String(pid), '/T', '/F'], { timeout: 10_000 }, error => resolve(!error))
+    })
+  }
+  const gone = (): boolean => {
+    try { process.kill(-pid, 0); return false }
+    catch (error) { return (error as NodeJS.ErrnoException).code === 'ESRCH' }
+  }
+  if (gone()) return true
+  killProcessTree(proc)
+  const started = Date.now()
+  let forced = false
+  while (!gone()) {
+    const elapsed = Date.now() - started
+    if (!forced && elapsed >= graceMs) {
+      killProcessTree(proc, 'SIGKILL')
+      forced = true
+    }
+    if (elapsed >= graceMs + 5000) return false
+    await new Promise(resolve => setTimeout(resolve, 25))
+  }
+  return true
+}
+
 /** Whether to spawn detached for killProcessTree's group-signal to work.
  *  POSIX only — `detached: true` means something unrelated on Windows (its
  *  own console), and taskkill /T doesn't need it. */

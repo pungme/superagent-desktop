@@ -1,3 +1,5 @@
+import { useUserApps } from '../lib/user-apps'
+import { joinedTurn, sendAgainOf, withSend, type TurnSend } from '../lib/stopped-by-switch'
 import {
   foldOfflineRuns,
   friendlyFailure,
@@ -17,6 +19,7 @@ import {
   mayCutStep,
   pauseLineOf,
   stepRule,
+  switchedLine,
   type CutWhy
 } from '../../../shared/queued-interrupt'
 import { answersPerson, progressUpdates } from '../../../shared/progress-update'
@@ -1402,6 +1405,7 @@ const RECEIPTS: Record<string, { mark: string; word: string; kind: string }> = {
   conductor_tidy: { mark: '✕', word: 'Tidied', kind: 'closed' },
   conductor_adopt_session: { mark: '↪', word: 'Connected', kind: 'sent' },
   conductor_rename_session: { mark: '✎', word: 'Renamed', kind: 'renamed' },
+  conductor_update_session: { mark: '✎', word: 'Updated', kind: 'updated' },
   conductor_reopen_session: { mark: '↺', word: 'Reopened', kind: 'new' }
 }
 
@@ -1619,6 +1623,7 @@ const NOT_DONE: Record<string, string> = {
   conductor_close_session: 'Not closed',
   conductor_adopt_session: 'Not connected',
   conductor_rename_session: 'Not renamed',
+  conductor_update_session: 'Not changed',
   conductor_reopen_session: 'Not reopened'
 }
 
@@ -3502,6 +3507,10 @@ export const EasyChat = memo(function EasyChat({
     /** The quote this message answers, so a retry or a wake still carries it. */
     replyTo?: { role: 'user' | 'assistant'; text: string }
   } | null>(null)
+  /** Every message the running turn was given, for a switch of agent in the middle of it. */
+  const turnSendsRef = useRef<TurnSend[]>([])
+  /** What a switch of agent cut off and may be sent again: once, by the person (pickByHand). */
+  const [switchOffer, setSwitchOffer] = useState<ReturnType<typeof sendAgainOf>>(null)
   const retriedEmptyTurnRef = useRef(false)
   /** A manual /compact's turn is running: its result ends it, no retry, no note. */
   const compactTurnRef = useRef(false)
@@ -3518,6 +3527,9 @@ export const EasyChat = memo(function EasyChat({
   // interjection. The submit path still sets it true synchronously for rapid fire.
   useEffect(() => {
     turnInFlightRef.current = generating
+    // A turn that starts takes the offer with it, whoever began it: it knows the conversation.
+    if (generating) setSwitchOffer(null)
+    else turnSendsRef.current = []
   }, [generating])
   /** We stopped it on purpose — the turn's error result isn't news. */
   const interruptedRef = useRef(false)
@@ -3584,9 +3596,16 @@ export const EasyChat = memo(function EasyChat({
   // Which agent runs THIS chat — its own if it has ever run, else the default.
   // Per chat rather than global, because the session id a chat holds belongs to
   // one backend: switching globally would orphan every other open conversation.
-  const provider = useStore((s) => s.chatProvider(workspaceId, chatId))
+  const ownApp = useUserApps((s) => s.apps.find((a) => a.chatId === chatId))
+  const receivedApp = !!ownApp && 'origin' in ownApp && ownApp.origin === 'received'
+  const storedProvider = useStore((s) => s.chatProvider(workspaceId, chatId))
+  const provider = receivedApp ? 'claude' : storedProvider
   const effectiveModel = startModel(provider, undefined, chatModel ?? undefined, model) ?? ''
   const setChatProvider = useStore((s) => s.setChatProvider)
+  useEffect(() => {
+    if (receivedApp && storedProvider !== 'claude')
+      void setChatProvider(workspaceId, chatId, 'claude', false)
+  }, [receivedApp, storedProvider, workspaceId, chatId, setChatProvider])
   // Read again whenever the agent changes: a switch moves the pick with it (main
   // keeps each agent's own and restores it), whoever made it — the picker here,
   // the phone, or a limit that carried the chat on.
@@ -5851,6 +5870,8 @@ export const EasyChat = memo(function EasyChat({
               if (!info?.inTurn || turnOver || disposed || agentIdRef.current !== id) return
               // What was said before this view came is not here: its end is no empty turn.
               streamedThisTurnRef.current = true
+              turnSendsRef.current = joinedTurn(turnSendsRef.current)
+              turnInFlightRef.current = true
               setGenerating(true)
               setJoinedAt(info.turnAt || null)
               const calls = info.calls.filter((c) => !returned.has(c.id))
@@ -5881,6 +5902,12 @@ export const EasyChat = memo(function EasyChat({
                 }
               }
             ])
+            const starts = !turnInFlightRef.current
+            // Superagent's own words are not the person's to send again.
+            if (source !== 'superagent')
+              turnSendsRef.current = withSend(turnSendsRef.current, { text, images: [], partial: !!imageCount }, starts)
+            else if (starts) turnSendsRef.current = []
+            turnInFlightRef.current = true
             setGenerating(true)
             setThinking(true)
           })
@@ -6692,6 +6719,7 @@ export const EasyChat = memo(function EasyChat({
     // and this window say the same thing to the agent and both record the same
     // clean text beside it. What travels from here is `reply`, not a prefix.
     let agentText = withFilePaths(text, files)
+    const asWritten = agentText
     // Forward every message to Claude the instant you send it — even mid-turn. It
     // reaches Claude's stdin while it's working (verified), but Claude can still
     // deprioritize a bare interjection when it's mid-task. Flag it explicitly so it
@@ -6712,6 +6740,18 @@ export const EasyChat = memo(function EasyChat({
     // notification clears them.
     if (!interjecting) setRunningAgents((prev) => prev.filter((a) => a.background))
     const payload = images.map((im) => ({ mediaType: im.mediaType, data: im.data }))
+    const sent: TurnSend = { text: asWritten, images: payload, replyTo: reply ?? undefined }
+    turnSendsRef.current = withSend(turnSendsRef.current, sent, !interjecting)
+    // Main may run a turn this view has not joined. Asked before the message goes, so the answer is
+    // about before it (`mainTurn` is up to two seconds old: a turn just over would still count).
+    if (!interjecting)
+      void window.cove
+        .agentPhase?.(chatId)
+        .then((info) => {
+          if (info?.inTurn && turnSendsRef.current[0] === sent) turnSendsRef.current = joinedTurn(turnSendsRef.current)
+        })
+        .catch(() => undefined)
+    setSwitchOffer(null)
     if (!interjecting) {
       inFlightSendRef.current = { text: agentText, images: payload, replyTo: reply ?? undefined }
       retriedEmptyTurnRef.current = false
@@ -7487,11 +7527,12 @@ export const EasyChat = memo(function EasyChat({
     ro.observe(scrollEl)
     return () => ro.disconnect()
   }, [visible, vrows.length > 0])
-  // "Your message waits" got a second line: that row is below the list, so nothing above sees it grow.
+  // The "Working" row came (also with no new message: it tidies up its memory in a quiet moment), or "Your message
+  // waits" got a second line: they are below the list, so nothing above sees them grow.
   useLayoutEffect(() => {
     const el = scrollRef.current
-    if (el && (waitsForStep || finishesStep) && atBottomRef.current) el.scrollTop = el.scrollHeight
-  }, [waitsForStep, finishesStep])
+    if (el && (visiblyWorking || waitsForStep || finishesStep) && atBottomRef.current) el.scrollTop = el.scrollHeight
+  }, [visiblyWorking, waitsForStep, finishesStep])
   const pinWaiting = useCallback(() => {
     const el = scrollRef.current
     if (el && atBottomRef.current) el.scrollTop = el.scrollHeight
@@ -8231,6 +8272,7 @@ export const EasyChat = memo(function EasyChat({
    * chat continues rather than starting blank.
    */
   const pickProvider = (value: AgentProvider): void => {
+    if (receivedApp && value !== 'claude') return
     setControlMenu(null)
     if (value === provider) return
     resumeIdRef.current = null
@@ -8257,7 +8299,57 @@ export const EasyChat = memo(function EasyChat({
     // the effect on `provider` below reads what main decided. This chat's
     // choice, not the app's: clearing the global here was another way one
     // session reached into all the others.
-    void setChatProvider(workspaceId, chatId, value)
+    void setChatProvider(workspaceId, chatId, value, !ownApp)
+  }
+  /**
+   * The person picks another agent in the menu. In the middle of a request that ends it, unfinished,
+   * and nobody was told (2026-12-28): the chat says so and offers to send it again. Never by itself:
+   * the agent left may have done half of it. What still waits for the next run goes to the new agent
+   * anyway (a takeover, a message sent during a restart), so then nothing is offered.
+   */
+  const pickByHand = (value: AgentProvider): void => {
+    const cut =
+      value !== provider &&
+      !(receivedApp && value !== 'claude') &&
+      turnInFlightRef.current &&
+      !takingOverRef.current &&
+      !pendingSendsRef.current.length
+    const again = cut ? sendAgainOf(turnSendsRef.current) : null
+    pickProvider(value)
+    if (!cut) return
+    turnSendsRef.current = []
+    setItems((prev) => [
+      ...prev,
+      {
+        kind: 'msg',
+        msg: { id: `sys-switched-${Date.now()}`, at: Date.now(), role: 'assistant', text: switchedLine(PROVIDER_LABEL[value]), system: true }
+      }
+    ])
+    setSwitchOffer(again)
+  }
+  /** Only once: the offer is gone with the press, before anything else can press it again. */
+  const switchOfferRef = useRef(switchOffer)
+  switchOfferRef.current = switchOffer
+  const sendCutOff = (): void => {
+    const again = switchOfferRef.current
+    if (!again || turnInFlightRef.current) return
+    switchOfferRef.current = null
+    setSwitchOffer(null)
+    turnSendsRef.current = [again]
+    turnInFlightRef.current = true
+    streamedThisTurnRef.current = false
+    inFlightSendRef.current = again
+    retriedEmptyTurnRef.current = false
+    const id = agentIdRef.current
+    // Its words are in the chat already: no second bubble, here or on the phone.
+    if (id && ready && !restartingRef.current) sendToAgent(id, again.text, again.images, again.replyTo, false, true)
+    else {
+      pendingSendsRef.current.push({ ...again, silent: true })
+      if (agentFailed === true) retry()
+      else if (suspendedRef.current) wake()
+    }
+    setGenerating(true)
+    setThinking(true)
   }
   /**
    * An account picked in the Agent menu, of this agent or another. Another agent's account
@@ -8269,7 +8361,7 @@ export const EasyChat = memo(function EasyChat({
     setControlMenu(null)
     pendingSwitchBackRef.current = null
     void window.cove.accountsPick(chatId, accountId)
-    pickProvider(p)
+    pickByHand(p)
   }
   /**
    * Out of allowance on every account of this agent: carry on with another agent.
@@ -8467,7 +8559,9 @@ export const EasyChat = memo(function EasyChat({
     return { added, processed, legacy }
   }, [items, liveTokens])
   const sessionTokens = sessionUsage.added || sessionUsage.processed
-  const modeLabel = MODE_OPTIONS.find((m) => m.value === permissionMode)?.label ?? 'Full'
+  const modeLabel = receivedApp
+    ? 'Only this app'
+    : (MODE_OPTIONS.find((m) => m.value === permissionMode)?.label ?? 'Full')
   const conductorSettings = useConductorSettings(workspaceId, chatId, conductorMain)
   const browserSetting = useBrowserSetting(
     workspaceId,
@@ -8477,6 +8571,7 @@ export const EasyChat = memo(function EasyChat({
   // What the settings button names, and the folded logo's hover card (lib/chat-settings.ts).
   const notable = notableSettings({
     mode: permissionMode,
+    confined: receivedApp,
     untilDone,
     routing: conductorSettings.routing,
     selfAnswer: conductorSettings.selfAnswer,
@@ -8580,6 +8675,7 @@ export const EasyChat = memo(function EasyChat({
         agentDrag ? ` agent-drag${agentDrag.over ? ' agent-drag-over' : ''}` : ''
       }`}
       data-chat-view={chatId}
+      data-user-app={ownApp ? '' : undefined}
       data-conductor-main={conductorMain ? '' : undefined}
       data-selected={focused ? '' : undefined}
       data-floating={floating ? '' : undefined}
@@ -8832,6 +8928,14 @@ export const EasyChat = memo(function EasyChat({
                 />
               )
             })()}
+          {switchOffer && !generating && (
+            <div className="easy-step-waiting" role="status" data-testid="switch-offer">
+              <span>Shall {agentName} do it instead?</span>
+              <button className="easy-step-stop" onClick={sendCutOff}>
+                Send it again
+              </button>
+            </div>
+          )}
         </div>
         {/* Floats over the transcript's bottom edge on a transparent fade (no opaque strip that
           cut the last line off hard); the fade keeps it off the text it sits over. */}
@@ -9937,7 +10041,7 @@ export const EasyChat = memo(function EasyChat({
           </button>
           {controlMenu === 'agent' && (
             <div className="easy-control-menu easy-control-menu-wide easy-agent-menu" role="menu">
-              {AGENT_PROVIDERS.map((p) => {
+              {AGENT_PROVIDERS.filter((p) => !receivedApp || p === 'claude').map((p) => {
                 const list = p === provider ? accounts.all : (accounts.byProvider[p] ?? [])
                 // An agent with a single account needs no row of its own for it.
                 const nested = list.length > 1
@@ -9950,7 +10054,7 @@ export const EasyChat = memo(function EasyChat({
                         p === provider && !nested ? ' on' : ''
                       }${p === provider ? ' current' : ''}`}
                       aria-current={p === provider ? 'true' : undefined}
-                      onClick={() => pickProvider(p)}
+                      onClick={() => pickByHand(p)}
                     >
                       <ProviderLogo provider={p} size={17} />
                       <span className="easy-control-item-text">
@@ -10105,7 +10209,7 @@ export const EasyChat = memo(function EasyChat({
                   </span>
                 </button>
               )}
-              {appleRows && appleRows.length > 0 && (
+              {!receivedApp && appleRows && appleRows.length > 0 && (
                 <>
                   <div className="easy-model-section" data-testid="apple-models">
                     Apple
@@ -10136,6 +10240,7 @@ export const EasyChat = memo(function EasyChat({
           onOpen={(o) => setControlMenu(o ? 'settings' : null)}
           notable={notable}
           mode={permissionMode}
+          confined={receivedApp}
           modeChoices={MODE_OPTIONS}
           onPickMode={pickMode}
           untilDone={untilDone}

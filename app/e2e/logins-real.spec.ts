@@ -199,7 +199,7 @@ test('real data: Settings → Logins and the ask card, light and dark', async ()
         [ids.ws, ids.chat] as const
       )
     await expect.poll(showChat, { timeout: 15_000 }).toBe(true)
-    await page.click('.workspace-toolbar:visible .toolbar-btn:has-text("Browser")')
+    await page.click('.toolbar-btn[data-tab="browser"]:visible')
     await expect.poll(() => existsSync(urlFile)).toBe(true)
     const mcpUrl = readFileSync(urlFile, 'utf8')
     const token = await app.evaluate(

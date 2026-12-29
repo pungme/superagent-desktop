@@ -41,7 +41,7 @@ const looks = (page: Page): Promise<Record<string, Look>> =>
       Math.round(((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)) * 100) / 100
     const bar = getComputedStyle(document.documentElement).getPropertyValue('--bg-content').trim()
     const out: Record<string, Look> = {}
-    for (const b of document.querySelectorAll('.workspace-toolbar [data-tab]')) {
+    for (const b of document.querySelectorAll('.desk-tabs [data-tab]')) {
       if (!(b as HTMLElement).getBoundingClientRect().width) continue
       const s = getComputedStyle(b)
       out[b.getAttribute('data-tab')!] = {
@@ -93,7 +93,7 @@ test('real data: the open pane’s button reads as the selected tab', async () =
       )
     await size(1440, 900)
     await page.reload()
-    const bar = page.locator('.workspace-toolbar:visible').first()
+    const bar = page.locator('.desk-tabs:visible').first()
     const sel = (t: Tab): string => `[data-tab="${t}"]`
     const click = (t: Tab, altKey = false): Promise<void> =>
       bar.locator(sel(t)).dispatchEvent('click', { altKey })
@@ -115,7 +115,7 @@ test('real data: the open pane’s button reads as the selected tab', async () =
       const { root } = await cdp.send('DOM.getDocument')
       const { nodeIds } = await cdp.send('DOM.querySelectorAll', {
         nodeId: root.nodeId,
-        selector: `.workspace-toolbar ${sel(t)}`
+        selector: `.desk-tabs ${sel(t)}`
       })
       for (const nodeId of nodeIds)
         await cdp.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses })
@@ -128,7 +128,7 @@ test('real data: the open pane’s button reads as the selected tab', async () =
         await page.waitForTimeout(500)
         const path = join(OUT!, `${LABEL}-${name}-${mode}.png`)
         const b = (await bar.boundingBox())!
-        const clip = { x: b.x, y: b.y, width: Math.min(420, b.width), height: 130 }
+        const clip = { x: b.x, y: b.y, width: 420, height: 180 }
         await page.screenshot(whole ? { path } : { path, clip })
         const l = await looks(page)
         seen.push(l)

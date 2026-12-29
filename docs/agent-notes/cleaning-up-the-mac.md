@@ -59,7 +59,8 @@ sweep missed the biggest things: shared simulators (20 to 60 GB each), an emulat
   same tools. A skip counts 7 days unless 20 GB more.
 - Both cards are fenced from agents working this window (`data-agent-off`, `.clean-card` in lib/agent-guard.ts): the yes is
   the person's. The app test asserts it.
-- Left out on purpose: Xcode's shared ModuleCache (clearing part of it can break an incremental build). Not on the phone.
+- Left out on purpose: Xcode's shared ModuleCache (clearing part of it can break an incremental build). The three questions are on the phones too
+  (conductor/the-mac-s-questions-on-the-phone.md).
 - Opt-in checks: `main/cleanup-agent-live.test.ts` (CLEANUP_LIVE=1, a real Haiku run on a made-up list),
   `main/cleanup-dry-run.test.ts` (CLEANUP_DRY_RUN=<clone>, read-only list for this Mac), `e2e/cleanup-agent-real.spec.ts`
   (COVE_PERF_DATA, CLEANUP_SHOTS).

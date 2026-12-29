@@ -126,6 +126,7 @@ export function ChatSettings({
   onOpen,
   notable,
   mode,
+  confined,
   modeChoices,
   onPickMode,
   untilDone,
@@ -138,6 +139,8 @@ export function ChatSettings({
   onOpen: (open: boolean) => void
   notable: Notable[]
   mode: ChatMode
+  /** An app somebody else made: what its agent may do is fixed (main/user-app-guard.ts), so it is said, not chosen. */
+  confined: boolean
   modeChoices: Choice<ChatMode>[]
   onPickMode: (m: ChatMode) => void
   untilDone: UntilDoneState
@@ -299,18 +302,31 @@ export function ChatSettings({
           aria-label="Settings"
           data-testid="chat-settings-panel"
         >
-          <SettingRow
-            id="mode"
-            name="Mode"
-            value={mode}
-            choices={modeChoices}
-            onPick={(m) => {
-              // The restart closes every menu; this one stays, as it does for the others.
-              onPickMode(m)
-              onOpen(true)
-            }}
-            agentOff
-          />
+          {confined ? (
+            <div className="chat-setting" data-testid="setting-mode" data-value="confined">
+              <div className="chat-setting-head">
+                <span className="chat-setting-name">Only this app</span>
+              </div>
+              <div className="chat-setting-hints">
+                <span className="on">
+                  Somebody else made this app, so its agent is always Claude and works only on this app’s own files
+                </span>
+              </div>
+            </div>
+          ) : (
+            <SettingRow
+              id="mode"
+              name="Mode"
+              value={mode}
+              choices={modeChoices}
+              onPick={(m) => {
+                // The restart closes every menu; this one stays, as it does for the others.
+                onPickMode(m)
+                onOpen(true)
+              }}
+              agentOff
+            />
+          )}
           <SettingRow
             id="until-done"
             name="Until done"
@@ -326,7 +342,7 @@ export function ChatSettings({
               {
                 value: true,
                 label: 'On',
-                hint: untilDoneHint({ main: !!conductor.routing, costKnown, mode })
+                hint: untilDoneHint({ main: !!conductor.routing, costKnown, mode: confined ? 'acceptEdits' : mode })
               }
             ]}
           >
@@ -372,7 +388,7 @@ export function ChatSettings({
               ]}
             />
           )}
-          {browser.options.length > 0 && (
+          {!confined && browser.options.length > 0 && (
             <SettingRow
               id="browser"
               name="Browser"

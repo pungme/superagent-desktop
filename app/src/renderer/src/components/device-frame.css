@@ -1,0 +1,62 @@
+/* A device around its simulator's screen (DeviceFrame.tsx). The metal is mid-grey on purpose: it has to
+   stand off a white card and a near-black one. */
+.df {
+  position: relative;
+  display: block;
+  flex: none;
+}
+.df-body,
+.df-cut {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.df-metal-a {
+  stop-color: #a9abb2;
+}
+.df-metal-b {
+  stop-color: #74767e;
+}
+[data-theme='dark'] .df-metal-a {
+  stop-color: #8d9098;
+}
+[data-theme='dark'] .df-metal-b {
+  stop-color: #5f626a;
+}
+.df-button {
+  fill: #74767e;
+}
+.df-glass,
+.df-cut path {
+  fill: #08080a;
+}
+.df-spine {
+  fill: #4a4c53;
+}
+.df-home {
+  fill: none;
+  stroke: #4a4c53;
+}
+.df-screen {
+  position: absolute;
+  display: block;
+  overflow: hidden;
+  background: #08080a;
+}
+/* The pane's own screen element: centred, since a turned one keeps its upright layout box. */
+.df-screen.is-live {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: visible;
+  background: none;
+}
+.df-screen:not(.is-live) > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}

@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { inApp, rig, shoot } from './_user-apps'
+import { inApp, openFromPage, rig, shoot } from './_user-apps'
 
 /**
  * The approved mockups' screens in the real app on a clone of real data, light and dark:
@@ -37,7 +37,7 @@ test('the sidebar, the sheet and an app open, on real data', async () => {
     FAKE_MAP: JSON.stringify([
       [words.habits, 'habits', 'Your habits are ready.'],
       [words.lisbon, 'lisbon', 'Your trip is ready.'],
-      [words.spending, 'spending', 'Your dashboard is ready. It’s in your sidebar under Apps, as **Spending**.'],
+      [words.spending, 'spending', 'Your dashboard is ready. It’s on your Apps page, as **Spending**.'],
       [words.more, 'spendingb', 'Added it next to Left over: **€3,212** since September.']
     ])
   }
@@ -86,12 +86,13 @@ test('the sidebar, the sheet and an app open, on real data', async () => {
       if (await main.count()) await main.locator('.sidebar-conductor-name').click()
       await page.waitForTimeout(5000)
       await shoot(app, page, null, join(SHOTS!, `1-sidebar-${t}.png`))
-      await page.getByTestId('new-app').click()
+      await page.getByTestId('sidebar-apps').click()
+      await page.getByTestId('make-own').click()
       await page.getByTestId('new-app-sheet').locator('textarea').fill('Keep a list of what’s in the freezer, with dates, and tell me what to use up first.')
       await page.waitForTimeout(500)
       await shoot(app, page, null, join(SHOTS!, `2-new-app-${t}.png`))
       await page.getByRole('button', { name: 'Cancel' }).click()
-      await page.locator(`.uapp-row[data-app-id="${ids[2]}"]`).click()
+      await openFromPage(page, ids[2])
       await page.waitForTimeout(4000)
       // The app follows Superagent's own light or dark, not only the Mac's.
       expect(await inApp(app, ids[2], `matchMedia('(prefers-color-scheme: dark)').matches`)).toBe(t === 'dark')

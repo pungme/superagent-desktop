@@ -1,7 +1,6 @@
 import { copyUnchanged, mergeCopy, unkeptWork, type UnkeptWork } from '../chat-copy'
 import { whileDeleting } from '../chat-stop'
-import { saveIgnoredFiles } from '../close-guard-core'
-import { rescueSuperagent } from '../conductor-cleanup-core'
+import { saveIgnoredFiles, saveSuperagents } from '../close-guard-core'
 import { keepErrorText } from '../../shared/keep-words'
 import { inWorktree, worktreeProject } from '../../shared/worktree-path'
 import type { ChatDeleteResult } from '../../shared/companion-protocol'
@@ -88,9 +87,9 @@ async function decide(
     return saveIgnoredFiles({ cwd, projectPath: worktreeProject(cwd), title })
   }
   /** The last step before the copy goes: a move, so only once it is sure to go. */
-  const saveSuperagent = (): boolean => {
+  const saveSuperagent = async (): Promise<boolean> => {
     const cwd = copy()
-    return !cwd || rescueSuperagent(cwd, worktreeProject(cwd)).ok
+    return !cwd || (await saveSuperagents(cwd, worktreeProject(cwd)))
   }
   if (answer === 'throw') return done()
 
@@ -100,7 +99,7 @@ async function decide(
     if (!(await deps.stop(chatId, WHY))) return stays(STILL_RUNNING)
     const saved = await saveIgnored()
     work = await look()
-    if (work.state === 'none' && saved && saveSuperagent()) return done()
+    if (work.state === 'none' && saved && (await saveSuperagent())) return done()
     if (work.state === 'none') why = UNSAVED_IGNORED
   }
   if (answer !== 'keep') {
@@ -132,6 +131,6 @@ async function decide(
   const kept = `Its changes are in the project. ${UNSAVED_IGNORED} The chat was not deleted.`
   if (!(await saveIgnored())) return stays(kept)
   if (!(await copyUnchanged(cwd, res.tips ?? []))) return stays(keepErrorText('late'))
-  if (!saveSuperagent()) return stays(kept)
+  if (!(await saveSuperagent())) return stays(kept)
   return done()
 }

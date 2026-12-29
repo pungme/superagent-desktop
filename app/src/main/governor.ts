@@ -174,6 +174,18 @@ export async function heavyBeforeTool(
   if (how === 'timeout') console.log(`[governor] ${kind} in ${chatId} waited the longest; let through`)
 }
 
+let keep: (v: string) => void = () => undefined
+/** The person changed them, in Settings or on the phone: in force at once, and kept. */
+export function saveGovernorSettings(next: unknown): GovernorSettings {
+  setGovernorSettings(parseGovernor(next))
+  try {
+    keep(JSON.stringify(settings))
+  } catch {
+    // kept for this run; the store is gone (quitting)
+  }
+  return settings
+}
+
 /** Slots come back when the command's result arrives, the turn ends, or the agent exits. */
 export function startGovernor(
   agentBus: EventEmitter,
@@ -185,6 +197,7 @@ export function startGovernor(
   } catch {
     settings = DEFAULT_GOVERNOR
   }
+  if (store) keep = (v) => store.set('governor', v)
   // The Conductor's load rules (conductor-load.ts) read the gate through this view.
   setGateView({
     jobs: () => [
@@ -211,15 +224,7 @@ export function startGovernor(
     ceiling: () => (settings.maxAgents === 'none' ? null : settings.maxAgents)
   })
   ipcMain.handle('governor:settings', () => settings)
-  ipcMain.handle('governor:set', (_e, next: unknown) => {
-    setGovernorSettings(parseGovernor(next))
-    try {
-      store?.set('governor', JSON.stringify(settings))
-    } catch {
-      // kept for this run; the store is gone (quitting)
-    }
-    return settings
-  })
+  ipcMain.handle('governor:set', (_e, next: unknown) => saveGovernorSettings(next))
   // "Run now" on a card: this agent's waiting build goes ahead of the limit.
   ipcMain.handle(
     'governor:skip',

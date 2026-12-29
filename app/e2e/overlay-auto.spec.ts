@@ -32,7 +32,7 @@ test('a menu that reaches over the browser gets the page out of its way', async 
       await window.cove.chatCreate(ws.id)
     })
     await w.click('.sidebar-item:has-text("e2e-project")')
-    await w.click('.workspace-toolbar:visible .toolbar-btn:has-text("Browser")')
+    await w.click('.toolbar-btn[data-tab="browser"]:visible')
     const address = w.locator('.browser-address:visible').first()
     await expect(address).toBeVisible({ timeout: 10_000 })
     await address.fill('data:text/html,<body style="background:tomato"><h1>page</h1>')

@@ -46,6 +46,11 @@ export class OwedAnswer {
     return false
   }
 
+  /** Somebody waits for words. */
+  get waiting(): boolean {
+    return this.owing.size > 0
+  }
+
   /** Another run took the chat over: whatever it is given, it reads at its start. */
   newRun(): void {
     this.saying = this.paidBy = undefined

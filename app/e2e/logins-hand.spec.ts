@@ -505,7 +505,7 @@ setTimeout(() => {
         .selectChat(w, c),
     [ws, chat]
   )
-  await win.click('.workspace-toolbar:visible .toolbar-btn:has-text("Browser")')
+  await win.click('.toolbar-btn[data-tab="browser"]:visible')
   await expect(win.locator('.browser-address:visible')).toBeVisible({ timeout: 10_000 })
 })
 
@@ -925,7 +925,7 @@ test('two chats: each keeps its own page closed, the other is free', async () =>
     )
     await show(chat)
     if (!(await win.locator('.browser-address:visible').count()))
-      await win.click('.workspace-toolbar:visible .toolbar-btn:has-text("Browser")')
+      await win.click('.toolbar-btn[data-tab="browser"]:visible')
     await expect(win.locator('.browser-address:visible')).toBeVisible({ timeout: 10_000 })
     // The other chat's own browser works; the screen, where the filled page is, does not.
     const q = await open(at('store.acme.test', '/login'))

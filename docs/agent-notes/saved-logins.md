@@ -94,8 +94,9 @@ Superagent fills the page itself and answers only "Signed in" or why not.
   the password in every form; a find marks the login (`onDisk`, "Change this password" in Settings)
   and leaves a ⚠ line in the chat. LevelDB keeps old bytes until Chromium compacts, and no API removes
   them, so a copy that got there is reported, not wiped.
-- **Phone**: a login ask reaches it as a notice ("Sign-in approval: answer on your Mac", no buttons) and
-  a push with that title; `approval.answer` and `resolveGate` refuse any phone answer (`gateIsLogin`).
+- **Phone**: a login ask reaches it with its whole card; Allow once is signed after Face ID (keys.md, "Answered from the
+  phone"). "Always" stays on the Mac. An app from before shows the notice ("Sign-in approval: answer on your Mac");
+  `approval.answer` and `resolveGate` refuse any phone answer for it (`gateIsLogin`).
 - **DevTools in the person's browser**: `devtoolsIn` (external-browser.ts) on `Target.getTargets`;
   checked on real Brave (DEVTOOLS_REAL=1 `devtools-detect.test.ts`).
 - Tests: `shared/logins.test.ts`, `main/login-vault.test.ts` (rollback), `main/login-fill.test.ts`, `main/totp.test.ts`,

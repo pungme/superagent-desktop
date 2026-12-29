@@ -28,6 +28,8 @@ export interface SystemSample {
   totalKB: number
   freeKB: number
   swapUsedKB: number
+  /** macOS's own verdict (kern.memorystatus_vm_pressure_level): 1 fine, 2 short, 4 critical. Absent elsewhere. */
+  macLevel?: number
   load1: number
   cpuCount: number
 }
@@ -42,8 +44,12 @@ export const LOW_FREE_SWAP_KB = 1024 * 1024
 
 /** The state of the machine, from one sample. Pure, so the thresholds can be tested. */
 export function pressureVerdict(s: SystemSample): Pressure {
-  if (s.swapUsedKB >= SWAPPING_KB) return 'swapping'
-  if (s.totalKB > 0 && s.freeKB / s.totalKB < LOW_FREE_FRACTION && s.swapUsedKB >= LOW_FREE_SWAP_KB)
+  // On a Mac the system says it itself. Our guess from free and swap said "out of memory" with 58%
+  // available (2026-12-29): free is always near zero there, and old swap stays long after it was needed.
+  if (s.macLevel) {
+    if (s.macLevel >= 2) return s.swapUsedKB >= SWAPPING_KB ? 'swapping' : 'low-memory'
+  } else if (s.swapUsedKB >= SWAPPING_KB) return 'swapping'
+  else if (s.totalKB > 0 && s.freeKB / s.totalKB < LOW_FREE_FRACTION && s.swapUsedKB >= LOW_FREE_SWAP_KB)
     return 'low-memory'
   if (s.cpuCount > 0 && s.load1 >= 2 * s.cpuCount) return 'overloaded'
   return 'ok'
@@ -221,6 +227,16 @@ function swapUsedKB(): Promise<number> {
   })
 }
 
+/** macOS's memory pressure level; undefined off the Mac or when it does not answer. */
+function macLevel(): Promise<number | undefined> {
+  if (process.platform !== 'darwin') return Promise.resolve(undefined)
+  return new Promise((resolve) => {
+    execFile('/usr/sbin/sysctl', ['-n', 'kern.memorystatus_vm_pressure_level'], { timeout: 5000 }, (err, out) =>
+      resolve(err ? undefined : Number(out.trim()) || undefined)
+    )
+  })
+}
+
 let last: SystemSample | null = null
 
 /** The Mac's state at the last look (one every half minute). */
@@ -228,11 +244,13 @@ export const pressureNow = (): Pressure => (last ? pressureVerdict(last) : 'ok')
 
 async function sample(): Promise<SystemSample> {
   const m = process.getSystemMemoryInfo()
+  const [swap, level] = await Promise.all([swapUsedKB(), macLevel()])
   return (last = {
     at: Date.now(),
     totalKB: m.total,
     freeKB: m.free,
-    swapUsedKB: await swapUsedKB(),
+    swapUsedKB: swap,
+    ...(level ? { macLevel: level } : {}),
     load1: loadavg()[0],
     cpuCount: cpus().length
   })

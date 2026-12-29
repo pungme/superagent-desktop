@@ -66,7 +66,7 @@ test('the pane label switches the browser both ways', async () => {
   // A real project may already have its pane open: only open it when it isn't.
   await window.waitForTimeout(4000)
   if (!(await label.isVisible()))
-    await window.click('.workspace-toolbar:visible .toolbar-btn:has-text("Browser")')
+    await window.click('.toolbar-btn[data-tab="browser"]:visible')
   await expect(label).toBeVisible({ timeout: 15_000 })
   await expect(label).toHaveAttribute('aria-label', /Superagent/)
   for (const scheme of ['light', 'dark'] as const) {

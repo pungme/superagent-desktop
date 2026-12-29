@@ -9,13 +9,14 @@ import {
   openSync,
   readFileSync,
   readSync,
+  readlinkSync,
   readdirSync,
   realpathSync,
   renameSync,
   rmSync,
   writeFileSync
 } from 'node:fs'
-import { extname, join, sep } from 'node:path'
+import { basename, dirname, extname, join, sep } from 'node:path'
 import { createHash } from 'node:crypto'
 import { APP_LIMITS, APP_SCHEME, isAppId } from '../shared/user-apps'
 import { EMPTY_BYTES, entryBytes, goodKey } from '../shared/user-app-data'
@@ -200,9 +201,76 @@ export function listSource(filesDir: string): { files: string[]; bytes: number; 
   return { files, bytes, over }
 }
 
+/** At most `max` bytes, by what is really read: a file that grows meanwhile does not get past it. */
+export function readBounded(fd: number, max: number): Buffer | null {
+  const parts: Buffer[] = []
+  let size = 0
+  for (;;) {
+    const part = Buffer.alloc(Math.min(64 * 1024, max + 1 - size))
+    const n = readSync(fd, part, 0, part.length, null)
+    if (!n) return Buffer.concat(parts, size)
+    size += n
+    if (size > max) return null
+    parts.push(part.subarray(0, n))
+  }
+}
+
+/** macOS: a link anywhere in the path, not only at its end, fails the open. Not in Node's constants. */
+const O_NOFOLLOW_ANY = 0x20000000
+
+/**
+ * One listed file for a package that leaves this Mac: its own bytes, or a refusal. The list is made
+ * before the read, so by then the file, or a folder above it, may have been swapped for a link to
+ * something of the person's. macOS refuses that in the open itself; elsewhere the opened file must
+ * be the one at the plain path, before and after. A second name (hard link) for a file is refused too.
+ */
+export function readSourceFile(
+  filesDir: string,
+  rel: string,
+  max: number
+): { ok: true; body: Buffer } | { ok: false; why: 'big' | 'unsafe' } {
+  const unsafe = { ok: false, why: 'unsafe' } as const
+  const parts = rel.split('/')
+  if (parts.some((x) => !x || x === '..' || x === '.' || /[\\\0]/.test(x))) return unsafe
+  let fd: number | undefined
+  try {
+    const app = dirname(filesDir)
+    // The person may keep their Library behind a link; nothing from the app's own folder down may be one.
+    const steps = [realpathSync(dirname(app))]
+    for (const x of [basename(app), basename(filesDir), ...parts]) steps.push(join(steps.at(-1)!, x))
+    const path = steps.at(-1)!
+    const chain = (): string =>
+      steps
+        .slice(1)
+        .map((s) => {
+          const st = lstatSync(s, { bigint: true })
+          if (st.isSymbolicLink()) throw new Error('a link')
+          return `${st.dev}:${st.ino}`
+        })
+        .join('/')
+    const before = chain()
+    fd = openSync(
+      path,
+      constants.O_RDONLY |
+        (constants.O_NONBLOCK ?? 0) |
+        (process.platform === 'darwin' ? O_NOFOLLOW_ANY : (constants.O_NOFOLLOW ?? 0))
+    )
+    const st = fstatSync(fd, { bigint: true })
+    if (!st.isFile() || st.nlink > 1n) return unsafe
+    if (process.platform === 'linux' && readlinkSync(`/proc/self/fd/${fd}`) !== path) return unsafe
+    if (before !== chain() || !before.endsWith(`/${st.dev}:${st.ino}`)) return unsafe
+    const body = readBounded(fd, max)
+    return body ? { ok: true, body } : { ok: false, why: 'big' }
+  } catch {
+    return unsafe
+  } finally {
+    if (fd !== undefined) closeSync(fd)
+  }
+}
+
 /* ---------- Undo: whole versions of files/ ---------- */
 
-function fingerprint(dir: string): string {
+export function fingerprint(dir: string): string {
   const h = createHash('sha256')
   for (const f of listSource(dir).files) {
     h.update(f).update('\0')

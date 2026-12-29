@@ -126,6 +126,11 @@ describe('waits Superagent can check', () => {
     expect(checkWait({ kind: 'release', product: 'ios', version: '241' }, facts())).toEqual({
       status: 'open'
     })
+    // A newer build without a known number may be that one: not "still open" for ever.
+    const later = facts({ testflightUnnumbered: true })
+    expect(checkWait({ kind: 'release', product: 'ios', version: '241' }, later)).toEqual({
+      status: 'unknown'
+    })
   })
 
   it('the installed version, a CI run, a time', () => {

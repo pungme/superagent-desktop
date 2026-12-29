@@ -28,8 +28,8 @@ export const PACE = {
   askAgainMs: 3000
 }
 
-/** One frame over this never fits the relay's allowance. */
-export const RELAY_MAX_FRAME = 2_000_000
+/** The most the relay takes in one message (its LIMITS.maxFrameBytes). Over it, it hangs up on us. */
+export const RELAY_MAX_FRAME = 1_048_576
 
 /** The relay's own ping, a message like any other. Its answer does not say which one it answers. */
 export const PLAIN_PING = '{"t":"ping"}'

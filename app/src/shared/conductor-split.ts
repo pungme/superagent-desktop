@@ -82,7 +82,11 @@ export function compactSlim(px: number): boolean {
 export const ROOM_SLACK = 24
 
 /** Width the Conductor's row needs: the full view (chat | agents), or a view beside the chat. */
-export function roomNeed(layout: 'full' | 'compact' | 'open', padding = 0, chrome = OPEN_CHROME): number {
+export function roomNeed(
+  layout: 'full' | 'compact' | 'open',
+  padding = 0,
+  chrome = OPEN_CHROME
+): number {
   if (layout === 'open') return CHAT_MIN + openPaneMin(chrome) + padding
   return layout === 'full'
     ? CHAT_MIN + AGENTS_FLOOR + padding
@@ -107,6 +111,8 @@ export type RoomFit = {
   collapseSidebar: boolean
   /** Even without the sidebar there is no room: the agents column steps aside, never the chat. */
   hideAgents: boolean
+  /** A tool is open and the row cannot hold it beside a readable chat: the tool goes above it. */
+  stackTool?: boolean
 }
 
 /**
@@ -122,13 +128,17 @@ export function roomFit(room: number, sidebar: number, need: number, folded: boo
   return { collapseSidebar, hideAgents }
 }
 
-/** A tool can narrow before compact agents step aside; the sidebar is the last resort. */
+/** The narrowest a tool goes beside the Conductor chat, and the bar between the two. */
 export const TOOL_MIN = 240
-export function toolRoomFit(room: number, sidebar: number, folded: boolean, extra = 0): RoomFit {
-  if (!(room > 0)) return { collapseSidebar: false, hideAgents: false }
-  const minimum = CHAT_MIN + TOOL_MIN + 6 + extra
-  const collapseSidebar = sidebar > 0 && room < minimum + (folded ? ROOM_SLACK : 0)
-  // Decide against the sidebar-open width, so hiding agents never invites an auto-fold cycle.
-  const hideAgents = room < minimum + COMPACT_FLOOR
-  return { collapseSidebar, hideAgents }
+const TOOL_DIVIDER = 6
+/**
+ * What a row `room` px wide does while a tool (Files, To-dos, Terminal, a page) is open: the tool
+ * narrows to TOOL_MIN, then the compact agents step aside, then the tool goes above the chat.
+ * Choosing a tool never folds the sidebar: that is the person's own choice (2026-12-29, "when
+ * select folder there why the left sidebar collapsed?").
+ */
+export function toolRoomFit(room: number): RoomFit {
+  if (!(room > 0)) return { collapseSidebar: false, hideAgents: false, stackTool: false }
+  const both = CHAT_MIN + TOOL_MIN + TOOL_DIVIDER
+  return { collapseSidebar: false, hideAgents: room < both + COMPACT_FLOOR, stackTool: room < both }
 }

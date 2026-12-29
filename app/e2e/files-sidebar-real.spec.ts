@@ -8,8 +8,25 @@ const source = process.env.COVE_PERF_DATA
 const shots = process.env.FILES_SIDEBAR_SHOTS
 const before = process.env.FILES_SIDEBAR_BEFORE === '1'
 test.skip(!source || !shots, 'requires copied real stores and screenshot folder')
-test('tool tabs keep the sidebar and composer at every requested width', async () => {
-  test.setTimeout(300_000)
+/**
+ * One app per case, so the cases can run side by side: `--fully-parallel --workers=2`.
+ * `tree` is the saved Files width; 532 is what cut the chat off in the review of 7901da53.
+ */
+const WIDTHS = [800, 900, 1100, 1280, 1440, 1800]
+type Case = { sidebar: number; tree: number; opened: boolean }
+const CASES: Case[] = [
+  { sidebar: 244, tree: 532, opened: false },
+  { sidebar: 300, tree: 532, opened: false },
+  { sidebar: 244, tree: 220, opened: true },
+  { sidebar: 300, tree: 220, opened: true }
+]
+for (const c of CASES)
+  test(`tools never fold the sidebar or cut the chat: sidebar ${c.sidebar}, tree ${c.tree}, agent ${c.opened ? 'opened' : 'closed'}`, () =>
+    sweep(c))
+
+async function sweep({ sidebar, tree, opened }: Case): Promise<void> {
+  const tag = `s${sidebar}-${opened ? 'opened' : 'list'}`
+  test.setTimeout(180_000)
   const data = mkdtempSync(join(tmpdir(), 'files-sidebar-data-'))
   const home = mkdtempSync(join(tmpdir(), 'files-sidebar-home-'))
   const fake = join(home, 'claude')
@@ -29,6 +46,7 @@ test('tool tabs keep the sidebar and composer at every requested width', async (
   sql("UPDATE chats SET provider='claude', model='opus'")
   sql(`UPDATE chats SET conductorClosedAt=NULL WHERE conductorParentId='${main}'`)
   const agent = sql(`SELECT id FROM chats WHERE conductorParentId='${main}' LIMIT 1`)
+  const wsId = sql(`SELECT id FROM workspaces WHERE conductorChatId='${main}'`)
   console.log('real agents:', sql(`SELECT count(*) FROM chats WHERE conductorParentId='${main}'`))
   mkdirSync(shots!, { recursive: true })
   const app = await electron.launch({
@@ -50,11 +68,16 @@ test('tool tabs keep the sidebar and composer at every requested width', async (
   try {
     const page = await app.firstWindow()
     await page.waitForLoadState('domcontentloaded')
-    await page.evaluate(() => {
-      localStorage.setItem('cove.onboarded', '1')
-      localStorage.setItem('cove.connectionsOffered', '1')
-      localStorage.removeItem('cove.sidebarCollapsed')
-    })
+    await page.evaluate(
+      ({ wsId, sidebar, tree }) => {
+        localStorage.setItem('cove.sidebarWidth', String(sidebar))
+        localStorage.setItem(`filesWidth:${wsId}`, String(tree))
+        localStorage.setItem('cove.onboarded', '1')
+        localStorage.setItem('cove.connectionsOffered', '1')
+        localStorage.removeItem('cove.sidebarCollapsed')
+      },
+      { wsId, sidebar, tree }
+    )
     await page.reload()
     await page.waitForSelector('.sidebar', { timeout: 60000 })
     await page.evaluate(async () => {
@@ -75,143 +98,182 @@ test('tool tabs keep the sidebar and composer at every requested width', async (
       .first()
       .locator('.sidebar-conductor-name')
       .click()
-    await page.waitForTimeout(1000)
-    const buttons = [
-      '.tile-files-btn',
-      '.tile-todo-btn',
-      '.tile-term-btn',
-      'button.toolbar-btn:has(.toolbar-label:text-is("Browser"))'
-    ]
-    const button = (i: number) => page.locator(`.workspace-toolbar:visible ${buttons[i]}`).first()
-    for (let i = 0; i < 4; i++)
-      if (/\bon\b/.test((await button(i).getAttribute('class')) ?? '')) await button(i).click()
-    await page.evaluate((id) => window.cove.conductorSend(id, 'layout verification'), agent)
-    for (const opened of [false, true]) {
-      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1800, 950))
-      if (opened) {
-        await page
-          .locator(`[data-testid=conductor-panel]:visible .cr[data-chat="${agent}"] .cr-open`)
-          .first()
-          .click()
-        await expect(page.getByTestId('conductor-inspector').filter({ visible: true })).toHaveCount(
-          1
-        )
-      }
-      for (const width of [900, 1100, 1280, 1440, 1800]) {
-        await app.evaluate(
-          ({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setSize(w, 950),
-          width
-        )
-        for (const theme of ['light', 'dark']) {
-          await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme)
-          if (opened) {
-            if (
-              !(await page.getByTestId('conductor-inspector').filter({ visible: true }).count())
-            ) {
-              await page
-                .locator(`[data-testid=conductor-panel]:visible .cr[data-chat="${agent}"] .cr-open`)
-                .first()
-                .click()
-            }
-            await expect(
-              page.getByTestId('conductor-inspector').filter({ visible: true })
-            ).toHaveCount(1)
-            await page.waitForTimeout(300)
-            const slot = page.locator('.oa-chat-slot:visible').first()
-            if (!before) expect((await slot.boundingBox())!.width).toBeGreaterThanOrEqual(439)
-            await page.screenshot({
-              path: join(shots!, `${before ? 'before' : 'after'}-inspector-${width}-${theme}.png`)
-            })
-          }
-          const widths: number[] = []
-          for (const [i, name] of ['files', 'todo', 'terminal', 'browser', 'none'].entries()) {
-            if (i < 4) await button(i).click()
-            else await button(3).click()
-            await page.waitForTimeout(300)
-            const r = await page.evaluate(() => {
-              const visible = (e: Element) =>
-                e.getBoundingClientRect().width > 0 &&
-                e.getBoundingClientRect().height > 0 &&
-                !!(e as HTMLElement).checkVisibility()
-              const el = (s: string) => [...document.querySelectorAll(s)].find(visible)
-              const chat = el('.split-side-chat')?.getBoundingClientRect()
-              const agents = el('.cd-compact-col')?.getBoundingClientRect()
-              const tool = el(
-                '.files-side, .split-main:not(.conductor) > .desk'
-              )?.getBoundingClientRect()
-              const controls = [...document.querySelectorAll('.easy-input-row button')]
-                .filter(visible)
-                .map((b) => {
-                  const r = b.getBoundingClientRect()
-                  const a = b.closest('.easy-input-row')!.getBoundingClientRect()
-                  return {
-                    title: b.getAttribute('aria-label'),
-                    left: r.left,
-                    right: r.right,
-                    within: r.left >= a.left - 1 && r.right <= a.right + 1
-                  }
-                })
-              return {
-                folded: document.querySelector('.app')!.classList.contains('sidebar-collapsed'),
-                chat: chat?.width,
-                tool: tool?.width,
-                controls,
-                overflow: chat
-                  ? chat.right > Math.min(innerWidth, agents?.left ?? innerWidth) + 1
-                  : false
-              }
-            })
-            results.push({ opened, width, theme, name, ...r })
-            if (i < 4) widths.push(r.tool ?? 0)
-            if (width === 1100 || width === 1440)
-              await page.screenshot({
-                path: join(
-                  shots!,
-                  `${before ? 'before' : 'after'}-${opened ? 'opened' : 'list'}-${width}-${theme}-${name}.png`
-                )
-              })
-            if (!before) {
-              if (width >= 1100 && i < 4)
-                expect.soft(r.folded, `${width} ${name} sidebar`).toBe(false)
-              expect.soft(r.overflow, `${width} ${name} chat overflow`).toBe(false)
-              if (r.chat) expect.soft(r.chat).toBeGreaterThanOrEqual(439)
-              expect.soft(r.controls.length, 'composer controls measured').toBeGreaterThanOrEqual(3)
-              for (const c of r.controls) {
-                expect.soft(c.right, c.title ?? 'control').toBeLessThanOrEqual(width)
-                expect.soft(c.within, c.title ?? 'control within composer').toBe(true)
-              }
-            }
-          }
-          if (!before)
-            expect
-              .soft(Math.max(...widths) - Math.min(...widths), 'tools share a width')
-              .toBeLessThan(3)
+    const strip = page.locator('.desk-tabs:visible')
+    await strip.waitFor()
+    const tab = (t: string) => strip.locator(`[data-tab="${t}"]`).first()
+    const isOn = async (t: string): Promise<boolean> =>
+      /\bon\b/.test((await tab(t).getAttribute('class')) ?? '')
+    const closeAll = async (): Promise<void> => {
+      for (const t of ['files', 'board', 'term', 'browser']) if (await isOn(t)) await tab(t).click()
+    }
+    const measure = () =>
+      page.evaluate(() => {
+        const vis = (e: Element) => {
+          const r = e.getBoundingClientRect()
+          return r.width > 0 && r.height > 0 && (e as HTMLElement).checkVisibility()
         }
+        const box = (s: string) => {
+          const e = [...document.querySelectorAll(s)].find(vis)
+          if (!e) return null
+          const r = e.getBoundingClientRect()
+          return {
+            left: Math.round(r.left),
+            right: Math.round(r.right),
+            top: Math.round(r.top),
+            bottom: Math.round(r.bottom),
+            w: Math.round(r.width),
+            h: Math.round(r.height)
+          }
+        }
+        const app = document.querySelector('.app')!
+        return {
+          win: { w: innerWidth, h: innerHeight },
+          folded: app.classList.contains('sidebar-collapsed'),
+          sidebar: box('.sidebar'),
+          chat: box('.split-side-chat'),
+          tool: box('.split-main:not(.conductor) > .desk'),
+          tree: box('.file-tree'),
+          file: box('.file-viewer'),
+          agents: box('.cd-compact-col'),
+          inspector: box('.oa-chat-slot'),
+          controls: [...document.querySelectorAll('.split-side-chat .easy-input-row button')]
+            .filter(vis)
+            .map((b) => {
+              const r = b.getBoundingClientRect()
+              const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+              return {
+                name: b.getAttribute('aria-label') ?? '',
+                left: Math.round(r.left),
+                right: Math.round(r.right),
+                bottom: Math.round(r.bottom),
+                reachable: !!at && (b.contains(at) || at.contains(b))
+              }
+            })
+        }
+      })
+    /** The layout once it has held still for four looks in a row. */
+    const settled = async (): Promise<Awaited<ReturnType<typeof measure>>> => {
+      let last = ''
+      let same = 0
+      for (let i = 0; i < 80; i++) {
+        const m = await measure()
+        const now = JSON.stringify(m)
+        same = now === last ? same + 1 : 0
+        if (same >= 3) return m
+        last = now
+        await page.waitForTimeout(50)
+      }
+      throw new Error(`layout never settled: ${last}`)
+    }
+    const resize = (w: number) =>
+      app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setSize(w, 950), w)
+    const openFile = async (): Promise<void> => {
+      const file = page.locator('.file-tree-file:visible').filter({ hasText: '.md' }).first()
+      await file.click()
+      await page.locator('.file-viewer:visible').first().waitFor()
+    }
+    const openAgent = async (): Promise<void> => {
+      if (await page.getByTestId('conductor-inspector').filter({ visible: true }).count()) return
+      await page
+        .locator(`[data-testid=conductor-panel]:visible .cr[data-chat="${agent}"] .cr-open`)
+        .first()
+        .click()
+      await page.getByTestId('conductor-inspector').filter({ visible: true }).first().waitFor()
+    }
+    await closeAll()
+    await page.evaluate((id) => window.cove.conductorSend(id, 'layout verification'), agent)
+    const steps = ['files', 'preview', 'hide-tree', 'show-tree', 'board', 'term', 'browser']
+    for (const width of WIDTHS) {
+      if (opened) {
+        await resize(1800)
+        await openAgent()
+      }
+      await resize(width)
+      for (const theme of ['light', 'dark']) {
+        await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme)
+        for (const step of steps) {
+          if (step === 'preview') await openFile()
+          else if (step === 'hide-tree' || step === 'show-tree') await tab('files').click()
+          else await tab(step).click()
+          const m = await settled()
+          results.push({ width, theme, step, ...m })
+          const at = `${tag} ${width} ${theme} ${step}`
+          if (width === 900 || width === 1100 || width === 1440)
+            await page.screenshot({
+              path: join(
+                shots!,
+                `${before ? 'before' : 'after2'}-${tag}-${width}-${theme}-${step}.png`
+              )
+            })
+          if (before) continue
+          expect.soft(m.folded, `${at}: sidebar folded`).toBe(false)
+          expect.soft(m.sidebar?.w, `${at}: sidebar width`).toBeGreaterThanOrEqual(sidebar - 2)
+          expect.soft(m.chat?.w, `${at}: chat width`).toBeGreaterThanOrEqual(439)
+          expect
+            .soft(m.chat?.right, `${at}: chat's right edge`)
+            .toBeLessThanOrEqual((m.agents?.left ?? m.win.w) + 1)
+          expect.soft(m.chat?.bottom, `${at}: chat's bottom`).toBeLessThanOrEqual(m.win.h + 1)
+          expect.soft(m.chat?.h, `${at}: chat height`).toBeGreaterThanOrEqual(259)
+          expect.soft(m.tool?.w, `${at}: tool width`).toBeGreaterThanOrEqual(239)
+          expect.soft(m.tool?.h, `${at}: tool height`).toBeGreaterThanOrEqual(159)
+          const wantTree = step === 'files' || step === 'preview' || step === 'show-tree'
+          const wantFile = step === 'preview' || step === 'hide-tree' || step === 'show-tree'
+          expect.soft(!!m.tree, `${at}: tree`).toBe(wantTree)
+          expect.soft(!!m.file, `${at}: file`).toBe(wantFile)
+          for (const [name, b] of [
+            ['tree', m.tree],
+            ['file', m.file]
+          ] as const) {
+            if (!b || !m.tool) continue
+            expect.soft(b.w, `${at}: ${name} width`).toBeGreaterThanOrEqual(158)
+            expect
+              .soft(b.right, `${at}: ${name} inside the tool`)
+              .toBeLessThanOrEqual(m.tool.right + 1)
+            expect
+              .soft(b.bottom, `${at}: ${name} inside the tool`)
+              .toBeLessThanOrEqual(m.tool.bottom + 1)
+          }
+          expect.soft(m.controls.length, `${at}: composer controls`).toBeGreaterThanOrEqual(3)
+          for (const k of m.controls) {
+            expect.soft(k.right, `${at}: ${k.name}`).toBeLessThanOrEqual(m.chat?.right ?? 0)
+            expect.soft(k.bottom, `${at}: ${k.name}`).toBeLessThanOrEqual(m.win.h)
+            expect.soft(k.reachable, `${at}: ${k.name} covered`).toBe(true)
+          }
+        }
+        // Same place and size for every tool, a file open or not.
+        const mine = results
+          .slice(-steps.length)
+          .map((r) => (r as { tool: { w: number } | null }).tool?.w ?? 0)
+        if (!before)
+          expect
+            .soft(
+              Math.max(...mine) - Math.min(...mine),
+              `${tag} ${width} ${theme}: tool widths ${mine}`
+            )
+            .toBeLessThan(3)
+        await closeAll()
       }
     }
     // The person's explicit sidebar choice survives every tool switch.
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 950))
-    for (const collapsed of [true, false]) {
-      await page.evaluate(() => window.dispatchEvent(new CustomEvent('cove:toggle-sidebar')))
-      for (let i = 0; i < 4; i++) {
-        await button(i).click()
-        await page.waitForTimeout(300)
-        if (!before) {
+    if (!before && !opened) {
+      await resize(1100)
+      for (const collapsed of [true, false]) {
+        await page.evaluate(() => window.dispatchEvent(new CustomEvent('cove:toggle-sidebar')))
+        for (const t of ['files', 'board', 'term', 'browser']) {
+          await tab(t).click()
+          expect((await settled()).folded, `sidebar ${collapsed}, ${t}`).toBe(collapsed)
           expect(await page.evaluate(() => localStorage.getItem('cove.sidebarCollapsed'))).toBe(
             collapsed ? '1' : '0'
           )
-          expect(
-            await page.locator('.app').evaluate((e) => e.classList.contains('sidebar-collapsed'))
-          ).toBe(collapsed)
         }
+        await closeAll()
       }
-      await button(3).click()
     }
   } finally {
     writeFileSync(
-      join(shots!, `${before ? 'before' : 'after'}-measurements.json`),
+      join(shots!, `${before ? 'before' : 'after2'}-${tag}-measurements.json`),
       JSON.stringify(results, null, 2)
     )
     await app.close()
   }
-})
+}
