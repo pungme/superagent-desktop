@@ -72,6 +72,7 @@ import { usePermissionKeys } from '../lib/use-permission-keys'
 import { SystemNoticeRow } from './SystemNotice'
 import { isSystemNotice } from '../../../shared/system-notice'
 import { applyQuiet, type QuietRow } from '../../../shared/quiet-turns'
+import { withMark, type ChatMark } from '../../../shared/chat-marks'
 import { alignBaseline, itemKeys, mergeTranscripts, storedFromTail, type Keyed } from '../../../shared/transcript-merge'
 import { TranscriptWriter } from '../../../shared/transcript-writer'
 import { lostSends, putBack, withEarly } from '../../../shared/lost-sends'
@@ -3716,6 +3717,7 @@ export const EasyChat = memo(function EasyChat({
   const hydratedRef = useRef(false)
   const transcriptWriter = useRef<TranscriptWriter<Item> | null>(null)
   const [persistenceError, setPersistenceError] = useState('')
+  const applyMarksRef = useRef<() => void>(() => undefined)
   // The keys of what this window last read or saved: what the Mac holds beyond them was added
   // by someone else (see mergeTranscripts).
   const baseKeysRef = useRef<Set<string>>(new Set())
@@ -3813,6 +3815,7 @@ export const EasyChat = memo(function EasyChat({
           ])
         }
         hydratedRef.current = true
+        applyMarksRef.current()
         setPersistenceError('')
         void restoreLost(saved)
       })
@@ -3904,6 +3907,33 @@ export const EasyChat = memo(function EasyChat({
       })
     })
   }, [chatId, adoptStored])
+
+  /**
+   * A phone pinned a message of this chat, or edited its last one (companion/history-rpc.ts): the same
+   * change here as Pin and Edit make. The Mac's copy has it already; without this the window would
+   * save its own over it. One that comes while the chat loads waits for it.
+   */
+  const marksRef = useRef<ChatMark[]>([])
+  const applyMarks = useCallback((): void => {
+    const marks = marksRef.current.splice(0)
+    if (!marks.length) return
+    const mark = (all: Item[]): Item[] =>
+      marks.reduce((list, m) => withMark(list as unknown as Keyed[], m), all as unknown as Keyed[]) as unknown as Item[]
+    // The next save reads this, and it may come before the change is drawn.
+    itemsRef.current = mark(itemsRef.current)
+    setItems(mark)
+  }, [])
+  useEffect(() => {
+    applyMarksRef.current = applyMarks
+  }, [applyMarks])
+  useEffect(() => {
+    marksRef.current = []
+    return window.cove.onChatMarked?.(({ chatId: id, ...mark }) => {
+      if (id !== chatId) return
+      marksRef.current.push(mark)
+      if (hydratedRef.current) applyMarks()
+    })
+  }, [chatId, applyMarks])
 
   useEffect(() => {
     // Idle edits (sending, editing, clearing) settle quickly.
@@ -7310,6 +7340,13 @@ export const EasyChat = memo(function EasyChat({
           : it
       )
     )
+    // Once it is drawn and saved: a phone with this chat open asks for the pins again.
+    setTimeout(() => {
+      void saveNow().then(
+        () => window.cove.chatPinsChanged?.(chatId),
+        () => undefined
+      )
+    }, 60)
   }
   const rowFnsRef = useRef({ onMsgWheel, beginReply, editMessage, submit, setLightbox, togglePin })
   useEffect(() => {

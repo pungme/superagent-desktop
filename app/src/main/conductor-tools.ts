@@ -1,4 +1,5 @@
 import { workMark } from './work-mark'
+import { chatHistoryBus } from './chat-history-bus'
 import { pendingFromEvents } from './pending-person-messages'
 import { apiReachable } from './net-probe'
 import { defaultBranch, failedLog, forgetPr, ghReady, prFacts, registerFixerFromBrief } from './pr-autofix'
@@ -3285,6 +3286,7 @@ function untilDoneChanged(chatId: string): void {
   const info = conductorOfWorker(db, chatId)
   if (info) broadcastToWindows('conductor:changed', { workspaceId: info.workspaceId })
   broadcastToWindows('until-done:changed', { chatId, state: untilDoneOf(chatId) })
+  chatHistoryBus.emit('changed', chatId)
 }
 
 export function untilDoneOf(chatId: string): UntilDoneState {

@@ -2099,7 +2099,7 @@ function noteSent(chatId: string, localId: string): void {
 }
 
 /** A message on its way in goes before what waits: it may stop the running agent and start another. */
-async function sendToChat(p: Parameters<typeof sendToChatNow>[0]): Promise<Awaited<RpcResult>> {
+export async function sendToChat(p: Parameters<typeof sendToChatNow>[0]): Promise<Awaited<RpcResult>> {
   const release = phoneQueue.hold(p.chatId)
   try {
     return await sendToChatNow(p)

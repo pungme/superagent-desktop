@@ -69,6 +69,10 @@ export type WireEventData =
       via?: 'conductor' | 'agent'
     }
   | { kind: 'assistant'; id: string; text: string }
+  /** "Edit & resend": the events from number `from` up to, not including, `to` are gone from the chat. What
+   *  came after those, before this event, stays. A phone from before does not know the kind and keeps
+   *  showing them, as it does after an Edit in the window. */
+  | { kind: 'cut'; from: number; to: number }
   | { kind: 'thinking'; id: string; text: string }
   | {
       kind: 'tool'
@@ -667,6 +671,8 @@ export type ServerFrame =
   | { t: 'battery'; battery: WireBattery | null }
   /** Save for later: a chat's prompts set aside, whenever they change (on the Mac or a phone). */
   | { t: 'saved'; chatId: string; prompts: WireSavedPrompt[] }
+  /** A chat's pins or its "Until done" changed on the Mac or another phone: ask again if it is on screen. */
+  | { t: 'history'; chatId: string }
   /** The prompt library changed; only to a phone whose hello caps include 'prompts'. */
   | { t: 'prompts'; rev: string }
   /** Remote control: a piece of the Mac's screen, while a session is running. */
@@ -790,7 +796,36 @@ export interface WireAccountMove {
 
 /** B. Chat: nothing in a chat needs the Mac (rows 2, 7, 10, 25). Answered by main/companion/history-rpc.ts; a name not answered yet is refused as unknown. */
 export type HistoryMethod =
-  'history.before' | 'history.untilDone' | 'history.pins' | 'history.pin' | 'history.editResend'
+  | 'history.before'
+  | 'history.untilDone'
+  | 'history.pins'
+  | 'history.pin'
+  | 'history.editResend'
+  | 'history.files'
+
+/** `history.before`: events older than the ones asked with, oldest first. `atStart`: there are none before them. */
+export interface WireHistoryPage {
+  events: WireEvent[]
+  atStart: boolean
+}
+
+/** `history.untilDone`. `hint`: what it does, in the Mac's words. `max`: the most times it is sent on in one run. */
+export interface WireUntilDone {
+  on: boolean
+  count: number
+  max: number
+  note: string
+  hint: string
+}
+
+/** `history.pins`, in the order of the conversation. No `seq`: the phone's log does not have it. */
+export interface WirePin {
+  id: string
+  role: 'user' | 'assistant'
+  text: string
+  at?: number
+  seq?: number
+}
 
 /** `lists.archived`. */
 export interface WireArchive {

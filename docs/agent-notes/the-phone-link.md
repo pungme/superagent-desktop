@@ -210,3 +210,31 @@ its refusal in words from `pullProblem`; never over a file git ignores, and not 
 auto-allow-and-the-injection-check.md). Filters and the Queued section are worked out on the phone from `conductor.get`.
 Sizes on real data: `e2e/phone-frame-sizes-real.spec.ts` (`AGENTS_DUMP` keeps what the phone got). Run it inside a
 `sandbox-exec` profile that denies writes outside the clone, with `SIZES_GUARDED=1`: the copy's agents point at real folders.
+
+## A chat on the phone, all of it (2026-12-28, `packages.history` 1, `companion/history-rpc.ts`)
+
+- **Older messages**: `history.before {chatId, before}` hands out the log backwards, at most 400 events and 330 KB
+  sealed a page (1,301 pages of a real store: the largest 323 KB; a chat of 50,110 events read to its first). Each page is
+  seen through the same `PhoneQuiet` as live events, opened with the message its first events belong to, so hidden
+  wake-ups stay hidden across a page's edge.
+- **Pins and Edit live in the saved conversation** (`transcripts.sqlite`, `transcript-marks.ts` in the persistence
+  worker), not in the event log. The two have different ids for the same message: matched by id, else by its words and
+  which one of those it is counted from the end. Each change bumps the revision; `chat:marked` tells an open window,
+  which applies it to its own items (`applyMarks`), or its next save would write the old ones back.
+- **Edit & resend** (`history.editResend`): refuses while a turn runs, when the message is not the person's last, or
+  when the saved copy has moved on. It cuts once per `localId` (kv `chatCuts:<chatId>`), logs a `cut {from, to}` event
+  and sends through `sendToChat`. The Mac can send in the chat while the worker cuts, so **the cut has an end**: `to` is
+  the log's end at the check. A message logged by the time the worker writes makes it refuse; a later one stays in the
+  log, on the phone (`Transcript.cut`) and in the window (`shared/chat-marks.ts` ends at the next message written). The log is never renumbered: a phone hides what the cut covers, older pages come with it
+  hidden, and `sentLog` leaves it out, or the removed message was "put back" as a lost one. The agent's own memory is not
+  rewound, the same as Edit in the window. An Edit made in the WINDOW still logs no cut: phones keep showing the old
+  messages.
+- **Only the app itself may ask**: `history.*` is refused in session.ts (`isHistoryMethod`, `fullPhone`) on the share
+  sheet's `send-only` link and before the hello.
+- **`{t:'history', chatId}`** goes to every phone when a chat's pins or its Until done change (`chat-history-bus.ts`; the
+  window says so after it saved a pin): a chat on screen asks for both again.
+- iOS: `ReadBack.swift`, `TurnWindow.between`. The list only grows at its top, a turn keeps its name as its beginning
+  arrives, and at most 40,000 characters' worth of rows is laid out: reading up, the NEWEST rows go.
+- Tests: `history-rpc.test.ts`, `history-gate.test.ts`, `transcript-marks.test.ts`, `chat-marks.test.ts`;
+  `e2e/phone-history-window.spec.ts` (an open window, both sides sending at once; `HISTORY_ROUNDS`), `e2e/phone-frame-sizes-real.spec.ts` with
+  `SIZES_ONLY=history`; iOS `HistoryPackageTests`, `HistoryUITests`, `GlideUITests`.
