@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { readdirSync, readFileSync, statSync } from 'fs'
 import { join } from 'path'
-import { bottomFade, watchBottomFade, wireOpacity, FADE, LEAD } from './list-fade'
+import { bottomFade, topFade, watchBottomFade, wireOpacity, FADE, LEAD } from './list-fade'
 
 describe('bottomFade', () => {
   it('is the whole fade while more than its height is below', () => {
@@ -19,6 +19,20 @@ describe('bottomFade', () => {
   it('is none on a list that does not scroll', () => {
     expect(bottomFade(600, 600, 0)).toBe(0)
     expect(bottomFade(600.5, 600, 0)).toBe(0)
+  })
+})
+
+describe('topFade', () => {
+  it('is none at the start, grows over the first 28px of scroll, then stays whole', () => {
+    expect(topFade(2000, 600, 0)).toBe(0)
+    // Rubber-banding above the start.
+    expect(topFade(2000, 600, -12)).toBe(0)
+    expect(topFade(2000, 600, 10)).toBe(10)
+    expect(topFade(2000, 600, 28)).toBe(FADE)
+    expect(topFade(2000, 600, 1400)).toBe(FADE)
+  })
+  it('is none on a list that does not scroll', () => {
+    expect(topFade(600, 600, 0)).toBe(0)
   })
 })
 
@@ -40,7 +54,7 @@ describe('wireOpacity', () => {
 })
 
 describe('watchBottomFade', () => {
-  it('sets --fade-b at once and on every scroll, only when it changes, and lets go', () => {
+  it('sets the fades at once and on every scroll, only when it changes, and lets go', () => {
     const sets: string[] = []
     let onScroll: (() => void) | null = null
     const el = {
@@ -61,12 +75,15 @@ describe('watchBottomFade', () => {
     expect(sets).toEqual(['--fade-b=28px'])
     el.scrollTop = 100
     onScroll!()
-    expect(sets).toHaveLength(1)
+    expect(sets).toEqual(['--fade-b=28px', '--fade-t=28px'])
     el.scrollTop = 1390
     onScroll!()
     el.scrollTop = 1400
     onScroll!()
-    expect(sets).toEqual(['--fade-b=28px', '--fade-b=10px', '--fade-b=0px'])
+    expect(sets.slice(2)).toEqual(['--fade-b=10px', '--fade-b=0px'])
+    el.scrollTop = 0
+    onScroll!()
+    expect(sets.slice(4)).toEqual(['--fade-b=28px', '--fade-t=0px'])
     stop()
     expect(onScroll).toBeNull()
   })
