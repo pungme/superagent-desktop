@@ -1,4 +1,5 @@
 import './assets/motion.css'
+import { readStripApps, STRIP_APPS_KEY } from '../../shared/strip-apps'
 import './assets/main.css'
 import './assets/polish.css'
 import './assets/settings-agents.css'
@@ -27,6 +28,7 @@ if (import.meta.env.DEV) watchIntervals()
  * 2. Mirror every write/remove through to SQLite from then on.
  */
 async function hydrateStorage(): Promise<void> {
+  let existingInstall = localStorage.getItem('cove.onboarded') === '1'
   try {
     // Copies of main's own settings left here by an older build are dropped:
     // written back by the seeding below, they overrode what main had saved.
@@ -35,6 +37,7 @@ async function hydrateStorage(): Promise<void> {
       if (k && isMainOwnedKey(k)) localStorage.removeItem(k)
     }
     const durable = await window.cove.kvAll()
+    existingInstall ||= durable['cove.onboarded'] === '1'
     for (const [k, v] of Object.entries(durable)) {
       const mine = localStorage.getItem(k)
       if (mine === null || (isSharedKey(k) && mine !== v)) {
@@ -51,6 +54,13 @@ async function hydrateStorage(): Promise<void> {
   } catch {
     // No mirror (e.g. tests, stale main) — plain localStorage still works.
   }
+  const membership = readStripApps(
+    localStorage.getItem(STRIP_APPS_KEY),
+    existingInstall,
+    localStorage.getItem('apps.buildsHidden') === '1'
+  )
+  localStorage.setItem(STRIP_APPS_KEY, JSON.stringify(membership))
+  window.cove.kvSet?.(STRIP_APPS_KEY, JSON.stringify(membership))
   const origSet = Storage.prototype.setItem
   const origRemove = Storage.prototype.removeItem
   Storage.prototype.setItem = function (k: string, v: string) {
