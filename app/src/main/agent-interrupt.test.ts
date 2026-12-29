@@ -1156,7 +1156,7 @@ describe('a quick reply beside a Conductor’s turn', () => {
         ['a network error', { type: 'result', subtype: 'success', is_error: true, result: 'API Error: Connection error.' }]
       ]
       it.each(FAILS)('one that makes no room is not started again and again: %s', async (_n, res) => {
-        await long(300_000)
+        await long(170_000)
         const at: number[] = []
         const fails = async (): Promise<void> => {
           at.push(Date.now())
@@ -1174,12 +1174,12 @@ describe('a quick reply beside a Conductor’s turn', () => {
         expect(sent.some(([, e]) => (e as { subtype?: string })?.subtype === 'model_recovery')).toBe(false)
         // A turn has ended since: one more.
         sendToAgent(state.procs.length ? findSessionByChat('c1')!.id : '', 'hi')
-        answerWith(300_000)
+        answerWith(170_000)
         await pass(30 * 60_000, fails)
         expect(all()).toBe(4)
         // It works again: the count starts over.
         sendToAgent(findSessionByChat('c1')!.id, 'hi')
-        answerWith(300_000)
+        answerWith(170_000)
         await pass(40 * 60_000, async () => {
           host().event({ type: 'system', subtype: 'compact_boundary', compact_metadata: { post_tokens: 30_000 } })
           host().event({ type: 'result', subtype: 'success', result: '' })
@@ -1188,16 +1188,16 @@ describe('a quick reply beside a Conductor’s turn', () => {
         expect(state.details.filter((d) => d.startsWith('tidy-over')).at(-1)).toContain('made room')
       })
       it('one that ends with a boundary and no room made counts as failed', async () => {
-        await long(300_000)
+        await long(170_000)
         await vi.advanceTimersByTimeAsync(200_000)
         await pass(2 * 3_600_000, async () => {
-          host().event({ type: 'system', subtype: 'compact_boundary', compact_metadata: { post_tokens: 295_000 } })
+          host().event({ type: 'system', subtype: 'compact_boundary', compact_metadata: { post_tokens: 180_000 } })
           host().event({ type: 'result', subtype: 'success', result: '' })
         })
         expect(all()).toBe(3)
       })
       it('its process dies: the compaction is not sent again, and what was sent behind it is, once', async () => {
-        const id = await long(345_000)
+        const id = await long(215_000)
         await vi.advanceTimersByTimeAsync(200_000)
         tidyPass()
         compacting()
@@ -1208,7 +1208,7 @@ describe('a quick reply beside a Conductor’s turn', () => {
         expect([all(), state.procs.length, count('cloudflare?')]).toEqual([1, 2, 1])
       })
       it('its process dies after it was asked to end: the message goes on once, and its turn is its own', async () => {
-        const id = await long(290_000)
+        const id = await long(160_000)
         await vi.advanceTimersByTimeAsync(200_000)
         tidyPass()
         compacting()
@@ -1222,7 +1222,7 @@ describe('a quick reply beside a Conductor’s turn', () => {
         expect(state.limits).toHaveLength(1)
       })
       it('Stop during it: not again for five minutes', async () => {
-        const id = await long(300_000)
+        const id = await long(170_000)
         await vi.advanceTimersByTimeAsync(200_000)
         tidyPass()
         compacting()
@@ -1234,10 +1234,10 @@ describe('a quick reply beside a Conductor’s turn', () => {
       it('a limit in it: noted, and nothing is ever sent again', async () => {
         const resent: string[] = []
         setResendWithoutWindow(async (_c, text) => (resent.push(text), true))
-        const id = await long(100_000)
+        const id = await long(125_000)
         sendToAgent(id, 'first')
         sendToAgent(id, 'RELEASE THE BETA')
-        answerWith(300_000)
+        answerWith(170_000)
         await vi.advanceTimersByTimeAsync(200_000)
         tidyPass()
         compacting()
@@ -1252,7 +1252,7 @@ describe('a quick reply beside a Conductor’s turn', () => {
         ['the interrupt gets lost', false],
         ['the CLI ends it after all', true]
       ])('a message just before it reports itself: %s', async (_n, ends) => {
-        const id = await long(290_000)
+        const id = await long(160_000)
         await vi.advanceTimersByTimeAsync(200_000)
         tidyPass()
         state.leanSays = 'ANSWER\nNo.'
@@ -1265,7 +1265,7 @@ describe('a quick reply beside a Conductor’s turn', () => {
         expect(state.procs[0].got.filter((t) => t.includes('cloudflare?')).length - state.took.length).toBe(1)
       })
       it('ended for a message, and the turn after it makes room by itself: that is answered on the side too', async () => {
-        const id = await long(290_000)
+        const id = await long(160_000)
         await vi.advanceTimersByTimeAsync(200_000)
         tidyPass()
         compacting()
@@ -1279,7 +1279,7 @@ describe('a quick reply beside a Conductor’s turn', () => {
         expect(quick()).toEqual(['No.'])
       })
       it('a picture during one the CLI does not end: the chat says that it waits', async () => {
-        const id = await long(290_000)
+        const id = await long(160_000)
         await vi.advanceTimersByTimeAsync(200_000)
         tidyPass()
         compacting()
@@ -1299,8 +1299,8 @@ describe('a quick reply beside a Conductor’s turn', () => {
         expect(said).toEqual([])
       })
       it.each([
-        [291_000, 0],
-        [345_000, 1]
+        [160_000, 0],
+        [215_000, 1]
       ])('while agents report it waits a minute, unless it is nearly full: %i tokens', async (tokens, soon) => {
         const id = await long(tokens)
         await vi.advanceTimersByTimeAsync(200_000)
@@ -1316,13 +1316,13 @@ describe('a quick reply beside a Conductor’s turn', () => {
     })
 
     it('done by itself between two turns once the person is quiet, bare, and only when it got long', async () => {
-      await long(200_000)
+      await long(125_000)
       await vi.advanceTimersByTimeAsync(600_000)
       tidyPass()
       expect(compacts()).toBe(0)
       killAllAgents()
       state.procs.length = 0
-      await long(290_000)
+      await long(160_000)
       await vi.advanceTimersByTimeAsync(170_000)
       tidyPass()
       expect(compacts()).toBe(0)
@@ -1332,7 +1332,7 @@ describe('a quick reply beside a Conductor’s turn', () => {
       expect(compacts()).toBe(1)
       // The room it made is known: not again.
       compacting()
-      state.procs[0].host.event({ type: 'system', subtype: 'compact_boundary', compact_metadata: { pre_tokens: 290_000, post_tokens: 30_000 } })
+      state.procs[0].host.event({ type: 'system', subtype: 'compact_boundary', compact_metadata: { pre_tokens: 160_000, post_tokens: 30_000 } })
       state.procs[0].host.event({ type: 'result', subtype: 'success', result: '' })
       await vi.advanceTimersByTimeAsync(600_000)
       tidyPass()
@@ -1341,12 +1341,12 @@ describe('a quick reply beside a Conductor’s turn', () => {
     })
 
     it('never in a turn, never in a chat that is no Conductor', async () => {
-      const id = await long(300_000)
+      const id = await long(170_000)
       sendToAgent(id, '[Superagent] news', [], { from: 'desktop', source: 'superagent', standalone: true })
       await vi.advanceTimersByTimeAsync(600_000)
       tidyPass()
       expect(compacts()).toBe(0)
-      answerWith(300_000)
+      answerWith(170_000)
       state.main = false
       await vi.advanceTimersByTimeAsync(600_000)
       tidyPass()
@@ -1354,7 +1354,7 @@ describe('a quick reply beside a Conductor’s turn', () => {
     })
 
     it('gives way to the person: ended at once, their messages read in order, once each, nothing on the side', async () => {
-      const id = await long(290_000)
+      const id = await long(160_000)
       await vi.advanceTimersByTimeAsync(200_000)
       tidyPass()
       compacting()
@@ -1373,14 +1373,14 @@ describe('a quick reply beside a Conductor’s turn', () => {
       expect(state.procs[0].got.join('\n').match(/ALPHA|BRAVO|CHARLIE/g)).toEqual(['ALPHA', 'BRAVO', 'CHARLIE'])
       expect([state.lean, quick(), said]).toEqual([[], [], []])
       // Not again in the same breath.
-      answerWith(295_000)
+      answerWith(180_000)
       await vi.advanceTimersByTimeAsync(200_000)
       tidyPass()
       expect(compacts()).toBe(1)
     })
 
     it('the CLI does not end it: the quick reply answers within seconds after all', async () => {
-      const id = await long(290_000)
+      const id = await long(160_000)
       await vi.advanceTimersByTimeAsync(200_000)
       tidyPass()
       compacting()
@@ -1391,7 +1391,7 @@ describe('a quick reply beside a Conductor’s turn', () => {
     })
 
     it('one that cannot wait goes on, and the chat says so once, with the time', async () => {
-      const id = await long(350_000)
+      const id = await long(215_000)
       await vi.advanceTimersByTimeAsync(50_000)
       tidyPass()
       expect(compacts()).toBe(1)

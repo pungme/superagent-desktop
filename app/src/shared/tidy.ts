@@ -5,12 +5,18 @@
  * they write meanwhile ends it: there is room left, so it can be done later.
  */
 
-/** The CLI makes room on its own shortly before this (measured: 362k to 376k). */
-export const ROOM_MAX = 400_000
+/**
+ * The most a Conductor carries (2026-12-29, "i cant use the app anymore"). It needs what is going on now, not
+ * the whole history: the board, the agents and its notes reach it anyway. A request that sent 240k to 370k
+ * tokens anew took one to twenty-six minutes to begin, or never did; one of 110k began in six seconds. Its
+ * compactions at 370k took five to seventeen minutes each. Not lower: right after one it carries about 90k.
+ * The CLI is told this window (CLAUDE_CODE_AUTO_COMPACT_WINDOW) and compacts on its own shortly before it.
+ */
+export const ROOM_MAX = 250_000
 /** From here a quiet moment is used. */
-export const TIDY_FROM = 0.7
+export const TIDY_FROM = 0.6
 /** From here the next one is on its way anyway: a shorter quiet is enough, and it is not ended for a message. */
-export const TIDY_SOON = 0.85
+export const TIDY_SOON = 0.8
 export const QUIET_MS = 3 * 60_000
 export const QUIET_SOON_MS = 45_000
 /** Between two turns, not in the breath between a turn and its next message. */

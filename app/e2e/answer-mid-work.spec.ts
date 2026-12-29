@@ -82,7 +82,7 @@ const longStep = async () => { unread = []; status('requesting'); await step('sw
 // In one breath, as 2.1.358 says it.
 const full = async () => { unread = []; status('requesting'); status('compacting'); await wait(12000); status(null); out({ type: 'system', subtype: 'compact_boundary', compact_metadata: { trigger: 'auto', pre_tokens: 401000, post_tokens: 71000 } }); status('requesting'); const u = unread; unread = null; take(u.map((m) => m.text)); out({ type: 'result', subtype: 'success', is_error: false, result: 'ok', duration_api_ms: 991 }) }
 let room = null
-const reply = (t, tokens = 290000) => { out({ type: 'assistant', message: { id: 'say' + n++, role: 'assistant', model: 'claude-opus-5-6', usage: { input_tokens: 5, cache_read_input_tokens: tokens }, content: [{ type: 'text', text: 'Reply to ' + t.split(' ').at(-1) }] } }); out({ type: 'result', subtype: 'success', is_error: false, result: 'ok', duration_api_ms: 992 }) }
+const reply = (t, tokens = 180000) => { out({ type: 'assistant', message: { id: 'say' + n++, role: 'assistant', model: 'claude-opus-5-6', usage: { input_tokens: 5, cache_read_input_tokens: tokens }, content: [{ type: 'text', text: 'Reply to ' + t.split(' ').at(-1) }] } }); out({ type: 'result', subtype: 'success', is_error: false, result: 'ok', duration_api_ms: 992 }) }
 // What an own /compact can do instead: fail in its two ways, or begin a moment after it was sent.
 const compact = () => {
   const how = process.env.FAKE_TIDY
@@ -91,7 +91,7 @@ const compact = () => {
   status('compacting')
   setTimeout(() => { status(null); out(how === 'text' ? { type: 'result', subtype: 'success', is_error: false, result: 'Not compacted', duration_api_ms: 1 } : { type: 'result', subtype: 'error_during_execution', is_error: true, result: 'Failed to generate conversation summary. Your conversation is unchanged.', duration_api_ms: 1 }) }, 1000)
 }
-const compactNow = () => { status('compacting'); room = setTimeout(() => { room = null; status(null); out({ type: 'system', subtype: 'compact_boundary', compact_metadata: { trigger: 'manual', pre_tokens: 290000, post_tokens: 30000 } }); out({ type: 'result', subtype: 'success', is_error: false, result: '', duration_api_ms: 993 }); const u = unread; unread = null; for (const m of u) reply(m.text, 30000) }, 60000) }
+const compactNow = () => { status('compacting'); room = setTimeout(() => { room = null; status(null); out({ type: 'system', subtype: 'compact_boundary', compact_metadata: { trigger: 'manual', pre_tokens: 180000, post_tokens: 30000 } }); out({ type: 'result', subtype: 'success', is_error: false, result: '', duration_api_ms: 993 }); const u = unread; unread = null; for (const m of u) reply(m.text, 30000) }, 60000) }
 let buf = ''
 process.stdin.on('data', (c) => {
   buf += c

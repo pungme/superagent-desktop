@@ -56,7 +56,7 @@ export function readQuick(raw: string | null | undefined): Quick | typeof NOTHIN
 export const ORDER_LINE = 'Got it. I take this up next.'
 export const ORDER_READ_LINE = 'Got it.'
 export const ORDER_STEP_LINE = 'Got it. I take this up as soon as the running step lets me.'
-export const ORDER_ROOM_LINE = 'Got it. I take this up as soon as I have made room in this conversation.'
+export const ORDER_ROOM_LINE = 'Got it. I take this up in a few minutes.'
 export const UNSURE_LINE = "I can't tell from what I have here. I look it up and answer you next."
 
 export function shownText(q: Quick, now: { compacting: boolean; step: boolean }): string {

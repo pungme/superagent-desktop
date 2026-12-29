@@ -1,4 +1,3 @@
-import { claudeRetryEnv } from './retry-policy'
 import { browserFor, browserScope, browserName } from '../external-browser'
 import { DATA_COPY_HINT } from '../../shared/live-data-guard'
 import { carryTranscript } from '../transcript-carry'
@@ -367,8 +366,8 @@ export function startClaudeSession(
         ...accountEnv,
         // The one-hour prompt cache, also on an API key, usage credits and for sub-agents (shared/cache-ttl.ts).
         ...cacheTtlEnv(accountEnv),
-        // Bound silence in the provider itself; its tools and permission waits are unaffected.
-        ...claudeRetryEnv(accountEnv),
+        // A Conductor compacts itself long before the model's window is full (shared/tidy.ts).
+        ...(opts.compactWindow ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(opts.compactWindow) } : {}),
         COVE_HOOK_URL: getHookUrl(),
         COVE_MCP_URL: getMcpUrl(),
         // How to get real data without opening the live stores (shared/live-data-guard.ts).

@@ -23,6 +23,8 @@ export interface AgentImage {
 }
 
 export interface AgentStartOptions {
+  /** Claude: compact on its own near this many tokens (a Conductor; shared/tidy.ts). */
+  compactWindow?: number
   /**
    * Which agent CLI runs this chat. Absent means Claude — which is what every
    * chat written before there was a second backend was.

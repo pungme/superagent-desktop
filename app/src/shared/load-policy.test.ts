@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   memoryTight,
-  AGENT_LIMITS,
   LOAD_POLICY,
   agentRoom,
   parseCeiling,
@@ -96,12 +95,8 @@ describe('agent room: the gate that replaced the cap of 4', () => {
     expect(agentRoom({ ...base, active: 11 })).toEqual({ ok: true })
   })
 
-  it('a busy Mac holds them, and says so with the numbers', () => {
-    const r = agentRoom({ ...base, sample: { load1: 23, cores: 18, busy: true } })
-    expect(r).toMatchObject({ ok: false, kind: 'busy', why: 'Mac busy: load 23 on 18 cores', short: 'Mac busy' })
-    // not busy until the latch says so, even at a high-ish load
-    expect(agentRoom({ ...base, sample: { load1: 30, cores: 18, busy: false } }).ok).toBe(true)
-    expect(busy.busy).toBe(true)
+  it('a high load holds nobody: only critical memory pressure does (2026-12-29, "way too conservative")', () => {
+    expect(agentRoom({ ...base, sample: { load1: 60, cores: 18, busy: true } })).toEqual({ ok: true })
   })
 
   it('hold-back off: the load and memory never hold an agent, the ceiling still does', () => {
@@ -119,20 +114,16 @@ describe('agent room: the gate that replaced the cap of 4', () => {
     expect(agentRoom({ ...base, ceiling: null, active: 99 }).ok).toBe(true)
   })
 
-  it('little AVAILABLE memory holds one more agent (≈250 MB each, 1 GB kept)', () => {
-    const need = AGENT_LIMITS.agentRamMb + AGENT_LIMITS.ramHeadroomMb
-    expect(agentRoom({ ...base, memory: { availableMb: need } }).ok).toBe(true)
-    const r = agentRoom({ ...base, memory: { availableMb: need - 1, pressure: 'normal' } })
-    expect(r).toMatchObject({ ok: false, kind: 'memory', short: 'low memory' })
-    expect(!r.ok && r.why).toBe('Mac low on memory: 1.2 GB available, an agent needs about 250 MB')
-    expect(agentRoom({ ...base, memory: null }).ok).toBe(true) // unknown: no memory gate
+  it('little available memory holds nobody while macOS does not say critical', () => {
+    expect(agentRoom({ ...base, memory: { availableMb: 100, pressure: 'normal' } })).toEqual({ ok: true })
+    expect(agentRoom({ ...base, memory: null }).ok).toBe(true)
   })
 
-  it('the kernel saying warn or critical holds, whatever is available', () => {
-    const warn = agentRoom({ ...base, memory: { availableMb: 9000, pressure: 'warn' } })
-    expect(warn).toMatchObject({ ok: false, kind: 'memory', short: 'memory pressure' })
-    expect(!warn.ok && warn.why).toBe('Mac under memory pressure (warn): 8.8 GB available')
-    expect(agentRoom({ ...base, memory: { availableMb: 9000, pressure: 'critical' } }).ok).toBe(false)
+  it('only the kernel saying critical holds, not warn', () => {
+    expect(agentRoom({ ...base, memory: { availableMb: 9000, pressure: 'warn' } })).toEqual({ ok: true })
+    const r = agentRoom({ ...base, memory: { availableMb: 9000, pressure: 'critical' } })
+    expect(r).toMatchObject({ ok: false, kind: 'memory', short: 'memory pressure' })
+    expect(!r.ok && r.why).toBe('Mac under memory pressure (critical): 8.8 GB available')
   })
 
   it('"start it anyway" skips every check', () => {

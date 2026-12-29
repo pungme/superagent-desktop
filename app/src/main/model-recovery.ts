@@ -62,6 +62,9 @@ export type SessionStarter = (
   host: SessionHost
 ) => void
 
+/** Per chat: the process being ended, until it is confirmed gone. */
+const ending = new Map<string, Promise<boolean>>()
+
 /** One retry boundary for every CLI: only real limits finish a failed turn. */
 export function startWithModelRecovery(
   start: SessionStarter,
@@ -212,7 +215,7 @@ export function startWithModelRecovery(
       cutting = true
       cutSaid = false
       endTurn()
-      const ended = backend ? await backend.hardInterrupt() : retiring ? await retiring : true
+      const ended = terminationBlocked ? false : backend ? await backend.hardInterrupt() : retiring ? await retiring : true
       // The conversation goes on in a new session: this one must never start a process again.
       if (ended) stopped = true
       cutting = false
@@ -266,6 +269,14 @@ export function startWithModelRecovery(
       old.kill()
       return Promise.resolve(old.pid == null)
     })()
+    const chat = opts.chatId
+    const gone = retiring
+    if (!chat) return
+    ending.set(chat, gone)
+    void gone.then((ok) => {
+      // One that could not be ended stays: nothing may start beside it.
+      if (ok && ending.get(chat) === gone) ending.delete(chat)
+    })
   }
   const relaunch = (): void => {
     const gen = generation
@@ -561,7 +572,12 @@ export function startWithModelRecovery(
     }
   }
   host.ready(proxy)
-  launch(opts)
+  // An account switch can start this chat again while its last process is not yet confirmed gone.
+  const prior = opts.chatId ? ending.get(opts.chatId) : undefined
+  if (prior) {
+    retiring = prior
+    relaunch()
+  } else launch(opts)
 }
 
 /** Provider-structured limit callbacks take precedence; text covers a failed compact's context limit. */

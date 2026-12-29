@@ -80,7 +80,7 @@ import {
 } from './accounts'
 import { forgetKeyProcess, recordKeyTurn } from './key-spend'
 import { isBareCompact } from '../shared/conductor-slash'
-import { givesWay, madeRoom, tidyDue, tidyingLine } from '../shared/tidy'
+import { givesWay, madeRoom, ROOM_MAX, tidyDue, tidyingLine } from '../shared/tidy'
 import { accountWho, authRefreshedNote, authSwitchNote, signInExpiredText } from '../shared/auth-expired'
 import {
   authWaitBus,
@@ -1111,7 +1111,8 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
       claude: startClaudeSession, codex: startCodexSession, antigravity: startAntigravitySession
     }
     localClaude = provider === 'claude'
-    startWithModelRecovery(starters[provider], provider === 'claude' ? runOpts : opts, ctx, host)
+    const claudeOpts = isMainChat(opts.chatId) ? { ...runOpts, compactWindow: ROOM_MAX } : runOpts
+    startWithModelRecovery(starters[provider], provider === 'claude' ? claudeOpts : opts, ctx, host)
   }
   // What was sent while the run before this one was being interrupted.
   if (opts.chatId) passOn(opts.chatId, 0)
