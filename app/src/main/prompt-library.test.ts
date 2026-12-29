@@ -10,11 +10,13 @@ vi.mock('./store', () => ({
 }))
 vi.mock('./util', () => ({ broadcastToWindows: (c: string) => void h.sent.push(c) }))
 
-import { EXAMPLES, LIBRARY_PREFIX } from '../shared/prompt-library'
+import { EXAMPLES, LIBRARY_PREFIX, MAX_PROMPTS, MAX_TEXT } from '../shared/prompt-library'
 import { isMainOwnedKey } from '../shared/kv-owned'
 import {
+  addPrompts,
   listPrompts,
   notePromptUsed,
+  promptLibraryBus,
   removePrompts,
   restoreExamples,
   restorePrompts,
@@ -88,5 +90,114 @@ describe('the prompt library', () => {
   })
   it('is main’s own: the window’s storage mirror never writes it', () => {
     expect(isMainOwnedKey(LIBRARY_PREFIX + 'x')).toBe(true)
+  })
+})
+
+describe('batch addPrompts', () => {
+  it('adds a batch in order, preserves existing prompts, and notifies once', () => {
+    const keepId = add('Existing custom prompt', 'Keep me', 100)
+    h.sent.length = 0
+    const busEvents: number[] = []
+    const onChanged = (list: unknown[]): void => {
+      busEvents.push(list.length)
+    }
+    promptLibraryBus.on('changed', onChanged)
+    try {
+      const r = addPrompts(
+        [
+          { name: 'First audit', text: 'Audit [area] for edge cases.' },
+          { name: 'Second audit', text: 'Check error paths in [module].' },
+          { name: '', text: 'Summarize the architecture of [service].' }
+        ],
+        200
+      )
+      expect(r.ok).toBe(true)
+      if (!r.ok) return
+      expect(r.added).toHaveLength(3)
+      expect(r.existed).toHaveLength(0)
+      expect(r.list.slice(0, 4).map((p) => p.name)).toEqual([
+        'First audit',
+        'Second audit',
+        'Summarize the architecture of [service]',
+        'Keep me'
+      ])
+      expect(r.list.find((p) => p.id === keepId)?.text).toBe('Existing custom prompt')
+      expect(h.sent).toEqual(['prompt-library:changed'])
+      expect(busEvents).toEqual([EXAMPLES.length + 4])
+    } finally {
+      promptLibraryBus.off('changed', onChanged)
+    }
+  })
+
+  it('skips duplicates on retry and within the same batch without modifying existing prompts or emitting spurious broadcasts', () => {
+    const first = addPrompts(
+      [
+        { name: 'Perf pass', text: 'Profile [page]\r\nand fix the slowest path.' },
+        { name: 'Duplicate in batch', text: 'Profile [page]\nand fix the slowest path.  ' }
+      ],
+      300
+    )
+    expect(first.ok).toBe(true)
+    if (!first.ok) return
+    expect(first.added).toHaveLength(1)
+    expect(first.existed).toHaveLength(1)
+    expect(first.added[0].name).toBe('Perf pass')
+    expect(first.added[0].text).toBe('Profile [page]\nand fix the slowest path.')
+    const savedId = first.added[0].id
+
+    h.sent.length = 0
+    const retry = addPrompts(
+      [{ name: 'Different name on retry', text: '  Profile [page]\nand fix the slowest path.\n' }],
+      400
+    )
+    expect(retry.ok).toBe(true)
+    if (!retry.ok) return
+    expect(retry.added).toHaveLength(0)
+    expect(retry.existed).toHaveLength(1)
+    expect(retry.existed[0].id).toBe(savedId)
+    expect(retry.existed[0].name).toBe('Perf pass')
+    expect(h.sent).toEqual([])
+  })
+
+  it('validates the whole batch before writing anything', () => {
+    const before = listPrompts()
+    h.sent.length = 0
+    const badEmpty = addPrompts([
+      { name: 'Good', text: 'Valid prompt text' },
+      { name: 'Empty', text: '   \n  ' }
+    ])
+    expect(badEmpty.ok).toBe(false)
+    if (!badEmpty.ok) expect(badEmpty.error).toContain('Prompt 2 ("Empty")')
+    expect(listPrompts()).toEqual(before)
+    expect(h.sent).toEqual([])
+
+    const badLong = addPrompts([{ name: 'Huge', text: 'a'.repeat(MAX_TEXT + 1) }])
+    expect(badLong.ok).toBe(false)
+    expect(listPrompts()).toEqual(before)
+  })
+
+  it('refuses a batch that would exceed MAX_PROMPTS without partial writes', () => {
+    listPrompts()
+    for (let i = EXAMPLES.length; i < MAX_PROMPTS - 1; i++) {
+      h.kv.set(
+        LIBRARY_PREFIX + `fill-${i}`,
+        JSON.stringify({
+          id: `fill-${i}`,
+          name: `P${i}`,
+          text: `Prompt ${i}`,
+          createdAt: i,
+          updatedAt: i
+        })
+      )
+    }
+    const beforeCount = listPrompts().length
+    expect(beforeCount).toBe(MAX_PROMPTS - 1)
+    const r = addPrompts([
+      { name: 'Fits', text: 'New one' },
+      { name: 'Over', text: 'New two' }
+    ])
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error).toContain('at most')
+    expect(listPrompts()).toHaveLength(beforeCount)
   })
 })
