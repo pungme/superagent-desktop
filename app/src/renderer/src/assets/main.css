@@ -21592,6 +21592,10 @@ body.cd-resizing * {
     box-shadow 0.14s ease,
     transform 0.1s ease;
 }
+/* No agents: the two lines only, no blank room where the agent stack would be. */
+.sidebar-conductor-row:not(:has(.sc-stack)) {
+  height: 52px;
+}
 .sidebar-conductor-row:last-child {
   margin-bottom: 2px;
 }
