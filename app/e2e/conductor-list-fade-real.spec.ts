@@ -32,6 +32,7 @@ test.skip(!DATA || !OUT, 'set COVE_PERF_DATA and FADE_SHOTS')
 
 type Fade = {
   fade: number
+  fadeTop: number
   mask: string
   scrollable: boolean
   hitCard: boolean
@@ -55,6 +56,7 @@ async function measure(page: Page, sel: string): Promise<Fade> {
     const hit = document.elementFromPoint(x, lb.bottom - 10)
     return {
       fade: parseFloat(cs.getPropertyValue('--fade-b')) || 0,
+      fadeTop: parseFloat(cs.getPropertyValue('--fade-t')) || 0,
       mask: cs.maskImage,
       scrollable: l.scrollHeight > l.clientHeight + 1,
       hitCard: !!hit?.closest('.cr'),
@@ -170,6 +172,9 @@ test('real data: the agents list fades at its bottom edge', async () => {
     expect(top.mask).toContain('linear-gradient')
     expect(top.fade).toBeCloseTo(28, 0)
     expect(bottom.fade).toBeCloseTo(0, 0)
+    // The top edge the same way (2026-12-29): whole at the start, faded once scrolled.
+    expect(top.fadeTop).toBe(0)
+    expect(bottom.fadeTop).toBeCloseTo(28, 0)
     // A card straddling the edge (the person's screenshot): faded, and a click there still reaches it.
     await page.evaluate((sel) => {
       const l = ([...document.querySelectorAll(sel)] as HTMLElement[]).find(

@@ -97,7 +97,15 @@
    --fade-b is set by a scroll listener (lib/list-fade.ts), never by a scroll-driven animation:
    Blink walked every scroll timeline the page ever made on every frame, and after an afternoon of
    Conductors mounted and let go the window sat at 95 % of a core doing only that (2026-12-21).
-   No `animation-timeline: scroll()` / `view()` in this app. */
+   No `animation-timeline: scroll()` / `view()` in this app.
+   The top edge fades the same way (the person, 2026-12-29: "fade out the top part like the bottom
+   part"): --fade-t grows from 0 with the first 28px of scroll. It is on the cards' layer only, so
+   the pinned source's ring and wire in the gutter stay whole. */
+@property --fade-t {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
 @property --fade-b {
   syntax: '<length>';
   inherits: false;
@@ -105,13 +113,14 @@
 }
 .cd-list:is(.cards, .compact) {
   --fade-mask: linear-gradient(#000 calc(100% - var(--fade-b)), transparent);
-  mask-image: var(--fade-mask);
+  --fade-top: linear-gradient(transparent, #000 var(--fade-t));
+  mask-image: var(--fade-mask), var(--fade-top);
+  mask-composite: intersect;
 }
 .split-main.conductor .cd-list.cards,
 .cd-list.compact {
   mask-image:
-    var(--fade-mask), linear-gradient(#000, #000), linear-gradient(#000, #000),
-    linear-gradient(#000, #000);
+    var(--fade-mask), var(--fade-top), linear-gradient(#000, #000), linear-gradient(#000, #000);
   mask-position:
     0 0,
     var(--gut) 0,

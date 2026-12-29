@@ -22,6 +22,12 @@ export function bottomFade(scrollHeight: number, clientHeight: number, scrollTop
   return Math.round(Math.min(FADE, Math.max(0, left)) * 10) / 10
 }
 
+/** The top edge's fade (`--fade-t`): none at the start, growing over the first FADE px of scroll. */
+export function topFade(scrollHeight: number, clientHeight: number, scrollTop: number): number {
+  if (scrollHeight <= clientHeight + 1 || scrollTop < 1) return 0
+  return Math.round(Math.min(FADE, scrollTop) * 10) / 10
+}
+
 /**
  * A card's branch and dot fade out as they scroll up toward the pinned source, so they never run
  * into its ring or get cut in half by the mask above it (2026-11-30). The line is where a dot is
@@ -72,18 +78,27 @@ function fadeWires(el: HTMLElement): void {
   }
 }
 
-/** Keep `--fade-b` on the element current, and its cards' wire fade: on scroll, on a resize of it or
+/** Keep `--fade-b` and `--fade-t` on the element current, and its cards' wire fade: on scroll, on a resize of it or
  *  of what it holds. */
 export function watchBottomFade(el: HTMLElement): () => void {
   let shown = -1
+  let shownTop = 0
   let queued = 0
   const update = (): void => {
     queued = 0
     fadeWires(el)
-    const v = bottomFade(el.scrollHeight, el.clientHeight, el.scrollTop)
-    if (v === shown) return
-    shown = v
-    el.style.setProperty('--fade-b', `${v}px`)
+    // All three read before either write, or the second read lays the page out again.
+    const { scrollHeight, clientHeight, scrollTop } = el
+    const v = bottomFade(scrollHeight, clientHeight, scrollTop)
+    const t = topFade(scrollHeight, clientHeight, scrollTop)
+    if (v !== shown) {
+      shown = v
+      el.style.setProperty('--fade-b', `${v}px`)
+    }
+    if (t !== shownTop) {
+      shownTop = t
+      el.style.setProperty('--fade-t', `${t}px`)
+    }
   }
   const soon = (): void => {
     if (!queued) queued = requestAnimationFrame(update)
