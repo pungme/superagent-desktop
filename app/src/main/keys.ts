@@ -12,7 +12,7 @@ import { hiddenForms, hideForms, secretParts } from './key-hide'
 import { lookAt, PlaceTaken, writeKeyFile, writeKeyVariable, type Place } from './key-files'
 import { commandHash, findProgram, runWithKeys, sweepKeyRuns } from './key-run'
 import { sameStamp, stampOf, standingFor, type Stamp } from './key-always'
-import { readYaml } from './key-programs'
+import { readYaml, wordsHere } from './key-programs'
 import { KeyVault } from './key-vault'
 import { hookBus, requestKeyUseApproval, TOOL_WAIT_MS } from './hooks'
 import { agentPidsFor, audit, cipher, keyGens, setKeyScrub, trusted } from './logins'
@@ -608,7 +608,7 @@ export function registerKeyTools(
         .split(delimiter)
         .filter((d) => isAbsolute(d) && !agentDirs.some((a) => d === a || d.startsWith(a + '/')))
         .join(delimiter)
-      const found: { argv: string[]; path: string }[] = []
+      const found: { argv: string[]; path: string; here: string[] }[] = []
       for (const argv of commands) {
         const no = refusedCommand(argv)
         if (no) return text(`Not run: ${no}.`)
@@ -620,7 +620,7 @@ export function registerKeyTools(
         if (real) return text(`Not run: ${real}.`)
         const g = guardArgs(argv, name.toLowerCase())
         if ('no' in g) return text(`Not run: ${g.no}.`)
-        found.push({ argv: g.argv, path: p })
+        found.push({ argv: g.argv, path: p, here: wordsHere(g.argv, p) })
       }
       const script = found.some(
         (c) =>
@@ -630,7 +630,7 @@ export function registerKeyTools(
       // Project tools need their folder; for the rest an empty one, where no settings file waits.
       const cwd = script || in_project ? folder : null
       const files = found.some((c) =>
-        c.argv.slice(1).some((a) => agentDirs.some((d) => a.includes(d + '/')) || namesFile(a))
+        c.here.slice(1).some((a) => agentDirs.some((d) => a.includes(d + '/')) || namesFile(a))
       )
       let hash: string, named: Map<string, string>
       try {

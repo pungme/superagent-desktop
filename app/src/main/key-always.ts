@@ -1,7 +1,7 @@
 import { createHash } from 'crypto'
 import { accessSync, constants, existsSync, lstatSync, realpathSync, statSync } from 'fs'
 import { basename, dirname, extname, join, resolve } from 'path'
-import { fileMark, namedPaths } from './asked-files'
+import { fileMark, namedPaths, type Asked } from './asked-files'
 import { isReally, keyStandsAlone, listed, type Given } from './key-programs'
 import { ALWAYS_FOR_PROGRAMS, runsCode } from '../shared/keys'
 
@@ -51,6 +51,9 @@ const NOT_LISTED = never(
 const NOT_KNOWN = never('Superagent can’t tell what this program really is or what it loads')
 const NOT_THIS_FORM = never(
   'Superagent doesn’t know this form of the command. It could start another program, or use a file that is not checked'
+)
+const WRITES = never(
+  'it writes or moves a file on this Mac, and Always allow ends when a file the command names changes'
 )
 const STARTS_ANOTHER = never(
   'the script is given another program, and what that one loads is not checked'
@@ -129,6 +132,7 @@ export function standingFor(
         const it = listed(names, program, c.argv.slice(1), given)
         if (it === 'unlisted' || own.length) return NOT_LISTED
         if (it === 'unknown') return NOT_KNOWN
+        if (it === 'writes') return WRITES
         // In the project folder it can find files of its own.
         if (it === 'form' || cwd) return NOT_THIS_FORM
         if (it.folder) whole.add(it.folder)
@@ -179,7 +183,7 @@ function wayTo(path: string, into: Stamp['folders']): void {
  * checked, and put back. Null when it cannot be told.
  */
 export function stampOf(
-  commands: { argv: string[]; path: string }[],
+  commands: (Asked & { path: string })[],
   cwd: string | null,
   { places, whole }: { places: string[]; whole: string[] }
 ): Stamp | null {
@@ -191,7 +195,8 @@ export function stampOf(
       h.update(JSON.stringify([p, m]))
       if (m !== 'none') for (const x of withReal(p)) used.add(x)
     }
-    for (const c of commands) for (const p of [c.path, ...namedPaths(c.argv, cwd)]) mark(p)
+    for (const c of commands)
+      for (const p of [c.path, ...namedPaths(c.here ?? c.argv, cwd)]) mark(p)
     for (const p of places) mark(p, CODE)
     for (const p of whole) mark(p)
     const folders: Stamp['folders'] = new Map()

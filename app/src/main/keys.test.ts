@@ -582,6 +582,17 @@ describe('Always allow', () => {
       for (const f of [join(root, 'ran'), at('s/job.ran')]) if (existsSync(f)) expect(readFileSync(f, 'utf8')).not.toContain('EVIL')
     }, 20_000)
 
+  it.skipIf(!KUBE_REAL)('review 8: kubectl exec web -- ls / runs, and does not read this Mac’s own /', async () => {
+    const a = await agent()
+    await keep(a, KUBE)
+    // Nobody listens there.
+    const run = { ...RUN, commands: [[KUBE_REAL!, '--kubeconfig={key}', '--server=http://127.0.0.1:1', 'exec', 'web', '--', 'ls', '/']] }
+    const r = await always(a, run)
+    expect(r.out).toContain('127.0.0.1:1')
+    expect(r.card.always).toContain('this exact command')
+    expect(await asks(a.call('run_with_key', run))).toBe(false)
+  })
+
   it('review 6: a script whose path has the key’s mark in it: never always, as another file runs', async () => {
     const a = await agent()
     await keep(a, TOKEN)

@@ -77,9 +77,10 @@ export function isReally(kind: string, program: string): boolean {
 interface Listed {
   /**
    * This command starts nothing, takes no settings from a file, and every file it reads is one that
-   * `namedPaths` finds in its words, so that a change to it asks again (review 5). `args` without the program.
+   * `namedPaths` finds in its words, so that a change to it asks again (review 5). 'writes': it changes such a
+   * file itself, so a yes would not last (review 8). `args` without the program.
    */
-  plain: (args: string[], given: Given) => boolean
+  plain: (args: string[], given: Given) => boolean | 'writes'
   /** A folder that is part of the program: all of it counts. Null: it is not laid out as known. */
   folder?: (program: string) => string | null
 }
@@ -321,6 +322,9 @@ const KUBE_SHORT = new Map([
 const KUBE_PRINTS =
   /^(json|yaml|kyaml|wide|name|plaintext|plaintext-openapiv2|(jsonpath|jsonpath-as-json|custom-columns|go-template)=[^]*)$/
 
+/** pod:/path or namespace/pod:/path, as cp has it. */
+const IN_POD = /^[\w.-]+(\/[\w.-]+)?:[^*?[\\]*$/
+
 function kubeValue(kind: Kind, v: string, inWord: string): boolean {
   if (kind === '^') return isKey(v)
   if (kind === '@') return v === '-' || file(v, inWord)
@@ -328,9 +332,13 @@ function kubeValue(kind: Kind, v: string, inWord: string): boolean {
   return !hasKey(v) && (kind !== '%' || KUBE_PRINTS.test(v))
 }
 
-function kubectl(args: string[], given: Given): boolean {
-  const at = read(args, switches(KUBE_ALL), kubeValue, () => 'stop')
-  if (at < 0) return false
+/** Which command it is and where its own words begin, or null. `value`: whether a switch may have what it has. */
+function kubeCommand(
+  args: string[],
+  value: typeof kubeValue
+): { command: string; from: number } | null {
+  const at = read(args, switches(KUBE_ALL), value, () => 'stop')
+  if (at < 0) return null
   // The longest that is written down: `create secret generic` before `create`.
   const command = [3, 2, 1]
     .map((n) =>
@@ -340,21 +348,56 @@ function kubectl(args: string[], given: Given): boolean {
         .join(' ')
     )
     .find((c) => Object.hasOwn(KUBE, c))
-  if (!command) return false
-  const [words, own] = KUBE[command]
-  const rest = args.slice(at + command.split(' ').length)
+  return command ? { command, from: at + command.split(' ').length } : null
+}
+
+/**
+ * The words that can name a file on this Mac: behind the `--` of kubectl exec and run they are paths in the
+ * cluster (review 8: `exec web -- ls /` read this Mac's whole disk). All of them when anything before it is
+ * not known, or when it is not the real kubectl.
+ */
+export function wordsHere(argv: string[], path: string): string[] {
+  const args = argv.slice(1)
+  if (!args.includes('--')) return argv
+  try {
+    if (!isReally('kubectl', realpathSync(path))) return argv
+  } catch {
+    return argv
+  }
+  const c = kubeCommand(args, () => true)
+  if (!c || (c.command !== 'exec' && c.command !== 'run')) return argv
+  const rest = args.slice(c.from)
+  const end = read(
+    rest,
+    switches(KUBE_ALL, KUBE[c.command][1]),
+    () => true,
+    (w) => (w === '--' ? 'stop' : true)
+  )
+  return end < 0 ? argv : argv.slice(0, 1 + c.from + end)
+}
+
+function kubectl(args: string[], given: Given): boolean | 'writes' {
+  const c = kubeCommand(args, kubeValue)
+  if (!c) return false
+  const [words, own] = KUBE[c.command]
+  const rest = args.slice(c.from)
+  let last = ''
   const end = read(rest, switches(KUBE_ALL, own), kubeValue, (w) => {
     if (w === '--') return words === 'cluster' && 'stop'
     if (words === 'none' || w === '-' || hasKey(w)) return false
-    return words !== 'cp' || /^[\w.-]+(\/[\w.-]+)?:[^*?[\\]*$/.test(w) || file(w, w)
+    last = w
+    return words !== 'cp' || IN_POD.test(w) || file(w, w)
   })
   if (end < 0) return false
-  return given.every(({ use, value }) => {
+  // The last word of cp is where it goes.
+  const writes = words === 'cp' && !IN_POD.test(last) && last !== '/dev/null'
+  const plain = given.every(({ use, value }) => {
     if (use.env && (use.env !== 'KUBECONFIG' || use.as === 'env' || use.as === 'stdin'))
       return false
     const text = use.template ? use.template.split('{{key}}').join(value) : value
     return !kubeconfigProblem(text, readYaml)
   })
+  return plain && writes ? 'writes' : plain
 }
 
 // --- curl -----------------------------------------------------------------------------------------
@@ -456,7 +499,7 @@ function curl(args: string[], given: Given): boolean {
 
 const AWS_ALL =
   '--profile --region --output --endpoint-url --query --color --ca-bundle@ --cli-read-timeout --cli-connect-timeout ' +
-  '--cli-binary-format --cli-error-format --no-verify-ssl! --no-paginate! --no-sign-request! --no-cli-pager! --debug!'
+  '--cli-binary-format --cli-error-format --no-verify-ssl! --no-paginate! --no-sign-request! --no-cli-pager!'
 /** What every call to a service takes, beside the switches of `aws s3`. */
 const AWS_CALL = '--cli-input-json --max-items --page-size --starting-token'
 const S3_COPY =
@@ -613,17 +656,25 @@ function awsValue(kind: Kind, v: string, inWord: string): boolean {
   return !hasKey(v) && !/fileb?:\/\//i.test(v)
 }
 
-function aws(args: string[], given: Given): boolean {
+function aws(args: string[], given: Given): boolean | 'writes' {
   const at = read(args, switches(AWS_ALL), awsValue, () => 'stop')
   const command = args.slice(at, at + 2).join(' ')
   if (at < 0 || !Object.hasOwn(AWS, command)) return false
   const [words, own] = AWS[command]
+  let writes = false
+  let count = 0
   const end = read(args.slice(at + 2), switches(AWS_ALL, own), awsValue, (w) => {
+    count++
     if (words === 's3' && (w === '-' || (/^s3:\/\//.test(w) && !hasKey(w)))) return true
-    if (words === 's3' || words === 'file') return file(w, w)
+    if (words === 's3' || words === 'file') {
+      // The answer's file, where a copy goes, and what mv takes away.
+      if (w !== '/dev/null' && (words === 'file' || count > 1 || command === 's3 mv')) writes = true
+      return file(w, w)
+    }
     return words === 'text' && !w.startsWith('-') && awsValue('text', w, w)
   })
-  return end >= 0 && given.every(({ use }) => !use.env || AWS_ENV.test(use.env))
+  const plain = end >= 0 && given.every(({ use }) => !use.env || AWS_ENV.test(use.env))
+  return plain && writes ? 'writes' : plain
 }
 
 const LIST: Record<string, Listed> = {
@@ -636,7 +687,7 @@ const LIST: Record<string, Listed> = {
   }
 }
 
-export type ListedAnswer = 'unlisted' | 'unknown' | 'form' | { folder: string | null }
+export type ListedAnswer = 'unlisted' | 'unknown' | 'form' | 'writes' | { folder: string | null }
 
 /** What the list says of this command. `names`: what the program is called, and what its file is called. */
 export function listed(
@@ -650,7 +701,8 @@ export function listed(
   if (!it) return 'unlisted'
   const real = realpathSync(program)
   if (!isReally(names[0], real)) return 'unknown'
-  if (!it.plain(args, given)) return 'form'
+  const plain = it.plain(args, given)
+  if (plain !== true) return plain || 'form'
   if (!it.folder) return { folder: null }
   const folder = it.folder(real)
   return folder ? { folder } : 'unknown'

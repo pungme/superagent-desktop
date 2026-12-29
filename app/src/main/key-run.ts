@@ -13,7 +13,7 @@ import {
 } from 'fs'
 import { delimiter, isAbsolute, join, resolve } from 'path'
 import { cleanOutput, hiddenForms, secretParts } from './key-hide'
-import { filesNamed } from './asked-files'
+import { filesNamed, type Asked } from './asked-files'
 import { putPaths, type KeyUse } from '../shared/keys'
 
 /**
@@ -44,7 +44,7 @@ export function findProgram(name: string, path: string, cwd: string): string | n
 
 /** What a yes is for: these exact commands, given the key this way, in this folder, by these very programs, with the files they name as they are. */
 export function commandHash(
-  commands: { argv: string[]; path: string }[],
+  commands: (Asked & { path: string })[],
   uses: KeyUse[],
   cwd: string | null
 ): string {

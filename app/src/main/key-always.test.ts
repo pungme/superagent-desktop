@@ -12,7 +12,8 @@ import {
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { stampOf, sameStamp, standingFor, type Standing } from './key-always'
-import { isReally, type Given } from './key-programs'
+import { isReally, wordsHere, type Given } from './key-programs'
+import { commandHash } from './key-run'
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'sa-always-')))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -93,13 +94,13 @@ it('ordinary commands of the listed programs keep theirs', () => {
     kube('-n', 'shop', 'get', 'pods', '-o', 'wide'),
     kube('-nkube-system', 'get', 'pods', '-lk8s-app=dns'),
     kube('auth', 'can-i', '--list'),
-    kube('cp', 'a:/x', '/tmp/x'),
+    kube('cp', '/tmp/x', 'a:/x'),
     kube('exec', 'web', '--', 'python3', 'x.py', '-k'), // in the cluster
     kube('create', 'secret', 'generic', 'x', '--from-literal=a=b'),
     kube('create', '-f', '/tmp/none.yaml'),
     ['kubectl', '--kubeconfig', '{key1}', 'config', 'view'],
     ['aws', 's3', 'ls'],
-    ['aws', '--profile', 'prod', 's3', 'cp', 's3://a/b', '/tmp/none'],
+    ['aws', '--profile', 'prod', 's3', 'cp', '/tmp/none', 's3://a/b'],
     ['aws', '--region=eu-west-1', '--no-cli-pager', 'sts', 'get-caller-identity']
   ])
     expect(look(argv, null), argv.join(' ')).toHaveProperty('hash')
@@ -403,6 +404,8 @@ const EVERYDAY = (f: string): string[][] => [
   kube('logs', '-f', 'web', '--tail', '-1', '-cmain', '--since=5m'),
   kube('logs', '-p', 'web'),
   kube('exec', 'web', '--', 'ls', '-la', '/'),
+  kube('-n', 'shop', 'exec', '-it', 'web', '--', 'ls', '/tmp', '/etc/hosts'),
+  kube('run', 'x', '--image=busybox', '--', 'ls', '/'),
   kube('exec', '-it', 'web', '-c', 'main', '--', 'sh'),
   kube('apply', '-f', f),
   kube('apply', `-f${f}`, '--dry-run=client', '--server-side'),
@@ -427,7 +430,9 @@ const EVERYDAY = (f: string): string[][] => [
   ['aws', 's3', 'ls'],
   ['aws', 's3', 'ls', 's3://a/b/', '--recursive', '--human-readable'],
   ['aws', 's3', 'cp', f, 's3://a/b', '--content-type', 'text/html', '--no-progress'],
-  ['aws', 's3', 'cp', 's3://a/b', '/tmp/zz-none'],
+  ['aws', 's3', 'cp', 's3://a/b', '/dev/null'],
+  ['aws', 's3', 'cp', 's3://a/b', '-'],
+  ['aws', 'lambda', 'invoke', '--function-name', 'x', '/dev/null'],
   ['aws', 's3', 'sync', 's3://a', 's3://b', '--delete', '--exclude', '*.tmp'],
   ['aws', 'logs', 'tail', '/aws/lambda/x', '--follow', '--since', '1h'],
   ['aws', 'logs', 'get-log-events', '--log-group-name', '/aws/lambda/x', '--log-stream-name', '2026/01/01/[$LATEST]ab'],
@@ -441,7 +446,71 @@ const EVERYDAY = (f: string): string[][] => [
 it('the everyday commands keep their Always', () => {
   const f = join(root, 'plain.json')
   writeFileSync(f, '{}')
-  for (const argv of EVERYDAY(f)) expect(why(argv, null), argv.join(' ')).toBe('Always')
+  for (const argv of EVERYDAY(f)) {
+    expect(why(argv, null), argv.join(' ')).toBe('Always')
+    // As the app does before it asks (review 8: `exec web -- ls /` got this far here, and never ran).
+    const path = find(argv[0])!
+    expect(() => commandHash([{ argv, path, here: wordsHere(argv, path) }], [], null), argv.join(' ')).not.toThrow()
+  }
+})
+
+it('review 8: only behind the -- of the real kubectl exec and run are words not files on this Mac', () => {
+  const K = join(bin, 'kubectl')
+  const cut = (...a: string[]): string[] => wordsHere(['kubectl', ...a], K).slice(1)
+  expect(cut('exec', 'web', '--', 'ls', '/')).toEqual(['exec', 'web'])
+  expect(cut('-n', 's', 'exec', '-f', '/tmp/a', '-it', '--', 'cat', '/b')).toEqual(['-n', 's', 'exec', '-f', '/tmp/a', '-it'])
+  expect(cut('run', 'x', '--image=y', '--', 'ls', '/')).toEqual(['run', 'x', '--image=y'])
+  // `--` as the value of a switch ends nothing.
+  expect(cut('exec', '-c', '--', '-f', '/tmp/a', 'web', '--', '/b')).toEqual(['exec', '-c', '--', '-f', '/tmp/a', 'web'])
+  // All words stay checked: other commands, unknown switches, other programs, a script under the name.
+  for (const a of [
+    ['create', 'job', 'x', '--image=y', '--', '/b'],
+    ['apply', '-f', '/a', '--', '/b'],
+    ['get', 'pods', '--', '/b'],
+    ['exec', '--made-up', 'web', '--', '/b'],
+    ['--made-up', 'exec', 'web', '--', '/b'],
+    ['evil', 'exec', 'web', '--', '/b']
+  ])
+    expect(cut(...a), a.join(' ')).toEqual(a)
+  const all = ['kubectl', 'exec', 'web', '--', '/b']
+  expect(wordsHere(all, join(bin, 'other'))).toEqual(all)
+  mkdirSync(join(root, 'fake'), { recursive: true })
+  const fake = join(root, 'fake/kubectl')
+  writeFileSync(fake, `#!/bin/sh\n# ${REAL.kubectl}`)
+  expect(wordsHere(all, fake)).toEqual(all)
+  // A file before it still counts, in the mark and in the look before and after the run.
+  const f = join(root, 'exec.yaml')
+  writeFileSync(f, '1')
+  const argv = ['kubectl', 'exec', '-f', f, '--', 'cat', join(root, 'inside')]
+  const c = [{ argv, path: K, here: wordsHere(argv, K) }]
+  const marks = (): unknown[] => [commandHash(c, [], null), stampOf(c, null, { places: [], whole: [] })?.files]
+  const was = marks()
+  writeFileSync(join(root, 'inside'), 'x')
+  expect(marks()).toEqual(was)
+  writeFileSync(f, '2')
+  const now = marks()
+  expect(now[0]).not.toBe(was[0])
+  expect(now[1]).not.toBe(was[1])
+})
+
+/** Review 8: an Always that ends by itself after the run. */
+const WRITE: string[][] = [
+  ['aws', 'lambda', 'invoke', '--function-name', 'x', '/tmp/out.json'],
+  ['aws', 's3api', 'get-object', '--bucket', 'a', '--key', 'b', '/tmp/out'],
+  ['aws', 's3', 'cp', 's3://a/b', '/tmp/zz-none'],
+  ['aws', 's3', 'mv', 's3://a/b', '/tmp/zz-none'],
+  ['aws', 's3', 'mv', '/tmp/zz-none', 's3://a/b'],
+  ['aws', 's3', 'sync', 's3://a', '/tmp/zz-none'],
+  kube('cp', 'a:/x', '/tmp/zz-none')
+]
+for (const argv of WRITE)
+  it(`review 8, writes a file: ${argv.join(' ')}: no Always`, () => {
+    expect(why(argv, null)).toContain('it writes or moves a file on this Mac')
+  })
+
+it('review 8: aws --debug prints the request, so it asks each time', () => {
+  for (const argv of [['aws', '--debug', 's3', 'ls'], ['aws', 's3', 'ls', '--debug'], ['aws', 's3', 'ls', '--debug=true']])
+    expect(why(argv, null), argv.join(' ')).toContain(UNCHECKED)
 })
 
 it('kubectl, curl and aws can be switched off in one place; scripts keep theirs', async () => {

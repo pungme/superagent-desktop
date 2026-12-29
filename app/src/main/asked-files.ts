@@ -118,10 +118,16 @@ export function namedPaths(argv: string[], cwd: string | null): string[] {
   return [...out]
 }
 
+/** `here`: the words that can name a file on this Mac, when that is not all of them (`wordsHere` in key-programs.ts). */
+export interface Asked {
+  argv: string[]
+  here?: string[]
+}
+
 /** Every named path with what it holds, in order. */
-export function filesNamed(commands: { argv: string[] }[], cwd: string | null): Map<string, string> {
+export function filesNamed(commands: Asked[], cwd: string | null): Map<string, string> {
   const out = new Map<string, string>()
-  for (const c of commands) for (const p of namedPaths(c.argv, cwd)) if (!out.has(p)) out.set(p, fileMark(p))
+  for (const c of commands) for (const p of namedPaths(c.here ?? c.argv, cwd)) if (!out.has(p)) out.set(p, fileMark(p))
   return out
 }
 

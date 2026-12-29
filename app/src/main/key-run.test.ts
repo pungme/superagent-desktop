@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { spawn } from 'child_process'
+import { spawn, spawnSync } from 'child_process'
 import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -112,6 +112,19 @@ describe('what a command can print', () => {
     const j = hiddenForms(secretParts(json))
     expect(hideForms(PEM_BODY, j)).toBe(HIDDEN)
     expect(hideForms('my-app a@b.example', j)).toBe('my-app a@b.example')
+  })
+  it.skipIf(!existsSync('/usr/bin/python3'))('is hidden as Python prints it, as aws --debug does (review 8)', () => {
+    const code = `import json,sys
+k=sys.stdin.read()
+for t in (k, json.dumps({'S': k}), json.dumps({'S': k}, ensure_ascii=False)):
+  print(repr(t)); print(repr(t.encode())); print(repr({'x': [t]}))`
+    for (const key of [`made'up"key\\x-12345`, `made'up\\key-12345`, `made"up\\key-12345`, `mädé'up"ключ-12345`, `{"password": "it's\\"made\\\\up-12345"}`]) {
+      const out = spawnSync('/usr/bin/python3', ['-I', '-c', code], { input: key, encoding: 'utf8', env: { PYTHONIOENCODING: 'utf8' } }).stdout
+      expect(out.trim().split('\n')).toHaveLength(9)
+      const hidden = hideForms(out, hiddenForms(secretParts(key)))
+      for (const l of hidden.trim().split('\n')) expect(l, key).toContain(HIDDEN)
+      expect(hidden, key).not.toContain('12345')
+    }
   })
   it('is hidden before a long answer is cut', async () => {
     const r = await run(
