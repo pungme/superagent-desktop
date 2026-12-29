@@ -125,7 +125,7 @@ export class RelayClient extends EventEmitter implements PhoneLink {
     return this.url
   }
 
-  send(conn: string, data: string): void {
+  send(conn: string, data: string, first = false): void {
     if (!this.authed || !this.ws || this.ws.readyState !== WebSocket.OPEN) return
     if (this.bufferedAmount > MAX_BUFFERED) {
       this.lastError = 'the link to the phone backed up'
@@ -139,7 +139,7 @@ export class RelayClient extends EventEmitter implements PhoneLink {
       connLog(`conn ${conn}: a frame of ${data.length} bytes is more than the relay takes: not sent`)
       return
     }
-    this.pacer.send(conn, text)
+    this.pacer.send(conn, text, first)
   }
 
   /** `flush`: let what was just sent (a `bye`) out first. Otherwise what still waits is not sent. */

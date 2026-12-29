@@ -1,10 +1,10 @@
 import { packageLevels } from './packages'
 import { ByteTally } from './byte-tally'
-import { baseOf, planChats, type ChatsBase } from './chats-delta'
+import { WELCOME_MAX, baseOf, forPhone, planChats, restOf, type ChatsBase } from './chats-delta'
 import { app } from 'electron'
 import { join } from 'path'
 import { stringifyForPhone } from './wire-json'
-import { DIRECT_FRAME_MAX, RELAY_FRAME_MAX, fitChats, fitFrame } from './fit-frame'
+import { DIRECT_FRAME_MAX, RELAY_FRAME_MAX, fitChats, fitFrame, sealedLength } from './fit-frame'
 import { createHash } from 'crypto'
 import { Sealer, Opener, aadFor, probe, newToken, DeviceKeys } from './crypto'
 import { machineId } from './identity'
@@ -183,6 +183,7 @@ export class ClientConn {
     }
     // Shortened first, if it must be: the next list is compared with what this phone was really sent.
     if (frame.t === 'welcome' || frame.t === 'chats') {
+      frame = { ...frame, chats: forPhone(frame.chats, this.chatsBase) }
       const fit = fitChats(frame, this.frameMax)
       if (fit.note) connLog(`conn ${this.id}: ${fit.note}`)
       frame = fit.frame
@@ -230,6 +231,7 @@ export class ClientConn {
     if (frame.t === 'welcome') {
       this.chatsBase = baseOf(frame.chats, stringifyForPhone)
       this.splitsTold = JSON.stringify(listSplits())
+      return this.welcome(frame)
     }
     // The whole chat list is the biggest frame we send and goes out on every agent state change;
     // send only what changed, or nothing when it is the list this phone already holds.
@@ -255,7 +257,20 @@ export class ClientConn {
     return this.direct ? DIRECT_FRAME_MAX : RELAY_FRAME_MAX
   }
 
-  private write(frame: ServerFrame): void {
+  /**
+   * Through the relay a big welcome goes small, and at once behind it what it left out. Every chat is
+   * in it all the same: the phone takes the list as all there is, and forgets what is read of the rest.
+   */
+  private welcome(frame: Extract<ServerFrame, { t: 'welcome' }>): void {
+    const small =
+      !this.direct && this.chatsDelta && sealedLength(stringifyForPhone(frame)) > WELCOME_MAX
+    if (!small) return this.write(frame, true)
+    this.write({ ...frame, chats: frame.chats.map((c) => ({ ...c, preview: undefined })) }, true)
+    for (const chats of restOf(frame.chats)) this.write({ t: 'chatsDelta', chats })
+  }
+
+  /** `first`: ahead of what waits for other phones. */
+  private write(frame: ServerFrame, first = false): void {
     if (!this.sealer) return
     // Never more than the way there takes: one message too big ends the link for good, as the phone
     // comes back and asks for the same again (fit-frame.ts).
@@ -264,7 +279,7 @@ export class ClientConn {
     for (const wire of wires) {
       const sealed = this.sealer.seal(wire)
       this.bytes.add(frame.t, sealed.length)
-      this.relay.send(this.id, sealed)
+      this.relay.send(this.id, sealed, first)
     }
   }
 
