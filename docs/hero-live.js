@@ -1,14 +1,14 @@
 /* The hero, alive: everyday jobs being finished in the Superagent window, with the same chat on the iPhone.
+   Main first delegates three everyday jobs to agents and shows their states.
    1. Fourteen receipts become one expense report (PDF), and the email that sends it is allowed from the phone.
    2. A dinner plan with a shopping list is made, opens beside the chat, and is changed by asking from the phone.
    Drawn in HTML at the app's own size (1440x900 window, 402x874 phone) and scaled to fit. Phone widths get the app's
    stacked layout (result above, chat below; 560x860, sidebar folded) and no iPhone, so the words stay readable.
-   The pictures in the page (shots/hero-*) stay for reduced motion and no-JS. All names and numbers are made up. */
+   Reduced motion holds the Conductor still; the pictures (shots/hero-*) stay for no-JS. All names and numbers are made up. */
 (() => {
   const mock = document.querySelector('.mock'), win = mock && mock.querySelector('.mock-win')
   if (!win) return
   const reduce = matchMedia('(prefers-reduced-motion: reduce)')
-  if (reduce.matches) return
   const narrow = matchMedia('(max-width: 734px)')
 
   const css = `
@@ -49,7 +49,7 @@
 .hl-pane { position: absolute; left: 0; top: 0; bottom: 0; width: 765px; overflow: hidden; border-right: 1px solid var(--line); background: var(--bg); transform: translateX(-100%); transition: transform .75s cubic-bezier(.22,.8,.24,1); }
 .hl-chat { position: absolute; right: 0; top: 0; bottom: 0; left: 0; display: flex; flex-direction: column; background: var(--bg); transition: left .75s cubic-bezier(.22,.8,.24,1), top .75s cubic-bezier(.22,.8,.24,1); }
 .hl-desk.open .hl-pane { transform: none; } .hl-desk.open .hl-chat { left: 765px; }
-.hl-desk.snap .hl-pane, .hl-desk.snap .hl-chat { transition: none; }
+.hl-desk.snap .hl-pane, .hl-desk.snap .hl-chat, .hl-desk.conductor .hl-pane, .hl-desk.conductor .hl-chat { transition: none; }
 .hl-fade { transition: opacity .35s ease; } .hl-gone { opacity: 0 !important; }
 
 /* chat */
@@ -124,6 +124,64 @@
 .hl-touch { position: absolute; width: 46px; height: 46px; border-radius: 23px; background: rgba(140,140,148,.45); left: 50%; top: 50%; margin: -23px 0 0 -23px; animation: hl-touch .7s ease-out forwards; pointer-events: none; } @keyframes hl-touch { 0% { transform: scale(.4); opacity: 0 } 25% { opacity: 1 } 100% { transform: scale(1.6); opacity: 0 } }
 .hl-in { animation: hl-in .45s cubic-bezier(.2,.8,.2,1) both; } @keyframes hl-in { from { opacity: 0; transform: translateY(8px) } to { opacity: 1; transform: none } }
 
+
+/* Conductor: Main on the left, its real-shaped cards on the right. No browser is open. */
+.conductor .hl-chat { left: 0 !important; right: 580px; }
+.conductor .hl-chat::before { content: 'Main'; padding: 18px 22px; border-bottom: 1px solid var(--line); font-size: 19px; font-weight: 650; }
+.conductor .hl-pane { left: auto; right: 0; width: 580px; border-right: 0; border-left: 1px solid var(--line); }
+.conductor .hl-msgs { gap: 14px; padding: 22px; }
+.conductor .hl-b { font-size: 17px; padding: 13px 16px; }
+.conductor .hl-b.me { max-width: 94%; }
+.hl-conductor { padding: 20px 24px; height: 100%; background: var(--bg); }
+.hl-conductor h3 { display: flex; align-items: center; gap: 10px; font-size: 23px; letter-spacing: -.02em; margin: 0; }
+.hl-conductor h3 span { background: var(--soft); padding: 1px 8px; border-radius: 6px; font-size: 14px; color: var(--mut); }
+.hl-conductor > p { color: var(--mut); margin: 5px 0 20px; font-size: 14px; }
+.hl-agent-list { border-left: 1px solid var(--line); padding-left: 20px; margin-left: 4px; }
+.hl-agent-card { position: relative; border: 1px solid var(--line); border-radius: 12px; background: var(--soft); padding: 15px; margin: 0 0 16px; }
+.hl-agent-card::before { content: ''; position: absolute; width: 20px; height: 1px; background: var(--line); left: -21px; top: 28px; }
+.hl-agent-top { display: flex; align-items: center; gap: 8px; }
+.hl-agent-icon { display: grid; place-items: center; width: 27px; height: 27px; flex: none; border-radius: 7px; color: #b56a42; background: #f7e4d7; }
+.hl-agent-icon svg { width: 18px; height: 18px; }
+.hl-agent-card b { font-size: 16px; }
+.hl-agent-number { display: inline-block; font: 12px ui-monospace, monospace; color: var(--mut); margin-right: 7px; }
+.hl-agent-card small { display: block; font-size: 14px; color: var(--mut); margin-top: 9px; line-height: 1.5; }
+.hl-agent-state { margin-left: auto; flex: none; border-radius: 12px; padding: 3px 8px; background: color-mix(in srgb, #4381e5 12%, var(--bg)); font-size: 11px; color: #4381e5; }
+.hl-agent-card[data-state="done"] .hl-agent-state { color: #25885a; background: color-mix(in srgb, #25885a 12%, var(--bg)); }
+.hl-agent-card[data-state="needs"] { border-color: var(--amberline); background: var(--amberbg); }
+.hl-agent-card[data-state="needs"] .hl-agent-state { color: #b77822; background: color-mix(in srgb, #b77822 12%, var(--bg)); }
+.hl-agent-card[data-state="working"] { border-color: #739cde; }
+.hl-agent-progress { margin-top: 12px; display: flex; align-items: center; gap: 10px; color: var(--mut); font-size: 12px; }
+.hl-agent-progress i { flex: 1; height: 4px; background: var(--line); border-radius: 3px; overflow: hidden; }
+.hl-agent-progress i::before { content: ''; display: block; width: var(--progress); height: 100%; background: #6795df; transition: width .4s; }
+.hl-agent-detail { margin-top: 13px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 14px; line-height: 1.6; color: var(--ink2); }
+.hl-agent-detail span { display: block; }
+.hl-agent-answers { display: flex; gap: 8px; margin-top: 10px; }
+.hl-agent-answers span { border: 1px solid var(--line); border-radius: 16px; padding: 5px 13px; background: var(--bg); font-size: 13px; }
+.hl-agent-answers .picked { background: var(--mine); color: var(--mineink); }
+.hl-launches { display: grid; gap: 9px; margin-top: 12px; }
+.hl-launches span { display: block; padding: 7px 10px; border-radius: 7px; background: var(--bg); font-size: 15px; }
+.hl-conductor-note { margin: 12px 0 0; padding: 12px 15px; border: 1px solid var(--line); border-radius: 10px; color: var(--mut); font-size: 13px; line-height: 1.5; }
+.hl-phone-agents { display: none; }
+/* The cards set their own height: progress/summary rows must never run under the chat. */
+.hl-phone.conducting .hl-pstage { display: flex; flex-direction: column; }
+.hl-phone.conducting .hl-ps, .hl-phone.conducting .hl-pbar { flex: none; }
+.hl-phone.conducting .hl-phone-agents { display: block; position: relative; flex: none; padding: 8px 14px; border-bottom: 1px solid var(--line); }
+.hl-phone.conducting .hl-pcomp { position: relative; flex: none; }
+.hl-phone-agents > b { display: block; font-size: 16px; margin: 0 0 8px; }
+.hl-phone-agents .hl-agent-card { padding: 8px 10px; margin-bottom: 6px; border-radius: 10px; }
+.hl-phone-agents .hl-agent-card::before, .hl-phone-agents .hl-agent-detail, .hl-phone-agents .hl-agent-answers { display: none; }
+.hl-phone-agents .hl-agent-card b { font-size: 14px; }
+.hl-phone-agents .hl-agent-icon { width: 22px; height: 22px; }
+.hl-phone-agents .hl-agent-icon svg { width: 15px; height: 15px; }
+.hl-phone-agents .hl-agent-card small { font-size: 11px; margin-top: 3px; }
+.hl-phone-agents .hl-agent-progress { font-size: 10px; margin-top: 4px; }
+.hl-phone.conducting .hl-pmsgs { position: relative; top: auto; bottom: auto; flex: 1; min-height: 0; }
+.hl-phone.conducting .hl-pb { font-size: 16px; line-height: 21px; }
+.hl-phone.conducting .hl-launches { display: none; }
+.hl-phone.conducting .hl-ok { font-size: 15px; padding: 10px; }
+.hl-phone.conducting .hl-btn { height: 34px; line-height: 32px; }
+@media (prefers-reduced-motion: reduce) { .hl *, .hl *::before { animation: none !important; transition: none !important; } }
+
 /* phone widths: the app's stacked layout, result above and chat below, sidebar folded */
 .hl-mac.m { border-radius: 12px; } .m .hl-stage { width: 560px; height: 860px; border-radius: 18px; } .m .hl-side { display: none; }
 .m .hl-main { left: 0; top: 0; right: 0; bottom: 0; border-radius: 0; } .m .hl-top { padding-left: 86px; } .m .hl-top .ib { display: none; } .m .hl-tl { top: 18px; }
@@ -133,6 +191,21 @@
 .m .hl-page { width: 520px; margin-left: -260px; padding: 30px 32px; } .m .hl-page .sum { gap: 20px; padding: 18px 20px; } .m .hl-page .sum div:nth-child(3) { display: none; } .m .hl-page .hd, .m .hl-page .lg { font-size: 14px; } .m .hl-page .t div { grid-template-columns: 66px 1fr auto; font-size: 15px; height: 30px; } .m .hl-page .t span:nth-child(2) { display: none; }
 .m .hl-app { width: 100%; padding: 20px; gap: 14px 18px; grid-template-columns: 1fr 226px; } .m .hl-app h3 { font-size: 34px; } .m .hl-ton { height: 146px; padding: 16px 18px; border-radius: 18px; } .m .hl-ton b { font-size: 23px; line-height: 26px; width: 120px; } .m .hl-ton em { margin-top: 3px; } .m .hl-ton svg { width: 180px; height: 180px; right: -62px; top: -16px; }
 .m .hl-days { margin-top: 4px; } .m .hl-days div { height: 36px; grid-template-columns: 42px 1fr; padding: 0 2px; font-size: 15.5px; white-space: nowrap; } .m .hl-days em { display: none; } .m .hl-shop { padding: 16px 16px 0; border-radius: 18px; } .m .hl-it { height: 34px; }
+
+.m .hl-desk.conductor .hl-chat { top: 0; left: 0 !important; right: 0; bottom: auto; height: 366px; }
+.m .hl-desk.conductor .hl-chat::before { padding: 9px 16px; font-size: 18px; }
+.m .hl-desk.conductor .hl-msgs { padding: 10px 16px; gap: 9px; }
+.m .hl-desk.conductor .hl-b { font-size: 17px; padding: 10px 14px; }
+.m .hl-desk.conductor .hl-pane { top: 366px; height: 446px; bottom: 0; width: 100%; border-left: 0; border-top: 1px solid var(--line); }
+.m .hl-conductor { padding: 12px 18px; }
+.m .hl-conductor h3 { font-size: 21px; }
+.m .hl-conductor > p { margin: 2px 0 9px; font-size: 13px; }
+.m .hl-agent-card { padding: 10px 12px; margin-bottom: 8px; }
+.m .hl-agent-card small { margin-top: 4px; font-size: 13px; }
+.m .hl-agent-progress { margin-top: 5px; }
+.m .hl-agent-detail, .m .hl-conductor-note { display: none; }
+.m .hl-agent-answers { margin-top: 6px; }
+.m .hl-agent-answers span { padding: 3px 10px; }
 `
   const st = document.createElement('style'); st.textContent = css; document.head.append(st)
 
@@ -190,7 +263,7 @@
   const phone = h(`<div class="hl hl-phone" aria-hidden="true"><div class="hl-screen"><div class="hl-pstage">
     <div class="hl-ps"><span>9:41</span><span><svg width="18" height="12" viewBox="0 0 18 12" style="fill:currentColor;stroke:none"><rect y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" width="3" height="12" rx="1"/></svg><svg width="27" height="13" viewBox="0 0 27 13" style="stroke:none"><rect x=".5" y=".5" width="23" height="12" rx="3.5" stroke="currentColor" stroke-width="1" opacity=".4"/><rect x="2" y="2" width="20" height="9" rx="2" fill="currentColor"/></svg></span></div>
     <div class="hl-pbar"><i>${svg('<path d="M10 3 5 8l5 5"/>')}</i><b data-k="ptitle"></b><small>Home</small><i>${svg('<path d="M3.5 8h.01M8 8h.01M12.5 8h.01"/>')}</i></div>
-    <div class="hl-pmsgs hl-fade" data-k="pmsgs"></div>
+    <div class="hl-phone-agents" data-k="pagents"></div><div class="hl-pmsgs hl-fade" data-k="pmsgs"></div>
     <div class="hl-pcomp"><i>${svg('<path d="M8 3v10M3 8h10"/>')}</i><div class="hl-pfield" data-k="pfield"></div><i data-k="psend">${UP}</i></div>
     <div class="hl-plist hl-fade" data-k="plist"><h5>Chats</h5>${recents.slice(2).concat([['', 'Cancel the gym', 'Home'], ['', 'Quiz for Saturday', 'Family'], ['', 'Compare broadband', 'Home']]).map((r) => `<div>${FOLDER}<span><b>${r[1]}</b><small>${r[2]}</small></span></div>`).join('')}</div>
   </div></div><img src="shots/iphone-frame-600.webp" alt="" width="600" height="1227"></div>`)
@@ -241,6 +314,8 @@
 
   /* a fresh chat on both screens */
   const open = (id, title) => {
+    desk.classList.toggle('conductor', id === 'conductor')
+    phone.classList.toggle('conducting', id === 'conductor')
     desk.classList.add('snap'); desk.classList.remove('open'); globe.classList.remove('on')
     void desk.offsetWidth; desk.classList.remove('snap')
     pane.replaceChildren(); msgs.replaceChildren(); pmsgs.replaceChildren(); idle(); pidle()
@@ -252,11 +327,73 @@
     open(id, title); desk.classList.remove('hl-gone'); pmsgs.classList.remove('hl-gone'); await sleep(360)
   }
 
+  // Cards use the app's topic tile, session number, state pill and progress meter.
+  const topic = [svg('<path d="M4 2v5M2 2v4c0 2 4 2 4 0V2M4 8v6M11 2v12M11 2c-3 3-3 6 0 6"/>'), svg('<path d="M4 2h7l2 2v10H3V2zM6 6h4M6 9h4M6 12h3"/>'), svg('<rect x="2" y="4" width="12" height="10" rx="2"/><path d="M2 7h12M5 2v4M11 2v4"/>')];
+  const agentCard = (id, name, state, status, progress, summary, detail) => `<div class="hl-agent-card" data-agent="${id}" data-state="${state}" style="--progress:${progress}%">
+    <div class="hl-agent-top"><span class="hl-agent-icon">${topic[id - 101]}</span><b>${name}</b><span class="hl-agent-state">${status}</span></div>
+    <small><span class="hl-agent-number">#${id}</span>${summary}</small>
+    <div class="hl-agent-progress"><i></i><span>${progress}%</span></div>${detail}</div>`;
+  const syncAgents = () => { k(phone, 'pagents').innerHTML = '<b>Agents · 3</b>' + pane.querySelector('.hl-agent-list').innerHTML; };
+  const updateAgent = (id, state, status, progress, summary) => {
+    const card = pane.querySelector(`[data-agent="${id}"]`);
+    card.dataset.state = state; card.style.setProperty('--progress', progress + '%');
+    card.querySelector('.hl-agent-state').textContent = status;
+    card.querySelector('.hl-agent-progress span').textContent = progress + '%';
+    card.querySelector('small').innerHTML = `<span class="hl-agent-number">#${id}</span>${summary}`;
+    syncAgents();
+  };
+  const conductor = () => {
+    open('conductor', 'Main · Conductor');
+    desk.classList.remove('hl-gone'); pmsgs.classList.remove('hl-gone');
+    plist.classList.add('hl-gone');
+    both('Help me get ready for the week. Plan dinners for four, sort these receipts, and make a birthday invitation.', true);
+    both('I’ll split that into three jobs. You can follow everything here.<div class="hl-launches"><span>#101 · Dinners this week</span><span>#102 · November expenses</span><span>#103 · Birthday invitation</span></div>');
+    both('Keep dinners under 40 minutes. The party is on Saturday.', true);
+    both('Got it. The dinner agent is planning quick meals, and the receipts agent has read 9 of 14 receipts.');
+    both('The invitation agent needs one detail: what time should the party start?');
+    const ask = '<div class="hl-ok" data-k="party-ask"><p><b>#103 · Party time</b></p><div><span class="hl-btn yes">3 pm</span><span class="hl-btn">5 pm</span></div></div>';
+    say(msgs, h(ask)); say(pmsgs, h(ask));
+    pane.innerHTML = `<div class="hl-conductor"><h3>Agents <span>3</span></h3><p>Home · Your week, coming together</p><div class="hl-agent-list">
+      ${agentCard(103, 'Birthday invitation', 'needs', 'Needs you', 50, 'What time should the party start?', '<div class="hl-agent-detail"><span>✓ Saturday · Invitation drafted</span><span>One answer, then the agent can finish.</span></div><div class="hl-agent-answers"><span>3 pm</span><span>5 pm</span></div>')}
+      ${agentCard(101, 'Dinners this week', 'working', 'Working', 75, 'Choosing quick meals for four.', '<div class="hl-agent-detail"><span>✓ Seven dinners planned</span><span>✓ All under 40 minutes</span><span>Building your shopping list…</span></div>')}
+      ${agentCard(102, 'November expenses', 'working', 'Working', 64, '9 of 14 receipts sorted.', '<div class="hl-agent-detail"><span>✓ Travel and meals grouped</span><span>Checking totals against each receipt…</span></div>')}
+    </div><div class="hl-conductor-note">Each job has its own agent. Main brings the results and questions back to you.</div></div>`;
+    desk.classList.add('open'); // An agents list, not a browser pane: leave the globe unselected.
+    field.innerHTML = PH('Message Main…'); pfield.innerHTML = '<span class="hl-ph">Message Main…</span>';
+    syncAgents(); step('conductor');
+    msgs.scrollTop = msgs.scrollHeight; pmsgs.scrollTop = pmsgs.scrollHeight;
+  };
+
   /* ---------- the story ---------- */
   const ask1 = 'Turn these receipts into my expense report and email it to Marta in finance.'
   const send1 = () => { idle(); say(msgs, receipts(5)); say(pmsgs, receipts(4)); both(ask1, true); plist.classList.add('hl-gone') }
   const play = async (first) => {
     const my = ++gen, live = () => my === gen && !stopped
+
+    conductor();
+    await sleep(2200); if (!live()) return;
+    updateAgent(101, 'done', 'Done', 100, 'Seven dinners and a shopping list are ready.');
+    pane.querySelector('[data-agent="101"] .hl-agent-detail').innerHTML = '<span>✓ Seven dinners · Ready to open</span><span>✓ Shopping list · 12 ingredients</span>';
+    both('Your dinner plan is ready: seven quick meals and a shopping list.');
+    step('conductor-done');
+    await sleep(2200); if (!live()) return;
+    for (const box of [msgs, pmsgs]) box.querySelector('[data-k="party-ask"]')?.remove();
+    both('Saturday at 3 pm, please.', true);
+    const answers = pane.querySelector('[data-agent="103"] .hl-agent-answers');
+    answers.firstElementChild.classList.add('picked');
+    updateAgent(103, 'working', 'Working', 75, 'Your answer: Saturday at 3 pm.');
+    both('Passed 3 pm to the invitation agent. It’s adding the time now.');
+    step('conductor-answered');
+    await sleep(2200); if (!live()) return;
+    updateAgent(103, 'done', 'Done', 100, 'Saturday, 3 pm · Invitation ready.');
+    pane.querySelector('[data-agent="103"] .hl-agent-detail').innerHTML = '<span>✓ Your answer added · Saturday at 3 pm</span><span>✓ Ready to share when you want</span>';
+    updateAgent(102, 'working', 'Working', 93, 'All 14 receipts checked. Writing your report.');
+    both('The invitation is ready too. I’ll open the expense report next.');
+    step('conductor-ready');
+    await sleep(3600); if (!live()) return;
+    await fadeTo('report', 'November expenses'); if (!live()) return;
+    send1(); working(msgs); working(pmsgs);
+    first = true;
 
     /* 1. receipts in, one PDF out, sent */
     let w = []
@@ -332,17 +469,17 @@
   }
 
   /* ---------- start ---------- */
-  const alt = mock.querySelector('.mock-mac img')?.alt
+  const alt = 'Superagent: Main delegates dinners, an expense report and a birthday invitation to three agents, showing their working, done and needs-you states, with the same chat on iPhone.'
   mac.setAttribute('role', 'img'); mac.setAttribute('aria-label', alt || 'Superagent finishing everyday jobs')
   win.append(mac); win.after(phone)
   mock.classList.add('live')
-  open('report', 'November expenses'); send1(); working(msgs); working(pmsgs); step('work'); fit()
+  conductor(); fit()
   new ResizeObserver(fit).observe(mock)
   new IntersectionObserver((es) => { visible = es[0].isIntersecting }, { threshold: 0.15 }).observe(mock)
   reduce.addEventListener('change', () => {
     if (!reduce.matches || stopped) return
     stopped = true; gen++
-    mac.remove(); phone.remove(); mock.classList.remove('live'); window.__heroStatic && window.__heroStatic()
+    conductor(); fit()
   })
-  loop()
+  if (!reduce.matches) loop()
 })()
