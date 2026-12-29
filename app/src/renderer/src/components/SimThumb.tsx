@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { openSimModal, useSimHolders } from '../lib/sim-holders'
+import { onSimTurn, readSimTurn } from '../lib/sim-orientation'
 import { deviceWord } from '../../../shared/sim-handoff'
 import { deviceShape, hasTop, type Turn } from '../../../shared/device-frame'
 import { DeviceFrame } from './DeviceFrame'
@@ -61,25 +62,40 @@ export function SimThumb({ chatId }: { chatId: string }): React.JSX.Element | nu
   }, [live, udid])
 
   const shape = deviceShape(holder?.model || holder?.name || '', img?.w ?? 0, img?.h ?? 0)
-  // The picture says a device is on its side, not which way. Asked only where it shows (the island's
-  // end, the Home button's), now and then: main compares two screenshots for the answer.
+  // The picture says a device is on its side, not which way. A turn made in Superagent, or read by
+  // the live pane, is heard at once. For the rest it is asked, only where it shows (the island's end,
+  // the Home button's), now and then: main compares two screenshots for the answer.
   const sideways = !!img && img.w > img.h
   const ask = live && sideways && hasTop(shape) ? udid : undefined
   const [turned, setTurned] = useState<{ udid: string; turn: Turn } | null>(null)
+  useEffect(
+    () =>
+      onSimTurn((u, turn) => {
+        if (u !== udid) return
+        // Upright: whichever side it lies on next is not known yet.
+        setTurned((p) =>
+          turn === 'portrait' ? null : p?.udid === u && p.turn === turn ? p : { udid: u, turn }
+        )
+      }),
+    [udid]
+  )
   useEffect(() => {
     if (!ask) return
-    let alive = true
+    // A check that fell while the window was hidden is made up for when it shows again.
+    let missed = false
     const check = (): void => {
-      if (document.hidden) return
-      void window.cove.simOrientation?.(ask).then((turn) => {
-        if (alive && turn && turn !== 'portrait') setTurned({ udid: ask, turn })
-      })
+      missed = document.hidden
+      if (!missed) void readSimTurn(ask)
+    }
+    const shown = (): void => {
+      if (missed && !document.hidden) check()
     }
     check()
     const t = setInterval(check, 30_000)
+    document.addEventListener('visibilitychange', shown)
     return () => {
-      alive = false
       clearInterval(t)
+      document.removeEventListener('visibilitychange', shown)
     }
   }, [ask])
 
