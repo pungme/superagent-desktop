@@ -5,7 +5,7 @@ import { readFile, mkdir, writeFile } from 'node:fs/promises'
 import { resolve, extname } from 'node:path'
 import assert from 'node:assert/strict'
 const root = resolve(import.meta.dirname, '../../docs')
-const out = resolve(process.argv[2] || '../../.superagent/landing-hero-2')
+const out = resolve(process.argv[2] || '../../.superagent/landing-hero-3')
 await mkdir(out, { recursive: true })
 const server = createServer(async (req, res) => {
   try {
@@ -149,6 +149,53 @@ try {
     const { context, page } = await open(390, 'light', 'Mac', { javaScriptEnabled: false })
     assert.ok(await page.locator('.hero .mac-dl').isVisible()); assert.ok(await page.locator('.hero .win-dl').isVisible())
     await context.close(); results.push('JavaScript disabled: both downloads and fixed headline remain')
+  }
+  // Sample every animation frame, not just the final screenshot, on both desktop sizes/themes.
+  for (const width of [1440, 1024]) for (const theme of ['light', 'dark']) {
+    const { context, page, errors } = await open(width, theme)
+    await page.evaluate(() => {
+      window.phoneBoundary = { frames: 0, conductorFrames: 0, minimumGap: Infinity, failures: [] }
+      const sample = () => {
+        const report = window.phoneBoundary, phone = document.querySelector('.hl-phone')
+        report.frames++
+        if (phone.classList.contains('conducting')) {
+          report.conductorFrames++
+          const list = phone.querySelector('.hl-phone-agents').getBoundingClientRect()
+          const chat = phone.querySelector('.hl-pmsgs').getBoundingClientRect()
+          const card = phone.querySelector('.hl-agent-card:last-child').getBoundingClientRect()
+          const progress = phone.querySelector('.hl-agent-card:last-child .hl-agent-progress').getBoundingClientRect()
+          const composer = phone.querySelector('.hl-pcomp').getBoundingClientRect()
+          report.minimumGap = Math.min(report.minimumGap, chat.top - card.bottom)
+          if (list.bottom > chat.top + .1 || card.bottom > list.bottom || progress.bottom > chat.top || chat.bottom > composer.top + .1) {
+            report.failures.push({ step: document.querySelector('.mock').dataset.step, listBottom: list.bottom, chatTop: chat.top, cardBottom: card.bottom, progressBottom: progress.bottom })
+          }
+        } else if (getComputedStyle(phone.querySelector('.hl-phone-agents')).display !== 'none') {
+          report.failures.push({ step: document.querySelector('.mock').dataset.step, reason: 'agents not hidden outside Conductor' })
+        }
+        requestAnimationFrame(sample)
+      }
+      requestAnimationFrame(sample)
+    })
+    const seen = new Set()
+    for (let elapsed = 0; elapsed < 60000; elapsed += 250) {
+      const step = await page.locator('.mock').getAttribute('data-step')
+      if (!seen.has(step)) {
+        seen.add(step)
+        await page.waitForTimeout(120)
+        await page.locator('.hl-phone').screenshot({path: `${out}/phone-${width}-${theme}-${step}.png`})
+      }
+      await page.clock.runFor(250)
+      if (step === 'changed') break
+    }
+    const boundary = await page.evaluate(() => window.phoneBoundary)
+    assert.deepEqual(boundary.failures, [], `phone overlap at ${width}/${theme}`)
+    assert.ok(boundary.conductorFrames > 400, 'must sample the whole Conductor sequence')
+    assert.ok(boundary.minimumGap >= 2, `no clean card/chat gap: ${boundary.minimumGap}`)
+    for (const step of ['conductor', 'conductor-done', 'conductor-answered', 'conductor-ready', 'report', 'approve', 'sent', 'app', 'changed']) assert.ok(seen.has(step), `missing animation step ${step}`)
+    assert.deepEqual(errors, [])
+    results.push(`${width}px ${theme}: ${boundary.frames} animation frames checked (${boundary.conductorFrames} Conductor); minimum third-card/chat gap ${boundary.minimumGap.toFixed(2)}px; zero overlaps; all ${seen.size} story steps captured`)
+    await writeFile(`${out}/phone-boundary-${width}-${theme}.json`, JSON.stringify({ ...boundary, steps: [...seen] }, null, 2))
+    await context.close()
   }
   {
     const { context, page, errors } = await open(1024, 'light')

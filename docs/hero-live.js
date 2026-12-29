@@ -162,7 +162,11 @@
 .hl-launches span { display: block; padding: 7px 10px; border-radius: 7px; background: var(--bg); font-size: 15px; }
 .hl-conductor-note { margin: 12px 0 0; padding: 12px 15px; border: 1px solid var(--line); border-radius: 10px; color: var(--mut); font-size: 13px; line-height: 1.5; }
 .hl-phone-agents { display: none; }
-.hl-phone.conducting .hl-phone-agents { display: block; position: absolute; top: 114px; left: 0; right: 0; height: 270px; padding: 8px 14px; border-bottom: 1px solid var(--line); }
+/* The cards set their own height: progress/summary rows must never run under the chat. */
+.hl-phone.conducting .hl-pstage { display: flex; flex-direction: column; }
+.hl-phone.conducting .hl-ps, .hl-phone.conducting .hl-pbar { flex: none; }
+.hl-phone.conducting .hl-phone-agents { display: block; position: relative; flex: none; padding: 8px 14px; border-bottom: 1px solid var(--line); }
+.hl-phone.conducting .hl-pcomp { position: relative; flex: none; }
 .hl-phone-agents > b { display: block; font-size: 16px; margin: 0 0 8px; }
 .hl-phone-agents .hl-agent-card { padding: 8px 10px; margin-bottom: 6px; border-radius: 10px; }
 .hl-phone-agents .hl-agent-card::before, .hl-phone-agents .hl-agent-detail, .hl-phone-agents .hl-agent-answers { display: none; }
@@ -171,7 +175,7 @@
 .hl-phone-agents .hl-agent-icon svg { width: 15px; height: 15px; }
 .hl-phone-agents .hl-agent-card small { font-size: 11px; margin-top: 3px; }
 .hl-phone-agents .hl-agent-progress { font-size: 10px; margin-top: 4px; }
-.hl-phone.conducting .hl-pmsgs { top: 384px; }
+.hl-phone.conducting .hl-pmsgs { position: relative; top: auto; bottom: auto; flex: 1; min-height: 0; }
 .hl-phone.conducting .hl-pb { font-size: 16px; line-height: 21px; }
 .hl-phone.conducting .hl-launches { display: none; }
 .hl-phone.conducting .hl-ok { font-size: 15px; padding: 10px; }
