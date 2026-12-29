@@ -13,9 +13,12 @@ Pushing to `main` releases nothing on its own. A release starts when
 2. write `app/notes-<version>.md` — the release script refuses without it
 3. commit both and push to `main`
 
-`.github/workflows/release.yml` then builds, signs, notarizes, staples and
-publishes on a macOS runner. Proven working since 1.9.1-beta.18; all five
-secrets are set (`MAC_CERT_P12_BASE64`, `MAC_CERT_PASSWORD`, `APPLE_ID`,
+`.github/workflows/release.yml` then runs side by side: typecheck, the tests, the
+Mac build (sign, notarize, staple) and the Windows installer. The files wait in a
+draft release; the `publish` job makes it public in one call, and only when the
+typecheck, the tests and the Mac build passed. Otherwise the draft is removed: use
+"Re-run all jobs", not "Re-run failed jobs". All five secrets are set
+(`MAC_CERT_P12_BASE64`, `MAC_CERT_PASSWORD`, `APPLE_ID`,
 `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`).
 
 **The channel is the version, not a branch.** `1.9.1-beta.19` publishes as a
