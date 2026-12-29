@@ -57,9 +57,10 @@ export interface AgentBackend {
    * Deliver a user message. `imagePaths` are the on-disk copies of `images`
    * (the caller saves them either way), for a backend that prefers file paths
    * to inline base64. False if the session is no longer accepting messages.
+   * `news`: a notice of Superagent's, which gets no line of its own when it fails.
    * `own`: Superagent's own /compact, never sent again when it fails (model-recovery.ts).
    */
-  send(text: string, images: AgentImage[], imagePaths: string[], uuid?: string, own?: boolean): boolean
+  send(text: string, images: AgentImage[], imagePaths: string[], uuid?: string, own?: boolean, news?: boolean): boolean
   /** Take back a message sent with this `uuid`. True: the agent never read it, and never will. Claude only. */
   takeBack?(uuid: string): Promise<boolean>
   /**
@@ -106,7 +107,7 @@ export interface AgentBackend {
   /** Recovery gave up for now with messages of the person still unanswered. */
   readonly kept?: boolean
   /** Keep a message until the old process is gone. */
-  keep?(text: string, images: AgentImage[], imagePaths: string[], uuid?: string): boolean
+  keep?(text: string, images: AgentImage[], imagePaths: string[], uuid?: string, news?: boolean): boolean
   /** This session ends while it keeps messages: they are the caller's now, for the next one. */
   takeKept?(): { text: string; images: AgentImage[]; paths: string[] }[]
   /**

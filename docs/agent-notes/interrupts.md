@@ -217,11 +217,16 @@ rather than allowing overlapping processes, and says so. It is no longer for goo
 (signal 0) and tries to end it again, every 2 min, at every message and at every new start of the chat. Meanwhile `blocked` is
 true and a message goes to `keep`, not `send`; all of it goes in, in order, once the old one is gone.
 
-Terminal connection replacements back off 2, 4, 8, 16, 30 s, then pause after five automatic retries, or after 5 minutes of
-silence in total (`SILENT_MAX_MS`: "No response from API", "stream idle"; those two were not recognised as a connection failure
-until #742's second review and retried without end). Any other failure pauses after ten retries (about 3 min; an overloaded provider
-gets that long), and with nobody waiting after five. DNS success, metadata and partial output do not reset a budget; a
+Terminal connection replacements back off 2, 4, 8, 16, 30 s, then pause after five automatic retries; any other failure pauses after
+ten (an overloaded provider gets about 3 to 5 min), and with nobody waiting after five. **Every kind also pauses once its runs have
+waited 5 minutes on the model together** (`FAILED_MAX_MS`): counting runs alone took 36 min with a 500 after 180 s each. An open step
+is no waiting; a run of over 20 min is taken for a sleeping Mac, once; a first failure that is not silence always gets one new
+process. ("No response from API" and "stream idle" were not recognised as a connection failure until #742's second review and
+retried without end.) DNS success, metadata and partial output do not reset a budget; a
 successful answer does. While the network itself is away (DNS) nothing is started and it goes on by itself when it is back.
+**A notice stands below the message it is about** (#759): the window rewrites a line with a known `noticeId` where it stands, so a
+second message that failed too had nothing under it. A message after a pause or a block, or written while it still tries, gets a
+new id; Superagent's own notices (`news`) do not, or an outage fills the chat. "paused again after 7 tries" counts as the line before.
 **A pause ends the turn** (one quiet result, then the notice): no "Working", no "Waiting for the agent to read it". Text, picture
 data/paths, order and IDs stay pending (`kept`); a new message brings one more attempt with all of it. Superagent's own /compact
 never goes in front of kept messages. A session that is stopped with kept messages (another account or model, asleep, its view

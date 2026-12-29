@@ -116,3 +116,105 @@ it('a new start of the chat looks again too, and takes what was kept', async () 
   expect(r.runs).toHaveLength(2)
   expect(r.runs[1].send.mock.calls.map((c) => c[0])).toEqual(['third'])
 })
+
+type Line = { id: string; text: string }
+/** The chat as the window draws it: a notice with a known id is rewritten where it stands (EasyChat). */
+const drawn = (r: R, said: { at: number; text: string }[]): string[] => {
+  const out: Line[] = []
+  r.events.forEach((e, i) => {
+    for (const m of said) if (m.at === i) out.push({ id: '', text: m.text })
+    if (e.subtype !== 'model_recovery') return
+    const old = e.noticeId ? out.find((l) => l.id === e.noticeId) : undefined
+    if (old) old.text = String(e.message)
+    else if (e.offline !== false) out.push({ id: String(e.noticeId ?? ''), text: String(e.message) })
+  })
+  for (const m of said) if (m.at >= r.events.length) out.push({ id: '', text: m.text })
+  return out.map((l) => l.text)
+}
+const sixResets = async (r: R): Promise<void> => {
+  for (const d of [2000, 4000, 8000, 16000, 30000, 0]) { fail(r, RESET); await vi.advanceTimersByTimeAsync(d) }
+}
+it('a message after a pause that fails too gets its own line below it, and words that agree', async () => {
+  const r = setup()
+  const said = [{ at: 0, text: 'ONE' }]
+  r.proxy.send('ONE', [], [], 'a')
+  await sixResets(r)
+  for (const text of ['TWO', 'THREE']) {
+    said.push({ at: r.events.length, text })
+    r.proxy.send(text, [], [], text)
+    await vi.advanceTimersByTimeAsync(0)
+    fail(r, RESET)
+  }
+  const lines = drawn(r, said)
+  expect(lines.map((l) => (l.includes('paused') ? 'pause' : l))).toEqual(['ONE', 'pause', 'TWO', 'pause', 'THREE', 'pause'])
+  expect(lines[1]).toContain('paused after five automatic retries (6 tries)')
+  expect(lines[3]).toContain('paused again after 7 tries')
+  expect(lines[5]).toContain('paused again after 8 tries')
+  // Superagent's own notices bring no line each: thirty in an outage filled a chat once.
+  r.proxy.send('[Superagent] news', [], [], 'n', false, true)
+  await vi.advanceTimersByTimeAsync(0)
+  fail(r, RESET)
+  expect(drawn(r, said)).toHaveLength(6)
+  // Answered at last: the newest line says so, nothing still says it tries.
+  r.proxy.send('FOUR', [], [], 'd')
+  await vi.advanceTimersByTimeAsync(0)
+  r.runs.at(-1)!.host.event(text('Here'))
+  expect(drawn(r, said).at(-1)).toContain('Connection restored')
+  expect(drawn(r, said).join()).not.toContain('Trying again')
+})
+it('a message written while it still tries has the pause below it', async () => {
+  const r = setup()
+  r.proxy.send('ONE', [], [], 'a')
+  fail(r, RESET)
+  const said = [{ at: 0, text: 'ONE' }, { at: r.events.length, text: 'TWO' }]
+  r.proxy.send('TWO', [], [], 'b')
+  await vi.advanceTimersByTimeAsync(2000)
+  for (const d of [4000, 8000, 16000, 30000, 0]) { fail(r, RESET); await vi.advanceTimersByTimeAsync(d) }
+  expect(drawn(r, said)).toEqual(['ONE', 'Connection to Claude dropped.', 'TWO', expect.stringContaining('paused after five')])
+})
+it('a process that would not end: each new message has the line below it', async () => {
+  vi.spyOn(process, 'kill').mockImplementation(() => true)
+  const r = setup({ pid: 4244, ends: async () => false })
+  const said = [{ at: 0, text: 'ONE' }]
+  r.proxy.send('ONE', [], [], 'a')
+  fail(r, RESET)
+  await vi.advanceTimersByTimeAsync(2000)
+  for (const text of ['TWO', 'THREE']) {
+    said.push({ at: r.events.length, text })
+    r.proxy.keep!(text, [], [], text)
+    await vi.advanceTimersByTimeAsync(1000)
+  }
+  r.proxy.keep!('[Superagent] news', [], [], 'n', true)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(drawn(r, said).map((l) => (l.includes('has not stopped') ? 'blocked' : l))).toEqual(['ONE', 'blocked', 'TWO', 'blocked', 'THREE', 'blocked'])
+})
+it.each([
+  ['a 500 after 180 s', 'API Error: 500 Internal server error', 180_000, 2],
+  ['a reset after 299 s', RESET, 299_000, 2],
+  ['overloaded after 10 s', 'API Error: 529 Overloaded', 10_000, 11]
+])('one time limit for every failure: %s', async (_n, why, runMs, runs) => {
+  const r = setup()
+  const from = Date.now()
+  r.proxy.send('work', [], [], 'a')
+  while (!ends(r)) {
+    const n = r.runs.length
+    await vi.advanceTimersByTimeAsync(runMs)
+    // The CLI's own error line comes first; it is no sign of life.
+    r.runs.at(-1)!.host.event({ type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text: why }] } })
+    r.runs.at(-1)!.host.event({ type: 'result', subtype: 'success', is_error: true, result: why })
+    while (r.runs.length === n && !ends(r)) await vi.advanceTimersByTimeAsync(500)
+  }
+  expect(r.runs).toHaveLength(runs)
+  expect(Date.now() - from).toBeLessThan(11 * 60_000)
+  expect(r.said().at(-1)).toMatch(/[Pp]aused after .* kept/)
+})
+it('a long step is no waiting on the model: a crash in it is retried', async () => {
+  const r = setup()
+  r.proxy.send('build', [], [], 'a')
+  r.runs[0].host.event({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't', name: 'Bash' }] } })
+  await vi.advanceTimersByTimeAsync(12 * 60_000)
+  r.runs[0].host.exit(1, 'provider crashed')
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(r.runs).toHaveLength(2)
+  expect(ends(r)).toBe(0)
+})

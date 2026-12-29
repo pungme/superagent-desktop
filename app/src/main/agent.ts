@@ -2031,15 +2031,15 @@ interface MidSend {
 }
 
 /** To the agent, or kept by its recovery while an old process of it is still there (model-recovery.ts). */
-function put({ backend }: AgentSession, m: FoldPart, uuid: string): boolean {
-  if (backend.blocked) return backend.keep?.(m.text, m.images, m.paths, uuid) ?? false
-  return backend.send(m.text, m.images, m.paths, uuid)
+function put({ backend }: AgentSession, m: FoldPart, uuid: string, news = false): boolean {
+  if (backend.blocked) return backend.keep?.(m.text, m.images, m.paths, uuid, news) ?? false
+  return news ? backend.send(m.text, m.images, m.paths, uuid, false, true) : backend.send(m.text, m.images, m.paths, uuid)
 }
 
 /** Write to the agent. Mid-turn the message can be taken back until it is read. */
 function writeTo(session: AgentSession, m: Omit<MidSend, 'uuid'>, midTurn: boolean): boolean {
   const uuid = randomUUID()
-  if (!put(session, m, uuid)) return false
+  if (!put(session, m, uuid, m.sent?.origin.source === 'superagent')) return false
   if (!midTurn) session.mid = []
   else session.mid = [...session.mid, { ...m, uuid }].slice(-20)
   return true
@@ -2657,7 +2657,7 @@ function flushHeld(id: string): void {
   const merged = mergeParts(h.parts)
   if (h.notices && h.parts.length > 1) merged.text = `${merged.text}\n\n${FOLDED_NOTICES_NOTE}`
   const session = sessions.get(id)
-  if (session) put(session, merged, randomUUID())
+  if (session) put(session, merged, randomUUID(), h.notices)
   session?.unanswered.written()
 }
 
