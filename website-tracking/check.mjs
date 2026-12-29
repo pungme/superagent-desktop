@@ -11,9 +11,10 @@ const { default: worker, DownloadCounts } = await import(pathToFileURL(`${artifa
 const stored = new Map();
 const storage = { get: async k => structuredClone(stored.get(k)), put: async (k,v) => { stored.set(k,structuredClone(v)); }, transaction: async fn => fn(storage) };
 const object = new DownloadCounts({ storage });
-const env = { COUNTS: { idFromName: n => n, get: () => object } };
+const auth = { Authorization: `Basic ${btoa('pungme:made-up test password')}` };
+const env = { COUNTS_PASSWORD: 'made-up test password', SIGN_INS: { limit: async () => ({ success: true }) }, COUNTS: { idFromName: n => n, get: () => object } };
 const request = (body, origin = 'https://superagent.computer') => new Request('https://counter/click', { method:'POST', headers:{Origin:origin}, body });
-const counts = async () => (await worker.fetch(new Request('https://counter/counts.json'),env)).json();
+const counts = async () => (await worker.fetch(new Request('https://counter/counts.json',{headers:auth}),env)).json();
 for (const [body,origin,status] of [['{}',undefined,400],['null',undefined,400],['x'.repeat(129),undefined,413],['{"platform":"mac","placement":"hero"}','https://evil.example',403]]) {
   assert.equal((await worker.fetch(request(body,origin),env)).status,status);
 }
@@ -23,7 +24,7 @@ const server = createServer(async (req,res) => {
   try {
     const path = new URL(req.url,'http://localhost').pathname;
     if (path === '/counter') {
-      const response = await worker.fetch(new Request('https://counter/'),env);
+      const response = await worker.fetch(new Request('https://counter/',{headers:auth}),env);
       res.writeHead(response.status,Object.fromEntries(response.headers)); res.end(await response.text()); return;
     }
     const file = resolve(root, 'docs', path === '/' ? 'index.html' : `.${path}`);
