@@ -19,6 +19,7 @@ import {
   type CheckRun,
   type HookAnswer
 } from '../shared/finish-check'
+import { COMPACT_NOTE } from '../shared/tidy'
 import { judgedChanges, readJudged, type KvLike } from './judged-tests'
 
 /**
@@ -85,6 +86,24 @@ export function finishHookSettings(scriptPath: string): Record<string, unknown> 
       }
     ]
   }
+}
+
+/** What a Conductor's compaction is told to keep (shared/tidy.ts), as the file its hook prints. */
+export const COMPACT_NOTE_FILE = 'superagent-compact-note.txt'
+
+/**
+ * The PreCompact hook of a Conductor: Claude Code adds what it prints to the instructions of every
+ * compaction, its own too. It only prints a file: missing or unreadable, the compaction goes on without.
+ */
+export function compactHookSettings(dir: string, platform: NodeJS.Platform = process.platform): Record<string, unknown> {
+  if (platform === 'win32') return {}
+  const path = join(dir, COMPACT_NOTE_FILE)
+  try {
+    if (!existsSync(path) || readFileSync(path, 'utf8') !== COMPACT_NOTE) writeFileSync(path, COMPACT_NOTE)
+  } catch {
+    return {}
+  }
+  return { PreCompact: [{ hooks: [{ type: 'command', command: `cat '${path.replace(/'/g, `'\\''`)}'`, timeout: 10 }] }] }
 }
 
 /** The project's check script in the agent's folder, relative; null when it has none. */

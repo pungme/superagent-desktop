@@ -6,7 +6,7 @@ import { spawn, ChildProcessWithoutNullStreams } from 'child_process'
 import { randomUUID } from 'crypto'
 import { StringDecoder } from 'node:string_decoder'
 import os from 'os'
-import { finishHookPath, getHookUrl } from '../hooks'
+import { compactHook, finishHookPath, getHookUrl } from '../hooks'
 import { finishHookSettings } from '../finish-check'
 import { getMcpUrl } from '../mcp'
 import { buildAppendedPrompt, userAppBrief } from '../prompts'
@@ -65,6 +65,8 @@ export function buildAgentArgs(
     resume?: string | null
     mcpConfig?: string
     finishHook?: string | null
+    /** A Conductor's: what its compactions keep (finish-check.ts compactHookSettings). */
+    compactHook?: Record<string, unknown>
     /** The account it runs on: a model's used-up allowance is that account's alone. */
     accountId?: string | null
   } = {}
@@ -129,9 +131,10 @@ export function buildAgentArgs(
   const memoryDir = projectMemoryDir(opts.cwd)
   // The finish check (main/finish-check.ts): a Stop hook that may send the agent back once it reports
   // the work finished. Claude Code adds these hooks to the person's own; Superagent decides per call.
+  const hooks = { ...(ctx.finishHook ? finishHookSettings(ctx.finishHook) : {}), ...ctx.compactHook }
   const settings: Record<string, unknown> = {
     ...(memoryDir ? { autoMemoryDirectory: memoryDir } : {}),
-    ...(ctx.finishHook ? { hooks: finishHookSettings(ctx.finishHook) } : {})
+    ...(Object.keys(hooks).length ? { hooks } : {})
   }
   if (Object.keys(settings).length) args.push('--settings', JSON.stringify(settings))
   // Hard stops: Cron* and ScheduleWakeup both work by asking whatever runs the
@@ -355,6 +358,7 @@ export function startClaudeSession(
         resume,
         mcpConfig: ctx.mcpConfigPath,
         finishHook: finishHookPath(),
+        compactHook: opts.compactWindow ? compactHook() : undefined,
         accountId: ctx.accountId
       })
     )

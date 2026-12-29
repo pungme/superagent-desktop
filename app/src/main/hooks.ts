@@ -30,6 +30,7 @@ import { describeApproval } from '../shared/approval-words'
 import { copyBeforeWrite } from './copy-on-write'
 import {
   answerBody,
+  compactHookSettings,
   createFinishChecker,
   ensureFinishHook,
   findCheckScript,
@@ -1348,6 +1349,15 @@ export function finishHookPath(): string | null {
     return ensureFinishHook(app.getPath('userData'))
   } catch {
     return null
+  }
+}
+
+/** The hook that keeps a Conductor's compaction short; none when it cannot be written. */
+export function compactHook(): Record<string, unknown> {
+  try {
+    return compactHookSettings(app.getPath('userData'))
+  } catch {
+    return {}
   }
 }
 

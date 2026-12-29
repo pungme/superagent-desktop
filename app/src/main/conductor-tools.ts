@@ -3807,6 +3807,7 @@ export function watchConductor(
   finisher?.stop()
   const failedMainTurns = new Set<string>()
   finisher = createFinishReporter({
+    orderKnown: (id, sent) => (sent && mainIsClaude(id) && finishOrder.add(id), finishOrder.has(id)),
     now: () => Date.now(),
     mainOf: (id) => {
       const c = conductorOfWorker(getDb(), id)
@@ -6589,7 +6590,7 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
   // Only what changed, where a compaction is heard of (Claude's `compact_boundary`). A question about
   // where things stand gets the whole list.
   const changesOnly = mainIsClaude(chatId)
-  const prev = changesOnly && statusQuestionIn(message) ? null : (sentState.get(chatId) ?? null)
+  const prev = sentState.get(chatId) ?? null
   const seen = seenDone.get(chatId) ?? new Map<string, string>()
   const doneSig = (x: ConductorSession): string => `${x.state ?? x.status}|${x.summary}`
   const listed = {
@@ -6667,7 +6668,7 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
   }
   const { text, sent } = buildStateBlock({
     manifest,
-    ...(changesOnly ? { changesOnly, manifestWhole: buildManifest(listed) } : {}),
+    ...(changesOnly ? { changesOnly, manifestWhole: buildManifest(listed), wholeAgents: statusQuestionIn(message) } : {}),
     now,
     otherConductors,
     groups: groupLines,
@@ -6753,6 +6754,7 @@ export function afterCompact(chatId: string, pre?: number, post?: number): boole
  * ended with messages waiting, a compaction that starts): the next one goes whole.
  */
 export function forgetSentState(chatId: string): void {
+  finishOrder.delete(chatId)
   sentState.delete(chatId)
   seenDone.delete(chatId)
 }
@@ -6774,6 +6776,8 @@ function mainIsClaude(chatId: string): boolean {
 
 /** Per Main chat: what the last state block carried, so unchanged sections go as one line. */
 const sentState = new Map<string, SentState>()
+/** Main chats whose conversation has the whole finish order (shared/conductor-finish.ts). */
+const finishOrder = new Set<string>()
 /** Per Main chat: the Done agents (and the summary) whose full line it has already seen. */
 const seenDone = new Map<string, Map<string, string>>()
 
