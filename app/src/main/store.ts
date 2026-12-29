@@ -48,6 +48,7 @@ import {
 import Database from 'better-sqlite3'
 import { endStoreReads, readStore } from './store-reader'
 import type { ReadArgs, ReadResult } from './store-reads'
+import { ensureOldCounts, keepOldCounts } from './old-counts'
 import { randomUUID } from 'crypto'
 import { toProvider, type AgentProvider } from '../shared/agent-provider'
 import { broadcastToWindows } from './util'
@@ -462,6 +463,12 @@ export function initStore(): void {
   // 700 ms from the menu bar alone. Moved once; `chats.data` stays, empty.
   indexWords(db)
   db.exec('CREATE TABLE IF NOT EXISTS chat_data (id TEXT PRIMARY KEY, data TEXT NOT NULL)')
+  try {
+    ensureOldCounts(db)
+  } catch (err) {
+    // A full disk: only a help for Statistics, which counts without it. Made at the next start with room.
+    healthLog(`kept transcript counts not set up: ${(err as Error)?.message ?? err}`)
+  }
   // Legacy blobs are retained; the worker migrates each chat atomically on first load.
   initTranscripts(app.getPath('userData'))
 
@@ -1425,8 +1432,15 @@ export const searchChats = (...a: ReadArgs<'searchChats'>): Promise<ReadResult<'
   readStore(db, 'searchChats', ...a)
 export const storageByProject = (): Promise<ReadResult<'storageByProject'>> =>
   readStore(db, 'storageByProject')
-export const getDashboard = (...a: ReadArgs<'getDashboard'>): Promise<ReadResult<'getDashboard'>> =>
-  readStore(db, 'getDashboard', ...a)
+export async function getDashboard(...a: ReadArgs<'getDashboard'>): Promise<unknown> {
+  const { page, counted } = await readStore(db, 'getDashboard', ...a)
+  try {
+    keepOldCounts(db, counted)
+  } catch {
+    // counted again next time; the page is right either way
+  }
+  return page
+}
 
 export function listAllChats(): ChatRow[] {
   return (
