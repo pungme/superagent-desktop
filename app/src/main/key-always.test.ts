@@ -1,6 +1,7 @@
 import { afterAll, expect, it } from 'vitest'
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
@@ -17,7 +18,7 @@ afterAll(() => rmSync(root, { recursive: true, force: true }))
 const proj = join(root, 'proj')
 const bin = join(root, 'bin')
 for (const d of [proj, bin, join(proj, 's'), join(proj, 's/deep')]) mkdirSync(d)
-for (const n of ['python3', 'node', 'npm', 'bun', 'make', 'kubectl', 'curl', 'terraform', 'perl', 'ruby']) {
+for (const n of ['python3', 'node', 'npm', 'bun', 'make', 'kubectl', 'curl', 'terraform', 'perl', 'ruby', 'aws', 'arch', 'lldb', 'other', 'top']) {
   writeFileSync(join(bin, n), 'a binary')
   chmodSync(join(bin, n), 0o755)
 }
@@ -28,10 +29,15 @@ writeFileSync(join(proj, 'tool'), '#!/bin/sh\n')
 chmodSync(join(proj, 'tool'), 0o755)
 symlinkSync(join(bin, 'npm'), join(bin, 'python3.99'))
 
+const find = (n: string): string | null => (existsSync(join(bin, n)) ? join(bin, n) : null)
 const look = (argv: string[], cwd: string | null = proj): Standing =>
-  standingFor('h', [{ argv, path: argv[0].includes('/') ? argv[0] : join(bin, argv[0]) }], cwd, [
-    proj
-  ])
+  standingFor(
+    'h',
+    [{ argv, path: argv[0].includes('/') ? argv[0] : join(bin, argv[0]) }],
+    cwd,
+    [proj],
+    find
+  )
 
 it('is offered for a plain command and for a script it can keep an eye on', () => {
   for (const [argv, cwd, script] of [
@@ -62,6 +68,55 @@ it('is not offered when what runs is not named in the command', () => {
     ['kubectl', 'get', 'pods'] // asked to run in the project folder
   ])
     expect(look(argv), argv.join(' ')).toHaveProperty('no')
+})
+
+it('ordinary commands keep theirs, also with words that are programs’ names too', () => {
+  for (const argv of [
+    ['kubectl', '--kubeconfig={key}', 'get', 'pods'],
+    ['kubectl', '--kubeconfig={key}', 'get', 'node'],
+    ['kubectl', '--kubeconfig={key}', 'top', 'node'],
+    ['kubectl', '--kubeconfig={key}', 'cp', 'a:/x', '/tmp/x'],
+    ['kubectl', '--kubeconfig={key}', 'exec', 'web', '--', 'python3', 'x.py'], // in the cluster
+    ['aws', 's3', 'ls'],
+    ['aws', '--profile', 'prod', 's3', 'cp', 's3://a/b', '/tmp/none'],
+    ['aws', 'sts', 'get-caller-identity'],
+    ['curl', '-sS', '-d', '{"prompt": "make a node haiku"}', 'https://example.com/python3'],
+    ['curl', '-H', 'Authorization: Bearer {{K}}', 'https://example.com']
+  ])
+    expect(look(argv, null), argv.join(' ')).toHaveProperty('hash')
+  // A script's own words are its own.
+  expect(look(['python3', 's/x.py', 'make a haiku'])).toHaveProperty('hash')
+})
+
+it('a command that can start another program gets none, wherever that program stands', () => {
+  const x = join(proj, 's/x.py')
+  const code = join(root, 'plain.jl')
+  writeFileSync(code, '')
+  symlinkSync(join(bin, 'python3'), join(bin, 'snake'))
+  for (const argv of [
+    ['arch', '-arm64', 'whatever'],
+    ['lldb', '-o', 'run'],
+    ['arch'],
+    ['other', join(bin, 'curl')], // any program by its path
+    ['other', `--with=${join(bin, 'curl')}`],
+    ['other', 'curl', 'x'], // by its name, where a launcher takes it
+    ['other', '-t', '5', 'curl'],
+    ['other', 'run', 'prod', '--', 'curl'],
+    ['other', '5', '6', 'python3', 'y'], // an interpreter anywhere
+    ['other', '5', '6', 'Python3', 'y'],
+    ['other', '5', '6', 'snake', 'y'], // by what it really is
+    ['other', '--shell=node'],
+    ['other', '-c', 'python3 y'],
+    ['other', x], // code, for an interpreter nobody listed
+    ['other', code],
+    ['python3', x, 'python3', 'y'],
+    ['python3', x, join(bin, 'curl')],
+    // Not even under the name of a program that starts nothing.
+    ['curl', 'python3', x]
+  ])
+    expect((look(argv, argv[0] === 'python3' ? proj : null) as { no?: string }).no, argv.join(' ')).toContain(
+      'can start another program'
+    )
 })
 
 it('code beside the script counts, down its folders and compiled too; data does not', () => {

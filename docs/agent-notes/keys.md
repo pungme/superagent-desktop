@@ -31,6 +31,11 @@ An agent wrote `~/.curlrc` / `~/.kube/kuberc`, and a command the person had allo
   - **Pinned or no Always, never a weaker one** (review #750): only python, node, ruby and perl running a file they are given, wherever
     the interpreter lives (a venv), and programs that are not scripts themselves. Nothing for `-m`, perl/ruby `-S`, npm, make, a program
     starting with `#!` (pyenv's shims, a deploy in ~/bin), any other program inside the project; the card says why.
+  - **The whole command is judged, not its first word** (third review: `arch -arm64 python3 x.py`; `startsAnother` in key-always.ts). No
+    Always for a launcher by name (`LAUNCHER` in shared/keys.ts), or when the arguments hold a file that can be started or is code, an
+    interpreter or runner by name (what a link really is counts), or any program by name where a launcher takes it. kubectl's own words
+    (`get node`, `cp`), curl's and psql's are left alone. Left open: another program's plain name further on, behind other words
+    (`foo a b bar`), because `aws s3 cp` looks the same.
   - **The question's mark holds the code's mark**: code swapped while the card is up is another question, and `same()` looks again after the yes.
   - **Swapped after the check and put back**: `stampOf` compares inode and ctime before and after each command; a change drops the Always
     and tells the person. It ran once by then. A folder moved away and back is seen by its ctime moving without its mtime; one also written in

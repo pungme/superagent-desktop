@@ -256,6 +256,39 @@ const KUBECTL = new Set(
     'annotate completion alpha api-resources api-versions config plugin version options help'
   ).split(' ')
 )
+/**
+ * Programs that start the one they are given, on macOS, Linux and Windows: no "Always" for them, whatever
+ * follows (security review, 2026-12-29: `arch python3 x.py`). Only the names that say nothing by
+ * themselves; `startsAnother` catches the ones not here by what stands behind them.
+ */
+const LAUNCHER = new Set(
+  (
+    'caffeinate arch xcrun sandbox-exec lldb gdb dtrace dtruss ktrace sample leaks heap instruments xctrace login newgrp ' +
+    'automator shortcuts chroot setsid stdbuf ionice taskset chrt flock unshare nsenter setarch linux32 linux64 runuser pkexec ' +
+    'systemd-run batch busybox toybox unbuffer rlwrap entr fswatch hyperfine strace ltrace valgrind perf chpst setuidgid ' +
+    'dotenv dotenvx doppler infisical aws-vault envchain chamber concurrently nodemon pm2 forever foreman overmind honcho ' +
+    'cmd powershell pwsh wscript cscript mshta rundll32 regsvr32 start forfiles wsl conhost wt runas msbuild installutil ' +
+    'schtasks wmic psexec pcalua msiexec explorer'
+  ).split(' ')
+)
+const nameOf = (program: string): string => baseOf(program).replace(/\.(exe|cmd|bat|com|ps1)$/, '')
+
+export const isLauncher = (program: string): boolean => LAUNCHER.has(nameOf(program))
+/** An interpreter or a runner: such a word means a program nearly wherever it stands. */
+export const runsCode = (program: string): boolean =>
+  INTERPRETER.test(nameOf(program)) || RUNNER.test(nameOf(program))
+/** Any program these rules know, also those whose names are everyday words (cp, pod, open). */
+export const knownProgram = (program: string): boolean => {
+  const n = nameOf(program)
+  return runsCode(n) || PROJECT_TOOL.test(n) || LAUNCHER.has(n) || REFUSED.has(n)
+}
+/** Its words are its own and start nothing on this Mac: kubectl's commands, and what key-guard.ts holds to a list of switches. */
+export function wordsAreItsOwn(argv: string[]): boolean {
+  const base = nameOf(argv[0] ?? '')
+  return (
+    base === 'curl' || base === 'psql' || (base === 'kubectl' && !runsScript(argv, argv[0], []))
+  )
+}
 const INLINE =
   /^(-c|-e|-p|-r|-E|-pe|-ne|-i|--eval|--print|--interactive|eval|repl)$|^-[a-zA-Z]*[ce]$/
 

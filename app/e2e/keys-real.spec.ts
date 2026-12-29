@@ -457,6 +457,23 @@ current-context: prod
     await use.getByTestId('key-use-once').click()
     expect(await wrapper).toContain('deployed')
 
+    // A launcher in front of the script that has an Always of its own: none, and it still runs once.
+    const launched = tool(plain, 'run_with_key', {
+      what_for: 'Run one real test conversation with Liz, without the Mac going to sleep.',
+      keys: [{ key: 'ingenia-prod', give_as: 'env', env_name: 'OPENROUTER_API_KEY' }],
+      commands: [['/usr/bin/caffeinate', '-i', '/usr/bin/python3', '-I', chatPy, '1']]
+    })
+    await expect(use).toBeVisible({ timeout: 20_000 })
+    await expect(use.getByTestId('key-use-always')).toHaveCount(0)
+    await expect(use.getByTestId('key-use-always-note')).toContainText('can start another program')
+    await shoot('10-launcher')
+    await shoot('10-launcher-card', '[data-testid="key-use"]:visible')
+    await use.evaluate((el) => ((el as HTMLElement).style.width = '313px'))
+    await shoot('10-launcher-narrow', '[data-testid="key-use"]:visible')
+    await use.evaluate((el) => ((el as HTMLElement).style.width = ''))
+    await use.getByTestId('key-use-once').click()
+    expect(await launched).toContain('changed 1')
+
     // 3. Two keys for files: a new one in the home folder, a line in a .env that git tracks.
     const files = tool(plain, 'ask_for_key', {
       reason: 'The shop’s dev server reads both from these files when it starts.',

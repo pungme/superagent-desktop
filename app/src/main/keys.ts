@@ -648,7 +648,7 @@ export function registerKeyTools(
       // Taken now, as the card shows it: code that changes while it is up is not what "Always" is for.
       const standsFor = (): ReturnType<typeof standingFor> =>
         vault().guarded()
-          ? standingFor(hash, found, cwd, agentDirs)
+          ? standingFor(hash, found, cwd, agentDirs, (n) => findProgram(n, path, folder))
           : { no: 'It can’t be always allowed: Superagent can’t reach the Keychain on this Mac.' }
       const standing = standsFor()
       const codeAsShown = (): boolean => {

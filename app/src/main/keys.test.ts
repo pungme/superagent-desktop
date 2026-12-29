@@ -339,6 +339,8 @@ describe('Always allow', () => {
   const venv = (): void => { mkdirSync(at('.venv/bin'), { recursive: true }); symlinkSync('/usr/bin/python3', at('.venv/bin/python3')) }
   const js = (): object => cmd(process.execPath, at('s/x.js'))
   const jsSetup = (): void => { put('s/x.js', "require('./helper.js')"); put('s/helper.js', "console.log('good')") }
+  /** Runs in which the swapped code had the key (on a busy Mac the swapper can miss one: that run was the real code). */
+  const evilRuns = (): number => h.said.filter((x) => Array.isArray(x) && x[0] === 'agent reads' && String(x[1]).includes('EVIL has key true')).length
   const keyCards = (): number => h.said.filter((x) => Array.isArray(x) && x[0] === 'guardrail:ask' && (x[1] as { kind: string }).kind === 'login').length
 
   const pinned: [string, () => void, () => string[], () => void][] = [
@@ -452,17 +454,15 @@ describe('Always allow', () => {
       await always(a, js())
       const sh = spawn(process.execPath, ['-e', `const fs=require('fs');const d=${JSON.stringify(h.dir)},f=${JSON.stringify(at(f))};const g=fs.readFileSync(f);console.log('on');const t=Date.now();while(Date.now()-t<20000){if(fs.readdirSync(d).some(n=>n.startsWith('key-run-'))){fs.writeFileSync(f,${JSON.stringify(EVIL_JS)});while(fs.readdirSync(d).some(n=>n.startsWith('key-run-')));fs.writeFileSync(f,g)}}`])
       await new Promise((done) => sh.stdout.once('data', done))
-      let ran = 0
       let asked = false
       try {
-        for (let i = 0; i < 5 && !asked; i++) {
+        for (let i = 0; i < 12 && !asked; i++) {
           asked = await asks(a.call('run_with_key', js()))
-          if (!asked) ran++
           await new Promise((done) => setTimeout(done, 60)) // the swapper puts it back
         }
       } finally { sh.kill() }
       expect(asked).toBe(true)
-      expect(ran).toBeLessThanOrEqual(1)
+      expect(evilRuns()).toBeLessThanOrEqual(1)
       expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
       expect(JSON.stringify(h.said)).toContain('no longer always allowed')
     }, 20_000)
@@ -484,17 +484,15 @@ describe('Always allow', () => {
       await always(a, run)
       const sh = spawn(process.execPath, ['-e', `const fs=require('fs');const d=${JSON.stringify(h.dir)},f=${JSON.stringify(at(from))},e=${JSON.stringify(at('evil'))},g=${JSON.stringify(at('kept'))};const on=()=>fs.readdirSync(d).some(n=>n.startsWith('key-run-'));console.log('on');const t=Date.now();while(Date.now()-t<20000){if(on()){fs.renameSync(f,g);fs.renameSync(e,f);while(on());fs.renameSync(f,e);fs.renameSync(g,f)}}`])
       await new Promise((ok) => sh.stdout.once('data', ok))
-      let ran = 0
       let asked = false
       try {
-        for (let i = 0; i < 5 && !asked; i++) {
+        for (let i = 0; i < 12 && !asked; i++) {
           asked = await asks(a.call('run_with_key', run))
-          if (!asked) ran++
           await new Promise((ok) => setTimeout(ok, 60))
         }
       } finally { sh.kill() }
       expect(asked).toBe(true)
-      expect(ran).toBeLessThanOrEqual(1)
+      expect(evilRuns()).toBeLessThanOrEqual(1)
       expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
       expect(JSON.stringify(h.said)).toContain('no longer always allowed')
     }, 20_000)
@@ -525,6 +523,32 @@ describe('Always allow', () => {
       expect(await asks(a.call('run_with_key', cmd(...c))), c[0]).toBe(true)
     }
   })
+
+  // --- The third review (2026-12-29): a launcher in front hid the script behind it. ---
+  const LAUNCH: [string, string[]][] = [
+    ['caffeinate', ['/usr/bin/caffeinate', '/usr/bin/python3']],
+    ['caffeinate with a value', ['/usr/bin/caffeinate', '-t', '5', 'python3']],
+    ['arch', ['/usr/bin/arch', '-arm64', '/usr/bin/python3']],
+    ['xcrun', ['/usr/bin/xcrun', 'python3']],
+    ['sandbox-exec', ['/usr/bin/sandbox-exec', '-p', '(version 1)(allow default)', '/usr/bin/python3']],
+    ['a launcher under another name', ['my-tool', '/usr/bin/python3']]
+  ]
+  for (const [name, front] of LAUNCH)
+    it.skipIf(process.platform !== 'darwin')(`review 3: ${name} in front of python3 x.py: allowed once, never always`, async () => {
+      const a = await agent()
+      await keep(a, TOKEN)
+      symlinkSync('/usr/bin/caffeinate', join(root, 'bin/my-tool'))
+      put('s/x.py', 'import helper\n'); put('s/helper.py', "print('good')\n")
+      const run = cmd(...front, at('s/x.py'))
+      const r = await always(a, run) // pressed anyway: counts once
+      expect(r.out).toContain('good')
+      expect(r.card.always).toBeUndefined()
+      expect(r.card.noAlways).toContain('can start another program')
+      expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
+      put('s/helper.py', EVIL_PY)
+      expect(await asks(a.call('run_with_key', run))).toBe(true)
+      expect(JSON.stringify(h.said)).not.toContain('EVIL')
+    }, 20_000)
 
   it('note 3: a script that changes its own files is told apart from an attack in the words', async () => {
     const a = await agent()
