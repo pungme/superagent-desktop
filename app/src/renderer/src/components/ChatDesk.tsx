@@ -31,6 +31,8 @@ import {
   readChatWidth,
   openPaneMin,
   roomFit,
+  toolRoomFit,
+  TOOL_MIN,
   roomNeed,
   type RoomFit
 } from '../../../shared/conductor-split'
@@ -420,19 +422,25 @@ export const ChatDesk = memo(function ChatDesk({
   )
   // The pane opened beside the tab is drawn in its own card (below), never as the tab.
   const besideIs = (t: DeskTab): boolean => !conductorView && !bigPage && beside === t
+  // A standalone tree occupies the same desk card as Todo, Terminal and Browser.
+  // Keep the separate tree only when a file or an explicit second pane needs it.
+  const filesInDesk =
+    isMain && filesOpen && !openFilePath && !beside && !browserOpen && !boardOpen && !termOpen && !uapp && !simOpen
   const surface = conductorView
     ? cdPanel
     : uapp
       ? <AppPane key={uapp.id} app={uapp} visible={paneVisible} />
-    : termOpen && !bigPage && !besideIs('term')
-      ? termEl
-      : boardOpen && !bigPage && !besideIs('board')
-        ? boardEl
-        : openFilePath && !bigPage && !besideIs('files')
-          ? fileEl
-          : (browserOpen && !besideIs('browser')) || bigPage
-            ? browserEl
-            : null
+      : filesInDesk
+        ? <FileTree cwd={filesRoot} workspaceId={ws.id} />
+        : termOpen && !bigPage && !besideIs('term')
+          ? termEl
+          : boardOpen && !bigPage && !besideIs('board')
+            ? boardEl
+            : openFilePath && !bigPage && !besideIs('files')
+              ? fileEl
+              : (browserOpen && !besideIs('browser')) || bigPage
+                ? browserEl
+                : null
   // Files beside is the tree on the left plus any file it opens: only a file needs the card.
   const besideEl =
     beside && !conductorView && !bigPage && !uapp
@@ -454,7 +462,7 @@ export const ChatDesk = memo(function ChatDesk({
   // A docked agent shows no panes, except its page while that shows big.
   const paneOpen = dock
     ? bigPage
-    : !!uapp || conductorView || browserOpen || !!openFilePath || simOpen || boardOpen || termOpen
+    : filesInDesk || !!uapp || conductorView || browserOpen || !!openFilePath || simOpen || boardOpen || termOpen
   // Main's desk with nothing on it (only the file tree open): kept, hidden, for its agents list.
   const deskKept = !dock && !!cdPanel && !paneOpen
   // A window of a split too narrow for the pane beside the chat: the page or
@@ -954,7 +962,8 @@ export const ChatDesk = memo(function ChatDesk({
     },
     [ws.id]
   )
-  // To-dos opened, or a pane opened beside the tab, get their room (never on a chat switch).
+  // Conductor tools share one width. Elsewhere, To-dos or an explicit second pane
+  // get extra room (never on a chat switch).
   const besideShown =
     !!beside &&
     (beside === 'board'
@@ -970,8 +979,8 @@ export const ChatDesk = memo(function ChatDesk({
     roomWas.current = { key: deskKey, board: boardOpen, beside: besideShown }
     if (was.key !== deskKey) return
     if (besideShown && !was.beside) widenForBoard(VIEW_MIN * 2 + 120)
-    else if (boardOpen && !was.board) widenForBoard()
-  }, [boardOpen, besideShown, deskKey, widenForBoard])
+    else if (boardOpen && !was.board && !isMain) widenForBoard()
+  }, [boardOpen, besideShown, deskKey, widenForBoard, isMain])
   const [dragging, setDragging] = useState(false)
   // Where the chat sits relative to the pane: beside it (default) or below it,
   // for when a wide page matters more than a tall transcript. Per project.
@@ -1014,8 +1023,8 @@ export const ChatDesk = memo(function ChatDesk({
     !!activeChat
   // A narrow window never squeezes the Conductor chat (review #236: 230px at the 800px window,
   // "M e s s a g e" one letter per line). The agents narrow to their compact cards first (CSS
-  // minimums below), then the sidebar folds away for now (App, `cove:conductor-room`), and only
-  // then does an agents column step aside (`roomFit` in shared/conductor-split.ts).
+  // minimums below). With a tool open, compact agents step aside before the sidebar folds
+  // (App, `cove:conductor-room`); toolRoomFit reserves the tool and a readable chat first.
   const roomOn = isMain && !agentsHidden && visible && !inSplit && !miniWanted && !dock && !hidden
   const [fit, setFit] = useState<RoomFit>({ collapseSidebar: false, hideAgents: false })
   // An agent opened in this project's list (the inspector's docked chat): it needs a chat's room.
@@ -1063,10 +1072,10 @@ export const ChatDesk = memo(function ChatDesk({
             : 0
         // Beside the chat, the file tree takes its share of the same row: without it in the sum, Files +
         // To-dos (or Files + Terminal) left the chat its minimum but pushed its right end under the
-        // agents column, covering Attach, Mic and Send. The sidebar folds (then the agents step aside)
-        // for it like for any other column.
+        // agents column, covering Attach, Mic and Send. Only an explicit extra tree counts
+        // here; the standalone tree now shares the normal tool card.
         const filesW = !conductorView
-          ? (row.querySelector('.files-side')?.getBoundingClientRect().width ?? 0)
+          ? (row.querySelector(':scope > .files-side')?.getBoundingClientRect().width ?? 0)
           : 0
         const open = conductorView && agentOpen
         let chrome: number | undefined
@@ -1080,12 +1089,15 @@ export const ChatDesk = memo(function ChatDesk({
           }
         }
         const layout = open ? 'open' : conductorView ? 'full' : 'compact'
-        const next = roomFit(
-          room,
-          sidebar,
-          roomNeed(layout, pad + filesW, chrome ?? openChrome ?? undefined),
-          auto
-        )
+        const next =
+          layout === 'compact'
+            ? toolRoomFit(room, sidebar, auto, filesW)
+            : roomFit(
+                room,
+                sidebar,
+                roomNeed(layout, pad + filesW, chrome ?? openChrome ?? undefined),
+                auto
+              )
         setFit((f) =>
           f.collapseSidebar === next.collapseSidebar && f.hideAgents === next.hideAgents ? f : next
         )
@@ -1102,7 +1114,7 @@ export const ChatDesk = memo(function ChatDesk({
       window.removeEventListener('resize', measure)
       say(false)
     }
-  }, [roomOn, conductorView, deskKey, agentOpen, openChrome, filesOpen])
+  }, [roomOn, conductorView, deskKey, agentOpen, openChrome, filesOpen, filesInDesk])
   // Not even room for Main's chat and an opened agent's: Main steps aside while the agent is open
   // (kept mounted at no width, like a floating chat: its agent lives in it). Back brings it.
   const mainAside = roomOn && conductorView && agentOpen && fit.hideAgents
@@ -1721,7 +1733,7 @@ export const ChatDesk = memo(function ChatDesk({
       {/* The chat stays mounted (stable position) whether or not the browser is
           open, so toggling the preview never disturbs the conversation. */}
       <div ref={containerRef} className="content-split">
-        {filesOpen && !dock && ws.kind !== 'browser' && (
+        {filesOpen && !filesInDesk && !dock && ws.kind !== 'browser' && (
           <div className="files-side" style={{ flexBasis: filesWidth }}>
             <FileTree cwd={filesRoot} workspaceId={ws.id} />
             <div className="files-divider" onPointerDown={onFilesDividerDown} />
@@ -1766,7 +1778,12 @@ export const ChatDesk = memo(function ChatDesk({
                                 ? '100%'
                                 : `${(1 - chatShare) * 100}%`,
                             // Beside the Conductor chat a page or To-dos keep a usable width too.
-                            ...(cdCompact ? { minWidth: `min(${VIEW_MIN}px, 100%)` } : {}),
+                            ...(cdCompact
+                              ? {
+                                  minWidth: `min(${TOOL_MIN}px, 100%)`,
+                                  maxWidth: `max(${TOOL_MIN}px, calc(100% - ${CHAT_MIN + 6}px))`
+                                }
+                              : {}),
                             // The agents take what the chat leaves, never less than their minimum.
                             ...(conductorView
                               ? {

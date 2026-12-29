@@ -121,3 +121,14 @@ export function roomFit(room: number, sidebar: number, need: number, folded: boo
   const hideAgents = room + (collapseSidebar ? sidebar : 0) < need
   return { collapseSidebar, hideAgents }
 }
+
+/** A tool can narrow before compact agents step aside; the sidebar is the last resort. */
+export const TOOL_MIN = 240
+export function toolRoomFit(room: number, sidebar: number, folded: boolean, extra = 0): RoomFit {
+  if (!(room > 0)) return { collapseSidebar: false, hideAgents: false }
+  const minimum = CHAT_MIN + TOOL_MIN + 6 + extra
+  const collapseSidebar = sidebar > 0 && room < minimum + (folded ? ROOM_SLACK : 0)
+  // Decide against the sidebar-open width, so hiding agents never invites an auto-fold cycle.
+  const hideAgents = room < minimum + COMPACT_FLOOR
+  return { collapseSidebar, hideAgents }
+}
