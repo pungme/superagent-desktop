@@ -1,6 +1,7 @@
 import { closeSync, existsSync, openSync, readSync, realpathSync, statSync } from 'fs'
 import { loadAll } from 'js-yaml'
 import { dirname, join } from 'path'
+import { namedPaths } from './asked-files'
 import { kubeconfigProblem, type KeyUse } from '../shared/keys'
 
 /**
@@ -73,7 +74,10 @@ export function isReally(kind: string, program: string): boolean {
 // --- The commands -----------------------------------------------------------------------------------
 
 interface Listed {
-  /** This command starts nothing and takes no settings from a file: `args` without the program. */
+  /**
+   * This command starts nothing, takes no settings from a file, and every file it reads is one that
+   * `namedPaths` finds in its words, so that a change to it asks again (review 5). `args` without the program.
+   */
   plain: (args: string[], given: Given) => boolean
   /** A folder that is part of the program: all of it counts. Null: it is not laid out as known. */
   folder?: (program: string) => string | null
@@ -100,6 +104,12 @@ function firstWord(args: string[], values: Set<string>, flags: Set<string>): num
   return -1
 }
 
+/** `..` in a path: from the empty folder it leads anywhere, and past a link not where it reads. */
+const goesUp = (a: string): boolean => /(^|[/@<=:,"'\s])\.\.(\/|$|[,"'\s])/.test(a)
+/** A folder's node_modules, .git and links are not looked into, but the command may read them. */
+const namesFolder = (args: string[]): boolean =>
+  namedPaths(['', ...args], null).some((p) => existsSync(p) && statSync(p).isDirectory())
+
 const KUBE_VALUES = set(
   '--kubeconfig --context --cluster --user --namespace -n --server -s --request-timeout --as --as-group'
 )
@@ -114,6 +124,8 @@ const KUBE_CREATE = set(
   'clusterrole clusterrolebinding configmap cm cronjob cj deployment deploy ingress ing job namespace ns poddisruptionbudget pdb ' +
     'priorityclass pc quota resourcequota role rolebinding secret service svc serviceaccount sa token'
 )
+const KUBE_FILE = /^(-[A-Za-z]*f|--filename|--from-(env-)?file)$/
+const KUBE_FILE_JOINED = /^(-[A-Za-z]*f.|--filename=|--from-(env-)?file=)/
 const KEY_PATH = /^\{key\d?\}$/
 
 function kubectl(args: string[], given: Given): boolean {
@@ -122,7 +134,9 @@ function kubectl(args: string[], given: Given): boolean {
   const next = args[at + 1]
   if (args[at] === 'create' && !(next?.startsWith('-') || KUBE_CREATE.has(next))) return false
   // What stands behind `--` is run in the cluster; right after a switch it could be that one's value.
-  const end = args.findIndex((a, i) => a === '--' && !args[i - 1]?.startsWith('-'))
+  const end = /^(exec|run|create)$/.test(args[at])
+    ? args.findIndex((a, i) => a === '--' && !args[i - 1]?.startsWith('-'))
+    : -1
   const own = end < 0 ? args : args.slice(0, end)
   const no = own.some(
     (a, i) =>
@@ -131,9 +145,12 @@ function kubectl(args: string[], given: Given): boolean {
       (a.startsWith('--kubeconfig=') && !KEY_PATH.test(a.slice(13))) ||
       // Opens an editor, whichever the PATH has; other settings files; a folder that names others.
       /^--(edit|kuberc|cache-dir|kustomize)(=|$)|^edit-last-applied$/.test(a) ||
-      /^-(?![nlofcsLvTpP])[A-Za-z]*k/.test(a)
+      /^-(?![nlofcsLvTpP])[A-Za-z]*k/.test(a) ||
+      goesUp(a) ||
+      // Several files, quotes and wildcards: kubectl takes them apart in its own way.
+      ((KUBE_FILE.test(own[i - 1] ?? '') || KUBE_FILE_JOINED.test(a)) && /[,"'`*?[\]\\]/.test(a))
   )
-  if (no) return false
+  if (no || namesFolder(own)) return false
   return given.every(({ use, value }) => {
     if (use.env && (use.env !== 'KUBECONFIG' || use.as === 'env' || use.as === 'stdin'))
       return false
@@ -146,13 +163,25 @@ function kubectl(args: string[], given: Given): boolean {
 function curl(args: string[], given: Given): boolean {
   if (args[0] !== '-q') return false
   if (given.some(({ use }) => /^(SSL|CURL)/i.test(use.env ?? ''))) return false
-  const vars = args.some((a, i) => a === '--variable' && args[i + 1]?.includes('='))
+  const variables = args.filter((_, i) => args[i - 1] === '--variable')
+  // Any other variable of the surroundings (%USER) could hide a part of a path.
+  const known = variables.every(
+    (v) => !v.startsWith('%') || given.some(({ use }) => use.env === v.slice(1).split('=')[0])
+  )
+  const vars = variables.some((v) => v.includes('='))
   const form = args.some((a) => a === '--form' || /^-[A-Za-z0-9]*F/.test(a))
-  return !args.some(
-    (a, i) =>
-      // The file behind @ is found by `namedPaths`, but not with more behind it, or put together by curl.
-      (form && /[@<].*[;"\\]/s.test(a)) ||
-      (vars && /^--expand-(data|json)/.test(args[i - 1] ?? '') && /^(@.*\{\{|\{\{)/s.test(a))
+  return (
+    known &&
+    !args.some((a, i) => {
+      const expands = /^--expand-/.test(args[i - 1] ?? '')
+      return (
+        goesUp(a) ||
+        // The file behind @ is found by `namedPaths`, but not with more behind it, or put together by curl.
+        (form && /[@<].*[;,"\\]/s.test(a)) ||
+        (expands && /^[@<].*\{\{/s.test(a)) ||
+        (vars && /^--expand-(data|json)/.test(args[i - 1] ?? '') && a.startsWith('{{'))
+      )
+    })
   )
 }
 
@@ -177,7 +206,17 @@ function aws(args: string[], given: Given): boolean {
     // An alias has no file to stand in (the home is empty), so this is the service.
     AWS_SERVICES.has(args[at]) &&
     // help starts a pager, a wizard and the auto prompt (also shortened) ask in ways of their own.
-    !args.some((a) => /^(--)?help$|^wizard$|^--cli-a|^fileb?:\/\/.*\$/.test(a)) &&
+    !args.some(
+      (a) =>
+        /^(--)?help$|^wizard$|^--cli-a/.test(a) ||
+        goesUp(a) ||
+        // aws puts the home of ~ and ~name, and variables, into a path.
+        (a.includes('/') && /[~$]/.test(a)) ||
+        // file:// is found where it starts the word and a whole path follows, not inside a longer one (a={B@=file://…}).
+        /.fileb?:\/\//s.test(a) ||
+        /^fileb?:\/\/(?!\/|\{key\d?\}$)/.test(a)
+    ) &&
+    !namesFolder(args) &&
     given.every(({ use }) => !use.env || AWS_ENV.test(use.env))
   )
 }

@@ -49,7 +49,7 @@ const NOT_LISTED = never(
 )
 const NOT_KNOWN = never('Superagent can’t tell what this program really is or what it loads')
 const NOT_THIS_FORM = never(
-  'in this form the command can start another program, or take settings from a file'
+  'in this form the command can start another program, or use a file that is not checked'
 )
 const STARTS_ANOTHER = never(
   'the script is given another program, and what that one loads is not checked'

@@ -358,7 +358,7 @@ current-context: prod
     })
     await expect(page.locator('[data-testid="key-use"]:visible')).toBeVisible({ timeout: 60_000 })
     await expect(page.locator('[data-testid="key-use-always"]:visible')).toHaveCount(0)
-    await expect(page.locator('[data-testid="key-use-always-note"]:visible')).toContainText('take settings from a file')
+    await expect(page.locator('[data-testid="key-use-always-note"]:visible')).toContainText('use a file that is not checked')
     await shoot('11-kubeconfig-from-disk-card', '[data-testid="key-use"]:visible')
     await page.locator('[data-testid="key-use-deny"]:visible').click()
     await disk

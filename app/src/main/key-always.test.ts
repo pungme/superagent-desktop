@@ -129,8 +129,8 @@ it('kubectl gets none where it starts a program or takes settings from a file', 
     kube('get', 'pods', '--kuberc=/tmp/x'),
     kube()
   ])
-    expect(why(argv, null), argv.join(' ')).toContain('start another program, or take settings from a file')
-  expect(why(kube('get', 'pods'), proj)).toContain('take settings from a file')
+    expect(why(argv, null), argv.join(' ')).toContain('start another program, or use a file that is not checked')
+  expect(why(kube('get', 'pods'), proj)).toContain('use a file that is not checked')
 })
 
 it('kubectl gets none when the key itself, or the text around it, starts a program or names files', () => {
@@ -139,11 +139,11 @@ it('kubectl gets none when the key itself, or the text around it, starts a progr
   const user = (u: string): string => `users: [{name: u, user: ${u}}]`
   expect(as(user('{token: x}'))).toBe('Always')
   for (const u of ['{exec: {command: /tmp/x}}', '{"\\x65xec": {command: /tmp/x}}', '{auth-provider: {name: gcp}}', '{tokenFile: /tmp/x}', '{client-key: /tmp/x}', '{Client-Certificate: /tmp/x}'])
-    expect(as(user(u)), u).toContain('take settings from a file')
-  expect(as('{exec: {command: /tmp/x}}', { template: 'users: [{name: u, user: {{key}}}]' })).toContain('take settings')
+    expect(as(user(u)), u).toContain('use a file that is not checked')
+  expect(as('{exec: {command: /tmp/x}}', { template: 'users: [{name: u, user: {{key}}}]' })).toContain('not checked')
   // Its value would be the name of a file; KUBERC and others are settings.
-  expect(as('/tmp/kc.yaml', { as: 'env', env: 'KUBECONFIG' })).toContain('take settings')
-  expect(as('x', { env: 'KUBECTL_KUBERC' })).toContain('take settings')
+  expect(as('/tmp/kc.yaml', { as: 'env', env: 'KUBECONFIG' })).toContain('not checked')
+  expect(as('x', { env: 'KUBECTL_KUBERC' })).toContain('not checked')
   expect(as(user('{token: x}'), { env: 'KUBECONFIG' })).toBe('Always')
 })
 
@@ -162,10 +162,10 @@ it('aws gets none where it starts a program or takes settings from a file', () =
     ['aws', 's3', 'ls', '--cli-auto'],
     ['aws', 'lambda', 'invoke', '--payload', 'file://$API_KEY/x']
   ])
-    expect(why(argv, null), argv.join(' ')).toContain('start another program, or take settings from a file')
+    expect(why(argv, null), argv.join(' ')).toContain('start another program, or use a file that is not checked')
   const as = (env: string): string => why(['aws', 's3', 'ls'], null, [{ use: { key: 'K', as: 'file', env }, value: 'x' }])
   expect(as('AWS_SECRET_ACCESS_KEY')).toBe('Always')
-  for (const e of ['AWS_CONFIG_FILE', 'AWS_SHARED_CREDENTIALS_FILE', 'AWS_PROFILE', 'BOTO_CONFIG']) expect(as(e), e).toContain('take settings')
+  for (const e of ['AWS_CONFIG_FILE', 'AWS_SHARED_CREDENTIALS_FILE', 'AWS_PROFILE', 'BOTO_CONFIG']) expect(as(e), e).toContain('not checked')
 })
 
 it('aws: anything changed in its folder asks again, also between two looks', () => {
@@ -185,7 +185,7 @@ it('aws: anything changed in its folder asks again, also between two looks', () 
 })
 
 it.skipIf(!CURL)('curl keeps its own, and gets none for a file that is not found on the card', () => {
-  const curl = (...a: string[]): string => why(['curl', '-q', ...a, 'https://example.com/python3'], null)
+  const curl = (...a: string[]): string => why(['curl', '-q', ...a, 'https://example.com/python3'], null, [{ use: { key: 'K', as: 'env', env: 'K' }, value: 'x' }])
   for (const a of [
     ['-sS', '-d', '{"prompt": "make a node haiku", "to": "a@b.c"}'],
     ['-H', 'Authorization: Bearer {{K}}'],
@@ -199,7 +199,66 @@ it.skipIf(!CURL)('curl keeps its own, and gets none for a file that is not found
     ['-sFf=@"/tmp/x"'],
     ['--variable', 'A=@/tmp/', '--expand-data', '{{A}}x']
   ])
-    expect(curl(...a), a.join(' ')).toContain('take settings from a file')
+    expect(curl(...a), a.join(' ')).toContain('use a file that is not checked')
+})
+
+const UNCHECKED = 'use a file that is not checked'
+
+it.skipIf(!CURL)('review 5, curl: none when a variable that is not the key hides a part of the path', () => {
+  const curl = (...a: string[]): string =>
+    why(['curl', '-q', ...a, 'https://example.com'], null, [{ use: { key: 'K', as: 'env', env: 'K' }, value: 'x' }])
+  expect(curl('--variable', '%USER', '--expand-data', '@/Users/{{USER}}/body')).toContain(UNCHECKED)
+  expect(curl('--variable', '%USER', '-d', 'x')).toContain(UNCHECKED)
+  expect(curl('--variable', '%USER=me', '-d', 'x')).toContain(UNCHECKED)
+  expect(curl('--variable', '%K', '--expand-data', '@/tmp/{{K}}')).toContain(UNCHECKED)
+  expect(curl('--variable', '%K', '--expand-json', '{"mail":"a@b.c","k":"{{K}}"}')).toBe('Always')
+  expect(curl('-d', '@/tmp/x')).toBe('Always')
+})
+
+it('review 5, aws: none for file:// with a home in it', () => {
+  const aws = (v: string): string => why(['aws', 'sqs', 'send-message', '--message-body', v], null)
+  for (const v of ['file://~pungme/body', 'file://~/body', 'fileb://$HOME/body', 'file://body', 'file://']) expect(aws(v), v).toContain(UNCHECKED)
+  for (const v of ['file:///tmp/body', 'file://{key}', 'hello ~ $5']) expect(aws(v), v).toBe('Always')
+})
+
+it('review 5, aws: none for file:// inside a longer word', () => {
+  const aws = (v: string): string => why(['aws', 'sqs', 'send-message', '--message-attributes', v], null)
+  expect(aws('a={DataType=String,StringValue@=file:///tmp/c5}')).toContain(UNCHECKED)
+  expect(aws('a={DataType=String,StringValue=x/y}')).toBe('Always')
+})
+
+it('none for the other ways to a file that is not found in the words', () => {
+  const dir = join(root, 'folder')
+  mkdirSync(dir, { recursive: true })
+  const all: string[][] = [
+    kube('apply', '-f', '../../../x.yaml'), // out of the empty folder
+    kube('apply', '-f', '/tmp/link/../x.yaml'), // past a link
+    kube('cp', '--', '../../x', 'pod:/x'),
+    kube('apply', '-f', '/tmp/*.yaml'),
+    kube('apply', '-f', '"/tmp/x.yaml"'),
+    kube('apply', '-Rf/tmp/a@b,/tmp/c'),
+    kube('apply', '--filename=/tmp/a@b,/tmp/c'),
+    kube('create', 'cm', 'x', '--from-file=a=/tmp/a@b,c=/tmp/c'),
+    kube('apply', '-f', dir), // node_modules and .git in it are not looked at
+    ['aws', 's3', 'cp', '../../x', 's3://a/b'],
+    ['aws', 's3', 'sync', dir, 's3://a/b'],
+    ['aws', 's3api', 'put-object', '--body', '~/x'],
+    ...(CURL
+      ? [
+          ['curl', '-q', '-d', '@../../x', 'https://example.com'],
+          ['curl', '-q', '-F', 'f=@/tmp/a@b,/tmp/c', 'https://example.com']
+        ]
+      : [])
+  ]
+  for (const argv of all) expect(why(argv, null), argv.join(' ')).toContain(UNCHECKED)
+  for (const argv of [
+    kube('apply', '-f', '/tmp/none.yaml'),
+    kube('get', 'pods', '-o', 'jsonpath={.items[*].metadata.name}'),
+    kube('patch', 'deploy/x', '--type=json', '-p', '[{"op":"replace","path":"/spec/replicas","value":3}]'),
+    kube('exec', 'web', '--', 'ls', '..'),
+    ['aws', 'iam', 'get-role', '--role-name', 'x', '--query', 'Role.Arn']
+  ])
+    expect(why(argv, null), argv.join(' ')).toBe('Always')
 })
 
 it('everything else gets none, whatever stands behind it (review 4)', () => {
