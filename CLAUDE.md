@@ -13,9 +13,12 @@ Pushing to `main` releases nothing on its own. A release starts when
 2. write `app/notes-<version>.md` — the release script refuses without it
 3. commit both and push to `main`
 
-`.github/workflows/release.yml` then builds, signs, notarizes, staples and
-publishes on a macOS runner. Proven working since 1.9.1-beta.18; all five
-secrets are set (`MAC_CERT_P12_BASE64`, `MAC_CERT_PASSWORD`, `APPLE_ID`,
+`.github/workflows/release.yml` then runs side by side: typecheck, the tests, the
+Mac build (sign, notarize, staple) and the Windows installer. The files wait in a
+draft release; the `publish` job makes it public in one call, and only when the
+typecheck, the tests and the Mac build passed. Otherwise the draft is removed: use
+"Re-run all jobs", not "Re-run failed jobs". All five secrets are set
+(`MAC_CERT_P12_BASE64`, `MAC_CERT_PASSWORD`, `APPLE_ID`,
 `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`).
 
 **The channel is the version, not a branch.** `1.9.1-beta.19` publishes as a
@@ -284,3 +287,4 @@ Most notes live in `docs/agent-notes/`, one file per topic, moved there word for
 - **The prompt library** → `docs/agent-notes/prompt-library.md` (2 KB). ⌘P: prompts kept to use again in every project; inserted, never sent; [blanks] with Tab. Files: shared/prompt-library.ts, main/prompt-library.ts, PromptLibrary.tsx, lib/prompt-insert.ts, e2e/prompt-library.spec.ts.
 - **What agents are told** → `docs/agent-notes/agent-instructions.md` (2 KB). The standing prompts: one rule per subject, a size limit, what is said once and where. Files: main/prompts.ts, shared/conductor.ts, main/conductor-tools.ts, shared/agent-status.ts, shared/conductor-prompt-size.test.ts.
 - **Tests and CI** → `docs/agent-notes/tests-and-ci.md` (2 KB). What runs where, real git in tests, waits, the Windows known-failures list. Files: test/git-fast.ts, vitest.config.ts, scripts/ci-new-failures.mjs, test/close-paths-project.ts, .github/workflows/windows.yml.
+- **Which shell commands give a chat its own worktree** → `docs/agent-notes/shell-writes.md` (2 KB). The gate before a shell command, copies that keep links, untouched worktrees back to links. Files: main/shell-writes.ts, main/shell-lex.ts, main/copy-on-write.ts, main/copy-shrink.ts, main/chat-copy.ts.

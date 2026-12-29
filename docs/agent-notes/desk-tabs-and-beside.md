@@ -22,7 +22,8 @@ then "or no its more like its add more to the split view?".
   gets the row less the strip. The agents column's room leaves the strip out too
   (`columnsRoom`): dragged wide it lay over the chat. The browser's bar packs closer under 560px (`.snug`) and keeps
   the browser switch down to 360px. No strip in a split's window (tabs in its own small header), a docked agent, an app,
-  or Chats (its one Browser button leads the header). Find a tab in a test by `[data-tab="…"]`, not in the toolbar.
+  or Chats (its one Browser button leads the header). Find a tab in a test by `[data-tab="…"]`, not in the toolbar. Every icon in the strip (Contacts, Builds, own
+  apps, Add apps too) is a bare glyph unless its tool shows; the faint tint is the pointer's hover (`files-sidebar-real.spec.ts`).
 - **The look** (2026-12-25, "it should be clear to the user which one is currently selected"; main.css
   `.toolbar-btn[data-tab]`): only the open pane's button has a box (18% of the accent, bolder glyph); the others are
   bare glyphs, hover is a faint box. Beside = an outline and a full-strength glyph. Never give the unselected ones a

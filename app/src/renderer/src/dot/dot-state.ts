@@ -126,6 +126,8 @@ const TOOL_WORDS: Record<string, string> = {
   app_board: 'Reading the todo list',
   app_board_add: 'Adding to the todo list',
   app_board_move: 'Updating the todo list',
+  app_prompts: 'Looking at your prompt library',
+  app_prompts_add: 'Adding to your prompt library',
   app_routines: 'Looking at routines',
   app_routine: 'Changing a routine',
   // The Mac itself (main/computer-tools.ts).

@@ -2,6 +2,17 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
+  <script>
+    // Before first paint: touch-capable Macs may be iPads; phones/tablets keep both links.
+    (function () {
+      var ua = navigator.userAgent || '', platform = navigator.platform || '';
+      var mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(ua) || (/Mac/i.test(platform + ua) && navigator.maxTouchPoints > 1);
+      if (!mobile) {
+        if (/Windows|Win32|Win64/i.test(platform + ua)) document.documentElement.dataset.downloadOs = 'windows';
+        else if (/Mac/i.test(platform + ua)) document.documentElement.dataset.downloadOs = 'mac';
+      }
+    })();
+  </script>
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Superagent — Free Mac and Windows app for Claude Code, Codex, and Antigravity</title>
   <meta name="description" content="Superagent is a free, open-source Mac and Windows app that does the work for you: make a PDF, sort and answer your email, analyse a spreadsheet, fill in forms, and run it all from your iPhone. Works with Claude Code, Codex, and Antigravity. No API key." />
@@ -10,9 +21,9 @@
   <link rel="apple-touch-icon" href="logo.png" />
   <meta name="color-scheme" content="light" />
   <meta name="theme-color" content="#ffffff" />
-  <meta property="og:title" content="Superagent — A new way to use your computer." />
+  <meta property="og:title" content="Superagent — A simpler way to control your agent." />
   <meta property="og:description" content="Say what you need. It does the work on your computer: make a PDF, sort your email, analyse a spreadsheet, fill in forms. Free, open-source Mac and Windows app for Claude Code, Codex, and Antigravity. No API key." />
-  <meta property="og:image" content="https://superagent.computer/link-preview-2026-12.png" />
+  <meta property="og:image" content="https://superagent.computer/link-preview-2026-12-29.png" />
   <meta property="og:url" content="https://superagent.computer/" />
   <meta property="og:type" content="website" />
   <meta name="twitter:card" content="summary_large_image" />
@@ -20,11 +31,11 @@
   <meta property="og:locale" content="en_US" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
-  <meta property="og:image:alt" content="Superagent. A new way to use your computer. The app on a Mac with a finished expense report open beside the chat, asking before it emails it." />
-  <meta name="twitter:title" content="Superagent — A new way to use your computer." />
+  <meta property="og:image:alt" content="Superagent. A simpler way to control your agent. The app on a Mac: one chat with the Conductor, and beside it three agents working on dinners, expenses and an invitation." />
+  <meta name="twitter:title" content="Superagent — A simpler way to control your agent." />
   <meta name="twitter:description" content="Say what you need. It does the work on your computer: make a PDF, sort your email, analyse a spreadsheet, fill in forms. Free, open-source Mac and Windows app for Claude Code, Codex, and Antigravity. No API key." />
-  <meta name="twitter:image" content="https://superagent.computer/link-preview-2026-12.png" />
-  <meta name="twitter:image:alt" content="Superagent. A new way to use your computer. The app on a Mac with a finished expense report open beside the chat, asking before it emails it." />
+  <meta name="twitter:image" content="https://superagent.computer/link-preview-2026-12-29.png" />
+  <meta name="twitter:image:alt" content="Superagent. A simpler way to control your agent. The app on a Mac: one chat with the Conductor, and beside it three agents working on dinners, expenses and an invitation." />
   <meta name="keywords" content="Claude Code GUI, Claude Code desktop app, Codex desktop app, Antigravity, AI coding agent, Mac app, browser automation, iOS Simulator, git worktree, parallel agents" />
   <script type="application/ld+json">
 {
@@ -876,6 +887,20 @@
        the app draws them (ConductorPanel: cards on a spine, blue working, teal waiting, amber needs you). */
     main > section.hero.lead { padding-bottom: 0; }
     .hero.lead h1 { max-width: 900px; margin-left: auto; margin-right: auto; }
+    footer nav { display: flex; flex-wrap: wrap; gap: 10px 18px; }
+    footer nav a { margin-left: 0; }
+    .headline-fixed { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    .headline-top { display: block; }
+    .headline-mobile { display: none; }
+    .headline-words { display: grid; justify-items: center; text-align: center; }
+    .headline-words > span { grid-area: 1 / 1; width: max-content; max-width: 100%; opacity: 0; transition: opacity .25s ease; }
+    .headline-words > .active { opacity: 1; }
+    @media (max-width: 734px) {
+      .headline-desktop { display: none; }
+      .headline-mobile { display: inline; }
+    }
+    [data-download-os="mac"] .ctas .win-dl, [data-download-os="windows"] .ctas .mac-dl { display: none; }
+    @media (prefers-reduced-motion: reduce) { .headline-words > span { transition: none; } }
     .hero.lead .ctas { margin-top: 28px; }
     .lead-media { width: min(1140px, 87.5%); margin: 56px auto 0; text-align: left; }
     .lead-media .gfx { border-radius: calc(16px * var(--k, 1)); background: #fff; box-shadow: 0 30px 80px -40px rgba(0, 0, 0, 0.35); }
@@ -886,7 +911,7 @@
     @media (max-width: 734px) {
       .lead-media.d { display: none; }
       .lead-media.m { display: block; margin-top: 40px; }
-      .hero.lead h1 { font-size: 40px; line-height: 1.1; letter-spacing: 0; }
+      .hero.lead h1 { font-size: clamp(30px, 10.25vw, 40px); line-height: 1.1; letter-spacing: 0; }
     }
 
     /* the drawing */
@@ -1103,8 +1128,8 @@
     /* phones: no margin to put it in */
     @media (max-width: 734px) { .rail { display: none; } }
     /* 2026-12 visual pass: real screenshots in device frames, image-led benefit cards */
-    .hero.lead { position: relative; overflow: hidden; isolation: isolate; }
-    .hero.lead::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 100%; z-index: -1; pointer-events: none;
+    .hero.lead { position: relative; overflow: visible; isolation: isolate; }
+    .hero.lead::before { content: ""; position: absolute; inset: 0 0 auto 0; height: calc(100% + 120px); z-index: -1; pointer-events: none; mask-image: linear-gradient(#000 65%, transparent 100%);
       background: radial-gradient(60% 50% at 18% 72%, rgba(120, 140, 255, 0.20), transparent 70%), radial-gradient(50% 45% at 85% 62%, rgba(255, 150, 190, 0.20), transparent 70%), radial-gradient(45% 40% at 55% 95%, rgba(90, 210, 220, 0.20), transparent 70%); }
     .mock { position: relative; width: min(1140px, 87.5%); margin: 64px auto 0; padding-bottom: 72px; }
     .mock-glow { position: absolute; inset: 8% 6% 14%; border-radius: 40px; background: linear-gradient(120deg, #c7d2fe, #fbcfe8 55%, #a5f3fc); filter: blur(60px); opacity: 0.75; z-index: 0; }
@@ -1233,10 +1258,10 @@
     <section class="hero lead" id="start">
       <div class="content">
         <p class="eyebrow">Superagent<span class="jp" lang="ja">エージェントの帰る場所</span></p>
-        <h1>A new way to use your computer.</h1>
+        <h1><span class="headline-fixed">A simpler way to control your agent.</span><span aria-hidden="true"><span class="headline-top">A simpler way<span class="headline-desktop"> to</span><span class="headline-mobile"><br>to control</span></span><span class="headline-words"><span class="active"><span class="headline-desktop">control </span>your agent.</span><span><span class="headline-desktop">control </span>your computer.</span><span><span class="headline-desktop">control </span>your browser.</span><span><span class="headline-desktop">control </span>your files.</span><span><span class="headline-desktop">control </span>your apps.</span></span></span></h1>
         <p class="intro">Say what you need. It does the work on your computer.</p>
         <div class="ctas">
-          <a class="pill" href="https://github.com/pungme/superagent-desktop/releases/latest/download/SuperAgent.dmg" data-download-placement="hero"><span class="apple" aria-hidden="true">&#63743;</span>Download for Mac</a>
+          <a class="pill mac-dl" href="https://github.com/pungme/superagent-desktop/releases/latest/download/SuperAgent.dmg" data-download-placement="hero"><span class="apple" aria-hidden="true">&#63743;</span>Download for Mac</a>
           <a class="pill win-dl" href="https://github.com/pungme/superagent-desktop/releases/download/windows-beta/SuperAgent-Setup.exe" data-download-placement="hero"><svg class="ph" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5.5l7.5-1v6.7H3zM11.6 4.4L21 3v8.2h-9.4zM3 12.3h7.5V19L3 18zM11.6 12.3H21V21l-9.4-1.3z"/></svg>Download for Windows (beta)</a>
           <a class="pill alt" href="https://apps.apple.com/de/app/superagent-companion-app/id6806598776?l=en-GB" target="_blank" rel="noopener"><svg class="ph" viewBox="0 0 24 24" aria-hidden="true"><rect x="6.75" y="2" width="10.5" height="20" rx="2.6" fill="none" stroke="currentColor" stroke-width="1.6"/><line x1="10.5" y1="18.6" x2="13.5" y2="18.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>Get the iPhone app</a>
         </div>
@@ -1546,7 +1571,7 @@
         <h2>Welcome home.</h2>
         <p class="intro how-line">Install it. Pick a folder. Say what you need, and watch it happen.</p>
         <div class="ctas">
-          <a class="pill" href="https://github.com/pungme/superagent-desktop/releases/latest/download/SuperAgent.dmg" data-download-placement="footer"><span class="apple" aria-hidden="true">&#63743;</span>Download for Mac</a>
+          <a class="pill mac-dl" href="https://github.com/pungme/superagent-desktop/releases/latest/download/SuperAgent.dmg" data-download-placement="footer"><span class="apple" aria-hidden="true">&#63743;</span>Download for Mac</a>
           <a class="pill win-dl" href="https://github.com/pungme/superagent-desktop/releases/download/windows-beta/SuperAgent-Setup.exe" data-download-placement="footer"><svg class="ph" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5.5l7.5-1v6.7H3zM11.6 4.4L21 3v8.2h-9.4zM3 12.3h7.5V19L3 18zM11.6 12.3H21V21l-9.4-1.3z"/></svg>Download for Windows (beta)</a>
           <a class="pill alt" href="https://apps.apple.com/de/app/superagent-companion-app/id6806598776?l=en-GB" target="_blank" rel="noopener"><svg class="ph" viewBox="0 0 24 24" aria-hidden="true"><rect x="6.75" y="2" width="10.5" height="20" rx="2.6" fill="none" stroke="currentColor" stroke-width="1.6"/><line x1="10.5" y1="18.6" x2="13.5" y2="18.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>Get the iPhone app</a>
           <a class="link" href="https://github.com/pungme/superagent-desktop/releases" target="_blank" rel="noopener">All releases</a>
@@ -1562,7 +1587,7 @@
   <footer>
     <div class="content">
       <span>Superagent &middot; MIT licensed</span>
-      <nav aria-label="Footer"><a href="docs/">Docs</a><a href="privacy">Privacy</a><a href="support">Support</a><a href="https://github.com/pungme/superagent-desktop" target="_blank" rel="noopener">GitHub</a><a href="https://github.com/pungme/superagent-desktop/issues" target="_blank" rel="noopener">Issues</a><a href="https://github.com/pungme/superagent-desktop/releases" target="_blank" rel="noopener">Releases</a></nav>
+      <nav aria-label="Footer"><a href="https://github.com/pungme/superagent-desktop/releases/latest/download/SuperAgent.dmg">Mac download</a><a href="https://github.com/pungme/superagent-desktop/releases/download/windows-beta/SuperAgent-Setup.exe">Windows download</a><a href="docs/">Docs</a><a href="privacy">Privacy</a><a href="support">Support</a><a href="https://github.com/pungme/superagent-desktop" target="_blank" rel="noopener">GitHub</a><a href="https://github.com/pungme/superagent-desktop/issues" target="_blank" rel="noopener">Issues</a><a href="https://github.com/pungme/superagent-desktop/releases" target="_blank" rel="noopener">Releases</a></nav>
     </div>
   </footer>
 
@@ -2432,9 +2457,7 @@
   <script>
     /* On Windows, lead with the Windows installer; everywhere else nothing changes. */
     (function () {
-      var ua = navigator.userAgent || "";
-      var plat = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "";
-      if (!/Win/i.test(plat) && !/Windows/i.test(ua)) return;
+      if (document.documentElement.dataset.downloadOs !== "windows") return;
       document.documentElement.classList.add("win");
       var n = document.getElementById("nav-dl");
       if (n) n.href = "https://github.com/pungme/superagent-desktop/releases/download/windows-beta/SuperAgent-Setup.exe";
@@ -2454,6 +2477,16 @@
       m.querySelector('.mock-toggle').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) set(b.dataset.t) })
       if (matchMedia('(prefers-color-scheme: dark)').matches) set('dark')
     })()
+  </script>
+  <script>
+    (() => {
+      const words = [...document.querySelectorAll('.headline-words > span')];
+      const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+      let index = 0;
+      const show = (next) => { words[index].classList.remove('active'); index = next; words[index].classList.add('active'); };
+      setInterval(() => { if (!reduce.matches && !document.hidden) show((index + 1) % words.length); }, 2800);
+      reduce.addEventListener('change', () => { if (reduce.matches) show(0); });
+    })();
   </script>
   <script src="hero-live.js" defer></script>
   <script src="download-tracking.js" defer></script>
