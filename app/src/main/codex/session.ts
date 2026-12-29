@@ -280,6 +280,10 @@ export function startCodexSession(
       client.stop()
       return true
     },
+    killAndWait() {
+      ended = true
+      return client.stopAndWait()
+    },
     kill() {
       ended = true
       client.stop()

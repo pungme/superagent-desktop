@@ -1,0 +1,68 @@
+/* The message box in a narrow pane (a split, the column beside a page, an app's chat).
+   The buttons are pinned inside the box and the text keeps clear of them with padding: up to
+   176px of it, so in a narrow pane no width was left and "Message Claude…" read one letter per
+   line, with both scrollbars ("make it looks better please", 2026-12-29). Here the text has the
+   whole line to itself and the buttons, Stop and Send sit in a row under it.
+
+   The box steps out of the layout (`display: contents`), so its buttons and Send share that row
+   and wrap together when even it is too short. The class is doubled to outrank the padding rules
+   in main.css and prompt-library.css whichever loads first. */
+@container easy-chat (max-width: 420px) {
+  .easy-input-row.easy-input-row {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 2px;
+    /* The @-mention pills' mirror follows the text by anchor, one per box. */
+    anchor-scope: --easy-text;
+  }
+  .easy-input-row .easy-input-box {
+    display: contents;
+  }
+  .easy-input-row.easy-input-row .easy-input-box textarea.easy-input.easy-input {
+    flex: 1 0 100%;
+    width: 100%;
+    min-width: 0;
+    padding: 10px 12px;
+    overflow-x: hidden;
+    anchor-name: --easy-text;
+  }
+  /* Never a second line. Chromium draws no ellipsis in a textarea, so the narrowest
+     panes also get a shorter word (EasyChat's tinyComposer). */
+  .easy-input-row textarea.easy-input::placeholder {
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .easy-input-row.easy-input-row .easy-input-box .easy-input-mirror.easy-input-mirror {
+    box-sizing: border-box;
+    padding: 10px 12px;
+    position-anchor: --easy-text;
+    inset: auto;
+    top: anchor(top);
+    left: anchor(left);
+    width: anchor-size(width);
+    height: anchor-size(height);
+  }
+  /* The buttons, in the row under the text. */
+  .easy-input-row .easy-input-box > button {
+    order: 1;
+    flex: none;
+  }
+  .easy-input-row .easy-input-box > .easy-input-agent {
+    position: relative;
+    inset: auto;
+  }
+  /* Static, so the offsets that pinned each one inside the box no longer move it. */
+  .easy-input-row .easy-input-box > :is(.easy-attach, .easy-prompts, .easy-mic) {
+    position: static;
+  }
+  .easy-input-row > :is(.easy-stop, .easy-send-wrap) {
+    order: 2;
+    margin: 0 0 0 auto;
+  }
+  .easy-input-row > .easy-stop + .easy-send-wrap {
+    margin-left: 6px;
+  }
+  .easy-input-row > .easy-send-wrap > .easy-send {
+    margin-bottom: 0;
+  }
+}

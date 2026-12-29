@@ -1,8 +1,9 @@
 import { openMacAsks } from './mac-asks-live'
 import type { WireMacAsk } from '../../shared/mac-asks'
-import { Notification, ipcMain, powerMonitor, powerSaveBlocker, shell } from 'electron'
+import { app, Notification, ipcMain, powerMonitor, powerSaveBlocker, shell } from 'electron'
 import { onPhoneAllowedMac, setPhonePairedProbe } from '../hooks'
 import { RelayClient } from './relay-client'
+import { companionNetworkAllowed, isolatedCompanion } from './network-policy'
 import { startPlusCheckout } from './plus'
 import type { RelayUsage } from '../../shared/relay-usage'
 import { connLog } from './conn-log'
@@ -88,7 +89,10 @@ export const DEFAULT_RELAY = 'wss://superagent-relay.superagent-relay.workers.de
 export const companionBus = new EventEmitter()
 const RELAY_KEY = 'companion.relay'
 
-const relay = new RelayClient()
+const networkAllowed = (): boolean => companionNetworkAllowed(app.isPackaged, process.env)
+const isolated = (): boolean => isolatedCompanion(app.isPackaged, process.env)
+// Also checked at the socket boundary, including timer retries, kicks and restarts.
+const relay = new RelayClient(() => networkAllowed())
 /** How long a phone kept from our previous link has to say hello before it is asked to reconnect. */
 const RESUMED_HELLO_MS = 3000
 const conns = new Map<string, ClientConn>()
@@ -124,7 +128,7 @@ function directCapable(): string[] {
  * port open. Mac only for now (Windows asks about its firewall the moment anything listens).
  */
 function directWanted(): boolean {
-  if (process.platform !== 'darwin' || !relayUp || !directOn()) return false
+  if (!networkAllowed() || process.platform !== 'darwin' || !relayUp || !directOn()) return false
   const paired = new Set(listDevices().map((d) => d.id))
   return directCapable().some((id) => paired.has(id))
 }
@@ -552,11 +556,13 @@ export function startCompanion(): void {
 
   // Sleep/wake and network changes: reconnect promptly instead of waiting out a backoff.
   powerMonitor.on('resume', () => {
+    if (!networkAllowed()) return
     connLog('mac woke: redialling the relay')
     void direct.refresh()
     relay.kick()
   })
   powerMonitor.on('unlock-screen', () => {
+    if (!networkAllowed()) return
     connLog('screen unlocked: redialling the relay')
     relay.kick()
   })
@@ -581,12 +587,7 @@ let relayUp = false
  * nothing until it is used. Idempotent, so it can be called on every change.
  */
 function syncRelay(): void {
-  // A quiet test build runs on a copy of the real data, so it holds the real
-  // Mac's identity. The relay takes one connection per identity, and a second
-  // one kicks the first (4409): every test launch knocked the installed app
-  // off the relay for the length of the test. Tests never need a phone.
-  if (process.env.COVE_E2E_QUIET === '1' && process.env.COVE_E2E_RELAY !== '1') return
-  const want = relayWanted()
+  const want = networkAllowed() && relayWanted()
   if (want && !relayUp) {
     relayUp = true
     relay.start(relayUrl())
@@ -951,6 +952,7 @@ function sendSealed(
   plain: ReturnType<typeof composePush>,
   collapseSuffix = ''
 ): boolean {
+  if (!networkAllowed()) return false
   let key: Buffer | null
   try {
     key = devicePushKey(t.deviceId)
@@ -992,7 +994,10 @@ export function wireBrowser(paneId: string, state: BrowserPaneState | null): Wir
 export function registerCompanionIpc(trusted: (e: Electron.IpcMainEvent) => boolean): void {
   ipcMain.handle('companion:state', () => companionState())
   registerPairingIpc(ipcMain, trusted, {
-    start: () => startPairing(relayUrl()),
+    start: () => {
+      if (!networkAllowed()) throw new Error('Phone pairing is disabled in this test copy. Use an explicitly enabled local relay.')
+      return startPairing(relayUrl())
+    },
     cancel: () => cancelPairing(),
     decide: (accepted) => decidePairing(accepted),
     revoke: revokePhone,
@@ -1000,13 +1005,15 @@ export function registerCompanionIpc(trusted: (e: Electron.IpcMainEvent) => bool
     setRelay: (url) => {
       const clean = url.trim().replace(/\/+$/, '')
       kvSet(RELAY_KEY, clean === DEFAULT_RELAY ? '' : clean)
-      if (relayUp) relay.restart(relayUrl())
+      if (networkAllowed() && relayUp) relay.restart(relayUrl())
+      else syncRelay()
       broadcastState()
     }
   })
   // Plus: open Stripe Checkout for this Mac. Returns a message when it can't, never nothing.
   ipcMain.handle('companion:plus-checkout', async () => {
     try {
+      if (isolated()) throw new Error('Plus checkout is disabled in test copies.')
       await shell.openExternal(await startPlusCheckout(loadedMachineId()))
       relay.planMayChange()
       return { ok: true as const }
@@ -1015,7 +1022,7 @@ export function registerCompanionIpc(trusted: (e: Electron.IpcMainEvent) => bool
     }
   })
   ipcMain.on('companion:reconnect', () => {
-    if (relayUp) relay.kick(true)
+    if (networkAllowed() && relayUp) relay.kick(true)
     else syncRelay()
   })
   ipcMain.on('companion:set-keep-awake', (_e, always: boolean) => {

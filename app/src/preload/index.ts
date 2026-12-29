@@ -609,6 +609,7 @@ export interface CoveApi {
   /** Append to the activity log (dashboard). */
   eventsRecord: (kind: string, workspaceId?: string, n?: number) => void
   /** Durable localStorage mirror (SQLite) — see kv handlers in store.ts. */
+  stripAppsStartup: (local: string | null) => Promise<string>
   kvAll: () => Promise<Record<string, string>>
   kvSet: (key: string, value: string) => void
   kvDel: (key: string) => void
@@ -2580,6 +2581,7 @@ const cove: CoveApi = {
   onMacSettingsChanged: (cb) => subscribe('mac-settings:changed', () => cb()),
   filesImport: (destDir, sources) => ipcRenderer.invoke('files:import', destDir, sources),
   eventsRecord: (kind, workspaceId, n) => ipcRenderer.send('events:record', kind, workspaceId, n),
+  stripAppsStartup: (local) => ipcRenderer.invoke('strip-apps:startup', local),
   kvAll: () => ipcRenderer.invoke('kv:all'),
   kvSet: (key, value) => ipcRenderer.send('kv:set', key, value),
   kvDel: (key) => ipcRenderer.send('kv:del', key),

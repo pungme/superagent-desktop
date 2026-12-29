@@ -1258,7 +1258,9 @@ export async function handleRpc(
         // Not opened now: nobody may be at the Mac, and a browser window
         // appearing there for a choice made on a phone helps no one. It starts
         // on the agent's first step in it.
-        const r = await switchBrowser(`${chat.workspaceId}::${chat.id}`, p.data.id)
+        const r = await switchBrowser(`${chat.workspaceId}::${chat.id}`, p.data.id, {
+          userInitiated: true
+        })
         if (!r.ok) return fail('unavailable', r.error)
         return { ok: true }
       }

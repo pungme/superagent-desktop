@@ -14,7 +14,7 @@ import { paneOpenPage } from '../chat-browser-tabs'
 import { promptAsFile } from './prompt-file'
 import { describeRepoSet, projectMemoryDir } from '../repo-set'
 import { findClaude } from '../claude-cli'
-import { killProcessTree, killProcessTreeForSure, DETACH_FOR_TREE_KILL } from '../kill-tree'
+import { killProcessTree, killProcessTreeForSure, killProcessTreeAndWait, DETACH_FOR_TREE_KILL } from '../kill-tree'
 import { cachedClaudeModels } from './models'
 import { limitFromEvent, modelLimitedUntil, withAccountEnv } from '../accounts'
 import { fallbackModelFor, modelFamily } from '../../shared/model-fallback'
@@ -77,6 +77,7 @@ export function buildAgentArgs(
     '--input-format',
     'stream-json',
     '--include-partial-messages',
+    '--replay-user-messages',
     '--verbose',
     // Under -p there is no interactive prompt, so anything needing approval is
     // auto-denied — Edit/Write silently fail while reads succeed. The default
@@ -316,6 +317,10 @@ function claudeBackend(
       killProcessTree(proc, 'SIGKILL')
       return true
     },
+    killAndWait() {
+      onEnd?.()
+      return killProcessTreeAndWait(proc)
+    },
     kill() {
       onEnd?.()
       killProcessTreeForSure(proc)
@@ -361,6 +366,8 @@ export function startClaudeSession(
         ...accountEnv,
         // The one-hour prompt cache, also on an API key, usage credits and for sub-agents (shared/cache-ttl.ts).
         ...cacheTtlEnv(accountEnv),
+        // A Conductor compacts itself long before the model's window is full (shared/tidy.ts).
+        ...(opts.compactWindow ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(opts.compactWindow) } : {}),
         COVE_HOOK_URL: getHookUrl(),
         COVE_MCP_URL: getMcpUrl(),
         // How to get real data without opening the live stores (shared/live-data-guard.ts).

@@ -1,4 +1,4 @@
-# Website download click attribution (prepared, not deployed)
+# Website download click attribution
 
 GitHub Pages serves `main:/docs` at https://superagent.computer. There was no
 analytics script in the website. `.github/workflows/downloads-badge.yml` and the
@@ -22,18 +22,27 @@ installs. Updaters and direct GitHub asset requests do not emit website events.
 
 After approved deployment, open:
 
-- https://superagent-downloads.superagent-relay.workers.dev/ — public aggregate table, total and start date; refresh for current counts.
+- https://superagent-downloads.superagent-relay.workers.dev/ — private table, total and start date; refresh for current counts.
 - https://superagent-downloads.superagent-relay.workers.dev/counts.json — JSON export with all six totals.
 
 Counters start from zero at deployment, not from historical GitHub totals.
 Only six lifetime totals and a start timestamp are retained, in one transactional
 SQLite-backed Durable Object. There is no daily breakdown or visitor history.
-The public aggregate totals intentionally need no login, like the existing
-public download badge; there is no public reset endpoint.
+There is no reset endpoint.
+
+## Sign-in
+
+Everything except `POST /click` needs the owner's password, in the browser's own
+prompt (user name `pungme`). It exists only as the Worker secret `COUNTS_PASSWORD`;
+without that secret the totals are closed (503), never open. Tries are limited to
+20 a minute per network. Preview URLs are off. To change the password, pipe the
+new one into `npx wrangler@4 secret put COUNTS_PASSWORD --name superagent-downloads`
+(never as an argument); it applies at once.
 
 ## Exact deployment requirements — approval required
 
-No resource has been created and no website or relay has been deployed.
+Live since 2026-12-27. These steps are for a fresh setup; a change to the
+counter needs only the sign-in secret in place and step 2.
 
 1. Review/approve this change, the new `superagent-downloads` Worker and its one
    `DownloadCounts` Durable Object in the existing Cloudflare account whose
@@ -48,7 +57,8 @@ No resource has been created and no website or relay has been deployed.
    This creates the binding/migration from that config. If the confirmed account
    has a different Workers subdomain, update the endpoint in
    `docs/download-tracking.js` and these URLs before publishing the website.
-3. Check GET `/` and `/counts.json` on the deployed Worker. For a live smoke check,
+3. Check that GET `/` and `/counts.json` on the deployed Worker answer 401
+   without the password. For a live smoke check,
    one real approved website click should add exactly one to its matching bucket;
    label that test click in the handoff, since there is deliberately no reset.
 4. Review the exact main diff/any concurrent website changes before merging.
@@ -73,6 +83,7 @@ node superagent-desktop/app/node_modules/typescript/bin/tsc \
   superagent-desktop/website-tracking/worker.ts --strict --target ES2022 \
   --module ES2022 --lib ES2022,DOM --skipLibCheck \
   --outDir .superagent/download-tracking/build
+node superagent-desktop/website-tracking/check-auth.mjs
 node superagent-desktop/website-tracking/check.mjs
 ```
 
@@ -86,7 +97,7 @@ For the real Cloudflare runtime locally (from the desktop repository):
 
 ```sh
 npx wrangler@4 dev --local --config website-tracking/wrangler.toml \
-  --port 8789 --persist-to ../.superagent/download-tracking/worker-state
+  --var COUNTS_PASSWORD:made-up --port 8789 --persist-to ../.superagent/download-tracking/worker-state
 ```
 
 The app's COVE_PERF_DATA/transcript stores are not inputs to this static website
@@ -99,6 +110,4 @@ With that local runtime running, run `node website-tracking/check-runtime.mjs`.
 Verified with Wrangler 4.177.0: 100 concurrent requests produced exactly 100
 increments; restarting the runtime preserved those totals. Both public installer
 URLs followed redirects to HTTP 200 on 2026-12-27. Strict worker TypeScript and
-the browser harness passed. `wrangler whoami` reported that this CLI is not authenticated. No login or
-deployment was attempted. Production Cloudflare account access and the live
-post-deploy count check remain deployment prerequisites.
+the browser harness passed.

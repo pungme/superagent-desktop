@@ -21,7 +21,12 @@ export const PACE = {
   /** The relay: 2 MB a second, 2 MB at once. burst + in flight stays under that 2 MB. */
   bytesPerSecond: 1_600_000,
   byteBurst: 1_000_000,
-  bytesInFlight: 800_000,
+  /**
+   * What is on its way cannot be taken back: a phone's welcome waits behind it, and so does the next
+   * one after the phone hung up. 800 KB was 27 s of a 30 KB/s upload. This is still 2 MB a second at
+   * 100 ms to the relay and back.
+   */
+  bytesInFlight: 200_000,
   /** Ask the relay where it is after this many frames, so a long run never waits for the answer. */
   pingEvery: 30,
   /** Too much on its way and no answer in this long: ask again. */
@@ -43,7 +48,7 @@ interface Item {
 
 export class RelayPacer {
   private queue: Item[] = []
-  /** Push requests: a few small frames, in no order with any phone's, so they go first. */
+  /** Push requests, in no order with any phone's, and a phone's welcome: a few frames that go first. */
   private urgent: Item[] = []
   private queuedBytes_ = 0
   private frames = PACE.frameBurst
@@ -80,18 +85,22 @@ export class RelayPacer {
 
   send(conn: string | null, text: string, urgent = false): void {
     const item = { text, bytes: Buffer.byteLength(text), conn }
-    ;(urgent ? this.urgent : this.queue).push(item)
+    // Never ahead of the same phone's own: its frames are numbered, and it refuses an older number.
+    const ahead = urgent && !(conn && this.queue.some((i) => i.conn === conn))
+    ;(ahead ? this.urgent : this.queue).push(item)
     this.queuedBytes_ += item.bytes
     this.pump()
   }
 
   /** Forget what still waits for this phone: it left, or may hear no more. */
   drop(conn: string): void {
-    this.queue = this.queue.filter((i) => {
+    const others = (i: Item): boolean => {
       if (i.conn !== conn) return true
       this.queuedBytes_ -= i.bytes
       return false
-    })
+    }
+    this.queue = this.queue.filter(others)
+    this.urgent = this.urgent.filter(others)
   }
 
   /** The link's keepalive. Never waits, but counts. */

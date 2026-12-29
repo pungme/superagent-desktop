@@ -1,3 +1,4 @@
+import { stripAppsStartup } from './strip-apps-startup'
 import { ensureChatSpaceColumn, VISIBLE_CHATS_WHERE, chatInSpace, elsewhere } from './chat-spaces'
 import { CARD_BODY_MAX } from '../shared/card-limits'
 import { AUTO_FROM_KEY, AUTO_PICK_KEY, isAutoModel, readAutoPick } from '../shared/auto-model'
@@ -47,6 +48,7 @@ import {
 import Database from 'better-sqlite3'
 import { endStoreReads, readStore } from './store-reader'
 import type { ReadArgs, ReadResult } from './store-reads'
+import { ensureOldCounts, keepOldCounts } from './old-counts'
 import { randomUUID } from 'crypto'
 import { toProvider, type AgentProvider } from '../shared/agent-provider'
 import { broadcastToWindows } from './util'
@@ -98,6 +100,7 @@ export interface Space {
 }
 
 let db: Database.Database
+let hadStore: boolean | undefined
 
 /** Shared connection to cove.db. Call after initStore() has run (during app startup). */
 export function getDb(): Database.Database {
@@ -134,6 +137,12 @@ export function initStore(): void {
   // Another program on the file (a backup, a copy tool) is waited out, at open and at every write
   // later, instead of failing (sqlite-retry.ts).
   db = rideOutOtherPrograms(new Database(dbPath, { timeout: 5000 }), { log: healthLog })
+  // Capture before CREATE TABLE or automatic project seeding, and retain across init retries.
+  hadStore ??= !!db
+    .prepare(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name IN ('kv', 'chats', 'workspaces') LIMIT 1"
+    )
+    .get()
   db.pragma('journal_mode = WAL')
   db.exec(`
     CREATE TABLE IF NOT EXISTS groups (
@@ -455,6 +464,12 @@ export function initStore(): void {
   // 700 ms from the menu bar alone. Moved once; `chats.data` stays, empty.
   indexWords(db)
   db.exec('CREATE TABLE IF NOT EXISTS chat_data (id TEXT PRIMARY KEY, data TEXT NOT NULL)')
+  try {
+    ensureOldCounts(db)
+  } catch (err) {
+    // A full disk: only a help for Statistics, which counts without it. Made at the next start with room.
+    healthLog(`kept transcript counts not set up: ${(err as Error)?.message ?? err}`)
+  }
   // Legacy blobs are retained; the worker migrates each chat atomically on first load.
   initTranscripts(app.getPath('userData'))
 
@@ -1451,8 +1466,15 @@ export const searchChats = (...a: ReadArgs<'searchChats'>): Promise<ReadResult<'
   readStore(db, 'searchChats', ...a)
 export const storageByProject = (): Promise<ReadResult<'storageByProject'>> =>
   readStore(db, 'storageByProject')
-export const getDashboard = (...a: ReadArgs<'getDashboard'>): Promise<ReadResult<'getDashboard'>> =>
-  readStore(db, 'getDashboard', ...a)
+export async function getDashboard(...a: ReadArgs<'getDashboard'>): Promise<unknown> {
+  const { page, counted } = await readStore(db, 'getDashboard', ...a)
+  try {
+    keepOldCounts(db, counted)
+  } catch {
+    // counted again next time; the page is right either way
+  }
+  return page
+}
 
 export function listAllChats(): ChatRow[] {
   return (
@@ -2767,6 +2789,10 @@ function registerStoreIpcTail(): void {
   // shutdown can corrupt — which then resets it wholesale (happened 2026-08-06:
   // onboarding reappeared, pane state lost). SQLite in WAL mode survives kills;
   // the renderer restores any missing keys from here at startup.
+  ipcMain.handle('strip-apps:startup', (_e, local: string | null) => {
+    if (hadStore === undefined) throw new Error('Store startup is not ready')
+    return stripAppsStartup(db, hadStore, typeof local === 'string' ? local : null)
+  })
   ipcMain.handle('kv:all', () => {
     const rows = db.prepare('SELECT key, value FROM kv').all() as {
       key: string

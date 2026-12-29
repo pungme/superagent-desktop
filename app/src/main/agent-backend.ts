@@ -23,6 +23,8 @@ export interface AgentImage {
 }
 
 export interface AgentStartOptions {
+  /** Claude: compact on its own near this many tokens (a Conductor; shared/tidy.ts). */
+  compactWindow?: number
   /**
    * Which agent CLI runs this chat. Absent means Claude — which is what every
    * chat written before there was a second backend was.
@@ -55,8 +57,9 @@ export interface AgentBackend {
    * Deliver a user message. `imagePaths` are the on-disk copies of `images`
    * (the caller saves them either way), for a backend that prefers file paths
    * to inline base64. False if the session is no longer accepting messages.
+   * `own`: Superagent's own /compact, never sent again when it fails (model-recovery.ts).
    */
-  send(text: string, images: AgentImage[], imagePaths: string[], uuid?: string): boolean
+  send(text: string, images: AgentImage[], imagePaths: string[], uuid?: string, own?: boolean): boolean
   /** Take back a message sent with this `uuid`. True: the agent never read it, and never will. Claude only. */
   takeBack?(uuid: string): Promise<boolean>
   /**
@@ -73,6 +76,8 @@ export interface AgentBackend {
   hardInterrupt(): Promise<boolean>
   /** End the session for good. */
   kill(): void
+  /** Stop the entire process tree; true only once it is gone. Recovery waits for this. */
+  killAndWait?(): Promise<boolean>
   /**
    * Have the agent dial one MCP server again (a claude.ai connector just
    * connected), so the running session can use it. Claude only.
