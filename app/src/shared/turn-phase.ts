@@ -104,7 +104,7 @@ export class TurnPhase {
   }
 }
 
-const PRESSURE = { memory: 'This Mac is out of memory, so everything takes longer.', busy: 'This Mac is very busy, so everything takes longer.' }
+const PRESSURE = { memory: 'This Mac is short of memory, so everything takes longer.', busy: 'This Mac is very busy, so everything takes longer.' }
 export const QUIET_LINE = 'Superagent is busy. Your message is safe'
 export const STARTING_LINE = 'Starting the agent, then it reads your message'
 export const SENT_ONLY_LINE = 'Sent. No answer yet'
