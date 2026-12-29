@@ -51,6 +51,83 @@ let installer: (() => void) | null = null
 /** A test run's waiting update: shown like a real one, and installing it only writes a note. */
 const fakeUpdate = (): string | null =>
   (process.env.COVE_USER_DATA && process.env.COVE_E2E_FAKE_UPDATE) || null
+// Where the updater stands, for the phone (`mac.update`). The window has its own `update:*` events.
+export interface UpdateStatus {
+  state: 'idle' | 'checking' | 'downloading' | 'upToDate' | 'failed'
+  /** The version being downloaded. */
+  next?: string
+  /** Of the download, 0–100. */
+  percent?: number
+  /** Why it failed, in plain words. */
+  problem?: string
+}
+let status: UpdateStatus = { state: 'idle' }
+/** The check in flight: everyone who asks meanwhile gets the same one. */
+let checking: ReturnType<typeof autoUpdater.checkForUpdates> | null = null
+/** Set by startAutoUpdate, in a packaged build only. */
+let checker: (() => ReturnType<typeof autoUpdater.checkForUpdates>) | null = null
+
+export function updateStatus(): UpdateStatus {
+  return status
+}
+
+/** One check at a time, and none while a download runs: that one is already the newest found. */
+function checkOnce(): ReturnType<typeof autoUpdater.checkForUpdates> {
+  if (checking) return checking
+  if (status.state === 'downloading')
+    return Promise.resolve({ updateInfo: { version: status.next } } as never)
+  status = { state: 'checking' }
+  checking = autoUpdater
+    .checkForUpdates()
+    .then((r) => {
+      // No answer and no event: this build has no updater.
+      if (!r && status.state === 'checking') status = { state: 'idle' }
+      // A download that ends without saying so must not hold back every later check.
+      const settled = (): void => {
+        if (status.state === 'downloading') status = { state: 'idle' }
+      }
+      r?.downloadPromise?.then(settled, () => undefined)
+      return r
+    })
+    .catch((err) => {
+      failed(err)
+      throw err
+    })
+    .finally(() => {
+      checking = null
+    })
+  return checking
+}
+
+/** "Check for updates" from a paired phone. Answers at once; `updateStatus` says how it goes. */
+export function checkForUpdateNow(): void {
+  if (fakeUpdate()) return
+  if (!checker) {
+    status = { state: 'failed', problem: "This is a development build. It doesn't update itself." }
+    return
+  }
+  checker().catch(() => undefined)
+}
+
+function failed(err: unknown): void {
+  const msg = String((err as Error)?.message ?? err)
+  if (noBuildForThisOs(msg)) {
+    status = { state: 'upToDate' }
+    return
+  }
+  // A download that was found and broke, or a check that never got that far.
+  const downloading = status.state === 'downloading' || status.next !== undefined
+  status = {
+    state: 'failed',
+    next: status.next,
+    problem: isUpdateSessionError(err)
+      ? UPDATE_REOPEN_MESSAGE
+      : isOfflineError(msg)
+        ? "Couldn't reach the update server. Check the Mac's internet connection."
+        : `${downloading ? 'The download' : 'The check'} did not work. Try again, or look at Settings → About on the Mac.`
+  }
+}
+
 /** The version that is downloaded and waits for a restart, or null. */
 export function updateReadyVersion(): string | null {
   return fakeUpdate() ?? (updateDownloaded ? readyVersion : null)
@@ -125,8 +202,7 @@ class VersionTagsOnlyProvider extends GitHubProvider {
 }
 
 export function startAutoUpdate(): void {
-  const checkForUpdates = (): ReturnType<typeof autoUpdater.checkForUpdates> =>
-    autoUpdater.checkForUpdates()
+  const checkForUpdates = checkOnce
 
   // Manual "check now" from Settings. Registered before the dev bail-out so the
   // invoke never dangles in dev — it just reports the current version. If a
@@ -266,6 +342,7 @@ export function startAutoUpdate(): void {
   ipcMain.on('update:install', install)
 
   if (is.dev) return
+  checker = checkOnce
 
   // The provider retains this executor; recovery changes only its network session.
   // electron-updater exposes this runtime field but omits it from its declarations.
@@ -307,17 +384,23 @@ export function startAutoUpdate(): void {
   // Without this the stretch between "downloading" and the restart pill is a
   // silent minute-plus for a ~220MB DMG.
   let pendingVersion: string | null = null
+  autoUpdater.on('update-not-available', () => {
+    status = { state: 'upToDate' }
+  })
   autoUpdater.on('update-available', (info) => {
     pendingVersion = info.version
+    status = { state: 'downloading', next: info.version, percent: 0 }
     broadcast('update:progress', { version: info.version, percent: 0 })
   })
   autoUpdater.on('download-progress', (p) => {
+    status = { state: 'downloading', next: pendingVersion ?? undefined, percent: p.percent }
     broadcast('update:progress', { version: pendingVersion, percent: p.percent })
   })
 
   autoUpdater.on('update-downloaded', (info) => {
     updateDownloaded = true
     readyVersion = info.version
+    status = { state: 'idle' }
     for (const win of BrowserWindow.getAllWindows()) {
       if (!win.isDestroyed()) win.webContents.send('update:ready', info.version)
     }
@@ -333,6 +416,7 @@ export function startAutoUpdate(): void {
     const msg = String(err?.message ?? err)
     console.error('[updater]', msg)
     logLine('error', msg)
+    failed(err)
     // Offline / DNS hiccup on a routine background check: log it, but don't paint
     // a red "Update failed" banner the user can't act on — it retries on its own,
     // and a manual "Check for updates" still reports the friendly version.

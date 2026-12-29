@@ -7,6 +7,7 @@ const s = vi.hoisted(() => ({
   events: [] as Record<string, unknown>[],
   routines: [] as Record<string, unknown>[],
   ready: null as string | null,
+  update: { state: 'idle' } as { state: string; next?: string; percent?: number; problem?: string },
   allowed: false,
   lid: false,
   clock: 1
@@ -109,6 +110,11 @@ vi.mock('../skills', () => ({
 }))
 vi.mock('../updater', () => ({
   updateReadyVersion: () => s.ready,
+  updateStatus: () => s.update,
+  checkForUpdateNow: () => {
+    s.did.push(['check'])
+    s.update = { state: 'checking' }
+  },
   installUpdateNow: () => s.did.push(['install'])
 }))
 vi.mock('./log', () => ({ isGenerating: (id: string) => id === 'busy' }))
@@ -235,7 +241,7 @@ describe('this Mac', () => {
     vi.useFakeTimers()
     expect(await ask('mac.updateInstall', { version: '2.2.0' })).toBe('unavailable')
     s.ready = '2.2.1'
-    expect(await ask('mac.update')).toEqual({ current: '2.1.36', ready: '2.2.1', working: 1, routines: 0, incognito: 1 })
+    expect(await ask('mac.update')).toEqual({ current: '2.1.36', ready: '2.2.1', state: 'ready', working: 1, routines: 0, incognito: 1 })
     s.routines.push({ id: 'r', lastRunStatus: 'running' }, { id: 'q', lastRunStatus: 'ok' })
     expect(await ask('mac.update')).toMatchObject({ routines: 1 })
     expect(await ask('mac.updateInstall', { version: '2.2.0' })).toBe('gone')
@@ -246,6 +252,27 @@ describe('this Mac', () => {
     vi.runAllTimers()
     expect(s.did).toEqual([['install']])
     vi.useRealTimers()
+  })
+  it('starts a check for the phone and says where the update stands', async () => {
+    s.ready = null
+    s.update = { state: 'idle' }
+    expect(await ask('mac.updateCheck')).toMatchObject({ state: 'checking', ready: null })
+    expect(s.did).toEqual([['check']])
+    s.update = { state: 'downloading', next: '2.2.1', percent: 41.7 }
+    expect(await ask('mac.update')).toMatchObject({ state: 'downloading', next: '2.2.1', percent: 42 })
+    s.update = { state: 'failed', problem: 'no' }
+    expect(await ask('mac.update')).toMatchObject({ state: 'failed', problem: 'no' })
+    // What waits stays the news: a re-check of the same version and a failed one do not hide it.
+    s.ready = '2.2.1'
+    expect(await ask('mac.update')).toMatchObject({ state: 'ready' })
+    expect(await ask('mac.update')).not.toHaveProperty('problem', 'no')
+    s.update = { state: 'downloading', next: '2.2.1', percent: 3 }
+    expect(await ask('mac.update')).toMatchObject({ state: 'ready' })
+    // A newer one on its way, or a check the phone asked for, is shown, with the old one still installable.
+    s.update = { state: 'downloading', next: '2.2.2', percent: 3 }
+    expect(await ask('mac.update')).toMatchObject({ state: 'downloading', ready: '2.2.1' })
+    s.update = { state: 'checking' }
+    expect(await ask('mac.update')).toMatchObject({ state: 'checking', ready: '2.2.1' })
   })
   it('sets one kind of order at a time', async () => {
     await ask('mac.accountsOrder', { provider: 'claude', ids: ['tok', 'login'] })

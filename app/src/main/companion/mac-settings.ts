@@ -56,7 +56,12 @@ import {
   removeCalendarEvent,
   updateCalendarEvent
 } from '../store'
-import { installUpdateNow, updateReadyVersion } from '../updater'
+import {
+  checkForUpdateNow,
+  installUpdateNow,
+  updateReadyVersion,
+  updateStatus
+} from '../updater'
 import { broadcastToWindows } from '../util'
 import { isGenerating } from './log'
 import { backgroundOfChat, subAgentsOfChat } from './reaper'
@@ -206,9 +211,17 @@ function updateNow(): WireUpdate {
   const at = (chatId: string): boolean =>
     isGenerating(chatId) || backgroundOfChat(chatId) > 0 || subAgentsOfChat(chatId) > 0
   const chats = listAllChats()
+  const ready = updateReadyVersion()
+  const { state, next, percent, problem } = updateStatus()
+  // A waiting update stays the news unless a newer one is being looked for or fetched.
+  const busy = state === 'checking' || (state === 'downloading' && next !== ready)
   return {
     current: app.getVersion(),
-    ready: updateReadyVersion(),
+    ready,
+    state: ready && !busy ? 'ready' : state,
+    next,
+    percent: percent === undefined ? undefined : Math.round(percent),
+    problem: ready && !busy ? undefined : problem,
     working: chats.filter((c) => at(c.id)).length,
     routines: listRoutines().filter((r) => r.lastRunStatus === 'running').length,
     incognito: chats.filter((c) => c.incognito).length
@@ -384,6 +397,9 @@ export async function answerMacSettings(method: string, params: unknown): Promis
       return ok(limitsNow())
     }
     case 'mac.update':
+      return ok(updateNow())
+    case 'mac.updateCheck':
+      checkForUpdateNow()
       return ok(updateNow())
     case 'mac.updateInstall': {
       const p = updateInstall.safeParse(params)
