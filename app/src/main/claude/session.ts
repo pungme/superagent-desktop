@@ -1,3 +1,4 @@
+import { claudeRetryEnv } from './retry-policy'
 import { browserFor, browserScope, browserName } from '../external-browser'
 import { DATA_COPY_HINT } from '../../shared/live-data-guard'
 import { carryTranscript } from '../transcript-carry'
@@ -76,6 +77,7 @@ export function buildAgentArgs(
     '--input-format',
     'stream-json',
     '--include-partial-messages',
+    '--replay-user-messages',
     '--verbose',
     // Under -p there is no interactive prompt, so anything needing approval is
     // auto-denied — Edit/Write silently fail while reads succeed. The default
@@ -320,6 +322,8 @@ export function startClaudeSession(
         ...accountEnv,
         // The one-hour prompt cache, also on an API key, usage credits and for sub-agents (shared/cache-ttl.ts).
         ...cacheTtlEnv(accountEnv),
+        // Bound silence in the provider itself; its tools and permission waits are unaffected.
+        ...claudeRetryEnv(accountEnv),
         COVE_HOOK_URL: getHookUrl(),
         COVE_MCP_URL: getMcpUrl(),
         // How to get real data without opening the live stores (shared/live-data-guard.ts).

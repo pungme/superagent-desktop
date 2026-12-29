@@ -8,6 +8,8 @@ import { markAnswers } from '../shared/progress-update'
 import { quickReply } from './quick-reply'
 import { TurnPhase, type PhaseInfo } from '../shared/turn-phase'
 import { pressureNow } from './health'
+import { macMemory } from './conductor-load'
+import { chatPressure } from '../shared/turn-phase'
 import { PASSED_ON, namesFiles, quickNote, quickPassedOn, withQuickNote, type Quick } from '../shared/quick-reply'
 import { isNudge } from '../shared/system-notice'
 import { ACT_STEP_MAX_MS, MAIN_MOVE_MS, cutStepNote, isActingStep, type CutCall, type CutWhy, type EndStep } from '../shared/queued-interrupt'
@@ -2299,7 +2301,7 @@ export function phaseOf(chatId: string): PhaseInfo | null {
   const s = sessionOfChat(chatId)
   // One that is being replaced says nothing about the next.
   if (!s || cutRuns.has(s.id)) return null
-  const p = pressureNow()
+  const p = chatPressure(macMemory()?.pressure, pressureNow() === 'overloaded')
   return {
     phase: s.phase.phase,
     since: s.phase.since,
@@ -2311,7 +2313,7 @@ export function phaseOf(chatId: string): PhaseInfo | null {
     inTurn: !!s.inTurn,
     ...(s.phase.retry ? { retry: s.phase.retry } : {}),
     ...(s.quickSince !== undefined ? { quickSince: s.quickSince } : {}),
-    ...(p === 'ok' ? {} : { pressure: p === 'overloaded' ? 'busy' : 'memory' })
+    ...(p ? { pressure: p } : {})
   }
 }
 
@@ -2601,7 +2603,7 @@ function flushHeld(id: string): void {
   const merged = mergeParts(h.parts)
   if (h.notices && h.parts.length > 1) merged.text = `${merged.text}\n\n${FOLDED_NOTICES_NOTE}`
   const session = sessions.get(id)
-  session?.backend.send(merged.text, merged.images, merged.paths)
+  session?.backend.send(merged.text, merged.images, merged.paths, randomUUID())
   session?.unanswered.written()
 }
 

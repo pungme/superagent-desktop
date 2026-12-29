@@ -93,9 +93,9 @@ describe('what the chat says about a message without an answer', () => {
     expect(phaseWords(seen)).toBeNull()
     expect(p.turnAt).toBe(2)
   })
-  it('a Mac out of memory is named after five seconds', () => {
+  it('current memory pressure is named after five seconds', () => {
     expect(waitingLine({ ...info, pressure: 'memory' }, o)?.why).toBeUndefined()
-    expect(waitingLine({ ...info, pressure: 'memory' }, { ...o, now: 7000 })?.why).toMatch(/out of memory/)
+    expect(waitingLine({ ...info, pressure: 'memory' }, { ...o, now: 7000 })?.why).toMatch(/macOS reports memory pressure/)
   })
   it.each([
     ['a request', { type: 'system', subtype: 'status', status: 'requesting' }],

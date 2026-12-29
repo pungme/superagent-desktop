@@ -1,3 +1,5 @@
+import { restartAfterClaudeRetry } from './claude/retry-policy'
+import { OpenCalls } from './open-calls'
 import type {
   AgentBackend,
   AgentImage,
@@ -6,10 +8,8 @@ import type {
   SessionHost
 } from './agent-backend'
 import {
-  backOnlineLine,
   friendlyFailure,
-  isNetworkFailure,
-  offlineLine
+  isNetworkFailure
 } from '../shared/network-failure'
 import { isModelFailure } from '../shared/model-failure'
 import { apiReachable } from './net-probe'
@@ -88,8 +88,27 @@ export function startWithModelRecovery(
   let producedOutput = false
   let hasReply = false
   /** `own`: Superagent's own /compact. Nobody waits for it, so it is never sent again. */
-  type Pending = { text: string; images: AgentImage[]; paths: string[]; uuid?: string; own?: boolean }
+  type Pending = { text: string; images: AgentImage[]; paths: string[]; uuid?: string; own?: boolean; continuation?: boolean }
   let pending: Pending[] = []
+  // Only messages belonging to the request that produced output may be replaced by a
+  // continuation. A later stdin write is not evidence that the CLI has read it.
+  let request: Pending[] = []
+  const stored = new Set<Pending>()
+  let echoes = false
+  const calls = new OpenCalls()
+  let backgroundWork = false
+  const prepareResume = (): void => {
+    if (!pending.length || !resume || (!producedOutput && !stored.size)) return
+    const unread = pending.filter(p => !p.continuation && !stored.has(p))
+    pending = [{
+      text: 'Continue the pending user request from where you stopped. Do not repeat completed actions.',
+      images: [], paths: [], continuation: true
+    }, ...unread]
+    stored.clear()
+    request = []
+    producedOutput = false
+    hasReply = false
+  }
   /** Ours was sent and has no result yet, also when an interrupt took it out of `pending`. */
   let ownRuns = false
   const give = (b: AgentBackend, p: Pending): boolean =>
@@ -116,7 +135,7 @@ export function startWithModelRecovery(
       offline: true,
       noticeId: offlineNotice,
       update: !first,
-      message: offlineLine(offlineTries)
+      message: `Connection to ${opts.provider === 'claude' ? 'Claude' : 'the model'} dropped. Trying again${offlineTries > 1 ? ` (${offlineTries} tries)` : ''}. Your messages are kept.`
     })
   }
   const backOnline = (): void => {
@@ -127,7 +146,7 @@ export function startWithModelRecovery(
       offline: false,
       noticeId: offlineNotice,
       update: true,
-      message: backOnlineLine(offlineTries, Date.now() - offlineSince)
+      message: `Connection restored after ${offlineTries} ${offlineTries === 1 ? 'try' : 'tries'}. Carrying on.`
     })
     offlineSince = 0
     offlineTries = 0
@@ -138,6 +157,8 @@ export function startWithModelRecovery(
   const endTurn = (): void => {
     interrupted = true
     pending = []
+    request = []
+    stored.clear()
     if (retryTimer) {
       clearTimeout(retryTimer)
       retryTimer = undefined
@@ -159,8 +180,9 @@ export function startWithModelRecovery(
       interrupted = false
       const entry: Pending = { text, images, paths, uuid, own }
       // Sent between two turns only: whatever is still listed was answered.
-      if (own) pending = []
+      if (own) { pending = []; request = []; stored.clear() }
       ownRuns ||= !!own
+      if (!pending.length) request = [entry]
       pending.push(entry)
       const accepted = backend ? give(backend, entry) : true
       if (!backend && !retryTimer)
@@ -187,7 +209,7 @@ export function startWithModelRecovery(
       cutTurn ||= pending.length > 0 || producedOutput
       interrupted = true
       const ended = await backend.endStep()
-      if (ended) pending = []
+      if (ended) { pending = []; request = []; stored.clear() }
       else ({ cutTurn, interrupted } = was)
       return ended
     },
@@ -219,7 +241,11 @@ export function startWithModelRecovery(
       if (stopped || cutting || !backend) return false
       const took = (await backend.takeBack?.(uuid)) ?? false
       // A relaunch must not bring it back beside the one that replaces it.
-      if (took) pending = pending.filter((p) => p.uuid !== uuid)
+      if (took) {
+        pending = pending.filter((p) => p.uuid !== uuid)
+        request = request.filter((p) => p.uuid !== uuid)
+        for (const p of stored) if (p.uuid === uuid) stored.delete(p)
+      }
       return took
     },
     async sideQuestion(question, history) {
@@ -258,7 +284,9 @@ export function startWithModelRecovery(
   const ownOver = (): void => {
     ownRuns = false
     cutTurn = false
-    if (pending[0]?.own) pending = pending.slice(1)
+    for (const p of pending) if (p.own) stored.delete(p)
+    pending = pending.filter(p => !p.own)
+    request = request.filter(p => !p.own)
     held = undefined
     producedOutput = false
     hasReply = false
@@ -274,14 +302,7 @@ export function startWithModelRecovery(
       offlineTries++
       offlineSince ||= Date.now()
       sayOffline()
-      if (producedOutput && resume && pending.length)
-        pending = [
-          {
-            text: 'Continue the pending user request from where you stopped. Do not repeat completed actions.',
-            images: [],
-            paths: []
-          }
-        ]
+      prepareResume()
       if (retryTimer) clearTimeout(retryTimer)
       waitForNetwork()
       return true
@@ -323,14 +344,7 @@ export function startWithModelRecovery(
       })
     }
     // If tools or text already ran, continue the saved thread rather than repeating side effects.
-    if (producedOutput && resume && pending.length)
-      pending = [
-        {
-          text: 'Continue the pending user request from where you stopped. Do not repeat completed actions.',
-          images: [],
-          paths: []
-        }
-      ]
+    prepareResume()
     retryTimer = setTimeout(() => {
       retryTimer = undefined
       if (!stopped)
@@ -350,10 +364,38 @@ export function startWithModelRecovery(
           }
           backend = b
           // The proxy remains registered; startup sends and messages during the repair retain order.
+          request = pending.length ? [pending[0]] : []
           for (const p of pending) give(b, p)
         },
         event(event) {
           if (!live()) return
+          if (event.parent_tool_use_id) { host.event(event); return }
+          calls.event(event)
+          if (event.type === 'system' && event.subtype === 'background_tasks_changed')
+            backgroundWork = !Array.isArray(event.tasks) || event.tasks.length > 0
+          // A fresh transport after repeated failures, only between foreground steps and with
+          // no background work to kill. Limits and sign-in still go through their existing routes.
+          if (opts.provider === 'claude' && !ownRuns &&
+              restartAfterClaudeRetry(event, backgroundWork || calls.list().length > 0)) {
+            host.event(event)
+            if (recover('Connection to Claude dropped', true)) return
+          }
+          if (!event.parent_tool_use_id) {
+            // --replay-user-messages echoes the message once the CLI stores it.
+            // Consume only an exact UUID, never a tool result or matching text.
+            if (event.type === 'user' && typeof event.uuid === 'string') {
+              const p = pending.find(p => p.uuid === event.uuid)
+              const content = (event.message as { content?: unknown } | undefined)?.content
+              const toolResult = Array.isArray(content) && content.some(c => c?.type === 'tool_result')
+              if (p && !toolResult) {
+                echoes = true
+                stored.add(p)
+                return // acknowledgement, not a second user bubble
+              }
+            }
+            if (event.type === 'system' && event.subtype === 'status' && event.status === 'requesting')
+              request = [...pending]
+          }
           if (
             event.type === 'system' &&
             event.subtype === 'init' &&
@@ -440,12 +482,18 @@ export function startWithModelRecovery(
             event.type === 'stream_event' ||
             (event.type === 'system' && event.subtype === 'compact_boundary')
           ) {
-            producedOutput = true
+            if (!event.parent_tool_use_id) {
+              producedOutput = true
+              if (!echoes) for (const p of request) stored.add(p)
+            }
             backOnline()
           }
           if (event.type === 'result' && !failed) backOnline()
           if (event.type === 'result') {
-            pending = []
+            const ids = Array.isArray(event.user_message_uuids) ? event.user_message_uuids : null
+            pending = pending.filter(p => !p.continuation && (ids ? !ids.includes(p.uuid) : !stored.has(p) && (echoes || !request.includes(p))))
+            for (const p of stored) if (!pending.includes(p)) stored.delete(p)
+            request = pending.length ? [pending[0]] : []
             producedOutput = false
             hasReply = false
             attempts = 0

@@ -183,3 +183,24 @@ Four messages from the phone stood three minutes behind a compaction ("Answer me
 - During a compaction a message behind a picture gets its quick reply as well; the side is told there is a picture it cannot see.
 Tests: `shared/state-changes.test.ts`, `shared/tidy.test.ts`, `main/agent-interrupt.test.ts` ("making room"), `main/tidy-limit.test.ts` (the real accounts code), `e2e/answer-mid-work.spec.ts`,
 real data `main/state-block-real.test.ts` (COVE_PERF_DATA = a clone, BLOCK_OUT).
+
+## Connection recovery keeps unread messages (2026-12-29)
+
+`model-recovery.ts` used to replace its entire pending list with a continuation after any output,
+losing later follow-ups and pictures. It now retains unread entries, with stable UUIDs (including
+folded sends), and consumes Claude's `--replay-user-messages` acknowledgements without drawing a
+second bubble. A result's `user_message_uuids` settles only those messages; child results do not
+settle the parent. Older backends fall back to request/output boundaries. Continuations resume
+acknowledged work and explicitly say not to repeat completed actions.
+
+`claude/retry-policy.ts`: defaults of 60 s for first byte and two transport retries, preserving
+explicit overrides. Repeated connection retry frames can replace the transport before a terminal
+error; never while tools/permissions, reported background work or our own compaction are active,
+and never for HTTP refusals/overload (existing account rules). A connection failure says so rather
+than asserting an internet outage. `turn-phase.ts` prioritizes retry feedback over memory hints;
+the latter now uses the kernel pressure level (`macMemory`), not accumulated swap from `health.ts`.
+
+Tests: `main/model-recovery-queue.test.ts`, `main/claude/retry-policy.test.ts`,
+`shared/chat-pressure.test.ts`, existing recovery/interrupt/tidy tests;
+`e2e/conductor-recovery-real.spec.ts` (COVE_PERF_DATA clone, RECOVERY_SHOTS),
+`main/recovery-prompt-real.test.ts` (clone, BLOCK_OUT). These use stand-ins, not live agents.
