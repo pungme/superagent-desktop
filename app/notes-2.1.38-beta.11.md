@@ -14,3 +14,6 @@ Also in this beta:
 - **The left sidebar stays open:** it never folds by itself, also not when you open Files or another tool. The grey boxes in the icon strip are gone.
 - **Small, calm animations** when things open and close.
 - **Test copies of Superagent** never use your iPhone's connection.
+- **Agents can use your prompt library:** they can read your saved prompts and add new ones.
+- **Statistics opens faster:** old conversations are counted once, not every time.
+- **When your own browser does not start** (Brave, for example), Superagent waits for you to try again instead of starting it over and over.
