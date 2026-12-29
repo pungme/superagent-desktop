@@ -2990,9 +2990,8 @@ html:not(.platform-win):not(.platform-linux)
   white-space: pre-wrap;
   word-wrap: break-word;
   touch-action: pan-y; /* let a horizontal swipe engage reply, vertical still scrolls */
-  /* Each bubble is keyed by id and mounts once, so this plays exactly when the
-     message first appears — on send, on receive, and once for each on chat load. */
-  animation: easy-msg-in 0.24s cubic-bezier(0.22, 0.72, 0.24, 1) both;
+  /* seenRows suppresses this for history and virtualized remounts. */
+  animation: easy-msg-in var(--motion-special) var(--motion-ease) both;
 }
 /* Assistant (received) rises up from the left edge; a soft arrival. */
 @keyframes easy-msg-in {
@@ -3719,7 +3718,7 @@ html:not(.platform-win):not(.platform-linux)
   flex-direction: column;
   max-width: 100%;
   padding-left: 3px;
-  animation: easy-tools-reveal 0.16s ease;
+  animation: easy-tools-reveal var(--motion-normal) var(--motion-ease);
 }
 
 .easy-toolrow {
@@ -6528,7 +6527,8 @@ html:not(.platform-win):not(.platform-linux)
   justify-content: center;
   background: rgba(0, 0, 0, 0.4);
   backdrop-filter: blur(4px);
-  animation: fade-in 0.14s ease;
+  /* The panel supplies the feedback; the backdrop lands immediately. */
+  animation: none;
 }
 
 .new-project {
@@ -6539,7 +6539,7 @@ html:not(.platform-win):not(.platform-linux)
   border-radius: 16px;
   padding: 24px;
   box-shadow: 0 20px 60px var(--shadow);
-  animation: dialog-pop 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: motion-reveal var(--motion-normal) var(--motion-ease);
 }
 
 .new-project.new-group {
@@ -18892,7 +18892,7 @@ button.easy-run-agent {
     0 1px 3px rgba(0, 0, 0, 0.18);
   outline: none;
   font-size: 13px;
-  animation: ctx-in 90ms ease-out;
+  animation: motion-reveal var(--motion-quick) var(--motion-ease);
 }
 @keyframes ctx-in {
   from {

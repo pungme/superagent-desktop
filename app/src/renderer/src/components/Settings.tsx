@@ -1,3 +1,4 @@
+import { useMotionChange } from '../lib/motion'
 import { isMac } from '../lib/platform'
 import { useAutoAllow } from './AutoAllow'
 import { AccountSignInButton } from './SignInCard'
@@ -2153,6 +2154,7 @@ export function Settings({
   const [active, setActive] = useState(0)
   const searchRef = useRef<HTMLInputElement>(null)
   const { page: pageRef, land, absent } = useSettingLanding()
+  useMotionChange(pageRef, `${section}:${searching}`)
   const goTo = (id: SectionId): void => {
     setSection(id)
     setQuery('')
