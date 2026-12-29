@@ -524,6 +524,9 @@ class FakePhone {
 
 beforeAll(async () => {
   _setLanForTests([{ address: '127.0.0.1', netmask: '255.0.0.0' }])
+  // Tests may only reach a relay that is allowed by name, and on this Mac (network-policy.ts).
+  vi.stubEnv('COVE_E2E_RELAY', '1')
+  vi.stubEnv('COVE_RELAY_URL', `ws://127.0.0.1:${port()}`)
   h.kv.set('companion.relay', `ws://127.0.0.1:${port()}`)
   startCompanionLog()
   startCompanion()
