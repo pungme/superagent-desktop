@@ -942,6 +942,14 @@ export const SETTINGS = def({
     icon: 'phone',
     absent: { at: 'advanced.sim-loop', say: 'shows here once this Mac has simulators.' }
   },
+  'advanced.sim-light': {
+    section: 'advanced',
+    group: 'Simulators',
+    title: 'Keep simulators light',
+    desc: 'Simulators Superagent starts do not draw their wallpaper gallery, the heaviest part of a start. Apps, widgets and notifications work as before. Counts from the next start.',
+    words: 'ios iphone ipad xcode cpu slow hot fan load wallpaper background',
+    icon: 'phone'
+  },
   'advanced.sim-loop': {
     section: 'advanced',
     group: 'Simulators',

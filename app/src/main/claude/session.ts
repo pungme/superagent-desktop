@@ -9,7 +9,7 @@ import os from 'os'
 import { finishHookPath, getHookUrl } from '../hooks'
 import { finishHookSettings } from '../finish-check'
 import { getMcpUrl } from '../mcp'
-import { buildAppendedPrompt } from '../prompts'
+import { buildAppendedPrompt, userAppBrief } from '../prompts'
 import { paneOpenPage } from '../chat-browser-tabs'
 import { promptAsFile } from './prompt-file'
 import { describeRepoSet, projectMemoryDir } from '../repo-set'
@@ -69,6 +69,7 @@ export function buildAgentArgs(
     accountId?: string | null
   } = {}
 ): string[] {
+  if (opts.confined) return confinedArgs(opts, ctx)
   const args = [
     '-p',
     '--output-format',
@@ -144,6 +145,46 @@ export function buildAgentArgs(
   // last — it would otherwise swallow whatever follows as tool names.
   args.push('--disallowedTools', 'CronCreate', 'CronDelete', 'CronList', 'ScheduleWakeup')
   return args
+}
+
+/**
+ * The chat of an app somebody else wrote. --restricted takes away everything that runs code or goes
+ * online, reads no settings (so no allow rule or hook of anyone's) and keeps the file tools in the
+ * working folder. No MCP server, so nothing of Superagent's either; a chat without the app gets no
+ * tool at all. A CLI too old to know --restricted refuses to start, which is the right way round.
+ */
+function confinedArgs(
+  opts: AgentStartOptions,
+  ctx: { resume?: string | null; accountId?: string | null }
+): string[] {
+  return [
+    ...(ctx.resume ? ['--resume', ctx.resume] : []),
+    '-p',
+    '--output-format',
+    'stream-json',
+    '--input-format',
+    'stream-json',
+    '--include-partial-messages',
+    '--verbose',
+    '--restricted',
+    // No CLAUDE.md (the person's own, or one written into the app), skills, plugins or hooks.
+    '--safe-mode',
+    '--no-chrome',
+    '--strict-mcp-config',
+    '--disable-slash-commands',
+    '--permission-mode',
+    'acceptEdits',
+    '--model',
+    runModelFor(opts.model, ctx.accountId),
+    '--settings',
+    JSON.stringify({ autoMemoryEnabled: false }),
+    '--append-system-prompt',
+    opts.confined === 'app'
+      ? userAppBrief(opts.chatId)
+      : 'This conversation holds words from an app somebody else wrote. You have no tools here.',
+    '--tools',
+    opts.confined === 'app' ? 'Read,Edit,Write,Glob,Grep' : ''
+  ]
 }
 
 /** Who waits for the CLI's answer to a control request, by request id. */

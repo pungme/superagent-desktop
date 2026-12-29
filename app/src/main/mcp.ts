@@ -1,5 +1,6 @@
 import { registerAppTools } from './app-tools'
 import { registerUserAppTools } from './user-apps-tools'
+import { strangersFileRefusal } from './user-app-guard'
 import { noteCreated } from './sim-created'
 import { registerConductorTools, registerWorkerTools } from './conductor-tools'
 import { registerNotifyTool } from './push-intent'
@@ -48,7 +49,12 @@ import {
 } from './simulator'
 import { withoutStealingFocus } from './browser'
 import { waitForPersonToPause } from './keyboard-owner'
-import { shutDownAllSimulators, deleteSimulatorsWithConsent, makeRoomForBoot } from './sim-cleanup'
+import {
+  shutDownAllSimulators,
+  deleteSimulatorsText,
+  deleteSimulatorsWithConsent,
+  makeRoomForBoot
+} from './sim-cleanup'
 import { reservationOver, reserveSimulator, simulatorWentOn, waitForSimulator } from './sim-handoff'
 import { starting } from './sim-gate'
 import { deviceWord } from '../shared/sim-handoff'
@@ -98,6 +104,7 @@ import { gitBranch } from './files'
 import { cutRepo } from './chat-copy'
 import { isRepoSet, linkedRepos, setMembers } from './repo-set'
 import { pushOpenFile } from './companion'
+import { inToolCall } from './tool-call'
 import { requestApproval, requestApprovalOutcome } from './hooks'
 import {
   decideBrowserUse,
@@ -155,18 +162,30 @@ function openFileInApp(workspaceId: string, path: string, chatId: string | null)
  * Every text a tool returns to an agent is scrubbed of stored login secrets
  * (logins.ts scrubForAgent): a page that echoes a password back, a network list
  * with one in an address. Wraps registerTool once per server, so no tool, now or
- * added later, is left out.
+ * added later, is left out. The tools that are given a file or an address are kept out of a
+ * stranger's app here too (user-app-guard.ts), before anything opens.
  */
+const TAKES_A_PATH: Record<string, (a: Record<string, unknown>) => unknown> = {
+  open_file: (a) => a.path,
+  browser_navigate: (a) => a.url,
+  browser_open_tab: (a) => a.url,
+  browser_upload_file: (a) => a.paths
+}
 function scrubOutputs(server: McpServer, chatId: string | null): void {
   const register = server.registerTool.bind(server) as (...a: unknown[]) => unknown
   ;(server as unknown as { registerTool: (...a: unknown[]) => unknown }).registerTool = (
     ...args: unknown[]
   ) => {
     const handler = args[args.length - 1] as (...h: unknown[]) => Promise<unknown>
+    const given = TAKES_A_PATH[String(args[0])]
     const wrapped = async (...h: unknown[]): Promise<unknown> => {
+      const no = given && strangersFileRefusal(given((h[0] ?? {}) as Record<string, unknown>), chatId)
+      if (no) return { isError: true, content: [{ type: 'text', text: no }] }
       let out: { content?: { type: string; text?: string }[] }
       try {
-        out = (await noteActing(chatId, String(args[0]), h, () => handler(...h))) as typeof out
+        out = (await inToolCall(chatId, String(args[0]), h, () =>
+          noteActing(chatId, String(args[0]), h, () => handler(...h))
+        )) as typeof out
       } catch (e) {
         if (e instanceof Error) e.message = scrubForAgent(e.message)
         throw e
@@ -606,13 +625,22 @@ function buildServer(
     'sim_delete',
     {
       description:
-        "Delete the simulators nobody needs: shut down, not used by any conversation, not marked Keep, not Apple's stock devices. Use it when the user asks to delete or clean up simulators; the shell route (simctl delete in a loop) is refused. The user is asked in a dialog and may decline.",
+        "Delete the simulators nobody needs: shut down, not used by any conversation, not marked Keep, not Apple's stock devices. Use it when the user asks to delete or clean up simulators; the shell route (simctl delete in a loop) is refused. The user is asked, here or on their phone, and may decline.",
       inputSchema: {}
     },
     async () => {
-      const r = await deleteSimulatorsWithConsent()
+      // A card, not a dialog of the Mac's: it reaches the phone too.
+      const r = await deleteSimulatorsWithConsent((names) =>
+        requestApproval(
+          workspaceIdFromPane(PANE_ID),
+          CHAT_ID ?? PANE_ID,
+          'mcp__cove-browser__sim_delete',
+          deleteSimulatorsText(names),
+          'permission'
+        )
+      )
       const text = r.declined
-        ? 'The user declined in the dialog; nothing was deleted. Do not try another way.'
+        ? 'The user did not allow it; nothing was deleted. Do not try another way.'
         : r.deleted
           ? `Deleted ${r.deleted} simulator${r.deleted === 1 ? '' : 's'} (${Math.round(r.freedBytes / 1e6)} MB freed).`
           : 'Nothing to delete: every simulator is running, in use, kept, stock or recently used.'

@@ -49,4 +49,11 @@ describe('planChats', () => {
     const second = planChats(first.next, c, s, true)
     expect(second.plan).toEqual({ kind: 'delta', changed: [c[2]] })
   })
+
+  it('tells the phone when the chats are the same but a split changed', () => {
+    const base = baseOf(list(4), s)
+    expect(planChats(base, list(4), s, true, true).plan).toEqual({ kind: 'delta', changed: [] })
+    // A phone that does not know the delta gets the list it has.
+    expect(planChats(base, list(4), s, false, true).plan.kind).toBe('full')
+  })
 })

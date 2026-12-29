@@ -7,6 +7,7 @@ import {
   fits,
   newSplitId,
   parseSplits,
+  splitFrom,
   prunedSplits,
   tileIndex,
   withTile,
@@ -376,8 +377,8 @@ interface CoveState {
   /** Projects with the simulator pane open, so the sidebar can say so. */
   simOpen: Record<string, boolean>
   setSimOpen: (workspaceId: string, open: boolean) => void
-  overlay: 'today' | 'computer' | 'chats' | 'routines' | 'archived' | null
-  setOverlay: (o: 'today' | 'computer' | 'chats' | 'routines' | 'archived' | null) => void
+  overlay: 'today' | 'computer' | 'chats' | 'routines' | 'archived' | 'apps' | null
+  setOverlay: (o: 'today' | 'computer' | 'chats' | 'routines' | 'archived' | 'apps' | null) => void
   // Routines grouped by workspace id, shown nested under each project in the sidebar.
   routines: Record<string, Routine[]>
   refreshRoutines: () => Promise<void>
@@ -673,7 +674,7 @@ interface CoveState {
    * one, so it is dropped: the new agent cannot resume the other's thread, and
    * the recap hands it the conversation instead.
    */
-  setChatProvider: (workspaceId: string, chatId: string, p: AgentProvider) => Promise<void>
+  setChatProvider: (workspaceId: string, chatId: string, p: AgentProvider, rememberDefault?: boolean) => Promise<void>
 
   /** How much the agent may do without asking. Applies to newly started chats. */
   permissionMode: PermissionMode
@@ -837,12 +838,12 @@ export const SHOT_TTL_MS = 5 * 60_000
 const SHOTS_MAX = 6
 
 /** The full-window view open when the app last ran, if any. */
-function savedOverlay(): 'today' | 'computer' | 'chats' | 'routines' | null {
+function savedOverlay(): 'today' | 'computer' | 'chats' | 'routines' | 'apps' | null {
   try {
     const o = localStorage.getItem('cove.overlay')
     // Computer was the home screen until Today took its place.
     if (o === 'computer' || o === 'today') return 'today'
-    return o === 'chats' || o === 'routines' ? o : null
+    return o === 'chats' || o === 'routines' || o === 'apps' ? o : null
   } catch {
     return null
   }
@@ -1330,13 +1331,14 @@ export const useStore = create<CoveState>((set, get) => ({
     if (chat?.claudeSessionId) return 'claude'
     return get().provider
   },
-  setChatProvider: async (workspaceId, chatId, p) => {
+  setChatProvider: async (workspaceId, chatId, p, rememberDefault = true) => {
     const chat = (get().chats[workspaceId] ?? []).find((c) => c.id === chatId)
     if (get().chatProvider(workspaceId, chatId) === p && (!chat || chat.provider === p)) return
     // Both in one write: a session id kept without its backend is a Codex thread
     // that a later `claude --resume` looks for and never finds.
     await window.cove.chatUpdate(chatId, { provider: p, claudeSessionId: null })
     get().touchChat(workspaceId, chatId, { provider: p, claudeSessionId: null })
+    if (!rememberDefault) return
     // The default follows the last explicit choice, so the next new chat lands
     // where they just were rather than back on whatever they started with.
     localStorage.setItem('cove.provider', p)
@@ -2453,6 +2455,22 @@ useStore.subscribe((st, prev) => {
     useStore.setState({ split: null })
   }
 })
+
+/**
+ * The iPad made, changed or took apart a split: the window takes the list over. The one on screen follows,
+ * and the chat you are in stays the one with the keys; taken apart, that chat stays open alone.
+ */
+export function adoptSplits(raw: string, starting = false): void {
+  const st = useStore.getState()
+  const splits = parseSplits(raw)
+  // Before the projects are read: the split you were in is put back later (splitRestored), by its id.
+  if (starting) return useStore.setState({ splits })
+  const { split, moved } = splitFrom(st.split, splits)
+  persistSplits(splits, split)
+  useStore.setState({ splits, split })
+  if (split && moved) st.focusTile(split.focus)
+}
+if (typeof window !== 'undefined') window.cove?.onSplitsChanged?.(adoptSplits)
 
 // Each workspace (Space) remembers the project and the chats it was on, however they changed: the
 // sidebar (setActive), a split's window, an agent focusing its project, a preview or file opening,

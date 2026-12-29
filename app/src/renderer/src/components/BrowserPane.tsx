@@ -3,7 +3,7 @@ import { BrowserSourceMenu } from './BrowserSourceMenu'
 import { browsingHere, coverKind } from '../lib/pane-cover'
 import type { BrowserState } from '../../../preload'
 import { useStore } from '../state'
-import { interpretOmnibox, topHit } from '../lib/omnibox'
+import { enterTarget, interpretOmnibox, topHit } from '../lib/omnibox'
 
 interface BrowserPaneProps {
   paneId: string
@@ -582,6 +582,8 @@ export function BrowserPane({
   const [showSuggest, setShowSuggest] = useState(false)
   const focusedRef = useRef(false)
   const suggestSeqRef = useRef(0)
+  /** What the bar said when the suggestions on show were made. */
+  const suggestForRef = useRef('')
   const pendingNavRef = useRef<string | null>(null)
   // The refs syncBounds reads are set in layout effects: the show/hide below runs in one, and must
   // see this render's values.
@@ -1157,6 +1159,8 @@ export function BrowserPane({
   const go = (target: string): void => {
     // Show the destination immediately and hold it until the page actually loads
     // (the state.url effect clears pendingNav), so the bar doesn't blink backwards.
+    // A list still on its way must not open over the page we are going to.
+    suggestSeqRef.current++
     pendingNavRef.current = target
     setAddressInput(target)
     window.cove.browserNavigate(paneId, target)
@@ -1193,6 +1197,7 @@ export function BrowserPane({
       out.push({ kind: 'url', target: h.url, label: h.title || h.url, sub: h.url })
       if (out.length >= 7) break
     }
+    suggestForRef.current = text
     setSuggestions(out)
     setSuggestIndex(hit ? 0 : -1)
     setShowSuggest(out.length > 0)
@@ -1210,11 +1215,12 @@ export function BrowserPane({
       // fast typing lands after it ("appstoreconnect.apple.comps").
       input.value = full
       input.setSelectionRange(text.length, full.length)
+      suggestForRef.current = full
       setAddressInput(full)
     }
   }
 
-  const onAddressKeyDown = (e: React.KeyboardEvent): void => {
+  const onAddressKeyDown = (e: React.KeyboardEvent<HTMLInputElement>): void => {
     if (showSuggest && suggestions.length) {
       if (e.key === 'ArrowDown') {
         e.preventDefault()
@@ -1228,8 +1234,12 @@ export function BrowserPane({
       }
     }
     if (e.key === 'Enter') {
-      const picked = suggestIndex >= 0 ? suggestions[suggestIndex] : interpretOmnibox(addressInput)
-      if (picked) go(picked.target)
+      const target = enterTarget(e.currentTarget.value, {
+        forValue: suggestForRef.current,
+        targets: suggestions.map((s) => s.target),
+        index: showSuggest ? suggestIndex : -1
+      })
+      if (target) go(target)
     } else if (e.key === 'Escape') {
       // Claim it, so dismissing the omnibox does not also close a panel behind.
       e.preventDefault()
@@ -1268,7 +1278,7 @@ export function BrowserPane({
     <div className={`browser-pane${mini ? ' mini' : ''}`}>
       <div
         ref={toolbarRef}
-        className={`browser-toolbar ${onCard ? 'on-card' : ''}${barW > 0 && barW < 720 ? ' narrow' : ''}${barW > 0 && barW < 460 ? ' tight' : ''}${barW > 0 && barW < 360 ? ' tighter' : ''}${barW > 0 && barW < 220 ? ' tiny' : ''}`}
+        className={`browser-toolbar ${onCard ? 'on-card' : ''}${barW > 0 && barW < 720 ? ' narrow' : ''}${barW > 0 && barW < 560 ? ' snug' : ''}${barW > 0 && barW < 460 ? ' tight' : ''}${barW > 0 && barW < 360 ? ' tighter' : ''}${barW > 0 && barW < 220 ? ' tiny' : ''}`}
         style={toolbarStyle}
         data-testid="browser-toolbar"
       >
@@ -1372,7 +1382,6 @@ export function BrowserPane({
                     e.preventDefault()
                     go(s.target)
                   }}
-                  onMouseEnter={() => setSuggestIndex(idx)}
                 >
                   <span className="omnibox-icon">{s.kind === 'search' ? '🔍' : '🌐'}</span>
                   <span className="omnibox-label">{s.label}</span>

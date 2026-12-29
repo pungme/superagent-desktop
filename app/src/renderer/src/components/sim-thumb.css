@@ -2,7 +2,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  margin: 6px 12px 8px;
+  margin: 6px 12px 8px var(--cr-x, 12px);
   padding: 6px;
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -17,31 +17,11 @@
   border-color: var(--border-strong);
   color: var(--text-primary);
 }
-.cr-sim-screen {
-  flex: none;
-  display: block;
-  overflow: hidden;
-  background: #141518;
-  border: 1px solid var(--border-strong);
+.cr-sim.is-portrait .cr-sim-device {
+  height: 110px;
 }
-.cr-sim.is-portrait .cr-sim-screen {
-  width: auto;
-  height: 104px;
-}
-.cr-sim.is-landscape .cr-sim-screen {
-  width: 120px;
-  height: auto;
-}
-.cr-sim-screen img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
-.cr-sim-wait {
-  display: block;
-  width: 100%;
-  height: 100%;
+.cr-sim.is-landscape .cr-sim-device {
+  width: 130px;
 }
 .cr-sim-label {
   display: flex;
@@ -71,13 +51,11 @@
    it is the one thing the person asked to see on every agent that holds one, so it shows, a little smaller. */
 .cd-list .cd-tree.cards:not(.compact) .cr.slim > .cr-sim {
   display: flex !important;
-  margin: 2px 12px 8px;
+  margin: 2px 12px 8px var(--cr-x, 12px);
 }
-.cr.slim > .cr-sim.is-portrait .cr-sim-screen {
-  width: auto;
-  height: 78px;
+.cr.slim > .cr-sim.is-portrait .cr-sim-device {
+  height: 82px;
 }
-.cr.slim > .cr-sim.is-landscape .cr-sim-screen {
-  width: 96px;
-  height: auto;
+.cr.slim > .cr-sim.is-landscape .cr-sim-device {
+  width: 102px;
 }

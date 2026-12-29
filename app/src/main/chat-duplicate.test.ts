@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
 
 vi.mock('./store', () => ({
   DESKTOP_WORKSPACE_ID: '__desktop_chat__',
+  getDb: () => ({ prepare: () => ({ get: () => undefined }) }),
   getChat: (id: string) => h.chats.get(id),
   spaceOfChat: (id: string) => h.chats.get(id)?.spaceId ?? 'on-screen',
   createChat: (workspaceId: string, _cwd?: string, _incognito?: boolean, spaceId?: string) => {

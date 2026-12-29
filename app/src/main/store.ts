@@ -1,7 +1,8 @@
 import { ensureChatSpaceColumn, VISIBLE_CHATS_WHERE, chatInSpace, elsewhere } from './chat-spaces'
+import { CARD_BODY_MAX } from '../shared/card-limits'
 import { AUTO_FROM_KEY, AUTO_PICK_KEY, isAutoModel, readAutoPick } from '../shared/auto-model'
 import { deskGone } from './terminal-gone'
-import { ensureUserApps } from './user-apps-store'
+import { ensureUserApps, isReceivedChat } from './user-apps-store'
 import {
   ensureArchiveColumn,
   setChatsArchived,
@@ -13,6 +14,7 @@ import {
   type ArchivedChat,
   type ArchivedProject
 } from './chat-archive'
+import { markTitledByPerson } from '../shared/agent-title'
 import { EventTails } from '../shared/tail-cache'
 import { linkPath } from './platform-shell'
 import {
@@ -276,6 +278,9 @@ export function initStore(): void {
     db.exec('ALTER TABLE devices ADD COLUMN nextSecret BLOB')
     db.exec('ALTER TABLE devices ADD COLUMN rotatedAt INTEGER')
   }
+  // Migration: the key a phone signs its answers with (companion/devices.ts), sealed.
+  if (devCols.length && !devCols.some((c) => c.name === 'approvalKey'))
+    db.exec('ALTER TABLE devices ADD COLUMN approvalKey BLOB')
 
   // Migration: add the project-kind column to pre-existing databases.
   const cols = db.prepare('PRAGMA table_info(workspaces)').all() as { name: string }[]
@@ -1604,10 +1609,20 @@ export function moveChat(chatId: string, toIndex: number): void {
  * next message hands the new session the conversation so far. A chat running in its own worktree keeps its branch,
  * and so stays where it is.
  */
+function carriesStrangersApp(chatId: string): boolean {
+  try {
+    return isReceivedChat(db, chatId)
+  } catch {
+    return true // cannot tell: it stays where it is
+  }
+}
+
 export function moveChatToWorkspace(chatId: string, toWorkspaceId: string): boolean {
   const chat = getChat(chatId)
   if (!chat || chat.workspaceId === toWorkspaceId) return false
   if (chat.cwd && inWorktree(chat.cwd)) return false
+  // A stranger's words are never carried into a project (user-app-guard.ts).
+  if (carriesStrangersApp(chatId)) return false
   const position =
     ((
       db
@@ -1910,13 +1925,11 @@ export function countQueuedSends(chatId: string): number {
   ).n
 }
 
-/** Claim every message waiting on this chat, oldest first, to send now. */
-export function takeQueuedSends(chatId: string): { id: string; text: string }[] {
-  const rows = db
-    .prepare('SELECT id, text FROM queued_sends WHERE chatId = ? ORDER BY createdAt ASC')
+/** Every message waiting on this chat, oldest first. Each is deleted once an agent has it (phone-queue.ts). */
+export function listQueuedSends(chatId: string): { id: string; text: string }[] {
+  return db
+    .prepare('SELECT id, text FROM queued_sends WHERE chatId = ? ORDER BY createdAt ASC, rowid ASC')
     .all(chatId) as { id: string; text: string }[]
-  if (rows.length) db.prepare('DELETE FROM queued_sends WHERE chatId = ?').run(chatId)
-  return rows
 }
 
 export function kvSet(key: string, value: string): void {
@@ -2175,7 +2188,7 @@ export function addCard(
     // the board with no way to say what it was — so the invariant lives here
     // too, where it can't be bypassed.
     title: title.trim().slice(0, 200) || 'Untitled',
-    body: (opts.body ?? '').slice(0, 4000),
+    body: (opts.body ?? '').slice(0, CARD_BODY_MAX),
     status,
     chatId: opts.chatId ?? null,
     branch: opts.branch ?? null,
@@ -2220,7 +2233,7 @@ export function updateCard(
   const next: Card = {
     ...existing,
     title: patch.title === undefined ? existing.title : patch.title.trim().slice(0, 200),
-    body: patch.body === undefined ? existing.body : patch.body.slice(0, 4000),
+    body: patch.body === undefined ? existing.body : patch.body.slice(0, CARD_BODY_MAX),
     status,
     chatId: patch.chatId === undefined ? existing.chatId : patch.chatId,
     branch: patch.branch === undefined ? existing.branch : patch.branch,
@@ -2821,7 +2834,7 @@ function registerStoreIpcTail(): void {
       }
       // A rename from the window (not its automatic naming) is the person's: never renamed for them.
       if ('title' in patch && !('onlyIfTitle' in patch) && patch.title)
-        kvSet(`agentTitle.by:${id}`, 'person')
+        markTitledByPerson(kvSet, id)
       // Moving to another agent: the one left keeps its session for later, and
       // one that ran this chat before gets its own back instead of nothing.
       if ('provider' in patch && patch.provider && getChat(id)) {

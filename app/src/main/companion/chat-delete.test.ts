@@ -409,6 +409,7 @@ describe('a chat with its own worktree', () => {
 
 describe('a chat in a project with a submodule', () => {
   let remote: string
+  const gitDirOfLib = (): string => inSub('rev-parse', '--absolute-git-dir')
   const inSub = (...a: string[]): string => git(join(copy, 'lib'), ...a)
 
   beforeEach(async () => {
@@ -433,6 +434,18 @@ describe('a chat in a project with a submodule', () => {
 
   it('goes at once when nothing is new in it', async () => {
     expect(await ask('ask')).toEqual({ deleted: true })
+  })
+
+  it('its ignored files are saved before it goes, with nothing else new', async () => {
+    // Ignored by the submodule itself: the project's own git does not list it at all.
+    writeFileSync(join(gitDirOfLib(), 'info', 'exclude'), 'local.env\n')
+    writeFileSync(join(copy, 'lib', 'local.env'), 'ONLY-HERE')
+    expect(await ask('ask')).toEqual({ deleted: true })
+    const at = join(root, '.superagent', 'from-agents')
+    const saved = (readdirSync(at, { recursive: true }) as string[]).filter((f) =>
+      f.endsWith('local.env')
+    )
+    expect(saved.map((f) => readFileSync(join(at, f), 'utf8'))).toEqual(['ONLY-HERE'])
   })
 
   it('Keep works with it there, also with a new commit of it that is pushed', async () => {

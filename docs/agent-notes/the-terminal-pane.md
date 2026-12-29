@@ -1,6 +1,6 @@
 # The Terminal pane (2026-12-16, Niels: "a native terminal in Superagent … to unlock certain databases")
 
-The person's OWN shell beside the chat, like the board: desk toolbar button "Terminal", View → Toggle Terminal
+The person's OWN shell beside the chat, like the board: desk tab "Terminal" (the strip on the left), View → Toggle Terminal
 (⌃`), ⌘K "Toggle terminal". `components/TerminalPane.tsx` (xterm.js, own `terminal.css`, colours in
 `lib/terminal-theme.ts`, light and dark) draws; `main/terminal-core.ts` (the manager, no Electron, tested with a fake
 pty) + `main/terminal.ts` (IPC, node-pty) run; `shared/terminal.ts` the rules (shell, environment, kept output).
@@ -10,6 +10,16 @@ pty) + `main/terminal.ts` (IPC, node-pty) run; `shared/terminal.ts` the rules (s
   output, `term:kept`); killed when the chat or project is deleted (`terminal-gone.ts`, called from store.ts) and at quit.
   A shell that ends says so; Return starts a new one. The pane is a `surface` like the board (a file opened closes it);
   it can sit beside the simulator. State `termOpen:<deskKey>` in localStorage.
+- **Quit drain (2026-12-29)**: killing PTYs in `will-quit` without awaiting their native exit callbacks
+  raced Node environment cleanup (`pty.node` ThreadSafeFunction SIGABRT), reproduced on quit and the
+  updater's forced-exit fallback. `Terminals.shutdown()` tracks live PTYs separately from visible tabs,
+  including tabs just closed, rejects new shells, sends HUP, escalates after 300 ms on Unix, and waits
+  at most 2 s (logs any outstanding callbacks). Windows uses ConPTY's signal-less kill both times.
+  `quit-drain.ts` delays only `will-quit`, so a cancelled save guard leaves terminals alone. The updater
+  awaits that same drain before destroying windows or arming its 1.2 s `app.exit` fallback.
+  Tests: `terminal-shutdown.test.ts`, `quit-drain.test.ts`, `e2e/terminal-quit.spec.ts` (empty home,
+  eight real PTYs, stand-in agent, normal quit / just-closed tabs / updater fallback),
+  `e2e/terminal-quit-real.spec.ts` (data_copy clone; PTY_REPORT screenshots, retained transcript count).
 - **Safe**: no MCP tool, hook or CLI path reaches it. Its six `term:*` channels answer only the main window's top frame
   (`fromMainWindow`; `terminal-safety.test.ts` scans for it and for any other file touching them). The shell's environment
   drops `COVE_*`, `ELECTRON_*`, `CLAUDE_CODE_*`, `ANTHROPIC_*`, `NODE_OPTIONS` (`termEnv`). Computer use now works INSIDE

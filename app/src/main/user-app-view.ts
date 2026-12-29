@@ -5,7 +5,8 @@ import { toWindowPixels, withoutStealingFocus, type BrowserBounds } from './brow
 import { watchPlace } from './keyboard-owner'
 import { raiseOverlays } from './overlay-stack'
 import { clampToContent } from './pane-guard'
-import { takeOut } from './user-app-lock'
+import { disown, takeOut } from './user-app-lock'
+import { pickForPage } from './user-app-pick'
 import { AppKeeper } from './user-app-keep'
 import { APP_LIMITS, APP_SCHEME } from '../shared/user-apps'
 import {
@@ -30,7 +31,8 @@ import {
  *   and a proxy that leads nowhere for what neither of those sees. What none of the three stops is
  *   taken out of the page: `dns-prefetch` (webPreferences) and WebRTC (user-app-lock.ts), as a
  *   name that is only looked up already carries data out (e2e/user-apps-names.spec.ts);
- * - no permission, window, download, dialog or developer tools; it cannot leave its own address;
+ * - no permission, window, download, dialog, native suggestions or developer tools (user-app-lock.ts);
+ *   it cannot leave its own address;
  * - it talks to main only on its own view's channel (`wc.ipc`). Which app is speaking is known
  *   from the view that main made, never from anything the page says.
  */
@@ -287,6 +289,9 @@ function open(window: BrowserWindow, id: string): Promise<Live> {
       if (!window.isDestroyed()) window.webContents.send('user-apps:gone', id)
       throw e
     }
+    pickForPage(wc, () =>
+      live.get(id) === next && next.shown && !window.isDestroyed() && window.isVisible() ? window : null
+    )
     watchPlace(window, `sa-app:${id}`, wc)
     wc.on('render-process-gone', (_e, d) => {
       if (live.get(id) !== next || d.reason === 'clean-exit') return
@@ -336,6 +341,13 @@ export async function placeApp(window: BrowserWindow, id: string, bounds: Browse
   l.view.setBounds(clampToContent(toWindowPixels(window, b), window.getContentBounds()))
   if (!l.shown) {
     window.contentView.addChildView(l.view)
+    try {
+      disown(l.view.webContents)
+    } catch (e) {
+      close(l)
+      window.webContents.send('user-apps:gone', id)
+      throw e
+    }
     raiseOverlays(window)
     l.shown = true
     l.usedAt = Date.now()
@@ -423,6 +435,7 @@ export function checkApp(
         new Promise<null>((r) => setTimeout(() => (note(`${what}: no answer in ${ms / 1000} s`), r(null)), ms))
       ])
     try {
+      disown(wc)
       await lockPage(id, wc, { get: () => copy, save: (d) => (copy = d) })
       let result: string | undefined
       await within(wc.loadURL(`${APP_SCHEME}://${id}/index.html`), 8000, 'opening')

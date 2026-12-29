@@ -22,11 +22,20 @@ const h = vi.hoisted(() => ({
   kv: new Map<string, string>(),
   events: new Map<string, Ev[]>(),
   proj: '',
+  /** Where the app would keep its files (accounts.json). */
+  userData: '',
   /** What the cached git reading says of a folder; nothing = not read yet. */
   git: new Map<string, { unmerged: number }>(),
   sent: [] as { chatId: string; text: string }[]
 }))
-vi.mock('electron', () => ({ ipcMain: { handle: (c: string, f: (...a: unknown[]) => unknown) => void h.ipc.set(c, f), on: () => undefined } }))
+vi.mock('electron', () => ({
+  app: { getPath: () => h.userData },
+  safeStorage: {
+    isEncryptionAvailable: () => true,
+    encryptString: (t: string) => Buffer.from(t, 'utf8'),
+    decryptString: (b: Buffer) => b.toString('utf8')
+  },
+  ipcMain: { handle: (c: string, f: (...a: unknown[]) => unknown) => void h.ipc.set(c, f), on: () => undefined } }))
 vi.mock('../main/session-git', () => ({
   cachedGit: (cwd: string) => h.git.get(cwd) ?? {},
   freshGit: async () => ({ branch: 'b', unmerged: 0 }),
@@ -49,13 +58,21 @@ vi.mock('../main/store', () => ({
   onChatsCleared: () => undefined,
   getDb: () => h.db,
   getChat: (id: string) =>
-    (h.db as Database.Database).prepare('SELECT cwd, title FROM chats WHERE id = ?').get(id),
+    (h.db as Database.Database).prepare('SELECT cwd, title, pinned, pinnedAt, favorite FROM chats WHERE id = ?').get(id),
+  getChatProvider: () => 'claude',
+  getChatModel: (id: string) =>
+    ((h.db as Database.Database).prepare('SELECT model FROM chats WHERE id = ?').get(id) as { model: string | null }).model,
+  setChatModel: (id: string, m: string | null) =>
+    void (h.db as Database.Database).prepare('UPDATE chats SET model = ? WHERE id = ?').run(m, id),
+  setChatPinned: (id: string, on: boolean) =>
+    void (h.db as Database.Database).prepare('UPDATE chats SET pinned = ?, pinnedAt = ? WHERE id = ?').run(on ? 1 : 0, on ? Date.now() : null, id),
   getWorkspace: () => ({ name: 'proj', path: h.proj }),
   createChat: (ws: string) => {
     const id = `new-${(h.db as Database.Database).prepare('SELECT count(*) AS n FROM chats').get()!['n' as never]}`
     ;(h.db as Database.Database).prepare('INSERT INTO chats (id, workspaceId, updatedAt) VALUES (?, ?, 1)').run(id, ws)
     return id
   },
+  setChatCwd: (id: string, cwd: string) => void (h.db as Database.Database).prepare('UPDATE chats SET cwd = ? WHERE id = ?').run(cwd, id),
   listChatEvents: () => [],
   lastChatPreview: () => null,
   recentChatTexts: () => [],
@@ -181,7 +198,8 @@ beforeEach(() => {
       conductorClosedAt INTEGER, conductorSummary TEXT, conductorKeepOff INTEGER NOT NULL DEFAULT 0,
       conductorNudges INTEGER NOT NULL DEFAULT 0, conductorNudgedAt INTEGER, conductorKeepNote TEXT, conductorReview TEXT,
       conductorReviewOf TEXT, conductorState TEXT, conductorStateWhy TEXT, conductorStateBy TEXT, conductorStateVersion INTEGER,
-      conductorStateNote TEXT, conductorStateAt INTEGER, conductorIcon TEXT, keepUntilDone INTEGER NOT NULL DEFAULT 0, keepRunCount INTEGER NOT NULL DEFAULT 0, keepRunStartedAt INTEGER, keepRunNote TEXT, conductorSeenAt INTEGER, conductorReported TEXT);
+      conductorStateNote TEXT, conductorStateAt INTEGER, conductorIcon TEXT, keepUntilDone INTEGER NOT NULL DEFAULT 0, keepRunCount INTEGER NOT NULL DEFAULT 0, keepRunStartedAt INTEGER, keepRunNote TEXT, conductorSeenAt INTEGER, conductorReported TEXT,
+      model TEXT, pinned INTEGER NOT NULL DEFAULT 0, pinnedAt INTEGER, favorite INTEGER NOT NULL DEFAULT 0);
   `)
   d.prepare("INSERT INTO workspaces (id, path) VALUES ('w1', ?)").run(h.proj)
   d.prepare("INSERT INTO chats (id, workspaceId, title, updatedAt) VALUES ('main', 'w1', NULL, 1)").run()

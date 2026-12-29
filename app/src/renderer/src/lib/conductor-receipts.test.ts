@@ -29,6 +29,19 @@ describe('outcomeOfResult', () => {
   })
 })
 
+describe('a change to a card', () => {
+  const UPDATE = 'mcp__cove-browser__conductor_update_session'
+  it('reads as made only when it was (a refused one said "Updated")', () => {
+    const no = outcomeOfResult('#275 "Sums"\n- title: the person gave this title: it is theirs. [agent:c1]', true)
+    expect(no.outcome).toBe('failed')
+    const call = (outcome: 'ok' | 'failed'): ReceiptCall => ({ id: 'u', name: UPDATE, ref: { ticket: 275 }, outcome })
+    expect(receiptVerdicts([call('failed')]).get('u')).toBe('failed')
+    expect(shown([call('ok')])).toEqual(['u'])
+    // A later change that went through does not take the refusal back.
+    expect(receiptVerdicts([call('failed'), { ...call('ok'), id: 'v' }]).get('u')).toBe('failed')
+  })
+})
+
 describe('a call that was cut is not a refusal (2026-12-24, "Not sent #149 The user doesn\'t want to proceed…")', () => {
   // Verbatim from the person's chat.
   const RAW =

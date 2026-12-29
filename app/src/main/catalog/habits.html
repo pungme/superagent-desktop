@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Habits</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f6f7;--card:#fff;--text:#1d1e23;--dim:#63646b;--line:rgba(0,0,0,.12);--acc:#146b49;--on:#fff;--soft:#e3f1ea;--warn:#96530a}
+@media (prefers-color-scheme:dark){:root{--bg:#1e1f24;--card:#26272e;--text:#ededf0;--dim:#a3a4ac;--line:rgba(255,255,255,.14);--acc:#6fcf9b;--on:#141519;--soft:#1f352a;--warn:#f0b35a}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 -apple-system,system-ui,sans-serif}
+main{max-width:760px;margin:0 auto;padding:28px 20px 48px}h1{font-size:22px;margin:0 0 4px}h2{font-size:14px;margin:26px 0 8px;color:var(--dim)}p{margin:0}
+.sub{color:var(--dim);font-size:13px}form{display:flex;flex-wrap:wrap;gap:10px;margin:18px 0;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--dim);flex:1 1 120px}label.wide{flex-basis:220px}
+input,select,button{font:inherit;color:var(--text);height:36px;border:1px solid var(--line);border-radius:8px;background:var(--card);padding:0 10px;min-width:0}
+button{cursor:pointer;font-weight:600;font-size:13px}button.go{background:var(--acc);border-color:var(--acc);color:var(--on);align-self:flex-end;padding:0 18px}
+button.quiet{border-color:transparent;background:none;color:var(--dim);font-weight:500}:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+ul{list-style:none;margin:0;padding:0;background:var(--card);border:1px solid var(--line);border-radius:12px}ul:empty{display:none}
+li{display:flex;align-items:center;gap:10px;padding:10px 12px;border-bottom:1px solid var(--line)}li:last-child{border:0}li .t{flex:1;min-width:0;overflow-wrap:anywhere}
+.empty{border:1px dashed var(--line);border-radius:12px;padding:28px 16px;text-align:center;color:var(--dim)}[hidden]{display:none!important}
+.big{font-size:40px;font-weight:700;line-height:1.1}.hi{background:var(--soft);border-radius:12px;padding:14px 16px;margin:18px 0}
+.week{display:flex;gap:4px}.dot{width:30px;height:30px;padding:0;border-radius:50%;color:var(--dim)}.dot.on{background:var(--acc);border-color:var(--acc);color:var(--on)}li{flex-wrap:wrap}li .t{flex:1 1 160px}
+</style>
+</head>
+<body>
+<main>
+<h1>Habits</h1><p class="sub">One tick a day for the things you want to keep up.</p>
+<form id="f"><label class="wide">A habit<input id="name" required maxlength="80" placeholder="Walk for 20 minutes"></label><button class="go">Add</button></form>
+<p class="empty" id="empty">No habits yet. Start with one you can do today.</p><ul id="list"></ul>
+</main>
+<script>
+const $=i=>document.getElementById(i);
+const el=(t,c,...k)=>{const e=document.createElement(t);if(c)e.className=c;e.append(...k);return e};
+const button=(c,text,fn,label)=>{const b=el('button',c,text);b.type='button';b.onclick=fn;if(label)b.setAttribute('aria-label',label);return b};
+const day=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const show=s=>new Date(s+'T00:00').toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'});
+let habits=superagent.data.get('habits',[]);const save=()=>superagent.data.set('habits',habits);
+const back=n=>{const d=new Date();d.setDate(d.getDate()-n);return d};
+function streak(h){let n=h.done.includes(day(new Date()))?0:1,c=0;while(h.done.includes(day(back(n)))){c++;n++}return c}
+function draw(){$('empty').hidden=!!habits.length;$('list').replaceChildren(...habits.map(h=>{const days=el('div','week');
+for(let n=6;n>=0;n--){const d=back(n),k=day(d),on=h.done.includes(k);const b=button('dot'+(on?' on':''),d.toLocaleDateString(undefined,{weekday:'narrow'}),()=>{h.done=on?h.done.filter(x=>x!==k):[...h.done,k];save();draw()},h.name+', '+show(k));b.setAttribute('aria-pressed',on);days.append(b)}
+const s=streak(h);return el('li','',el('div','t',el('b','',h.name),el('p','sub',s?s+(s===1?' day':' days')+' in a row':h.done.length?'Start again today':'Not started')),days,button('quiet','Remove',()=>{habits=habits.filter(x=>x!==h);save();draw()},'Remove '+h.name))}))}
+$('f').onsubmit=e=>{e.preventDefault();const name=$('name').value.trim();if(!name)return;habits.push({name,done:[]});save();$('name').value='';draw()};draw();
+</script>
+</body>
+</html>

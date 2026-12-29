@@ -42,6 +42,7 @@ import {
 } from './shown-images'
 import { pictureThumbnail, tinyThumbnail, type Thumbnail } from './thumbnail'
 import { coalesce } from './coalesce'
+import { noteMadeWith, noteRenamed } from './copy-branch'
 
 export const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.heic'])
 
@@ -621,6 +622,13 @@ export async function createWorktree(
     const gd = await run(['rev-parse', '--git-dir'], dir)
     if (gd.code === 0) {
       writeFileSync(join(gd.out.trim(), 'superagent-base'), base)
+      // Which branch is the copy's own, for the phone's Keep and Throw away (copy-branch.ts).
+      const start = await run(['rev-parse', 'HEAD'], dir)
+      if (start.code === 0)
+        noteMadeWith(gd.out.trim(), {
+          branch: opts?.branch ? null : branch,
+          start: start.out.trim()
+        })
       // "The app picked this name, so it may rename it when the chat gets a
       // title." A branch the USER named has no marker and is never touched.
       // This replaces the old superagent/ prefix as the way to tell them
@@ -1018,7 +1026,10 @@ export function renameWorktreeBranch(
       const tryRename = (candidate: string, n: number): void => {
         if (n > 9) return resolve({ ok: false, branch: current })
         execFile('git', ['branch', '-m', current, candidate], { cwd: wtPath }, (renameErr) => {
-          if (!renameErr) return resolve({ ok: true, branch: candidate })
+          if (!renameErr)
+            return void noteRenamed(wtPath, current, candidate).then(() =>
+              resolve({ ok: true, branch: candidate })
+            )
           tryRename(`${newBranch}-${n + 1}`, n + 1)
         })
       }

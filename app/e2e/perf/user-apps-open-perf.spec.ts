@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { inApp, rig } from '../_user-apps'
+import { inApp, openFromPage, rig } from '../_user-apps'
 
 /**
  * What one open app costs: the same window with no app, with one on screen that nobody touches, with
@@ -73,7 +73,7 @@ test('one open app', async () => {
     // Start-up work out of the way first.
     await page.waitForTimeout(Number(process.env.PERF_SETTLE_MS || 45_000))
     await phase('no app on screen')
-    await page.locator(`.uapp-row[data-app-id="${id}"]`).click()
+    await openFromPage(page, id)
     await expect.poll(() => inApp(app, id, 'document.readyState')).toBe('complete')
     await paint()
     const idle = await phase('app open, untouched')

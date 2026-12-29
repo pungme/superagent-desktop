@@ -89,7 +89,7 @@ test('the file tree lists project files', async () => {
 
 test('the toolbar opens the browser without waiting for the agent', async () => {
   // Files, Todo and Browser sit together, top-left, as glyphs.
-  const browser = window.locator('.workspace-toolbar:visible .toolbar-btn:has-text("Browser")')
+  const browser = window.locator('.toolbar-btn[data-tab="browser"]:visible')
   await expect(browser).toHaveAttribute('title', 'Browser')
   await browser.click()
   await expect(window.locator('.browser-address:visible')).toBeVisible({ timeout: 10_000 })
