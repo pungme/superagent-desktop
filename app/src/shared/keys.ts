@@ -84,6 +84,8 @@ export interface KeyMeta {
   updatedAt: number
   lastUsedAt?: number
   useCount: number
+  /** Commands the person said "Always allow" to. */
+  allowed?: { id: string; label: string }[]
 }
 
 export const KEY_MAX = 256 * 1024
@@ -398,6 +400,17 @@ export function useNote(uses: KeyUse[], script: boolean): string {
     (script
       ? ' This runs code or loads files from the project, which an agent may have written: they can do anything with the key, so allow it only if you trust them.'
       : ' The command itself can use the key fully, so check what it does and where it sends.')
+  )
+}
+
+/** Beside "Always allow" on the card (main/key-always.ts): what it covers, and what it does not. */
+export function alwaysNote(script: boolean): string {
+  return (
+    'Always allow is for exactly this command in this folder. ' +
+    (script
+      ? 'It asks again when the command, the key, the script or code beside it changes; other files the script loads are not checked. '
+      : 'It asks again when the command, the key, the program or a file it names changes. ') +
+    'Take it back in Settings → Logins.'
   )
 }
 

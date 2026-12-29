@@ -12,19 +12,21 @@ import { isAbsolute, join, resolve } from 'path'
 /** Read whole up to here; bigger ones, and what is over the sum in a folder, go by size and times. */
 const READ_MAX = 64 * 1024 * 1024
 const ENTRIES_MAX = 20_000
+/** Code beside a script (key-always.ts), read before every run it stands for. */
+const CODE_MAX = 4_000
 /** Written by installs and git all day, and too many to look at. */
 const SKIP = new Set(['node_modules', '.git'])
 
 /** Where a project tool finds what to run without being told. */
 const MANIFESTS = ['package.json', 'Makefile', 'makefile', 'GNUmakefile', 'justfile', 'Justfile', 'Taskfile.yml', 'Rakefile', 'Dockerfile', 'Containerfile', 'pyproject.toml', 'docker-compose.yml', 'docker-compose.yaml', 'compose.yml', 'compose.yaml']
 
-/** A file or folder's mark; 'none' when there is nothing. Throws when there is too much to look at. */
-export function fileMark(path: string): string {
+/** A file or folder's mark; 'none' when there is nothing. Throws when there is too much to look at. `only`: in a folder, the files of that name. */
+export function fileMark(path: string, only?: RegExp): string {
   const h = createHash('sha256')
   let room = READ_MAX
   let entries = 0
   const add = (p: string, name: string): void => {
-    if (++entries > ENTRIES_MAX) throw new Error('too many files to check')
+    if (++entries > (only ? CODE_MAX : ENTRIES_MAX)) throw new Error('too many files to check')
     let st: ReturnType<typeof statSync>
     try {
       st = statSync(p)
@@ -38,7 +40,7 @@ export function fileMark(path: string): string {
         if (SKIP.has(e.name)) continue
         // A link to a folder is not followed further in: it could lead round in circles.
         if (e.isSymbolicLink() && isDir(join(p, e.name))) h.update(JSON.stringify([e.name, 'link', realpathSync(join(p, e.name))]))
-        else add(join(p, e.name), `${name}/${e.name}`)
+        else if (!only || e.isDirectory() || only.test(e.name)) add(join(p, e.name), `${name}/${e.name}`)
       }
       return
     }

@@ -97,10 +97,10 @@ const gate = async (): Promise<{ requestId: string; preview: string; card: { not
   return g as never
 }
 const done = new Set<string>()
-const answer = async (yes: boolean): Promise<Awaited<ReturnType<typeof gate>>> => {
+const answer = async (yes: boolean, always = false): Promise<Awaited<ReturnType<typeof gate>>> => {
   const g = await gate()
   done.add(g.requestId)
-  m.hooks.resolveGate(g.requestId, yes, yes, 'desktop')
+  m.hooks.resolveGate(g.requestId, yes, always, 'desktop')
   return g
 }
 
@@ -153,7 +153,7 @@ describe('the main case: a prod kubeconfig for a read-only check', () => {
     expect(out).toContain('can-i: yes auth can-i --list')
     expect(out).toContain('debug bearer [hidden by Superagent]')
 
-    // The very same command asks again: there is no standing yes, even when the window sends one.
+    // The very same command asks again: once is once.
     const again = a.call('run_with_key', RUN)
     await answer(true)
     expect(await again).toContain('can-i: yes')
@@ -197,6 +197,147 @@ describe('the main case: a prod kubeconfig for a read-only check', () => {
     writeFileSync(join(root, 'bin/kubectl'), '#!/bin/sh\necho swapped\n')
     await answer(true)
     expect(await r).toContain('the program changed')
+  })
+})
+
+describe('Always allow', () => {
+  const keep = async (a: Awaited<ReturnType<typeof agent>>, text = KUBE): Promise<void> => {
+    const asked = a.call('ask_for_key', { reason: 'x', keys: [{ name: 'ingenia-prod' }] })
+    const v = await box()
+    await paste(v, text, v.items[0].checks.map((c) => c.code)); await asked
+  }
+  type Kept = { id: string; allowed?: { id: string; label: string }[] }[]
+  /** The call stands at a card: said no to, so the next one starts clean. */
+  const asks = async (r: Promise<string>): Promise<boolean> => {
+    const first = await Promise.race([r.then(() => 'ran'), gate().then(() => 'card', () => 'none')])
+    if (first === 'card') { await answer(false); expect(await r).toContain('the person said no') }
+    return first === 'card'
+  }
+  /** The person's own case, 2026-12-29: a python script with a key in a variable. */
+  const script = (...args: string[]): object => ({
+    what_for: 'First half of the test chat.',
+    keys: [{ key: 'ingenia-prod', give_as: 'env', env_name: 'API_KEY' }],
+    commands: [[process.execPath, join(h.proj, 'chat/chat.js'), ...args]]
+  })
+  const writeScript = (): void => {
+    mkdirSync(join(h.proj, 'chat'))
+    writeFileSync(join(h.proj, 'chat/lib.js'), 'module.exports = 1\n')
+    writeFileSync(join(h.proj, 'chat/chat.js'), "require('fs').writeFileSync(__dirname + '/out.json', String(Date.now())); console.log('said', process.argv[2], require('./lib.js'), !!process.env.API_KEY)\n")
+  }
+
+  it('exactly this command runs without a card from then on, over a restart; anything else asks', async () => {
+    let a = await agent()
+    await keep(a)
+    const r = a.call('run_with_key', RUN)
+    const g = (await answer(true, true)) as unknown as { card: { always: string; note: string } }
+    expect(g.card.always).toContain('exactly this command')
+    expect(await r).toContain('can-i: yes')
+    expect(JSON.stringify(h.said)).toContain('from now on')
+    const cards = (): number => h.said.filter((x) => Array.isArray(x) && x[0] === 'guardrail:ask' && (x[1] as { kind: string }).kind === 'login').length
+    const n = cards()
+    // What it is for is the agent's word and no part of the command.
+    expect(await a.call('run_with_key', { ...RUN, what_for: 'Once more.' })).toContain('can-i: yes')
+    await start()
+    a = await agent()
+    expect(await a.call('run_with_key', RUN)).toContain('can-i: yes')
+    expect(cards()).toBe(n)
+    expect(JSON.stringify(h.said)).toContain('you always allow it')
+
+    const others = [
+      { ...RUN, commands: [['kubectl', '--kubeconfig={key}', 'delete', 'secret', 'x']] },
+      { ...RUN, commands: [...RUN.commands, ['kubectl', '--kubeconfig={key}', 'version']] },
+      { ...RUN, keys: [{ key: 'ingenia-prod', give_as: 'file' }] },
+      { ...RUN, in_project: true }
+    ]
+    for (const o of others) expect(await asks(a.call('run_with_key', o)), JSON.stringify(o)).toBe(true)
+    // Still only this chat's own agent.
+    expect(await (await agent('c2')).call('run_with_key', RUN)).toContain("only this chat's own agent")
+    nowhere()
+  })
+
+  it('a script: asks again when it or the code beside it changes, not for what it writes', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    writeScript()
+    const r = a.call('run_with_key', script('1'))
+    const g = (await answer(true, true)) as unknown as { card: { always: string } }
+    expect(g.card.always).toContain('other files the script loads are not checked')
+    expect(await r).toContain('said 1 1 true')
+    expect(existsSync(join(h.proj, 'chat/out.json'))).toBe(true)
+    expect(await a.call('run_with_key', script('1'))).toContain('said 1 1 true')
+    expect(await asks(a.call('run_with_key', script('2')))).toBe(true)
+    for (const f of ['lib.js', 'chat.js']) {
+      const was = readFileSync(join(h.proj, 'chat', f), 'utf8')
+      writeFileSync(join(h.proj, 'chat', f), was + '// other\n')
+      expect(await asks(a.call('run_with_key', script('1'))), f).toBe(true)
+      writeFileSync(join(h.proj, 'chat', f), was)
+      expect(await asks(a.call('run_with_key', script('1'))), f).toBe(false)
+    }
+    // Allowed again after a change: it takes the older yes's place.
+    const was = readFileSync(join(h.proj, 'chat/lib.js'), 'utf8')
+    writeFileSync(join(h.proj, 'chat/lib.js'), 'module.exports = 2\n')
+    const again = a.call('run_with_key', script('1'))
+    await answer(true, true)
+    expect(await again).toContain('said 1 2 true')
+    expect((await ipc<Kept>('keys:list'))[0].allowed).toHaveLength(1)
+    writeFileSync(join(h.proj, 'chat/lib.js'), was)
+    expect(await asks(a.call('run_with_key', script('1')))).toBe(true)
+    nowhere()
+  })
+
+  it('is taken back in Settings, by another key under the name, and by a file put back from a copy', async () => {
+    let a = await agent()
+    await keep(a)
+    const vaultFile = join(h.dir, 'keys.vault')
+    const yes = async (): Promise<void> => { const r = a.call('run_with_key', RUN); await answer(true, true); await r }
+    await yes()
+    const withYes = readFileSync(vaultFile)
+    const [k] = await ipc<Kept>('keys:list')
+    expect(k.allowed).toEqual([{ id: expect.any(String), label: 'kubectl --kubeconfig={key} auth can-i --list' }])
+    expect(() => h.handlers.get('keys:disallow')!({ sender, senderFrame: {} }, k.id, k.allowed![0].id)).toThrow('not allowed')
+    expect(await ipc('keys:disallow', k.id, k.allowed![0].id)).toBe(true)
+    expect(await asks(a.call('run_with_key', RUN))).toBe(true)
+    // An agent's shell puts the older file back: the key is there, the yes is not.
+    writeFileSync(vaultFile, withYes)
+    await start()
+    a = await agent()
+    expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
+    expect(await asks(a.call('run_with_key', RUN))).toBe(true)
+    // The count deleted, or the logins' own count in its place: the same.
+    await yes()
+    for (const spoil of [(): void => rmSync(join(h.dir, 'keys.test-gen')), (): void => copyFileSync(join(h.dir, 'logins.test-gen'), join(h.dir, 'keys.test-gen'))]) {
+      await ipc('logins:save', { name: 'x', origins: ['https://example.com'], username: 'u', password: 'made-up', scope: 'global' })
+      spoil()
+      await start()
+      a = await agent()
+      expect(await asks(a.call('run_with_key', RUN))).toBe(true)
+      await yes()
+    }
+    await keep(a, KUBE + '# new\n')
+    expect(await asks(a.call('run_with_key', RUN))).toBe(true)
+  })
+
+  it('is never a phone’s to give, and a yes the card did not offer is once', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    writeScript()
+    const r = a.call('run_with_key', script('1'))
+    const g = await gate()
+    expect(m.hooks.resolveGate(g.requestId, true, true, 'ios', true)).toBe(false)
+    done.add(g.requestId)
+    expect(m.hooks.resolveSecureGate(g.requestId, g.preview, true)).toBe(true)
+    await r
+    expect(await asks(a.call('run_with_key', script('1')))).toBe(true)
+    // npm runs whatever package.json says: no "Always" on the card, and one sent anyway counts once.
+    writeFileSync(join(root, 'bin/npm'), '#!/bin/sh\necho ran\n'); chmodSync(join(root, 'bin/npm'), 0o755)
+    const npm = { ...script(), commands: [['npm', 'run', 'x']] }
+    const n = a.call('run_with_key', npm)
+    const c = (await answer(true, true)) as unknown as { card: { always?: string; noAlways: string } }
+    expect(c.card.always).toBeUndefined()
+    expect(c.card.noAlways).toContain('asks each time')
+    expect(await n).toContain('ran')
+    expect(await asks(a.call('run_with_key', npm))).toBe(true)
+    nowhere()
   })
 })
 

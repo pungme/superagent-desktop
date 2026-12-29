@@ -171,3 +171,27 @@
 .key-use .easy-guard-why {
   margin: 10px 0 12px;
 }
+.key-use .easy-guard-why.key-always {
+  margin-top: -4px;
+}
+/* The text scrolls in a short or narrow pane; the answers stay in sight. */
+.key-card.key-use {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.key-use-body {
+  min-height: 0;
+  overflow-y: auto;
+}
+.key-use .easy-guard-actions {
+  flex: none;
+  flex-wrap: wrap;
+  padding-top: 10px;
+}
+.key-allowed code {
+  overflow-wrap: anywhere;
+}
+.key-allowed .logins-x {
+  text-decoration: underline;
+}

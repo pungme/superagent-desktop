@@ -80,7 +80,9 @@ function raise(q: Question): Open {
       const text =
         a === 'deny'
           ? `The person said no to ${q.about}. Do not ask again for this; carry on without it or ask them what to do.`
-          : `The person allowed ${q.about}, once. ${q.thenCall} The yes is good for ten minutes and for exactly that.`
+          : a === 'always' && q.onAlways
+            ? `The person allowed ${q.about}, also from now on. ${q.thenCall}`
+            : `The person allowed ${q.about}, once. ${q.thenCall} The yes is good for ten minutes and for exactly that.`
       void tell(q.chatId, `[Superagent] ${text}`).catch(() => undefined)
     })
   return o

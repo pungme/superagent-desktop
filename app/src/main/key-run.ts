@@ -80,6 +80,8 @@ export function keyEnv(home: string, path: string): Record<string, string> {
     XDG_STATE_HOME: join(home, '.local/state'),
     TMPDIR: join(home, 'tmp'),
     KUBERC: 'off',
+    // Else a script's first run writes files beside it, and an "Always" for it would ask again.
+    PYTHONDONTWRITEBYTECODE: '1',
     GIT_CONFIG_NOSYSTEM: '1',
     LANG: lang && /^[\w.@-]+$/.test(lang) ? lang : 'en_US.UTF-8',
     TERM: 'dumb',

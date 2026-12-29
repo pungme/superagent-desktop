@@ -226,6 +226,10 @@ export interface ApprovalCard {
   note: string
   /** What the agent says it is for: its claim, shown as a quote of it. */
   says: string
+  /** "Always allow" is offered, on the Mac only, and what it covers. */
+  always?: string
+  /** Why it is not. */
+  noAlways?: string
 }
 
 /** How long a card waits when it is not what its kind says, and whether it outlives its call (secure-ask.ts). */
@@ -249,19 +253,22 @@ export function requestKeyUseApproval(
   card: ApprovalCard,
   signal: AbortSignal,
   life?: CardLife
-): Promise<'once' | 'deny' | 'expired'> {
+): Promise<'once' | 'always' | 'deny' | 'expired'> {
+  let rest = false
   return requestApprovalOutcome(
     workspaceId,
     sessionId,
     'mcp__cove-browser__run_with_key',
     preview,
     'login',
-    undefined,
+    (r) => {
+      rest = r
+    },
     false,
     signal,
     card,
     life
-  ).then((o) => (o === 'expired' ? 'expired' : o === 'no' ? 'deny' : 'once'))
+  ).then((o) => (o === 'expired' ? 'expired' : o === 'no' ? 'deny' : rest && card.always ? 'always' : 'once'))
 }
 
 /**

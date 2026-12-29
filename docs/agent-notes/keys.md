@@ -24,7 +24,12 @@ requests, `main/key-vault.ts` the store, `main/key-files.ts` file destinations, 
 
 An agent wrote `~/.curlrc` / `~/.kube/kuberc`, and a command the person had allowed sent the key to a second address.
 
-- **Every use asks. There is no "Always"**, and nothing about a yes is stored.
+- **Every use asks, unless the person pressed "Always allow" on that card** (2026-12-29, "lets please add always allow please"; the
+  first "Always" was removed in this review). It is for ONE command to the letter (`main/key-always.ts`): program, arguments, folder,
+  how the key is given, the files it names, and for a script the code beside it. Anything changed asks again. No Always for what
+  cannot be pinned (npm, make, terraform, `-m`): the card says why. Not checked, and said on the card: other files a script loads.
+  - Kept sealed in the vault, with a counter in the Keychain, so an old copy of the vault cannot bring one back.
+  - Only the Mac's card gives it, never the phone. Taken back in Settings -> Logins, or by replacing or deleting the key.
 - **The surroundings are built up, not cleaned** (`keyEnv`): a new empty home per command, PATH, a few names. Never pass
   `process.env` on. It runs in an empty folder unless it is a project tool or `in_project`; then the card names the folder and warns.
 - **`guardArgs`** (`shared/key-guard.ts`): curl, ssh, scp and psql have a list of ALLOWED switches; all others are refused. A list of

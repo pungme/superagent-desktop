@@ -4,7 +4,7 @@ import { SettingIcon } from './SettingRow'
 import type { KeyMeta } from '../../../shared/keys'
 
 /**
- * Settings → Logins, the keys: what agents may use by name (main/keys.ts), and Delete. Nothing here shows a key: to change one, delete it and paste a new one when asked.
+ * Settings → Logins, the keys: what agents may use by name (main/keys.ts), the commands always allowed, and Delete. Nothing here shows a key: to change one, delete it and paste a new one when asked.
  */
 export function KeysSettings({
   projectName,
@@ -58,6 +58,19 @@ export function KeysSettings({
                 ? `Last used ${ago(k.lastUsedAt, Math.max(now, k.lastUsedAt))} · ${k.useCount} ${k.useCount === 1 ? 'time' : 'times'}`
                 : 'Not used yet'}
             </span>
+            {k.allowed?.map((a) => (
+              <span className="logins-meta key-allowed" key={a.id} data-testid="key-allowed">
+                Always allowed: <code>{a.label}</code>{' '}
+                <button
+                  className="logins-x"
+                  title="Superagent asks you again before this command gets the key"
+                  aria-label={`Ask again for ${a.label}`}
+                  onClick={() => void window.cove.keysDisallow(k.id, a.id)}
+                >
+                  Ask again
+                </button>
+              </span>
+            ))}
           </div>
           <div className="logins-actions">
             {confirm === k.id ? (

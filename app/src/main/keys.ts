@@ -1,5 +1,5 @@
 import { app, clipboard, ipcMain, shell } from 'electron'
-import { randomUUID } from 'crypto'
+import { createHash, randomUUID } from 'crypto'
 import { existsSync, readFileSync, realpathSync, statSync } from 'fs'
 import { tmpdir } from 'os'
 import { loadAll } from 'js-yaml'
@@ -12,9 +12,10 @@ import { userShellPath } from './claude-cli'
 import { hiddenForms, hideForms, secretParts } from './key-hide'
 import { lookAt, PlaceTaken, writeKeyFile, writeKeyVariable, type Place } from './key-files'
 import { commandHash, findProgram, runWithKeys, sweepKeyRuns } from './key-run'
+import { standingFor } from './key-always'
 import { KeyVault } from './key-vault'
 import { hookBus, requestKeyUseApproval, TOOL_WAIT_MS } from './hooks'
-import { agentPidsFor, audit, cipher, setKeyScrub, trusted } from './logins'
+import { agentPidsFor, audit, cipher, keyGens, setKeyScrub, trusted } from './logins'
 import { callerAllowed, npmCodexChild } from './peer-pid'
 import { joinPath } from './platform-shell'
 import { chatCwd, getChat, getWorkspaceName, getWorkspacePath } from './store'
@@ -24,6 +25,7 @@ import { guardArgs } from '../shared/key-guard'
 import {
   ASKS_PER_CHAT,
   agentSays,
+  alwaysNote,
   cleanKeyName,
   cleanReason,
   commandLine,
@@ -63,7 +65,12 @@ export const KEY_TOOL_NAMES = ['ask_for_key', 'keys_list', 'run_with_key'] as co
 
 let theVault: KeyVault | null = null
 function vault(): KeyVault {
-  return (theVault ??= new KeyVault(join(app.getPath('userData'), 'keys.vault'), cipher))
+  return (theVault ??= new KeyVault(
+    join(app.getPath('userData'), 'keys.vault'),
+    cipher,
+    Date.now,
+    keyGens()
+  ))
 }
 
 /** Keys written to files since the app started: hidden from tool answers too, never kept. */
@@ -504,7 +511,7 @@ export function registerKeyTools(
     'run_with_key',
     {
       description:
-        'Run a command that needs a kept key (keys_list, ask_for_key) without seeing the key. The person sees the exact command and says yes; Superagent runs it without a shell (no pipes, no $VARIABLES) and gives you its output, where it tries to hide the key. The command gets an empty home and none of your environment, so no settings file (~/.curlrc, ~/.aws, ~/.ssh/config) is read and nothing it saves there stays: give everything as arguments. It runs in an empty folder: use full paths, or in_project for a command that needs the project folder. Several commands in one call are one question, so put a whole check together. ' +
+        'Run a command that needs a kept key (keys_list, ask_for_key) without seeing the key. The person sees the exact command and says yes (once, or always for exactly that command: keep it the same from call to call, and leave a script that works alone); Superagent runs it without a shell (no pipes, no $VARIABLES) and gives you its output, where it tries to hide the key. The command gets an empty home and none of your environment, so no settings file (~/.curlrc, ~/.aws, ~/.ssh/config) is read and nothing it saves there stays: give everything as arguments. It runs in an empty folder: use full paths, or in_project for a command that needs the project folder. Several commands in one call are one question, so put a whole check together. ' +
         'give_as: "pipe" (best: the key is a path only this command can read; write {key} where the path goes, or name the variable that holds the path in env_name. kubectl: ["kubectl","--kubeconfig={key}","auth","can-i","--list"]); "stdin" (a program that reads it from its input); "file" (as pipe but a temporary file, for programs that cannot read a pipe: helm, ssh -i); "env" (the variable env_name holds the key; curl can use it: ["curl","--variable","%API_KEY","--expand-header","Authorization: Bearer {{API_KEY}}","https://…"], or with a pipe "--variable","API_KEY@{key}"; plain request switches only: no -L, no output or settings files). Prefer pipe or stdin. ' +
         'If the key is a bare token and the program wants a file around it (a kubeconfig, .npmrc), give that file as template with {{key}} where the token goes. Several keys: {key1}, {key2}.',
       inputSchema: {
@@ -636,7 +643,22 @@ export function registerKeyTools(
       const names = uses.map((u) => `“${u.key}”`).join(', ')
       const short = label.length > 160 ? label.slice(0, 159) + '…' : label
       const preview = usePreview(uses, found, cwd)
-      const card = { note: useNote(uses, script || !!cwd || files), says }
+      // Taken now, as the card shows it: code that changes while it is up is not what "Always" is for.
+      const standing = vault().guarded()
+        ? standingFor(hash, found, cwd, agentDirs)
+        : { no: 'It can’t be always allowed: Superagent can’t reach the Keychain on this Mac.' }
+      const card = {
+        note: useNote(uses, script || !!cwd || files),
+        says,
+        ...('no' in standing ? { noAlways: standing.no } : { always: alwaysNote(standing.script) })
+      }
+      const always = (): void => {
+        if ('no' in standing) return
+        const what = createHash('sha256').update(preview).digest('hex')
+        vault().allow(ids, standing.hash, what, cwd ? `${short} (in ${cwd})` : short)
+        changed()
+        audit(ctx.chatId, `🔑 The key ${names}: from now on ${short} runs without asking`)
+      }
       const same = (): boolean => {
         try {
           return (
@@ -647,22 +669,26 @@ export function registerKeyTools(
           return false // the program is gone
         }
       }
-      const answer = await askSecure(
-        {
-          chatId: ctx.chatId,
-          workspaceId: ctx.workspaceId,
-          // The card's own words too, but not what the agent says it is for: that is no part of what runs.
-          mark: `key ${hash} ${ids.join(',')} ${preview}`,
-          open: (signal, life) =>
-            requestKeyUseApproval(ctx.workspaceId, ctx.chatId, preview, card, signal, life),
-          about: `the use of ${names} in ${short}`,
-          thenCall: 'Call run_with_key again with exactly the same keys and commands.',
-          signed: true,
-          still: same
-        },
-        extra.signal,
-        USE_WAIT_MS
-      )
+      const before = !('no' in standing) && vault().isAllowed(ids, standing.hash)
+      const answer = before
+        ? ('always' as const)
+        : await askSecure(
+            {
+              chatId: ctx.chatId,
+              workspaceId: ctx.workspaceId,
+              // The card's own words too, but not what the agent says it is for: that is no part of what runs.
+              mark: `key ${hash} ${ids.join(',')} ${preview}`,
+              open: (signal, life) =>
+                requestKeyUseApproval(ctx.workspaceId, ctx.chatId, preview, card, signal, life),
+              about: `the use of ${names} in ${short}`,
+              thenCall: 'Call run_with_key again with exactly the same keys and commands.',
+              signed: true,
+              onAlways: always,
+              still: same
+            },
+            extra.signal,
+            USE_WAIT_MS
+          )
       if (answer === 'cancelled') return text('Not run: the call was cancelled.')
       if (answer === 'full')
         return text('Not run: this chat already has several such questions open. Wait for those.')
@@ -676,6 +702,7 @@ export function registerKeyTools(
           `Not run: the person said no. Do not ask again for this; carry on without it or ask them what to do.`
         )
       }
+      if (answer === 'always' && !before) always()
       // What they said yes to is what runs: a program swapped while the card was open is another program.
       if (!same())
         return text(
@@ -717,7 +744,10 @@ export function registerKeyTools(
       }
       vault().used(ids)
       changed()
-      audit(ctx.chatId, `🔑 Used the key ${names} in ${short} (you allowed it)`)
+      audit(
+        ctx.chatId,
+        `🔑 Used the key ${names} in ${short} (${before ? 'you always allow it' : 'you allowed it'})`
+      )
       return text(out.join('\n'))
     }
   )
@@ -774,6 +804,11 @@ export function registerKeyIpc(): void {
   handle('keys:list', () => (vault().ready() ? vault().list() : []))
   handle('keys:remove', (id: string) => {
     const ok = vault().remove(id)
+    changed()
+    return ok
+  })
+  handle('keys:disallow', (id: string, allowedId: string) => {
+    const ok = vault().disallow(id, allowedId)
     changed()
     return ok
   })

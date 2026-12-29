@@ -203,7 +203,6 @@ current-context: prod
     activeChatId: Record<string, string>
     selectChat(w: string, c: string): void
     setActive(w: string): void
-    setOverlay(o: null): void
   }
   const show = (chat: string): Promise<boolean> =>
     page.evaluate(
@@ -320,9 +319,10 @@ current-context: prod
       ]
     })
     await expect(page.locator('[data-testid="key-use"]:visible')).toBeVisible({ timeout: 20_000 })
-    await expect(page.locator('[data-testid="key-use-always"]')).toHaveCount(0)
+    await expect(page.locator('[data-testid="key-use-always"]:visible')).toHaveText('Always allow')
     await expect(page.locator('[data-testid="key-use-says"]:visible')).toHaveText(
-      'Claude says: Check, read-only, whether this key may change the prod secrets.'
+      // The agent a new chat opens with is the copied data's choice.
+      /^(Claude|Codex) says: Check, read-only, whether this key may change the prod secrets\.$/
     )
     await shoot('3-use')
     await shoot('3-use-card', '[data-testid="key-use"]:visible')
@@ -369,6 +369,66 @@ current-context: prod
     expect(existsSync(trace)).toBe(false)
     expect(urls.filter((u) => u.includes('evil'))).toEqual([])
 
+    // 2d. "lets please add always allow": a script, as in the person's picture. Always, then no card.
+    mkdirSync(join(shop, 'chat'))
+    const chatPy = join(shop, 'chat/chat.py')
+    writeFileSync(join(shop, 'chat/helper.py'), `def say(n): print('round', n, 'done')\n`)
+    writeFileSync(
+      chatPy,
+      `import os, sys\nsys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\nimport helper\nassert os.environ['OPENROUTER_API_KEY']\nhelper.say(sys.argv[1])\n`
+    )
+    const round = (n: string): Promise<string> =>
+      tool(plain, 'run_with_key', {
+        what_for: 'Run one real test conversation with Liz.',
+        keys: [{ key: 'ingenia-prod', give_as: 'env', env_name: 'OPENROUTER_API_KEY' }],
+        commands: [['/usr/bin/python3', '-I', chatPy, n]]
+      })
+    const use = page.locator('[data-testid="key-use"]:visible')
+    const first = round('1')
+    await expect(use).toBeVisible({ timeout: 20_000 })
+    await expect(use.getByTestId('key-use-always')).toBeVisible()
+    await shoot('8-always')
+    await shoot('8-always-card', '[data-testid="key-use"]:visible')
+    // About as narrow as the pane in the person's picture.
+    await use.evaluate((el) => ((el as HTMLElement).style.width = '313px'))
+    await shoot('8-always-narrow', '[data-testid="key-use"]:visible')
+    expect(await use.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    for (const id of ['key-use-deny', 'key-use-always', 'key-use-once'])
+      expect(
+        await use.evaluate((el, t) => {
+          const b = el.querySelector(`[data-testid="${t}"]`)!.getBoundingClientRect()
+          return b.bottom <= el.getBoundingClientRect().bottom && b.height > 0
+        }, id)
+      ).toBe(true)
+    await use.evaluate((el) => ((el as HTMLElement).style.width = ''))
+    await use.getByTestId('key-use-always').click()
+    expect(await first).toContain('round 1 done')
+    expect(await round('1')).toContain('round 1 done')
+    await expect(page.locator('[data-testid="key-use"]')).toHaveCount(0)
+    // Another argument, or changed code beside it: asked again.
+    const other = round('2')
+    await expect(use).toBeVisible({ timeout: 20_000 })
+    await use.getByTestId('key-use-once').click()
+    expect(await other).toContain('round 2 done')
+    writeFileSync(join(shop, 'chat/helper.py'), `def say(n): print('changed', n)\n`)
+    const changed = round('1')
+    await expect(use).toBeVisible({ timeout: 20_000 })
+    await use.getByTestId('key-use-always').click()
+    expect(await changed).toContain('changed 1')
+    // What cannot be pinned gets no Always, and says why.
+    writeFileSync(join(shop, 'chat/package.json'), '{"scripts":{"liz":"node -v"}}')
+    const npm = tool(plain, 'run_with_key', {
+      what_for: 'Run the test script of the project.',
+      keys: [{ key: 'ingenia-prod', give_as: 'env', env_name: 'OPENROUTER_API_KEY' }],
+      commands: [['npm', '--prefix', join(shop, 'chat'), 'run', 'liz']]
+    }).catch(() => '')
+    await expect(use).toBeVisible({ timeout: 20_000 })
+    await expect(use.getByTestId('key-use-always')).toHaveCount(0)
+    await expect(use.getByTestId('key-use-always-note')).toContainText('can’t be always allowed')
+    await shoot('9-no-always-card', '[data-testid="key-use"]:visible')
+    await use.getByTestId('key-use-deny').click()
+    await npm
+
     // 3. Two keys for files: a new one in the home folder, a line in a .env that git tracks.
     const files = tool(plain, 'ask_for_key', {
       reason: 'The shop’s dev server reads both from these files when it starts.',
@@ -403,9 +463,20 @@ current-context: prod
     await expect(page.getByTestId('key-row')).toHaveCount(1)
     await page.getByTestId('keys-settings').scrollIntoViewIfNeeded()
     await shoot('5-settings')
-    await page.evaluate(() =>
-      (window as unknown as { __store: { getState(): State } }).__store.getState().setOverlay(null)
-    )
+    const rows = page.getByTestId('key-allowed')
+    const had = await rows.count()
+    expect(had).toBe(1) // allowed again after its code changed: one line, not two
+    for (let i = had; i > 0; i--) {
+      await rows.first().getByRole('button').click()
+      await expect(rows).toHaveCount(i - 1)
+    }
+    await page.getByRole('button', { name: 'Done', exact: true }).click()
+
+    await expect.poll(() => show(plain), { timeout: 20_000 }).toBe(true)
+    const again = round('1')
+    await expect(use).toBeVisible({ timeout: 20_000 })
+    await use.getByTestId('key-use-once').click()
+    expect(await again).toContain('changed 1')
 
     // 5. A Conductor's agent, and Main itself. The strip offers Open; the box is in the agent's chat.
     void tool(worker, 'ask_for_key', {

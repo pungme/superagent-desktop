@@ -352,7 +352,8 @@ export function KeyUseCard({
 }: {
   ask: GuardrailAsk
   agentName: string
-  onAnswer: (yes: boolean) => void
+  /** `always`: from now on, for exactly this command. */
+  onAnswer: (yes: boolean, always: boolean) => void
   boxRef?: React.Ref<HTMLDivElement>
 }): React.JSX.Element {
   const [first, ...rest] = ask.preview.split('\n')
@@ -373,28 +374,42 @@ export function KeyUseCard({
           {agentName} wants to {first.replace(/^Use/, 'use').replace(/ in:$/, '')}
         </strong>
       </div>
-      {/* The agent's claim, quoted as its own words: plain text, and never Superagent speaking. */}
-      <p className="key-says" data-testid="key-use-says">
-        <span>{agentName} says:</span> <q>{ask.card?.says}</q>
-      </p>
-      {/* All of it, never folded: this is what the yes is for. */}
-      <pre className="easy-guard-preview" data-testid="key-use-what">
-        {rest.join('\n')}
-      </pre>
-      <p className="easy-guard-why">{ask.card?.note}</p>
+      <div className="key-use-body">
+        {/* The agent's claim, quoted as its own words: plain text, and never Superagent speaking. */}
+        <p className="key-says" data-testid="key-use-says">
+          <span>{agentName} says:</span> <q>{ask.card?.says}</q>
+        </p>
+        {/* All of it, never folded: this is what the yes is for. */}
+        <pre className="easy-guard-preview" data-testid="key-use-what">
+          {rest.join('\n')}
+        </pre>
+        <p className="easy-guard-why">{ask.card?.note}</p>
+        <p className="easy-guard-why key-always" data-testid="key-use-always-note">
+          {ask.card?.always ?? ask.card?.noAlways}
+        </p>
+      </div>
       <div className="easy-guard-actions">
         <button
           className="easy-guard-deny"
           data-testid="key-use-deny"
-          onClick={() => onAnswer(false)}
+          onClick={() => onAnswer(false, false)}
         >
           Deny
         </button>
         <div className="easy-guard-spacer" />
+        {ask.card?.always && (
+          <button
+            className="easy-guard-once"
+            data-testid="key-use-always"
+            onClick={() => onAnswer(true, true)}
+          >
+            Always allow
+          </button>
+        )}
         <button
           className="easy-guard-trust"
           data-testid="key-use-once"
-          onClick={() => onAnswer(true)}
+          onClick={() => onAnswer(true, false)}
         >
           Allow once
         </button>
