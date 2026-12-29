@@ -101,6 +101,14 @@ export interface AgentBackend {
    */
   endStep?(): Promise<boolean>
   readonly writable: boolean
+  /** Its last process would not end, so nothing is started beside it: a message goes to `keep`, not `send`. */
+  readonly blocked?: boolean
+  /** Recovery gave up for now with messages of the person still unanswered. */
+  readonly kept?: boolean
+  /** Keep a message until the old process is gone. */
+  keep?(text: string, images: AgentImage[], imagePaths: string[], uuid?: string): boolean
+  /** This session ends while it keeps messages: they are the caller's now, for the next one. */
+  takeKept?(): { text: string; images: AgentImage[]; paths: string[] }[]
   /**
    * The agent's own process, for the stuck-step watch (stuck-step.ts): what a
    * step runs is under it. Undefined while there is none.
