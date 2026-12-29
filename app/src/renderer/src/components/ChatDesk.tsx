@@ -69,6 +69,7 @@ import {
   type DeskTabsOpen
 } from '../lib/desk-tabs'
 import { showLocalMenu } from '../lib/local-menu'
+import { doneByAgent } from '../../../shared/app-catalog'
 
 const DESK_TABS: readonly DeskTab[] = ['files', 'board', 'term', 'browser']
 /** The pane a conversation has open beside its tab (⌥-click, "Open beside"), if any. */
@@ -2237,8 +2238,9 @@ export const ChatDesk = memo(function ChatDesk({
                   slotKey={inSplit ? 'tile' : 'desk'}
                   floating={floating}
                   conductorMain={isMain}
-                  hint={uapp ? 'Change this app…' : undefined}
-                  hintShort="Edit…"
+                  hint={uapp ? (doneByAgent(uapp) ? 'Ask your agent…' : 'Change this app…') : undefined}
+                  hintShort={uapp && doneByAgent(uapp) ? 'Ask…' : 'Edit…'}
+                  asks={!!uapp && doneByAgent(uapp)}
                   working={uapp?.working}
                   onNeedsYou={uapp ? setChatAsks : undefined}
                 />

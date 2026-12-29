@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Meetings</title>
+<!-- Notes on paper and three highlighters: decision, to-do, question. The agent marks them, or you do. -->
+<style>
+/* shared.css */
+:root {
+  color-scheme: light dark;
+  --bg: #e8ebf2; --ink: #161a26; --dim: #596075; --card: #fff; --line: #161a2624; --rule: #dbe4f3; --margin: #f3a6a6; --act: #161a26; --on: #fff;
+  --decision: #ffe44d; --todo: #9df0a6; --question: #ffb0cf; --mark: #161a26;
+}
+@media (prefers-color-scheme: dark) { :root { --bg: #11131a; --ink: #eceef5; --dim: #9ba2b8; --card: #1d202b; --line: #eceef526; --rule: #272c3a; --margin: #6d3b42; --act: #eceef5; --on: #11131a; --decision: #f2d43a; --todo: #7fdc8b; --question: #f79abf } }
+body { background: var(--bg); font: 500 15px/1.45 -apple-system, "Segoe UI", system-ui, sans-serif }
+main { max-width: 1240px; margin: 0 auto; padding: 24px 16px 90px }
+h1 { margin: 0 0 18px; font-size: clamp(33px, 9.2vw, 54px); line-height: 1.08; font-weight: 800; letter-spacing: -.035em; text-wrap: balance }
+.pen { background: linear-gradient(transparent 8%, var(--p) 8%, var(--p) 92%, transparent 92%); color: var(--mark); border-radius: 5px 3px 6px 2px; padding: 0 .13em; box-decoration-break: clone; -webkit-box-decoration-break: clone }
+.decision { --p: var(--decision) } .todo { --p: var(--todo) } .question { --p: var(--question) }
+.cols { display: grid; gap: 26px; grid-template-columns: minmax(0, 1fr) }
+@media (min-width: 780px) { main { padding: 34px 28px 60px } .cols { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 34px; align-items: start } }
+h2 { margin: 0 0 8px; font-size: 16px; font-weight: 750; display: flex; align-items: baseline; gap: 8px } h2 .link { margin-left: auto }
+
+.todos { list-style: none; margin: 0; padding: 0 }
+.todos li { display: flex; align-items: flex-start; gap: 11px; padding: 11px 0; border-bottom: 1.5px solid var(--line) }
+.box { flex: none; width: 23px; height: 23px; border-radius: 7px; border: 2px solid var(--ink); display: grid; place-items: center }
+.box:hover { background: var(--todo) } .box[aria-checked=true] { background: var(--todo); color: var(--mark); border-color: var(--mark) } .box svg { width: 15px }
+.todos .t { flex: 1; min-width: 0; text-align: left } .todos .t b { display: block; font-weight: 600; font-size: 16px; line-height: 1.3 } .todos .t span { color: var(--dim); font-size: 13.5px }
+.todos .t .late { color: #c4281c; font-weight: 700 } @media (prefers-color-scheme: dark) { .todos .t .late { color: #ff8f80 } }
+.done b { text-decoration: line-through; text-decoration-thickness: 1.5px; color: var(--dim) }
+.add { display: flex; gap: 8px; margin-top: 4px } .add input { flex: 1; min-width: 0; height: 44px; border: 0; background: none; font-size: 16px; font-weight: 500 } .add input:focus-visible { outline: 0 } .add input:placeholder-shown + .btn { display: none } .add .btn { align-self: center; height: 34px }
+.add:focus-within { box-shadow: 0 2px 0 var(--ink) }
+
+/* The paper. */
+.paper { position: relative; background: linear-gradient(90deg, #0000 41px, var(--margin) 41px, var(--margin) 42.5px, #0000 42.5px), var(--card); border-radius: 4px 4px 14px 14px; box-shadow: 0 1px 2px #161a2622, 0 18px 36px -24px #161a2688; padding: 20px 20px 20px 58px; margin-bottom: 14px }
+.paper::before { content: ""; position: absolute; left: 14px; top: 26px; bottom: 26px; width: 13px; background: radial-gradient(circle at 50% 6.5px, var(--bg) 0 6px, #0000 6.6px) 0 0/13px 100px repeat-y }
+.paper header { display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px } .paper h3 { flex: 1; min-width: 0; margin: 0; font-size: 21px; line-height: 1.2; font-weight: 750; letter-spacing: -.015em }
+.paper header span { color: var(--dim); font-size: 13.5px; white-space: nowrap }
+.notes { font-size: 15px; line-height: 28px; white-space: pre-wrap; overflow-wrap: anywhere; background: repeating-linear-gradient(#0000 0, #0000 26.5px, var(--rule) 26.5px, var(--rule) 28px); margin: 0 -20px 0 -15px; padding: 0 20px 0 15px }
+.notes mark { font-weight: 600; animation: draw .5s ease-out backwards; background-repeat: no-repeat; background-size: 100% 100% } @keyframes draw { from { background-size: 0 100% } }
+.pens { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin: 16px 0 0; color: var(--dim); font-size: 13.5px }
+.pens button { height: 32px; padding: 0 12px; border-radius: 8px; background: var(--p); color: #161a26; font-weight: 700; font-size: 13.5px } .pens .link { margin-left: auto; background: none; color: var(--dim); font-weight: 600 }
+h1 .pen { white-space: nowrap } h1 + .ask { margin: -4px 0 22px }
+.paper .ask { margin-top: 16px }
+.found { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 7px } .found button { display: block; text-align: left; font-weight: 600; line-height: 1.5 } .found button:hover { opacity: .75 }
+textarea.new { display: block; width: 100%; min-height: 172px; border: 0; background: none; line-height: 28px; font-size: 16px; padding: 0; resize: none; field-sizing: content; max-height: 60vh } textarea.new:focus-visible { outline: 0 }
+.write { padding-top: 22px } .write.small { padding: 10px 14px 10px 58px; display: flex; align-items: flex-end } .write.small textarea.new { min-height: 38px; line-height: 24px; padding: 7px 0 } .write.small .bar { margin: 0 0 1px } .write.small textarea.new:placeholder-shown + .bar { display: none } .write .bar { display: flex; align-items: center; gap: 12px; margin-top: 10px; color: var(--dim); font-size: 13.5px } .write .bar .btn { margin-left: auto }
+.paper:focus-within { box-shadow: 0 0 0 2px var(--ink) } .paper.read:focus-within { box-shadow: 0 1px 2px #161a2622, 0 18px 36px -24px #161a2688 }
+.more { display: flex; width: 100%; gap: 12px; align-items: baseline; text-align: left; padding: 12px 16px; margin-bottom: 7px; border-radius: 10px; background: color-mix(in srgb, var(--card), #0000 35%); font-weight: 650 } .more:hover { background: var(--card) }
+.more span:first-child { flex: 1; min-width: 0 } .more i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; background: var(--p); margin-left: 4px } .more small { color: var(--dim); font-weight: 550; font-size: 13px; white-space: nowrap }
+.how { color: var(--dim); font-size: 16px; line-height: 2; margin: 0; max-width: 34em } .how b { font-weight: 650 }
+</style>
+</head>
+<body>
+<main>
+  <div id="came"></div>
+  <h1 id="title"></h1>
+  <div class="cols"><section id="left"></section><section id="right"></section></div>
+</main>
+<script>
+// meetings: { id, title, date, notes, sorted }, items: { id, meeting, kind, text, who, due, quote, done }
+const LISTS = {
+  meetings: { agent: { title: 'line', sorted: 'yes' }, needs: ['notes'] },
+  items: { agent: { meeting: 'line', kind: ['decision', 'todo', 'question'], text: 'line', who: 'line', due: 'day', quote: 'line', done: 'yes' }, needs: ['meeting', 'kind', 'text'] }
+}
+/* shared.js */
+const KINDS = { decision: 'Decision', todo: 'To-do', question: 'Question' }
+const TICK = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.3 3.3L13 4.8"/></svg>'
+let open = null, showDone = false
+const of = (m) => DB.items.filter((i) => i.meeting === m.id)
+const newest = () => [...DB.meetings].sort((a, b) => b.date.localeCompare(a.date))
+const pen = (kind, words) => el('span', 'pen ' + kind, words)
+
+// The notes as written, with what was found in them highlighted where it stands.
+function marked(m) {
+  const box = el('div', 'notes'), spans = []
+  for (const i of of(m)) {
+    if (!i.quote) continue
+    const loose = i.quote.trim().split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+'), hit = new RegExp(loose, 'iu').exec(m.notes)
+    if (hit && !spans.some((s) => hit.index < s.to && hit.index + hit[0].length > s.from)) spans.push({ from: hit.index, to: hit.index + hit[0].length, i })
+  }
+  let at = 0
+  for (const [n, s] of spans.sort((a, b) => a.from - b.from).entries()) {
+    const k = el('mark', 'pen ' + s.i.kind, m.notes.slice(s.from, s.to))
+    k.title = KINDS[s.i.kind] + ': ' + s.i.text; k.style.animationDelay = n * 90 + 'ms'
+    box.append(m.notes.slice(at, s.from), k); at = s.to
+  }
+  box.append(m.notes.slice(at))
+  return box
+}
+
+const change = (i) => sheet(KINDS[i.kind], i, [['text', 'What', 'line', true], ['kind', 'Kind', KINDS], ['who', 'Who', 'line'], ['due', 'By when', 'day']],
+  (v) => { Object.assign(i, v); save('items'); redraw() },
+  () => { const at = DB.items.indexOf(i); DB.items.splice(at, 1); save('items'); redraw(); toast('Removed: ' + i.text, () => { DB.items.splice(at, 0, i); save('items'); redraw() }) })
+
+function todoRow(i) {
+  const m = DB.meetings.find((x) => x.id === i.meeting), box = button('box', '', 'Done: ' + i.text, () => {
+    i.done = !i.done; save('items'); redraw()
+    if (i.done) toast('Done: ' + i.text, () => { i.done = false; save('items'); redraw() })
+  })
+  box.setAttribute('role', 'checkbox'); box.setAttribute('aria-checked', !!i.done); if (i.done) box.innerHTML = TICK
+  const t = button('t', '', '', () => change(i)), line = el('span')
+  if (i.who) line.append(i.who)
+  if (i.due) line.append(i.who ? ', ' : '', el('span', !i.done && until(i.due) < 0 ? 'late' : '', show(i.due)))
+  if (m) line.append(i.who || i.due ? ' · ' : '', m.title)
+  t.append(fits(el('b'), .85, i.text), line); t.dataset.key = 't' + i.id
+  return el('li', i.done ? 'done' : '', box, t)
+}
+
+function paper(m) {
+  const items = of(m), head = el('header', '', fits(el('h3'), .8, m.title), el('span', '', show(m.date)))
+  const p = el('article', 'paper read', head, marked(m)), rest = items.filter((i) => i.kind !== 'todo')
+  if (rest.length) p.append(el('ul', 'found', ...rest.map((i) => { const b = button('', '', '', () => change(i)); b.append(pen(i.kind, KINDS[i.kind]), ' ' + i.text); return el('li', '', b) })))
+  // Pens for doing it by hand: mark words in the notes, press one.
+  const pens = el('div', 'pens', 'Mark some words, then')
+  for (const k in KINDS) {
+    const b = button(k, KINDS[k], '', () => {
+      const s = getSelection(), words = s.toString().replace(/\s+/g, ' ').trim()
+      if (!words || !p.querySelector('.notes').contains(s.anchorNode)) return toast('First mark the words in the notes.')
+      const day = readDay(words)
+      DB.items.push({ id: uid(), meeting: m.id, kind: k, text: words.slice(0, 300), quote: words.slice(0, 400), due: k === 'todo' ? day.date : '' }); save('items'); s.removeAllRanges(); redraw()
+    })
+    b.onmousedown = (e) => e.preventDefault(); pens.append(b)
+  }
+  pens.append(button('link', 'Edit', 'Edit ' + m.title, () => sheet('Meeting', m, [['title', 'Title', 'line', true], ['date', 'Day', 'day', true], ['notes', 'Notes', 'text', true]],
+    (v) => { Object.assign(m, v); save('meetings'); redraw() },
+    () => { const was = [DB.meetings, DB.items]; DB.meetings = DB.meetings.filter((x) => x !== m); DB.items = DB.items.filter((i) => i.meeting !== m.id); open = null; save(); redraw(); toast(m.title + ' and its to-dos removed', () => { [DB.meetings, DB.items] = was; save(); redraw() }) })))
+  p.append(pens)
+  return p
+}
+
+const draft = el('textarea', 'new')
+draft.placeholder = 'Paste or type your notes. The first line is the title.'; draft.setAttribute('aria-label', 'New notes'); draft.maxLength = 200000
+const writing = el('form', 'paper write', draft, el('div', 'bar', el('span', '', ''), el('button', 'btn', 'Keep notes')))
+writing.onsubmit = (e) => {
+  e.preventDefault()
+  const all = draft.value.replace(/\r/g, '').trim(); if (!all) return draft.focus()
+  const [first, ...more] = all.split('\n'), body = more.join('\n').trim(), day = readDay(first)
+  const m = { id: uid(), title: (body ? first : first.split(/[.:!?]/)[0]).trim().slice(0, 90), date: body && day.date && until(day.date) <= 0 ? day.date : today(), notes: body || all, sorted: false }
+  DB.meetings.push(m); save('meetings'); draft.value = ''; open = m.id; redraw()
+  move(document.querySelector('.read'), [{ transform: 'translateY(-14px)', opacity: 0 }, { transform: 'none', opacity: 1 }])
+}
+const line = el('input'); line.placeholder = 'Add a to-do'; line.maxLength = 300; line.setAttribute('aria-label', 'Add a to-do, with a day if you like')
+const adding = el('form', 'add', line, el('button', 'btn', 'Add'))
+adding.onsubmit = (e) => { e.preventDefault(); const r = readDay(line.value); if (!r.text) return; DB.items.push({ id: uid(), meeting: '', kind: 'todo', text: r.text, due: r.date, done: false }); save('items'); line.value = ''; redraw(); line.focus() }
+
+function draw() {
+  const list = newest(), todos = DB.items.filter((i) => i.kind === 'todo'), left = todos.filter((i) => !i.done).sort((a, b) => (a.due || '9').localeCompare(b.due || '9')), done = todos.filter((i) => i.done)
+  const unsorted = list.filter((m) => !m.sorted && !of(m).length), asks = DB.items.filter((i) => i.kind === 'question').length
+  $('came').replaceChildren(came(redraw))
+  $('title').replaceChildren(...(!list.length && !todos.length ? ['Notes in. ', pen('todo', 'To-dos'), ' out.'] : [pen('todo', left.length ? plural(left.length, 'to-do') : 'Nothing'), left.length ? ' left' : ' left to do', ...(asks ? [', ', pen('question', plural(asks, 'question')), ' open'] : [])]))
+  const m = list.find((x) => x.id === open) || list[0]
+  document.querySelector('h1 + .ask')?.remove()
+  if (unsorted.length) $('title').after(ask('Sort my new notes'))
+  writing.classList.toggle('small', !!list.length || !!todos.length)
+  draft.placeholder = list.length ? 'New notes' : 'Paste or type your notes. The first line is the title.'
+  if (!list.length && !todos.length) {
+    $('left').replaceChildren(el('p', 'how', 'Paste the notes of a meeting. Your agent reads them and marks every ', pen('decision', 'decision'), ', ', pen('todo', 'to-do'), ' and ', pen('question', 'open question'), ' right where it stands, so you can check it. Or mark them yourself.'))
+    $('right').replaceChildren(writing); return
+  }
+  $('left').replaceChildren(el('ul', 'todos', ...left.map(todoRow)), adding)
+  if (done.length) $('left').append(el('p', '', button('link', showDone ? 'Hide what’s done' : plural(done.length, 'done', 'done'), '', () => { showDone = !showDone; redraw() })), showDone ? el('ul', 'todos', ...done.map(todoRow)) : '')
+  $('right').replaceChildren(writing, ...(m ? [paper(m)] : []))
+  for (const x of list) if (x !== m) {
+    const dots = el('small', '', show(x.date), ...(of(x).length ? of(x).slice(0, 9).map((i) => el('i', i.kind)) : x.sorted ? [] : [' · not sorted yet']))
+    const b = button('more', '', '', () => { open = x.id; redraw(); $('right').scrollIntoView({ block: 'nearest', behavior: calm.matches ? 'auto' : 'smooth' }) }); b.append(el('span', '', x.title), dots); b.dataset.key = 'm' + x.id
+    $('right').append(b)
+  }
+}
+const redraw = again(draw)
+redraw(); eachDay(redraw)
+takeIn().then((yes) => {
+  if (!yes) return
+  // A meeting whose notes were gone through is sorted, also when the agent did not say so.
+  for (const [list, id] of superagent.data.get('last').added) { const m = list === 'items' && DB.meetings.find((x) => x.id === DB.items.find((i) => i.id === id)?.meeting); if (m) { m.sorted = true; open = m.id } }
+  save(); redraw()
+})
+</script>
+</body>
+</html>

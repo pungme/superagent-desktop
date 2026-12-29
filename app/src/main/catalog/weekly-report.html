@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Weekly report</title>
+<!-- Your week as a front page. You jot lines down as they happen; the agent writes the headline and the story. -->
+<style>
+/* shared.css */
+:root { color-scheme: light dark; --bg: #ebebe8; --ink: #121212; --dim: #5d5d59; --card: #fff; --line: #12121233; --act: #121212; --on: #fff; --red: #c4161c; --bad: #c4161c }
+@media (prefers-color-scheme: dark) { :root { --bg: #131313; --ink: #f1efe9; --dim: #a3a19a; --card: #212120; --line: #f1efe938; --act: #f1efe9; --on: #131313; --red: #ff5e57; --bad: #ff7d76 } }
+body { background: var(--bg); font: 500 15px/1.5 -apple-system, "Segoe UI", system-ui, sans-serif; --news: "Bodoni 72", Didot, "Bodoni MT", ui-serif, Georgia, serif; --text: "Iowan Old Style", Charter, ui-serif, Georgia, serif }
+main { max-width: 1080px; margin: 0 auto; padding: 18px 16px 90px }
+@media (min-width: 740px) { main { padding: 28px 36px 60px } }
+.mast { text-align: center; border-bottom: 1.5px solid var(--ink) }
+.mast h1 { margin: 0; font: 700 clamp(44px, 14.5vw, 104px)/.95 var(--news); letter-spacing: -.03em; padding-bottom: 8px }
+.strip { display: flex; align-items: center; justify-content: space-between; border-top: 4px solid var(--ink); padding: 5px 0; font-size: 13.5px; font-weight: 600 } .strip button { width: 34px; height: 28px; border-radius: 6px } .strip button:hover:not(:disabled) { background: var(--line) } .strip button:disabled { opacity: .25; cursor: default }
+.jot { display: flex; align-items: center; gap: 8px; margin: 18px 0 8px; border: 2px solid var(--ink); background: var(--card); padding: 5px 5px 5px 13px } .jot input { flex: 1; min-width: 0; height: 40px; border: 0; background: none; font-size: 16px; font-weight: 550 } .jot input:focus-visible { outline: 0 } .jot .btn { border-radius: 0; height: 40px } .jot input:placeholder-shown + .btn { display: none } .jot:focus-within { box-shadow: 0 0 0 1.5px var(--ink) }
+.kinds { display: flex; gap: 18px; margin-bottom: 20px } .kinds button { font-weight: 650; color: var(--dim); padding: 3px 0; border-bottom: 3px solid #0000 } .kinds button[aria-checked=true] { color: var(--ink); border-color: var(--red) }
+.head { margin: 0; font: 700 clamp(35px, 9.6vw, 68px)/1 var(--news); letter-spacing: -.02em; text-wrap: balance; overflow-wrap: break-word }
+.lead { margin: 14px 0 0; font: 500 18.5px/1.5 var(--text); max-width: 42em; white-space: pre-line }
+@media (min-width: 740px) { .lead { font-size: 20px; } }
+[contenteditable] { border-radius: 3px } [contenteditable]:hover { background: color-mix(in srgb, var(--card), #0000 30%) } [contenteditable]:focus { outline: 2px solid var(--ink); outline-offset: 5px; background: none }
+.story { padding: 18px 0 22px; border-bottom: 1.5px solid var(--ink) }
+.unwritten .head { color: color-mix(in srgb, var(--ink), #0000 78%) } .grey { margin: 18px 0 20px; display: grid; gap: 9px; max-width: 520px } .grey i { height: 9px; background: color-mix(in srgb, var(--ink), #0000 87%) } .grey i:last-child { width: 62% }
+.cols { display: grid; grid-template-columns: minmax(0, 1fr) } .cols section { padding: 15px 0 18px; border-bottom: 1px solid var(--line) }
+@media (min-width: 640px) { .cols { grid-template-columns: repeat(3, minmax(0, 1fr)) } .cols section { border-bottom: 0; padding: 16px 20px 20px; border-left: 1px solid var(--line) } .cols section:first-child { padding-left: 0; border: 0 } .cols section:last-child { padding-right: 0 } }
+h2 { margin: 0 0 8px; font: 700 25px/1.1 var(--news); letter-spacing: -.01em } .stuck h2 { color: var(--red) }
+ul { list-style: none; margin: 0; padding: 0; font: 500 16.5px/1.42 var(--text) } li { display: flex; gap: 8px; padding: 7px 0 } li + li { border-top: 1px solid var(--line) } li > button:first-child, li > span { flex: 1; min-width: 0; text-align: left; overflow-wrap: anywhere } li > button:first-child:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px }
+li small { color: var(--dim); font: 600 12.5px/1.9 -apple-system, "Segoe UI", system-ui, sans-serif; white-space: nowrap } li.new small { color: var(--red) }
+.none { color: var(--dim); font: 500 15px/1.5 var(--text); margin: 0 }
+.foot { display: flex; flex-wrap: wrap; gap: 14px 20px; align-items: center; justify-content: space-between; padding-top: 16px; border-top: 1.5px solid var(--ink) }
+.came { border-radius: 0 }
+</style>
+</head>
+<body>
+<main>
+  <div id="came"></div>
+  <header class="mast"><h1>The Week</h1><div class="strip"><button type="button" id="before" aria-label="Week before">‹</button><span id="when"></span><button type="button" id="after" aria-label="Week after">›</button></div></header>
+  <div id="page"></div>
+</main>
+<script>
+// jots: { id, text, kind, date }, reports: { id: the week's Monday, headline, lead, done: [], stuck: [], next: [] }
+const LISTS = {
+  jots: { agent: { text: 'line', kind: ['done', 'stuck', 'next'], date: 'day' }, needs: ['text'], fresh: () => ({ kind: 'done', date: today() }) },
+  reports: { agent: { headline: 'line', lead: 'text', done: 'lines', stuck: 'lines', next: 'lines' }, needs: ['headline'] }
+}
+/* shared.js */
+const KINDS = { done: 'Done', stuck: 'Stuck', next: 'Next' }
+let week = monday(today()), kind = 'done', notes = false
+const jots = () => DB.jots.filter((j) => monday(j.date) === week).sort((a, b) => a.date.localeCompare(b.date))
+const number = (s) => { const d = dayOf(shift(s, 3)); return 1 + Math.floor((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(d.getFullYear(), 0, 1)) / 6048e5) }
+
+const change = (j) => sheet('Edit', j, [['text', 'What happened', 'text', true], ['kind', 'Kind', KINDS], ['date', 'Day', 'day', true]],
+  (v) => { Object.assign(j, v); save('jots'); redraw() },
+  () => { const at = DB.jots.indexOf(j); DB.jots.splice(at, 1); save('jots'); redraw(); toast('Removed: ' + j.text, () => { DB.jots.splice(at, 0, j); save('jots'); redraw() }) })
+
+// Everything in the report can be written over where it stands.
+function editable(e, label, get, set) {
+  e.textContent = get(); e.contentEditable = 'plaintext-only'; e.spellcheck = true; e.setAttribute('role', 'textbox'); e.setAttribute('aria-label', label)
+  e.onblur = () => { const v = e.innerText.trim(); if (v !== get()) { set(v); save('reports') } }
+  e.onkeydown = (k) => { if (k.key === 'Escape') { e.textContent = get(); e.blur() } if (k.key === 'Enter' && !k.shiftKey) { k.preventDefault(); e.blur() } }
+  return e
+}
+
+const line = el('input'); line.maxLength = 300; line.setAttribute('aria-label', 'What happened'); line.id = 'new'
+const jotting = el('form', 'jot', line, el('button', 'btn', 'Keep'))
+jotting.onsubmit = (e) => {
+  e.preventDefault(); const text = line.value.trim(); if (!text) return
+  const now = monday(today()) === week, j = { id: uid(), text, kind, date: now ? today() : shift(week, 4) }
+  DB.jots.push(j); save('jots'); line.value = ''; notes = true; redraw(); line.focus()
+  move(document.querySelector(`[data-key="j${j.id}"]`)?.parentNode, [{ transform: 'translateY(-12px)', opacity: 0 }, { transform: 'none', opacity: 1 }])
+}
+const kinds = el('div', 'kinds'); kinds.setAttribute('role', 'radiogroup'); kinds.setAttribute('aria-label', 'Kind')
+for (const k in KINDS) { const b = button('', KINDS[k], '', () => { kind = k; mark(); line.focus() }); b.setAttribute('role', 'radio'); b.dataset.kind = k; kinds.append(b) }
+const mark = () => { [...kinds.children].forEach((b) => b.setAttribute('aria-checked', b.dataset.kind === kind)); line.placeholder = { done: 'What got done?', stuck: 'What is stuck, and on whom?', next: 'What comes next?' }[kind] }
+
+function draw() {
+  const r = DB.reports.find((x) => x.id === week), mine = jots(), p = $('page'), day = (s) => dayOf(s).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })
+  $('came').replaceChildren(came(redraw)); mark()
+  $('when').textContent = `No. ${number(week)} · ${day(week)} to ${day(shift(week, 6))}`
+  $('after').disabled = week >= monday(today())
+  p.replaceChildren(jotting, kinds)
+  const story = el('article', 'story')
+  if (r) story.append(editable(el('h2', 'head'), 'Headline', () => r.headline, (v) => { if (v) r.headline = v }), editable(el('p', 'lead'), 'Lead', () => r.lead || '', (v) => (r.lead = v)))
+  else {
+    story.classList.add('unwritten')
+    story.append(el('h2', 'head', mine.length ? 'Your headline goes here' : 'Nothing happened yet'), el('div', 'grey', el('i'), el('i'), el('i')))
+    story.append(mine.length ? ask('Write my report for this week') : el('p', 'none', 'Keep a line whenever something moves. On Friday your agent turns them into the front page.'))
+  }
+  p.append(story)
+  const own = !r || notes, cols = el('div', 'cols')
+  for (const k in KINDS) {
+    const s = el('section', k, el('h2', '', KINDS[k])), list = own ? mine.filter((j) => j.kind === k) : r[k] || []
+    if (!list.length) s.append(el('p', 'none', own ? { done: 'What got finished.', stuck: 'What waits, and on whom.', next: 'What comes after.' }[k] : 'Nothing.'))
+    else s.append(el('ul', '', ...list.map((x, i) => {
+      if (!own) return el('li', '', editable(el('span'), KINDS[k] + ' ' + (i + 1), () => r[k][i] ?? '', (v) => { if (v) r[k][i] = v; else { r[k].splice(i, 1); setTimeout(redraw) } }))
+      const b = button('', x.text, 'Edit: ' + x.text, () => change(x)); b.dataset.key = 'j' + x.id
+      return el('li', isNew(x) ? 'new' : '', b, el('small', '', dayOf(x.date).toLocaleDateString(undefined, { weekday: 'short' })))
+    })))
+    cols.append(s)
+  }
+  p.append(cols)
+  if (r) p.append(el('div', 'foot', ask(own ? 'Write my report again with the new notes' : 'Put this report in my mail drafts'), el('span', '', button('link', own ? 'Show the report' : `Show my ${plural(mine.length, 'note')}`, '', () => { notes = !notes; redraw() }))))
+}
+const redraw = again(draw)
+$('before').onclick = () => { week = shift(week, -7); notes = false; redraw() }
+$('after').onclick = () => { week = shift(week, 7); notes = false; redraw() }
+redraw()
+eachDay(() => { if (week === monday(shift(today(), -1))) week = monday(today()); redraw() })
+takeIn().then((yes) => { if (!yes) return; const l = superagent.data.get('last'), id = [...l.added, ...l.before].find(([k]) => k === 'reports')?.[1]; if (isDay(id)) { week = monday(id); notes = false } redraw() })
+</script>
+</body>
+</html>

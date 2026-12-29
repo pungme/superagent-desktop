@@ -2,85 +2,131 @@ import { test, expect } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { fingerprint } from '../src/main/user-app-files'
-import OLD from './_catalog-data.cjs'
+import DATA from './_catalog-data.cjs'
 import { inApp, rig, shoot } from './_user-apps'
 
 /**
- * Our own apps (main/catalog): a copy from version 1 with what people typed into it gets the new page
- * and keeps every entry; a copy somebody edited stays as it is. In the real app, behind its real lock.
- * SHOTS=<folder> also takes pictures (the entries in them are made up), ONLY=<ids> for some of them.
+ * Our own apps (main/catalog) in the real app, behind its real lock: what an agent hands in arrives
+ * once, and the copies people have of the first five, no longer offered, stay as they are.
+ * SHOTS=<folder> also takes pictures (the entries in them are made up). Nothing here clicks or types.
  */
 const SHOTS = process.env.SHOTS
-type Case = { key: string; shows: string[]; change: string; added: string }
+const names = ['meetings', 'follow-ups', 'weekly-report', 'research', 'bills']
+const RETIRED = ['freezer', 'reading-list', 'workout-log', 'birthdays', 'habits']
+type Rig = ReturnType<typeof rig>
+type Launched = Awaited<ReturnType<Rig['launch']>>
 
-/** What must be on the screen from the old data, and one thing done to it the way a person would. */
-const type = (text: string): string => `(async () => {
-  const i = document.querySelector('#new'); i.focus(); i.value = ${JSON.stringify(text)}
-  i.dispatchEvent(new Event('input', { bubbles: true })); i.form.requestSubmit()
-  await new Promise((r) => setTimeout(r, 600))
-})()`
-const CASES: Record<string, Case> = {
-  habits: { key: 'habits', shows: ['Walk before work', 'Read ten pages', '19 days in a row'], change: type('Floss'), added: 'Floss' },
-  freezer: { key: 'items', shows: ['Chili', 'Peas', 'Vanilla ice cream', 'Minestrone'], change: type('2 bags of spinach'), added: 'Spinach' },
-  'reading-list': { key: 'books', shows: ['Piranesi', 'Middlemarch', 'Emma'], change: type('Gilead by Marilynne Robinson'), added: 'Gilead' },
-  'workout-log': { key: 'log', shows: ['Squat', 'Bench press', 'Pull-up'], change: type('Row 40 3x10'), added: 'Row' },
-  birthdays: { key: 'people', shows: ['Noor', 'Grandma Ilse', 'Tomás'], change: type('Lena 3 May 1990'), added: 'Lena' }
-}
-const only = process.env.ONLY?.split(',')
-const names = Object.keys(CASES).filter((c) => !only || only.includes(c))
-
-// The second one also adds an entry through the page's own form.
-for (const adds of [false, true]) test(adds ? 'and adding to it keeps every old entry' : 'what people typed into version 1 is all there in the new pages', async () => {
-  test.setTimeout(400_000)
-  const r = rig()
-  if (SHOTS) mkdirSync(SHOTS, { recursive: true })
-  const ids: Record<string, string> = {}
-  let { app, page } = await r.launch()
-  const at = (id: string, ...rest: string[]): string => join(r.data, 'apps', id, ...rest)
-  for (const c of names) ids[c] = (await page.evaluate((c) => window.cove.userApps.addOurs(c), c))!.id
-  await app.close()
-
-  // Back to version 1: its page, its number and its entries. One copy more was changed by its person.
-  const db = (sql: string): string => execFileSync('/usr/bin/sqlite3', [join(r.data, 'cove.db'), sql], { encoding: 'utf8' })
-  const edited = names.length > 1 ? names[names.length - 1] : null
-  for (const c of names) {
-    writeFileSync(at(ids[c], 'files', 'index.html'), '<title>version 1</title>')
-    db(`update user_apps set version=1, sourceHash='${fingerprint(at(ids[c], 'files'))}' where id='${ids[c]}'`)
-    writeFileSync(at(ids[c], 'data.json'), JSON.stringify(Object.fromEntries(Object.entries(OLD[c]).map(([k, v]) => [`d:${k}`, JSON.stringify(v)]))))
-  }
-  if (edited) writeFileSync(at(ids[edited], 'files', 'index.html'), '<title>mine</title><h1>Changed by me</h1>')
-
-  ;({ app, page } = await r.launch())
+const at = (r: Rig, id: string, ...rest: string[]): string => join(r.data, 'apps', id, ...rest)
+const add = async (page: Launched['page'], c: string): Promise<string> =>
+  (await page.evaluate((c) => window.cove.userApps.addOurs(c), c))!.id
+const stored = (o: object): string =>
+  JSON.stringify(Object.fromEntries(Object.entries(o).map(([k, v]) => [`d:${k}`, JSON.stringify(v)])))
+const kept = (r: Rig, id: string, list: string): Record<string, unknown>[] => {
   try {
-    const kept = (c: string): Record<string, unknown>[] => JSON.parse(JSON.parse(readFileSync(at(ids[c], 'data.json'), 'utf8'))[`d:${CASES[c].key}`])
-    const html = (c: string): string => readFileSync(at(ids[c], 'files', 'index.html'), 'utf8')
-    for (const c of names) {
-      const { shows, change, added } = CASES[c]
-      const was = OLD[c][CASES[c].key] as Record<string, unknown>[]
-      if (c === edited) {
-        expect(html(c), 'an edited copy stays').toContain('Changed by me')
-        // Taken back to ours, so its entries are looked at as well.
-        writeFileSync(at(ids[c], 'files', 'index.html'), readFileSync(join(__dirname, '..', 'src', 'main', 'catalog', `${c}.html`)))
-      } else await expect.poll(() => html(c).length, { timeout: 20_000 }).toBeGreaterThan(4000)
-      await page.evaluate((id) => window.cove.userApps.open(id), ids[c])
-      await expect.poll(() => inApp(app, ids[c], 'document.readyState'), { timeout: 30_000 }).toBe('complete')
-      const text = async (): Promise<string> => String(await inApp(app, ids[c], 'document.body.innerText + [...document.querySelectorAll("[aria-label]")].map((e) => e.ariaLabel).join()'))
-      await expect.poll(text, { timeout: 15_000 }).toContain(shows[0])
-      for (const s of shows) expect(await text(), `${c} shows ${s}`).toContain(s)
-      expect(await text()).not.toMatch(/undefined|NaN|\[object|Invalid Date|threw:/)
-      // Looking changes nothing.
-      expect(kept(c)).toEqual(was)
-      if (!adds) continue
-      expect(String(await inApp(app, ids[c], change))).not.toContain('threw')
-      await expect.poll(() => kept(c).length, { timeout: 5000 }).toBe(was.length + 1)
-      // Every old entry is still there, with everything it had.
-      for (const w of was) expect(kept(c), `${c} keeps it`).toContainEqual(expect.objectContaining(w))
-      expect(JSON.stringify(kept(c))).toContain(added)
-      expect(await text()).toContain(added)
+    return JSON.parse(JSON.parse(readFileSync(at(r, id, 'data.json'), 'utf8'))[`d:${list}`] ?? '[]')
+  } catch {
+    return []
+  }
+}
+const text = async (app: Launched['app'], id: string): Promise<string> =>
+  String(await inApp(app, id, 'document.body.innerText'))
+const show = async ({ app, page }: Launched, id: string): Promise<void> => {
+  await page.evaluate((id) => window.cove.userApps.open(id), id)
+  await expect.poll(() => inApp(app, id, 'document.readyState'), { timeout: 30_000 }).toBe('complete')
+}
+const BROKEN = /undefined|NaN|\[object|Invalid Date|threw:/
+
+test('a copy of an app no longer offered stays as it is, and nobody new gets one', async () => {
+  test.setTimeout(200_000)
+  const r = rig()
+  let run = await r.launch()
+  const ids: Record<string, string> = {}
+  for (const [i, c] of names.entries()) ids[RETIRED[i]] = await add(run.page, c)
+  await run.app.close()
+  // Turned into what version 1 left behind: its row, its page, its entries.
+  const page = (c: string): string =>
+    `<!doctype html><title>${c}</title><h1>My ${c}</h1><p id=n></p><script>n.textContent=superagent.data.get('items',[]).length+' kept'</script>`
+  const data = stored({ items: [{ id: 'a', name: 'Chili', qty: 2 }, { id: 'b', name: 'Peas' }] })
+  for (const c of RETIRED) {
+    writeFileSync(at(r, ids[c], 'files', 'index.html'), page(c))
+    writeFileSync(at(r, ids[c], 'data.json'), data)
+    execFileSync('/usr/bin/sqlite3', [
+      join(r.data, 'cove.db'),
+      `update user_apps set catalogId='${c}', name='${c}', version=1 where id='${ids[c]}'`
+    ])
+  }
+  run = await r.launch()
+  try {
+    const list = await run.page.evaluate(() => window.cove.userApps.list())
+    expect(list.map((a) => a.catalogId).sort()).toEqual([...RETIRED].sort())
+    for (const c of RETIRED) {
+      await show(run, ids[c])
+      await expect.poll(() => text(run.app, ids[c])).toContain('2 kept')
+      expect(readFileSync(at(r, ids[c], 'files', 'index.html'), 'utf8')).toBe(page(c))
+      expect(readFileSync(at(r, ids[c], 'data.json'), 'utf8')).toBe(data)
+      // Asking for one again opens the one that is there.
+      expect(await add(run.page, c)).toBe(ids[c])
     }
   } finally {
-    await app.close()
+    await run.app.close()
+  }
+  const fresh = rig()
+  const f = await fresh.launch()
+  try {
+    expect(await f.page.evaluate(() => window.cove.userApps.addOurs('freezer'))).toBeNull()
+    expect(await f.page.evaluate(() => window.cove.userApps.list())).toEqual([])
+  } finally {
+    await f.app.close()
+  }
+})
+
+test('what the agent hands in arrives once, checked, and survives a restart', async () => {
+  test.setTimeout(200_000)
+  const r = rig()
+  let run = await r.launch()
+  const day = '2030-01-15'
+  const now = new Date()
+  const today = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, '0')).join('-')
+  const HAND: Record<string, { list: string; good: object; bad: object; shows: string }> = {
+    meetings: { list: 'items', good: { meeting: 'm1', kind: 'todo', text: 'Send the plan', who: 'Mira', due: day }, bad: { kind: 'todo' }, shows: 'Send the plan' },
+    'follow-ups': { list: 'people', good: { name: 'Ana Ruiz', company: 'Kontor 9', next: day, draft: 'Hi Ana' }, bad: { company: 'No name' }, shows: 'Ana Ruiz' },
+    'weekly-report': { list: 'jots', good: { text: 'New checkout is live', kind: 'done', date: today }, bad: { kind: 'done' }, shows: 'New checkout is live' },
+    research: { list: 'topics', good: { question: 'Which country first?', answer: 'Germany.' }, bad: { answer: 'No question' }, shows: 'Which country first?' },
+    bills: { list: 'bills', good: { name: 'Studio Kern', amount: 1850, cur: 'EUR', due: day, paid: ['2020-01-01'] }, bad: { name: 'No amount', due: 'soon' }, shows: 'Studio Kern' }
+  }
+  const ids: Record<string, string> = {}
+  try {
+    for (const c of names) {
+      const id = (ids[c] = await add(run.page, c))
+      const { list, good, bad, shows } = HAND[c]
+      await show(run, id)
+      // Empty means empty: nothing made up is ever kept for the person.
+      expect(kept(r, id, list), c).toEqual([])
+      expect(await text(run.app, id), c).not.toMatch(BROKEN)
+      writeFileSync(
+        at(r, id, 'files', 'from-agent.json'),
+        JSON.stringify({ id: 'one', say: 'hello from the test', put: { [list]: [good, bad], nonsense: [{ a: 1 }] } })
+      )
+      // Superagent does this itself in a window in front; the hidden test window never is.
+      await inApp(run.app, id, 'void location.reload()')
+      await expect.poll(() => kept(r, id, list).length, { message: c, timeout: 15_000 }).toBe(1)
+      await expect
+        .poll(() => text(run.app, id))
+        .toContain('From your agent: hello from the test. 1 entry left out')
+      expect(await text(run.app, id), c).toContain(shows)
+      expect(await text(run.app, id), c).not.toMatch(BROKEN)
+    }
+    // Paid is the person's to say.
+    expect(kept(r, ids.bills, 'bills')[0].paid).toEqual([])
+    await run.app.close()
+    run = await r.launch()
+    for (const c of names) {
+      await show(run, ids[c])
+      await expect.poll(() => text(run.app, ids[c])).toContain(HAND[c].shows)
+      expect(kept(r, ids[c], HAND[c].list), `${c} takes it in once`).toHaveLength(1)
+    }
+  } finally {
+    await run.app.close()
   }
 })
 
@@ -108,13 +154,13 @@ test('pictures: the Apps page', async () => {
   }
 })
 
-test('pictures: every app, empty and with example entries', async () => {
-  test.skip(!SHOTS, 'set SHOTS')
-  test.setTimeout(900_000)
-  mkdirSync(SHOTS!, { recursive: true })
-  // Each theme from the start: switching a hidden window's theme leaves pictures of the old one.
-  for (const theme of ['light', 'dark'] as const)
-    for (const fill of ['empty', 'example-entries'] as const) {
+// Each theme from the start: switching a hidden window's theme leaves pictures of the old one.
+for (const theme of ['light', 'dark'] as const)
+  for (const fill of ['empty', 'example-entries'] as const)
+    test(`pictures: every app, ${fill}, ${theme}`, async () => {
+      test.skip(!SHOTS, 'set SHOTS')
+      test.setTimeout(300_000)
+      mkdirSync(SHOTS!, { recursive: true })
       const r = rig()
       let { app, page } = await r.launch()
       const ids: Record<string, string> = {}
@@ -124,7 +170,7 @@ test('pictures: every app, empty and with example entries', async () => {
       await app.close()
       if (fill !== 'empty')
         for (const c of names)
-          writeFileSync(join(r.data, 'apps', ids[c], 'data.json'), JSON.stringify(Object.fromEntries(Object.entries(OLD[c]).map(([k, v]) => [`d:${k}`, JSON.stringify(v)]))))
+          writeFileSync(join(r.data, 'apps', ids[c], 'data.json'), JSON.stringify(Object.fromEntries(Object.entries(DATA[c]).map(([k, v]) => [`d:${k}`, JSON.stringify(v)]))))
       ;({ app, page } = await r.launch())
       await app.evaluate(({ nativeTheme }, t) => (nativeTheme.themeSource = t), theme)
       try {
@@ -152,5 +198,4 @@ test('pictures: every app, empty and with example entries', async () => {
       } finally {
         await app.close()
       }
-    }
-})
+    })

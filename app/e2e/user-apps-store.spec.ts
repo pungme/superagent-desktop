@@ -9,30 +9,23 @@ import { inApp, rig, shoot } from './_user-apps'
  */
 const SHOTS = process.env.SHOTS
 
-// Fills the first form the page shows, the way a person would, and submits it.
+// Types into the first form with something to type in, the way a person would, and submits it.
 const USE: Record<string, string[]> = {
-  freezer: ['Peas', 'Bread', 'Soup'],
-  'reading-list': ['The Overstory', 'Piranesi', 'Stoner'],
-  'workout-log': ['Squat', 'Deadlift', 'Bench press'],
-  birthdays: ['Alex', 'Sam', 'Noor'],
-  habits: ['Stretch', 'Read', 'Walk']
+  meetings: ['Kick-off\nMira sends the plan by Friday'],
+  'follow-ups': ['Ana Ruiz, Kontor 9, offer sent', 'Emre Aksoy'],
+  'weekly-report': ['Shipped the new checkout', 'Hired Lea'],
+  research: ['Which countries first'],
+  bills: ['Figma 45 monthly', 'Studio Kern 1850']
 }
 const fill = (words: string[]): string => `(async () => {
-  const wait = () => new Promise((r) => setTimeout(r, 250))
-  let n = 0
   for (const w of ${JSON.stringify(words)}) {
-    const form = document.querySelector('form')
-    if (!form) return 'no form'
-    for (const [i, el] of [...form.querySelectorAll('input')].entries()) {
-      if (el.type === 'date' && el.value) continue
-      if (el.type === 'date') el.value = '2026-0' + (3 + n) + '-1' + n
-      else if (el.type === 'number') el.value = String(3 + n)
-      else if (i === 0) el.value = w
-      el.dispatchEvent(new Event('input', { bubbles: true }))
-    }
-    form.requestSubmit()
-    await wait()
-    n++
+    const el = [...document.querySelectorAll('form textarea, form input')].find((e) => e.offsetParent)
+    if (!el) return 'no form'
+    el.focus()
+    el.value = w
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+    el.form.requestSubmit()
+    await new Promise((r) => setTimeout(r, 300))
   }
   return document.body.innerText
 })()`
@@ -75,7 +68,7 @@ for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
       await expect(page.getByTestId('new-app-sheet')).toBeHidden()
       await expect(store).toBeVisible()
       await store.getByRole('textbox').fill('')
-      await store.locator('[data-app="freezer"] .appsp-open').click()
+      await store.locator('[data-app="bills"] .appsp-open').click()
       await both('03-app-page')
       await page.keyboard.press('Escape')
 
@@ -99,7 +92,7 @@ for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
         await page.waitForTimeout(700)
         await both(`1-${catalog}-empty`, id)
         const text = String(await inApp(app, id, fill(words)))
-        expect(text, catalog).toContain(words[0])
+        expect(text, catalog).toContain(words[0].split(/[\n,]| \d/)[0])
         expect(text, catalog).not.toMatch(/undefined|NaN|\[object|Invalid Date|threw:/)
         await page.waitForTimeout(700)
         await both(`2-${catalog}-used`, id)
@@ -109,11 +102,11 @@ for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
       await page.getByTestId('sidebar-apps').click()
       await expect(store.locator('.appsp-mine')).toHaveCount(5)
       await expect(store.locator('section').first()).toHaveAttribute('aria-label', 'Your apps')
-      await expect(store.locator('[data-app="freezer"]')).toHaveCount(0)
+      await expect(store.locator('[data-app="bills"]')).toHaveCount(0)
       await both('04-yours')
       // Sending one that has nothing of the person's in it.
       const send = async (): Promise<void> => {
-        await store.getByRole('button', { name: 'More for Freezer' }).click()
+        await store.getByRole('button', { name: 'More for Bills' }).click()
         await page.getByText('Send to someone…').click()
       }
       await send()
@@ -121,7 +114,7 @@ for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
       await expect(sheet).toContainText('Anything written into those files goes too')
       await expect(sheet).toContainText('It does not find everything')
       await both('05-send')
-      const file = join(out, 'Freezer.superagent-app')
+      const file = join(out, 'Bills.superagent-app')
       await app.evaluate(({ dialog }, file) => {
         dialog.showSaveDialog = (async () => ({ canceled: false, filePath: file })) as never
       }, file)
@@ -132,10 +125,10 @@ for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
       // What was typed into it never leaves.
       const sent = JSON.parse(readFileSync(file, 'utf8')) as { files: Record<string, string> }
       expect(Object.keys(sent.files)).toEqual(['index.html'])
-      expect(Buffer.from(sent.files['index.html'], 'base64').toString()).not.toContain('Peas')
+      expect(Buffer.from(sent.files['index.html'], 'base64').toString()).not.toContain('Studio Kern')
 
       // One with a private line written into the page is held back, and says what.
-      const own = join(r.data, 'apps', ids.freezer, 'files', 'index.html')
+      const own = join(r.data, 'apps', ids.bills, 'files', 'index.html')
       writeFileSync(
         own,
         readFileSync(own, 'utf8') +

@@ -13,6 +13,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { FROM_AGENT } from '../shared/app-catalog'
 import {
   APP_FILE_EXT,
   APP_FILE_MAX,
@@ -52,6 +53,8 @@ function sources(
   // Counted by what was read, not by what the list said a moment ago.
   let left: number = APP_LIMITS.sourceBytes
   for (const f of list.files) {
+    // What an agent handed in is the person's material, not the app.
+    if (f === FROM_AGENT) continue
     if (!goodAppPath(f)) {
       skipped.push(f)
       continue

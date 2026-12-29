@@ -1,6 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
-import { CATALOG } from '../shared/app-catalog'
+import { OFFERED } from '../shared/app-catalog'
 import { addCatalogApp } from './user-app-catalog'
 import { APP_COLORS, APP_ICONS, type UserApp } from '../shared/user-apps'
 import { askedForApp } from '../shared/user-apps-ask'
@@ -144,11 +144,11 @@ export function registerUserAppTools(
   server.registerTool(
     'apps_get',
     {
-      description: `Add one of Superagent's ready-made apps to the person's Apps: no agent, ready at once. Offer it before making an app that does the same. ${CATALOG.map((c) => `${c.id} (${c.line})`).join('; ')}.`,
-      inputSchema: { app: z.enum(CATALOG.map((c) => c.id) as [string, ...string[]]) }
+      description: `Add one of Superagent's ready-made apps to the person's Apps: no agent, ready at once. Offer it before making an app that does the same. ${OFFERED.map((c) => `${c.id} (${c.line})`).join('; ')}.`,
+      inputSchema: { app: z.enum(OFFERED.map((c) => c.id) as [string, ...string[]]) }
     },
     async (a) => {
-      const c = CATALOG.find((x) => x.id === a.app)!
+      const c = OFFERED.find((x) => x.id === a.app)!
       if ((await ask('apps_get', `Add the ready-made app “${c.name}” to your Apps`)) !== 'yes')
         return said('The person did not say yes, so nothing was added.', true)
       return addCatalogApp(c.id) ? said(`${c.name} is on the Apps page and open.`) : said('It could not be added.', true)

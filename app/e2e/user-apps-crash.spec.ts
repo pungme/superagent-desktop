@@ -70,7 +70,7 @@ test('suggestions in a page, a frame of it, or the unseen check do not end Super
 
     // 3. The unseen window an app's own agent looks through.
     const ours = await page.evaluate(async () => {
-      const a = await window.cove.userApps.addOurs('freezer')
+      const a = await window.cove.userApps.addOurs('bills')
       return (await window.cove.userApps.list()).find((x) => x.id === a?.id)!
     })
     writeFileSync(join(r.data, 'apps', ours.id, 'files', 'index.html'), doc(LIST))
@@ -124,7 +124,7 @@ test('a page still gets the file the person picks, and only then', async () => {
   const r = rig()
   const { app, page } = await r.launch()
   try {
-    const ours = await page.evaluate(() => window.cove.userApps.addOurs('freezer'))
+    const ours = await page.evaluate(() => window.cove.userApps.addOurs('bills'))
     const id = ours!.id
     writeFileSync(
       join(r.data, 'apps', id, 'files', 'index.html'),

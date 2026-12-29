@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Follow-ups</title>
+<!-- One letter at a time: who is next, what to write, and when to write again. The agent drafts, you send. -->
+<style>
+/* shared.css */
+:root { color-scheme: light dark; --bg: #d5e8d8; --ink: #0e2a1b; --dim: #456353; --card: #fffefa; --line: #0e2a1b26; --act: #0c6b3f; --on: #fff; --bad: #c4381c; --stamp: #0c6b3f; --stampink: #fff; --say: #ecf5ec }
+@media (prefers-color-scheme: dark) { :root { --bg: #0b1a12; --ink: #e9f5ec; --dim: #93b19f; --card: #16291e; --line: #e9f5ec26; --act: #6fdc9f; --on: #08160e; --bad: #ff9378; --stamp: #6fdc9f; --stampink: #08160e; --say: #0f2017 } }
+body { background: var(--bg); font: 500 15px/1.5 -apple-system, "Segoe UI", system-ui, sans-serif; --serif: "Iowan Old Style", ui-serif, "Palatino Linotype", Georgia, serif }
+main { max-width: 1200px; margin: 0 auto; padding: 24px 16px 90px }
+h1 { margin: 0; font-size: clamp(36px, 10vw, 58px); line-height: 1; font-weight: 800; letter-spacing: -.035em; text-wrap: balance }
+.sum { margin: 7px 0 18px; color: var(--dim); font-size: 16px }
+.cols { display: grid; gap: 24px; grid-template-columns: minmax(0, 1fr) }
+@media (min-width: 740px) { main { padding: 34px 28px 60px } .cols { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 32px; align-items: start } }
+
+/* The letter. */
+.letter { position: relative; background: var(--card); border-radius: 6px; padding: 24px; box-shadow: 0 1px 2px #0e2a1b2b, 0 22px 40px -26px #0e2a1ba6 }
+.letter::before { content: ""; position: absolute; inset: 0 0 auto; height: 7px; border-radius: 6px 6px 0 0; background: repeating-linear-gradient(115deg, var(--act) 0 16px, #0000 16px 26px, var(--bad) 26px 42px, #0000 42px 52px); opacity: .85 }
+.head { display: flex; gap: 14px; align-items: flex-start; margin-top: 4px } .head > div { flex: 1; min-width: 0 }
+.letter h2 { margin: 0; font-size: 27px; line-height: 1.1; font-weight: 780; letter-spacing: -.02em } .head p { margin: 3px 0 0; color: var(--dim) }
+.about { margin: 12px 0 0; font-size: 16px } .last { margin: 3px 0 0; color: var(--dim); font-size: 14px }
+/* A stamp says when. */
+.head .stamp, .stamp { flex: none; width: 74px; height: 83.25px; padding: 7px; background: var(--stamp); -webkit-mask: linear-gradient(#000 0 0) center/calc(100% - 9.25px) calc(100% - 9.25px) no-repeat, radial-gradient(circle 3.7px, #000 92%, #0000) 0 0/9.25px 9.25px; mask: linear-gradient(#000 0 0) center/calc(100% - 9.25px) calc(100% - 9.25px) no-repeat, radial-gradient(circle 3.7px, #000 92%, #0000) 0 0/9.25px 9.25px; transform: rotate(2.5deg) }
+.stamp span { display: grid; align-content: center; gap: 3px; height: 100%; border: 1.5px solid color-mix(in srgb, var(--stampink), #0000 45%); text-align: center; color: var(--stampink); font-weight: 700; font-size: 11.5px; line-height: 1.2 } .stamp b { display: block; font: 700 27px/1 var(--serif) } .stamp.late { --stamp: var(--bad) }
+.draft { display: block; width: 100%; margin: 18px 0 0; min-height: 150px; padding: 14px 0 6px; border: 0; border-top: 1.5px solid var(--line); background: none; font: 500 17px/1.55 var(--serif); field-sizing: content } .draft:focus-visible { outline: 0; border-color: var(--ink) }
+.letter .ask { margin: 4px 0 16px }
+.when { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; border-top: 1.5px solid var(--line); padding-top: 16px } .when .pick { margin: 0 } .when > span { color: var(--dim); font-size: 14px; font-weight: 550 } .when .btn { height: 42px; padding: 0 22px }
+.pick button { height: 32px; padding: 0 11px; font-size: 13.5px }
+.ends { display: flex; gap: 16px; margin-top: 16px } .ends .link:last-child { margin-left: auto }
+
+.week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; margin-bottom: 14px }
+.week div { text-align: center; font-size: 12px; font-weight: 600; color: var(--dim); padding: 7px 0 8px; border-radius: 10px; background: color-mix(in srgb, var(--card), #0000 58%) } .week b { display: block; font-size: 18px; line-height: 1.25; color: var(--ink); font-weight: 750 } .week i { display: flex; justify-content: center; gap: 3px; height: 7px; margin-top: 2px } .week i::before { content: none } .week i s { width: 6px; height: 6px; border-radius: 50%; background: var(--act) } .week .now { background: var(--ink); color: color-mix(in srgb, var(--bg), #0000 25%) } .week .now b { color: var(--bg) } .week .now s { background: var(--bg) }
+.add { display: flex; gap: 6px; background: var(--card); border-radius: 13px; padding: 5px 5px 5px 14px; margin-bottom: 12px } .add input { flex: 1; min-width: 0; height: 40px; border: 0; background: none; font-size: 16px; font-weight: 550 } .add input:focus-visible { outline: 0 } .add:focus-within { box-shadow: 0 0 0 2px var(--ink) } .add .btn { height: 40px } .add input:placeholder-shown + .btn { display: none }
+.queue { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px }
+.queue button { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; padding: 11px 14px; border-radius: 12px; background: color-mix(in srgb, var(--card), #0000 45%) } .queue button:hover { background: var(--card) } .queue button[aria-pressed=true] { background: var(--card); box-shadow: inset 4px 0 0 var(--act) }
+.queue .n { flex: 1; min-width: 0 } .queue b { display: block; font-size: 15.5px; font-weight: 700; line-height: 1.3 } .queue .n span { display: block; color: var(--dim); font-size: 13.5px; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.queue .d { color: var(--dim); font-size: 13.5px; font-weight: 650; white-space: nowrap; text-align: right } .queue .late { color: var(--bad) } .queue .d small { display: block; color: var(--act); font-weight: 650; font-size: 12.5px }
+.done { margin-top: 16px }
+.blank { padding: 30px 24px 26px } .blank .top { display: flex; align-items: flex-start; gap: 16px } .blank .top p { flex: 1; margin: 0; font: 500 19px/1.5 var(--serif) } .blank .add { background: var(--say); margin: 20px 0 10px } .blank small { color: var(--dim); font-size: 14px }
+.log { margin: 14px 0 0; padding: 0; list-style: none; font-size: 14px; color: var(--dim) } .log li { padding: 8px 0; border-top: 1.5px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere } .log b { color: var(--ink) }
+</style>
+</head>
+<body>
+<main><div id="came"></div><h1 id="title"></h1><p class="sum" id="sum"></p><div class="cols"><section id="now"></section><section id="all"></section></div></main>
+<script>
+// people: { id, name, company, about, next, draft, log: [{ date, text }], state }
+const LISTS = { people: { agent: { name: 'line', company: 'line', about: 'line', next: 'day', draft: 'text' }, needs: ['name'], fresh: () => ({ next: today(), log: [], state: 'open' }) } }
+/* shared.js */
+let picked = null, after = superagent.data.get('after', '7'), past = false, ended = false
+const AFTER = { 3: '3 days', 7: '1 week', 14: '2 weeks', 30: '1 month' }
+const queue = () => DB.people.filter((p) => p.state === 'open').sort((a, b) => a.next.localeCompare(b.next) || a.name.localeCompare(b.name))
+const first = (p) => p.name.split(/\s+/)[0]
+
+function stamp(p) {
+  const n = until(p.next), d = dayOf(p.next), s = el('span', '', el('b', '', d.getDate()), d.toLocaleDateString(undefined, { month: 'short' }).replace('.', ''))
+  const e = el('div', 'stamp' + (n < 0 ? ' late' : ''), s); e.setAttribute('aria-hidden', 'true'); return e
+}
+const change = (p) => sheet('Edit ' + p.name, p, [['name', 'Name', 'line', true], ['company', 'Company', 'line'], ['about', 'Where it stands', 'text'], ['next', 'Write on', 'day', true]],
+  (v) => { Object.assign(p, v); save(); redraw() },
+  () => { const at = DB.people.indexOf(p); DB.people.splice(at, 1); save(); redraw(); toast(p.name + ' removed', () => { DB.people.splice(at, 0, p); save(); redraw() }) })
+
+function finish(p, state) {
+  const was = p.state; p.state = state; picked = null; save(); redraw()
+  toast(p.name + (state === 'won' ? ': won' : ': closed'), () => { p.state = was; picked = p.id; save(); redraw() })
+}
+function sent(p) {
+  const was = structuredClone(p)
+  p.log = [...(p.log || []), { date: today(), text: (p.draft || '').trim() }]; delete p.draft
+  p.next = shift(today(), +after); picked = null; save()
+  const go = () => { redraw(); toast(`Sent to ${first(p)}. Next: ${show(p.next)}`, () => { for (const k in p) delete p[k]; Object.assign(p, was); picked = p.id; save(); redraw() }) }
+  const e = document.querySelector('.letter')
+  if (calm.matches) return go()
+  e.animate([{ transform: 'none', opacity: 1 }, { transform: 'translateX(60%) rotate(5deg)', opacity: 0 }], { duration: 260, easing: 'ease-in', fill: 'forwards' }).onfinish = go
+}
+
+function letter(p) {
+  const n = until(p.next), last = p.log?.at(-1), box = el('article', 'letter')
+  const text = el('textarea', 'draft'); text.value = p.draft || ''; text.placeholder = `What do you want to say to ${first(p)}?`; text.setAttribute('aria-label', 'Message to ' + p.name); text.maxLength = 20000; text.dataset.key = 'draft'
+  text.oninput = () => { if (text.value.trim()) p.draft = text.value; else delete p.draft; save() }
+  const go = button('btn', 'Sent', 'Sent to ' + p.name, () => sent(p)), pick = el('div', 'pick'); pick.setAttribute('role', 'radiogroup'); pick.setAttribute('aria-label', 'Write again in')
+  for (const [k, w] of Object.entries(AFTER)) { const b = button('', w, '', () => { after = k; superagent.data.set('after', k); [...pick.children].forEach((x) => x.setAttribute('aria-checked', x === b)) }); b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', k === after); pick.append(b) }
+  box.append(el('div', 'head', el('div', '', fits(el('h2'), .7, p.name), p.company ? el('p', '', p.company) : ''), stamp(p)))
+  if (p.about) box.append(el('p', 'about', p.about))
+  box.append(el('p', 'last', (last ? 'Last wrote ' + show(last.date).replace(/^(Today|Yesterday)$/, (w) => w.toLowerCase()) : 'Never written to yet') + (n < 0 ? `. ${plural(-n, 'day')} late.` : n === 0 ? '. Due today.' : `. Next: ${show(p.next)}.`)))
+  box.append(text, p.draft ? ask(`Put the message to ${p.name} in my mail drafts`) : ask(`Draft the next message to ${p.name}`), el('div', 'when', go, el('span', '', 'then again in'), pick))
+  const ends = el('div', 'ends', button('link', 'Won', p.name + ': won', () => finish(p, 'won')), button('link', 'Close', 'Close ' + p.name, () => finish(p, 'closed')))
+  if (p.log?.length) ends.append(button('link', past ? 'Hide earlier' : `Earlier (${p.log.length})`, '', () => { past = !past; redraw() }))
+  ends.append(button('link', 'Edit', 'Edit ' + p.name, () => change(p))); box.append(ends)
+  if (past && p.log?.length) box.append(el('ul', 'log', ...[...p.log].reverse().map((l) => el('li', '', el('b', '', show(l.date)), '\n' + (l.text || 'Sent')))))
+  return box
+}
+
+const line = el('input'); line.maxLength = 300; line.setAttribute('aria-label', 'Name, company, where it stands, day')
+const adding = el('form', 'add', line, el('button', 'btn', 'Add'))
+adding.onsubmit = (e) => {
+  e.preventDefault()
+  const r = readDay(line.value), [name, company, ...rest] = r.text.split(/\s*,\s*/)
+  if (!name) return
+  const p = { id: uid(), name, company: rest.length ? company : '', about: rest.length ? rest.join(', ') : company || '', next: r.date || today(), log: [], state: 'open' }
+  DB.people.push(p); save(); line.value = ''; picked = p.id; redraw()
+  move(document.querySelector('.letter'), [{ transform: 'translateY(-18px)', opacity: 0 }, { transform: 'none', opacity: 1 }])
+}
+
+function draw() {
+  const q = queue(), due = q.filter((p) => until(p.next) <= 0), over = DB.people.filter((p) => p.state !== 'open')
+  $('came').replaceChildren(came(redraw))
+  $('title').textContent = !DB.people.length ? 'Nobody goes quiet on you' : due.length ? due.length + ' to write today' : 'Nobody to write today'
+  $('sum').textContent = !DB.people.length ? '' : due.length ? plural(due.filter((p) => p.draft).length, 'draft') + ' ready' : q[0] ? 'Next is ' + q[0].name + ', ' + show(q[0].next) : 'Everyone is won or closed'
+  line.placeholder = DB.people.length ? 'Name, company, where it stands, day' : 'Ana Ruiz, Kontor 9, offer sent, Friday'
+  if (!DB.people.length) {
+    const s = stamp({ next: today() })
+    $('now').replaceChildren(el('article', 'letter blank', el('div', 'top', el('p', '', 'Write down who you’re waiting for. On the day, they come to the top, and your agent has the next message ready to look over.'), s), adding, el('small', '', 'A name is enough. With commas, the rest finds its place.')))
+    $('all').replaceChildren(); return
+  }
+  const p = q.find((x) => x.id === picked) || q[0]
+  $('now').replaceChildren(...(p ? [letter(p)] : []))
+  const week = el('div', 'week'); week.setAttribute('aria-hidden', 'true')
+  for (let i = 0; i < 7; i++) { const day = shift(today(), i), n = q.filter((x) => (i ? x.next === day : x.next <= day)).length; week.append(el('div', i ? '' : 'now', dayOf(day).toLocaleDateString(undefined, { weekday: 'short' }).slice(0, 3), el('b', '', dayOf(day).getDate()), el('i', '', ...Array.from({ length: Math.min(n, 5) }, () => el('s'))))) }
+  const missing = due.filter((x) => !x.draft)
+  $('all').replaceChildren(week, adding, el('ul', 'queue', ...q.map((x) => {
+    const b = button('', '', '', () => { picked = x.id; past = false; redraw(); $('now').scrollIntoView({ block: 'nearest', behavior: calm.matches ? 'auto' : 'smooth' }) }), n = until(x.next)
+    b.append(el('span', 'n', fits(el('b'), .85, x.name), el('span', '', [x.company, x.about].filter(Boolean).join(', '))), el('span', 'd' + (n < 0 ? ' late' : ''), n < 0 ? plural(-n, 'day') + ' late' : show(x.next), x.draft ? el('small', '', 'Draft ready') : ''))
+    b.setAttribute('aria-pressed', x === p); b.dataset.key = 'q' + x.id; return el('li', '', b)
+  })))
+  if (missing.length > 1) { const a = ask('Draft a message to everyone who is due'); a.style.marginTop = '16px'; $('all').append(a) }
+  if (over.length) $('all').append(el('p', 'done', button('link', ended ? 'Hide won and closed' : `${over.filter((x) => x.state === 'won').length} won, ${over.filter((x) => x.state === 'closed').length} closed`, '', () => { ended = !ended; redraw() })), ended ? el('ul', 'queue', ...over.map((x) => { const b = button('', '', 'Open again: ' + x.name, () => { x.state = 'open'; picked = x.id; save(); redraw() }); b.append(el('span', 'n', el('b', '', x.name), el('span', '', x.company || '')), el('span', 'd', x.state === 'won' ? 'Won' : 'Closed')); return el('li', '', b) })) : '')
+}
+const redraw = again(draw)
+redraw(); eachDay(redraw); takeIn().then((yes) => yes && redraw())
+</script>
+</body>
+</html>

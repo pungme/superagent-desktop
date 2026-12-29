@@ -200,3 +200,18 @@ Checks: `shared/strip-apps.test.ts`, existing `lib/desk-tabs.test.ts`, typecheck
 checks fresh/upgrade/restart, Add/Remove, temporary Files/Browser/Terminal/Contacts, own app data across
 removal and restart, and 0/4/12 apps in light/dark at wide/narrow widths, plus actual scrolling with 20 apps. Screenshots include an own
 native app next to the real project chat. No live stores or real agent runs are used.
+
+## The ready-made apps are for work, and their agent fills them (2026-12-29)
+
+The person: "make it more like ai related app maybe and more work oriented". Offered now: Meetings,
+Follow-ups, Weekly report, Research, Bills (`shared/app-catalog.ts`, pages in `main/catalog/`).
+
+- An app page cannot ask the agent for anything and the agent cannot write the person's entries. So the
+  agent writes `from-agent.json` (`FROM_AGENT`) into the app's folder; the page takes each `id` in once,
+  keeps only the fields named in its `LISTS`, says what came (and how many entries it refused) and offers
+  Undo. No new power, no change to the lock. `fill` in the catalog is what the agent is told per app.
+- `shared.css` and `shared.js` are written into each page when it is added: one file, like any app.
+- `sourceHash` of ours covers index.html only, so agent work never counts as "the person changed the page".
+- The first five (Freezer, Reading list, Workout log, Birthdays, Habits) are `retired`: not offered,
+  never updated, never replaced. A redesign of them is in commit 0f0d8749, unused.
+- `e2e/catalog-apps.spec.ts` checks both; example entries for pictures are in `e2e/_catalog-data.cjs`.
