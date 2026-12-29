@@ -22,6 +22,9 @@ import type { PairPayload, ServerFrame } from '../src/shared/companion-protocol'
  * the copy's own paired phones and relay address must be deleted from it first.
  *
  *   COVE_PERF_DATA=<clone of a data_copy> SIZES_OUT=<file.json> npx playwright test e2e/phone-frame-sizes-real.spec.ts
+ *
+ * AGENTS_DUMP=<folder> keeps the Conductors' agents and their details as the phone got them, for the
+ * iOS app's stand-in Mac (CONDUCTOR_STATES, AGENT_DETAILS).
  */
 const DATA = process.env.COVE_PERF_DATA
 const OUT = process.env.SIZES_OUT
@@ -62,7 +65,13 @@ test('every answer to the phone fits, on real data', async () => {
   const entry = join(APP_OUT, 'main', 'quiet-launch.cjs')
   copyFileSync(join(__dirname, 'quiet-launch.cjs'), entry)
   const app = await electron.launch({
-    args: [entry, '--use-mock-keychain', '--password-store=basic'],
+    // SIZES_GUARDED=1: the whole run is inside a sandbox-exec profile already, and Chromium's own cannot nest in it.
+    args: [
+      entry,
+      '--use-mock-keychain',
+      '--password-store=basic',
+      ...(process.env.SIZES_GUARDED === '1' ? ['--no-sandbox'] : [])
+    ],
     env: {
       ...process.env,
       HOME: dir,
@@ -239,6 +248,46 @@ test('every answer to the phone fits, on real data', async () => {
         'builds.get'
       ])
         await ask(`${method} ${s.name}`, method, { workspaceId: s.id })
+    // Package A: what every agent did, the chats a Conductor could take over, and the Auto-allow rules.
+    // Nothing here changes a thing: this phone has no approval key, so turning a rule on is refused.
+    const states: Record<string, { sessions: { chatId: string; status: string }[] }> = {}
+    const details: Record<string, unknown> = {}
+    for (const s of w.tree.flatMap((g) => g.workspaces)) {
+      const chats = (await ask(`agents.chats ${s.name}`, 'agents.chats', {
+        workspaceId: s.id
+      })) as {
+        chats: unknown[]
+      } | null
+      if (chats) rows[rows.length - 1].answer = `${chats.chats.length} chats`
+      const st = (await ask(`agents: conductor.get ${s.name}`, 'conductor.get', {
+        workspaceId: s.id
+      })) as { sessions: { chatId: string; status: string }[] } | null
+      if (!st?.sessions.length) continue
+      states[s.name] = st
+      rows[rows.length - 1].answer = `${st.sessions.length} agents`
+      const open = st.sessions.filter((x) => x.status !== 'closed')
+      const closed = st.sessions.filter((x) => x.status === 'closed').slice(0, 20)
+      for (const x of [...open, ...closed])
+        details[x.chatId] = await ask(`agents.details ${s.name} ${x.chatId}`, 'agents.details', {
+          chatId: x.chatId
+        })
+    }
+    const rules = (await ask('agents.autoAllowRules', 'agents.autoAllowRules', {})) as {
+      rules: { workspaceId: string; on: boolean }[]
+    } | null
+    const off = rules?.rules.find((r) => !r.on)
+    if (off) {
+      const more = { workspaceId: off.workspaceId, on: true, keep: false }
+      expect(await ask('agents.autoAllowRule (no key)', 'agents.autoAllowRule', more)).toBeNull()
+      expect(rows[rows.length - 1].answer).toContain('cannot prove it is you')
+      const now = (await ask('agents.autoAllowRules', 'agents.autoAllowRules', {})) as typeof rules
+      expect(now?.rules.find((r) => r.workspaceId === off.workspaceId)?.on).toBe(false)
+    }
+    if (process.env.AGENTS_DUMP) {
+      mkdirSync(process.env.AGENTS_DUMP, { recursive: true })
+      for (const [name, v] of Object.entries({ states, details, rules }))
+        writeFileSync(join(process.env.AGENTS_DUMP, `${name}.json`), JSON.stringify(v))
+    }
     await ask('chat.search "the"', 'chat.search', { query: 'the' })
     // The latest chats, opened from the end as the app does.
     for (const c of [...w.chats].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 25)) {

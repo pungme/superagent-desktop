@@ -27,6 +27,7 @@ import { savePhoneDiagnostic } from './phone-diagnostics'
 import { connLog } from './conn-log'
 import { handleMacAskRpc, isMacAskMethod } from './mac-asks-live'
 import { handleSecureRpc, isSecureMethod } from './secure-approvals'
+import { forFullPhone } from './agents-rpc'
 import { handleRpc, listTree, listChats, listSplits } from './rpc'
 import { openPanes } from '../browser'
 import { openAgentPages, phonePage } from '../agent-page'
@@ -721,6 +722,16 @@ export class ClientConn {
               ? { t: 'res', id: frame.id, ok: true, result: r.result }
               : { t: 'res', id: frame.id, ok: false, error: r.error }
           )
+          return
+        }
+        // Running a Conductor, and Auto-allow above all, is for the app itself: never the share sheet's link.
+        if (forFullPhone(frame.method) && !(this.deviceId && this.helloDone && !this.sendOnly)) {
+          this.send({
+            t: 'res',
+            id: frame.id,
+            ok: false,
+            error: { code: 'unavailable', message: 'Open Superagent to do this.' }
+          })
           return
         }
         // Keys and logins: which phone answers is this connection's, never what the frame says. The
