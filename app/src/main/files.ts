@@ -12,6 +12,7 @@ import { execFile, execFileSync } from 'child_process'
 import { execGit } from './git-read'
 import {
   readdirSync,
+  realpathSync,
   lstatSync,
   readFileSync,
   writeFileSync,
@@ -41,6 +42,7 @@ import {
 } from './shown-images'
 import { pictureThumbnail, tinyThumbnail, type Thumbnail } from './thumbnail'
 import { coalesce } from './coalesce'
+import { noteMadeWith, noteRenamed } from './copy-branch'
 
 export const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.heic'])
 
@@ -620,6 +622,13 @@ export async function createWorktree(
     const gd = await run(['rev-parse', '--git-dir'], dir)
     if (gd.code === 0) {
       writeFileSync(join(gd.out.trim(), 'superagent-base'), base)
+      // Which branch is the copy's own, for the phone's Keep and Throw away (copy-branch.ts).
+      const start = await run(['rev-parse', 'HEAD'], dir)
+      if (start.code === 0)
+        noteMadeWith(gd.out.trim(), {
+          branch: opts?.branch ? null : branch,
+          start: start.out.trim()
+        })
       // "The app picked this name, so it may rename it when the chat gets a
       // title." A branch the USER named has no marker and is never touched.
       // This replaces the old superagent/ prefix as the way to tell them
@@ -1017,7 +1026,10 @@ export function renameWorktreeBranch(
       const tryRename = (candidate: string, n: number): void => {
         if (n > 9) return resolve({ ok: false, branch: current })
         execFile('git', ['branch', '-m', current, candidate], { cwd: wtPath }, (renameErr) => {
-          if (!renameErr) return resolve({ ok: true, branch: candidate })
+          if (!renameErr)
+            return void noteRenamed(wtPath, current, candidate).then(() =>
+              resolve({ ok: true, branch: candidate })
+            )
           tryRename(`${newBranch}-${n + 1}`, n + 1)
         })
       }
@@ -1025,6 +1037,9 @@ export function renameWorktreeBranch(
     })
   })
 }
+
+/** What is not committed, new files included even where the person's git hides them (status.showUntrackedFiles). */
+const STATUS = ['status', '--porcelain', '--untracked-files=all']
 
 /**
  * Whether a worktree chat has anything the user hasn't kept: uncommitted
@@ -1035,7 +1050,7 @@ export async function worktreeStatus(
   projectPath: string,
   wtPath: string
 ): Promise<{ dirty: boolean; ahead: number }> {
-  const st = await git(['status', '--porcelain'], wtPath)
+  const st = await git(STATUS, wtPath)
   const dirty = st.code === 0 && st.out.trim().length > 0
   const base = (await readWorktreeBase(wtPath)) ?? gitBranch(projectPath) ?? 'HEAD'
   const ahead = await git(['rev-list', '--count', `${base}..HEAD`], wtPath)
@@ -1043,6 +1058,120 @@ export async function worktreeStatus(
     dirty,
     ahead: ahead.code === 0 ? Number(ahead.out.trim()) || 0 : 0
   }
+}
+
+/**
+ * The same question asked where "I could not tell" must not read as "nothing there": worktreeStatus
+ * answers clean when git fails, and a folder that lost its .git answers for the project around it.
+ * A folder that is gone holds nothing (removing it leaves its branch alone).
+ */
+export async function worktreeUnkept(
+  projectPath: string,
+  wtPath: string
+): Promise<'none' | 'changes' | 'unknown' | { baseGone: string }> {
+  if (!existsSync(wtPath)) return 'none'
+  const top = await git(['rev-parse', '--show-toplevel'], wtPath)
+  try {
+    if (top.code !== 0 || realpathSync(top.out.trim()) !== realpathSync(wtPath)) {
+      // No worktree: only links to the project, or files nobody can judge.
+      const own = readdirSync(wtPath, { withFileTypes: true }).some(
+        (e) => !e.isSymbolicLink() && e.name !== '.DS_Store'
+      )
+      return own ? 'unknown' : 'none'
+    }
+  } catch {
+    return 'unknown'
+  }
+  const st = await git(STATUS, wtPath)
+  if (st.code !== 0) return 'unknown'
+  const base = (await readWorktreeBase(wtPath)) ?? gitBranch(projectPath)
+  // Gone is not unreadable: there is nothing to compare with, nor to keep onto, and that can be said.
+  if (base && (await git(['rev-parse', '--verify', '--quiet', `${base}^{commit}`], wtPath)).code !== 0)
+    return (await git(['rev-parse', '--verify', '--quiet', 'HEAD'], wtPath)).code === 0
+      ? { baseGone: base }
+      : 'unknown'
+  if (st.out.trim()) return 'changes'
+  if (!base) return 'unknown'
+  const inside = await strandedRepos(wtPath)
+  if (!inside) return 'unknown'
+  if (inside.length) return 'changes'
+  const ahead = await git(['rev-list', '--count', `${base}..HEAD`], wtPath)
+  if (ahead.code !== 0) return 'unknown'
+  return ahead.out.trim() === '0' ? 'none' : 'changes'
+}
+
+/** stdout alone, NUL-separated; null when git fails. Room for the index of a very large repo. */
+function gitList(args: string[], cwd: string): Promise<string[] | null> {
+  return new Promise((resolve) =>
+    execGit('git', args, { cwd, maxBuffer: 256 * 1024 * 1024 }, (err, stdout) =>
+      resolve(err ? null : String(stdout).split('\0').filter(Boolean))
+    )
+  )
+}
+
+/**
+ * Repositories inside this copy whose work would go with it. Git records a repo in a repo as a pointer to
+ * a commit, never its files, so a Keep "succeeded" and the removal of the copy then took the only place
+ * that had them (2026-12-26). A submodule the project knows is fine while all of it is on its remote; its
+ * own git folder belongs to this worktree and goes with it. Relative names; null: git could not say.
+ */
+export async function strandedRepos(wtPath: string): Promise<string[] | null> {
+  const [index, status] = await Promise.all([
+    gitList(['ls-files', '-s', '-z'], wtPath),
+    gitList([...STATUS, '-z', '--ignore-submodules=all'], wtPath)
+  ])
+  if (!index || !status) return null
+  const links = index
+    .filter((l) => l.startsWith('160000 '))
+    .map((l) => l.slice(l.indexOf('\t') + 1))
+    .filter((p) => existsSync(join(wtPath, p, '.git')))
+  // With every new file listed by name, a folder is only ever a repo of its own.
+  const out = status.filter((l) => /^\?\? .*\/$/.test(l)).map((l) => l.slice(3, -1))
+  if (!links.length) return out
+  const known = new Set(
+    (
+      (await gitList(['config', '-z', '-f', '.gitmodules', '--get-regexp', '\\.path$'], wtPath)) ?? []
+    ).map((l) => l.slice(l.indexOf('\n') + 1))
+  )
+  const base = await readWorktreeBase(wtPath)
+  for (const p of links) {
+    if (!known.has(p) || (await submoduleAtRisk(wtPath, p, base))) out.push(p)
+    else {
+      const deeper = await strandedRepos(join(wtPath, p))
+      if (!deeper) return null
+      out.push(...deeper.map((d) => `${p}/${d}`))
+    }
+  }
+  return out
+}
+
+/** Whether a submodule holds edits, commits or a stash that no remote of it has. */
+async function submoduleAtRisk(wtPath: string, path: string, base: string | null): Promise<boolean> {
+  const sub = join(wtPath, path)
+  const st = await git([...STATUS, '--ignore-submodules=all'], sub)
+  if (st.code !== 0 || st.out.trim()) return true
+  // The commit the project already points at came from somewhere, also in a shallow clone whose
+  // remote branches do not reach it.
+  const at = base ? await git(['rev-parse', '--verify', '--quiet', `${base}:${path}`], wtPath) : null
+  const had = at?.code === 0 ? at.out.trim() : ''
+  const not = had && (await git(['cat-file', '-e', `${had}^{commit}`], sub)).code === 0 ? [had] : []
+  const own = await git(
+    ['rev-list', '--count', 'HEAD', '--branches', '--glob=refs/stash', '--not', '--remotes', ...not],
+    sub
+  )
+  return own.code !== 0 || own.out.trim() !== '0'
+}
+
+/** Whether anything was written in a worktree since `tip` was merged from it. When in doubt, yes. */
+export async function changedSince(wtPath: string, tip: string): Promise<boolean> {
+  const [st, head, inside] = await Promise.all([
+    git(STATUS, wtPath),
+    git(['rev-parse', 'HEAD'], wtPath),
+    strandedRepos(wtPath)
+  ])
+  return (
+    st.code !== 0 || !!st.out.trim() || head.out.trim() !== tip || !inside || inside.length > 0
+  )
 }
 
 /** Where unsaved work set aside for a Keep is held until it is back in place. */
@@ -1063,11 +1192,14 @@ export function statusPaths(porcelain: string): Set<string> {
 }
 
 export type MergeResult =
-  | { ok: true; committed: boolean }
+  /** `tip`: the commit of the worktree that was merged; what is newer than it was not. */
+  | { ok: true; committed: boolean; tip?: string }
   | {
       ok: false
-      reason: 'not-worktree' | 'base-dirty' | 'nothing' | 'conflict' | 'error'
+      /** 'nested': a repo inside the copy (strandedRepos). 'late': it landed, and then more was written. */
+      reason: 'not-worktree' | 'base-dirty' | 'nothing' | 'conflict' | 'error' | 'nested' | 'late'
       detail?: string
+      tip?: string
     }
 
 /**
@@ -1093,10 +1225,13 @@ export async function mergeWorktree(
 ): Promise<MergeResult> {
   type R = MergeResult
   const cleanup = opts.cleanup ?? true
-  const tidy = async (branch: string): Promise<void> => {
-    if (!cleanup) return
+  // False: something was written in the worktree after it was merged. It stays, with its branch.
+  const tidy = async (branch: string, merged: string): Promise<boolean> => {
+    if (!cleanup) return true
+    if (await changedSince(wtPath, merged)) return false
     await git(['worktree', 'remove', '--force', wtPath], projectPath)
     await git(['branch', '-D', branch], projectPath)
+    return true
   }
 
   // The branch checked out IN the worktree is what we merge.
@@ -1106,14 +1241,24 @@ export async function mergeWorktree(
     return { ok: false, reason: 'not-worktree', detail: head.out.trim() } as R
   }
 
+  // Before anything is committed: a repo inside this one would be kept as a pointer and lost.
+  const inside = await strandedRepos(wtPath)
+  if (!inside) return { ok: false, reason: 'error', detail: 'git could not list its files.' } as R
+  if (inside.length) return { ok: false, reason: 'nested', detail: inside.join(', ') } as R
+
   // Commit anything the agent left uncommitted in the worktree, so the
   // squash actually captures it.
-  const wtStatus = await git(['status', '--porcelain'], wtPath)
+  const wtStatus = await git(STATUS, wtPath)
   if (wtStatus.out.trim()) {
     await git(['add', '-A'], wtPath)
     const c = await git(['commit', '-m', message || 'Worktree changes'], wtPath)
     if (c.code !== 0) return { ok: false, reason: 'error', detail: c.out.trim() } as R
   }
+
+  // From here on this commit is what is kept, not whatever the branch has moved on to.
+  const tipOf = await git(['rev-parse', 'HEAD'], wtPath)
+  if (tipOf.code !== 0) return { ok: false, reason: 'error', detail: tipOf.out.trim() } as R
+  const tip = tipOf.out.trim()
 
   // Land on the branch this chat WAS CUT FROM (recorded at creation), not
   // whatever the project folder happens to be on today — if the user has
@@ -1125,9 +1270,9 @@ export async function mergeWorktree(
 
   // Nothing to bring over (branch identical to base) → say so, don't make an
   // empty commit.
-  const ahead = await git(['rev-list', '--count', `${base}..${branch}`], projectPath)
+  const ahead = await git(['rev-list', '--count', `${base}..${tip}`], projectPath)
   if (ahead.code === 0 && ahead.out.trim() === '0') {
-    return { ok: false, reason: 'nothing' } as R
+    return { ok: false, reason: 'nothing', tip } as R
   }
 
   /**
@@ -1140,7 +1285,7 @@ export async function mergeWorktree(
   ): Promise<
     { tree: string } | { reason: 'conflict' | 'nothing' | 'unknown'; detail?: string }
   > => {
-    const mt = await git(['merge-tree', '--write-tree', onto, branch], projectPath)
+    const mt = await git(['merge-tree', '--write-tree', onto, tip], projectPath)
     if (mt.code === 1) return { reason: 'conflict', detail: mt.out.trim().slice(0, 300) }
     // A git too old for --write-tree, or anything else unexpected: no verdict.
     if (mt.code !== 0) return { reason: 'unknown', detail: mt.out.trim().slice(0, 300) }
@@ -1163,10 +1308,11 @@ export async function mergeWorktree(
       return {
         ok: false,
         reason: mt.reason === 'unknown' ? 'conflict' : mt.reason,
-        detail: mt.detail
+        detail: mt.detail,
+        tip
       } as R
     }
-    if (opts.dryRun) return { ok: true, committed: false } as R
+    if (opts.dryRun) return { ok: true, committed: false, tip } as R
     const commit = await git(
       ['commit-tree', mt.tree, '-p', baseSha.out.trim(), '-m', message || `Merge ${branch}`],
       projectPath
@@ -1179,8 +1325,8 @@ export async function mergeWorktree(
       projectPath
     )
     if (upd.code !== 0) return { ok: false, reason: 'error', detail: upd.out.trim() } as R
-    await tidy(branch)
-    return { ok: true, committed: true } as R
+    if (!(await tidy(branch, tip))) return { ok: false, reason: 'late', tip } as R
+    return { ok: true, committed: true, tip } as R
   }
 
   // Base IS the checked-out branch: merge into the working tree as before —
@@ -1207,7 +1353,7 @@ export async function mergeWorktree(
         .filter((l) => l.startsWith('??'))
         .join('\n')
     )
-    const changed = await git(['diff', '--name-only', `${base}...${branch}`], projectPath)
+    const changed = await git(['diff', '--name-only', `${base}...${tip}`], projectPath)
     overlap = changed.out
       .split('\n')
       .map((f) => f.trim())
@@ -1250,15 +1396,15 @@ export async function mergeWorktree(
     // git) passes: the squash itself still refuses cleanly.
     const mt = await mergedTree('HEAD')
     if (!('tree' in mt) && mt.reason !== 'unknown') {
-      return { ok: false, reason: mt.reason, detail: mt.detail } as R
+      return { ok: false, reason: mt.reason, detail: mt.detail, tip } as R
     }
-    return { ok: true, committed: false } as R
+    return { ok: true, committed: false, tip } as R
   }
 
   // The squash: stages the branch's net change onto the base without a merge
   // commit. On conflict, undo cleanly (base was verified clean above) and
   // leave everything — including the worktree — untouched to resolve by hand.
-  const sq = await git(['merge', '--squash', branch], projectPath)
+  const sq = await git(['merge', '--squash', tip], projectPath)
   if (sq.code !== 0) {
     await undo()
     return { ok: false, reason: 'conflict', detail: sq.out.trim().slice(0, 300) } as R
@@ -1273,7 +1419,7 @@ export async function mergeWorktree(
     await undo()
     return hadStaged
       ? ({ ok: false, reason: 'error', detail: commit.out.trim() } as R)
-      : ({ ok: false, reason: 'nothing', detail: commit.out.trim() } as R)
+      : ({ ok: false, reason: 'nothing', detail: commit.out.trim(), tip } as R)
   }
 
   // The unsaved work goes back on top of what was kept. If it does not fit
@@ -1290,8 +1436,8 @@ export async function mergeWorktree(
 
   // Merged — now tidy up. Best-effort: the merge already succeeded, so even
   // if cleanup hiccups the work is safe.
-  await tidy(branch)
-  return { ok: true, committed: true } as R
+  if (!(await tidy(branch, tip))) return { ok: false, reason: 'late', tip } as R
+  return { ok: true, committed: true, tip } as R
 }
 
 /**
@@ -1528,20 +1674,21 @@ export function registerFilesIpc(): void {
   // what is not a PDF or is absurdly large rather than handing it to the viewer.
   ipcMain.handle(
     'files:readPdf',
-    (
+    async (
       _e,
       given: string,
       base?: string
-    ):
+    ): Promise<
       | { ok: true; url: string; name: string }
-      | { ok: false; reason: 'missing' | 'invalid' | 'too-big' } => {
+      | { ok: false; reason: 'missing' | 'invalid' | 'too-big' }
+    > => {
       try {
         const abs = localImagePath(given, base)
         if (!abs) return { ok: false, reason: 'missing' }
         const st = statSync(abs)
         if (!st.isFile()) return { ok: false, reason: 'missing' }
         if (st.size > PDF_VIEW_MAX_BYTES) return { ok: false, reason: 'too-big' }
-        if (st.size === 0 || !looksLikePdf(abs)) return { ok: false, reason: 'invalid' }
+        if (st.size === 0 || !(await looksLikePdf(abs))) return { ok: false, reason: 'invalid' }
         return { ok: true, url: pdfViewUrl(abs), name: basename(abs) }
       } catch {
         return { ok: false, reason: 'missing' }

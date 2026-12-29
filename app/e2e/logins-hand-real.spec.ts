@@ -94,7 +94,7 @@ test("real data, Apple's real sign-in page: the key, then the accounts", async (
         [ws, chat] as const
       )
     await expect.poll(showChat, { timeout: 15_000 }).toBe(true)
-    await win.click('.workspace-toolbar:visible .toolbar-btn:has-text("Browser")')
+    await win.click('.toolbar-btn[data-tab="browser"]:visible')
     await expect(win.locator('.browser-address:visible')).toBeVisible({ timeout: 10_000 })
     await win.evaluate(([id, u]) => window.cove.browserNavigate(id, u), [`${ws}::${chat}`, APPLE])
     let page: Page | undefined

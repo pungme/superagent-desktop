@@ -193,18 +193,20 @@ export interface WaitFacts {
   agent: (ref: string) => 'working' | 'waiting' | 'done' | 'closed' | 'gone' | 'unknown'
   /** The project's desktop release tags ("v2.1.3-beta.90"); null when unknown. */
   desktopTags: string[] | null
-  /** The newest TestFlight build number published (from its repo's "build N for TestFlight"). */
+  /** The newest TestFlight build number published (a number its repo's titles name). */
   testflight: number | null
+  /** A newer build is out whose number is not known: a higher number may be out already. */
+  testflightUnnumbered?: boolean
   /** The desktop app the person runs now. */
   installed: string | null
   /** A CI run's state, when it can be asked. */
   ciRun?: (id: string) => 'running' | 'success' | 'failure' | null
   /**
-   * A build of a commit of main: `build` when a TestFlight build commit contains it, `newer` (the
+   * A build of a commit of main: `build` when a TestFlight build contains it, `newer` (the
    * tip's short id) when main moved on and the build now carries the newer commit (a build of
    * that exact commit may never exist: Xcode Cloud builds the tip), null while it is the tip.
    */
-  builtIn?: (sha: string) => { build: number } | { newer: string } | null
+  builtIn?: (sha: string) => { build: number | string } | { newer: string } | null
 }
 
 /**
@@ -257,7 +259,7 @@ export function checkWait(w: WaitSpec, f: WaitFacts): WaitCheck {
         if (!n || f.testflight == null) return { status: 'unknown' }
         return f.testflight >= n
           ? { status: 'met', what: `TestFlight build ${f.testflight} is out` }
-          : { status: 'open' }
+          : { status: f.testflightUnnumbered ? 'unknown' : 'open' }
       }
       const out = f.desktopTags ? desktopReleased(w.version, f.desktopTags) : null
       // The person already runs it (or newer): it is out, whatever the tags here say.

@@ -20,6 +20,19 @@ const REPLACED = /^replaced by a newer review(?: \(.+\))?$/i
 export const replacedWhy = (by: string): string => `replaced by a newer review (${by})`
 export const isReplaced = (why: string | undefined | null): boolean => REPLACED.test((why ?? '').trim())
 
+/** Its blockers and majors are gone, but minor points are still open: the card says how many, never "resolved". */
+export const minorOpenWhy = (n: number): string => `review has ${n} minor point${n === 1 ? '' : 's'} open`
+const MINOR_OPEN = /^review has (\d+ minor points? open)$/i
+export const isMinorOpen = (why: string | undefined | null): boolean => MINOR_OPEN.test((why ?? '').trim())
+
+/**
+ * A failed review whose findings somebody else checked one by one and found gone (shared/review-check.ts).
+ * The verdict itself stays "fail"; the card's line says what was found and where it was fixed.
+ */
+export const RESOLVED_WHY = 'review problems resolved'
+export const isResolved = (why: string | undefined | null): boolean =>
+  (why ?? '').trim().toLowerCase() === RESOLVED_WHY
+
 const WHY: Record<ReviewOutcome, string> = {
   pass: 'review passed',
   'pass-with-notes': 'review passed with notes',
@@ -51,6 +64,9 @@ export function reviewWhy(why: string): string {
 export function reviewedLabel(why: string | undefined | null): string | null {
   // Short enough for a pill; which review it was is on the card's line and in the tooltip.
   if (isReplaced(why)) return 'Replaced by a newer review'
+  if (isResolved(why)) return 'Reviewed · problems resolved'
+  const minor = MINOR_OPEN.exec((why ?? '').trim())
+  if (minor) return `Reviewed · ${minor[1].toLowerCase()}`
   const o = reviewOutcome(why)
   return o ? LABEL[o] : null
 }
@@ -93,4 +109,11 @@ export function briefRereviews(brief: string, failed: number, earlier: number[])
   if (!AGAIN.test(own)) return false
   if (earlier.some((e) => new RegExp(`#${e}\\b`).test(own))) return new RegExp(n).test(own)
   return failed === Math.max(...earlier)
+}
+
+/** What an earlier reviewer was asked, out of its own brief (conductor-review `reviewerBrief`); null when it is not one. */
+export function askInBrief(brief: string): { asked: string; criteria: string; ui: boolean } | null {
+  const asked = /^WHAT THE PERSON ASKED \(their words\):\n([\s\S]*?)\n\nWHAT THE AUTHOR CLAIMS/m.exec(brief)?.[1].trim()
+  const criteria = /^ACCEPTANCE CRITERIA:\n([\s\S]*?)\n\nHOW TO VERIFY/m.exec(brief)?.[1].trim()
+  return asked && criteria ? { asked, criteria, ui: /in BOTH light and dark mode/.test(brief) } : null
 }

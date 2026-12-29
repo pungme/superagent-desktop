@@ -11,6 +11,7 @@
   white-space: nowrap;
   color: var(--text-dim, #8a8a8f);
 }
+.rv-chip.checking,
 .rv-chip.reviewing {
   color: var(--accent, #7c6cf0);
   border-color: currentColor;
@@ -23,7 +24,29 @@
   color: #d1453b;
   border-color: currentColor;
 }
+/* Still open, with somebody at it: the warning colour, never a pass's green. */
+.rv-chip.fixing,
 .rv-chip.inconclusive {
   color: var(--warn, #c77a1a);
   border-color: currentColor;
+}
+/* Checked since: its blockers and majors are gone, minor points are open. Neither red nor a pass's green. */
+.rv-chip.minor-open {
+  color: var(--text-secondary, #6b6b70);
+  border-color: currentColor;
+}
+/* In a card's chip row it comes first and the row has its own gap: no indent of its own. */
+.cr-chips > .rv-chip {
+  margin-left: 0;
+}
+/* What a review left open, under a card's chips: two lines at most, the whole text is its tooltip. */
+.rv-note {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin-top: 6px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--text-secondary, #6b6b70);
 }

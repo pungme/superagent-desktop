@@ -4,10 +4,12 @@ import {
   gateDecision,
   markTainted,
   clearTurn,
+  promptSubmitted,
   trustTurn,
   isTainted,
   toolPreview
 } from './guardrail'
+import { continueMessage, mainContinueMessage } from '../shared/keep-until-done'
 
 const S = 'sess-1'
 
@@ -84,6 +86,25 @@ describe('toolPreview', () => {
   it('shows the shell command', () => {
     expect(toolPreview('Bash', { command: 'rm -rf /tmp/x' })).toBe('rm -rf /tmp/x')
   })
+  it('shows a Monitor command whole, and says so when anything is cut (re-review, 2026-12-27)', () => {
+    const cmd = 'tail -f log; ' + '#'.repeat(300) + '\nrm -rf build'
+    expect(toolPreview('Monitor', { command: cmd })).toBe(`Monitor: ${cmd}`)
+    expect(toolPreview('Monitor', { command: 'a'.repeat(20_000) + '; rm -rf x' })).toMatch(
+      /10 more characters are not shown here\.$/
+    )
+    const cutBits: [string, unknown][] = [
+      ['WebFetch', { url: 'https://example.com/' + 'a'.repeat(5000) }],
+      ['mcp__cove-browser__mail_draft', { to: ['a@example.com'], subject: 's'.repeat(5000) }],
+      [
+        'mcp__cove-browser__mail_draft_many',
+        { drafts: Array.from({ length: 200 }, (_, i) => ({ to: [`p${i}@example.com`], subject: 'Hello' })) }
+      ]
+    ]
+    for (const [tool, input] of cutBits)
+      expect(toolPreview(tool, input), tool).toMatch(/\d+ more characters are not shown here\.$/)
+    const nine = Array.from({ length: 9 }, (_, i) => ({ to: [`p${i}@example.com`], subject: 'Hi' }))
+    expect(toolPreview('mcp__cove-browser__mail_draft_many', { drafts: nine })).toContain('p8@example.com')
+  })
   it('names the file for writes/edits', () => {
     expect(toolPreview('Write', { file_path: '/a/b.ts' })).toBe('Write /a/b.ts')
     expect(toolPreview('Edit', { file_path: '/a/b.ts' })).toBe('Edit /a/b.ts')
@@ -99,4 +120,28 @@ it('treats mail metadata and bodies as untrusted and gates drafting after a read
     expect(classifyTool(`mcp__cove-browser__mail_${name}`)).toBe('taint')
   markTainted(S)
   expect(gateDecision(S, 'mcp__cove-browser__mail_draft')).toBe('ask')
+})
+
+describe('"Until done" sends the agent on after it read a page or a mail', () => {
+  it('a command still asks: only a prompt that is not its own message ends the taint', () => {
+    for (const text of [continueMessage('your last message says there is more to do'), mainContinueMessage('x', 2)]) {
+      promptSubmitted(S, 'look at that page')
+      markTainted(S)
+      promptSubmitted(S, text)
+      expect(gateDecision(S, 'Bash')).toBe('ask')
+      promptSubmitted(S, 'go ahead with it')
+      expect(gateDecision(S, 'Bash')).toBe('allow')
+    }
+  })
+  it('"allow the rest of this turn" does not reach into the turn the mode starts', () => {
+    markTainted(S)
+    trustTurn(S)
+    promptSubmitted(S, continueMessage('x'))
+    expect(gateDecision(S, 'Bash')).toBe('ask')
+  })
+  it('a prompt with no readable text is a new turn, as before', () => {
+    markTainted(S)
+    promptSubmitted(S, undefined)
+    expect(isTainted(S)).toBe(false)
+  })
 })

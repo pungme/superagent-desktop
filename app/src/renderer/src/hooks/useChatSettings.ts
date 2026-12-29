@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { BrowserChoice } from '../../../preload'
+import { UNTIL_DONE_OFF, type UntilDoneState } from '../../../shared/keep-until-done'
 import { useChatBrowser } from './useChatBrowser'
 
 /** The state behind the settings button under the message box (components/ChatSettings.tsx). */
@@ -49,6 +50,47 @@ export function useConductorSettings(
       void window.cove.conductorSelfAnswerSet(workspaceId, on)
     }
   }
+}
+
+/** The old switch ("Auto", then "Keep going") kept its opt-in in the window, per chat. */
+const OLD_KEY = 'cove.auto:'
+
+/**
+ * "Until done" of this chat. Main holds it (shared/keep-until-done.ts), so it works with the chat
+ * closed and after a restart. An opt-in of the old switch is carried over once, as on, starting with
+ * the person's next message.
+ */
+export function useUntilDone(chatId: string | undefined): [UntilDoneState, (on: boolean) => void] {
+  const [state, setState] = useState<{ chatId?: string; s: UntilDoneState }>({ s: UNTIL_DONE_OFF })
+  useEffect(() => {
+    if (!chatId) return
+    let alive = true
+    let pushed = false
+    const off = window.cove.onUntilDoneChanged?.((p) => {
+      if (p.chatId !== chatId) return
+      pushed = true
+      setState({ chatId, s: p.state })
+    })
+    const load = async (): Promise<void> => {
+      let s = await window.cove.untilDoneGet(chatId)
+      if (localStorage.getItem(OLD_KEY + chatId) === '1') {
+        if (!s.on) s = await window.cove.untilDoneSet(chatId, true, true)
+        if (s.on) localStorage.removeItem(OLD_KEY + chatId)
+      }
+      if (alive && !pushed) setState({ chatId, s })
+    }
+    void load().catch(() => undefined)
+    return () => {
+      alive = false
+      off?.()
+    }
+  }, [chatId])
+  return [
+    state.chatId === chatId ? state.s : UNTIL_DONE_OFF,
+    (on) => {
+      if (chatId) void window.cove.untilDoneSet(chatId, on).then((s) => setState({ chatId, s }))
+    }
+  ]
 }
 
 type BrowserOption = { id: BrowserChoice; name: string; icon?: string }

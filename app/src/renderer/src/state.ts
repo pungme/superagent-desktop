@@ -7,6 +7,7 @@ import {
   fits,
   newSplitId,
   parseSplits,
+  splitFrom,
   prunedSplits,
   tileIndex,
   withTile,
@@ -14,7 +15,8 @@ import {
 } from './lib/split'
 import { useEffect } from 'react'
 import { defaultChat } from './lib/default-chat'
-import type { TreeGroup, Routine, Chat, GuardrailAsk, Workspace } from '../../preload'
+import type { TreeGroup, Routine, Chat, GuardrailAsk, SpacesState, Workspace } from '../../preload'
+import { clashWords, keepErrorText } from '../../shared/keep-words'
 import { toProvider, type AgentProvider } from '../../shared/agent-provider'
 import { announceAnswered, onAnswered } from './lib/permission-answered'
 import { inWorktree, worktreeProject } from '../../shared/worktree-path'
@@ -272,33 +274,6 @@ export function normalizeCwd(p: string | null | undefined): string {
   return p.replace(/^\/private(?=\/(var|tmp|etc)\/)/, '').replace(/\/+$/, '')
 }
 
-export function keepErrorText(
-  reason: string,
-  detail?: string,
-  /** In a folder of repos: the one that refused, and any already kept. */
-  where: { repo?: string; kept?: string[] } = {}
-): string {
-  // "The project" is several repos there, and the answer is always in one of
-  // them — so name it, or the user is left to go and look in each.
-  const place = where.repo ?? 'the project'
-  const map: Record<string, string> = {
-    // Only when the unsaved work cannot be kept as well: the same lines
-    // changed both ways, or a new file of yours where the chat adds one.
-    // Nothing was changed; the file is named so there is somewhere to look.
-    'base-dirty': `Your unsaved edits to ${detail || 'a file'} in ${place} clash with what this chat changed there. Nothing was changed. Save or set aside those edits, or ask the agent in this chat to take them into account, then keep again.`,
-    conflict: `These changes clash with something already in ${place}. Ask the agent in this chat to resolve it, then keep again. Nothing was changed.`,
-    nothing: "Nothing to keep — this chat didn't change anything.",
-    'not-worktree': "This chat doesn't have its own copy of the project.",
-    error: where.repo ? `${where.repo}: ${detail || 'git failed.'}` : detail || 'git failed.'
-  }
-  const text = map[reason] ?? "Couldn't keep the changes."
-  // Every repo is checked before any is written to, so this is rare: a commit
-  // hook, or a repo changing in between. What landed stays landed.
-  return where.kept?.length
-    ? `${text}\n\nAlready kept: ${where.kept.join(', ')}. Keep again once this is sorted and the rest will follow.`
-    : text
-}
-
 /**
  * Only modes that need no prompt: Superagent drives `claude -p`, where there is
  * nowhere to answer a permission request, so an asking mode would silently deny
@@ -402,8 +377,8 @@ interface CoveState {
   /** Projects with the simulator pane open, so the sidebar can say so. */
   simOpen: Record<string, boolean>
   setSimOpen: (workspaceId: string, open: boolean) => void
-  overlay: 'today' | 'computer' | 'chats' | 'routines' | 'archived' | null
-  setOverlay: (o: 'today' | 'computer' | 'chats' | 'routines' | 'archived' | null) => void
+  overlay: 'today' | 'computer' | 'chats' | 'routines' | 'archived' | 'apps' | null
+  setOverlay: (o: 'today' | 'computer' | 'chats' | 'routines' | 'archived' | 'apps' | null) => void
   // Routines grouped by workspace id, shown nested under each project in the sidebar.
   routines: Record<string, Routine[]>
   refreshRoutines: () => Promise<void>
@@ -546,7 +521,15 @@ interface CoveState {
    * New conversation. On a git repo this ALSO creates a private worktree —
    * a chat is a checkout — falling back to a plain chat if git refuses.
    */
-  newChat: (workspaceId: string, opts?: { incognito?: boolean }) => Promise<void>
+  /** `space`: the workspace it was asked for in, when something was awaited since. Returns the chat's id. */
+  newChat: (
+    workspaceId: string,
+    opts?: { incognito?: boolean; space?: string | null }
+  ) => Promise<string>
+  /** Show another workspace (Space). */
+  switchSpace: (spaceId: string) => Promise<SpacesState>
+  /** Make a workspace (Space) and show it. */
+  createSpace: (name: string) => Promise<SpacesState>
   /**
    * Cut the branch a pending chat has been waiting for, named from its opening
    * message, and return the directory the agent must run in. null when there is
@@ -584,7 +567,14 @@ interface CoveState {
     | { ok: true; committed: boolean; repos?: string[] }
     | {
         ok: false
-        reason: 'not-worktree' | 'base-dirty' | 'nothing' | 'conflict' | 'error'
+        reason:
+          | 'not-worktree'
+          | 'base-dirty'
+          | 'nothing'
+          | 'conflict'
+          | 'error'
+          | 'nested'
+          | 'late'
         detail?: string
         repo?: string
         kept?: string[]
@@ -684,7 +674,7 @@ interface CoveState {
    * one, so it is dropped: the new agent cannot resume the other's thread, and
    * the recap hands it the conversation instead.
    */
-  setChatProvider: (workspaceId: string, chatId: string, p: AgentProvider) => Promise<void>
+  setChatProvider: (workspaceId: string, chatId: string, p: AgentProvider, rememberDefault?: boolean) => Promise<void>
 
   /** How much the agent may do without asking. Applies to newly started chats. */
   permissionMode: PermissionMode
@@ -848,12 +838,12 @@ export const SHOT_TTL_MS = 5 * 60_000
 const SHOTS_MAX = 6
 
 /** The full-window view open when the app last ran, if any. */
-function savedOverlay(): 'today' | 'computer' | 'chats' | 'routines' | null {
+function savedOverlay(): 'today' | 'computer' | 'chats' | 'routines' | 'apps' | null {
   try {
     const o = localStorage.getItem('cove.overlay')
     // Computer was the home screen until Today took its place.
     if (o === 'computer' || o === 'today') return 'today'
-    return o === 'chats' || o === 'routines' ? o : null
+    return o === 'chats' || o === 'routines' || o === 'apps' ? o : null
   } catch {
     return null
   }
@@ -878,6 +868,33 @@ const initialSplits = savedSplits()
 // tree: it must not count as "gone" when projects are pruned, and while the
 // Chats page is open it is the workspace on screen.
 let chatHomeId: string | null = null
+
+/**
+ * The workspace (Space) picked last, until the window has read something newer than the switch (main
+ * can switch too). `done`: main has switched to it.
+ */
+let chosenSpace: { id: string; done: boolean } | null = null
+/**
+ * The workspace a click belongs to: the one just picked, even while the window still draws the one
+ * before (its projects and chats take a moment), else the one drawn.
+ */
+export const spaceOnScreen = (): string | null => chosenSpace?.id ?? useStore.getState().space
+
+/** Every switch the window asks for goes through here, so `spaceOnScreen` knows it from the click on. */
+async function choose(id: string, go: () => Promise<SpacesState>): Promise<SpacesState> {
+  const mine = { id, done: false }
+  chosenSpace = mine
+  try {
+    const st = await go()
+    mine.done = true
+    if (chosenSpace === mine && st.active !== id) chosenSpace = null
+    return st
+  } catch (e) {
+    if (chosenSpace === mine) chosenSpace = null
+    throw e
+  }
+}
+
 if (typeof window !== 'undefined')
   void window.cove?.desktopChatHome?.().then((h) => {
     if (h) chatHomeId = h.workspaceId
@@ -1314,13 +1331,14 @@ export const useStore = create<CoveState>((set, get) => ({
     if (chat?.claudeSessionId) return 'claude'
     return get().provider
   },
-  setChatProvider: async (workspaceId, chatId, p) => {
+  setChatProvider: async (workspaceId, chatId, p, rememberDefault = true) => {
     const chat = (get().chats[workspaceId] ?? []).find((c) => c.id === chatId)
     if (get().chatProvider(workspaceId, chatId) === p && (!chat || chat.provider === p)) return
     // Both in one write: a session id kept without its backend is a Codex thread
     // that a later `claude --resume` looks for and never finds.
     await window.cove.chatUpdate(chatId, { provider: p, claudeSessionId: null })
     get().touchChat(workspaceId, chatId, { provider: p, claudeSessionId: null })
+    if (!rememberDefault) return
     // The default follows the last explicit choice, so the next new chat lands
     // where they just were rather than back on whatever they started with.
     localStorage.setItem('cove.provider', p)
@@ -1345,7 +1363,15 @@ export const useStore = create<CoveState>((set, get) => ({
     set({ model: m })
   },
 
+  switchSpace: (spaceId) => choose(spaceId, () => window.cove.spacesSwitch(spaceId)),
+  createSpace: (name) => {
+    // Its id is chosen here: a New chat pressed before main has answered already belongs to it.
+    const id = crypto.randomUUID()
+    return choose(id, () => window.cove.spacesCreate(name, true, id))
+  },
   refresh: async () => {
+    // A choice main already knows of: what this read answers is newer than it.
+    const known = chosenSpace?.done ? chosenSpace : null
     const [fresh, parkedNow] = await Promise.all([
       window.cove.storeTree(),
       window.cove.storeParked?.().catch(() => null) ?? Promise.resolve(null)
@@ -1361,6 +1387,7 @@ export const useStore = create<CoveState>((set, get) => ({
     const space = parkedNow?.space ?? null
     if (tree !== get().tree || parked !== get().parked || space !== get().space)
       set({ tree, parked, space })
+    if (known && chosenSpace === known) chosenSpace = null
     const active = get().activeWorkspaceId
     const allIds = tree.flatMap((g) => g.workspaces.map((w) => w.id))
     if (!active || !allIds.includes(active)) {
@@ -1776,6 +1803,7 @@ export const useStore = create<CoveState>((set, get) => ({
     }
   },
   newChat: async (workspaceId, opts) => {
+    const space = opts?.space !== undefined ? opts.space : spaceOnScreen()
     // A branch costs a directory, a git ref and a row in your sidebar, and until
     // you have said anything there is nothing to name it after. So a new chat is
     // only a conversation; the branch is cut on the first message, named from
@@ -1785,7 +1813,7 @@ export const useStore = create<CoveState>((set, get) => ({
       .tree.flatMap((g) => g.workspaces)
       .find((w) => w.id === workspaceId)
     const incognito = opts?.incognito === true
-    const id = await window.cove.chatCreate(workspaceId, undefined, incognito)
+    const id = await window.cove.chatCreate(workspaceId, undefined, incognito, space ?? undefined)
     // A repo, or a folder of them: either way there is something to cut a copy
     // of, and main decides which (chat-copy.ts). Not for an incognito chat: it
     // is meant to leave nothing behind, and a branch is something left behind.
@@ -1802,11 +1830,28 @@ export const useStore = create<CoveState>((set, get) => ({
       }
     }
     const list = await window.cove.chatList(workspaceId)
-    set((s) => ({
-      chats: { ...s.chats, [workspaceId]: list },
-      activeChatId: { ...s.activeChatId, [workspaceId]: id }
-    }))
+    if (spaceOnScreen() === space && list.some((c) => c.id === id)) {
+      set((s) => ({
+        chats: { ...s.chats, [workspaceId]: list },
+        activeChatId: { ...s.activeChatId, [workspaceId]: id }
+      }))
+    } else {
+      // Another workspace came on screen meanwhile: its list and its open chat stay as they are.
+      // This one is the chat to come back to where it was started.
+      try {
+        if (space) localStorage.setItem(`activeChat:${space}:${workspaceId}`, id)
+      } catch {
+        /* no storage: the newest chat opens there instead */
+      }
+      // Away and back again: the list read above may be the other workspace's.
+      if (spaceOnScreen() === space) {
+        await get().refreshChats()
+        if (get().space === space && get().chats[workspaceId]?.some((c) => c.id === id))
+          get().selectChat(workspaceId, id)
+      }
+    }
     window.dispatchEvent(new CustomEvent('cove:workspace-idle', { detail: { workspaceId } }))
+    return id
   },
   materializeBranch: async (workspaceId, chatId, hint) => {
     // Called once, immediately before the agent starts. Claim the flag FIRST:
@@ -2354,7 +2399,7 @@ export async function keepChatChanges(workspaceId: string, chatId: string): Prom
     return
   }
   const ask = window.confirm(
-    `These changes clash with something already in ${res.repo ?? 'the project'}.\n\n` +
+    `${clashWords(res.repo ?? 'the project')}\n\n` +
       'Nothing has been changed. Shall the agent in this chat sort it out for you?'
   )
   if (!ask) return
@@ -2410,6 +2455,22 @@ useStore.subscribe((st, prev) => {
     useStore.setState({ split: null })
   }
 })
+
+/**
+ * The iPad made, changed or took apart a split: the window takes the list over. The one on screen follows,
+ * and the chat you are in stays the one with the keys; taken apart, that chat stays open alone.
+ */
+export function adoptSplits(raw: string, starting = false): void {
+  const st = useStore.getState()
+  const splits = parseSplits(raw)
+  // Before the projects are read: the split you were in is put back later (splitRestored), by its id.
+  if (starting) return useStore.setState({ splits })
+  const { split, moved } = splitFrom(st.split, splits)
+  persistSplits(splits, split)
+  useStore.setState({ splits, split })
+  if (split && moved) st.focusTile(split.focus)
+}
+if (typeof window !== 'undefined') window.cove?.onSplitsChanged?.(adoptSplits)
 
 // Each workspace (Space) remembers the project and the chats it was on, however they changed: the
 // sidebar (setActive), a split's window, an agent focusing its project, a preview or file opening,

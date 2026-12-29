@@ -12,13 +12,14 @@ import {
   pauseLineOf,
   shouldAutoInterrupt,
   shouldMoveEarly,
-  stepRule
+  stepRule,
+  switchedLine
 } from './queued-interrupt'
 
 const base = { conductorMain: true, waitedMs: MAIN_AUTO_INTERRUPT_MS, waiting: 12, fired: false }
 describe('the line for a pause of ours', () => {
   it('is known as one, also in chats saved with the older words, and never says interrupted', () => {
-    for (const l of [MOVED_LINE, PAUSED_LINE, STOPPED_LINE]) expect(pauseLineOf(l)).toBe(l)
+    for (const l of [MOVED_LINE, PAUSED_LINE, STOPPED_LINE, switchedLine('Claude')]) expect(pauseLineOf(l)).toBe(l)
     expect(pauseLineOf('⏹ Interrupted — picking up your message.')).toBe(PAUSED_LINE)
     expect(pauseLineOf('⏹ Interrupted.')).toBe(STOPPED_LINE)
     expect(pauseLineOf('⚠ Claude hit an error partway')).toBeNull()

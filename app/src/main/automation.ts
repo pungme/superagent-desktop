@@ -1,6 +1,7 @@
 import { onPaneInput, playingInput, type InputKind } from './keyboard-owner'
 import { sealedPanes } from './sign-in-seal'
 import { basePaneOf, HELD_MESSAGE, holdHooks, isHeld } from './login-hold'
+import { agentActs, agentWorksOn } from './agent-page'
 import { detachPending, detachWhenCaptured, trackCapture } from './capture-guard'
 import {
   HANDS_OFF_MESSAGE,
@@ -252,7 +253,7 @@ export async function peek(
   return out
 }
 
-async function snap(
+export async function snap(
   page: { sendCommand<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T> },
   width: number
 ): Promise<Buffer | undefined> {
@@ -290,6 +291,8 @@ interface Quiet {
   quiet?: boolean
   /** Superagent's own sign-in (logins.ts): the one thing that may act on a sealed page. */
   internal?: boolean
+  /** It only waits for something: nothing it does can take the page elsewhere. */
+  looks?: boolean
 }
 
 function wc(paneId: string, opts: Quiet = {}): WebContents {
@@ -653,6 +656,7 @@ async function driverInner(paneId: string, opts: Quiet = {}): Promise<PageDriver
   }
   if (!opts.quiet) signalActivity(paneId)
   const page = await externalPage(paneId, external)
+  if (!opts.quiet && !opts.internal) agentWorksOn(paneId, page)
   if (!listening.has(page)) {
     listening.add(page)
     page.session.on((method, params) => {
@@ -667,7 +671,20 @@ async function driverInner(paneId: string, opts: Quiet = {}): Promise<PageDriver
         .catch(() => {})
     })
   }
-  return page
+  if (opts.quiet || opts.internal || opts.looks) return page
+  // Told which steps are the agent's, so a page the person opens in that tab is not taken for its own.
+  return {
+    loadURL: (url) => agentActs(page, true, () => page.loadURL(url)),
+    getURL: () => page.getURL(),
+    executeJavaScript: (expression) =>
+      agentActs(page, /^(history|location)\./.test(expression), () =>
+        page.executeJavaScript(expression)
+      ),
+    sendCommand: <T>(method: string, params?: Record<string, unknown>) =>
+      method.startsWith('Input.')
+        ? agentActs(page, false, () => page.sendCommand<T>(method, params))
+        : page.sendCommand<T>(method, params)
+  }
 }
 
 // Attaching the CDP debugger flips navigator.webdriver → true, which hostile
@@ -1474,10 +1491,15 @@ export async function uploadFiles(
   return withoutStealingFocus(async () => {
     uploading.add(paneId)
     try {
-      return await uploadInner(paneId, paths.map(realFile), {
-        ...pick,
-        frame: pick.frame?.toLowerCase()
-      }, approved)
+      return await uploadInner(
+        paneId,
+        paths.map(realFile),
+        {
+          ...pick,
+          frame: pick.frame?.toLowerCase()
+        },
+        approved
+      )
     } finally {
       uploading.delete(paneId)
     }
@@ -1487,7 +1509,8 @@ export async function uploadFiles(
 const pointsAt = (pick: UploadPick): boolean =>
   pick.index !== undefined || !!pick.text || pick.x !== undefined
 
-const ASK_AGAIN = 'Nothing was sent. Look at the page again, and if it is still right, call this again.'
+const ASK_AGAIN =
+  'Nothing was sent. Look at the page again, and if it is still right, call this again.'
 
 /** What a pick points at, as the person is told it. */
 async function aimOf(
@@ -1686,7 +1709,7 @@ async function uploadInner(
 
 /** File windows held for an upload's own press: waits out the person's last one. */
 async function holdForUpload(paneId: string, page: PageDriver): Promise<ChooserWatch> {
-  for (const until = Date.now() + 3 * PERSON_MS; ; ) {
+  for (const until = Date.now() + 3 * PERSON_MS; ;) {
     const watch = await holdFileWindows(paneId, page)
     if (watch) return watch
     if (!choosers.get(paneId)?.watch.personActing)
@@ -1786,7 +1809,8 @@ async function dropFiles(
     }
     await drag('drop')
     for (let i = 0; i < 10; i++) {
-      if (await root.exec(droppedJs)) return `at ${at.x},${at.y}${root.label ? ` in the ${root.label}` : ''}`
+      if (await root.exec(droppedJs))
+        return `at ${at.x},${at.y}${root.label ? ` in the ${root.label}` : ''}`
       await new Promise((r) => setTimeout(r, 50))
     }
     const now = await watch.siteAt(at.x, at.y).catch(() => 'unknown')
@@ -1959,7 +1983,8 @@ export function network(paneId: string): NetEntry[] {
 }
 
 export async function waitFor(paneId: string, text: string, timeoutMs: number): Promise<string> {
-  const page = await driver(paneId)
+  // It only waits: what the person clicks meanwhile is theirs.
+  const page = await driver(paneId, { looks: true })
   const deadline = Date.now() + Math.min(timeoutMs, 15000)
   const needle = JSON.stringify(text)
   while (Date.now() < deadline) {

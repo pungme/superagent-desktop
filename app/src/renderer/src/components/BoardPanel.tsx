@@ -5,6 +5,10 @@ import { useEscapeClose } from '../hooks/useEscapeClose'
 import { useStore } from '../state'
 import { Markdown } from './Markdown'
 import { ContactsPanel } from './ContactsPanel'
+import { useBuilds } from '../hooks/useBuilds'
+import { BuildsPanel } from './BuildsPanel'
+import { buildsShown } from '../../../shared/builds'
+import { useStripApps, setAppAdded } from '../lib/strip-apps'
 import { when } from '../lib/relative-time'
 
 type Status = BoardCard['status']
@@ -29,7 +33,8 @@ const STAGES: { key: Status; label: string }[] = [
  * four you have to compare. Same table the board_* tools write, redrawn on
  * board:changed, so a card the agent moves moves here while you watch.
  */
-type Tab = 'todo' | 'contacts'
+type Tab = 'todo' | 'contacts' | 'builds'
+const asTab = (t: string | null): Tab => (t === 'contacts' || t === 'builds' ? t : 'todo')
 
 export function BoardPanel({
   workspaceId,
@@ -39,19 +44,23 @@ export function BoardPanel({
   onClose: () => void
 }): React.JSX.Element {
   const tabKey = `deskTab:${workspaceId}`
-  const [tab, setTab] = useState<Tab>(() => {
-    // Anything else saved (the Agents tab this panel once had) falls back to Todo.
-    return localStorage.getItem(tabKey) === 'contacts' ? 'contacts' : 'todo'
-  })
+  // Anything else saved (the Agents tab this panel once had) falls back to Todo.
+  const [picked, setTab] = useState<Tab>(() => asTab(localStorage.getItem(tabKey)))
+  // Only a project that ships has Builds; when it no longer does, the panel is on Todo.
+  const builds = useBuilds(workspaceId)
+  const membership = useStripApps()
+  const ships = buildsShown(builds)
+  const tab = picked === 'builds' && !ships && builds !== undefined ? 'todo' : picked
   const pickTab = (t: Tab): void => {
     localStorage.setItem(tabKey, t)
     setTab(t)
+    window.dispatchEvent(new CustomEvent('cove:desk-tab', { detail: { workspaceId, tab: t } }))
   }
   // Asked for by name ("show me the contacts"): ChatDesk opens the panel and says which tab.
   useEffect(() => {
     const on = (e: Event): void => {
       const d = (e as CustomEvent<{ workspaceId: string; tab: Tab }>).detail
-      if (d?.workspaceId === workspaceId) setTab(d.tab === 'contacts' ? 'contacts' : 'todo')
+      if (d?.workspaceId === workspaceId) setTab(asTab(d.tab))
     }
     window.addEventListener('cove:desk-tab', on)
     return () => window.removeEventListener('cove:desk-tab', on)
@@ -155,7 +164,7 @@ export function BoardPanel({
 
   const head = (
     <div className="board-head">
-      {/* Two lists per project: the work, and the people it is reaching out to. */}
+      {/* Two lists per project: the work, and the people it is reaching out to. And what it ships. */}
       <div className="board-tabs" role="tablist">
         <button
           role="tab"
@@ -174,6 +183,17 @@ export function BoardPanel({
         >
           Contacts
         </button>
+        {((ships && membership.builtins.includes('builds')) || tab === 'builds') && (
+          <button
+            role="tab"
+            aria-selected={tab === 'builds'}
+            className={`board-tab ${tab === 'builds' ? 'on' : ''}`}
+            data-testid="tab-builds"
+            onClick={() => pickTab('builds')}
+          >
+            Builds
+          </button>
+        )}
       </div>
       {tab === 'todo' && (
         <span className="board-sub">
@@ -181,6 +201,14 @@ export function BoardPanel({
             ? 'Claude adds work here as it goes — or type your own'
             : `${done} of ${cards.length} done`}
         </span>
+      )}
+      {!membership.builtins.includes(tab === 'todo' ? 'board' : tab) && (
+        <button
+          className="toolbar-btn"
+          onClick={() => setAppAdded(tab === 'todo' ? 'board' : tab, true, true)}
+        >
+          Keep in the bar
+        </button>
       )}
       <div className="board-head-spacer" />
       <button className="board-close" onClick={onClose} title="Close">
@@ -193,6 +221,14 @@ export function BoardPanel({
       <div className="board-panel">
         {head}
         <ContactsPanel workspaceId={workspaceId} />
+      </div>
+    )
+
+  if (tab === 'builds')
+    return (
+      <div className="board-panel">
+        {head}
+        {ships && <BuildsPanel page={builds} />}
       </div>
     )
 

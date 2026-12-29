@@ -1,5 +1,6 @@
 import { noteEmailSent } from './contacts'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { attachmentMarks } from './asked-files'
 import { callMail, mailConnected, mailSchemas } from './mail'
 import { requestApproval } from './hooks'
 import { toolPreview } from './guardrail'
@@ -43,6 +44,8 @@ export function registerMailTools(server: McpServer, ctx?: MailContext): void {
           // A sent email cannot be taken back: the user sees exactly what is
           // going, to whom, and says yes, every time. No context, no send.
           if (op === 'send') {
+            // A yes is for the files as they were when it was asked: the agent works on meanwhile.
+            const files = attachmentMarks(input)
             const ok = ctx
               ? await requestApproval(
                   ctx.workspaceId,
@@ -59,6 +62,16 @@ export function registerMailTools(server: McpServer, ctx?: MailContext): void {
                   {
                     type: 'text' as const,
                     text: 'The user did not approve sending this email. Nothing was sent. Do not retry; ask what to change, or offer to save it as a draft.'
+                  }
+                ]
+              }
+            if (attachmentMarks(input) !== files)
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: 'text' as const,
+                    text: 'Not sent: an attached file changed while the question was open. Call again, so the user approves the file as it is now.'
                   }
                 ]
               }

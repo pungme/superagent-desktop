@@ -104,7 +104,7 @@ export async function removeProject(wsId: string, why: string): Promise<boolean>
   for (const c of listAllChats()) {
     if (c.workspaceId !== wsId) continue
     const s = findSessionByChat(c.id)
-    if (s) stopAgent(s.id, why)
+    if (s) stopAgent(s.id, why, { final: true })
   }
   const { destroyWorkspacePanes } = await import('./browser')
   destroyWorkspacePanes(wsId)

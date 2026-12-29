@@ -1,6 +1,7 @@
 import { timingSafeEqual } from 'crypto'
 import { connLog } from './conn-log'
-import { getDb } from '../store'
+import { getDb, kvDel } from '../store'
+import { boardCutsKey } from './board-cuts-key'
 import { protect, unprotect, machineId } from './identity'
 import { deriveKeys, hashToken, newSecret, DeviceKeys } from './crypto'
 import { derivePushKey } from './push-crypto'
@@ -53,7 +54,7 @@ export function addDevice(
        VALUES (?, ?, ?, ?, ?, ?, 'production', ?, NULL)
        ON CONFLICT(id) DO UPDATE SET name = excluded.name, model = excluded.model,
          secret = excluded.secret, tokenHash = excluded.tokenHash, pushToken = excluded.pushToken,
-         nextSecret = NULL, rotatedAt = NULL, lastSeenAt = NULL, createdAt = excluded.createdAt`
+         nextSecret = NULL, rotatedAt = NULL, approvalKey = NULL, lastSeenAt = NULL, createdAt = excluded.createdAt`
     )
     .run(d.id, d.name, d.model, protect(secret), hashToken(token), d.pushToken ?? null, Date.now())
   keyCache.delete(d.id)
@@ -89,6 +90,7 @@ export function commitRekey(id: string, now = Date.now()): void {
 
 export function removeDevice(id: string): void {
   getDb().prepare('DELETE FROM devices WHERE id = ?').run(id)
+  kvDel(boardCutsKey(id))
   keyCache.delete(id)
   pushKeyCache.delete(id)
   nextKeyCache.delete(id)
@@ -204,6 +206,34 @@ export function devicePushKey(id: string): Buffer | null {
   const k = derivePushKey(unprotect(row.secret), machineId())
   pushKeyCache.set(id, k)
   return k
+}
+
+/**
+ * The key a phone signs its answers with (secure-answer.ts). Sealed together with the phone's id, so
+ * a row written into cove.db by anything but this app opens to nothing. The first one after pairing
+ * is kept; another one needs the phone paired again.
+ */
+export function enrollApprovalKey(id: string, key: string): 'new' | 'same' | 'refused' {
+  const row = getDb().prepare('SELECT approvalKey FROM devices WHERE id = ?').get(id) as
+    { approvalKey: Buffer | null } | undefined
+  if (!row) return 'refused'
+  if (row.approvalKey) return approvalKeyOf(id) === key ? 'same' : 'refused'
+  getDb()
+    .prepare('UPDATE devices SET approvalKey = ? WHERE id = ? AND approvalKey IS NULL')
+    .run(protect(Buffer.from(`approval|${id}|${key}`, 'utf8')), id)
+  return 'new'
+}
+
+export function approvalKeyOf(id: string): string | null {
+  const row = getDb().prepare('SELECT approvalKey FROM devices WHERE id = ?').get(id) as
+    { approvalKey: Buffer | null } | undefined
+  if (!row?.approvalKey) return null
+  try {
+    const [tag, of, key] = unprotect(row.approvalKey).toString('utf8').split('|')
+    return tag === 'approval' && of === id && key ? key : null
+  } catch {
+    return null
+  }
 }
 
 /** Compared in constant time: how long a wrong token takes says nothing about how close it was. */

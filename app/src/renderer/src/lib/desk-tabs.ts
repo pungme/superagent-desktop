@@ -44,3 +44,32 @@ export function settleTabs(
   const keep = fresh.length === 1 ? fresh[0] : frontTab(open)!
   return { keep, close: othersOpen(keep, open) }
 }
+
+/** Width of the tabs' strip down the left edge, border included (`.desk-tabs` in main.css). */
+export const TAB_STRIP_W = 46
+
+/**
+ * The chat's share is of the row as it would be without the strip, so the strip's width comes out
+ * of the pane and the chat stays as wide as it was. `strip` is 0 where there is none.
+ */
+export function chatBasis(share: number, strip: number): string {
+  return strip ? `calc(${share * 100}% + ${share * strip}px)` : `${share * 100}%`
+}
+
+/** What `chatBasis` leaves the pane. */
+export function paneBasis(share: number, strip: number): string {
+  return strip ? `calc(${(1 - share) * 100}% - ${share * strip}px)` : `${(1 - share) * 100}%`
+}
+
+/** The bar between the pane and the chat (`.split-divider` in main.css). */
+export const DIVIDER_W = 6
+
+/** What a row `row` px wide has for the pane, the Conductor's chat and its agents column. */
+export function columnsRoom(row: number, tree: number, strip: number): number {
+  return row - tree - strip - DIVIDER_W
+}
+
+/** The share that makes the chat `chat` px wide in a row `row` px wide (the strip not counted in it). */
+export function shareAt(chat: number, row: number, strip: number): number {
+  return chat / (row + strip)
+}

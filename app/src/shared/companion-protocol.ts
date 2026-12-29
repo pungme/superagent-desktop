@@ -10,6 +10,11 @@
  * payloads), so this module must stay free of Electron and Node imports.
  */
 
+import type { WireMacAsk } from './mac-asks'
+import type { BulkSettled } from './conductor-bulk-delete'
+import type { TriageItem } from './conductor-triage'
+import type { Contact, FieldDef } from './contacts'
+
 export const PROTOCOL_VERSION = 1
 
 // --- Events: the per-chat, append-only, sequence-numbered log ---------------
@@ -122,7 +127,11 @@ export type WireEventData =
       commands?: string[]
       models?: { id: string; label: string; hint: string; older?: true }[]
     }
-  | { kind: 'notice'; text: string }
+  /**
+   * `ask`: the notice is about a question a phone can answer (use of a key, a saved login), with all
+   * of its card. A phone from before draws `text`, which says to answer on the Mac.
+   */
+  | { kind: 'notice'; text: string; ask?: SecureAsk }
   /**
    * A file the agent handed to the user: a generated PDF, an export, a report.
    * Recorded when it opens one, so the conversation keeps it rather than the
@@ -160,7 +169,30 @@ export type WireEventData =
       id: string
       outcome: 'approved' | 'denied' | 'expired'
       by: 'desktop' | 'ios'
+      /** Nobody answered, and `approval.again` {id} can put it up once more. */
+      again?: boolean
     }
+
+/**
+ * A question only a verified answer may settle (main/secure-answer.ts). Never a key's value or a
+ * password: names, and the exact command. The phone digests what it shows and signs that, so every
+ * field here is in the digest: adding one means a new version of it on both sides.
+ */
+export interface SecureAsk {
+  /** This one request; never used again, not after a restart either. */
+  id: string
+  what: 'key' | 'login'
+  title: string
+  /** The whole command and how the key gets to it, or the sign-in with its page. Never cut. */
+  command: string
+  note: string
+  /** What the agent says it is for ('' when it said nothing): its claim, drawn as a quote. */
+  says: string
+  agent: string
+  project: string
+  chat: string
+  expiresAt: number
+}
 
 /** A persisted, replayable entry. `seq` is per chat and strictly increasing. */
 export interface WireEvent {
@@ -219,7 +251,10 @@ export interface WireSpace {
    * What it wears in the switcher: the project picture most of its projects share, else letters.
    * Neutral (Default) carries its letters too, unique among the workspaces; absent from older Macs.
    */
-  icon: { kind: 'neutral'; text?: string } | { kind: 'letters'; text: string; color: string } | { kind: 'image'; dataUri: string }
+  icon:
+    | { kind: 'neutral'; text?: string }
+    | { kind: 'letters'; text: string; color: string }
+    | { kind: 'image'; dataUri: string }
 }
 
 /** `fs.dirs`: one folder on the Mac, for picking a project. */
@@ -372,6 +407,16 @@ export interface WireBattery {
   pluggedIn: boolean
 }
 
+export interface WirePackages {
+  agents?: number
+  history?: number
+  lists?: number
+  panels?: number
+  macSettings?: number
+  /** The Builds page (`builds.*`). */
+  builds?: number
+}
+
 export interface WireMachine {
   name: string
   appVersion: string
@@ -391,6 +436,18 @@ export interface WireMachine {
    * `prompts.examples`. A phone with the hello cap 'prompts' hears `{t:'prompts', rev}` on a change.
    */
   promptLibrary?: number
+  /**
+   * What this Mac answers of each phone work package (main/companion/<name>-rpc.ts), each with a
+   * level of its own. A package at 0, or a Mac from before, is absent: the phone shows nothing of it.
+   */
+  packages?: WirePackages
+  /**
+   * 1 = a phone can answer keys and logins (main/companion/secure-approvals.ts):
+   * `approval.enroll` {key: P-256 public key, x9.63, base64} once per pairing;
+   * `approval.secure` {id, approve, digest, sig?} (sig: required for a yes);
+   * `approval.again` {id} puts a question nobody answered in time up once more.
+   */
+  approvals?: number
   /**
    * The Conductor methods this Mac answers: 1 = get/routing/enable/messages/send/session/memory/merge,
    * 2 = also `conductor.overview` and `conductor.image`, and `route` on a Conductor receipt's tool event,
@@ -453,9 +510,71 @@ export interface WireMachine {
    * 14 = `selfAnswer` in the Conductor's state and `conductor.selfAnswer {workspaceId, on?}` answering
    * `{on}`: the per-Conductor "Answers: Off / Obvious" (main/self-answer-setting.ts), read (no `on`) or set
    * from the phone's composer pill and Settings; a set tells every window (2026-12-21).
+   * 15 = the delete confirmation on the phone (2026-12-26, main/conductor-bulk-asks.ts): the
+   * `bulkDelete` frame (hello cap 'bulk-delete') and `conductor.bulkDelete` with one of
+   * {triage: requestId} | {answer: requestId, ids: [chatId] | null} | {undo: batchId}.
+   * 16 = `chat.delete {chatId, changes?: 'ask' | 'keep' | 'throw'}` answering ChatDeleteResult
+   * (2026-12-26, main/companion/chat-delete.ts): a chat with changes that were not kept is deleted
+   * only with 'keep' or 'throw'. Without `changes` (an older phone) it is refused in words. A Mac
+   * below 16 ignores `changes` and deletes: the phone must warn before it sends anything.
+   * 17 = the Mac's other questions on the phone (2026-12-27, main/companion/mac-asks.ts): the `macAsks`
+   * frame (hello cap 'mac-asks', all that are open), `macAsk.open {kind: 'close' | 'delete', workspaceId,
+   * chatId}` answering `{ask?, text?}` (neither: done), `macAsk.answer {id, button, ids?}` the same.
+   * `conductor.session` with 'close' stays as it was: an agent that holds work is refused.
    */
   conductor?: number
 }
+
+/** The "Delete 31 closed agents?" confirmation as the phone draws it (main/conductor-bulk-asks.ts). */
+export interface WireBulkAsk {
+  requestId: string
+  workspaceId: string
+  /** BulkFilter's kind: it words the title. */
+  filter: 'closed' | 'closed-before' | 'numbers' | 'chats'
+  /** The Conductor asked for it, not the person's own click. */
+  by?: 'agent'
+  items: {
+    chatId: string
+    ticket: number | null
+    title: string
+    closedAt: number | null
+    outcome: 'go' | 'tick' | 'refuse'
+    flag?: string
+  }[]
+  missing: number[]
+  projectEdits?: { count: number; files: string[]; beforeAgents: boolean }
+  /** Where the check stands: how far, or what it found for every `tick` agent. */
+  progress?: { done: number; total: number }
+  sorted?: TriageItem[]
+  failed?: boolean
+}
+
+/** A confirmed delete that can still be undone; `ms` from now. */
+export interface WireBulkUndo {
+  batchId: string
+  workspaceId: string
+  ids: string[]
+  ms: number
+  label?: string
+}
+
+export type WireBulkEvent =
+  /** Everything open now (after hello); replaces what the phone held. */
+  | { type: 'state'; asks: WireBulkAsk[]; undo: WireBulkUndo[] }
+  | { type: 'ask'; ask: WireBulkAsk }
+  | { type: 'progress'; requestId: string; done: number; total: number }
+  | { type: 'sorted'; requestId: string; items: TriageItem[]; failed?: boolean }
+  | BulkSettled
+  | { type: 'pending'; undo: WireBulkUndo }
+  | {
+      type: 'done'
+      batchId: string
+      workspaceId: string
+      undone: boolean
+      removed: number
+      kept: number
+      label?: string
+    }
 
 // --- Frames: what travels over the (encrypted) socket -----------------------
 
@@ -548,6 +667,10 @@ export type ServerFrame =
   | { t: 'prompts'; rev: string }
   /** Remote control: a piece of the Mac's screen, while a session is running. */
   | { t: 'screen'; frame: WireScreenFrame }
+  /** A delete of agents that waits for the person, for phones whose hello said 'bulk-delete'. */
+  | { t: 'bulkDelete'; event: WireBulkEvent }
+  /** The clean-up questions open on the Mac, all of them, for phones whose hello said 'mac-asks'. */
+  | { t: 'macAsks'; asks: WireMacAsk[] }
   | { t: 'res'; id: string; ok: true; result?: unknown }
   | { t: 'res'; id: string; ok: false; error: { code: RpcErrorCode; message: string } }
   | { t: 'pong' }
@@ -565,6 +688,8 @@ export interface WireBrowser {
   canGoBack: boolean
   canGoForward: boolean
   loading: boolean
+  /** The page is in the person's own browser app ("Brave"): to look at, not to use from the phone. */
+  app?: string
 }
 
 /** The iOS Simulator a conversation has open on the Mac, mirrored to the phone. */
@@ -616,7 +741,332 @@ export interface WireWorktree {
   chatTitle?: string
 }
 
+/** A. Agents: run a whole Conductor from the phone (rows 3, 4, 5, 11, 12, 17, 18). Answered by main/companion/agents-rpc.ts; a name not answered yet is refused as unknown. */
+export type AgentsMethod =
+  | 'agents.details'
+  | 'agents.moveAccount'
+  | 'agents.mainStatus'
+  | 'agents.pullMain'
+  | 'agents.autoAllowRules'
+  | 'agents.autoAllowRule'
+
+/** B. Chat: nothing in a chat needs the Mac (rows 2, 7, 10, 25). Answered by main/companion/history-rpc.ts; a name not answered yet is refused as unknown. */
+export type HistoryMethod =
+  'history.before' | 'history.untilDone' | 'history.pins' | 'history.pin' | 'history.editResend'
+
+/** `lists.archived`. */
+export interface WireArchive {
+  chats: { id: string; archivedAt: number }[]
+  /** `chats`: how many conversations are kept with it. */
+  projects: { id: string; archivedAt: number; chats: number }[]
+}
+
+/** `lists.changes`: a chat's own copy of the project against the project. */
+export interface WireChatChanges {
+  /** 'unknown': the Mac cannot tell; `why` says so in words. */
+  state: 'none' | 'changes' | 'unknown'
+  /** The branch it was cut from and is kept on. */
+  base: string | null
+  commits: number
+  /** The first of them; `total` counts all. A copy of several repos: `repo/path`. */
+  files: { path: string; how: 'added' | 'changed' | 'deleted' }[]
+  total: number
+  /** The changed repos, in a project that is a folder of them. */
+  repos?: string[]
+  /** What was looked at: `lists.throwChanges` takes away this and nothing newer. */
+  rev: string
+  /** Its agent is at work now: neither Keep nor Throw away until it is done. */
+  working?: boolean
+  why?: string
+}
+
+export interface WireKeepResult {
+  kept: boolean
+  /** There was nothing the project did not have. */
+  nothing?: boolean
+  repos?: string[]
+  /** It did not go through, in words; nothing was changed unless they say so. */
+  why?: string
+  /** The reason is a clash: the agent can be asked to sort it out. */
+  clash?: boolean
+  repo?: string
+}
+
+export interface WireThrowResult {
+  thrown: boolean
+  why?: string
+  /** Something was written since `rev`: look again. */
+  moved?: boolean
+}
+
+/** `lists.branchInfo`. */
+export interface WireBranchLoss {
+  branch: string
+  base: string | null
+  /** Commits that are in no other place the Mac compared it with (`base`), and their first lines. */
+  commits: number
+  subjects: string[]
+  /** Files in its folder that were never committed. */
+  unsaved: number
+  folder: string | null
+  rev: string
+  /** It cannot be deleted, in words. */
+  refused?: string
+  /** git did not answer, so the counts above are not to be shown; `refused` says why. */
+  unknown?: boolean
+  /** `lists.mergeBranch` works on it. */
+  canMerge?: boolean
+}
+
+/** C. Lists and branches: tidy projects and chats from the phone (rows 6, 9, 28 to 31). Answered by main/companion/lists-rpc.ts; a name not answered yet is refused as unknown. */
+export type ListsMethod =
+  /** When each archived chat and project was archived, newest first: `WireArchive`. The lists carry `archived`. */
+  | 'lists.archived'
+  /** `{workspaceId, archived}`. Refused in words while something in it runs. (Chats: `chat.archive`.) */
+  | 'lists.archiveProject'
+  /** `{chatId}` → `WireChatChanges`: what the chat's own copy holds that is not in the project. */
+  | 'lists.changes'
+  /** `{chatId}` → `WireKeepResult`. The chat stays, and goes on from the project as it is then. */
+  | 'lists.keepChanges'
+  /** `{chatId, rev}` → `WireThrowResult`. `rev` is the one the person was shown. The chat stays. */
+  | 'lists.throwChanges'
+  /** `{workspaceId, groupId, before}`: before that project, or last in the group for null. Answers nothing; the tree is pushed. */
+  | 'lists.moveProject'
+  /** `{groupId, before}`: before that group, or last for null. */
+  | 'lists.moveGroup'
+  /** `{[workspaceId]: {ahead, behind}}` for the projects with an upstream, as of the Mac's last fetch. */
+  | 'lists.aheadBehind'
+  /** `{chatId}`: empty the conversation; the chat stays. Its agent stops. */
+  | 'lists.clearChat'
+  /** `{workspaceId, branch}` → `WireBranchLoss`: what deleting it would lose. */
+  | 'lists.branchInfo'
+  /** `{workspaceId, branch, into?}` → `WireKeepResult`, refused when it would land on another branch than `into`: a branch with a folder and no chat, merged and removed. */
+  | 'lists.mergeBranch'
+  /** `{workspaceId, branch, rev}` → `WireThrowResult`, `rev` from `lists.branchInfo`. */
+  | 'lists.deleteBranch'
+  /** `{id?, chatIds, was?}` → `{id, chatIds}` | `{gone: true}`: a split's windows, new without an id. `was`: those the phone
+   *  knew of. What the Mac opened or closed since is kept, and `chatIds` in the answer is what the split holds now. */
+  | 'lists.saveSplit'
+  /** `{id, was?}`: the split is taken apart; its chats stay. Not when it has a window that is not in `was`. */
+  | 'lists.removeSplit'
+
+/** D. Project panels: files, board, contacts, browser and simulator (rows 14, 15, 16, 20, 24). Answered by main/companion/panels-rpc.ts; a name not answered yet is refused as unknown. */
+export type PanelsMethod =
+  /** `{workspaceId, path, chatId?}` → `WireEditableFile`: the whole file, and which version of it this is. */
+  | 'panels.fileOpen'
+  /** `{workspaceId, path, chatId?, rev, text}` → `WireFileSaved`. `rev` is the one that was opened. */
+  | 'panels.fileWrite'
+  /** `{workspaceId}` → `WireContacts`. */
+  | 'panels.contacts'
+  /** `{workspaceId, id?, set, was?, note?, key?}` → `WireContactSaved`: new without an id. The same
+   *  `key` again (its answer got lost) makes no second contact and no second note. */
+  | 'panels.contactSave'
+  /** `{id}`. */
+  | 'panels.contactRemove'
+  /** `{id}`: the card, with its pictures. */
+  | 'panels.cardRemove'
+  /** `{id, path}` → `{data}`: one of the card's pictures, as a JPEG in base64. */
+  | 'panels.cardImage'
+  /** `{id, name, data}` → the card. */
+  | 'panels.cardImageAdd'
+  /** `{id, path}` → the card. */
+  | 'panels.cardImageRemove'
+  /** `{chatId}` → `WireSimDevices`. */
+  | 'panels.simDevices'
+  /** `{chatId, udid}`: turned on in the background; the `simulator` frame says when it is there. */
+  | 'panels.simStart'
+
+export type WireEditableFile =
+  | { ok: true; text: string; rev: string }
+  /** It cannot be edited here, in words. */
+  | { ok: false; why: string }
+
+export type WireFileSaved =
+  | { saved: true; rev: string }
+  /** Nothing was written: the file is another than the one that was opened, or is gone. */
+  | { saved: false; reason: 'changed' | 'gone' }
+
+export interface WireContacts {
+  contacts: Contact[]
+  /** The project's own fields, in their order. */
+  fields: FieldDef[]
+}
+
+export type WireContactSaved =
+  | { saved: true; contact: Contact }
+  /** Changed on the Mac since the phone read it: nothing was written; this is how it is now. */
+  | { saved: false; contact: Contact }
+
+export interface WireSimDevices {
+  devices: {
+    udid: string
+    name: string
+    /** "iOS 27 0" */
+    runtime: string
+    on: boolean
+    /** This conversation has it. */
+    mine: boolean
+    /** Another conversation has it. */
+    busy: boolean
+  }[]
+  /** The one being turned on for this conversation. */
+  starting?: string
+  /** The last one could not be turned on, in words. */
+  failed?: string
+}
+
+/** `mac.notifications`: which agent events raise a banner on the Mac and a push on every phone. */
+export interface WireNotifications {
+  done: boolean
+  needsYou: boolean
+}
+
+/** `mac.calendar`: an event with the time of its last change, which a save sends back as `base`. */
+export interface WireEditableEvent extends WireCalendarEvent {
+  updatedAt: number
+}
+
+export interface WireRoutineRun {
+  id: string
+  startedAt: number
+  endedAt: number | null
+  status: 'ok' | 'error' | 'running' | 'skipped'
+  tokens: number
+  summary: string | null
+}
+
+/** `mac.accountsOrder`. */
+export interface WireAccountsOrder {
+  /** 'smart': most allowance first, the person's order breaks ties. 'manual': their order, top first. */
+  order: 'smart' | 'manual'
+  /** Every agent's accounts in the one order used when one runs out. */
+  line: { id: string; provider: 'claude' | 'codex' | 'antigravity'; name: string; needsAuth: boolean }[]
+  /** The person made that order; false: each agent's accounts in turn. */
+  custom: boolean
+  /** Each agent's accounts in its order. The first is the one its new chats start on. */
+  accounts: Record<'claude' | 'codex' | 'antigravity', string[]>
+}
+
+/** `mac.awake`. */
+export interface WireAwake {
+  /** A MacBook. False: there is no lid and nothing to show. */
+  hasLid: boolean
+  on: boolean
+  /** Off, and macOS would ask for a password at the Mac: it cannot be turned on from the phone. */
+  needsMac: boolean
+  /** Under this battery percentage a closed Mac sleeps; 0 = never. */
+  floor: number
+  floors: number[]
+}
+
+/** `mac.limits`. */
+export interface WireLimits {
+  holdBack: boolean
+  maxAgents: number | 'none'
+  slots: number | 'auto' | 'none'
+  maxAgentChoices: number[]
+  slotChoices: number[]
+  /** What 'auto' is on this Mac. */
+  autoSlots: number
+}
+
+/** `mac.update`. */
+export interface WireUpdate {
+  current: string
+  /** Downloaded, and installed by a restart. */
+  ready: string | null
+  /** Chats at work now: the restart stops them, and they carry on after it. */
+  working: number
+  /** Routines running now: the restart cuts the run off. */
+  routines?: number
+  /** Incognito chats, deleted when Superagent quits. A number only. */
+  incognito?: number
+}
+
+/** `mac.skillPrepare`: read and checked, nothing written yet. */
+export interface WireSkillPreview {
+  token: string
+  canProject: boolean
+  skills: {
+    name: string
+    description: string
+    hasScripts: boolean
+    extraFiles: number
+    exists: { global: boolean; project: boolean }
+  }[]
+}
+
+/** `mac.connections`. Status only: never a key, a token or an address. */
+export interface WireConnections {
+  items: {
+    id: string
+    group: 'mac' | 'cloud' | 'claude'
+    name: string
+    status: 'connected' | 'sign-in' | 'off' | 'missing' | 'problem'
+    /** Who it is signed in as, or which account it belongs to. */
+    detail?: string
+  }[]
+  /** Still being asked: ask again in a moment. */
+  checking: boolean
+}
+
+/** E. This Mac and your day: settings, statistics, calendar, routines (rows 8, 13, 19, 21, 22, 23, 26, 27). Answered by main/companion/mac-settings-rpc.ts; a name not answered yet is refused as unknown. */
+export type MacSettingsMethod =
+  /** `{done?, needsYou?}` → `WireNotifications`; nothing given: only read. */
+  | 'mac.notifications'
+  /** `{from, to}` (YYYY-MM-DD, `to` not included) → `WireEditableEvent[]`. */
+  | 'mac.calendar'
+  /** `{id, base, …event}` changes one, `{key, …event}` adds one (the same `key` twice adds it once) → `WireEditableEvent`. */
+  | 'mac.calendarSave'
+  /** `{id}` */
+  | 'mac.calendarRemove'
+  /** `{id, prompt?, intervalMinutes?}` changes one, `{key, workspaceId, prompt, intervalMinutes}` adds one. */
+  | 'mac.routineSave'
+  /** `{id}` */
+  | 'mac.routineRemove'
+  /** `{id}` → `WireRoutineRun[]`, newest first. */
+  | 'mac.routineRuns'
+  /** One of `{order}`, `{provider, ids}`, `{line: ids}` (empty: each agent in turn), or nothing → `WireAccountsOrder`. */
+  | 'mac.accountsOrder'
+  /** `{on?, floor?}` → `WireAwake`. */
+  | 'mac.awake'
+  /** `{holdBack?, maxAgents?, slots?}` → `WireLimits`. */
+  | 'mac.limits'
+  /** → `WireUpdate`. */
+  | 'mac.update'
+  /** `{version}`, the one the person was shown: quits and restarts Superagent on it. */
+  | 'mac.updateInstall'
+  /** `{days}` → what Settings → Statistics shows (main/store-reads.ts getDashboard). */
+  | 'mac.statistics'
+  /** `{url, provider, workspaceId?}` → `WireSkillPreview`. */
+  | 'mac.skillPrepare'
+  /** `{token, where, onConflict}` → `{installed: string[]}`. */
+  | 'mac.skillInstall'
+  /** `{name, scope, kind, provider, workspaceId?}`: to the Mac's Trash. */
+  | 'mac.skillRemove'
+  /** `{again?}` → `WireConnections`. */
+  | 'mac.connections'
+
+/** The Builds page, read-only. Answered by main/companion/builds-rpc.ts. */
+export type BuildsMethod =
+  /** → `WireBuildsProjects`: which projects have the page; the phone offers it for no other. */
+  | 'builds.projects'
+  /** `{workspaceId}` → `{page: BuildsPage | null}` (shared/builds.ts). */
+  | 'builds.get'
+
+export interface WireBuildsProjects {
+  ids: string[]
+  /** Some projects were never looked at and are now: ask again in a while. */
+  looking: boolean
+}
+
 export type RpcMethod =
+  | BuildsMethod
+  | AgentsMethod
+  | HistoryMethod
+  | ListsMethod
+  | PanelsMethod
+  | MacSettingsMethod
   | 'tree.list'
   | 'chat.list'
   | 'chat.send'
@@ -624,6 +1074,11 @@ export type RpcMethod =
   | 'chat.loop'
   | 'chat.queueSend'
   | 'chat.cancelQueuedSend'
+  /**
+   * `{workspaceId, root?, spaceId?}`: a new chat. `spaceId` is the workspace the phone shows, where a chat
+   * with no project goes (without it, or a deleted one: the Mac's own). Answers `{chatId, spaceId}`; a Mac
+   * from before answers no `spaceId`, and the phone then moves the chat (`chat.moveSpace`).
+   */
   | 'chat.create'
   | 'chat.setAgent'
   | 'chat.rename'
@@ -638,6 +1093,7 @@ export type RpcMethod =
   | 'conductor.agent'
   | 'conductor.enable'
   | 'conductor.removePreview'
+  | 'conductor.bulkDelete'
   | 'conductor.remove'
   | 'conductor.restore'
   | 'conductor.messages'
@@ -660,6 +1116,11 @@ export type RpcMethod =
   | 'chat.archive'
   | 'chat.delete'
   | 'approval.answer'
+  | 'approval.enroll'
+  | 'approval.secure'
+  | 'macAsk.open'
+  | 'macAsk.answer'
+  | 'approval.again'
   | 'routines.list'
   | 'routines.runNow'
   | 'board.list'
@@ -735,6 +1196,15 @@ export type RpcMethod =
 
 export type RpcErrorCode = 'bad-params' | 'not-found' | 'gone' | 'unavailable' | 'internal'
 
+export interface ChatDeleteResult {
+  deleted: boolean
+  /** Its copy holds work that was not kept; ask. `readable: false`: the Mac could not tell, or could
+   *  not keep it; `why` says so in words where there is more to say. */
+  unkept?: { readable: boolean; repos: string[]; why?: string }
+  /** Keep did not go through, in words. The chat and its copy are still there. */
+  notKept?: string
+}
+
 export interface ChatSendParams {
   chatId: string
   text: string
@@ -802,6 +1272,8 @@ export interface WireBrowserShot {
   digest?: string
   /** The frame the phone said it holds is this one, so it was not sent again. */
   unchanged?: boolean
+  /** As on WireBrowser. */
+  app?: string
 }
 
 /**

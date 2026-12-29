@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } fr
 import type { Readable, Writable } from 'stream'
 import { homedir, tmpdir } from 'os'
 import { join } from 'path'
-import { app, ipcMain, WebContents } from 'electron'
+import { app, dialog, ipcMain, WebContents } from 'electron'
 import { kvByPrefix, kvDel, kvGet, kvSet, DESKTOP_WORKSPACE_ID } from './store'
 import { broadcastToWindows, workspaceIdFromPane } from './util'
 import { AGENT_BROWSER_KEY, agentBrowserOf } from '../shared/link-open'
@@ -246,11 +246,11 @@ export function yourBrowser(): Exclude<BrowserId, 'builtin'> | null {
 export async function switchBrowser(
   scope: string,
   id: BrowserId,
-  opts: { open?: boolean } = {}
+  opts: { open?: boolean; userInitiated?: boolean } = {}
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!installedBrowsers().some((b) => b.id === id)) return { ok: false, error: 'Not installed' }
   setBrowserFor(scope, id)
-  allowBrowserReopen(id)
+  if (opts.userInitiated) allowBrowserReopen(id)
   forgetExternalPages(scope)
   broadcastToWindows('browsers:changed', { scope, id })
   if (id === 'builtin' || !opts.open) return { ok: true }
@@ -371,6 +371,7 @@ export class BrowserConnection {
     }
     incoming.on('close', end)
     proc.once('exit', end)
+    proc.once('error', end)
     ;(proc.stdio[3] as Writable).on('error', end)
   }
 
@@ -485,9 +486,13 @@ export async function signInYourself(
   const bin = executablePath(id)
   if (!bin) throw new Error(`${browserName(id)} isn't installed.`)
   if (signingIn.has(id)) return
+  const failure = startupFailures.get(id)
+  if (failure) throw failure
   // Claimed before the agent's copy is closed: an agent step landing in that
   // gap would otherwise start it again and take the profile back.
   signingIn.set(id, null)
+  const controlled = running.get(id)
+  if (controlled) signInHandovers.add(controlled)
   try {
     await stopBrowser(id)
   } catch (err) {
@@ -498,17 +503,23 @@ export async function signInYourself(
   mkdirSync(profile, { recursive: true })
   const cookies = join(profile, 'Default')
   const before = sessionCookieTime(cookies, opts.cookieHost, opts.cookieNames)
-  const proc = spawn(
-    bin,
-    [
-      ...(process.env.COVE_E2E_QUIET === '1' ? ['--headless=new'] : []),
-      `--user-data-dir=${profile}`,
-      '--no-first-run',
-      '--no-default-browser-check',
-      url
-    ],
-    { stdio: 'ignore', detached: true }
-  )
+  let proc: ChildProcess
+  try {
+    proc = spawn(
+      bin,
+      [
+        ...(process.env.COVE_E2E_QUIET === '1' ? ['--headless=new'] : []),
+        `--user-data-dir=${profile}`,
+        '--no-first-run',
+        '--no-default-browser-check',
+        url
+      ],
+      { stdio: 'ignore', detached: true }
+    )
+  } catch (err) {
+    signingIn.delete(id)
+    throw err
+  }
   signingIn.set(id, proc)
   const say = (state: 'signing-in' | 'signed-in' | 'off'): void =>
     broadcastToWindows('browsers:signing-in', {
@@ -564,8 +575,8 @@ export async function signInYourself(
     })
   }, SIGNED_IN_POLL_MS)
   const idle = setTimeout(finish, opts.idleMs ?? SIGN_IN_IDLE_MS)
-  await new Promise<void>((resolve) => {
-    proc.once('exit', () => {
+  await new Promise<void>((resolve, reject) => {
+    const cleanup = (): void => {
       clearInterval(poll)
       clearTimeout(idle)
       if (wait) clearInterval(wait)
@@ -573,7 +584,14 @@ export async function signInYourself(
       finishers.delete(id)
       signingIn.delete(id)
       say('off')
+    }
+    proc.once('exit', () => {
+      cleanup()
       resolve()
+    })
+    proc.once('error', (err) => {
+      cleanup()
+      reject(err)
     })
   })
 }
@@ -628,11 +646,20 @@ export async function stopBrowser(id: BrowserId): Promise<boolean> {
  * choosing the browser) — see allowBrowserReopen. In a test run it is ignored.
  */
 const closedByUser = new Map<BrowserId, number>()
+const starting = new Map<BrowserId, Promise<BrowserConnection>>()
+const startupFailures = new Map<BrowserId, Error>()
+const readyConnections = new WeakSet<BrowserConnection>()
+const watchedConnections = new WeakSet<BrowserConnection>()
+/** Connections intentionally stopped to give the profile to the person. */
+const signInHandovers = new WeakSet<BrowserConnection>()
 
 /** The user is back and asking: agents may open their browser again. */
 export function allowBrowserReopen(id?: BrowserId): void {
-  if (id) closedByUser.delete(id)
-  else closedByUser.clear()
+  if (id) {
+    closedByUser.delete(id)
+    // An explicit browser choice can retry; an unrelated user message cannot.
+    startupFailures.delete(id)
+  } else closedByUser.clear()
 }
 
 function userClosedError(id: BrowserId): Error {
@@ -644,6 +671,20 @@ function userClosedError(id: BrowserId): Error {
 
 /** Start the browser with its Superagent profile (or reuse it), and return its connection. */
 export async function ensureRunning(id: BrowserId): Promise<BrowserConnection> {
+  const pending = starting.get(id)
+  if (pending) return pending
+  const failure = startupFailures.get(id)
+  if (failure) throw failure
+  const attempt = startBrowser(id)
+  starting.set(id, attempt)
+  try {
+    return await attempt
+  } finally {
+    starting.delete(id)
+  }
+}
+
+async function startBrowser(id: BrowserId): Promise<BrowserConnection> {
   const existing = running.get(id)
   if (existing && !existing.closed) {
     // Alive, but every window of it was closed by hand: it is closed, not waiting for a new tab.
@@ -657,7 +698,7 @@ export async function ensureRunning(id: BrowserId): Promise<BrowserConnection> {
       void stopBrowser(id).catch(() => undefined)
       throw userClosedError(id)
     }
-    return existing
+    return readyConnections.has(existing) ? existing : waitForBrowser(id, existing)
   }
   if (closedByUser.has(id) && process.env.COVE_E2E_QUIET !== '1') throw userClosedError(id)
   // The user is signing in (signInYourself): wait for them rather than fail —
@@ -709,23 +750,51 @@ export async function ensureRunning(id: BrowserId): Promise<BrowserConnection> {
       if (conn.hadTabs && process.env.COVE_E2E_QUIET !== '1') closedByUser.set(id, Date.now())
     }
   })
-  // Ready when it answers. If this profile is already open in a copy of the
+  return waitForBrowser(id, conn)
+}
+
+async function waitForBrowser(id: BrowserId, conn: BrowserConnection): Promise<BrowserConnection> {
+  // Ready when it answers and has its first tab: it starts with no window, so a
+  // dialog can still hold it, or it can quit, between the two. If this profile is already open in a copy of the
   // browser started some other way, ours hands over to it and exits at once.
-  const ready = await Promise.race([
-    conn.send('Browser.getVersion').then(
-      () => true,
-      () => false
-    ),
-    new Promise<boolean>((r) => setTimeout(() => r(false), 15_000))
-  ])
-  if (!ready) {
-    proc.kill('SIGTERM')
-    throw new Error(
-      `${browserName(id)} didn't start with remote control. If it's already open with this profile, quit it and try again.`
-    )
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let gaveUp = false
+  const start = async (): Promise<boolean> => {
+    await conn.send('Browser.getVersion')
+    if (gaveUp) return false
+    if (!watchedConnections.has(conn)) {
+      watchedConnections.add(conn)
+      watchTabs(id, conn)
+    }
+    // A retry may find the tab an earlier attempt asked for.
+    if (!conn.tabs.size) await openBehind(conn)
+    return true
   }
-  watchTabs(id, conn)
-  await openBehind(conn)
+  const ready = await Promise.race([
+    start().catch(() => false),
+    new Promise<boolean>((r) => {
+      timer = setTimeout(() => {
+        gaveUp = true
+        r(false)
+      }, 15_000)
+    })
+  ]).finally(() => clearTimeout(timer))
+  if (!ready) {
+    if (signInHandovers.has(conn))
+      throw new Error(
+        `${browserName(id)} is being handed over for sign-in. Wait for sign-in to finish.`
+      )
+    // A native dialog may be holding startup. Leave the browser and its profile
+    // alone, and don't let tool retries launch it repeatedly if it exits.
+    const error = new Error(
+      `${browserName(id)} didn't answer during startup. Automatic retries are paused. ` +
+        'Ask the user to resolve any browser dialog, then explicitly choose this browser again. ' +
+        'Do not retry or switch browsers on their behalf without their go.'
+    )
+    startupFailures.set(id, error)
+    throw error
+  }
+  readyConnections.add(conn)
   return conn
 }
 
@@ -928,8 +997,9 @@ export function closeExternalBrowsers(): void {
  * everyday one rather than the agent's. `open -a` is only the last resort.
  */
 export async function showBrowserWindow(id: BrowserId, paneId?: string): Promise<void> {
-  // The user asked for the window: that is the "open it again" they were not given.
-  allowBrowserReopen(id)
+  // Showing a window never authorizes a retry by itself: the person's own actions
+  // (browsers:show, choosing the browser) call allowBrowserReopen before this.
+  if (startupFailures.has(id)) return
   const waiting = waitingForPerson.get(id)
   if (waiting) return waiting()
   try {
@@ -992,6 +1062,20 @@ export class CdpSession {
   on(listener: CdpEvent): () => void {
     return this.conn.on((method, params, sessionId) => {
       if (sessionId === this.sessionId) listener(method, params)
+    })
+  }
+
+  /** Told once when the tab is gone: closed, let go, or its browser quit. */
+  onClosed(fn: () => void): void {
+    if (this.closed) return fn()
+    const off = this.conn.on((method, params) => {
+      if (method !== 'Target.detachedFromTarget' || params.sessionId !== this.sessionId) return
+      off()
+      fn()
+    })
+    this.conn.proc.once('exit', () => {
+      off()
+      fn()
     })
   }
 
@@ -1405,26 +1489,33 @@ export function registerExternalBrowserIpc(appIcon?: string): void {
   ipcMain.handle('browsers:continue-in-yours', async (_e, paneId: string, url: string) => {
     const id = yourBrowser()
     if (!id) return { ok: false, error: 'Brave, Chrome or Edge is needed to sign in to Google.' }
-    const r = await switchBrowser(scopeOfPane(String(paneId)), id)
+    const r = await switchBrowser(scopeOfPane(String(paneId)), id, { userInitiated: true })
     if (!r.ok) return r
     setHandsOff(String(paneId), false)
     void signInYourself(id, signInRetryUrl(String(url))).catch(() => undefined)
     return { ok: true, name: browserName(id) }
   })
-  ipcMain.handle('browsers:sign-in', (_e, id: BrowserId) => {
-    void signInYourself(id).catch(() => undefined)
-    return { ok: true }
+  ipcMain.handle('browsers:sign-in', async (_e, id: BrowserId) => {
+    try {
+      await signInYourself(id)
+      return { ok: true }
+    } catch (err) {
+      const error = (err as Error).message
+      dialog.showErrorBox('Could not open sign-in', error)
+      return { ok: false, error }
+    }
   })
   // The pane's "I'm signed in".
   ipcMain.handle('browsers:sign-in-done', () => finishSignIn())
   ipcMain.handle('browsers:get', (_e, scope: string) => browserFor(String(scope)))
   // Picked on the pill: open it now — the first time, this is where the user signs in.
   ipcMain.handle('browsers:set', (_e, scope: string, id: BrowserId) =>
-    switchBrowser(String(scope), id, { open: true })
+    switchBrowser(String(scope), id, { open: true, userInitiated: true })
   )
   ipcMain.handle('browsers:show', async (_e, paneId: string) => {
     const id = externalBrowserForPane(String(paneId))
     if (!id) return
+    allowBrowserReopen(id)
     await showBrowserWindow(id, String(paneId))
   })
   ipcMain.on('browsers:watch', (e, paneId: string) => {

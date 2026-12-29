@@ -104,7 +104,7 @@ describe('offering instead of doing (WD-323, 2026-12-10 15:43)', () => {
     expect(offerNote('Release?\n```ask\n{"question":"Release v1?"}\n```\nShall I go on?', [])).toBe('')
   })
   it('prompt carries the rule', () => {
-    expect(JUDGEMENT_PROMPT).toContain('WD-323 is done right?')
+    expect(JUDGEMENT_PROMPT).toContain('"I can\'t confirm" is said only after you looked in memory')
     expect(JUDGEMENT_PROMPT).toContain('Ask only for the ask-first actions')
   })
 })

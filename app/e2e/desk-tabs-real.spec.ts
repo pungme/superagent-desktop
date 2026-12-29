@@ -12,7 +12,7 @@ const DATA = process.env.COVE_PERF_DATA
 const OUT = process.env.DESKTABS_SHOTS
 test.skip(!DATA, 'set COVE_PERF_DATA')
 
-const bar = '.workspace-toolbar:visible'
+const bar = '.desk-tabs:visible'
 const btn = {
   files: `${bar} .tile-files-btn`,
   board: `${bar} .tile-todo-btn`,

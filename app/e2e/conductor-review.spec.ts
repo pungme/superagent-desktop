@@ -42,7 +42,7 @@ process.stdin.on('data', (c) => {
     n++
     const say = (t) => out({ type: 'assistant', message: { id: 'a' + Math.random(), role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: t }] } })
     out({ type: 'assistant', message: { id: 'u' + Math.random(), role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'tool_use', id: 'tu' + n + Math.random(), name: 'Read', input: { file_path: '/tmp/x' + n } }] } })
-    if (text.includes('independent REVIEWER')) say(text.includes('FAILME') ? 'I built it and opened it. The header is unstyled.\\nVERDICT: fail\\nSUMMARY: Unstyled in dark mode.\\nFINDINGS: [blocker] header has no styles - shot.png - restore the css' : 'Built it, looked at light and dark.\\nVERDICT: pass\\nSUMMARY: Looks right in both.\\nFINDINGS: none')
+    if (text.includes('independent REVIEWER')) say(text.includes('FAILME') ? 'I built it and opened it. The header is unstyled.\\nVERDICT: fail\\nSUMMARY: Unstyled in dark mode.\\nFINDINGS: [blocker] header has no styles - shot.png - restore the css' : 'Built it, looked at light and dark.\\nVERDICT: pass\\nSUMMARY: Looks right in both.\\nNOT VERIFIED: none\\nFINDINGS: none')
     else say('Fixed the header. Done, and the tests pass.')
     out({ type: 'result', subtype: 'success', is_error: false, result: 'done' })
   }
@@ -190,7 +190,7 @@ test('conductor verifies: a reviewer in its own worktree, pass and fail routed, 
     expect(readFileSync(log, 'utf8')).toContain('FAILME make the header look right')
     expect(git(proj, 'worktree', 'list')).toMatch(/review-/)
     // Same work, still failed: no second review until it is fixed.
-    expect(await tool('conductor_review', { ticket: 101, asked: 'x', criteria: 'y' })).toContain(
+    expect(await tool('conductor_review', { ticket: 101, rereview_of: 102, asked: 'x', criteria: 'y' })).toContain(
       'waiting for the fixes'
     )
     // A reviewer is never reviewed.
@@ -204,12 +204,13 @@ test('conductor verifies: a reviewer in its own worktree, pass and fail routed, 
     const row = page.locator('[data-testid="conductor-session"]', { hasText: 'Fix header' })
     await expect(row.getByTestId('review-chip')).toHaveText('needs fixes')
 
-    // Fixed: ONE re-review, which passes; then the cap holds.
+    // Fixed: ONE re-review, which passes; then the cap holds for what nobody asked for by number.
     writeFileSync(join(author, 'src', 'Header.tsx'), 'export const H = 2\n')
     git(author, 'commit', '-q', '-am', 'fix header')
     expect(
       await tool('conductor_review', {
         ticket: 101,
+        rereview_of: 102,
         asked: 'make the header look right',
         criteria: 'Header is styled in light and dark'
       })
@@ -221,9 +222,14 @@ test('conductor verifies: a reviewer in its own worktree, pass and fail routed, 
     await expect(row.getByTestId('review-chip')).toHaveText('verified')
     writeFileSync(join(author, 'src', 'Header.tsx'), 'export const H = 3\n')
     git(author, 'commit', '-q', '-am', 'more')
-    expect(await tool('conductor_review', { ticket: 101, asked: 'x', criteria: 'y' })).toContain(
+    expect(await tool('conductor_review', { ticket: 101, rereview_of: 0, asked: 'x', criteria: 'y' })).toContain(
       'cap'
     )
+    // Asked for by the review's number it still starts: no card is stuck for good (2026-12-28).
+    expect(await tool('conductor_review', { ticket: 101, rereview_of: 102, asked: 'x', criteria: 'y' })).toContain(
+      'Review 3 of Fix header started'
+    )
+    await expect.poll(async () => (await sess(101))?.review?.state, { timeout: 30_000 }).toBe('verified')
 
     // A check of the combined result on main: a pass.
     expect(

@@ -30,11 +30,29 @@ export type SaveResult =
   | { ok: true; prompt: LibraryPrompt; list: LibraryPrompt[]; existed?: true }
   | { ok: false; error: string }
 
+export interface BatchAddEntry {
+  prompt: LibraryPrompt
+  /** True when a prompt with the same text was already in the library (or earlier in this batch). */
+  existed?: true
+}
+
+export type BatchAddResult =
+  | {
+      ok: true
+      added: LibraryPrompt[]
+      existed: LibraryPrompt[]
+      entries: BatchAddEntry[]
+      list: LibraryPrompt[]
+    }
+  | { ok: false; error: string }
+
 export const LIBRARY_PREFIX = 'promptLibrary.item:'
 export const LIBRARY_SEEDED = 'promptLibrary.seeded'
 export const MAX_NAME = 120
 /** Far past any prompt a person writes; a paste of a whole log is refused, never cut. */
 export const MAX_TEXT = 200_000
+/** The most prompts the library holds (shared with the phone RPC). */
+export const MAX_PROMPTS = 1000
 
 export function parsePrompt(json: string | null | undefined): LibraryPrompt | null {
   try {
@@ -74,9 +92,17 @@ export function suggestName(text: string): string {
   return (cut || clean.slice(0, 60)).replace(/[.,;:\s]+$/, '') + '…'
 }
 
-/** The text as it is kept: no empty lines round it, the first line's own indentation as written. */
+/** The text as it is kept: Unix newlines, no empty lines round it, the first line's own indentation as written. */
 export function tidyText(text: string): string {
-  return text.replace(/^(?:[^\S\n]*\n)+/, '').trimEnd()
+  return text
+    .replace(/\r\n?/g, '\n')
+    .replace(/^(?:[^\S\n]*\n)+/, '')
+    .trimEnd()
+}
+
+/** Normalized text key for duplicate detection (line endings and outer whitespace ignored). */
+export function promptTextKey(text: string): string {
+  return tidyText(text).trim()
 }
 
 /** Why this cannot be saved, in words for the person, or null. */

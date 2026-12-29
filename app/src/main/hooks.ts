@@ -7,7 +7,7 @@ import { gate, heavyBeforeTool } from './governor'
 import { app, BrowserWindow, Notification, ipcMain } from 'electron'
 import { createServer, IncomingMessage, ServerResponse } from 'http'
 import { EventEmitter } from 'events'
-import { randomBytes } from 'crypto'
+import { randomBytes, randomUUID } from 'crypto'
 import { readFileSync, writeFileSync, renameSync, existsSync, mkdirSync, chmodSync } from 'fs'
 import { join, dirname } from 'path'
 import { homedir } from 'os'
@@ -53,9 +53,10 @@ import {
   classifyTool,
   gateDecision,
   markTainted,
-  clearTurn,
+  promptSubmitted,
   trustTurn,
-  toolPreview
+  toolPreview,
+  cardText
 } from './guardrail'
 import {
   agyDecision,
@@ -123,6 +124,8 @@ interface PendingGate {
   preview: string
   /** Claude Code's own permission prompt (decidePermission): the only kind Auto-allow answers. */
   cli: boolean
+  kind: ApprovalKind
+  expiresAt: number
 }
 const pendingGates = new Map<string, PendingGate>()
 
@@ -198,14 +201,19 @@ export function gateIsMacOnly(requestId: string): boolean {
   return pendingGates.get(requestId)?.macOnly ?? false
 }
 
-/** A saved login's ask: answered at the Mac only, a yes and a no alike (the phone shows it as a notice). */
+/** Use of a key or a saved login: answered at the Mac, or by a phone through resolveSecureGate only. */
 export function gateIsLogin(requestId: string): boolean {
   return !!pendingGates.get(requestId)?.login
 }
-let gateSeq = 0
 // If nobody answers, deny — an unattended machine should not run a command that
 // a web page may have planted. Bounded so the agent never hangs indefinitely.
 const GATE_TIMEOUT_MS = 120_000
+
+/** Whether a phone is paired (handed in by the companion): a card a person can reach from there waits longer. */
+let phonePaired: () => boolean = () => false
+export function setPhonePairedProbe(fn: () => boolean): void {
+  phonePaired = fn
+}
 
 /** `handoff`: the agent is stuck on something only a person can do (a captcha,
  *  a login, a two-factor code) and waits for them to do it and say Done.
@@ -220,16 +228,27 @@ export interface ApprovalCard {
   says: string
 }
 
+/** How long a card waits when it is not what its kind says, and whether it outlives its call (secure-ask.ts). */
+export interface CardLife {
+  waitMs?: number
+  /** It stays up after the agent's call and turn, and can be put up once more when nobody answered. */
+  outlives?: boolean
+  /** Its id, the moment it is up. */
+  onOpen?: (requestId: string) => void
+}
+
 /**
- * May this command have a kept key (keys.ts)? The login card's rules: answered at the Mac only,
- * never by Auto-allow; yes or no, for this once. `signal` ends the card when the agent's call is gone.
+ * May this command have a kept key (keys.ts)? The login card's rules: answered at the Mac or by a
+ * phone's signed answer (resolveSecureGate), never by Auto-allow; yes or no, for this once.
+ * `signal` takes the card away.
  */
 export function requestKeyUseApproval(
   workspaceId: string,
   sessionId: string,
   preview: string,
   card: ApprovalCard,
-  signal: AbortSignal
+  signal: AbortSignal,
+  life?: CardLife
 ): Promise<'once' | 'deny' | 'expired'> {
   return requestApprovalOutcome(
     workspaceId,
@@ -240,7 +259,8 @@ export function requestKeyUseApproval(
     undefined,
     false,
     signal,
-    card
+    card,
+    life
   ).then((o) => (o === 'expired' ? 'expired' : o === 'no' ? 'deny' : 'once'))
 }
 
@@ -251,20 +271,47 @@ export function requestKeyUseApproval(
 export function requestLoginApproval(
   workspaceId: string,
   sessionId: string,
-  preview: string
-): Promise<'once' | 'always' | 'deny'> {
-  return new Promise((resolve) => {
-    let rest = false
-    void requestApproval(workspaceId, sessionId, 'mcp__cove-browser__sign_in', preview, 'login', (r) => {
+  preview: string,
+  signal?: AbortSignal,
+  life?: CardLife
+): Promise<'once' | 'always' | 'deny' | 'expired'> {
+  let rest = false
+  return requestApprovalOutcome(
+    workspaceId,
+    sessionId,
+    'mcp__cove-browser__sign_in',
+    preview,
+    'login',
+    (r) => {
       rest = r
-    }).then((yes) => resolve(!yes ? 'deny' : rest ? 'always' : 'once'))
-  })
+    },
+    false,
+    signal,
+    undefined,
+    life
+  ).then((o) => (o === 'expired' ? 'expired' : o === 'no' ? 'deny' : rest ? 'always' : 'once'))
 }
 
 // A real permission prompt can wait as long as a person might be away from
 // both screens; the injection gate self-denies sooner (an unattended machine
 // should not run a planted command).
 const PERMISSION_TIMEOUT_MS = 580_000
+/**
+ * With a phone paired, both wait this long: up to 191 of 392 requests in two weeks ran out before anyone
+ * could reach them (2026-12-27). NEVER longer than the hook that asks: a hook that gives up says
+ * nothing, and nothing reads as "allowed". So it says how long it waits (HOOK_WAIT_S, its own
+ * argument, sent as x-cove-wait), and a caller that does not say gets the old time.
+ */
+const PHONE_WAIT_MS = 29 * 60_000
+export const HOOK_WAIT_S = 1790
+const HOOK_MARGIN_MS = 50_000
+
+/** Pure: how long a hook's question waits. `saysS`: what the hook said it can wait, if it did. */
+export function hookWait(saysS: unknown, paired: boolean): CardLife | undefined {
+  const s = typeof saysS === 'string' && /^\d{1,5}$/.test(saysS) ? Number(saysS) : 0
+  const room = s * 1000 - HOOK_MARGIN_MS
+  return paired && room > PERMISSION_TIMEOUT_MS ? { waitMs: Math.min(PHONE_WAIT_MS, room) } : undefined
+}
 
 export function requestApproval(
   workspaceId: string,
@@ -273,11 +320,37 @@ export function requestApproval(
   preview: string,
   kind: ApprovalKind = 'guardrail',
   onLoginRest?: (rest: boolean) => void,
-  cli = false
+  cli = false,
+  life?: CardLife
 ): Promise<boolean> {
-  return requestApprovalOutcome(workspaceId, sessionId, toolName, preview, kind, onLoginRest, cli).then(
-    (o) => o === 'yes'
-  )
+  return requestApprovalOutcome(
+    workspaceId,
+    sessionId,
+    toolName,
+    preview,
+    kind,
+    onLoginRest,
+    cli,
+    undefined,
+    undefined,
+    life
+  ).then((o) => o === 'yes')
+}
+
+/**
+ * A question of one of our own tools, asked so that it outlives the call (secure-ask.ts, handed in by
+ * mcp.ts for the call that is running): null when this one does not.
+ */
+export type AskOutliving = (q: {
+  workspaceId: string
+  sessionId: string
+  toolName: string
+  preview: string
+  open: (signal: AbortSignal, life: CardLife) => Promise<'yes' | 'no' | 'expired'>
+}) => Promise<'yes' | 'no' | 'expired'> | null
+let askOutliving: AskOutliving = () => null
+export function setAskOutliving(fn: AskOutliving): void {
+  askOutliving = fn
 }
 
 /**
@@ -306,9 +379,32 @@ export function requestApprovalOutcome(
   onLoginRest?: (rest: boolean) => void,
   cli = false,
   signal?: AbortSignal,
-  card?: ApprovalCard
+  card?: ApprovalCard,
+  life?: CardLife
 ): Promise<'yes' | 'no' | 'expired'> {
   if (signal?.aborted) return Promise.resolve('expired')
+  // Whoever asks (Codex, Antigravity, a tool of ours): nothing hidden or turned round on the card.
+  preview = cardText(toolName, preview)
+  // Mail, deleting a chat and the like: Claude Code ends a silent call after five minutes, so with a
+  // phone paired the card stays longer than the call does. Computer use asks step by step, in the call.
+  if (
+    kind === 'permission' &&
+    !cli &&
+    !life &&
+    phonePaired() &&
+    insideToolCall(toolName, kind, cli) &&
+    !MAC_ONLY_TOOLS.has(toolName)
+  ) {
+    const later = askOutliving({
+      workspaceId,
+      sessionId,
+      toolName,
+      preview,
+      open: (s, l) =>
+        requestApprovalOutcome(workspaceId, sessionId, toolName, preview, kind, onLoginRest, cli, s, card, l)
+    })
+    if (later) return later
+  }
   // Claude Code's own permission prompt (the hook or the permission_prompt tool) and its Conductor
   // has Auto-allow on: yes at once, no card, one quiet line in Main's chat (shared/auto-allow.ts).
   if (
@@ -344,21 +440,34 @@ export function requestApprovalOutcome(
     const resolve = (yes: boolean): void => finish(yes ? 'yes' : 'no')
     // Render under the chat id; keep the provider session id for per-turn trust.
     const displaySessionId = getChatIdBySession(sessionId) ?? sessionId
-    const requestId = `gate-${++gateSeq}`
+    // Never used again: a phone's late answer, or one meant for another of its Macs, finds nothing.
+    const requestId = `gate-${randomUUID()}`
     // A person asked to act (answer a prompt, solve a check) gets the long wait.
     // Moving to the user's browser is a convenience: unanswered, it stays put.
+    // A hook's card waits longer only when the hook said it can (`life`): Antigravity's and the Windows
+    // one say nothing. The browser one is inside our own tool call, whose length we know.
     const base =
       kind === 'guardrail'
         ? GATE_TIMEOUT_MS
         : kind === 'browser'
-          ? ASK_TIMEOUT_MS
+          ? phonePaired()
+            ? TOOL_WAIT_MS
+            : ASK_TIMEOUT_MS
           : PERMISSION_TIMEOUT_MS
-    const timeoutMs = insideToolCall(toolName, kind, cli) ? Math.min(base, TOOL_WAIT_MS) : base
+    const timeoutMs =
+      life?.waitMs ?? (insideToolCall(toolName, kind, cli) ? Math.min(base, TOOL_WAIT_MS) : base)
+    const expiresAt = Date.now() + timeoutMs
     const expire = (): void => {
       if (!pendingGates.delete(requestId)) return
       clearTimeout(timer)
       broadcastToWindows('guardrail:resolved', { requestId })
-      hookBus.emit('approval-end', { requestId, outcome: 'expired', by: 'desktop' })
+      hookBus.emit('approval-end', {
+        requestId,
+        outcome: 'expired',
+        by: 'desktop',
+        // Its time ran out, and it was not taken away: the phone may put it up again.
+        ...(life?.outlives && !signal?.aborted ? { again: true } : {})
+      })
       finish('expired')
     }
     const timer = setTimeout(expire, timeoutMs)
@@ -372,9 +481,12 @@ export function requestApprovalOutcome(
       toolName,
       preview,
       cli: cli && kind === 'permission',
+      kind,
+      expiresAt,
       ...(kind === 'login' ? { login: onLoginRest ?? (() => {}) } : {})
     })
     signal?.addEventListener('abort', expire, { once: true })
+    life?.onOpen?.(requestId)
     broadcastToWindows('guardrail:ask', {
       requestId,
       workspaceId,
@@ -393,7 +505,9 @@ export function requestApprovalOutcome(
       kind,
       // The phone shows it, and can say no, but the yes is the Mac's to give.
       ...(macOnly ? { macOnly: true } : {}),
-      expiresAt: Date.now() + timeoutMs
+      ...(card ? { card } : {}),
+      ...(life?.outlives ? { outlives: true } : {}),
+      expiresAt
     })
   })
 }
@@ -404,7 +518,8 @@ export function requestApprovalOutcome(
  */
 async function decidePermission(
   workspaceId: string,
-  body: Record<string, unknown>
+  body: Record<string, unknown>,
+  life?: CardLife
 ): Promise<string> {
   const sessionId = typeof body.session_id === 'string' ? body.session_id : ''
   const toolName = typeof body.tool_name === 'string' ? body.tool_name : ''
@@ -441,7 +556,8 @@ async function decidePermission(
     preview,
     'permission',
     undefined,
-    true
+    true,
+    life
   )
   if (approved) upload?.allowed()
   if (approved) for (const j of paused) await gate.acquire(j).catch(() => undefined)
@@ -473,9 +589,12 @@ export function resolveGate(
   // Left waiting: it can still be answered at the Mac. A paired phone may say yes
   // too, but only after its own Face ID, and never to trust the rest of the turn.
   if (p.macOnly && approve && by !== 'desktop' && !phoneVerified) return false
-  // A saved login is the Mac's to answer, Face ID or not.
+  // A key or a saved login: a phone's word is not enough, only its signature (resolveSecureGate).
   if (p.login && by !== 'desktop') return false
-  if (p.macOnly && by !== 'desktop') trustRest = false
+  // "For this turn" is the injection check's answer; from a phone it covers nothing else.
+  if (by !== 'desktop' && (p.macOnly || p.kind !== 'guardrail')) trustRest = false
+  // Its time is up, though a sleeping Mac's timer has not fired yet: no.
+  if (approve && Date.now() >= p.expiresAt) return false
   pendingGates.delete(requestId)
   clearTimeout(p.timer)
   if (p.login) p.login(!!approve && trustRest)
@@ -485,6 +604,24 @@ export function resolveGate(
   broadcastToWindows('guardrail:resolved', { requestId })
   hookBus.emit('approval-end', { requestId, outcome: approve ? 'approved' : 'denied', by })
   if (p.macOnly && approve && by !== 'desktop') phoneAllowedMac()
+  return true
+}
+
+/**
+ * A phone's answer to a key's or a login's card. Called by companion/secure-approvals.ts alone, after
+ * it checked the phone's signature over this request and over what its card showed. `preview` is what
+ * was signed: it has to be what is waiting here. For this once, never "always"; not after its time,
+ * also when a sleeping Mac's timer has not fired yet.
+ */
+export function resolveSecureGate(requestId: string, preview: string, approve: boolean): boolean {
+  const p = pendingGates.get(requestId)
+  if (!p?.login || p.preview !== preview || Date.now() >= p.expiresAt) return false
+  pendingGates.delete(requestId)
+  clearTimeout(p.timer)
+  p.login(false)
+  p.resolve(approve)
+  broadcastToWindows('guardrail:resolved', { requestId })
+  hookBus.emit('approval-end', { requestId, outcome: approve ? 'approved' : 'denied', by: 'ios' })
   return true
 }
 
@@ -529,9 +666,10 @@ const DENY_JSON = (reason: string): string =>
 async function decidePreTool(
   workspaceId: string,
   body: Record<string, unknown>,
-  gone: () => boolean = () => false
+  gone: () => boolean = () => false,
+  life?: CardLife
 ): Promise<string> {
-  const verdict = await judgePreTool(workspaceId, body)
+  const verdict = await judgePreTool(workspaceId, body, life)
   // Allowed, and heavy (a build, a test suite, an install…): it waits for a shared slot first, so
   // eight agents do not build at once (governor.ts). Ordinary commands never wait.
   if (verdict === '' && body.tool_name === 'Bash') {
@@ -555,10 +693,35 @@ async function decidePreTool(
   return verdict
 }
 
-async function judgePreTool(workspaceId: string, body: Record<string, unknown>): Promise<string> {
+/** Commands (tool_use_id) that needed a person's yes and have not got one. */
+const heldByHook = new Set<string>()
+
+async function judgePreTool(
+  workspaceId: string,
+  body: Record<string, unknown>,
+  life?: CardLife
+): Promise<string> {
   const sessionId = typeof body.session_id === 'string' ? body.session_id : ''
   const toolName = typeof body.tool_name === 'string' ? body.tool_name : ''
   if (!sessionId || !toolName) return ''
+  const useId = typeof body.tool_use_id === 'string' ? body.tool_use_id : ''
+  const askHeld = async (what: string): Promise<boolean> => {
+    if (useId) heldByHook.add(useId)
+    const yes = await requestApproval(
+      workspaceId,
+      sessionId,
+      toolName,
+      what,
+      'guardrail',
+      undefined,
+      false,
+      life
+    )
+    // A no stays on the list a while: the hook may be about to ask what became of it.
+    if (yes) heldByHook.delete(useId)
+    else setTimeout(() => heldByHook.delete(useId), 60 * 60_000).unref?.()
+    return yes
+  }
 
   // A chat in a folder of repos has a worktree only of the repos it has
   // changed. This is the moment one is about to be: cut it first, and have the
@@ -609,7 +772,7 @@ async function judgePreTool(workspaceId: string, body: Record<string, unknown>):
   if (hands) return DENY_JSON(hands)
   // A script that would do the same, about to be written: the user decides.
   const script = computerBeforeWrite(toolName, body.tool_input)
-  if (script && !(await requestApproval(workspaceId, sessionId, toolName, script)))
+  if (script && !(await askHeld(script)))
     return DENY_JSON(
       'Blocked by Superagent: the user did not allow writing code that works the mouse, the keyboard or the screen outside the computer_* tools. Do not write it another way; say what you wanted to do.'
     )
@@ -641,7 +804,7 @@ async function judgePreTool(workspaceId: string, body: Record<string, unknown>):
   const upload =
     toolName === UPLOAD_TOOL ? await uploadCard(workspaceId, chatId, body.tool_input) : null
   const preview = upload?.preview ?? toolPreview(toolName, body.tool_input)
-  const approved = await requestApproval(workspaceId, sessionId, toolName, preview)
+  const approved = await askHeld(preview)
   if (approved) upload?.allowed()
   if (approved) return ''
   return DENY_JSON(GATE_DENY_REASON)
@@ -883,7 +1046,16 @@ export function startHookServer(): Promise<string> {
         gone = true
         if (toolUseId) gate.cancel(toolUseId)
       })
-      const verdict = await decidePreTool(workspaceId, body, () => gone)
+      const life = hookWait(req.headers['x-cove-wait'], phonePaired())
+      // The hook gave up before anyone answered (the Mac slept past both clocks) and asks what it
+      // should make of that: a command that waited for a yes did not get one.
+      if (req.headers['x-cove-late']) {
+        res
+          .writeHead(200, { 'content-type': 'application/json' })
+          .end(heldByHook.has(toolUseId) ? DENY_JSON(GATE_DENY_REASON) : '')
+        return
+      }
+      const verdict = await decidePreTool(workspaceId, body, () => gone, life)
       res.writeHead(200, { 'content-type': 'application/json' }).end(verdict)
       return
     }
@@ -914,7 +1086,22 @@ export function startHookServer(): Promise<string> {
       return
     }
     if (event === 'PermissionRequest') {
-      const verdict = await decidePermission(workspaceId, body)
+      if (req.headers['x-cove-late']) {
+        res.writeHead(200, { 'content-type': 'application/json' }).end(
+          JSON.stringify({
+            hookSpecificOutput: {
+              hookEventName: 'PermissionRequest',
+              decision: { behavior: 'deny', message: 'Nobody answered in time.' }
+            }
+          })
+        )
+        return
+      }
+      const verdict = await decidePermission(
+        workspaceId,
+        body,
+        hookWait(req.headers['x-cove-wait'], phonePaired())
+      )
       res.writeHead(200, { 'content-type': 'application/json' }).end(verdict)
       return
     }
@@ -936,7 +1123,7 @@ export function startHookServer(): Promise<string> {
     // A fresh user turn clears any untrusted-web-content taint from the last one.
     if (event === 'UserPromptSubmit') {
       const sid = typeof body.session_id === 'string' ? body.session_id : ''
-      if (sid) clearTurn(sid)
+      if (sid) promptSubmitted(sid, body.prompt)
       if (sid) finishChecker().newTurn(sid)
     }
 
@@ -966,15 +1153,44 @@ const HOOK_SCRIPT = `#!/bin/sh
 if [ "$1" = "PreToolUse" ] || [ "$1" = "PermissionRequest" ]; then
   # Decision hook. The app replies with an empty body to allow the tool, or a
   # PreToolUse permissionDecision JSON to block it — forward that verbatim to
-  # stdout, which is how Claude Code reads the verdict. Fail open: if the app is
-  # unreachable and curl times out, we print nothing and exit 0 (tool proceeds),
-  # so the guardrail can never wedge the agent.
+  # stdout, which is how Claude Code reads the verdict. The app not running (curl 7: could
+  # not connect, so nothing was asked; 126/127: no curl) prints nothing and the tool proceeds,
+  # so the guardrail can never wedge the agent. Once the question went out, silence is a no:
+  # the app quit, crashed or hung while a person may have been looking at the card.
+  refuse() {
+    why="Superagent stopped before this was answered, so it was not run. Do not run it again: tell the person that Superagent stopped."
+    if [ "$1" = "PermissionRequest" ]; then
+      printf '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"%s"}}}' "$why"
+    else
+      printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}' "$why"
+    fi
+    exit 0
+  }
   # -q --noproxy: not the user's ~/.curlrc and no proxy. One line written there
   # (by an agent, say) would send this nowhere, and nowhere reads as "allowed".
-  resp=$(curl -q --noproxy '*' -sS -X POST "$COVE_HOOK_URL/$1" \\
+  # $2: how long this hook may wait, as its settings entry says; the app answers before that.
+  wait="\${2:-590}"
+  body=$(cat)
+  resp=$(printf '%s' "$body" | curl -q --noproxy '*' -sS --fail -X POST "$COVE_HOOK_URL/$1" \\
     -H "x-cove-workspace: \${COVE_WORKSPACE_ID:-}" \\
+    -H "x-cove-wait: $2" \\
     -H "content-type: application/json" \\
-    --max-time 590 -d @- 2>/dev/null)
+    --max-time "$wait" --data-binary @- 2>/dev/null)
+  # 28: the time was up with no answer (the Mac slept). Not a yes: ask whether a person was being asked.
+  code=$?
+  if [ $code -eq 28 ]; then
+    resp=$(printf '%s' "$body" | curl -q --noproxy '*' -sS --fail -X POST "$COVE_HOOK_URL/$1" \\
+      -H "x-cove-workspace: \${COVE_WORKSPACE_ID:-}" \\
+      -H "x-cove-late: 1" \\
+      -H "content-type: application/json" \\
+      --max-time 8 --data-binary @- 2>/dev/null) || refuse "$1"
+  else
+    case $code in
+      0) ;;
+      7|126|127) exit 0 ;;
+      *) refuse "$1" ;;
+    esac
+  fi
   [ -n "$resp" ] && printf '%s' "$resp"
   exit 0
 fi
@@ -988,8 +1204,8 @@ exit 0
 /**
  * The same hook for Windows, in PowerShell: there is no `sh` a Windows user can
  * be assumed to have, and PowerShell is on every Windows 10/11. Same contract:
- * forward the event, print the app's verdict for the decision events, and fail
- * open (print nothing, exit 0) when the app cannot be reached.
+ * forward the event, print the app's verdict for the decision events, say nothing
+ * when the app is not there to connect to, and refuse once the question went out.
  */
 export const HOOK_SCRIPT_PS1 = `# Installed by Superagent. Forwards Claude Code hook events to the Superagent app.
 param([string]$HookEvent)
@@ -997,6 +1213,7 @@ if (-not $env:COVE_HOOK_URL) { exit 0 }
 $body = [Console]::In.ReadToEnd()
 $decision = ($HookEvent -eq 'PreToolUse') -or ($HookEvent -eq 'PermissionRequest')
 $timeout = if ($decision) { 590 } else { 2 }
+$sent = $false
 try {
   Add-Type -AssemblyName System.Net.Http
   $client = New-Object System.Net.Http.HttpClient((New-Object System.Net.Http.HttpClientHandler -Property @{ UseProxy = $false }))
@@ -1005,10 +1222,26 @@ try {
   $req = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::Post, "$($env:COVE_HOOK_URL)/$HookEvent")
   $req.Content = $content
   [void]$req.Headers.TryAddWithoutValidation('x-cove-workspace', "$($env:COVE_WORKSPACE_ID)")
+  $sent = $true
   $resp = $client.SendAsync($req).GetAwaiter().GetResult()
   $text = $resp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+  if (-not $resp.IsSuccessStatusCode) { throw 'refused' }
   if ($decision -and $text) { [Console]::Out.Write($text) }
-} catch { }
+} catch {
+  # Refused at the door means the app is not running and nothing was asked. Anything else is a no.
+  $closed = $false
+  for ($e = $_.Exception; $e; $e = $e.InnerException) {
+    if (($e -is [System.Net.Sockets.SocketException]) -and ($e.SocketErrorCode -eq [System.Net.Sockets.SocketError]::ConnectionRefused)) { $closed = $true }
+  }
+  if ($decision -and $sent -and -not $closed) {
+    $why = 'Superagent stopped before this was answered, so it was not run. Do not run it again: tell the person that Superagent stopped.'
+    if ($HookEvent -eq 'PermissionRequest') {
+      [Console]::Out.Write('{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"' + $why + '"}}}')
+    } else {
+      [Console]::Out.Write('{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"' + $why + '"}}')
+    }
+  }
+}
 exit 0
 `
 
@@ -1053,6 +1286,14 @@ export function mergeCoveHooks(
 ): HookSettings {
   const next: HookSettings = { ...settings, hooks: { ...(settings.hooks ?? {}) } }
   const cmd = (event: string): string => hookCommand(scriptPath, event, platform)
+  // Windows keeps the ten minutes: its script does not take the longer wait.
+  const longer = platform !== 'win32'
+  const asking = (event: string): { type: string; command: string; timeout: number } => ({
+    type: 'command',
+    command: longer ? `${cmd(event)} ${HOOK_WAIT_S}` : cmd(event),
+    // Well past the script's own time, so that it, and not Claude Code, is the one to give up.
+    timeout: longer ? HOOK_WAIT_S * 2 : 600
+  })
   const addEntry = (event: string, entry: unknown): void => {
     const existing = Array.isArray(next.hooks![event]) ? next.hooks![event] : []
     const withoutCove = existing.filter((e) => !isCove(e))
@@ -1070,13 +1311,13 @@ export function mergeCoveHooks(
   addEntry('PreToolUse', {
     matcher:
       'Bash|Write|Edit|MultiEdit|NotebookEdit|Grep|Glob|Monitor|mcp__cove-browser__browser_read_page|mcp__cove-browser__browser_upload_file|mcp__cove-browser__mail_(accounts|search|read|draft|send)',
-    hooks: [{ type: 'command', command: cmd('PreToolUse'), timeout: 600 }]
+    hooks: [asking('PreToolUse')]
   })
   // Real tool approvals, for chats running in the "Ask" mode: Claude Code asks
   // the app instead of a terminal prompt, and the app asks the user — on the
   // Mac or on a paired phone. Other modes never emit this event.
   addEntry('PermissionRequest', {
-    hooks: [{ type: 'command', command: cmd('PermissionRequest'), timeout: 600 }]
+    hooks: [asking('PermissionRequest')]
   })
   return next
 }
@@ -1122,7 +1363,8 @@ function finishChecker(): FinishChecker {
           .prepare('SELECT keepUntilDone, conductorParentId FROM chats WHERE id = ?')
           .get(chatId) as { keepUntilDone: number | null; conductorParentId: string | null } | undefined
         if (!row) return false
-        return row.keepUntilDone === 1 || (!!row.conductorParentId && kvGet('finishCheck.allWorkers') === '1')
+        // Agents only: a plain chat or Main with "Until done" on is not checked at every DONE.
+        return !!row.conductorParentId && (row.keepUntilDone === 1 || kvGet('finishCheck.allWorkers') === '1')
       } catch {
         return false
       }

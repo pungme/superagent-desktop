@@ -218,14 +218,14 @@ test("a project's board and files open by asking, from wherever the app is", asy
   const said = await tool('app_open_view', { view: 'board', project: projectName.slice(0, -2) })
   expect(said.text).toBe(`Superagent is now showing the todo board of ${projectName}.`)
   await expect(window.getByLabel('Shortcut that brings Superagent forward')).toHaveCount(0)
-  const boardBtn = window.locator('.workspace-toolbar:visible .toolbar-btn.on')
+  const boardBtn = window.locator('.desk-tabs:visible .toolbar-btn.on')
   await expect(boardBtn).toHaveCount(1)
   // Asked again, it stays shown rather than toggling away.
   await tool('app_open_view', { view: 'board' })
   await expect(boardBtn).toHaveCount(1)
   // Files beside it.
   await tool('app_open_view', { view: 'files' })
-  await expect(window.locator('.workspace-toolbar:visible .toolbar-btn.on')).toHaveCount(2)
+  await expect(window.locator('.desk-tabs:visible .toolbar-btn.on')).toHaveCount(2)
   expect((await tool('app_open_view', { view: 'board', project: 'zebra' })).isError).toBe(true)
 })
 

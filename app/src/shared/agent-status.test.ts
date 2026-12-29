@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
+  STATUS_TOOL_RULE,
   DONE_BY_TOOL,
   foldStatusRows,
   parseStatusCall,
@@ -11,7 +12,7 @@ import {
   type AgentStatusCall,
   type EventRow
 } from './agent-status'
-import { ASK_RULE, STATUS_LINE_RULE, judgeReply, honestDone } from './conductor-state'
+import { ASK_RULE, judgeReply, honestDone } from './conductor-state'
 import { finishKind } from './conductor-finish'
 import { pendingAsk } from './ask-block'
 import { askThread } from './ask-link'
@@ -285,6 +286,10 @@ describe('folding the call into the stored rows (what every reader in main gets)
   })
 })
 
+/** What briefs carried until 2026-12-25, still in old transcripts. */
+const OLD_STATUS_LINE_RULE =
+  'Done means nothing is left to do at all, not just that you finished the latest instruction: the work is checked, its commits are on main (or released / live when that was the task), no question, offer, follow-up or open item remains, nothing of yours still runs, and nothing waits on the person. Only then start your report with the word "Done" and end it with the line "DONE". Otherwise start with what is left, and end with one status line of its own, exactly one of: "READY TO CHECK: <the one thing only a person can do>" (your side is finished and verified by you, and what is left truly needs a person: a real physical device, a sign-in or credentials, a payment, a release / merge / deploy go; never a screen or a test you could check yourself, the Conductor checks those and sends failures back), "WAITING ON <what>" (CI, a build, a review, a deploy, someone\'s reply), or "NEEDS YOU: <what you need>" (a decision, a go, an answer, access; always with an ```ask block of its choices above it). Never write DONE while something still runs, is unchecked, unmerged or waits for a go.'
+
 describe('protocol text is never drawn as the person’s words', () => {
   it('drops the reminder of the screenshot: a message of only that is empty', () => {
     expect(withoutProtocol(REAL.reminder)).toBe('')
@@ -296,7 +301,7 @@ describe('protocol text is never drawn as the person’s words', () => {
     const old =
       'End every report with one status line of its own, exactly one of: "DONE" (you finished), "NEEDS YOU: …".'
     expect(
-      withoutProtocol(`${brief}\n\n${VERIFY_BRIEF}\n\n${STATUS_LINE_RULE}\n\n${ASK_RULE}`)
+      withoutProtocol(`${brief}\n\n${VERIFY_BRIEF}\n\n${OLD_STATUS_LINE_RULE}\n\n${STATUS_TOOL_RULE}\n\n${ASK_RULE}`)
     ).toBe(brief)
     expect(withoutProtocol(`${brief}\n\n${old}`)).toBe(brief)
   })

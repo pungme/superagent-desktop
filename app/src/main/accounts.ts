@@ -175,6 +175,8 @@ interface AccountsFile {
    * order long after the first ones had allowance again (2026-11-25).
    */
   picked: Record<string, true>
+  /** How often each chat's account was set (`accountSets`). */
+  sets?: Record<string, number>
   /** Accounts whose credentials the CLI last refused, with its reason. */
   auth: Record<string, string>
   /** Accounts the CLI refused as a whole (org disabled access…): its words; held with `limits`. */
@@ -280,6 +282,7 @@ function load(): AccountsFile {
       chats: raw.chats && typeof raw.chats === 'object' ? raw.chats : {},
       moved: raw.moved && typeof raw.moved === 'object' ? raw.moved : {},
       picked: raw.picked && typeof raw.picked === 'object' ? raw.picked : {},
+      sets: raw.sets && typeof raw.sets === 'object' ? raw.sets : {},
       auth: raw.auth && typeof raw.auth === 'object' ? raw.auth : {},
       blocked: raw.blocked && typeof raw.blocked === 'object' ? raw.blocked : {},
       usage: raw.usage && typeof raw.usage === 'object' ? raw.usage : {},
@@ -638,6 +641,7 @@ function announceMainMoved(chatId: string, accountId: string): void {
       for (const w of workers)
         if (f.picked[w]) {
           delete f.picked[w]
+          countSet(f, w)
           dropped = true
         }
       if (dropped) save()
@@ -648,12 +652,18 @@ function announceMainMoved(chatId: string, accountId: string): void {
   }
 }
 
+/** Each time a chat's account is set, the same one too: away and back by hand is not "untouched". */
+const countSet = (f: AccountsFile, chatId: string): void =>
+  void ((f.sets ??= {})[chatId] = (f.sets[chatId] ?? 0) + 1)
+export const accountSets = (chatId: string): number => load().sets?.[chatId] ?? 0
+
 /** Put a chat on an account for now (a limit moved it, or it went back): the order still rules. */
 export function pinChatAccount(chatId: string, accountId: string): void {
   const f = load()
   const was = f.chats[chatId]
   f.chats[chatId] = accountId
   delete f.picked[chatId]
+  countSet(f, chatId)
   save()
   if (was !== accountId) announceMainMoved(chatId, accountId)
 }
@@ -675,6 +685,7 @@ export function pickChatAccount(chatId: string, accountId: string): void {
   f.chats[chatId] = accountId
   f.picked[chatId] = true
   delete f.moved[chatId]
+  countSet(f, chatId)
   save()
   if (was !== accountId) announceMainMoved(chatId, accountId)
 }
@@ -1017,6 +1028,11 @@ export function priorityList(): Account[] {
   return rankAccounts(per, load().priority)
 }
 
+/** The person made that order themselves; false: each agent's accounts in turn. */
+export function usesOwnPriority(): boolean {
+  return !!load().priority?.length
+}
+
 /**
  * Put every account in one order across agents. Each agent's own order (and the
  * account its new chats start on) follows it. An empty list goes back to "each
@@ -1117,6 +1133,12 @@ function agentHasAllowance(p: AgentProvider): boolean {
  * An account ran dry mid-chat. Decide what happens — move the chat now (auto)
  * or leave the choice to the user (ask) — and tell the windows either way.
  */
+/** Chats that only ever run on the agent they are on (somebody else's app). */
+let staysOnAgent: (chatId: string) => boolean = () => false
+export function setStaysOnAgent(fn: (chatId: string) => boolean): void {
+  staysOnAgent = fn
+}
+
 export function reportLimit(
   chatId: string,
   provider: AgentProvider,
@@ -1149,8 +1171,9 @@ export function reportLimit(
   if (load().priority?.length) {
     // An order across agents: the next account in it, whichever agent it is.
     const next = nextInPriority(priorityList(), accountId, usableAccount)
-    agents = next && next.provider !== provider ? [next.provider] : []
-    if (mode === 'auto' && next) {
+    const stays = staysOnAgent(chatId)
+    agents = next && next.provider !== provider && !stays ? [next.provider] : []
+    if (mode === 'auto' && next && !(stays && next.provider !== provider)) {
       pinChatAccount(chatId, next.id)
       noteMoved(chatId, provider, accountId, next.id)
       if (next.provider === provider) switchedTo = next
@@ -1166,7 +1189,8 @@ export function reportLimit(
       noteMoved(chatId, provider, accountId, switchedTo.id)
     }
     // No account of this agent left: another agent that can take the chat.
-    agents = alternatives.length ? [] : agentsToTry(provider, agentHasAllowance)
+    agents =
+      alternatives.length || staysOnAgent(chatId) ? [] : agentsToTry(provider, agentHasAllowance)
     switchedToAgent = mode === 'auto' && !switchedTo && agents.length ? agents[0] : null
     if (switchedToAgent) {
       // The new agent's account is the one it picks when it starts.
@@ -1945,7 +1969,10 @@ export async function addClaudeLogin(
  */
 function moveAccount(from: string, to: string): void {
   const f = load()
-  for (const [chatId, acct] of Object.entries(f.chats)) if (acct === from) f.chats[chatId] = to
+  for (const [chatId, acct] of Object.entries(f.chats)) if (acct === from) {
+    f.chats[chatId] = to
+    countSet(f, chatId)
+  }
   for (const p of Object.keys(f.defaults) as AgentProvider[])
     if (f.defaults[p] === from) f.defaults[p] = to
   if (f.order) {
@@ -1971,6 +1998,7 @@ export function removeAccount(id: string): void {
     if (acct === id) {
       delete f.chats[chatId]
       delete f.picked[chatId]
+      countSet(f, chatId)
     }
   if (f.defaults[stored.provider] === id) delete f.defaults[stored.provider]
   if (f.order?.[stored.provider]) {
@@ -2528,7 +2556,7 @@ export function registerAccountsIpc(): void {
     reorderAccounts(provider, ids)
   )
   ipcMain.handle('accounts:priority', () => ({
-    custom: !!load().priority?.length,
+    custom: usesOwnPriority(),
     list: priorityList()
   }))
   ipcMain.handle('accounts:set-priority', (_e, ids: string[]) =>

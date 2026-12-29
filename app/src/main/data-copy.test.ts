@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, appendFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, appendFileSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
@@ -55,6 +55,30 @@ describe.skipIf(!existsSync(SQLITE))('a copy of the live stores, taken by the ap
     t.close()
     expect(put.run('after').changes).toBe(1)
     expect(describeCopy(copy)).toContain(copy.folder)
+  })
+
+  it('strips phone keys and companion settings only in the copy, and never copies identity files', async () => {
+    cove.exec("CREATE TABLE devices (id TEXT, secret BLOB, nextSecret BLOB, approvalKey BLOB, pushToken TEXT); CREATE TABLE kv (key TEXT, value TEXT)")
+    cove.prepare('INSERT INTO devices VALUES (?, ?, ?, ?, ?)').run('phone', Buffer.from('secret'), Buffer.from('next'), Buffer.from('approval'), 'push')
+    cove.exec("INSERT INTO kv VALUES ('companion.relay', 'wss://example.test'), ('companion.direct.phones', '[phone]'), ('theme', 'dark')")
+    mkdirSync(join(live, 'companion'))
+    writeFileSync(join(live, 'companion', 'identity.bin'), 'stand-in identity')
+    const a = await copyStores(live, root)
+    const db = new Database(join(a.folder, 'cove.db'), { readonly: true })
+    expect(db.prepare('SELECT count(*) FROM devices').pluck().get()).toBe(0)
+    expect(db.prepare('SELECT * FROM kv').all()).toEqual([{ key: 'theme', value: 'dark' }])
+    db.close()
+    expect(existsSync(join(a.folder, 'companion'))).toBe(false)
+    expect(cove.prepare('SELECT count(*) FROM devices').pluck().get()).toBe(1)
+    expect(cove.prepare('SELECT count(*) FROM kv').pluck().get()).toBe(3)
+    expect(readFileSync(join(live, 'companion', 'identity.bin'), 'utf8')).toBe('stand-in identity')
+    // Pre-fix cached snapshots must not be handed out on the next request.
+    const manifest = JSON.parse(readFileSync(join(a.folder, 'copy.json'), 'utf8'))
+    delete manifest.companionStripped
+    writeFileSync(join(a.folder, 'copy.json'), JSON.stringify(manifest))
+    const b = await copyStores(live, root)
+    expect(b.reused).toBe(false)
+    expect(b.folder).not.toBe(a.folder)
   })
 
   it('shares one copy between callers and for an hour, unless it was written to or fresh is asked', async () => {

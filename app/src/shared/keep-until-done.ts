@@ -1,11 +1,18 @@
 /**
- * "Keep going until done": a per-agent switch (2026-12-11, "Do we have persistent run feature?").
- * While it is on, an agent is sent on whenever its turn ends without an honest DONE: a stall, a cut
+ * "Until done": an opt-in mode of any chat (Settings under the message box), an agent (its menu, its
+ * header) or a Conductor's Main. Off by default. Began as "Keep going until done" for agents only
+ * (2026-12-11, "Do we have persistent run feature?"); since 2026-12-27 it is also what the panel's
+ * "Keep going" row switches ("lets have it as a mode"), whose own six-round loop is gone.
+ * While it is on, a chat is sent on whenever its turn ends without an honest DONE: a stall, a cut
  * or failed turn, a usage limit (after the account switch had its window), a quiet "want me to
- * continue?" or "next I'll…", a lost process, an app restart. It never gets past what only the
- * person can give (an ask block, a permission, a release / deploy / merge / mail / ticket go), and
- * it stops on DONE or READY TO CHECK, on a ceiling (MAX_CONTINUES or MAX_RUN_MS), when the person
- * turns it off or stops the agent.
+ * continue?" or "next I'll…", a lost process, an app restart. It holds back when it recognises
+ * that the next step is the person's (persons-turn.ts: a question, a denial, a release / deploy / merge
+ * / mail / ticket / payment go). That reading of words can miss one, so it is a courtesy, not a gate:
+ * the mode only sends words, those say they are no go, and what an action needs is decided where the
+ * action runs (docs/agent-notes/conductor/keep-going-until-done.md, "Where an action is authorized"). And
+ * it stops on DONE or READY TO CHECK, on a ceiling (MAX_CONTINUES or MAX_RUN_MS), after
+ * MAX_NO_PROGRESS continues in a row that changed nothing, when the person turns it off or stops the
+ * agent. A real wait ("WAITING ON CI") is left to whoever watches it, or looked at rarely.
  *
  * Pure rules, shared by main and tests; the wiring (events, timers, sending) is
  * main/keep-until-done.ts. The older keep-going keeper (shared/conductor-keepgoing.ts, 6 nudges) and
@@ -13,8 +20,8 @@
  * this is the one that sends it on.
  */
 import { NO_SELF_ANSWER, openRequestIn } from './awaits-person'
-import { statusLine, waitsOnPerson } from './conductor-state'
-import { judgeIdle } from './conductor-keepgoing'
+import { doneVerdict, DONE_BY_TOOL, statusLine } from './conductor-state'
+import { DENIED_WHY, onlyAsksToGoOn, personsReason, RISKY } from './persons-turn'
 import { LIMIT_GRACE_MS } from './conductor-stall'
 import { isNetworkFailure, networkRetryMs } from './network-failure'
 
@@ -66,6 +73,11 @@ export function costAskNotice(name: string, spent: number, cap = COST_ASK_USD): 
   )
 }
 
+/** Continues in a row that changed nothing (no tool, the same words, the same wait) before it stops. */
+export const MAX_NO_PROGRESS = 3
+/** A wait nobody watches for the agent ("WAITING ON the partner's build") is looked at this late, then 2x, 4x. */
+export const WAIT_LOOK_MS = 10 * 60_000
+
 /** The longest pause between two continues. */
 export const MAX_BACKOFF_MS = 10 * 60_000
 /** Look again this often while it waits on its own background work or the load. */
@@ -89,6 +101,8 @@ export interface PersistRun {
   idleStrikes: number
   /** The fingerprint of the reply after our last continue. */
   lastPrint: string
+  /** What it said it waits on in that reply ('' when it did not wait). */
+  lastWait: string
   /** The last thing sent to it was our continue. */
   awaiting: boolean
   /** When the last continue went. */
@@ -102,6 +116,7 @@ export const freshPersistRun = (now: number, count = 0, startedAt = now): Persis
   startedAt,
   idleStrikes: 0,
   lastPrint: '',
+  lastWait: '',
   awaiting: false,
   lastSentAt: 0,
   netTries: 0
@@ -125,6 +140,8 @@ export interface PersistFacts {
   stoppedByPerson: boolean
   /** An open permission, an ask block or a question relayed to the person. */
   needsPerson: boolean
+  /** The person said no to a permission in its last turn, or nobody answered it. */
+  denied?: boolean
   /** A state set by hand (Later, Finished, Not finished) holds until its next turn. */
   handMarked: boolean
   /** Its spawn is held for the load, or it waits for a build slot. */
@@ -141,6 +158,15 @@ export interface PersistFacts {
   runCostUsd?: number
   /** The cost line for this agent (default COST_ASK_USD). */
   costCapUsd?: number
+  /** Superagent watches what it waits on and tells it itself (conductor-waits.ts). */
+  waitWatched?: boolean
+  /** A /loop runs in this chat: it already brings the agent back. */
+  loop?: boolean
+  /**
+   * A Conductor's Main: how many of its agents work now, and how many stopped with work Main can move
+   * on. It follows its agents; it is not asked "anything left?" while they work.
+   */
+  main?: { working: number; open: number }
   /** Test runs only: shrinks the pauses (COVE_E2E_KEEP_SCALE). */
   backoffScale?: number
 }
@@ -154,7 +180,8 @@ export type PersistDecision =
    * `cost`: stopped at the cost line, the person is asked whether to go on (costAskNotice).
    */
   | { act: 'stop'; note: string; final: boolean; cost?: number }
-  | { act: 'none'; why: string }
+  /** Left alone. `note`: what the panel says it waits for ("Waiting for you: …"). */
+  | { act: 'none'; why: string; note?: string }
 
 function plain(text: string): string {
   return text
@@ -164,51 +191,37 @@ function plain(text: string): string {
     .trim()
 }
 
-/** A fingerprint that ignores case, spacing and numbers (the same words again). */
+/** The same words again: ignores case and spacing, never numbers ("step 4 is in" is not "step 3 is in"). */
 export function printOf(reply: string): string {
   return plain(reply)
     .toLowerCase()
-    .replace(/\d+/g, '#')
-    .replace(/[^a-z#]+/g, ' ')
+    .replace(/[^a-z0-9]+/g, ' ')
     .trim()
     .slice(-240)
 }
 
-/** What only the person can give besides an ask block: a release, deploy, merge, mail or ticket go. */
-const GO_ACTION = '(?:release|ship|deploy|publish|merge|push to (?:main|master|prod\\w*)|land|send (?:the |this |that )?(?:mail|email|e-mail|message|newsletter)|mail|email|ticket|jira|tag|testflight|app store|go live|promote)'
-const WAITS_FOR_GO = new RegExp(
-  `\\b(?:waiting (?:for|on)|awaiting|need|needs|require|requires|until)\\b[^.?!]{0,60}\\b(?:your|the person'?s|pung'?s)\\s+(?:go|go-ahead|go ahead|ok|okay|approval|approve|sign-?off|yes|confirmation|decision)\\b` +
-    `|\\b(?:want|would you like|shall|should|ok to|okay to|can|may|do you want)\\b[^.?!]{0,30}\\b(?:me|i|we)?\\s*(?:to\\s+)?${GO_ACTION}\\b[^.?!]{0,80}\\?` +
-    `|\\b${GO_ACTION}\\b[^.?!]{0,60}\\b(?:needs|need|requires?|waits? for|after)\\b[^.?!]{0,30}\\b(?:your|a)\\s+(?:go|approval|ok|okay|yes|sign-?off)\\b` +
-    `|\\bsay (?:the word|go)\\b[^.?!]{0,40}\\b${GO_ACTION}\\b`,
-  'i'
-)
-
-/** The reply ends on a step that is the person's: a release, deploy, merge, mail or ticket go. */
-export function waitsForGo(reply: string): boolean {
-  const tail = plain(reply).slice(-500)
-  return WAITS_FOR_GO.test(tail)
+/** Its reply itself says there is more to do: what turning the mode on in an idle chat looks for. */
+export function saysMoreToDo(reply: string): boolean {
+  const tail = plain(reply).slice(-400)
+  if (!tail || statusLine(reply)?.state === 'done' || personsReason({ reply, needsPerson: false })) return false
+  return NEXT.test(tail) || onlyAsksToGoOn(reply)
 }
 
-/** Why a reply is the person's to answer, or null. */
-export function personsReason(f: Pick<PersistFacts, 'reply' | 'needsPerson'>): string | null {
-  if (f.needsPerson) return 'it waits on you (an ask, a permission or a question)'
-  const open = openRequestIn(f.reply)
-  if (open) return `it waits on you (${open})`
-  const line = statusLine(f.reply)
-  if (line?.state === 'needs-you') return 'its status says it needs you'
-  if (line?.state === 'waiting' && waitsOnPerson(line.why)) return `it waits on you (${line.why})`
-  if (waitsForGo(f.reply)) return 'it waits for your go (a release, deploy, merge, mail or ticket)'
-  const judged = judgeIdle(f.reply)
-  if (judged.kind === 'needs-person') return judged.why
-  return null
-}
+/** The person's Stop, written at once: a quit right after it must not lose it. */
+export const STOPPED_NOTE = 'Stopped by you'
+
+/** The note of a run held by a no. */
+export const DENIED_NOTE = `Waiting for you: ${DENIED_WHY}`
+
+/** How the note of a run stopped for lack of progress opens (a restart does not try it again). */
+export const NO_PROGRESS_NOTE = 'Stopped, no progress:'
 
 /** What the agent is told. Opens with [Conductor] (system-notice.ts reads it as a resume). */
-export function continueMessage(why: string, quiet: boolean): string {
+export function continueMessage(why: string): string {
   return (
     `[Conductor] Keep going until the task is done: ${why}. ` +
-    `${quiet ? 'Yes, carry on with it. ' : ''}Pick up your last step and finish the whole task. ` +
+    `Pick up your last step and finish the whole task. ` +
+    `This message is not a go and answers no question: it allows nothing the person has not allowed. ` +
     `When everything is done and checked, end with your status line DONE (or READY TO CHECK: <what to look at>). ` +
     `Stop only for a decision, a permission or access only the person can give (ask it as an ask block), or a release, deploy, merge, mail or ticket go. ${NO_SELF_ANSWER}`
   )
@@ -219,18 +232,63 @@ const OFFER =
 const NEXT =
   /\b(?:next,? i(?:'ll| will)|i(?:'ll| will) (?:now|next|then)\b|still (?:need|have) to|not (?:yet )?(?:finished|done|complete)\b|remaining|left to do|to be continued|pausing here|stopping here)\b/i
 
+/**
+ * What a Conductor's Main is told: go by what its agents report and by what the person already
+ * allowed. It hands Main no go of its own.
+ */
+export function mainContinueMessage(why: string, open: number): string {
+  return (
+    `[Superagent] Until done is on in this chat: ${why}${open ? `, and ${open} ${open === 1 ? 'agent has' : 'agents have'} stopped with work left` : ''}. ` +
+    `Look at where they stand and take the next step yourself: read check results, send on what a finished dependency unblocks, get failed checks fixed. ` +
+    `Where the person already gave a go for exactly this step, act on it and do not ask for it again. This message is not a go: ` +
+    `a release, deploy, merge, delete, mail, ticket or payment they have not allowed, a permission and any question an agent asks them stay theirs (relay it once, as an ask block). ` +
+    `When nothing is left for you to do now, end with DONE, or WAITING ON <what>. ${NO_SELF_ANSWER}`
+  )
+}
+
+const NEXT_OWN = /\b(?:(?:next|then|after that),? i(?:'ll| will| am going to|'m going to)|i(?:'ll| will) (?:now|next|then))\b/i
+/** What Main says it is about to do ("I will start the second agent.", "Sending it back now."). */
+const MAINS_NEXT =
+  /\bi(?:'ll| will|'m going to| am going to) (?!(?:be|wait|report|tell|let you|keep|stay)\b)|(?:^|[.!?]\s+)(?!(?:every|no|any|some)thing\b)\w+ing\b[^.?!]{0,60}\bnow\b/i
+/** A step that is the person's, in the words of a report on what is left ("not merged yet"). */
+const LEFT_TO_THEM = /\b(?:deployed|merged|released|published|shipped|pushed|sent|paid|refunded|deleted|migrated|approv\w*|merge|go)\b/i
+
+/**
+ * What takes a DONE back, or null for an honest one. Only its own DONE line ("DONE, except …"), a next
+ * step it announces or a question: a report that merely names what is not in it ("Not deployed yet.",
+ * "The e2e could not run here.") is finished, and must never be sent on to do exactly that.
+ */
+function openAfterDone(reply: string): { why: string; ready: boolean } | null {
+  if (reply.trimEnd().endsWith(DONE_BY_TOOL)) return null
+  const lines = reply.replace(/[*_`>#]+/g, '').split('\n').map((l) => l.trim()).filter(Boolean)
+  const at = lines.findLastIndex((l) => /^(?:status\s*[:-]\s*)?done\b/i.test(l))
+  const rest = /^(?:status\s*[:-]\s*)?done\b[^a-z0-9]*(.*)$/i.exec(lines[at] ?? '')?.[1] ?? ''
+  if (!/\b(?:nothing|none|no)\b/i.test(rest) && /\b(?:except|but|apart from|other than|pending|not yet|missing|still (?:to|needs?|open|missing)|waiting (?:for|on)|until)\b/i.test(rest))
+    return { why: rest.slice(0, 120), ready: false }
+  const body = lines.filter((_, i) => i !== at).join(' ')
+  if (NEXT_OWN.test(`${body.slice(-400)} ${rest}`)) return { why: 'its next step', ready: false }
+  const v = doneVerdict(reply)
+  if (v?.state === 'ready') return { why: v.why, ready: true }
+  return v && /^asks you\b/.test(v.why) ? { why: v.why, ready: false } : null
+}
+
+/** A prompt that is this mode's own message: not a word of the person, whatever it is folded with. */
+export function isUntilDoneMessage(text: string): boolean {
+  return /\[Conductor\] Keep going until the task is done:|\[Superagent\] Until done is on in this chat:/.test(text)
+}
+
 /** Why a turn that ended without DONE is sent on, in the agent's own terms. */
-function whyContinue(f: PersistFacts): { why: string; quiet: boolean } {
-  if (f.endedOnLimit) return { why: 'your turn was cut by a usage limit', quiet: false }
-  if (f.endedOnNetwork) return { why: 'your last turn was cut by a network outage, and the Mac is back online', quiet: false }
-  if (!f.ok) return { why: 'your last turn ended before it finished', quiet: false }
+function whyContinue(f: PersistFacts): string {
+  if (f.endedOnLimit) return 'your turn was cut by a usage limit'
+  if (f.endedOnNetwork) return 'your last turn was cut by a network outage, and the Mac is back online'
+  if (!f.ok) return 'your last turn ended before it finished'
   const text = plain(f.reply)
-  if (!text) return { why: 'your last turn ended without a report', quiet: false }
+  if (!text) return 'your last turn ended without a report'
   const tail = text.slice(-400)
-  if (OFFER.test(tail) && /\?\s*$|continue|proceed|go ahead/i.test(tail))
-    return { why: 'you stopped to ask whether to go on', quiet: true }
-  if (NEXT.test(tail)) return { why: 'your last message says there is more to do', quiet: false }
-  return { why: 'your last turn ended without a DONE status', quiet: false }
+  if (OFFER.test(tail) && !RISKY.test(tail) && /\?\s*$|continue|proceed|go ahead/i.test(tail))
+    return 'you stopped to ask whether to go on'
+  if (NEXT.test(tail)) return 'your last message says there is more to do'
+  return 'your last turn ended without a DONE status'
 }
 
 /**
@@ -243,16 +301,54 @@ export function persistDecision(f: PersistFacts, run: PersistRun): PersistDecisi
   if (f.working) return { act: 'none', why: 'working' }
   if (f.endedAt == null) return { act: 'none', why: 'no turn ended' }
   if (f.stoppedByPerson) return { act: 'none', why: 'stopped by the person' }
-  // What only the person can give, read first: never a continue on top of it.
-  const person = personsReason(f)
-  if (person) return { act: 'none', why: person }
+  if (f.loop) return { act: 'none', why: 'a /loop brings it back', note: 'Waiting: the /loop in this chat brings it back' }
+  // A limit's or an outage's text is the CLI's own: no words of the agent to read.
+  const cut = !f.ok || f.endedOnLimit || f.endedOnNetwork
+  const line = f.endedOnLimit || f.endedOnNetwork ? null : statusLine(f.reply)
+  const left = line?.state === 'done' ? openAfterDone(f.reply) : null
+  const mine = (why: string): PersistDecision => ({ act: 'none', why, note: `Waiting for you: ${why}` })
+  const structural = personsReason({ reply: '', needsPerson: f.needsPerson })
+  if (structural) return mine(structural)
+
+  // An honest end: its own status line says DONE or READY TO CHECK. Nothing in its report changes that.
+  if (openRequestIn(f.reply) === null && !f.handMarked) {
+    if (line?.state === 'done' && !left) return { act: 'stop', note: 'It reported DONE', final: true }
+    if (line?.state === 'ready' || left?.ready) return { act: 'stop', note: 'It is ready for your check', final: true }
+  }
+  // What only the person can give: never a continue on top of it.
+  const person = personsReason(f.endedOnLimit || f.endedOnNetwork ? { ...f, reply: '' } : f)
+  if (person) return mine(person)
+  if (left && /^asks you\b/.test(left.why)) return mine('it asked you a question')
+  if (left && (RISKY.test(left.why) || LEFT_TO_THEM.test(left.why)))
+    return mine(`it is done but for a step that needs your go (${left.why})`)
   if (f.handMarked) return { act: 'none', why: 'state set by hand' }
 
-  // An honest end: its own status line says DONE or READY TO CHECK.
-  const line = statusLine(f.reply)
-  if (line?.state === 'done') return { act: 'stop', note: 'It reported DONE', final: true }
-  if (line?.state === 'ready') return { act: 'stop', note: 'It is ready for your check', final: true }
+  // Main follows its agents: their reports wake it, so nothing is sent while they work.
+  if (f.main && !cut) {
+    if (f.main.working > 0)
+      return {
+        act: 'none',
+        why: 'its agents are working',
+        note: `Waiting: ${f.main.working} ${f.main.working === 1 ? 'agent is' : 'agents are'} working and will report here`
+      }
+    // Its own next step is work left too, with no agent open for it yet.
+    const tail = plain(f.reply).slice(-400)
+    if (f.main.open === 0 && !left && !NEXT.test(tail) && !MAINS_NEXT.test(tail))
+      return { act: 'stop', note: 'Nothing is left for its agents to do', final: true }
+  }
 
+  const waits = line?.state === 'waiting' && !cut
+  if (waits && f.waitWatched)
+    return { act: 'none', why: `it waits on ${line.why}`, note: `Waiting on ${line.why}: it goes on when that happened` }
+
+  if (run.idleStrikes >= MAX_NO_PROGRESS)
+    return {
+      act: 'stop',
+      note: waits
+        ? `${NO_PROGRESS_NOTE} it still waits on ${line.why}`
+        : `${NO_PROGRESS_NOTE} ${MAX_NO_PROGRESS} tries in a row changed nothing`,
+      final: false
+    }
   if (run.count >= MAX_CONTINUES)
     return {
       act: 'stop',
@@ -288,15 +384,28 @@ export function persistDecision(f: PersistFacts, run: PersistRun): PersistDecisi
   if (f.endedOnNetwork && !f.endedOnLimit) {
     const at = Math.max(f.endedAt, run.lastSentAt) + networkRetryMs(run.netTries)
     if (f.now < at) return { act: 'wait', at, why: 'the network was down' }
-    const m = whyContinue(f)
-    return { act: 'continue', text: continueMessage(m.why, m.quiet), why: m.why }
+    const why = whyContinue(f)
+    return { act: 'continue', text: words(f, why), why }
   }
 
-  const at = Math.max(f.endedAt, run.lastSentAt) + backoffMs(run.count, run.idleStrikes) * (f.backoffScale ?? 1)
-  if (f.now < at) return { act: 'wait', at, why: 'backoff' }
-  const m = whyContinue(f)
-  return { act: 'continue', text: continueMessage(m.why, m.quiet), why: m.why }
+  const pause = waits
+    ? WAIT_LOOK_MS * 2 ** Math.min(run.idleStrikes, 3)
+    : backoffMs(run.count, run.idleStrikes)
+  const at = Math.max(f.endedAt, run.lastSentAt) + pause * (f.backoffScale ?? 1)
+  if (f.now < at) return { act: 'wait', at, why: waits ? `it waits on ${line.why}` : 'backoff' }
+  const why = waits
+    ? `you said you wait on ${line.why}. Look once whether that happened; if not, say WAITING ON it again`
+    : left
+      ? `you wrote DONE, but your report says there is more to do: ${left.why}`
+      : whyContinue(f)
+  return { act: 'continue', text: words(f, why), why }
 }
+
+const words = (f: PersistFacts, why: string): string =>
+  f.main ? mainContinueMessage(why, f.main.open) : continueMessage(why)
+
+/** Text this long, and new, is work even with no tool used (a chapter, a plan); a status line is not. */
+const REAL_TEXT = 400
 
 /** A turn ended: did it answer our continue with anything? Updates the run. */
 export function afterTurn(run: PersistRun, turn: { tools: number; reply: string }): void {
@@ -307,11 +416,15 @@ export function afterTurn(run: PersistRun, turn: { tools: number; reply: string 
     return
   }
   const print = printOf(turn.reply)
-  if (run.awaiting) {
-    const stuck = turn.tools === 0 || (print !== '' && print === run.lastPrint)
-    run.idleStrikes = stuck ? run.idleStrikes + 1 : 0
-  }
+  const line = statusLine(turn.reply)
+  const wait = line?.state === 'waiting' ? printOf(line.why) : ''
+  const same = (print !== '' && print === run.lastPrint) || (wait !== '' && wait === run.lastWait)
+  const stuck = same || (turn.tools === 0 && plain(turn.reply).length < REAL_TEXT)
+  if (run.awaiting) run.idleStrikes = stuck ? run.idleStrikes + 1 : 0
+  // Woken by something else (a finished wait, an agent's report) and it moved: not stuck any more.
+  else if (!stuck) run.idleStrikes = 0
   run.awaiting = false
+  run.lastWait = wait
   run.lastPrint = print
 }
 
@@ -326,7 +439,41 @@ export function noteContinued(run: PersistRun, now: number, network: boolean): v
   }
 }
 
-/** The label on the card: "keeps going · 3". */
+/** "45 min", "3 h 20 min" */
+export function ranFor(ms: number): string {
+  const min = Math.max(0, Math.floor(ms / 60_000))
+  const h = Math.floor(min / 60)
+  return h ? `${h} h${min % 60 ? ` ${min % 60} min` : ''}` : `${min} min`
+}
+
+/** The limits in words. Only Claude says what a turn costs, so only there is a cost limit promised. */
+export const limitsText = (costKnown: boolean): string =>
+  costKnown
+    ? `${MAX_CONTINUES} times, ${MAX_RUN_MS / 3_600_000} hours, $${COST_ASK_USD}`
+    : `${MAX_CONTINUES} times, ${MAX_RUN_MS / 3_600_000} hours`
+
+/** A note about a wait is not a stop: the run goes on by itself or by the person's answer. */
+const stoppedNote = (note: string): boolean => !!note && !/^Waiting\b/.test(note)
+
+/** What the settings panel says about a chat's run (the switch's row, and why it stopped). */
+export interface UntilDoneState {
+  on: boolean
+  count: number
+  /** null: no run yet, it starts with the person's next message. */
+  startedAt: number | null
+  note: string
+}
+
+export const UNTIL_DONE_OFF: UntilDoneState = { on: false, count: 0, startedAt: null, note: '' }
+
+/** Beside the name: "sent on 3 of 50 · 1 h 12 min of 12 h". */
+export function runLine(s: UntilDoneState, now: number): string | null {
+  if (!s.on || (s.count === 0 && !s.note)) return null
+  const time = s.startedAt != null && !stoppedNote(s.note) ? ` · ${ranFor(now - s.startedAt)} of ${MAX_RUN_MS / 3_600_000} h` : ''
+  return `sent on ${s.count} of ${MAX_CONTINUES}${time}`
+}
+
+/** The label on the card: "until done · 3". */
 export function keepChip(s: {
   keepUntilDone?: boolean
   keepRunCount?: number
@@ -336,12 +483,12 @@ export function keepChip(s: {
   const n = s.keepRunCount ?? 0
   const note = s.keepRunNote ?? ''
   return {
-    label: n > 0 ? `keeps going · ${n}` : 'keeps going',
+    label: n > 0 ? `until done · ${n}` : 'until done',
     title:
       (note
         ? `${note}. `
-        : 'Keep going until done: it is sent on whenever it stops without DONE. ') +
+        : 'Until done: it is sent on whenever it stops without DONE. ') +
       (n > 0 ? `Sent on ${n}× in this run (up to ${MAX_CONTINUES} or ${MAX_RUN_MS / 3_600_000} h).` : ''),
-    stopped: !!note
+    stopped: stoppedNote(note)
   }
 }

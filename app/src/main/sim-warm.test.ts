@@ -80,10 +80,14 @@ const {
   shutDownSimulatorsOf,
   sleepIdleSimulators
 } = await import('./sim-cleanup')
-const { SIM_WARM_MS, WARM_MAX_BYTES, warmSimulator } = await import('./sim-warm')
+const { SIM_WARM_MS, WARM_MAX_BYTES, warmSimulators } = await import('./sim-warm')
+const warmSimulator = (): { udid: string; since: number } | null => warmSimulators().at(-1) ?? null
+/** Room for one left on, not two. */
+const someMemory = (): void => void vi.stubEnv('COVE_E2E_FREEMEM', '12000')
 setSimAgentProbe((c) => h.busy.has(c))
 
 beforeEach(async () => {
+  vi.unstubAllEnvs()
   // The look for left apps of the test before (it is not waited for) is over.
   await new Promise((r) => setTimeout(r, 15))
   h.kv.clear()
@@ -152,7 +156,8 @@ describe('a finished agent leaves its simulator on', () => {
     await makeRoomForBoot(B, 'two')
     expect(h.shut).toEqual([A])
   })
-  it('one at a time: the next one left on takes its place', async () => {
+  it('little memory, one at a time: the next one left on takes its place', async () => {
+    someMemory()
     h.state[B] = 'Booted'
     h.owner[B] = 'two'
     await shutDownSimulatorsOf('one')
@@ -162,6 +167,7 @@ describe('a finished agent leaves its simulator on', () => {
     expect(warmSimulator()?.udid).toBe(B)
   })
   it('one a test runs on is not turned off for the next: that one goes instead', async () => {
+    someMemory()
     h.state[B] = 'Booted'
     h.owner[B] = 'two'
     await shutDownSimulatorsOf('one')
@@ -171,12 +177,47 @@ describe('a finished agent leaves its simulator on', () => {
     expect(warmSimulator()?.udid).toBe(A)
   })
   it('nor when an agent turns off all of its own', async () => {
+    someMemory()
     h.state[B] = 'Booted'
     h.owner[B] = 'two'
     await shutDownSimulatorsOf('one')
     h.ps = `/usr/bin/xcodebuild test -destination platform=iOS Simulator,id=${A}`
     expect((await shutDownAllSimulators('two')).done).toEqual(['B'])
     expect(h.shut).toEqual([B])
+  })
+  it('with memory to spare two stay on, each for its own ten minutes, and a third takes the oldest place', async () => {
+    const C = 'CCCCCCCC-0000-0000-0000-000000000003'
+    h.state = { [A]: 'Booted', [B]: 'Booted', [C]: 'Booted' }
+    h.owner = { [A]: 'one', [B]: 'two', [C]: 'three' }
+    h.busy.add('three')
+    await shutDownSimulatorsOf('one')
+    await new Promise((r) => setTimeout(r, 5))
+    await shutDownSimulatorsOf('two')
+    expect(h.shut).toEqual([])
+    expect(warmSimulators().map((w) => w.udid)).toEqual([A, B])
+    expect((await shutDownAllSimulators('four')).done).toEqual([])
+    h.busy.clear()
+    await new Promise((r) => setTimeout(r, 5))
+    await shutDownSimulatorsOf('three')
+    await vi.waitFor(() => expect(warmSimulators().map((w) => w.udid)).toEqual([B, C]))
+    expect(h.shut).toEqual([A])
+    const [b, c] = warmSimulators()
+    expect(await sleepIdleSimulators(b.since + SIM_WARM_MS)).toEqual([B])
+    expect(await sleepIdleSimulators(c.since + SIM_WARM_MS)).toEqual([C])
+  })
+  it('two left on: a boot on a busy Mac turns both off', async () => {
+    h.state[B] = 'Booted'
+    h.owner[B] = 'two'
+    await shutDownSimulatorsOf('one')
+    await shutDownSimulatorsOf('two')
+    h.macBusy = true
+    h.state['CCCCCCCC-0000-0000-0000-000000000003'] = 'Shutdown'
+    await makeRoomForBoot('CCCCCCCC-0000-0000-0000-000000000003', 'three')
+    expect(h.shut.sort()).toEqual([A, B])
+  })
+  it('one kept by an older version is still known', () => {
+    h.kv.set('sim.warm', JSON.stringify({ udid: A, since: 5 }))
+    expect(warmSimulators()).toEqual([{ udid: A, since: 5 }])
   })
   it('the last agent\'s app is ended, Apple\'s own are not', async () => {
     h.apps =

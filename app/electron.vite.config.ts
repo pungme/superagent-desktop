@@ -15,6 +15,7 @@ export default defineConfig({
           'transcript-worker': resolve('src/main/transcript-worker.ts'),
           'store-read-worker': resolve('src/main/store-read-worker.ts'),
           'git-read-worker': resolve('src/main/git-read-worker.ts'),
+          'stall-watch-worker': resolve('src/main/stall-watch-worker.ts'),
           'sim-input-worker': resolve('src/main/sim-input-worker.ts')
         },
         // ws is a runtime dependency (shipped in node_modules); its optional native

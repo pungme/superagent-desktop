@@ -54,6 +54,11 @@ interface Session {
  */
 export class Terminals {
   private sessions = new Map<string, Session>()
+  // Closing a tab hides it immediately, but its native exit callback still owns a PTY.
+  private live = new Set<Session>()
+  private stopping = false
+  private stopped: Promise<number> | null = null
+  private onDrained: (() => void) | null = null
   constructor(private d: TermDeps) {}
 
   list(desk: string): TermTab[] {
@@ -63,6 +68,7 @@ export class Terminals {
   }
 
   create(desk: string, cwd: string, cols?: unknown, rows?: unknown): TermTab | null {
+    if (this.stopping) return null
     const mine = [...this.sessions.values()].filter((s) => s.desk === desk)
     if (mine.length >= TERM_TABS_MAX) return null
     const dir = cwd && this.d.dirExists(cwd) ? cwd : this.d.home
@@ -86,13 +92,17 @@ export class Terminals {
       n
     }
     pty.onData((chunk) => {
+      if (this.stopping || !this.sessions.has(s.id)) return
       s.kept = appendKept(s.kept, chunk)
       this.d.emitData(s.id, chunk)
     })
     pty.onExit(({ exitCode }) => {
       s.exited = exitCode
-      this.d.emitExit(s.id, exitCode)
+      this.live.delete(s)
+      if (!this.live.size) this.onDrained?.()
+      if (!this.stopping && this.sessions.has(s.id)) this.d.emitExit(s.id, exitCode)
     })
+    this.live.add(s)
     this.sessions.set(s.id, s)
     return { id: s.id, title: s.title, cwd: s.cwd, exited: null }
   }
@@ -136,10 +146,41 @@ export class Terminals {
     for (const id of [...this.sessions.keys()]) this.close(id)
   }
 
-  private kill(s: Session): void {
+  /** Keep JS alive until native exit callbacks have run, including recently closed tabs.
+   * Escalate a shell ignoring HUP on Unix; ConPTY does not accept signal names.
+   * Return the number still outstanding at the deadline so the caller can log it.
+   */
+  shutdown(graceMs = 300, timeoutMs = 2000): Promise<number> {
+    if (this.stopped) return this.stopped
+    this.stopping = true
+    this.stopped = new Promise<number>((resolve) => {
+      let finished = false
+      const finish = (): void => {
+        if (finished) return
+        finished = true
+        clearTimeout(force)
+        clearTimeout(deadline)
+        this.onDrained = null
+        // Leave the native callback's stack before allowing Electron to free Node.
+        setImmediate(() => resolve(this.live.size))
+      }
+      const force = setTimeout(() => {
+        for (const s of this.live) this.kill(s, this.d.platform === 'win32' ? undefined : 'SIGKILL')
+      }, graceMs)
+      const deadline = setTimeout(finish, timeoutMs)
+      this.onDrained = finish
+      this.sessions.clear()
+      // close() may have removed these tabs before shutdown started.
+      for (const s of this.live) this.kill(s)
+      if (!this.live.size) finish()
+    })
+    return this.stopped
+  }
+
+  private kill(s: Session, signal?: string): void {
     if (s.exited !== null) return
     try {
-      s.pty.kill()
+      s.pty.kill(signal)
     } catch {
       // already gone
     }

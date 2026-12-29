@@ -192,6 +192,23 @@ describe("one card's Delete", () => {
     expect(await one([plan()]).flow.deleteOne('w', 'x')).toEqual({ kind: 'gone' })
   })
 
+  it('looking again starts and shows nothing, whatever it finds', async () => {
+    vi.useFakeTimers()
+    const cases = [
+      [item('a', 'go'), 'clear'],
+      [{ ...item('a', 'tick'), reason: 'dirty' }, 'holds'],
+      [{ ...unmerged(), chatId: 'a' }, 'choose'],
+      [item('a', 'refuse'), 'running'],
+      [null, 'gone']
+    ] as [Parameters<typeof plan>[0] | null, string][]
+    for (const [i, kind] of cases) {
+      const s = one([i ? plan(i) : plan()])
+      expect((await s.flow.lookOne('w', 'a')).kind).toBe(kind)
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect([s.events, s.applied, s.asked, s.merged]).toEqual([[], [], [], []])
+    }
+  })
+
   it('commits not on main: asks the choice first and deletes nothing', async () => {
     const s = one([plan(unmerged())])
     expect(await s.flow.deleteOne('w', 'u')).toEqual({

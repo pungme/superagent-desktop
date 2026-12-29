@@ -6,10 +6,8 @@ import type {
   SessionHost
 } from './agent-backend'
 import {
-  backOnlineLine,
   friendlyFailure,
-  isNetworkFailure,
-  offlineLine
+  isNetworkFailure
 } from '../shared/network-failure'
 import { isModelFailure } from '../shared/model-failure'
 import { apiReachable } from './net-probe'
@@ -40,7 +38,7 @@ function networkLine(event: Record<string, unknown>): string | null {
  * The result of a turn we cut ourselves: over, its usage kept, never an error. `is_error` is left
  * out, so it is neither a failure nor proof that the account works.
  */
-const quietEnd = (event: Record<string, unknown>): Record<string, unknown> => ({
+export const quietEnd = (event: Record<string, unknown>): Record<string, unknown> => ({
   ...event,
   subtype: 'success',
   is_error: undefined,
@@ -56,12 +54,16 @@ export function isMissingConversation(reason: unknown): boolean {
 
 /** Failed starts in a row with nothing to answer, after which the process stays down. */
 const IDLE_RETRIES = 5
+const TRANSPORT_RETRIES = 5
 
 export type SessionStarter = (
   opts: AgentStartOptions,
   ctx: SessionContext,
   host: SessionHost
 ) => void
+
+/** Per chat: the process being ended, until it is confirmed gone. */
+const ending = new Map<string, Promise<boolean>>()
 
 /** One retry boundary for every CLI: only real limits finish a failed turn. */
 export function startWithModelRecovery(
@@ -72,6 +74,8 @@ export function startWithModelRecovery(
 ): void {
   let backend: AgentBackend | undefined
   let generation = 0
+  let retiring: Promise<boolean> | undefined
+  let terminationBlocked = false
   let stopped = false
   let interrupted = false
   /** hardInterrupt is ending the process: nothing goes in, and nothing it says is a failure. */
@@ -87,14 +91,35 @@ export function startWithModelRecovery(
   let resume = opts.resumeSessionId
   let producedOutput = false
   let hasReply = false
-  type Pending = { text: string; images: AgentImage[]; paths: string[]; uuid?: string }
+  /** `own`: Superagent's own /compact. Nobody waits for it, so it is never sent again. */
+  type Pending = { text: string; images: AgentImage[]; paths: string[]; uuid?: string; own?: boolean; continuation?: boolean }
   let pending: Pending[] = []
+  // Only messages belonging to the request that produced output may be replaced by a
+  // continuation. A later stdin write is not evidence that the CLI has read it.
+  let request: Pending[] = []
+  const stored = new Set<Pending>()
+  let echoes = false
+  const prepareResume = (): void => {
+    if (!pending.length || !resume || (!producedOutput && !stored.size)) return
+    const unread = pending.filter(p => !p.continuation && !stored.has(p))
+    pending = [{
+      text: 'Continue the pending user request from where you stopped. Do not repeat completed actions.',
+      images: [], paths: [], continuation: true
+    }, ...unread]
+    stored.clear()
+    request = []
+    producedOutput = false
+    hasReply = false
+  }
+  /** Ours was sent and has no result yet, also when an interrupt took it out of `pending`. */
+  let ownRuns = false
   const give = (b: AgentBackend, p: Pending): boolean =>
     p.uuid ? b.send(p.text, p.images, p.paths, p.uuid) : b.send(p.text, p.images, p.paths)
   // While the API is unreachable: one notice, rewritten in place with the count, and no relaunch
-  // until a cheap DNS check says the network is back (2026-12-22, ~30 identical error bubbles).
+  // until a cheap DNS check resolves the API name (2026-12-22, ~30 identical error bubbles).
   let offlineSince = 0
   let offlineTries = 0
+  let transportFailures = 0
   let offlineChecks = 0
   let offlineNotice = ''
   /** The CLI's "API Error: Can't reach…" line of the try in flight, held until its result. */
@@ -113,7 +138,7 @@ export function startWithModelRecovery(
       offline: true,
       noticeId: offlineNotice,
       update: !first,
-      message: offlineLine(offlineTries)
+      message: `Connection to ${(opts.provider ?? 'claude') === 'claude' ? 'Claude' : 'the model'} dropped. Trying again${offlineTries > 1 ? ` (${offlineTries} tries)` : ''}. Your messages are kept.`
     })
   }
   const backOnline = (): void => {
@@ -124,7 +149,7 @@ export function startWithModelRecovery(
       offline: false,
       noticeId: offlineNotice,
       update: true,
-      message: backOnlineLine(offlineTries, Date.now() - offlineSince)
+      message: `Connection restored after ${offlineTries} ${offlineTries === 1 ? 'try' : 'tries'}. Carrying on.`
     })
     offlineSince = 0
     offlineTries = 0
@@ -135,6 +160,8 @@ export function startWithModelRecovery(
   const endTurn = (): void => {
     interrupted = true
     pending = []
+    request = []
+    stored.clear()
     if (retryTimer) {
       clearTimeout(retryTimer)
       retryTimer = undefined
@@ -149,22 +176,21 @@ export function startWithModelRecovery(
       return backend?.pid
     },
     get writable() {
-      return !stopped && !cutting && (backend?.writable ?? true)
+      return !stopped && !cutting && !terminationBlocked && (backend?.writable ?? true)
     },
-    send(text, images, paths, uuid) {
-      if (stopped || cutting) return false
+    send(text, images, paths, uuid, own) {
+      if (stopped || cutting || terminationBlocked) return false
       interrupted = false
-      const entry: Pending = { text, images, paths, uuid }
+      const entry: Pending = { text, images, paths, uuid, own }
+      // Sent between two turns only: whatever is still listed was answered.
+      if (own) { pending = []; request = []; stored.clear() }
+      ownRuns ||= !!own
+      if (!pending.length) request = [entry]
       pending.push(entry)
       const accepted = backend ? give(backend, entry) : true
       if (!backend && !retryTimer)
         queueMicrotask(() => {
-          if (!stopped && !backend && pending.length)
-            launch({
-              ...opts,
-              resumeSessionId: resume,
-              ...(repairModel ? { model: 'default' } : {})
-            })
+          if (!stopped && !backend && pending.length) relaunch()
         })
       if (!accepted) pending = pending.filter((p) => p !== entry)
       return accepted
@@ -181,7 +207,7 @@ export function startWithModelRecovery(
       cutTurn ||= pending.length > 0 || producedOutput
       interrupted = true
       const ended = await backend.endStep()
-      if (ended) pending = []
+      if (ended) { pending = []; request = []; stored.clear() }
       else ({ cutTurn, interrupted } = was)
       return ended
     },
@@ -189,7 +215,7 @@ export function startWithModelRecovery(
       cutting = true
       cutSaid = false
       endTurn()
-      const ended = backend ? await backend.hardInterrupt() : true
+      const ended = terminationBlocked ? false : backend ? await backend.hardInterrupt() : retiring ? await retiring : true
       // The conversation goes on in a new session: this one must never start a process again.
       if (ended) stopped = true
       cutting = false
@@ -213,7 +239,11 @@ export function startWithModelRecovery(
       if (stopped || cutting || !backend) return false
       const took = (await backend.takeBack?.(uuid)) ?? false
       // A relaunch must not bring it back beside the one that replaces it.
-      if (took) pending = pending.filter((p) => p.uuid !== uuid)
+      if (took) {
+        pending = pending.filter((p) => p.uuid !== uuid)
+        request = request.filter((p) => p.uuid !== uuid)
+        for (const p of stored) if (p.uuid === uuid) stored.delete(p)
+      }
       return took
     },
     async sideQuestion(question, history) {
@@ -229,11 +259,41 @@ export function startWithModelRecovery(
       return took
     }
   }
-  const relaunch = (): void => {
-    if (!stopped)
-      launch({ ...opts, resumeSessionId: resume, ...(repairModel ? { model: 'default' } : {}) })
+  const retire = (): void => {
+    const old = backend
+    backend = undefined
+    if (!old) return
+    // Every process-backed provider implements killAndWait. Legacy in-memory backends
+    // may have no process; a PID without a termination contract must fail closed.
+    retiring = old.killAndWait ? old.killAndWait().catch(() => false) : (() => {
+      old.kill()
+      return Promise.resolve(old.pid == null)
+    })()
+    const chat = opts.chatId
+    const gone = retiring
+    if (!chat) return
+    ending.set(chat, gone)
+    void gone.then((ok) => {
+      // One that could not be ended stays: nothing may start beside it.
+      if (ok && ending.get(chat) === gone) ending.delete(chat)
+    })
   }
-  /** Look at the network every few seconds; relaunch the CLI only once it answers. */
+  const relaunch = (): void => {
+    const gen = generation
+    const previous = retiring
+    void (previous ?? Promise.resolve(true)).then(gone => {
+      if (stopped || interrupted || gen !== generation) return
+      if (retiring === previous) retiring = undefined
+      if (!gone) {
+        terminationBlocked = true
+        host.event({ type: 'system', subtype: 'model_recovery', offline: false,
+          message: 'The previous agent process has not stopped. Recovery is paused to avoid running two agents. Your pending messages are kept in this open chat.' })
+        return
+      }
+      launch({ ...opts, resumeSessionId: resume, ...(repairModel ? { model: 'default' } : {}) })
+    })
+  }
+  /** DNS gates a retry, but does not prove that the API connection works. */
   const waitForNetwork = (): void => {
     retryTimer = setTimeout(() => {
       const gen = generation
@@ -246,28 +306,37 @@ export function startWithModelRecovery(
           offlineChecks++
           waitForNetwork()
         })
-    }, offlineProbeMs(offlineChecks))
+    }, offlineProbeMs(Math.max(offlineChecks, transportFailures - 1)))
   }
-  const recover = (reason: unknown, networkHint = false): boolean => {
+  /** Our own /compact is over, however it ended. What was sent behind it is still to be answered. */
+  const ownOver = (): void => {
+    ownRuns = false
+    cutTurn = false
+    for (const p of pending) if (p.own) stored.delete(p)
+    pending = pending.filter(p => !p.own)
+    request = request.filter(p => !p.own)
+    held = undefined
+    producedOutput = false
+    hasReply = false
+    limitSeen = false
+  }
+  const recover = (reason: unknown, networkHint = false, quiet = false): boolean => {
     if (stopped || cutting || interrupted || limitSeen || isUsageStop(reason)) return false
     if (networkHint || (typeof reason === 'string' && isNetworkFailure(reason))) {
       generation++
-      const old = backend
-      backend = undefined
-      old?.kill()
+      retire()
       offlineTries++
+      transportFailures++
       offlineSince ||= Date.now()
       sayOffline()
-      if (producedOutput && resume && pending.length)
-        pending = [
-          {
-            text: 'Continue the pending user request from where you stopped. Do not repeat completed actions.',
-            images: [],
-            paths: []
-          }
-        ]
+      prepareResume()
       if (retryTimer) clearTimeout(retryTimer)
-      waitForNetwork()
+      retryTimer = undefined
+      if (transportFailures > TRANSPORT_RETRIES) {
+        host.event({ type: 'system', subtype: 'model_recovery', offline: false,
+          noticeId: offlineNotice, update: true,
+          message: 'Connection recovery paused after five automatic retries without an answer. Your pending messages are kept in this open chat. Send a message to try again.' })
+      } else waitForNetwork()
       return true
     }
     // Resumed again it fails the same way: four agents were started every 30 s for 41 hours (2026-12-23).
@@ -276,9 +345,7 @@ export function startWithModelRecovery(
       resume = undefined
       host.resumeLost()
       generation++
-      const old = backend
-      backend = undefined
-      old?.kill()
+      retire()
       if (!pending.length) return false
       queueMicrotask(relaunch)
       return true
@@ -291,10 +358,8 @@ export function startWithModelRecovery(
       badModel && attempts === 0 ? 0 : Math.min(30_000, 1000 * 2 ** Math.min(attempts, 5))
     attempts++
     generation++ // Late exits/results from the old process must not end the replacement.
-    const old = backend
-    backend = undefined
-    old?.kill()
-    if (!announced) {
+    retire()
+    if (!announced && !quiet) {
       announced = true
       const detail =
         typeof reason === 'string'
@@ -307,18 +372,10 @@ export function startWithModelRecovery(
       })
     }
     // If tools or text already ran, continue the saved thread rather than repeating side effects.
-    if (producedOutput && resume && pending.length)
-      pending = [
-        {
-          text: 'Continue the pending user request from where you stopped. Do not repeat completed actions.',
-          images: [],
-          paths: []
-        }
-      ]
+    prepareResume()
     retryTimer = setTimeout(() => {
       retryTimer = undefined
-      if (!stopped)
-        launch({ ...opts, resumeSessionId: resume, ...(repairModel ? { model: 'default' } : {}) })
+      relaunch()
     }, delay)
     return true
   }
@@ -334,10 +391,30 @@ export function startWithModelRecovery(
           }
           backend = b
           // The proxy remains registered; startup sends and messages during the repair retain order.
+          request = pending.length ? [pending[0]] : []
           for (const p of pending) give(b, p)
         },
         event(event) {
           if (!live()) return
+          if (event.parent_tool_use_id) { host.event(event); return }
+          // Retry frames are informational. Only a terminal failure may replace the CLI:
+          // a retry can arrive while newly started tasks or sub-agents still own work.
+          if (!event.parent_tool_use_id) {
+            // --replay-user-messages echoes the message once the CLI stores it.
+            // Consume only an exact UUID, never a tool result or matching text.
+            if ((opts.provider ?? 'claude') === 'claude' && event.type === 'user' && typeof event.uuid === 'string') {
+              const p = pending.find(p => p.uuid === event.uuid)
+              const content = (event.message as { content?: unknown } | undefined)?.content
+              const toolResult = Array.isArray(content) && content.some(c => c?.type === 'tool_result')
+              if (p && !toolResult) {
+                echoes = true
+                stored.add(p)
+                return // acknowledgement, not a second user bubble
+              }
+            }
+            // Requesting is an API-call boundary, not proof that later stdin entries joined
+            // this turn. Without result UUIDs only the oldest outstanding turn is proven.
+          }
           if (
             event.type === 'system' &&
             event.subtype === 'init' &&
@@ -362,6 +439,13 @@ export function startWithModelRecovery(
           const reason = [event.result, ...(Array.isArray(event.errors) ? event.errors : [])]
             .filter((r) => typeof r === 'string')
             .join('; ')
+          // One we were asked to end goes on as any turn that was cut (below).
+          if (event.type === 'result' && ownRuns && !cutTurn) {
+            ownOver()
+            if (!failed) backOnline()
+            host.event(event)
+            return
+          }
           // The CLI's network error line: held, and dropped when the try is retried.
           if (networkLine(event) !== null) {
             held = event
@@ -390,6 +474,7 @@ export function startWithModelRecovery(
             !compact
           const network = !!held || isNetworkFailure(reason)
           if (event.type === 'result') {
+            ownRuns = false
             const cut = cutTurn && (failed || empty) && !network
             cutTurn = false
             if (cut) {
@@ -416,12 +501,24 @@ export function startWithModelRecovery(
             event.type === 'stream_event' ||
             (event.type === 'system' && event.subtype === 'compact_boundary')
           ) {
-            producedOutput = true
+            if (!event.parent_tool_use_id) {
+              producedOutput = true
+              if (!echoes) for (const p of request) stored.add(p)
+            }
             backOnline()
           }
-          if (event.type === 'result' && !failed) backOnline()
+          if (event.type === 'result' && !failed) {
+            if (hasReply || (typeof event.result === 'string' && event.result.trim())) transportFailures = 0
+            backOnline()
+          }
           if (event.type === 'result') {
-            pending = []
+            const ids = Array.isArray(event.user_message_uuids) ? event.user_message_uuids : null
+            // Codex and Antigravity steer into the running turn; retain their original
+            // settlement contract. Claude's storage echo does NOT prove an answer.
+            pending = (opts.provider ?? 'claude') !== 'claude' ? [] : pending.filter(p =>
+              !p.continuation && (ids ? !ids.includes(p.uuid) : !request.includes(p)))
+            for (const p of stored) if (!pending.includes(p)) stored.delete(p)
+            request = pending.length ? [pending[0]] : []
             producedOutput = false
             hasReply = false
             attempts = 0
@@ -435,6 +532,13 @@ export function startWithModelRecovery(
         },
         exit(code, reason) {
           if (!live()) return
+          if (ownRuns) {
+            interrupted = false
+            // It died in our own /compact: that turn is over, and an empty process takes its place, once.
+            ownOver()
+            host.event(quietEnd({ type: 'result' }))
+            if (recover('Provider disconnected', false, !pending.length)) return
+          }
           const network = !!held
           if (
             (code !== 0 || pending.length > 0) &&
@@ -468,7 +572,12 @@ export function startWithModelRecovery(
     }
   }
   host.ready(proxy)
-  launch(opts)
+  // An account switch can start this chat again while its last process is not yet confirmed gone.
+  const prior = opts.chatId ? ending.get(opts.chatId) : undefined
+  if (prior) {
+    retiring = prior
+    relaunch()
+  } else launch(opts)
 }
 
 /** Provider-structured limit callbacks take precedence; text covers a failed compact's context limit. */

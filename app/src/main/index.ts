@@ -5,6 +5,7 @@ import { restoreKeyboard } from './keyboard-owner'
 import { registerTerminalIpc } from './terminal'
 import { setSelfWindow } from './self-guard'
 import { registerContactsIpc } from './contacts'
+import { registerBuildsIpc } from './builds'
 import { popupMenu, registerCtxMenuIpc } from './ctx-menu'
 import { openInSystemBrowser, registerLinkIpc } from './links'
 import { requestCompact, runPendingCompact, storeSpace, takeCompactResult } from './storage-compact'
@@ -23,12 +24,20 @@ import {
   freshFolderCut,
   pokeFolderCleanup,
   startBulkDelete,
+  bulkForPhone,
+  answerFirstRun,
+  deleteOneAgent,
+  lookOneAgent,
+  oldAgentsAsk,
+  setCleanupDays,
+  setBulkPhones,
   registerConductorCleanupIpc,
   startConductorCleanup,
   stopConductorCleanup
 } from './conductor-cleanup'
 import { registerSimCleanupIpc, setSimAgentProbe, startSimCleanup } from './sim-cleanup'
 import { registerSimWatchIpc, startSimWatch } from './sim-watch'
+import { registerSimLight } from './sim-light'
 import './harden'
 import { registerMicIpc } from './mic'
 import { registerDictationIpc } from './dictation'
@@ -52,6 +61,7 @@ import { webContents,
   screen
 } from 'electron'
 import { setBatteryProbe } from './session-git'
+import { startNotifyPrefs } from './notify-prefs'
 import { startGovernor, setGovernorExtras, macIsLoaded, setAgentRootsProbe, gate } from './governor'
 import {
   notePersonMessage,
@@ -131,6 +141,9 @@ import { registerPromptLibraryIpc } from './prompt-library'
 import { registerAutomationIpc } from './automation'
 import { registerLoginIpc, registerLoginOffer, setAgentPidsProbe } from './logins'
 import { registerKeyIpc, restoreKeyAsks, setCodexPidsProbe, setKeyMessenger } from './keys'
+import { linkMacAsks } from './companion/mac-asks-live'
+import { workMark } from './work-mark'
+import { dropSecureAsks, setSecureAskMessenger } from './secure-ask'
 import { registerRemoteIpc } from './remote/remote-ipc'
 import {
   registerAgentIpc,
@@ -143,12 +156,13 @@ import {
   setTurnPrefixProbe,
   setApprovalOpenProbe,
   setQuickContext,
+  startTidying,
   promisedOf,
   agentPidsOf,
   listSessions as listAgentSessions
 } from './agent'
 import { noteUserMessage } from './browser-ask'
-import { registerLoops, restoreLoopsAfterUpdate, saveLoopsForUpdate } from './loops'
+import { loopFor, registerLoops, restoreLoopsAfterUpdate, saveLoopsForUpdate } from './loops'
 import { allowQuit, flushAllTranscripts } from './transcripts'
 import { startGitReads } from './git-read'
 import { startStoreReads } from './store-reader'
@@ -164,6 +178,8 @@ import {
   restoreHeldSpawns,
   conductorTurnPrefix,
   afterCompact,
+  compactingBegan,
+  forgetSentState,
   setGeneratingProbe,
   setBackgroundProbe,
   setCleanupProbes,
@@ -175,6 +191,7 @@ import {
   agentWaitsOnLoad,
   setLiveAgentProbe,
   setLiveModelProbe,
+  setLoopProbe,
   setStoppedProbe,
   setTypingProbe,
   watchConductor,
@@ -183,11 +200,14 @@ import {
   restartRowFacts,
   isConductorWorker,
   sweepKeepUntilDone,
+  untilDoneOf,
+  untilDoneStopped,
   resumeAfterRestart,
   autoAllowState,
   setAutoAllow,
   agentsNow,
-  digest as conductorDigest
+  digest as conductorDigest,
+  closeForPhone
 } from './conductor-tools'
 import { getConductor } from './conductor-store'
 import { getDb } from './store'
@@ -198,6 +218,8 @@ import {
   stopCompanion,
   registerCompanionIpc,
   companionBus,
+  linkBulkDelete,
+  tellMacAsks,
   pushChats
 } from './companion'
 import { startTray, refreshTray } from './tray'
@@ -227,6 +249,9 @@ import { signInBus } from './google-signin'
 import { registerFilesIpc } from './files'
 import { registerPdfScheme, handlePdfScheme } from './pdf-scheme'
 import { registerUserApps } from './user-apps'
+import { catchAppFiles } from './user-app-share'
+
+catchAppFiles()
 
 registerPdfScheme()
 import { registerImageSaveIpc } from './image-save'
@@ -264,6 +289,7 @@ import { agentLog } from './agent-log'
 import { startAutoUpdate, isUpdateDownloaded, installUpdateNow } from './updater'
 import { startMemoryWatch } from './memory-watch'
 import { startHealthWatch, healthLog } from './health'
+import { startStallWatch } from './stall-watch'
 import { buildDiagnostics } from './diagnostics'
 import { startCrashRelaunch } from './crash-relaunch'
 // Last: it reaches into the companion's send path, which has to be loaded first.
@@ -294,7 +320,7 @@ import {
   installStreamTestHook
 } from './computer-use'
 import { setComputerUseProbe } from './prompts'
-import { askFromDot, stopFromDot, stoppedRecently } from './companion/rpc'
+import { askFromDot, stopFromDot, stoppedAtOf, stoppedRecently } from './companion/rpc'
 import {
   backgroundOfChat,
   runningOfChat,
@@ -313,7 +339,7 @@ registerPromptLinks()
 import { cleanerMayRunNow, registerDiskSweepIpc } from './disk-sweep'
 import { registerDiskBiggestIpc } from './disk-biggest'
 import { localPorts } from '../shared/agent-processes'
-import { registerCleanupAgentIpc } from './cleanup-agent'
+import { answerCleanup, cleanupView, registerCleanupAgentIpc } from './cleanup-agent'
 import { CAPTURE_BACKING_CSS, wantsCaptureBacking } from '../shared/capture-backing'
 
 // Must run before `ready`: it names the About panel, the menu's first submenu and
@@ -655,11 +681,13 @@ app.whenReady().then(async () => {
   registerDeskIpc()
   registerImageSaveIpc()
   registerHookIpc()
+  startNotifyPrefs()
   registerAutomationIpc()
   registerLoginIpc(isDotWindow)
   registerLoginOffer()
   registerKeyIpc()
   setKeyMessenger((chatId, text) => askFromDot(chatId, text, [], 'superagent'))
+  setSecureAskMessenger((chatId, text) => askFromDot(chatId, text, [], 'superagent'))
   registerRemoteIpc(isDotWindow)
   registerTerminalIpc(isDotWindow)
   setAgentPidsProbe(agentPidsOf)
@@ -673,6 +701,7 @@ app.whenReady().then(async () => {
   registerOnScreenIpc()
   startMemoryWatch()
   startHealthWatch()
+  startStallWatch(join(__dirname, 'stall-watch-worker.js'), join(app.getPath('userData'), 'memory.log'))
   startCrashRelaunch()
   registerLoops()
   // Must attach before any session starts: it is what the phone reads from.
@@ -729,7 +758,24 @@ app.whenReady().then(async () => {
     const { response } = await dialog.showMessageBox(win, opts)
     return response === 1
   })
-  setBulkDeleteProbe(startBulkDelete)
+  setBulkDeleteProbe((ws, filter) => startBulkDelete(ws, filter, 'agent'))
+  // The same question on every phone, answered there or here (conductor-bulk-asks.ts).
+  setBulkPhones(linkBulkDelete(bulkForPhone.state))
+  // The Mac's other questions: closing or deleting an agent from the phone, and the clean-up cards.
+  linkMacAsks(
+    {
+      ...closeForPhone,
+      deleteOne: deleteOneAgent,
+      lookOne: lookOneAgent,
+      workMark: (chatId) => workMark(getChat(chatId)?.cwd),
+      cleanupCard: () => cleanupView().card,
+      answerCleanup,
+      oldAgents: oldAgentsAsk,
+      answerOldAgents: answerFirstRun,
+      setDays: setCleanupDays
+    },
+    tellMacAsks
+  )
   // Main gets the Conductor's state and its memory index in front of every message.
   setTurnPrefixProbe(conductorTurnPrefix)
   // A compacted Main gets its state in full again and one quiet line (shared/conductor-slash.ts).
@@ -739,6 +785,16 @@ app.whenReady().then(async () => {
       if (chatId) afterCompact(chatId, pre, post)
     }
   )
+  // Its last state block is gone, or was never read: the next one goes whole (shared/conductor-state-block.ts).
+  agentBus.on('compacting', ({ chatId }: { chatId?: string }) => chatId && compactingBegan(chatId))
+  for (const gone of ['started', 'unread'])
+    agentBus.on(gone, ({ chatId }: { chatId?: string }) => chatId && forgetSentState(chatId))
+  // In the log, so every phone shows it; the window has its own line with the seconds (WaitingLine).
+  agentBus.on('waits-for-room', ({ chatId, text }: { chatId: string; text: string }) => {
+    void import('./companion/log').then(({ record }) => record(chatId, { kind: 'notice', text }))
+  })
+  // Conductors make room between turns while the person is quiet (shared/tidy.ts).
+  startTidying()
   // Agents started while the Mac was busy are still held after a restart; booted simulators are
   // named and matched to their agent in Main's state block.
   restoreHeldSpawns()
@@ -756,7 +812,24 @@ app.whenReady().then(async () => {
   setGeneratingProbe(
     !app.isPackaged && process.env.COVE_E2E_FAKE_WORKING === '1' ? () => true : chatIsGenerating
   )
-  setStoppedProbe((id) => stoppedRecently(id))
+  setStoppedProbe((id) => stoppedRecently(id), stoppedAtOf)
+  // A cut that takes over goes on with a new message; any other is a Stop.
+  agentBus.on('interrupted', (p: { chatId?: string; takingOver?: boolean }) => {
+    if (p.chatId && !p.takingOver) {
+      untilDoneStopped(p.chatId)
+      // Its open questions go too: a yes later would start the agent the person stopped.
+      dropSecureAsks(p.chatId)
+    }
+  })
+  // Stop with no agent running, and Stop while a "stop, and do this instead" was still ending.
+  agentBus.on('stopped-idle', (p: { chatId: string; heard?: { on: boolean } }) => {
+    dropSecureAsks(p.chatId)
+    if (untilDoneOf(p.chatId).on) {
+      untilDoneStopped(p.chatId)
+      if (p.heard) p.heard.on = true
+    }
+  })
+  setLoopProbe((id) => loopFor(id)?.paused === false)
   // No background git fetch on battery (session-git.ts).
   setBatteryProbe(() => powerMonitor.isOnBatteryPower())
   {
@@ -813,6 +886,7 @@ app.whenReady().then(async () => {
     }
   })
   registerContactsIpc()
+  registerBuildsIpc()
   registerCtxMenuIpc()
   registerLinkIpc()
   registerEnvironmentIpc()
@@ -1033,6 +1107,7 @@ app.whenReady().then(async () => {
   }
   // A simulator whose SpringBoard crashes in a loop is restarted; the pop-ups can be hidden.
   registerSimWatchIpc()
+  registerSimLight()
   startSimWatch()
   // Menu-bar presence while a phone is paired; follows pairing/relay changes.
   // Quiet tests leave the menu bar alone too.

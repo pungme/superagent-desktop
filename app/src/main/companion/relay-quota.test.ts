@@ -21,7 +21,11 @@ vi.mock('ws', async () => {
         setTimeout(() => this.emit('message', '{"t":"challenge","nonce":"AAAA"}'), 0)
       }
       send(raw: string): void {
-        if ((JSON.parse(raw) as { t: string }).t !== 'auth') return
+        const { t } = JSON.parse(raw) as { t: string }
+        // The relay answers the keepalive; a silent one is hung up on after a minute (relay-client.ts).
+        if (t === 'ping')
+          setTimeout(() => this.readyState === 1 && this.emit('message', '{"t":"pong"}'), 0)
+        if (t !== 'auth') return
         if (h.full) this.end(4413, 'daily budget used up; back tomorrow (UTC)')
         else this.emit('message', '{"t":"ok"}')
       }

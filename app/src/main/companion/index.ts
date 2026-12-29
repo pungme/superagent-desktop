@@ -1,9 +1,13 @@
-import { Notification, ipcMain, powerMonitor, powerSaveBlocker, shell } from 'electron'
-import { onPhoneAllowedMac } from '../hooks'
+import { openMacAsks } from './mac-asks-live'
+import type { WireMacAsk } from '../../shared/mac-asks'
+import { app, Notification, ipcMain, powerMonitor, powerSaveBlocker, shell } from 'electron'
+import { onPhoneAllowedMac, setPhonePairedProbe } from '../hooks'
 import { RelayClient } from './relay-client'
+import { companionNetworkAllowed, isolatedCompanion } from './network-policy'
 import { startPlusCheckout } from './plus'
 import type { RelayUsage } from '../../shared/relay-usage'
 import { connLog } from './conn-log'
+import { answersSecurely, secureCard, secureCardEnded, setSecureNotices } from './secure-approvals'
 import { registerPairingIpc } from '../remote-control/guarded-ipc'
 import { ClientConn } from './session'
 import { DirectServer, type DirectOpen } from './direct-server'
@@ -58,7 +62,8 @@ import { loadedMachineId, machineId } from './identity'
 import { listChats, listTree, registerResendWithoutWindow } from './rpc'
 import { loopsBus } from '../loops'
 import { bindRemoteTransport } from '../remote-control'
-import type { WireEvent, WireBrowser } from '../../shared/companion-protocol'
+import type { WireBulkEvent, WireEvent, WireBrowser } from '../../shared/companion-protocol'
+import { bulkTitle } from '../../shared/conductor-bulk-delete'
 import { describeApproval } from '../../shared/approval-words'
 import { loginPhoneNotice } from '../../shared/logins'
 import { KEY_PHONE_LINE, KEY_USE_PHONE_LINE } from '../../shared/keys'
@@ -68,7 +73,7 @@ import { turnMoment, type ChatRole, type PushAsk } from '../../shared/push-diges
 import { afterLastReply } from '../../shared/conductor-state'
 import { createPushDigest, digestSender } from './push-digest'
 import { dropNotice, markDelivered, takeNotice } from '../push-intent'
-import { conductorOfMain, conductorOfWorker } from '../conductor-store'
+import { conductorOfMain, conductorOfWorker, getConductor } from '../conductor-store'
 
 /**
  * Wires the companion together: one relay connection, one ClientConn per
@@ -82,7 +87,10 @@ export const DEFAULT_RELAY = 'wss://superagent-relay.superagent-relay.workers.de
 export const companionBus = new EventEmitter()
 const RELAY_KEY = 'companion.relay'
 
-const relay = new RelayClient()
+const networkAllowed = (): boolean => companionNetworkAllowed(app.isPackaged, process.env)
+const isolated = (): boolean => isolatedCompanion(app.isPackaged, process.env)
+// Also checked at the socket boundary, including timer retries, kicks and restarts.
+const relay = new RelayClient(() => networkAllowed())
 /** How long a phone kept from our previous link has to say hello before it is asked to reconnect. */
 const RESUMED_HELLO_MS = 3000
 const conns = new Map<string, ClientConn>()
@@ -118,7 +126,7 @@ function directCapable(): string[] {
  * port open. Mac only for now (Windows asks about its firewall the moment anything listens).
  */
 function directWanted(): boolean {
-  if (process.platform !== 'darwin' || !relayUp || !directOn()) return false
+  if (!networkAllowed() || process.platform !== 'darwin' || !relayUp || !directOn()) return false
   const paired = new Set(listDevices().map((d) => d.id))
   return directCapable().some((id) => paired.has(id))
 }
@@ -214,6 +222,25 @@ export function startCompanion(): void {
         body: 'It can see the screen and use the mouse and keyboard. ⌥Esc stops it at any time.'
       }).show()
   })
+  setPhonePairedProbe(() => listDevices().length > 0)
+  // What a phone allowed, and a phone that can from now on, are said on the Mac's own screen.
+  setSecureNotices({
+    allowed: (what) => {
+      if (Notification.isSupported())
+        new Notification({
+          title: what === 'key' ? 'Your phone allowed the use of a key' : 'Your phone allowed a sign-in',
+          body: 'Once, after Face ID or its passcode. The line in the chat says what for.'
+        }).show()
+    },
+    enrolled: (deviceId) => {
+      const name = listDevices().find((d) => d.id === deviceId)?.name ?? 'Your phone'
+      if (Notification.isSupported())
+        new Notification({
+          title: `${name} can now answer for keys and logins`,
+          body: 'Each time only after Face ID, Touch ID or its passcode. Not your device? Remove it in Settings → Phone.'
+        }).show()
+    }
+  })
   // The Mac's battery, told to every phone when it changes.
   watchBattery(
     () => [...conns.values()].filter((c) => c.authenticated).length,
@@ -245,6 +272,8 @@ export function startCompanion(): void {
         relay,
         (c) => {
           notePhone(c)
+          if (c.takesBulkDelete && bulkState) c.send({ t: 'bulkDelete', event: bulkState() })
+          if (c.takesMacAsks) c.send({ t: 'macAsks', asks: openMacAsks() })
           updateKeepAwake()
           broadcastState()
         },
@@ -292,6 +321,8 @@ export function startCompanion(): void {
         o.link,
         (c) => {
           notePhone(c)
+          if (c.takesBulkDelete && bulkState) c.send({ t: 'bulkDelete', event: bulkState() })
+          if (c.takesMacAsks) c.send({ t: 'macAsks', asks: openMacAsks() })
           updateKeepAwake()
           broadcastState()
         },
@@ -422,6 +453,7 @@ export function startCompanion(): void {
       kind?: 'guardrail' | 'permission' | 'handoff' | 'browser' | 'login' | 'key'
       again?: boolean
       macOnly?: boolean
+      card?: { note: string; says: string }
       expiresAt: number
     }) => {
       const chatId = chatForSession(a.sessionId)
@@ -432,21 +464,26 @@ export function startCompanion(): void {
         notifyPhones('approval', { workspaceId: a.workspaceId, chatId, detail: a.preview, login: true, line: KEY_PHONE_LINE })
         return
       }
-      // A saved login's ask is the Mac's alone: the phone hears of it as a line with
-      // nothing to press (its approval card would offer an Allow it cannot give).
+      // Use of a key or a saved login: a line that says to answer on the Mac, with the whole card in
+      // it (`ask`) for a phone that can answer it after Face ID. An older one draws the line alone.
       if (a.kind === 'login') {
         const line = a.toolName.endsWith('__run_with_key') ? KEY_USE_PHONE_LINE : undefined
-        if (chatId)
+        const ask = chatId ? secureCard({ ...a, chatId }) : null
+        if (chatId) {
+          approvalChats.set(a.requestId, chatId)
           record(chatId, {
             kind: 'notice',
-            text: line ? `${line}. ${describeApproval(a.preview, a.toolName).line}` : loginPhoneNotice(a.preview)
+            text: line ? `${line}. ${describeApproval(a.preview, a.toolName).line}` : loginPhoneNotice(a.preview),
+            ...(ask ? { ask } : {})
           })
+        }
         notifyPhones('approval', {
           workspaceId: a.workspaceId,
           chatId,
           detail: line ? describeApproval(a.preview, a.toolName).line : a.preview,
           login: true,
-          ...(line ? { line } : {})
+          ...(line ? { line } : {}),
+          ...(ask ? { secure: ask.what } : {})
         })
         return
       }
@@ -489,11 +526,19 @@ export function startCompanion(): void {
       requestId: string
       outcome: 'approved' | 'denied' | 'expired'
       by: 'desktop' | 'ios'
+      again?: boolean
     }) => {
       const chatId = approvalChats.get(e.requestId)
+      secureCardEnded(e.requestId)
       approvalChats.delete(e.requestId)
       if (chatId)
-        record(chatId, { kind: 'approval_end', id: e.requestId, outcome: e.outcome, by: e.by })
+        record(chatId, {
+          kind: 'approval_end',
+          id: e.requestId,
+          outcome: e.outcome,
+          by: e.by,
+          ...(e.again ? { again: true } : {})
+        })
     }
   )
   pairingBus.on('changed', broadcastState)
@@ -504,11 +549,13 @@ export function startCompanion(): void {
 
   // Sleep/wake and network changes: reconnect promptly instead of waiting out a backoff.
   powerMonitor.on('resume', () => {
+    if (!networkAllowed()) return
     connLog('mac woke: redialling the relay')
     void direct.refresh()
     relay.kick()
   })
   powerMonitor.on('unlock-screen', () => {
+    if (!networkAllowed()) return
     connLog('screen unlocked: redialling the relay')
     relay.kick()
   })
@@ -533,12 +580,7 @@ let relayUp = false
  * nothing until it is used. Idempotent, so it can be called on every change.
  */
 function syncRelay(): void {
-  // A quiet test build runs on a copy of the real data, so it holds the real
-  // Mac's identity. The relay takes one connection per identity, and a second
-  // one kicks the first (4409): every test launch knocked the installed app
-  // off the relay for the length of the test. Tests never need a phone.
-  if (process.env.COVE_E2E_QUIET === '1' && process.env.COVE_E2E_RELAY !== '1') return
-  const want = relayWanted()
+  const want = networkAllowed() && relayWanted()
   if (want && !relayUp) {
     relayUp = true
     relay.start(relayUrl())
@@ -673,6 +715,41 @@ function schedulePushChats(): void {
 export function pushOpenFile(workspaceId: string, path: string, chatId: string | null): void {
   for (const c of conns.values()) {
     if (c.authenticated) c.send({ t: 'openFile', workspaceId, path, chatId })
+  }
+}
+
+/** The Mac's clean-up questions to every phone that can show them (mac-asks.ts). */
+export function tellMacAsks(asks: WireMacAsk[]): void {
+  for (const c of conns.values()) if (c.authenticated && c.takesMacAsks) c.send({ t: 'macAsks', asks })
+}
+
+let bulkState: (() => WireBulkEvent) | null = null
+/** Questions a push told of, and the Conductor chat each push was for. */
+const bulkPushed = new Map<string, string>()
+
+/**
+ * "Delete 31 closed agents?" on the phone (conductor-bulk-asks.ts): `state` is what is open, sent to
+ * a phone when it connects; the function returned tells every phone what changes. A question the
+ * Conductor raised is also a push: the person may be away from the Mac, which is when it matters.
+ */
+export function linkBulkDelete(state: () => WireBulkEvent): (e: WireBulkEvent) => void {
+  bulkState = state
+  return (event) => {
+    for (const c of conns.values())
+      if (c.authenticated && c.takesBulkDelete) c.send({ t: 'bulkDelete', event })
+    if (event.type === 'ask' && event.ask.by === 'agent') {
+      const { items, filter, workspaceId, requestId } = event.ask
+      const chatId = getConductor(getDb(), workspaceId)?.chatId
+      if (!chatId) return
+      const n = items.filter((i) => i.outcome !== 'refuse').length
+      const line = items.length === 1 ? `Delete ${items[0].title}?` : bulkTitle(n, { kind: filter })
+      bulkPushed.set(requestId, chatId)
+      pushDigest.note(workspaceId, { kind: 'ask', chatId, line, at: Date.now() })
+    } else if (event.type === 'settled') {
+      const chatId = bulkPushed.get(event.requestId)
+      bulkPushed.delete(event.requestId)
+      if (chatId) pushDigest.answered(chatId)
+    }
   }
 }
 
@@ -835,6 +912,8 @@ function notifyPhones(
     macOnly?: boolean
     login?: boolean
     line?: string
+    /** A phone that kept its own key with us can answer this one: its push says so. */
+    secure?: 'key' | 'login'
     digest?: { title: string; body: string; ask?: PushAsk }
   }
 ): boolean {
@@ -846,9 +925,14 @@ function notifyPhones(
   // Name the agent the chat actually runs on, so a Codex turn doesn't arrive on
   // the phone announcing Claude.
   const agent = e.chatId ? PROVIDER_LABEL[safeProvider(e.chatId)] : undefined
-  const plain = composePush({ kind, machineName: prettyHostname(), agent, ...e })
+  const { secure, ...rest } = e
+  const plain = composePush({ kind, machineName: prettyHostname(), agent, ...rest })
+  const answerable = secure
+    ? composePush({ kind, machineName: prettyHostname(), agent, ...rest, secure })
+    : plain
   let sent = false
-  for (const t of targets) if (sendSealed(t, plain)) sent = true
+  for (const t of targets)
+    if (sendSealed(t, secure && answersSecurely(t.deviceId) ? answerable : plain)) sent = true
   return sent
 }
 
@@ -861,6 +945,7 @@ function sendSealed(
   plain: ReturnType<typeof composePush>,
   collapseSuffix = ''
 ): boolean {
+  if (!networkAllowed()) return false
   let key: Buffer | null
   try {
     key = devicePushKey(t.deviceId)
@@ -902,7 +987,10 @@ export function wireBrowser(paneId: string, state: BrowserPaneState | null): Wir
 export function registerCompanionIpc(trusted: (e: Electron.IpcMainEvent) => boolean): void {
   ipcMain.handle('companion:state', () => companionState())
   registerPairingIpc(ipcMain, trusted, {
-    start: () => startPairing(relayUrl()),
+    start: () => {
+      if (!networkAllowed()) throw new Error('Phone pairing is disabled in this test copy. Use an explicitly enabled local relay.')
+      return startPairing(relayUrl())
+    },
     cancel: () => cancelPairing(),
     decide: (accepted) => decidePairing(accepted),
     revoke: revokePhone,
@@ -910,13 +998,15 @@ export function registerCompanionIpc(trusted: (e: Electron.IpcMainEvent) => bool
     setRelay: (url) => {
       const clean = url.trim().replace(/\/+$/, '')
       kvSet(RELAY_KEY, clean === DEFAULT_RELAY ? '' : clean)
-      if (relayUp) relay.restart(relayUrl())
+      if (networkAllowed() && relayUp) relay.restart(relayUrl())
+      else syncRelay()
       broadcastState()
     }
   })
   // Plus: open Stripe Checkout for this Mac. Returns a message when it can't, never nothing.
   ipcMain.handle('companion:plus-checkout', async () => {
     try {
+      if (isolated()) throw new Error('Plus checkout is disabled in test copies.')
       await shell.openExternal(await startPlusCheckout(loadedMachineId()))
       relay.planMayChange()
       return { ok: true as const }
@@ -925,7 +1015,7 @@ export function registerCompanionIpc(trusted: (e: Electron.IpcMainEvent) => bool
     }
   })
   ipcMain.on('companion:reconnect', () => {
-    if (relayUp) relay.kick(true)
+    if (networkAllowed() && relayUp) relay.kick(true)
     else syncRelay()
   })
   ipcMain.on('companion:set-keep-awake', (_e, always: boolean) => {

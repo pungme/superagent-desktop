@@ -1100,7 +1100,13 @@ export async function applyBulk(
  */
 export function rescueSuperagent(
   wt: string,
-  projectPath: string
+  projectPath: string,
+  opts: {
+    /** Folders in the copy that hold one, beside those found here: deeper than this looks. */
+    also?: string[]
+    /** Only from these folders: the copy stays, and so do the others in it. */
+    only?: string[]
+  } = {}
 ): { ok: boolean; moved: string | null } {
   const found: { from: string; label: string }[] = []
   const look = (dir: string, label: string): void => {
@@ -1109,25 +1115,31 @@ export function rescueSuperagent(
       const st = lstatSync(p)
       if (st.isSymbolicLink() || !st.isDirectory()) return
       if (readdirSync(p).filter((n) => n !== '.DS_Store').length === 0) return
-      found.push({ from: p, label })
+      if (found.some((f) => f.from === p)) return
+      let free = label
+      for (let i = 2; found.some((f) => f.label === free); i++) free = `${label || 'files'}-${i}`
+      found.push({ from: p, label: free })
     } catch {
       // none
     }
   }
-  look(wt, '')
-  const roots = isRepoSet(wt) ? setMembers(wt).map((m) => ({ dir: m.path, label: m.name })) : []
+  if (!opts.only) look(wt, '')
+  const roots = opts.only
+    ? []
+    : isRepoSet(wt) ? setMembers(wt).map((m) => ({ dir: m.path, label: m.name })) : []
   for (const r of roots) look(r.dir, r.label)
   // Deeper ones too (`app/.superagent/` beside an app's own package.json): screenshots an agent
   // saved where it was working.
-  for (const r of [{ dir: wt, label: '' }, ...roots]) {
+  for (const r of opts.only ? [] : [{ dir: wt, label: '' }, ...roots]) {
     for (const rel of nestedSuperagents(r.dir)) {
       look(join(r.dir, rel), [r.label, rel.split('/').join('-')].filter(Boolean).join('-'))
     }
   }
+  for (const rel of opts.only ?? opts.also ?? []) look(join(wt, rel), rel.split('/').join('-'))
   if (!found.length) return { ok: true, moved: null }
   const holder = join(projectPath, '.superagent', 'from-agents')
   try {
-    mkdirSync(holder, { recursive: true })
+    ignoreFromAgents(projectPath)
     keepOutOfGit(projectPath)
     let dest = join(holder, basename(wt))
     for (let i = 2; existsSync(dest); i++) dest = join(holder, `${basename(wt)}-${i}`)
@@ -1169,6 +1181,19 @@ function nestedSuperagents(root: string, depth = 3): string[] {
   }
   walk('', depth)
   return out
+}
+
+/**
+ * What was saved from agents' copies (settings with secrets in them) never shows up in git. keepOutOfGit
+ * cannot promise that: a project that is a linked worktree has no `.git/info/exclude`, and others may lack
+ * the file. A rule in the folder itself always holds. Throws when it cannot be written.
+ */
+export function ignoreFromAgents(projectPath: string): void {
+  const holder = join(projectPath, '.superagent', 'from-agents')
+  const rules = join(holder, '.gitignore')
+  mkdirSync(holder, { recursive: true })
+  const cur = existsSync(rules) ? readFileSync(rules, 'utf8') : ''
+  if (!/^\*\s*$/m.test(cur)) appendFileSync(rules, `${!cur || cur.endsWith('\n') ? '' : '\n'}*\n`)
 }
 
 /** The project's `.superagent` stays out of git, the way the app's own folders do. */

@@ -1,4 +1,4 @@
-import { _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
+import { _electron as electron, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -17,7 +17,7 @@ if (args[0] === 'mcp' || args[0] === 'update' || !args.includes('stream-json')) 
 const r = args.indexOf('--resume')
 const sid = r >= 0 ? args[r + 1] : 's-' + process.pid
 const out = (o) => process.stdout.write(JSON.stringify({ session_id: sid, ...o }) + '\\n')
-fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ start: true, cwd: process.cwd(), args }) + '\\n')
+fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ start: true, pid: process.pid, cwd: process.cwd(), args }) + '\\n')
 out({ type: 'system', subtype: 'init', model: 'claude-opus-5-6', tools: [] })
 let buf = '', ms = 0
 process.on('SIGINT', () => process.exit(0))
@@ -29,7 +29,7 @@ process.stdin.on('data', (c) => {
     let m; try { m = JSON.parse(line) } catch { continue }
     if (m.type !== 'user') continue
     const text = [].concat(m.message.content).map((p) => p.text || p).join('')
-    fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ text, cwd: process.cwd() }) + '\\n')
+    fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ text, pid: process.pid, cwd: process.cwd() }) + '\\n')
     // FAKE_MAP: [[words, page, answer], …] for a run whose words are looked at.
     const known = JSON.parse(process.env.FAKE_MAP || '[]').find((k) => text.includes(k[0]))
     const page = known ? known[1] : (/page:([a-z0-9]+)/.exec(text) || [])[1]
@@ -89,6 +89,9 @@ export function rig(): Rig {
           ...(process.env as Record<string, string>),
           PATH: `${bin}:${process.env.PATH}`,
           COVE_E2E_QUIET: '1',
+          // Run by an agent, a spec inherits the address of the Superagent in use: never ask that one.
+          COVE_MCP_URL: '',
+          COVE_HOOK_URL: '',
           COVE_NO_GIT_FETCH: '1',
           COVE_USER_DATA: data,
           COVE_E2E_PROJECT: proj,
@@ -108,12 +111,33 @@ export function rig(): Rig {
         localStorage.setItem('cove.sidebarCollapsed', '0')
         localStorage.setItem('cove.connectionsOffered', '1')
       })
+      // The stand-in is signed in: the "What should your app do?" sheet starts no agent that is not.
+      // Answered a moment later: at once, it failed now and then with "promise was garbage collected".
+      await app.evaluate(async ({ ipcMain }) => {
+        await new Promise((r) => setImmediate(r))
+        ipcMain.removeHandler('env:detect')
+        ipcMain.handle('env:detect', () => ({
+          claude: { installed: true, loggedIn: true },
+          codex: { installed: true, loggedIn: false },
+          antigravity: { installed: false, loggedIn: false }
+        }))
+      })
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900))
       await page.reload()
       await page.waitForSelector('.sidebar', { timeout: 60_000 })
       return { app, page }
     }
   }
+}
+
+/** One of the person's apps on the Apps page, which the sidebar's one row opens. */
+export async function onAppsPage(page: Page, id: string): Promise<Locator> {
+  if (!(await page.getByTestId('apps-page').isVisible())) await page.getByTestId('sidebar-apps').click()
+  return page.locator(`.appsp-mine[data-app-id="${id}"]`)
+}
+/** Opened from there, the way a person does. */
+export async function openFromPage(page: Page, id: string): Promise<void> {
+  await (await onAppsPage(page, id)).locator('.appsp-tile').click()
 }
 
 /** Runs a script in an app's own page (its main world, as its own code would run). */

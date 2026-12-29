@@ -69,6 +69,7 @@ export const NOT_OURS = new Set([
   'deploy',
   'review',
   'review fixes',
+  'review unclear',
   'notarization',
   'later',
   'access',
