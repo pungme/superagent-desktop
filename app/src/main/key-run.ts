@@ -13,6 +13,7 @@ import {
 } from 'fs'
 import { delimiter, isAbsolute, join, resolve } from 'path'
 import { cleanOutput, hiddenForms, secretParts } from './key-hide'
+import { filesNamed } from './asked-files'
 import { putPaths, type KeyUse } from '../shared/keys'
 
 /**
@@ -41,7 +42,7 @@ export function findProgram(name: string, path: string, cwd: string): string | n
   return null
 }
 
-/** What a yes is for: these exact commands, given the key this way, in this folder, by these very programs. */
+/** What a yes is for: these exact commands, given the key this way, in this folder, by these very programs, with the files they name as they are. */
 export function commandHash(
   commands: { argv: string[]; path: string }[],
   uses: KeyUse[],
@@ -54,6 +55,7 @@ export function commandHash(
     h.update(JSON.stringify([c.path, real, c.argv]))
     h.update(createHash('sha256').update(readFileSync(real)).digest())
   }
+  h.update(JSON.stringify([...filesNamed(commands, cwd)]))
   return h.digest('hex')
 }
 

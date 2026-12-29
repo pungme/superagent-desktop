@@ -241,6 +241,28 @@ describe('companion log', () => {
     expect(tailStart('never-seen', 400)).toBe(0)
   })
 
+  it('publishes idle when the cancelled turn has an idle replacement', () => {
+    const busy = vi.fn()
+    logBus.on('busy', busy)
+    mem.owned.set('old', true)
+    fakeBus.emit('user', { id: 'old', chatId: 'c1', workspaceId: 'w1', text: 'build', images: [], from: 'desktop' })
+    mem.owned.set('new', true)
+    fakeBus.emit('turn-cancelled', { id: 'old', chatId: 'c1', workspaceId: 'w1' })
+    expect(isGenerating('c1')).toBe(false)
+    expect(busy).toHaveBeenCalledTimes(2)
+    fakeBus.emit('exit', { id: 'old', chatId: 'c1', deliberate: true })
+    expect(isGenerating('c1')).toBe(false)
+  })
+
+  it('does not clear a replacement turn when the outgoing session is cancelled', () => {
+    fakeBus.emit('user', { id: 'old', chatId: 'c1', text: 'build', images: [], from: 'desktop' })
+    mem.owned.set('new', true)
+    fakeBus.emit('resend', { id: 'new', chatId: 'c1' })
+    fakeBus.emit('turn-cancelled', { id: 'old', chatId: 'c1' })
+    fakeBus.emit('exit', { id: 'old', chatId: 'c1', deliberate: true })
+    expect(isGenerating('c1')).toBe(true)
+  })
+
   it('says the agent stopped only when nobody stopped it', () => {
     fakeBus.emit('exit', { id: 's1', chatId: 'c1', deliberate: true })
     expect(eventsAfter('c1', 0).events).toEqual([])

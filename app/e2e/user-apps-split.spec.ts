@@ -1,11 +1,11 @@
 import { expect, test } from '@playwright/test'
 import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { inApp, rig, shoot } from './_user-apps'
+import { inApp, openFromPage, rig, shoot } from './_user-apps'
 
 /**
  * An app in a narrow window of a split has that window to itself, exactly on its box; Change shows
- * its chat there with the app as a mini, and again gives the app the room back. Light and dark. APPS_SHOTS=<dir> saves pictures, with
+ * its chat there with the app as a mini, and Hide the chat gives the app the room back. Light and dark. APPS_SHOTS=<dir> saves pictures, with
  * APPS_PAGE=<html> for a page worth looking at.
  */
 const SHOTS = process.env.APPS_SHOTS
@@ -62,7 +62,7 @@ test('an app in a narrow split window', async () => {
       await page.waitForSelector('.sidebar')
       const tiles = page.locator('.workspace-view.in-tile:visible')
       if (!(await tiles.count())) {
-        await page.locator(`.uapp-row[data-app-id="${id}"]`).click()
+        await openFromPage(page, id)
         await expect(pane).toBeVisible()
         await page
           .locator(`.sidebar [data-chat-id="${chat}"], .sidebar [data-root-chat-id="${chat}"]`)
@@ -82,6 +82,8 @@ test('an app in a narrow split window', async () => {
       const tile = (await page.locator('.workspace-view.in-tile', { has: pane }).boundingBox())!
       console.log('SPLIT', t, JSON.stringify({ box, tile }))
       expect(box.x).toBeGreaterThanOrEqual(tile.x)
+      // The whole window under its header, down to the edge.
+      expect(box.y + box.height).toBeGreaterThan(tile.y + tile.height - 12)
       expect(box.x + box.width).toBeLessThanOrEqual(tile.x + tile.width + 1)
       expect(box.y + box.height).toBeLessThanOrEqual(tile.y + tile.height + 1)
       expect(await inApp(app, id, `matchMedia('(prefers-color-scheme: dark)').matches`)).toBe(
@@ -97,7 +99,7 @@ test('an app in a narrow split window', async () => {
       await page.waitForTimeout(600)
       await expect.poll(off, { timeout: 10_000 }).toBeLessThanOrEqual(1)
       if (SHOTS) await shoot(app, page, id, join(SHOTS, `4-split-change-${t}.png`))
-      await change.click()
+      await mine.getByRole('button', { name: 'Hide the chat' }).click()
       await expect(mini).toHaveCount(0)
       // The window gets narrower: the page follows.
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1100, 760))

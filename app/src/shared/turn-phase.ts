@@ -1,4 +1,3 @@
-import type { MemoryPressure } from './mac-memory'
 import { MAKING_ROOM_LINE, READ_LINE } from './interjection'
 
 /**
@@ -109,11 +108,7 @@ export class TurnPhase {
   }
 }
 
-/** Swap occupancy is historical; only the kernel's current pressure supports this hint. */
-export function chatPressure(memory: MemoryPressure | null | undefined, overloaded: boolean): PhaseInfo['pressure'] {
-  return memory === 'warn' || memory === 'critical' ? 'memory' : overloaded ? 'busy' : undefined
-}
-const PRESSURE = { memory: 'macOS reports memory pressure. This may slow local work.', busy: 'This Mac is very busy. This may slow local work.' }
+const PRESSURE = { memory: 'This Mac is short of memory, so everything takes longer.', busy: 'This Mac is very busy, so everything takes longer.' }
 export const QUIET_LINE = 'Superagent is busy. Your message is safe'
 export const STARTING_LINE = 'Starting the agent, then it reads your message'
 export const SENT_ONLY_LINE = 'Sent. No answer yet'

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Birthdays</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f6f7;--card:#fff;--text:#1d1e23;--dim:#63646b;--line:rgba(0,0,0,.12);--acc:#a03d70;--on:#fff;--soft:#f7e6ee;--warn:#96530a}
+@media (prefers-color-scheme:dark){:root{--bg:#1e1f24;--card:#26272e;--text:#ededf0;--dim:#a3a4ac;--line:rgba(255,255,255,.14);--acc:#ee8fbf;--on:#141519;--soft:#3a2532;--warn:#f0b35a}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 -apple-system,system-ui,sans-serif}
+main{max-width:760px;margin:0 auto;padding:28px 20px 48px}h1{font-size:22px;margin:0 0 4px}h2{font-size:14px;margin:26px 0 8px;color:var(--dim)}p{margin:0}
+.sub{color:var(--dim);font-size:13px}form{display:flex;flex-wrap:wrap;gap:10px;margin:18px 0;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--dim);flex:1 1 120px}label.wide{flex-basis:220px}
+input,select,button{font:inherit;color:var(--text);height:36px;border:1px solid var(--line);border-radius:8px;background:var(--card);padding:0 10px;min-width:0}
+button{cursor:pointer;font-weight:600;font-size:13px}button.go{background:var(--acc);border-color:var(--acc);color:var(--on);align-self:flex-end;padding:0 18px}
+button.quiet{border-color:transparent;background:none;color:var(--dim);font-weight:500}:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+ul{list-style:none;margin:0;padding:0;background:var(--card);border:1px solid var(--line);border-radius:12px}ul:empty{display:none}
+li{display:flex;align-items:center;gap:10px;padding:10px 12px;border-bottom:1px solid var(--line)}li:last-child{border:0}li .t{flex:1;min-width:0;overflow-wrap:anywhere}
+.empty{border:1px dashed var(--line);border-radius:12px;padding:28px 16px;text-align:center;color:var(--dim)}[hidden]{display:none!important}
+.big{font-size:40px;font-weight:700;line-height:1.1}.hi{background:var(--soft);border-radius:12px;padding:14px 16px;margin:18px 0}
+</style>
+</head>
+<body>
+<main>
+<h1>Birthdays</h1><p class="sub">Who is next, in how many days, and how old they turn.</p>
+<div class="hi" id="next" hidden></div>
+<form id="f"><label class="wide">Name<input id="name" required maxlength="80"></label><label>Birthday<input id="date" type="date" required></label><label>Year<select id="known"><option value="1">I know it</option><option value="">Not sure</option></select></label><button class="go">Add</button></form>
+<p class="empty" id="empty">No birthdays yet. Add someone you don’t want to forget.</p><ul id="list"></ul>
+</main>
+<script>
+const $=i=>document.getElementById(i);
+const el=(t,c,...k)=>{const e=document.createElement(t);if(c)e.className=c;e.append(...k);return e};
+const button=(c,text,fn,label)=>{const b=el('button',c,text);b.type='button';b.onclick=fn;if(label)b.setAttribute('aria-label',label);return b};
+const day=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const show=s=>new Date(s+'T00:00').toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'});
+let people=superagent.data.get('people',[]);const save=()=>superagent.data.set('people',people);
+function coming(p){const[y,m,d]=p.date.split('-').map(Number),today=new Date();today.setHours(0,0,0,0);
+const at=year=>{const x=new Date(year,m-1,d);return x.getMonth()===m-1?x:new Date(year,m-1,28)};let n=at(today.getFullYear());if(n<today)n=at(today.getFullYear()+1);
+return{p,days:Math.round((n-today)/864e5),turns:p.known?n.getFullYear()-y:null,on:n}}
+const soon=n=>n===0?'Today':n===1?'Tomorrow':'In '+n+' days';
+const line=c=>c.on.toLocaleDateString(undefined,{day:'numeric',month:'long'})+(c.turns!==null&&c.turns>0?' · turns '+c.turns:'');
+function draw(){const all=people.map(coming).sort((a,b)=>a.days-b.days);$('empty').hidden=!!all.length;$('next').hidden=!all.length;
+if(all.length){const f=all[0];$('next').replaceChildren(el('p','sub','Next'),el('div','big',f.p.name),el('p','',soon(f.days)+' · '+line(f)))}
+$('list').replaceChildren(...all.map(c=>el('li','',el('div','t',el('b','',c.p.name),el('p','sub',line(c))),el('span','sub',soon(c.days)),button('quiet','Remove',()=>{people=people.filter(x=>x!==c.p);save();draw()},'Remove '+c.p.name))))}
+$('f').onsubmit=e=>{e.preventDefault();const name=$('name').value.trim();if(!name)return;people.push({name,date:$('date').value,known:!!$('known').value});save();$('f').reset();$('name').focus();draw()};draw();
+</script>
+</body>
+</html>

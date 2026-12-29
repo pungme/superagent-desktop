@@ -2,12 +2,15 @@ import { isMac } from '../lib/platform'
 import { cmdKey, ctrlKey } from '../lib/platform'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useStore } from '../state'
+import { cornersCss, deviceShape, outerSize, screenCut } from '../../../shared/device-frame'
+import { DeviceFrame } from './DeviceFrame'
 
 interface Device {
   udid: string
   name: string
   state: string
   runtime: string
+  deviceTypeIdentifier?: string
 }
 
 interface Frame {
@@ -22,23 +25,6 @@ interface Frame {
  * duration is a teleport and iOS reads velocity to decide whether you flicked.
  */
 const DRAG_SEGMENT_SECONDS = 0.03
-
-/**
- * The screen's corner radius, as a share of the device's own width.
- *
- * A fixed pixel radius cannot be right: the mirror is drawn at whatever size
- * the pane allows, so 28px was too round when small and too square when large,
- * and wrong on an iPad either way. Real hardware measures roughly 55pt of
- * radius across a 393pt-wide iPhone, and about 18pt across an 820pt iPad;
- * older phones with a home button have square corners.
- */
-function cornerShareOfWidth(width: number, height: number): number {
-  if (!width || !height) return 0
-  const aspect = Math.max(width, height) / Math.min(width, height)
-  if (aspect >= 1.95) return 0.14 // notch / Dynamic Island iPhone
-  if (aspect >= 1.6) return 0 // iPhone SE, 8 and older — square
-  return 0.022 // iPad
-}
 
 /**
  * An iOS Simulator inside the app, beside the chat. Two ways to get it there:
@@ -72,7 +58,7 @@ export function SimulatorPane({
   bare?: boolean
   /** Shrink this pane into the floating preview. */
   onFloat?: () => void
-  /** The device's screen size in points once known, so a float can be shaped like it. */
+  /** The device's size as held, frame included, once known, so a float can be shaped like it. */
   onAspect?: (w: number, h: number) => void
   /** So the sidebar can say this project has a simulator attached. */
   workspaceId?: string
@@ -373,11 +359,6 @@ export function SimulatorPane({
     },
     [workspaceId, claimKey]
   )
-
-  useEffect(() => {
-    if (frame?.width && frame?.height) onAspect?.(frame.width, frame.height)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [frame?.width, frame?.height])
 
   const refresh = useCallback(async (): Promise<Device[]> => {
     const list = await window.cove.simList()
@@ -1165,7 +1146,7 @@ export function SimulatorPane({
       const r = stage.getBoundingClientRect()
       // A measurement of 0×0 means the pane wasn't actually laid out yet (a
       // hidden ancestor, a frame still loading) — recording it anyway left
-      // turnedSize permanently null forever after, since ResizeObserver only
+      // the device's size permanently null forever after, since ResizeObserver only
       // fires again on a REAL size change, and a stage that starts and stays
       // the same size never sends one. Rotating to landscape then drew the
       // device unrotated, letterboxed portrait-shaped in a landscape pane.
@@ -1182,25 +1163,19 @@ export function SimulatorPane({
     // `!!frame`, not `frame` — a new frame lands many times a second and
     // would tear the observer down and rebuild it on every one otherwise.
   }, [landscape, !!frame])
-  const turnedSize = ((): { width: number; height: number } | null => {
-    if (!landscape || !frame || !stageBox || !stageBox.w || !stageBox.h) return null
-    const pad = 20
-    const s = Math.min((stageBox.w - pad) / frame.height, (stageBox.h - pad) / frame.width)
-    if (!(s > 0)) return null
-    return { width: Math.round(frame.width * s), height: Math.round(frame.height * s) }
-  })()
-  /**
-   * How big to draw the embedded screen upright. An img sizes itself from its
-   * pixels; the box the native layer sits over has none, so it is fitted to the
-   * stage here (the stage's padding is 10px each side and 18px under).
-   */
-  const fitSize = ((): { width: number; height: number } | null => {
-    if (!frame || !stageBox || !stageBox.w || !stageBox.h) return null
-    const s = Math.min((stageBox.w - 20) / frame.width, (stageBox.h - 28) / frame.height)
-    if (!(s > 0)) return null
-    return { width: Math.round(frame.width * s), height: Math.round(frame.height * s) }
-  })()
-
+  const model = device?.deviceTypeIdentifier || device?.name || ''
+  // The device around the screen (DeviceFrame), and how big the two are drawn.
+  const shape = deviceShape(model, frame?.width ?? 0, frame?.height ?? 0, true)
+  const held = outerSize(shape, orientation)
+  useEffect(() => {
+    if (hasFrame) onAspect?.(held.w, held.h)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasFrame, held.w, held.h])
+  /** The stage's padding: 10px each side and on top, 18px under. */
+  const scale =
+    frame && stageBox ? Math.min((stageBox.w - 20) / held.w, (stageBox.h - 28) / held.h) : 0
+  /** The screen as laid out, always upright: a turned one is turned by its transform. */
+  const screenSize = scale > 0 ? { width: shape.w * scale, height: shape.h * scale } : null
   // Anything HTML that has to be seen over the screen. A native layer is drawn
   // above the whole page, so it steps aside for these, as the browser's does.
   const overlayOpen = useStore((s) => s.overlayCount > 0)
@@ -1214,18 +1189,20 @@ export function SimulatorPane({
     const r = el.getBoundingClientRect()
     if (!r.width || !r.height) return
     const rotation = orientation === 'left' ? 90 : orientation === 'right' ? -90 : 0
-    // The corner is a share of the upright width: on its side that is the box's height.
-    const radius = cornerShareOfWidth(frame.width, frame.height) * (rotation ? r.height : r.width)
-    const key = `${r.left},${r.top},${r.width},${r.height},${radius},${rotation}`
+    // Shares of the upright width: on its side that is the box's height.
+    const cut = screenCut(deviceShape(model, frame.width, frame.height, true)).map((n, i) =>
+      i === 1 ? n : n * (rotation ? r.height : r.width)
+    )
+    const key = `${r.left},${r.top},${r.width},${r.height},${cut},${rotation}`
     if (key === lastBounds.current) return
     lastBounds.current = key
     window.cove.simViewBounds(
       udid,
       { x: r.left, y: r.top, width: r.width, height: r.height },
-      radius,
+      cut,
       rotation
     )
-  }, [udid, frame, orientation])
+  }, [udid, frame, orientation, model])
   useEffect(() => {
     if (!native || !udid) return
     lastBounds.current = ''
@@ -1248,7 +1225,7 @@ export function SimulatorPane({
       window.removeEventListener('cove:layout-moved', syncNative)
       clearInterval(t)
     }
-  }, [native, udid, syncNative, fitSize?.width, fitSize?.height, turnedSize?.width])
+  }, [native, udid, syncNative, screenSize?.width, screenSize?.height, landscape])
   useEffect(() => {
     if (!native || !udid) return
     // Placed before it shows, so it never flashes at an old spot.
@@ -1304,16 +1281,14 @@ export function SimulatorPane({
     </button>
   )
 
-  // Percentages, so the corner keeps its proportions at every size the pane
-  // draws. The second value is the same physical radius expressed against the
-  // height, which is what keeps it circular rather than an ellipse on a tall
-  // screen. Shared by the picture and the snip layer that covers it.
-  const screenRadius = ((): string | number => {
-    if (!frame) return 0
-    const rx = cornerShareOfWidth(frame.width, frame.height) * 100
-    if (!rx) return 0
-    return `${rx.toFixed(2)}% / ${(rx * (frame.width / frame.height)).toFixed(2)}%`
-  })()
+  /** The screen in its frame. A rotated element keeps its original layout box, so the size is the
+      upright one and the rotation goes on top. left is a quarter turn clockwise, right the other way —
+      the same convention iOS uses for the device itself. */
+  const screenStyle: React.CSSProperties = {
+    borderRadius: cornersCss(shape, 'portrait'),
+    ...(landscape ? { transform: `rotate(${orientation === 'left' ? 90 : -90}deg)` } : {}),
+    ...(screenSize ?? {})
+  }
 
   // Windows / Linux: no Xcode, so no simulator. Say so in the pane, never an error.
   if (!isMac)
@@ -1322,8 +1297,8 @@ export function SimulatorPane({
         <div className="sim-mac-only-box">
           <strong>The iOS Simulator needs a Mac</strong>
           <p>
-            It runs on Apple&apos;s Xcode, which is only on macOS. Everything else here, chats,
-            the browser, the Conductor and routines, works on this computer.
+            It runs on Apple&apos;s Xcode, which is only on macOS. Everything else here, chats, the
+            browser, the Conductor and routines, works on this computer.
           </p>
         </div>
       </div>
@@ -1531,71 +1506,53 @@ export function SimulatorPane({
       </div>
 
       <div className={`sim-stage ${landscape ? 'sim-turned' : ''}`} ref={stageRef}>
-        {frame && native && !snipStill ? (
-          // The embedded screen is drawn by macOS over this box; the box itself
-          // is clear and takes the pointer and the keys, as the picture did.
-          <div
-            ref={shotRef as React.RefObject<HTMLDivElement>}
-            className={`sim-screen sim-native ${tappable ? 'live' : ''}`}
-            style={{
-              borderRadius: screenRadius,
-              ...(landscape && turnedSize
-                ? {
-                    transform: `rotate(${orientation === 'left' ? 90 : -90}deg)`,
-                    width: turnedSize.width,
-                    height: turnedSize.height
-                  }
-                : fitSize
-                  ? { width: fitSize.width, height: fitSize.height }
-                  : {})
-            }}
-            role="img"
-            aria-label={`${device?.name ?? 'iOS Simulator'} screen`}
-            tabIndex={0}
-            onPointerDown={onDown}
-            onPointerMove={onMove}
-            onPointerUp={onUp}
-            onPointerCancel={onUp}
-            onKeyDown={onKeyDown}
-          />
-        ) : frame && (frame.url || snipStill) ? (
-          <img
-            ref={shotRef as React.RefObject<HTMLImageElement>}
-            className={`sim-screen ${tappable ? 'live' : ''}`}
-            style={{
-              borderRadius: screenRadius,
-              // A rotated element keeps its original layout box, so the box has
-              // to be given the picture's own proportions and the rotation put
-              // on top of it. left is a quarter turn clockwise, right the other
-              // way — the same convention iOS uses for the device itself.
-              ...(landscape && turnedSize
-                ? {
-                    transform: `rotate(${orientation === 'left' ? 90 : -90}deg)`,
-                    maxWidth: 'none',
-                    maxHeight: 'none',
-                    width: turnedSize.width,
-                    height: turnedSize.height
-                  }
-                : {}),
-              // Pinned to its measured size while snipping, so swapping in the
-              // native-resolution still cannot resize the picture under the
-              // selection layer.
-              ...(snipping && snipBox ? { width: snipBox.width, height: snipBox.height } : {}),
-              // Embedded, the still stands in at the size the screen was drawn.
-              ...(native && !landscape && fitSize && !(snipping && snipBox)
-                ? { width: fitSize.width, height: fitSize.height }
-                : {})
-            }}
-            src={snipStill ?? frame.url}
-            alt={`${device?.name ?? 'iOS Simulator'} screen`}
-            draggable={false}
-            tabIndex={0}
-            onPointerDown={onDown}
-            onPointerMove={onMove}
-            onPointerUp={onUp}
-            onPointerCancel={onUp}
-            onKeyDown={snipping ? undefined : onKeyDown}
-          />
+        {frame && (native || frame.url || snipStill) ? (
+          <DeviceFrame
+            shape={shape}
+            turn={orientation}
+            live
+            className="sim-device-frame"
+            style={{ width: held.w * scale, height: held.h * scale }}
+          >
+            {native && !snipStill ? (
+              // The embedded screen is drawn by macOS over this box; the box itself
+              // is clear and takes the pointer and the keys, as the picture did.
+              <div
+                ref={shotRef as React.RefObject<HTMLDivElement>}
+                className={`sim-screen sim-native ${tappable ? 'live' : ''}`}
+                style={screenStyle}
+                role="img"
+                aria-label={`${device?.name ?? 'iOS Simulator'} screen`}
+                tabIndex={0}
+                onPointerDown={onDown}
+                onPointerMove={onMove}
+                onPointerUp={onUp}
+                onPointerCancel={onUp}
+                onKeyDown={onKeyDown}
+              />
+            ) : (
+              <img
+                ref={shotRef as React.RefObject<HTMLImageElement>}
+                className={`sim-screen ${tappable ? 'live' : ''}`}
+                style={{
+                  ...screenStyle,
+                  // Pinned to its measured size while snipping, so swapping in the
+                  // native-resolution still cannot resize the picture under the
+                  // selection layer.
+                  ...(snipping && snipBox ? { width: snipBox.width, height: snipBox.height } : {})
+                }}
+                src={snipStill ?? frame.url}
+                alt={`${device?.name ?? 'iOS Simulator'} screen`}
+                draggable={false}
+                tabIndex={0}
+                onPointerDown={onDown}
+                onPointerMove={onMove}
+                onPointerUp={onUp}
+                onPointerCancel={onUp}
+                onKeyDown={snipping ? undefined : onKeyDown}
+              />
+            )}
+          </DeviceFrame>
         ) : (
           <div className="sim-empty">
             {busy ??
@@ -1619,7 +1576,7 @@ export function SimulatorPane({
           <div
             className="sim-snip"
             ref={snipLayerRef}
-            style={{ ...snipBox, borderRadius: screenRadius }}
+            style={{ ...snipBox, borderRadius: cornersCss(shape, orientation) }}
             onPointerDown={snipDown}
             onPointerMove={snipMove}
             onPointerUp={snipUp}

@@ -1,4 +1,5 @@
 import { allowQuit, flushAllTranscripts } from './transcripts'
+import { drainBeforeQuit } from './quit-drain'
 import { autoUpdater } from 'electron-updater'
 import { GitHubProvider } from 'electron-updater/out/providers/GitHubProvider'
 import { filterNonVersionEntries } from './update-feed'
@@ -45,9 +46,21 @@ export function betaUpdatesEnabled(): boolean {
 // decide whether it can hand off to ShipIt; merely closing a macOS window must
 // never use it as a reason to quit and kill active agents.
 let updateDownloaded = false
+let readyVersion: string | null = null
 let installer: (() => void) | null = null
+/** A test run's waiting update: shown like a real one, and installing it only writes a note. */
+const fakeUpdate = (): string | null =>
+  (process.env.COVE_USER_DATA && process.env.COVE_E2E_FAKE_UPDATE) || null
+/** The version that is downloaded and waits for a restart, or null. */
+export function updateReadyVersion(): string | null {
+  return fakeUpdate() ?? (updateDownloaded ? readyVersion : null)
+}
 /** Quit and relaunch into the downloaded update, now (nothing before startAutoUpdate). */
 export function installUpdateNow(): void {
+  if (fakeUpdate()) {
+    appendFileSync(join(process.env.COVE_USER_DATA!, 'fake-install.txt'), `${fakeUpdate()}\n`)
+    return
+  }
   installer?.()
 }
 export function isUpdateDownloaded(): boolean {
@@ -198,6 +211,9 @@ export function startAutoUpdate(): void {
         logLine('warn', `restart: flush failed: ${String(err)}`)
       }
       allowQuit()
+      // app.exit() below skips quit handlers. Drain native terminal callbacks while
+      // Node is alive, before destroying windows or starting the 1.2s fallback.
+      await drainBeforeQuit()
       try {
         // Squirrel's ShipIt installs only once THIS process is gone, and it
         // gives up if the app is still running when it goes to swap the bundle
@@ -301,6 +317,7 @@ export function startAutoUpdate(): void {
 
   autoUpdater.on('update-downloaded', (info) => {
     updateDownloaded = true
+    readyVersion = info.version
     for (const win of BrowserWindow.getAllWindows()) {
       if (!win.isDestroyed()) win.webContents.send('update:ready', info.version)
     }

@@ -12,12 +12,17 @@ vi.mock('./store', () => ({
   kvSet: (k: string, v: string) => void kv.set(k, v),
   getWorkspacePath: (id: string) => paths.get(id)
 }))
+vi.mock('./dot-projects', () => ({
+  allProjects: () =>
+    [...paths.keys()].map((id) => ({ id, name: id, kind: 'app', path: paths.get(id) }))
+}))
 const told: string[] = []
 vi.mock('./util', () => ({
   broadcastToWindows: (_c: string, p: { workspaceId: string }) => told.push(p.workspaceId)
 }))
 
-import { buildsNow, buildsOf, lookAtBuilds, readProject } from './builds'
+import { buildsNow, buildsOf, lookAtBuilds, projectsWithBuilds, readProject } from './builds'
+import { buildsRpc } from './companion/builds-rpc'
 import { resetTestflightBuilds } from './testflight-builds'
 import { buildsShown, buildsText, leftWord, repoBuilds, waitingWord } from '../shared/builds'
 
@@ -426,6 +431,20 @@ describe('what is kept', () => {
     expect(seen.calls.length).toBe(n)
     expect(JSON.parse(kv.get('builds.w1')!)).toEqual(page)
   })
+  it('the phone is offered the page for the projects that ship, and no other', async () => {
+    const [ships, not] = [repo('desk', WORKFLOW), repo('notes')]
+    paths.clear()
+    paths.set('p1', ships)
+    paths.set('p2', not)
+    github(ships, { releases: [{ tag: 'v1.0.0', sha: g(ships, 'rev-parse', 'main') }] })
+    expect(projectsWithBuilds()).toEqual({ ids: [], looking: true })
+    await vi.waitFor(() => expect(projectsWithBuilds()).toEqual({ ids: ['p1'], looking: false }))
+    expect(await buildsRpc('builds.get', { workspaceId: 'p1' })).toMatchObject({
+      ok: true,
+      result: { page: { repos: [{ repo: 'desk' }] } }
+    })
+    expect(await buildsRpc('builds.get', {})).toMatchObject({ ok: false })
+  })
 })
 
 describe('what GitHub did not say is not claimed (review of 28 Dec)', () => {
@@ -548,5 +567,35 @@ describe('links', () => {
       ''
     ])
       expect(buildLink(bad)).toBeUndefined()
+  })
+})
+
+describe('the phone hears of a change', () => {
+  afterEach(() => vi.useRealTimers())
+  it('a project that starts and one that stops shipping', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: NOW })
+    const [starts, stops] = [repo('starts'), repo('stops', WORKFLOW)]
+    paths.clear()
+    paths.set('q1', starts)
+    paths.set('q2', stops)
+    const out = (d: string): Hub => ({
+      releases: [{ tag: 'v1.0.0', sha: g(d, 'rev-parse', 'main') }]
+    })
+    github(stops, out(stops))
+    projectsWithBuilds()
+    await vi.waitFor(() => expect(projectsWithBuilds()).toEqual({ ids: ['q2'], looking: false }))
+
+    g(starts, 'tag', 'v1.0.0')
+    vi.setSystemTime(NOW + 86_400_000)
+    github(starts, out(starts))
+    projectsWithBuilds()
+    await vi.waitFor(() =>
+      expect(projectsWithBuilds()).toEqual({ ids: ['q1', 'q2'], looking: false })
+    )
+
+    vi.setSystemTime(NOW + 2 * 86_400_000)
+    github(starts, { permission: 'READ' })
+    projectsWithBuilds()
+    await vi.waitFor(() => expect(projectsWithBuilds()).toEqual({ ids: [], looking: false }))
   })
 })

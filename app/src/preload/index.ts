@@ -1,5 +1,6 @@
 import type { BuildsPage } from '../shared/builds'
 import type { UserApp } from '../shared/user-apps'
+import type { Opened, Saved, ShareCheck } from '../main/user-app-share'
 import type { CutWhy, EndStep } from '../shared/queued-interrupt'
 import type { LoginMeta, LoginInput } from '../shared/logins'
 import type { KeyAnswer, KeyAnswerResult, KeyAskView, KeyMeta } from '../shared/keys'
@@ -494,7 +495,17 @@ export interface CoveApi {
   /** The person's own apps (main/user-apps.ts). */
   userApps: {
     list: () => Promise<UserApp[]>
-    make: (brief: string) => Promise<{ id: string; chatId: string; error?: string } | null>
+    addOurs: (catalogId: string) => Promise<{ id: string } | null>
+    shareCheck: (id: string) => Promise<ShareCheck | { why: string }>
+    shareSave: (id: string, o: { name: string; line: string; seen?: string[] }) => Promise<Saved>
+    shareCopy: (id: string) => Promise<{ id: string; error?: string } | { why: string } | null>
+    fileChoose: () => Promise<Opened>
+    fileRead: (path: string) => Promise<Opened>
+    fileWaiting: () => Promise<Opened>
+    fileAdd: (token: string) => Promise<{ id: string } | { why: string } | null>
+    fileCancel: (token: string) => void
+    onFile: (cb: () => void) => () => void
+    make: (brief: string, provider?: AgentProvider) => Promise<{ id: string; chatId: string; error?: string } | null>
     open: (id: string) => Promise<{ chatId: string } | null>
     rename: (id: string, name: string) => Promise<UserApp | null>
     undo: (id: string) => Promise<{ ok: true } | { ok: false; why: string }>
@@ -588,6 +599,9 @@ export interface CoveApi {
   onDeskMenuAction: (cb: (p: { action: string; paths: string[] }) => void) => () => void
   /** Which agent events raise a native banner. */
   setNotifyPrefs: (prefs: { done?: boolean; needsYou?: boolean }) => void
+  notifyPrefs: () => Promise<{ done: boolean; needsYou: boolean }>
+  /** Notifications, power or the busy-Mac limits were changed from the phone: read them again. */
+  onMacSettingsChanged: (cb: () => void) => () => void
   /** Copy dropped files/folders into a project directory; returns created paths. */
   filesImport: (destDir: string, sources: string[]) => Promise<string[]>
   /** Tail of the latest assistant reply, for the done-notification body. */
@@ -771,6 +785,8 @@ export interface CoveApi {
   onOpenFile: (
     cb: (p: { workspaceId: string; path: string; chatId?: string | null }) => void
   ) => () => void
+  /** The saved splits were changed from the phone (companion/lists-rpc.ts): the whole list, as stored. */
+  onSplitsChanged: (cb: (raw: string) => void) => () => void
   /** The project list changed in main (e.g. the agent cloned a repo) — refresh. */
   onProjectsChanged: (cb: (p: { activate?: string }) => void) => () => void
   /** A project's name and icon (shared/project-look.ts): what it is now, its folder's name, whether Undo has something. */
@@ -876,7 +892,7 @@ export interface CoveApi {
   }>
   simTakeFree: (chatId: string, udid: string) => Promise<boolean>
   /** Conductor cards: which conversation holds which RUNNING device. */
-  simHolders: () => Promise<Record<string, { udid: string; name: string }>>
+  simHolders: () => Promise<Record<string, { udid: string; name: string; model?: string }>>
   /** A small picture of a device, at most one grab per 2 s for everyone asking. */
   simThumb: (udid: string) => Promise<{ url: string; width: number; height: number } | null>
   onOpenSimulator: (
@@ -955,7 +971,9 @@ export interface CoveApi {
   /** An agent (or anything else) added, changed or removed calendar events. */
   onCalendarChanged: (cb: () => void) => () => void
   /** iOS Simulator: devices, lifecycle, a frame stream, and input. */
-  simList: () => Promise<{ udid: string; name: string; state: string; runtime: string }[]>
+  simList: () => Promise<
+    { udid: string; name: string; state: string; runtime: string; deviceTypeIdentifier?: string }[]
+  >
   simBoot: (udid: string) => Promise<boolean>
   simShutdown: (udid: string) => Promise<boolean>
   simStreamStart: (udid: string, fps?: number) => void
@@ -975,7 +993,8 @@ export interface CoveApi {
   simViewBounds: (
     udid: string,
     rect: { x: number; y: number; width: number; height: number },
-    radius: number,
+    /** shared/device-frame.ts `ScreenCut`, in CSS pixels. */
+    cut: number[],
     rotation: number
   ) => void
   simViewVisible: (udid: string, on: boolean) => void
@@ -2484,7 +2503,17 @@ const cove: CoveApi = {
   onBrowserResync: (cb) => subscribe('browser:resync', () => cb()),
   userApps: {
     list: () => ipcRenderer.invoke('user-apps:list'),
-    make: (brief) => ipcRenderer.invoke('user-apps:make', brief),
+    addOurs: (id) => ipcRenderer.invoke('user-apps:add-ours', id),
+    shareCheck: (id) => ipcRenderer.invoke('user-apps:share-check', id),
+    shareSave: (id, o) => ipcRenderer.invoke('user-apps:share-save', id, o),
+    shareCopy: (id) => ipcRenderer.invoke('user-apps:share-copy', id),
+    fileChoose: () => ipcRenderer.invoke('user-apps:file-choose'),
+    fileRead: (path) => ipcRenderer.invoke('user-apps:file-read', path),
+    fileWaiting: () => ipcRenderer.invoke('user-apps:file-waiting'),
+    fileAdd: (token) => ipcRenderer.invoke('user-apps:file-add', token),
+    fileCancel: (token) => ipcRenderer.send('user-apps:file-cancel', token),
+    onFile: (cb) => subscribe('user-apps:file', () => cb()),
+    make: (brief, provider) => ipcRenderer.invoke('user-apps:make', brief, provider),
     open: (id) => ipcRenderer.invoke('user-apps:open', id),
     rename: (id, name) => ipcRenderer.invoke('user-apps:rename', id, name),
     undo: (id) => ipcRenderer.invoke('user-apps:undo', id),
@@ -2540,6 +2569,8 @@ const cove: CoveApi = {
   onDeskMenuAction: (cb) =>
     subscribe('desk:menu-action', (p) => cb(p as { action: string; paths: string[] })),
   setNotifyPrefs: (prefs) => ipcRenderer.send('notify:prefs', prefs),
+  notifyPrefs: () => ipcRenderer.invoke('notify:get'),
+  onMacSettingsChanged: (cb) => subscribe('mac-settings:changed', () => cb()),
   filesImport: (destDir, sources) => ipcRenderer.invoke('files:import', destDir, sources),
   eventsRecord: (kind, workspaceId, n) => ipcRenderer.send('events:record', kind, workspaceId, n),
   kvAll: () => ipcRenderer.invoke('kv:all'),
@@ -2608,8 +2639,8 @@ const cove: CoveApi = {
   simNoteClosed: (chatId) => ipcRenderer.invoke('sim:note-closed', chatId),
   simStreamStop: (udid) => ipcRenderer.send('sim:stream-stop', udid),
   simViewAttach: (udid) => ipcRenderer.invoke('sim:view-attach', udid),
-  simViewBounds: (udid, rect, radius, rotation) =>
-    ipcRenderer.send('sim:view-bounds', udid, rect, radius, rotation),
+  simViewBounds: (udid, rect, cut, rotation) =>
+    ipcRenderer.send('sim:view-bounds', udid, rect, cut, rotation),
   simViewVisible: (udid, on) => ipcRenderer.send('sim:view-visible', udid, on),
   simViewDetach: (udid) => ipcRenderer.send('sim:view-detach', udid),
   simHidReady: (udid) => ipcRenderer.invoke('sim:hid-ready', udid),
@@ -2672,6 +2703,7 @@ const cove: CoveApi = {
     subscribe('app:open-file', (p) =>
       cb(p as { workspaceId: string; path: string; chatId?: string | null })
     ),
+  onSplitsChanged: (cb) => subscribe('splits:changed', (p) => cb((p as { raw: string }).raw)),
   onProjectsChanged: (cb) => subscribe('projects:changed', (p) => cb(p as { activate?: string })),
   projectLookGet: (id) => ipcRenderer.invoke('project:look-get', id),
   projectLookSet: (id, change) => ipcRenderer.invoke('project:look-set', id, change),

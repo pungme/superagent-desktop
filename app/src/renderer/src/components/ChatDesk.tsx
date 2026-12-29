@@ -473,6 +473,19 @@ export const ChatDesk = memo(function ChatDesk({
   // An app has such a window to itself (its own chat beside another one would leave it a corner);
   // Change shows the chat there, with the app as the mini.
   const [tileChat, setTileChat] = useState(false)
+  const changingApp = useUserApps((s) => s.changing)
+  useEffect(() => {
+    if (!uapp || changingApp !== uapp.id || !visible || !focused) return
+    setTileChat(true)
+    let next = 0
+    const frame = requestAnimationFrame(() => {
+      next = requestAnimationFrame(() => {
+        window.dispatchEvent(new CustomEvent('cove:command-focus-composer'))
+        useUserApps.setState({ changing: null })
+      })
+    })
+    return () => { cancelAnimationFrame(frame); cancelAnimationFrame(next) }
+  }, [changingApp, uapp?.id, visible, focused])
   // Its agent asks for something (a permission, a key, a sign-in): the chat comes out from behind the
   // app, with nothing of the app over it, until that is answered.
   const [chatAsks, setChatAsks] = useState(false)
@@ -968,7 +981,24 @@ export const ChatDesk = memo(function ChatDesk({
     const saved = Number(localStorage.getItem('split:apps'))
     return saved >= 0.22 && saved <= 0.6 ? saved : 0.32
   })
-  const chatShare = uapp ? appShare : ratio
+  // Too narrow for both side by side, the chat goes under its app: the change still shows as it is made.
+  const [appShareV, setAppShareV] = useState(() => {
+    const saved = Number(localStorage.getItem('splitv:apps'))
+    return saved >= 0.22 && saved <= 0.6 ? saved : 0.42
+  })
+  const [appNarrow, setAppNarrow] = useState(false)
+  useLayoutEffect(() => {
+    const el = splitRef.current
+    if (!uapp || !el) return
+    const look = (): void => {
+      if (el.clientWidth) setAppNarrow(el.clientWidth < APP_SIDE_MIN)
+    }
+    look()
+    const ro = new ResizeObserver(look)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [uapp?.id])
+  const chatShare = uapp ? (appNarrow ? appShareV : appShare) : ratio
   // The tabs' strip down the left edge. A window of a split keeps its tabs in its own small header,
   // and an app, a docked agent and Chats have none.
   const tabStrip = !(inSplit && tile) && !dock && !uapp && !plain
@@ -1018,7 +1048,7 @@ export const ChatDesk = memo(function ChatDesk({
   )
   // The Conductor's columns are fixed (view | chat | agents): it is always beside, whatever the
   // project's other chats chose, and it has no toggle to change that.
-  const layout = isMain || uapp ? 'side' : savedLayout
+  const layout = uapp && appNarrow && !inSplit ? 'bottom' : isMain || uapp ? 'side' : savedLayout
   const toggleLayout = (): void => {
     const next = layout === 'side' ? 'bottom' : 'side'
     localStorage.setItem(`layout:${ws.id}`, next)
@@ -1279,7 +1309,8 @@ export const ChatDesk = memo(function ChatDesk({
             ? (rect.bottom - ev.clientY) / rect.height
             : shareAt(rect.right - ev.clientX, rect.width, stripW)
         if (!Number.isFinite(share)) return
-        if (uapp) setAppShare(Math.min(0.6, Math.max(0.22, share)))
+        if (uapp)
+          (layout === 'bottom' ? setAppShareV : setAppShare)(Math.min(0.6, Math.max(0.22, share)))
         else setRatio(Math.min(0.8, Math.max(0.2, share)))
       }
       const up = (): void => {
@@ -1287,8 +1318,12 @@ export const ChatDesk = memo(function ChatDesk({
         window.removeEventListener('pointermove', move)
         window.removeEventListener('pointerup', up)
         if (uapp) {
-          setAppShare((r) => {
-            localStorage.setItem('split:apps', String(r))
+          const [keep, key] =
+            layout === 'bottom'
+              ? ([setAppShareV, 'splitv:apps'] as const)
+              : ([setAppShare, 'split:apps'] as const)
+          keep((r) => {
+            localStorage.setItem(key, String(r))
             return r
           })
           return
@@ -1883,6 +1918,7 @@ export const ChatDesk = memo(function ChatDesk({
                     flexBasis: 0,
                     width: 0,
                     minWidth: 0,
+                    minHeight: 0,
                     overflow: 'hidden',
                     ...(mainAside ? { border: 0, boxShadow: 'none', flexGrow: 0 } : {})
                   }
@@ -2120,6 +2156,9 @@ const TAB_LOOK: Record<DeskTab, { name: string; title: string; cls: string; path
 
 /** Narrower than this, a window of a split shows its page or simulator as a mini. */
 export const MINI_BELOW = 900
+
+/** Narrower than this, an app and its chat stand one above the other. */
+const APP_SIDE_MIN = 780
 
 type Corner = 0 | 1 | 2 | 3
 interface MiniGeom {

@@ -14,7 +14,8 @@
 //
 //   attach({ view: Buffer, udid })  -> { id, width, height, screens, device }
 //   size(id) -> { width, height }      (changes when a foldable switches screens)
-//   setBounds(id, x, y, w, h, radius)  (window points, top-left origin)
+//   setBounds(id, x, y, w, h, radius, rotation, square, cutX, cutY, cutW, cutH)
+//                                      (window points, top-left origin)
 //   setVisible(id, bool)
 //   detach(id)
 //   screens(udid) -> [{ width, height, lit }]    (no window needed)
@@ -213,6 +214,8 @@ static id litPort(id device) {
 @property(nonatomic, strong) SimScreenView *view;
 /** The picture itself: a sublayer, so it can be turned for landscape inside the view. */
 @property(atomic, strong) CALayer *screen;
+/** The Dynamic Island or notch over the screen; nil until a device has one. */
+@property(atomic, strong) CALayer *cut;
 @property(nonatomic) double rotation;
 @property(atomic, strong) id device;
 @property(atomic, strong) id port;
@@ -532,6 +535,7 @@ static void teardown(SimAttachment *a) {
   setSurface(a, NULL);
   [a.view removeFromSuperview];
   a.screen = nil;
+  a.cut = nil;
   // CoreSimulator cleanup (unregisterCallbackWithUUID + object release) MUST
   // run off the main thread: if SimDeviceIOClient is wedged, calling it on the
   // main thread would deadlock the whole app.
@@ -775,26 +779,10 @@ static napi_value SizeOf(napi_env env, napi_callback_info info) {
   return out;
 }
 
-/**
- * setBounds(id, x, y, width, height, radius, rotation): window points, origin
- * top-left; the box as it appears on screen. rotation is 0, 90 or -90 degrees
- * clockwise: the framebuffer stays portrait-shaped when the device turns, so a
- * landscape device is a portrait picture turned on its side.
- */
-static napi_value SetBounds(napi_env env, napi_callback_info info) {
-  size_t argc = 7;
-  napi_value argv[7];
-  napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
-  SimAttachment *a = attachmentArg(env, argv[0]);
-  if (!a) return throwErr(env, "no such attachment");
-  double x = numberArg(env, argv[1]), y = numberArg(env, argv[2]);
-  double w = numberArg(env, argv[3]), h = numberArg(env, argv[4]);
-  double radius = argc > 5 ? numberArg(env, argv[5]) : 0;
-  double rotation = argc > 6 ? numberArg(env, argv[6]) : 0;
-  NSView *host = a.view.superview;
-  // Electron's content view is not flipped: AppKit's origin is bottom-left.
-  double hostH = host ? host.bounds.size.height : 0;
-  NSRect frame = host.isFlipped ? NSMakeRect(x, y, w, h) : NSMakeRect(x, hostH - y - h, w, h);
+/** Puts the screen in its box, turned, rounded and with its island or notch. See setBounds. */
+static void placeScreen(SimAttachment *a, NSRect frame, double radius, double rotation, BOOL square,
+                        CGRect cut) {
+  double w = frame.size.width, h = frame.size.height;
   CALayer *screen = a.screen;
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
@@ -804,10 +792,55 @@ static napi_value SetBounds(napi_env env, napi_callback_info info) {
   screen.bounds = turned ? CGRectMake(0, 0, h, w) : CGRectMake(0, 0, w, h);
   screen.position = CGPointMake(w / 2, h / 2);
   screen.cornerRadius = radius;
+  CACornerMask right = kCALayerMaxXMinYCorner | kCALayerMaxXMaxYCorner;
+  screen.maskedCorners = square ? right : right | kCALayerMinXMinYCorner | kCALayerMinXMaxYCorner;
+  if (cut.size.width > 0 && !a.cut) {
+    a.cut = [CALayer layer];
+    a.cut.backgroundColor = CGColorGetConstantColor(kCGColorBlack);
+    [screen addSublayer:a.cut];
+  }
+  a.cut.hidden = cut.size.width <= 0;
+  a.cut.frame = cut;
+  BOOL notch = cut.origin.y <= 0;
+  // The view is flipped, so MaxY is the bottom: a notch is rounded only there.
+  a.cut.cornerRadius = cut.size.height * (notch ? 0.62 : 0.5);
+  a.cut.maskedCorners = notch ? kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner
+                              : kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner |
+                                    kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
   if (turned) screen.transform = CATransform3DMakeRotation(rotation * M_PI / 180.0, 0, 0, 1);
   a.rotation = rotation;
   screen.contentsScale = a.view.window.backingScaleFactor ?: 2;
   [CATransaction commit];
+}
+
+/**
+ * setBounds(id, x, y, width, height, radius, rotation): window points, origin
+ * top-left; the box as it appears on screen. rotation is 0, 90 or -90 degrees
+ * clockwise: the framebuffer stays portrait-shaped when the device turns, so a
+ * landscape device is a portrait picture turned on its side.
+ * square: the left corners are not rounded (a folded Duo's hinge side). cut*: the
+ * Dynamic Island, or the notch when it starts at the very top, on the upright
+ * screen; the page cannot draw it, being under this view. 0 wide: none.
+ */
+static napi_value SetBounds(napi_env env, napi_callback_info info) {
+  size_t argc = 12;
+  napi_value argv[12];
+  napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
+  SimAttachment *a = attachmentArg(env, argv[0]);
+  if (!a) return throwErr(env, "no such attachment");
+  double x = numberArg(env, argv[1]), y = numberArg(env, argv[2]);
+  double w = numberArg(env, argv[3]), h = numberArg(env, argv[4]);
+  double radius = argc > 5 ? numberArg(env, argv[5]) : 0;
+  double rotation = argc > 6 ? numberArg(env, argv[6]) : 0;
+  BOOL square = argc > 7 && numberArg(env, argv[7]) > 0;
+  CGRect cut = argc > 11 ? CGRectMake(numberArg(env, argv[8]), numberArg(env, argv[9]),
+                                      numberArg(env, argv[10]), numberArg(env, argv[11]))
+                         : CGRectZero;
+  NSView *host = a.view.superview;
+  // Electron's content view is not flipped: AppKit's origin is bottom-left.
+  double hostH = host ? host.bounds.size.height : 0;
+  NSRect frame = host.isFlipped ? NSMakeRect(x, y, w, h) : NSMakeRect(x, hostH - y - h, w, h);
+  placeScreen(a, frame, radius, rotation, square, cut);
   return NULL;
 }
 

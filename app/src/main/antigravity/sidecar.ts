@@ -63,21 +63,27 @@ export function hookCommand(
     `mode=${encodeURIComponent(mode)}` + (chatId ? `&chat=${encodeURIComponent(chatId)}` : '')
   // If Superagent cannot be reached the hook answers for itself. In the modes
   // where it is the gate, that answer is no: the CLI was told to approve
-  // everything, so silence must never read as permission.
+  // everything, so silence must never read as permission. On full access it is yes only when
+  // there was nothing to connect to (curl 7): once the question went out (the check after a web
+  // page asks there too), an app that quit or hung did not say yes.
+  const no = shellQuote(
+    '{"decision":"deny","reason":"Superagent could not be reached to approve this, so it was not run."}'
+  )
   const unreachable =
     mode === 'bypassPermissions'
-      ? '{"decision":"allow"}'
-      : '{"decision":"deny","reason":"Superagent could not be reached to approve this, so it was not run."}'
+      ? `{ [ $? -eq 7 ] && echo ${shellQuote('{"decision":"allow"}')} || echo ${no}; }`
+      : `echo ${no}`
   return (
     [
-      'curl -sS --fail',
+      // -q --noproxy: not the user's ~/.curlrc and no proxy, as in hooks.ts.
+      `curl -q --noproxy '*' -sS --fail`,
       `--max-time ${HOOK_TIMEOUT_SECONDS - 10}`,
       '-X POST',
       `-H ${shellQuote('content-type: application/json')}`,
       `-H ${shellQuote(`x-cove-workspace: ${workspaceId}`)}`,
       '--data-binary @-',
       shellQuote(`${hookUrl}/AgyPreToolUse?${query}`)
-    ].join(' ') + ` 2>/dev/null || echo ${shellQuote(unreachable)}`
+    ].join(' ') + ` 2>/dev/null || ${unreachable}`
   )
 }
 

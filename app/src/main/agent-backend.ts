@@ -45,6 +45,8 @@ export interface AgentStartOptions {
   permissionMode?: 'bypassPermissions' | 'acceptEdits' | 'plan' | 'ask'
   /** Model to run on; '' / undefined = whatever the account defaults to. */
   model?: string
+  /** Somebody else's app is in this conversation: set by startAgent alone (claude/session.ts). */
+  confined?: 'app' | 'chat'
 }
 
 /** What a chat needs from whichever CLI is behind it. */

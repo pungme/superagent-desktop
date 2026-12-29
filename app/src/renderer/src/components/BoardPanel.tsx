@@ -8,6 +8,7 @@ import { ContactsPanel } from './ContactsPanel'
 import { useBuilds } from '../hooks/useBuilds'
 import { BuildsPanel } from './BuildsPanel'
 import { buildsShown } from '../../../shared/builds'
+import { BUILDS_HIDDEN_KEY } from '../../../shared/app-catalog'
 import { when } from '../lib/relative-time'
 
 type Status = BoardCard['status']
@@ -47,7 +48,7 @@ export function BoardPanel({
   const [picked, setTab] = useState<Tab>(() => asTab(localStorage.getItem(tabKey)))
   // Only a project that ships has Builds; when it no longer does, the panel is on Todo.
   const builds = useBuilds(workspaceId)
-  const ships = buildsShown(builds)
+  const ships = buildsShown(builds) && localStorage.getItem(BUILDS_HIDDEN_KEY) !== '1'
   const tab = picked === 'builds' && !ships && builds !== undefined ? 'todo' : picked
   const pickTab = (t: Tab): void => {
     localStorage.setItem(tabKey, t)

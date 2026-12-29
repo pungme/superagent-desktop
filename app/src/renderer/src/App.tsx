@@ -27,6 +27,7 @@ const ArchivedView = lazy(() =>
 const RoutinesOverview = lazy(() =>
   import('./components/RoutinesOverview').then((m) => ({ default: m.RoutinesOverview }))
 )
+const AppsPage = lazy(() => import('./components/AppsPage').then((m) => ({ default: m.AppsPage })))
 const Onboarding = lazy(() =>
   import('./components/Onboarding').then((m) => ({ default: m.Onboarding }))
 )
@@ -66,6 +67,7 @@ import { ComputerPanel } from './components/ComputerPanel'
 import { StartScreen } from './components/StartScreen'
 import { CommandPalette } from './components/CommandPalette'
 import { NewAppSheet } from './components/NewAppSheet'
+import { ReceivedAppSheet, SendAppSheet } from './components/AppShareSheets'
 import { startUserApps, useUserApps } from './lib/user-apps'
 import './components/user-apps.css'
 import { PromptLibraryHost } from './components/PromptLibrary'
@@ -552,6 +554,7 @@ function App(): React.JSX.Element {
   const [paletteOpen, setPaletteOpen] = useState(false)
   // Apps people made (Apps in the sidebar).
   const askingApp = useUserApps((s) => s.asking)
+  const sendingApp = useUserApps((s) => s.send)
   useEffect(() => startUserApps(), [])
   // Keyboard Shortcuts (⌘/, ?, Help menu): the cheat sheet.
   const [sheetOpen, setSheetOpen] = useState(false)
@@ -916,12 +919,6 @@ function App(): React.JSX.Element {
   useEffect(() => {
     startHookListener()
     startGuardrailListener()
-    // Main owns the banner gate but the persisted preference lives here — push it
-    // at startup so a pref set last run holds before any agent finishes.
-    window.cove.setNotifyPrefs({
-      done: localStorage.getItem('cove.notifyDone') !== '0',
-      needsYou: localStorage.getItem('cove.notifyNeedsYou') !== '0'
-    })
     startBrowsingListener()
     startRoutinesListener()
     // Dev-server chips: keep the ones still listening, drop the rest. On a
@@ -1244,6 +1241,14 @@ function App(): React.JSX.Element {
             </Suspense>
           </div>
         )}
+        {/* Apps: ours to add, and your own. */}
+        {overlay === 'apps' && !settingsOpen && (
+          <div className="today-host">
+            <Suspense fallback={null}>
+              <AppsPage />
+            </Suspense>
+          </div>
+        )}
         {/* Routines: every project's scheduled runs on one page. */}
         {overlay === 'routines' && !settingsOpen && (
           <div className="today-host">
@@ -1286,6 +1291,8 @@ function App(): React.JSX.Element {
       {intro}
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
       {askingApp && <NewAppSheet />}
+      {sendingApp && <SendAppSheet key={sendingApp} id={sendingApp} />}
+      <ReceivedAppSheet />
       <PromptLibraryHost
         onOpen={() => setPaletteOpen(false)}
         onInsert={() => setSettingsOpen(false)}

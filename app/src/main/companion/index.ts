@@ -1,9 +1,12 @@
+import { openMacAsks } from './mac-asks-live'
+import type { WireMacAsk } from '../../shared/mac-asks'
 import { Notification, ipcMain, powerMonitor, powerSaveBlocker, shell } from 'electron'
-import { onPhoneAllowedMac } from '../hooks'
+import { onPhoneAllowedMac, setPhonePairedProbe } from '../hooks'
 import { RelayClient } from './relay-client'
 import { startPlusCheckout } from './plus'
 import type { RelayUsage } from '../../shared/relay-usage'
 import { connLog } from './conn-log'
+import { answersSecurely, secureCard, secureCardEnded, setSecureNotices } from './secure-approvals'
 import { registerPairingIpc } from '../remote-control/guarded-ipc'
 import { ClientConn } from './session'
 import { DirectServer, type DirectOpen } from './direct-server'
@@ -215,6 +218,25 @@ export function startCompanion(): void {
         body: 'It can see the screen and use the mouse and keyboard. ⌥Esc stops it at any time.'
       }).show()
   })
+  setPhonePairedProbe(() => listDevices().length > 0)
+  // What a phone allowed, and a phone that can from now on, are said on the Mac's own screen.
+  setSecureNotices({
+    allowed: (what) => {
+      if (Notification.isSupported())
+        new Notification({
+          title: what === 'key' ? 'Your phone allowed the use of a key' : 'Your phone allowed a sign-in',
+          body: 'Once, after Face ID or its passcode. The line in the chat says what for.'
+        }).show()
+    },
+    enrolled: (deviceId) => {
+      const name = listDevices().find((d) => d.id === deviceId)?.name ?? 'Your phone'
+      if (Notification.isSupported())
+        new Notification({
+          title: `${name} can now answer for keys and logins`,
+          body: 'Each time only after Face ID, Touch ID or its passcode. Not your device? Remove it in Settings → Phone.'
+        }).show()
+    }
+  })
   // The Mac's battery, told to every phone when it changes.
   watchBattery(
     () => [...conns.values()].filter((c) => c.authenticated).length,
@@ -247,6 +269,7 @@ export function startCompanion(): void {
         (c) => {
           notePhone(c)
           if (c.takesBulkDelete && bulkState) c.send({ t: 'bulkDelete', event: bulkState() })
+          if (c.takesMacAsks) c.send({ t: 'macAsks', asks: openMacAsks() })
           updateKeepAwake()
           broadcastState()
         },
@@ -295,6 +318,7 @@ export function startCompanion(): void {
         (c) => {
           notePhone(c)
           if (c.takesBulkDelete && bulkState) c.send({ t: 'bulkDelete', event: bulkState() })
+          if (c.takesMacAsks) c.send({ t: 'macAsks', asks: openMacAsks() })
           updateKeepAwake()
           broadcastState()
         },
@@ -425,6 +449,7 @@ export function startCompanion(): void {
       kind?: 'guardrail' | 'permission' | 'handoff' | 'browser' | 'login' | 'key'
       again?: boolean
       macOnly?: boolean
+      card?: { note: string; says: string }
       expiresAt: number
     }) => {
       const chatId = chatForSession(a.sessionId)
@@ -435,21 +460,26 @@ export function startCompanion(): void {
         notifyPhones('approval', { workspaceId: a.workspaceId, chatId, detail: a.preview, login: true, line: KEY_PHONE_LINE })
         return
       }
-      // A saved login's ask is the Mac's alone: the phone hears of it as a line with
-      // nothing to press (its approval card would offer an Allow it cannot give).
+      // Use of a key or a saved login: a line that says to answer on the Mac, with the whole card in
+      // it (`ask`) for a phone that can answer it after Face ID. An older one draws the line alone.
       if (a.kind === 'login') {
         const line = a.toolName.endsWith('__run_with_key') ? KEY_USE_PHONE_LINE : undefined
-        if (chatId)
+        const ask = chatId ? secureCard({ ...a, chatId }) : null
+        if (chatId) {
+          approvalChats.set(a.requestId, chatId)
           record(chatId, {
             kind: 'notice',
-            text: line ? `${line}. ${describeApproval(a.preview, a.toolName).line}` : loginPhoneNotice(a.preview)
+            text: line ? `${line}. ${describeApproval(a.preview, a.toolName).line}` : loginPhoneNotice(a.preview),
+            ...(ask ? { ask } : {})
           })
+        }
         notifyPhones('approval', {
           workspaceId: a.workspaceId,
           chatId,
           detail: line ? describeApproval(a.preview, a.toolName).line : a.preview,
           login: true,
-          ...(line ? { line } : {})
+          ...(line ? { line } : {}),
+          ...(ask ? { secure: ask.what } : {})
         })
         return
       }
@@ -492,11 +522,19 @@ export function startCompanion(): void {
       requestId: string
       outcome: 'approved' | 'denied' | 'expired'
       by: 'desktop' | 'ios'
+      again?: boolean
     }) => {
       const chatId = approvalChats.get(e.requestId)
+      secureCardEnded(e.requestId)
       approvalChats.delete(e.requestId)
       if (chatId)
-        record(chatId, { kind: 'approval_end', id: e.requestId, outcome: e.outcome, by: e.by })
+        record(chatId, {
+          kind: 'approval_end',
+          id: e.requestId,
+          outcome: e.outcome,
+          by: e.by,
+          ...(e.again ? { again: true } : {})
+        })
     }
   )
   pairingBus.on('changed', broadcastState)
@@ -677,6 +715,11 @@ export function pushOpenFile(workspaceId: string, path: string, chatId: string |
   for (const c of conns.values()) {
     if (c.authenticated) c.send({ t: 'openFile', workspaceId, path, chatId })
   }
+}
+
+/** The Mac's clean-up questions to every phone that can show them (mac-asks.ts). */
+export function tellMacAsks(asks: WireMacAsk[]): void {
+  for (const c of conns.values()) if (c.authenticated && c.takesMacAsks) c.send({ t: 'macAsks', asks })
 }
 
 let bulkState: (() => WireBulkEvent) | null = null
@@ -868,6 +911,8 @@ function notifyPhones(
     macOnly?: boolean
     login?: boolean
     line?: string
+    /** A phone that kept its own key with us can answer this one: its push says so. */
+    secure?: 'key' | 'login'
     digest?: { title: string; body: string; ask?: PushAsk }
   }
 ): boolean {
@@ -879,9 +924,14 @@ function notifyPhones(
   // Name the agent the chat actually runs on, so a Codex turn doesn't arrive on
   // the phone announcing Claude.
   const agent = e.chatId ? PROVIDER_LABEL[safeProvider(e.chatId)] : undefined
-  const plain = composePush({ kind, machineName: prettyHostname(), agent, ...e })
+  const { secure, ...rest } = e
+  const plain = composePush({ kind, machineName: prettyHostname(), agent, ...rest })
+  const answerable = secure
+    ? composePush({ kind, machineName: prettyHostname(), agent, ...rest, secure })
+    : plain
   let sent = false
-  for (const t of targets) if (sendSealed(t, plain)) sent = true
+  for (const t of targets)
+    if (sendSealed(t, secure && answersSecurely(t.deviceId) ? answerable : plain)) sent = true
   return sent
 }
 
