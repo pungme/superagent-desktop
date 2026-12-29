@@ -1,11 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import {
-  APP_TOUCHES,
-  BUILDS,
-  BUILDS_HIDDEN_KEY,
-  CATALOG,
-  type CatalogApp
-} from '../../../shared/app-catalog'
+import { APP_TOUCHES, CATALOG, type CatalogApp } from '../../../shared/app-catalog'
 import { APP_FILE_EXT } from '../../../shared/user-app-package'
 import type { UserApp } from '../../../shared/user-apps'
 import {
@@ -13,7 +7,6 @@ import {
   appMenu,
   askNewApp,
   askSend,
-  deleteApp,
   openApp,
   openAppFile,
   setAppsView,
@@ -25,7 +18,9 @@ import { AppName } from './AppName'
 import { AppTile } from './AppTile'
 import { APP_PICTURES } from './app-pictures'
 
-const BUILDS_TILE = { icon: 'app', color: 'purple' } as const
+import { BUILTIN_APPS } from '../../../shared/strip-apps'
+import { setAppAdded, useStripApps } from '../lib/strip-apps'
+import { BuiltinAppIcon } from './BuiltinAppIcon'
 
 const madeBy = (a: UserApp): string =>
   a.origin === 'ours'
@@ -43,21 +38,20 @@ export function AppsPage(): React.JSX.Element {
   const asks = useStore((s) => s.guardrailAsks)
   const [q, setQ] = useState('')
   const [renaming, setRenaming] = useState<string | null>(null)
-  const [hidden, setHidden] = useState(() => localStorage.getItem(BUILDS_HIDDEN_KEY) === '1')
+  const membership = useStripApps()
+  const active = apps.filter((a) => !membership.removed.includes(a.id))
   useEscapeClose(() => (view.item ? setAppsView({ item: null }) : setOverlay(null)), !modal)
 
-  const showBuilds = (on: boolean): void => {
-    if (on) localStorage.removeItem(BUILDS_HIDDEN_KEY)
-    else localStorage.setItem(BUILDS_HIDDEN_KEY, '1')
-    setHidden(!on)
-  }
   const added = (c: CatalogApp): UserApp | undefined => apps.find((a) => a.catalogId === c.id)
   const found = (name: string, line: string): boolean =>
     `${name} ${line}`.toLowerCase().includes(q.trim().toLowerCase())
-  const mineFound = apps.filter((a) => found(a.name, CATALOG.find((c) => c.id === a.catalogId)?.line ?? ''))
+  const mineFound = active.filter((a) =>
+    found(a.name, CATALOG.find((c) => c.id === a.catalogId)?.line ?? '')
+  )
   // An added one is above, among the person's own.
   const ours = CATALOG.filter((c) => !added(c) && found(c.name, c.line))
-  const builds = found(BUILDS.name, BUILDS.line)
+  const builtins = BUILTIN_APPS.filter((b) => found(b.name, b.line))
+  const removed = apps.filter((a) => membership.removed.includes(a.id) && found(a.name, ''))
 
   const row = (
     key: string,
@@ -115,6 +109,13 @@ export function AppsPage(): React.JSX.Element {
         </button>
       )}
       <button
+        className="appsp-bt quiet"
+        aria-label={`Remove ${a.name}`}
+        onClick={() => setAppAdded(a.id, false)}
+      >
+        Remove
+      </button>
+      <button
         className="appsp-more"
         aria-label={`More for ${a.name}`}
         aria-haspopup="menu"
@@ -123,7 +124,16 @@ export function AppsPage(): React.JSX.Element {
           appMenu(a, r.left, r.bottom + 4, () => setRenaming(a.id))
         }}
       >
-        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+        <svg
+          viewBox="0 0 16 16"
+          width="14"
+          height="14"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          aria-hidden="true"
+        >
           <path d="M3.5 8h.01M8 8h.01M12.5 8h.01" />
         </svg>
       </button>
@@ -134,22 +144,58 @@ export function AppsPage(): React.JSX.Element {
     if (!q.trim()) return
     if (mineFound[0]) openApp(mineFound[0].id)
     else if (ours[0]) setAppsView({ item: ours[0].id })
-    else if (builds) setAppsView({ item: 'builds' })
+    else if (builtins[0]) setAppsView({ item: builtins[0].id })
     else askNewApp(q.trim())
   }
-  const buildsButton = (
-    <button className="appsp-bt" onClick={() => showBuilds(hidden)}>
-      {hidden ? 'Show' : 'Hide'}
-    </button>
+  const builtinButton = (id: string, name: string): React.JSX.Element => {
+    const on = membership.builtins.includes(id)
+    return (
+      <button
+        className="appsp-bt"
+        aria-label={`${on ? 'Remove' : 'Add'} ${name}`}
+        onClick={() => setAppAdded(id, !on, true)}
+      >
+        {on ? 'Remove' : 'Add'}
+      </button>
+    )
+  }
+  const builtinRow = (b: (typeof BUILTIN_APPS)[number]): React.JSX.Element => (
+    <div key={b.id} className="appsp-row" data-builtin={b.id}>
+      <button className="appsp-open" onClick={() => setAppsView({ item: b.id })}>
+        <BuiltinAppIcon id={b.id} size={26} />
+        <span>
+          <b>{b.name}</b>
+          <small>{b.line}</small>
+        </span>
+      </button>
+      {builtinButton(b.id, b.name)}
+    </div>
   )
 
   const item = (key: string): React.JSX.Element => {
     const c = CATALOG.find((x) => x.id === key)
     const mine = apps.find((a) => a.id === key) ?? (c ? added(c) : undefined)
-    const isBuilds = key === 'builds'
-    const tile = isBuilds ? BUILDS_TILE : (c ?? mine)
+    const builtin = BUILTIN_APPS.find((b) => b.id === key)
+    if (builtin)
+      return (
+        <>
+          <div className="appsp-head">
+            <BuiltinAppIcon id={builtin.id} size={38} />
+            <div>
+              <h1>{builtin.name}</h1>
+              <p>{builtin.line}</p>
+            </div>
+            {builtinButton(builtin.id, builtin.name)}
+          </div>
+          <p className="appsp-note">
+            From Superagent. Opens beside your chat in a project. Removing it from Your apps and the
+            bar keeps all its content. Commands and agents can still open it when needed.
+          </p>
+        </>
+      )
+    const tile = c ?? mine
     if (!tile) return <p className="appsp-note">That app is gone.</p>
-    const name = isBuilds ? BUILDS.name : (mine?.name ?? c!.name)
+    const name = mine?.name ?? c!.name
     const picture = c && APP_PICTURES[c.id]
     return (
       <>
@@ -157,14 +203,15 @@ export function AppsPage(): React.JSX.Element {
           <AppTile app={tile} size={56} />
           <div>
             <h1>{name}</h1>
-            <p>{isBuilds ? BUILDS.line : (c?.line ?? (mine ? madeBy(mine) : ''))}</p>
+            <p>{c?.line ?? (mine ? madeBy(mine) : '')}</p>
           </div>
-          {isBuilds ? (
-            buildsButton
-          ) : mine ? (
+          {mine ? (
             <>
-              <button className="appsp-bt quiet" onClick={() => void deleteApp(mine)}>
-                Remove
+              <button
+                className="appsp-bt quiet"
+                onClick={() => setAppAdded(mine.id, membership.removed.includes(mine.id))}
+              >
+                {membership.removed.includes(mine.id) ? 'Add' : 'Remove'}
               </button>
               <button className="appsp-bt" onClick={() => askSend(mine.id)}>
                 Send to someone…
@@ -192,26 +239,21 @@ export function AppsPage(): React.JSX.Element {
           )}
           <dl>
             <dt>What it can touch</dt>
-            <dd>{isBuilds ? BUILDS.touches : APP_TOUCHES}</dd>
+            <dd>{APP_TOUCHES}</dd>
             <dt>Where you find it</dt>
-            <dd>
-              {isBuilds
-                ? 'In projects that ship builds, beside Todo and Contacts. It shows itself there; other projects never see it.'
-                : 'On this page, and with ⌘K from anywhere.'}
-            </dd>
+            <dd>On this page and in the bar beside your chat. ⌘K can open it from anywhere.</dd>
             <dt>Made by</dt>
             <dd>
-              {isBuilds || c
+              {c
                 ? 'Superagent. New versions come with Superagent’s own updates.'
                 : mine && madeBy(mine)}
               {mine?.origin === 'received' &&
                 '. Superagent has not checked it. Its agent can touch only this app’s own files.'}
             </dd>
-            <dt>{isBuilds ? 'If you hide it' : 'Make it yours'}</dt>
+            <dt>Make it yours</dt>
             <dd>
-              {isBuilds
-                ? 'It is gone from every project until you show it again. Nothing is deleted.'
-                : 'Write what to change in the chat beside it. That agent can then read what you keep in it.'}
+              Write what to change in the chat beside it. That agent can then read what you keep in
+              it.
             </dd>
           </dl>
         </div>
@@ -258,29 +300,54 @@ export function AppsPage(): React.JSX.Element {
           ) : (
             <>
               <Search q={q} setQ={setQ} enter={enter} />
-              {(mineFound.length > 0 || !apps.length) && !(q.trim() && !apps.length) && (
-                <section aria-label="Your apps">
-                  <h2>Your apps</h2>
-                  {apps.length ? (
-                    <div className="appsp-tiles">{mineFound.map(own)}</div>
-                  ) : (
-                    <p className="appsp-note">
-                      None yet. Create one by saying what you want, or add a ready one below.
-                    </p>
-                  )}
-                </section>
-              )}
-              {(ours.length > 0 || builds) && (
-                <section aria-label="Ready to add">
-                  <h2>Ready to add</h2>
-                  <p className="appsp-note">Made and checked by Superagent. You can change each one later.</p>
+              <section aria-label="Your apps">
+                <h2>Your apps</h2>
+                {!active.length && !membership.builtins.length && (
+                  <p className="appsp-note">
+                    None yet. Create one by saying what you want, or add a ready one below.
+                  </p>
+                )}
+                <div className="appsp-tiles">{mineFound.map(own)}</div>
+                {builtins.some((b) => membership.builtins.includes(b.id)) && (
+                  <>
+                    <h3>Tools from Superagent</h3>
+                    <div className="appsp-grid">
+                      {builtins.filter((b) => membership.builtins.includes(b.id)).map(builtinRow)}
+                    </div>
+                  </>
+                )}
+              </section>
+              <section aria-label="Ready to add">
+                <h2>Ready to add</h2>
+                {removed.length > 0 && (
                   <div className="appsp-grid">
-                    {ours.map((c) => row(c.id, c, c.name, c.line, addButton(c)))}
-                    {builds && row('builds', BUILDS_TILE, BUILDS.name, BUILDS.line, buildsButton)}
+                    {removed.map((a) =>
+                      row(
+                        a.id,
+                        a,
+                        a.name,
+                        'Your saved content is kept',
+                        <button
+                          className="appsp-bt"
+                          aria-label={`Add ${a.name}`}
+                          onClick={() => setAppAdded(a.id, true)}
+                        >
+                          Add
+                        </button>
+                      )
+                    )}
                   </div>
-                </section>
-              )}
-              {!mineFound.length && !ours.length && !builds && (
+                )}
+                <h3>Tools from Superagent</h3>
+                <div className="appsp-grid">
+                  {builtins.filter((b) => !membership.builtins.includes(b.id)).map(builtinRow)}
+                </div>
+                <h3>Apps you can make your own</h3>
+                <div className="appsp-grid">
+                  {ours.map((c) => row(c.id, c, c.name, c.line, addButton(c)))}
+                </div>
+              </section>
+              {!mineFound.length && !ours.length && !builtins.length && !removed.length && (
                 <div className="appsp-none">
                   <b>Nothing here does that yet</b>
                   <p className="appsp-note">Your agent can make it from the words you typed.</p>

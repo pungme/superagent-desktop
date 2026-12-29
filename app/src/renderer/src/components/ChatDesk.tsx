@@ -1,10 +1,23 @@
+import { BUILTIN_APPS } from '../../../shared/strip-apps'
+import { useStripApps, setAppAdded } from '../lib/strip-apps'
+import { BuiltinAppIcon } from './BuiltinAppIcon'
+import { buildsShown, type BuildsPage } from '../../../shared/builds'
 import { AppTile } from './AppTile'
 import { AppActions, AppBar, AppPane } from './AppPane'
-import { appOfChat, useUserApps } from '../lib/user-apps'
+import { appOfChat, useUserApps, showApps, changeApp } from '../lib/user-apps'
 import { cmdKey, ctrlKey } from '../lib/platform'
 import { ArchivedChip } from './ArchivedChip'
 import { AutoAllowChip } from './AutoAllow'
-import { Activity, memo, useRef, useState, useCallback, useEffect, useLayoutEffect, useMemo } from 'react'
+import {
+  Activity,
+  memo,
+  useRef,
+  useState,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo
+} from 'react'
 import { useStore } from '../state'
 import { EasyChat } from './EasyChat'
 import { StartAsk } from './StartScreen'
@@ -222,6 +235,29 @@ export const ChatDesk = memo(function ChatDesk({
   const paneVisible = visible && !underBig
   // The conversation of an app the person had made: the app is its desk, always.
   const uapp = useUserApps((s) => (plain && !dock ? appOfChat(s.apps, chatId) : undefined))
+  const stripApps = useStripApps()
+  const allApps = useUserApps((s) => s.apps)
+  const [stripAppId, setStripAppId] = useState<string | null>(null)
+  const stripApp = allApps.find((a) => a.id === stripAppId)
+  const [projectBuilds, setProjectBuilds] = useState<BuildsPage | null>()
+  useEffect(() => {
+    if (!visible || plain || dock || ws.kind === 'browser') return
+    let alive = true
+    const read = (): void => { void window.cove.buildsGet(ws.id).then((b) => { if (alive) setProjectBuilds(b) }) }
+    read()
+    const off = window.cove.onBuildsChanged((b) => { if (b.workspaceId === ws.id) read() })
+    return () => { alive = false; off() }
+  }, [ws.id, ws.kind, visible, plain, dock])
+  const addedApps = allApps.filter((a) => !stripApps.removed.includes(a.id))
+  const stripAppAsk = useStore(
+    (s) => !!stripApp && s.guardrailAsks.some((a) => a.sessionId === stripApp.chatId)
+  )
+  useEffect(() => {
+    if (stripAppAsk && stripApp && visible) {
+      setStripAppId(null)
+      changeApp(stripApp.id)
+    }
+  }, [stripAppAsk, stripApp, visible])
   const appChatOff = useUserApps((s) => !!uapp && !!s.solo[uapp.id])
   const filesOpen = useStore((s) => s.filesOpen[deskKey] ?? savedDesk.filesOpen)
   // A text file open in the in-app viewer takes the content pane over the browser.
@@ -251,6 +287,17 @@ export const ChatDesk = memo(function ChatDesk({
   const [boardOpen, setBoardOpen] = useState(
     () => localStorage.getItem(`boardOpen:${deskKey}`) === '1'
   )
+  const [boardPicked, setBoardPicked] = useState(
+    () => localStorage.getItem(`deskTab:${ws.id}`) || 'todo'
+  )
+  useEffect(() => {
+    const on = (e: Event): void => {
+      const d = (e as CustomEvent<{ workspaceId: string; tab: string }>).detail
+      if (d?.workspaceId === ws.id) setBoardPicked(d.tab)
+    }
+    window.addEventListener('cove:desk-tab', on)
+    return () => window.removeEventListener('cove:desk-tab', on)
+  }, [ws.id])
   // The person's own terminal: a surface like the board, remembered per conversation. The shells
   // live in main and outlive the pane (main/terminal.ts).
   const [termOpen, setTermOpen] = useState(
@@ -285,7 +332,8 @@ export const ChatDesk = memo(function ChatDesk({
     !boardOpen &&
     !termOpen &&
     !openFilePath &&
-    !filesOpen
+    !filesOpen &&
+    !stripApp
   const cdCompact = isMain && !agentsHidden && !conductorView
   const deskSideRef = useRef<HTMLDivElement>(null)
   // The full view's agents pane, measured: narrower than its full cards need (a small window) it
@@ -430,19 +478,40 @@ export const ChatDesk = memo(function ChatDesk({
   )
   // The pane opened beside the tab is drawn in its own card (below), never as the tab.
   const besideIs = (t: DeskTab): boolean => !conductorView && !bigPage && beside === t
-  const surface = conductorView
-    ? cdPanel
-    : uapp
-      ? <AppPane key={uapp.id} app={uapp} visible={paneVisible} />
-    : termOpen && !bigPage && !besideIs('term')
-      ? termEl
-      : boardOpen && !bigPage && !besideIs('board')
-        ? boardEl
-        : openFilePath && !bigPage && !besideIs('files')
-          ? fileEl
-          : (browserOpen && !besideIs('browser')) || bigPage
-            ? browserEl
-            : null
+  const surface = conductorView ? (
+    cdPanel
+  ) : uapp ? (
+    <AppPane key={uapp.id} app={uapp} visible={paneVisible} />
+  ) : stripApp ? (
+    <div className="strip-app-surface">
+      <div className="strip-app-head">
+        <b>{stripApp.name}</b>
+        {stripApps.removed.includes(stripApp.id) && (
+          <button onClick={() => setAppAdded(stripApp.id, true)}>Keep in the bar</button>
+        )}
+        <button
+          onClick={() => {
+            setStripAppId(null)
+            changeApp(stripApp.id)
+          }}
+        >
+          Change
+        </button>
+        <button aria-label="Close app" onClick={() => setStripAppId(null)}>
+          ✕
+        </button>
+      </div>
+      <AppPane key={stripApp.id} app={stripApp} visible={paneVisible} />
+    </div>
+  ) : termOpen && !bigPage && !besideIs('term') ? (
+    termEl
+  ) : boardOpen && !bigPage && !besideIs('board') ? (
+    boardEl
+  ) : openFilePath && !bigPage && !besideIs('files') ? (
+    fileEl
+  ) : (browserOpen && !besideIs('browser')) || bigPage ? (
+    browserEl
+  ) : null
   // Files beside is the tree on the left plus any file it opens: only a file needs the card.
   const besideEl =
     beside && !conductorView && !bigPage && !uapp
@@ -464,7 +533,14 @@ export const ChatDesk = memo(function ChatDesk({
   // A docked agent shows no panes, except its page while that shows big.
   const paneOpen = dock
     ? bigPage
-    : !!uapp || conductorView || browserOpen || !!openFilePath || simOpen || boardOpen || termOpen
+    : !!uapp ||
+      !!stripApp ||
+      conductorView ||
+      browserOpen ||
+      !!openFilePath ||
+      simOpen ||
+      boardOpen ||
+      termOpen
   // Main's desk with nothing on it (only the file tree open): kept, hidden, for its agents list.
   const deskKept = !dock && !!cdPanel && !paneOpen
   // A window of a split too narrow for the pane beside the chat: the page or
@@ -484,7 +560,10 @@ export const ChatDesk = memo(function ChatDesk({
         useUserApps.setState({ changing: null })
       })
     })
-    return () => { cancelAnimationFrame(frame); cancelAnimationFrame(next) }
+    return () => {
+      cancelAnimationFrame(frame)
+      cancelAnimationFrame(next)
+    }
   }, [changingApp, uapp?.id, visible, focused])
   // Its agent asks for something (a permission, a key, a sign-in): the chat comes out from behind the
   // app, with nothing of the app over it, until that is answered.
@@ -622,8 +701,32 @@ export const ChatDesk = memo(function ChatDesk({
       if (openFilePath) closeFile(ws.id, chatId)
     } else toggleBrowser(ws.id, true, chatId)
   }
+  const previousMembership = useRef(stripApps)
+  useEffect(() => {
+    const before = previousMembership.current
+    previousMembership.current = stripApps
+    for (const t of DESK_TABS) {
+      if (before.builtins.includes(t) && !stripApps.builtins.includes(t) && tabsOpen[t] && (t !== 'board' || boardPicked === 'todo')) closeTab(t)
+    }
+    if (
+      boardOpen &&
+      boardPicked !== 'todo' &&
+      before.builtins.includes(boardPicked) &&
+      !stripApps.builtins.includes(boardPicked)
+    )
+      closeTab('board')
+    if (
+      stripApp &&
+      !before.removed.includes(stripApp.id) &&
+      stripApps.removed.includes(stripApp.id)
+    )
+      setStripAppId(null)
+    // Membership changes only; a command may open a removed tool immediately afterwards.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stripApps])
   /** A tab button or command: show `t` alone, or close it when it is the one showing. */
   const pickTab = (t: DeskTab, opts: { onlyOpen?: boolean } = {}): void => {
+    setStripAppId(null)
     // The pane beside, picked plainly: it becomes the tab, alone.
     if (t === beside && tabsOpen[t]) {
       if (opts.onlyOpen) return
@@ -652,6 +755,11 @@ export const ChatDesk = memo(function ChatDesk({
       setTermOpen(true)
     } else if (t === 'files') toggleFiles(ws.id, chatId)
     else toggleBrowser(ws.id, false, chatId)
+  }
+  const pickBoard = (tab: string): void => {
+    pickTab('board', { onlyOpen: !boardOpen || boardPicked !== tab })
+    localStorage.setItem(`deskTab:${ws.id}`, tab)
+    window.dispatchEvent(new CustomEvent('cove:desk-tab', { detail: { workspaceId: ws.id, tab } }))
   }
   /** The tab on screen: open, and not the pane beside. */
   const frontOpen = (t: DeskTab): boolean => tabsOpen[t] && t !== beside
@@ -691,7 +799,7 @@ export const ChatDesk = memo(function ChatDesk({
     'data-tab': DeskTab
     'aria-label': string
   } => ({
-    onClick: (e) => (e.altKey ? pickBeside(t) : pickTab(t)),
+    onClick: (e) => (e.altKey ? pickBeside(t) : t === 'board' ? pickBoard('todo') : pickTab(t)),
     onContextMenu: (e) => {
       e.preventDefault()
       const isBeside = t === beside && tabsOpen[t]
@@ -703,6 +811,10 @@ export const ChatDesk = memo(function ChatDesk({
         {
           label: frontOpen(t) ? `Close ${name}` : `Switch to ${name}`,
           run: () => pickTab(t)
+        },
+        {
+          label: stripApps.builtins.includes(t) ? 'Remove from Your apps' : 'Keep in the bar',
+          run: () => setAppAdded(t, !stripApps.builtins.includes(t), true)
         }
       ])
     },
@@ -716,9 +828,9 @@ export const ChatDesk = memo(function ChatDesk({
     return (
       <button
         key={t}
-        className={`toolbar-btn toolbar-icon ${cls} ${tabCls(t, tabsOpen[t])}`}
+        className={`toolbar-btn toolbar-icon ${cls} ${tabCls(t, tabsOpen[t] && (t !== 'board' || boardPicked === 'todo'))}`}
         {...tabProps(t, name)}
-        aria-pressed={tabsOpen[t]}
+        aria-pressed={tabsOpen[t] && (t !== 'board' || boardPicked === 'todo')}
         title={t === 'browser' && browserOpen ? 'Hide the browser' : title}
       >
         <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">
@@ -743,6 +855,7 @@ export const ChatDesk = memo(function ChatDesk({
       // A new file in the viewer is the Files tab coming forward, even with the tree already open.
       if (openFilePath && openFilePath !== p.file && !opened.includes('files')) opened.push('files')
     }
+    if (opened.length) setStripAppId(null)
     // Inside the effect, not during render (the compiler can't tell once setBeside is in here).
     // eslint-disable-next-line react-hooks/purity
     const agentReveal = opened.includes('browser') && Date.now() - agentRevealAt < 3000
@@ -833,10 +946,6 @@ export const ChatDesk = memo(function ChatDesk({
       window.removeEventListener('cove:workspace-idle', onIdle)
     }
   }, [ws.kind, ws.path, ws.id, visible])
-  // Whether it ships is looked up before the Todo panel is opened, so its Builds tab is there at once.
-  useEffect(() => {
-    if (ws.kind !== 'browser' && visible) void window.cove.buildsGet(ws.id)
-  }, [ws.kind, ws.id, visible])
   // For a browser project, the header shows the site you're on, not the generic
   // name + scratch path. Track the live page title/URL.
   const [site, setSite] = useState<{ title: string; url: string }>({
@@ -1540,6 +1649,21 @@ export const ChatDesk = memo(function ChatDesk({
           {/* The project's name leads; its tabs stand in the strip beside the pane (below). Chats have only
               the Browser, and one icon is not worth a strip. */}
           {plain && tabButton('browser')}
+          {DESK_TABS.filter(
+            (t) =>
+              tabsOpen[t] &&
+              (t !== 'board' || boardPicked === 'todo') &&
+              !stripApps.builtins.includes(t)
+          ).map((t) => (
+            <button
+              key={t}
+              className="toolbar-btn"
+              onClick={() => setAppAdded(t, true, true)}
+              title={`Keep ${TAB_LOOK[t].name} in the bar`}
+            >
+              Keep {TAB_LOOK[t].name} in the bar
+            </button>
+          ))}
           {plain ? (
             <>
               <span className="workspace-title" title={activeChat?.title || 'New chat'}>
@@ -1749,7 +1873,61 @@ export const ChatDesk = memo(function ChatDesk({
             {(ws.kind === 'browser'
               ? (['board', 'term'] as const)
               : (['files', 'board', 'term', 'browser'] as const)
-            ).map((t) => tabButton(t))}
+            )
+              .filter(
+                (t) =>
+                  stripApps.builtins.includes(t) ||
+                  (tabsOpen[t] && (t !== 'board' || boardPicked === 'todo'))
+              )
+              .map((t) => tabButton(t))}
+            {BUILTIN_APPS.filter(
+              (b) =>
+                (b.id === 'contacts' || b.id === 'builds') &&
+                stripApps.builtins.includes(b.id) &&
+                (b.id !== 'builds' || buildsShown(projectBuilds))
+            ).map((b) => (
+              <button
+                key={b.id}
+                className={`toolbar-btn toolbar-icon ${boardOpen && boardPicked === b.id ? 'on' : ''}`}
+                aria-label={b.name}
+                title={b.name}
+                aria-pressed={boardOpen && boardPicked === b.id}
+                onClick={() => pickBoard(b.id)}
+              >
+                <BuiltinAppIcon id={b.id} />
+              </button>
+            ))}
+            {addedApps.map((a) => (
+              <button
+                key={a.id}
+                className={`toolbar-btn toolbar-icon ${stripAppId === a.id ? 'on' : ''}`}
+                aria-label={a.name}
+                title={a.name}
+                aria-pressed={stripAppId === a.id}
+                data-strip-app={a.id}
+                onClick={() => {
+                  for (const t of DESK_TABS) if (tabsOpen[t]) closeTab(t)
+                  setBeside(null)
+                  setStripAppId(stripAppId === a.id ? null : a.id)
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault()
+                  showLocalMenu(e.clientX, e.clientY, [
+                    { label: 'Remove from Your apps', run: () => setAppAdded(a.id, false) }
+                  ])
+                }}
+              >
+                <AppTile app={a} size={24} />
+              </button>
+            ))}
+            <button
+              className="toolbar-btn toolbar-icon"
+              aria-label="Add apps"
+              title="Add apps"
+              onClick={showApps}
+            >
+              +
+            </button>
           </div>
         )}
         {filesOpen && !dock && ws.kind !== 'browser' && (
@@ -2068,14 +2246,18 @@ export const ChatDesk = memo(function ChatDesk({
         <MiniPane
           deskId={chatId ?? ws.id}
           tile={tile}
-          kind={simOpen && !uapp && (!surface || boardOpen || miniShows === 'sim') ? 'sim' : 'surface'}
+          kind={
+            simOpen && !uapp && (!surface || boardOpen || miniShows === 'sim') ? 'sim' : 'surface'
+          }
           both={!!surface && simOpen && !boardOpen && !uapp}
           onlyPane={!!uapp}
-          mark={uapp && <AppTile app={uapp} size={16} />}
+          mark={(uapp || stripApp) && <AppTile app={(uapp || stripApp)!} size={16} />}
           onShow={setMiniShows}
           surfaceLabel={
             uapp
               ? uapp.name
+              : stripApp
+                ? stripApp.name
               : termOpen
               ? 'Terminal'
               : boardOpen
@@ -2090,6 +2272,8 @@ export const ChatDesk = memo(function ChatDesk({
               localStorage.setItem(`simOpen:${deskKey}`, '0')
               setSimOpen(false)
               if (activeChatId) void window.cove.simNoteClosed?.(activeChatId)
+            } else if (stripApp) {
+              setStripAppId(null)
             } else if (termOpen) {
               localStorage.setItem(`termOpen:${deskKey}`, '0')
               setTermOpen(false)
@@ -2307,10 +2491,12 @@ function MiniPane({
         <path d="M7 12.6h2" />
       </svg>
     ) : (
-      mark || <svg viewBox="0 0 16 16" aria-hidden="true">
+      mark || (
+        <svg viewBox="0 0 16 16" aria-hidden="true">
         <circle cx="8" cy="8" r="6.2" />
         <path d="M1.8 8h12.4M8 1.8c1.8 1.7 2.7 3.8 2.7 6.2S9.8 12.5 8 14.2C6.2 12.5 5.3 10.4 5.3 8S6.2 3.5 8 1.8z" />
       </svg>
+      )
     )
 
   if (geom.small) {

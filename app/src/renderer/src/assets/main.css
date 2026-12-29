@@ -2752,6 +2752,9 @@ html:not(.platform-win):not(.platform-linux)
 /* Files, Todo, Terminal, Browser: down the left edge, right beside the pane they open. Its width is
    TAB_STRIP_W in lib/desk-tabs.ts, which takes it out of the pane and not out of the chat. */
 .desk-tabs {
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
   box-sizing: border-box;
   flex: 0 0 46px;
   display: flex;
@@ -23557,3 +23560,8 @@ html.platform-win .app.sidebar-collapsed .content-titlebar {
 .easy-account-key-btn.ghost:hover {
   background: var(--hover);
 }
+
+.strip-app-surface { display: flex; flex-direction: column; flex: 1; min-height: 0; height: 100%; }
+.strip-app-head { display: flex; gap: 8px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+.strip-app-head b { flex: 1; }
+.strip-app-head button { color: inherit; background: transparent; border: 0; cursor: pointer; }
