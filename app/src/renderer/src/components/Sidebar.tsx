@@ -3361,16 +3361,6 @@ function ConductorSection(): React.JSX.Element | null {
             </span>
             {!open && <span className="sidebar-chats-count">{rows.length}</span>}
           </span>
-          {needs > 0 && (
-            <span
-              className="sidebar-conductor-needs"
-              data-testid="sidebar-conductor-needs"
-              title={`${needs} ${needs === 1 ? 'agent needs' : 'agents need'} you`}
-            >
-              {needs}
-              <span className="scn-words"> {needs === 1 ? 'needs' : 'need'} you</span>
-            </span>
-          )}
         </button>
         {without.length > 0 && (
           <span className="sidebar-head-actions">

@@ -21923,35 +21923,17 @@ body.cd-resizing * {
 [data-theme='dark'] .sidebar-conductor-count.ask .sc-label {
   color: #f5c04a;
 }
-/* The header: the Conductor's mark, the title, and a quiet badge when agents need you. */
+/* The header: the Conductor's mark, and the title. */
 .sidebar-conductor-mark {
   flex: none;
   margin-right: 2px;
   color: var(--text-tertiary);
 }
-.sidebar-conductor-needs {
-  margin-left: auto;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: rgba(232, 163, 23, 0.14);
-  color: #a86f00;
-  font-size: 10.5px;
-  font-weight: 600;
-  line-height: 15px;
-  letter-spacing: 0;
-  text-transform: none;
-  white-space: nowrap;
-}
-/* The title stays whole; a badge with no room beside it goes below (sidebar-top.css). */
 .sidebar-conductor {
   container-type: inline-size;
 }
 .sidebar-conductor .sidebar-group-title {
   flex: none;
-}
-[data-theme='dark'] .sidebar-conductor-needs {
-  background: rgba(245, 184, 61, 0.16);
-  color: #f5c04a;
 }
 /* ===== end Sidebar → Conductor rows ===== */
 

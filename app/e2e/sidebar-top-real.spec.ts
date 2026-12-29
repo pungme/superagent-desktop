@@ -34,7 +34,6 @@ const headingProblems = (
           ['title', '.sidebar-group-title', toggle],
           ['caret', '.sidebar-chats-caret', toggle],
           ['count', '.sidebar-chats-count', toggle],
-          ['badge', '.sidebar-conductor-needs', toggle],
           ['action', `[data-testid="${action}"]`, plus]
         ] as [string, string, Element][]
       ).flatMap(([name, sel, owner]) => {
@@ -55,13 +54,8 @@ const headingProblems = (
         parts.slice(i + 1).forEach((b) => {
           const dx = Math.max(a.r.left, b.r.left) - Math.min(a.r.right, b.r.right)
           const dy = Math.max(a.r.top, b.r.top) - Math.min(a.r.bottom, b.r.bottom)
-          // On one line: 8px around the badge, 4px between the others (the mark has its own slot).
-          const names = [a.name, b.name]
-          const min = names.some((n) => n.endsWith('mark'))
-            ? 0
-            : names.some((n) => n.endsWith('badge'))
-              ? 7.9
-              : 3.9
+          // On one line: 4px between them (the mark has its own slot).
+          const min = [a.name, b.name].some((n) => n.endsWith('mark')) ? 0 : 3.9
           if (dy < 0 && dx < min) problems.push(`${a.name} / ${b.name}: ${dx.toFixed(2)}px apart`)
         })
       )
@@ -311,11 +305,7 @@ test('sidebar top: real-data copy, themes, density and reachable controls', asyn
             needs === 0 ? 1 : spaces.spaces.length
           )
           await page.keyboard.press('Escape')
-          const badge = page.getByTestId('sidebar-conductor-needs')
-          if (needs) {
-            await expect(badge).toContainText(String(needs))
-            await expect(badge).toContainText('need you')
-          } else await expect(badge).toHaveCount(0)
+          await expect(page.getByTestId('sidebar-conductor-needs')).toHaveCount(0)
           if (needs)
             await expect(
               page.getByTestId('sidebar-conductor').locator('.sidebar-chats-toggle').first()
@@ -414,7 +404,6 @@ test('sidebar top: real-data copy, themes, density and reachable controls', asyn
       .first()
     await conductorToggle.click()
     await expect(page.getByTestId('sidebar-conductor-row')).toHaveCount(0)
-    await expect(page.getByTestId('sidebar-conductor-needs')).toContainText('12')
     await conductorToggle.press('Enter')
     const add = page.getByTestId('sidebar-conductor-add')
     await add.focus()
