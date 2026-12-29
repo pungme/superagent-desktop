@@ -17,9 +17,21 @@ let partition = 0
  */
 export class RecoveringUpdateExecutor extends ElectronHttpExecutor {
   private updaterSession: Session | undefined
+  private readonly open = new Set<Electron.ClientRequest>()
 
   constructor(private readonly onLogin: (auth: AuthInfo, callback: LoginCallback) => void) {
     super()
+  }
+
+  /** End every request in flight with this error: a silent server ends nothing by itself
+   * (the library's time limit hangs on a `socket` event Electron does not send). */
+  abortAll(reason: Error): void {
+    for (const request of this.open) {
+      request.abort()
+      // `abort` alone settles no promise: the library listens for `error`.
+      request.emit('error', reason)
+    }
+    this.open.clear()
   }
 
   private getSession(): Session {
@@ -55,6 +67,11 @@ export class RecoveringUpdateExecutor extends ElectronHttpExecutor {
       headers,
       session: this.getSession()
     })
+    // Kept until its answer has ended: Electron sends `close` as soon as the request is written,
+    // long before a server that says nothing is done with it.
+    this.open.add(request)
+    request.on('error', () => this.open.delete(request))
+    request.on('response', (response) => response.on('end', () => this.open.delete(request)))
     request.on('response', callback)
     request.on('login', this.onLogin)
     return request

@@ -200,3 +200,11 @@ update, statistics, skills, connections (status only: no address, token or error
 - Stand-ins for a test run (COVE_USER_DATA only): `COVE_E2E_LID=1`, `COVE_E2E_FAKE_UPDATE=<version>` (installing only
   writes `fake-install.txt` in the data folder).
 - Tests: `companion/mac-settings-rpc.test.ts`; iOS `MacSettingsTests`, and `MacSettingsWalkUITests` (opt-in, against a paired test Mac).
+
+**Looking for an update from the phone** (2026-12-30, `mac.updateCheck`, `macSettings` level 2; main/updater.ts).
+One check at a time. electron-updater never gives up on a silent server under Electron (its time limit waits for a
+`socket` event), so ours does: 60 s for a check, 5 min without progress for a download, then the requests are ended
+(`RecoveringUpdateExecutor.abortAll`, which keeps a request past its early `close`), the download cancelled and the
+library's own promise dropped. On a Mac "ready" (phone, window, forced exit) means Squirrel's native
+`update-downloaded`, not electron-updater's event, which only says the file is there. One install however many confirm.
+
