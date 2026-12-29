@@ -11518,6 +11518,12 @@ html:not(.platform-win):not(.platform-linux)
   white-space: nowrap;
 }
 
+/* Pointing only tints a row. It must not choose what Return opens: the list drops down
+   under a pointer that is just resting there. */
+.omnibox-item:hover {
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+}
+
 .omnibox-item.active {
   background: var(--accent-soft);
 }

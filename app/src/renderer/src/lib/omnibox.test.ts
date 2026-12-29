@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { interpretOmnibox, topHit } from './omnibox'
+import { enterTarget, interpretOmnibox, topHit } from './omnibox'
 
 describe('interpretOmnibox', () => {
   it('navigates explicit URLs as-is', () => {
@@ -82,5 +82,32 @@ describe('topHit', () => {
     expect(topHit('github.com/pungme', history)).toBeNull()
     expect(topHit('a', history)).toBeNull()
     expect(topHit('zzz', history)).toBeNull()
+  })
+})
+
+describe('a typed address goes where it says (2026-12-29: stripe.com opened soundstripe.com)', () => {
+  const visited = [
+    { url: 'https://www.soundstripe.com/', title: 'Soundstripe: royalty free music' },
+    { url: 'https://apple.com.cn/', title: 'Apple' },
+    { url: 'https://dashboard.stripe.com/', title: 'Dashboard' }
+  ]
+  it('never swaps a full address for another site', () => {
+    for (const typed of ['stripe.com', 'apple.com', 'localhost'])
+      expect(topHit(typed, visited)).toBeNull()
+    expect(topHit('stripe.com', [{ url: 'https://stripe.community/', title: '' }])).toBeNull()
+    expect(topHit('stripe.com', [{ url: 'https://pay.io/', title: 'stripe.com help' }])).toBeNull()
+  })
+  it('matches the start of a part of the address, never mid-word', () => {
+    expect(topHit('stripe', visited)).toMatchObject({ host: 'dashboard.stripe.com', kind: 'hit' })
+    expect(topHit('stripe', visited.slice(0, 1))).toBeNull()
+  })
+  it('still completes an address being typed', () => {
+    expect(topHit('soundstripe.co', visited)).toMatchObject({ host: 'soundstripe.com' })
+  })
+  it('ignores a pick made for an earlier letter', () => {
+    const list = { forValue: 'so', targets: ['https://www.soundstripe.com'], index: 0 }
+    expect(enterTarget('so', list)).toBe('https://www.soundstripe.com')
+    expect(enterTarget('sony.com', list)).toBe('https://sony.com')
+    expect(enterTarget('so', { ...list, index: -1 })).toContain('google.com/search?q=so')
   })
 })
