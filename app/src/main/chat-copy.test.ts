@@ -861,6 +861,20 @@ describe('shrinking a copy keeps', () => {
       'nowhere else',
       (_wt, api) => git(api, 'commit', '-q', '--amend', '--allow-empty', '-m', 'other')
     ],
+    [
+      'one its own note says was cut on another branch',
+      'not on the branch',
+      (wt) =>
+        writeFileSync(
+          join(git(wt, 'rev-parse', '--absolute-git-dir'), 'superagent-branch'),
+          JSON.stringify({ branch: 'other', start: git(wt, 'rev-parse', 'HEAD') })
+        )
+    ],
+    [
+      'a file in its git folder that is not known here',
+      'under way',
+      (wt) => writeFileSync(join(git(wt, 'rev-parse', '--absolute-git-dir'), 'superagent-new'), '')
+    ],
     ['a worktree locked by hand', 'under way', (wt, api) => git(api, 'worktree', 'lock', wt)],
     [
       'one whose log is gone',
@@ -943,6 +957,12 @@ describe('shrinking a copy keeps', () => {
       expect(left).toBeTruthy()
     }
   )
+
+  it('but not a copy from before its branch was noted', async () => {
+    const { dir, wt } = await copy()
+    rmSync(join(git(wt, 'rev-parse', '--absolute-git-dir'), 'superagent-branch'))
+    expect((await shrinkCopy(dir, quiet)).linked).toEqual(['api'])
+  })
 
   it('but not one that is as it was cut: renamed with its chat, built in, its branch gone with it', async () => {
     const { dir, wt, api } = await copy()

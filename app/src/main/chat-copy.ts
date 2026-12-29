@@ -42,7 +42,7 @@ import {
   writeSetMeta,
   type SetMember
 } from './repo-set'
-import { noteRenamed } from './copy-branch'
+import { madeWith, NOTE, noteRenamed } from './copy-branch'
 import { removeMetaOf, removeShellFolder } from './leftover-folder'
 import { noteLazyCut } from './lazy-copy'
 import { chatIdByCwd, getChat, setChatCwd, takePendingBranch } from './store'
@@ -302,9 +302,10 @@ export interface ShrinkDeps {
 }
 
 /** What a worktree's own git folder holds when nothing but Superagent's cut made it. */
-const FRESH_GIT_FILES = new Set(
-  'HEAD ORIG_HEAD FETCH_HEAD commondir gitdir index logs refs superagent-base superagent-autoname'.split(' ')
-)
+const FRESH_GIT_FILES = new Set([
+  ...'HEAD ORIG_HEAD FETCH_HEAD commondir gitdir index logs refs'.split(' '),
+  ...['superagent-base', 'superagent-autoname', NOTE]
+])
 
 /** A worktree with nothing in it but what was cut: its branch, still at this commit. */
 interface AsCut {
@@ -365,6 +366,10 @@ async function touched(m: SetMember): Promise<string | AsCut> {
     return why.startsWith('Branch: renamed ')
   })
   if (!log.length || !fresh) return 'git was used in it'
+  // The note of the branch it was cut on (none in an older copy) has to agree with where it is now.
+  const made = madeWith(dir)
+  if (existsSync(join(dir, NOTE)) && (made?.branch !== name || made.start !== sha))
+    return 'not on the branch it was cut on'
 
   // Its commit is on another branch too, and nobody pushed or follows this one.
   const others = await read('for-each-ref', '--contains', sha, '--format=%(refname)', 'refs/heads', 'refs/remotes')
