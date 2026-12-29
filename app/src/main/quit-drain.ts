@@ -20,6 +20,9 @@ export function registerQuitDrain(task: () => Promise<void>): void {
     event.preventDefault()
     if (quitting) return
     quitting = true
-    void drainBeforeQuit().then(() => app.quit())
+    // With nothing to drain the promise settles inside this very event, where Electron
+    // ignores app.quit() (it still counts as quitting) and the app stayed running with no
+    // window (2.1.38-beta.7). Ask again only once the event is over.
+    void drainBeforeQuit().then(() => setImmediate(() => app.quit()))
   })
 }

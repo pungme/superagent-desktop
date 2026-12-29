@@ -29,6 +29,10 @@ describe('quit drain', () => {
     expect(preventDefault).toHaveBeenCalledTimes(2)
     expect(fake.quit).not.toHaveBeenCalled()
     finish()
+    // Not in the event's own microtasks: Electron ignores a quit() made there.
+    for (let i = 0; i < 10; i++) await Promise.resolve()
+    expect(fake.quit).not.toHaveBeenCalled()
+    await new Promise(setImmediate)
     await new Promise(setImmediate)
     expect(fake.quit).toHaveBeenCalledTimes(1)
     events.emit('will-quit', { preventDefault })
