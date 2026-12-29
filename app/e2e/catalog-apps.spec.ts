@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import DATA from './_catalog-data.cjs'
 import { inApp, rig, shoot } from './_user-apps'
@@ -80,19 +80,85 @@ test('a copy of an app no longer offered stays as it is, and nobody new gets one
   }
 })
 
-test('what the agent hands in arrives once, checked, and survives a restart', async () => {
+/** The app's own conversation, with a stand-in agent, and the tools it is given. */
+async function toolsOf(r: Rig, run: Launched, id: string): Promise<(name: string, args: object) => Promise<string>> {
+  const chatId = await run.page.evaluate(async (id) => (await window.cove.userApps.list()).find((a) => a.id === id)!.chatId, id)
+  const before = existsSync(r.log) ? readFileSync(r.log, 'utf8').length : 0
+  await run.page.evaluate((chatId) => window.cove.agentStart({ chatId, workspaceId: '__desktop_chat__' }), chatId)
+  let config = ''
+  await expect
+    .poll(() => {
+      for (const l of (existsSync(r.log) ? readFileSync(r.log, 'utf8').slice(before) : '').split('\n').filter(Boolean)) {
+        const args: string[] = JSON.parse(l).args ?? []
+        if (args.includes('--mcp-config')) config = args[args.indexOf('--mcp-config') + 1]
+      }
+      return config
+    }, { timeout: 20_000 })
+    .not.toBe('')
+  const { url } = Object.values(JSON.parse(readFileSync(config, 'utf8')).mcpServers as Record<string, { url: string }>)[0]
+  return async (name, args) =>
+    fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })
+    }).then((x) => x.text())
+}
+
+test('its agent hands work in: nothing is lost, and nothing on screen is reloaded', async () => {
   test.setTimeout(200_000)
   const r = rig()
   let run = await r.launch()
-  const day = '2030-01-15'
-  const now = new Date()
-  const today = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, '0')).join('-')
+  try {
+    const id = await add(run.page, 'follow-ups')
+    await show(run, id)
+    const use = await toolsOf(r, run, id)
+    expect(kept(r, id, 'people')).toEqual([])
+    // In use: something half written, in a window that is not in front.
+    await inApp(run.app, id, "{ window.same = true; document.querySelector('.add input').value = 'half a thought'; void 0 }")
+    const one = await use('apps_hand_in', { say: 'One', put: { people: [{ name: 'Ana Ruiz' }, { company: 'No name' }] } })
+    expect(one).toContain('It is in the person')
+    expect(one).toContain('name missing')
+    // Two at once, and a file its agent made beside the page.
+    await Promise.all(['Emre Aksoy', 'Rosa Conti'].map((name) => use('apps_hand_in', { say: name, put: { people: [{ name }] } })))
+    writeFileSync(at(r, id, 'files', 'invoice.txt'), 'x')
+    await expect.poll(() => kept(r, id, 'people').map((p) => p.name).sort()).toEqual(['Ana Ruiz', 'Emre Aksoy', 'Rosa Conti'])
+    await run.page.waitForTimeout(800)
+    expect(await inApp(run.app, id, "[window.same, document.querySelector('.add input').value].join()")).toBe('true,half a thought')
+
+    // Not open: it waits. A look at a copy does not take it, or say it is there.
+    await run.app.close()
+    run = await r.launch()
+    const again = await toolsOf(r, run, id)
+    expect(await inApp(run.app, id, '1')).toBe('(not open)')
+    expect(await again('apps_hand_in', { say: 'Late', put: { people: [{ name: 'Mei Tanaka' }] } })).toContain('handed in and waits')
+    const look = await again('apps_check', { run: "return superagent.data.get('people', []).map((p) => p.name)" })
+    expect(look).toContain('still waiting')
+    expect(look).toContain('Rosa Conti')
+    expect(look).not.toContain('Mei Tanaka')
+    expect(kept(r, id, 'people')).toHaveLength(3)
+    await show(run, id)
+    await expect.poll(() => kept(r, id, 'people').length).toBe(4)
+    expect(await again('apps_check', { run: 'return 1' })).not.toContain('still waiting')
+
+    // More than fits in one answer is said to be more.
+    const long = await again('apps_check', { run: "return 'n'.repeat(50000)" })
+    expect(long).toContain('ONLY characters 0 to 20,000')
+    expect(await again('apps_check', { run: "return 'n'.repeat(50000)", from: 40000 })).toContain('the last part')
+  } finally {
+    await run.app.close()
+  }
+})
+
+test('what the agent hands in arrives once in each app, checked, and survives a restart', async () => {
+  test.setTimeout(200_000)
+  const r = rig()
+  let run = await r.launch()
   const HAND: Record<string, { list: string; good: object; bad: object; shows: string }> = {
-    meetings: { list: 'items', good: { meeting: 'm1', kind: 'todo', text: 'Send the plan', who: 'Mira', due: day }, bad: { kind: 'todo' }, shows: 'Send the plan' },
-    'follow-ups': { list: 'people', good: { name: 'Ana Ruiz', company: 'Kontor 9', next: day, draft: 'Hi Ana' }, bad: { company: 'No name' }, shows: 'Ana Ruiz' },
-    'weekly-report': { list: 'jots', good: { text: 'New checkout is live', kind: 'done', date: today }, bad: { kind: 'done' }, shows: 'New checkout is live' },
+    meetings: { list: 'items', good: { kind: 'todo', text: 'Send the plan', who: 'Mira', meeting: 'm1' }, bad: { kind: 'todo' }, shows: 'Send the plan' },
+    'follow-ups': { list: 'people', good: { name: 'Ana Ruiz', company: 'Kontor 9', next: '2030-01-15', draft: 'Hi Ana' }, bad: { company: 'No name' }, shows: 'Ana Ruiz' },
+    'weekly-report': { list: 'jots', good: { text: 'New checkout is live', kind: 'done', date: '' }, bad: { kind: 'done' }, shows: 'New checkout is live' },
     research: { list: 'topics', good: { question: 'Which country first?', answer: 'Germany.' }, bad: { answer: 'No question' }, shows: 'Which country first?' },
-    bills: { list: 'bills', good: { name: 'Studio Kern', amount: 1850, cur: 'EUR', due: day, paid: ['2020-01-01'] }, bad: { name: 'No amount', due: 'soon' }, shows: 'Studio Kern' }
+    bills: { list: 'bills', good: { name: 'Studio Kern', amount: 1850, cur: '€', due: '2030-01-15', paid: ['2020-01-01'] }, bad: { name: 'No amount', due: 'soon' }, shows: 'Studio Kern' }
   }
   const ids: Record<string, string> = {}
   try {
@@ -103,21 +169,15 @@ test('what the agent hands in arrives once, checked, and survives a restart', as
       // Empty means empty: nothing made up is ever kept for the person.
       expect(kept(r, id, list), c).toEqual([])
       expect(await text(run.app, id), c).not.toMatch(BROKEN)
-      writeFileSync(
-        at(r, id, 'files', 'from-agent.json'),
-        JSON.stringify({ id: 'one', say: 'hello from the test', put: { [list]: [good, bad], nonsense: [{ a: 1 }] } })
-      )
-      // Superagent does this itself in a window in front; the hidden test window never is.
-      await inApp(run.app, id, 'void location.reload()')
+      if (c === 'meetings') await inApp(run.app, id, "{ DB.meetings.push({ id: 'm1', title: 'Plan', date: today(), notes: 'x', sorted: false }); save(); void 0 }")
+      writeFileSync(at(r, id, 'files', 'from-agent.json'), JSON.stringify([{ id: 'one', say: 'hello from the test', put: { [list]: [good, bad] } }]))
       await expect.poll(() => kept(r, id, list).length, { message: c, timeout: 15_000 }).toBe(1)
-      await expect
-        .poll(() => text(run.app, id))
-        .toContain('From your agent: hello from the test. 1 entry left out')
+      await expect.poll(() => text(run.app, id)).toContain('From your agent: hello from the test. 1 entry left out')
       expect(await text(run.app, id), c).toContain(shows)
       expect(await text(run.app, id), c).not.toMatch(BROKEN)
     }
     // Paid is the person's to say.
-    expect(kept(r, ids.bills, 'bills')[0].paid).toEqual([])
+    expect(kept(r, ids.bills, 'bills')[0]).toMatchObject({ paid: [], cur: 'EUR' })
     await run.app.close()
     run = await r.launch()
     for (const c of names) {

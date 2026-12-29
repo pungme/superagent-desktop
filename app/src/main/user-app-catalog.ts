@@ -36,7 +36,7 @@ function writePage(appId: string, c: CatalogApp): void {
   const p = pathsOf(appId)
   writeFileSync(join(p.files, 'index.html'), pageOf(c))
   // There from the start, so that a page looking for it never meets an error.
-  if (!existsSync(join(p.files, FROM_AGENT))) writeFileSync(join(p.files, FROM_AGENT), '{}\n')
+  if (!existsSync(join(p.files, FROM_AGENT))) writeFileSync(join(p.files, FROM_AGENT), '[]\n')
   keepVersion(p)
   setAppRow(getDb(), appId, {
     origin: 'ours',

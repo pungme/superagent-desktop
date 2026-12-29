@@ -62,7 +62,7 @@ textarea.new { display: block; width: 100%; min-height: 172px; border: 0; backgr
 // meetings: { id, title, date, notes, sorted }, items: { id, meeting, kind, text, who, due, quote, done }
 const LISTS = {
   meetings: { agent: { title: 'line', sorted: 'yes' }, needs: ['notes'] },
-  items: { agent: { meeting: 'line', kind: ['decision', 'todo', 'question'], text: 'line', who: 'line', due: 'day', quote: 'line', done: 'yes' }, needs: ['meeting', 'kind', 'text'] }
+  items: { agent: { meeting: 'line', kind: ['decision', 'todo', 'question'], text: 'line', who: 'line', due: 'day or none', quote: 'line', done: 'yes' }, needs: ['meeting', 'kind', 'text'], ok: (i) => (!i.meeting || DB.meetings.some((m) => m.id === i.meeting) ? '' : 'there is no such meeting') }
 }
 /* shared.js */
 const KINDS = { decision: 'Decision', todo: 'To-do', question: 'Question' }
@@ -125,13 +125,13 @@ function paper(m) {
   }
   pens.append(button('link', 'Edit', 'Edit ' + m.title, () => sheet('Meeting', m, [['title', 'Title', 'line', true], ['date', 'Day', 'day', true], ['notes', 'Notes', 'text', true]],
     (v) => { Object.assign(m, v); save('meetings'); redraw() },
-    () => { const was = [DB.meetings, DB.items]; DB.meetings = DB.meetings.filter((x) => x !== m); DB.items = DB.items.filter((i) => i.meeting !== m.id); open = null; save(); redraw(); toast(m.title + ' and its to-dos removed', () => { [DB.meetings, DB.items] = was; save(); redraw() }) })))
+    () => { const its = of(m); DB.meetings = DB.meetings.filter((x) => x !== m); DB.items = DB.items.filter((i) => i.meeting !== m.id); open = null; save(); redraw(); toast(m.title + ' and its to-dos removed', () => { DB.meetings.push(m); DB.items.push(...its); save(); redraw() }) })))
   p.append(pens)
   return p
 }
 
 const draft = el('textarea', 'new')
-draft.placeholder = 'Paste or type your notes. The first line is the title.'; draft.setAttribute('aria-label', 'New notes'); draft.maxLength = 200000
+draft.placeholder = 'Paste or type your notes. The first line is the title.'; draft.setAttribute('aria-label', 'New notes'); draft.maxLength = 200000; draft.dataset.key = 'new'
 const writing = el('form', 'paper write', draft, el('div', 'bar', el('span', '', ''), el('button', 'btn', 'Keep notes')))
 writing.onsubmit = (e) => {
   e.preventDefault()
@@ -141,7 +141,7 @@ writing.onsubmit = (e) => {
   DB.meetings.push(m); save('meetings'); draft.value = ''; open = m.id; redraw()
   move(document.querySelector('.read'), [{ transform: 'translateY(-14px)', opacity: 0 }, { transform: 'none', opacity: 1 }])
 }
-const line = el('input'); line.placeholder = 'Add a to-do'; line.maxLength = 300; line.setAttribute('aria-label', 'Add a to-do, with a day if you like')
+const line = el('input'); line.placeholder = 'Add a to-do'; line.maxLength = 300; line.dataset.key = 'add'; line.setAttribute('aria-label', 'Add a to-do, with a day if you like')
 const adding = el('form', 'add', line, el('button', 'btn', 'Add'))
 adding.onsubmit = (e) => { e.preventDefault(); const r = readDay(line.value); if (!r.text) return; DB.items.push({ id: uid(), meeting: '', kind: 'todo', text: r.text, due: r.date, done: false }); save('items'); line.value = ''; redraw(); line.focus() }
 
@@ -156,7 +156,7 @@ function draw() {
   writing.classList.toggle('small', !!list.length || !!todos.length)
   draft.placeholder = list.length ? 'New notes' : 'Paste or type your notes. The first line is the title.'
   if (!list.length && !todos.length) {
-    $('left').replaceChildren(el('p', 'how', 'Paste the notes of a meeting. Your agent reads them and marks every ', pen('decision', 'decision'), ', ', pen('todo', 'to-do'), ' and ', pen('question', 'open question'), ' right where it stands, so you can check it. Or mark them yourself.'))
+    $('left').replaceChildren(el('p', 'how', AGENT ? 'Paste the notes of a meeting, then ask your agent to sort them. It marks every ' : 'Paste the notes of a meeting. Then mark every ', pen('decision', 'decision'), ', ', pen('todo', 'to-do'), ' and ', pen('question', 'open question'), AGENT ? ' right where it stands, so you can check it. Or mark them yourself.' : ' right where it stands.'))
     $('right').replaceChildren(writing); return
   }
   $('left').replaceChildren(el('ul', 'todos', ...left.map(todoRow)), adding)
@@ -170,12 +170,17 @@ function draw() {
 }
 const redraw = again(draw)
 redraw(); eachDay(redraw)
-takeIn().then((yes) => {
-  if (!yes) return
-  // A meeting whose notes were gone through is sorted, also when the agent did not say so.
-  for (const [list, id] of superagent.data.get('last').added) { const m = list === 'items' && DB.meetings.find((x) => x.id === DB.items.find((i) => i.id === id)?.meeting); if (m) { m.sorted = true; open = m.id } }
-  save(); redraw()
-})
+/** A meeting whose notes were gone through is sorted, also when the agent did not say so. Undo takes that back too. */
+function onPut(rec) {
+  for (const [list, id] of [...rec.added]) {
+    const m = list === 'items' && DB.meetings.find((x) => x.id === DB.items.find((i) => i.id === id).meeting)
+    if (m && !m.sorted) { rec.before.push(['meetings', m.id, { sorted: m.sorted ?? null }, { sorted: true }]); m.sorted = true }
+  }
+}
+function onCame(rec, busy) {
+  const i = rec.added.find(([list]) => list === 'items'), m = i && DB.items.find((x) => x.id === i[1])?.meeting
+  if (m && !busy) open = m
+}
 </script>
 </body>
 </html>

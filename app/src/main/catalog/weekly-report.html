@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Weekly report</title>
-<!-- Your week as a front page. You jot lines down as they happen; the agent writes the headline and the story. -->
+<!-- Your week as a front page. You jot lines down as they happen; asked to, the agent writes the headline and the story. -->
 <style>
 /* shared.css */
 :root { color-scheme: light dark; --bg: #ebebe8; --ink: #121212; --dim: #5d5d59; --card: #fff; --line: #12121233; --act: #121212; --on: #fff; --red: #c4161c; --bad: #c4161c }
@@ -43,7 +43,7 @@ li small { color: var(--dim); font: 600 12.5px/1.9 -apple-system, "Segoe UI", sy
 // jots: { id, text, kind, date }, reports: { id: the week's Monday, headline, lead, done: [], stuck: [], next: [] }
 const LISTS = {
   jots: { agent: { text: 'line', kind: ['done', 'stuck', 'next'], date: 'day' }, needs: ['text'], fresh: () => ({ kind: 'done', date: today() }) },
-  reports: { agent: { headline: 'line', lead: 'text', done: 'lines', stuck: 'lines', next: 'lines' }, needs: ['headline'] }
+  reports: { agent: { headline: 'line', lead: 'text', done: 'lines', stuck: 'lines', next: 'lines' }, needs: ['headline'], id: (v) => (isDay(v) ? monday(v) : ''), idIs: 'its id is not a day of that week, like 2026-01-26' }
 }
 /* shared.js */
 const KINDS = { done: 'Done', stuck: 'Stuck', next: 'Next' }
@@ -63,7 +63,7 @@ function editable(e, label, get, set) {
   return e
 }
 
-const line = el('input'); line.maxLength = 300; line.setAttribute('aria-label', 'What happened'); line.id = 'new'
+const line = el('input'); line.maxLength = 300; line.setAttribute('aria-label', 'What happened'); line.id = 'new'; line.dataset.key = 'new'
 const jotting = el('form', 'jot', line, el('button', 'btn', 'Keep'))
 jotting.onsubmit = (e) => {
   e.preventDefault(); const text = line.value.trim(); if (!text) return
@@ -86,7 +86,7 @@ function draw() {
   else {
     story.classList.add('unwritten')
     story.append(el('h2', 'head', mine.length ? 'Your headline goes here' : 'Nothing happened yet'), el('div', 'grey', el('i'), el('i'), el('i')))
-    story.append(mine.length ? ask('Write my report for this week') : el('p', 'none', 'Keep a line whenever something moves. On Friday your agent turns them into the front page.'))
+    story.append(mine.length ? ask('Write my report for this week') : el('p', 'none', AGENT ? 'Keep a line whenever something moves. When the week is done, ask your agent, and it turns them into the front page.' : 'Keep a line whenever something moves.'))
   }
   p.append(story)
   const own = !r || notes, cols = el('div', 'cols')
@@ -108,7 +108,10 @@ $('before').onclick = () => { week = shift(week, -7); notes = false; redraw() }
 $('after').onclick = () => { week = shift(week, 7); notes = false; redraw() }
 redraw()
 eachDay(() => { if (week === monday(shift(today(), -1))) week = monday(today()); redraw() })
-takeIn().then((yes) => { if (!yes) return; const l = superagent.data.get('last'), id = [...l.added, ...l.before].find(([k]) => k === 'reports')?.[1]; if (isDay(id)) { week = monday(id); notes = false } redraw() })
+function onCame(rec, busy) {
+  const id = [...rec.added, ...rec.before].find(([list]) => list === 'reports')?.[1]
+  if (id && !busy) { week = id; notes = false }
+}
 </script>
 </body>
 </html>

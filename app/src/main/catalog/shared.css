@@ -1,7 +1,9 @@
 /* What every one of these apps has: the ask, what came in, the sheet and the toast. Each sets its own colours. */
 * { box-sizing: border-box }
 [hidden] { display: none !important }
-body { margin: 0; color: var(--ink); -webkit-font-smoothing: antialiased }
+body { overflow-wrap: anywhere; margin: 0; color: var(--ink); -webkit-font-smoothing: antialiased }
+/* These get smaller, then hyphens (fit in shared.js). */
+[data-fit] { overflow-wrap: normal !important }
 button, input, textarea, select { font: inherit; color: inherit }
 button { border: 0; background: none; padding: 0; cursor: pointer }
 textarea { resize: none }

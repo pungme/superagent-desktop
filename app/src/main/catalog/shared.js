@@ -1,3 +1,5 @@
+// Off in a copy that is sent to somebody: its next agent cannot fill it.
+const AGENT = true
 const $ = (id) => document.getElementById(id)
 const el = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids.filter((k) => k != null && k !== false)); return e }
 const button = (cls, text, label, fn) => { const b = el('button', cls, text); b.type = 'button'; if (label) b.setAttribute('aria-label', label); b.onclick = fn; return b }
@@ -16,6 +18,7 @@ const until = (s) => Math.round((dayOf(s) - dayOf(today())) / 864e5)
 const monday = (s) => shift(s, -((dayOf(s).getDay() + 6) % 7))
 const isDay = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && iso(dayOf(s)) === s
 const show = (s) => {
+  if (!isDay(s)) return ''
   const n = until(s)
   if (n === 0) return 'Today'
   if (n === 1) return 'Tomorrow'
@@ -24,28 +27,56 @@ const show = (s) => {
   return dayOf(s).toLocaleDateString(undefined, { ...(far ? { year: 'numeric' } : { weekday: 'short' }), day: 'numeric', month: 'short' })
 }
 
-/** The day at the end of (or in) a line: "tomorrow", "Friday", "in 3 days", "14 March", "2026-03-14". */
-const WEEK = {}, MONTHS = {}
-for (const lang of ['de', 'fr', 'es', 'en', undefined]) for (const how of ['long', 'short']) {
+/**
+ * The day in a line: "tomorrow", "on Friday", "in 3 days", "14 March", "2026-03-14". In English and
+ * the person's own language. `text` is the line without it, but only where the words can be nothing
+ * else: Sam, Dom, Mar, Sun, Jan and Friday are names too, and a name is never cut. Then the day
+ * is read (or not) and the line stays whole; `rest` is what it would be without.
+ */
+const WEEK = {}, SHORT = {}, MONTHS = {}
+for (const lang of ['en', undefined]) for (const how of ['long', 'short']) {
   const word = (d, o) => new Intl.DateTimeFormat(lang, o).formatToParts(d).find((p) => p.type === 'weekday' || p.type === 'month')?.value.toLowerCase().replace('.', '')
-  for (let i = 0; i < 7; i++) { const w = word(new Date(2024, 0, 7 + i), { weekday: how }); if (w?.length > 2) WEEK[w] = i }
+  for (let i = 0; i < 7; i++) { const w = word(new Date(2024, 0, 7 + i), { weekday: how }); if (w?.length > 2 || (w && how === 'long')) (how === 'long' ? WEEK : SHORT)[w] = i }
   for (let i = 0; i < 12; i++) { const w = word(new Date(2024, i, 5), { month: how, day: 'numeric' }); if (w?.length > 2) MONTHS[w] = i }
 }
 const longest = (o) => Object.keys(o).sort((a, b) => b.length - a.length).join('|')
+const LEAD = '(?:(by|on|due|until|till|before) )?', STOP = '(?=[ .,;)]|$)'
+const DAYS = [
+  [/(\d{4}-\d{2}-\d{2})/, (m) => (isDay(m[1]) ? m[1] : '')],
+  [/(today|tomorrow)/, (m) => shift(today(), /tomorrow/i.test(m[1]) ? 1 : 0)],
+  [/in (\d{1,3}|a|one|two|three) (day|week|month)s?/, (m) => shift(today(), ({ a: 1, one: 1, two: 2, three: 3 }[m[1].toLowerCase()] || +m[1]) * { day: 1, week: 7, month: 30 }[m[2].toLowerCase()])],
+  [/next week/, () => shift(monday(today()), 7)],
+  [new RegExp(`(\\d{1,2})(?:st|nd|rd|th|\\.)? (${longest(MONTHS)})\\.?(?:,? (\\d{4}))?`), (m) => dated(+m[1], MONTHS[m[2].toLowerCase()], m[3])],
+  [new RegExp(`(${longest(MONTHS)})\\.? (\\d{1,2})(?:st|nd|rd|th)?(?:,? (\\d{4}))?`), (m) => dated(+m[2], MONTHS[m[1].toLowerCase()], m[3]), 'month'],
+  [new RegExp(`(?:next )?(${longest(WEEK)})`), (m) => coming(WEEK[m[1].toLowerCase()]), 'week'],
+  [new RegExp(`(${longest(SHORT)})`), (m) => coming(SHORT[m[1].toLowerCase()]), 'short']
+].map(([r, f, kind]) => [new RegExp(`(?<=^|[ ,;(])${LEAD}${r.source}${STOP}`, 'giu'), f, kind])
+const coming = (d) => shift(today(), (d - new Date().getDay() + 7) % 7 || 7)
+/** The year that brings it nearest: up to two months back, or ten ahead. */
+function dated(d, mo, year) {
+  const now = new Date(), at = (y) => { const x = new Date(y, mo, d); return x.getMonth() === mo && x.getDate() === d ? x : null }
+  const y = now.getFullYear(), far = (x) => (x - now) / 864e5
+  const x = year ? at(+year) : [y - 1, y, y + 1].map(at).find((x) => x && far(x) > -61 && far(x) <= 305)
+  return x ? iso(x) : ''
+}
 function readDay(text) {
-  let t = ' ' + text.trim().replace(/\s+/g, ' ') + ' ', m, date = ''
-  const cut = () => { t = t.slice(0, m.index) + ' ' + t.slice(m.index + m[0].length) }
-  const lead = '(?: (?:by|on|due|until|till|before))?', end = '(?=[ .,;)])'
-  const next = (d, mo, y) => { const now = new Date(), at = (yy) => new Date(yy, mo, d); if (y) return at(+y < 100 ? 2000 + +y : +y); const a = at(now.getFullYear()); return a - now < -60 * 864e5 ? at(now.getFullYear() + 1) : a }
-  const good = (d, day, mo) => (d.getMonth() === mo && d.getDate() === day ? iso(d) : '')
-  if ((m = t.match(new RegExp(lead + ' (\\d{4}-\\d{2}-\\d{2})' + end))) && isDay(m[1])) { date = m[1]; cut() }
-  else if ((m = t.match(new RegExp(lead + ' (today|tomorrow)' + end, 'i')))) { date = shift(today(), /tomorrow/i.test(m[1]) ? 1 : 0); cut() }
-  else if ((m = t.match(new RegExp(lead + ' in (\\d{1,3}|a|one|two|three) (day|week|month)s?' + end, 'i')))) { const n = { a: 1, one: 1, two: 2, three: 3 }[m[1].toLowerCase()] || +m[1]; date = shift(today(), n * { day: 1, week: 7, month: 30 }[m[2].toLowerCase()]); cut() }
-  else if ((m = t.match(new RegExp(lead + ' next week' + end, 'i')))) { date = shift(monday(today()), 7); cut() }
-  else if ((m = t.match(new RegExp(lead + ` (\\d{1,2})(?:st|nd|rd|th|\\.)? (${longest(MONTHS)})\\.?(?:,? (\\d{4}))?` + end, 'iu')))) { const mo = MONTHS[m[2].toLowerCase()]; date = good(next(+m[1], mo, m[3]), +m[1], mo); if (date) cut() }
-  else if ((m = t.match(new RegExp(lead + ` (${longest(MONTHS)})\\.? (\\d{1,2})(?:st|nd|rd|th)?(?:,? (\\d{4}))?` + end, 'iu')))) { const mo = MONTHS[m[1].toLowerCase()]; date = good(next(+m[2], mo, m[3]), +m[2], mo); if (date) cut() }
-  else if ((m = t.match(new RegExp(lead + ` (?:next )?(${longest(WEEK)})` + end, 'iu')))) { const n = (WEEK[m[1].toLowerCase()] - new Date().getDay() + 7) % 7 || 7; date = shift(today(), n); cut() }
-  return { date, text: t.replace(/ +([,.;)])/g, '$1').replace(/\s+/g, ' ').replace(/^[\s,;]+|[\s,;]+$/g, '') }
+  const t = text.trim().replace(/\s+/g, ' '), tidy = (s) => s.replace(/ +([,.;)])/g, '$1').replace(/,\s*,/g, ',').replace(/\s+/g, ' ').replace(/^[\s,;]+|[\s,;]+$/g, '')
+  for (const [re, day, kind] of DAYS) for (const m of t.matchAll(re)) {
+    const lead = m[1], words = [m[0], ...m.slice(2)], before = t.slice(0, m.index), after = t.slice(m.index + m[0].length)
+    const last = !after || /^[.,;)]/.test(after), named = /^ \p{Lu}/u.test(after)
+    // "…, Friday": a part of its own. "Addams, Wednesday" is a person.
+    const alone = /[,;] ?$/.test(before) && last && /\S\s+\S/.test(before)
+    let cut = !named
+    if (kind === 'week') { if (!((lead && last) || alone || !after)) continue; cut = !!lead || alone }
+    else if (kind === 'short') { if (!lead || !last) continue; cut = false }
+    else if (kind === 'month') { if (!last && !lead) continue; cut = !!lead || alone || !before }
+    else if (/^(today|tomorrow)$/i.test(words[1]) && /^\p{Lu}/u.test(words[1])) cut = !!lead || alone || (!before && !named)
+    const date = day(words)
+    if (!date) continue
+    const rest = tidy(before + ' ' + after)
+    return { date, text: cut ? rest : t, rest }
+  }
+  return { date: '', text: tidy(t), rest: tidy(t) }
 }
 
 // A long word gets smaller first, and then a hyphen: never a loose letter on the next line.
@@ -63,7 +94,7 @@ function fit() {
 addEventListener('resize', fit)
 
 /** What to say in the chat: pressing a sentence marks it, to be copied. */
-const ask = (...lines) => el('div', 'ask', 'Say in the chat:', ...lines.map((l) => el('q', '', l)))
+const ask = (...lines) => { const e = el('div', 'ask', 'Say in the chat:', ...lines.map((l) => el('q', '', l))); e.hidden = !AGENT; return e }
 
 let undo = null, toastTimer
 function toast(text, back) {
@@ -73,15 +104,17 @@ function toast(text, back) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), 8000)
 }
 
-/** One form for changing any entry: fields are [key, label, 'line' | 'text' | 'day' | 'number' | { value: words }]. */
+/** The entry as it is by now, with the fields the person changed in the sheet. */
+const mixed = (entry, v, mine) => ({ ...entry, ...Object.fromEntries([...mine].map((k) => [k, v[k]])) })
+/** One form for changing any entry; what comes in for it meanwhile stays, unless the person changed that field: fields are [key, label, 'line' | 'text' | 'day' | 'number' | { value: words }]. */
 function sheet(title, entry, fields, done, remove) {
-  const d = el('dialog'), v = { ...entry }, wrong = el('p', 'wrong'), form = el('form', '', el('h2', '', title))
+  const d = el('dialog'), v = { ...entry }, mine = new Set(), wrong = el('p', 'wrong'), form = el('form', '', el('h2', '', title))
   wrong.hidden = true
   for (const [k, label, kind, must] of fields) {
     if (typeof kind === 'object') {
       const box = el('div', 'pick'); box.setAttribute('role', 'radiogroup'); box.setAttribute('aria-label', label)
       for (const [value, words] of Object.entries(kind)) {
-        const b = button('', words, '', () => { v[k] = value; [...box.children].forEach((x) => x.setAttribute('aria-checked', x === b)) })
+        const b = button('', words, '', () => { v[k] = value; mine.add(k); [...box.children].forEach((x) => x.setAttribute('aria-checked', x === b)) })
         b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', (v[k] ?? '') === value); box.append(b)
       }
       form.append(el('label', '', label, box)); continue
@@ -90,7 +123,7 @@ function sheet(title, entry, fields, done, remove) {
     if (kind === 'day') i.type = 'date'
     if (kind === 'number') i.inputMode = 'decimal'
     i.maxLength = kind === 'text' ? 20000 : 300; i.value = v[k] ?? ''; i.dataset.must = must ? label : ''
-    i.oninput = () => { v[k] = i.value }
+    i.oninput = () => { v[k] = i.value; mine.add(k) }
     form.append(el('label', '', label, i))
   }
   form.append(wrong, el('div', 'acts', remove && button('btn plain', 'Remove', '', () => { d.close(); remove() }), el('button', 'btn', 'Done')))
@@ -98,7 +131,7 @@ function sheet(title, entry, fields, done, remove) {
   form.onsubmit = (e) => {
     e.preventDefault()
     const missing = [...form.querySelectorAll('input, textarea')].find((i) => i.dataset.must && !i.value.trim())
-    const why = missing ? missing.dataset.must + ' is missing.' : done(v)
+    const why = missing ? missing.dataset.must + ' is missing.' : done(mixed(entry, v, mine))
     if (typeof why === 'string') { wrong.hidden = false; wrong.textContent = why; missing?.focus(); return }
     d.close()
   }
@@ -116,59 +149,149 @@ function sheet(title, entry, fields, done, remove) {
 const DB = {}
 for (const k in LISTS) DB[k] = superagent.data.get(k, [])
 const save = (...lists) => { for (const k of lists.length ? lists : Object.keys(LISTS)) superagent.data.set(k, DB[k]) }
+const SIGNS = { '€': 'EUR', euro: 'EUR', euros: 'EUR', $: 'USD', us$: 'USD', '£': 'GBP', '¥': 'JPY', a$: 'AUD', au$: 'AUD', c$: 'CAD', ca$: 'CAD', nz$: 'NZD', hk$: 'HKD', s$: 'SGD', r$: 'BRL', '₹': 'INR', '₺': 'TRY', '₩': 'KRW', '₴': 'UAH', '₪': 'ILS', zł: 'PLN', kč: 'CZK' }
+const CODES = new Set(Intl.supportedValuesOf('currency'))
+/** A real currency's three letters, from a code or a sign. Anything else is '': never a guess. */
+const curName = (v) => { const s = String(v ?? '').trim(), code = SIGNS[s.toLowerCase()] || s.toUpperCase(); return CODES.has(code) ? code : '' }
 const CHECK = {
   line: (v) => (typeof v === 'string' || typeof v === 'number' ? String(v).replace(/\s+/g, ' ').trim().slice(0, 400) : undefined),
   text: (v) => (typeof v === 'string' ? v.trim().slice(0, 20000) : undefined),
-  day: (v) => (v === '' || isDay(v) ? v : undefined),
-  number: (v) => (Number.isFinite(+v) && v !== '' && v !== null ? Math.round(+v * 100) / 100 : undefined),
+  day: (v) => (isDay(v) ? v : undefined),
+  'day or none': (v) => (v === '' || isDay(v) ? v : undefined),
+  number: (v) => ((typeof v === 'number' || typeof v === 'string') && String(v).trim() && Number.isFinite(+v) ? Math.round(+v * 100) / 100 : undefined),
+  currency: (v) => curName(v) || undefined,
   yes: (v) => (typeof v === 'boolean' ? v : undefined),
   lines: (v) => (Array.isArray(v) ? v.map(CHECK.line).filter(Boolean).slice(0, 60) : undefined)
 }
 
-/** Takes in what the agent wrote into from-agent.json, each id once. True when something came. */
-async function takeIn() {
-  let b
-  try { b = await (await fetch('from-agent.json')).json() } catch { return false }
-  if (!b?.put || typeof b.put !== 'object') return false
-  const id = String(b.id || JSON.stringify(b.put).length), taken = superagent.data.get('taken', [])
-  if (taken.includes(id)) return false
-  const last = { say: '', added: [], before: [] }
-  let out = 0
-  for (const list in LISTS) for (const raw of Array.isArray(b.put[list]) ? b.put[list].slice(0, 500) : []) {
-    if (!raw || typeof raw !== 'object') { out++; continue }
-    const old = DB[list].find((x) => x.id === raw.id), v = {}
-    for (const [k, kind] of Object.entries(LISTS[list].agent)) {
-      if (!(k in raw)) continue
+/**
+ * Puts one hand-in into DB. `out`: what the app cannot use or could not show, and why. `odd`: what
+ * came in without a field nobody could read. LISTS says it: `agent` fields and kinds, `needs`,
+ * `whole` (one of these unreadable: not the entry), `id` and `ok` for a list with rules of its own.
+ */
+function putIn(put) {
+  const rec = { added: [], before: [] }, out = [], odd = []
+  for (const list of Object.keys(put)) if (!Object.hasOwn(LISTS, list)) out.push(`there is no list "${list.slice(0, 40)}"`)
+  for (const list in LISTS) for (const raw of Array.isArray(put[list]) ? put[list] : []) {
+    const L = LISTS[list]
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) { out.push(`${list}: not an entry`); continue }
+    const name = CHECK.line(raw.name ?? raw.title ?? raw.text ?? raw.headline ?? raw.question ?? raw.id)?.slice(0, 60) || 'an entry in ' + list
+    const id = L.id ? L.id(raw.id) : CHECK.line(raw.id) || uid()
+    if (!id) { out.push(`${name}: ${L.idIs}`); continue }
+    const old = DB[list].find((x) => String(x.id) === id), v = {}, bad = []
+    for (const [k, kind] of Object.entries(L.agent)) {
+      if (raw[k] === undefined || raw[k] === null) continue
       const good = Array.isArray(kind) ? (kind.includes(raw[k]) ? raw[k] : undefined) : CHECK[kind](raw[k])
-      if (good !== undefined) v[k] = good
+      if (good === undefined || (good === '' && L.needs.includes(k))) bad.push(k); else v[k] = good
     }
-    if (old) { last.before.push([list, old.id, Object.fromEntries(Object.keys(v).map((k) => [k, old[k] ?? null])), v]); Object.assign(old, v) }
-    else if (LISTS[list].needs.every((k) => v[k] || v[k] === 0)) { const e = { id: CHECK.line(raw.id) || uid(), ...LISTS[list].fresh?.(), ...v }; DB[list].push(e); last.added.push([list, e.id]) }
-    else out++
+    const missing = old ? [] : L.needs.filter((k) => !(k in v)), broken = bad.filter((k) => L.whole?.includes(k))
+    if (missing.length || broken.length) { out.push(`${name}: ${[...new Set([...missing, ...broken])].join(', ')} missing or not readable`); continue }
+    if (!Object.keys(v).length) { out.push(`${name}: nothing in it to use`); continue }
+    const e = old ? { ...old, ...v } : { ...L.fresh?.(), ...v, id }, why = L.ok?.(e)
+    if (why) { out.push(`${name}: ${why}`); continue }
+    if (bad.length) odd.push(`${name} came in, but without ${bad.join(', ')} (not readable)`)
+    if (old) { rec.before.push([list, id, Object.fromEntries(Object.keys(v).map((k) => [k, old[k] ?? null])), v]); Object.assign(old, v) }
+    else { DB[list].push(e); rec.added.push([list, id]) }
   }
-  superagent.data.set('taken', [...taken, id].slice(-80))
-  if (!last.added.length && !last.before.length && !out) return false
-  last.say = CHECK.line(b.say) || plural(last.added.length + last.before.length, 'thing') + ' came in'
-  if (out) last.say += `. ${plural(out, 'entry', 'entries')} left out: something was missing`
-  superagent.data.set('last', last); save()
-  return true
+  if (typeof onPut === 'function') onPut(rec)
+  return { rec, out, odd }
 }
+/** Takes it out again. What the person changed since stays theirs. */
+function takeOut(rec) {
+  for (const [list, id] of rec.added) DB[list] = DB[list].filter((x) => String(x.id) !== id)
+  for (const [list, id, was, set] of [...rec.before].reverse()) {
+    const x = DB[list].find((y) => String(y.id) === id)
+    if (x) for (const k in set) if (JSON.stringify(x[k]) === JSON.stringify(set[k])) { if (was[k] === null) delete x[k]; else x[k] = was[k] }
+  }
+}
+
+/**
+ * from-agent.json: every hand-in main has not seen arrive (main/user-app-hand.ts). The page takes
+ * them in where it stands, in order, each once, and never while the person is in the middle of
+ * something it would sweep away. An entry counts as taken only once it is kept.
+ */
+const CHECKING = location.search === '?check', wait = (ms) => new Promise((r) => setTimeout(r, ms))
+let full = false, composing = false, pressing = false, arriving = false, more = false
+addEventListener('compositionstart', () => (composing = true), true)
+addEventListener('compositionend', () => (composing = false), true)
+addEventListener('pointerdown', () => (pressing = true), true)
+for (const e of ['pointerup', 'pointercancel', 'dragend', 'blur']) addEventListener(e, () => setTimeout(() => (pressing = false), 50), true)
+const held = (put) => composing || pressing || !!document.activeElement?.isContentEditable || (typeof hold === 'function' && hold(put))
+/** The person is writing: what comes in must not turn the page under them. */
+const midWriting = () => !!document.querySelector('dialog[open]') || !!document.activeElement?.matches('input, textarea') || [...document.querySelectorAll('input, textarea')].some((e) => e.dataset.key !== 'draft' && e.value.trim())
+async function handedIn() {
+  let q
+  try { q = await (await fetch('from-agent.json')).json() } catch { return [] }
+  return (Array.isArray(q) ? q : [q]).filter((b) => b && typeof b === 'object' && b.id && b.put && typeof b.put === 'object')
+}
+const taken = () => superagent.data.get('taken', []).map(String)
+/** Keeps one hand-in with the entries, all of it or nothing. */
+function keep(b, waiting) {
+  const { rec, out } = putIn(b.put), old = superagent.data.get('last'), id = String(b.id)
+  let say = CHECK.line(b.say) || plural(rec.added.length + rec.before.length, 'thing') + ' came in'
+  if (out.length) say += `. ${plural(out.length, 'entry', 'entries')} left out: something was missing`
+  try {
+    save()
+    superagent.data.set('last', { say: [old?.say, say].filter(Boolean).join('; ').slice(-400), added: [...(old?.added || []), ...rec.added], before: [...(old?.before || []), ...rec.before] })
+    const all = [...taken(), id]
+    superagent.data.set('taken', all.filter((x, i) => waiting.includes(x) || i >= all.length - 80))
+  } catch {
+    takeOut(rec); save(); if (old) superagent.data.set('last', old); else superagent.data.remove('last')
+    return null
+  }
+  return rec
+}
+async function arrive() {
+  if (CHECKING) return
+  if (arriving) { more = true; return }
+  arriving = true
+  try {
+    do {
+      more = false
+      const q = await handedIn(), ids = q.map((b) => String(b.id)), was = full
+      full = false
+      for (const b of q) {
+        if (taken().includes(String(b.id))) continue
+        while (held(b.put)) await wait(400)
+        const busy = midWriting(), rec = keep(b, ids)
+        if (!rec) { full = true; break }
+        if (typeof onCame === 'function') onCame(rec, busy)
+        redraw()
+      }
+      if (was !== full) redraw()
+    } while (more)
+  } finally { arriving = false }
+}
+/** For the agent's tool, on a copy: how much of a hand-in this app can use, and why not the rest. */
+async function trial(b) {
+  for (const x of await handedIn()) if (!taken().includes(String(x.id))) putIn(x.put)
+  const { rec, out, odd } = putIn(b.put); redraw()
+  return { took: rec.added.length + rec.before.length, out: [...out, ...odd] }
+}
+addEventListener('sa-files', (e) => { e.preventDefault(); arrive() })
+addEventListener('error', (e) => { if (/app is full/.test(e.message)) toast('This app is full (5 MB), so that was not kept. Remove something first.') })
+arrive()
+
 /** Marks what came in last, until the person has said OK. */
 const isNew = (e) => !!superagent.data.get('last')?.added.some(([, id]) => id === e.id)
 function came(redraw) {
+  if (full) { const e = el('div', 'came', el('span', '', 'Your agent’s work does not fit: this app is full (5 MB). Remove something, and it comes in.'), button('', 'Try again', '', () => arrive())); e.setAttribute('role', 'status'); return e }
   const last = superagent.data.get('last')
   if (!last) return ''
   const close = () => { superagent.data.remove('last'); redraw() }
-  const e = el('div', 'came', el('span', '', 'From your agent: ' + last.say), button('', 'Undo', 'Take out what came in', () => {
-    for (const [list, id] of last.added) DB[list] = DB[list].filter((x) => x.id !== id)
-    // What the person changed since stays theirs.
-    for (const [list, id, was, set] of last.before) { const x = DB[list].find((y) => y.id === id); if (x) for (const k in set) if (JSON.stringify(x[k]) === JSON.stringify(set[k])) { if (was[k] === null) delete x[k]; else x[k] = was[k] } }
-    save(); close()
-  }), button('', 'OK', '', close))
+  const e = el('div', 'came', el('span', '', 'From your agent: ' + last.say), button('', 'Undo', 'Take out what came in', () => { takeOut(last); save(); close() }), button('', 'OK', '', close))
   e.setAttribute('role', 'status')
   return e
 }
-/** Draws again and leaves the cursor where it was. */
-const again = (draw) => () => { const key = document.activeElement?.dataset.key; draw(); fit(); if (key) document.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus() }
+/** Draws again and leaves the cursor, and what is marked, where it was. */
+const again = (draw) => () => {
+  const a = document.activeElement, key = a?.dataset.key, at = key && 'selectionStart' in a ? [a.selectionStart, a.selectionEnd, a.scrollTop] : null, y = scrollY
+  draw(); fit()
+  const b = key && document.querySelector(`[data-key="${CSS.escape(key)}"]`)
+  if (!b) return
+  if (b !== document.activeElement) b.focus({ preventScroll: true })
+  if (at && at[0] !== null && b.setSelectionRange) { b.setSelectionRange(at[0], at[1]); b.scrollTop = at[2] }
+  if (scrollY !== y) scrollTo(0, y)
+}
 let drawnOn = today()
-const eachDay = (draw) => { const f = () => { if (drawnOn !== today()) { drawnOn = today(); draw() } }; document.addEventListener('visibilitychange', f); setInterval(f, 30000) }
+const eachDay = (draw) => { const f = () => { if (drawnOn !== today() && !held({})) { drawnOn = today(); draw() } }; document.addEventListener('visibilitychange', f); setInterval(f, 30000) }

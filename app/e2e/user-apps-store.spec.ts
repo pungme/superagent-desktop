@@ -15,7 +15,7 @@ const USE: Record<string, string[]> = {
   'follow-ups': ['Ana Ruiz, Kontor 9, offer sent', 'Emre Aksoy'],
   'weekly-report': ['Shipped the new checkout', 'Hired Lea'],
   research: ['Which countries first'],
-  bills: ['Figma 45 monthly', 'Studio Kern 1850']
+  bills: ['Figma 45 EUR monthly', 'Studio Kern 1850']
 }
 const fill = (words: string[]): string => `(async () => {
   for (const w of ${JSON.stringify(words)}) {

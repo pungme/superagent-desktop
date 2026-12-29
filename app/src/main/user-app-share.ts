@@ -13,7 +13,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { FROM_AGENT } from '../shared/app-catalog'
+import { FROM_AGENT, WITH_AGENT, WITHOUT_AGENT } from '../shared/app-catalog'
 import {
   APP_FILE_EXT,
   APP_FILE_MAX,
@@ -41,6 +41,12 @@ import { createUserApp, openUserApp, pathsOf, tellApps, userApp } from './user-a
  * what it saved for the person, its chat or its earlier versions. What is written INTO those files
  * goes with them, whatever the search finds.
  */
+/** Our pages say what to ask the agent for (catalog/shared.js); a copy that leaves does not. */
+function withoutAgent(page: Uint8Array): Uint8Array {
+  const text = Buffer.from(page).toString('utf8')
+  return text.includes(WITH_AGENT) ? Buffer.from(text.replace(WITH_AGENT, WITHOUT_AGENT)) : page
+}
+
 function sources(
   id: string
 ): { files: Record<string, Uint8Array>; skipped: string[] } | { why: string } {
@@ -64,7 +70,8 @@ function sources(
       return r.why === 'big'
         ? big
         : { why: `Nothing was sent: “${f}” changed while it was read, or is a link to another file.` }
-    files[f] = r.body
+    // Its next agent has no way to fill it, so the page must not say so.
+    files[f] = f === 'index.html' ? withoutAgent(r.body) : r.body
     left -= r.body.length
   }
   return { files, skipped }

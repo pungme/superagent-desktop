@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Bills</title>
-<!-- What goes out, as till receipts: one for what is late, one for each month ahead. The agent reads the invoices. -->
+<!-- What goes out, as till receipts: one for what is late, one for each month ahead. Asked to, the agent reads the invoices. -->
 <style>
 /* shared.css */
 :root { color-scheme: light dark; --bg: #b9ddd6; --ink: #08302c; --dim: #2f5f59; --card: #fffefb; --line: #08302c2b; --act: #08302c; --on: #fff; --bad: #c42a1c; --paper: #fffefb; --print: #1c1c1a; --pale: #6a6a64; --say: #d9eeea }
@@ -28,7 +28,8 @@ h1 { margin: 0; font-size: clamp(42px, 13vw, 84px); line-height: .98; font-weigh
 .barcode { height: 34px; margin: 18px auto 0; width: 74%; background: repeating-linear-gradient(90deg, var(--print) 0 2px, #0000 2px 3px, var(--print) 3px 6px, #0000 6px 9px, var(--print) 9px 10px, #0000 10px 14px, var(--print) 14px 17px, #0000 17px 19px); opacity: .82 }
 .stampl { position: absolute; right: 16px; top: 21px; padding: 1px 9px; border: 2.5px solid #c42a1c; border-radius: 5px; color: #c42a1c; font-weight: 800; font-size: 15px; transform: rotate(8deg) }
 .every { margin-top: 34px } .every > h2 { margin: 0 0 2px; font-size: 22px; font-weight: 750; letter-spacing: -.02em } .every > p { margin: 0 0 12px; color: var(--dim) } .every .ask { margin: 18px 0 }
-.subs { display: grid; gap: 2px; list-style: none; margin: 0 0 16px; padding: 0 } .subs button { position: relative; display: flex; align-items: baseline; gap: 12px; width: 100%; text-align: left; padding: 10px 14px; border-radius: 9px; overflow: hidden; isolation: isolate } .subs button::before { content: ""; position: absolute; z-index: -1; inset: 0 auto 0 0; width: var(--w); background: color-mix(in srgb, var(--card), #0000 40%); border-radius: 9px } .subs button:hover::before { background: var(--card) } .subs b { flex: 1; min-width: 0; font-weight: 650 } .subs span { color: var(--dim); font-size: 14px; white-space: nowrap } .subs strong { white-space: nowrap; font-variant-numeric: tabular-nums }
+.cur { height: 27px; margin-right: 6px; padding: 0 9px; border-radius: 7px; background: var(--card); color: var(--ink); font-weight: 650 }
+.subs { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; list-style: none; margin: 0 0 16px; padding: 0 } .subs button { position: relative; display: flex; align-items: baseline; gap: 12px; width: 100%; text-align: left; padding: 10px 14px; border-radius: 9px; overflow: hidden; isolation: isolate } .subs button::before { content: ""; position: absolute; z-index: -1; inset: 0 auto 0 0; width: var(--w); background: color-mix(in srgb, var(--card), #0000 40%); border-radius: 9px } .subs button:hover::before { background: var(--card) } .subs b { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 650 } .subs span { color: var(--dim); font-size: 14px; white-space: nowrap } .subs strong { white-space: nowrap; font-variant-numeric: tabular-nums }
 .ghost .row .w, .ghost .a { color: #1c1c1a66 }
 </style>
 </head>
@@ -43,20 +44,21 @@ h1 { margin: 0; font-size: clamp(42px, 13vw, 84px); line-height: .98; font-weigh
 </main>
 <script>
 // bills: { id, name, amount, cur, every: 'once' | 'week' | 'month' | 'quarter' | 'year', due, note, paid: [days] }. What repeats is taken to pay itself.
-const LISTS = { bills: { agent: { name: 'line', amount: 'number', cur: 'line', every: ['once', 'week', 'month', 'quarter', 'year'], due: 'day', note: 'line' }, needs: ['name', 'amount', 'due'], fresh: () => ({ every: 'once', cur: superagent.data.get('cur', 'EUR'), paid: [] }) } }
+const LISTS = { bills: { agent: { name: 'line', amount: 'number', cur: 'currency', every: ['once', 'week', 'month', 'quarter', 'year'], due: 'day', note: 'line' }, needs: ['name', 'amount', 'cur', 'due'], whole: ['amount', 'cur', 'due'], fresh: () => ({ every: 'once', paid: [] }) } }
 /* shared.js */
 const EVERY = { once: 'Once', week: 'Every week', month: 'Every month', quarter: 'Every quarter', year: 'Every year' }, A_YEAR = { week: 52, month: 12, quarter: 4, year: 1 }
-const SIGNS = { '€': 'EUR', $: 'USD', '£': 'GBP', '¥': 'JPY' }
-const curOf = (b) => (/^[A-Z]{3}$/.test(b.cur || '') ? b.cur : 'EUR')
-const money = (n, cur, whole) => new Intl.NumberFormat(undefined, { style: 'currency', currency: cur, ...(whole || Number.isInteger(n) ? { maximumFractionDigits: 0 } : {}) }).format(n)
+const curOf = (b) => (/^[A-Z]{3}$/.test(b.cur || '') ? b.cur : '')
+const money = (n, cur, whole) => new Intl.NumberFormat(undefined, { ...(cur ? { style: 'currency', currency: cur } : {}), ...(whole || Number.isInteger(n) ? { maximumFractionDigits: 0 } : {}) }).format(n)
 /** Every day it is due between two days; the 31st is the last day of a shorter month. */
 function dates(b, from, to) {
   if (!b.every || b.every === 'once') return b.due >= from && b.due <= to ? [b.due] : []
-  const out = [], a = dayOf(b.due)
-  for (let i = 0; i < 1200; i++) {
+  const out = [], a = dayOf(b.due), f = dayOf(from), step = { month: 1, quarter: 3, year: 12 }[b.every]
+  // From just before the first one asked for, however long ago it began.
+  const first = b.every === 'week' ? (f - a) / 6048e5 : ((f.getFullYear() - a.getFullYear()) * 12 + f.getMonth() - a.getMonth()) / step
+  for (let i = Math.max(0, Math.floor(first) - 1); ; i++) {
     let d
     if (b.every === 'week') d = shift(b.due, 7 * i)
-    else { const m = a.getMonth() + i * { month: 1, quarter: 3, year: 12 }[b.every], last = new Date(a.getFullYear(), m + 1, 0).getDate(); d = iso(new Date(a.getFullYear(), m, Math.min(a.getDate(), last))) }
+    else { const m = a.getMonth() + i * step, last = new Date(a.getFullYear(), m + 1, 0).getDate(); d = iso(new Date(a.getFullYear(), m, Math.min(a.getDate(), last))) }
     if (d > to) break
     if (d >= from) out.push(d)
   }
@@ -73,32 +75,56 @@ function amountOf(s) {
   else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '')
   return Math.round(parseFloat(s) * 100) / 100
 }
+/** The amount in a line of words, its currency when one is written, and the name: all the rest. */
+function amountIn(line) {
+  const words = line.replace(/(?<![\d.,])(\d{1,3}) (?=\d{3}(?:[.,]\d{2}(?!\d)|\s?[€$£]|\s(?:EUR|USD|GBP|CHF|SEK|NOK|DKK|PLN|CZK)\b))/g, '$1').split(/\s+/).filter(Boolean), bare = words.map((w) => w.replace(/[,;]+$/, ''))
+  // "all" and "try" are currencies too: without capitals only the usual ones count.
+  const code = (w) => (w && (w === w.toUpperCase() || /^(eur|euros?|usd|gbp|chf|zł|kč)$/i.test(w)) ? curName(w) : '')
+  const found = []
+  for (const [i, w] of bare.entries()) {
+    const m = /^(\D{0,3}?)(\d[\d.,]*\d|\d)(\D{0,5})$/u.exec(w); if (!m) continue
+    const [pre, post] = [curName(m[1]), curName(m[3])]
+    if ((m[1] && !pre) || (m[3] && !post)) continue
+    let from = i, to = i, cur = pre || post
+    if (!cur && code(bare[i + 1])) cur = code(bare[to = i + 1])
+    // A code in front is the currency, unless nothing else is left to be the name.
+    else if (!cur && i > 0 && code(bare[i - 1]) && words.length > 2) cur = code(bare[from = i - 1])
+    found.push({ i, from, to, cur, amount: amountOf(m[2]), cents: /[.,]\d{1,2}$/.test(m[2]), number: /^(invoice|inv|no|nr|number|rechnung|bill|#)\.?$/i.test(bare[i - 1] || '') })
+  }
+  const likely = found.filter((f) => !f.number), all = likely.length ? likely : found
+  let f = all.find((f) => f.cur) || all.find((f) => f.cents) || all[0]
+  if (!f) return { name: line, cur: '' }
+  // "Office 365 45": the name ends in a number.
+  const next = all[all.indexOf(f) + 1]
+  if (!f.cur && !f.cents && f.i > 0 && next?.i === f.i + 1 && next.i === words.length - 1) f = next
+  return { name: words.filter((_, i) => i < f.from || i > f.to).join(' ').replace(/^[\s,]+|[\s,]+$/g, ''), amount: f.amount, cur: f.cur }
+}
 function read(text) {
   let every = 'once', t = ' ' + text.trim() + ' '
   for (const [k, w] of [['week', 'weekly|every week|(?:a|per) week'], ['month', 'monthly|every month|(?:a|per) month'], ['quarter', 'quarterly|every quarter|(?:a|per) quarter'], ['year', 'yearly|annual(?:ly)?|every year|(?:a|per) year']]) { const m = new RegExp(` (?:${w})(?=[ ,])`, 'i').exec(t); if (m) { every = k; t = t.replace(m[0], ' '); break } }
-  const day = readDay(t); t = ' ' + day.text + ' '
-  const m = / ([€$£¥]|[A-Z]{3} )? ?(\d[\d.,]*\d|\d) ?([€$£¥]|[A-Z]{3}\b)?(?=[ ,])/.exec(t)
-  if (!m) return { name: day.text, every, due: day.date }
-  const sign = (m[1] || m[3] || '').trim()
-  return { name: (t.slice(0, m.index) + ' ' + t.slice(m.index + m[0].length)).replace(/\s+/g, ' ').replace(/^[\s,]+|[\s,]+$/g, ''), amount: amountOf(m[2]), cur: SIGNS[sign] || (/^[A-Z]{3}$/.test(sign) ? sign : superagent.data.get('cur', 'EUR')), every, due: day.date }
+  const day = readDay(t), good = (r) => r.amount > 0 && r.name
+  const r = [day.rest, day.text].map(amountIn).find(good) || amountIn(day.rest)
+  // Which currency is never guessed: it is the one written, or the one used last.
+  return { ...r, cur: r.cur || superagent.data.get('cur', ''), every, due: day.date }
 }
 function look() {
   const s = $('says'), r = read($('new').value)
   if (!$('new').value.trim()) return s.replaceChildren()
   if (!(r.amount > 0)) return s.replaceChildren('And how much? Like 45, or €1,850.00.')
   if (!r.name) return s.replaceChildren('And who is it for?')
+  if (!r.cur) return s.replaceChildren('In which currency? ', ...['CHF', 'EUR', 'GBP', 'USD'].map((c) => button('cur', c, '', () => { superagent.data.set('cur', c); look(); $('new').focus() })), ' Or write it, like 45 SEK.')
   s.replaceChildren(el('b', '', r.name), `, ${money(r.amount, r.cur)}, ${EVERY[r.every].toLowerCase()}, ${show(r.due || today()).replace(/^(Today|Tomorrow|Yesterday)$/, (w) => w.toLowerCase())}`)
 }
 $('new').oninput = look
 $('add').onsubmit = (e) => {
   e.preventDefault(); const r = read($('new').value)
-  if (!(r.amount > 0) || !r.name) return look()
+  if (!(r.amount > 0) || !r.name || !r.cur) return look()
   const b = { id: uid(), ...r, due: r.due || today(), note: '', paid: [] }
   DB.bills.push(b); superagent.data.set('cur', b.cur); save(); $('new').value = ''; look(); redraw()
   move(document.querySelector(`[data-key="b${b.id}"]`)?.closest('.slip'), [{ transform: 'translateY(-16px)' }, { transform: 'none' }])
 }
 const change = (b) => sheet('Edit ' + b.name, b, [['name', 'Name', 'line', true], ['amount', 'Amount', 'number', true], ['cur', 'Currency, like EUR', 'line', true], ['every', 'How often', EVERY], ['due', b.every === 'once' ? 'Due on' : 'Due, or next due', 'day', true], ['note', 'Note', 'line']],
-  (v) => { const n = typeof v.amount === 'number' ? v.amount : amountOf(String(v.amount).replace(/[^\d.,]/g, '')); if (!(n > 0)) return 'The amount is not a number.'; if (!/^[a-z]{3}$/i.test(v.cur)) return 'A currency has three letters, like EUR.'; Object.assign(b, v, { amount: n, cur: v.cur.toUpperCase() }); save(); redraw() },
+  (v) => { const n = typeof v.amount === 'number' ? v.amount : amountOf(String(v.amount).replace(/[^\d.,]/g, '')); if (!(n > 0)) return 'The amount is not a number.'; if (!curName(v.cur)) return `There is no currency “${v.cur}”. Like EUR, USD or GBP.`; Object.assign(b, v, { amount: n, cur: curName(v.cur) }); save(); redraw() },
   () => { const at = DB.bills.indexOf(b); DB.bills.splice(at, 1); save(); redraw(); toast(b.name + ' removed', () => { DB.bills.splice(at, 0, b); save(); redraw() }) })
 
 function slip(title, under, rows, late) {
@@ -118,12 +144,12 @@ function slip(title, under, rows, late) {
 function draw() {
   const now = today(), all = DB.bills, to30 = shift(now, 30), roll = $('roll'), every = $('every')
   $('came').replaceChildren(came(redraw)); roll.replaceChildren(); every.replaceChildren(); $('hint').replaceChildren(); roll.classList.toggle('ghost', !all.length)
-  $('new').placeholder = all.length ? 'Name, amount, how often, day' : 'Studio Kern 1,850 on 15 January'
+  $('new').placeholder = all.length ? 'Name, amount, how often, day' : 'Studio Kern €1,850 on 15 January'
   $('title').classList.toggle('words', !all.length)
   if (!all.length) {
-    $('title').textContent = 'What goes out, before it does'; $('sum').textContent = 'Write a bill in one line, or let your agent read the invoices.'
+    $('title').textContent = 'What goes out, before it does'; $('sum').textContent = AGENT ? 'Write a bill in one line, or ask your agent to read the invoices.' : 'Write a bill in one line.'
     $('hint').append(ask('Read the invoices I drop here and add them'))
-    const blank = el('section', 'slip', el('div', '', el('h2', '', dayOf(now).toLocaleDateString(undefined, { month: 'long' })), el('p', 'c', 'Your first receipt'), el('ul', '', ...['Invoices, with the day they’re due', 'Subscriptions, every month', 'What is late, on top'].map((t) => el('li', 'li', el('span', 'row', el('span', 'w', t), el('span', 'dots'), el('span', 'a', '0'))))), el('div', 'total', el('span', '', 'TOTAL'), el('span', '', money(0, superagent.data.get('cur', 'EUR')))), el('div', 'barcode')))
+    const blank = el('section', 'slip', el('div', '', el('h2', '', dayOf(now).toLocaleDateString(undefined, { month: 'long' })), el('p', 'c', 'Your first receipt'), el('ul', '', ...['Invoices, with the day they’re due', 'Subscriptions, every month', 'What is late, on top'].map((t) => el('li', 'li', el('span', 'row', el('span', 'w', t), el('span', 'dots'), el('span', 'a', '0'))))), el('div', 'total', el('span', '', 'TOTAL'), el('span', '', '0')), el('div', 'barcode')))
     return roll.append(blank)
   }
   const late = all.filter((b) => open(b) && b.due < now).map((b) => ({ b, day: b.due })).sort((a, b) => a.day.localeCompare(b.day))
@@ -150,7 +176,7 @@ function draw() {
   every.append(subs.length > 2 ? ask('Read the invoices I drop here and add them', 'Which of my subscriptions could go?') : ask('Read the invoices I drop here and add them'))
 }
 const redraw = again(draw)
-redraw(); eachDay(redraw); takeIn().then((yes) => yes && redraw())
+redraw(); eachDay(redraw)
 </script>
 </body>
 </html>

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Follow-ups</title>
-<!-- One letter at a time: who is next, what to write, and when to write again. The agent drafts, you send. -->
+<!-- One letter at a time: who is next, what to write, and when to write again. Asked to, the agent drafts; you send. -->
 <style>
 /* shared.css */
 :root { color-scheme: light dark; --bg: #d5e8d8; --ink: #0e2a1b; --dim: #456353; --card: #fffefa; --line: #0e2a1b26; --act: #0c6b3f; --on: #fff; --bad: #c4381c; --stamp: #0c6b3f; --stampink: #fff; --say: #ecf5ec }
@@ -49,7 +49,7 @@ h1 { margin: 0; font-size: clamp(36px, 10vw, 58px); line-height: 1; font-weight:
 // people: { id, name, company, about, next, draft, log: [{ date, text }], state }
 const LISTS = { people: { agent: { name: 'line', company: 'line', about: 'line', next: 'day', draft: 'text' }, needs: ['name'], fresh: () => ({ next: today(), log: [], state: 'open' }) } }
 /* shared.js */
-let picked = null, after = superagent.data.get('after', '7'), past = false, ended = false
+let picked = null, shown = null, typed = false, after = superagent.data.get('after', '7'), past = false, ended = false
 const AFTER = { 3: '3 days', 7: '1 week', 14: '2 weeks', 30: '1 month' }
 const queue = () => DB.people.filter((p) => p.state === 'open').sort((a, b) => a.next.localeCompare(b.next) || a.name.localeCompare(b.name))
 const first = (p) => p.name.split(/\s+/)[0]
@@ -69,8 +69,8 @@ function finish(p, state) {
 function sent(p) {
   const was = structuredClone(p)
   p.log = [...(p.log || []), { date: today(), text: (p.draft || '').trim() }]; delete p.draft
-  p.next = shift(today(), +after); picked = null; save()
-  const go = () => { redraw(); toast(`Sent to ${first(p)}. Next: ${show(p.next)}`, () => { for (const k in p) delete p[k]; Object.assign(p, was); picked = p.id; save(); redraw() }) }
+  p.next = shift(today(), +after); picked = null; typed = false; save()
+  const go = () => { redraw(); toast(`Sent to ${first(p)}. Next: ${show(p.next)}`, () => { p.log = was.log || []; p.next = was.next; p.draft ??= was.draft; picked = p.id; save(); redraw() }) }
   const e = document.querySelector('.letter')
   if (calm.matches) return go()
   e.animate([{ transform: 'none', opacity: 1 }, { transform: 'translateX(60%) rotate(5deg)', opacity: 0 }], { duration: 260, easing: 'ease-in', fill: 'forwards' }).onfinish = go
@@ -79,7 +79,8 @@ function sent(p) {
 function letter(p) {
   const n = until(p.next), last = p.log?.at(-1), box = el('article', 'letter')
   const text = el('textarea', 'draft'); text.value = p.draft || ''; text.placeholder = `What do you want to say to ${first(p)}?`; text.setAttribute('aria-label', 'Message to ' + p.name); text.maxLength = 20000; text.dataset.key = 'draft'
-  text.oninput = () => { if (text.value.trim()) p.draft = text.value; else delete p.draft; save() }
+  text.onfocus = () => (typed = false)
+  text.oninput = () => { typed = true; if (text.value.trim()) p.draft = text.value; else delete p.draft; save() }
   const go = button('btn', 'Sent', 'Sent to ' + p.name, () => sent(p)), pick = el('div', 'pick'); pick.setAttribute('role', 'radiogroup'); pick.setAttribute('aria-label', 'Write again in')
   for (const [k, w] of Object.entries(AFTER)) { const b = button('', w, '', () => { after = k; superagent.data.set('after', k); [...pick.children].forEach((x) => x.setAttribute('aria-checked', x === b)) }); b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', k === after); pick.append(b) }
   box.append(el('div', 'head', el('div', '', fits(el('h2'), .7, p.name), p.company ? el('p', '', p.company) : ''), stamp(p)))
@@ -93,7 +94,7 @@ function letter(p) {
   return box
 }
 
-const line = el('input'); line.maxLength = 300; line.setAttribute('aria-label', 'Name, company, where it stands, day')
+const line = el('input'); line.maxLength = 300; line.dataset.key = 'add'; line.setAttribute('aria-label', 'Name, company, where it stands, day')
 const adding = el('form', 'add', line, el('button', 'btn', 'Add'))
 adding.onsubmit = (e) => {
   e.preventDefault()
@@ -112,10 +113,11 @@ function draw() {
   line.placeholder = DB.people.length ? 'Name, company, where it stands, day' : 'Ana Ruiz, Kontor 9, offer sent, Friday'
   if (!DB.people.length) {
     const s = stamp({ next: today() })
-    $('now').replaceChildren(el('article', 'letter blank', el('div', 'top', el('p', '', 'Write down who you’re waiting for. On the day, they come to the top, and your agent has the next message ready to look over.'), s), adding, el('small', '', 'A name is enough. With commas, the rest finds its place.')))
+    $('now').replaceChildren(el('article', 'letter blank', el('div', 'top', el('p', '', 'Write down who you’re waiting for. On the day, they come to the top.' + (AGENT ? ' Ask your agent, and it drafts the next message for you to look over.' : '')), s), adding, el('small', '', 'A name is enough. With commas, the rest finds its place.')))
     $('all').replaceChildren(); return
   }
   const p = q.find((x) => x.id === picked) || q[0]
+  shown = p?.id
   $('now').replaceChildren(...(p ? [letter(p)] : []))
   const week = el('div', 'week'); week.setAttribute('aria-hidden', 'true')
   for (let i = 0; i < 7; i++) { const day = shift(today(), i), n = q.filter((x) => (i ? x.next === day : x.next <= day)).length; week.append(el('div', i ? '' : 'now', dayOf(day).toLocaleDateString(undefined, { weekday: 'short' }).slice(0, 3), el('b', '', dayOf(day).getDate()), el('i', '', ...Array.from({ length: Math.min(n, 5) }, () => el('s'))))) }
@@ -129,7 +131,15 @@ function draw() {
   if (over.length) $('all').append(el('p', 'done', button('link', ended ? 'Hide won and closed' : `${over.filter((x) => x.state === 'won').length} won, ${over.filter((x) => x.state === 'closed').length} closed`, '', () => { ended = !ended; redraw() })), ended ? el('ul', 'queue', ...over.map((x) => { const b = button('', '', 'Open again: ' + x.name, () => { x.state = 'open'; picked = x.id; save(); redraw() }); b.append(el('span', 'n', el('b', '', x.name), el('span', '', x.company || '')), el('span', 'd', x.state === 'won' ? 'Won' : 'Closed')); return el('li', '', b) })) : '')
 }
 const redraw = again(draw)
-redraw(); eachDay(redraw); takeIn().then((yes) => yes && redraw())
+/** A new draft does not write over the letter being typed: it waits until the person leaves it. */
+function hold(put) {
+  const mine = typed && document.activeElement?.dataset.key === 'draft' && [put.people].flat().some((x) => x?.draft !== undefined && String(x.id) === shown)
+  if (mine && !hold.said) toast('Your agent’s draft comes in when you leave this letter.')
+  return (hold.said = !!mine)
+}
+/** Who is on top stays there, also when somebody more urgent comes in. */
+function onCame() { picked ??= shown }
+redraw(); eachDay(redraw)
 </script>
 </body>
 </html>

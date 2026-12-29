@@ -20,25 +20,28 @@ export interface CatalogApp {
 
 /**
  * How an agent hands its work to one of our pages. The page has no way to ask and the agent none to
- * reach the person's entries, so the agent writes this file into the app's folder and the page takes
- * it in once, shows what came and offers Undo. It is never sent along with the app.
+ * reach the person's entries, so the agent's tool (apps_hand_in) puts it in this file in the app's
+ * folder; the page takes each part in once, shows what came and offers Undo. Never sent with the app.
  */
 export const FROM_AGENT = 'from-agent.json'
+/** In our pages; switched off in a copy that is sent (main/user-app-share.ts). */
+export const WITH_AGENT = 'const AGENT = true'
+export const WITHOUT_AGENT = 'const AGENT = false'
 
 export const CATALOG: CatalogApp[] = [
   {
     id: 'meetings',
     name: 'Meetings',
-    line: 'Paste your notes. Your agent marks the decisions, to-dos and open questions',
+    line: 'Paste your notes, then ask your agent to mark decisions, to-dos and questions',
     icon: 'note',
     color: 'orange',
     version: 1,
-    fill: `Lists: "meetings" {id, title, date, notes, sorted}: only title may be set by you, notes are the person's. "items" {id, meeting (the meeting's id, required), kind: "decision" | "todo" | "question", text (required, one short line), who, due (2026-01-31), quote, done}. Asked to sort notes: read every meeting with sorted false, add its items, always with quote = the exact words in the notes it comes from (copied letter by letter, one line at most), because the page highlights them. who and due only when the notes say so.`
+    fill: `Lists: "meetings" {id, title, date, notes, sorted}: title and sorted may be set by you, notes are the person's. "items" {id, meeting (the id of a meeting that is there, required), kind: "decision" | "todo" | "question", text (required, one short line), who, due (2026-01-31), quote, done}. Asked to sort notes: read every meeting with sorted false, add its items, always with quote = the exact words in the notes it comes from (copied letter by letter, one line at most), because the page highlights them. who and due only when the notes say so.`
   },
   {
     id: 'follow-ups',
     name: 'Follow-ups',
-    line: 'Who to write to today, with the next message drafted by your agent',
+    line: 'Who to write to today. Ask your agent to draft the next message',
     icon: 'calendar',
     color: 'green',
     version: 1,
@@ -47,16 +50,16 @@ export const CATALOG: CatalogApp[] = [
   {
     id: 'weekly-report',
     name: 'Weekly report',
-    line: 'Jot down what happened. Your agent writes the report on Friday',
+    line: 'Jot down what happened, then ask your agent for the week’s report',
     icon: 'list',
     color: 'graphite',
     version: 1,
-    fill: `Lists: "jots" {id, text (required), kind: "done" | "stuck" | "next", date (2026-01-31)}: what happened, one line each. "reports" {id (the Monday of that week, 2026-01-26, required), headline (up to 9 words, the one thing that mattered), lead (2 or 3 sentences), done, stuck, next: each a list of lines}. Asked for the report: use that week's jots, and other places only when the person says so; group what belongs together, keep numbers and names exactly, leave out nothing that is stuck.`
+    fill: `Lists: "jots" {id, text (required), kind: "done" | "stuck" | "next", date (2026-01-31)}: what happened, one line each. "reports" {id (the Monday of that week, like 2026-01-26, required), headline (up to 9 words, the one thing that mattered), lead (2 or 3 sentences), done, stuck, next: each a list of lines}. Asked for the report: use that week's jots, and other places only when the person says so; group what belongs together, keep numbers and names exactly, leave out nothing that is stuck.`
   },
   {
     id: 'research',
     name: 'Research',
-    line: 'A question, the sources your agent found, and an answer that cites them',
+    line: 'Ask your agent to look into a question: sources, and an answer that cites them',
     icon: 'book',
     color: 'blue',
     version: 1,
@@ -65,11 +68,11 @@ export const CATALOG: CatalogApp[] = [
   {
     id: 'bills',
     name: 'Bills',
-    line: 'Invoices and subscriptions: what is due, and what it costs a year',
+    line: 'What is due, and what it costs a year. Your agent reads invoices when you ask',
     icon: 'money',
     color: 'teal',
     version: 1,
-    fill: `List: "bills" {id, name (required), amount (required, a number like 1850.5), cur ("EUR"), every: "once" | "week" | "month" | "quarter" | "year", due (2026-01-31, required: when it is due, or next due), note (invoice number, what for), paid: [days]}. Asked to read invoices: one entry each, the total to pay with tax, the due date printed on it (or invoice date plus the payment term, and say so in note). If an amount or a date cannot be read, leave that invoice out and tell the person which. paid is the person's: never set it. Nothing here pays anything.`
+    fill: `List: "bills" {id, name (required), amount (required, a number like 1850.5), cur (required, the three letters of the currency on the invoice, like USD or EUR; never a guess), every: "once" | "week" | "month" | "quarter" | "year", due (2026-01-31, required: when it is due, or next due), note (invoice number, what for), paid: [days]}. Asked to read invoices: one entry each, the total to pay with tax, the due date printed on it (or invoice date plus the payment term, and say so in note). If an amount or a date cannot be read, leave that invoice out and tell the person which. paid is the person's: never set it. Nothing here pays anything.`
   },
 
   // The first five, for home. Not offered any more; the copies people have stay exactly as they are.

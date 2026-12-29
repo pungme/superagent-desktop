@@ -39,7 +39,7 @@ form.add { display: flex; gap: 6px; margin-top: 24px; border-radius: 12px; borde
 // topics: { id, question, answer }, sources: { id, topic, title, where, date, take, side, quote }. In an answer [source id] is that source.
 const LISTS = {
   topics: { agent: { question: 'line', answer: 'text' }, needs: ['question'] },
-  sources: { agent: { topic: 'line', title: 'line', where: 'line', date: 'day', take: 'text', side: ['for', 'against', 'background'], quote: 'line' }, needs: ['topic', 'title'] }
+  sources: { agent: { topic: 'line', title: 'line', where: 'line', date: 'day or none', take: 'text', side: ['for', 'against', 'background'], quote: 'line' }, needs: ['topic', 'title'], ok: (s) => (DB.topics.some((t) => t.id === s.topic) ? '' : 'there is no such question') }
 }
 /* shared.js */
 const SIDES = { for: 'Speaks for it', against: 'Speaks against it', background: 'Background' }
@@ -79,11 +79,11 @@ function card(s, all) {
   return b
 }
 
-const big = el('textarea'); big.maxLength = 300; big.setAttribute('aria-label', 'Your question')
+const big = el('textarea'); big.maxLength = 300; big.dataset.key = 'big'; big.setAttribute('aria-label', 'Your question')
 const question = el('form', 'big', big, el('div', 'bar', button('btn plain', 'Not now', '', () => { asking = false; redraw() }), el('button', 'btn', 'Start')))
 question.onsubmit = (e) => { e.preventDefault(); const q = big.value.replace(/\s+/g, ' ').trim(); if (!q) return big.focus(); const t = { id: uid(), question: q, answer: '' }; DB.topics.push(t); save('topics'); big.value = ''; pick(t.id) }
 big.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); question.requestSubmit() } }
-const line = el('input'); line.maxLength = 400; line.placeholder = 'Add a source: an address, a file or a title'; line.setAttribute('aria-label', 'Add a source')
+const line = el('input'); line.maxLength = 400; line.dataset.key = 'add'; line.placeholder = 'Add a source: an address, a file or a title'; line.setAttribute('aria-label', 'Add a source')
 const adding = el('form', 'add', line, el('button', 'btn', 'Add'))
 adding.onsubmit = (e) => { e.preventDefault(); const t = line.value.trim(); if (!t) return; const url = /^(https?:\/\/|www\.)\S+$|^[\w-]+(\.[\w-]+)+\/\S*$/.test(t); DB.sources.push({ id: uid(), topic: picked, title: url ? site(t).split('/')[0] : t, where: url ? t : '', take: '', side: 'background' }); save('sources'); line.value = ''; redraw(); line.focus() }
 
@@ -98,7 +98,7 @@ function draw() {
     big.placeholder = t ? 'What next?' : 'Should we ship from our own warehouse?'
     question.querySelector('.plain').hidden = !t
     box.append(el('h1', '', 'What do you need to know?'), question)
-    if (!t) box.append(el('ol', 'steps', el('li', 'for', el('span', 'n', 1), 'Write the question as you would ask a colleague.'), el('li', 'against', el('span', 'n', 2), 'Your agent reads sources and files them here: what speaks for it, and what against.'), el('li', 'background', el('span', 'n', 3), 'You get an answer where every claim has a number, so you can check it.')))
+    if (!t) box.append(el('ol', 'steps', el('li', 'for', el('span', 'n', 1), 'Write the question as you would ask a colleague.'), el('li', 'against', el('span', 'n', 2), AGENT ? 'Ask your agent to look into it. It files its sources here: what speaks for it, and what against.' : 'File your sources: what speaks for it, and what against.'), el('li', 'background', el('span', 'n', 3), AGENT ? 'It writes an answer where every claim has a number, so you can check it.' : 'Write an answer where every claim has a number, so it can be checked.')))
     return
   }
   picked = t.id; const all = of(t), n = (k) => all.filter((s) => side(s) === k), unread = n('none')
@@ -106,7 +106,7 @@ function draw() {
   if (t.answer) box.append(answer(t, all)); else box.append(el('div', 'search', el('i'), el('i'), el('i')))
   const under = el('div', 'under', ask(!all.length ? 'Look into this question and file the sources' : unread.length ? 'Read the sources I added and update the answer' : t.answer ? 'Look for what speaks against this answer' : 'Write the answer from these sources'),
     button('link', 'Edit', 'Edit question and answer', () => sheet('Question', t, [['question', 'Question', 'line', true], ['answer', 'Answer', 'text']], (v) => { Object.assign(t, v); save('topics'); redraw() },
-      () => { const was = [DB.topics, DB.sources]; DB.topics = DB.topics.filter((x) => x !== t); DB.sources = DB.sources.filter((s) => s.topic !== t.id); save(); redraw(); toast('Question and its sources removed', () => { [DB.topics, DB.sources] = was; save(); redraw() }) })))
+      () => { DB.topics = DB.topics.filter((x) => x !== t); DB.sources = DB.sources.filter((s) => s.topic !== t.id); save(); redraw(); toast('Question and its sources removed', () => { DB.topics.push(t); DB.sources.push(...all); save(); redraw() }) })))
   box.append(under)
   const f = n('for'), g = n('against')
   if (f.length + g.length) { const bar = (k, list, w) => el('div', k, el('span', '', list.length + ' ' + w), el('i', '', ...list.slice(0, 12).map(() => el('s')))); box.append(el('div', 'scale', bar('for', f, 'for'), bar('against', g, 'against'))) }
@@ -117,7 +117,12 @@ function draw() {
 }
 const redraw = again(draw)
 redraw()
-takeIn().then((yes) => { if (!yes) return; const l = superagent.data.get('last'), s = l.added.find(([k]) => k === 'sources'), t = [...l.added, ...l.before].find(([k]) => k === 'topics'); pick(t ? t[1] : DB.sources.find((x) => x.id === s?.[1])?.topic ?? picked) })
+function onCame(rec, busy) {
+  const at = [...rec.added, ...rec.before], t = at.find(([list]) => list === 'topics')?.[1] ?? DB.sources.find((x) => x.id === at.find(([list]) => list === 'sources')?.[1])?.topic
+  if (t && !busy) pick(t)
+  // The first question is still being written: its place stays.
+  else if (big.value.trim() || document.activeElement === big) asking = true
+}
 </script>
 </body>
 </html>

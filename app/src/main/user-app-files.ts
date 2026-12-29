@@ -19,6 +19,7 @@ import {
 import { basename, dirname, extname, join, sep } from 'node:path'
 import { createHash } from 'node:crypto'
 import { APP_LIMITS, APP_SCHEME, isAppId } from '../shared/user-apps'
+import { FROM_AGENT } from '../shared/app-catalog'
 import { EMPTY_BYTES, entryBytes, goodKey } from '../shared/user-app-data'
 
 /**
@@ -270,9 +271,12 @@ export function readSourceFile(
 
 /* ---------- Undo: whole versions of files/ ---------- */
 
+/** What makes the app: not what its agent handed in, which waits for the page and is no change to it. */
+const own = (dir: string): string[] => listSource(dir).files.filter((f) => f !== FROM_AGENT)
+
 export function fingerprint(dir: string): string {
   const h = createHash('sha256')
-  for (const f of listSource(dir).files) {
+  for (const f of own(dir)) {
     h.update(f).update('\0')
     try {
       h.update(readFileSync(join(dir, f)))
@@ -298,7 +302,7 @@ export function versionsOf(p: AppPaths): number[] {
 /** Only plain files are copied, so a link can neither enter a version nor come back from one. */
 function copySource(from: string, to: string): void {
   mkdirSync(to, { recursive: true })
-  for (const f of listSource(from).files) {
+  for (const f of own(from)) {
     const dest = join(to, f)
     mkdirSync(join(dest, '..'), { recursive: true })
     cpSync(join(from, f), dest, { dereference: false, mode: constants.COPYFILE_FICLONE })
@@ -348,7 +352,7 @@ export function undoVersion(p: AppPaths): boolean {
   rmSync(next, { recursive: true, force: true })
   copySource(join(p.history, target), next)
   for (const name of readdirSync(p.files)) {
-    if (!name.startsWith('.')) rmSync(join(p.files, name), { recursive: true, force: true })
+    if (!name.startsWith('.') && name !== FROM_AGENT) rmSync(join(p.files, name), { recursive: true, force: true })
   }
   for (const name of readdirSync(next)) renameSync(join(next, name), join(p.files, name))
   rmSync(next, { recursive: true, force: true })

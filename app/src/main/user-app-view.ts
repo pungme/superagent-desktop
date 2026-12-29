@@ -45,6 +45,7 @@ interface Live {
   stale: boolean
   watcher: FSWatcher | null
   reload?: ReturnType<typeof setTimeout>
+  beside?: ReturnType<typeof setTimeout>
 }
 const live = new Map<string, Live>()
 
@@ -210,6 +211,7 @@ async function lockPage(
 function close(l: Live): void {
   live.delete(l.id)
   clearTimeout(l.reload)
+  clearTimeout(l.beside)
   l.watcher?.close()
   try {
     if (!l.window.isDestroyed()) l.window.contentView.removeChildView(l.view)
@@ -262,6 +264,22 @@ function sourceChanged(l: Live): void {
     else l.stale = true
   }, 250)
 }
+/**
+ * Something beside the page changed, such as what its agent handed in. The page is told, with fixed
+ * words; one that says it saw to it keeps what is being typed in it. Any other is shown anew.
+ */
+function besideChanged(l: Live): void {
+  clearTimeout(l.beside)
+  l.beside = setTimeout(async () => {
+    const wc = l.view.webContents
+    if (!live.has(l.id) || !wc || wc.isDestroyed()) return
+    const seen = await Promise.race([
+      wc.executeJavaScript("dispatchEvent(new Event('sa-files',{cancelable:true}))===false").catch(() => false),
+      new Promise<false>((r) => setTimeout(() => r(false), 1000))
+    ])
+    if (seen !== true) sourceChanged(l)
+  }, 100)
+}
 function freshen(l: Live): void {
   if (!l.stale) return
   l.stale = false
@@ -306,7 +324,9 @@ function open(window: BrowserWindow, id: string): Promise<Live> {
       if (!window.isDestroyed()) window.webContents.send('user-apps:gone', id)
     })
     try {
-      next.watcher = watch(paths(id).files, { recursive: true }, () => sourceChanged(next))
+      next.watcher = watch(paths(id).files, { recursive: true }, (_e, f) =>
+        f && f !== 'index.html' ? besideChanged(next) : sourceChanged(next)
+      )
       next.watcher.on('error', () => undefined)
     } catch {
       // Not watched: the ↻ in its toolbar still shows the newest.
@@ -394,6 +414,9 @@ export async function appStill(id: string): Promise<string | null> {
 
 /* ---------- its agent's look at it ---------- */
 
+/** More than an app can keep. How much of it an agent reads at once is said in user-apps-tools.ts. */
+const RESULT_MAX = 16 * 1024 * 1024
+
 export interface AppCheck {
   png: Buffer | null
   errors: string[]
@@ -407,7 +430,7 @@ export interface AppCheck {
  */
 export function checkApp(
   id: string,
-  o: { width?: number; height?: number; run?: string } = {}
+  o: { width?: number; height?: number; run?: string; query?: string } = {}
 ): Promise<AppCheck> {
   return withoutStealingFocus(async () => {
     const ses = await lockedSession(id)
@@ -438,7 +461,7 @@ export function checkApp(
       disown(wc)
       await lockPage(id, wc, { get: () => copy, save: (d) => (copy = d) })
       let result: string | undefined
-      await within(wc.loadURL(`${APP_SCHEME}://${id}/index.html`), 8000, 'opening')
+      await within(wc.loadURL(`${APP_SCHEME}://${id}/index.html${o.query ?? ''}`), 8000, 'opening')
       if (o.run) {
         const v = await within(
           wc.executeJavaScript(
@@ -448,7 +471,7 @@ export function checkApp(
           8000,
           'script'
         )
-        if (typeof v === 'string') result = v.slice(0, 4000)
+        if (typeof v === 'string') result = v.slice(0, RESULT_MAX)
       }
       await new Promise((r) => setTimeout(r, 400))
       const img = await within(wc.capturePage(), 5000, 'picture')
