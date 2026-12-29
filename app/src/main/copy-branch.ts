@@ -17,7 +17,8 @@ interface MadeWith {
   start: string
 }
 
-const NOTE = 'superagent-branch'
+/** Its file name there; shrinkCopy (chat-copy.ts) has to know it is ours. */
+export const NOTE = 'superagent-branch'
 
 const git = (args: string[], cwd: string): Promise<{ code: number; out: string }> =>
   new Promise((done) =>
