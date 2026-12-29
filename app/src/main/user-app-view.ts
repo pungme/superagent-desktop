@@ -1,5 +1,5 @@
 import { BrowserWindow, session, WebContentsView, type Session, type WebContents } from 'electron'
-import { existsSync, watch, type FSWatcher } from 'node:fs'
+import { existsSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { join } from 'node:path'
 import { toWindowPixels, withoutStealingFocus, type BrowserBounds } from './browser'
 import { watchPlace } from './keyboard-owner'
@@ -8,6 +8,8 @@ import { clampToContent } from './pane-guard'
 import { disown, takeOut } from './user-app-lock'
 import { pickForPage } from './user-app-pick'
 import { AppKeeper } from './user-app-keep'
+import { dataRev, joinChanges, type PhoneChange } from './companion/apps-core'
+import type { WireAppSaved } from '../shared/companion-protocol'
 import { APP_LIMITS, APP_SCHEME } from '../shared/user-apps'
 import {
   appHeaders,
@@ -55,6 +57,7 @@ export function setUserAppsRoot(dir: string): void {
   rootDir = dir
 }
 const paths = (id: string): AppPaths => appPaths(rootDir, id)
+export const appFiles = (id: string): string => paths(id).files
 
 let tellUnsaved: () => void = () => undefined
 /** Called when an app's entries could not be saved, and when they were after all. */
@@ -157,7 +160,14 @@ const webPreferences = (ses: Session): Electron.WebPreferences => ({
 async function lockPage(
   id: string,
   wc: WebContents,
-  data: { get: () => AppData; save: (d: AppData) => void }
+  data: {
+    get: () => AppData
+    save: (d: AppData) => void
+    /** The page took everything kept as it is now. */
+    loaded?: () => void
+    /** Its changes, without what may no longer be written over. */
+    allowed?: (changes: unknown) => unknown
+  }
 ): Promise<void> {
   const own = `${APP_SCHEME}://${id}/`
   wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
@@ -192,10 +202,11 @@ async function lockPage(
     !!e.senderFrame && e.senderFrame === wc.mainFrame && e.senderFrame.url.startsWith(own)
   wc.ipc.on('sa-app:load', (e) => {
     e.returnValue = fromPage(e) ? { ...data.get() } : {}
+    if (fromPage(e)) data.loaded?.()
   })
   wc.ipc.on('sa-app:save', (e, changes) => {
     if (!fromPage(e)) return
-    const next = applyData(data.get(), changes)
+    const next = applyData(data.get(), data.allowed ? data.allowed(changes) : changes)
     if (next.ok) data.save(next.data)
     // Its store counts as we do (shared/user-app-data.ts), so this is not a page of ours any more.
     else console.error('[user-apps] refused a save', id, next.why)
@@ -282,7 +293,12 @@ function open(window: BrowserWindow, id: string): Promise<Live> {
     const wc = view.webContents
     const next: Live = { id, view, window, shown: false, usedAt: Date.now(), stale: false, watcher: null }
     try {
-      await lockPage(id, wc, { get: () => keep.data(id), save: (d) => keep.save(id, d) })
+      await lockPage(id, wc, {
+        get: () => keep.data(id),
+        save: (d) => keep.save(id, d),
+        loaded: () => void fromPhone.delete(id),
+        allowed: (changes) => notOverPhone(id, changes)
+      })
     } catch (e) {
       // Not locked is not opened.
       if (!wc.isDestroyed()) wc.close()
@@ -378,6 +394,7 @@ export function closeAppsOf(window: BrowserWindow): void {
 export function forgetApp(id: string): void {
   closeApp(id)
   keep.forget(id)
+  fromPhone.delete(id)
   wanted.delete(id)
 }
 export const openApps = (): { id: string; shown: boolean }[] =>
@@ -390,6 +407,97 @@ export async function appStill(id: string): Promise<string | null> {
   if (!l?.shown) return null
   const img = await l.view.webContents.capturePage().catch(() => null)
   return img && !img.isEmpty() ? `data:image/jpeg;base64,${img.toJPEG(82).toString('base64')}` : null
+}
+
+/* ---------- the person's phone, with the same app open (companion/apps-rpc.ts) ---------- */
+
+const letGo = new Map<string, ReturnType<typeof setTimeout>>()
+/** What an app keeps, for the phone: in memory while it asks, let go of a while after. */
+export function appKeeps(id: string): AppData {
+  clearTimeout(letGo.get(id))
+  const t = setTimeout(() => {
+    letGo.delete(id)
+    if (!live.has(id) && !opening.has(id)) keep.release(id)
+  }, 60_000)
+  t.unref?.()
+  letGo.set(id, t)
+  return keep.data(id)
+}
+
+/** Keys the phone changed since the page on this Mac took its entries: that page holds older ones. */
+const fromPhone = new Map<string, Set<string>>()
+
+/**
+ * An older page may not write over what the phone saved. It was held and is about to load again, so
+ * only a script of its own that runs in those milliseconds gets here: what it had is put beside the
+ * app's entries, not lost.
+ */
+function notOverPhone(id: string, changes: unknown): unknown {
+  const keys = fromPhone.get(id)
+  if (!keys || !Array.isArray(changes)) return changes
+  const late = changes.filter((c) => Array.isArray(c) && keys.has(c[0]))
+  if (!late.length) return changes
+  try {
+    writeFileSync(join(paths(id).dir, `kept-aside-${Date.now()}.json`), JSON.stringify(late), { mode: 0o600 })
+  } catch (e) {
+    console.error('[user-apps] could not keep aside', id, e)
+  }
+  return changes.filter((c) => !late.includes(c))
+}
+
+/** The page here hands over all it has and changes nothing until told. False: it does not answer. */
+function hold(l: Live): Promise<boolean> {
+  const wc = l.view.webContents
+  if (wc.isDestroyed()) return Promise.resolve(true)
+  return new Promise((done) => {
+    const end = (ok: boolean): void => {
+      clearTimeout(t)
+      wc.ipc.removeListener('sa-app:held', yes)
+      done(ok)
+    }
+    const yes = (e: Electron.IpcMainEvent): void => {
+      if (e.senderFrame && e.senderFrame === wc.mainFrame) end(true)
+    }
+    const t = setTimeout(() => end(false), 2000)
+    wc.ipc.on('sa-app:held', yes)
+    wc.send('sa-app:hold')
+  })
+}
+
+/**
+ * Entries made on the phone. "Saved" is said only once they are on this Mac's disk. The page here is
+ * asked for its newest first and shows the phone's after, so neither writes over the other.
+ */
+export async function savePhoneChanges(id: string, changes: PhoneChange[]): Promise<WireAppSaved> {
+  const l = live.get(id)
+  if (l && !(await hold(l))) {
+    if (!l.view.webContents.isDestroyed()) l.view.webContents.send('sa-app:go-on')
+    return { busy: true }
+  }
+  const goOn = (): void => {
+    if (l && !l.view.webContents.isDestroyed()) l.view.webContents.send('sa-app:go-on')
+  }
+  const before = appKeeps(id)
+  const joined = joinChanges(before, changes)
+  if (!joined.ok) {
+    goOn()
+    return 'conflict' in joined ? { conflict: joined.conflict } : { full: true }
+  }
+  if (joined.keys.length) {
+    keep.save(id, joined.data)
+    const now = live.get(id)
+    if (now) {
+      fromPhone.set(id, new Set([...(fromPhone.get(id) ?? []), ...joined.keys]))
+      now.stale = true
+      if (now.shown) {
+        now.stale = false
+        void withoutStealingFocus(() =>
+          now.view.webContents.loadURL(`${APP_SCHEME}://${id}/index.html`).catch(() => undefined)
+        )
+      }
+    }
+  } else goOn()
+  return keep.flush(id) ? { saved: true, data: dataRev(keep.data(id)), was: dataRev(before) } : { unsaved: true }
 }
 
 /* ---------- its agent's look at it ---------- */

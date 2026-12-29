@@ -11,18 +11,28 @@ import { PageStore } from '../shared/user-app-data'
 function bridge(): void {
   const store = new PageStore((ipcRenderer.sendSync('sa-app:load') ?? {}) as Record<string, string>)
   let timer: ReturnType<typeof setTimeout> | null = null
+  /** The person's phone is saving into this app: what changes here meanwhile waits for main's word. */
+  let held = false
 
   function flush(): void {
     if (timer) clearTimeout(timer)
     timer = null
+    held = false
     const changes = store.changes()
     if (changes.length) ipcRenderer.send('sa-app:save', changes)
   }
   const soon = (changed: boolean): void => {
-    if (changed) timer ??= setTimeout(flush, 200)
+    if (changed && !held) timer ??= setTimeout(flush, 200)
   }
   const put = (key: string, text: string): void => soon(store.put(key, text))
   const drop = (key: string): void => soon(store.drop(key))
+  // Everything so far goes first, so main compares the phone's changes with the newest there is.
+  ipcRenderer.on('sa-app:hold', () => {
+    flush()
+    held = true
+    ipcRenderer.send('sa-app:held')
+  })
+  ipcRenderer.on('sa-app:go-on', flush)
   window.addEventListener('pagehide', flush)
   document.addEventListener('visibilitychange', () => document.hidden && flush())
 
