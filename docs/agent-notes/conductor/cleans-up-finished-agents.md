@@ -37,7 +37,8 @@ worked in it, unsaved files included; the clean-up only looked for the same spel
   it or above it; paths as the disk spells them (links, slashes, capitals). A chat in the project's own folder does not
   hold its `.worktrees`. Anything it cannot read = `unknown` = the folder stays.
 - **One way to remove**: `removeCopy` (chat-copy.ts) asks it again right before each git call; `removeWorktree` demands `mayGo`.
-  Name the chats that go in `leaving`: left out, they all hold the folder. Never call `git worktree remove` elsewhere.
+  Name the chats that go in `leaving`: left out, they all hold the folder. Never call `git worktree remove` elsewhere
+  (`shrinkCopy`, which swaps an untouched worktree for a link, asks `folderUse` itself, last).
 - **Words** (`shared/folder-stays.ts`): say `stays` / `copyStays` before and after a delete. A shared copy asks no Keep /
   Throw away, since nothing is lost; only the conversation goes. The phone's rule is in `companion/chat-delete.ts`.
 - Tests: `main/shared-copy-delete.test.ts` (each way, real store and git), the last blocks of conductor-cleanup-core,

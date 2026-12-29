@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { execFileSync } from 'child_process'
+import { execFileSync, spawn } from 'child_process'
+import { EventEmitter, once } from 'events'
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -66,6 +68,7 @@ import {
   setMetaPath
 } from './repo-set'
 import { copyBeforeWrite, writesFiles } from './copy-on-write'
+import { shrinkAfter, startCopyShrink, whatRuns, type ShrinkWiring } from './copy-shrink'
 import { lazyState, markLazyCopy } from './lazy-copy'
 
 // Real git, in a throwaway folder. Everything here is about what ends up on
@@ -726,6 +729,9 @@ describe('projectMemoryDir', () => {
   })
 })
 
+/** Nothing runs on the Mac, and the agent stays away. */
+const quiet = { inUse: async () => ({ cwds: ['/'], commands: ['/sbin/launchd'] }), stop: () => false }
+
 describe('shrinking a copy', () => {
   it('puts back as links the repos a chat has a worktree of and never changed', async () => {
     const api = repo('api')
@@ -744,7 +750,7 @@ describe('shrinking a copy', () => {
     git(docs, 'add', '-A')
     git(docs, 'commit', '-q', '-m', 'elsewhere')
 
-    expect(await shrinkCopy(dir)).toEqual({ linked: ['docs'], kept: ['api', 'web'] })
+    expect(await shrinkCopy(dir, quiet)).toMatchObject({ linked: ['docs'], kept: ['api', 'web'] })
     expect(isLink(join(dir, 'docs'))).toBe(true)
     expect(branches(docs)).toEqual(['main'])
     expect(git(docs, 'worktree', 'list').split('\n')).toHaveLength(1)
@@ -757,10 +763,274 @@ describe('shrinking a copy', () => {
     const bare = (await createWorktreeSet(root, { newBranch: 'other', autoName: true }))!.path
     await change(bare, 'docs')
     rmSync(setMetaPath(bare))
-    expect(await shrinkCopy(bare)).toEqual({ linked: ['docs'], kept: [] })
+    expect(await shrinkCopy(bare, quiet)).toMatchObject({ linked: ['docs'], kept: [] })
     expect(setBranch(bare)).toEqual({ branch: 'other', autoName: true })
     await change(bare, 'docs')
     expect(git(join(bare, 'docs'), 'symbolic-ref', '--short', 'HEAD')).toBe('other')
+  })
+})
+
+describe('shrinking a copy keeps', () => {
+  /** A copy with a worktree of api, just cut, in a repo with a .gitignore. */
+  async function copy(): Promise<{ dir: string; api: string; wt: string }> {
+    const api = repo('api', { 'a.ts': 'a\n', '.gitignore': '.env\n*.log\n.superagent/\nnode_modules\n.cache\nout\n' })
+    const dir = (await createWorktreeSet(root, { newBranch: 'x', autoName: true }))!.path
+    await change(dir, 'api')
+    return { dir, api, wt: join(dir, 'api') }
+  }
+  const cases: [string, string, (wt: string, api: string) => void][] = [
+    ['a changed file', 'unsaved files', (wt) => writeFileSync(join(wt, 'a.ts'), 'b\n')],
+    ['an untracked file', 'unsaved files', (wt) => writeFileSync(join(wt, 'new.ts'), 'b')],
+    [
+      'an untracked file git is set not to show',
+      'unsaved files',
+      (wt, api) => {
+        git(api, 'config', 'status.showUntrackedFiles', 'no')
+        writeFileSync(join(wt, 'new.ts'), 'b')
+      }
+    ],
+    ['an ignored .env', 'ignored files', (wt) => writeFileSync(join(wt, '.env'), 'KEY=1')],
+    [
+      'a .superagent folder',
+      '.superagent',
+      (wt) => {
+        mkdirSync(join(wt, '.superagent'))
+        writeFileSync(join(wt, '.superagent', 'notes.md'), 'n')
+      }
+    ],
+    ['a log it wrote', 'run.log', (wt) => writeFileSync(join(wt, 'run.log'), 'log')],
+    [
+      'a report in its build folder',
+      'ignored files',
+      (wt) => {
+        mkdirSync(join(wt, 'out'))
+        writeFileSync(join(wt, 'out', 'report.html'), 'r')
+      }
+    ],
+    [
+      'an install of its own',
+      'node_modules',
+      (wt) => {
+        mkdirSync(join(wt, 'node_modules'))
+        writeFileSync(join(wt, 'node_modules', 'x.js'), '')
+      }
+    ],
+    [
+      'a change hidden from git',
+      'hidden',
+      (wt) => {
+        git(wt, 'update-index', '--assume-unchanged', 'a.ts')
+        writeFileSync(join(wt, 'a.ts'), 'hidden\n')
+      }
+    ],
+    ['a commit', 'under way', (wt) => git(wt, 'commit', '-q', '--allow-empty', '-m', 'wip')],
+    [
+      'a commit taken back, now only in its log',
+      'git was used',
+      (wt) => {
+        git(wt, 'commit', '-q', '--allow-empty', '-m', 'wip')
+        git(wt, 'reset', '-q', '--hard', 'HEAD~1')
+        rmSync(join(git(wt, 'rev-parse', '--absolute-git-dir'), 'COMMIT_EDITMSG'), { force: true })
+      }
+    ],
+    [
+      'a stash made there',
+      'git was used',
+      (wt) => {
+        writeFileSync(join(wt, 'a.ts'), 'stashed\n')
+        git(wt, 'stash')
+      }
+    ],
+    [
+      'a stash on its branch made without a trace in its log',
+      'stash',
+      (wt, api) => {
+        const i = git(api, 'commit-tree', '-p', 'HEAD', '-m', 'index', 'HEAD^{tree}')
+        const c = git(api, 'commit-tree', '-p', 'HEAD', '-p', i, '-m', 'On x: kept', 'HEAD^{tree}')
+        git(api, 'stash', 'store', '-m', 'On x: kept', c)
+        expect(existsSync(wt)).toBe(true)
+      }
+    ],
+    ['a branch checked out there', 'git was used', (wt) => git(wt, 'checkout', '-q', '-b', 'mine')],
+    ['no branch at all', 'no branch', (wt) => git(wt, 'checkout', '-q', '--detach')],
+    [
+      'a branch that was pushed',
+      'pushed',
+      (wt, api) => git(api, 'update-ref', 'refs/remotes/origin/x', git(wt, 'rev-parse', 'HEAD'))
+    ],
+    [
+      'a commit the project itself moved away from',
+      'nowhere else',
+      (_wt, api) => git(api, 'commit', '-q', '--amend', '--allow-empty', '-m', 'other')
+    ],
+    [
+      'one its own note says was cut on another branch',
+      'not on the branch',
+      (wt) =>
+        writeFileSync(
+          join(git(wt, 'rev-parse', '--absolute-git-dir'), 'superagent-branch'),
+          JSON.stringify({ branch: 'other', start: git(wt, 'rev-parse', 'HEAD') })
+        )
+    ],
+    [
+      'a file in its git folder that is not known here',
+      'under way',
+      (wt) => writeFileSync(join(git(wt, 'rev-parse', '--absolute-git-dir'), 'superagent-new'), '')
+    ],
+    ['a worktree locked by hand', 'under way', (wt, api) => git(api, 'worktree', 'lock', wt)],
+    [
+      'one whose log is gone',
+      'could not be read',
+      (wt) => rmSync(join(git(wt, 'rev-parse', '--absolute-git-dir'), 'logs', 'HEAD'))
+    ]
+  ]
+  it.each(cases)('%s', async (_name, why, change) => {
+    const { dir, wt, api } = await copy()
+    change(wt, api)
+    const r = await shrinkCopy(dir, quiet)
+    expect(r).toMatchObject({ linked: [], kept: ['api'] })
+    expect(r.why.api).toContain(why)
+    expect(isLink(wt)).toBe(false)
+    expect(existsSync(join(wt, 'a.ts'))).toBe(true)
+  })
+
+  it('one a process works in, was started from, or that could not be looked at', async () => {
+    const { dir, wt } = await copy()
+    const uses: [Awaited<ReturnType<typeof quiet.inUse>> | null, string][] = [
+      [{ cwds: [join(wt, 'src')], commands: ['x'] }, 'a process'],
+      [{ cwds: ['/'], commands: [`node ${wt}/server.js`] }, 'a process'],
+      [null, 'could not see']
+    ]
+    for (const [use, why] of uses) {
+      const r = await shrinkCopy(dir, { ...quiet, inUse: async () => use })
+      expect(r.why.api).toContain(why)
+      expect(isLink(wt)).toBe(false)
+    }
+    expect((await shrinkCopy(dir, { ...quiet, stop: () => true })).kept).toEqual(['api'])
+    // A neighbour whose name starts the same is not in it.
+    const next = { cwds: [`${wt}-old`], commands: [`node ${wt}-old/server.js`] }
+    expect((await shrinkCopy(dir, { ...quiet, inUse: async () => next })).linked).toEqual(['api'])
+  })
+
+  // Must-fix 3 of the review of 2026-12-25: done between the look at it and its removal.
+  const meanwhile: [string, (wt: string) => void][] = [
+    ['a commit', (wt) => git(wt, 'commit', '-q', '--allow-empty', '-m', 'late')],
+    [
+      'a commit on no branch',
+      (wt) => {
+        git(wt, 'checkout', '-q', '--detach')
+        git(wt, 'commit', '-q', '--allow-empty', '-m', 'late')
+      }
+    ],
+    ['an ignored .env', (wt) => writeFileSync(join(wt, '.env'), 'KEY=1')],
+    ['an edit', (wt) => writeFileSync(join(wt, 'a.ts'), 'late\n')],
+    ['another branch', (wt) => git(wt, 'checkout', '-q', '-b', 'mine')]
+  ]
+  it.each(meanwhile)('%s made while it looks at what runs', async (_name, change) => {
+    const { dir, wt, api } = await copy()
+    let head = ''
+    const inUse: typeof quiet.inUse = async () => {
+      change(wt)
+      head = git(wt, 'rev-parse', 'HEAD')
+      return quiet.inUse()
+    }
+    expect((await shrinkCopy(dir, { ...quiet, inUse })).kept).toEqual(['api'])
+    expect(isLink(wt)).toBe(false)
+    expect(git(wt, 'rev-parse', 'HEAD')).toBe(head)
+    expect(branches(api)).toContain('x')
+  })
+
+  it.skipIf(process.platform === 'win32')(
+    'a repo in its place when git fails half-way through the removal',
+    async () => {
+      const api = repo('api', { 'a.ts': 'a\n', 'locked/b.ts': 'b\n' })
+      const dir = (await createWorktreeSet(root, { newBranch: 'x', autoName: true }))!.path
+      await change(dir, 'api')
+      const wt = join(dir, 'api')
+      chmodSync(join(wt, 'locked'), 0o555)
+      const r = await shrinkCopy(dir, quiet)
+      // Either git left it alone, or the link is back; never nothing.
+      const left = readdirSync(dir).find((n) => n.startsWith('api-left-over'))
+      if (left) chmodSync(join(dir, left, 'locked'), 0o755)
+      else chmodSync(join(wt, 'locked'), 0o755)
+      expect(existsSync(join(wt, 'a.ts'))).toBe(true)
+      expect(isLink(wt)).toBe(r.linked.includes('api'))
+      expect(git(api, 'worktree', 'list').split('\n')).toHaveLength(isLink(wt) ? 1 : 2)
+      expect(left).toBeTruthy()
+    }
+  )
+
+  it('but not a copy from before its branch was noted', async () => {
+    const { dir, wt } = await copy()
+    rmSync(join(git(wt, 'rev-parse', '--absolute-git-dir'), 'superagent-branch'))
+    expect((await shrinkCopy(dir, quiet)).linked).toEqual(['api'])
+  })
+
+  it('but not one that is as it was cut: renamed with its chat, built in, its branch gone with it', async () => {
+    const { dir, wt, api } = await copy()
+    await renameCopy(dir, 'add-login')
+    mkdirSync(join(wt, '.cache', 'tsc'), { recursive: true })
+    writeFileSync(join(wt, '.cache', 'tsc', 'node.tsbuildinfo'), '{}')
+    expect(await shrinkCopy(dir, quiet)).toEqual({ linked: ['api'], kept: [], why: {} })
+    expect(isLink(wt)).toBe(true)
+    expect(branches(api)).toEqual(['main'])
+    await change(dir, 'api')
+    expect(branches(api)).toEqual(['add-login', 'main'])
+  })
+})
+
+describe('when an agent has finished', () => {
+  const wiring = (over: Partial<ShrinkWiring> = {}): ShrinkWiring => ({
+    cwdOf: (id) => chats.get(id)?.cwd,
+    running: () => [],
+    chatCwds: () => [...chats.values()].flatMap((c) => (c.cwd ? [c.cwd] : [])),
+    log: () => undefined,
+    inUse: quiet.inUse,
+    afterMs: 0,
+    ...over
+  })
+
+  it('its untouched worktrees become links again, seen with the real lsof and ps', async () => {
+    repo('api')
+    const web = repo('web')
+    const dir = (await createWorktreeSet(root, { newBranch: 'x', autoName: true }))!.path
+    await change(dir, 'api', 'web')
+    writeFileSync(join(dir, 'api', 'new.ts'), 'work')
+    chats.set('c', { cwd: dir })
+    const server = spawn('sleep', ['60'], { cwd: join(dir, 'web') })
+    const lines: string[] = []
+    const w = wiring({ inUse: whatRuns, log: (l) => void lines.push(l) })
+    try {
+      expect((await shrinkAfter('c', w))!.why.web).toBe('a process is in it')
+    } finally {
+      const gone = once(server, 'exit')
+      server.kill()
+      await gone
+    }
+    const bus = new EventEmitter()
+    startCopyShrink(bus, w)
+    bus.emit('exit', { chatId: 'c' })
+    await vi.waitFor(() => expect(isLink(join(dir, 'web'))).toBe(true), { timeout: 15_000 })
+    expect(isLink(join(dir, 'api'))).toBe(false)
+    await vi.waitFor(() => expect(lines.at(-1)).toContain('linked again web; kept api (unsaved files)'))
+    expect(branches(web)).toEqual(['main'])
+  }, 30_000)
+
+  it('leaves a copy with a running agent, or a chat in one of its worktrees, alone', async () => {
+    repo('api')
+    const dir = (await createWorktreeSet(root, { newBranch: 'x', autoName: true }))!.path
+    await change(dir, 'api')
+    chats.set('c', { cwd: dir })
+    expect(await shrinkAfter('c', wiring({ running: () => ['c'] }))).toBeNull()
+    chats.set('d', { cwd: join(dir, 'api') })
+    expect(await shrinkAfter('c', wiring())).toBeNull()
+    expect(isLink(join(dir, 'api'))).toBe(false)
+    chats.delete('d')
+    expect((await shrinkAfter('c', wiring()))!.linked).toEqual(['api'])
+    // The project folder itself, or a chat with none, is nothing to shrink.
+    chats.set('e', { cwd: root })
+    expect(await shrinkAfter('e', wiring())).toBeNull()
+    expect(await shrinkAfter('nobody', wiring())).toBeNull()
   })
 })
 
@@ -885,6 +1155,66 @@ describe('a change about to happen', () => {
       await copyBeforeWrite('Bash', { command: 'cd docs && echo hi > notes.txt' }, dir, dir)
     ).toContain('`docs`')
     expect(branches(docs)).toEqual(['main', 'x'])
+  })
+
+  // Must-fix 1 of the review of 2026-12-25, with the commands really run.
+  it('keeps the shared checkout safe from a copy of the link to it', async () => {
+    const api = repo('api', { 'src/a.ts': 'a\n' })
+    const dir = (await createWorktreeSet(root, { newBranch: 'x', autoName: true }))!.path
+    const out = mkdtempSync(join(tmpdir(), 'sa-scratch-'))
+    const ask = (command: string): Promise<string | null> =>
+      copyBeforeWrite('Bash', { command }, dir, dir)
+    const run = (command: string): void =>
+      void execFileSync('/bin/sh', ['-c', command], { cwd: dir })
+    try {
+      // Made before anybody asked: a link to the checkout, outside the project.
+      run(`cp -RP api ${out}/early`)
+      expect(isLink(join(out, 'early'))).toBe(true)
+
+      expect(await ask(`cp -R api ${out}/try`)).toContain('its own copy of `api`')
+      expect(isLink(join(dir, 'api'))).toBe(false)
+      expect(await ask(`cp -R api ${out}/try`)).toBeNull()
+      run(`cp -R api ${out}/try`)
+      expect(isLink(join(out, 'try'))).toBe(false)
+      expect(await ask(`rm -rf ${out}/try/src`)).toBeNull()
+      run(`rm -rf ${out}/try/src`)
+      expect(git(api, 'status', '--porcelain')).toBe('')
+
+      // Refused each time, not only the first.
+      for (const command of [
+        `rm -rf ${out}/early/src`,
+        `cd ${out}/early && git commit --allow-empty -m x`,
+        `echo x > ${out}/early/src/a.ts`,
+        `F=$(cat x); rm "${out}/early/$F"`,
+        // The link is made by the command itself.
+        `ln -s ${api} ${out}/l && touch ${out}/l/x`,
+        `mkdir -p ${out}/d && ln -s ${api} ${out}/d && touch ${out}/d/api/x`,
+        `ln -s ${api} ${out}/l; cd ${out}/l && git commit --allow-empty -m x`,
+        `ln -s ${api}/src/a.ts ${out}/a && echo x > ${out}/a`,
+        `ln -s ${api} ${out}/l; F=$(cat x); rm "${out}/l/$F"`,
+        `cp -R ${out}/early ${out}/e2 && rm -rf ${out}/e2/src`,
+        `for i in 1 2; do echo $i > ${out}/l/x; ln -s ${api} ${out}/l; done`
+      ]) {
+        const held = await ask(command)
+        expect(held, command).toContain('shared checkout')
+        expect(held, command).toContain(join(dir, 'api'))
+        expect(await ask(command), command).toBe(held)
+      }
+      expect(await ask(`cat ${out}/early/src/a.ts > ${out}/a.ts`)).toBeNull()
+      expect(await ask(`rm ${out}/early`)).toBeNull()
+      for (const command of [
+        `ln -s ${api} ${out}/l && ls ${out}/l && rm ${out}/l`,
+        `mkdir -p ${out}/d && ln -s ${api} ${out}/d && touch ${out}/d/note`,
+        `touch ${out}/l; ln -s ${api} ${out}/k`,
+        `ln -s ${dir}/api ${out}/own && touch ${out}/own/x`,
+        `cp -R ${dir}/api/src ${out}/src && touch ${out}/src/x`
+      ])
+        expect(await ask(command), command).toBeNull()
+      // The project's own folder is not a way round: agents land their work there.
+      expect(await ask(`git -C ${api} merge x`)).toBeNull()
+    } finally {
+      rmSync(out, { recursive: true, force: true })
+    }
   })
 
   it('stops a search from the top passing over the repos that are only links', async () => {

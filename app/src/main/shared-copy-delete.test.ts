@@ -12,7 +12,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
@@ -78,6 +78,7 @@ const store = await import('./store')
 const { handleRpc } = await import('./companion/rpc')
 const { registerAppTools } = await import('./app-tools')
 const { registerChatCopyIpc, createWorktreeSet, cutRepo } = await import('./chat-copy')
+const { shrinkAfter } = await import('./copy-shrink')
 const { branchLoss, deleteBranch, mergeBranch } = await import('./companion/chat-changes')
 
 const env = {
@@ -406,6 +407,80 @@ describe('a copy of a folder of repos', () => {
     expect(lstatSync(join(set, 'api')).isSymbolicLink()).toBe(true)
     expect(realpathSync(join(set, 'api'))).toBe(realpathSync(join(many, 'api')))
     expect(await cutRepo(set, 'api')).toMatchObject({ ok: true, branch: 'both' })
+  })
+
+  /** What index.ts hands copy-shrink.ts, with nothing running on the Mac. */
+  const shrink = (id: string, meanwhile = (): void => {}): ReturnType<typeof shrinkAfter> =>
+    shrinkAfter(id, {
+      cwdOf: (c) => store.getChat(c)?.cwd,
+      running: () => [],
+      chatCwds: () => store.listAllChats().flatMap((c) => (c.cwd ? [c.cwd] : [])),
+      log: () => undefined,
+      inUse: async () => {
+        meanwhile()
+        return { cwds: ['/'], commands: ['/sbin/launchd'] }
+      }
+    })
+  const oneCut = async (name: string): Promise<{ many: string; set: string }> => {
+    const many = join(h.dir, `${name}-${n}`)
+    repo(join(many, 'api'))
+    const set = (await createWorktreeSet(many, { newBranch: 'both' }))!.path
+    await cutRepo(set, 'api')
+    return { many, set }
+  }
+  const linked = (set: string): boolean => lstatSync(join(set, 'api')).isSymbolicLink()
+
+  it('an untouched worktree becomes no link while another chat uses the copy, asleep or archived', async () => {
+    const { many, set } = await oneCut('shrink')
+    const a = chat(set, 'Finished')
+    const alias = join(h.dir, `alias-${n}`)
+    symlinkSync(many, alias)
+    const others: [string, boolean][] = [
+      [set, false],
+      [set, true],
+      [`${set}/`, false],
+      [join(alias, '.worktrees', basename(set)), false],
+      [join(set, 'api', 'app'), false]
+    ]
+    for (const [cwd, archived] of others) {
+      const b = chat(cwd, 'Asleep')
+      if (archived) store.archiveChats([b], true)
+      const r = await shrink(a)
+      // Null: not even looked at, for a chat inside one of its repos.
+      if (r) expect(r).toMatchObject({ linked: [], why: { api: 'another chat works in this copy' } })
+      expect(linked(set)).toBe(false)
+      expect(git(join(set, 'api'), 'branch', '--show-current')).toBe('both')
+      store.deleteChat(b)
+    }
+    // One that comes while it looks at what runs.
+    let late = ''
+    expect(await shrink(a, () => void (late = chat(set, 'Newcomer')))).toMatchObject({ linked: [] })
+    expect(linked(set)).toBe(false)
+    store.deleteChat(late)
+    // Alone in it: as before.
+    expect(await shrink(a)).toMatchObject({ linked: ['api'], kept: [] })
+    expect(linked(set)).toBe(true)
+  })
+
+  it('… nor when the Mac cannot tell', async () => {
+    const { set } = await oneCut('unsure')
+    const a = chat(set, 'Finished')
+    const loop = join(h.dir, `loop-${n}`)
+    symlinkSync(loop, loop)
+    const b = chat(loop, 'Unreadable')
+    expect((await shrink(a))!.why.api).toMatch(/^could not tell/)
+    expect(linked(set)).toBe(false)
+    store.deleteChat(b)
+  })
+
+  it('deleted while its worktrees become links again: nothing of it comes back', async () => {
+    const { many, set } = await oneCut('both-at-once')
+    const a = chat(set, 'Going')
+    let gone: Promise<unknown> | undefined
+    await shrink(a, () => void (gone = phone('throw')(a)))
+    expect(await gone).toMatchObject({ result: { deleted: true } })
+    expect(existsSync(set)).toBe(false)
+    expect(git(join(many, 'api'), 'worktree', 'list').split('\n')).toHaveLength(1)
   })
 
   it('one of links only goes with its last chat, not before', async () => {
