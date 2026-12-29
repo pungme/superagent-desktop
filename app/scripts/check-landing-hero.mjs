@@ -5,7 +5,7 @@ import { readFile, mkdir, writeFile } from 'node:fs/promises'
 import { resolve, extname } from 'node:path'
 import assert from 'node:assert/strict'
 const root = resolve(import.meta.dirname, '../../docs')
-const out = resolve(process.argv[2] || '../../.superagent/landing-hero-3')
+const out = resolve(process.argv[2] || '../../.superagent/landing-hero-4/checks')
 await mkdir(out, { recursive: true })
 const server = createServer(async (req, res) => {
   try {
@@ -50,8 +50,7 @@ try {
   for (const width of [1440, 1024, 768, 390]) for (const theme of ['light', 'dark']) {
     const { context, page, errors } = await open(width, theme, width === 390 ? 'iPhone' : width === 768 ? 'iPad' : 'Mac')
     assert.equal(await page.locator('.mock').getAttribute('data-theme'), theme)
-    assert.equal(await page.locator('.hl-pane .hl-agent-card').count(), 3)
-    assert.equal(await page.locator('.hl-pane .hl-agent-card[data-state="working"]').count(), 2)
+    assert.equal(await page.locator('.hl-body .cr[data-chat]').count(), 3)
     const initial = await page.locator('h1').boundingBox()
     const below = await page.locator('.hero .ctas').boundingBox()
     const offsets = []
@@ -72,38 +71,9 @@ try {
     await page.evaluate(() => document.querySelectorAll('.headline-words > span').forEach((el, i) => el.classList.toggle('active', i === 0)))
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `sideways scroll ${width}: ${JSON.stringify(await page.evaluate(() => [...document.querySelectorAll('body *')].map(e => ({ tag: e.tagName, cls: e.className, right: e.getBoundingClientRect().right })).filter(e => e.right > innerWidth + 1).slice(0, 20)))}`)
     await page.waitForTimeout(300)
-    const chat = await page.locator('.hl-desk.conductor .hl-chat').boundingBox()
-    const agents = await page.locator('.hl-desk.conductor .hl-pane').boundingBox()
-    if (width > 734) assert.ok(chat.x + chat.width <= agents.x + 1, 'Main must be left of agents')
-    else assert.ok(chat.y + chat.height <= agents.y + 1, 'mobile Main must be above agents')
-    assert.equal(await page.locator('[data-k="globe"]').getAttribute('class'), 'ib', 'Browser must not be selected')
-    for (const selector of ['.hl-agent-icon', '.hl-agent-number', '.hl-agent-state', '.hl-agent-progress']) assert.equal(await page.locator('.hl-pane ' + selector).count(), 3)
-    for (const card of await page.locator('.hl-pane .hl-agent-card').all()) {
-      const bounds = await card.boundingBox()
-      assert.ok(bounds.y + bounds.height <= agents.y + agents.height, 'card clipped')
-    }
-    if (width === 1440 || width === 390) await shot(page, `${width}-${theme}`)
-    await page.clock.runFor(2000)
-    assert.equal(await page.locator('.hl-pane [data-agent="101"]').getAttribute('data-state'), 'done')
-    await page.clock.runFor(2200)
-    assert.equal(await page.locator('.hl-pane [data-agent="103"]').getAttribute('data-state'), 'working')
-    assert.equal(await page.locator('.hl-phone [data-agent="103"]').getAttribute('data-state'), 'working')
-    assert.ok((await page.locator('.hl-msgs').textContent()).includes('Saturday at 3 pm, please.'))
-    assert.ok((await page.locator('.hl-pmsgs').textContent()).includes('Saturday at 3 pm, please.'))
-    await page.clock.runFor(2200)
-    assert.equal(await page.locator('.hl-pane [data-agent="103"]').getAttribute('data-state'), 'done')
-    assert.equal(await page.locator('.hl-phone [data-agent="103"]').getAttribute('data-state'), 'done')
-    await page.waitForTimeout(400)
-    if (width === 1440 || width === 390) await shot(page, `${width}-${theme}-answered`)
-    results.push(`${width}px ${theme}: visible-line centre offsets by word = ${offsets.map(n => n.toFixed(3)).join(', ')} px; buttons unchanged; Main left/above agents, globe off; dinner finishes and party answer reaches both screens`)
-
-    // Same view as the reported edge: switch, shadow and next section.
-    if (width === 1440) {
-      const toggle = await page.locator('.mock-toggle').boundingBox()
-      await page.screenshot({ path: `${out}/glow-${theme}.png`, clip: { x: 0, y: toggle.y - 100, width, height: 350 } })
-    }
+    results.push(`${width}px ${theme}: visible-line centre offsets by word = ${offsets.map(n => n.toFixed(3)).join(', ')} px; buttons unchanged`)
     assert.deepEqual(errors, [], `console ${width}/${theme}`)
-    results.push(`${width}px ${theme}: words fit, fixed heading bounds, Conductor visible, no horizontal overflow or console errors`)
+    results.push(`${width}px ${theme}: words fit, fixed heading bounds, no horizontal overflow or console errors`)
     await context.close()
   }
   for (const identity of Object.keys(identities)) {
@@ -141,72 +111,54 @@ try {
     const { context, page, errors } = await open(390, 'dark', 'iPad', { reducedMotion: 'reduce' })
     await page.clock.runFor(15000)
     assert.equal(await page.locator('.headline-words > .active').textContent(), 'control your agent.')
-    assert.equal(await page.locator('.mock').getAttribute('data-step'), 'conductor')
+    assert.equal(await page.locator('.mock').getAttribute('data-step'), 'asks')
     assert.deepEqual(errors, [])
     await context.close(); results.push('Reduced Motion: still headline and still Conductor')
   }
   {
     const { context, page } = await open(390, 'light', 'Mac', { javaScriptEnabled: false })
     assert.ok(await page.locator('.hero .mac-dl').isVisible()); assert.ok(await page.locator('.hero .win-dl').isVisible())
-    await context.close(); results.push('JavaScript disabled: both downloads and fixed headline remain')
+    for (const [w, seen] of [[390, '.mock-phone'], [1440, '.mock-mac img']]) {
+      await page.setViewportSize({ width: w, height: 1700 }); await page.locator(seen).scrollIntoViewIfNeeded(); await page.waitForTimeout(600)
+      const src = await page.locator(seen).getAttribute('src'); assert.ok(src.startsWith('shots/hero-conductor-') && await page.locator(seen).isVisible(), `still at ${w}`)
+      await page.screenshot({ path: `${out}/no-js-${w}.png` })
+    }
+    await context.close(); results.push('JavaScript disabled: the still pictures show the Conductor; both downloads and fixed headline remain')
   }
-  // Sample every animation frame, not just the final screenshot, on both desktop sizes/themes.
-  for (const width of [1440, 1024]) for (const theme of ['light', 'dark']) {
-    const { context, page, errors } = await open(width, theme)
-    await page.evaluate(() => {
-      window.phoneBoundary = { frames: 0, conductorFrames: 0, minimumGap: Infinity, failures: [] }
+  // One whole loop in real time, every frame, all sizes and themes side by side.
+  await Promise.all([1440, 1024, 390].flatMap(width => ['light', 'dark'].map(async theme => {
+    const context = await browser.newContext({ viewport: { width, height: 1700 }, colorScheme: theme }), page = await context.newPage(), errors = []
+    page.on('pageerror', e => errors.push(e.message)); page.on('console', e => { if (e.type() === 'error') errors.push(e.text()) })
+    await page.goto(url)
+    const r = await page.evaluate(() => new Promise(done => {
+      const mock = document.querySelector('.mock'), phone = document.querySelector('.hl-phone'), root = document.querySelector('.hl-mac').shadowRoot
+      const out = { frames: 0, steps: [], failures: [], gap: Infinity, hidden: 0 }, box = e => e.getBoundingClientRect()
+      const fail = why => { const f = `${mock.dataset.step}: ${why}`; if (!out.failures.includes(f)) out.failures.push(f) }
       const sample = () => {
-        const report = window.phoneBoundary, phone = document.querySelector('.hl-phone')
-        report.frames++
-        if (phone.classList.contains('conducting')) {
-          report.conductorFrames++
-          const list = phone.querySelector('.hl-phone-agents').getBoundingClientRect()
-          const chat = phone.querySelector('.hl-pmsgs').getBoundingClientRect()
-          const card = phone.querySelector('.hl-agent-card:last-child').getBoundingClientRect()
-          const progress = phone.querySelector('.hl-agent-card:last-child .hl-agent-progress').getBoundingClientRect()
-          const composer = phone.querySelector('.hl-pcomp').getBoundingClientRect()
-          report.minimumGap = Math.min(report.minimumGap, chat.top - card.bottom)
-          if (list.bottom > chat.top + .1 || card.bottom > list.bottom || progress.bottom > chat.top || chat.bottom > composer.top + .1) {
-            report.failures.push({ step: document.querySelector('.mock').dataset.step, listBottom: list.bottom, chatTop: chat.top, cardBottom: card.bottom, progressBottom: progress.bottom })
-          }
-        } else if (getComputedStyle(phone.querySelector('.hl-phone-agents')).display !== 'none') {
-          report.failures.push({ step: document.querySelector('.mock').dataset.step, reason: 'agents not hidden outside Conductor' })
+        const step = mock.dataset.step
+        if (out.steps.at(-1) !== step) { if (step === 'jobs' && out.steps.length > 1) return done(out); out.steps.push(step) }
+        out.frames++
+        if (document.documentElement.scrollWidth > innerWidth) fail('sideways scroll')
+        if (innerWidth > 734) {
+          const win = box(document.querySelector('.hl-mac')), cards = [...root.querySelectorAll('.cr[data-chat]')], rows = [...root.querySelectorAll('.sidebar-conductor-mark')].map(e => e.closest('.sidebar-conductor') || e.parentElement)
+          if (cards.length < 2 || rows.length !== 2) fail(`the Conductor is not visible: ${cards.length} agents, ${rows.length} projects`)
+          for (const c of cards) { const b = box(c); if (b.right > win.right || b.bottom > win.bottom) fail('agent card outside the window') }
+          for (const c of rows) { const gap = box(phone).top - box(c).bottom; out.gap = Math.min(out.gap, gap); if (gap < 0) fail('the iPhone covers a Conductor row') }
+          const page = root.querySelector('.hl-side-page'), chat = root.querySelector('.easy-scroll')
+          if (page && box(page).right > box(chat).left + 1) fail('the page covers the chat')
+          if (['answered', 'all-done'].includes(step) && root.querySelector('.easy-choices button:not([disabled])')) fail('answer buttons stay')
+        } else {
+          if (!box(phone).width || box(phone).left < 0 || box(phone).right > innerWidth) fail('iPhone outside the page')
+          if (box(phone).bottom > box(document.querySelector('.mock-toggle')).top) fail('iPhone over the switch')
         }
         requestAnimationFrame(sample)
       }
       requestAnimationFrame(sample)
-    })
-    const seen = new Set()
-    for (let elapsed = 0; elapsed < 60000; elapsed += 250) {
-      const step = await page.locator('.mock').getAttribute('data-step')
-      if (!seen.has(step)) {
-        seen.add(step)
-        await page.waitForTimeout(120)
-        await page.locator('.hl-phone').screenshot({path: `${out}/phone-${width}-${theme}-${step}.png`})
-      }
-      await page.clock.runFor(250)
-      if (step === 'changed') break
-    }
-    const boundary = await page.evaluate(() => window.phoneBoundary)
-    assert.deepEqual(boundary.failures, [], `phone overlap at ${width}/${theme}`)
-    assert.ok(boundary.conductorFrames > 400, 'must sample the whole Conductor sequence')
-    assert.ok(boundary.minimumGap >= 2, `no clean card/chat gap: ${boundary.minimumGap}`)
-    for (const step of ['conductor', 'conductor-done', 'conductor-answered', 'conductor-ready', 'report', 'approve', 'sent', 'app', 'changed']) assert.ok(seen.has(step), `missing animation step ${step}`)
-    assert.deepEqual(errors, [])
-    results.push(`${width}px ${theme}: ${boundary.frames} animation frames checked (${boundary.conductorFrames} Conductor); minimum third-card/chat gap ${boundary.minimumGap.toFixed(2)}px; zero overlaps; all ${seen.size} story steps captured`)
-    await writeFile(`${out}/phone-boundary-${width}-${theme}.json`, JSON.stringify({ ...boundary, steps: [...seen] }, null, 2))
+    }))
+    assert.deepEqual(r.failures, [], `${width}/${theme}`); assert.equal(r.steps.length, 12); assert.deepEqual(errors, [])
+    results.push(`${width}px ${theme}: whole loop, ${r.frames} frames, ${r.steps.length} steps; no overlap${width > 734 ? `, Conductor and agents in the window on every frame, iPhone ${r.gap.toFixed(1)}px below the Conductor rows` : ''}, no sideways scroll, no console errors`)
     await context.close()
-  }
-  {
-    const { context, page, errors } = await open(1024, 'light')
-    await mkdir(`${out}/frames`, { recursive: true })
-    for (let i = 0; i < 44; i++) { await shot(page, `frames/${String(i).padStart(3, '0')}`); await page.clock.runFor(250) }
-    // Continue through existing receipts and dinner scenes, including changes from the phone.
-    await page.clock.runFor(43000)
-    assert.ok(['app', 'changed', 'conductor', 'conductor-done', 'conductor-answered', 'conductor-ready', 'report', 'approve', 'sent', 'work', 'ask', 'start'].includes(await page.locator('.mock').getAttribute('data-step')))
-    assert.deepEqual(errors, [])
-    await context.close(); results.push('Animated word and Conductor recorded; existing result scenes run without errors')
-  }
+  })))
   await writeFile(`${out}/checks.txt`, results.join('\n') + '\n')
   console.log(results.join('\n'))
 } finally { await browser.close(); await new Promise(r => server.close(r)) }
