@@ -63,8 +63,13 @@ const OTHER_RETRIES = 10
  * counting runs alone took half an hour with slow ones (a CLI run waits out its own limits, claude/retry-policy.ts).
  */
 export const FAILED_MAX_MS = 5 * 60_000
-/** No run waits so long by itself: the Mac slept, and that says nothing about the connection. Believed once. */
-const SLEPT_MS = 20 * 60_000
+/**
+ * Waiting is added up in short ticks. A tick that comes much later than it should means the Mac slept (or stood
+ * still): that is never counted, and what the run waited before it is forgotten. Electron's 'resume' would come too
+ * late: a socket error on waking can be handled before it, and here the failure itself sees the gap.
+ */
+const TICK_MS = 5000
+const GAP_MS = 3 * TICK_MS
 /** A process that would not end is looked at again this often, and at every new message or start. */
 export const RECHECK_MS = 2 * 60_000
 
@@ -97,6 +102,8 @@ interface Ending {
   there: () => boolean
   /** Look again, and try to end it again. */
   recheck: () => Promise<boolean>
+  /** The chat's lines that say it has not stopped, also those of an earlier start of the chat. */
+  lines: string[]
 }
 const ending = new Map<string, Ending>()
 
@@ -120,9 +127,12 @@ export function startWithModelRecovery(
   let paused = false
   /** Between two processes: a Stop has to end the turn itself. */
   let relaunching = false
-  /** How long this request's failed runs waited on the model, and when this run last said something. */
+  /** How long this request's failed runs waited on the model since the last real output. */
   let failedMs = 0
-  let slept = false
+  /** How long this run has waited since it last said something, awake only. */
+  let waited = 0
+  let tickAt = Date.now()
+  let ticker: ReturnType<typeof setInterval> | undefined
   /** Its open steps: a long build is no waiting on the model. */
   const steps = new Set<string>()
   /** The line of the last pause: the next message gets one of its own, below it. */
@@ -131,7 +141,6 @@ export function startWithModelRecovery(
   let writtenSince = false
   /** It has paused for this request before. */
   let pausedBefore = false
-  let lastSign = Date.now()
   let freshTried = false
   let stopped = false
   let interrupted = false
@@ -156,6 +165,25 @@ export function startWithModelRecovery(
   let request: Pending[] = []
   const stored = new Set<Pending>()
   let echoes = false
+  const tick = (): void => {
+    const now = Date.now()
+    const gap = now - tickAt
+    tickAt = now
+    if (gap < 0 || gap > GAP_MS) waited = 0
+    else if (!steps.size) waited += gap
+  }
+  const stopTicking = (): void => {
+    if (ticker) clearInterval(ticker)
+    ticker = undefined
+  }
+  /** The run said something, or begins: what it waited before does not count. */
+  const sign = (): void => {
+    waited = 0
+    tickAt = Date.now()
+    if (ticker || stopped || !pending.length) return
+    ticker = setInterval(() => (stopped || !pending.length ? stopTicking() : tick()), TICK_MS)
+    ticker.unref?.()
+  }
   const prepareResume = (): void => {
     if (!pending.length || !resume || (!producedOutput && !stored.size)) return
     const unread = pending.filter(p => !p.continuation && !stored.has(p))
@@ -222,11 +250,19 @@ export function startWithModelRecovery(
     host.event(quietEnd({ type: 'result' }))
     host.event({ type: 'system', subtype: 'model_recovery', ...(noticeId ? { noticeId, update: true } : {}), message })
   }
+  /** Rewrites a line that is no longer true; the phone, which cannot rewrite, gets nothing. */
+  const settle = (noticeId: string, message: string): void =>
+    host.event({ type: 'system', subtype: 'model_recovery', offline: true, noticeId, update: true, message })
+  /** The line no longer says it tries. */
+  const settleTrying = (): void => {
+    if (offlineNotice)
+      settle(offlineNotice, `Connection to ${(opts.provider ?? 'claude') === 'claude' ? 'Claude' : 'the model'} dropped.`)
+    offlineNotice = ''
+  }
   /** The pause goes below the newest message; a line above it no longer says it tries. */
   const noticeForPause = (): string => {
     if (writtenSince && offlineNotice) {
-      host.event({ type: 'system', subtype: 'model_recovery', offline: true, noticeId: offlineNotice, update: true,
-        message: `Connection to ${(opts.provider ?? 'claude') === 'claude' ? 'Claude' : 'the model'} dropped.` })
+      settleTrying()
       offlineNotice = noticeIdFor('offline')
     }
     writtenSince = false
@@ -269,13 +305,14 @@ export function startWithModelRecovery(
         writtenSince = true
       }
       paused = false
-      if (!pending.length) lastSign = Date.now()
+      const begins = !pending.length
       const entry: Pending = { text, images, paths, uuid, own }
       // Sent between two turns only: whatever is still listed was answered.
       if (own) { pending = []; request = []; stored.clear() }
       ownRuns ||= !!own
       if (!pending.length) request = [entry]
       pending.push(entry)
+      if (begins) sign()
       const accepted = backend ? give(backend, entry) : true
       if (!backend && !retryTimer)
         queueMicrotask(() => {
@@ -340,6 +377,7 @@ export function startWithModelRecovery(
       pending = []
       if (retryTimer) clearTimeout(retryTimer)
       if (recheckTimer) clearTimeout(recheckTimer)
+      stopTicking()
       backend?.kill()
     },
     reconnectMcp(name) {
@@ -376,6 +414,7 @@ export function startWithModelRecovery(
   const retire = (): void => {
     const old = backend
     backend = undefined
+    stopTicking()
     if (!old) return
     const pid = old.pid
     // Every process-backed provider implements killAndWait. Legacy in-memory backends
@@ -389,6 +428,7 @@ export function startWithModelRecovery(
     // One that could not be ended stays: nothing may start beside it. But it may have gone since.
     const end: Ending = {
       gone,
+      lines: [],
       there: () => stillThere(pid),
       recheck: async () => {
         const ok = !end.there() || ((await old.killAndWait?.().catch(() => false)) ?? false)
@@ -415,16 +455,37 @@ export function startWithModelRecovery(
         if (stopped || !terminationBlocked) return
         if (!gone) return blocked(false)
         terminationBlocked = false
-        blockedNotice = ''
         retiring = undefined
+        settleBlocked()
         if (pending.length) relaunch()
       })
   }
-  const sayBlocked = (): void =>
+  /** The process is gone: no line may still say that it has not stopped. */
+  const settleBlocked = (): void => {
+    const lines = lingering?.lines.splice(0) ?? []
+    const newest = lines.pop()
+    blockedNotice = ''
+    if (!newest) return
+    const gone = 'The previous agent process has stopped.'
+    for (const id of lines) settle(id, gone)
+    host.event({ type: 'system', subtype: 'model_recovery', offline: false, noticeId: newest, update: true,
+      message: pending.length ? `${gone} Carrying on with your messages.` : gone })
+    // How the connection goes on is said in that line too: it stands below the newest message.
+    if (!offlineSince) return
+    offlineNotice = newest
+    writtenSince = false
+  }
+  const sayBlocked = (): void => {
+    if (!blockedNotice) {
+      if (writtenSince) settleTrying()
+      blockedNotice = offlineNotice || noticeIdFor('blocked')
+    }
+    if (lingering && !lingering.lines.includes(blockedNotice)) lingering.lines.push(blockedNotice)
     pauseTurn(
       'The previous agent process has not stopped. No second one is started beside it; Superagent looks again every two minutes. Your messages are kept in this open chat and go in once it is gone.',
-      (blockedNotice ||= (!writtenSince && offlineNotice) || noticeIdFor('blocked'))
+      blockedNotice
     )
+  }
   const blocked = (say = true): void => {
     terminationBlocked = true
     relaunching = false
@@ -442,6 +503,7 @@ export function startWithModelRecovery(
       if (retiring === previous) retiring = undefined
       if (!gone) return blocked()
       relaunching = false
+      settleBlocked()
       launch({ ...opts, resumeSessionId: resume, ...(repairModel ? { model: 'default' } : {}) })
     })
   }
@@ -477,9 +539,9 @@ export function startWithModelRecovery(
     if (!pending.length) return false
     // Silence has had its second try inside the CLI. Anything else gets one new process, however long it took.
     const first = !transportFailures && !attempts && !isSilentFailure(reason) && !(held && isSilentFailure(networkLine(held)))
-    const ran = steps.size ? 0 : Date.now() - lastSign
-    if (ran >= SLEPT_MS && !slept) slept = true
-    else failedMs += ran
+    tick()
+    failedMs += waited
+    waited = 0
     return failedMs >= FAILED_MAX_MS && !first
   }
   /** "paused after …": the count agrees with the "(7 tries)" of the line before it. */
@@ -537,6 +599,9 @@ export function startWithModelRecovery(
     retire()
     if (attempts > OTHER_RETRIES || long) {
       prepareResume()
+      // An older "Trying again" is not true now, and nothing will say that the connection is back.
+      settleTrying()
+      offlineSince = offlineTries = 0
       pauseTurn(
         `${(typeof reason === 'string' && (friendlyFailure(reason) ?? reason.slice(0, 300))) || 'Provider disconnected.'} Paused ${pausedAfter(long, attempts, 'ten')}. Your pending messages are kept in this open chat. Send a message to try again.`
       )
@@ -564,8 +629,8 @@ export function startWithModelRecovery(
   }
   const launch = (next: AgentStartOptions): void => {
     const own = ++generation
-    lastSign = Date.now()
     steps.clear()
+    sign()
     const live = () => !stopped && own === generation
     try {
       start(next, ctx, {
@@ -660,7 +725,9 @@ export function startWithModelRecovery(
           const network = !!held || isNetworkFailure(reason)
           // A retry frame, and the line that says it failed, are no sign of life.
           const said = event.message as { model?: string; content?: unknown } | undefined
-          if (!failed && event.subtype !== 'api_retry' && event.subtype !== 'status' && said?.model !== '<synthetic>') lastSign = Date.now()
+          if (!failed && event.subtype !== 'api_retry' && event.subtype !== 'status' && said?.model !== '<synthetic>') sign()
+          // Real progress: earlier waits are over. The number of tries stays, so one that prints a little and dies ends too.
+          if (event.type === 'assistant' && said?.model !== '<synthetic>') failedMs = 0
           for (const p of Array.isArray(said?.content) ? (said.content as { type?: string; id?: string; tool_use_id?: string }[]) : [])
             if (p?.type === 'tool_use' && p.id) steps.add(p.id)
             else if (p?.type === 'tool_result' && p.tool_use_id) steps.delete(p.tool_use_id)
@@ -688,7 +755,8 @@ export function startWithModelRecovery(
           }
           flushHeld()
           if (
-            event.type === 'assistant' ||
+            // The CLI's own error line is no output, and no proof that the connection is back.
+            (event.type === 'assistant' && said?.model !== '<synthetic>') ||
             event.type === 'stream_event' ||
             (event.type === 'system' && event.subtype === 'compact_boundary')
           ) {
@@ -701,7 +769,7 @@ export function startWithModelRecovery(
           if (event.type === 'result' && !failed) {
             if (hasReply || (typeof event.result === 'string' && event.result.trim())) {
               transportFailures = failedMs = 0
-              pausedBefore = slept = false
+              pausedBefore = false
             }
             backOnline()
           }

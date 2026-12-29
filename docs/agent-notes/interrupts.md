@@ -220,13 +220,18 @@ true and a message goes to `keep`, not `send`; all of it goes in, in order, once
 Terminal connection replacements back off 2, 4, 8, 16, 30 s, then pause after five automatic retries; any other failure pauses after
 ten (an overloaded provider gets about 3 to 5 min), and with nobody waiting after five. **Every kind also pauses once its runs have
 waited 5 minutes on the model together** (`FAILED_MAX_MS`): counting runs alone took 36 min with a 500 after 180 s each. An open step
-is no waiting; a run of over 20 min is taken for a sleeping Mac, once; a first failure that is not silence always gets one new
-process. ("No response from API" and "stream idle" were not recognised as a connection failure until #742's second review and
-retried without end.) DNS success, metadata and partial output do not reset a budget; a
+is no waiting; a first failure that is not silence always gets one new process. **Sleep never counts** (#759's fourth review: a nap
+of 12 min paused the agent): waiting is added up in 5 s ticks, and a tick over 15 s late forgets what the run waited. Not
+`powerMonitor`'s 'resume': a socket error on waking can come before it, while here the failure itself sees the gap. Real output (a
+whole message, not the CLI's own `<synthetic>` error line, which is neither output nor a restored connection) clears the waiting
+time but not the number of tries, so a run that prints a little and dies ends after 6 or 11. The whole table (failure x open step x
+progress x sleep) is `model-recovery-table.test.ts`; simulate sleep with `vi.setSystemTime`, since advancing the timers is time awake. ("No response from API" and "stream idle" were not recognised as a connection failure until #742's second review and
+retried without end.) DNS success, metadata and partial output do not reset the number of tries; a
 successful answer does. While the network itself is away (DNS) nothing is started and it goes on by itself when it is back.
 **A notice stands below the message it is about** (#759): the window rewrites a line with a known `noticeId` where it stands, so a
 second message that failed too had nothing under it. A message after a pause or a block, or written while it still tries, gets a
-new id; Superagent's own notices (`news`) do not, or an outage fills the chat. "paused again after 7 tries" counts as the line before.
+new id; once a process that would not end is gone, every line that said so is rewritten (`Ending.lines`, also from an earlier start
+of the chat) and the newest one carries on with "Connection restored"; Superagent's own notices (`news`) get no new id, or an outage fills the chat. "paused again after 7 tries" counts as the line before.
 **A pause ends the turn** (one quiet result, then the notice): no "Working", no "Waiting for the agent to read it". Text, picture
 data/paths, order and IDs stay pending (`kept`); a new message brings one more attempt with all of it. Superagent's own /compact
 never goes in front of kept messages. A session that is stopped with kept messages (another account or model, asleep, its view

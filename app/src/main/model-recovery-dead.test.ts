@@ -66,15 +66,16 @@ it.each([
   await vi.advanceTimersByTimeAsync(0)
   expect(r.runs.at(-1)!.send.mock.calls.map((c) => c[0])).toEqual(['work', 'again'])
 })
-it('a slow, healthy answer is never cut, and a night asleep is no silence', async () => {
+it('a slow, healthy answer is never cut', async () => {
   const r = setup()
   r.proxy.send('work', [], [], 'a')
   await vi.advanceTimersByTimeAsync(30 * 60_000)
-  expect(r.runs).toHaveLength(1)
+  expect([r.runs.length, ends(r)]).toEqual([1, 0])
+  r.runs[0].host.event(text('Here'))
+  await vi.advanceTimersByTimeAsync(60_000)
   fail(r, STALL)
   await vi.advanceTimersByTimeAsync(2000)
-  expect(r.runs).toHaveLength(2)
-  expect(ends(r)).toBe(0)
+  expect([r.runs.length, ends(r)]).toEqual([2, 0])
 })
 it('a process that would not end: said, a message is kept, and all goes in once when it is gone', async () => {
   let there = true
