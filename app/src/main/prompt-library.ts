@@ -8,11 +8,15 @@ import {
   LIBRARY_PREFIX,
   LIBRARY_SEEDED,
   MAX_NAME,
+  MAX_PROMPTS,
   parsePrompt,
   promptProblem,
+  promptTextKey,
   sortLibrary,
   suggestName,
   tidyText,
+  type BatchAddEntry,
+  type BatchAddResult,
   type LibraryPrompt,
   type PromptInput,
   type SaveResult
@@ -53,19 +57,22 @@ export function listPrompts(): LibraryPrompt[] {
   )
 }
 
+const normalizeName = (name: string | undefined, text: string): string =>
+  String(name ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, MAX_NAME) || suggestName(text)
+
 /** Adds a prompt, or changes the one with this id. The same text twice stays one prompt. */
 export function savePrompt(input: PromptInput, now = Date.now()): SaveResult {
   const text = tidyText(String(input.text ?? ''))
   const error = promptProblem({ name: '', text })
   if (error) return { ok: false, error }
-  const name =
-    String(input.name ?? '')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, MAX_NAME) || suggestName(text)
+  const name = normalizeName(input.name, text)
   const old = input.id ? read(input.id) : null
   if (!old) {
-    const same = listPrompts().find((p) => p.text.trim() === text.trim())
+    const key = promptTextKey(text)
+    const same = listPrompts().find((p) => promptTextKey(p.text) === key)
     if (same) return { ok: true, prompt: same, list: listPrompts(), existed: true }
   }
   const prompt: LibraryPrompt = {
@@ -78,6 +85,87 @@ export function savePrompt(input: PromptInput, now = Date.now()): SaveResult {
   }
   write(prompt)
   return { ok: true, prompt, list: changed() }
+}
+
+/**
+ * Adds one or many named prompts at once, reusing the same validation, deduplication and change
+ * notifications as savePrompt. Never modifies or removes existing prompts; validates every item
+ * before writing any, skips duplicates (against the library or earlier in the same batch), and
+ * broadcasts one change notification when at least one new prompt is added.
+ */
+export function addPrompts(
+  inputs: readonly Omit<PromptInput, 'id'>[],
+  now = Date.now()
+): BatchAddResult {
+  if (!inputs.length) return { ok: false, error: 'Give at least one prompt to add.' }
+
+  const existing = listPrompts()
+  const prepared: { name: string; text: string; key: string }[] = []
+  for (let i = 0; i < inputs.length; i++) {
+    const raw = inputs[i]
+    const text = tidyText(String(raw?.text ?? ''))
+    const error = promptProblem({ name: '', text })
+    if (error) {
+      const label = String(raw?.name ?? '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 40)
+      return {
+        ok: false,
+        error:
+          inputs.length === 1 ? error : `Prompt ${i + 1}${label ? ` ("${label}")` : ''}: ${error}`
+      }
+    }
+    prepared.push({ name: normalizeName(raw?.name, text), text, key: promptTextKey(text) })
+  }
+
+  const byKey = new Map<string, LibraryPrompt>()
+  for (const p of existing) {
+    const key = promptTextKey(p.text)
+    if (!byKey.has(key)) byKey.set(key, p)
+  }
+
+  // Count distinct new entries before writing so capacity failures stay atomic.
+  const seenNew = new Set<string>()
+  for (const item of prepared) {
+    if (!byKey.has(item.key)) seenNew.add(item.key)
+  }
+  if (existing.length + seenNew.size > MAX_PROMPTS) {
+    return {
+      ok: false,
+      error: `The library holds at most ${MAX_PROMPTS.toLocaleString('en-US')} prompts (currently ${existing.length}, adding ${seenNew.size}). Delete some first.`
+    }
+  }
+
+  const added: LibraryPrompt[] = []
+  const existed: LibraryPrompt[] = []
+  const entries: BatchAddEntry[] = []
+  const totalNew = seenNew.size
+  let newIndex = 0
+  for (const item of prepared) {
+    const same = byKey.get(item.key)
+    if (same) {
+      existed.push(same)
+      entries.push({ prompt: same, existed: true })
+      continue
+    }
+    // Descending timestamps within the batch keep the caller's order at the top of sortLibrary.
+    const at = now + (totalNew - 1 - newIndex++)
+    const prompt: LibraryPrompt = {
+      id: randomUUID(),
+      name: item.name,
+      text: item.text,
+      createdAt: at,
+      updatedAt: at
+    }
+    write(prompt)
+    byKey.set(item.key, prompt)
+    added.push(prompt)
+    entries.push({ prompt })
+  }
+
+  const list = added.length ? changed() : existing
+  return { ok: true, added, existed, entries, list }
 }
 
 /** Deletes these and hands them back, for Undo. */

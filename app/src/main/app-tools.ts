@@ -38,6 +38,7 @@ import { isChatActive } from './companion/reaper'
 import { receivedChatScope } from './user-app-guard'
 import type { LookResult } from './project-look'
 import { registerMoreAppTools } from './app-tools-more'
+import { registerPromptLibraryTools } from './prompt-library-tools'
 
 type Result = { content: { type: 'text'; text: string }[]; isError?: boolean }
 const said = (text: string, isError = false): Result => ({
@@ -843,4 +844,6 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
 
   // Archive, Favorites, duplicate and move, workspaces, removing items, skills, settings.
   registerMoreAppTools(server, ctx)
+  // Reusable prompt library (shared across projects and synced to the phone).
+  registerPromptLibraryTools(server)
 }
