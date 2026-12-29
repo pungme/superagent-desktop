@@ -1,4 +1,4 @@
-import { BUILTIN_APPS } from '../../../shared/strip-apps'
+import { orderedApps } from '../../../shared/strip-apps'
 import { useStripApps, setAppAdded } from '../lib/strip-apps'
 import { BuiltinAppIcon } from './BuiltinAppIcon'
 import { buildsShown, type BuildsPage } from '../../../shared/builds'
@@ -248,7 +248,7 @@ export const ChatDesk = memo(function ChatDesk({
     const off = window.cove.onBuildsChanged((b) => { if (b.workspaceId === ws.id) read() })
     return () => { alive = false; off() }
   }, [ws.id, ws.kind, visible, plain, dock])
-  const addedApps = allApps.filter((a) => !stripApps.removed.includes(a.id))
+  const ordered = orderedApps(stripApps, allApps)
   const stripAppAsk = useStore(
     (s) => !!stripApp && s.guardrailAsks.some((a) => a.sessionId === stripApp.chatId)
   )
@@ -1870,56 +1870,60 @@ export const ChatDesk = memo(function ChatDesk({
             pane open or not, so an icon never moves. */}
         {tabStrip && (
           <div className="desk-tabs" role="group" aria-label="Panes">
-            {(ws.kind === 'browser'
-              ? (['board', 'term'] as const)
-              : (['files', 'board', 'term', 'browser'] as const)
-            )
-              .filter(
-                (t) =>
-                  stripApps.builtins.includes(t) ||
-                  (tabsOpen[t] && (t !== 'board' || boardPicked === 'todo'))
+            {ordered.map((entry) => {
+              if (entry.kind === 'own') {
+                const a = entry.app
+                return (
+                  <button
+                    key={a.id}
+                    className={`toolbar-btn toolbar-icon ${stripAppId === a.id ? 'on' : ''}`}
+                    aria-label={a.name}
+                    title={a.name}
+                    aria-pressed={stripAppId === a.id}
+                    data-strip-app={a.id}
+                    onClick={() => {
+                      for (const t of DESK_TABS) if (tabsOpen[t]) closeTab(t)
+                      setBeside(null)
+                      setStripAppId(stripAppId === a.id ? null : a.id)
+                    }}
+                    onContextMenu={(e) => {
+                      e.preventDefault()
+                      showLocalMenu(e.clientX, e.clientY, [
+                        { label: 'Remove from Your apps', run: () => setAppAdded(a.id, false) }
+                      ])
+                    }}
+                  >
+                    <AppTile app={a} size={24} />
+                  </button>
+                )
+              }
+              const b = entry.app
+              if (b.id !== 'contacts' && b.id !== 'builds') {
+                if (ws.kind === 'browser' && (b.id === 'files' || b.id === 'browser')) return null
+                return tabButton(b.id)
+              }
+              if (b.id === 'builds' && !buildsShown(projectBuilds)) return null
+              return (
+                <button
+                  key={b.id}
+                  className={`toolbar-btn toolbar-icon ${boardOpen && boardPicked === b.id ? 'on' : ''}`}
+                  aria-label={b.name}
+                  title={b.name}
+                  aria-pressed={boardOpen && boardPicked === b.id}
+                  onClick={() => pickBoard(b.id)}
+                >
+                  <BuiltinAppIcon id={b.id} />
+                </button>
               )
-              .map((t) => tabButton(t))}
-            {BUILTIN_APPS.filter(
-              (b) =>
-                (b.id === 'contacts' || b.id === 'builds') &&
-                stripApps.builtins.includes(b.id) &&
-                (b.id !== 'builds' || buildsShown(projectBuilds))
-            ).map((b) => (
-              <button
-                key={b.id}
-                className={`toolbar-btn toolbar-icon ${boardOpen && boardPicked === b.id ? 'on' : ''}`}
-                aria-label={b.name}
-                title={b.name}
-                aria-pressed={boardOpen && boardPicked === b.id}
-                onClick={() => pickBoard(b.id)}
-              >
-                <BuiltinAppIcon id={b.id} />
-              </button>
-            ))}
-            {addedApps.map((a) => (
-              <button
-                key={a.id}
-                className={`toolbar-btn toolbar-icon ${stripAppId === a.id ? 'on' : ''}`}
-                aria-label={a.name}
-                title={a.name}
-                aria-pressed={stripAppId === a.id}
-                data-strip-app={a.id}
-                onClick={() => {
-                  for (const t of DESK_TABS) if (tabsOpen[t]) closeTab(t)
-                  setBeside(null)
-                  setStripAppId(stripAppId === a.id ? null : a.id)
-                }}
-                onContextMenu={(e) => {
-                  e.preventDefault()
-                  showLocalMenu(e.clientX, e.clientY, [
-                    { label: 'Remove from Your apps', run: () => setAppAdded(a.id, false) }
-                  ])
-                }}
-              >
-                <AppTile app={a} size={24} />
-              </button>
-            ))}
+            })}
+            {/* Temporary tools are available without changing the saved ordered list. */}
+            {DESK_TABS.filter(
+              (t) =>
+                !stripApps.builtins.includes(t) &&
+                tabsOpen[t] &&
+                (t !== 'board' || boardPicked === 'todo') &&
+                (ws.kind !== 'browser' || (t !== 'files' && t !== 'browser'))
+            ).map((t) => tabButton(t))}
             <button
               className="toolbar-btn toolbar-icon"
               aria-label="Add apps"

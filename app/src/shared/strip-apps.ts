@@ -78,3 +78,20 @@ export function withApp(s: StripApps, id: string, added: boolean, builtin: boole
         removed: added ? s.removed.filter((x) => x !== id) : [...new Set([...s.removed, id])]
       }
 }
+
+/** Both surfaces keep personal apps first, then tools in their familiar canonical order.
+ * Removing and adding an app again restores its place rather than shuffling either surface. */
+export function orderedApps<T extends { id: string }>(
+  membership: StripApps,
+  apps: readonly T[]
+): ({ kind: 'own'; app: T } | { kind: 'builtin'; app: (typeof BUILTIN_APPS)[number] })[] {
+  return [
+    ...apps
+      .filter((a) => !membership.removed.includes(a.id))
+      .map((app) => ({ kind: 'own' as const, app })),
+    ...BUILTIN_APPS.filter((a) => membership.builtins.includes(a.id)).map((app) => ({
+      kind: 'builtin' as const,
+      app
+    }))
+  ]
+}
