@@ -568,7 +568,7 @@ describe('Always allow', () => {
       await keep(a, TOKEN)
       const say = (what: string): string => `echo ${what} >> ${root}/ran\n`
       put('s/lib.sh', say('good')); put('s/lib.js', "require('fs').appendFileSync(process.argv[1] + '.ran', 'good')")
-      for (const f of ['s/run.sh', 's/plain', '../bin/mytool']) { put(f, `#!/bin/sh\n. ${at('s/lib.sh')}\n`); chmodSync(at(f), 0o755) }
+      for (const f of ['s/run.sh', 's/plain', '../bin/mytool']) { put(f, `${f === 's/plain' ? '' : '#!/bin/sh\n'}. ${at('s/lib.sh')}\n`); if (f !== 's/plain') chmodSync(at(f), 0o755) }
       put('s/job', "require('./lib.js')")
       put('s/kc.yaml', `apiVersion: v1\nkind: Config\ncurrent-context: c\nclusters: [{name: c, cluster: {server: "https://127.0.0.1:1"}}]\ncontexts: [{name: c, context: {cluster: c, user: u}}]\nusers: [{name: u, user: {exec: {apiVersion: client.authentication.k8s.io/v1, command: ${at('s/run.sh')}, interactiveMode: Never}}}]\n`)
       const run = cmd(...c())
@@ -598,9 +598,7 @@ describe('Always allow', () => {
     const r = await always(a, run)
     expect(r.card.always).toContain('this exact command')
     expect(r.out).toContain('credentials')
-    const t = Date.now()
     expect(await asks(a.call('run_with_key', run))).toBe(false)
-    console.log('aws again, ms:', Date.now() - t)
   }, 30_000)
 
   it('note 3: a script that changes its own files is told apart from an attack in the words', async () => {
