@@ -1,5 +1,5 @@
 import { createHash } from 'crypto'
-import { existsSync, lstatSync, realpathSync, statSync } from 'fs'
+import { closeSync, existsSync, lstatSync, openSync, readSync, realpathSync, statSync } from 'fs'
 import { basename, dirname, join, resolve } from 'path'
 import { fileMark, namedPaths } from './asked-files'
 import { runsScript } from '../shared/keys'
@@ -9,7 +9,8 @@ import { runsScript } from '../shared/keys'
  * A standing yes is for one command to the letter: `commandHash` (program, arguments, folder, how the key
  * is given, the files it names), and for a script also the code in its folder. Any of it changed: asked
  * again. What cannot be pinned like that gets no "Always", and the card says why: npm run, make,
- * terraform, `-m`, and a program inside the project that is not a plain interpreter (security review #750).
+ * terraform, `-m`, a program that is itself a script, and one inside the project that is not a plain
+ * interpreter (security review #750).
  */
 
 /** Interpreters that run the one file they are given, and the switches before it that load nothing themselves. */
@@ -40,6 +41,19 @@ export type Standing = { hash: string; script: boolean; places: string[] } | { n
 const NOT_PINNED =
   'It can’t be always allowed: it runs whatever is in the project at that moment, so it asks each time.'
 
+const ITSELF_A_SCRIPT =
+  'It can’t be always allowed: this program is itself a script and can load files that are not checked, so it asks each time.'
+
+function isScript(program: string): boolean {
+  const fd = openSync(program, 'r')
+  try {
+    const head = Buffer.alloc(2)
+    return readSync(fd, head, 0, 2, 0) === 2 && head.toString('latin1') === '#!'
+  } finally {
+    closeSync(fd)
+  }
+}
+
 /** The script a plain `python3 x.py` runs, or null when that is not certain. `names`: what the program is called, and what it is. */
 function scriptOf(names: string[], argv: string[], cwd: string): string | null {
   const kind = PLAIN.find(([name]) => names.every((n) => name.test(n.toLowerCase())))
@@ -66,6 +80,8 @@ export function standingFor(
   try {
     for (const c of commands) {
       const program = real(c.path)
+      // A wrapper (pyenv's python3, a deploy in ~/bin): what it goes on to load is not in the command.
+      if (isScript(program)) return { no: ITSELF_A_SCRIPT }
       const names = [basename(c.argv[0]), basename(c.path), basename(program)]
       const own = [c.path, program].filter((p) => under(p, theirs))
       // By its name first: a python in a venv runs scripts like any other.
@@ -94,28 +110,60 @@ export function standingFor(
   }
 }
 
+/** Which files those are and when they last changed, and the folders they are in. */
+export interface Stamp {
+  files: string
+  folders: Map<string, { ino: number; ctime: number; mtime: number }>
+}
+
+/** Folders and links on the way to `path`, itself too, as far up as the person could move them. */
+function wayTo(path: string, into: Stamp['folders']): void {
+  const me = process.getuid?.()
+  for (let d = path; !into.has(d); d = dirname(d)) {
+    const l = lstatSync(d)
+    if (me !== undefined && l.uid !== me) return
+    if (!l.isFile()) into.set(d, { ino: l.ino, ctime: l.ctimeMs, mtime: l.mtimeMs })
+    if (d === dirname(d)) return
+  }
+}
+
 /**
- * Which files those are and when they changed, taken before the command runs and again after it: the
- * files can be swapped once they have been checked, and put back. Null when it cannot be told.
- * Not noticed: a whole folder moved away and back. An agent with the person's account can always get
- * round this, and the card says so.
+ * Taken before the command runs and again after it: the files can be swapped once they have been
+ * checked, and put back. Null when it cannot be told.
  */
 export function stampOf(
   commands: { argv: string[]; path: string }[],
   cwd: string | null,
   places: string[]
-): string | null {
+): Stamp | null {
   try {
     const h = createHash('sha256')
-    for (const c of commands) {
-      const l = lstatSync(c.path)
-      h.update(JSON.stringify([c.path, l.ino, l.ctimeMs, fileMark(real(c.path), { times: true })]))
-      for (const p of namedPaths(c.argv, cwd))
-        h.update(JSON.stringify([p, fileMark(p, { times: true })]))
+    const used = new Set<string>()
+    const mark = (p: string, only?: RegExp): void => {
+      const m = fileMark(p, { only, times: true, folders: used })
+      h.update(JSON.stringify([p, m]))
+      if (m !== 'none') for (const x of withReal(p)) used.add(x)
     }
-    for (const p of places) h.update(JSON.stringify([p, fileMark(p, { only: CODE, times: true })]))
-    return h.digest('hex')
+    for (const c of commands) for (const p of [c.path, ...namedPaths(c.argv, cwd)]) mark(p)
+    for (const p of places) mark(p, CODE)
+    const folders: Stamp['folders'] = new Map()
+    for (const p of used) wayTo(p, folders)
+    return { files: h.digest('hex'), folders }
   } catch {
     return null
   }
+}
+
+/**
+ * Nothing was swapped between the two. Moving a folder sets its own ctime and not its mtime; writing in
+ * it sets both, and that is fine: a script may write beside itself. So a move hidden behind a new file
+ * in the same folder is not noticed. An agent with the person's account can always get round this, and
+ * the card says so.
+ */
+export function sameStamp(was: Stamp | null, now: Stamp | null): boolean {
+  if (!was || !now || was.files !== now.files) return false
+  return [...was.folders].every(([p, a]) => {
+    const b = now.folders.get(p)
+    return !!b && a.ino === b.ino && (a.ctime === b.ctime || a.mtime !== b.mtime)
+  })
 }

@@ -12,7 +12,7 @@ import { userShellPath } from './claude-cli'
 import { hiddenForms, hideForms, secretParts } from './key-hide'
 import { lookAt, PlaceTaken, writeKeyFile, writeKeyVariable, type Place } from './key-files'
 import { commandHash, findProgram, runWithKeys, sweepKeyRuns } from './key-run'
-import { stampOf, standingFor } from './key-always'
+import { sameStamp, stampOf, standingFor, type Stamp } from './key-always'
 import { KeyVault } from './key-vault'
 import { hookBus, requestKeyUseApproval, TOOL_WAIT_MS } from './hooks'
 import { agentPidsFor, audit, cipher, keyGens, setKeyScrub, trusted } from './logins'
@@ -727,7 +727,7 @@ export function registerKeyTools(
       }
       // Which files run, for a yes nobody is there to give: compared again after each command.
       const pinned = answer === 'always' && !('no' in standing) ? standing : null
-      const stamp = (): string | null => pinned && stampOf(found, cwd, pinned.places)
+      const stamp = (): Stamp | null => pinned && stampOf(found, cwd, pinned.places)
       const stamped = stamp()
       // What they said yes to is what runs: a program swapped while the card was open is another program.
       if (!same())
@@ -768,7 +768,7 @@ export function registerKeyTools(
         if (r.out.trim()) out.push(r.out.trimEnd())
         if (r.err.trim()) out.push(`[errors]\n${r.err.trimEnd()}`)
         out.push(r.stopped ? '(stopped: it took too long)' : `(ended with ${r.code ?? 'a signal'})`)
-        if (pinned && (stamped === null || stamp() !== stamped)) {
+        if (pinned && !sameStamp(stamped, stamp())) {
           try {
             vault().drop(pinned.hash)
           } catch {
@@ -776,10 +776,10 @@ export function registerKeyTools(
           }
           audit(
             ctx.chatId,
-            `🔑 The key ${names}: ${short} is no longer always allowed. Its files changed while it ran, and what ran had the key`
+            `🔑 The key ${names}: ${short} is no longer always allowed, because files it uses changed while it ran. The script may have written them itself; if not, something else changed them, and what ran had the key`
           )
           out.push(
-            '(its files changed while it ran, so the person is asked again next time; commands after it were not run)'
+            '(files it uses changed while it ran, so the person is asked again next time; the script may have written them itself. Commands after it were not run)'
           )
           break
         }

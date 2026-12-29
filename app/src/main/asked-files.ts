@@ -22,55 +22,62 @@ const MANIFESTS = ['package.json', 'Makefile', 'makefile', 'GNUmakefile', 'justf
 
 /**
  * A file or folder's mark; 'none' when there is nothing. Throws when there is too much to look at.
- * `only`: in a folder, the files of that name, also in node_modules and through links to folders.
+ * `only`: in a folder, the files of that name, also in node_modules and through links to folders; a
+ * folder in it without any such file does not count.
  * `times`: not what the files hold but which files they are and when they last changed. A file swapped
  * and put back holds the same and has another time, which a program cannot set back (ctime).
+ * `folders` gets every folder that counted, by its real path.
  */
-export function fileMark(path: string, { only, times }: { only?: RegExp; times?: boolean } = {}): string {
-  const h = createHash('sha256')
+export function fileMark(
+  path: string,
+  { only, times, folders }: { only?: RegExp; times?: boolean; folders?: Set<string> } = {}
+): string {
+  const lines: string[] = []
+  const put = (...line: unknown[]): void => void lines.push(JSON.stringify(line))
   let room = times ? -1 : READ_MAX
   const been = new Set<string>()
   let entries = 0
-  const add = (p: string, name: string): void => {
+  /** Whether something in it counts. */
+  const add = (p: string, name: string): boolean => {
     if (++entries > (only ? CODE_MAX : ENTRIES_MAX)) throw new Error('too many files to check')
     let st: ReturnType<typeof statSync>
     try {
       st = statSync(p)
     } catch {
-      h.update(JSON.stringify([name, 'none']))
-      return
+      put(name, 'none')
+      return true
     }
+    const start = lines.length
     if (times) {
       const l = lstatSync(p)
-      if (l.isSymbolicLink()) h.update(JSON.stringify([name, 'link', l.ino, l.ctimeMs]))
+      if (l.isSymbolicLink()) put(name, 'link', l.ino, l.ctimeMs)
     }
     if (st!.isDirectory()) {
-      if (only) {
-        // Links are followed, so a folder can turn up again, inside itself too.
-        const real = realpathSync(p)
-        h.update(JSON.stringify([name, 'folder', real]))
-        if (been.has(real)) return
-        been.add(real)
-      }
-      h.update(JSON.stringify([name, 'dir', realpathSync(p)]))
+      const real = realpathSync(p)
+      put(name, 'dir', real)
+      // With `only` links are followed, so a folder can turn up again, inside itself too.
+      if (only && been.has(real)) return true
+      been.add(real)
+      let counts = !only || !name
       for (const e of readdirSync(p, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
         if (only ? e.name === '.git' : SKIP.has(e.name)) continue
         // A link to a folder is not followed further in: it could lead round in circles.
-        if (!only && e.isSymbolicLink() && isDir(join(p, e.name))) h.update(JSON.stringify([e.name, 'link', realpathSync(join(p, e.name))]))
-        else if (!only || only.test(e.name) || isDir(join(p, e.name))) add(join(p, e.name), `${name}/${e.name}`)
+        if (!only && e.isSymbolicLink() && isDir(join(p, e.name))) put(e.name, 'link', realpathSync(join(p, e.name)))
+        else if (!only || only.test(e.name) || isDir(join(p, e.name))) counts = add(join(p, e.name), `${name}/${e.name}`) || counts
       }
-      return
+      if (counts) folders?.add(real)
+      else lines.length = start
+      return counts
     }
     if (st!.isFile() && st!.size <= room) {
       room -= st!.size
-      h.update(JSON.stringify([name, 'file', createHash('sha256').update(readFileSync(p)).digest('hex')]))
-      return
-    }
-    h.update(JSON.stringify([name, 'big', st!.size, st!.mtimeMs, st!.ctimeMs, st!.ino, st!.dev]))
+      put(name, 'file', createHash('sha256').update(readFileSync(p)).digest('hex'))
+    } else put(name, 'big', st!.size, st!.mtimeMs, st!.ctimeMs, st!.ino, st!.dev)
+    return true
   }
   if (!exists(path)) return 'none'
   add(path, '')
-  return h.digest('hex')
+  return createHash('sha256').update(lines.join('\n')).digest('hex')
 }
 
 const exists = (p: string): boolean => {

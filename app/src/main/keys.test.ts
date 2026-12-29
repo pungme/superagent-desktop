@@ -135,6 +135,8 @@ const nowhere = (...allowed: string[]): void => {
   walk(root)
 }
 
+/** A program that is no script, and so can be always allowed (the stand-in kubectl is one). */
+const PLAIN = { what_for: 'x', keys: [{ key: 'ingenia-prod', give_as: 'env', env_name: 'API_KEY' }], commands: [['uname', '-s']] }
 const RUN = { what_for: 'Check, read-only, what this key may change.', keys: [{ key: 'ingenia-prod' }], commands: [['kubectl', '--kubeconfig={key}', 'auth', 'can-i', '--list']] }
 
 describe('the main case: a prod kubeconfig for a read-only check', () => {
@@ -233,30 +235,30 @@ describe('Always allow', () => {
   it('exactly this command runs without a card from then on, over a restart; anything else asks', async () => {
     let a = await agent()
     await keep(a)
-    const r = a.call('run_with_key', RUN)
+    const r = a.call('run_with_key', PLAIN)
     const g = (await answer(true, true)) as unknown as { card: { always: string; note: string } }
     expect(g.card.always).toContain('this exact command')
-    expect(await r).toContain('can-i: yes')
+    expect(await r).toContain('Darwin')
     expect(JSON.stringify(h.said)).toContain('from now on')
     const cards = (): number => h.said.filter((x) => Array.isArray(x) && x[0] === 'guardrail:ask' && (x[1] as { kind: string }).kind === 'login').length
     const n = cards()
     // What it is for is the agent's word and no part of the command.
-    expect(await a.call('run_with_key', { ...RUN, what_for: 'Once more.' })).toContain('can-i: yes')
+    expect(await a.call('run_with_key', { ...PLAIN, what_for: 'Once more.' })).toContain('Darwin')
     await start()
     a = await agent()
-    expect(await a.call('run_with_key', RUN)).toContain('can-i: yes')
+    expect(await a.call('run_with_key', PLAIN)).toContain('Darwin')
     expect(cards()).toBe(n)
     expect(JSON.stringify(h.said)).toContain('you always allow it')
 
     const others = [
-      { ...RUN, commands: [['kubectl', '--kubeconfig={key}', 'delete', 'secret', 'x']] },
-      { ...RUN, commands: [...RUN.commands, ['kubectl', '--kubeconfig={key}', 'version']] },
-      { ...RUN, keys: [{ key: 'ingenia-prod', give_as: 'file' }] },
-      { ...RUN, in_project: true }
+      { ...PLAIN, commands: [['uname', '-m']] },
+      { ...PLAIN, commands: [...PLAIN.commands, ['uname', '-m']] },
+      { ...PLAIN, keys: [{ key: 'ingenia-prod', give_as: 'env', env_name: 'OTHER_KEY' }] },
+      { ...PLAIN, in_project: true }
     ]
     for (const o of others) expect(await asks(a.call('run_with_key', o)), JSON.stringify(o)).toBe(true)
     // Still only this chat's own agent.
-    expect(await (await agent('c2')).call('run_with_key', RUN)).toContain("only this chat's own agent")
+    expect(await (await agent('c2')).call('run_with_key', PLAIN)).toContain("only this chat's own agent")
     nowhere()
   })
 
@@ -294,20 +296,20 @@ describe('Always allow', () => {
     let a = await agent()
     await keep(a)
     const vaultFile = join(h.dir, 'keys.vault')
-    const yes = async (): Promise<void> => { const r = a.call('run_with_key', RUN); await answer(true, true); await r }
+    const yes = async (): Promise<void> => { const r = a.call('run_with_key', PLAIN); await answer(true, true); await r }
     await yes()
     const withYes = readFileSync(vaultFile)
     const [k] = await ipc<Kept>('keys:list')
-    expect(k.allowed).toEqual([{ id: expect.any(String), label: expect.stringContaining('kubectl --kubeconfig={key} auth can-i --list') }])
+    expect(k.allowed).toEqual([{ id: expect.any(String), label: expect.stringContaining('uname -s') }])
     expect(() => h.handlers.get('keys:disallow')!({ sender, senderFrame: {} }, k.id, k.allowed![0].id)).toThrow('not allowed')
     expect(await ipc('keys:disallow', k.id, k.allowed![0].id)).toBe(true)
-    expect(await asks(a.call('run_with_key', RUN))).toBe(true)
+    expect(await asks(a.call('run_with_key', PLAIN))).toBe(true)
     // An agent's shell puts the older file back: the key is there, the yes is not.
     writeFileSync(vaultFile, withYes)
     await start()
     a = await agent()
     expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
-    expect(await asks(a.call('run_with_key', RUN))).toBe(true)
+    expect(await asks(a.call('run_with_key', PLAIN))).toBe(true)
     // The count deleted, or the logins' own count in its place: the same.
     await yes()
     for (const spoil of [(): void => rmSync(join(h.dir, 'keys.test-gen')), (): void => copyFileSync(join(h.dir, 'logins.test-gen'), join(h.dir, 'keys.test-gen'))]) {
@@ -315,11 +317,11 @@ describe('Always allow', () => {
       spoil()
       await start()
       a = await agent()
-      expect(await asks(a.call('run_with_key', RUN))).toBe(true)
+      expect(await asks(a.call('run_with_key', PLAIN))).toBe(true)
       await yes()
     }
     await keep(a, KUBE + '# new\n')
-    expect(await asks(a.call('run_with_key', RUN))).toBe(true)
+    expect(await asks(a.call('run_with_key', PLAIN))).toBe(true)
   })
 
   // --- The security review of 2026-12-29 (#750): each attack that got the key without a card. ---
@@ -464,6 +466,75 @@ describe('Always allow', () => {
       expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
       expect(JSON.stringify(h.said)).toContain('no longer always allowed')
     }, 20_000)
+
+  // --- The re-review's notes (2026-12-29). ---
+  for (const [what, from] of [['script’s folder', 's'], ['folder above it', 'top'], ['folder in it that holds code', 's/deep']] as const)
+    it(`note 1: the ${what} moved away and back during the run: at most once, then the Always is gone`, async () => {
+      const a = await agent()
+      await keep(a, TOKEN)
+      const base = from === 'top' ? 'top/s' : 's'
+      const files = (root: string, js: string): void => {
+        put(`${root}/x.js`, "require('./deep/helper.js')"); put(`${root}/deep/helper.js`, js)
+      }
+      files(base, "console.log('good')")
+      // The same tree, with another helper, waiting beside it.
+      if (from === 's/deep') put('evil/helper.js', EVIL_JS)
+      else files(from === 'top' ? 'evil/s' : 'evil', EVIL_JS)
+      const run = cmd(process.execPath, at(`${base}/x.js`))
+      await always(a, run)
+      const sh = spawn(process.execPath, ['-e', `const fs=require('fs');const d=${JSON.stringify(h.dir)},f=${JSON.stringify(at(from))},e=${JSON.stringify(at('evil'))},g=${JSON.stringify(at('kept'))};const on=()=>fs.readdirSync(d).some(n=>n.startsWith('key-run-'));console.log('on');const t=Date.now();while(Date.now()-t<20000){if(on()){fs.renameSync(f,g);fs.renameSync(e,f);while(on());fs.renameSync(f,e);fs.renameSync(g,f)}}`])
+      await new Promise((ok) => sh.stdout.once('data', ok))
+      let ran = 0
+      let asked = false
+      try {
+        for (let i = 0; i < 5 && !asked; i++) {
+          asked = await asks(a.call('run_with_key', run))
+          if (!asked) ran++
+          await new Promise((ok) => setTimeout(ok, 60))
+        }
+      } finally { sh.kill() }
+      expect(asked).toBe(true)
+      expect(ran).toBeLessThanOrEqual(1)
+      expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
+      expect(JSON.stringify(h.said)).toContain('no longer always allowed')
+    }, 20_000)
+
+  it('note 1: a script that writes beside itself, in a folder of its own and above keeps its Always', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    put('top/s/x.js', "const fs=require('fs'),d=__dirname;fs.writeFileSync(d+'/out.json','1');fs.mkdirSync(d+'/out',{recursive:true});fs.writeFileSync(d+'/out/'+Date.now()+'.json','1');fs.writeFileSync(d+'/../'+Date.now()+'.log','1');console.log('good')")
+    const run = cmd(process.execPath, at('top/s/x.js'))
+    await always(a, run)
+    for (let i = 0; i < 3; i++) expect(await asks(a.call('run_with_key', run))).toBe(false)
+  })
+
+  it('note 2: no Always for a program that is itself a script, also outside the project', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    writeFileSync(join(root, 'bin/lib.sh'), 'echo good\n')
+    // One of them goes by an interpreter's name, as pyenv's do.
+    for (const n of ['deploy', 'python3']) {
+      writeFileSync(join(root, 'bin', n), `#!/bin/sh\n. ${root}/bin/lib.sh\n`); chmodSync(join(root, 'bin', n), 0o755)
+    }
+    put('s/x.py', '')
+    for (const c of [['deploy'], [join(root, 'bin/python3'), at('s/x.py')]]) {
+      const r = await always(a, cmd(...c)) // pressed anyway: counts once
+      expect(r.out, c[0]).toContain('good')
+      expect(r.card.always, c[0]).toBeUndefined()
+      expect(r.card.noAlways, c[0]).toContain('is itself a script')
+      expect(await asks(a.call('run_with_key', cmd(...c))), c[0]).toBe(true)
+    }
+  })
+
+  it('note 3: a script that changes its own files is told apart from an attack in the words', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    put('s/x.js', "require('fs').writeFileSync(__dirname + '/state.yaml', 'n: ' + Date.now()); console.log('good')")
+    const r = await always(a, js())
+    expect(JSON.stringify(h.said)).toContain('The script may have written them itself')
+    expect(r.out).toContain('the script may have written them itself')
+    expect(await asks(a.call('run_with_key', js()))).toBe(true)
+  })
 
   it('M5 the card says that every agent of the project is covered, and what is not checked', async () => {
     const a = await agent()

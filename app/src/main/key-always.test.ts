@@ -18,7 +18,7 @@ const proj = join(root, 'proj')
 const bin = join(root, 'bin')
 for (const d of [proj, bin, join(proj, 's'), join(proj, 's/deep')]) mkdirSync(d)
 for (const n of ['python3', 'node', 'npm', 'bun', 'make', 'kubectl', 'curl', 'terraform', 'perl', 'ruby']) {
-  writeFileSync(join(bin, n), '#!/bin/sh\n')
+  writeFileSync(join(bin, n), 'a binary')
   chmodSync(join(bin, n), 0o755)
 }
 writeFileSync(join(proj, 's/x.py'), 'print(1)')

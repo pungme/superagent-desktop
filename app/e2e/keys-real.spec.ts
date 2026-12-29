@@ -442,6 +442,21 @@ current-context: prod
     await use.getByTestId('key-use-deny').click()
     await npm
 
+    // A program that is itself a script: the same, in its own words.
+    writeFileSync(join(home, '.local/bin/deploy-shop'), '#!/bin/sh\necho deployed\n')
+    chmodSync(join(home, '.local/bin/deploy-shop'), 0o755)
+    const wrapper = tool(plain, 'run_with_key', {
+      what_for: 'Deploy the shop to the test server.',
+      keys: [{ key: 'ingenia-prod', give_as: 'env', env_name: 'DEPLOY_KEY' }],
+      commands: [[join(home, '.local/bin/deploy-shop')]]
+    })
+    await expect(use).toBeVisible({ timeout: 20_000 })
+    await expect(use.getByTestId('key-use-always')).toHaveCount(0)
+    await expect(use.getByTestId('key-use-always-note')).toContainText('is itself a script')
+    await shoot('9-itself-a-script-card', '[data-testid="key-use"]:visible')
+    await use.getByTestId('key-use-once').click()
+    expect(await wrapper).toContain('deployed')
+
     // 3. Two keys for files: a new one in the home folder, a line in a .env that git tracks.
     const files = tool(plain, 'ask_for_key', {
       reason: 'The shop’s dev server reads both from these files when it starts.',
