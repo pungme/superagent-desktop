@@ -21876,16 +21876,6 @@ body.cd-resizing * {
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
-/* No agents: one empty card outline, so every row keeps the same rhythm. */
-.sc-empty {
-  width: 20px;
-  height: 20px;
-  border-radius: 6px;
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
-}
-[data-theme='dark'] .sc-empty {
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
-}
 /* The state only: "Needs you", "2 need you · 3 working", "10 waiting · 2 done". The loudest state
    always shows; each next one shows only when it fits whole: the line wraps and only its first
    row is visible, so a count never ends in an ellipsis. */

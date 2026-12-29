@@ -2974,12 +2974,15 @@ function ConductorRow({
             </span>
           ))}
         </span>
-        <AgentStack
-          ws={row.workspaceId}
-          agents={row.agents ?? []}
-          total={row.total}
-          openAgent={openAgent}
-        />
+        {/* No agents, no row for them: the words already say so (the person, 2026-12-29). */}
+        {(row.total > 0 || (row.agents ?? []).length > 0) && (
+          <AgentStack
+            ws={row.workspaceId}
+            agents={row.agents ?? []}
+            total={row.total}
+            openAgent={openAgent}
+          />
+        )}
       </span>
     </div>
   )
@@ -3050,7 +3053,6 @@ function AgentStack({
         </button>
       ))}
       {more > 0 && <span className="sc-plus">+{more}</span>}
-      {count === 0 && <span className="sc-empty" />}
     </span>
   )
 }
