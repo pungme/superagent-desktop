@@ -1,3 +1,4 @@
+import './assets/motion.css'
 import './assets/main.css'
 import './assets/polish.css'
 import './assets/settings-agents.css'
