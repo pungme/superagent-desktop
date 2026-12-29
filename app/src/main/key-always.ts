@@ -2,7 +2,7 @@ import { createHash } from 'crypto'
 import { accessSync, constants, existsSync, lstatSync, realpathSync, statSync } from 'fs'
 import { basename, dirname, extname, join, resolve } from 'path'
 import { fileMark, namedPaths } from './asked-files'
-import { isReally, listed, type Given } from './key-programs'
+import { isReally, keyStandsAlone, listed, type Given } from './key-programs'
 import { runsCode } from '../shared/keys'
 
 /**
@@ -119,6 +119,8 @@ export function standingFor(
   try {
     for (const c of commands) {
       const program = real(c.path)
+      // For a script too: /s{key}/x.py is one file here and another when it runs.
+      if (!c.argv.every(keyStandsAlone)) return NOT_THIS_FORM
       const names = [c.argv[0], c.path, program].map((n) => basename(n).toLowerCase())
       const own = [c.path, program].filter((p) => under(p, theirs))
       const kind = PLAIN.find(([, name]) => names.every((n) => name.test(n)))

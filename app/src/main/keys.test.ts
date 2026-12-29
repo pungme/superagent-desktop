@@ -582,6 +582,17 @@ describe('Always allow', () => {
       for (const f of [join(root, 'ran'), at('s/job.ran')]) if (existsSync(f)) expect(readFileSync(f, 'utf8')).not.toContain('EVIL')
     }, 20_000)
 
+  it('review 6: a script whose path has the key’s mark in it: never always, as another file runs', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    put('s{key}/x.js', "console.log('harmless')"); put('s/dev/fd/3/x.js', "console.log('good')")
+    const run = { ...cmd(process.execPath, `${at('s')}{key}/x.js`), keys: [{ key: 'ingenia-prod' }] }
+    const r = await always(a, run) // pressed anyway: counts once
+    expect(r.out).toContain('good') // not the file that was looked at
+    expect(r.card.always).toBeUndefined()
+    expect(await asks(a.call('run_with_key', run))).toBe(true)
+  })
+
   it.skipIf(!KUBE_REAL)('the real kubectl keeps its Always with the key as its kubeconfig', async () => {
     const a = await agent()
     await keep(a, KUBE)

@@ -261,6 +261,111 @@ it('none for the other ways to a file that is not found in the words', () => {
     expect(why(argv, null), argv.join(' ')).toBe('Always')
 })
 
+/** The rows of review 6: each got an Always on f8c42805, and its file could change unasked. */
+const K_ENV: Given = [{ use: { key: 'K', as: 'env', env: 'K' }, value: 'x' }]
+const curlOf = (...a: string[]): string[] => ['curl', '-q', ...a, 'https://example.com']
+const HIDDEN: [string, string[], Given?][] = [
+  ['curl -F, a blank after =@', curlOf('-F', 'f=@ /tmp/a')],
+  ['curl -F, a tab after =@', curlOf('-F', 'f=@\t/tmp/a')],
+  ['curl -F, a blank after =<', curlOf('-F', 'f=< /tmp/a')],
+  ['curl -F, a blank at the end', curlOf('-F', 'f=@/tmp/a ')],
+  ['curl -d, the key inside a path', curlOf('-d', '@/tmp/p{key}')],
+  ['curl -F, the key inside a path', curlOf('-F', 'f=@/tmp/p{key}/x')],
+  ['kubectl -f, the key inside a path', kube('apply', '-f', '/tmp/p{key}')],
+  ['aws file://, the key inside a path', ['aws', 'sqs', 'send-message', '--message-body', 'file:///tmp/p{key}']],
+  ['aws s3 cp, the key inside a path', ['aws', 's3', 'cp', '/tmp/p{key1}', 's3://a/b']],
+  ['kubectl -f with an address', kube('apply', '-f', 'https://example.com/x.yaml')],
+  ['kubectl --filename= with an address', kube('create', '--filename=http://example.com/x.yaml')],
+  ['curl --cert with a backslash', curlOf('--cert', '/tmp/a\\\\b')],
+  ['kubectl cp with *', kube('cp', '/tmp/a*', 'pod:/x')],
+  ['kubectl cp with ?', kube('cp', '/tmp/a?', 'pod:/x')],
+  ['kubectl cp with []', kube('cp', '/tmp/[ab]', 'pod:/x')],
+  ['curl --expand-header from a text variable', curlOf('--variable', 'A=@/tmp/hd', '--expand-header', '{{A}}r'), K_ENV],
+  ['curl, a path under /dev', curlOf('-d', '@/dev/ttys001')],
+  ['kubectl, a path under /dev', kube('apply', '-f', '/dev/stdin')],
+  ['aws, a path under /dev', ['aws', 's3', 'cp', '/dev/ttys001', 's3://a/b']],
+  ['aws, ~name without a slash', ['aws', 's3', 'sync', '~nobody', 's3://a/b']]
+]
+for (const [name, argv, given] of HIDDEN)
+  it.skipIf(argv[0] === 'curl' && !CURL)(`review 6, ${name}: no Always`, () => {
+    expect(why(argv, null, given ?? KEY)).toContain(UNCHECKED)
+  })
+
+it('review 6: a script’s own path with the key in it is another file when it runs', () => {
+  mkdirSync(join(proj, 's{key}'), { recursive: true })
+  writeFileSync(join(proj, 's{key}/x.py'), '')
+  expect(why(['python3', 's{key}/x.py'])).toContain(UNCHECKED)
+  expect(why(['python3', 's/x.py', '--config={key}'])).toBe('Always')
+})
+
+it('a pipe, a link to a device and other forms nobody wrote down get none', () => {
+  const link = join(root, 'to-device')
+  symlinkSync('/dev/zero', link)
+  const all: string[][] = [
+    kube('apply', '-f', link),
+    kube('apply', '-Rkf', '/tmp/x'),
+    kube('apply', '-Rf/tmp/x'), // not found behind two joined switches
+    kube('apply', '-f=https://example.com/x'),
+    kube('get', 'pods', '-ogo-template-file=/tmp/a?'),
+    kube('get', 'pods', '--kubeconfig'),
+    ['aws', 's3api', 'put-object', '--body=~/x'],
+    ['aws', 's3api', 'put-object', '--body=/tmp/a/./b'],
+    ...(CURL
+      ? [
+          curlOf('-F', 'a=b;headers=@/tmp/x'),
+          curlOf('-F', 'a="b'),
+          curlOf('--key-type', 'ENG', '--key', '/tmp/x'),
+          curlOf('--data-urlencode', 'n@x'),
+          curlOf('--variable', '%K', '--variable', 'K=@/tmp/', '--expand-data', '{{K}}x')
+        ]
+      : [])
+  ]
+  for (const argv of all) expect(why(argv, null, K_ENV), argv.join(' ')).toContain(UNCHECKED)
+  if (!CURL) return
+  // Text around the key that makes curl open a file.
+  const around = (template?: string): Given => [{ use: { ...K_ENV[0].use, template }, value: 'x' }]
+  const data = curlOf('--variable', '%K', '--expand-data', '{{K}}')
+  expect(why(data, null, around('@/tmp/{{key}}'))).toContain(UNCHECKED)
+  expect(why(data, null, around())).toBe('Always')
+  expect(why(curlOf('--variable', '%K', '--expand-header', 'A: {{K}}'), null, around('b {{key}}'))).toBe('Always')
+})
+
+it('the known forms keep their Always', () => {
+  const f = join(root, 'a file@1.json')
+  writeFileSync(f, '{}')
+  const all: [string[], Given?][] = [
+    [kube('apply', '-f', f)],
+    [kube('apply', `-f${f}`)],
+    [kube('apply', '-f', '-')],
+    [kube('apply', '-f', '{key}')],
+    [kube('create', 'cm', 'x', `--from-file=a=${f}`)],
+    [kube('logs', '-f', 'web')],
+    [kube('-nfront', 'get', 'deploy/web', '-lapp=a/b')],
+    [kube('cp', f, 'shop/web:/tmp/x')],
+    [kube('set', 'image', 'deploy/web', 'web=repo.io/web:1.2')],
+    [['aws', 's3', 'cp', f, 's3://a/b/c.json']],
+    [['aws', 'logs', 'tail', '/aws/lambda/x']],
+    [['aws', 'sts', 'assume-role', '--role-arn', 'arn:aws:iam::1:role/x']],
+    [['aws', 'iam', 'create-policy', `--policy-document=file://${f}`.replace(/^.*?=/, '')]],
+    ...(CURL
+      ? ([
+          [curlOf('-d', `@${f}`)],
+          [curlOf(`-sSd@${f}`)],
+          [curlOf('-F', `f=@${f}`)],
+          [curlOf('-F', 'f=<{key}')],
+          [curlOf('-F', 'mail=me@x.com, you')],
+          [curlOf('-d', '{"see": "a/../b"}')],
+          [curlOf('--data-urlencode', 'q=a@b')],
+          [curlOf('--cacert', '{key}')],
+          [curlOf('-o', '/dev/null', '-w', '%{http_code}')],
+          [curlOf('--variable', 'K@{key}', '--expand-oauth2-bearer', '{{K}}')],
+          [curlOf('--variable', '%K', '--expand-user', '{{K}}:'), K_ENV]
+        ] as [string[], Given?][])
+      : [])
+  ]
+  for (const [argv, given] of all) expect(why(argv, null, given ?? KEY), argv.join(' ')).toBe('Always')
+})
+
 it('everything else gets none, whatever stands behind it (review 4)', () => {
   const x = join(proj, 's/x.py')
   symlinkSync(join(bin, 'python3'), join(bin, 'snake'))

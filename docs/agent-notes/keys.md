@@ -37,8 +37,10 @@ An agent wrote `~/.curlrc` / `~/.kube/kuberc`, and a command the person had allo
     those forms, and add a row per form to `key-always.test.ts`. kubectl: `--kubeconfig` only as `{key}`, whose content has no exec,
     auth-provider or file names; no plugins, editors, diff, `-k`. aws: known services only, no `help`, no settings file as the key; its whole
     install folder counts (`whole`). curl: what `guardArgs` allows, the system's one only.
-  - **Every file the command reads must be one `namedPaths` finds** (review 5), or its content changes unasked. No Always for `..`, a folder,
-    `~`, `$`, wildcards or lists of files, `file://` inside a longer word, or a path curl puts together from variables.
+  - **Every word is one known to be good, or no Always** (review 6, after three rounds of new spellings; `isWatched`, `keyStandsAlone`,
+    `plainWord` in key-programs.ts). A file: a plain full path, found by `namedPaths`, that is a regular file or not there yet. `{key}`: alone
+    or right behind `name=`, `@`, `file://`, for scripts too (it becomes /dev/fd/3). curl: `curlValue` names what each switch may hold. A form
+    that is missing gets added there as a good one; never add a bad one to look for.
   - **A program counts by its real file** (`isReally`): the system's own, or one that holds the text only the real one has. A copy, a link or a
     script (pyenv, Homebrew's aws) under a listed name gets none. A program built to deceive passes; what is in the file is still pinned.
   - **A stricter rule raises `ALWAYS_RULE`** (key-vault.ts): what an older one gave leaves the vault at the next start.
