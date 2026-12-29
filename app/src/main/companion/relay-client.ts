@@ -60,6 +60,10 @@ export function quotaWaitMs(now: number, soon = false, random = Math.random()): 
 }
 
 export class RelayClient extends EventEmitter implements PhoneLink {
+  constructor(private readonly networkAllowed: () => boolean = () => true) {
+    super()
+  }
+
   private ws: WebSocket | null = null
   private url = ''
   private stopped = true
@@ -151,7 +155,7 @@ export class RelayClient extends EventEmitter implements PhoneLink {
 
   /** Ask the relay to send an APNs push (it holds the key). */
   push(req: Record<string, unknown>): boolean {
-    if (!this.authed || !this.ws || this.ws.readyState !== WebSocket.OPEN) return false
+    if (!this.networkAllowed() || !this.authed || !this.ws || this.ws.readyState !== WebSocket.OPEN) return false
     this.pacer.send(null, JSON.stringify({ t: 'push', ...req }), true)
     return true
   }
@@ -190,6 +194,10 @@ export class RelayClient extends EventEmitter implements PhoneLink {
   }
 
   private connect(): void {
+    if (!this.networkAllowed()) {
+      this.stop()
+      return
+    }
     if (this.stopped) return
     this.clearTimers()
     this.authed = false

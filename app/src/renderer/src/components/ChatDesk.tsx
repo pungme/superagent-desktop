@@ -44,6 +44,8 @@ import {
   readChatWidth,
   openPaneMin,
   roomFit,
+  toolRoomFit,
+  TOOL_MIN,
   roomNeed,
   type RoomFit
 } from '../../../shared/conductor-split'
@@ -60,7 +62,6 @@ import {
   chatBasis,
   DIVIDER_W,
   paneBasis,
-  paneMin,
   settleTabs,
   shareAt,
   TAB_STRIP_W,
@@ -409,6 +410,34 @@ export const ChatDesk = memo(function ChatDesk({
       }}
     />
   )
+  // Width of the file tree, draggable at its right edge and remembered per project.
+  const [filesWidth, setFilesWidth] = useState(() => {
+    const saved = Number(localStorage.getItem(`filesWidth:${ws.id}`))
+    return saved >= 160 && saved <= 560 ? saved : 220
+  })
+  const onFilesDividerDown = useCallback(
+    (e: React.PointerEvent) => {
+      e.preventDefault()
+      const startX = e.clientX
+      // Drawn narrower than saved when the pane is tight: drag from what is on screen.
+      const startW = e.currentTarget.parentElement?.getBoundingClientRect().width ?? filesWidth
+      const move = (ev: PointerEvent): void => {
+        setFilesWidth(Math.min(560, Math.max(160, startW + (ev.clientX - startX))))
+      }
+      const up = (): void => {
+        window.removeEventListener('pointermove', move)
+        window.removeEventListener('pointerup', up)
+        setFilesWidth((w) => {
+          localStorage.setItem(`filesWidth:${ws.id}`, String(w))
+          return w
+        })
+      }
+      window.addEventListener('pointermove', move)
+      window.addEventListener('pointerup', up)
+    },
+    [ws.id, filesWidth]
+  )
+
   const fileEl = openFilePath ? (
     <FileViewer path={openFilePath} cwd={filesRoot} onClose={() => closeFile(ws.id, chatId)} />
   ) : null
@@ -478,6 +507,27 @@ export const ChatDesk = memo(function ChatDesk({
   )
   // The pane opened beside the tab is drawn in its own card (below), never as the tab.
   const besideIs = (t: DeskTab): boolean => !conductorView && !bigPage && beside === t
+  // In the Conductor, Files is one pane like Todo, Terminal and Browser: the tree and the file it
+  // opened share the desk card. As a column of its own the tree took a second share of the row and
+  // pushed the chat past the window's edge. A narrow split window keeps the tree beside its mini.
+  const treeInDesk = isMain && filesOpen && !dock && !miniWanted && ws.kind !== 'browser'
+  const filesEl = treeInDesk ? (
+    <div className="files-desk">
+      <div className={`files-desk-in${fileEl ? ' both' : ''}`}>
+        <div
+          key="tree"
+          className="files-side files-desk-tree"
+          style={fileEl ? { flexBasis: filesWidth } : undefined}
+        >
+          <FileTree cwd={filesRoot} workspaceId={ws.id} />
+          {fileEl && <div className="files-divider" onPointerDown={onFilesDividerDown} />}
+        </div>
+        {fileEl && <div className="files-desk-file">{fileEl}</div>}
+      </div>
+    </div>
+  ) : (
+    fileEl
+  )
   const surface = conductorView ? (
     cdPanel
   ) : uapp ? (
@@ -507,12 +557,12 @@ export const ChatDesk = memo(function ChatDesk({
     termEl
   ) : boardOpen && !bigPage && !besideIs('board') ? (
     boardEl
-  ) : openFilePath && !bigPage && !besideIs('files') ? (
-    fileEl
+  ) : filesEl && !bigPage && !besideIs('files') ? (
+    filesEl
   ) : (browserOpen && !besideIs('browser')) || bigPage ? (
     browserEl
   ) : null
-  // Files beside is the tree on the left plus any file it opens: only a file needs the card.
+  // Files beside: outside the Conductor the tree is on the left, so only a file needs the card.
   const besideEl =
     beside && !conductorView && !bigPage && !uapp
       ? beside === 'term'
@@ -524,7 +574,7 @@ export const ChatDesk = memo(function ChatDesk({
             ? boardEl
             : null
           : beside === 'files'
-            ? fileEl
+            ? filesEl
             : browserOpen
               ? browserEl
               : null
@@ -533,7 +583,8 @@ export const ChatDesk = memo(function ChatDesk({
   // A docked agent shows no panes, except its page while that shows big.
   const paneOpen = dock
     ? bigPage
-    : !!uapp ||
+    : treeInDesk ||
+      !!uapp ||
       !!stripApp ||
       conductorView ||
       browserOpen ||
@@ -1107,7 +1158,15 @@ export const ChatDesk = memo(function ChatDesk({
     ro.observe(el)
     return () => ro.disconnect()
   }, [uapp?.id])
-  const chatShare = uapp ? (appNarrow ? appShareV : appShare) : ratio
+  const roomOn = isMain && !agentsHidden && visible && !inSplit && !miniWanted && !dock && !hidden
+  const [fit, setFit] = useState<RoomFit>({ collapseSidebar: false, hideAgents: false })
+  const toolStacked = roomOn && cdCompact && !!fit.stackTool
+  // The chat's share of the height while a tool sits above it, apart from the side-by-side share.
+  const [stackShare, setStackShare] = useState(() => {
+    const saved = Number(localStorage.getItem(`splitv:conductor:${ws.id}`))
+    return saved >= 0.3 && saved <= 0.8 ? saved : 0.55
+  })
+  const chatShare = uapp ? (appNarrow ? appShareV : appShare) : toolStacked ? stackShare : ratio
   // The tabs' strip down the left edge. A window of a split keeps its tabs in its own small header,
   // and an app, a docked agent and Chats have none.
   const tabStrip = !(inSplit && tile) && !dock && !uapp && !plain
@@ -1131,7 +1190,8 @@ export const ChatDesk = memo(function ChatDesk({
     },
     [ws.id, stripW]
   )
-  // To-dos opened, or a pane opened beside the tab, get their room (never on a chat switch).
+  // Conductor tools share one width. Elsewhere, To-dos or an explicit second pane
+  // get extra room (never on a chat switch).
   const besideShown =
     !!beside &&
     (beside === 'board'
@@ -1147,8 +1207,8 @@ export const ChatDesk = memo(function ChatDesk({
     roomWas.current = { key: deskKey, board: boardOpen, beside: besideShown }
     if (was.key !== deskKey) return
     if (besideShown && !was.beside) widenForBoard(VIEW_MIN * 2 + 120)
-    else if (boardOpen && !was.board) widenForBoard()
-  }, [boardOpen, besideShown, deskKey, widenForBoard])
+    else if (boardOpen && !was.board && !isMain) widenForBoard()
+  }, [boardOpen, besideShown, deskKey, widenForBoard, isMain])
   const [dragging, setDragging] = useState(false)
   // Where the chat sits relative to the pane: beside it (default) or below it,
   // for when a wide page matters more than a tall transcript. Per project.
@@ -1157,7 +1217,16 @@ export const ChatDesk = memo(function ChatDesk({
   )
   // The Conductor's columns are fixed (view | chat | agents): it is always beside, whatever the
   // project's other chats chose, and it has no toggle to change that.
-  const layout = uapp && appNarrow && !inSplit ? 'bottom' : isMain || uapp ? 'side' : savedLayout
+  // Only a row without room for a tool beside a readable chat puts the tool above it.
+  const layout = isMain && !uapp
+    ? toolStacked
+      ? 'bottom'
+      : 'side'
+    : uapp
+      ? appNarrow && !inSplit
+        ? 'bottom'
+        : 'side'
+      : savedLayout
   const toggleLayout = (): void => {
     const next = layout === 'side' ? 'bottom' : 'side'
     localStorage.setItem(`layout:${ws.id}`, next)
@@ -1191,10 +1260,9 @@ export const ChatDesk = memo(function ChatDesk({
     !!activeChat
   // A narrow window never squeezes the Conductor chat (review #236: 230px at the 800px window,
   // "M e s s a g e" one letter per line). The agents narrow to their compact cards first (CSS
-  // minimums below), then the sidebar folds away for now (App, `cove:conductor-room`), and only
-  // then does an agents column step aside (`roomFit` in shared/conductor-split.ts).
-  const roomOn = isMain && !agentsHidden && visible && !inSplit && !miniWanted && !dock && !hidden
-  const [fit, setFit] = useState<RoomFit>({ collapseSidebar: false, hideAgents: false })
+  // minimums below), then the sidebar folds (App, `cove:conductor-room`). With a tool open the
+  // sidebar is never folded: the compact agents step aside, then the tool goes above the chat
+  // (`toolRoomFit`).
   // An agent opened in this project's list (the inspector's docked chat): it needs a chat's room.
   const agentOpen = useStore((s) => isMain && !!s.dock && s.dock.ws === ws.id)
   // What the inspector draws round its docked chat, measured once it is there.
@@ -1237,13 +1305,6 @@ export const ChatDesk = memo(function ChatDesk({
             ? parseFloat(getComputedStyle(split).paddingLeft) +
               parseFloat(getComputedStyle(split).paddingRight)
             : 0
-        // Beside the chat, the file tree takes its share of the same row: without it in the sum, Files +
-        // To-dos (or Files + Terminal) left the chat its minimum but pushed its right end under the
-        // agents column, covering Attach, Mic and Send. The sidebar folds (then the agents step aside)
-        // for it like for any other column.
-        const filesW = !conductorView
-          ? (row.querySelector('.files-side')?.getBoundingClientRect().width ?? 0)
-          : 0
         const open = conductorView && agentOpen
         let chrome: number | undefined
         if (open) {
@@ -1256,18 +1317,16 @@ export const ChatDesk = memo(function ChatDesk({
           }
         }
         const layout = open ? 'open' : conductorView ? 'full' : 'compact'
-        const next = roomFit(
-          room,
-          sidebar,
-          roomNeed(
-            layout,
-            pad + filesW + (layout === 'compact' ? DIVIDER_W : 0),
-            chrome ?? openChrome ?? undefined
-          ),
-          auto
-        )
+        const next: RoomFit =
+          layout === 'compact'
+            ? toolRoomFit(room)
+            : roomFit(room, sidebar, roomNeed(layout, pad, chrome ?? openChrome ?? undefined), auto)
         setFit((f) =>
-          f.collapseSidebar === next.collapseSidebar && f.hideAgents === next.hideAgents ? f : next
+          f.collapseSidebar === next.collapseSidebar &&
+          f.hideAgents === next.hideAgents &&
+          !!f.stackTool === !!next.stackTool
+            ? f
+            : next
         )
         say(next.collapseSidebar)
       })
@@ -1282,7 +1341,7 @@ export const ChatDesk = memo(function ChatDesk({
       window.removeEventListener('resize', measure)
       say(false)
     }
-  }, [roomOn, conductorView, deskKey, agentOpen, openChrome, filesOpen, stripW])
+  }, [roomOn, conductorView, deskKey, agentOpen, openChrome, stripW])
   // Not even room for Main's chat and an opened agent's: Main steps aside while the agent is open
   // (kept mounted at no width, like a floating chat: its agent lives in it). Back brings it.
   const mainAside = roomOn && conductorView && agentOpen && fit.hideAgents
@@ -1346,33 +1405,6 @@ export const ChatDesk = memo(function ChatDesk({
       window.cove.floatPlace(null)
     }
   }, [floating, activeChat?.id, overlayCount])
-  // Width of the file tree, draggable at its right edge and remembered per project.
-  const [filesWidth, setFilesWidth] = useState(() => {
-    const saved = Number(localStorage.getItem(`filesWidth:${ws.id}`))
-    return saved >= 160 && saved <= 560 ? saved : 220
-  })
-  const onFilesDividerDown = useCallback(
-    (e: React.PointerEvent) => {
-      e.preventDefault()
-      const startX = e.clientX
-      const startW = filesWidth
-      const move = (ev: PointerEvent): void => {
-        setFilesWidth(Math.min(560, Math.max(160, startW + (ev.clientX - startX))))
-      }
-      const up = (): void => {
-        window.removeEventListener('pointermove', move)
-        window.removeEventListener('pointerup', up)
-        setFilesWidth((w) => {
-          localStorage.setItem(`filesWidth:${ws.id}`, String(w))
-          return w
-        })
-      }
-      window.addEventListener('pointermove', move)
-      window.addEventListener('pointerup', up)
-    },
-    [ws.id, filesWidth]
-  )
-
   const onDeskDividerDown = useCallback(
     (e: React.PointerEvent) => {
       e.preventDefault()
@@ -1420,6 +1452,7 @@ export const ChatDesk = memo(function ChatDesk({
         if (!Number.isFinite(share)) return
         if (uapp)
           (layout === 'bottom' ? setAppShareV : setAppShare)(Math.min(0.6, Math.max(0.22, share)))
+        else if (toolStacked) setStackShare(Math.min(0.8, Math.max(0.3, share)))
         else setRatio(Math.min(0.8, Math.max(0.2, share)))
       }
       const up = (): void => {
@@ -1437,6 +1470,13 @@ export const ChatDesk = memo(function ChatDesk({
           })
           return
         }
+        if (toolStacked) {
+          setStackShare((r) => {
+            localStorage.setItem(`splitv:conductor:${ws.id}`, String(r))
+            return r
+          })
+          return
+        }
         setRatio((r) => {
           localStorage.setItem(
             layout === 'bottom' ? `splitv:${ws.id}` : `split:${ws.id}`,
@@ -1448,7 +1488,7 @@ export const ChatDesk = memo(function ChatDesk({
       window.addEventListener('pointermove', move)
       window.addEventListener('pointerup', up)
     },
-    [ws.id, layout, uapp, stripW]
+    [ws.id, layout, uapp, stripW, toolStacked]
   )
 
   return (
@@ -1934,7 +1974,7 @@ export const ChatDesk = memo(function ChatDesk({
             </button>
           </div>
         )}
-        {filesOpen && !dock && ws.kind !== 'browser' && (
+        {filesOpen && !treeInDesk && !dock && ws.kind !== 'browser' && (
           <div className="files-side" style={{ flexBasis: filesWidth }}>
             <FileTree cwd={filesRoot} workspaceId={ws.id} />
             <div className="files-divider" onPointerDown={onFilesDividerDown} />
@@ -1979,7 +2019,15 @@ export const ChatDesk = memo(function ChatDesk({
                                 ? '100%'
                                 : paneBasis(chatShare, layout === 'side' ? stripW : 0),
                             // Beside the Conductor chat a page or To-dos keep a usable width too.
-                            ...(cdCompact ? { minWidth: paneMin(agentsAside ? stripW : 0) } : {}),
+                            // `toolRoomFit` makes sure the row has room for both.
+                            ...(toolStacked
+                              ? { minHeight: 'min(160px, 35%)' }
+                              : cdCompact
+                                ? {
+                                    minWidth: `min(${TOOL_MIN}px, 100%)`,
+                                    maxWidth: `max(${TOOL_MIN}px, calc(100% - ${CHAT_MIN + DIVIDER_W}px))`
+                                  }
+                                : {}),
                             // The agents take what the chat leaves, never less than their minimum.
                             ...(conductorView
                               ? {
@@ -2117,6 +2165,7 @@ export const ChatDesk = memo(function ChatDesk({
                     // Never squeezed: the agents, the sidebar and the compact column give way
                     // first (`roomFit`).
                     ...(conductorView || cdCompact ? { minWidth: `min(${CHAT_MIN}px, 100%)` } : {}),
+                    ...(toolStacked ? { minHeight: 'min(260px, 60%)' } : {}),
                     ...(conductorView && agentsAside ? { maxWidth: 'none' } : {}),
                     // An opened agent is a chat: Main's width (dragged wide earlier, kept per
                     // Mac) gives way down to CHAT_MIN so the agent's pane keeps `openPaneMin`.
