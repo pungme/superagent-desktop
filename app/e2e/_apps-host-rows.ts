@@ -1,6 +1,6 @@
 /** One app of the person's own, and one somebody sent. */
 const PAGE = `<!doctype html><title>Notes</title><p id=a></p><script>
-const d = superagent.data, show = () => a.textContent = d.keys().map((k) => k + '=' + d.get(k)).join()
+const d = superagent.data, show = () => a.textContent = d.keys().map((k) => k + '=' + String(d.get(k)).slice(0, 60)).join()
 window.set = (k, v) => { d.set(k, v); show() }
 window.count = (d.get('opened') || 0); show()
 </script>`
