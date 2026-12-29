@@ -18,7 +18,7 @@ import { AppName } from './AppName'
 import { AppTile } from './AppTile'
 import { APP_PICTURES } from './app-pictures'
 
-import { BUILTIN_APPS } from '../../../shared/strip-apps'
+import { BUILTIN_APPS, orderedApps } from '../../../shared/strip-apps'
 import { setAppAdded, useStripApps } from '../lib/strip-apps'
 import { BuiltinAppIcon } from './BuiltinAppIcon'
 
@@ -39,7 +39,9 @@ export function AppsPage(): React.JSX.Element {
   const [q, setQ] = useState('')
   const [renaming, setRenaming] = useState<string | null>(null)
   const membership = useStripApps()
-  const active = apps.filter((a) => !membership.removed.includes(a.id))
+  const ordered = orderedApps(membership, apps)
+  const active = ordered.flatMap((a) => (a.kind === 'own' ? [a.app] : []))
+  const addedTools = ordered.flatMap((a) => (a.kind === 'builtin' ? [a.app] : []))
   useEscapeClose(() => (view.item ? setAppsView({ item: null }) : setOverlay(null)), !modal)
 
   const added = (c: CatalogApp): UserApp | undefined => apps.find((a) => a.catalogId === c.id)
@@ -308,11 +310,11 @@ export function AppsPage(): React.JSX.Element {
                   </p>
                 )}
                 <div className="appsp-tiles">{mineFound.map(own)}</div>
-                {builtins.some((b) => membership.builtins.includes(b.id)) && (
+                {addedTools.some((b) => found(b.name, b.line)) && (
                   <>
                     <h3>Tools from Superagent</h3>
                     <div className="appsp-grid">
-                      {builtins.filter((b) => membership.builtins.includes(b.id)).map(builtinRow)}
+                      {addedTools.filter((b) => found(b.name, b.line)).map(builtinRow)}
                     </div>
                   </>
                 )}

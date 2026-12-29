@@ -178,16 +178,19 @@ Move to Trash remains a separate explicit action in the app menu. Builds still a
 only for projects that ship builds.
 
 - `shared/strip-apps.ts` defines membership and built-in descriptions. `cove.stripApps.v1` is mirrored
-  to the existing durable kv store. `renderer/main.tsx` initializes it after storage hydration and
-  before onboarding: fresh installs get zero tools, existing onboarded installs retain the tools
-  (including the old Builds-hidden preference). Existing/new own apps are included unless removed.
+  to the existing durable kv store. Main resolves migration through `strip-apps:startup`, independently
+  of the renderer settings mirror. An existing database schema is captured before initialization;
+  fresh stores get zero tools and existing stores retain the tools
+  (including the old Builds-hidden preference). A failed startup read saves nothing; saved empty lists
+  remain empty. Existing/new own apps are included unless removed. `orderedApps` supplies the same
+  personal-apps-first, then canonical tools order to both surfaces, including after remove/re-add.
 - `lib/strip-apps.ts` shares changes with the page, desks and other windows. Removing an open app closes
   its drawing; terminal sessions, browser tabs, files, todos and app data remain in their existing owners.
 - ChatDesk shows one Add apps button at zero, and scrolls the strip when it does not fit. Existing menu,
   file, browser and agent reveal paths are independent of membership. Temporary tools offer Keep in
   the bar. Contacts/Builds keep their project BoardPanel views. An own app uses the existing AppPane
   beside the project chat; Change opens its own conversation, as does a pending guardrail ask.
-- No changes to user-app-view.ts, user-app-guard.ts or user-app-lock.ts. No new app powers or IPC.
+- No changes to user-app-view.ts, user-app-guard.ts or user-app-lock.ts. No new app powers. The startup IPC reads/writes only navigation membership.
 - Phone unchanged: its existing project views remain; Mac membership and the own-app strip are not
   mirrored to iOS. This is not a version change or release.
 

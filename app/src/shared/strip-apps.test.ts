@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BUILTIN_APPS, readStripApps, withApp } from './strip-apps'
+import { BUILTIN_APPS, readStripApps, withApp, orderedApps } from './strip-apps'
 
 describe('app membership', () => {
   it('starts fresh installs empty and preserves the upgrade tools', () => {
@@ -28,4 +28,18 @@ describe('app membership', () => {
       removed: ['abc']
     })
   })
+})
+
+it('shares a stable mixed order, including removal and addition again', () => {
+  const apps = [{ id: 'notes' }, { id: 'freezer' }]
+  const membership = { builtins: ['browser', 'files', 'term', 'board'], removed: [] }
+  const ids = (s: { builtins: string[]; removed: string[] }) =>
+    orderedApps(s, apps).map((a) => a.app.id)
+  const expected = ['notes', 'freezer', 'files', 'board', 'term', 'browser']
+  expect(ids(membership)).toEqual(expected)
+  const removed = withApp(withApp(membership, 'files', false, true), 'notes', false, false)
+  expect(ids(removed)).toEqual(['freezer', 'board', 'term', 'browser'])
+  expect(ids(withApp(withApp(removed, 'notes', true, false), 'files', true, true))).toEqual(
+    expected
+  )
 })
