@@ -13,7 +13,7 @@ test.skip(!source || !shots, 'requires copied real stores and screenshot folder'
  * `tree` is the saved Files width; 532 is what cut the chat off in the review of 7901da53.
  */
 const WIDTHS = [800, 900, 1100, 1280, 1440, 1800]
-type Case = { sidebar: number; tree: number; opened: boolean }
+type Case = { sidebar: number; tree: number; opened: boolean; strip?: boolean }
 const CASES: Case[] = [
   { sidebar: 244, tree: 532, opened: false },
   { sidebar: 300, tree: 532, opened: false },
@@ -24,8 +24,11 @@ for (const c of CASES)
   test(`tools never fold the sidebar or cut the chat: sidebar ${c.sidebar}, tree ${c.tree}, agent ${c.opened ? 'opened' : 'closed'}`, () =>
     sweep(c))
 
-async function sweep({ sidebar, tree, opened }: Case): Promise<void> {
-  const tag = `s${sidebar}-${opened ? 'opened' : 'list'}`
+test('a strip icon is lit only while its tool shows', () =>
+  sweep({ sidebar: 244, tree: 220, opened: false, strip: true }))
+
+async function sweep({ sidebar, tree, opened, strip: icons }: Case): Promise<void> {
+  const tag = icons ? 'icons' : `s${sidebar}-${opened ? 'opened' : 'list'}`
   test.setTimeout(180_000)
   const data = mkdtempSync(join(tmpdir(), 'files-sidebar-data-'))
   const home = mkdtempSync(join(tmpdir(), 'files-sidebar-home-'))
@@ -53,7 +56,7 @@ async function sweep({ sidebar, tree, opened }: Case): Promise<void> {
     args: [
       '--use-mock-keychain',
       '--password-store=basic',
-      join(__dirname, '../out/main/index.js')
+      join(process.env.COVE_APP_OUT ?? join(__dirname, '../out'), 'main/index.js')
     ],
     env: {
       ...process.env,
@@ -186,6 +189,8 @@ async function sweep({ sidebar, tree, opened }: Case): Promise<void> {
     // No tool open: the agents step aside, never the sidebar, and one picked there still opens.
     const inspector = page.getByTestId('conductor-inspector').filter({ visible: true })
     const look = async (width: number, theme: string, step: string) => {
+      // Off the strip: an icon under the pointer has its hover tint, which reads as lit in a picture.
+      await page.mouse.move(width - 200, 500)
       const m = await settled()
       results.push({ width, theme, step, ...m })
       if ([800, 900, 1100, 1440].includes(width))
@@ -230,6 +235,61 @@ async function sweep({ sidebar, tree, opened }: Case): Promise<void> {
       await expect(page.locator('.split-side-chat .easy-input-row:visible').first()).toBeVisible()
     }
     const steps = ['files', 'preview', 'hide-tree', 'show-tree', 'board', 'term', 'browser']
+    if (icons) {
+      const lit = () =>
+        page.evaluate(() => {
+          const bar = [...document.querySelectorAll('.desk-tabs')].find((e) =>
+            (e as HTMLElement).checkVisibility()
+          )!
+          return [...bar.querySelectorAll<HTMLElement>('button')].map((b) => ({
+            tab: b.dataset.tab ?? b.title,
+            on: b.classList.contains('on'),
+            pressed: b.getAttribute('aria-pressed'),
+            hover: b.matches(':hover'),
+            background: getComputedStyle(b).backgroundColor
+          }))
+        })
+      const clear = 'rgba(0, 0, 0, 0)'
+      for (const width of [900, 1100])
+        for (const theme of ['light', 'dark']) {
+          await resize(width)
+          await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme)
+          for (const tool of ['files', 'browser', 'Contacts']) {
+            const icon = tool === 'Contacts' ? strip.locator('[title="Contacts"]') : tab(tool)
+            for (const step of ['open', 'closed-pointer-on-icon', 'closed']) {
+              if (step !== 'closed') await icon.click()
+              // The pointer goes to the chat, as when a person carries on.
+              if (step !== 'closed-pointer-on-icon') await page.mouse.move(width - 200, 500)
+              const m = await settled()
+              // Past the buttons' own colour transition.
+              await page.waitForTimeout(350)
+              const now = await lit()
+              results.push({ width, theme, tool, step, folded: m.folded, icons: now })
+              await page.screenshot({
+                path: join(shots!, `icons-${width}-${theme}-${tool}-${step}.png`)
+              })
+              const at = `${width} ${theme} ${tool} ${step}`
+              expect.soft(m.folded, `${at}: sidebar folded`).toBe(false)
+              expect.soft(now.length, at).toBeGreaterThanOrEqual(4)
+              for (const b of now) {
+                const want = step === 'open' && b.tab === tool
+                expect.soft(b.on, `${at}: ${b.tab} lit`).toBe(want)
+                if (b.pressed !== null) expect.soft(b.pressed, `${at}: ${b.tab}`).toBe(`${want}`)
+                if (!want && !b.hover)
+                  expect.soft(b.background, `${at}: ${b.tab} background`).toBe(clear)
+              }
+              if (step !== 'closed-pointer-on-icon')
+                expect
+                  .soft(
+                    now.some((b) => b.hover),
+                    `${at}: pointer away`
+                  )
+                  .toBe(false)
+            }
+          }
+        }
+      return
+    }
     for (const width of WIDTHS) {
       if (opened) {
         await resize(1800)

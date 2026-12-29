@@ -127,6 +127,11 @@ test('a narrow window never squeezes the Conductor chat or clips a button', asyn
       localStorage.removeItem('cove.sidebarCollapsed')
       // A wide sidebar, like a person's: it stays, the agents step aside to keep the chat.
       localStorage.setItem('cove.sidebarWidth', '320')
+      // The strip's tools, as an existing install has them (a new one starts with none).
+      localStorage.setItem(
+        'cove.stripApps.v1',
+        JSON.stringify({ builtins: ['files', 'board', 'term', 'browser'], removed: [] })
+      )
       // The plain agent has no report, so it is Stopped, which the list folds away (rules v10).
       localStorage.setItem('cove.stoppedOpen', '1')
     })
