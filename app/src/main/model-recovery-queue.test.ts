@@ -72,7 +72,7 @@ it('two failures preserve the unread picture and order without multiplying conti
   r.proxy.send('picture', [{ mediaType: 'image/png', data: 'png' }], ['/kept.png'], 'b')
   for (let i = 0; i < 2; i++) {
     r.runs[i].host.event(error)
-    await vi.advanceTimersByTimeAsync(2000)
+    await vi.advanceTimersByTimeAsync(2000 * 2 ** i)
   }
   expect(r.runs[2].send.mock.calls.map(c => c[0])).toEqual([
     expect.stringContaining('Do not repeat completed actions'), 'picture'
@@ -100,11 +100,11 @@ it('does not replace an unacknowledged follow-up when an older request produces 
   expect(r.runs[1].send.mock.calls.map(c => c[0])).toEqual([expect.stringContaining('Continue'), 'unread'])
   r.runs[1].host.event(text('Resuming.'))
   r.runs[1].host.event(error)
-  await vi.advanceTimersByTimeAsync(2000)
+  await vi.advanceTimersByTimeAsync(4000)
   expect(r.runs[2].send.mock.calls.map(c => c[0])).toEqual([expect.stringContaining('Continue'), 'unread'])
 })
 
-it('resumes on the second connection retry without waiting for a terminal failure', async () => {
+it('keeps retry frames informational and resumes only after a terminal failure', async () => {
   const r = standIn()
   r.proxy.send('work', [], [], 'a')
   r.runs[0].host.event(text('One action completed.'))
@@ -112,7 +112,10 @@ it('resumes on the second connection retry without waiting for a terminal failur
   r.runs[0].host.event({ type: 'system', subtype: 'api_retry', attempt: 2 })
   await vi.advanceTimersByTimeAsync(1999)
   expect(r.runs).toHaveLength(1)
-  await vi.advanceTimersByTimeAsync(1)
+  await vi.advanceTimersByTimeAsync(600000)
+  expect(r.runs).toHaveLength(1)
+  r.runs[0].host.event(error)
+  await vi.advanceTimersByTimeAsync(2000)
   expect(r.runs).toHaveLength(2)
   expect(r.runs[1].send.mock.calls.map(c => c[0])).toEqual([expect.stringContaining('Continue'), 'follow-up'])
 })

@@ -15,7 +15,7 @@ import { paneOpenPage } from '../chat-browser-tabs'
 import { promptAsFile } from './prompt-file'
 import { describeRepoSet, projectMemoryDir } from '../repo-set'
 import { findClaude } from '../claude-cli'
-import { killProcessTree, killProcessTreeForSure, DETACH_FOR_TREE_KILL } from '../kill-tree'
+import { killProcessTree, killProcessTreeForSure, killProcessTreeAndWait, DETACH_FOR_TREE_KILL } from '../kill-tree'
 import { cachedClaudeModels } from './models'
 import { limitFromEvent, modelLimitedUntil, withAccountEnv } from '../accounts'
 import { fallbackModelFor, modelFamily } from '../../shared/model-fallback'
@@ -317,6 +317,10 @@ function claudeBackend(
       if (await gone(1200)) return true
       killProcessTree(proc, 'SIGKILL')
       return true
+    },
+    killAndWait() {
+      onEnd?.()
+      return killProcessTreeAndWait(proc)
     },
     kill() {
       onEnd?.()

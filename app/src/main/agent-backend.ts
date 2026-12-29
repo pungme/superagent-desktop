@@ -74,6 +74,8 @@ export interface AgentBackend {
   hardInterrupt(): Promise<boolean>
   /** End the session for good. */
   kill(): void
+  /** Stop the entire process tree; true only once it is gone. Recovery waits for this. */
+  killAndWait?(): Promise<boolean>
   /**
    * Have the agent dial one MCP server again (a claude.ai connector just
    * connected), so the running session can use it. Claude only.

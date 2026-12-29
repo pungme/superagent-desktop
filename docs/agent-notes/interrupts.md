@@ -190,17 +190,52 @@ real data `main/state-block-real.test.ts` (COVE_PERF_DATA = a clone, BLOCK_OUT).
 losing later follow-ups and pictures. It now retains unread entries, with stable UUIDs (including
 folded sends), and consumes Claude's `--replay-user-messages` acknowledgements without drawing a
 second bubble. A result's `user_message_uuids` settles only those messages; child results do not
-settle the parent. Older backends fall back to request/output boundaries. Continuations resume
-acknowledged work and explicitly say not to repeat completed actions.
+settle the parent. Without the UUID list, only the oldest outstanding Claude turn is settled:
+`requesting` is an API-call boundary, and a storage echo does not prove the message was answered.
+Codex and Antigravity retain their prior turn-wide settlement of steering messages.
+Continuations resume acknowledged work and explicitly say not to repeat completed actions.
 
 `claude/retry-policy.ts`: defaults of 60 s for first byte and two transport retries, preserving
-explicit overrides. Repeated connection retry frames can replace the transport before a terminal
-error; never while tools/permissions, reported background work or our own compaction are active,
-and never for HTTP refusals/overload (existing account rules). A connection failure says so rather
-than asserting an internet outage. `turn-phase.ts` prioritizes retry feedback over memory hints;
-the latter now uses the kernel pressure level (`macMemory`), not accumulated swap from `health.ts`.
+explicit overrides. **Early replacement was removed after review #739.** Retry frames only reach
+the chat; they cannot kill foreground work, a task just announced, or a sub-agent, including before
+the task snapshot arrives. Recovery waits for a terminal failure, so it costs the rest of the CLI's
+retry/timeout cycle compared with replacing it at retry frame 2. Total wait is not bounded by the
+60 s default alone: CLI retry delays and explicit overrides still apply; live timing was not tested.
 
-Tests: `main/model-recovery-queue.test.ts`, `main/claude/retry-policy.test.ts`,
+Every terminal recovery path waits for `killAndWait`: on POSIX the process group must be gone,
+not just its parent; after 4 s the remaining group gets SIGKILL, followed by up to 5 s confirmation.
+On Windows it waits for successful `taskkill /T /F` completion. Failed confirmation pauses recovery
+rather than allowing overlapping processes. Claude, Codex and Antigravity implement this contract.
+
+Terminal connection replacements back off 2, 4, 8, 16, 30 s, then pause after five automatic retries.
+DNS success, metadata and partial output do not reset this budget; a successful answer does.
+At the limit, a chat notice says the queue is kept **in the open chat** and a new message can trigger
+one more attempt. Text, picture data/paths, order and IDs stay pending. Stop/takeback keep their
+existing rules. This budget does not change account-limit or permission handling.
+
+`turn-phase.ts` prioritizes connection feedback over memory hints. The pressure measurement and
+memory wording are main's 915ed1e6 version; this branch's duplicate pressure helper was removed.
+
+### Full app restart remains a separate durability gap
+
+The recovery `pending`/`request`/`stored` collections, held bursts and `forNextRun` queues exist only
+in memory. A full quit/crash loses their order, IDs, images/paths and storage/answer status. The
+restart snapshot records chat IDs and selected `promised` text only (`promisedOf` filters on that
+flag). Ordinary unpromised queued messages are not included. `restartMessage` normalizes whitespace
+and clips each promised text at 4,000 characters; `lastInstruction` can retrieve only one text and
+returns `images: []`. Transcript bubbles and saved attachment files may survive, but they are not
+a durable delivery queue. A crash can also precede the one-second debounced/30-second heartbeat
+snapshot. The restart picker may skip stopped chats or chats needing the person's answer.
+
+Lossless restart needs a transactional per-chat outbox and attachment references, with settlement
+and restoration coordinated across send, Stop/takeback, compaction, account/provider moves and
+restart gating. That is larger than a small safe change here, so it is explicitly deferred (board
+42fed999-1cc8-4c32-88bc-43b34fb31eec). No lossless full-app-restart claim is made.
+
+Tests: `main/model-recovery-queue.test.ts`, `main/model-recovery-review.test.ts`,
+`main/reviewer-739-corrected.test.ts` (unchanged acceptance), `main/kill-tree-recovery.test.ts`,
+`main/claude/retry-policy.test.ts`,
 `shared/chat-pressure.test.ts`, existing recovery/interrupt/tidy tests;
-`e2e/conductor-recovery-real.spec.ts` (COVE_PERF_DATA clone, RECOVERY_SHOTS),
+`e2e/conductor-recovery-real.spec.ts` (COVE_PERF_DATA clone, RECOVERY_SHOTS; the retry case now
+ends with a terminal failure too; not rerun in the targeted-tests-only review follow-up),
 `main/recovery-prompt-real.test.ts` (clone, BLOCK_OUT). These use stand-ins, not live agents.

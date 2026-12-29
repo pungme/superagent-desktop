@@ -41,7 +41,12 @@ process.stdin.on('data', chunk => {
    if (!recovered) {
     if (text.includes('RECOVERY follow-up 3')) {
      out({ type: 'system', subtype: 'api_retry', attempt: 1, max_retries: 2, retry_delay_ms: 1000 })
-     setTimeout(() => out(process.env.FAKE_RETRY_ONLY ? { type: 'system', subtype: 'api_retry', attempt: 2, max_retries: 10, retry_delay_ms: 38000 } : { type: 'result', is_error: true, result: 'ECONNRESET' }), 5000)
+     setTimeout(() => {
+      if (process.env.FAKE_RETRY_ONLY) {
+       out({ type: 'system', subtype: 'api_retry', attempt: 2, max_retries: 2, retry_delay_ms: 2000 })
+       setTimeout(() => { log({ terminal: true }); out({ type: 'result', is_error: true, result: 'ECONNRESET' }) }, 2000)
+      } else { log({ terminal: true }); out({ type: 'result', is_error: true, result: 'ECONNRESET' }) }
+     }, 5000)
     }
    } else {
     read(m); n++
@@ -147,6 +152,7 @@ for (const mode of ['terminal', 'retry']) test(`real Conductor retains four queu
     await shoot(page, `${mode}-connection-retry`)
     await expect(page.getByText('Recovered all four follow-ups in order', { exact: false }).last()).toBeVisible({ timeout: 30000 })
     await shoot(page, `${mode}-recovered`)
+    expect(rows().findIndex(r => r.terminal)).toBeLessThan(rows().findIndex(r => r.sent?.includes('Continue the pending user request')))
     const read = rows().filter(r => r.read).map(r => ({ text: r.read.filter(p => p.type === 'text').map(p => p.text).join(''), pictures: r.read.filter(p => p.type === 'image').length }))
     const followups = read.filter(r => /RECOVERY follow-up [0-3]/.test(r.text))
     expect(followups.map(r => r.text.match(/RECOVERY follow-up [0-3]/)?.[0])).toEqual([0,1,2,3].map(i => `RECOVERY follow-up ${i}`))

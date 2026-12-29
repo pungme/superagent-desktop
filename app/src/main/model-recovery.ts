@@ -1,5 +1,3 @@
-import { restartAfterClaudeRetry } from './claude/retry-policy'
-import { OpenCalls } from './open-calls'
 import type {
   AgentBackend,
   AgentImage,
@@ -56,6 +54,7 @@ export function isMissingConversation(reason: unknown): boolean {
 
 /** Failed starts in a row with nothing to answer, after which the process stays down. */
 const IDLE_RETRIES = 5
+const TRANSPORT_RETRIES = 5
 
 export type SessionStarter = (
   opts: AgentStartOptions,
@@ -72,6 +71,8 @@ export function startWithModelRecovery(
 ): void {
   let backend: AgentBackend | undefined
   let generation = 0
+  let retiring: Promise<boolean> | undefined
+  let terminationBlocked = false
   let stopped = false
   let interrupted = false
   /** hardInterrupt is ending the process: nothing goes in, and nothing it says is a failure. */
@@ -95,8 +96,6 @@ export function startWithModelRecovery(
   let request: Pending[] = []
   const stored = new Set<Pending>()
   let echoes = false
-  const calls = new OpenCalls()
-  let backgroundWork = false
   const prepareResume = (): void => {
     if (!pending.length || !resume || (!producedOutput && !stored.size)) return
     const unread = pending.filter(p => !p.continuation && !stored.has(p))
@@ -114,9 +113,10 @@ export function startWithModelRecovery(
   const give = (b: AgentBackend, p: Pending): boolean =>
     p.uuid ? b.send(p.text, p.images, p.paths, p.uuid) : b.send(p.text, p.images, p.paths)
   // While the API is unreachable: one notice, rewritten in place with the count, and no relaunch
-  // until a cheap DNS check says the network is back (2026-12-22, ~30 identical error bubbles).
+  // until a cheap DNS check resolves the API name (2026-12-22, ~30 identical error bubbles).
   let offlineSince = 0
   let offlineTries = 0
+  let transportFailures = 0
   let offlineChecks = 0
   let offlineNotice = ''
   /** The CLI's "API Error: Can't reach…" line of the try in flight, held until its result. */
@@ -135,7 +135,7 @@ export function startWithModelRecovery(
       offline: true,
       noticeId: offlineNotice,
       update: !first,
-      message: `Connection to ${opts.provider === 'claude' ? 'Claude' : 'the model'} dropped. Trying again${offlineTries > 1 ? ` (${offlineTries} tries)` : ''}. Your messages are kept.`
+      message: `Connection to ${(opts.provider ?? 'claude') === 'claude' ? 'Claude' : 'the model'} dropped. Trying again${offlineTries > 1 ? ` (${offlineTries} tries)` : ''}. Your messages are kept.`
     })
   }
   const backOnline = (): void => {
@@ -173,10 +173,10 @@ export function startWithModelRecovery(
       return backend?.pid
     },
     get writable() {
-      return !stopped && !cutting && (backend?.writable ?? true)
+      return !stopped && !cutting && !terminationBlocked && (backend?.writable ?? true)
     },
     send(text, images, paths, uuid, own) {
-      if (stopped || cutting) return false
+      if (stopped || cutting || terminationBlocked) return false
       interrupted = false
       const entry: Pending = { text, images, paths, uuid, own }
       // Sent between two turns only: whatever is still listed was answered.
@@ -187,12 +187,7 @@ export function startWithModelRecovery(
       const accepted = backend ? give(backend, entry) : true
       if (!backend && !retryTimer)
         queueMicrotask(() => {
-          if (!stopped && !backend && pending.length)
-            launch({
-              ...opts,
-              resumeSessionId: resume,
-              ...(repairModel ? { model: 'default' } : {})
-            })
+          if (!stopped && !backend && pending.length) relaunch()
         })
       if (!accepted) pending = pending.filter((p) => p !== entry)
       return accepted
@@ -217,7 +212,7 @@ export function startWithModelRecovery(
       cutting = true
       cutSaid = false
       endTurn()
-      const ended = backend ? await backend.hardInterrupt() : true
+      const ended = backend ? await backend.hardInterrupt() : retiring ? await retiring : true
       // The conversation goes on in a new session: this one must never start a process again.
       if (ended) stopped = true
       cutting = false
@@ -261,11 +256,33 @@ export function startWithModelRecovery(
       return took
     }
   }
-  const relaunch = (): void => {
-    if (!stopped)
-      launch({ ...opts, resumeSessionId: resume, ...(repairModel ? { model: 'default' } : {}) })
+  const retire = (): void => {
+    const old = backend
+    backend = undefined
+    if (!old) return
+    // Every process-backed provider implements killAndWait. Legacy in-memory backends
+    // may have no process; a PID without a termination contract must fail closed.
+    retiring = old.killAndWait ? old.killAndWait().catch(() => false) : (() => {
+      old.kill()
+      return Promise.resolve(old.pid == null)
+    })()
   }
-  /** Look at the network every few seconds; relaunch the CLI only once it answers. */
+  const relaunch = (): void => {
+    const gen = generation
+    const previous = retiring
+    void (previous ?? Promise.resolve(true)).then(gone => {
+      if (stopped || interrupted || gen !== generation) return
+      if (retiring === previous) retiring = undefined
+      if (!gone) {
+        terminationBlocked = true
+        host.event({ type: 'system', subtype: 'model_recovery', offline: false,
+          message: 'The previous agent process has not stopped. Recovery is paused to avoid running two agents. Your pending messages are kept in this open chat.' })
+        return
+      }
+      launch({ ...opts, resumeSessionId: resume, ...(repairModel ? { model: 'default' } : {}) })
+    })
+  }
+  /** DNS gates a retry, but does not prove that the API connection works. */
   const waitForNetwork = (): void => {
     retryTimer = setTimeout(() => {
       const gen = generation
@@ -278,7 +295,7 @@ export function startWithModelRecovery(
           offlineChecks++
           waitForNetwork()
         })
-    }, offlineProbeMs(offlineChecks))
+    }, offlineProbeMs(Math.max(offlineChecks, transportFailures - 1)))
   }
   /** Our own /compact is over, however it ended. What was sent behind it is still to be answered. */
   const ownOver = (): void => {
@@ -296,15 +313,19 @@ export function startWithModelRecovery(
     if (stopped || cutting || interrupted || limitSeen || isUsageStop(reason)) return false
     if (networkHint || (typeof reason === 'string' && isNetworkFailure(reason))) {
       generation++
-      const old = backend
-      backend = undefined
-      old?.kill()
+      retire()
       offlineTries++
+      transportFailures++
       offlineSince ||= Date.now()
       sayOffline()
       prepareResume()
       if (retryTimer) clearTimeout(retryTimer)
-      waitForNetwork()
+      retryTimer = undefined
+      if (transportFailures > TRANSPORT_RETRIES) {
+        host.event({ type: 'system', subtype: 'model_recovery', offline: false,
+          noticeId: offlineNotice, update: true,
+          message: 'Connection recovery paused after five automatic retries without an answer. Your pending messages are kept in this open chat. Send a message to try again.' })
+      } else waitForNetwork()
       return true
     }
     // Resumed again it fails the same way: four agents were started every 30 s for 41 hours (2026-12-23).
@@ -313,9 +334,7 @@ export function startWithModelRecovery(
       resume = undefined
       host.resumeLost()
       generation++
-      const old = backend
-      backend = undefined
-      old?.kill()
+      retire()
       if (!pending.length) return false
       queueMicrotask(relaunch)
       return true
@@ -328,9 +347,7 @@ export function startWithModelRecovery(
       badModel && attempts === 0 ? 0 : Math.min(30_000, 1000 * 2 ** Math.min(attempts, 5))
     attempts++
     generation++ // Late exits/results from the old process must not end the replacement.
-    const old = backend
-    backend = undefined
-    old?.kill()
+    retire()
     if (!announced && !quiet) {
       announced = true
       const detail =
@@ -347,8 +364,7 @@ export function startWithModelRecovery(
     prepareResume()
     retryTimer = setTimeout(() => {
       retryTimer = undefined
-      if (!stopped)
-        launch({ ...opts, resumeSessionId: resume, ...(repairModel ? { model: 'default' } : {}) })
+      relaunch()
     }, delay)
     return true
   }
@@ -370,20 +386,12 @@ export function startWithModelRecovery(
         event(event) {
           if (!live()) return
           if (event.parent_tool_use_id) { host.event(event); return }
-          calls.event(event)
-          if (event.type === 'system' && event.subtype === 'background_tasks_changed')
-            backgroundWork = !Array.isArray(event.tasks) || event.tasks.length > 0
-          // A fresh transport after repeated failures, only between foreground steps and with
-          // no background work to kill. Limits and sign-in still go through their existing routes.
-          if (opts.provider === 'claude' && !ownRuns &&
-              restartAfterClaudeRetry(event, backgroundWork || calls.list().length > 0)) {
-            host.event(event)
-            if (recover('Connection to Claude dropped', true)) return
-          }
+          // Retry frames are informational. Only a terminal failure may replace the CLI:
+          // a retry can arrive while newly started tasks or sub-agents still own work.
           if (!event.parent_tool_use_id) {
             // --replay-user-messages echoes the message once the CLI stores it.
             // Consume only an exact UUID, never a tool result or matching text.
-            if (event.type === 'user' && typeof event.uuid === 'string') {
+            if ((opts.provider ?? 'claude') === 'claude' && event.type === 'user' && typeof event.uuid === 'string') {
               const p = pending.find(p => p.uuid === event.uuid)
               const content = (event.message as { content?: unknown } | undefined)?.content
               const toolResult = Array.isArray(content) && content.some(c => c?.type === 'tool_result')
@@ -393,8 +401,8 @@ export function startWithModelRecovery(
                 return // acknowledgement, not a second user bubble
               }
             }
-            if (event.type === 'system' && event.subtype === 'status' && event.status === 'requesting')
-              request = [...pending]
+            // Requesting is an API-call boundary, not proof that later stdin entries joined
+            // this turn. Without result UUIDs only the oldest outstanding turn is proven.
           }
           if (
             event.type === 'system' &&
@@ -488,10 +496,16 @@ export function startWithModelRecovery(
             }
             backOnline()
           }
-          if (event.type === 'result' && !failed) backOnline()
+          if (event.type === 'result' && !failed) {
+            if (hasReply || (typeof event.result === 'string' && event.result.trim())) transportFailures = 0
+            backOnline()
+          }
           if (event.type === 'result') {
             const ids = Array.isArray(event.user_message_uuids) ? event.user_message_uuids : null
-            pending = pending.filter(p => !p.continuation && (ids ? !ids.includes(p.uuid) : !stored.has(p) && (echoes || !request.includes(p))))
+            // Codex and Antigravity steer into the running turn; retain their original
+            // settlement contract. Claude's storage echo does NOT prove an answer.
+            pending = (opts.provider ?? 'claude') !== 'claude' ? [] : pending.filter(p =>
+              !p.continuation && (ids ? !ids.includes(p.uuid) : !request.includes(p)))
             for (const p of stored) if (!pending.includes(p)) stored.delete(p)
             request = pending.length ? [pending[0]] : []
             producedOutput = false
