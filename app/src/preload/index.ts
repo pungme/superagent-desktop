@@ -892,7 +892,7 @@ export interface CoveApi {
   }>
   simTakeFree: (chatId: string, udid: string) => Promise<boolean>
   /** Conductor cards: which conversation holds which RUNNING device. */
-  simHolders: () => Promise<Record<string, { udid: string; name: string }>>
+  simHolders: () => Promise<Record<string, { udid: string; name: string; model?: string }>>
   /** A small picture of a device, at most one grab per 2 s for everyone asking. */
   simThumb: (udid: string) => Promise<{ url: string; width: number; height: number } | null>
   onOpenSimulator: (
@@ -971,7 +971,9 @@ export interface CoveApi {
   /** An agent (or anything else) added, changed or removed calendar events. */
   onCalendarChanged: (cb: () => void) => () => void
   /** iOS Simulator: devices, lifecycle, a frame stream, and input. */
-  simList: () => Promise<{ udid: string; name: string; state: string; runtime: string }[]>
+  simList: () => Promise<
+    { udid: string; name: string; state: string; runtime: string; deviceTypeIdentifier?: string }[]
+  >
   simBoot: (udid: string) => Promise<boolean>
   simShutdown: (udid: string) => Promise<boolean>
   simStreamStart: (udid: string, fps?: number) => void
@@ -991,7 +993,8 @@ export interface CoveApi {
   simViewBounds: (
     udid: string,
     rect: { x: number; y: number; width: number; height: number },
-    radius: number,
+    /** shared/device-frame.ts `ScreenCut`, in CSS pixels. */
+    cut: number[],
     rotation: number
   ) => void
   simViewVisible: (udid: string, on: boolean) => void
@@ -2636,8 +2639,8 @@ const cove: CoveApi = {
   simNoteClosed: (chatId) => ipcRenderer.invoke('sim:note-closed', chatId),
   simStreamStop: (udid) => ipcRenderer.send('sim:stream-stop', udid),
   simViewAttach: (udid) => ipcRenderer.invoke('sim:view-attach', udid),
-  simViewBounds: (udid, rect, radius, rotation) =>
-    ipcRenderer.send('sim:view-bounds', udid, rect, radius, rotation),
+  simViewBounds: (udid, rect, cut, rotation) =>
+    ipcRenderer.send('sim:view-bounds', udid, rect, cut, rotation),
   simViewVisible: (udid, on) => ipcRenderer.send('sim:view-visible', udid, on),
   simViewDetach: (udid) => ipcRenderer.send('sim:view-detach', udid),
   simHidReady: (udid) => ipcRenderer.invoke('sim:hid-ready', udid),

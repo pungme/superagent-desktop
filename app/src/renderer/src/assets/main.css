@@ -6189,8 +6189,8 @@ html:not(.platform-win):not(.platform-linux)
 .desk-card-sim .sim-pane {
   background: transparent;
 }
-.desk-card-sim .sim-screen {
-  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.32);
+.desk-card-sim .sim-device-frame > .df-body {
+  filter: drop-shadow(0 14px 24px rgba(0, 0, 0, 0.32));
 }
 .desk-divider {
   width: 8px;
@@ -10251,7 +10251,7 @@ html:not(.platform-win):not(.platform-linux)
 .sim-stage.sim-turned {
   overflow: hidden;
 }
-/* The size itself is computed in the component — see turnedSize. */
+/* The size itself is computed in the component — see screenSize. */
 .sim-screen:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
@@ -10260,12 +10260,12 @@ html:not(.platform-win):not(.platform-linux)
   cursor: pointer;
 }
 .sim-screen {
-  max-width: 100%;
-  max-height: 100%;
+  /* Sized in the component, to its frame. Never limited to the box around it: a turned one is laid
+     out upright, longer than the box is high. */
+  flex: none;
   /* The real radius is set inline, proportional to the device — this is only
      the fallback for the moment before the first frame reports its size. */
   border-radius: 28px;
-  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.45);
   /* A tap is a tap, not a text selection or an image drag. */
   user-select: none;
   -webkit-user-drag: none;
@@ -10280,6 +10280,13 @@ html:not(.platform-win):not(.platform-linux)
      the rise must not touch the rotation even while it plays. */
   animation: sim-screen-in 0.32s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
 }
+/* The device around it rises with it. */
+.sim-device-frame > svg {
+  animation: sim-screen-in 0.32s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+}
+.sim-device-frame > .df-body {
+  filter: drop-shadow(0 8px 20px rgba(0, 0, 0, 0.35));
+}
 @keyframes sim-screen-in {
   from {
     opacity: 0;
@@ -10288,7 +10295,8 @@ html:not(.platform-win):not(.platform-linux)
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .sim-screen {
+  .sim-screen,
+  .sim-device-frame > svg {
     animation: none;
   }
 }
@@ -15562,11 +15570,7 @@ html:not(.platform-win):not(.platform-linux)
    box. The box is clear: it only takes the pointer and the keys, and gives the
    layout a size, since it has no pixels of its own to size itself from. */
 .sim-screen.sim-native {
-  flex: 0 0 auto;
-  max-width: none;
-  max-height: none;
   background: transparent;
-  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.45);
   outline: none;
   touch-action: none;
 }

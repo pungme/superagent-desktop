@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 
-export type SimHolders = Record<string, { udid: string; name: string }>
+export type SimHolders = Record<string, { udid: string; name: string; model?: string }>
 
 /**
  * Which conversation holds which running simulator, for the Conductor's cards. ONE poll for the whole

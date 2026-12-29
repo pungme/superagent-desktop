@@ -1594,15 +1594,18 @@ async function thumbOf(
   return t.frame
 }
 
+/** `model`: the device type's id, which a renamed simulator keeps. */
+type Holders = Record<string, { udid: string; name: string; model?: string }>
+
 /** Which conversation holds which RUNNING device, for the Conductor's cards. No simctl call when fresh. */
-let holdersCache: { at: number; v: Record<string, { udid: string; name: string }> } | null = null
-async function runningHolders(): Promise<Record<string, { udid: string; name: string }>> {
+let holdersCache: { at: number; v: Holders } | null = null
+async function runningHolders(): Promise<Holders> {
   if (holdersCache && Date.now() - holdersCache.at < 5000) return holdersCache.v
   const v = await runningHoldersNow()
   holdersCache = { at: Date.now(), v }
   return v
 }
-async function runningHoldersNow(): Promise<Record<string, { udid: string; name: string }>> {
+async function runningHoldersNow(): Promise<Holders> {
   // Only the booted devices (a few lines of JSON), never the full list every few seconds.
   let list: SimDevice[] = []
   try {
@@ -1610,19 +1613,19 @@ async function runningHoldersNow(): Promise<Record<string, { udid: string; name:
       timeout: 10_000
     })
     const j = JSON.parse(String(stdout)) as {
-      devices: Record<string, { udid: string; name: string; state: string }[]>
+      devices: Record<string, SimDevice[]>
     }
     list = Object.values(j.devices)
       .flat()
-      .map((d) => ({ udid: d.udid, name: d.name, state: d.state, runtime: '' }))
+      .map((d) => ({ ...d, runtime: '' }))
   } catch {
     list = lastDevices
   }
   const byUdid = new Map(list.map((d) => [d.udid.toUpperCase(), d] as const))
-  const out: Record<string, { udid: string; name: string }> = {}
+  const out: Holders = {}
   for (const [chatId, udid] of simulatorsByChat()) {
     const d = byUdid.get(udid.toUpperCase())
-    if (d && d.state === 'Booted') out[chatId] = { udid: d.udid, name: d.name }
+    if (d && d.state === 'Booted') out[chatId] = { udid: d.udid, name: d.name, model: d.deviceTypeIdentifier }
   }
   return out
 }
