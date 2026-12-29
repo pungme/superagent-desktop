@@ -9,6 +9,7 @@ button { border: 0; background: none; padding: 0; cursor: pointer }
 textarea { resize: none }
 :focus { outline: 0 }
 :focus-visible { outline: 2.5px solid var(--ink); outline-offset: 2px }
+input:placeholder-shown { text-overflow: ellipsis }
 ::placeholder { color: var(--dim); opacity: 1 }
 .btn { height: 38px; padding: 0 17px; border-radius: 9px; background: var(--act); color: var(--on); font-weight: 650; flex: none; white-space: nowrap }
 .btn:active { transform: translateY(1px) }

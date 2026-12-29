@@ -41,6 +41,18 @@ export function waiting(p: AppPaths): HandIn[] {
   return (Array.isArray(q) ? (q as HandIn[]) : []).filter((b) => b?.id && b.put && !taken.includes(b.id))
 }
 
+/** Entries the page put aside while the person types in that very text, of one hand-in or of all. */
+export function setAside(p: AppPaths, id?: string): number {
+  try {
+    const a = JSON.parse(readData(p)['d:aside'] ?? '[]') as HandIn[]
+    return a
+      .filter((b) => id === undefined || b.id === id)
+      .reduce((n, b) => n + Object.values(b.put).reduce((m, l) => m + l.length, 0), 0)
+  } catch {
+    return 0
+  }
+}
+
 export function handIn(
   p: AppPaths,
   o: { say: string; put: Put }

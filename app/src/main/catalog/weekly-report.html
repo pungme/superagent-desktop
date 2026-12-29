@@ -56,9 +56,9 @@ const change = (j) => sheet('Edit', j, [['text', 'What happened', 'text', true],
   () => { const at = DB.jots.indexOf(j); DB.jots.splice(at, 1); save('jots'); redraw(); toast('Removed: ' + j.text, () => { DB.jots.splice(at, 0, j); save('jots'); redraw() }) })
 
 // Everything in the report can be written over where it stands.
-function editable(e, label, get, set) {
-  e.textContent = get(); e.contentEditable = 'plaintext-only'; e.spellcheck = true; e.setAttribute('role', 'textbox'); e.setAttribute('aria-label', label)
-  e.onblur = () => { const v = e.innerText.trim(); if (v !== get()) { set(v); save('reports') } }
+function editable(e, key, label, get, set) {
+  e.textContent = get(); e.dataset.key = 'r' + key; e.contentEditable = 'plaintext-only'; e.spellcheck = true; e.setAttribute('role', 'textbox'); e.setAttribute('aria-label', label)
+  e.onblur = () => { if (drawing) return; const v = e.innerText.trim(); if (v !== get()) { set(v); save('reports') } }
   e.onkeydown = (k) => { if (k.key === 'Escape') { e.textContent = get(); e.blur() } if (k.key === 'Enter' && !k.shiftKey) { k.preventDefault(); e.blur() } }
   return e
 }
@@ -82,7 +82,7 @@ function draw() {
   $('after').disabled = week >= monday(today())
   p.replaceChildren(jotting, kinds)
   const story = el('article', 'story')
-  if (r) story.append(editable(el('h2', 'head'), 'Headline', () => r.headline, (v) => { if (v) r.headline = v }), editable(el('p', 'lead'), 'Lead', () => r.lead || '', (v) => (r.lead = v)))
+  if (r) story.append(editable(el('h2', 'head'), 'headline', 'Headline', () => r.headline, (v) => { if (v) r.headline = v }), editable(el('p', 'lead'), 'lead', 'Lead', () => r.lead || '', (v) => (r.lead = v)))
   else {
     story.classList.add('unwritten')
     story.append(el('h2', 'head', mine.length ? 'Your headline goes here' : 'Nothing happened yet'), el('div', 'grey', el('i'), el('i'), el('i')))
@@ -94,7 +94,7 @@ function draw() {
     const s = el('section', k, el('h2', '', KINDS[k])), list = own ? mine.filter((j) => j.kind === k) : r[k] || []
     if (!list.length) s.append(el('p', 'none', own ? { done: 'What got finished.', stuck: 'What waits, and on whom.', next: 'What comes after.' }[k] : 'Nothing.'))
     else s.append(el('ul', '', ...list.map((x, i) => {
-      if (!own) return el('li', '', editable(el('span'), KINDS[k] + ' ' + (i + 1), () => r[k][i] ?? '', (v) => { if (v) r[k][i] = v; else { r[k].splice(i, 1); setTimeout(redraw) } }))
+      if (!own) return el('li', '', editable(el('span'), k + i, KINDS[k] + ' ' + (i + 1), () => r[k][i] ?? '', (v) => { if (v) r[k][i] = v; else { r[k].splice(i, 1); setTimeout(redraw) } }))
       const b = button('', x.text, 'Edit: ' + x.text, () => change(x)); b.dataset.key = 'j' + x.id
       return el('li', isNew(x) ? 'new' : '', b, el('small', '', dayOf(x.date).toLocaleDateString(undefined, { weekday: 'short' })))
     })))
@@ -108,6 +108,8 @@ $('before').onclick = () => { week = shift(week, -7); notes = false; redraw() }
 $('after').onclick = () => { week = shift(week, 7); notes = false; redraw() }
 redraw()
 eachDay(() => { if (week === monday(shift(today(), -1))) week = monday(today()); redraw() })
+/** The report being written over waits; any other week, and every note, comes in. */
+function hold(list, x) { return list === 'reports' && isDay(x.id) && monday(x.id) === week && typing().startsWith('r') }
 function onCame(rec, busy) {
   const id = [...rec.added, ...rec.before].find(([list]) => list === 'reports')?.[1]
   if (id && !busy) { week = id; notes = false }

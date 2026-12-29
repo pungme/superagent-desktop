@@ -49,7 +49,7 @@ h1 { margin: 0; font-size: clamp(36px, 10vw, 58px); line-height: 1; font-weight:
 // people: { id, name, company, about, next, draft, log: [{ date, text }], state }
 const LISTS = { people: { agent: { name: 'line', company: 'line', about: 'line', next: 'day', draft: 'text' }, needs: ['name'], fresh: () => ({ next: today(), log: [], state: 'open' }) } }
 /* shared.js */
-let picked = null, shown = null, typed = false, after = superagent.data.get('after', '7'), past = false, ended = false
+let picked = null, shown = null, after = superagent.data.get('after', '7'), past = false, ended = false
 const AFTER = { 3: '3 days', 7: '1 week', 14: '2 weeks', 30: '1 month' }
 const queue = () => DB.people.filter((p) => p.state === 'open').sort((a, b) => a.next.localeCompare(b.next) || a.name.localeCompare(b.name))
 const first = (p) => p.name.split(/\s+/)[0]
@@ -69,7 +69,7 @@ function finish(p, state) {
 function sent(p) {
   const was = structuredClone(p)
   p.log = [...(p.log || []), { date: today(), text: (p.draft || '').trim() }]; delete p.draft
-  p.next = shift(today(), +after); picked = null; typed = false; save()
+  p.next = shift(today(), +after); picked = null; save()
   const go = () => { redraw(); toast(`Sent to ${first(p)}. Next: ${show(p.next)}`, () => { p.log = was.log || []; p.next = was.next; p.draft ??= was.draft; picked = p.id; save(); redraw() }) }
   const e = document.querySelector('.letter')
   if (calm.matches) return go()
@@ -79,8 +79,7 @@ function sent(p) {
 function letter(p) {
   const n = until(p.next), last = p.log?.at(-1), box = el('article', 'letter')
   const text = el('textarea', 'draft'); text.value = p.draft || ''; text.placeholder = `What do you want to say to ${first(p)}?`; text.setAttribute('aria-label', 'Message to ' + p.name); text.maxLength = 20000; text.dataset.key = 'draft'
-  text.onfocus = () => (typed = false)
-  text.oninput = () => { typed = true; if (text.value.trim()) p.draft = text.value; else delete p.draft; save() }
+  text.oninput = () => { if (text.value.trim()) p.draft = text.value; else delete p.draft; save() }
   const go = button('btn', 'Sent', 'Sent to ' + p.name, () => sent(p)), pick = el('div', 'pick'); pick.setAttribute('role', 'radiogroup'); pick.setAttribute('aria-label', 'Write again in')
   for (const [k, w] of Object.entries(AFTER)) { const b = button('', w, '', () => { after = k; superagent.data.set('after', k); [...pick.children].forEach((x) => x.setAttribute('aria-checked', x === b)) }); b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', k === after); pick.append(b) }
   box.append(el('div', 'head', el('div', '', fits(el('h2'), .7, p.name), p.company ? el('p', '', p.company) : ''), stamp(p)))
@@ -110,7 +109,7 @@ function draw() {
   $('came').replaceChildren(came(redraw))
   $('title').textContent = !DB.people.length ? 'Nobody goes quiet on you' : due.length ? due.length + ' to write today' : 'Nobody to write today'
   $('sum').textContent = !DB.people.length ? '' : due.length ? plural(due.filter((p) => p.draft).length, 'draft') + ' ready' : q[0] ? 'Next is ' + q[0].name + ', ' + show(q[0].next) : 'Everyone is won or closed'
-  line.placeholder = DB.people.length ? 'Name, company, where it stands, day' : 'Ana Ruiz, Kontor 9, offer sent, Friday'
+  line.placeholder = DB.people.length ? 'Name, company, note, day' : 'Ana Ruiz, Kontor 9, offer sent, Friday'
   if (!DB.people.length) {
     const s = stamp({ next: today() })
     $('now').replaceChildren(el('article', 'letter blank', el('div', 'top', el('p', '', 'Write down who you’re waiting for. On the day, they come to the top.' + (AGENT ? ' Ask your agent, and it drafts the next message for you to look over.' : '')), s), adding, el('small', '', 'A name is enough. With commas, the rest finds its place.')))
@@ -131,12 +130,8 @@ function draw() {
   if (over.length) $('all').append(el('p', 'done', button('link', ended ? 'Hide won and closed' : `${over.filter((x) => x.state === 'won').length} won, ${over.filter((x) => x.state === 'closed').length} closed`, '', () => { ended = !ended; redraw() })), ended ? el('ul', 'queue', ...over.map((x) => { const b = button('', '', 'Open again: ' + x.name, () => { x.state = 'open'; picked = x.id; save(); redraw() }); b.append(el('span', 'n', el('b', '', x.name), el('span', '', x.company || '')), el('span', 'd', x.state === 'won' ? 'Won' : 'Closed')); return el('li', '', b) })) : '')
 }
 const redraw = again(draw)
-/** A new draft does not write over the letter being typed: it waits until the person leaves it. */
-function hold(put) {
-  const mine = typed && document.activeElement?.dataset.key === 'draft' && [put.people].flat().some((x) => x?.draft !== undefined && String(x.id) === shown)
-  if (mine && !hold.said) toast('Your agent’s draft comes in when you leave this letter.')
-  return (hold.said = !!mine)
-}
+/** A new draft does not write over the letter being typed. The person's own text is what Undo brings back. */
+function hold(list, x) { return list === 'people' && x.draft !== undefined && String(x.id) === shown && typing() === 'draft' }
 /** Who is on top stays there, also when somebody more urgent comes in. */
 function onCame() { picked ??= shown }
 redraw(); eachDay(redraw)

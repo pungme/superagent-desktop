@@ -13,7 +13,8 @@ const h = vi.hoisted(() => ({
   cards: [] as string[],
   result: '"secret"' as string | undefined,
   ran: [] as { run?: string; query?: string }[],
-  root: ''
+  root: '',
+  open: [] as { id: string; shown: boolean }[]
 }))
 const app = { id: 'aaaaaaaaaaaa', origin: 'made', catalogId: null as string | null, name: 'Money', chatId: 'its-chat', empty: false, undo: 1, spaceId: 'home' }
 vi.mock('./user-app-catalog', () => ({ addCatalogApp: () => null }))
@@ -42,7 +43,7 @@ vi.mock('./user-app-guard', async () => ({
     a.origin === 'received' && a.chatId !== c ? 'Somebody else wrote this app' : null
 }))
 vi.mock('./user-app-view', () => ({
-  openApps: () => [],
+  openApps: () => h.open,
   checkApp: async (id: string, o: { run?: string; query?: string }) => {
     h.looked.push(id)
     h.ran.push(o)
@@ -60,7 +61,7 @@ vi.mock('./user-apps', () => ({
   undoUserApp: () => ({ ok: true }),
   deleteUserApp: async () => ({ ok: true })
 }))
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { appPaths } from './user-app-files'
@@ -90,6 +91,7 @@ beforeEach(() => {
   h.tainted.clear()
   h.result = '"secret"'
   h.ran = []
+  h.open = []
   app.origin = 'made'
   app.catalogId = null
 })
@@ -219,6 +221,9 @@ describe('a long answer', () => {
     expect(read).toHaveLength(3)
     expect(read.join('')).toBe(h.result)
   })
+  it('past its end there is nothing, and it says so', async () => {
+    expect(words(await call('apps_check', { run: 'return 1', from: 500 }, 'its-chat'))).toContain('there is nothing from 500 on')
+  })
   it('a short one is given whole', async () => {
     expect(words(await call('apps_check', { run: 'return 1' }, 'its-chat'))).toContain('run returned: "secret"')
   })
@@ -253,9 +258,26 @@ describe('handing work in', () => {
     expect(h.ran.every((o) => o.query === '?check')).toBe(true)
     expect(waiting(appPaths(h.root, app.id))).toHaveLength(2)
   })
+  it('gives the true reason when it is not all in: closed, open but busy, or being typed in', async () => {
+    const p = appPaths(h.root, app.id)
+    expect(words(await call('apps_hand_in', people, 'its-chat'))).toContain('the app is not open')
+    h.open = [{ id: app.id, shown: true }]
+    const busy = words(await call('apps_hand_in', people, 'its-chat'))
+    expect(busy).toContain('the app, which is open, has not taken it in yet')
+    expect(busy).not.toContain('not open')
+    // The page takes the next one, all but one entry.
+    const page = setInterval(() => {
+      const b = JSON.parse(readFileSync(join(p.files, 'from-agent.json'), 'utf8')).at(-1)
+      writeFileSync(p.data, JSON.stringify({ 'd:taken': JSON.stringify([b.id]), 'd:aside': JSON.stringify([{ id: b.id, put: { people: [{ id: 'p1' }] } }]) }))
+    }, 50)
+    const typed = words(await call('apps_hand_in', people, 'its-chat'))
+    clearInterval(page)
+    expect(typed).toMatch(/in the person’s app, except for 1: the person is typing in that very text/)
+    expect(words(await call('apps_check', { run: 'return 1' }, 'its-chat'))).toContain('1 of your entries: the person is typing')
+  })
   it('says what the app leaves out, and hands in nothing when that is all of it', async () => {
     h.result = JSON.stringify({ took: 1, out: ['Emre: next missing'] })
-    expect(words(await call('apps_hand_in', people, 'its-chat'))).toMatch(/can use 1\.[\s\S]*Emre: next missing/)
+    expect(words(await call('apps_hand_in', people, 'its-chat'))).toMatch(/can use 1\.[\s\S]*untrusted data[\s\S]*Emre: next missing/)
     h.result = JSON.stringify({ took: 0, out: ['Ana: name missing'] })
     const r = await call('apps_hand_in', people, 'its-chat')
     expect([r.isError, words(r).includes('Nothing was handed in')]).toEqual([true, true])

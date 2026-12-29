@@ -16,8 +16,10 @@ const QUEUED = existsSync(join(DIR, 'shared.js')) && file('shared.js').includes(
 type Put = Record<string, object[]>
 interface Open {
   page: Page
-  /** What its agent hands in; `quiet`: before the page looks. */
-  hand: (put: Put, quiet?: boolean) => Promise<void>
+  /** What its agent hands in; `quiet`: before the page looks. The app has the keyboard, unless `chat`. */
+  hand: (put: Put, quiet?: boolean, chat?: boolean) => Promise<void>
+  /** Main says the keyboard is in the chat now. */
+  toChat: () => Promise<void>
   go: (query?: string) => Promise<void>
   list: (name: string) => Promise<Record<string, unknown>[]>
   text: () => Promise<string>
@@ -73,10 +75,14 @@ async function open(app: string, data: object = {}, o: { width?: number; now?: s
     page,
     run,
     go,
-    hand: async (put, quiet) => {
+    toChat: async () => {
+      await run("dispatchEvent(new CustomEvent('sa-files', { cancelable: true, detail: false }))")
+      await page.waitForTimeout(500)
+    },
+    hand: async (put, quiet, chat) => {
       queue = [...queue, { id: `h${++n}`, say: `batch ${n}`, put }]
       if (quiet) return
-      if (QUEUED) await run("dispatchEvent(new Event('sa-files', { cancelable: true }))")
+      if (QUEUED) await run(`dispatchEvent(new CustomEvent('sa-files', { cancelable: true, detail: ${!chat} }))`)
       else await page.reload()
       await page.waitForTimeout(250)
     },
@@ -140,21 +146,104 @@ test('2 an open edit sheet stays, and what came in meanwhile is not written over
   expect((await a.list('people'))[2]).toMatchObject({ draft: 'New draft', about: 'Signed today' })
   expect(await a.run("mixed(DB.people[2], { name: 'Petra', about: 'old', draft: 'old' }, new Set(['name']))")).toMatchObject({ name: 'Petra', about: 'Signed today', draft: 'New draft' })
 })
-test('2 a report being written over, and a letter, are left alone until the person leaves them', async () => {
-  const a = await open('weekly-report', DATA['weekly-report'])
-  await a.run("{ const e = document.querySelector('.story h2'); e.focus(); e.textContent = 'My own hea' }")
-  await a.hand({ jots: [{ text: 'Came in' }] })
-  expect(await a.run("document.querySelector('.story h2')?.textContent")).toBe('My own hea')
-  await a.run('document.activeElement.blur()')
-  await expect.poll(async () => names(await a.list('jots'))).toContain('Came in')
-  expect((await a.list('reports'))[0].headline).toBe('My own hea')
+/** Half-written text in its field, as it is after the last key, put there by script. */
+const write = (a: Open, box: string, key: string, words: string): Promise<unknown> =>
+  a.run(`{
+    const e = document.querySelector('${box}'); e.focus()
+    if (e.isContentEditable) e.textContent = ${JSON.stringify(words)}
+    else { e.value = ${JSON.stringify(words)}; DB.people.find((p) => p.id === shown).draft = e.value; save() }
+    if (typeof typedIn !== 'undefined') { typedIn = '${key}'; typedAt = Date.now() } else if (typeof typed !== 'undefined') typed = true
+  }`)
+const letter = (a: Open): Promise<string> => a.run("document.querySelector('.draft').value")
+/** What the Undo in the bar does. */
+const undo = "typeof undoCame === 'function' ? undoCame() : (takeOut(superagent.data.get('last')), save(), superagent.data.remove('last'), redraw())"
 
+test('held: typed, then in the chat: the new draft comes in, and Undo gives the own text back', async () => {
+  const a = await open('follow-ups', DATA['follow-ups'])
+  await write(a, '.draft', 'draft', 'My rough words')
+  await a.hand({ people: [{ id: 'p1', draft: 'Friendlier' }] }, false, true)
+  expect(await letter(a)).toBe('Friendlier')
+  await a.run(undo)
+  expect(await letter(a)).toBe('My rough words')
+})
+test('held: typed and still in the app: it waits, everybody else’s comes in, and then it does', async () => {
+  const a = await open('follow-ups', DATA['follow-ups'])
+  await write(a, '.draft', 'draft', 'My rough words')
+  await a.hand({ people: [{ id: 'p1', draft: 'Friendlier' }, { id: 'p2', draft: 'For Emre' }, { name: 'Rosa Conti' }] })
+  await a.hand({ people: [{ id: 'p3', draft: 'For Petra' }, { id: 'p1', about: 'Asked twice' }] })
+  await a.page.waitForTimeout(1200)
+  expect(await letter(a)).toBe('My rough words')
+  const people = await a.list('people')
+  expect(people.slice(0, 3).map((p) => p.draft)).toEqual(['My rough words', 'For Emre', 'For Petra'])
+  expect([people[0].about, names(people).includes('Rosa Conti')]).toEqual(['Asked twice', true])
+  expect(await a.run('superagent.data.get("aside").length')).toBe(1)
+  expect(await a.text()).toContain('One waits while you type there')
+  // A second new draft for the same letter waits behind the first; nothing is lost over a restart.
+  await a.hand({ people: [{ id: 'p1', draft: 'Friendlier still' }] })
+  expect(await letter(a)).toBe('My rough words')
+  await a.toChat()
+  expect(await letter(a)).toBe('Friendlier still')
+  expect(await a.run('superagent.data.get("aside").length')).toBe(0)
+  // Undo goes back one at a time, newest first, and stops at the person's own words.
+  await a.run(undo)
+  expect(await letter(a)).toBe('Friendlier')
+  await a.run(undo)
+  expect(await letter(a)).toBe('My rough words')
+  expect(names(await a.list('people'))).toContain('Rosa Conti')
+  await a.run(undo)
+  await a.run(undo)
+  expect(names(await a.list('people'))).not.toContain('Rosa Conti')
+  expect(await letter(a)).toBe('My rough words')
+})
+test('held: Undo of a new draft leaves the person it is for, who came in just before, and the own text', async () => {
+  const a = await open('follow-ups')
+  await a.hand({ people: [{ id: 'x1', name: 'Ana Ruiz' }] })
+  await write(a, '.draft', 'draft', 'My rough words')
+  await a.hand({ people: [{ id: 'x1', draft: 'Friendlier' }] }, false, true)
+  await a.run(undo)
+  expect(names(await a.list('people'))).toEqual(['Ana Ruiz'])
+  expect(await letter(a)).toBe('My rough words')
+})
+test('held: what waits survives a restart, and an old pause does not hold', async () => {
+  const a = await open('follow-ups', DATA['follow-ups'])
+  await write(a, '.draft', 'draft', 'Mine')
+  await a.hand({ people: [{ id: 'p1', draft: 'New' }] })
+  expect(await letter(a)).toBe('Mine')
+  await a.go()
+  await expect.poll(() => letter(a)).toBe('New')
   const b = await open('follow-ups', DATA['follow-ups'])
-  await b.run("{ const e = document.querySelector('.draft'); e.focus(); e.value = 'Mine'; DB.people[0].draft = 'Mine'; save(); if (typeof typed !== 'undefined') typed = true }")
-  await b.hand({ people: [{ id: 'p1', draft: 'The agent’s' }] })
-  expect(await b.run("document.querySelector('.draft').value")).toBe('Mine')
-  await b.run('document.activeElement.blur()')
-  await expect.poll(() => b.run("document.querySelector('.draft').value")).toBe('The agent’s')
+  await write(b, '.draft', 'draft', 'Mine')
+  await b.run('typedAt -= 150000')
+  await b.hand({ people: [{ id: 'p1', draft: 'New' }] })
+  expect(await letter(b)).toBe('New')
+})
+const HEAD = "document.querySelector('.story h2').textContent"
+test('held: Weekly report, the cursor in the headline and nothing typed: the report comes in', async () => {
+  const a = await open('weekly-report', DATA['weekly-report'])
+  const id = String((await a.list('reports'))[0].id)
+  await a.run("document.querySelector('.story h2').focus()")
+  await a.hand({ reports: [{ id, headline: 'The new one' }] })
+  expect(await a.run(HEAD)).toBe('The new one')
+})
+test('held: Weekly report, a headline half typed: notes come in around it, the report when the person is in the chat', async () => {
+  const a = await open('weekly-report', DATA['weekly-report'])
+  const id = String((await a.list('reports'))[0].id)
+  await write(a, '.story h2', 'rheadline', 'My own hea')
+  await a.hand({ jots: [{ text: 'Came in' }], reports: [{ id, headline: 'The new one' }, { id: day(-21), headline: 'Another week' }] })
+  expect(names(await a.list('jots'))).toContain('Came in')
+  expect(await a.list('reports')).toHaveLength(2)
+  expect(await a.run(`[${HEAD}, document.activeElement === document.querySelector('.story h2')]`)).toEqual(['My own hea', true])
+  await a.toChat()
+  expect(await a.run(HEAD)).toBe('The new one')
+  await a.run(undo)
+  expect(await a.run(HEAD)).toBe('My own hea')
+})
+test('nit: the hint in the add line is whole beside the chat', async () => {
+  for (const width of [400, 740, 780, 900, 1280]) {
+    const a = await open('follow-ups', DATA['follow-ups'], { width })
+    const [room, need] = await a.run<number[]>("(() => { const i = document.querySelector('.add input'), c = document.createElement('canvas').getContext('2d'), s = getComputedStyle(i); c.font = s.font; return [i.clientWidth, c.measureText(i.placeholder).width] })()")
+    expect(need, `${width}`).toBeLessThanOrEqual(room)
+  }
 })
 
 test('3 a name is never cut', async () => {
@@ -231,7 +320,7 @@ test('minor: a full app says so, keeps the hand-in for later, and the person can
   const a = await open('weekly-report', { jots }, { limit: 11_500 })
   await a.hand({ jots: Array.from({ length: 30 }, (_, i) => ({ text: `new ${i} ` + 'y'.repeat(200) })) })
   expect(await a.list('jots')).toHaveLength(40)
-  expect(await a.text()).toContain('this app is full')
+  expect(await a.text()).toMatch(/this app is full.*Remove something, then press Try again/)
   await a.run('{ DB.jots.pop(); save() }')
   expect(await a.list('jots')).toHaveLength(39)
   await a.run('{ DB.jots.length = 5; save(); void arrive() }')
@@ -250,7 +339,7 @@ test('minor: taking back what came in makes the notes unsorted again', async () 
   const a = await open('meetings', { meetings: [{ id: 'm1', title: 'Call', date: day(0), notes: 'Mira sends it', sorted: false }] })
   await a.hand({ items: [{ meeting: 'm1', kind: 'todo', text: 'Send it' }] })
   expect((await a.list('meetings'))[0].sorted).toBe(true)
-  await a.run("{ takeOut(superagent.data.get('last')); save(); superagent.data.remove('last'); redraw() }")
+  await a.run(undo)
   expect((await a.list('meetings'))[0].sorted).toBe(false)
   expect(await a.text()).toContain('Sort my new notes')
 })

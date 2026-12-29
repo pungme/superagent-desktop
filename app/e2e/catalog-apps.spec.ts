@@ -31,8 +31,11 @@ const kept = (r: Rig, id: string, list: string): Record<string, unknown>[] => {
 const text = async (app: Launched['app'], id: string): Promise<string> =>
   String(await inApp(app, id, 'document.body.innerText'))
 const show = async ({ app, page }: Launched, id: string): Promise<void> => {
-  await page.evaluate((id) => window.cove.userApps.open(id), id)
-  await expect.poll(() => inApp(app, id, 'document.readyState'), { timeout: 30_000 }).toBe('complete')
+  // Asked again while it is not there: a window that is still starting does not hear the first one.
+  await expect(async () => {
+    if ((await inApp(app, id, '1')) === '(not open)') await page.evaluate((id) => window.cove.userApps.open(id), id)
+    await expect.poll(() => inApp(app, id, 'document.readyState'), { timeout: 5000 }).toBe('complete')
+  }).toPass({ timeout: 40_000 })
 }
 const BROKEN = /undefined|NaN|\[object|Invalid Date|threw:/
 
@@ -125,12 +128,24 @@ test('its agent hands work in: nothing is lost, and nothing on screen is reloade
     await run.page.waitForTimeout(800)
     expect(await inApp(run.app, id, "[window.same, document.querySelector('.add input').value].join()")).toBe('true,half a thought')
 
+    // The person typed in a letter and is not in the app any more, though its field still has the cursor.
+    const ana = String(kept(r, id, 'people').find((p) => p.name === 'Ana Ruiz')!.id)
+    await inApp(run.app, id, `{ picked = '${ana}'; redraw(); const e = document.querySelector('.draft'); e.focus(); e.value = 'Rough'; DB.people.find((p) => p.id === '${ana}').draft = 'Rough'; save(); if (typeof typedIn !== 'undefined') { typedIn = 'draft'; typedAt = Date.now() } else typed = true; void 0 }`)
+    await expect.poll(() => kept(r, id, 'people').find((p) => p.id === ana)?.draft).toBe('Rough')
+    if (SHOTS) await shoot(run.app, run.page, id, join(SHOTS, 'real-1-typed.png'))
+    expect(await use('apps_hand_in', { say: 'Friendlier', put: { people: [{ id: ana, draft: 'Hello Ana' }] } })).toContain('It is in the person’s app.')
+    expect(await inApp(run.app, id, "document.querySelector('.draft').value")).toBe('Hello Ana')
+    await inApp(run.app, id, 'undoCame()')
+    expect(await inApp(run.app, id, "document.querySelector('.draft').value")).toBe('Rough')
+
     // Not open: it waits. A look at a copy does not take it, or say it is there.
+    // (Another app is on screen last, because a restart brings the last one back by itself.)
+    await show(run, await add(run.page, 'bills'))
     await run.app.close()
     run = await r.launch()
     const again = await toolsOf(r, run, id)
     expect(await inApp(run.app, id, '1')).toBe('(not open)')
-    expect(await again('apps_hand_in', { say: 'Late', put: { people: [{ name: 'Mei Tanaka' }] } })).toContain('handed in and waits')
+    expect(await again('apps_hand_in', { say: 'Late', put: { people: [{ name: 'Mei Tanaka' }] } })).toContain('the app is not open')
     const look = await again('apps_check', { run: "return superagent.data.get('people', []).map((p) => p.name)" })
     expect(look).toContain('still waiting')
     expect(look).toContain('Rosa Conti')
@@ -189,6 +204,36 @@ test('what the agent hands in arrives once in each app, checked, and survives a 
     await run.app.close()
   }
 })
+
+for (const theme of ['light', 'dark'] as const)
+  test(`pictures: a new draft arrives beside the chat, ${theme}`, async () => {
+    test.skip(!SHOTS, 'set SHOTS')
+    test.setTimeout(120_000)
+    mkdirSync(SHOTS!, { recursive: true })
+    const r = rig()
+    let run = await r.launch()
+    const id = await add(run.page, 'follow-ups')
+    await run.page.evaluate((t) => localStorage.setItem('cove.theme', t), theme)
+    await run.page.waitForTimeout(500)
+    await run.app.close()
+    const data = structuredClone(DATA['follow-ups']) as { people: { draft?: string }[] }
+    data.people[0].draft = 'hanna, any news about the quote? need to know by friday because of january. tom'
+    writeFileSync(at(r, id, 'data.json'), stored(data))
+    run = await r.launch()
+    try {
+      await run.app.evaluate(({ nativeTheme }, t) => (nativeTheme.themeSource = t), theme)
+      await show(run, id)
+      const use = await toolsOf(r, run, id)
+      await inApp(run.app, id, "{ document.querySelector('.draft').focus(); if (typeof typedIn !== 'undefined') { typedIn = 'draft'; typedAt = Date.now() } void 0 }")
+      await run.page.waitForTimeout(1000)
+      await shoot(run.app, run.page, id, join(SHOTS!, `follow-ups-beside-chat-1-before-${theme}.png`))
+      await use('apps_hand_in', { say: 'a friendlier message to Hanna', put: { people: [{ id: 'p1', draft: 'Hi Hanna,\n\nI hope you had a good start to the week. Did you and your partner get to look at the quote for the booking site?\n\nIf you can tell me by Friday, I will keep the second week of January free for you.\n\nTom' }] } })
+      await run.page.waitForTimeout(1000)
+      await shoot(run.app, run.page, id, join(SHOTS!, `follow-ups-beside-chat-2-after-${theme}.png`))
+    } finally {
+      await run.app.close()
+    }
+  })
 
 test('pictures: the Apps page', async () => {
   test.skip(!SHOTS, 'set SHOTS')

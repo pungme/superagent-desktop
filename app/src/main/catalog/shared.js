@@ -207,60 +207,94 @@ function takeOut(rec) {
 
 /**
  * from-agent.json: every hand-in main has not seen arrive (main/user-app-hand.ts). The page takes
- * them in where it stands, in order, each once, and never while the person is in the middle of
- * something it would sweep away. An entry counts as taken only once it is kept.
+ * each in once, in order, where it stands. Only an entry whose very text the person is typing right
+ * now is put `aside`, kept with the entries, and comes in when they stop or leave; the rest passes.
+ * An entry counts as taken only once it is kept.
  */
 const CHECKING = location.search === '?check', wait = (ms) => new Promise((r) => setTimeout(r, ms))
-let full = false, composing = false, pressing = false, arriving = false, more = false
+let full = false, composing = false, pressing = false, arriving = false, more = false, drawing = false, later = 0
+/** Whether the app has the keyboard, not the chat beside it: main knows and says so. A focused field alone means nothing. */
+let keys = false
+/** The field the person last typed in, and when. Two minutes without a key and they are elsewhere. */
+let typedIn = '', typedAt = 0
 addEventListener('compositionstart', () => (composing = true), true)
 addEventListener('compositionend', () => (composing = false), true)
 addEventListener('pointerdown', () => (pressing = true), true)
 for (const e of ['pointerup', 'pointercancel', 'dragend', 'blur']) addEventListener(e, () => setTimeout(() => (pressing = false), 50), true)
-const held = (put) => composing || pressing || !!document.activeElement?.isContentEditable || (typeof hold === 'function' && hold(put))
+addEventListener('input', (e) => { typedIn = e.target.dataset?.key || ''; typedAt = Date.now() }, true)
+addEventListener('focusout', () => { if (!drawing && document.hasFocus()) typedIn = '' }, true)
+const typing = () => (keys && typedIn && document.activeElement?.dataset.key === typedIn && Date.now() - typedAt < 120000 ? typedIn : '')
 /** The person is writing: what comes in must not turn the page under them. */
-const midWriting = () => !!document.querySelector('dialog[open]') || !!document.activeElement?.matches('input, textarea') || [...document.querySelectorAll('input, textarea')].some((e) => e.dataset.key !== 'draft' && e.value.trim())
+const midWriting = () => !!document.querySelector('dialog[open]') || (keys && !!document.activeElement?.matches('input, textarea, [contenteditable]')) || [...document.querySelectorAll('input, textarea')].some((e) => e.dataset.key !== 'draft' && e.value.trim())
 async function handedIn() {
   let q
   try { q = await (await fetch('from-agent.json')).json() } catch { return [] }
   return (Array.isArray(q) ? q : [q]).filter((b) => b && typeof b === 'object' && b.id && b.put && typeof b.put === 'object')
 }
-const taken = () => superagent.data.get('taken', []).map(String)
-/** Keeps one hand-in with the entries, all of it or nothing. */
-function keep(b, waiting) {
-  const { rec, out } = putIn(b.put), old = superagent.data.get('last'), id = String(b.id)
+const taken = () => superagent.data.get('taken', []).map(String), asides = () => superagent.data.get('aside', [])
+/** What can come in now, and what is for the text being typed. */
+function split(put) {
+  const now = {}, held = {}
+  for (const list of Object.keys(put)) {
+    if (!Array.isArray(put[list])) { now[list] = put[list]; continue }
+    for (const raw of put[list]) ((raw && typeof raw === 'object' && typeof hold === 'function' && hold(list, raw) ? held : now)[list] ??= []).push(raw)
+  }
+  return { now, held }
+}
+/** Keeps one hand-in with the entries, all of it or nothing. `aside`: what then still waits. */
+function keep(b, waiting, aside) {
+  const { now, held } = split(b.put), waits = Object.keys(held).length > 0, some = Object.keys(now).length > 0
+  // What is being written over in the report is saved first, so that Undo has it.
+  if (some && !typing() && document.activeElement?.isContentEditable && typedIn) { document.activeElement.onblur?.(); typedIn = '' }
+  const busy = midWriting(), { rec, out } = some ? putIn(now) : { rec: { added: [], before: [] }, out: [] }, was = ['came', 'aside'].map((k) => [k, superagent.data.get(k)])
   let say = CHECK.line(b.say) || plural(rec.added.length + rec.before.length, 'thing') + ' came in'
   if (out.length) say += `. ${plural(out.length, 'entry', 'entries')} left out: something was missing`
   try {
-    save()
-    superagent.data.set('last', { say: [old?.say, say].filter(Boolean).join('; ').slice(-400), added: [...(old?.added || []), ...rec.added], before: [...(old?.before || []), ...rec.before] })
-    const all = [...taken(), id]
+    if (some) { save(); superagent.data.set('came', [...cameIn(), { say, ...rec }].slice(-30)) }
+    superagent.data.set('aside', waits ? [...aside, { id: String(b.id), say: some ? 'the one you were typing in' : b.say, put: held }] : aside)
+    const all = [...new Set([...taken(), String(b.id)])]
     superagent.data.set('taken', all.filter((x, i) => waiting.includes(x) || i >= all.length - 80))
   } catch {
-    takeOut(rec); save(); if (old) superagent.data.set('last', old); else superagent.data.remove('last')
-    return null
+    takeOut(rec); save(); for (const [k, v] of was) if (v === undefined) superagent.data.remove(k); else superagent.data.set(k, v)
+    full = true; return false
   }
-  return rec
+  if (some) { if (typeof onCame === 'function') onCame(rec, busy); redraw() }
+  if (waits && !(aside.length || b.again)) toast('Your agent’s new text for this waits while you type. It comes in when you stop, or go to the chat.')
+  return true
+}
+/** What came in and has no OK yet, oldest first. Undo takes back the newest alone: never with it the letter somebody wrote to a person who came in before. */
+const cameIn = () => superagent.data.get('came', [])
+function undoCame() {
+  const all = cameIn(), rec = all.pop()
+  if (rec) { takeOut(rec); save(); superagent.data.set('came', all) }
+  redraw()
+}
+/** Those put aside, again: some may still have to wait. */
+function settle() {
+  const ids = taken(), rest = asides()
+  for (let n = rest.length; n > 0; n--) {
+    const [b] = rest.splice(0, 1)
+    if (Object.keys(split(b.put).now).length) { if (!keep({ ...b, again: true }, ids, rest)) return; rest.splice(0, rest.length, ...asides()) }
+    else rest.push(b)
+  }
 }
 async function arrive() {
   if (CHECKING) return
   if (arriving) { more = true; return }
-  arriving = true
+  arriving = true; clearTimeout(later)
   try {
     do {
       more = false
-      const q = await handedIn(), ids = q.map((b) => String(b.id)), was = full
+      const was = full
       full = false
-      for (const b of q) {
-        if (taken().includes(String(b.id))) continue
-        while (held(b.put)) await wait(400)
-        const busy = midWriting(), rec = keep(b, ids)
-        if (!rec) { full = true; break }
-        if (typeof onCame === 'function') onCame(rec, busy)
-        redraw()
-      }
+      const q = await handedIn(), ids = q.map((b) => String(b.id))
+      while (keys && (composing || pressing)) await wait(200)
+      settle()
+      for (const b of q) if (!full && !taken().includes(String(b.id))) keep(b, ids, asides())
       if (was !== full) redraw()
     } while (more)
   } finally { arriving = false }
+  if (asides().length && !full) later = setTimeout(arrive, 800)
 }
 /** For the agent's tool, on a copy: how much of a hand-in this app can use, and why not the rest. */
 async function trial(b) {
@@ -268,30 +302,35 @@ async function trial(b) {
   const { rec, out, odd } = putIn(b.put); redraw()
   return { took: rec.added.length + rec.before.length, out: [...out, ...odd] }
 }
-addEventListener('sa-files', (e) => { e.preventDefault(); arrive() })
+addEventListener('sa-files', (e) => { e.preventDefault(); keys = e.detail === true; arrive() })
 addEventListener('error', (e) => { if (/app is full/.test(e.message)) toast('This app is full (5 MB), so that was not kept. Remove something first.') })
 arrive()
 
 /** Marks what came in last, until the person has said OK. */
-const isNew = (e) => !!superagent.data.get('last')?.added.some(([, id]) => id === e.id)
+const isNew = (e) => cameIn().some((c) => c.added.some(([, id]) => id === e.id))
 function came(redraw) {
-  if (full) { const e = el('div', 'came', el('span', '', 'Your agent’s work does not fit: this app is full (5 MB). Remove something, and it comes in.'), button('', 'Try again', '', () => arrive())); e.setAttribute('role', 'status'); return e }
-  const last = superagent.data.get('last')
+  if (full) { const e = el('div', 'came', el('span', '', 'Your agent’s work does not fit: this app is full (5 MB). Remove something, then press Try again.'), button('', 'Try again', '', () => arrive())); e.setAttribute('role', 'status'); return e }
+  const all = cameIn(), last = all.at(-1)
   if (!last) return ''
-  const close = () => { superagent.data.remove('last'); redraw() }
-  const e = el('div', 'came', el('span', '', 'From your agent: ' + last.say), button('', 'Undo', 'Take out what came in', () => { takeOut(last); save(); close() }), button('', 'OK', '', close))
+  const e = el('div', 'came', el('span', '', 'From your agent: ' + last.say + (all.length > 1 ? ` (and ${all.length - 1} before)` : '') + (asides().length ? '. One waits while you type there' : '')), button('', 'Undo', 'Take out: ' + last.say, undoCame), button('', 'OK', '', () => { superagent.data.remove('came'); redraw() }))
   e.setAttribute('role', 'status')
   return e
 }
-/** Draws again and leaves the cursor, and what is marked, where it was. */
+/** Draws again and leaves the cursor, what is marked and what is half written where it was. */
 const again = (draw) => () => {
-  const a = document.activeElement, key = a?.dataset.key, at = key && 'selectionStart' in a ? [a.selectionStart, a.selectionEnd, a.scrollTop] : null, y = scrollY
-  draw(); fit()
-  const b = key && document.querySelector(`[data-key="${CSS.escape(key)}"]`)
-  if (!b) return
-  if (b !== document.activeElement) b.focus({ preventScroll: true })
-  if (at && at[0] !== null && b.setSelectionRange) { b.setSelectionRange(at[0], at[1]); b.scrollTop = at[2] }
-  if (scrollY !== y) scrollTo(0, y)
+  const a = document.activeElement, key = a?.dataset.key, y = scrollY, own = key && a.isContentEditable
+  const at = key && 'selectionStart' in a ? [a.selectionStart, a.selectionEnd, a.scrollTop] : null, half = own && typedIn === key ? a.innerText : null, caret = own ? getSelection().focusOffset : 0
+  drawing = true
+  try {
+    draw(); fit()
+    const b = key && document.querySelector(`[data-key="${CSS.escape(key)}"]`)
+    if (!b) return
+    if (half !== null) b.textContent = half
+    if (b !== document.activeElement) b.focus({ preventScroll: true })
+    if (at && at[0] !== null && b.setSelectionRange) { b.setSelectionRange(at[0], at[1]); b.scrollTop = at[2] }
+    if (own && b.firstChild) getSelection().collapse(b.firstChild, Math.min(caret, b.firstChild.length ?? 0))
+    if (scrollY !== y) scrollTo(0, y)
+  } finally { drawing = false }
 }
 let drawnOn = today()
-const eachDay = (draw) => { const f = () => { if (drawnOn !== today() && !held({})) { drawnOn = today(); draw() } }; document.addEventListener('visibilitychange', f); setInterval(f, 30000) }
+const eachDay = (draw) => { const f = () => { if (drawnOn !== today() && !typing()) { drawnOn = today(); draw() } }; document.addEventListener('visibilitychange', f); setInterval(f, 30000) }

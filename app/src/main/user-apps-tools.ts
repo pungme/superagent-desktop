@@ -9,7 +9,7 @@ import { isTainted, markTainted } from './guardrail'
 import { requestApprovalOutcome } from './hooks'
 import { activeSpaceId, getChat, spaceOfChat, tailChatTexts } from './store'
 import { strangersAppRefusal } from './user-app-guard'
-import { handIn, takenIn, waiting } from './user-app-hand'
+import { handIn, setAside, takenIn, waiting } from './user-app-hand'
 import { checkApp, openApps } from './user-app-view'
 import {
   changeUserApp,
@@ -65,6 +65,8 @@ export const onCard = (text: string): { text: string; more: string } => ({
 /** How much of an answer an agent reads at once; what is left is said, with where to go on. */
 const PART = 20_000
 export function part(result: string, from = 0): string {
+  if (from && from >= result.length)
+    return `run returned ${result.length.toLocaleString('en-US')} characters: there is nothing from ${from} on.`
   const to = Math.min(result.length, from + PART)
   const piece = result.slice(from, to)
   if (!from && to === result.length) return `run returned: ${piece}`
@@ -92,6 +94,16 @@ function trialOf(result: string | undefined): Trial | null {
   } catch {
     return null
   }
+}
+const TYPING =
+  'the person is typing in that very text right now. It comes in when they stop, leave that text or go to the chat, and Undo gives them their own back. Nothing is lost: do not hand it in again.'
+/** Where a hand-in is, as it is: said to the agent, who tells the person. */
+function whereabouts(id: string, there: boolean, typed: number): string {
+  if (there && typed) return `It is in the person’s app, except for ${typed}: ${TYPING}`
+  if (there) return 'It is in the person’s app.'
+  if (openApps().some((a) => a.id === id))
+    return 'It is handed in, but the app, which is open, has not taken it in yet: it is busy, or full (then it says so itself). Nothing is lost: do not hand it in again, look with apps_check in a moment.'
+  return 'It is handed in and waits: the app is not open, and takes it in when the person opens it. Do not hand it in again.'
 }
 /** The person's own page takes it in at once when it is open, and is given a moment to say so. */
 async function arrived(id: string, batch: string): Promise<boolean> {
@@ -254,12 +266,14 @@ export function registerUserAppTools(
       // Our pages take nothing in while they are only looked at: what is read is what the person has.
       const r = await checkApp(it.id, { ...a, ...(ours ? { query: '?check' } : {}) })
       const left = ours ? waiting(pathsOf(it.id)).length : 0
+      const typed = ours ? setAside(pathsOf(it.id)) : 0
       const text = [
         UNTRUSTED,
         r.errors.length ? `Errors:\n${r.errors.join('\n')}` : 'No errors.',
         left
           ? `${left} of your hand-ins ${left === 1 ? 'is' : 'are'} still waiting for the person’s own page and not in what you see here. Nothing is lost: do not hand it in again.`
           : '',
+        typed ? `${typed} of your entries: ${TYPING}` : '',
         r.result !== undefined ? part(r.result, a.from) : ''
       ]
         .filter(Boolean)
@@ -294,18 +308,16 @@ export function registerUserAppTools(
           run: `return typeof trial === 'function' ? await trial(${JSON.stringify({ put })}) : null`
         })
         const t = trialOf(r.result)
-        const out = t?.out.length ? `\nLeft out, ${t.out.length}: ${t.out.join('; ')}.` : ''
+        const out = t?.out.length ? `\n${UNTRUSTED}\nLeft out, ${t.out.length}: ${t.out.join('; ')}.` : ''
         if (t && !t.took) return said(`Nothing was handed in: the app cannot use any of it.${out}`, true)
         const h = handIn(pathsOf(it.id), { say: a.say, put })
         if (!h.ok) return said(h.why, true)
         const there = await arrived(it.id, h.id)
         return said(
-          (there
-            ? 'It is in the person’s app.'
-            : 'It is handed in and waits: the person’s app takes it in the next time it is open. Do not hand it in again.') +
+          whereabouts(it.id, there, setAside(pathsOf(it.id), h.id)) +
             (t ? ` The app can use ${t.took}.` : ' The page could not be tried first, so look with apps_check later.') +
             out +
-            (out ? ' Correct only those and hand in just them, or tell the person.' : '')
+            (out ? '\n(End of what the page said.) Correct only those and hand in just them, or tell the person.' : '')
         )
       }
     )
