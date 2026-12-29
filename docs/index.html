@@ -890,10 +890,15 @@
     footer nav { display: flex; flex-wrap: wrap; gap: 10px 18px; }
     footer nav a { margin-left: 0; }
     .headline-fixed { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-    .headline-ending { white-space: nowrap; }
-    .headline-words { display: inline-grid; vertical-align: bottom; text-align: left; }
-    .headline-words > span { grid-area: 1 / 1; opacity: 0; transition: opacity .25s ease; }
+    .headline-top { display: block; }
+    .headline-mobile { display: none; }
+    .headline-words { display: grid; justify-items: center; text-align: center; }
+    .headline-words > span { grid-area: 1 / 1; width: max-content; max-width: 100%; opacity: 0; transition: opacity .25s ease; }
     .headline-words > .active { opacity: 1; }
+    @media (max-width: 734px) {
+      .headline-desktop { display: none; }
+      .headline-mobile { display: inline; }
+    }
     [data-download-os="mac"] .ctas .win-dl, [data-download-os="windows"] .ctas .mac-dl { display: none; }
     @media (prefers-reduced-motion: reduce) { .headline-words > span { transition: none; } }
     .hero.lead .ctas { margin-top: 28px; }
@@ -1253,7 +1258,7 @@
     <section class="hero lead" id="start">
       <div class="content">
         <p class="eyebrow">Superagent<span class="jp" lang="ja">エージェントの帰る場所</span></p>
-        <h1><span class="headline-fixed">A simpler way to control your agent.</span><span aria-hidden="true">A simpler way to control <span class="headline-ending">your <span class="headline-words"><span class="active">agent.</span><span>computer.</span><span>browser.</span><span>files.</span><span>apps.</span></span></span></span></h1>
+        <h1><span class="headline-fixed">A simpler way to control your agent.</span><span aria-hidden="true"><span class="headline-top">A simpler way<span class="headline-desktop"> to</span><span class="headline-mobile"><br>to control</span></span><span class="headline-words"><span class="active"><span class="headline-desktop">control </span>your agent.</span><span><span class="headline-desktop">control </span>your computer.</span><span><span class="headline-desktop">control </span>your browser.</span><span><span class="headline-desktop">control </span>your files.</span><span><span class="headline-desktop">control </span>your apps.</span></span></span></h1>
         <p class="intro">Say what you need. It does the work on your computer.</p>
         <div class="ctas">
           <a class="pill mac-dl" href="https://github.com/pungme/superagent-desktop/releases/latest/download/SuperAgent.dmg" data-download-placement="hero"><span class="apple" aria-hidden="true">&#63743;</span>Download for Mac</a>

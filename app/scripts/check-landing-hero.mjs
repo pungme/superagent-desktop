@@ -5,7 +5,7 @@ import { readFile, mkdir, writeFile } from 'node:fs/promises'
 import { resolve, extname } from 'node:path'
 import assert from 'node:assert/strict'
 const root = resolve(import.meta.dirname, '../../docs')
-const out = resolve(process.argv[2] || '../../.superagent/landing-hero')
+const out = resolve(process.argv[2] || '../../.superagent/landing-hero-2')
 await mkdir(out, { recursive: true })
 const server = createServer(async (req, res) => {
   try {
@@ -50,23 +50,57 @@ try {
   for (const width of [1440, 1024, 768, 390]) for (const theme of ['light', 'dark']) {
     const { context, page, errors } = await open(width, theme, width === 390 ? 'iPhone' : width === 768 ? 'iPad' : 'Mac')
     assert.equal(await page.locator('.mock').getAttribute('data-theme'), theme)
-    assert.equal(await page.locator('.hl-agent-card').count(), 3)
-    assert.equal(await page.locator('.hl-agent-card[data-state="working"]').count(), 2)
+    assert.equal(await page.locator('.hl-pane .hl-agent-card').count(), 3)
+    assert.equal(await page.locator('.hl-pane .hl-agent-card[data-state="working"]').count(), 2)
     const initial = await page.locator('h1').boundingBox()
+    const below = await page.locator('.hero .ctas').boundingBox()
+    const offsets = []
     for (let i = 0; i < 5; i++) {
       await page.evaluate(i => document.querySelectorAll('.headline-words > span').forEach((el, n) => el.classList.toggle('active', n === i)), i)
       const rect = await page.locator('h1').boundingBox()
       assert.deepEqual(rect, initial, `headline moved ${width}/${theme}/${i}`)
       const word = await page.locator('.headline-words > span').nth(i).boundingBox()
       assert.ok(word.x >= 0 && word.x + word.width <= width, `word clipped at ${width}`)
+      const offset = Math.abs(word.x + word.width / 2 - width / 2)
+      offsets.push(offset)
+      assert.ok(offset <= 2, `visible headline off centre: ${offset}px at ${width}/${i}`)
+      assert.deepEqual(await page.locator('.hero .ctas').boundingBox(), below, 'buttons moved')
+      await page.waitForTimeout(300)
+      await page.screenshot({path: `${out}/headline-${width}-${theme}-${['agent','computer','browser','files','apps'][i]}.png`, clip: {x: 0, y: initial.y, width, height: initial.height + 16}})
+
     }
     await page.evaluate(() => document.querySelectorAll('.headline-words > span').forEach((el, i) => el.classList.toggle('active', i === 0)))
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `sideways scroll ${width}: ${JSON.stringify(await page.evaluate(() => [...document.querySelectorAll('body *')].map(e => ({ tag: e.tagName, cls: e.className, right: e.getBoundingClientRect().right })).filter(e => e.right > innerWidth + 1).slice(0, 20)))}`)
+    await page.waitForTimeout(300)
+    const chat = await page.locator('.hl-desk.conductor .hl-chat').boundingBox()
+    const agents = await page.locator('.hl-desk.conductor .hl-pane').boundingBox()
+    if (width > 734) assert.ok(chat.x + chat.width <= agents.x + 1, 'Main must be left of agents')
+    else assert.ok(chat.y + chat.height <= agents.y + 1, 'mobile Main must be above agents')
+    assert.equal(await page.locator('[data-k="globe"]').getAttribute('class'), 'ib', 'Browser must not be selected')
+    for (const selector of ['.hl-agent-icon', '.hl-agent-number', '.hl-agent-state', '.hl-agent-progress']) assert.equal(await page.locator('.hl-pane ' + selector).count(), 3)
+    for (const card of await page.locator('.hl-pane .hl-agent-card').all()) {
+      const bounds = await card.boundingBox()
+      assert.ok(bounds.y + bounds.height <= agents.y + agents.height, 'card clipped')
+    }
     if (width === 1440 || width === 390) await shot(page, `${width}-${theme}`)
+    await page.clock.runFor(2000)
+    assert.equal(await page.locator('.hl-pane [data-agent="101"]').getAttribute('data-state'), 'done')
+    await page.clock.runFor(2200)
+    assert.equal(await page.locator('.hl-pane [data-agent="103"]').getAttribute('data-state'), 'working')
+    assert.equal(await page.locator('.hl-phone [data-agent="103"]').getAttribute('data-state'), 'working')
+    assert.ok((await page.locator('.hl-msgs').textContent()).includes('Saturday at 3 pm, please.'))
+    assert.ok((await page.locator('.hl-pmsgs').textContent()).includes('Saturday at 3 pm, please.'))
+    await page.clock.runFor(2200)
+    assert.equal(await page.locator('.hl-pane [data-agent="103"]').getAttribute('data-state'), 'done')
+    assert.equal(await page.locator('.hl-phone [data-agent="103"]').getAttribute('data-state'), 'done')
+    await page.waitForTimeout(400)
+    if (width === 1440 || width === 390) await shot(page, `${width}-${theme}-answered`)
+    results.push(`${width}px ${theme}: visible-line centre offsets by word = ${offsets.map(n => n.toFixed(3)).join(', ')} px; buttons unchanged; Main left/above agents, globe off; dinner finishes and party answer reaches both screens`)
+
     // Same view as the reported edge: switch, shadow and next section.
     if (width === 1440) {
-      await page.locator('.mock-toggle').scrollIntoViewIfNeeded()
-      await page.screenshot({ path: `${out}/glow-${theme}.png`, clip: { x: 0, y: 0, width, height: 900 } })
+      const toggle = await page.locator('.mock-toggle').boundingBox()
+      await page.screenshot({ path: `${out}/glow-${theme}.png`, clip: { x: 0, y: toggle.y - 100, width, height: 350 } })
     }
     assert.deepEqual(errors, [], `console ${width}/${theme}`)
     results.push(`${width}px ${theme}: words fit, fixed heading bounds, Conductor visible, no horizontal overflow or console errors`)
@@ -84,6 +118,21 @@ try {
     assert.equal(await page.locator('footer a[href$=".exe"]').count(), 1)
     assert.ok((await page.evaluate(() => window.landingShifts.reduce((a, b) => a + b.value, 0))) < .01, `load layout shift ${identity}: ${JSON.stringify(await page.evaluate(() => window.landingShifts))}`)
     if (['Mac', 'Windows'].includes(identity)) await shot(page, `download-${identity.toLowerCase()}`)
+    // Exercise main's preserved tracking without sending real counts or downloading installers.
+    assert.equal(await page.locator('a[data-download-placement]').count(), 5)
+    await page.evaluate(() => {
+      window.downloadEvents = []
+      navigator.sendBeacon = (_url, body) => { window.downloadEvents.push(JSON.parse(body)); return true }
+      document.addEventListener('click', event => event.preventDefault())
+    })
+    for (const section of ['.hero', '.final']) {
+      const selector = `${section} .${identity === 'Windows' ? 'win' : 'mac'}-dl`
+      await page.locator(selector).click()
+    }
+    assert.deepEqual(await page.evaluate(() => window.downloadEvents), [
+      {platform: identity === 'Windows' ? 'windows' : 'mac', placement: 'hero'},
+      {platform: identity === 'Windows' ? 'windows' : 'mac', placement: 'footer'},
+    ])
     assert.deepEqual(errors, [])
     results.push(`${identity}: correct downloads in both CTA groups, iPhone and footer downloads retained; load CLS < 0.01`)
     await context.close()
@@ -91,7 +140,7 @@ try {
   {
     const { context, page, errors } = await open(390, 'dark', 'iPad', { reducedMotion: 'reduce' })
     await page.clock.runFor(15000)
-    assert.equal(await page.locator('.headline-words .active').textContent(), 'agent.')
+    assert.equal(await page.locator('.headline-words > .active').textContent(), 'control your agent.')
     assert.equal(await page.locator('.mock').getAttribute('data-step'), 'conductor')
     assert.deepEqual(errors, [])
     await context.close(); results.push('Reduced Motion: still headline and still Conductor')
@@ -104,10 +153,10 @@ try {
   {
     const { context, page, errors } = await open(1024, 'light')
     await mkdir(`${out}/frames`, { recursive: true })
-    for (let i = 0; i < 32; i++) { await shot(page, `frames/${String(i).padStart(3, '0')}`); await page.clock.runFor(250) }
+    for (let i = 0; i < 44; i++) { await shot(page, `frames/${String(i).padStart(3, '0')}`); await page.clock.runFor(250) }
     // Continue through existing receipts and dinner scenes, including changes from the phone.
     await page.clock.runFor(43000)
-    assert.ok(['app', 'changed', 'conductor', 'report', 'approve', 'sent', 'work', 'ask', 'start'].includes(await page.locator('.mock').getAttribute('data-step')))
+    assert.ok(['app', 'changed', 'conductor', 'conductor-done', 'conductor-answered', 'conductor-ready', 'report', 'approve', 'sent', 'work', 'ask', 'start'].includes(await page.locator('.mock').getAttribute('data-step')))
     assert.deepEqual(errors, [])
     await context.close(); results.push('Animated word and Conductor recorded; existing result scenes run without errors')
   }
