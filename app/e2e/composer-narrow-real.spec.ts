@@ -1,6 +1,15 @@
 import { test, expect, _electron as electron, type Locator } from '@playwright/test'
 import { join } from 'path'
-import { mkdirSync, mkdtempSync, writeFileSync, chmodSync, rmSync, copyFileSync, readFileSync, existsSync } from 'fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  writeFileSync,
+  chmodSync,
+  rmSync,
+  copyFileSync,
+  readFileSync,
+  existsSync
+} from 'fs'
 import { execFileSync } from 'child_process'
 import { tmpdir } from 'os'
 
@@ -76,9 +85,9 @@ test('real data: the message box in a narrow pane', async () => {
   try {
     const page = await app.firstWindow()
     await page.waitForLoadState('domcontentloaded')
-    page.on('console', (m) => m.text().startsWith('NOPLAIN') && console.log(m.text()))
     await page.evaluate(() => {
-      for (const k of ['cove.onboarded', 'cove.connectionsOffered', 'cove.e2e']) localStorage.setItem(k, '1')
+      for (const k of ['cove.onboarded', 'cove.connectionsOffered', 'cove.e2e'])
+        localStorage.setItem(k, '1')
       localStorage.setItem('cove.sidebarCollapsed', '0')
     })
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900))
@@ -90,12 +99,20 @@ test('real data: the message box in a narrow pane', async () => {
         nativeTheme.themeSource = x ? 'dark' : 'light'
       }, dark)
       await page.emulateMedia({ colorScheme: dark ? 'dark' : 'light' })
-      await page.evaluate((x) => document.documentElement.setAttribute('data-theme', x ? 'dark' : 'light'), dark)
+      await page.evaluate(
+        (x) => document.documentElement.setAttribute('data-theme', x ? 'dark' : 'light'),
+        dark
+      )
       await page.waitForTimeout(200)
     }
 
     /** Holds the chat to a width (null = as laid out), measures the box and takes its picture. */
-    const look = async (chat: Locator, where: string, state: string, widths = WIDTHS): Promise<void> => {
+    const look = async (
+      chat: Locator,
+      where: string,
+      state: string,
+      widths = WIDTHS
+    ): Promise<void> => {
       for (const w of [...widths, null]) {
         await chat.evaluate((el, w) => {
           const s = (el as HTMLElement).style
@@ -110,20 +127,31 @@ test('real data: the message box in a narrow pane', async () => {
           const box = row.querySelector<HTMLTextAreaElement>('textarea.easy-input')!
           const c = el.getBoundingClientRect()
           const buttons = [...row.querySelectorAll<HTMLElement>('button')]
-            .filter((b) => b.offsetParent !== null && !b.closest('[role="menu"], .easy-mention-menu'))
+            .filter(
+              (b) => b.offsetParent !== null && !b.closest('[role="menu"], .easy-mention-menu')
+            )
             .map((b) => ({ n: b.className.split(' ')[0], r: b.getBoundingClientRect() }))
-          const out = buttons.filter((b) => b.r.left < c.left - 0.5 || b.r.right > c.right + 0.5).map((b) => b.n)
+          const out = buttons
+            .filter((b) => b.r.left < c.left - 0.5 || b.r.right > c.right + 0.5)
+            .map((b) => b.n)
           const over: string[] = []
           buttons.forEach((a, i) =>
             buttons.slice(i + 1).forEach((b) => {
-              if (a.r.left < b.r.right - 1 && a.r.right > b.r.left + 1 && a.r.top < b.r.bottom - 1 && a.r.bottom > b.r.top + 1)
+              if (
+                a.r.left < b.r.right - 1 &&
+                a.r.right > b.r.left + 1 &&
+                a.r.top < b.r.bottom - 1 &&
+                a.r.bottom > b.r.top + 1
+              )
                 over.push(`${a.n}/${b.n}`)
             })
           )
           const cs = getComputedStyle(box)
           return {
             chat: Math.round(c.width),
-            textW: Math.round(box.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)),
+            textW: Math.round(
+              box.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)
+            ),
             textH: Math.round(box.getBoundingClientRect().height),
             rowH: Math.round(row.getBoundingClientRect().height),
             hScroll: box.scrollWidth > box.clientWidth + 1 || row.scrollWidth > row.clientWidth + 1,
@@ -139,7 +167,8 @@ test('real data: the message box in a narrow pane', async () => {
         if (narrow && m.out) bad.push(`${tag}: outside the chat ${m.out}`)
         if (narrow && m.over) bad.push(`${tag}: overlapping ${m.over}`)
         if (narrow && m.textW < m.chat - 70) bad.push(`${tag}: text only ${m.textW}px of ${m.chat}`)
-        if (state.startsWith('empty') && m.textH > 40) bad.push(`${tag}: empty box ${m.textH}px high`)
+        if (state.startsWith('empty') && m.textH > 40)
+          bad.push(`${tag}: empty box ${m.textH}px high`)
         if (OUT && (w === null || [120, 200, 300, 400].includes(w)))
           for (const dark of [false, true]) {
             await theme(dark)
@@ -163,7 +192,16 @@ test('real data: the message box in a narrow pane', async () => {
       return { ws: w.id, title: s?.title ?? null }
     }, PROJECT)
     if (!running)
-      console.log('PROJECTS', JSON.stringify(await page.evaluate(async () => (await window.cove.storeTree()).map((g) => [g, g.workspaces.map((w) => w.name)].slice(1)))))
+      console.log(
+        'PROJECTS',
+        JSON.stringify(
+          await page.evaluate(async () =>
+            (await window.cove.storeTree()).map((g) =>
+              [g, g.workspaces.map((w) => w.name)].slice(1)
+            )
+          )
+        )
+      )
     expect(running, `project ${PROJECT}`).not.toBeNull()
     report.push(`running agent: ${running!.title}`)
 
@@ -174,7 +212,10 @@ test('real data: the message box in a narrow pane', async () => {
       .first()
       .locator('.sidebar-conductor-name')
       .click()
-    const main = page.locator('.easy-chat:has(textarea.easy-input)').filter({ visible: true }).first()
+    const main = page
+      .locator('.easy-chat:has(textarea.easy-input)')
+      .filter({ visible: true })
+      .first()
     await expect(main.locator('textarea.easy-input')).toBeVisible({ timeout: 30_000 })
     await main.locator('textarea.easy-input').fill('')
     await look(main, 'conductor', 'empty', [300, 400])
@@ -184,8 +225,16 @@ test('real data: the message box in a narrow pane', async () => {
 
     // 2. An agent opened in the Conductor, idle and then working.
     if (running!.title) {
-      await page.getByTestId('conductor-session').filter({ hasText: running!.title }).first().locator('.cr-open').click()
-      const docked = page.locator('[data-testid="agent-docked-chat"] .easy-chat').filter({ visible: true }).first()
+      await page
+        .getByTestId('conductor-session')
+        .filter({ hasText: running!.title })
+        .first()
+        .locator('.cr-open')
+        .click()
+      const docked = page
+        .locator('[data-testid="agent-docked-chat"] .easy-chat')
+        .filter({ visible: true })
+        .first()
       const box = docked.locator('textarea.easy-input')
       await expect(box).toBeVisible({ timeout: 30_000 })
       await box.fill('')
@@ -225,20 +274,10 @@ test('real data: the message box in a narrow pane', async () => {
                 !e.closest('[data-conductor-main], [data-testid="agent-docked-chat"]') &&
                 e.querySelector('textarea.easy-input')
             )
-            document.querySelectorAll('[data-e2e="plain"]').forEach((e) => e.removeAttribute('data-e2e'))
+            document
+              .querySelectorAll('[data-e2e="plain"]')
+              .forEach((e) => e.removeAttribute('data-e2e'))
             el?.setAttribute('data-e2e', 'plain')
-            if (!el)
-              console.log(
-                'NOPLAIN',
-                JSON.stringify(
-                  [...document.querySelectorAll<HTMLElement>('.easy-chat')].map((e) => [
-                    e.offsetParent !== null,
-                    !!e.closest('[data-conductor-main]'),
-                    !!e.closest('[data-testid="agent-docked-chat"]'),
-                    !!e.querySelector('textarea.easy-input')
-                  ])
-                )
-              )
             return !!el
           })
         },
@@ -261,10 +300,14 @@ test('real data: the message box in a narrow pane', async () => {
       const g = c.getContext('2d')!
       g.fillStyle = '#4a7bd0'
       g.fillRect(0, 0, 320, 200)
-      const bytes = Uint8Array.from(atob(c.toDataURL('image/png').split(',')[1]), (x) => x.charCodeAt(0))
+      const bytes = Uint8Array.from(atob(c.toDataURL('image/png').split(',')[1]), (x) =>
+        x.charCodeAt(0)
+      )
       const dt = new DataTransfer()
       dt.items.add(new File([bytes], 'shot.png', { type: 'image/png' }))
-      el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
+      el.dispatchEvent(
+        new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })
+      )
     })
     await expect(plain.locator('.easy-attachment img')).toBeVisible({ timeout: 10_000 })
     await look(plain, 'chat', 'image')
@@ -273,29 +316,36 @@ test('real data: the message box in a narrow pane', async () => {
     // A key card above the box.
     await expect.poll(() => existsSync(urlFile)).toBe(true)
     const token = await app.evaluate(
-      (_e, [w, c]) => (globalThis as unknown as { __mcpToken: (w: string, c: string) => string }).__mcpToken(w, c),
+      (_e, [w, c]) =>
+        (globalThis as unknown as { __mcpToken: (w: string, c: string) => string }).__mcpToken(
+          w,
+          c
+        ),
       [running!.ws, chatId] as const
     )
     await app.evaluate(
       (_e, [c, p]) =>
-        (globalThis as unknown as { __loginTestCaller: (c: string, p: number) => void }).__loginTestCaller(
-          c as string,
-          p as number
-        ),
+        (
+          globalThis as unknown as { __loginTestCaller: (c: string, p: number) => void }
+        ).__loginTestCaller(c as string, p as number),
       [chatId, process.pid] as const
     )
     void fetch(`${readFileSync(urlFile, 'utf8')}?ws=${running!.ws}&chat=${chatId}&k=${token}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream'
+      },
       body: JSON.stringify({
         jsonrpc: '2.0',
         id: 1,
         method: 'tools/call',
-        params: { name: 'ask_for_key', arguments: { reason: 'To read the build logs.', keys: [{ name: 'CI token' }] } }
+        params: {
+          name: 'ask_for_key',
+          arguments: { reason: 'To read the build logs.', keys: [{ name: 'CI token' }] }
+        }
       })
-    })
-      .then(async (r) => console.log('ASK', (await r.text()).slice(0, 300)))
-      .catch((e) => console.log('ASK failed', String(e)))
+    }).catch(() => undefined)
     const card = plain.locator('[data-testid="key-card"]')
     await expect(card).toBeVisible({ timeout: 20_000 })
     await look(plain, 'chat', 'empty-keycard', [200, 300])
@@ -330,8 +380,12 @@ test('real data: the message box in a narrow pane', async () => {
         })
         report.push(`pills-${w ?? 'full'} mirror off by ${JSON.stringify(off)}`)
         console.log(report.at(-1))
-        if (off && off.some((v) => Math.abs(v) > 1)) bad.push(`pills-${w ?? 'full'}: mirror off ${off}`)
-        if (OUT) await plain.locator('.easy-input-row').screenshot({ path: join(OUT, `pills-${w ?? 'full'}.png`) })
+        if (off && off.some((v) => Math.abs(v) > 1))
+          bad.push(`pills-${w ?? 'full'}: mirror off ${off}`)
+        if (OUT)
+          await plain
+            .locator('.easy-input-row')
+            .screenshot({ path: join(OUT, `pills-${w ?? 'full'}.png`) })
       }
       await plain.evaluate((el) => (el as HTMLElement).removeAttribute('style'))
     } else report.push('pills: no mention menu')
@@ -351,7 +405,14 @@ test('real data: the message box in a narrow pane', async () => {
               ([w, a, b]) =>
                 (window as unknown as { __store: { getState(): S } }).__store
                   .getState()
-                  .arrangeSplit([{ ws: w, chat: a }, { ws: w, chat: b }], 1, 'row'),
+                  .arrangeSplit(
+                    [
+                      { ws: w, chat: a },
+                      { ws: w, chat: b }
+                    ],
+                    1,
+                    'row'
+                  ),
               [running!.ws, chatId, other] as const
             )
           await page.waitForTimeout(3000)
@@ -364,12 +425,15 @@ test('real data: the message box in a narrow pane', async () => {
     for (let i = 0; i < 2; i++) {
       const w = await tiles.nth(i).evaluate((e) => Math.round(e.getBoundingClientRect().width))
       const t = await tiles.nth(i).locator('textarea.easy-input').boundingBox()
-      report.push(`split tile ${i}: chat ${w}px, box ${Math.round(t!.width)}x${Math.round(t!.height)}`)
+      report.push(
+        `split tile ${i}: chat ${w}px, box ${Math.round(t!.width)}x${Math.round(t!.height)}`
+      )
       console.log(report.at(-1))
     }
     for (const dark of [false, true]) {
       await theme(dark)
-      if (OUT) await page.screenshot({ path: join(OUT, `window-split-${dark ? 'dark' : 'light'}.png`) })
+      if (OUT)
+        await page.screenshot({ path: join(OUT, `window-split-${dark ? 'dark' : 'light'}.png`) })
     }
 
     console.log('REPORT\n' + report.join('\n'))
