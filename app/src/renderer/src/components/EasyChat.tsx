@@ -44,6 +44,7 @@ import {
   type AgentStatusCall
 } from '../../../shared/agent-status'
 import './approval-ask.css'
+import './composer-narrow.css'
 import { GhostGlyph } from './GhostGlyph'
 import {
   currentStep,
@@ -9590,6 +9591,8 @@ export const EasyChat = memo(function EasyChat({
                   ? tinyComposer
                     ? (hintShort ?? hint)
                     : hint
+                  : tinyComposer
+                  ? 'Message…'
                   : narrowComposer || appleChat
                   ? `Message ${agentName}…`
                   : `Message ${agentName}…  (/ commands · @ files · paste an image)`
