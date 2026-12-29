@@ -26,10 +26,16 @@ An agent wrote `~/.curlrc` / `~/.kube/kuberc`, and a command the person had allo
 
 - **Every use asks, unless the person pressed "Always allow" on that card** (2026-12-29, "lets please add always allow please"; the
   first "Always" was removed in this review). It is for ONE command to the letter (`main/key-always.ts`): program, arguments, folder,
-  how the key is given, the files it names, and for a script the code beside it. Anything changed asks again. No Always for what
-  cannot be pinned (npm, make, terraform, `-m`): the card says why. Not checked, and said on the card: other files a script loads.
+  how the key is given, the files it names, and for a script the code in its folder (node_modules, linked folders and usual settings
+  files too). Anything changed asks again. It counts for every agent of the project, and the card says so.
+  - **Pinned or no Always, never a weaker one** (review #750): only python, node, ruby and perl running a file they are given, wherever
+    the interpreter lives (a venv). Nothing for `-m`, perl/ruby `-S`, npm, make, any other program inside the project; the card says why.
+  - **The question's mark holds the code's mark**: code swapped while the card is up is another question, and `same()` looks again after the yes.
+  - **Swapped after the check and put back**: `stampOf` compares inode and ctime before and after each command; a change drops the Always
+    and tells the person. It ran once by then. A whole folder moved away and back is not noticed. The card says an agent could misuse it.
+  - A late Always leaves no one-time yes behind; replacing, deleting or taking back drops unused ones (`dropGrants`).
   - Kept sealed in the vault, with a counter in the Keychain, so an old copy of the vault cannot bring one back.
-  - Only the Mac's card gives it, never the phone. Taken back in Settings -> Logins, or by replacing or deleting the key.
+  - Only the card in the app's own window gives it, never the phone or the dot. Taken back in Settings -> Logins.
 - **The surroundings are built up, not cleaned** (`keyEnv`): a new empty home per command, PATH, a few names. Never pass
   `process.env` on. It runs in an empty folder unless it is a project tool or `in_project`; then the card names the folder and warns.
 - **`guardArgs`** (`shared/key-guard.ts`): curl, ssh, scp and psql have a list of ALLOWED switches; all others are refused. A list of

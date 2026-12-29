@@ -405,13 +405,9 @@ export function useNote(uses: KeyUse[], script: boolean): string {
 
 /** Beside "Always allow" on the card (main/key-always.ts): what it covers, and what it does not. */
 export function alwaysNote(script: boolean): string {
-  return (
-    'Always allow is for exactly this command in this folder. ' +
-    (script
-      ? 'It asks again when the command, the key, the script or code beside it changes; other files the script loads are not checked. '
-      : 'It asks again when the command, the key, the program or a file it names changes. ') +
-    'Take it back in Settings → Logins.'
-  )
+  return script
+    ? 'Always allow covers this exact command, for every agent in this project. It asks again when the command, the key, or code in the script’s folder changes. Packages, settings and other files are not checked, so an agent that can edit this project could still misuse the key. Take it back in Settings → Logins.'
+    : 'Always allow covers this exact command, for every agent in this project. It asks again when the command, the key, the program or a file it names changes. Take it back in Settings → Logins.'
 }
 
 /** The mark in the args where a pipe's or a file's path goes: {key} or {key1} for the first, {key2}… */

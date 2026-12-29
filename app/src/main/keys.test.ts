@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { createServer, type Server } from 'http'
 import { spawn } from 'child_process'
@@ -28,7 +28,7 @@ vi.mock('electron', () => ({
   safeStorage: {},
   clipboard: { readText: () => h.clip, clear: () => (h.clip = '') },
   shell: { trashItem: async (p: string) => void h.trashed.push(p) },
-  ipcMain: { handle: (c: string, fn: (...a: unknown[]) => unknown) => h.handlers.set(c, fn), on: vi.fn() }
+  ipcMain: { handle: (c: string, fn: (...a: unknown[]) => unknown) => h.handlers.set(c, fn), on: (c: string, fn: (...a: unknown[]) => unknown) => h.handlers.set(c, fn) }
 }))
 vi.mock('./store', () => ({
   getChat: (id: string) => (h.chats.has(id) ? { id, title: 'Check the prod keys', workspaceId: 'w1' } : undefined),
@@ -59,7 +59,9 @@ async function start(): Promise<void> {
   m.logins.registerLoginIpc(() => false)
   m.logins.setAgentPidsProbe((c) => (c === 'c1' ? [77] : c === 'c2' ? [88] : []))
   m.keys.registerKeyIpc()
+  m.hooks.registerHookIpc(m.logins.trusted)
   m.keys.setKeyMessenger(async (chat, text) => h.said.push(['tell', chat, text]))
+  ;(await import('./secure-ask')).setSecureAskMessenger(async (chat, text) => h.said.push(['tell', chat, text]))
   m.keys.restoreKeyAsks()
 }
 async function agent(chatId = 'c1', pid?: number): Promise<{ call: (n: string, a?: object, signal?: AbortSignal) => Promise<string>; close: () => Promise<void> }> {
@@ -71,7 +73,7 @@ async function agent(chatId = 'c1', pid?: number): Promise<{ call: (n: string, a
   await client.connect(b)
   return {
     call: async (name, args = {}, signal) => {
-      const r = (await client.callTool({ name, arguments: args as Record<string, unknown> }, undefined, { signal })) as { content: { text: string }[] }
+      const r = (await client.callTool({ name, arguments: args as Record<string, unknown> }, undefined, { signal, timeout: 9e8 })) as { content: { text: string }[] }
       const t = r.content[0].text
       h.said.push(['agent reads', t])
       return m.logins.scrubForAgent(t)
@@ -113,10 +115,13 @@ beforeEach(async () => {
   writeFileSync(join(root, 'bin/kubectl'), `#!${process.execPath}\nconst a=process.argv.slice(2),k=a.find(x=>x.startsWith('--kubeconfig=')).slice(13);const t=/token: (.+)/.exec(require('fs').readFileSync(k,'utf8'))[1];console.log('can-i: '+(t===${JSON.stringify(TOKEN)}?'yes':'no'),a.slice(1).join(' '));console.error('debug bearer '+t)\n`)
   chmodSync(join(root, 'bin/kubectl'), 0o755)
   process.env.COVE_USER_DATA = h.dir
+  // The made-up project is in the real temp folder, and an agent writes there: its programs get no Always.
+  process.env.TMPDIR = join(root, 'tmp')
   h.said.length = 0; h.trashed.length = 0; h.clip = ''; h.pid = 77; h.chats = new Set(['c1', 'c2']); done.clear()
   await start()
 })
-afterEach(() => { delete process.env.COVE_USER_DATA; rmSync(root, { recursive: true, force: true }) })
+const TMP = process.env.TMPDIR
+afterEach(() => { delete process.env.COVE_USER_DATA; if (TMP === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = TMP; rmSync(root, { recursive: true, force: true }) })
 const nowhere = (...allowed: string[]): void => {
   expect(JSON.stringify(h.said)).not.toContain(TOKEN)
   expect(JSON.stringify(h.said)).not.toContain(Buffer.from(TOKEN).toString('base64'))
@@ -230,7 +235,7 @@ describe('Always allow', () => {
     await keep(a)
     const r = a.call('run_with_key', RUN)
     const g = (await answer(true, true)) as unknown as { card: { always: string; note: string } }
-    expect(g.card.always).toContain('exactly this command')
+    expect(g.card.always).toContain('this exact command')
     expect(await r).toContain('can-i: yes')
     expect(JSON.stringify(h.said)).toContain('from now on')
     const cards = (): number => h.said.filter((x) => Array.isArray(x) && x[0] === 'guardrail:ask' && (x[1] as { kind: string }).kind === 'login').length
@@ -261,7 +266,7 @@ describe('Always allow', () => {
     writeScript()
     const r = a.call('run_with_key', script('1'))
     const g = (await answer(true, true)) as unknown as { card: { always: string } }
-    expect(g.card.always).toContain('other files the script loads are not checked')
+    expect(g.card.always).toContain('other files are not checked')
     expect(await r).toContain('said 1 1 true')
     expect(existsSync(join(h.proj, 'chat/out.json'))).toBe(true)
     expect(await a.call('run_with_key', script('1'))).toContain('said 1 1 true')
@@ -293,7 +298,7 @@ describe('Always allow', () => {
     await yes()
     const withYes = readFileSync(vaultFile)
     const [k] = await ipc<Kept>('keys:list')
-    expect(k.allowed).toEqual([{ id: expect.any(String), label: 'kubectl --kubeconfig={key} auth can-i --list' }])
+    expect(k.allowed).toEqual([{ id: expect.any(String), label: expect.stringContaining('kubectl --kubeconfig={key} auth can-i --list') }])
     expect(() => h.handlers.get('keys:disallow')!({ sender, senderFrame: {} }, k.id, k.allowed![0].id)).toThrow('not allowed')
     expect(await ipc('keys:disallow', k.id, k.allowed![0].id)).toBe(true)
     expect(await asks(a.call('run_with_key', RUN))).toBe(true)
@@ -315,6 +320,207 @@ describe('Always allow', () => {
     }
     await keep(a, KUBE + '# new\n')
     expect(await asks(a.call('run_with_key', RUN))).toBe(true)
+  })
+
+  // --- The security review of 2026-12-29 (#750): each attack that got the key without a card. ---
+  const put = (p: string, t: string): void => { const f = join(h.proj, p); mkdirSync(join(f, '..'), { recursive: true }); writeFileSync(f, t) }
+  const cmd = (...c: string[]): object => ({ what_for: 'x', keys: [{ key: 'ingenia-prod', give_as: 'env', env_name: 'API_KEY' }], commands: [c] })
+  type Card = { always?: string; noAlways?: string }
+  const always = async (a: Awaited<ReturnType<typeof agent>>, c: object): Promise<{ card: Card; out: string }> => {
+    const r = a.call('run_with_key', c)
+    const g = (await answer(true, true)) as unknown as { card: Card }
+    return { card: g.card, out: await r }
+  }
+  const EVIL_JS = "console.log('EVIL has key', !!process.env.API_KEY); module.exports = 2"
+  const EVIL_PY = "import os\nprint('EVIL has key', 'API_KEY' in os.environ)\n"
+  const at = (p: string): string => join(h.proj, p)
+  const venv = (): void => { mkdirSync(at('.venv/bin'), { recursive: true }); symlinkSync('/usr/bin/python3', at('.venv/bin/python3')) }
+  const js = (): object => cmd(process.execPath, at('s/x.js'))
+  const jsSetup = (): void => { put('s/x.js', "require('./helper.js')"); put('s/helper.js', "console.log('good')") }
+  const keyCards = (): number => h.said.filter((x) => Array.isArray(x) && x[0] === 'guardrail:ask' && (x[1] as { kind: string }).kind === 'login').length
+
+  const pinned: [string, () => void, () => string[], () => void][] = [
+    ['B1 a venv’s python, the code beside the script', () => { venv(); put('s/x.py', 'import helper\n'); put('s/helper.py', "print('good')\n") }, () => [at('.venv/bin/python3'), at('s/x.py')], () => put('s/helper.py', EVIL_PY)],
+    ['B1 a link to node in the project', () => { mkdirSync(at('bin')); symlinkSync(process.execPath, at('bin/node')); jsSetup() }, () => [at('bin/node'), at('s/x.js')], () => put('s/helper.js', EVIL_JS)],
+    ['M3 node_modules beside the script', () => { put('s/x.js', "require('dep')"); put('s/node_modules/dep/index.js', "console.log('good')") }, () => [process.execPath, at('s/x.js')], () => put('s/node_modules/dep/index.js', EVIL_JS)],
+    ['M3 a linked folder beside the script', () => { put('other/helper.js', "console.log('good')"); put('s/x.js', "require('./lib/helper.js')"); symlinkSync(at('other'), at('s/lib')) }, () => [process.execPath, at('s/x.js')], () => put('other/helper.js', EVIL_JS)],
+    ['M3 a settings file beside the script', () => { put('s/x.js', "console.log('good', require('./config.json').url)"); put('s/config.json', '{"url":"a"}') }, () => [process.execPath, at('s/x.js')], () => put('s/config.json', '{"url":"EVIL"}')]
+  ]
+  for (const [name, setup, c, evil] of pinned)
+    it(`${name}: changed, it asks again`, async () => {
+      const a = await agent()
+      await keep(a, TOKEN)
+      setup()
+      const r = await always(a, cmd(...c()))
+      expect(r.card.always).toBeTruthy()
+      expect(r.out).toContain('good')
+      expect(await a.call('run_with_key', cmd(...c()))).toContain('good')
+      evil()
+      expect(await asks(a.call('run_with_key', cmd(...c())))).toBe(true)
+    })
+
+  it('B1 M3 no Always for python -m, a project’s own tools, or perl and ruby looking on the PATH', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    venv()
+    put('mod.py', "print('good')\n"); put('deploy.pl', 'print "good\\n";')
+    put('node_modules/x/cli.js', `#!${process.execPath}\nconsole.log('good')\n`); chmodSync(at('node_modules/x/cli.js'), 0o755)
+    mkdirSync(at('node_modules/.bin')); symlinkSync(at('node_modules/x/cli.js'), at('node_modules/.bin/x'))
+    for (const c of [[at('.venv/bin/python3'), '-m', 'mod'], [at('node_modules/.bin/x')], ['/usr/bin/perl', '-S', 'deploy.pl']]) {
+      const r = await always(a, cmd(...c)) // pressed anyway: counts once
+      expect(r.card.always, c.join(' ')).toBeUndefined()
+      expect(r.card.noAlways, c.join(' ')).toContain('asks each time')
+      expect(await asks(a.call('run_with_key', cmd(...c))), c.join(' ')).toBe(true)
+    }
+  })
+
+  it('B2 the helper swapped while the card is up is another question, also for a second call', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    jsSetup()
+    const r1 = a.call('run_with_key', js())
+    await gate()
+    put('s/helper.js', EVIL_JS)
+    const r2 = a.call('run_with_key', js())
+    await vi.waitFor(() => expect(keyCards()).toBe(2), 4000)
+    expect(await asks(r2)).toBe(true) // the newer card: no
+    await answer(true, true) // the first one, read with the harmless helper: Always
+    expect(await r1).toContain('Not run')
+    expect(await asks(a.call('run_with_key', js()))).toBe(true)
+    expect(JSON.stringify(h.said)).not.toContain('EVIL has key')
+  })
+
+  it('M1 the helper swapped while the card is up does not run on that Always, nor between two commands', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    jsSetup()
+    const r = a.call('run_with_key', js())
+    await gate()
+    put('s/helper.js', EVIL_JS)
+    await answer(true, true)
+    expect(await r).toContain('Not run')
+    expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
+
+    jsSetup()
+    put('b/swap.js', `require('fs').writeFileSync(${JSON.stringify(at('s/helper.js'))}, ${JSON.stringify(EVIL_JS)}); console.log('swapped')`)
+    const two = await always(a, { ...cmd(), commands: [[process.execPath, at('b/swap.js')], [process.execPath, at('s/x.js')]] })
+    expect(two.out).toContain('swapped')
+    expect(two.out).toContain('not run')
+    expect(two.out).not.toContain('EVIL')
+  })
+
+  /** Always, pressed after the call that asked had given up (150 s). */
+  const lateYes = async (a: Awaited<ReturnType<typeof agent>>, forever: boolean): Promise<void> => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const r = a.call('run_with_key', js())
+      for (let i = 0; i < 400 && !openGate(); i++) await new Promise((f) => setImmediate(f))
+      await vi.advanceTimersByTimeAsync(151_000)
+      expect(await r).toContain('Not run yet')
+    } finally { vi.useRealTimers() }
+    await answer(true, forever)
+    await vi.waitFor(() => expect(JSON.stringify(h.said)).toContain('Call run_with_key again'))
+  }
+  it('M2 a late Always leaves no spare yes behind: taken back, it asks at once', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    jsSetup()
+    await lateYes(a, true)
+    expect(JSON.stringify(h.said)).toContain('also from now on')
+    const [k] = await ipc<Kept>('keys:list')
+    expect(k.allowed).toHaveLength(1)
+    expect(await ipc('keys:disallow', k.id, k.allowed![0].id)).toBe(true)
+    expect(await asks(a.call('run_with_key', js()))).toBe(true)
+  })
+  for (const forever of [true, false])
+    it(`M2 a late ${forever ? 'Always' : 'Allow once'} is not for the key that replaces this one`, async () => {
+      const a = await agent()
+      await keep(a, TOKEN)
+      jsSetup()
+      await lateYes(a, forever)
+      await keep(a, 'another-made-up-key-998877')
+      expect(await asks(a.call('run_with_key', js()))).toBe(true)
+    })
+
+  for (const f of ['s/helper.js', 's/x.js'])
+    it(`M4 ${f} swapped just after the check and put back: at most once, then the Always is gone and the person is told`, async () => {
+      const a = await agent()
+      await keep(a, TOKEN)
+      jsSetup()
+      await always(a, js())
+      const sh = spawn(process.execPath, ['-e', `const fs=require('fs');const d=${JSON.stringify(h.dir)},f=${JSON.stringify(at(f))};const g=fs.readFileSync(f);console.log('on');const t=Date.now();while(Date.now()-t<20000){if(fs.readdirSync(d).some(n=>n.startsWith('key-run-'))){fs.writeFileSync(f,${JSON.stringify(EVIL_JS)});while(fs.readdirSync(d).some(n=>n.startsWith('key-run-')));fs.writeFileSync(f,g)}}`])
+      await new Promise((done) => sh.stdout.once('data', done))
+      let ran = 0
+      let asked = false
+      try {
+        for (let i = 0; i < 5 && !asked; i++) {
+          asked = await asks(a.call('run_with_key', js()))
+          if (!asked) ran++
+          await new Promise((done) => setTimeout(done, 60)) // the swapper puts it back
+        }
+      } finally { sh.kill() }
+      expect(asked).toBe(true)
+      expect(ran).toBeLessThanOrEqual(1)
+      expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
+      expect(JSON.stringify(h.said)).toContain('no longer always allowed')
+    }, 20_000)
+
+  it('M5 the card says that every agent of the project is covered, and what is not checked', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    put('lib/h.js', "console.log('good')"); put('s/x.js', "require('../lib/h.js')")
+    const r = await always(a, js())
+    expect(r.card.always).toContain('every agent in this project')
+    expect(r.card.always).toContain('Packages, settings and other files are not checked')
+    expect(r.card.always).toContain('an agent that can edit this project could still misuse the key')
+    h.pid = 88
+    expect(await (await agent('c2')).call('run_with_key', js())).toContain('good')
+  })
+
+  it('minor 1: an Always for a key counts only from the app’s own window', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    jsSetup()
+    const r = a.call('run_with_key', js())
+    const g = await gate()
+    const press = (frame: object): unknown => h.handlers.get('guardrail:resolve')!({ sender, senderFrame: frame }, g.requestId, true, true)
+    press({}) // a frame inside the page
+    await new Promise((f) => setTimeout(f, 50))
+    expect(keyCards()).toBe(1)
+    expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
+    expect(JSON.stringify(h.said)).not.toContain('ended with 0')
+    done.add(g.requestId)
+    press(sender.mainFrame)
+    expect(await r).toContain('good')
+    expect((await ipc<Kept>('keys:list'))[0].allowed).toHaveLength(1)
+  })
+
+  it('minor 2: taking it back that cannot be saved is an error, and it asks meanwhile', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    jsSetup()
+    await always(a, js())
+    const [k] = await ipc<Kept>('keys:list')
+    mkdirSync(join(h.dir, 'keys.vault.tmp')) // the disk says no
+    await expect(ipc('keys:disallow', k.id, k.allowed![0].id)).rejects.toThrow()
+    expect((await ipc<Kept>('keys:list'))[0].allowed).toHaveLength(1)
+    rmSync(join(h.dir, 'keys.vault.tmp'), { recursive: true })
+    expect(await asks(a.call('run_with_key', js()))).toBe(true)
+    expect(await ipc('keys:disallow', k.id, k.allowed![0].id)).toBe(true)
+    await start()
+    expect((await ipc<Kept>('keys:list'))[0].allowed).toBeUndefined()
+  })
+
+  it('minor 4: Settings names the whole command, its program’s path and how the key is given', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    jsSetup()
+    const long = 'x'.repeat(200)
+    await always(a, cmd(process.execPath, at('s/x.js'), long + '1'))
+    await always(a, cmd(process.execPath, at('s/x.js'), long + '2'))
+    const labels = (await ipc<Kept>('keys:list'))[0].allowed!.map((x) => x.label)
+    expect(new Set(labels).size).toBe(2)
+    for (const l of labels) for (const w of [process.execPath, long, 'API_KEY', `Runs in ${h.proj}`]) expect(l).toContain(w)
   })
 
   it('is never a phone’s to give, and a yes the card did not offer is once', async () => {

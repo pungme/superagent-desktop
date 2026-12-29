@@ -384,10 +384,11 @@ export function KeyUseCard({
           {rest.join('\n')}
         </pre>
         <p className="easy-guard-why">{ask.card?.note}</p>
-        <p className="easy-guard-why key-always" data-testid="key-use-always-note">
-          {ask.card?.always ?? ask.card?.noAlways}
-        </p>
       </div>
+      {/* Not part of what scrolls: how far an Always goes is read before it is pressed. */}
+      <p className="easy-guard-why key-always" data-testid="key-use-always-note">
+        {ask.card?.always ?? ask.card?.noAlways}
+      </p>
       <div className="easy-guard-actions">
         <button
           className="easy-guard-deny"

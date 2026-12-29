@@ -139,7 +139,7 @@ import { startHookServer, registerHookIpc, hookBus, hasPendingGate } from './hoo
 import { setFixerStore } from './pr-autofix'
 import { registerPromptLibraryIpc } from './prompt-library'
 import { registerAutomationIpc } from './automation'
-import { registerLoginIpc, registerLoginOffer, setAgentPidsProbe } from './logins'
+import { registerLoginIpc, registerLoginOffer, setAgentPidsProbe, trusted } from './logins'
 import { registerKeyIpc, restoreKeyAsks, setCodexPidsProbe, setKeyMessenger } from './keys'
 import { linkMacAsks } from './companion/mac-asks-live'
 import { workMark } from './work-mark'
@@ -675,7 +675,7 @@ app.whenReady().then(async () => {
   registerChatBrowserTabsIpc()
   registerDeskIpc()
   registerImageSaveIpc()
-  registerHookIpc()
+  registerHookIpc(trusted)
   startNotifyPrefs()
   registerAutomationIpc()
   registerLoginIpc(isDotWindow)

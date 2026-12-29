@@ -190,6 +190,8 @@ current-context: prod
     await page.waitForLoadState('domcontentloaded')
     await page.evaluate(() => {
       for (const k of ['cove.onboarded', 'cove.connectionsOffered', 'cove.e2e']) localStorage.setItem(k, '1')
+      // The copied data may have the sidebar hidden; the way to Settings is in it.
+      localStorage.setItem('cove.sidebarCollapsed', '0')
     })
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900))
     await page.reload()
@@ -400,6 +402,17 @@ current-context: prod
           return b.bottom <= el.getBoundingClientRect().bottom && b.height > 0
         }, id)
       ).toBe(true)
+    // How far it goes and how to take it back are read without scrolling, to the last word.
+    expect(
+      await use.evaluate((el) => {
+        const n = el.querySelector('[data-testid="key-use-always-note"]')!
+        const c = el.getBoundingClientRect()
+        const b = n.getBoundingClientRect()
+        const up = el.querySelector('.easy-guard-actions')!.getBoundingClientRect()
+        return b.top >= c.top && b.bottom <= up.top + 1 && n.scrollHeight <= n.clientHeight + 1 && el.scrollHeight <= el.clientHeight + 1
+      })
+    ).toBe(true)
+    await expect(use.getByTestId('key-use-always-note')).toContainText('Take it back in Settings')
     await use.evaluate((el) => ((el as HTMLElement).style.width = ''))
     await use.getByTestId('key-use-always').click()
     expect(await first).toContain('round 1 done')
@@ -466,6 +479,13 @@ current-context: prod
     const rows = page.getByTestId('key-allowed')
     const had = await rows.count()
     expect(had).toBe(1) // allowed again after its code changed: one line, not two
+    // The disk says no: an error, and the row stays to try again.
+    mkdirSync(join(data, 'keys.vault.tmp'))
+    await rows.first().getByRole('button').click()
+    await expect(page.getByTestId('key-unsaved')).toBeVisible()
+    await shoot('5-settings-not-saved')
+    await expect(rows).toHaveCount(1)
+    rmSync(join(data, 'keys.vault.tmp'), { recursive: true })
     for (let i = had; i > 0; i--) {
       await rows.first().getByRole('button').click()
       await expect(rows).toHaveCount(i - 1)

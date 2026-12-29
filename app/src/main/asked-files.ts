@@ -1,5 +1,5 @@
 import { createHash } from 'crypto'
-import { readFileSync, readdirSync, realpathSync, statSync } from 'fs'
+import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'fs'
 import { homedir } from 'os'
 import { isAbsolute, join, resolve } from 'path'
 
@@ -20,10 +20,16 @@ const SKIP = new Set(['node_modules', '.git'])
 /** Where a project tool finds what to run without being told. */
 const MANIFESTS = ['package.json', 'Makefile', 'makefile', 'GNUmakefile', 'justfile', 'Justfile', 'Taskfile.yml', 'Rakefile', 'Dockerfile', 'Containerfile', 'pyproject.toml', 'docker-compose.yml', 'docker-compose.yaml', 'compose.yml', 'compose.yaml']
 
-/** A file or folder's mark; 'none' when there is nothing. Throws when there is too much to look at. `only`: in a folder, the files of that name. */
-export function fileMark(path: string, only?: RegExp): string {
+/**
+ * A file or folder's mark; 'none' when there is nothing. Throws when there is too much to look at.
+ * `only`: in a folder, the files of that name, also in node_modules and through links to folders.
+ * `times`: not what the files hold but which files they are and when they last changed. A file swapped
+ * and put back holds the same and has another time, which a program cannot set back (ctime).
+ */
+export function fileMark(path: string, { only, times }: { only?: RegExp; times?: boolean } = {}): string {
   const h = createHash('sha256')
-  let room = READ_MAX
+  let room = times ? -1 : READ_MAX
+  const been = new Set<string>()
   let entries = 0
   const add = (p: string, name: string): void => {
     if (++entries > (only ? CODE_MAX : ENTRIES_MAX)) throw new Error('too many files to check')
@@ -34,13 +40,24 @@ export function fileMark(path: string, only?: RegExp): string {
       h.update(JSON.stringify([name, 'none']))
       return
     }
+    if (times) {
+      const l = lstatSync(p)
+      if (l.isSymbolicLink()) h.update(JSON.stringify([name, 'link', l.ino, l.ctimeMs]))
+    }
     if (st!.isDirectory()) {
+      if (only) {
+        // Links are followed, so a folder can turn up again, inside itself too.
+        const real = realpathSync(p)
+        h.update(JSON.stringify([name, 'folder', real]))
+        if (been.has(real)) return
+        been.add(real)
+      }
       h.update(JSON.stringify([name, 'dir', realpathSync(p)]))
       for (const e of readdirSync(p, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
-        if (SKIP.has(e.name)) continue
+        if (only ? e.name === '.git' : SKIP.has(e.name)) continue
         // A link to a folder is not followed further in: it could lead round in circles.
-        if (e.isSymbolicLink() && isDir(join(p, e.name))) h.update(JSON.stringify([e.name, 'link', realpathSync(join(p, e.name))]))
-        else if (!only || e.isDirectory() || only.test(e.name)) add(join(p, e.name), `${name}/${e.name}`)
+        if (!only && e.isSymbolicLink() && isDir(join(p, e.name))) h.update(JSON.stringify([e.name, 'link', realpathSync(join(p, e.name))]))
+        else if (!only || only.test(e.name) || isDir(join(p, e.name))) add(join(p, e.name), `${name}/${e.name}`)
       }
       return
     }

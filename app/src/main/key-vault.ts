@@ -45,6 +45,8 @@ export class KeyVault {
   private unguarded = false
   /** What is looked for in agents' text; worked out again when the keys change. */
   private forms: string[] | null = null
+  /** Taken back, also when that could not be written: these ask until the app starts again. */
+  private readonly halted = new Set<string>()
 
   constructor(
     private readonly path: string,
@@ -178,27 +180,51 @@ export class KeyVault {
   allow(ids: string[], hash: string, what: string, label: string): void {
     const keys = (this.load()?.keys ?? []).filter((k) => ids.includes(k.id))
     if (keys.length !== new Set(ids).size) return // one was deleted meanwhile
-    for (const k of keys)
-      k.allowed = [
+    this.setAllowed(keys, (k) =>
+      [
         ...(k.allowed ?? []).filter((a) => a.what !== what),
         { id: randomUUID(), hash, what, label, at: this.now() }
       ].slice(-ALLOWED_MAX)
-    this.save()
+    )
+    this.halted.delete(hash)
+  }
+
+  /** The list is what the file says: a change that could not be written is undone here, and thrown. */
+  private setAllowed(
+    keys: KeyRecord[],
+    to: (k: KeyRecord) => NonNullable<KeyRecord['allowed']>
+  ): void {
+    const was = keys.map((k) => k.allowed)
+    for (const k of keys) k.allowed = to(k)
+    try {
+      this.save()
+    } catch (e) {
+      keys.forEach((k, i) => (k.allowed = was[i]))
+      throw e
+    }
   }
 
   isAllowed(ids: string[], hash: string): boolean {
     const keys = this.load()?.keys ?? []
-    if (this.unguarded || !ids.length) return false
+    if (this.unguarded || !ids.length || this.halted.has(hash)) return false
     return ids.every((id) => keys.find((k) => k.id === id)?.allowed?.some((a) => a.hash === hash))
   }
 
   /** Settings: this command asks again. */
   disallow(id: string, allowedId: string): boolean {
     const k = this.load()?.keys.find((x) => x.id === id)
-    if (!k?.allowed?.some((a) => a.id === allowedId)) return false
-    k.allowed = k.allowed.filter((a) => a.id !== allowedId)
-    this.save()
+    const gone = k?.allowed?.find((a) => a.id === allowedId)
+    if (!k || !gone) return false
+    this.halted.add(gone.hash)
+    this.setAllowed([k], (x) => (x.allowed ?? []).filter((a) => a.id !== allowedId))
     return true
+  }
+
+  /** Its files changed while it ran: this mark counts no more, on any key. */
+  drop(hash: string): void {
+    this.halted.add(hash)
+    const keys = (this.load()?.keys ?? []).filter((k) => k.allowed?.some((a) => a.hash === hash))
+    if (keys.length) this.setAllowed(keys, (k) => (k.allowed ?? []).filter((a) => a.hash !== hash))
   }
 
   used(ids: string[]): void {

@@ -346,7 +346,10 @@ export function registerLoginTools(
               about: `this: ${line}`,
               thenCall: `Open ${pageAt} if it is not open any more, then call sign_in with “${meta.name}” again.`,
               signed: true,
-              onAlways: () => vault().allow(meta.id, project, pageAt),
+              onAlways: () => {
+                vault().allow(meta.id, project, pageAt)
+                return vault().allowedAt(meta.id, project, pageAt)
+              },
               still: () => vault().list().some((l) => l.id === meta.id && l.updatedAt === meta.updatedAt)
             },
             extra.signal,
