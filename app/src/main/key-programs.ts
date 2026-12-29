@@ -3,7 +3,7 @@ import { loadAll } from 'js-yaml'
 import { dirname, join } from 'path'
 import { namedPaths } from './asked-files'
 import { curlParts } from '../shared/key-guard'
-import { kubeconfigProblem, type KeyUse } from '../shared/keys'
+import { ALWAYS_FOR_PROGRAMS, kubeconfigProblem, type KeyUse } from '../shared/keys'
 
 /**
  * The programs "Always allow" can be offered for (key-always.ts), and the forms of their commands that
@@ -84,27 +84,6 @@ interface Listed {
   folder?: (program: string) => string | null
 }
 
-const set = (s: string): Set<string> => new Set(s.split(' '))
-
-/** Where the first word is that is neither a switch nor the value of one; -1 when an unknown switch comes before it. */
-function firstWord(args: string[], values: Set<string>, flags: Set<string>): number {
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i]
-    if (!a.startsWith('-')) return i
-    if (flags.has(a)) continue
-    // Joined: --region=x, -nshop.
-    if (
-      a.startsWith('--')
-        ? a.includes('=') && values.has(a.split('=')[0])
-        : a.length > 2 && values.has(a.slice(0, 2))
-    )
-      continue
-    if (!values.has(a)) return -1
-    i++
-  }
-  return -1
-}
-
 // --- The words ------------------------------------------------------------------------------------
 //
 // One check for all of them (review 6): a word is known to be good, or there is no Always. Known are a
@@ -132,69 +111,244 @@ function isWatched(path: string, word: string): boolean {
 }
 const file = (v: string, word: string): boolean => isKey(v) || isWatched(v, word)
 
+// --- The switches of kubectl and aws ----------------------------------------------------------------
+//
+// Written down command by command (review 7): one that is not here, or not for this command, gets no
+// Always. What stands behind the name says what it takes: nothing is one text, `!` nothing (a yes or no),
+// `?` a text only when joined with `=`, `*` several words, `@` a file, `=` a file with NAME= in front,
+// `%` a way to print, `^` the key and nothing else.
+
+type Kind = 'text' | '!' | '?' | '*' | '@' | '=' | '%' | '^'
+type Switches = Map<string, Kind>
+const switches = (...lists: string[]): Switches =>
+  new Map(
+    lists
+      .join(' ')
+      .split(' ')
+      .filter(Boolean)
+      .map((s) => {
+        const [, name, kind] = /^(-[\w-]+)(\W?)$/.exec(s)!
+        return [name, (kind || 'text') as Kind]
+      })
+  )
+/** The short switches whose value may be joined on (-nshop, -f/path). */
+const JOINED = new Set(['-n', '-l', '-o', '-f', '-c'])
+
 /**
- * A word of kubectl or aws outside the places they treat in a way of their own: text, unless it is a
- * path, or has one behind `--switch=` or `name=`. Relative paths are fine, the folder is empty; `..` leads out of it.
+ * Reads the words as the program does. `value` and `word` say whether what they get is known to be good;
+ * `word` may also end the reading. Where it ended, or -1: something is not known.
  */
-function plainWord(v: string, word = v): boolean {
-  if (v.startsWith('/') || hasKey(v)) return file(v, word)
-  const m = /^[\w./-]+=(.*)$/s.exec(v)
-  if (m && /^[/{~]|^[\w./-]+=/.test(m[1])) return plainWord(m[1], word)
-  return !v.startsWith('~') && !/(^|[/@<=:,"'\s])\.\.(\/|$|[,"'\s])/.test(v)
+function read(
+  args: string[],
+  known: Switches,
+  value: (kind: Kind, v: string, inWord: string) => boolean,
+  word: (w: string, i: number) => boolean | 'stop'
+): number {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]
+    if (!a.startsWith('-') || a === '-' || a === '--') {
+      const w = word(a, i)
+      if (w === 'stop') return i
+      if (!w) return -1
+      continue
+    }
+    let name = a
+    let joined: string | null = null
+    const eq = a.indexOf('=')
+    if (a.startsWith('--')) {
+      if (eq > 0) [name, joined] = [a.slice(0, eq), a.slice(eq + 1)]
+    } else if (a.length > 2) {
+      if (JOINED.has(a.slice(0, 2)) && known.get(a.slice(0, 2)) !== '!')
+        [name, joined] = [a.slice(0, 2), a.slice(2).replace(/^=/, '')]
+      else {
+        // Together (-it, -Rf): all but the last take nothing.
+        if (![...a.slice(1, -1)].every((x) => known.get(`-${x}`) === '!')) return -1
+        name = `-${a.at(-1)}`
+      }
+    }
+    const kind = known.get(name)
+    if (!kind) return -1
+    if (kind === '!' || kind === '?') {
+      const ok =
+        joined === null || (kind === '!' ? /^(true|false)$/.test(joined) : value('text', joined, a))
+      if (!ok) return -1
+    } else if (joined !== null) {
+      if (!value(kind, joined, a)) return -1
+    } else {
+      do {
+        const v = args[++i]
+        if (v === undefined || !value(kind, v, v)) return -1
+      } while (kind === '*' && args[i + 1] !== undefined && !args[i + 1].startsWith('-'))
+    }
+  }
+  return args.length
 }
 
 // --- kubectl ----------------------------------------------------------------------------------------
 
-const KUBE_VALUES = set(
-  '--kubeconfig --context --cluster --user --namespace -n --server -s --request-timeout --as --as-group'
-)
-/** Its own commands. Not here: edit, diff, debug, kustomize, plugin, alpha, completion; any unknown word is a plugin. */
-const KUBE_COMMANDS = set(
-  'annotate api-resources api-versions apply attach auth autoscale certificate cluster-info config cordon cp create delete ' +
-    'describe drain events exec explain expose get label logs patch port-forward proxy replace rollout run scale set taint top ' +
-    'uncordon version wait'
-)
-/** `kubectl create foo` may start the plugin kubectl-create-foo. */
-const KUBE_CREATE = set(
-  'clusterrole clusterrolebinding configmap cm cronjob cj deployment deploy ingress ing job namespace ns poddisruptionbudget pdb ' +
-    'priorityclass pc quota resourcequota role rolebinding secret service svc serviceaccount sa token'
-)
-/** Takes files: a full path and nothing else, no address, list or wildcard. In a word of its own, or joined. */
-const KUBE_FILE = /^(?:--filename|--from-(?:env-)?file|-(?![nlocsLvTpP])[A-Za-z]*?f)(?:$|=?(.+)$)/s
+const KUBE_ALL =
+  '--kubeconfig^ --context --cluster --user -n --namespace -s --server --request-timeout --as --as-group'
+const PRINT = '-o% --output% --show-managed-fields! --allow-missing-template-keys!'
+const FILES = '-f@ --filename@ -R! --recursive!'
+const PICK = '-l --selector'
+const CHANGE = '--dry-run? --field-manager'
+const FROM = '--from-file= --from-env-file= --from-literal --append-hash!'
+const ALL_NS = '-A! --all-namespaces!'
+const FORCE = '--force! --grace-period --timeout --wait! --cascade?'
 
-function kubeWord(a: string, before: string | undefined, verb: string): boolean {
-  // Opens an editor, whichever the PATH has; other settings files; a folder that names others.
-  if (
-    /^--(edit|kuberc|cache-dir|kustomize)(=|$)|^edit-last-applied$/.test(a) ||
-    /^-(?![nlofcsLvTpP])[A-Za-z]*k/.test(a)
-  )
-    return false
-  // `logs -f` follows.
-  if (verb !== 'logs') {
-    const joined = KUBE_FILE.exec(a)
-    const v =
-      joined?.[1] ?? (KUBE_FILE.exec(before ?? '') && !KUBE_FILE.exec(before!)![1] ? a : null)
-    if (v !== null) return v === '-' || file(v.replace(/^[\w.-]+=/, ''), a)
-    if (joined) return true
-  }
-  // Its settings can start a program (exec:): only the key itself, never a file from the disk.
-  if (before === '--kubeconfig') return isKey(a)
-  if (a.startsWith('--kubeconfig=')) return isKey(a.slice(13))
-  return plainWord(a) && !(verb === 'cp' && /[*?[\\]/.test(a))
+/** Its plain words: none, names and the like, files and pods (cp), or names and behind `--` what runs in the cluster. */
+type KubeWords = 'none' | 'text' | 'cp' | 'cluster'
+/** Not here on purpose: edit, diff, debug, kustomize, proxy, plugins and `apply edit-last-applied`; -k, --edit, --template, --kuberc. */
+const KUBE: Record<string, [KubeWords, string]> = {
+  get: [
+    'text',
+    `${ALL_NS} ${PRINT} ${FILES} ${PICK} --chunk-size --field-selector --ignore-not-found! -L --label-columns --no-headers! --output-watch-events! --raw --show-kind! --show-labels! --sort-by --subresource -w! --watch! --watch-only!`
+  ],
+  describe: ['text', `${ALL_NS} ${FILES} ${PICK} --chunk-size --show-events!`],
+  logs: [
+    'text',
+    `${PICK} --all-containers! --all-pods! -c --container -f! --follow! --ignore-errors! --limit-bytes --max-log-requests --pod-running-timeout --prefix! -p! --previous! --since --since-time --tail --timestamps!`
+  ],
+  events: ['text', `${ALL_NS} ${PRINT} --for --no-headers! --types -w! --watch!`],
+  explain: ['text', '--api-version --max-depth -o% --output% -R! --recursive!'],
+  version: ['none', '--client! -o% --output%'],
+  'cluster-info': ['none', ''],
+  'api-versions': ['none', ''],
+  'api-resources': [
+    'none',
+    '--api-group --namespaced! --no-headers! -o% --output% --sort-by --verbs'
+  ],
+  'top pod': [
+    'text',
+    `${ALL_NS} ${PICK} --containers! --field-selector --no-headers! --sort-by --sum!`
+  ],
+  'top node': ['text', `${PICK} --no-headers! --show-capacity! --sort-by`],
+  'auth can-i': ['text', `${ALL_NS} --list! --no-headers! -q! --quiet! --subresource`],
+  'auth whoami': ['none', PRINT],
+  'config view': ['none', `${PRINT} --flatten! --minify! --raw!`],
+  'config get-contexts': ['text', '--no-headers! -o% --output%'],
+  'config get-users': ['none', ''],
+  'config get-clusters': ['none', ''],
+  'config current-context': ['none', ''],
+  apply: [
+    'none',
+    `${FILES} ${PRINT} ${PICK} ${CHANGE} ${FORCE} --all! --force-conflicts! --overwrite! --prune! --prune-allowlist --server-side! --validate?`
+  ],
+  replace: ['none', `${FILES} ${PRINT} ${CHANGE} ${FORCE} --save-config! --validate?`],
+  delete: [
+    'text',
+    `${ALL_NS} ${FILES} ${PICK} ${FORCE} --all! --dry-run? --field-selector --ignore-not-found! --now! -o% --output%`
+  ],
+  // `kubectl create foo` may start the plugin kubectl-create-foo: only files, or the commands below.
+  create: ['none', `${FILES} ${PRINT} ${CHANGE} --save-config! --validate?`],
+  'create namespace': ['text', `${PRINT} ${CHANGE}`],
+  'create configmap': ['text', `${PRINT} ${CHANGE} ${FROM}`],
+  'create secret generic': ['text', `${PRINT} ${CHANGE} ${FROM} --type`],
+  'create secret tls': ['text', `${PRINT} ${CHANGE} --cert@ --key@ --append-hash!`],
+  'create secret docker-registry': [
+    'text',
+    `${PRINT} ${CHANGE} --from-file= --docker-server --docker-username --docker-email`
+  ],
+  'create deployment': ['cluster', `${PRINT} ${CHANGE} --image --port --replicas`],
+  'create job': ['cluster', `${PRINT} ${CHANGE} --image --from`],
+  'create token': ['text', `${PRINT} --audience --duration`],
+  scale: [
+    'text',
+    `${FILES} ${PRINT} ${PICK} --all! --current-replicas --dry-run? --replicas --resource-version --timeout`
+  ],
+  autoscale: ['text', `${FILES} ${PRINT} ${CHANGE} --cpu --memory --max --min --name`],
+  'rollout restart': ['text', `${FILES} ${PRINT} ${PICK} --field-manager`],
+  'rollout status': ['text', `${FILES} ${PICK} --revision --timeout -w! --watch!`],
+  'rollout undo': ['text', `${FILES} ${PRINT} ${PICK} --dry-run? --to-revision`],
+  'rollout history': ['text', `${FILES} ${PRINT} ${PICK} --revision`],
+  'rollout pause': ['text', `${FILES} ${PRINT} ${PICK} --field-manager`],
+  'rollout resume': ['text', `${FILES} ${PRINT} ${PICK} --field-manager`],
+  'set image': ['text', `${FILES} ${PRINT} ${PICK} ${CHANGE} --all! --local!`],
+  'set env': [
+    'text',
+    `${FILES} ${PRINT} ${PICK} ${CHANGE} --all! --local! -c --containers -e --env --from --keys --list! --overwrite! --prefix`
+  ],
+  'set resources': [
+    'text',
+    `${FILES} ${PRINT} ${PICK} ${CHANGE} --all! --local! -c --containers --limits --requests`
+  ],
+  label: [
+    'text',
+    `${ALL_NS} ${FILES} ${PRINT} ${PICK} ${CHANGE} --all! --field-selector --list! --local! --overwrite! --resource-version`
+  ],
+  annotate: [
+    'text',
+    `${ALL_NS} ${FILES} ${PRINT} ${PICK} ${CHANGE} --all! --field-selector --list! --local! --overwrite! --resource-version`
+  ],
+  patch: [
+    'text',
+    `${FILES} ${PRINT} ${CHANGE} --local! -p --patch --patch-file@ --subresource --type`
+  ],
+  expose: [
+    'text',
+    `${FILES} ${PRINT} ${CHANGE} --cluster-ip --external-ip -l --labels --name --port --protocol --selector --session-affinity --target-port --type`
+  ],
+  run: [
+    'cluster',
+    `${PRINT} ${CHANGE} ${FORCE} --annotations --attach! --command! --env --expose! --image --image-pull-policy -i! --stdin! -l --labels --overrides --override-type --pod-running-timeout --port --privileged! -q! --quiet! --restart --rm! -t! --tty!`
+  ],
+  exec: [
+    'cluster',
+    '-c --container -f@ --filename@ --pod-running-timeout -q! --quiet! -i! --stdin! -t! --tty!'
+  ],
+  cp: ['cp', '-c --container --no-preserve! --retries'],
+  'port-forward': ['text', '--address --pod-running-timeout'],
+  wait: ['text', `${ALL_NS} ${FILES} ${PRINT} ${PICK} --all! --field-selector --for --timeout`],
+  cordon: ['text', `${PICK} --dry-run?`],
+  uncordon: ['text', `${PICK} --dry-run?`],
+  drain: [
+    'text',
+    `${PICK} --chunk-size --delete-emptydir-data! --disable-eviction! --dry-run? --force! --grace-period --ignore-daemonsets! --pod-selector --timeout`
+  ],
+  taint: ['text', `${PICK} ${CHANGE} --all! -o% --output% --overwrite!`]
+}
+/** kubectl's own short names for the second word of a command. */
+const KUBE_SHORT = new Map([
+  ['cm', 'configmap'],
+  ['ns', 'namespace'],
+  ['deploy', 'deployment'],
+  ['po', 'pod'],
+  ['pods', 'pod'],
+  ['no', 'node'],
+  ['nodes', 'node']
+])
+/** Ways to print that name no file (go-template-file=…). */
+const KUBE_PRINTS =
+  /^(json|yaml|kyaml|wide|name|plaintext|plaintext-openapiv2|(jsonpath|jsonpath-as-json|custom-columns|go-template)=[^]*)$/
+
+function kubeValue(kind: Kind, v: string, inWord: string): boolean {
+  if (kind === '^') return isKey(v)
+  if (kind === '@') return v === '-' || file(v, inWord)
+  if (kind === '=') return file(v.replace(/^[\w.-]+=/, ''), inWord)
+  return !hasKey(v) && (kind !== '%' || KUBE_PRINTS.test(v))
 }
 
 function kubectl(args: string[], given: Given): boolean {
-  const at = firstWord(args, KUBE_VALUES, new Set())
-  if (at < 0 || !KUBE_COMMANDS.has(args[at])) return false
-  const next = args[at + 1]
-  if (args[at] === 'create' && !(next?.startsWith('-') || KUBE_CREATE.has(next))) return false
-  // What stands behind `--` is run in the cluster; right after a switch it could be that one's value.
-  const end = /^(exec|run|create)$/.test(args[at])
-    ? args.findIndex((a, i) => a === '--' && !args[i - 1]?.startsWith('-'))
-    : -1
-  const own = end < 0 ? args : args.slice(0, end)
-  if (own.at(-1) === '--kubeconfig') return false
-  if (!own.every((a, i) => kubeWord(a, own[i - 1], args[at]))) return false
+  const at = read(args, switches(KUBE_ALL), kubeValue, () => 'stop')
+  if (at < 0) return false
+  // The longest that is written down: `create secret generic` before `create`.
+  const command = [3, 2, 1]
+    .map((n) =>
+      args
+        .slice(at, at + n)
+        .map((w, i) => (i === 1 && KUBE_SHORT.get(w)) || w)
+        .join(' ')
+    )
+    .find((c) => Object.hasOwn(KUBE, c))
+  if (!command) return false
+  const [words, own] = KUBE[command]
+  const rest = args.slice(at + command.split(' ').length)
+  const end = read(rest, switches(KUBE_ALL, own), kubeValue, (w) => {
+    if (w === '--') return words === 'cluster' && 'stop'
+    if (words === 'none' || w === '-' || hasKey(w)) return false
+    return words !== 'cp' || /^[\w.-]+(\/[\w.-]+)?:[^*?[\\]*$/.test(w) || file(w, w)
+  })
+  if (end < 0) return false
   return given.every(({ use, value }) => {
     if (use.env && (use.env !== 'KUBECONFIG' || use.as === 'env' || use.as === 'stdin'))
       return false
@@ -300,37 +454,176 @@ function curl(args: string[], given: Given): boolean {
 
 // --- aws ------------------------------------------------------------------------------------------
 
-const AWS_VALUES = set(
-  '--profile --region --output --endpoint-url --query --color --ca-bundle --cli-read-timeout --cli-connect-timeout ' +
-    '--cli-binary-format --cli-error-format'
-)
-const AWS_FLAGS = set('--no-verify-ssl --no-paginate --no-sign-request --no-cli-pager --debug')
-/** Services whose commands are calls to AWS alone. ssm, ecs, emr, codeartifact, lightsail, sso… start programs. */
-const AWS_SERVICES = set(
-  's3 s3api sts iam lambda dynamodb sqs sns kms secretsmanager cloudwatch logs cloudfront route53 ecr rds acm apigateway ' +
-    'apigatewayv2 athena ec2 events kinesis firehose elbv2 autoscaling'
-)
+const AWS_ALL =
+  '--profile --region --output --endpoint-url --query --color --ca-bundle@ --cli-read-timeout --cli-connect-timeout ' +
+  '--cli-binary-format --cli-error-format --no-verify-ssl! --no-paginate! --no-sign-request! --no-cli-pager! --debug!'
+/** What every call to a service takes, beside the switches of `aws s3`. */
+const AWS_CALL = '--cli-input-json --max-items --page-size --starting-token'
+const S3_COPY =
+  '--recursive! --dryrun! --quiet! --no-progress! --only-show-errors! --exclude --include --acl --storage-class ' +
+  '--content-type --content-encoding --content-disposition --content-language --cache-control --expires --metadata ' +
+  '--metadata-directive --sse-kms-key-id --page-size --expected-size'
+/** Its plain words: none, text, s3:// addresses and files, or the file the answer goes to. */
+type AwsWords = 'none' | 'text' | 's3' | 'file'
+/** Everyday calls, each with its everyday switches. ssm, ecs, sso, configure… start programs or read settings; leave them out. */
+const AWS: Record<string, [AwsWords, string]> = {
+  's3 ls': ['s3', '--recursive! --human-readable! --summarize! --page-size'],
+  's3 cp': ['s3', S3_COPY],
+  's3 mv': ['s3', S3_COPY],
+  's3 sync': ['s3', `${S3_COPY} --delete! --size-only! --exact-timestamps!`],
+  's3 rm': [
+    's3',
+    '--recursive! --dryrun! --quiet! --only-show-errors! --exclude --include --page-size'
+  ],
+  's3 mb': ['s3', ''],
+  's3 presign': ['s3', '--expires-in'],
+  's3api list-buckets': ['none', AWS_CALL],
+  's3api head-object': ['none', `${AWS_CALL} --bucket --key --version-id`],
+  's3api list-objects-v2': ['none', `${AWS_CALL} --bucket --prefix --delimiter`],
+  's3api get-object': ['file', '--cli-input-json --bucket --key --version-id --range'],
+  's3api put-object': [
+    'none',
+    '--cli-input-json --bucket --key --body@ --acl --content-type --cache-control --metadata --storage-class'
+  ],
+  's3api get-bucket-policy': ['none', '--bucket'],
+  's3api put-bucket-policy': ['none', '--bucket --policy'],
+  'sts get-caller-identity': ['none', ''],
+  'sts assume-role': [
+    'none',
+    `${AWS_CALL} --role-arn --role-session-name --duration-seconds --external-id --policy`
+  ],
+  'sqs list-queues': ['none', `${AWS_CALL} --queue-name-prefix`],
+  'sqs get-queue-url': ['none', '--queue-name'],
+  'sqs get-queue-attributes': ['none', '--queue-url --attribute-names*'],
+  'sqs send-message': [
+    'none',
+    '--cli-input-json --queue-url --message-body --delay-seconds --message-attributes --message-group-id --message-deduplication-id'
+  ],
+  'sqs receive-message': [
+    'none',
+    '--cli-input-json --queue-url --max-number-of-messages --wait-time-seconds --visibility-timeout --attribute-names* --message-attribute-names*'
+  ],
+  'sns list-topics': ['none', AWS_CALL],
+  'sns publish': [
+    'none',
+    '--cli-input-json --topic-arn --target-arn --message --subject --message-attributes'
+  ],
+  'logs tail': [
+    'text',
+    '--follow! --since --format --filter-pattern --log-stream-names* --log-stream-name-prefix'
+  ],
+  'logs describe-log-groups': [
+    'none',
+    `${AWS_CALL} --log-group-name-prefix --log-group-name-pattern --limit`
+  ],
+  'logs describe-log-streams': [
+    'none',
+    `${AWS_CALL} --log-group-name --log-stream-name-prefix --order-by --descending! --limit`
+  ],
+  'logs get-log-events': [
+    'none',
+    `${AWS_CALL} --log-group-name --log-stream-name --start-time --end-time --limit --start-from-head!`
+  ],
+  'logs filter-log-events': [
+    'none',
+    `${AWS_CALL} --log-group-name --log-stream-names* --log-stream-name-prefix --filter-pattern --start-time --end-time --limit`
+  ],
+  'lambda list-functions': ['none', AWS_CALL],
+  'lambda get-function': ['none', '--function-name --qualifier'],
+  'lambda invoke': [
+    'file',
+    '--cli-input-json --function-name --payload --invocation-type --log-type --qualifier'
+  ],
+  'lambda update-function-code': [
+    'none',
+    '--cli-input-json --function-name --zip-file --image-uri --s3-bucket --s3-key --publish! --dry-run! --architectures*'
+  ],
+  'lambda update-function-configuration': [
+    'none',
+    '--cli-input-json --function-name --timeout --memory-size --environment --handler --runtime --role --description'
+  ],
+  'iam list-users': ['none', AWS_CALL],
+  'iam list-roles': ['none', `${AWS_CALL} --path-prefix`],
+  'iam get-user': ['none', '--user-name'],
+  'iam get-role': ['none', '--role-name'],
+  'iam create-role': [
+    'none',
+    '--cli-input-json --role-name --assume-role-policy-document --description --path --tags*'
+  ],
+  'iam create-policy': [
+    'none',
+    '--cli-input-json --policy-name --policy-document --description --path --tags*'
+  ],
+  'iam put-role-policy': ['none', '--cli-input-json --role-name --policy-name --policy-document'],
+  'iam attach-role-policy': ['none', '--role-name --policy-arn'],
+  'dynamodb list-tables': ['none', AWS_CALL],
+  'dynamodb describe-table': ['none', '--table-name'],
+  'dynamodb get-item': [
+    'none',
+    '--cli-input-json --table-name --key --projection-expression --consistent-read!'
+  ],
+  'dynamodb put-item': ['none', '--cli-input-json --table-name --item --condition-expression'],
+  'dynamodb query': [
+    'none',
+    `${AWS_CALL} --table-name --index-name --key-condition-expression --filter-expression --expression-attribute-names --expression-attribute-values --projection-expression --limit`
+  ],
+  'dynamodb scan': [
+    'none',
+    `${AWS_CALL} --table-name --index-name --filter-expression --expression-attribute-names --expression-attribute-values --projection-expression --limit`
+  ],
+  'secretsmanager list-secrets': ['none', AWS_CALL],
+  'secretsmanager get-secret-value': ['none', '--secret-id --version-id --version-stage'],
+  'secretsmanager put-secret-value': ['none', '--cli-input-json --secret-id --secret-string'],
+  'cloudfront list-distributions': ['none', AWS_CALL],
+  'cloudfront create-invalidation': [
+    'none',
+    '--cli-input-json --distribution-id --paths* --invalidation-batch'
+  ],
+  'route53 list-hosted-zones': ['none', AWS_CALL],
+  'route53 list-resource-record-sets': ['none', `${AWS_CALL} --hosted-zone-id`],
+  'route53 change-resource-record-sets': [
+    'none',
+    '--cli-input-json --hosted-zone-id --change-batch'
+  ],
+  'ec2 describe-instances': ['none', `${AWS_CALL} --instance-ids* --filters*`],
+  'ec2 describe-security-groups': ['none', `${AWS_CALL} --group-ids* --group-names* --filters*`],
+  'ec2 start-instances': ['none', '--instance-ids*'],
+  'ec2 stop-instances': ['none', '--instance-ids*'],
+  'ecr describe-repositories': ['none', `${AWS_CALL} --repository-names*`],
+  'ecr describe-images': ['none', `${AWS_CALL} --repository-name --image-ids*`],
+  'ecr list-images': ['none', `${AWS_CALL} --repository-name`],
+  'rds describe-db-instances': ['none', `${AWS_CALL} --db-instance-identifier`],
+  'cloudwatch list-metrics': ['none', `${AWS_CALL} --namespace --metric-name`],
+  'cloudwatch put-metric-data': [
+    'none',
+    '--cli-input-json --namespace --metric-name --value --unit --dimensions --metric-data*'
+  ]
+}
 /** Never a variable that names a settings file: a profile in it can have a credential_process. */
 const AWS_ENV =
   /^AWS_(ACCESS_KEY_ID|SECRET_ACCESS_KEY|SESSION_TOKEN|BEARER_TOKEN_[A-Z_]+|(DEFAULT_)?REGION)$/
 
-/** file:// is read when it starts a word, and behind @= inside one, where it is not found. aws also fills in $NAMES in a path. */
-function awsWord(a: string): boolean {
-  const m = /^fileb?:\/\/(.*)$/s.exec(a)
-  if (m) return file(m[1], a)
-  return !/fileb?:\/\//i.test(a) && !(a.includes('/') && a.includes('$')) && plainWord(a)
+/** aws reads a file for any value that begins with file://, and behind @= inside one, where it is not found. */
+function awsValue(kind: Kind, v: string, inWord: string): boolean {
+  // aws takes such a word for the next switch.
+  if (v.startsWith('-')) return false
+  if (kind === '@') return file(v, inWord)
+  const m = /^fileb?:\/\/(.*)$/s.exec(v)
+  if (m) return file(m[1], inWord)
+  return !hasKey(v) && !/fileb?:\/\//i.test(v)
 }
 
 function aws(args: string[], given: Given): boolean {
-  const at = firstWord(args, AWS_VALUES, AWS_FLAGS)
-  return (
-    at >= 0 &&
-    // An alias has no file to stand in (the home is empty), so this is the service.
-    AWS_SERVICES.has(args[at]) &&
-    // help starts a pager, a wizard and the auto prompt (also shortened) ask in ways of their own.
-    args.every((a) => !/^(--)?help$|^wizard$|^--cli-a/.test(a) && awsWord(a)) &&
-    given.every(({ use }) => !use.env || AWS_ENV.test(use.env))
-  )
+  const at = read(args, switches(AWS_ALL), awsValue, () => 'stop')
+  const command = args.slice(at, at + 2).join(' ')
+  if (at < 0 || !Object.hasOwn(AWS, command)) return false
+  const [words, own] = AWS[command]
+  const end = read(args.slice(at + 2), switches(AWS_ALL, own), awsValue, (w) => {
+    if (words === 's3' && (w === '-' || (/^s3:\/\//.test(w) && !hasKey(w)))) return true
+    if (words === 's3' || words === 'file') return file(w, w)
+    return words === 'text' && !w.startsWith('-') && awsValue('text', w, w)
+  })
+  return end >= 0 && given.every(({ use }) => !use.env || AWS_ENV.test(use.env))
 }
 
 const LIST: Record<string, Listed> = {
@@ -352,6 +645,7 @@ export function listed(
   args: string[],
   given: Given
 ): ListedAnswer {
+  if (!ALWAYS_FOR_PROGRAMS) return 'unlisted'
   const it = names.every((n) => n === names[0]) && Object.hasOwn(LIST, names[0]) && LIST[names[0]]
   if (!it) return 'unlisted'
   const real = realpathSync(program)

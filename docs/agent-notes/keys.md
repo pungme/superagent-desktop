@@ -41,6 +41,9 @@ An agent wrote `~/.curlrc` / `~/.kube/kuberc`, and a command the person had allo
     `plainWord` in key-programs.ts). A file: a plain full path, found by `namedPaths`, that is a regular file or not there yet. `{key}`: alone
     or right behind `name=`, `@`, `file://`, for scripts too (it becomes /dev/fd/3). curl: `curlValue` names what each switch may hold. A form
     that is missing gets added there as a good one; never add a bad one to look for.
+  - **kubectl and aws have a table** (`KUBE`, `AWS`; review 7): each command with the switches it may have and what each takes. A command or
+    switch that is not there gets no Always; add it there with its kind, from the program's own help. `ALWAYS_FOR_PROGRAMS`
+    (shared/keys.ts) switches kubectl, curl and aws off in one place; scripts keep theirs.
   - **A program counts by its real file** (`isReally`): the system's own, or one that holds the text only the real one has. A copy, a link or a
     script (pyenv, Homebrew's aws) under a listed name gets none. A program built to deceive passes; what is in the file is still pinned.
   - **A stricter rule raises `ALWAYS_RULE`** (key-vault.ts): what an older one gave leaves the vault at the next start.

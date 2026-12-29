@@ -428,6 +428,12 @@ export function useNote(uses: KeyUse[], script: boolean): string {
   )
 }
 
+/**
+ * "Always allow" for kubectl, curl and aws too (main/key-programs.ts). Off: for scripts only, and nothing
+ * else has to change; raise ALWAYS_RULE (main/key-vault.ts) with it, so what was given leaves Settings.
+ */
+export const ALWAYS_FOR_PROGRAMS: boolean = true
+
 /** Beside "Always allow" on the card (main/key-always.ts): what it covers, and what it does not. */
 export function alwaysNote(script: boolean): string {
   return script

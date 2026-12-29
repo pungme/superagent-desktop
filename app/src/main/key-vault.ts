@@ -33,7 +33,7 @@ const ALLOWED_MAX = 50
  * Which rule offered an "Always" (key-always.ts, key-programs.ts). Raise it when the rule gets stricter:
  * what an older one gave is taken out of the vault, so it neither counts nor stands in Settings.
  */
-export const ALWAYS_RULE = 4
+export const ALWAYS_RULE = 5
 
 interface VaultFile {
   gen: number

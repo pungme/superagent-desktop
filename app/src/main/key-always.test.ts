@@ -1,4 +1,4 @@
-import { afterAll, expect, it } from 'vitest'
+import { afterAll, expect, it, vi } from 'vitest'
 import {
   chmodSync,
   existsSync,
@@ -346,7 +346,7 @@ it('the known forms keep their Always', () => {
     [['aws', 's3', 'cp', f, 's3://a/b/c.json']],
     [['aws', 'logs', 'tail', '/aws/lambda/x']],
     [['aws', 'sts', 'assume-role', '--role-arn', 'arn:aws:iam::1:role/x']],
-    [['aws', 'iam', 'create-policy', `--policy-document=file://${f}`.replace(/^.*?=/, '')]],
+    [['aws', 'iam', 'create-policy', '--policy-name', 'x', '--policy-document', `file://${f}`]],
     ...(CURL
       ? ([
           [curlOf('-d', `@${f}`)],
@@ -364,6 +364,98 @@ it('the known forms keep their Always', () => {
       : [])
   ]
   for (const [argv, given] of all) expect(why(argv, null, given ?? KEY), argv.join(' ')).toBe('Always')
+})
+
+/** Review 7: what the code does not know got an Always on 4e007179, as long as it did not look like a path. */
+const UNKNOWN: string[][] = [
+  kube('proxy', '-w/folder'),
+  kube('get', 'pods', '--made-up', 'x'),
+  kube('get', 'pods', '--made-up=x'),
+  kube('get', 'pods', '-Z'),
+  kube('get', 'pods', '-AZ'),
+  kube('get', 'pods', '-Lapp'), // joined, and not one of -n -l -o -f -c
+  kube('get', 'pods', '--tail', '5'), // known to logs, not to get
+  kube('get', 'pods', '--context'),
+  kube('rollout', 'made-up', 'x'),
+  kube('create', '-f', '/tmp/none', 'made-up'),
+  kube('get', 'pods', '--', 'x'),
+  ['aws', 'sqs', 'send-message', '--made-up', 'x'],
+  ['aws', 'sqs', 'send-message', '--queue-url', 'x', 'more'],
+  ['aws', 's3', 'made-up'],
+  ['aws', 's3', 'cp', 's3://a/b', 's3://c/d', '--made-up'],
+  ['aws', 's3', 'cp', 's3://a/b', 's3://c/d', '-x'],
+  ['aws', 's3', 'cp', 'relative', 's3://c/d'],
+  ['aws', 'iam', 'made-up'],
+  ['aws', 's3']
+]
+for (const argv of UNKNOWN)
+  it(`review 7, not known: ${argv.join(' ')}: no Always`, () => {
+    expect(why(argv, null)).toContain(UNCHECKED)
+  })
+
+/** Everyday commands, those of review 7's list among them. */
+const EVERYDAY = (f: string): string[][] => [
+  kube('get', 'pods', '-A'),
+  kube('get', 'pods', '-n', 'shop', '-o', 'json', '-w'),
+  kube('-n', 'shop', 'get', 'pods', '-owide', '--sort-by=.metadata.name'),
+  kube('get', 'pods', '-o', 'jsonpath={.items[*].metadata.name}'),
+  kube('describe', 'pod', 'x'),
+  kube('logs', '-f', 'web', '--tail', '-1', '-cmain', '--since=5m'),
+  kube('logs', '-p', 'web'),
+  kube('exec', 'web', '--', 'ls', '-la', '/'),
+  kube('exec', '-it', 'web', '-c', 'main', '--', 'sh'),
+  kube('apply', '-f', f),
+  kube('apply', `-f${f}`, '--dry-run=client', '--server-side'),
+  kube('apply', '-Rf', f),
+  kube('delete', 'pod', 'x', '--grace-period=0', '--force'),
+  kube('rollout', 'restart', 'deploy/x'),
+  kube('rollout', 'status', 'deploy/x', '--timeout=60s'),
+  kube('scale', 'deploy/x', '--replicas=3'),
+  kube('port-forward', 'svc/x', '8080:80'),
+  kube('patch', 'deploy/x', '-p', '{"spec":{"replicas":3}}'),
+  kube('patch', 'deploy/x', '--patch-file', f),
+  kube('create', 'secret', 'generic', 'x', `--from-file=${f}`, '--from-literal=a=b/c'),
+  kube('create', 'cm', 'x', '--from-file', `a=${f}`),
+  kube('create', 'ns', 'x'),
+  kube('set', 'image', 'deploy/x', 'web=repo.io/web:1'),
+  kube('top', 'pods', '--containers'),
+  kube('wait', '--for=condition=Ready', 'pod/x'),
+  kube('run', 'x', '--image=busybox', '--rm', '-it', '--restart=Never', '--', 'ls', '..'),
+  kube('auth', 'can-i', 'get', 'secrets'),
+  kube('config', 'view', '--raw'),
+  kube('version'),
+  ['aws', 's3', 'ls'],
+  ['aws', 's3', 'ls', 's3://a/b/', '--recursive', '--human-readable'],
+  ['aws', 's3', 'cp', f, 's3://a/b', '--content-type', 'text/html', '--no-progress'],
+  ['aws', 's3', 'cp', 's3://a/b', '/tmp/zz-none'],
+  ['aws', 's3', 'sync', 's3://a', 's3://b', '--delete', '--exclude', '*.tmp'],
+  ['aws', 'logs', 'tail', '/aws/lambda/x', '--follow', '--since', '1h'],
+  ['aws', 'logs', 'get-log-events', '--log-group-name', '/aws/lambda/x', '--log-stream-name', '2026/01/01/[$LATEST]ab'],
+  ['aws', 'logs', 'filter-log-events', '--log-group-name', '/aws/lambda/x'],
+  ['aws', 'lambda', 'update-function-code', '--function-name', 'x', '--zip-file', `fileb://${f}`],
+  ['aws', 'iam', 'create-role', '--role-name', 'x', '--assume-role-policy-document', `file://${f}`],
+  ['aws', 'sqs', 'send-message', '--cli-input-json', `file://${f}`],
+  ['aws', 'ec2', 'describe-instances', '--filters', 'Name=a,Values=b', 'Name=c,Values=d', '--query', 'x', '--output=json'],
+  ['aws', '--region', 'eu-west-1', 'sts', 'get-caller-identity', '--no-cli-pager']
+]
+it('the everyday commands keep their Always', () => {
+  const f = join(root, 'plain.json')
+  writeFileSync(f, '{}')
+  for (const argv of EVERYDAY(f)) expect(why(argv, null), argv.join(' ')).toBe('Always')
+})
+
+it('kubectl, curl and aws can be switched off in one place; scripts keep theirs', async () => {
+  vi.resetModules()
+  vi.doMock('../shared/keys', async (real) => ({ ...(await real<object>()), ALWAYS_FOR_PROGRAMS: false }))
+  const { standingFor: off } = await import('./key-always')
+  const one = (argv: string[], cwd: string | null): string =>
+    (off('h', [{ argv, path: find(argv[0])! }], cwd, [proj], find, KEY) as { no?: string }).no ?? 'Always'
+  for (const argv of [kube('get', 'pods'), ['aws', 's3', 'ls'], ...(CURL ? [curlOf('-sS')] : [])]) {
+    expect(one(argv, null)).toContain('script given as a file can be, so it asks')
+    expect(one(argv, null)).not.toContain('kubectl')
+  }
+  expect(one(['python3', join(proj, 's/x.py')], proj)).toBe('Always')
+  vi.doUnmock('../shared/keys')
 })
 
 it('everything else gets none, whatever stands behind it (review 4)', () => {

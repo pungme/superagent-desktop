@@ -3,7 +3,7 @@ import { accessSync, constants, existsSync, lstatSync, realpathSync, statSync } 
 import { basename, dirname, extname, join, resolve } from 'path'
 import { fileMark, namedPaths } from './asked-files'
 import { isReally, keyStandsAlone, listed, type Given } from './key-programs'
-import { runsCode } from '../shared/keys'
+import { ALWAYS_FOR_PROGRAMS, runsCode } from '../shared/keys'
 
 /**
  * "Always allow" on a key's card (2026-12-29, "lets please add always allow please", on a python script).
@@ -45,11 +45,12 @@ const never = (why: string): { no: string } => ({
 })
 const NOT_PINNED = never('it runs whatever is in the project at that moment')
 const NOT_LISTED = never(
-  'only a python, node, ruby or perl script given as a file can be, and a few programs Superagent knows well (kubectl, curl, aws)'
+  'only a python, node, ruby or perl script given as a file can be' +
+    (ALWAYS_FOR_PROGRAMS ? ', and a few programs Superagent knows well (kubectl, curl, aws)' : '')
 )
 const NOT_KNOWN = never('Superagent can’t tell what this program really is or what it loads')
 const NOT_THIS_FORM = never(
-  'in this form the command can start another program, or use a file that is not checked'
+  'Superagent doesn’t know this form of the command. It could start another program, or use a file that is not checked'
 )
 const STARTS_ANOTHER = never(
   'the script is given another program, and what that one loads is not checked'
