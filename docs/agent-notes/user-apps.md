@@ -258,3 +258,10 @@ The person: "Apps should be more agent like. Theres an agent for that etc". The 
   (it pulls in mcp and agent).
 - Tests: `shared/app-schedule.test.ts`, `main/user-app-own.test.ts`, `e2e/agent-apps.spec.ts`; pictures
   `e2e/agent-apps-pictures.spec.ts` (AGENT_SHOTS; COVE_APP_OUT = the build before).
+
+## The six agents' own icons (2026-12-30, "icon nicer and more variety please")
+
+Whole tiles in `assets/app-icons/<id>.svg` (120 grid, with their own corners, light and edge), drawn by `AppTile` as an `<img>`
+wherever an app shows its icon. To change one, replace the file. `ownIcon` (`components/app-icons.ts`) gives them only to ours,
+and only while nobody picked another icon or colour; made and received apps keep the plain tile. A new agent in the catalog needs
+one (`app-icons.test.ts`). `e2e/app-icons.spec.ts` (ICON_SHOTS) checks the Apps page, an open app, the bar, Splits and ⌘K.

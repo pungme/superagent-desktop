@@ -17,6 +17,7 @@ import { useStore } from '../state'
 import { agentLine, useNow } from './AppAgent'
 import { AppName } from './AppName'
 import { AppTile } from './AppTile'
+import type { Tile } from './app-icons'
 import { APP_PICTURES } from './app-pictures'
 
 import { scheduleWords } from '../../../shared/app-schedule'
@@ -60,7 +61,7 @@ export function AppsPage(): React.JSX.Element {
 
   const row = (
     key: string,
-    tile: Pick<UserApp, 'icon' | 'color'>,
+    tile: Tile,
     name: string,
     line: string,
     actions: React.ReactNode
