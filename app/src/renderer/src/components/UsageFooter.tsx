@@ -199,8 +199,10 @@ export function UsageFooter(): React.JSX.Element | null {
         <span className={`usage-footer-bar ${level(pct)}`} aria-hidden>
           <i style={{ width: `${pct ?? 0}%` }} />
         </span>
-        <span className={`usage-footer-pct ${level(pct)}`}>{pct === null ? '—' : `${pct}%`}</span>
-        {which && <span className="usage-footer-which">{shortWindow(which.label)}</span>}
+        <span className="usage-footer-read">
+          <span className={`usage-footer-pct ${level(pct)}`}>{pct === null ? '—' : `${pct}%`}</span>
+          {which && <span className="usage-footer-which">{shortWindow(which.label)}</span>}
+        </span>
       </button>
       {open && lists && (
         <div className="usage-popover" role="menu">
