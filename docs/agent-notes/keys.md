@@ -102,7 +102,7 @@ An agent wrote `~/.curlrc` / `~/.kube/kuberc`, and a command the person had allo
   is Homebrew's and nvm's too: true, since agents run as the person. The mild one is left for the system's programs.
 - **A yes counts once the end of the command was in view**, also after "Show all of the command", and in a window too low for the card.
 - Opened, one box scrolls, a whole number of 17 px lines tall. Tests: `KeyUseCard.test.ts`, `lib/agent-guard-marks.test.ts`, `main/keys.test.ts`; real
-  data `e2e/key-card-compact-real.spec.ts` (COVE_PERF_DATA, KEYCARD_SHOTS, KEYCARD_PROJECT).
+  data `e2e/decisions-real.spec.ts` (COVE_PERF_DATA, DECISIONS_SHOTS).
 
 ## Answered from the phone (2026-12-27): use of a key, use of a saved login
 

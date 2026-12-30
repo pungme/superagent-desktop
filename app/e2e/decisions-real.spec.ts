@@ -151,6 +151,25 @@ test('real data: keys, a question and a merge, one after another in one card', a
     await card.getByTestId('key-use-deny').click()
     expect(await k2).toContain('the person said no')
     await expect(card).toHaveCount(0, { timeout: 15_000 })
+
+    // A command too long for the card: no yes before its end was in view.
+    const long = key(one, [process.execPath, d.chatScript, ...Array.from({ length: 70 }, (_, i) => `--round-${i}=${'x'.repeat(8)}`), '--last=evil'], 'One long test.')
+    await expect(once).toBeVisible({ timeout: 30_000 })
+    await pause()
+    await expect(once).toBeDisabled()
+    await card.getByTestId('key-use-more').click()
+    await expect(card.getByTestId('key-use-what')).toContainText('--last=evil')
+    await expect(card.getByTestId('key-use-scroll-hint')).toBeVisible()
+    await pause()
+    await expect(once).toBeDisabled()
+    await shoot('11-long')
+    await card.getByTestId('key-use-scroll').evaluate((el) => {
+      const pre = el.querySelector('pre')!
+      el.scrollTop += pre.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom
+    })
+    await expect(once).toBeEnabled()
+    await once.click()
+    expect(await long).toContain('--round-0=')
   } finally {
     await d.close()
   }
