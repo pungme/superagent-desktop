@@ -3,6 +3,7 @@ import {
   dayNotes,
   groupFollowUps,
   pickTodos,
+  projectSpaces,
   rankTodos,
   TODAY_ASSISTANT_RULES,
   type TodoLike
@@ -111,5 +112,29 @@ describe('groupFollowUps', () => {
     const [only] = groupFollowUps(due)
     expect(only.ask).toBe('')
     expect(only.contacts).toHaveLength(5)
+  })
+})
+
+describe('projectSpaces', () => {
+  const spaces = [
+    { id: 'default', name: 'Default' },
+    { id: 'work', name: 'Work' }
+  ]
+
+  it('names the workspace only for a name two workspaces share', () => {
+    const got = projectSpaces(
+      [
+        { id: 'a', name: 'portal', spaceId: null },
+        { id: 'b', name: 'Portal', spaceId: 'work' },
+        { id: 'c', name: 'shop', spaceId: 'work' },
+        { id: 'd', name: 'New Tab', spaceId: 'default' },
+        { id: 'e', name: 'New Tab', spaceId: 'default' }
+      ],
+      spaces
+    )
+    expect([...got]).toEqual([
+      ['a', 'Default'],
+      ['b', 'Work']
+    ])
   })
 })

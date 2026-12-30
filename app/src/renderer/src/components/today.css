@@ -268,8 +268,20 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.today-proj-space {
+  flex: none;
+  font-weight: 500;
+  color: var(--text-tertiary);
+}
+.tr-line + .tr-line {
+  margin-top: 1px;
+}
 .tr-line .today-proj {
   max-width: min(55%, 240px);
+}
+/* On a line of its own (a permission ask), so the command below keeps both of its lines. */
+.tr-projline .today-proj {
+  max-width: 100%;
 }
 .today-td .today-td-t small {
   display: flex;
@@ -279,6 +291,11 @@
 }
 .today-td .today-td-t .today-proj {
   max-width: 100%;
+}
+/* A name two workspaces share needs both halves: the state drops under it before either is cut. */
+.today-td .today-td-t small:has(.today-proj-space) {
+  flex-wrap: wrap;
+  row-gap: 0;
 }
 .today-td .today-td-t small > span:not(.today-proj) {
   flex: none;
@@ -347,4 +364,10 @@
   .tr-plain .tr-top > .cd-pill {
     grid-column: 2 / -1;
   }
+}
+
+/* "Show all" is some 900 rows: the ones off screen are not laid out or painted. */
+.today-td {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 62px;
 }

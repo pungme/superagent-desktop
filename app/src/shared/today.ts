@@ -62,6 +62,30 @@ export function groupFollowUps<T extends { workspaceId: string; ask: string }>(
   }))
 }
 
+/**
+ * What a project is called on a row. When two workspaces hold a project of the same name, each also
+ * says its workspace, or the rows could not be told apart.
+ */
+export function projectSpaces(
+  projects: { id: string; name: string; spaceId?: string | null }[],
+  spaces: { id: string; name: string }[]
+): Map<string, string> {
+  const spaceOf = (p: { spaceId?: string | null }): string => p.spaceId ?? spaces[0]?.id ?? ''
+  const named = new Map<string, Set<string>>()
+  for (const p of projects) {
+    const key = p.name.toLowerCase()
+    if (!named.has(key)) named.set(key, new Set())
+    named.get(key)!.add(spaceOf(p))
+  }
+  const spaceName = new Map(spaces.map((s) => [s.id, s.name]))
+  const out = new Map<string, string>()
+  for (const p of projects) {
+    const name = spaceName.get(spaceOf(p))
+    if (name && named.get(p.name.toLowerCase())!.size > 1) out.set(p.id, name)
+  }
+  return out
+}
+
 export interface DayEvent {
   title: string
   /** YYYY-MM-DD (all day) or YYYY-MM-DDTHH:mm. */

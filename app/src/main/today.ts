@@ -17,6 +17,7 @@ import {
   markPendingBranch,
   moveCard,
   openCards,
+  todayChatRefs,
   updateCard
 } from './store'
 import { broadcastToWindows } from './util'
@@ -131,6 +132,9 @@ export function registerTodayIpc(): void {
     sendFirstMessage(String(chatId), String(text ?? ''))
   )
   ipcMain.handle('today:cards', () => openCards())
+  ipcMain.handle('today:chat-refs', (_e, keys: string[]) =>
+    todayChatRefs(Array.isArray(keys) ? keys.map(String) : [])
+  )
   ipcMain.handle('today:ask', (_e, text: string) => todayAsk(String(text ?? '')))
   ipcMain.handle('today:hand', (_e, cardId: string) => handCard(String(cardId)))
 }

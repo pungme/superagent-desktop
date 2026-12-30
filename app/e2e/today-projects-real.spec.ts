@@ -42,7 +42,7 @@ process.stdin.on('data', (c) => {
       try { url = fs.readFileSync(process.env.MCP_URL_FILE, 'utf8'); chats = fs.readFileSync(process.env.CHAT_FILE, 'utf8').split('\\n') } catch { return }
       clearInterval(wait)
       for (const chat of chats) void fetch(url + '?' + chat, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'permission_prompt', arguments: { tool_name: 'Bash', input: { command: 'git push origin main' } } } }) })
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'permission_prompt', arguments: { tool_name: 'Bash', input: { command: 'git push origin release/2027-01-importer-rewrite --force-with-lease --follow-tags --set-upstream --push-option=ci.variable=RELEASE_NOTES=full --verbose --progress --atomic' } } } }) })
     }, 300)
   }
 })
@@ -70,6 +70,12 @@ function prepare(db: string, projects: string): void {
          update chats set cwd = ${quote(dir)} where workspaceId = ${quote(id)} and cwd is not null;`)
   }
   sql("update chats set provider = 'claude'")
+  // A to-do on top for the browser project and for each project of a shared name (TWIN_PROJECT).
+  for (const name of [process.env.BROWSER_PROJECT, process.env.TWIN_PROJECT])
+    if (name)
+      sql(`insert into cards (id, workspaceId, title, status, createdAt, updatedAt)
+             select 'pic-' || id, id, 'Look at ' || name || ' today', 'doing', ${Date.now()}, ${Date.now() + 1000}
+             from workspaces where name = ${quote(name)}`)
   const byName = (name: string): string =>
     sql(
       `select id from workspaces where name = ${quote(name)} and coalesce(spaceId,'default') = 'default' limit 1`
@@ -169,6 +175,18 @@ test('real data: Today names each row’s project', async () => {
       localStorage.setItem('cove.sidebarCollapsed', '0')
       localStorage.setItem('cove.whatsNewSeen', '999')
     })
+    // The copy holds no window storage: a browser project gets a stand-in favicon.
+    if (process.env.BROWSER_PROJECT)
+      await page.evaluate(async (name) => {
+        const all = [
+          ...(await window.cove.storeTree()),
+          { workspaces: (await window.cove.storeParked()).workspaces }
+        ]
+        const w = all.flatMap((g) => g.workspaces).find((x) => x.name === name)
+        const svg =
+          '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#c0392b"/><text x="16" y="24" font-size="22" fill="#fff" text-anchor="middle">J</text></svg>'
+        if (w) localStorage.setItem(`favicon:${w.id}`, `data:image/svg+xml;base64,${btoa(svg)}`)
+      }, process.env.BROWSER_PROJECT)
     await page.reload()
     await page.waitForSelector('.sidebar', { timeout: 60_000 })
     await page.waitForTimeout(4000)

@@ -81,6 +81,7 @@ import { SplitsSection } from './SplitsSection'
 import { cancelChatDrag, finishChatDrag, folderChat, moveChatDrag } from '../lib/split-drag'
 import type { SplitTile } from '../lib/split'
 import { idleForThrottled } from '../lib/idle-for'
+import { saveFavicon, savedFavicon } from '../lib/favicon'
 
 const STATUS_LABEL: Record<WorkspaceStatus, string> = {
   idle: 'Idle',
@@ -964,7 +965,7 @@ function WorkspaceRow({ ws, index }: { ws: Workspace; index: number }): React.JS
   // pane reloads and re-emits it.
   const [siteUrl, setSiteUrl] = useState(ws.browserUrl ?? '')
   const [favicon, setFavicon] = useState<string>(
-    () => localStorage.getItem(`favicon:${ws.id}`) ?? ''
+    () => savedFavicon(ws.id)
   )
   // The page lives in the tab's chat pane ("<tab>::<chat>") once it has a
   // conversation, not in a pane named after the tab itself — listening only to
@@ -977,7 +978,7 @@ function WorkspaceRow({ ws, index }: { ws: Workspace; index: number }): React.JS
       if (s.url) setSiteUrl(s.url)
       if (s.favicon) {
         setFavicon(s.favicon)
-        localStorage.setItem(`favicon:${ws.id}`, s.favicon)
+        saveFavicon(ws.id, s.favicon)
       }
     }
     const offs = [window.cove.onBrowserState(ws.id, onState)]
