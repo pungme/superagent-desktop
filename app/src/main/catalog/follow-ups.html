@@ -66,13 +66,24 @@ function finish(p, state) {
   const was = p.state; p.state = state; picked = null; save(); redraw()
   toast(p.name + (state === 'won' ? ': won' : ': closed'), () => { p.state = was; picked = p.id; save(); redraw() })
 }
+/** Undo of Sent. A draft may have come in since: the person's own text is back under it, and the newest draft stays the newest. */
+function unsend(p, was, next, back) {
+  const now = p.draft, own = was.draft, both = now && own && now !== own
+  const from = both && cameIn().findLast((c) => c.before.some(([list, id, , set]) => list === 'people' && id === String(p.id) && set.draft === now))
+  // The agent's comes in again on top, so that its Undo gives the own one. Written by hand since: both are kept.
+  if (from) superagent.data.set('aside', [...asides(), { id: uid(), say: from.say, put: { people: [{ id: p.id, draft: now }] } }])
+  p.log = was.log || []; if (p.next === next) p.next = was.next
+  if (both) p.draft = from ? own : own + '\n\n' + now; else p.draft ??= own
+  picked = p.id; save(); redraw()
+  if (from) arrive(); else if (!now) back()
+}
 function sent(p) {
   const was = structuredClone(p)
   p.log = [...(p.log || []), { date: today(), text: (p.draft || '').trim() }]; delete p.draft
   p.next = shift(today(), +after); picked = null; save()
   // A draft that waited while this one was written was for this letter, not for the next.
-  const back = dropHeld('people', String(p.id))
-  const go = () => { redraw(); toast(`Sent to ${first(p)}. Next: ${show(p.next)}`, () => { p.log = was.log || []; p.next = was.next; p.draft ??= was.draft; picked = p.id; save(); redraw(); back() }) }
+  const back = dropHeld('people', String(p.id)), next = p.next
+  const go = () => { redraw(); toast(`Sent to ${first(p)}. Next: ${show(p.next)}`, () => unsend(p, was, next, back)) }
   const e = document.querySelector('.letter')
   if (calm.matches) return go()
   e.animate([{ transform: 'none', opacity: 1 }, { transform: 'translateX(60%) rotate(5deg)', opacity: 0 }], { duration: 260, easing: 'ease-in', fill: 'forwards' }).onfinish = go

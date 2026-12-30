@@ -254,6 +254,15 @@ test('Follow-ups by hand: Sent while a draft waits, and the rest of the buttons'
     await h.press(named('Take out: a draft', '#came button') + ' ?? ' + one('#came button'))
     await expect.poll(() => h.see(LETTER)).toBe('Hello Ana')
 
+    // Sent again, and a new draft comes in before Undo: it stays on top, the own text is under it.
+    await h.press(named('Sent to Ana Ruiz'))
+    await expect.poll(() => h.kept('people')[0].log).toMatchObject([{ text: 'Hello Ana' }])
+    await h.hand('the newest', { people: [{ id, draft: 'Newest' }] })
+    await h.press(`document.querySelector('#toast button')`)
+    await expect.poll(() => h.kept('people')[0]).toMatchObject({ log: [], draft: 'Newest' })
+    await h.press(one('#came button'))
+    await expect.poll(() => h.see(LETTER)).toBe('Hello Ana')
+
     await h.press(named('Edit Ana Ruiz'))
     await h.type(' Diaz')
     await h.press(named('Done', 'dialog button'))

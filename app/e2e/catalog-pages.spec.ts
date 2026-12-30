@@ -275,6 +275,46 @@ test('held: a draft that waited for a letter marked Sent does not come in, and U
   await b.run(undo)
   expect(await letter(b)).toBe('My rough words')
 })
+/** Written, maybe with a draft waiting, and marked Sent. */
+const wroteAndSent = async (waits: boolean): Promise<Open> => {
+  const a = await open('follow-ups', DATA['follow-ups'])
+  await write(a, '.draft', 'draft', 'My rough words')
+  if (waits) await a.hand({ people: [{ id: 'p1', draft: 'Old draft' }] })
+  await a.run("sent(DB.people.find((p) => p.id === 'p1'))")
+  await a.page.waitForTimeout(500)
+  return a
+}
+test('unsent: Sent, a new draft, Undo: the own sent text is not lost', async () => {
+  const a = await wroteAndSent(false)
+  await a.hand({ people: [{ id: 'p1', draft: 'Newest', next: day(3) }] }, false, true)
+  await a.run('undo()')
+  await a.page.waitForTimeout(400)
+  expect(await letter(a)).toBe('Newest')
+  await a.run(undo)
+  expect(await letter(a)).toBe('My rough words')
+  // The day the agent set after Sent is newer than the one before it.
+  expect((await a.list('people'))[0]).toMatchObject({ draft: 'My rough words', next: day(3) })
+})
+test('unsent: a draft waits, Sent, a newer draft, Undo: the older one does not land on the newer one', async () => {
+  const a = await wroteAndSent(true)
+  await a.hand({ people: [{ id: 'p1', draft: 'Newest' }] }, false, true)
+  await a.run('undo()')
+  await a.page.waitForTimeout(400)
+  expect(await letter(a)).toBe('Newest')
+  await a.run(undo)
+  expect(await letter(a)).toBe('My rough words')
+})
+test('unsent: Sent, the person writes on, or has said OK to a new draft, Undo: both texts are there', async () => {
+  const a = await wroteAndSent(true)
+  await a.run("{ DB.people.find((p) => p.id === 'p1').draft = 'One more thing'; save(); undo() }")
+  await a.page.waitForTimeout(400)
+  expect(await letter(a)).toBe('My rough words\n\nOne more thing')
+  const b = await wroteAndSent(false)
+  await b.hand({ people: [{ id: 'p1', draft: 'Newest' }] }, false, true)
+  await b.run("{ superagent.data.remove('came'); redraw(); undo() }")
+  await b.page.waitForTimeout(400)
+  expect(await letter(b)).toBe('My rough words\n\nNewest')
+})
 test('held: Weekly report, only the part being written over waits', async () => {
   const a = await open('weekly-report', DATA['weekly-report'])
   const id = String((await a.list('reports'))[0].id)
