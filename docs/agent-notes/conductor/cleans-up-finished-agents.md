@@ -28,3 +28,26 @@ stored (assistant events with id `cleanup-…`, `shared/housekeeping-event.ts`) 
 (`clipForPhone`; the iPhone skips unknown kinds, numbering stays gap-free) and are left out of `tailChatEvents` /
 `tailChatTexts`. Tests: shared/housekeeping-event.test.ts, companion/log.test.ts, e2e/conductor-cleanup.spec.ts;
 real data e2e/conductor-housekeeping-real.spec.ts (COVE_PERF_DATA, HK_PROJECT, HK_SHOTS).
+
+## A folder another chat works in is never removed (2026-12-28, data loss)
+
+Deleting a chat (window, phone, `app_delete_chat`, a branch row) took its worktree with `--force` though a second chat
+worked in it, unsaved files included; the clean-up only looked for the same spelling, and not at agents going in the same run.
+- **One check, `folderUse` (`main/folder-use.ts`)**: any other chat (open, closed, archived, incognito) in the folder, inside
+  it or above it; paths as the disk spells them (links, slashes, capitals). A chat in the project's own folder does not
+  hold its `.worktrees`. Anything it cannot read = `unknown` = the folder stays.
+- **One way to remove**: `removeCopy` (chat-copy.ts) asks it again right before each git call; `removeWorktree` demands `mayGo`.
+  Name the chats that go in `leaving`: left out, they all hold the folder. Never call `git worktree remove` elsewhere
+  (`shrinkCopy`, which swaps an untouched worktree for a link, asks `folderUse` itself, last).
+- **Words** (`shared/folder-stays.ts`): say `stays` / `copyStays` before and after a delete. A shared copy asks no Keep /
+  Throw away, since nothing is lost; only the conversation goes. The phone's rule is in `companion/chat-delete.ts`.
+- Tests: `main/shared-copy-delete.test.ts` (each way, real store and git), the last blocks of conductor-cleanup-core,
+  conductor-bulk-delete-core and close-paths-picked, `e2e/shared-copy-delete.spec.ts` (SHARED_SHOTS).
+
+After the review (2026-12-29): a path whose drive or share is gone (Windows) is compared as written, it no longer keeps
+every folder, unless it names a folder like this copy's (a drive letter mapped to a share: `mayBeSame`, `unknown`). A delete
+dialog says the folder stays when the Mac cannot tell (`useUnknown`); an answer of `unknown` logs the chat and path once (`[folder-use]`). A chat that arrives while a copy of
+several repos is going finds every repo: the ones already gone are links to the project's own again, and
+`partlyGoneWords` says which. Conductor merges and closes say `ALL_ADDED` when another chat's edits came along;
+`chat.delete` and `conductor.merge` answer the phone with `stays` (the iPhone does not show it yet).
+Tests: `main/folder-use-windows.test.ts`, `shared-copy-delete.test.ts`, `close-paths-picked.test.ts`.

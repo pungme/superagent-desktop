@@ -8702,7 +8702,7 @@ export const EasyChat = memo(function EasyChat({
                 <button
                   role="menuitem"
                   className="danger"
-                  title="Deletes everything this chat changed — its branch and its working copy. Can't be undone."
+                  title="Deletes everything this chat changed — its branch and its working copy, unless another chat works there too. Can't be undone."
                   onClick={() => {
                     setMoreOpen(false)
                     window.cove.chatThrowRequest({ chatId, workspaceId })

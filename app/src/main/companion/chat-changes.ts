@@ -2,7 +2,7 @@ import { createHash } from 'crypto'
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync } from 'fs'
 import { dirname, isAbsolute, join, resolve } from 'path'
 import { execGit } from '../git-read'
-import { copyUnchanged, mergeCopy, removeCopy, unkeptWork } from '../chat-copy'
+import { copyUnchanged, mergeCopy, removeAndSay, unkeptWork } from '../chat-copy'
 import { whileDeleting } from '../chat-stop'
 import { saveIgnoredFiles, saveSuperagents } from '../close-guard-core'
 import { rescueSuperagent } from '../conductor-cleanup-core'
@@ -649,9 +649,12 @@ export async function deleteBranch(
     if (last?.rev !== rev) return moved
     if (!(await saveKeepsakes(now.folder)))
       return { thrown: false, why: `${UNSAVED} Nothing was deleted.` }
-    await removeCopy(root, now.folder)
+    const gone = await removeAndSay(root, now.folder)
     if (existsSync(now.folder))
-      return { thrown: false, why: `git could not remove its folder, so ${branch} stays.` }
+      return {
+        thrown: false,
+        why: gone.stays ?? `git could not remove its folder, so ${branch} stays.`
+      }
   }
   // A folder that went may have left its branch (one git calls unmerged). Only the commit that was shown.
   const tip = await tipNow()
@@ -716,6 +719,6 @@ export async function mergeBranch(
   if (last?.refused || last?.folder !== folder)
     return stays(last?.refused ?? 'It is on another branch now.')
   if (!(await saveKeepsakes(folder))) return stays(UNSAVED)
-  await removeCopy(root, folder)
-  return existsSync(folder) ? stays('git could not remove its folder.') : done
+  const gone = await removeAndSay(root, folder)
+  return existsSync(folder) ? stays(gone.stays ?? 'git could not remove its folder.') : done
 }

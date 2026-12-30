@@ -392,10 +392,11 @@ vi.mock('../chat-copy', () => ({
     if (h.cutTo) h.chatCwd.set(chatId, h.cutTo)
     return h.cutTo
   },
-  removeCopy: async (_project: string, path: string) => {
+  removeAndSay: async (_project: string, path: string) => {
     h.removedCopies.push(path)
-    return true
+    return { removed: true }
   },
+  copyUse: () => ({ state: 'free' }),
   // What the copy holds: the real answers are in chat-delete.test.ts, on real repos.
   unkeptWork: async () => ({ state: h.unkept, repos: [] }),
   copyUnchanged: async () => true,
@@ -528,6 +529,9 @@ beforeAll(async () => {
   vi.stubEnv('COVE_E2E_RELAY', '1')
   vi.stubEnv('COVE_RELAY_URL', `ws://127.0.0.1:${port()}`)
   h.kv.set('companion.relay', `ws://127.0.0.1:${port()}`)
+  // A test run reaches no relay but a named local one (network-policy.ts): this file's own.
+  vi.stubEnv('COVE_E2E_RELAY', '1')
+  vi.stubEnv('COVE_RELAY_URL', `ws://127.0.0.1:${port()}`)
   startCompanionLog()
   startCompanion()
   // No phone paired and none being paired: the Mac does not dial the relay at
@@ -541,6 +545,7 @@ afterEach(async () => {
 })
 afterAll(() => {
   stopCompanion()
+  vi.unstubAllEnvs()
   server.close()
 })
 
