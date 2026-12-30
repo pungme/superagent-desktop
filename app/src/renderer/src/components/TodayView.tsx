@@ -567,7 +567,7 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
                           onClick={() => {
                             setOverlay(null)
                             setActive(c.workspaceId)
-                            // The project's Contacts tab (ChatDesk opens it).
+                            // The project's Contacts (ChatDesk opens it).
                             setTimeout(
                               () =>
                                 window.dispatchEvent(

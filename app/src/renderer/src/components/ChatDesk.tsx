@@ -67,11 +67,16 @@ import {
   shareAt,
   TAB_STRIP_W,
   type DeskTab,
-  type DeskTabsOpen
+  type DeskTabsOpen,
+  boardViewOf,
+  type BoardView
 } from '../lib/desk-tabs'
 import { showLocalMenu } from '../lib/local-menu'
 import { agentOf, doneByAgent } from '../../../shared/app-catalog'
 
+const BOARD_VIEWS: readonly BoardView[] = ['todo', 'contacts', 'builds']
+const boardName = (v: BoardView): string =>
+  v === 'contacts' ? 'Contacts' : v === 'builds' ? 'Builds' : 'Todo'
 const DESK_TABS: readonly DeskTab[] = ['files', 'board', 'term', 'browser']
 /** The pane a conversation has open beside its tab (⌥-click, "Open beside"), if any. */
 function readBeside(key: string): DeskTab | null {
@@ -290,13 +295,20 @@ export const ChatDesk = memo(function ChatDesk({
   const [boardOpen, setBoardOpen] = useState(
     () => localStorage.getItem(`boardOpen:${deskKey}`) === '1'
   )
-  const [boardPicked, setBoardPicked] = useState(
-    () => localStorage.getItem(`deskTab:${ws.id}`) || 'todo'
-  )
+  // Todo, Contacts and Builds share the board's pane; each has its own icon in the strip. This is
+  // the one place that knows which of them shows, so the icon lit is always the view on screen.
+  const [boardSaved, setBoardSaved] = useState(() => localStorage.getItem(`deskTab:${ws.id}`))
+  const ships =
+    plain || ws.kind === 'browser'
+      ? false
+      : projectBuilds === undefined
+        ? undefined
+        : buildsShown(projectBuilds)
+  const boardPicked = boardViewOf(boardSaved, ships)
   useEffect(() => {
     const on = (e: Event): void => {
       const d = (e as CustomEvent<{ workspaceId: string; tab: string }>).detail
-      if (d?.workspaceId === ws.id) setBoardPicked(d.tab)
+      if (d?.workspaceId === ws.id) setBoardSaved(d.tab)
     }
     window.addEventListener('cove:desk-tab', on)
     return () => window.removeEventListener('cove:desk-tab', on)
@@ -402,10 +414,33 @@ export const ChatDesk = memo(function ChatDesk({
   // code project with neither simply has no surface — the simulator gets the
   // whole desk.
   // A window of a split too narrow for a pane beside the chat (see MiniPane).
+  const inSplit = !!tile && tile.count > 1
+  // The tabs' strip down the left edge. A window of a split keeps its tabs in its own small header,
+  // and an app, a docked agent and Chats have none.
+  const tabStrip = !(inSplit && tile) && !dock && !uapp && !plain
   const miniWanted = !!tile && tile.count > 1 && tile.rect.w < MINI_BELOW && !hidden
+  const setBoardView = (view: BoardView): void => {
+    localStorage.setItem(`deskTab:${ws.id}`, view)
+    // Every conversation of the project has its own desk: they agree on the view.
+    window.dispatchEvent(
+      new CustomEvent('cove:desk-tab', { detail: { workspaceId: ws.id, tab: view } })
+    )
+  }
+  const tileView: BoardView = boardOpen ? boardPicked : 'todo'
   const boardEl = (
     <BoardPanel
       workspaceId={ws.id}
+      view={boardPicked}
+      others={
+        tabStrip
+          ? undefined
+          : BOARD_VIEWS.filter(
+              (v) =>
+                v !== boardPicked &&
+                (v !== 'builds' || (ships === true && stripApps.builtins.includes('builds')))
+            )
+      }
+      onView={setBoardView}
       onClose={() => {
         localStorage.setItem(`boardOpen:${deskKey}`, '0')
         setBoardOpen(false)
@@ -814,10 +849,18 @@ export const ChatDesk = memo(function ChatDesk({
     } else if (t === 'files') toggleFiles(ws.id, chatId)
     else toggleBrowser(ws.id, false, chatId)
   }
-  const pickBoard = (tab: string): void => {
-    pickTab('board', { onlyOpen: !boardOpen || boardPicked !== tab })
-    localStorage.setItem(`deskTab:${ws.id}`, tab)
-    window.dispatchEvent(new CustomEvent('cove:desk-tab', { detail: { workspaceId: ws.id, tab } }))
+  /** Todo, Contacts or Builds, picked plainly: shown alone, or closed when it is the one showing. */
+  const pickBoard = (view: BoardView): void => {
+    if (!boardOpen || boardPicked === view) {
+      pickTab('board')
+    } else {
+      // Another view of the pane that is open: it changes over in place, and like any plain pick
+      // it never leaves something beside it.
+      setStripAppId(null)
+      for (const o of DESK_TABS) if (o !== 'board' && tabsOpen[o]) closeTab(o)
+      if (beside) setBeside(null)
+    }
+    setBoardView(view)
   }
   /** The tab on screen: open, and not the pane beside. */
   const frontOpen = (t: DeskTab): boolean => tabsOpen[t] && t !== beside
@@ -825,7 +868,12 @@ export const ChatDesk = memo(function ChatDesk({
    * ⌥-click / "Open beside": open `t` next to the tab on screen, replacing what was beside before.
    * Beside already, it closes. With no tab on screen it is a plain pick.
    */
-  const pickBeside = (t: DeskTab): void => {
+  const pickBeside = (t: DeskTab, view: BoardView = 'todo'): void => {
+    if (t === 'board') {
+      setBoardView(view)
+      // Open already with another view: only the view changes, wherever the pane stands.
+      if (boardOpen && boardPicked !== view) return
+    }
     if (t === beside && tabsOpen[t]) {
       setBeside(null)
       return closeTab(t)
@@ -844,39 +892,50 @@ export const ChatDesk = memo(function ChatDesk({
       if (!filesOpen) toggleFiles(ws.id, chatId)
     } else if (!browserOpen) toggleBrowser(ws.id, false, chatId)
   }
+  /** Whether this button's own view is on screen (Todo, Contacts and Builds are three of one pane). */
+  const showing = (t: DeskTab, view: BoardView = 'todo'): boolean =>
+    tabsOpen[t] && (t !== 'board' || boardPicked === view)
   /** A tab button's look: lit when its pane shows; the pane beside is lit with an outline. */
   const tabCls = (t: DeskTab, open: boolean): string =>
     open ? (t === beside && DESK_TABS.some(frontOpen) ? 'on beside' : 'on') : ''
   /** A tab button's clicks: plain switches, ⌥ opens beside; right-click offers both. */
   const tabProps = (
     t: DeskTab,
-    name: string
+    name: string,
+    view: BoardView = 'todo'
   ): {
     onClick: (e: React.MouseEvent) => void
     onContextMenu: (e: React.MouseEvent) => void
-    'data-tab': DeskTab
+    'data-tab'?: DeskTab
+    'data-board-view'?: BoardView
     'aria-label': string
   } => ({
-    onClick: (e) => (e.altKey ? pickBeside(t) : t === 'board' ? pickBoard('todo') : pickTab(t)),
+    onClick: (e) =>
+      e.altKey ? pickBeside(t, view) : t === 'board' ? pickBoard(view) : pickTab(t),
     onContextMenu: (e) => {
       e.preventDefault()
-      const isBeside = t === beside && tabsOpen[t]
+      const shows = showing(t, view)
       const front = DESK_TABS.some(frontOpen)
+      const id = t === 'board' && view !== 'todo' ? view : t
       showLocalMenu(e.clientX, e.clientY, [
-        isBeside
-          ? { label: `Close ${name} beside`, run: () => pickBeside(t) }
-          : { label: 'Open beside', enabled: front && !frontOpen(t), run: () => pickBeside(t) },
+        shows && t === beside
+          ? { label: `Close ${name} beside`, run: () => pickBeside(t, view) }
+          : {
+              label: 'Open beside',
+              enabled: front && !frontOpen(t),
+              run: () => pickBeside(t, view)
+            },
         {
-          label: frontOpen(t) ? `Close ${name}` : `Switch to ${name}`,
-          run: () => pickTab(t)
+          label: shows && frontOpen(t) ? `Close ${name}` : `Switch to ${name}`,
+          run: () => (t === 'board' ? pickBoard(view) : pickTab(t))
         },
         {
-          label: stripApps.builtins.includes(t) ? 'Remove from Your apps' : 'Keep in the bar',
-          run: () => setAppAdded(t, !stripApps.builtins.includes(t), true)
+          label: stripApps.builtins.includes(id) ? 'Remove from Your apps' : 'Keep in the bar',
+          run: () => setAppAdded(id, !stripApps.builtins.includes(id), true)
         }
       ])
     },
-    'data-tab': t,
+    ...(t === 'board' && view !== 'todo' ? { 'data-board-view': view } : { 'data-tab': t }),
     // The label inside goes away on a narrow desk; the name must not.
     'aria-label': name
   })
@@ -886,9 +945,9 @@ export const ChatDesk = memo(function ChatDesk({
     return (
       <button
         key={t}
-        className={`toolbar-btn toolbar-icon ${cls} ${tabCls(t, tabsOpen[t] && (t !== 'board' || boardPicked === 'todo'))}`}
+        className={`toolbar-btn toolbar-icon ${cls} ${tabCls(t, showing(t))}`}
         {...tabProps(t, name)}
-        aria-pressed={tabsOpen[t] && (t !== 'board' || boardPicked === 'todo')}
+        aria-pressed={showing(t)}
         title={t === 'browser' && browserOpen ? 'Hide the browser' : title}
       >
         <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">
@@ -898,6 +957,18 @@ export const ChatDesk = memo(function ChatDesk({
       </button>
     )
   }
+  /** Contacts or Builds in the strip: the board's pane, showing that view. */
+  const viewButton = (view: 'contacts' | 'builds'): React.JSX.Element => (
+    <button
+      key={view}
+      className={`toolbar-btn toolbar-icon ${tabCls('board', showing('board', view))}`}
+      {...tabProps('board', boardName(view), view)}
+      aria-pressed={showing('board', view)}
+      title={`${boardName(view)} · ⌥-click: open beside`}
+    >
+      <BuiltinAppIcon id={view} className="toolbar-ic" />
+    </button>
+  )
   const agentRevealAt = useStore((s) => s.agentRevealAt[deskKey] ?? 0)
   const prevTabs = useRef<{ key: string; open: DeskTabsOpen; file: string | null } | null>(null)
   useEffect(() => {
@@ -1054,7 +1125,7 @@ export const ChatDesk = memo(function ChatDesk({
       localStorage.setItem(`simOpen:${deskKey}`, '1')
       setSimOpen(true)
     }
-    const onToggleBoard = (): void => pickTab('board')
+    const onToggleBoard = (): void => pickBoard('todo')
     const onToggleTerm = (): void => pickTab('term')
     // Asked for by an agent (app_open_view): open one of this project's panes.
     // Opening only: asked to show the board twice, it stays shown.
@@ -1062,11 +1133,7 @@ export const ChatDesk = memo(function ChatDesk({
       const pane = (e as CustomEvent<{ pane: string }>).detail?.pane
       if (pane === 'board' || pane === 'contacts' || pane === 'builds') {
         pickTab('board', { onlyOpen: true })
-        const tab = pane === 'board' ? 'todo' : pane
-        localStorage.setItem(`deskTab:${ws.id}`, tab)
-        window.dispatchEvent(
-          new CustomEvent('cove:desk-tab', { detail: { workspaceId: ws.id, tab } })
-        )
+        setBoardView(pane === 'board' ? 'todo' : pane)
       } else if (pane === 'simulator') onOpenSimulator()
       else if (pane === 'browser') pickTab('browser', { onlyOpen: true })
       else if (pane === 'files') pickTab('files', { onlyOpen: true })
@@ -1108,7 +1175,9 @@ export const ChatDesk = memo(function ChatDesk({
     boardOpen,
     termOpen,
     deskKey,
-    openFilePath
+    openFilePath,
+    boardPicked,
+    beside
   ])
 
   const containerRef = useRef<HTMLDivElement>(null)
@@ -1116,7 +1185,6 @@ export const ChatDesk = memo(function ChatDesk({
   const closeTile = useStore((s) => s.closeTile)
   const zoomTile = useStore((s) => s.zoomTile)
   const setSplitOrient = useStore((s) => s.setSplitOrient)
-  const inSplit = !!tile && tile.count > 1
   // An app folded to itself: its conversation is hidden, still mounted (its agent lives there).
   const appSolo = appFills || (!!uapp && appChatOff && !inSplit && !chatAsks)
   // Browser first: with the page on the desk, it takes the whole desk and the
@@ -1174,9 +1242,6 @@ export const ChatDesk = memo(function ChatDesk({
     return saved >= 0.3 && saved <= 0.8 ? saved : 0.55
   })
   const chatShare = uapp ? (appNarrow ? appShareV : appShare) : toolStacked ? stackShare : ratio
-  // The tabs' strip down the left edge. A window of a split keeps its tabs in its own small header,
-  // and an app, a docked agent and Chats have none.
-  const tabStrip = !(inSplit && tile) && !dock && !uapp && !plain
   const stripW = tabStrip ? TAB_STRIP_W : 0
 
   // `want`: 620 for To-dos' columns; two panes side by side want room for both.
@@ -1598,16 +1663,21 @@ export const ChatDesk = memo(function ChatDesk({
                 </svg>
               </button>
             )}
+            {/* No room for three icons here: one stands for the pane and wears the view it shows
+                (the pane's title changes it); closed, it opens Todo. */}
             <button
               className={`toolbar-btn toolbar-icon ${tabCls('board', boardOpen)}`}
-              {...tabProps('board', 'Todo')}
+              {...tabProps('board', boardName(tileView), tileView)}
               aria-pressed={boardOpen}
-              title="Todo · ⌥-click: open beside"
-              aria-label="Todo"
+              title={`${boardName(tileView)} · ⌥-click: open beside`}
             >
-              <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M2.2 4.3l1.3 1.3 2.2-2.4M8 4.5h5.8M2.2 10.3l1.3 1.3 2.2-2.4M8 10.5h5.8" />
-              </svg>
+              {tileView === 'todo' ? (
+                <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d={TAB_LOOK.board.path} />
+                </svg>
+              ) : (
+                <BuiltinAppIcon id={tileView} className="toolbar-ic" />
+              )}
             </button>
             {!plain && (
               <button
@@ -1951,19 +2021,8 @@ export const ChatDesk = memo(function ChatDesk({
                 if (ws.kind === 'browser' && (b.id === 'files' || b.id === 'browser')) return null
                 return tabButton(b.id)
               }
-              if (b.id === 'builds' && !buildsShown(projectBuilds)) return null
-              return (
-                <button
-                  key={b.id}
-                  className={`toolbar-btn toolbar-icon ${boardOpen && boardPicked === b.id ? 'on' : ''}`}
-                  aria-label={b.name}
-                  title={b.name}
-                  aria-pressed={boardOpen && boardPicked === b.id}
-                  onClick={() => pickBoard(b.id)}
-                >
-                  <BuiltinAppIcon id={b.id} />
-                </button>
-              )
+              if (b.id === 'builds' && !ships) return null
+              return viewButton(b.id)
             })}
             {/* Temporary tools are available without changing the saved ordered list. */}
             {DESK_TABS.filter(
@@ -1973,6 +2032,10 @@ export const ChatDesk = memo(function ChatDesk({
                 (t !== 'board' || boardPicked === 'todo') &&
                 (ws.kind !== 'browser' || (t !== 'files' && t !== 'browser'))
             ).map((t) => tabButton(t))}
+            {boardOpen &&
+              boardPicked !== 'todo' &&
+              !stripApps.builtins.includes(boardPicked) &&
+              viewButton(boardPicked)}
             <button
               className="toolbar-btn toolbar-icon"
               aria-label="Add apps"
@@ -2327,7 +2390,7 @@ export const ChatDesk = memo(function ChatDesk({
               : termOpen
               ? 'Terminal'
               : boardOpen
-                ? 'Todo'
+                ? boardName(boardPicked)
                 : openFilePath
                   ? openFilePath.split('/').pop() || 'File'
                   : docName || hostOf(attachedUrl || paneUrl) || 'Browser'

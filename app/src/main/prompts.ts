@@ -101,7 +101,7 @@ const CONTACTS_PROMPT =
   '"outreach list", this is what they mean: call contacts_list first, before searching files or asking which one. If it is ' +
   'empty and the project has an outreach file or spreadsheet, import it with contacts_add and keep it in sync. It holds the ' +
   'people the project reaches out to (funders, venues, partners, customers): what was asked, where each stands (not_sent, ' +
-  'sent = waiting on them, replied, yes, no) and a follow-up day; the user sees them on the Contacts tab. When the user works ' +
+  'sent = waiting on them, replied, yes, no) and a follow-up day; the user sees them under Contacts. When the user works ' +
   'on outreach or shares people to contact, keep them there with contacts_add and contacts_update (a reply, a yes or a no, the ' +
   'next follow-up). What the columns do not hold (a budget, a country, a deadline) goes in `fields` by label, not in notes: a new ' +
   'label becomes a field on every contact, and contacts_fields lists them. An email sent with mail_send to a contact updates it by itself.'
