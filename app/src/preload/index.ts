@@ -3,6 +3,7 @@ import type { ChatRef } from '../main/chat-spaces'
 export type { ChatRef }
 import type { RemoveResult } from '../shared/folder-stays'
 import type { AppGiven, AppStarted, UserApp } from '../shared/user-apps'
+import type { MacAsk, MacConnected, MacView } from '../shared/user-app-mac'
 import type { Opened, Saved, ShareCheck } from '../main/user-app-share'
 import type { CutWhy, EndStep } from '../shared/queued-interrupt'
 import type { LoginMeta, LoginInput } from '../shared/logins'
@@ -519,6 +520,19 @@ export interface CoveApi {
     onChanged: (cb: (apps: UserApp[]) => void) => () => void
     onOpen: (cb: (p: { id: string; chatId: string }) => void) => () => void
     onGone: (cb: (id: string) => void) => () => void
+    /** What an app may use of this Mac (main/user-app-mac.ts). The answer to a question is the person's. */
+    mac: {
+      view: (id: string) => Promise<MacView | null>
+      connected: () => Promise<MacConnected[]>
+      connect: (id: string) => Promise<string | null>
+      /** True: it could not be written, so it is off only until Superagent quits. */
+      disconnect: (id: string) => Promise<boolean>
+      open: () => Promise<MacAsk | null>
+      folder: (token: string) => Promise<{ folder: { name: string; path: string } } | { why: string } | null>
+      answer: (token: string, yes: boolean) => Promise<boolean>
+      onAsk: (cb: (ask: MacAsk | null) => void) => () => void
+      onChanged: (cb: () => void) => () => void
+    }
   }
   /** Whether the app window is focused — main's word, the renderer can't tell. */
   onAppFocus: (cb: (focused: boolean) => void) => () => void
@@ -2479,7 +2493,18 @@ const cove: CoveApi = {
     still: (id) => ipcRenderer.invoke('user-apps:still', id),
     onChanged: (cb) => subscribe('user-apps:changed', (apps) => cb(apps as UserApp[])),
     onOpen: (cb) => subscribe('user-apps:open', (p) => cb(p as { id: string; chatId: string })),
-    onGone: (cb) => subscribe('user-apps:gone', (id) => cb(id as string))
+    onGone: (cb) => subscribe('user-apps:gone', (id) => cb(id as string)),
+    mac: {
+      view: (id) => ipcRenderer.invoke('user-apps:mac-view', id),
+      connected: () => ipcRenderer.invoke('user-apps:mac-connected'),
+      connect: (id) => ipcRenderer.invoke('user-apps:mac-connect', id),
+      disconnect: (id) => ipcRenderer.invoke('user-apps:mac-disconnect', id),
+      open: () => ipcRenderer.invoke('user-apps:mac-open'),
+      folder: (token) => ipcRenderer.invoke('user-apps:mac-folder', token),
+      answer: (token, yes) => ipcRenderer.invoke('user-apps:mac-answer', token, yes),
+      onAsk: (cb) => subscribe('user-apps:mac-ask', (ask) => cb(ask as MacAsk | null)),
+      onChanged: (cb) => subscribe('user-apps:mac-changed', () => cb())
+    }
   },
   onAppFocus: (cb) => subscribe('app:focus', (v) => cb(v as boolean)),
   browserZoom: (id, action) => ipcRenderer.invoke('browser:zoom', id, action),

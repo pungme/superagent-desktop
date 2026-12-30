@@ -130,7 +130,7 @@ test('an app is locked in: files, network, windows, and other apps', async () =>
     // What it can reach of Superagent: its own store and nothing else.
     expect(
       await inApp(app, evil, `JSON.stringify([typeof require, typeof process, typeof window.cove, Object.keys(superagent), Object.keys(superagent.data).sort(), superagent.data.keys(), superagent.data.get('secret', 'none')])`)
-    ).toBe(JSON.stringify(['undefined', 'undefined', 'undefined', ['data'], ['get', 'keys', 'remove', 'set'], [], 'none']))
+    ).toBe(JSON.stringify(['undefined', 'undefined', 'undefined', ['data', 'mac'], ['get', 'keys', 'remove', 'set'], [], 'none']))
     // A blank frame of its own does not get a second bridge: the page cannot even reach into it.
     expect(await inApp(app, evil, `(()=>{const f=document.createElement('iframe');document.body.append(f);try{return typeof f.contentWindow.superagent}catch{return 'refused'}})()`)).toBe('refused')
 

@@ -707,6 +707,14 @@ export const SETTINGS = def({
     words: 'inbox gmail outlook message drafts connect',
     icon: 'mail'
   },
+  'connections.apps': {
+    section: 'connections',
+    group: '',
+    title: 'Your apps',
+    desc: 'Which of your own apps may read a folder or ask to run commands, and how to stop it.',
+    words: 'app folder command helper disconnect access permission allowed mac',
+    icon: 'grid'
+  },
   'connections.cloud': {
     section: 'connections',
     group: '',

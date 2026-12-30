@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
  */
 const h = vi.hoisted(() => ({ root: '', db: null as unknown as import('better-sqlite3').Database, n: 0, sent: [] as string[] }))
 vi.mock('electron', () => ({
-  app: { getPath: () => h.root, on: () => undefined },
+  app: { isReady: () => false, getPath: () => h.root, on: () => undefined },
   ipcMain: { handle: () => undefined, on: () => undefined },
   shell: {},
   BrowserWindow: { getAllWindows: () => [] },

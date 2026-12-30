@@ -4,6 +4,7 @@ import { doneByAgent } from '../../../shared/app-catalog'
 import { appBack, appMenu, changeApp, setAppSolo, showApps, undoApp, useUserApps } from '../lib/user-apps'
 import { useStore } from '../state'
 import { AppName } from './AppName'
+import { MacButton } from './AppMac'
 import { AppTile } from './AppTile'
 
 /**
@@ -148,6 +149,7 @@ export function AppActions({
   const { working } = app
   return (
     <>
+      <MacButton app={app} words={!!onRename} />
       {chat && app.unsaved && (
         <span className="uapp-where unsaved" role="status" title={UNSAVED}>
           Not saved yet

@@ -81,6 +81,13 @@ export interface AppAction {
  * folder; the page takes each part in once, shows what came and offers Undo. Never sent with the app.
  */
 export const FROM_AGENT = 'from-agent.json'
+/**
+ * Where the agent of an app the person made writes what it did for them (main/user-apps.ts tells it to).
+ * It can hold anything the person gave it, so like FROM_AGENT it is never sent with the app.
+ */
+export const WORK_FILE = 'work.json'
+/** The person's material in an app's folder, in whatever folder and however it is spelled: the Mac's disk does not tell Work.json apart. */
+export const staysHome = (path: string): boolean => [FROM_AGENT, WORK_FILE].includes(path.toLowerCase().split('/').at(-1)!)
 /** In our pages; switched off in a copy that is sent (main/user-app-share.ts). */
 export const WITH_AGENT = 'const AGENT = true'
 export const WITHOUT_AGENT = 'const AGENT = false'
