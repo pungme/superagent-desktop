@@ -64,9 +64,9 @@ export function withAnswer(
       },
       sent: a.text
     }
-  // Main moved on: its state, with a short receipt. Never beside a new permission: "Sent: Allowed"
+  // Main moved on: its state, with a short receipt. Never beside a new permission or question: "Sent: Allowed"
   // would read as if that one were allowed already.
-  if (!same && !s.approval && age < SENT_MS) return { s, sent: a.text }
+  if (!same && !s.approval && !s.ask && age < SENT_MS) return { s, sent: a.text }
   return { s }
 }
 
