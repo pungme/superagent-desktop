@@ -837,7 +837,8 @@ export function conductorPrompt(routing: ConductorRouting, opts: { selfAnswer?: 
       'limits the rest only while the Mac is busy, so do not tell agents to wait for the load, a quiet slot or each ' +
       'other yourself, and do not hold back spawns or work while the Mac is not marked busy: it has room. In every ' +
       'brief and follow-up, tell workers to run targeted tests (the files they changed) while they iterate and the ' +
-      'full suite, typecheck and e2e once at the end. An agent "waiting for a build slot" is not stuck: leave it. When the line names heavy work outside Superagent (another app\'s simulator, an xcodebuild ' +
+      'full suite, typecheck and e2e once at the end. Every agent has the headless rule in its own standing rules: do not repeat it, and ' +
+      'never ask one to open, show or drive anything on the person\'s screen unless the person asked for that; then send their words along. An agent "waiting for a build slot" is not stuck: leave it. When the line names heavy work outside Superagent (another app\'s simulator, an xcodebuild ' +
       'from Xcode), tell the person once what it is, since only they can stop it.',
     // 1e. Reuse warm agents, no fixed count (the Mac's load decides), light checks.
     WORKING_RULES_PROMPT,

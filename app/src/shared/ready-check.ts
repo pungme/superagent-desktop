@@ -206,5 +206,5 @@ export function failedCheckText(failed: string, checked?: string): string {
  * check is only for what a person must do.
  */
 export const SELF_VERIFY_RULE =
-  'Verify your own work before you report: run the tests for what you changed, open the real result (screens in light and dark with real-shaped data, the live URL, git) and look at it yourself. ' +
-  'Never end with "nobody has looked yet", "not visually verified" or "please check" for something you could check: check it.'
+  'Verify your own work before you report: run the tests for what you changed, open the real result (screens in light and dark with real-shaped data, the live URL, git) and look at it yourself, headless. ' +
+  'Never end with "nobody has looked yet", "not visually verified" or "please check" for something you could check headless: check it.'
