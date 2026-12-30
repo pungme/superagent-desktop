@@ -121,7 +121,18 @@ for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
       await expect(store.locator('section').first()).toHaveAttribute('aria-label', 'Your apps')
       await both('04-yours')
       // Removed and got again: as it was, with everything in it.
-      await store.getByRole('button', { name: 'Remove Bills' }).click()
+      // An app is there to be opened: removing it is in its menu. Each tile is as high as the next, its … in the middle.
+      await expect(store.locator('.appsp-mine').getByText('Remove')).toHaveCount(0)
+      const tiles = await store.locator('.appsp-mine').evaluateAll((all) =>
+        all.map((e) => {
+          const [t, m] = [e, e.querySelector('.appsp-more')!].map((x) => x.getBoundingClientRect())
+          return { high: Math.round(t.height), off: Math.round(Math.abs(t.top + t.height / 2 - m.top - m.height / 2)) }
+        })
+      )
+      expect(new Set(tiles.map((t) => t.high)).size, JSON.stringify(tiles)).toBe(1)
+      expect(tiles.every((t) => t.off === 0), JSON.stringify(tiles)).toBe(true)
+      await store.getByRole('button', { name: 'More for Bills' }).click()
+      await page.getByText('Remove from Your apps').click()
       await expect(store.locator('.appsp-mine')).toHaveCount(4)
       await store.getByRole('button', { name: 'Get Bills' }).click()
       await expect(store.locator('.appsp-mine')).toHaveCount(5)

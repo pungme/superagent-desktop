@@ -198,6 +198,8 @@ export function AppsPage(): React.JSX.Element {
       </small>
     )
   }
+  // Removing keeps what is in the app; the shop, or Ready to add, brings it back as it was.
+  const menu = (a: UserApp, x: number, y: number): void => appMenu(a, x, y, () => setRenaming(a.id), () => setAppAdded(a.id, false))
   const own = (a: UserApp): React.JSX.Element => (
     <div
       key={a.id}
@@ -205,7 +207,7 @@ export function AppsPage(): React.JSX.Element {
       data-app-id={a.id}
       onContextMenu={(e) => {
         e.preventDefault()
-        appMenu(a, e.clientX, e.clientY, () => setRenaming(a.id))
+        menu(a, e.clientX, e.clientY)
       }}
     >
       {renaming === a.id ? (
@@ -217,26 +219,28 @@ export function AppsPage(): React.JSX.Element {
         <button className="appsp-tile" title={a.name} onClick={() => openApp(a.id)}>
           <AppTile app={a} size={38} />
           <span>
-            <b>{a.name}</b>
+            <span className="appsp-name">
+              <b>{a.name}</b>
+              {a.own?.on && (
+                <i className="own" title={`By itself: ${scheduleWords(a.own.when)}`}>
+                  <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+                    <path d="M8 1.8a6.2 6.2 0 1 1 0 12.4A6.2 6.2 0 0 1 8 1.8ZM8 4.8V8l2.2 1.4" />
+                  </svg>
+                  <span className="visually-hidden">By itself: {scheduleWords(a.own.when)}</span>
+                </i>
+              )}
+            </span>
             {state(a)}
-            {a.own?.on && <small className="own" title="It works by itself then">{scheduleWords(a.own.when)}</small>}
           </span>
         </button>
       )}
-      <button
-        className="appsp-bt quiet"
-        aria-label={`Remove ${a.name}`}
-        onClick={() => setAppAdded(a.id, false)}
-      >
-        Remove
-      </button>
       <button
         className="appsp-more"
         aria-label={`More for ${a.name}`}
         aria-haspopup="menu"
         onClick={(e) => {
           const r = e.currentTarget.getBoundingClientRect()
-          appMenu(a, r.left, r.bottom + 4, () => setRenaming(a.id))
+          menu(a, r.left, r.bottom + 4)
         }}
       >
         <svg

@@ -102,7 +102,8 @@ test('by itself: off until switched on, in its own chat, one press to stop', asy
     expect((await page.evaluate(() => window.cove.routinesList()))[0].enabled).toBe(0)
     // On again, then taken off the list: it must not go on out of sight.
     await page.evaluate((id) => window.cove.userApps.ownTime(id, 'fri 15:00'), id)
-    await (await onAppsPage(page, id)).getByRole('button', { name: 'Remove Weekly report' }).click()
+    await (await onAppsPage(page, id)).getByRole('button', { name: 'More for Weekly report' }).click()
+    await page.getByText('Remove from Your apps').click()
     await expect.poll(async () => (await page.evaluate(() => window.cove.routinesList()))[0].enabled).toBe(0)
   } finally {
     await app.close()

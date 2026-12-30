@@ -25,10 +25,11 @@ for (const theme of ['light', 'dark'] as const)
     const { app, page } = await r.launch({ FAKE_MS: '300', FAKE_MAP: JSON.stringify(Object.entries(SAID).map(([c, say]) => [`Do ${c}`, '', say])) })
     const store = page.getByTestId('apps-page')
     /** Wide and narrow; nothing pushed out at either. */
-    const both = async (name: string): Promise<void> => {
+    const both = async (name: string, first?: () => Promise<void>): Promise<void> => {
       for (const [size, width] of [['wide', 1440], ['narrow', 800]] as const) {
         await app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setSize(w, 900), width)
         await page.waitForTimeout(900)
+        await first?.()
         expect(await store.locator('.appsp-scroll').evaluate((e) => e.scrollWidth - e.clientWidth), `${name} ${size}`).toBeLessThanOrEqual(0)
         await shoot(app, page, null, join(SHOTS!, `${name}-${size}-${theme}.png`))
       }
@@ -63,6 +64,13 @@ for (const theme of ['light', 'dark'] as const)
       await show()
       await expect(store.locator('section').first()).toHaveAttribute('aria-label', 'Your apps')
       await both('4-in-use')
+      // One that works by itself is as high as the others.
+      expect(await store.locator('.appsp-mine').evaluateAll((all) => new Set(all.map((e) => Math.round(e.getBoundingClientRect().height))).size)).toBe(1)
+      // Opened anew at each width: a window that changes its size closes it.
+      await both('5-menu', async () => {
+        await store.getByRole('button', { name: 'More for Monday report' }).click()
+        await expect(page.getByText('Remove from Your apps')).toBeVisible()
+      })
     } finally {
       await app.close()
     }

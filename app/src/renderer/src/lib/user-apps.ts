@@ -133,13 +133,14 @@ export async function deleteApp(app: UserApp): Promise<void> {
 }
 
 /** What can be done with an app, wherever it is right-clicked or its ··· is pressed. */
-export function appMenu(app: UserApp, x: number, y: number, rename: () => void): void {
+export function appMenu(app: UserApp, x: number, y: number, rename: () => void, remove?: () => void): void {
   showLocalMenu(x, y, [
     { label: 'Change', run: () => changeApp(app.id) },
     { label: 'Rename…', run: rename },
     { label: 'Send to someone…', run: () => askSend(app.id) },
     { label: 'Undo last change', enabled: app.undo > 0, run: () => void undoApp(app.id) },
     { label: 'About this app', run: () => showAbout(app.id) },
+    ...(remove ? [{ label: 'Remove from Your apps', run: remove }] : []),
     { label: 'Move to Trash…', run: () => void deleteApp(app) }
   ])
 }

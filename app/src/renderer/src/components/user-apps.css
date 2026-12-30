@@ -368,7 +368,8 @@ button.appsp-tile:hover { background: var(--hover); }
 .appsp h1.appsp-hero { margin: 10px 0 4px; font-size: 30px; line-height: 1.15; letter-spacing: -0.022em; font-weight: 700; }
 .appsp-sub { margin: 0 0 18px; font-size: 14px; color: var(--text-secondary); }
 .appsp-tile small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.appsp-tile small.own { color: var(--text-tertiary); }
+.appsp-name { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.appsp-name .own { flex: none; display: flex; position: relative; color: var(--text-tertiary); }
 .appsp-tile small .uapp-dot { display: inline-block; margin-right: 6px; vertical-align: 1px; }
 
 .uapp-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--text-tertiary); }
