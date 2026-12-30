@@ -791,7 +791,8 @@ export function ConductorPanel({
     const onKeyCapture = (e: KeyboardEvent): void => {
       if (e.defaultPrevented || e.isComposing || !live()) return
       const t = e.target
-      if ((t as Element | null)?.closest?.('.sidebar')) return
+      // The sidebar and the desk's strip have arrows of their own.
+      if ((t as Element | null)?.closest?.('.sidebar, .desk-tabs')) return
       const vertical = e.key === 'ArrowUp' || e.key === 'ArrowDown'
       const d: 1 | -1 = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : -1
       if (inspecting) {

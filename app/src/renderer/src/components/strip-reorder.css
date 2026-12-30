@@ -1,0 +1,44 @@
+/* Reordering the project strip's icons (components/StripReorder.tsx). */
+.strip-slot {
+  position: relative;
+  flex-shrink: 0;
+  display: flex;
+  border-radius: 7px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+/* Where the carried icon lands: its own place, emptied and outlined, moving with the others. */
+.strip-slot.landing {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.strip-slot.landing::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1.5px dashed color-mix(in srgb, var(--accent) 65%, transparent);
+  border-radius: inherit;
+  pointer-events: none;
+}
+.strip-slot.landing > button {
+  opacity: 0;
+}
+.strip-ghost {
+  width: 32px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  color: var(--text-primary);
+  background: var(--bg-content);
+  box-shadow:
+    0 0 0 0.5px var(--border),
+    0 6px 16px rgba(0, 0, 0, 0.22);
+  cursor: grabbing;
+}
+.strip-ghost svg.toolbar-ic {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+}

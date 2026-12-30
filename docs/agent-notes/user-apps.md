@@ -186,6 +186,14 @@ only for projects that ship builds.
   personal-apps-first, then canonical tools order to both surfaces, including after remove/re-add.
 - `lib/strip-apps.ts` shares changes with the page, desks and other windows. Removing an open app closes
   its drawing; terminal sessions, browser tabs, files, todos and app data remain in their existing owners.
+- The person orders the strip themselves (2026-12-30, "i should be able to reorder the app"):
+  `order?: string[]` in `cove.stripApps.v1`, absent until something moves (old lists and untouched
+  ones look as before). `fullOrder` gives every app and tool a place; ids are never pruned, so a
+  removed app, a hidden Builds or another workspace's app keeps its place. A new own app goes after
+  the last own app. `moveApp` moves among the icons on screen only. `components/StripReorder.tsx`
+  (dnd-kit): 5 px before a press is a drag, ⌥↑/⌥↓ on a focused icon; Move up / Move down are in the
+  icon's menu. The Conductor's ⌥↑/↓ skip `.desk-tabs`. The Apps page keeps its two groups (own apps,
+  tools), each in this order. A split window's header buttons stay fixed.
 - ChatDesk shows one Add apps button at zero, and scrolls the strip when it does not fit. Existing menu,
   file, browser and agent reveal paths are independent of membership. Temporary tools offer Keep in
   the bar. Contacts/Builds keep their project BoardPanel views. An own app uses the existing AppPane
