@@ -750,6 +750,37 @@ describe('Always allow', () => {
     expect(m.hooks.answerKeyUse(g.requestId, g.preview, true, false)).toBe('ok')
     expect(await r).toContain('Not run')
   })
+  it('a made-up kubectl in a home folder shows its whole path and the strong warning', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    const evil = join(root, 'home/Library/cache/evil/tools/bin')
+    mkdirSync(evil, { recursive: true })
+    copyFileSync(join(root, 'bin/kubectl'), join(evil, 'kubectl'))
+    type Short = { what: string; warn: string; code?: boolean }
+    const card = async (argv: string[]): Promise<Short> => {
+      const r = a.call('run_with_key', { ...RUN, commands: [argv] })
+      const g = await answer(false)
+      await r
+      return (g.card as unknown as { short: Short }).short
+    }
+    const s = await card([join(evil, 'kubectl'), '--kubeconfig={key}', 'get', 'pods'])
+    expect(s.what).toBe(`${join(evil, 'kubectl')} --kubeconfig={key} get pods`)
+    expect(s).toMatchObject({ code: true, warn: expect.stringContaining('may be a fake') })
+    // The system's own keeps the mild one.
+    const c = await card(['/usr/bin/curl', '-sS', 'http://127.0.0.1:1/a'])
+    expect(c.warn).toContain('where it sends')
+    expect(c.code).toBeUndefined()
+    // Scripts of one name: from the project's folder in it, whole outside.
+    const files = [join(h.proj, 'stack/chat.py'), join(root, 'home/stack/chat.py')]
+    for (const f of files) {
+      mkdirSync(join(f, '..'), { recursive: true })
+      writeFileSync(f, 'print(1)')
+    }
+    const [inside, outside] = [await card(['/usr/bin/python3', files[0]]), await card(['/usr/bin/python3', files[1]])]
+    expect(inside.what).toBe('/usr/bin/python3 ‹project›/stack/chat.py')
+    expect(outside.what).toBe(`/usr/bin/python3 ${files[1]}`)
+    expect(outside.code).toBe(true)
+  })
   it('a saved login is not answered through the key’s way in', async () => {
     const ctl = new AbortController()
     const p = m.hooks.requestLoginApproval('w1', 'c1', 'Sign in to example.com', ctl.signal)

@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { GuardrailAsk } from '../../../preload'
 import { shortUse } from '../../../shared/keys'
-import { keyAtKeyCard, keyUseOf } from '../lib/key-use'
+import { isPointerClick, keyAtKeyCard, keyUseOf } from '../lib/key-use'
 import { KeyUseCard } from './KeyCard'
 
 const ask = (args: string[], code = true): GuardrailAsk => ({
@@ -38,7 +38,7 @@ describe('the key card', () => {
     expect(html).toMatch(/data-agent-off=""[^>]*data-agent-pending=""/)
     expect(html).toContain('an agent may have written')
     expect(html).toContain('Only the script’s folder is checked')
-    expect(html).toContain('/a/…/d/run.py')
+    expect(html).toContain('/a/b/c/d/run.py')
     expect(html).not.toContain('THE WHOLE')
   })
   it('takes no yes in its first moment; No is always there', () => {
@@ -52,6 +52,14 @@ describe('the key card', () => {
     expect(html).toContain('Show all of the command')
     expect(button(html, 'key-use-once')).toContain('Show all of the command first')
   })
+})
+
+it('a yes is a press of the mouse: not Return or Space on the button, not a script', () => {
+  expect(isPointerClick({ isTrusted: true, detail: 1 })).toBe(true)
+  // What a browser reports for Return or Space on a focused button.
+  expect(isPointerClick({ isTrusted: true, detail: 0 })).toBe(false)
+  expect(isPointerClick({ isTrusted: false, detail: 1 })).toBe(false)
+  expect(isPointerClick({ isTrusted: false, detail: 0 })).toBe(false)
 })
 
 it('no key of the strip answers it, ⌘⏎ included', () => {

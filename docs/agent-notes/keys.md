@@ -90,10 +90,17 @@ An agent wrote `~/.curlrc` / `~/.kube/kuberc`, and a command the person had allo
 - **Why `openOnly` stays**: the strip shows one line and ⌘⏎ approves there, and `conductor:answer` checks neither the window nor what was
   shown. So `conductor:answer` still refuses keys. A yes goes only through `keys:use-answer` (`answerKeyUse` in hooks.ts): the app's own window, one
   request id, the exact text that was on screen, once. `guardrail:resolve` takes no yes for a key.
-- **Click only**: ⌘⏎ at a key says so and does nothing (`keyAtKeyCard`). A new card takes no yes for 500 ms, so a double click answers one request.
-- **The short form** (`shortUse`, shared/keys.ts) is made in main and never sent back as the thing approved. Only the middle of a plain local path is
-  left out; an address, `..` or two names that would look alike stay whole. Too long for the card: no yes before "Show all of the command".
-  The warning for project code is always on the card, never only behind Details.
+- **A press of the mouse only** (`isPointerClick`, review #771): Return or Space on a focused Allow makes a trusted click too, but with `detail` 0;
+  it answers nothing and the card says how else. ⌘⏎ at a key says so as well (`keyAtKeyCard`). Without a mouse: VoiceOver's own click
+  (VO-Command-F5, then VO-Shift-Space), Mouse Keys, or the paired phone. Deny works from the keyboard.
+- **The buttons must have kept their place for 500 ms**, counted anew after any answer in the window, for every card on screen: in the wide list
+  the next card moves up under the pointer. Measured each 100 ms and once more at the press.
+- **The short form** (`shortUse`, shared/keys.ts) is made in main and never sent back as the thing approved. **No part of a path is ever left out**
+  (review #771: a made-up `~/…/bin/kubectl` read like the real one). Only the start is said shorter: `~`, and ‹project› for the project's folder, each
+  standing for one folder, so two files never read the same; a word of the agent's with such a mark is put in quotes. The program is named from `/` or `~`.
+- **The strong warning** also for a program this account could have changed (`main/key-place.ts` `replaceable`: the file, a folder on the way, a link). That
+  is Homebrew's and nvm's too: true, since agents run as the person. The mild one is left for the system's programs.
+- **A yes counts once the end of the command was in view**, also after "Show all of the command", and in a window too low for the card.
 - Opened, one box scrolls, a whole number of 17 px lines tall. Tests: `KeyUseCard.test.ts`, `lib/agent-guard-marks.test.ts`, `main/keys.test.ts`; real
   data `e2e/key-card-compact-real.spec.ts` (COVE_PERF_DATA, KEYCARD_SHOTS, KEYCARD_PROJECT).
 

@@ -414,9 +414,19 @@ export function usePreview(
   return lines.join('\n')
 }
 
+/** The one warning line of the card, for this command. */
+function warnOf(code: boolean, loose: boolean): string {
+  if (code && loose)
+    return 'An agent could have changed these files or the program: either can misuse the key.'
+  if (code) return 'Runs files an agent may have written: they can do anything with the key.'
+  if (loose)
+    return 'This program is where an agent can write: it may be a fake, and can do anything with the key.'
+  return 'The command can use the key fully: check what it does and where it sends.'
+}
+
 /** A use of keys in a few lines, for the card. What it leaves out is one click away, and says so. */
 export interface ShortUse {
-  /** The commands, long paths as `~/…/stack/chat.mjs`. */
+  /** The commands, paths from `~` or ‹project›, nothing left out of them. */
   what: string
   /** Part of `what` is missing at its end: no yes before all of it was on screen. */
   cut?: boolean
@@ -424,7 +434,7 @@ export interface ShortUse {
   where: string
   /** The warning for this command. Never behind a click. */
   warn: string
-  /** `warn` is about code an agent may have written. */
+  /** `warn` is about code or a program an agent may have written: the strong one. */
   code?: boolean
   /** What "Always allow" would cover, when it is offered. */
   always?: string
@@ -433,22 +443,26 @@ export interface ShortUse {
 export const SHORT_MAX = 240
 export const SHORT_LINES = 4
 
+/** Stands for the project's folder on the card. No word of an agent can look like it: `quoted` quotes it. */
+export const PROJECT_MARK = '‹project›'
+
 /**
- * A long full path with its middle left out, always marked by `…`; anything else as it is. Never an
- * address, a path with `..`, or one with a character that `quoted` would put in quotes.
+ * A full path as the card shows it: nothing is ever left out (security review #771: with a `…` in it a
+ * made-up program read like the real one). Only the start is said shorter, `~` for the home folder and
+ * ‹project› for the project's, each of which stands for one folder: two paths never read the same.
+ * Never an address, a path with `..`, or one with a character that `quoted` would put in quotes.
  */
-export function shortPath(arg: string, home = ''): string {
-  const m = /^(--?[\w-]+=@?|@)?(\/[\w.@+%-]+(?:\/[\w.@+%-]+)+\/?)$/.exec(arg)
+export function shortPath(arg: string, home = '', project = ''): string {
+  const m = /^(--?[\w-]+=@?|@)?(\/[\w.@+%-]+(?:\/[\w.@+%-]+)*\/?)$/.exec(arg)
   if (!m || /\/\.\.?(\/|$)/.test(m[2])) return quoted(arg)
-  const own = !!home && m[2].startsWith(home + '/')
-  const parts = (own ? m[2].slice(home.length) : m[2]).split('/').filter(Boolean)
-  const end = m[2].endsWith('/') ? '/' : ''
-  const root = own ? '~' : ''
-  const short =
-    parts.length > 3
-      ? `${root}/${own ? '' : `${parts[0]}/`}…/${parts.slice(-2).join('/')}${end}`
-      : `${root}/${parts.join('/')}${end}`
-  return (m[1] ?? '') + short
+  const at = (folder: string, as: string): string | null =>
+    m[2] === folder || m[2].startsWith(folder + '/')
+      ? (m[1] ?? '') + as + m[2].slice(folder.length)
+      : null
+  const dir = project.replace(/\/+$/, '')
+  // A project that is the home folder itself, or holds it, would name a place that says nothing.
+  const own = dir.startsWith('/') && dir !== home && !home.startsWith(dir + '/')
+  return (own && at(dir, PROJECT_MARK)) || (home && at(home, '~')) || quoted(arg)
 }
 
 const SHORT_GIVEN: Record<KeyGiveAs, string> = {
@@ -462,20 +476,24 @@ export function shortUse(
   uses: KeyUse[],
   commands: { argv: string[]; path: string }[],
   cwd: string | null,
-  o: { home: string; code: boolean; always?: 'script' | 'program' }
+  o: {
+    home: string
+    /** The project's folder: scripts and files in it are named from there. */
+    project?: string
+    /** It runs code, or loads files, an agent could have written. */
+    code: boolean
+    /** A program is where an agent could have put or changed it (main/key-place.ts). */
+    loose?: boolean
+    always?: 'script' | 'program'
+  }
 ): ShortUse {
-  const all = commands.map((c) => [c.path, ...c.argv.slice(1)])
-  // Two different files that would read the same are both shown whole.
-  const reads = new Map<string, Set<string>>()
-  for (const a of all.flat()) {
-    const s = shortPath(a, o.home)
-    reads.set(s, (reads.get(s) ?? new Set()).add(a))
-  }
-  const word = (a: string): string => {
-    const s = shortPath(a, o.home)
-    return reads.get(s)!.size > 1 ? quoted(a) : s
-  }
-  const lines = all.map((argv) => argv.map(word).join(' '))
+  // The program always from the root or the home folder: which one it is has to be seen.
+  const lines = commands.map((c) =>
+    [
+      shortPath(c.path, o.home),
+      ...c.argv.slice(1).map((a) => shortPath(a, o.home, o.project))
+    ].join(' ')
+  )
   for (const u of uses)
     if (u.template)
       lines.push(
@@ -493,18 +511,16 @@ export function shortUse(
   return {
     what: cut ? `${what} …` : what,
     ...(cut ? { cut } : {}),
-    where: [cwd ? `Runs in ${shortPath(cwd, o.home)}` : 'Runs in an empty folder', ...how].join(
+    where: [cwd ? `Runs in ${shortPath(cwd, o.home, o.project)}` : 'Runs in an empty folder', ...how].join(
       ' · '
     ),
-    warn: o.code
-      ? 'Runs project files an agent may have written: they can do anything with the key.'
-      : 'The command can use the key fully: check what it does and where it sends.',
-    ...(o.code ? { code: true } : {}),
+    warn: warnOf(o.code, !!o.loose),
+    ...(o.code || o.loose ? { code: true } : {}),
     ...(o.always
       ? {
           always:
             o.always === 'script'
-              ? 'Always allow: just this command, for every agent here. Only the script’s folder is checked for changes.'
+              ? 'Always allow: just this command, for every agent here. Only the script’s folder is checked.'
               : 'Always allow: just this command, for every agent here.'
         }
       : {})
@@ -512,7 +528,7 @@ export function shortUse(
 }
 
 /** The whole sentence under "Details" on the use card: true for this way of giving the key. */
-export function useNote(uses: KeyUse[], script: boolean): string {
+export function useNote(uses: KeyUse[], script: boolean, loose = false): string {
   const weak = uses.some((u) => u.as === 'file' || u.as === 'env')
   return (
     'The key goes to this command, not to the agent. Superagent tries to hide it in what the agent reads back, but a command can print it in pieces or another spelling.' +
@@ -521,7 +537,10 @@ export function useNote(uses: KeyUse[], script: boolean): string {
       : '') +
     (script
       ? ' This runs code or loads files from the project, which an agent may have written: they can do anything with the key, so allow it only if you trust them.'
-      : ' The command itself can use the key fully, so check what it does and where it sends.')
+      : ' The command itself can use the key fully, so check what it does and where it sends.') +
+    (loose
+      ? ' The program is in a place your account can write to, and agents run as you: one could have put it there or changed it.'
+      : '')
   )
 }
 

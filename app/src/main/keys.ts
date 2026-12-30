@@ -11,6 +11,7 @@ import { userShellPath } from './claude-cli'
 import { hiddenForms, hideForms, secretParts } from './key-hide'
 import { lookAt, PlaceTaken, writeKeyFile, writeKeyVariable, type Place } from './key-files'
 import { commandHash, findProgram, runWithKeys, sweepKeyRuns } from './key-run'
+import { replaceable } from './key-place'
 import { sameStamp, stampOf, standingFor, type Stamp } from './key-always'
 import { readYaml, wordsHere } from './key-programs'
 import { KeyVault } from './key-vault'
@@ -666,13 +667,16 @@ export function registerKeyTools(
         const now = standsFor()
         return 'no' in standing || (!('no' in now) && now.hash === standing.hash)
       }
+      const loose = found.some((c) => replaceable(c.path))
       const card = {
-        note: useNote(uses, script || !!cwd || files),
+        note: useNote(uses, script || !!cwd || files, loose),
         says,
         ...('no' in standing ? { noAlways: standing.no } : { always: alwaysNote(standing.script) }),
         short: shortUse(uses, found, cwd, {
           home: homedir(),
+          project: getWorkspacePath(ctx.workspaceId) ?? '',
           code: script || !!cwd || files,
+          loose,
           ...('no' in standing ? {} : { always: standing.script ? 'script' : 'program' })
         })
       }

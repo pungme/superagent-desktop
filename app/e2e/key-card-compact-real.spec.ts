@@ -54,11 +54,18 @@ test('real data: a key is allowed from the Conductor’s chat, on a short card',
     }
   expect(sql(`SELECT count(*) FROM workspaces WHERE path != '' AND path NOT LIKE '${home}/%'`)).toBe('0')
   // As long as the paths in the person's picture.
-  const stack = join(home, 'projects/shop/.superagent/chat-test/stack')
+  const stack = join(sql(`SELECT path FROM workspaces WHERE id = '${ws}'`), '.superagent/chat-test/stack')
   mkdirSync(stack, { recursive: true })
   const chat = join(stack, 'chat.mjs')
   writeFileSync(chat, `console.log('talked', process.argv[2], !!process.env.OPENROUTER_API_KEY)\n`)
   for (const f of ['local.settings', 'turns.json']) writeFileSync(join(stack, f), '{}')
+  // A script of the same name outside the project, and a made-up kubectl: files of this test's own folder.
+  const twin = join(home, 'Downloads/chat-test/stack/chat.mjs')
+  const fakeKube = join(home, 'Library/cache/tools/bin/kubectl')
+  for (const f of [twin, fakeKube]) mkdirSync(join(f, '..'), { recursive: true })
+  copyFileSync(chat, twin)
+  writeFileSync(fakeKube, '#!/bin/sh\necho made-up\n')
+  chmodSync(fakeKube, 0o755)
 
   if (OUT) mkdirSync(OUT, { recursive: true })
   const urlFile = join(fake, 'mcp-url.txt')
@@ -81,9 +88,12 @@ test('real data: a key is allowed from the Conductor’s chat, on a short card',
   try {
     const page: Page = await app.firstWindow()
     await page.waitForLoadState('domcontentloaded')
-    await page.evaluate(() => {
-      for (const k of ['cove.onboarded', 'cove.connectionsOffered', 'cove.e2e']) localStorage.setItem(k, '1')
-    })
+    // The window as in the person's picture, whatever the data was left at: sidebar folded, the browser and the
+    // agents beside Main. With the sidebar open this width has no room for the agents, and Open shows nothing.
+    await page.evaluate((m) => {
+      for (const k of ['cove.onboarded', 'cove.connectionsOffered', 'cove.e2e', 'cove.sidebarCollapsed', `paneOpen:${m}`]) localStorage.setItem(k, '1')
+      for (const k of ['cove.agentsHidden', ...['filesOpen', 'boardOpen', 'termOpen', 'simOpen'].map((x) => `${x}:${m}`)]) localStorage.setItem(k, '0')
+    }, main)
     const size = async (w: number, h: number): Promise<void> => {
       await app.evaluate(({ BrowserWindow }, [x, y]) => BrowserWindow.getAllWindows()[0].setSize(x, y), [w, h])
       await page.waitForTimeout(500)
@@ -206,14 +216,14 @@ test('real data: a key is allowed from the Conductor’s chat, on a short card',
       await run
       return
     }
-    expect(tall).toBeLessThan(370)
+    expect(tall).toBeLessThan(440)
 
     // Both copies: who asks, the exact command one click away, the warning without one.
     await expect(inStrip).toBeVisible()
     for (const c of [inStrip, docked]) {
-      await expect(c.getByTestId('key-use-what')).toContainText('~/…/stack/chat.mjs mia')
+      await expect(c.getByTestId('key-use-what')).toContainText('‹project›/.superagent/chat-test/stack/chat.mjs mia')
       await expect(c.getByTestId('key-use-where')).toContainText('OPENROUTER_API_KEY')
-      await expect(c.getByTestId('key-use-warn')).toContainText('an agent may have written')
+      await expect(c.getByTestId('key-use-warn')).toContainText('An agent could have changed')
       expect(await c.evaluate((el) => {
         const b = el.querySelector('.key-use-body')!
         return b.scrollHeight <= b.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1
@@ -275,6 +285,10 @@ test('real data: a key is allowed from the Conductor’s chat, on a short card',
     await shoot('3-long')
     await inStrip.getByTestId('key-use-more').click()
     await expect(inStrip.getByTestId('key-use-what')).toContainText('--last=evil')
+    // Opened is not read: a yes counts once the end was in view.
+    await expect(inStrip.getByTestId('key-use-scroll-hint')).toBeVisible()
+    await page.waitForTimeout(800)
+    await expect(inStrip.getByTestId('key-use-once')).toBeDisabled()
     await fits()
     await shoot('3-long-open')
     await size(1180, 640)
@@ -284,9 +298,51 @@ test('real data: a key is allowed from the Conductor’s chat, on a short card',
     expect(low.y + low.height).toBeLessThan(640 - 60)
     await shoot('3-long-open-short-window')
     await size(1180, 860)
+    await expect(inStrip.getByTestId('key-use-once')).toBeDisabled()
+    await inStrip.getByTestId('key-use-scroll').evaluate((el) => {
+      const pre = el.querySelector('pre')!
+      el.scrollTop += pre.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom
+    })
     await expect(inStrip.getByTestId('key-use-once')).toBeEnabled()
+    await expect(inStrip.getByTestId('key-use-scroll-hint')).toHaveCount(0)
+    await shoot('3-long-end')
     await inStrip.getByTestId('key-use-once').click()
     expect(await run).toContain('talked --round-0=')
+
+    // A made-up kubectl reads as what it is, with the strong warning; so does a script of a name from elsewhere.
+    run = tool(one, 'run_with_key', { what_for: 'See which pods run.', keys: [{ key: 'openrouter-dev', give_as: 'pipe' }], commands: [[fakeKube, '--kubeconfig={key}', 'get', 'pods']] })
+    await expect(inStrip.getByTestId('key-use-what')).toContainText('/Library/cache/tools/bin/kubectl --kubeconfig', { timeout: 30_000 })
+    // (This test's home is in /tmp, where agents write anyway; main/keys.test.ts has one in an ordinary home.)
+    await expect(inStrip.getByTestId('key-use-warn')).toContainText('An agent could have changed')
+    await expect(inStrip.locator('.key-warns p.code')).toHaveCount(1)
+    await page.waitForTimeout(700)
+    await shoot('8-unusual-program')
+    await inStrip.getByTestId('key-use-deny').click()
+    await run
+    const twins = [talk(one, 'eva'), tool(two, 'run_with_key', { what_for: 'Second part of the same test chat.', keys: [{ key: 'openrouter-dev', give_as: 'env', env_name: 'OPENROUTER_API_KEY' }], commands: [[process.execPath, twin, 'eva']] })]
+    await expect(strip.getByTestId('approval-strip-more')).toHaveText('+1 more', { timeout: 30_000 })
+    await size(1800, 1000)
+    await page.getByRole('button', { name: 'All agents' }).first().click()
+    await page.getByRole('button', { name: 'Browser', exact: true }).first().click()
+    const both = page.locator('[data-testid="conductor-approval"]:visible').getByTestId('key-use')
+    await expect(both).toHaveCount(2)
+    await page.waitForTimeout(4000)
+    const reads = await both.getByTestId('key-use-what').allTextContents()
+    expect(reads.some((t) => t.includes(' ‹project›/.superagent/chat-test/stack/chat.mjs'))).toBe(true)
+    expect(reads.some((t) => t.includes('~/Downloads/chat-test/stack/chat.mjs') || t.includes('home/Downloads/chat-test/stack/chat.mjs'))).toBe(true)
+    await shoot('9-look-alike-scripts')
+    // One answered: the other takes nothing for half a second, wherever it stands now.
+    // Its command is below the window's edge: locked until it was in view.
+    await both.nth(1).getByTestId('key-use-once').scrollIntoViewIfNeeded()
+    await expect(both.nth(1).getByTestId('key-use-once')).toBeEnabled()
+    await both.nth(0).getByTestId('key-use-deny').click()
+    await expect(both).toHaveCount(1)
+    expect(await both.getByTestId('key-use-once').isDisabled()).toBe(true)
+    await expect(both.getByTestId('key-use-once')).toBeEnabled()
+    await both.getByTestId('key-use-deny').click()
+    await Promise.all(twins)
+    await page.getByRole('button', { name: 'Browser', exact: true }).first().click()
+    await size(1180, 860)
 
     // Three agents at once. A double click answers one: the next card takes nothing for a moment.
     const all = [talk(one, 'a'), talk(two, 'b'), kube(three)]
@@ -308,7 +364,7 @@ test('real data: a key is allowed from the Conductor’s chat, on a short card',
     await no()
     // kubectl: its own warning.
     all.push(kube(three))
-    await expect(inStrip.getByTestId('key-use-warn')).toContainText('where it sends', { timeout: 30_000 })
+    await expect(inStrip.getByTestId('key-use-warn')).toContainText(/where it sends|may be a fake/, { timeout: 30_000 })
     await page.waitForTimeout(700)
     await shoot('5-kubectl')
 

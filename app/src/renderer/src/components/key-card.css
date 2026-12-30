@@ -250,6 +250,12 @@
 .key-warns p.code {
   color: var(--k-warn);
 }
+.key-help {
+  flex: none;
+  margin: 7px 0 0;
+  font-size: 12px;
+  line-height: 1.4;
+}
 .key-warns p + p {
   margin-top: 4px;
 }
