@@ -222,7 +222,7 @@ current-context: prod
     )
   // The app asks the system who calls, for 5 s at most; on a crowded Mac that runs out and it refuses,
   // before anything is done.
-  const UNKNOWN_CALLER = "answer only this chat's own agent"
+  const UNKNOWN_CALLER = "only this chat's own agent"
   const tool = async (chat: string, name: string, args: object = {}, again = 3): Promise<string> => {
     const k = await app.evaluate(
       (_e, [w, c]) =>

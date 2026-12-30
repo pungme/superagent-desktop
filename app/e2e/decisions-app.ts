@@ -165,7 +165,7 @@ export async function startDecisions(o: { data: string; shots?: string; project?
         .toBe(true)
     // The app asks the system who calls, for 5 s at most; on a crowded Mac that runs out and it refuses,
     // before anything is done.
-    const UNKNOWN_CALLER = "answer only this chat's own agent"
+    const UNKNOWN_CALLER = "only this chat's own agent"
     const tool = async (id: string, name: string, args: object, again = 3): Promise<string> => {
       try {
         const k = await app.evaluate(

@@ -1,4 +1,6 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
+import { createServer } from 'http'
+import type { AddressInfo } from 'net'
 import { startDecisions, type DecisionApp } from './decisions-app'
 
 /**
@@ -30,7 +32,7 @@ const waiting = (page: Page, n: number): Promise<unknown> =>
   )
 
 test('real data: keys, a question and a merge, one after another in one card', async () => {
-  test.setTimeout(240_000)
+  test.setTimeout(300_000)
   const d: DecisionApp = await startDecisions({ data: DATA!, shots: process.env.DECISIONS_SHOTS, project: process.env.DECISIONS_PROJECT })
   const { page, agents, tool, shoot } = d
   const [one, two, three, four, five] = agents
@@ -239,10 +241,29 @@ async function fits(card: Locator): Promise<void> {
 }
 
 test('real data: the Conductor’s own requests are in the same card; a reload keeps them answerable; it fits a small window', async () => {
-  test.setTimeout(240_000)
+  test.setTimeout(300_000)
   const d: DecisionApp = await startDecisions({ data: DATA!, shots: process.env.DECISIONS_SHOTS, project: process.env.DECISIONS_PROJECT })
   const { page, agents, tool, shoot, size } = d
   const [one, two] = agents
+  const site = createServer((req, res) => {
+    res.setHeader('Content-Type', 'text/html')
+    res.end(
+      req.method === 'POST'
+        ? '<title>In</title><h1>Welcome back</h1>'
+        : '<title>Sign in</title><h1>Sign in</h1><form method="post" action="/in"><label>Email <input type="email" name="email" autocomplete="username"></label><label>Password <input type="password" name="password"></label><button>Sign in</button></form>'
+    )
+  })
+  await new Promise<void>((r) => site.listen(0, '127.0.0.1', () => r()))
+  const siteUrl = `http://127.0.0.1:${(site.address() as AddressInfo).port}/`
+  /** Settled from elsewhere, while the window is away. Twice does no harm: Playwright may lose its own answer. */
+  const sayNo = async (id: string): Promise<void> => {
+    const no = (): Promise<void> =>
+      d.app.evaluate(({ ipcMain }, r) => void ipcMain.emit('guardrail:resolve', { sender: null }, r, false, false), id)
+    await no().catch((e) => {
+      if (!/promise was garbage collected/.test(String(e))) throw e
+      return no()
+    })
+  }
   const key = (id: string, args: string[], what: string): Promise<string> =>
     tool(id, 'run_with_key', { what_for: what, keys: [{ key: 'openrouter-dev', give_as: 'env', env_name: 'OPENROUTER_API_KEY' }], commands: [[process.execPath, d.chatScript, ...args]] })
   const run = (id: string, command: string): Promise<string> => tool(id, 'permission_prompt', { tool_name: 'Bash', input: { command } })
@@ -333,7 +354,7 @@ test('real data: the Conductor’s own requests are in the same card; a reload k
       return s.guardrailAsks.find((a) => a.sessionId === c)!.requestId
     }, two)
     const back = page.reload()
-    await d.app.evaluate(({ ipcMain }, id) => void ipcMain.emit('guardrail:resolve', { sender: null }, id, false, false), ask)
+    await sayNo(ask)
     await back
     expect(await gone).toContain('the person said no')
     await page.waitForSelector('.sidebar', { state: 'attached', timeout: 60_000 })
@@ -345,6 +366,47 @@ test('real data: the Conductor’s own requests are in the same card; a reload k
     await card.getByTestId('key-use-deny').click()
     expect(await stays).toContain('the person said no')
 
+    // A saved login and a key wait, a third is settled on the way: both come back whole, each with its own yes.
+    await page.evaluate(
+      (u) => window.cove.loginsSave({ name: 'Shop admin', origins: [u], username: 'qa@example.com', password: 'made-up-pw-5566', scope: 'global' }),
+      siteUrl
+    )
+    expect(await tool(two, 'browser_navigate', { url: siteUrl })).toContain('Now at')
+    await d.show(d.main)
+    const signIn = tool(two, 'sign_in', { login: 'Shop admin' })
+    await waiting(page, 1)
+    const useKey = key(one, ['kim'], 'Fifth part.')
+    await waiting(page, 2)
+    const pushed = run(d.main, 'git push origin main')
+    await waiting(page, 3)
+    const push = await page.evaluate((c) => {
+      const s = (window as unknown as { __store: { getState(): { guardrailAsks: { requestId: string; sessionId: string }[] } } }).__store.getState()
+      return s.guardrailAsks.find((a) => a.sessionId === c)!.requestId
+    }, d.main)
+    const again = page.reload()
+    await sayNo(push)
+    await again
+    expect(await pushed).toContain('deny')
+    await page.waitForSelector('.sidebar', { state: 'attached', timeout: 60_000 })
+    await d.show(d.main)
+    await expect(card).toContainText('2 need your decision', { timeout: 60_000 })
+    await card.getByTestId('decision-start').click()
+    const login = card.getByTestId('login-ask')
+    if (!(await login.count())) await card.getByTestId('decision-later').click()
+    await expect(login).toBeVisible()
+    await expect(login).toContainText('Shop admin')
+    await expect(card).not.toContainText('does not have the whole request')
+    await expect(places).toHaveCount(1)
+    await shoot('16-login-after-a-reload')
+    await pause()
+    await login.getByTestId('login-once').click()
+    expect(await signIn).toMatch(/^Signed in/)
+    await expect(card.getByTestId('key-use')).toBeVisible({ timeout: 15_000 })
+    await expect(card).toContainText('kim')
+    await pause()
+    await card.getByTestId('key-use-deny').click()
+    expect(await useKey).toContain('the person said no')
+
     // A key the Conductor itself needs: its box is in the card, and nowhere else.
     const box = tool(d.main, 'ask_for_key', { reason: 'To see which releases are live.', keys: [{ name: 'Release token' }] })
     await expect(card.getByTestId('key-card')).toBeVisible({ timeout: 30_000 })
@@ -354,6 +416,7 @@ test('real data: the Conductor’s own requests are in the same card; a reload k
     await card.getByTestId('key-cancel').click()
     await box
   } finally {
+    site.close()
     await d.close()
   }
 })
