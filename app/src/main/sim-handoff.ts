@@ -152,16 +152,16 @@ const granting = new Map<string, Promise<void>>()
 
 /** Nobody holds `udid` any more: the first in line has it from this moment, so nobody can come in between. */
 export function afterRelease(udid: string): void {
-  const key = udid.toUpperCase()
-  if (granting.has(key)) return
-  const n = queue.next(key)
-  const cleaned = n && beforeSimAppHandoff(key, n.chatId)
-  if (!cleaned) return grant(key)
+  const device = udid.toUpperCase()
+  if (granting.has(device)) return
+  const n = queue.next(device)
+  const cleaned = n && beforeSimAppHandoff(device, n.chatId)
+  if (!cleaned) return grant(device)
   const done = (): void => {
-    granting.delete(key)
-    grant(key)
+    granting.delete(device)
+    grant(device)
   }
-  granting.set(key, cleaned.then(done, done))
+  granting.set(device, cleaned.then(done, done))
 }
 
 function grant(udid: string): void {
