@@ -1,7 +1,11 @@
 import {
   CLOUDFLARE_COOKIE,
+  checkNeedsPerson,
   isCloudflareChallenge,
+  isEmbeddedCheck,
+  isGoogleSignIn,
   isGoogleSignInRejected,
+  LOOK_AT_CHECK,
   sessionCookieTime,
   signInRetryUrl,
   setHandsOff
@@ -415,6 +419,9 @@ const running = new Map<BrowserId, BrowserConnection>()
 /** Opened for the user to sign in, with no remote control — see signInYourself. */
 const signingIn = new Map<BrowserId, ChildProcess | null>()
 
+/** Sign-in windows told to end before they had opened. */
+const endedEarly = new Set<BrowserId>()
+
 /** How long an agent's browser step waits for the user to finish signing in. */
 const signInWaitMs = (): number => (process.env.COVE_E2E_QUIET === '1' ? 1500 : 120_000)
 /** How often the profile is checked for a finished sign-in. */
@@ -466,6 +473,9 @@ const finishers = new Map<BrowserId, (why: string) => void>()
  * the session it leaves in the profile keeps working once the agent drives it
  * again.
  *
+ * With `cookieNames: []` (any other site: no cookie is known to mean "signed in") it does not watch
+ * the cookies: it ends the other ways below.
+ *
  * Ends by itself — the user should never have to close a window to get the
  * agent going again. It finishes when the sign-in shows in the profile's
  * cookies (made or refreshed), when the user sends a message anywhere in
@@ -488,16 +498,22 @@ export async function signInYourself(
   // Claimed before the agent's copy is closed: an agent step landing in that
   // gap would otherwise start it again and take the profile back.
   signingIn.set(id, null)
+  endedEarly.delete(id)
   try {
     await stopBrowser(id)
   } catch (err) {
     signingIn.delete(id)
     throw err
   }
+  // Told to end while the agent's copy was still closing: nothing opens.
+  if (endedEarly.delete(id)) return void signingIn.delete(id)
   const profile = profileDir(id)
   mkdirSync(profile, { recursive: true })
   const cookies = join(profile, 'Default')
-  const before = sessionCookieTime(cookies, opts.cookieHost, opts.cookieNames)
+  const watched = opts.cookieNames?.length !== 0
+  const cookieTime = (): bigint =>
+    watched ? sessionCookieTime(cookies, opts.cookieHost, opts.cookieNames) : 0n
+  const before = cookieTime()
   const proc = spawn(
     bin,
     [
@@ -514,7 +530,8 @@ export async function signInYourself(
     broadcastToWindows('browsers:signing-in', {
       name: browserName(id),
       on: state !== 'off',
-      signedIn: state === 'signed-in'
+      signedIn: state === 'signed-in',
+      byHand: !watched
     })
   say('signing-in')
   const savedAt = (): number => {
@@ -551,7 +568,7 @@ export async function signInYourself(
   let noneSeen = 0
   let polling = false
   const poll = setInterval(() => {
-    if (sessionCookieTime(cookies, opts.cookieHost, opts.cookieNames) > before) return finish(true)
+    if (cookieTime() > before) return finish(true)
     if (polling || !proc.pid) return
     polling = true
     void windowCount(proc.pid).then((n) => {
@@ -585,12 +602,14 @@ export async function signInYourself(
  */
 export function finishSignIn(id?: BrowserId): boolean {
   const ids = id ? [id] : [...finishers.keys()]
+  if (id && signingIn.get(id) === null) endedEarly.add(id)
   for (const b of ids) finishers.get(b)?.('')
   return ids.some((b) => finishers.has(b))
 }
 
 /** Close a sign-in window Superagent opened (on quit, or from the pane). */
 export function endSignIn(id: BrowserId): void {
+  if (signingIn.get(id) === null) endedEarly.add(id)
   signingIn.get(id)?.kill('SIGTERM')
 }
 
@@ -666,8 +685,8 @@ export async function ensureRunning(id: BrowserId): Promise<BrowserConnection> {
   while (signingIn.has(id) && Date.now() < waitUntil) await new Promise((r) => setTimeout(r, 500))
   if (signingIn.has(id))
     throw new Error(
-      `The user is still signing in to ${browserName(id)} in its own window. It hands the ` +
-        'browser back by itself as soon as they have (or when they next send a message). Ask ' +
+      `The user is still signing in to ${browserName(id)} in its own window. You get the ` +
+        'browser back once they are through (or when they next send a message). Ask ' +
         'them to finish signing in there, then wait for their reply before trying again.'
     )
   const again = running.get(id)
@@ -762,12 +781,17 @@ function watchTabs(id: BrowserId, conn: BrowserConnection): void {
   conn.on((method, params) => {
     if (method === 'Target.targetDestroyed') {
       conn.tabs.delete(String(params.targetId))
+      stuckTabs.delete(String(params.targetId))
       refused.delete(String(params.targetId))
       return
     }
     if (method !== 'Target.targetInfoChanged' && method !== 'Target.targetCreated') return
     const info = params.targetInfo as
-      { targetId?: string; type?: string; url?: string; title?: string } | undefined
+      | { targetId?: string; type?: string; url?: string; title?: string; parentFrameId?: string }
+      | undefined
+    // A check inside a page is a frame of its own; a page's main frame has the page's id.
+    if (info?.type === 'iframe' && info.parentFrameId && isEmbeddedCheck(info.url ?? ''))
+      watchEmbeddedCheck(id, conn, info.parentFrameId)
     if (!info?.targetId || info.type !== 'page') return
     const url = info.url ?? ''
     // The browser's own pages (DevTools, extension pages) aren't tabs to offer.
@@ -777,6 +801,8 @@ function watchTabs(id: BrowserId, conn: BrowserConnection): void {
       conn.hadTabs = true
       conn.ownClose = false
     }
+    if (stuckTabs.has(info.targetId) && stuckTabs.get(info.targetId) !== url)
+      stuckTabs.delete(info.targetId)
     const now = isGoogleSignInRejected(url)
     const was = refused.has(info.targetId)
     if (now) refused.add(info.targetId)
@@ -808,14 +834,20 @@ export function setHandOverAsk(fn: HandOverAsk | null): void {
 }
 const waitingForPerson = new Map<BrowserId, () => void>()
 
+/** The conversation whose agent holds this tab. */
+const paneOfTab = (targetId: string): string | undefined =>
+  [...pages].find(([, p]) => p.targetId === targetId && !p.session.closed)?.[0]
+
 function handOver(
   id: BrowserId,
   targetId: string,
   url: string,
   what: string,
-  opts: SignInOpts = {}
+  opts: SignInOpts = {},
+  /** Where to ask, and in which words, when it is not simply the tab's own conversation. */
+  ask: { pane?: string; preview?: string } = {}
 ): void {
-  const pane = [...pages].find(([, p]) => p.targetId === targetId && !p.session.closed)?.[0]
+  const pane = ask.pane ?? paneOfTab(targetId)
   if (!pane || !askHandOver) return void signInYourself(id, url, opts).catch(() => undefined)
   if (waitingForPerson.has(id)) return
   const over = new AbortController()
@@ -836,7 +868,8 @@ function handOver(
   void askHandOver(
     pane,
     name,
-    `${what} in ${name}: a site turned the agent away. "Open ${name}" opens it for you without the agent, and the agent carries on once you are through.`,
+    ask.preview ??
+      `${what} in ${name}: a site turned the agent away. "Open ${name}" opens it for you without the agent, and the agent carries on once you are through.`,
     over.signal
   ).then(closed, closed)
 }
@@ -895,6 +928,123 @@ function watchChallenge(
       })
     }, CHALLENGE_GRACE_MS)
   )
+}
+
+// --- The same check inside a site's own sign-in form -----------------------------
+//
+// 360dialog's sign-in (2026-12-30): Turnstile is a box in the form, loads fine with Brave Shields on,
+// and fails in a browser under remote control, for the person's own click too. The page then only says
+// "The security check couldn't be shown". Here the person is asked first in every case, also for a tab
+// they opened themselves: they may be typing in it, so it is never closed under them.
+
+/** Tabs whose sign-in is held up by such a check, with the address it was seen on. */
+const stuckTabs = new Map<string, string>()
+
+function watchEmbeddedCheck(id: BrowserId, conn: BrowserConnection, targetId: string): void {
+  const key = `${id}:${targetId}:embedded`
+  const pending = challengeTimers.get(key)
+  if (pending) clearTimeout(pending)
+  challengeTimers.set(
+    key,
+    setTimeout(() => {
+      challengeTimers.delete(key)
+      void lookAtEmbeddedCheck(id, conn, targetId).catch(() => undefined)
+    }, CHALLENGE_GRACE_MS)
+  )
+}
+
+async function lookAtEmbeddedCheck(
+  id: BrowserId,
+  conn: BrowserConnection,
+  targetId: string
+): Promise<void> {
+  const url = conn.tabs.get(targetId)?.url ?? ''
+  if (conn.closed || !/^https?:/.test(url)) return
+  // A whole-page check has its own watcher (watchChallenge).
+  if (isCloudflareChallenge(url, conn.tabs.get(targetId)?.title ?? '')) return
+  const { sessionId } = await conn.send<{ sessionId: string }>('Target.attachToTarget', {
+    targetId,
+    flatten: true
+  })
+  let look: { password: boolean; passed: boolean } | undefined
+  try {
+    const res = await conn.send<{ result?: { value?: typeof look } }>(
+      'Runtime.evaluate',
+      { expression: LOOK_AT_CHECK, returnByValue: true },
+      sessionId
+    )
+    look = res.result?.value
+  } finally {
+    void conn.send('Target.detachFromTarget', { sessionId }).catch(() => undefined)
+  }
+  if (!look || !checkNeedsPerson(url, look) || conn.tabs.get(targetId)?.url !== url) return
+  stuckTabs.set(targetId, url)
+  const { hostname: host, host: site } = new URL(url)
+  const pane =
+    paneOfTab(targetId) ??
+    [...pages].reverse().find(([, p]) => p.browser === id && !p.session.closed)?.[0]
+  // No conversation to ask in: "Sign in yourself" still opens this page.
+  if (!pane || !askHandOver) return
+  if (Date.now() - (challengeHandedOver.get(`${id}:${site}`) ?? 0) < CHALLENGE_AGAIN_MS) return
+  challengeHandedOver.set(`${id}:${site}`, Date.now())
+  const name = browserName(id)
+  handOver(
+    id,
+    targetId,
+    url,
+    '',
+    { cookieNames: [] },
+    {
+      pane,
+      preview:
+        `Sign in to ${host} yourself. Its security check does not pass while the agent is connected to ${name}. ` +
+        `"Open ${name}" reopens the page without the agent. Press Done here once you are signed in.`
+    }
+  )
+}
+
+/** The page the person means: the one held up by a check, else this conversation's, else the front tab. */
+async function pageForPerson(id: BrowserId, paneId?: string): Promise<string | undefined> {
+  const conn = running.get(id)
+  if (!conn || conn.closed) return undefined
+  const mine = paneId ? existingExternalPage(paneId)?.targetId : undefined
+  if (mine && stuckTabs.has(mine)) return stuckTabs.get(mine)
+  for (const [targetId, url] of stuckTabs) if (conn.tabs.has(targetId)) return url
+  const web = (url?: string): string | undefined => (url && /^https?:/.test(url) ? url : undefined)
+  const own = web(mine ? conn.tabs.get(mine)?.url : undefined)
+  if (own) return own
+  const tabs = [...conn.tabs].map(([targetId, t]) => ({ targetId, url: t.url })).reverse()
+  return web((await frontTab(conn, tabs))?.url)
+}
+
+/**
+ * "Sign in yourself": the page on show, reopened without the agent, for any site. Google's own
+ * sign-in when there is no page. The person says when they are through (finishSignIn).
+ */
+export async function openForPerson(id: BrowserId, paneId?: string): Promise<void> {
+  const waiting = waitingForPerson.get(id)
+  if (waiting) return waiting()
+  allowBrowserReopen(id)
+  const url = await pageForPerson(id, paneId)
+  if (!url) return signInYourself(id)
+  if (isGoogleSignIn(url)) return signInYourself(id, signInRetryUrl(url))
+  return signInYourself(id, url, { cookieNames: [] })
+}
+
+/**
+ * While an agent's own ask is up (browser_ask_user, without_agent): its "Open Brave" opens the page
+ * without the agent. Returns how to take that back.
+ */
+export function offerWithoutAgent(id: BrowserId, paneId: string): () => void {
+  if (waitingForPerson.has(id)) return () => undefined
+  const open = (): void => {
+    waitingForPerson.delete(id)
+    void openForPerson(id, paneId).catch(() => undefined)
+  }
+  waitingForPerson.set(id, open)
+  return () => {
+    if (waitingForPerson.get(id) === open) waitingForPerson.delete(id)
+  }
 }
 
 /**
@@ -1411,8 +1561,8 @@ export function registerExternalBrowserIpc(appIcon?: string): void {
     void signInYourself(id, signInRetryUrl(String(url))).catch(() => undefined)
     return { ok: true, name: browserName(id) }
   })
-  ipcMain.handle('browsers:sign-in', (_e, id: BrowserId) => {
-    void signInYourself(id).catch(() => undefined)
+  ipcMain.handle('browsers:sign-in', (_e, id: BrowserId, paneId?: string) => {
+    void openForPerson(id, paneId ? String(paneId) : undefined).catch(() => undefined)
     return { ok: true }
   })
   // The pane's "I'm signed in".

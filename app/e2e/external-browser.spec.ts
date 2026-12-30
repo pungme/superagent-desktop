@@ -291,7 +291,7 @@ test("the agent's navigate drives Brave, and the pane streams it live", async ()
   await expect(window.locator('.pane-source:visible')).toHaveAttribute('aria-label', /Brave/)
   await expect(window.locator('.external-pane-view img')).toBeVisible({ timeout: 10_000 })
   await expect(window.locator('.external-pane-url')).toContainText('127.0.0.1')
-  await expect(window.locator('.pane-source.live')).toHaveText('Brave')
+  await expect(window.locator('.pane-source.live')).toHaveAttribute('aria-label', /Brave/)
   expect(await tool('browser_evaluate', { expression: 'document.title' })).toContain('Shop')
 })
 
@@ -512,7 +512,7 @@ test('"Sign in yourself…" opens it without the agent and says what happens nex
   const pill = window.getByTestId('chat-settings-button').filter({ visible: true })
   await pill.click()
   await window.getByRole('button', { name: 'Sign in yourself…' }).click()
-  await expect(window.locator('.external-pane-signin')).toContainText('carries on by itself', {
+  await expect(window.locator('.external-pane-signin')).toContainText('open without the agent', {
     timeout: 10_000
   })
   // It says how to finish, and offers to end it now.

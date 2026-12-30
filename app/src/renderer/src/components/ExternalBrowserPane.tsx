@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { BrowserSourceMenu } from './BrowserSourceMenu'
+import type { BrowserChoice } from '../../../preload'
 
 /**
  * The pane for a project whose agent browses in the user's real browser: that
@@ -8,11 +9,13 @@ import { BrowserSourceMenu } from './BrowserSourceMenu'
  */
 export function ExternalBrowserPane({
   paneId,
+  browserId,
   browserName,
   visible,
   onClose
 }: {
   paneId: string
+  browserId: BrowserChoice
   browserName: string
   visible: boolean
   onClose: () => void
@@ -20,11 +23,13 @@ export function ExternalBrowserPane({
   const [frame, setFrame] = useState<string | null>(null)
   const [url, setUrl] = useState('')
   const [signingIn, setSigningIn] = useState<'no' | 'signing-in' | 'signed-in'>('no')
+  const [byHand, setByHand] = useState(false)
   useEffect(
     () =>
       window.cove.onBrowsersSigningIn((s) => {
-        if (s.name === browserName)
-          setSigningIn(!s.on ? 'no' : s.signedIn ? 'signed-in' : 'signing-in')
+        if (s.name !== browserName) return
+        setSigningIn(!s.on ? 'no' : s.signedIn ? 'signed-in' : 'signing-in')
+        setByHand(s.byHand === true)
       }),
     [browserName]
   )
@@ -58,6 +63,15 @@ export function ExternalBrowserPane({
         <span className="external-pane-url" title={url}>
           {!url ? 'Waiting for the agent to open a page' : url === 'about:blank' ? 'New tab' : url}
         </span>
+        {signingIn === 'no' && (
+          <button
+            className="external-pane-btn"
+            title={`Reopens this page in ${browserName} without the agent. For a sign-in or security check that fails while it is connected.`}
+            onClick={() => void window.cove.browsersSignIn(browserId, paneId)}
+          >
+            Sign in yourself
+          </button>
+        )}
         <button className="external-pane-btn" onClick={() => void window.cove.browsersShow(paneId)}>
           Open window
         </button>
@@ -70,7 +84,9 @@ export function ExternalBrowserPane({
           <span>
             {signingIn === 'signed-in'
               ? `Saving your sign-in. ${browserName} closes in a moment and the agent carries on.`
-              : `Sign in in the ${browserName} window. The agent carries on by itself once you have, or as soon as you send it a message.`}
+              : byHand
+                ? `${browserName} is open without the agent. Sign in there, then press I’m signed in or send a message. The agent waits until then.`
+                : `Sign in in the ${browserName} window. The agent carries on by itself once you have, or as soon as you send it a message.`}
           </span>
           {signingIn === 'signing-in' && (
             <button

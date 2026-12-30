@@ -47,6 +47,15 @@ describe("whether browser_use('yours') switches", () => {
     expect(lastUserMessage(null)).toBeUndefined()
   })
 
+  it('says whether it was the person: only they end a sign-in window', () => {
+    expect(noteUserMessage('c9', 'I am in, carry on')).toBe(true)
+    expect(noteUserMessage('c9', '[Superagent] The app restarted, carry on.')).toBe(false)
+    expect(noteUserMessage('c9', 'carry on', 'superagent')).toBe(false)
+    noteConductorSend('c9', 'Fix the header')
+    expect(noteUserMessage('c9', 'Fix the header')).toBe(false)
+    expect(noteUserMessage(undefined, 'x')).toBe(false)
+  })
+
   it("a Conductor's brief or a notice is not the person asking: lastUserMessage ignores it", () => {
     // The person's own words count.
     noteUserMessage('w1', 'please do it in my browser')

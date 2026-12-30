@@ -1518,8 +1518,8 @@ export interface CoveApi {
   browsersUnwatch: (paneId: string) => void
   onBrowsersFrame: (cb: (f: { paneId: string; data: string }) => void) => () => void
   onBrowsersUrl: (cb: (u: { paneId: string; url: string }) => void) => () => void
-  /** Open the agent's profile without remote control, for the user to sign in (Google refuses otherwise). */
-  browsersSignIn: (id: BrowserChoice) => Promise<{ ok: boolean }>
+  /** Reopen the page on show (or Google's sign-in) without remote control, for the user to sign in. */
+  browsersSignIn: (id: BrowserChoice, paneId?: string) => Promise<{ ok: boolean }>
   /** The user's own browser (their default if we can drive it), or null. */
   browsersYours: () => Promise<{ id: BrowserChoice; name: string } | null>
   /** Google refused the built-in pane: carry on, and sign in, in the user's browser. */
@@ -1635,7 +1635,8 @@ export interface CoveApi {
     }) => void
   ) => () => void
   onBrowsersSigningIn: (
-    cb: (s: { name: string; on: boolean; signedIn?: boolean }) => void
+    /** byHand: nothing can tell the user is through; they say so. */
+    cb: (s: { name: string; on: boolean; signedIn?: boolean; byHand?: boolean }) => void
   ) => () => void
   /** The built-in pane paused the agent for a Google sign-in; refused = Google said no anyway. */
   onBrowserHandsOff: (
@@ -2963,7 +2964,7 @@ const cove: CoveApi = {
   browsersUnwatch: (paneId) => ipcRenderer.send('browsers:unwatch', paneId),
   onBrowsersFrame: (cb) => subscribe('browsers:frame', (f) => cb(f as Parameters<typeof cb>[0])),
   onBrowsersUrl: (cb) => subscribe('browsers:url', (u) => cb(u as Parameters<typeof cb>[0])),
-  browsersSignIn: (id) => ipcRenderer.invoke('browsers:sign-in', id),
+  browsersSignIn: (id, paneId) => ipcRenderer.invoke('browsers:sign-in', id, paneId),
   browsersYours: () => ipcRenderer.invoke('browsers:yours'),
   browsersContinueInYours: (paneId, url) =>
     ipcRenderer.invoke('browsers:continue-in-yours', paneId, url),

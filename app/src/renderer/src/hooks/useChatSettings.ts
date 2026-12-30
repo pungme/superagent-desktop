@@ -107,6 +107,8 @@ export function useBrowserSetting(
   ownName: string | null
   error: string | null
   pick: (id: BrowserChoice) => void
+  /** Open the page this chat is on without the agent, for the person to sign in. */
+  signInYourself: () => void
 } {
   const current = useChatBrowser(workspaceId, chatId)
   const [options, setOptions] = useState<BrowserOption[]>([])
@@ -129,6 +131,7 @@ export function useBrowserSetting(
       void window.cove.browsersSet(`${workspaceId}::${chatId}`, id).then((res) => {
         if (!res.ok) setError(res.error ?? 'Could not switch browsers')
       })
-    }
+    },
+    signInYourself: () => void window.cove.browsersSignIn(current, `${workspaceId}::${chatId}`)
   }
 }

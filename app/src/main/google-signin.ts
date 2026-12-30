@@ -143,3 +143,52 @@ export function isCloudflareChallenge(url: string, title: string): boolean {
 
 /** The cookie Cloudflare sets once a visitor has passed its check. */
 export const CLOUDFLARE_COOKIE = ['cf_clearance'] as const
+
+/**
+ * Cloudflare's check as a box INSIDE a site's own page (Turnstile: "Verify you are human" in a
+ * sign-in form), by the address of its frame. The site's page has an ordinary title and address, so
+ * isCloudflareChallenge never sees it; when it fails, the site shows words of its own ("The security
+ * check couldn't be shown").
+ */
+export function isEmbeddedCheck(frameUrl: string): boolean {
+  try {
+    const u = new URL(frameUrl)
+    // A test's stand-in for the check, on this Mac (no test talks to the real one).
+    const standIn = process.env.COVE_E2E_QUIET === '1' ? process.env.COVE_E2E_CHECK_HOST : undefined
+    return (
+      (u.hostname === 'challenges.cloudflare.com' || (!!standIn && u.host === standIn)) &&
+      /\/turnstile\//.test(u.pathname)
+    )
+  } catch {
+    return false
+  }
+}
+
+/** Whether a page's address says it is a sign-in ("/u/login", "auth.shop.com"). */
+export function isSignInAddress(url: string): boolean {
+  try {
+    const u = new URL(url)
+    return /(^|[/._-])(log-?in|sign-?in|sso|auth|authorize)([/._-]|$)/i.test(
+      u.hostname + u.pathname
+    )
+  } catch {
+    return false
+  }
+}
+
+/**
+ * What a page with a check in it looks like, read without changing anything: two yes/no answers,
+ * never what is typed. `passed` is the answer the check itself leaves in the form.
+ */
+export const LOOK_AT_CHECK = `({
+  password: [...document.querySelectorAll('input[type=password]')].some((e) => e.getClientRects().length > 0),
+  passed: [...document.querySelectorAll('[name="cf-turnstile-response"]')].some((e) => !!e.value)
+})`
+
+/** A check that has not passed, on a page where the person signs in: theirs to get through. */
+export function checkNeedsPerson(
+  url: string,
+  look: { password: boolean; passed: boolean }
+): boolean {
+  return !look.passed && (look.password || isSignInAddress(url))
+}

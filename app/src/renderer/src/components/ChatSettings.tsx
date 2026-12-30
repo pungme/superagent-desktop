@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import type { BrowserChoice } from '../../../preload'
 import type { useBrowserSetting, useConductorSettings } from '../hooks/useChatSettings'
 import { namesThatFit, untilDoneHint, type ChatMode, type Notable } from '../lib/chat-settings'
 import {
@@ -393,12 +392,10 @@ export function ChatSettings({
                 <div className="chat-setting-links">
                   <button
                     type="button"
-                    title={`Opens ${ownName ?? 'it'} without the agent`}
+                    title={`Reopens the page in ${ownName ?? 'it'} without the agent`}
                     onClick={() => {
                       onOpen(false)
-                      void window.cove.browsersSignIn(
-                        browser.current as Exclude<BrowserChoice, 'builtin'>
-                      )
+                      browser.signInYourself()
                     }}
                   >
                     Sign in yourself…
