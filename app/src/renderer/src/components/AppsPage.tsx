@@ -245,9 +245,11 @@ export function AppsPage(): React.JSX.Element {
               >
                 {membership.removed.includes(mine.id) ? 'Add' : 'Remove'}
               </button>
-              <button className="appsp-bt" onClick={() => askSend(mine.id)}>
-                Send to someone…
-              </button>
+              {!c?.touches && (
+                <button className="appsp-bt" onClick={() => askSend(mine.id)}>
+                  Send to someone…
+                </button>
+              )}
               <button className="appsp-bt go" onClick={() => openApp(mine.id)}>
                 Open
               </button>
@@ -280,14 +282,14 @@ export function AppsPage(): React.JSX.Element {
                 </dd>
                 <dt>When it works</dt>
                 <dd>
-                  When you ask it, in the chat beside it.
+                  {c.works ?? 'When you ask it, in the chat beside it.'}
                   {c.agent.own &&
                     ` It can also do this by itself, for example ${scheduleWords(c.agent.own.when).replace(/^\w/, (x) => x.toLowerCase()).replace(/^fri/, 'Fri')}. That is off until you switch it on.`}
                 </dd>
               </>
             )}
             <dt>What it can touch</dt>
-            <dd>{APP_TOUCHES}</dd>
+            <dd>{c?.touches ?? APP_TOUCHES}</dd>
             <dt>Where you find it</dt>
             <dd>On this page and in the bar beside your chat. ⌘K can open it from anywhere.</dd>
             <dt>Made by</dt>
@@ -298,11 +300,15 @@ export function AppsPage(): React.JSX.Element {
               {mine?.origin === 'received' &&
                 '. Superagent has not checked it. Its agent can touch only this app’s own files.'}
             </dd>
-            <dt>Make it yours</dt>
-            <dd>
-              Write what to change in the chat beside it. That agent can then read what you keep in
-              it.
-            </dd>
+            {!c?.touches && (
+              <>
+                <dt>Make it yours</dt>
+                <dd>
+                  Write what to change in the chat beside it. That agent can then read what you keep in
+                  it.
+                </dd>
+              </>
+            )}
           </dl>
         </div>
       </>

@@ -16,6 +16,9 @@ export interface CatalogApp {
   fill?: string
   /** The agent in it: what it does for the person, and the words that put it to work. */
   agent?: AppAgent
+  /** Where it is not a page with a chat: when it works and what it touches, for the Apps page. */
+  works?: string
+  touches?: string
   /** No longer offered. Who has one keeps it as it is, and never gets another page for it. */
   retired?: true
 }
@@ -52,16 +55,18 @@ export const CATALOG: CatalogApp[] = [
   {
     id: 'meetings',
     name: 'Meetings',
-    line: 'Turns your meeting notes into decisions, to-dos and open questions',
+    line: 'Records your meetings and writes the minutes, the to-dos and the follow-up mail',
     icon: 'note',
     color: 'orange',
     version: 2,
+    // Drawn by Superagent itself (components/meetings/): no agent in a chat, no page to change.
     agent: {
-      does: ['Marks every decision, to-do and open question right where it stands in your notes', 'Notes who has to do what, and by when, if your notes say so', 'Keeps one list of what is left to do from all your meetings'],
-      first: { label: 'Paste your notes', say: 'Keep these meeting notes, and mark the decisions, to-dos and open questions in them:\n\n' },
-      next: { label: 'Sort new notes', say: 'Sort my new notes' }
+      does: ['Records a meeting in the room or on a call, or takes a recording you have', 'Writes a short recap, the decisions, who does what and what is still open', 'Every point plays the moment it was said, and what nobody said is left out'],
+      first: { label: 'Record a meeting', say: '' },
+      next: { label: 'Record a meeting', say: '' }
     },
-    fill: `Lists: "meetings" {id, title, date, notes, sorted}: title and sorted may be set by you. Notes the person gives you in the chat: put them in first as a new meeting with an id of your choice, title, date and notes = their words copied letter by letter, all of them; its items can come in the same call. Notes that are there already are the person's and cannot be changed. "items" {id, meeting (the id of a meeting that is there, required), kind: "decision" | "todo" | "question", text (required, one short line), who, due (2026-01-31), quote, done}. Asked to sort notes: read every meeting with sorted false, add its items, always with quote = the exact words in the notes it comes from (copied letter by letter, one line at most), because the page highlights them. who and due only when the notes say so.`
+    works: 'When you press Record, and never by itself. The words are written on this Mac; the minutes follow when you press Stop.',
+    touches: 'The microphone while you record, and this Mac’s sound if you say you are on a call. The sound stays on this Mac. The words go to your own agent for the minutes. It sends nothing to anyone else.'
   },
   {
     id: 'follow-ups',
