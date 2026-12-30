@@ -2,6 +2,7 @@ import { test, expect, _electron as electron, type Locator, type Page } from '@p
 import { join } from 'path'
 import { mkdtempSync, writeFileSync, rmSync, mkdirSync, existsSync, readFileSync } from 'fs'
 import { tmpdir } from 'os'
+import { decide } from './decide'
 
 /**
  * An opened agent in the Conductor: header (tile, title, status pill, chips, "Agent 3 of N"), the
@@ -279,7 +280,7 @@ for (const [label, count] of [
       await expect(page.getByTestId('conductor-inspector').last()).toBeVisible()
       await page.locator('.cd-view:not(.cd-out)').getByTestId('conductor-inspector-back').click()
       await expect(page.getByTestId('conductor-inspector')).toHaveCount(0)
-      await page.getByTestId('conductor-approve').click()
+      await decide(page, 'approve')
       await ask
 
       // A state's label in the strip opens the list on that state.

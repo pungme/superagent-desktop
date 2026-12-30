@@ -1,4 +1,4 @@
-import { test, expect, _electron as electron, type Page } from '@playwright/test'
+import { test, expect, _electron as electron, type Locator, type Page } from '@playwright/test'
 import {
   chmodSync,
   existsSync,
@@ -16,9 +16,8 @@ import { join } from 'node:path'
  * One question wherever it shows (2026-11-30: "if i answer something on the right side, it should
  * also update on conductor that i have selected an option"). An agent asks; the Conductor relays the
  * question into Main's chat. Answering it on the agent's card turns Main's copy into the answered
- * look (the pick marked, the rest dimmed, "You chose: …"), the stale copy cannot send a second
- * answer, and that holds after a restart. Answering on Main's copy sends the pick straight to the
- * agent and settles its card. SHOT=<folder> saves light and dark pictures.
+ * look (one line, "You chose: …"), the stale copy cannot send a second answer, and that holds after a
+ * restart. While it is open, Main's copy only points to the card (2026-12-30): one question, one place. SHOT=<folder> saves light and dark pictures.
  */
 const q = (s: string): string => `'${s.replace(/'/g, "''")}'`
 const ev = (chat: string, seq: number, kind: string, d: object): string =>
@@ -74,6 +73,8 @@ process.stdin.on('data', (c) => {
   }
 })
 `
+
+const settled0 = (p: Page): Locator => p.locator('.easy-msg [data-testid="decision-moved-done"]')
 
 /** Each message the stand-in got, in order. */
 const said = (log: string): string[] =>
@@ -166,26 +167,22 @@ test('an ask answered on the card settles the Conductor copy; the copy answers t
     const composer = page.locator('textarea.easy-input').first()
     await composer.fill('RELAY ONE please')
     await composer.press('Enter')
-    const copy = page.locator('.easy-msg .easy-choices').filter({ hasText: '#101 Recommendation' })
-    await expect(copy.getByRole('button', { name: /Yes, merge and deploy/ })).toBeVisible({
-      timeout: 20_000
-    })
+    const moved = page.locator('.easy-msg [data-testid="decision-moved"]')
+    await expect(moved.getByRole('button', { name: 'Decide' })).toBeVisible({ timeout: 20_000 })
+    // One question, one place: not counted twice, no options anywhere else.
+    await expect(page.getByTestId('approval-strip-more')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /Yes, merge and deploy/ })).toHaveCount(1)
     await shot('before')
 
     // Answer on the card (the right side).
     const before = said(log).length
+    await page.waitForTimeout(800) // a card that just came takes no answer
     await card.getByRole('button', { name: /Yes, merge and deploy/ }).click()
     await expect.poll(() => said(log).slice(before)).toContain('Yes, merge and deploy')
 
     // Main's copy is the same question: answered, the pick marked, nothing to click.
-    const settled = page.locator('.easy-msg [data-testid="choices-answered"]').filter({
-      hasText: '#101 Recommendation'
-    })
-    await expect(settled).toBeVisible({ timeout: 15_000 })
-    await expect(settled.getByTestId('choice-chosen')).toHaveText(/Yes, merge and deploy/)
-    await expect(settled.getByTestId('choices-settled-line')).toHaveText(
-      /You chose: Yes, merge and deploy on its card/
-    )
+    const settled = page.locator('.easy-msg [data-testid="decision-moved-done"]')
+    await expect(settled).toHaveText(/You chose: Yes, merge and deploy/, { timeout: 15_000 })
     await expect(settled.getByRole('button')).toHaveCount(0)
     await shot('answered-on-card')
 
@@ -208,16 +205,10 @@ test('an ask answered on the card settles the Conductor copy; the copy answers t
     app = await launch(true)
     page = await app.firstWindow()
     await open(page)
-    const settledAfter = page
-      .locator('.easy-msg [data-testid="choices-answered"]')
-      .filter({ hasText: '#101 Recommendation' })
-    await expect(settledAfter.first()).toBeVisible({ timeout: 20_000 })
-    await expect(settledAfter.first().getByTestId('choice-chosen')).toHaveText(
-      /Yes, merge and deploy/
-    )
+    await expect(settled0(page)).toHaveText(/You chose: Yes, merge and deploy/, { timeout: 20_000 })
 
-    // The other way round: the agent asks again, Main relays it (with "agent": 101), the person
-    // answers on Main's copy. The pick goes straight to the agent, not to Main, and the card settles.
+    // The agent asks again, Main relays it (with "agent": 101): still one question. "Decide" on Main's
+    // copy leads to the card, and the pick goes straight to the agent, not to Main.
     const again2 = await page.evaluate(
       (id) => window.cove.conductorSend(id, 'ASK AGAIN please'),
       made.id
@@ -227,10 +218,11 @@ test('an ask answered on the card settles the Conductor copy; the copy answers t
     const composer2 = page.locator('textarea.easy-input').first()
     await composer2.fill('RELAY TWO please')
     await composer2.press('Enter')
-    const live = page
-      .locator('.easy-msg .easy-choices:not(.answered):not(.stale)')
-      .filter({ hasText: '#101 Recommendation' })
-    await expect(live.getByRole('button', { name: /Not yet/ })).toBeVisible({ timeout: 20_000 })
+    const again3 = page.locator('.easy-msg [data-testid="decision-moved"]').last()
+    await expect(again3).toBeVisible({ timeout: 20_000 })
+    await again3.getByRole('button', { name: 'Decide' }).click()
+    const live = page.getByTestId('conductor-card-ask')
+    await page.waitForTimeout(800)
     const mark = said(log).length
     await live.getByRole('button', { name: /Not yet/ }).click()
     await expect.poll(() => said(log).slice(mark)).toContain('Not yet')
@@ -242,11 +234,7 @@ test('an ask answered on the card settles the Conductor copy; the copy answers t
         .filter((m) => m.includes('Not yet'))
     ).toEqual(['Not yet'])
     await expect(page.getByTestId('conductor-card-ask')).toHaveCount(0, { timeout: 15_000 })
-    const settled2 = page
-      .locator('.easy-msg [data-testid="choices-answered"]')
-      .filter({ hasText: '#101 Recommendation' })
-      .last()
-    await expect(settled2.getByTestId('choice-chosen')).toHaveText(/Not yet/)
+    await expect(settled0(page).last()).toHaveText(/You chose: Not yet/)
     await shot('answered-on-copy')
   } finally {
     await app.close().catch(() => undefined)

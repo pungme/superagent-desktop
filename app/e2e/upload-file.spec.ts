@@ -180,6 +180,8 @@ test.beforeAll(async () => {
   await window.waitForLoadState('domcontentloaded')
   await window.evaluate(() => {
     localStorage.setItem('cove.onboarded', '1')
+    // The strip's tools, as an existing install has them (a new one starts with none).
+    localStorage.setItem('cove.stripApps.v1', JSON.stringify({ builtins: ['files', 'board', 'term', 'browser'], removed: [] }))
     localStorage.setItem('cove.connectionsOffered', '1')
   })
   await window.reload()

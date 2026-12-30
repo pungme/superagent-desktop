@@ -210,11 +210,16 @@ test('Needs you is only a request with choices, and the card answers it', async 
     await expect(card(made.ids.text)).not.toHaveAttribute('data-state', 'needs-you')
     await expect(card(made.ids.done)).toHaveAttribute('data-state', 'done')
     // 2. The request is on the card: question, options, what happens next.
-    const ask = card(made.ids.ask).getByTestId('conductor-card-ask')
+    // The card in the list only points to it: the request stands above the Conductor's message box.
+    const box = page.getByTestId('conductor-escalations')
+    const ask = page.getByTestId('conductor-card-ask')
+    await expect(card(made.ids.ask).getByTestId('conductor-decide')).toContainText('Run the capture pass')
+    await expect(card(made.ids.ask).getByRole('button', { name: /Yes, run it/ })).toHaveCount(0)
+    await card(made.ids.ask).getByTestId('conductor-decide').click()
     await expect(ask).toContainText('Run the capture pass on all 17 screens?')
     await expect(ask.getByRole('button', { name: /Yes, run it/ })).toBeVisible()
     await expect(ask.getByTestId('conductor-ask-next')).toContainText('runs the capture pass')
-    await expect(card(made.ids.perm).getByTestId('conductor-approve')).toHaveText('Allow')
+    await expect(card(made.ids.perm).getByTestId('conductor-decide')).toContainText('git push origin main')
     // A plain-text question shows no buttons and no amber, and no ask on the card.
     await expect(card(made.ids.text).getByTestId('conductor-card-ask')).toHaveCount(0)
     await expect(card(made.ids.text).getByTestId('conductor-pill')).not.toContainText('Needs you')
@@ -246,6 +251,7 @@ test('Needs you is only a request with choices, and the card answers it', async 
     expect(wire(made.ids.done).state).toBe('done')
 
     // 3. Other…: a custom answer from the list reaches the agent, and the card leaves Needs you.
+    await page.waitForTimeout(800) // a card that just came takes no answer
     await ask.getByTestId('choices-other').click()
     await ask.getByTestId('choices-other-input').fill('Only the login screens, please')
     await ask.getByRole('button', { name: 'Send' }).click()
@@ -261,7 +267,9 @@ test('Needs you is only a request with choices, and the card answers it', async 
     await shot('after-answering')
 
     // 4. Allow on the permission card.
-    await card(made.ids.perm).getByTestId('conductor-approve').click()
+    await expect(box.getByTestId('approval-strip-approve')).toBeVisible({ timeout: 5000 })
+    await page.waitForTimeout(800)
+    await box.getByTestId('approval-strip-approve').click()
     expect(await asked).toContain('allow')
     await expect(card(made.ids.perm)).not.toHaveAttribute('data-state', 'needs-you', {
       timeout: 3000

@@ -167,8 +167,9 @@ test('an agent waiting on a question: options on its card and in the agent, answ
     await expect(card).toBeVisible({ timeout: 15_000 })
     await expect(card).toContainText('Go ahead with the fix?')
     // Three options and "Other…" for an answer of your own.
-    await expect(card.getByRole('button')).toHaveCount(4)
+    await expect(card.locator('.easy-choices').getByRole('button')).toHaveCount(4)
     await shot('card')
+    await page.waitForTimeout(800) // a card that just came takes no answer
     await card.getByRole('button', { name: /Only Hetzner dev for now/ }).click()
     await expect
       .poll(() => (existsSync(log) ? readFileSync(log, 'utf8') : ''))
@@ -185,9 +186,13 @@ test('an agent waiting on a question: options on its card and in the agent, answ
     await expect(chat).toContainText('Only Hetzner dev for now')
     await chat.locator('textarea.easy-input').fill('SECOND ROUND please')
     await chat.locator('textarea.easy-input').press('Enter')
-    const live = chat.locator('.easy-choices:not(.answered):not(.stale)')
+    // Asked in the card above the Conductor's message box; this chat only says that it waits.
+    const live = page.getByTestId('conductor-card-ask')
+    await expect(chat.getByTestId('decision-pointer')).toBeVisible({ timeout: 15_000 })
+    await expect(chat.locator('.easy-choices:not(.answered):not(.stale)')).toHaveCount(0)
     await expect(live.getByRole('button', { name: /Ask Zoltan/ })).toBeVisible({ timeout: 15_000 })
     await shot('inspector')
+    await page.waitForTimeout(800)
     await live.getByRole('button', { name: /Ask Zoltan/ }).click()
     await expect.poll(() => readFileSync(log, 'utf8')).toContain('Ask Zoltan for a nightly restart')
     // An answered ask shows what was chosen, not the options again.
