@@ -35,6 +35,33 @@ export function pickTodos<T extends TodoLike>(
   return { shown: ranked.slice(0, n), hidden: Math.max(0, ranked.length - n) }
 }
 
+/** How many follow-ups Today names; the heading counts them all. */
+export const TODAY_FOLLOWUPS = 5
+
+/**
+ * The follow-ups Today names, under their project: its icon and name are said once, and so is what
+ * was asked when it is the same for all of them.
+ */
+export function groupFollowUps<T extends { workspaceId: string; ask: string }>(
+  due: T[],
+  limit = TODAY_FOLLOWUPS
+): { workspaceId: string; ask: string; contacts: T[] }[] {
+  const byProject = new Map<string, T[]>()
+  for (const c of due.slice(0, limit)) {
+    const list = byProject.get(c.workspaceId)
+    if (list) list.push(c)
+    else byProject.set(c.workspaceId, [c])
+  }
+  return [...byProject].map(([workspaceId, contacts]) => ({
+    workspaceId,
+    ask:
+      contacts.length > 1 && contacts.every((c) => c.ask === contacts[0].ask)
+        ? contacts[0].ask
+        : '',
+    contacts
+  }))
+}
+
 export interface DayEvent {
   title: string
   /** YYYY-MM-DD (all day) or YYYY-MM-DDTHH:mm. */
