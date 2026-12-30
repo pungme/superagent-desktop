@@ -490,7 +490,8 @@ export function startCompanion(): void {
           detail: line ? describeApproval(a.preview, a.toolName).line : a.preview,
           login: true,
           ...(line ? { line } : {}),
-          ...(ask ? { secure: ask.what } : {})
+          // Its id, so the tap opens this request and no other. The push has no button that answers.
+          ...(ask ? { secure: ask.what, approvalId: a.requestId } : {})
         })
         return
       }
