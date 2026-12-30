@@ -104,11 +104,11 @@ describe('the whole table', () => {
       // Sleep is nobody's silence: after each nap it tries again.
       if (n < naps.length) expect([r.runs.length, r.ends()]).toEqual([run + 1, 0])
     }
-    // Within the limit: five minutes of waiting and the run that passes it; with a step or progress the number of tries.
+    // Within the limit: five minutes of waiting (silence: thirty) and the run that passes it; with a step or progress the number of tries.
     const runs = r.runs.length
-    const over = step || progress ? f.most * f.runMs : 5 * MIN + f.runMs
+    const over = step || progress ? f.most * f.runMs : (f.name === 'silent' ? 30 : 5) * MIN + f.runMs
     expect(awakeMs).toBeLessThanOrEqual(over + naps.length * f.runMs + 4 * MIN)
-    if (f.name === 'silent' && !step) expect(runs).toBe(naps.length + 1)
+    if (f.name === 'silent' && !step && !progress) expect(runs).toBe(naps.length + 4)
     expect(r.drawn().at(-1)).toMatch(/[Pp]aused after .* kept/)
     expect(r.drawn().join()).not.toContain('Trying again')
     await awake(60 * MIN)

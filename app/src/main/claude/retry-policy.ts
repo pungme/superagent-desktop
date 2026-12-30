@@ -6,6 +6,8 @@
  * - the second wait is 10 minutes by default. 5 is more than twice that slowest one;
  * - a refused or reset connection is tried 4 times (10 s) instead of 10 (180 s): model-recovery.ts goes on from
  *   there with a new process.
+ * In real life a silent connection took far longer than on that server: tries after 328, 554, 851 and 907 s and the
+ * end after 962 s (2026-12-30). model-recovery.ts does not wait for that end (SILENT_RUN_MS).
  * `first-answer` in agents.log collects the real times. An account's or the person's own settings win.
  */
 export function claudeRetryEnv(env: NodeJS.ProcessEnv): Record<string, string> {

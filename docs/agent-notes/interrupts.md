@@ -200,15 +200,28 @@ Continuations resume acknowledged work and explicitly say not to repeat complete
 | Connection | One CLI run, its own defaults | With `claude/retry-policy.ts` | Until the pause |
 |---|---|---|---|
 | Reset each time | 180 s | 9.5 s | about 2 min, six runs |
-| Taken, never answered | 782 s | 482 s | about 8 min, one run |
-| Stalls after the first bytes | 361 s | 361 s | about 6 min, one run |
+| Taken, never answered | 782 s | 482 s | see below: about 33 min, it keeps trying |
+| Stalls after the first bytes | 361 s | 361 s | about 30 min, five runs |
+
+**The 482 s were wrong for real life** (beta.11's notes promised "6 to 8 minutes"). On the person's Mac (2026-12-30 08:09, right after a
+restart) a Conductor's CLI got no answer, retried by itself after 328, 554, 851 and 907 s and gave up only after 962 s; recovery then
+started a new process, which answered in 59 s: 17 minutes with nothing in the chat. Why no answer came is not known (29 retries in 7
+chats on 3 accounts, none with a status code, while another chat on one of those accounts was answered in 11 to 21 s). Now:
+- **After 2 min without a word** the chat says "No answer from Claude for 2 min yet" (`SAY_SILENT_MS`), and beside "Working" the minutes
+  count from the first one on (`silence` in turn-phase.ts). Not during a step, a clean-up or an answer that has begun.
+- **A retry without a status code after 5 min of silence replaces the process** (`SILENT_RUN_MS`), so about 5.5 min instead of 16. Only
+  at that moment, when Claude itself has said that its try failed, and never while it holds an open step, a background task, a sub-agent
+  or a clean-up: those keep the CLI's own retries. A slow answer without a failed try is waited for without limit (healthy first
+  answers took up to 199 s that morning). That a new process does better than the CLI's own retry is not proven: both worked at times.
+- **Silence pauses after 30 min or six runs** (`SILENT_MAX_MS`), not after one run: an outage of 17 minutes ends by itself.
+- agents.log has a `recovery` line for each of these. Tests: `main/model-recovery-silent.test.ts` (the times above).
 
 `claudeRetryEnv` sets `CLAUDE_CODE_MAX_RETRIES=4` and `API_TIMEOUT_MS=300000` (the CLI's second wait, 10 min by default); explicit
 settings win. **The first wait stays the CLI's own 180 s.** 60 s was set once and taken out in a19c6f21, with the retry limit by
 mistake: a large Conductor's healthy request can take longer (one took 137 s by its transcript) and no log had the real times. Now
 agents.log has `first-answer` (10 s or more, with the tokens) and `api-retry`: choose a shorter one from those, not from a guess.
-**Early replacement was removed after review #739**: retry frames only reach the chat; they cannot kill foreground work, a task
-just announced, or a sub-agent. Recovery waits for a terminal failure.
+**Early replacement was removed after review #739** and is back only as said above: a retry frame can never kill foreground work, a
+task just announced, or a sub-agent. In every other case recovery waits for a terminal failure.
 
 Every terminal recovery path waits for `killAndWait`: on POSIX the process group must be gone,
 not just its parent; after 4 s the remaining group gets SIGKILL, followed by up to 5 s confirmation.
@@ -218,9 +231,9 @@ rather than allowing overlapping processes, and says so. It is no longer for goo
 true and a message goes to `keep`, not `send`; all of it goes in, in order, once the old one is gone.
 
 Terminal connection replacements back off 2, 4, 8, 16, 30 s, then pause after five automatic retries; any other failure pauses after
-ten (an overloaded provider gets about 3 to 5 min), and with nobody waiting after five. **Every kind also pauses once its runs have
+ten (an overloaded provider gets about 3 to 5 min), and with nobody waiting after five. **Every kind but silence also pauses once its runs have
 waited 5 minutes on the model together** (`FAILED_MAX_MS`): counting runs alone took 36 min with a 500 after 180 s each. An open step
-is no waiting; a first failure that is not silence always gets one new process. **Sleep never counts** (#759's fourth review: a nap
+is no waiting; a first failure always gets one new process. **Sleep never counts** (#759's fourth review: a nap
 of 12 min paused the agent): waiting is added up in 5 s ticks, and a tick over 15 s late forgets what the run waited. Not
 `powerMonitor`'s 'resume': a socket error on waking can come before it, while here the failure itself sees the gap. Real output (a
 whole message, not the CLI's own `<synthetic>` error line, which is neither output nor a restored connection) clears the waiting

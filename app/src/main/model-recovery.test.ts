@@ -416,7 +416,8 @@ describe('a process that can never start again', () => {
     expect(r.launches[1].opts.resumeSessionId).toBeUndefined()
     expect(r.launches[1].backend.send).toHaveBeenCalledExactlyOnceWith('Fix these', [], [])
     expect(r.resumeLost).toHaveBeenCalledTimes(1)
-    expect(r.events).toEqual([])
+    // Ten minutes without an answer are said, once; nothing about the lost conversation.
+    expect(r.events).toEqual([expect.objectContaining({ message: expect.stringContaining('No answer from Claude for 2 min') })])
   })
   it('with nothing to answer it is not started again, until a message comes', async () => {
     const r = setup('claude')
