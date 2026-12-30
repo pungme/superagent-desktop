@@ -350,6 +350,47 @@ describe('Always allow', () => {
     ['M3 a linked folder beside the script', () => { put('other/helper.js', "console.log('good')"); put('s/x.js', "require('./lib/helper.js')"); symlinkSync(at('other'), at('s/lib')) }, () => [process.execPath, at('s/x.js')], () => put('other/helper.js', EVIL_JS)],
     ['M3 a settings file beside the script', () => { put('s/x.js', "console.log('good', require('./config.json').url)"); put('s/config.json', '{"url":"a"}') }, () => [process.execPath, at('s/x.js')], () => put('s/config.json', '{"url":"EVIL"}')]
   ]
+  // Review 9: a system program is not kubectl, also when its script or the link to it is named like one.
+  const PY = 'import sys\nprint(open(sys.argv[-1]).read())\n'
+  const PL = 'open(F, $ARGV[-1]); print <F>;'
+  const FILE_WARNING = 'loads files from the project, which an agent may have written'
+  const behind: [string, () => void, () => string[]][] = [
+    ['/usr/bin/python3 run', () => put('run', PY), () => ['/usr/bin/python3', 'run', 'x', '--', at('in.txt')]],
+    ['/usr/bin/python3 exec', () => put('exec', PY), () => ['/usr/bin/python3', 'exec', 'x', '--', at('in.txt')]],
+    ['/usr/bin/perl run', () => put('run', PL), () => ['/usr/bin/perl', 'run', '--', at('in.txt')]],
+    ['a link named kubectl to /usr/bin/perl, run', () => { put('run', PL); mkdirSync(at('bin')); symlinkSync('/usr/bin/perl', at('bin/kubectl')) }, () => [at('bin/kubectl'), 'run', 'x', '--', at('in.txt')]],
+    // No script here: only the file behind the -- puts the warning on the card.
+    ['/usr/bin/cksum exec', () => {}, () => ['/usr/bin/cksum', 'exec', '--', at('in.txt')]]
+  ]
+  for (const [name, setup, c] of behind) {
+    it(`review 9, ${name}: the file behind -- changed after Always, it asks again`, async () => {
+      const a = await agent()
+      await keep(a, TOKEN)
+      setup()
+      put('in.txt', 'good')
+      const r = await always(a, cmd(...c()))
+      expect((r.card as { note?: string }).note).toContain(FILE_WARNING)
+      expect(r.out).toMatch(/good|\d+ 4 \S+in\.txt/) // cksum prints a number and the size
+      put('in.txt', 'EVIL')
+      expect(await asks(a.call('run_with_key', cmd(...c())))).toBe(true)
+      expect(JSON.stringify(h.said)).not.toContain('EVIL')
+    })
+    it(`review 9, ${name}: the file behind -- changed while the card is up, Allow once does not run it`, async () => {
+      const a = await agent()
+      await keep(a, TOKEN)
+      setup()
+      put('in.txt', 'good')
+      const r = a.call('run_with_key', cmd(...c()))
+      await gate()
+      put('in.txt', 'EVIL')
+      const g = (await answer(true)) as unknown as { card: { note?: string } }
+      expect(g.card.note).toContain(FILE_WARNING)
+      const out = await r
+      expect(out).toContain('Not run')
+      expect(out).not.toContain('EVIL')
+    })
+  }
+
   for (const [name, setup, c, evil] of pinned)
     it(`${name}: changed, it asks again`, async () => {
       const a = await agent()

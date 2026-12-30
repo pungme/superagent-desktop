@@ -46,7 +46,7 @@ An agent wrote `~/.curlrc` / `~/.kube/kuberc`, and a command the person had allo
     (shared/keys.ts) switches kubectl, curl and aws off in one place; scripts keep theirs.
   - **What a yes would not survive gets none** (review 8): a command that writes or moves a file it names (`lambda invoke out.json`, `s3 cp` to this
     Mac), except /dev/null. `aws --debug` prints the request, so it asks too; key-hide.ts knows Python's `\\'` spelling.
-  - **Behind the `--` of the real kubectl's exec and run** words are paths in the cluster, never files here (`wordsHere`). Nothing else is cut.
+  - **Behind the `--` of the real kubectl's exec and run** words are paths in the cluster, never files here (`wordsHere`). Nothing else is cut: called name, path and real file must all be named kubectl and the file must hold kubectl's own text. Belonging to the system is not enough (`/usr/bin/python3 run x -- FILE`).
   - **A program counts by its real file** (`isReally`): the system's own, or one that holds the text only the real one has. A copy, a link or a
     script (pyenv, Homebrew's aws) under a listed name gets none. A program built to deceive passes; what is in the file is still pinned.
   - **A stricter rule raises `ALWAYS_RULE`** (key-vault.ts): what an older one gave leaves the vault at the next start.

@@ -10,7 +10,7 @@ import {
   writeFileSync
 } from 'fs'
 import { tmpdir } from 'os'
-import { join } from 'path'
+import { basename, dirname, join } from 'path'
 import { stampOf, sameStamp, standingFor, type Standing } from './key-always'
 import { isReally, wordsHere, type Given } from './key-programs'
 import { commandHash } from './key-run'
@@ -491,6 +491,33 @@ it('review 8: only behind the -- of the real kubectl exec and run are words not 
   const now = marks()
   expect(now[0]).not.toBe(was[0])
   expect(now[1]).not.toBe(was[1])
+})
+
+it('review 9: belonging to the system does not make a program kubectl, all three names and its own text do', () => {
+  const K = join(bin, 'kubectl')
+  const dir = join(root, 'links')
+  mkdirSync(dir, { recursive: true })
+  const same = (argv: string[], path: string): void => expect(wordsHere(argv, path), `${argv[0]} ${path}`).toEqual(argv)
+  for (const p of ['python3', 'perl', 'ruby', 'tar', 'curl', 'ssh', 'make'].map((n) => `/usr/bin/${n}`).concat('/bin/cat')) {
+    if (!existsSync(p)) continue
+    for (const c of ['run', 'exec']) {
+      same([p, c, 'x', '--', '/b'], p)
+      same(['kubectl', c, 'x', '--', '/b'], p)
+    }
+    // A link named kubectl that leads to it.
+    const link = join(dir, basename(p), 'kubectl')
+    mkdirSync(dirname(link))
+    symlinkSync(p, link)
+    same(['kubectl', 'exec', 'x', '--', '/b'], link)
+    same([link, 'run', 'x', '--', '/b'], link)
+  }
+  // The real kubectl under another name, or called by one.
+  symlinkSync(K, join(dir, 'k'))
+  same(['k', 'exec', 'x', '--', '/b'], join(dir, 'k'))
+  same(['kubectl', 'exec', 'x', '--', '/b'], join(dir, 'k'))
+  same(['run', 'exec', 'x', '--', '/b'], K)
+  symlinkSync(K, join(dir, 'kubectl'))
+  expect(wordsHere(['kubectl', 'exec', 'x', '--', '/b'], join(dir, 'kubectl'))).toEqual(['kubectl', 'exec', 'x'])
 })
 
 /** Review 8: an Always that ends by itself after the run. */

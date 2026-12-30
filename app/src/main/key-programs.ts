@@ -1,6 +1,6 @@
 import { closeSync, existsSync, openSync, readSync, realpathSync, statSync } from 'fs'
 import { loadAll } from 'js-yaml'
-import { dirname, join } from 'path'
+import { basename, dirname, join } from 'path'
 import { namedPaths } from './asked-files'
 import { curlParts } from '../shared/key-guard'
 import { ALWAYS_FOR_PROGRAMS, kubeconfigProblem, type KeyUse } from '../shared/keys'
@@ -45,14 +45,18 @@ const HOLDS: Record<string, string[]> = {
 
 const looked = new Map<string, boolean>()
 
-/** The real file at `program` is `kind`: the system's own (root's, in a folder of root's), or it holds that text. Never a script. */
-export function isReally(kind: string, program: string): boolean {
+/**
+ * The real file at `program` is `kind`: the system's own (root's, in a folder of root's), or it holds that text. Never a script.
+ * The system's own is any program of the system's, so the caller checks the name; `byText`: only the text counts.
+ */
+export function isReally(kind: string, program: string, byText = false): boolean {
   const st = statSync(program)
-  const key = JSON.stringify([kind, program, st.ino, st.dev, st.size, st.ctimeMs])
+  const key = JSON.stringify([kind, byText, program, st.ino, st.dev, st.size, st.ctimeMs])
   const known = looked.get(key)
   if (known !== undefined) return known
   const marks = (HOLDS[kind] ?? []).map((m) => Buffer.from(m, 'latin1'))
-  const roots = process.platform !== 'win32' && st.uid === 0 && statSync(dirname(program)).uid === 0
+  const roots =
+    !byText && process.platform !== 'win32' && st.uid === 0 && statSync(dirname(program)).uid === 0
   const fd = openSync(program, 'r')
   let is = false
   try {
@@ -354,13 +358,16 @@ function kubeCommand(
 /**
  * The words that can name a file on this Mac: behind the `--` of kubectl exec and run they are paths in the
  * cluster (review 8: `exec web -- ls /` read this Mac's whole disk). All of them when anything before it is
- * not known, or when it is not the real kubectl.
+ * not known, or when it is not the real kubectl: the name it is called by, its path and its file all say so,
+ * and so does the text in it. Belonging to the system is not enough (review 9: `/usr/bin/python3 run x -- FILE`).
  */
 export function wordsHere(argv: string[], path: string): string[] {
   const args = argv.slice(1)
   if (!args.includes('--')) return argv
   try {
-    if (!isReally('kubectl', realpathSync(path))) return argv
+    const real = realpathSync(path)
+    if ([argv[0], path, real].some((n) => basename(n).toLowerCase() !== 'kubectl')) return argv
+    if (!isReally('kubectl', real, true)) return argv
   } catch {
     return argv
   }
