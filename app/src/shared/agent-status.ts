@@ -305,6 +305,11 @@ const PROTOCOL_OPENERS: RegExp[] = [
   /^Verify your own work before you report\b/
 ]
 
+/** The same rules anywhere in a message. Made once: this runs over whole transcripts. */
+const OPENERS_ANYWHERE = PROTOCOL_OPENERS.map(
+  (re) => new RegExp(re.source.replace(/^\^/, ''), re.flags)
+)
+
 /** Whether this paragraph is Superagent's protocol for the agent. */
 export function isProtocolParagraph(p: string): boolean {
   const t = p.trim()
@@ -319,7 +324,7 @@ export function isProtocolParagraph(p: string): boolean {
 export function withoutProtocol(text: string): string {
   if (
     !text ||
-    !PROTOCOL_OPENERS.some((re) => new RegExp(re.source.replace(/^\^/, ''), re.flags).test(text))
+    !OPENERS_ANYWHERE.some((re) => re.test(text))
   )
     return text
   // Code fences can hold blank lines: split only outside them.
