@@ -194,24 +194,30 @@ export interface Aside {
   skipped: number
 }
 const VERSIONS = 5
+const jsonBytes = (v: unknown): number => Buffer.byteLength(JSON.stringify(v))
 export function addAside(aside: Aside, late: [string, string][]): Aside {
-  let now = aside
+  // Counted as it goes: a page can come with thousands of entries at once.
+  const entries = { ...aside.entries }
+  let { skipped } = aside
+  let bytes = jsonBytes({ entries, skipped: 0 }) + 16
+  const sizeOf = (key: string, list: string[]): number => (list.length ? jsonBytes(key) + jsonBytes(list) + 2 : 0)
+  let changed = false
   for (const [key, value] of late) {
-    const have = Object.hasOwn(now.entries, key) ? now.entries[key] : []
+    const have = Object.hasOwn(entries, key) ? entries[key] : []
     if (have.includes(value)) continue
+    changed = true
+    const others = bytes - sizeOf(key, have)
+    const fits = (l: string[]): boolean => others + sizeOf(key, l) <= DATA_LIMITS.dataBytes
     // The first is what the phone took the place of; of the rest the newest say most.
-    const without = (l: string[]): string[] => [l[0], ...l.slice(2)]
-    const put = (l: string[]): Aside => ({
-      entries: { ...now.entries, [key]: l },
-      skipped: now.skipped + have.length + 1 - l.length
-    })
-    const fits = (a: Aside): boolean => Buffer.byteLength(JSON.stringify(a)) <= DATA_LIMITS.dataBytes
     let list = [...have, value]
-    if (list.length > VERSIONS) list = without(list)
-    while (list.length > 2 && !fits(put(list))) list = without(list)
-    now = fits(put(list)) ? put(list) : { ...now, skipped: now.skipped + 1 }
+    while (list.length > 2 && (list.length > VERSIONS || !fits(list))) list = [list[0], ...list.slice(2)]
+    if (!fits(list)) list = have
+    skipped += have.length + 1 - list.length
+    if (list === have) continue
+    entries[key] = list
+    bytes = others + sizeOf(key, list)
   }
-  return now
+  return changed ? { entries, skipped } : aside
 }
 export function asideText(a: Aside): string {
   const lines = Object.entries(a.entries).flatMap(([k, list]) =>

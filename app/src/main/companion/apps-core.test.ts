@@ -179,6 +179,19 @@ describe('what an older page on the Mac had', () => {
     expect(a.skipped).toBe(4)
     expect(Buffer.byteLength(JSON.stringify(a))).toBeLessThanOrEqual(5 * 1024 * 1024)
   })
+  it('takes thousands at once without holding the Mac up', () => {
+    const at = performance.now()
+    const many = addAside(none, Array.from({ length: 5000 }, (_, i) => [`d:${i}`, 'x'.repeat(100)]))
+    expect([Object.keys(many.entries).length, many.skipped]).toEqual([5000, 0])
+    const big = addAside(none, Array.from({ length: 6000 }, (_, i) => [`d:€${i}`, `"${'é'.repeat(500)}`]))
+    expect(performance.now() - at).toBeLessThan(500)
+    const n = Object.keys(big.entries).length
+    expect(n + big.skipped).toBe(6000)
+    // Counted right: as good as full, and never over.
+    const size = Buffer.byteLength(JSON.stringify(big))
+    expect(size).toBeLessThanOrEqual(5 * 1024 * 1024)
+    expect(size).toBeGreaterThan(5 * 1024 * 1024 - 3000)
+  })
 })
 
 it('writes a phone change under the name it has on the Mac, and nothing else', () => {
