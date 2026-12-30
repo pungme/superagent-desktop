@@ -23,6 +23,8 @@ import { ThumbCache } from './thumb-cache'
 export type Thumbnail = { mediaType: string; data: string } | { missing: true } | null
 
 const thumbs = new ThumbCache()
+/** The tiny ones apart, so rows of icons never push a chat's pictures out. */
+const tinies = new ThumbCache(12 * 1024 * 1024)
 /** The same picture asked for by two places at once is made once. */
 const making = new Map<string, Promise<Thumbnail>>()
 
@@ -91,20 +93,31 @@ async function make(
   return jpeg((width > max ? img.resize({ width: max }) : img).toJPEG(quality))
 }
 
-/** A small square-ish preview of an image file as a data URL (PNG, transparency kept). */
+/**
+ * A small square-ish preview of an image file as a data URL (PNG, transparency kept). The desk's
+ * icons and the Files panel's rows ask again on every redraw, so a file as it is now is made once.
+ */
 export async function tinyThumbnail(path: string): Promise<string | null> {
   try {
-    if ((await statOf(path)).size > 40 * 1024 * 1024) return null
+    const { size, mtimeMs } = await statOf(path)
+    if (size > 40 * 1024 * 1024) return null
     const side = 128
-    const made = isPngOrJpeg(path) ? await scaledAside(path, { box: side }) : null
-    if (made) return `data:image/png;base64,${made.toString('base64')}`
-    const img = nativeImage.createFromPath(path)
-    if (img.isEmpty()) return null
-    const { width, height } = img.getSize()
-    return (
-      width >= height ? img.resize({ width: side }) : img.resize({ height: side })
-    ).toDataURL()
+    const key = ThumbCache.key(path, mtimeMs, size, side)
+    const cached = tinies.get(key)
+    if (cached) return cached.data
+    const url = await makeTiny(path, side)
+    if (url) tinies.set(key, { mediaType: 'image/png', data: url })
+    return url
   } catch {
     return null
   }
+}
+
+async function makeTiny(path: string, side: number): Promise<string | null> {
+  const made = isPngOrJpeg(path) ? await scaledAside(path, { box: side }) : null
+  if (made) return `data:image/png;base64,${made.toString('base64')}`
+  const img = nativeImage.createFromPath(path)
+  if (img.isEmpty()) return null
+  const { width, height } = img.getSize()
+  return (width >= height ? img.resize({ width: side }) : img.resize({ height: side })).toDataURL()
 }

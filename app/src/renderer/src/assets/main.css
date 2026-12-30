@@ -6376,14 +6376,21 @@ html:not(.platform-win):not(.platform-linux)
 }
 
 .file-tree-refresh {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
   border: none;
   background: none;
   color: var(--text-secondary);
-  font-size: 13px;
   width: 22px;
   height: 22px;
   border-radius: 6px;
   cursor: pointer;
+}
+.ft-refresh-ic {
+  width: 14px;
+  height: 14px;
 }
 
 .file-tree-refresh:hover {
@@ -6398,15 +6405,27 @@ html:not(.platform-win):not(.platform-linux)
   padding-bottom: 8px;
 }
 
+/* One grid at every depth: chevron, icon, name. A level indents by one column, so a folder's
+   children start their chevron under its icon, with a hairline down from the folder's chevron. */
+.file-tree-row,
+.ft-none {
+  --indent: calc(var(--depth, 0) * 16px);
+  position: relative;
+  box-sizing: border-box;
+  width: calc(100% - 12px);
+  margin: 0 6px;
+  height: 26px;
+  padding: 0 8px 0 calc(4px + var(--indent));
+}
+
 .file-tree-row {
   display: flex;
   align-items: center;
-  gap: 5px;
-  width: 100%;
+  gap: 4px;
   border: none;
+  border-radius: 6px;
   background: none;
   text-align: left;
-  padding: 3px 8px;
   font-size: 12.5px;
   color: var(--text-primary);
   cursor: pointer;
@@ -6414,63 +6433,132 @@ html:not(.platform-win):not(.platform-linux)
   overflow: hidden;
 }
 
-.file-tree-file.selected {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
+.file-tree-row::before,
+.ft-none::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 12px;
+  width: var(--indent);
+  background: repeating-linear-gradient(90deg, var(--border) 0 1px, transparent 1px 16px);
+  pointer-events: none;
 }
-.file-tree-file.selected .file-tree-name {
-  color: var(--text-primary);
-  font-weight: 600;
-}
+
 .file-tree-row:hover {
   background: var(--hover);
 }
+.file-tree-file.selected,
+.file-tree-file.selected:hover {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.file-tree-file.selected .file-tree-name {
+  font-weight: 600;
+}
+.file-tree-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
 
 .file-tree-name {
+  display: flex;
+  min-width: 0;
+  margin-left: 2px;
+  white-space: pre;
+}
+.ft-head {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-
-.file-tree-caret {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  flex-shrink: 0;
-  font-size: 13px;
-  line-height: 1;
-  color: var(--text-secondary);
-  transition:
-    transform 0.12s ease,
-    color 0.12s ease;
+.ft-tail {
+  flex: none;
 }
-
-.file-tree-row:hover .file-tree-caret {
-  color: var(--text-primary);
-}
-
-.file-tree-caret.open {
-  transform: rotate(90deg);
-}
-
 .file-tree-dir .file-tree-name {
-  color: var(--text-primary);
   font-weight: 500;
 }
 
-.file-tree-icon {
-  display: inline-block;
-  width: 12px;
-  flex-shrink: 0;
-  font-size: 11px;
-  text-align: center;
+.file-tree-caret,
+.ft-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  pointer-events: none;
+}
+.file-tree-caret {
   color: var(--text-tertiary);
 }
-
-/* File names read at full strength — the old --text-secondary (50% black in
-   light mode) made every file look disabled/"fading". Folders stay visually
-   distinct through their carets and position, not through dimming the files. */
-.file-tree-file .file-tree-name {
+.ft-chevron {
+  width: 12px;
+  height: 12px;
+  transition: transform 0.12s ease;
+}
+.file-tree-row:hover .file-tree-caret {
   color: var(--text-primary);
+}
+.file-tree-caret.open .ft-chevron {
+  transform: rotate(90deg);
+}
+
+/* Kinds differ by their mark first; the colour only helps, mixed well down into the grey. */
+.ft-icon {
+  color: var(--text-secondary);
+}
+.ft-folder .ft-fill {
+  fill: currentColor;
+  fill-opacity: 0.14;
+}
+.ft-code {
+  color: color-mix(in srgb, #3d82e8 75%, var(--text-secondary));
+}
+.ft-image {
+  color: color-mix(in srgb, #2f9e63 75%, var(--text-secondary));
+}
+.ft-pdf {
+  color: color-mix(in srgb, #e0524a 80%, var(--text-secondary));
+}
+.ft-data {
+  color: color-mix(in srgb, #c98a1d 80%, var(--text-secondary));
+}
+.ft-media {
+  color: color-mix(in srgb, #8b6cf0 75%, var(--text-secondary));
+}
+.ft-archive {
+  color: color-mix(in srgb, #a47c52 75%, var(--text-secondary));
+}
+
+.ft-thumb {
+  width: 16px;
+  height: 16px;
+  object-fit: cover;
+  border-radius: 3px;
+  box-shadow: 0 0 0 0.5px var(--border);
+  animation: ft-thumb-in 0.15s ease;
+}
+@keyframes ft-thumb-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ft-chevron {
+    transition: none;
+  }
+  .ft-thumb {
+    animation: none;
+  }
+}
+
+/* Under an open folder with nothing listed: in the names' column. */
+.ft-none {
+  display: flex;
+  align-items: center;
+  padding-left: calc(46px + var(--indent));
+  font-size: 12px;
+  color: var(--text-tertiary);
 }
 
 .file-tree-empty {

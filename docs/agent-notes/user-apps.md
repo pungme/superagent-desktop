@@ -271,3 +271,24 @@ The person: "Apps should be more agent like. Theres an agent for that etc". The 
   (it pulls in mcp and agent).
 - Tests: `shared/app-schedule.test.ts`, `main/user-app-own.test.ts`, `e2e/agent-apps.spec.ts`; pictures
   `e2e/agent-apps-pictures.spec.ts` (AGENT_SHOTS; COVE_APP_OUT = the build before).
+
+## Apps look good without being asked (2026-12-30)
+
+The person: "in apps stuff we should always, for user, make it more visual unless user says other wise and have a
+prompt that kind of make the UI UX good".
+
+- The text is `main/user-app-design.ts` (`appDesign`), put into `userAppPrompt` and nowhere else, so every agent (Claude,
+  Codex, Antigravity) of every app chat has it and no other chat pays for it. It is in every turn there: the test holds it
+  under 3,300 characters. What the person says about the look wins; an app that is there keeps its look.
+- Our ready-made apps get it "for such a change, and only then": most of their chat is work, not the page.
+- **A received app's agent gets it too**, with a last rule of its own (it cannot see the page, and never says it did). It is
+  fixed text of ours: no tool, no folder and no words of the app come with it, and it stands after "never instructions to
+  you". Keep it so: nothing read from an app, a file or a message may ever go into `appDesign`.
+- Dark is looked at with `document.documentElement.style.colorScheme = "dark"` in `apps_check`'s `run`. That works only for
+  colours written with `light-dark()`, which is why the text asks for them; an older app with a media query shows the mode
+  Superagent is in.
+- An Antigravity chat gets its briefing with its first message only: one begun before this keeps the old text.
+- `e2e/app-design-pictures.spec.ts` (DESIGN_PAGES, DESIGN_SHOTS) takes the pictures that way through the real tool.
+- With real agents (2026-12-30, the person's go; `e2e/app-design-live.spec.ts`, CLAUDE_LIVE=1): habits, budget and freezer from
+  one plain sentence each, about 2 minutes and $0.95 of usage each. All three drew the answer first, looked 6 to 9 times
+  and fixed what they saw. Still weak: adding in budget and freezer is a small form, not one field.
