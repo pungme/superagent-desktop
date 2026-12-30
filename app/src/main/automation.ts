@@ -1,4 +1,5 @@
-import { authHeld, authAware, HTTP_AUTH_WAIT } from './http-auth-guard'
+import { authAsking, authAware, authHeld, authMessage } from './http-auth-guard'
+import { leavingFor } from './browser-http-auth'
 import { onPaneInput, playingInput, type InputKind } from './keyboard-owner'
 import { sealedPanes } from './sign-in-seal'
 import { basePaneOf, HELD_MESSAGE, holdHooks, isHeld } from './login-hold'
@@ -134,7 +135,9 @@ export const SEALED_MESSAGE =
   'Superagent is signing in on this page right now. Wait for sign_in to finish, then carry on.'
 
 export function isSealed(paneId: string): boolean {
-  if (authHeld(paneId)) return true
+  return authHeld(paneId) || signingIn(paneId)
+}
+function signingIn(paneId: string): boolean {
   for (const base of sealedPanes.keys())
     if (paneId === base || paneId.startsWith(`${base}::`)) return true
   return false
@@ -168,9 +171,11 @@ export function dropRecordedSince(base: string, since: number): void {
 }
 
 function assertNotSealed(paneId: string, opts: Quiet): void {
-  if (authHeld(paneId)) throw new Error(HTTP_AUTH_WAIT)
+  // The one step left to an agent there is to go elsewhere, once nobody is typing a password.
+  if (authHeld(paneId) && !(opts.leaves && !authAsking(paneId)))
+    throw new Error(authMessage(paneId))
   if (opts.internal || opts.quiet) return
-  if (isSealed(paneId)) throw new Error(SEALED_MESSAGE)
+  if (signingIn(paneId)) throw new Error(SEALED_MESSAGE)
   // The person just filled a saved login here (login-hand.ts).
   if (isHeld(paneId)) throw new Error(HELD_MESSAGE)
 }
@@ -294,6 +299,8 @@ interface Quiet {
   quiet?: boolean
   /** Superagent's own sign-in (logins.ts): the one thing that may act on a sealed page. */
   internal?: boolean
+  /** It loads another address and reads nothing (a page closed by http-auth-guard.ts). */
+  leaves?: boolean
   /** It only waits for something: nothing it does can take the page elsewhere. */
   looks?: boolean
 }
@@ -760,7 +767,8 @@ export async function navigate(paneId: string, url: string, opts: Quiet = {}): P
   return withoutStealingFocus(() => navigateInner(paneId, url, opts), paneId)
 }
 
-async function navigateInner(paneId: string, url: string, opts: Quiet = {}): Promise<string> {
+async function navigateInner(paneId: string, url: string, given: Quiet = {}): Promise<string> {
+  const opts: Quiet = { ...given, leaves: true }
   await untilSignedIn(paneId, opts)
   // The project browses in the user's real browser: open the pane so its live
   // view shows, then drive that tab. None of the built-in pane's cold-start
@@ -807,6 +815,7 @@ async function navigateInner(paneId: string, url: string, opts: Quiet = {}): Pro
   paneLog('load-start', paneId, target.slice(0, 60))
   markAgentLoad(paneId)
   try {
+    leavingFor(contents, target)
     await authAware(paneId, contents.loadURL(target))
     paneLog('load-done', paneId)
   } catch (err) {
@@ -815,7 +824,9 @@ async function navigateInner(paneId: string, url: string, opts: Quiet = {}): Pro
       // still matters, so try once more after the dust settles.
       paneLog('agent-navigate-aborted-retry', paneId, target.slice(0, 120))
       await new Promise((r) => setTimeout(r, 600))
-      await authAware(paneId, wc(paneId, opts).loadURL(target))
+      const again = wc(paneId, opts)
+      leavingFor(again, target)
+      await authAware(paneId, again.loadURL(target))
     } else {
       // A rejected loadURL leaves the pane blank — the empty-pane report.
       // Record it here too (did-fail-load in browser.ts has the event view).

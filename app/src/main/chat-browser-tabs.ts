@@ -1,4 +1,5 @@
 import { cancelHttpAuth } from './browser-http-auth'
+import { authHeld } from './http-auth-guard'
 import { ipcMain } from 'electron'
 
 /**
@@ -94,6 +95,8 @@ export function registerChatBrowserTabsIpc(): void {
 
 /** The page the built-in pane shows for a chat (the agent's tab, else the one in front), if any. */
 export function paneOpenPage(basePaneId: string): { url: string; title: string } | undefined {
+  // Told to the agent with its message: nothing of a page it is shut out of.
+  if (authHeld(basePaneId)) return undefined
   const tabs = chatTabs(basePaneId)
   const tab = tabs.find((t) => t.id === agentChatTab(basePaneId)) ?? tabs.find((t) => t.active)
   const url = tab?.url ?? ''

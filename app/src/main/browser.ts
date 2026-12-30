@@ -1,5 +1,11 @@
-import { scrubHttpSecrets } from './http-auth-guard'
-import { watchHttpAuth, refreshHttpAuth } from './browser-http-auth'
+import { authHeld, closeAddress, scrubHttpSecrets } from './http-auth-guard'
+import {
+  leavingFor,
+  pageClosed,
+  personRetriesHttpAuth,
+  refreshHttpAuth,
+  watchHttpAuth
+} from './browser-http-auth'
 import { recoveringFetch } from './recovering-fetch'
 import { raiseOverlays } from './overlay-stack'
 import { APP_PLACE } from './pane-key-guard'
@@ -74,7 +80,9 @@ export function paneLog(event: string, id: string, detail = ''): void {
         /* first run — no log yet */
       }
     }
-    appendFileSync(file, scrubHttpSecrets(`${new Date().toISOString()} ${event} ${id} ${detail}\n`))
+    // A page signed in to with the browser's own window can have the password in its address.
+    const said = authHeld(id) ? '(closed page)' : detail
+    appendFileSync(file, `${new Date().toISOString()} ${event} ${id} ${said}\n`)
   } catch {
     /* logging must never break browsing */
   }
@@ -147,9 +155,12 @@ function emitPaneState(id: string, wc: Electron.WebContents, window?: BrowserWin
   if (wc.isDestroyed()) return
   const empty = emptyPanes.has(id)
   const errUrl = errorUrlByPane.get(id)
+  // The title goes to the address history and the new-tab page, which agents can read later: a page
+  // the person signed in to with the browser's own window is named by its site.
+  const title = pageClosed(wc) ? hostOf(wc.getURL()) : wc.getTitle()
   const state: BrowserPaneState = {
-    url: scrubHttpSecrets(empty ? '' : (errUrl ?? wc.getURL())),
-    title: scrubHttpSecrets(empty ? 'New tab' : errUrl ? `Couldn't load ${hostOf(errUrl)}` : wc.getTitle()),
+    url: scrubHttpSecrets(empty ? '' : (errUrl ?? wc.getURL()), id),
+    title: empty ? 'New tab' : errUrl ? `Couldn't load ${hostOf(errUrl)}` : title,
     canGoBack: !empty && wc.navigationHistory.canGoBack(),
     canGoForward: !empty && wc.navigationHistory.canGoForward(),
     // isLoading() also stays true while one subresource (a long-poll, a stalled
@@ -1390,6 +1401,8 @@ function makePane(
       // The person's click gets a tab, as in any browser: loaded here, it took the page they were on.
       // An agent's click still loads here: its tools stay on the tab it works in.
       const background = disposition === 'background-tab'
+      // A closed page picked this address: the tab it opens is closed too.
+      if (pageClosed(wc)) closeAddress(id, new URL(url).href)
       if (!(personActedIn(window, id) && openInTab(id, url, background))) void wc.loadURL(url).catch(() => {})
     }
     return { action: 'deny' }
@@ -1397,7 +1410,7 @@ function makePane(
   wc.on('did-create-window', (child, details) => {
     // The same browser the pane is, or Google turns the popup away.
     applyBrowserIdentity(child.webContents)
-    watchHttpAuth(child.webContents, id, child, true, details.url)
+    watchHttpAuth(child.webContents, id, child, 'popup', details.url)
     child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     popups.add(child)
     popupOpener.set(child.webContents, id)
@@ -2017,7 +2030,9 @@ export function registerBrowserIpc(): void {
     paneLog('show-empty', id, wc ? `over=${wc.getURL().slice(0, 80)}` : 'NO-PANE')
     if (!wc) return
     emptyPanes.add(id)
-    wc.loadURL(emptyStateUrl(getRecentHistory(6)))
+    const blank = emptyStateUrl(getRecentHistory(6))
+    leavingFor(wc, blank)
+    wc.loadURL(blank)
   })
   ipcMain.on('browser:set-bounds', (_e, id: string, bounds: BrowserBounds) => {
     const pane = panes.get(id) ?? wakePane(id)
@@ -2255,10 +2270,12 @@ export function registerBrowserIpc(): void {
         view.setBackgroundColor('#ffffff')
         view.setBorderRadius?.(10)
         wireContextMenu(view, pane.window)
+        watchHttpAuth(view.webContents, id, pane.window, 'twin')
         const wc = pane.view.webContents
         const sync = (): void => {
           const url = wc.getURL()
           if (url && twin && twin.view.webContents.getURL() !== url) {
+            leavingFor(twin.view.webContents, url)
             twin.view.webContents.loadURL(url).catch(() => {})
           }
         }
@@ -2333,7 +2350,10 @@ export function registerBrowserIpc(): void {
     }
     if (!wc || !ok) paneLog('navigate-dropped', id, `${wc ? '' : 'NO-PANE '}${url.slice(0, 120)}`)
     if (!wc) return
-    if (ok) wc.loadURL(url)
+    if (!ok) return
+    personRetriesHttpAuth(id)
+    leavingFor(wc, url)
+    wc.loadURL(url)
   })
   ipcMain.on('browser:back', (_e, id: string) => {
     getPaneWebContents(id)?.navigationHistory.goBack()
@@ -2362,6 +2382,7 @@ export function registerBrowserIpc(): void {
     const wc = getPaneWebContents(id)
     if (!wc || wc.isDestroyed()) return
     if (wc.isLoading()) wc.stop()
+    personRetriesHttpAuth(id)
     wc.reloadIgnoringCache()
   })
   registerSitePermissionsIpc(isAppWindow)

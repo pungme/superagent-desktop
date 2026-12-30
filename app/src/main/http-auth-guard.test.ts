@@ -1,51 +1,89 @@
 import { it, expect } from 'vitest'
 import {
-  holdAuth,
-  releaseAuth,
-  authHeld,
   anyAuthHeld,
+  authAsking,
   authAware,
-  rememberHttpSecret,
-  scrubHttpSecrets,
+  authHeld,
+  authMessage,
+  closeAddress,
+  closeSite,
+  forgetHttpSecret,
+  holdAuth,
+  holdEverywhere,
+  HTTP_AUTH_CLOSED,
   HTTP_AUTH_WAIT,
-  repeatsHttpSecret
+  httpSecretCount,
+  isClosedAddress,
+  MAX_ADDRESSES,
+  releaseAuth,
+  releaseEverywhere,
+  rememberHttpSecret,
+  scrubHttpSecrets
 } from './http-auth-guard'
-it('holds every tab of the chat until every challenge has finished', () => {
+
+it('holds every tab of the chat until every page has let go', () => {
   const a = {},
     b = {}
-  holdAuth('w::c', a)
-  holdAuth('w::c::t2', b)
+  holdAuth('w::c', a, 'asking')
+  holdAuth('w::c::t2', b, 'closed')
   expect(authHeld('w::c::t3')).toBe(true)
   expect(authHeld('w::other')).toBe(false)
+  expect(authMessage('w::c')).toBe(HTTP_AUTH_WAIT)
   releaseAuth('w::c', a)
-  expect(anyAuthHeld()).toBe(true)
+  expect(authAsking('w::c')).toBe(false)
+  expect(authMessage('w::c')).toBe(HTTP_AUTH_CLOSED)
   releaseAuth('w::c', b)
   expect(anyAuthHeld()).toBe(false)
 })
-it('interrupts a pending navigation without waiting for a password', async () => {
+it('closes every chat when a signed-in answer cannot be told to a page', () => {
+  const t = {}
+  holdEverywhere(t)
+  expect(authHeld('w::any')).toBe(true)
+  releaseEverywhere(t)
+  expect(authHeld('w::any')).toBe(false)
+})
+it('interrupts a pending navigation for a question, not for a closed page', async () => {
   const a = {},
     p = authAware('w::c', new Promise<void>(() => {}))
-  holdAuth('w::c', a)
+  holdAuth('w::c', a, 'asking')
   await expect(p).rejects.toThrow(HTTP_AUTH_WAIT)
+  holdAuth('w::c', a, 'closed')
+  await expect(authAware('w::c', Promise.resolve('loaded'))).resolves.toBe('loaded')
   releaseAuth('w::c', a)
 })
-it('redacts session-only credentials and the Basic header value', () => {
-  rememberHttpSecret('local-user', 'local-test-password')
-  for (const value of [
-    'local-test-password',
-    Buffer.from('local-user:local-test-password').toString('base64')
-  ])
-    expect(scrubHttpSecrets(value)).not.toContain(value)
+it('keeps a signed-in site closed to its chat only, and addresses reached from it', () => {
+  closeSite('w::s', 'http://127.0.0.1:9')
+  expect(isClosedAddress('w::s::t2', 'http://127.0.0.1:9/other')).toBe(true)
+  expect(isClosedAddress('w::s', 'blob:http://127.0.0.1:9/x')).toBe(true)
+  expect(isClosedAddress('w::s', 'ws://127.0.0.1:9/x')).toBe(true)
+  expect(isClosedAddress('w::s', 'http://127.0.0.1:10/')).toBe(false)
+  expect(isClosedAddress('w::z', 'http://127.0.0.1:9/')).toBe(false)
+  closeAddress('w::s', 'http://else.test/?p=x')
+  expect(isClosedAddress('w::s', 'http://else.test/?p=x')).toBe(true)
+  expect(isClosedAddress('w::s', 'http://else.test/')).toBe(false)
 })
-
-it('does not interrupt navigation merely to inspect the arriving response', async () => {
-  const token = {}
-  holdAuth('w::c', token, false)
-  await expect(authAware('w::c', Promise.resolve('loaded'))).resolves.toBe('loaded')
-  releaseAuth('w::c', token)
+it('closes everything rather than forget an address', () => {
+  for (let n = 0; n <= MAX_ADDRESSES; n++) closeAddress('w::many', `http://a.test/${n}`)
+  expect(isClosedAddress('w::many', 'http://never-seen.test/')).toBe(true)
 })
-it('holds even a short or ordinary-word password reflected by the server', () => {
-  expect(repeatsHttpSecret({ text: 'password', fields: [] }, ['password'])).toBe(true)
-  expect(repeatsHttpSecret({ text: 'abc', fields: [] }, ['a'])).toBe(true)
-  expect(repeatsHttpSecret({ text: 'Welcome', fields: [] }, ['local-test-password'])).toBe(false)
+it('hides a password in its own chat only, and forgets it with its sign-in', () => {
+  const one = {},
+    two = {}
+  rememberHttpSecret('p1::c', one, 'realm-a', 'local-user', 'local-test-password')
+  rememberHttpSecret('p1::c', one, 'realm-b', 'local-user', 'local-second-password')
+  rememberHttpSecret('p2::c', two, 'realm-a', 'local-user', 'local-third-password')
+  const basic = Buffer.from('local-user:local-test-password').toString('base64')
+  for (const value of ['local-test-password', basic]) {
+    expect(scrubHttpSecrets(value, 'p1::c::t2')).not.toContain(value)
+    expect(scrubHttpSecrets(value, 'p2::c')).toBe(value)
+  }
+  // A new try takes the old one's place.
+  rememberHttpSecret('p1::c', one, 'realm-a', 'local-user', 'local-fourth-password')
+  expect(httpSecretCount()).toBe(3)
+  expect(scrubHttpSecrets('local-test-password', 'p1::c')).toBe('local-test-password')
+  forgetHttpSecret(one, 'realm-a')
+  expect(httpSecretCount()).toBe(2)
+  forgetHttpSecret(one)
+  forgetHttpSecret(two)
+  expect(httpSecretCount()).toBe(0)
 })

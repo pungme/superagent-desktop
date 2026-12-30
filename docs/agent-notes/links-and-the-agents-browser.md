@@ -66,8 +66,7 @@ faked: the person signs in in a Brave without the agent.
   from the destination's HTTPS URL, so its warning explicitly says that. Realm text is
   never displayed. Cross-origin subresource/frame requests are cancelled, rather than
   attributing them to the top page (`shared/http-auth.ts`). Top-level redirects update attribution.
-- Same pane + origin/proxy + scheme + realm share one question. Three submitted attempts
-  per challenge per navigation, then cancel to the server's own response. A rejection
+- Same page + origin/proxy + scheme + realm share one question. A rejection
   says "not accepted" on the next prompt. Cancel calls Electron's callback without credentials.
   Navigating away, tab removal, page destruction/crash and sleep release pending callbacks.
 - Only the visible full pane displays its question; background tabs wait. The opened
@@ -76,21 +75,41 @@ faked: the person signs in in a Brave without the agent.
   The view follows the pane bounds and detaches with the existing HTML overlay lock,
   so it cannot cover an app dialog or spill across another split pane. Keyboard ownership
   uses `watchPlace`; opening a challenge does not raise an unfocused app window.
-- `main/http-auth-guard.ts`: browser tools and `sign_in` are refused for the whole chat,
-  and computer tools globally, while a question or response inspection is pending.
-  An already running agent navigation returns a sign-in waiting message immediately
-  (`authAware`), instead of waiting for the person inside `loadURL`. MCP checks before
-  and after each relevant tool; driver calls also check. The form waits while a computer
-  tool is already running. A pane with DevTools open cancels authentication instead of filling.
-- Submitted secrets stay in main-process memory for this app run only (including the
-  username:password pair used by Basic), for output redaction. No new credential store.
-  Known forms are removed from MCP text, pane logs, and published page titles/addresses.
-  Console/network events during the hold are discarded. The response is checked in every
-  frame before tools resume; a reflected secret keeps the page held until a clean navigation
-  or close. This uses the existing DOM echo representation (`login-echo.ts`), with no
-  ordinary-word exemption for HTTP passwords. It is not proof against an arbitrary hostile
-  server: delayed/novel encodings, images/canvas and page scripts that defeat DOM inspection
-  need independent security review. Do not describe the passing fixture as such a proof.
+- **What an agent can and cannot see** (F1 of the security review; `main/http-auth-guard.ts`). A check of the page's
+  text once it has loaded proves nothing about later, so there is none. From the moment a password is sent, until the
+  page is left, the whole chat's browser is closed to agents:
+  - **Cannot**: read the page, screenshot it, run a script, click, type, scroll, wait for text, list console, network
+    or tabs, go back/forward, reload, `sign_in`. No text is judged "clean" and let through. Computer use is refused in
+    **every** chat (the page could be on the screen). Console and network events are not recorded meanwhile. The
+    "page now open" line sent with a message leaves the page out, `pane-debug.log` writes `(closed page)`, and the
+    page's title is replaced by its site name everywhere we publish it. The phone's picture of the page and the mini
+    browser's picture stop too, because they use the same capture path.
+  - **Can**: `browser_navigate` to another address, `browser_close_tab`, `browser_ask_user`. Not while the window is
+    still waiting for the person: then only `browser_ask_user`.
+  - **What opens it again**: only an address Superagent itself loads (address bar, `browser_navigate`; `leavingFor`)
+    that is not closed. A link, script or redirect of the closed page leads to a closed page, whatever the site.
+  - **What stays closed**: the signed-in site for that chat while the app runs, and each address reached from the
+    closed page (kept as a digest). So Back does not open it either.
+  - **Cost, on purpose**: an agent cannot work on a site behind this kind of sign-in, nor behind a proxy that asks for
+    one (every page comes through it). The person's saved-login offers are off in that chat meanwhile.
+- **Other chats and projects.** Chromium keeps HTTP sign-ins for the whole session, which all projects share, and signs
+  other panes in without a question. While one is alive, a pane of any chat that asks that site for anything (page,
+  frame, image) is closed before the request leaves (`seen`). A request nobody can attribute (a service worker) closes
+  every chat's browser until the sign-in ends.
+- **How long a password is kept** (F2). In main's memory only, by page and challenge, for that chat's scrub alone.
+  A refused one is forgotten when the site asks again; all of a page's go when it is left, closed, asleep or crashed for
+  good. Then `clearAuthCache` runs (again after a second, for a request that was under way) and the site's HTTP cache is
+  dropped. Another tab with such a sign-in is then asked again, not told its password was wrong.
+- **How much a page may ask** (F3; `PROMPT_LIMITS`, `PromptBudget`). Per pane, its pop-ups included: 4 questions waiting,
+  32 requests on one question, 3 wrong passwords, 6 questions a site and 10 a pane in 5 minutes. After Cancel that site is
+  quiet for 60 s. The page's own reloads, and an agent's navigation, do not reset it; the address bar and Reload do.
+  Every request turned away or dropped gets its answer (the site's 401).
+- **Panes made in the background** (F4) ask once the person opens them: `makePane` wires every pane.
+- **Not covered.** The server knows the password: a hostile one can show it later on another site, or to another chat
+  after the sign-in ended. A script an agent left in a page of the same site before the sign-in could store what the
+  server echoes. Files are not browser tools: an agent's shell can read Chromium's profile (cookies, site storage) and,
+  if macOS allows it, take its own picture of the screen. The address history keeps the page's address with the known forms of the
+  password removed, not every possible form.
 - Saved-login fill/save is deliberately **not connected**. The existing grant, fresh-page,
   top-form and form-target rules do not describe an HTTP challenge or proxy. The existing
   "Save this login?" form path and its approval rules are unchanged.
@@ -101,14 +120,8 @@ faked: the person signs in in a Brave without the agent.
   makes auth interception explicit with `handleAuthRequests`; Electron documents its own
   [login event](https://www.electronjs.org/docs/latest/api/web-contents#event-login).
   No real browser, profile or Keychain was opened for this work.
-- Verification: `shared/http-auth.test.ts`, `main/http-auth-guard.test.ts`, the existing
-  `main/computer-tools.test.ts`, node/web typecheck, and `e2e/browser-http-auth.spec.ts`.
-  The latter uses a stand-in agent, fresh data, quiet windows, mock Keychain flags and
-  invented credentials on loopback only. Covers right/wrong/three attempts, Return/Escape,
-  cancel, concurrent requests, cross-origin frame, proxy, response echo, MCP refusal/output,
-  logs, navigation/close/sleep, background and overlay lock, split bounds, popup windows and
-  agent navigation waiting. Pictures: project `.superagent/browser-auth-popup/`, light/dark,
-  650 and 280 CSS-pixel panes. Playwright forces light by default, so picture tests also
-  set its media preference. Digest and NTLM handshakes, real-browser runtime behavior and
-  arbitrary hostile response transformations remain unproven. No merge or release; independent
-  security review is required before landing.
+- Verification: `shared/http-auth.test.ts`, `main/http-auth-guard.test.ts`, `main/browser-http-auth.test.ts` (the wiring
+  with a stand-in Electron), `e2e/browser-http-auth.spec.ts` (tests F1 to F4 by name; a stand-in agent, fresh data, quiet
+  windows, mock Keychain, invented logins on loopback only). Pictures: project `.superagent/browser-auth-popup/`.
+  Unproven: Digest and NTLM handshakes, HTTPS sites, a real proxy, service-worker requests, the effect of
+  `clearAuthCache` on other tabs' HTTP/2 downloads, real-browser runtime.

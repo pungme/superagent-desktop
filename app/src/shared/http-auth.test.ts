@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { httpPrompt } from './http-auth'
+import { httpPrompt, PROMPT_LIMITS, PromptBudget } from './http-auth'
 const auth = {
   isProxy: false,
   host: 'localhost',
@@ -36,5 +36,29 @@ describe('HTTP authentication attribution', () => {
     const get = (a: typeof auth) => httpPrompt('http://localhost/', 'http://localhost/', a)!.key
     expect(get(auth)).not.toBe(get({ ...auth, realm: 'other' }))
     expect(get(auth)).not.toBe(get({ ...auth, scheme: 'digest' }))
+  })
+})
+
+describe('how often a page may ask', () => {
+  it('stops a site, then the pane, until time passes or the person goes somewhere', () => {
+    const b = new PromptBudget()
+    for (let n = 0; n < PROMPT_LIMITS.perSite; n++) expect(b.ask('a', n)).toBe(true)
+    expect(b.ask('a', 10)).toBe(false)
+    for (let n = PROMPT_LIMITS.perSite; n < PROMPT_LIMITS.perPane; n++)
+      expect(b.ask(`other-${n}`, 10)).toBe(true)
+    expect(b.ask('new', 10)).toBe(false)
+    expect(b.ask('new', PROMPT_LIMITS.windowMs + 10)).toBe(true)
+    b.personRetry()
+    expect(b.ask('a', 11)).toBe(true)
+  })
+  it('pauses a cancelled site, and only that one', () => {
+    const b = new PromptBudget()
+    b.cancelled('a', 0)
+    expect(b.ask('a', PROMPT_LIMITS.pauseMs - 1)).toBe(false)
+    expect(b.ask('b', 1)).toBe(true)
+    expect(b.ask('a', PROMPT_LIMITS.pauseMs)).toBe(true)
+    b.cancelled('a', 0)
+    b.personRetry()
+    expect(b.ask('a', 1)).toBe(true)
   })
 })

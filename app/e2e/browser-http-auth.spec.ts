@@ -81,8 +81,12 @@ async function sign(password = PASS, enter = false): Promise<void> {
       })
   else await p.getByRole('button', { name: 'Sign in', exact: true }).click()
 }
-async function rpc(name: string, args: Record<string, unknown> = {}): Promise<string> {
-  const res = await fetch(`${mcp}?ws=${encodeURIComponent(ws)}&chat=${encodeURIComponent(chat)}`, {
+async function rpc(
+  name: string,
+  args: Record<string, unknown> = {},
+  as = chat
+): Promise<string> {
+  const res = await fetch(`${mcp}?ws=${encodeURIComponent(ws)}&chat=${encodeURIComponent(as)}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
     body: JSON.stringify({
@@ -103,6 +107,32 @@ async function rpc(name: string, args: Record<string, unknown> = {}): Promise<st
   )
   return JSON.stringify(message)
 }
+const SHUT = 'While it is open you get nothing from the browser'
+const newChat = (): Promise<string> => shell.evaluate((w) => window.cove.chatCreate(w), ws)
+/** The same server under another name: another site to the browser. */
+const elsewhere = (path: string): string => url.replace('127.0.0.1', 'localhost') + path
+const go = (id: string, to: string): Promise<void> =>
+  shell.evaluate(({ id, to }) => window.cove.browserNavigate(id, to), { id, to })
+/** Open this pane as the window does: it says where the pane is again and again (put off while an agent's call runs). */
+const open = async (id: string, partition: string): Promise<void> => {
+  await shell.evaluate(
+    async ({ id, partition }) => {
+      const w = window as unknown as { authTimer?: ReturnType<typeof setInterval> }
+      clearInterval(w.authTimer)
+      await window.cove.browserCreate(id, partition)
+      const place = (): void =>
+        window.cove.browserSetBounds(id, { x: 50, y: 80, width: 650, height: 550 })
+      place()
+      w.authTimer = setInterval(place, 250)
+    },
+    { id, partition }
+  )
+}
+const urlOf = (part: string): Promise<boolean> =>
+  app.evaluate(
+    ({ webContents }, part) => webContents.getAllWebContents().some((w) => w.getURL().includes(part)),
+    part
+  )
 const listen = async (server: Server): Promise<string> => {
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
   return `http://127.0.0.1:${(server.address() as { port: number }).port}`
@@ -118,9 +148,13 @@ test.beforeAll(async () => {
     if (req.url === '/one' && req.headers.host?.startsWith('localhost:')) foreignChallengeHits++
     res.setHeader('Content-Type', 'text/html')
     res.setHeader('Cache-Control', 'no-store')
-    if (req.url === '/public')
+    if (req.url?.split('?')[0] === '/public')
       return void res.end(
         '<title>Public</title><h1>Local account portal</h1><p>Project settings and reports</p>'
+      )
+    if (req.url === '/nag')
+      return void res.end(
+        '<title>Nag</title><script>setInterval(()=>fetch("/one?"+Math.random()).catch(()=>{}),150)</script>'
       )
     if (req.url === '/double')
       return void res.end(
@@ -135,6 +169,11 @@ test.beforeAll(async () => {
         "<title>Popup host</title><button onclick=\"window.open('/one','auth','width=440,height=600')\">Open account</button>"
       )
     if (req.headers.authorization === HEADER) {
+      // Says the password only later, turned round, drawn, and in the address of a link.
+      if (req.url === '/late')
+        return void res.end(
+          `<title>Late</title><a id="out" href="${elsewhere('/public?from=late')}">Away</a><canvas></canvas><script>setTimeout(()=>{const p=${JSON.stringify(PASS)};document.title='Late shown';document.body.append([...p].reverse().join('-'));document.querySelector('canvas').getContext('2d').fillText(p,10,20)},700)</script>`
+        )
       if (req.url === '/echo')
         return void res.end(
           `<title>Echo</title><p>${PASS}</p><script>console.log(${JSON.stringify(PASS)})</script>`
@@ -248,9 +287,7 @@ test('right password via Return; exact origin; tools wait and never see or submi
   }
   await sign(PASS, true)
   await expect.poll(title).toBe('Signed in')
-  await expect
-    .poll(async () => (await rpc('browser_read_page')).includes('Signed in successfully'))
-    .toBe(true)
+  expect(await rpc('browser_read_page')).toContain(SHUT)
 })
 test('wrong password then right password', async () => {
   await navigate('/one')
@@ -364,11 +401,14 @@ test('a response that repeats the password stays inaccessible to tools', async (
     'browser_network'
   ]) {
     const result = await rpc(name)
-    expect(result).toContain('waiting for a browser sign-in')
+    expect(result).toContain(SHUT)
     expect(result).not.toContain(PASS)
   }
+  // The same site stays closed to this chat; another one opens.
   await navigate('/public')
   await expect.poll(title).toBe('Public')
+  expect(await rpc('browser_read_page')).toContain(SHUT)
+  await go(pane, elsewhere('/public'))
   await expect
     .poll(async () => (await rpc('browser_read_page')).includes('Local account portal'))
     .toBe(true)
@@ -464,7 +504,9 @@ test('a removed tab and a sleeping tab clean up their pending prompts', async ()
 test('page-opened popup owns its own authentication prompt', async () => {
   await navigate('/popup')
   await expect.poll(title).toBe('Popup host')
-  const host = app.windows().find((p) => p.url() === url + '/popup')!
+  const hostPage = (): Page | undefined => app.windows().find((p) => p.url() === url + '/popup')
+  await expect.poll(() => !!hostPage()).toBe(true)
+  const host = hostPage()!
   await host.getByRole('button', { name: 'Open account' }).click()
   await expect
     .poll(() =>
@@ -503,4 +545,123 @@ test('agent navigation returns a sign-in waiting result instead of hanging', asy
   // Quiet test window is unfocused: the normal focus guard detaches the pane after an agent tool.
   await navigate('/public')
   await expect.poll(title).toBe('Public')
+})
+
+test('F1: nothing of a signed-in page reaches the agent for as long as it is open', async () => {
+  const mine = await newChat()
+  const id = `${ws}::${mine}`
+  const everything = async (): Promise<void> => {
+    const results = await Promise.all(
+      (
+        [
+          ['browser_read_page', {}],
+          ['browser_screenshot', {}],
+          ['browser_evaluate', { expression: 'document.body.innerText' }],
+          ['browser_console', {}],
+          ['browser_network', {}],
+          ['browser_tabs', {}],
+          ['browser_wait_for', { text: 'Away' }],
+          ['browser_click', { text: 'Away' }],
+          ['browser_back', {}],
+          ['browser_reload', {}]
+        ] as [string, Record<string, unknown>][]
+      ).map(([name, args]) => rpc(name, args, mine))
+    )
+    for (const r of results) {
+      expect(r).toContain(SHUT)
+      expect(r).not.toContain(PASS)
+      expect(r).not.toContain('"image"')
+    }
+  }
+  await shell.evaluate((id) => window.cove.browserHide(id), pane)
+  await open(id, 'auth-late')
+  await go(id, url + '/late')
+  await sign()
+  await expect.poll(title).toBe('Late')
+  await everything()
+  await expect.poll(title).toBe('Late shown')
+  await everything()
+  // Where the page itself leads is still closed.
+  await app.evaluate(async ({ webContents }, at) => {
+    const wc = webContents.getAllWebContents().find((w) => w.getURL() === at)!
+    await wc.executeJavaScript("document.getElementById('out').click()")
+  }, url + '/late')
+  await expect.poll(() => urlOf('/public?from=late')).toBe(true)
+  await everything()
+  // The agent's way out: another address, and nothing kept from before.
+  expect(await rpc('browser_navigate', { url: elsewhere('/public') }, mine)).toContain('Now at')
+  expect(await rpc('browser_read_page', {}, mine)).toContain('Local account portal')
+  for (const name of ['browser_console', 'browser_network'])
+    expect(await rpc(name, {}, mine)).not.toContain('from=late')
+  // And back again: closed.
+  await rpc('browser_back', {}, mine)
+  await everything()
+  await shell.evaluate((id) => window.cove.browserDestroy(id), id)
+})
+test('F2: a sign-in is for one page; another chat is shut out while it lives, and asked after', async () => {
+  const [near, far] = [await newChat(), await newChat()]
+  const partition = 'auth-shared'
+  const [a, b, c] = [pane + '::own', `${ws}::${near}`, `${ws}::${far}`]
+  await shell.evaluate((id) => window.cove.browserHide(id), pane)
+  await shell.evaluate(
+    async ({ ids, partition }) => {
+      for (const id of ids) await window.cove.browserCreate(id, partition)
+    },
+    { ids: [b, c], partition }
+  )
+  await open(a, partition)
+  await go(c, elsewhere('/public?far'))
+  await go(a, url + '/one')
+  await sign()
+  await expect.poll(title).toBe('Signed in')
+  // The browser signs the second chat in by itself, as Chrome does between its tabs.
+  await go(b, url + '/two')
+  await expect.poll(() => urlOf('/two')).toBe(true)
+  await expect.poll(() => rpc('browser_read_page', {}, near)).toContain(SHUT)
+  expect(promptPages()).toHaveLength(0)
+  expect(await rpc('browser_read_page', {}, far)).toContain('Local account portal')
+  // The page that signed in goes: the browser forgets, and the next visit is a question again.
+  await go(a, elsewhere('/public?left'))
+  await expect.poll(() => urlOf('/public?left')).toBe(true)
+  await shell.waitForTimeout(2000)
+  await go(a, url + '/one')
+  await prompt()
+  await shell.evaluate(
+    (ids) => ids.forEach((id) => window.cove.browserDestroy(id)),
+    [a, b, c]
+  )
+  await expect.poll(() => promptPages().length).toBe(0)
+})
+test('F3: a page that keeps asking is quiet after Cancel, until the person goes there', async () => {
+  await navigate('/nag')
+  await (await prompt()).getByRole('button', { name: 'Cancel' }).click()
+  await expect.poll(() => promptPages().length).toBe(0)
+  await shell.waitForTimeout(1500)
+  expect(promptPages()).toHaveLength(0)
+  await navigate('/nag')
+  await (await prompt()).getByRole('button', { name: 'Cancel' }).click()
+})
+test('F4: a page an agent made in the background asks once the person opens it', async () => {
+  const back = await newChat()
+  const id = `${ws}::${back}`
+  // Nothing in the window makes this pane: the agent's own call does.
+  const said = await rpc('browser_navigate', { url: url + '/one?made-in-the-background' }, back)
+  expect(said).toContain('waiting for a browser sign-in')
+  const made = await app.evaluate(({ webContents }) =>
+    webContents.getAllWebContents().map((w) => w.id)
+  )
+  expect(promptPages()).toHaveLength(0)
+  await shell.evaluate((id) => window.cove.browserHide(id), pane)
+  await open(id, 'ignored-for-an-existing-pane')
+  await expect((await prompt()).getByRole('dialog')).toContainText(url)
+  await sign()
+  await expect.poll(title).toBe('Signed in')
+  // The very page the agent made, not a new one.
+  const now = await app.evaluate(
+    ({ webContents }) =>
+      webContents.getAllWebContents().find((w) => w.getURL().includes('made-in-the-background'))?.id
+  )
+  expect(made).toContain(now)
+  expect(await rpc('browser_read_page', {}, back)).toContain(SHUT)
+  await shell.evaluate((id) => window.cove.browserDestroy(id), id)
 })

@@ -112,7 +112,7 @@ Superagent fills the page itself and answers only "Signed in" or why not.
 
 - **HTTP browser authentication (2026-12-30)** is separate from saved-form logins. Its native
   prompt cannot be filled with `sign_in` and does not offer a save; form-origin, target and
-  approval rules are unchanged. Its in-memory secret scrub joins `scrubForAgent`, and its
-  pending/response hold joins the computer-use seal. See
+  approval rules are unchanged. The browser tools' wrapper (mcp.ts) scrubs its
+  password for its own chat only, and its hold joins the computer-use seal. See
   [Browser username/password challenges](links-and-the-agents-browser.md#browser-usernamepassword-challenges-2026-12-30)
   for the boundary, checks, miniature preview behavior and remaining security-review limits.

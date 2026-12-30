@@ -1,4 +1,11 @@
-import { authHeld, anyAuthHeld, HTTP_AUTH_WAIT } from './http-auth-guard'
+import {
+  anyAuthHeld,
+  authAsking,
+  authHeld,
+  authMessage,
+  HTTP_AUTH_COMPUTER,
+  scrubHttpSecrets
+} from './http-auth-guard'
 import { registerAppTools } from './app-tools'
 import { registerUserAppTools } from './user-apps-tools'
 import { strangersFileRefusal } from './user-app-guard'
@@ -187,13 +194,21 @@ function scrubOutputs(server: McpServer, chatId: string | null, paneId: string):
   ) => {
     const handler = args[args.length - 1] as (...h: unknown[]) => Promise<unknown>
     const given = TAKES_A_PATH[String(args[0])]
-    const authBlocked = (): boolean => {
-      const name = String(args[0])
-      return (name.startsWith('computer_') && anyAuthHeld()) ||
-        ((name.startsWith('browser_') && name !== 'browser_ask_user' || name === 'sign_in') && authHeld(paneId))
+    const name = String(args[0])
+    const scrub = (t: string): string => scrubHttpSecrets(scrubForAgent(t), paneId)
+    /** Why this tool may not run, or its answer not be given, now (http-auth-guard.ts). */
+    const authNo = (before: boolean): string | null => {
+      if (name.startsWith('computer_')) return anyAuthHeld() ? HTTP_AUTH_COMPUTER : null
+      if (!name.startsWith('browser_') && name !== 'sign_in') return null
+      if (name === 'browser_ask_user' || !authHeld(paneId)) return null
+      // The ways out of a closed page. They say nothing about it, and what they lead to is asked again after.
+      const out = name === 'browser_close_tab' || (before && name === 'browser_navigate')
+      return out && !authAsking(paneId) ? null : authMessage(paneId)
     }
+    const refused = (text: string): unknown => ({ isError: true, content: [{ type: 'text', text }] })
     const wrapped = async (...h: unknown[]): Promise<unknown> => {
-      if (authBlocked()) return { isError: true, content: [{ type: 'text', text: HTTP_AUTH_WAIT }] }
+      const closed = authNo(true)
+      if (closed) return refused(closed)
       const no =
         given && strangersFileRefusal(given((h[0] ?? {}) as Record<string, unknown>), chatId)
       if (no) return { isError: true, content: [{ type: 'text', text: no }] }
@@ -203,13 +218,14 @@ function scrubOutputs(server: McpServer, chatId: string | null, paneId: string):
           noteActing(chatId, String(args[0]), h, () => handler(...h))
         )) as typeof out
       } catch (e) {
-        if (e instanceof Error) e.message = scrubForAgent(e.message)
+        if (e instanceof Error) e.message = scrub(e.message)
         throw e
       }
-      if (authBlocked()) return { isError: true, content: [{ type: 'text', text: HTTP_AUTH_WAIT }] }
+      const shut = authNo(false)
+      if (shut) return refused(shut)
       if (out && Array.isArray(out.content))
         for (const c of out.content)
-          if (c.type === 'text' && typeof c.text === 'string') c.text = scrubForAgent(c.text)
+          if (c.type === 'text' && typeof c.text === 'string') c.text = scrub(c.text)
       return out
     }
     return register(...args.slice(0, -1), wrapped)

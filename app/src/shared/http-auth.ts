@@ -40,3 +40,47 @@ export function httpPrompt(url: string, top: string, auth: HttpChallenge): HttpP
     return null
   }
 }
+
+/** How much a page may ask of the person. Per pane, the windows its page opened included. */
+export const PROMPT_LIMITS = {
+  /** Different questions waiting at once. */
+  waiting: 4,
+  /** Requests waiting on one question. */
+  callbacks: 32,
+  /** Wrong passwords for one challenge before the site's own answer shows. */
+  attempts: 3,
+  /** Questions one site may put within `windowMs`, and all sites of the pane together. */
+  perSite: 6,
+  perPane: 10,
+  windowMs: 5 * 60_000,
+  /** After Cancel the site may not ask again for this long. */
+  pauseMs: 60_000
+}
+
+/**
+ * The count of questions a pane's pages have put. A navigation does not start it over, because a page
+ * navigates itself; only the person going somewhere from the address bar, or Reload, does.
+ */
+export class PromptBudget {
+  private asked: { site: string; at: number }[] = []
+  private paused = new Map<string, number>()
+
+  /** May this site put one more question now? Counts it when it may. */
+  ask(site: string, now: number): boolean {
+    this.asked = this.asked.filter((a) => now - a.at < PROMPT_LIMITS.windowMs)
+    for (const [s, until] of this.paused) if (until <= now) this.paused.delete(s)
+    if (this.paused.has(site)) return false
+    if (this.asked.length >= PROMPT_LIMITS.perPane) return false
+    if (this.asked.filter((a) => a.site === site).length >= PROMPT_LIMITS.perSite) return false
+    this.asked.push({ site, at: now })
+    return true
+  }
+  cancelled(site: string, now: number): void {
+    this.paused.set(site, now + PROMPT_LIMITS.pauseMs)
+  }
+  /** The person asked for a page themselves. */
+  personRetry(): void {
+    this.asked = []
+    this.paused.clear()
+  }
+}
