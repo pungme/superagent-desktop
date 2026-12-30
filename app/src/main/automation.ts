@@ -728,6 +728,13 @@ function ensureDebugger(paneId: string, opts: Quiet = {}): WebContents {
   return contents
 }
 
+/** Runs before the page's own scripts, in every page and frame of this pane from now on. The pane has shown a page already. */
+export async function firstInEveryPage(paneId: string, source: string): Promise<void> {
+  const contents = ensureDebugger(paneId, { quiet: true })
+  await contents.debugger.sendCommand('Page.enable')
+  await contents.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source })
+}
+
 /** Poll until `check` is true or the timeout elapses. Used to await a lazily-created pane. */
 async function pollUntil(check: () => boolean, timeoutMs: number): Promise<void> {
   const start = Date.now()

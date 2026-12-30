@@ -15,14 +15,31 @@ tells the agent its id → `ship_look` opens the screens without a model → the
 - **The first round reports only what happened twice** (`main/ship-look.ts`): an error status, an empty page, missing
   pictures, a page wider than the window. Errors in the console are hints for the agent, never problems. It waits until the
   text of a page has settled: a picture taken too early looks like a bug.
-- **It presses nothing final.** `shipBeforeTool` reads the words on the control a click or Return would land on, also for a
-  click by number or place. A page that is not on this Mac, or gets data from a host that may be real, is only looked at.
-- **What its conversation may use is a list** (`shared/ship-check.ts`): a new tool is out until somebody puts it in. The
-  shell and edits go through the hook (Claude, Antigravity); Codex has none, so its thread runs with `untrusted` approvals and
-  `codex/session.ts` answers: refused, or yes where the person allows everything, or the usual card.
-- It has a browser pane of its own (`shipPane`, in memory, 1280 × 800): a visitor nobody knows, not the tab the person is in.
+- It has a browser pane of its own (`shipPane`, in memory, new for every check, 1280 × 800): a visitor nobody knows, not the tab the person is in.
 
-**What this is not.** The shell rules are a list of known ways, not a sandbox. What the app's own start script does is the app's.
+## What a check may not do, and where that is held (security review, 2026-12-31)
+
+Words on a button and a prompt are no limit. Rules, pure: `shared/ship-limits.ts`. What a check is about, main's own
+knowledge and never the page's or the agent's: `main/ship-state.ts` (kv `shipCheck.<chat>`).
+
+- **The network** (`main/ship-session.ts`, `shipRequest`): every request of the check's session is judged before it leaves,
+  also from workers, frames, beacons and redirects. Anything but GET/HEAD/OPTIONS goes to the checked origin alone, and only
+  after the person's one yes per check (`askOnce`, card `ship_send`); a live app gets none. Sockets: the checked origin.
+- **The words** (`pressed` in `main/ship-check.ts`) are the second layer: read in an isolated world, through frames and open
+  shadow roots, with where the form leads. What cannot be read is not pressed, and what was read is what is pressed.
+- **The first round** leaves links alone that act by address or name, and names them. Of a live app: the given page and plain
+  links in its main navigation. A page has 20 s, four slow ones end the round.
+- **The agent's tools** are a short list: `shipAgentVerdict`, `main/ship-guard.ts`, `main/ship-shell.ts`. Goes: reading git in
+  the project and the exact start command. Refused: what is known to change or send, and files with keys. Everything else asks
+  the person. Claude gets `--tools` and `--strict-mcp-config`, and `everyToolHook` sends every other tool through the hook.
+- **Measured entries** (`c-xxxxxxxx-s/m/x…`, `looked`) are written by main alone (`handInRefusal`); without `looked` a web app is
+  never "Ready".
+- **Stop** and the end of the turn close the pane (`endShipRound`), crash-proof against a script that never ends.
+- No windows, downloads, other apps, permissions, devices or dialogs (`guardPage`). `browser.ts` has `setOwnPane` for this only.
+
+**What it does not hold.** A GET of the app itself that changes something under an unknown name. What the app does after the
+person's yes. What its start script does. Codex runs plain read commands (`cat`) without asking us. In the simulator nothing
+can be read or held back, so pressing there needs the person's yes.
 
 ## "Fix this"
 
@@ -39,12 +56,13 @@ page's `next` key (which button stands out). Any app may use them.
 ## Tests
 
 `e2e/ship-check.spec.ts` (the café in `_ship-samples.ts`, with planted bugs, without, and small enough to be "Ready"; `SHIP_SHOTS`
-takes pictures), `e2e/ship-check-real.spec.ts` (first screen over a data copy). `phoneSample` is a tea timer for the simulator
+takes pictures), `e2e/ship-check-hostile.spec.ts` (made-up sites that mean harm: what the server received counts),
+`e2e/ship-check-real.spec.ts` (first screen over a data copy). `phoneSample` is a tea timer for the simulator
 with two planted bugs. The store pictures: `SHIP=<SHIP_SHOTS>/entries.json CATALOG=1 node e2e/_shot-pages.cjs <out> ship-check`.
 No test shows what a real agent does.
 
-Files: shared/ship-check.ts, main/ship-check.ts, main/ship-look.ts, main/ship-facts-app.ts, main/ship-guard.ts,
-main/catalog/ship-check.html, renderer/…/AppStart.tsx.
+Files: shared/ship-check.ts, main/ship-check.ts, main/ship-look.ts, main/ship-facts-app.ts, main/ship-guard.ts, main/ship-shell.ts,
+main/ship-session.ts, main/ship-state.ts, shared/ship-limits.ts, main/catalog/ship-check.html, renderer/…/AppStart.tsx.
 
 ## Tried with a real agent (30 December 2026, once)
 

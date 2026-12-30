@@ -203,3 +203,9 @@ describe('shortPath', () => {
     expect(shortPath('/Users/me/a/b/c/d/e.txt')).toBe('~/…/c/d/e.txt')
   })
 })
+
+it('Ship check’s one question says where the app would send first', () => {
+  const T = 'mcp__cove-browser__ship_send'
+  expect(describeApproval('Let Corner Cafe save and send while it is checked\nFirst: POST http://localhost:4173/orders\nWhy.', T).line).toBe('Wants to let Corner Cafe save and send. First: POST http://localhost:4173/orders')
+  expect(describeApproval('Let Tea save and send while it is checked\nIt presses.\nWhy.', T)).toMatchObject({ line: 'Wants to press and type in Tea in the simulator', risk: 'may send or pay' })
+})

@@ -524,6 +524,7 @@ export function registerUserApps(): void {
     const a = isAppId(String(id)) ? appRow(getDb(), String(id)) : undefined
     if (!a) return false
     const { stopFromDot } = await import('./companion/rpc')
+    if (a.catalogId === SHIP_CHECK_ID) (await import('./ship-check')).stopShipCheck(a.chatId)
     const done = await stopFromDot(a.chatId)
     tellApps()
     return done
@@ -621,6 +622,7 @@ export function registerUserApps(): void {
   logBus.on('busy', ({ chatId }: { chatId?: string }) => {
     const a = chatId ? appRowByChat(getDb(), chatId) : undefined
     if (!a) return
+    if (a.catalogId === SHIP_CHECK_ID) void import('./ship-check').then((m) => m.shipTurn(a.chatId))
     try {
       if (!listSource(pathsOf(a.id).files).over) keepVersion(pathsOf(a.id))
     } catch (e) {

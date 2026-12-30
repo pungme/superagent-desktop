@@ -128,6 +128,9 @@ test('one check by a real agent', async () => {
       }
       await page.addStyleTag({ content: `.sidebar,body{background:${theme === 'dark' ? '#242426' : '#ededee'}!important}` })
       await page.waitForTimeout(1500)
+      // The verdict stands at the top: after the light pictures the page was still scrolled down.
+      await inApp(t.run.app, t.id, 'scrollTo(0, 0)')
+      await page.waitForTimeout(500)
       await shoot(t.run.app, page, t.id, join(OUT, `result-${theme}.png`))
       await inApp(t.run.app, t.id, "document.querySelector('.prob')?.scrollIntoView()")
       await page.waitForTimeout(500)

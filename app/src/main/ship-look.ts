@@ -4,16 +4,23 @@
  * gives the same answer; what it reports as a problem has happened twice. It follows links and presses
  * nothing. The browser comes in as a few functions, so the tests can use one of their own.
  */
-import { isFinal, liveHosts } from '../shared/ship-check'
+import { liveHosts } from '../shared/ship-check'
+import { isFinal, linkStop, plainAddress } from '../shared/ship-limits'
 
 export interface LookBrowser {
   open(url: string): Promise<string>
-  /** Runs an expression in the page and gives its value. */
+  /** Runs an expression in the page, in a world its own scripts cannot reach, and gives its value. */
   run(js: string): Promise<unknown>
   /** A small picture of the page as it is now, as a data: address. */
   picture(): Promise<string | undefined>
   /** What the page fetched since `ts`. */
   net(ts: number): { url: string; status?: number; failed?: string }[]
+  /** The last answer for the page itself, after every redirect: its status. */
+  status(): number
+  /** What was held back since `ts` (main/ship-session.ts). */
+  held(ts: number): { what: string; host: string; kind: string }[]
+  /** Where the page gets data from. */
+  hosts(): string[]
   /** Errors nobody caught, since `ts`. */
   errors(ts: number): string[]
   wait(ms: number): Promise<void>
@@ -51,8 +58,7 @@ interface Seen {
   broken: string[]
   wide: number
   password: boolean
-  hosts: string[]
-  links: { url: string; name: string }[]
+  links: { url: string; name: string; main: boolean }[]
 }
 
 /** Read in the page. Only numbers, short names and addresses leave it. */
@@ -66,19 +72,15 @@ const READ = `(() => {
     broken: [...document.images].filter((i) => i.complete && !i.naturalWidth && i.getAttribute('src') && i.loading !== 'lazy').map((i) => say(i.alt || i.getAttribute('src').split('/').pop())).slice(0, 5),
     wide: Math.max(0, document.documentElement.scrollWidth - innerWidth),
     password: [...document.querySelectorAll('input[type=password]')].some(vis),
-    hosts: [...new Set(performance.getEntriesByType('resource').filter((e) => /fetch|xmlhttprequest|beacon/.test(e.initiatorType)).map((e) => { try { return new URL(e.name).host } catch { return '' } }).filter(Boolean))].slice(0, 20),
-    links: [...document.querySelectorAll('a[href]')].filter((a) => vis(a) && !a.hasAttribute('download')).map((a) => ({ url: a.href, name: say(a.innerText || a.getAttribute('aria-label')) })).slice(0, 200)
+    links: [...document.querySelectorAll('a[href]')].filter(vis).map((a) => ({ url: a.href, name: say(a.innerText || a.getAttribute('aria-label')), main: !!a.closest('nav,header,[role=navigation]') })).slice(0, 200)
   }
 })()`
 
-/** A link that would do something when followed is left alone, as is a file. */
-const DOES = /(log|sign)-?out|delete|remove|unsubscribe|cancel|checkout\/(pay|confirm)|\/(pay|buy|order|send|publish)(\/|$|\?)|\.(zip|dmg|pdf|exe|pkg|csv|xlsx?|png|jpe?g|svg|mp4)($|\?)/i
 const bare = (u: string): string => u.replace(/#(?!\/).*$/, '').replace(/\/$/, '')
 
 /** What is wrong with a page as a visitor would meet it. Warnings in the console are not. */
-function signs(p: Seen, url: string, net: ReturnType<LookBrowser['net']>, errors: string[]): Sign[] {
+function signs(p: Seen, status: number, errors: string[]): Sign[] {
   const out: Sign[] = []
-  const status = net.find((n) => bare(n.url) === bare(url))?.status ?? 0
   if (status >= 400)
     out.push({ key: 'status', weight: 'stops', title: (n) => `“${n}” does not open`, meets: `The page answers with an error (${status}) instead of its content.` })
   else if (!p.text && !p.things)
@@ -95,18 +97,24 @@ export interface Looked {
   problems: Problem[]
   /** Hosts its data comes from that may be real. */
   live: string[]
+  /** The pages it opened or would have, by address. */
+  pages: string[]
+  /** Links that were left alone, for "Not checked". */
+  left: { what: string; why: string }[]
   /** For the agent: errors that no visitor sees by themselves, by screen. */
   hints: string[]
 }
 
 export async function shipLook(
   b: LookBrowser,
-  o: { check: string; start: string; more?: string[]; max?: number; stopped?: () => boolean },
+  o: { check: string; start: string; more?: string[]; max?: number; live?: boolean; stopped?: () => boolean },
   put: (list: 'screens' | 'problems', x: Screen | Problem) => void
 ): Promise<Looked> {
   const max = o.max ?? 10
-  const origin = new URL(o.start).origin
-  const out: Looked = { screens: [], problems: [], live: [], hints: [] }
+  let origin = new URL(o.start).origin
+  const from = Date.now()
+  let slow = 0
+  const out: Looked = { screens: [], problems: [], live: [], left: [], pages: [], hints: [] }
   const mine = (u: string): boolean => {
     try {
       return new URL(u).origin === origin
@@ -114,10 +122,14 @@ export async function shipLook(
       return false
     }
   }
-  const queue: { url: string; name: string }[] = [{ url: o.start, name: '' }, ...(o.more ?? []).filter(mine).map((url) => ({ url, name: '' }))]
+  // Of a live app only what a visitor's own first step leads to: no address the agent thought of.
+  const queue: { url: string; name: string }[] = [{ url: o.start, name: '' }, ...(o.live ? [] : (o.more ?? [])).filter((u) => mine(u) && !linkStop(u)).map((url) => ({ url, name: '' }))]
+  const leave = (what: string, why: string): void => {
+    if (!out.left.some((x) => x.what === what)) out.left.push({ what, why })
+  }
   const known = new Set(queue.map((x) => bare(x.url)))
 
-  const look = async (url: string): Promise<{ page: Seen; at: string; signs: Sign[]; errors: string[]; net: ReturnType<LookBrowser['net']> } | { error: string }> => {
+  const look = async (url: string): Promise<{ page: Seen; at: string; signs: Sign[]; errors: string[]; net: ReturnType<LookBrowser['net']>; held: ReturnType<LookBrowser['held']> } | { error: string; why?: string }> => {
     const ts = Date.now()
     try {
       const at = await b.open(url)
@@ -136,32 +148,46 @@ export async function shipLook(
       }
       const net = b.net(ts)
       const errors = b.errors(ts)
-      return { page, at, signs: signs(page, url, net, errors), errors, net }
+      return { page, at, signs: signs(page, b.status(), errors), errors, net, held: b.held(ts) }
     } catch (e) {
-      return { error: String((e as Error)?.message ?? e).slice(0, 200) }
+      // That it is a file is known a moment after the page gave up.
+      await b.wait(300)
+      const held = b.held(ts)
+      const late = !!(e as { slow?: boolean })?.slow
+      if (late) slow++
+      const why = held.some((h) => h.kind === 'file') ? 'It is a file, not a screen.' : held.some((h) => h.kind === 'page') ? 'It leads to another site.' : late ? 'It did not finish loading.' : undefined
+      return { error: String((e as Error)?.message ?? e).slice(0, 200), ...(why ? { why } : {}) }
     }
   }
 
-  for (let n = 0; queue.length && n < max && !o.stopped?.(); n++) {
+  // Pages that never end do not hold the others up for long, and the whole round has an end.
+  for (let n = 0; queue.length && n < max && slow < 4 && Date.now() - from < 200_000 && !o.stopped?.(); n++) {
     const { url, name } = queue.shift()!
     const path = new URL(url).pathname
+    out.pages.push(url)
     const screen: Screen = { id: `${o.check}-s${n + 1}`, check: o.check, name: name || (n ? path : 'Start page'), state: 'trying' }
     put('screens', { ...screen })
     let first = await look(url)
     // A server that is still starting, or a Mac that is busy, gets a second chance.
-    if ('error' in first) {
+    if ('error' in first && !/file|another/.test(first.why ?? '')) {
       await b.wait(1500)
-      first = await look(url)
+      if (!o.stopped?.()) first = await look(url)
     }
+    if (o.stopped?.()) break
     if ('error' in first) {
-      Object.assign(screen, { state: 'unopened', why: 'It did not answer, twice.' })
+      Object.assign(screen, { state: 'unopened', why: first.why ?? 'It did not answer, twice.' })
       out.hints.push(`${screen.name}: ${first.error}`)
     } else {
       const { page } = first
+      // The given address may have sent on to the app's real one (www, https).
+      if (!n) origin = new URL(first.at).origin
       if (!name && page.title && n) screen.name = page.title
-      out.live = [...new Set([...out.live, ...liveHosts(page.hosts)])]
+      out.live = [...new Set([...out.live, ...liveHosts(b.hosts())])]
       if (!mine(first.at)) Object.assign(screen, { state: 'unopened', why: 'It leads to another site.' })
       else if (n && page.password && bare(first.at) !== bare(url)) Object.assign(screen, { state: 'unopened', why: 'It asks for a sign-in.' })
+      // Empty because of our own limit is no fault of the app.
+      else if (first.held.some((h) => h.kind === 'own' || h.kind === 'other') && first.signs.some((s) => s.key === 'blank'))
+        Object.assign(screen, { state: 'unopened', why: 'It shows nothing before it has sent something, and a check held that back.' })
       else {
         screen.picture = await b.picture().catch(() => undefined)
         screen.state = 'fine'
@@ -194,20 +220,27 @@ export async function shipLook(
         }
         for (const e of first.errors.slice(0, 2)) out.hints.push(`${screen.name}: error in the page: ${e.replace(/\s+/g, ' ').slice(0, 160)}`)
         for (const x of first.net.filter((x) => (x.status ?? 0) >= 400 && bare(x.url) !== bare(url)).slice(0, 3))
-          out.hints.push(`${screen.name}: ${x.status} for ${x.url.slice(0, 120)}`)
+          out.hints.push(`${screen.name}: ${x.status} for ${plainAddress(x.url).slice(0, 120)}`)
         for (const l of page.links) {
-          if (!mine(l.url) || known.has(bare(l.url)) || DOES.test(l.url) || isFinal(l.name)) continue
+          if (!mine(l.url) || known.has(bare(l.url))) continue
           known.add(bare(l.url))
-          queue.push(l)
+          const what = l.name || plainAddress(l.url).slice(origin.length)
+          const stop = linkStop(l.url) ?? (isFinal(l.name) ? 'acts' : null)
+          if (stop) leave(what, stop === 'file' ? 'It is a file, not a screen.' : 'Opening it may change something.')
+          else if (o.live && (new URL(l.url).search || !l.main)) leave(what, 'Of a live app only the pages of its main navigation are opened.')
+          else queue.push(l)
         }
       }
     }
+    if (o.stopped?.()) break
     out.screens.push(screen)
     put('screens', { ...screen })
   }
   // What was not reached is said, never dropped.
+  out.pages.push(...queue.map((l) => l.url))
+  if (queue.length > 20 && !o.stopped?.()) leave(`${queue.length - 20} more pages`, 'Not reached in the first round.')
   for (const [i, l] of (o.stopped?.() ? [] : queue.slice(0, 20)).entries()) {
-    const s: Screen = { id: `${o.check}-m${i + 1}`, check: o.check, name: l.name || new URL(l.url).pathname, state: 'unopened', why: 'Not reached in the first round.' }
+    const s: Screen = { id: `${o.check}-m${i + 1}`, check: o.check, name: l.name || new URL(l.url).pathname, state: 'unopened', why: slow >= 4 ? 'Too many pages did not finish loading.' : 'Not reached in the first round.' }
     out.screens.push(s)
     put('screens', s)
   }

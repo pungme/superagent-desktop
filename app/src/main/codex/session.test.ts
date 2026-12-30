@@ -22,10 +22,10 @@ vi.mock('../mcp', () => ({ workspaceMcpUrl: () => '' }))
 vi.mock('../hooks', () => ({ requestApproval: vi.fn(), reportAgentLifecycle: vi.fn() }))
 vi.mock('../computer-guard', () => ({ computerShellVerdict: () => null }))
 vi.mock('../ship-guard', async () => {
-  const { shipAgentRefusal } = await vi.importActual<typeof import('../../shared/ship-check')>('../../shared/ship-check')
+  const { shipAgentVerdict } = await vi.importActual<typeof import('../../shared/ship-check')>('../../shared/ship-check')
   return {
     shipAppId: (c?: string) => (c === 'ship' ? 'app' : undefined),
-    shipBeforeAgent: (c: string, t: string, i: Record<string, unknown>) => (c === 'ship' ? shipAgentRefusal(t, i, () => false) : null)
+    shipBeforeAgent: (c: string, t: string, i: Record<string, unknown>) => (c === 'ship' ? shipAgentVerdict(t, i, { read: () => null, edit: () => 'no', command: (c) => (/^(git push|npx vercel|rm )/.test(c) ? { no: 'no' } : c.startsWith('git log') ? null : { ask: c }) }) : null)
   }
 })
 vi.mock('./exec', () => ({ codexExec: vi.fn() }))
@@ -252,7 +252,9 @@ describe('Ship check in Codex', () => {
   const run = 'item/commandExecution/requestApproval'
   it('asks for each command, and refuses what a check never does', async () => {
     for (const command of ['git push', 'npx vercel deploy --prod', 'rm -rf src']) expect(await ask('ship', run, { command })).toEqual({ said: { decision: 'decline' }, policy: 'untrusted', asked: 0 })
-    expect(await ask('ship', run, { command: 'npm run dev' })).toEqual({ said: { decision: 'accept' }, policy: 'untrusted', asked: 0 })
+    expect(await ask('ship', run, { command: 'git log' })).toEqual({ said: { decision: 'accept' }, policy: 'untrusted', asked: 0 })
+    // Not on the short list: the person says, also where everything else is allowed.
+    expect(await ask('ship', run, { command: 'npm test' })).toEqual({ said: { decision: 'accept' }, policy: 'untrusted', asked: 1 })
     expect((await ask('ship', 'item/fileChange/requestApproval', {})).said).toEqual({ decision: 'decline' })
     expect((await ask('ship', 'mcpServer/elicitation/request', { serverName: 'mail' })).said).toMatchObject({ action: 'decline' })
     expect((await ask('ship', 'mcpServer/elicitation/request', { serverName: 'cove-browser' })).said).toMatchObject({ action: 'accept' })

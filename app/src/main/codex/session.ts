@@ -106,7 +106,9 @@ export function codexThreadOptions(opts: AgentStartOptions): CodexThreadOptions 
     // keyboard that the user was never asked about here and ⌥Esc does not
     // stop, so it is turned off: using the Mac goes through Superagent's tools.
     config: {
-      features: { computer_use: false },
+      // A check uses no connected service, no browser of Codex's own and no helpers of its own.
+      features: { computer_use: false, ...(shipAppId(opts.chatId) ? Object.fromEntries(['apps', 'plugins', 'browser_use', 'browser_use_external', 'browser_use_full_cdp_access', 'in_app_browser', 'multi_agent', 'image_generation'].map((f) => [f, false])) : {}) },
+      ...(shipAppId(opts.chatId) ? { web_search: 'disabled' } : {}),
       ...(mcpUrl ? { mcp_servers: { 'cove-browser': { url: mcpUrl, tool_timeout_sec: CODEX_TOOL_TIMEOUT_S } } } : {})
     }
   }
@@ -146,9 +148,9 @@ export function startCodexSession(
   const onRequest = (req: CodexServerRequest): void => {
     const p = req.params
     const checking = !!shipAppId(opts.chatId)
-    const decide = async (toolName: string, preview: string): Promise<boolean> => {
+    const decide = async (toolName: string, preview: string, always = false): Promise<boolean> => {
       // Asked only so that Ship check's limits hold: where the person has allowed everything, that is their answer.
-      if (checking && codexPermissions(opts.permissionMode).approvalPolicy === 'never') return true
+      if (checking && !always && codexPermissions(opts.permissionMode).approvalPolicy === 'never') return true
       // The turn is blocked on a person now — same beat Claude's Notification
       // hook reports, so the badge and the phone say so either way.
       reportAgentLifecycle('Notification', opts.workspaceId ?? '', {
@@ -177,12 +179,13 @@ export function startCodexSession(
           req.respond({ decision: 'decline' })
           return
         }
-        if (shipBeforeAgent(opts.chatId, 'Bash', { command })) {
+        const verdict = shipBeforeAgent(opts.chatId, 'Bash', { command }, typeof p.cwd === 'string' ? p.cwd : undefined)
+        if (verdict && 'no' in verdict) {
           req.respond({ decision: 'decline' })
           return
         }
         const reason = typeof p.reason === 'string' && p.reason ? `\n${p.reason}` : ''
-        void decide('Bash', toolPreview('Bash', { command }) + reason).then((ok) =>
+        void decide('Bash', toolPreview('Bash', { command }) + reason, !!verdict).then((ok) =>
           req.respond({ decision: ok ? 'accept' : 'decline' })
         )
         return

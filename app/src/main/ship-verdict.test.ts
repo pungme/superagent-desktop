@@ -22,6 +22,10 @@ it('ready only when it ended, opened something, and left nothing out', () => {
   expect(verdictOf({ ended: true, failed: 'The server stopped.' }, [fine], [], []).is).toBe('part')
   expect(verdictOf({ ended: true, failed: 'Packages are missing.' }, [], [], []).is).toBe('failed')
 })
+it('a web app is ready only when Superagent opened its screens itself', () => {
+  expect(verdictOf({ ...done, kind: 'web' }, [fine], [], [])).toMatchObject({ is: 'part', left: [{ what: 'The first round' }] })
+  expect(verdictOf({ ...done, kind: 'web', looked: true }, [fine], [], []).is).toBe('ready')
+})
 it('a problem counts only when it came back', () => {
   for (const seen of [undefined, 0, 1]) {
     const v = verdictOf(done, [fine], [{ ...bug, seen }], [])

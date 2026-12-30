@@ -1,7 +1,7 @@
 import { registerAppTools } from './app-tools'
 import { registerUserAppTools } from './user-apps-tools'
 import { strangersFileRefusal } from './user-app-guard'
-import { registerShipTools, shipBeforeTool, shipPane } from './ship-check'
+import { registerShipTools, shipAround, shipPane } from './ship-check'
 import { shipAppId } from './ship-guard'
 import { noteCreated } from './sim-created'
 import { registerConductorTools, registerWorkerTools } from './conductor-tools'
@@ -192,12 +192,13 @@ function scrubOutputs(server: McpServer, chatId: string | null): void {
       const no =
         given && strangersFileRefusal(given((h[0] ?? {}) as Record<string, unknown>), chatId)
       if (no) return { isError: true, content: [{ type: 'text', text: no }] }
-      const kept = await shipBeforeTool(chatId, String(args[0]), (h[0] ?? {}) as Record<string, unknown>)
-      if (kept) return { isError: true, content: [{ type: 'text', text: kept }] }
       let out: { content?: { type: string; text?: string }[] }
       try {
-        out = (await inToolCall(chatId, String(args[0]), h, () =>
-          noteActing(chatId, String(args[0]), h, () => handler(...h))
+        out = (await shipAround(
+          chatId,
+          String(args[0]),
+          (h[0] ?? {}) as Record<string, unknown>,
+          () => inToolCall(chatId, String(args[0]), h, () => noteActing(chatId, String(args[0]), h, () => handler(...h))) as Promise<typeof out>
         )) as typeof out
       } catch (e) {
         if (e instanceof Error) e.message = scrubForAgent(e.message)

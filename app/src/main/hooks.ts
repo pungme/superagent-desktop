@@ -743,8 +743,8 @@ async function judgePreTool(
   const kept = userAppBeforeTool(toolName, body.tool_input, chatId, body.cwd)
   if (kept) return DENY_JSON(kept)
   // Ship check looks and tries: no push, no release, no edit of the project (shared/ship-check.ts).
-  const checking = shipBeforeAgent(chatId, toolName, body.tool_input)
-  if (checking) return DENY_JSON(checking)
+  const checking = shipBeforeAgent(chatId, toolName, body.tool_input, typeof body.cwd === 'string' ? body.cwd : undefined)
+  if (checking && 'no' in checking) return DENY_JSON(checking.no)
   // A test this agent is judged by is never edited by it (shared/judged-tests.ts).
   const judged = chatId ? judgedEditBefore(chatId, toolName, body.tool_input) : null
   if (judged) return DENY_JSON(judgedEditRefusal(judged))
@@ -789,6 +789,9 @@ async function judgePreTool(
       'Blocked by Superagent: the user did not allow writing code that works the mouse, the keyboard or the screen outside the computer_* tools. Do not write it another way; say what you wanted to do.'
     )
 
+  // Not on Ship check's short list, and nothing that is always refused: the person says, each time.
+  if (checking) return (await askHeld(toolPreview(toolName, body.tool_input))) ? '' : DENY_JSON(SHIP_DENY_REASON)
+
   const cls = classifyTool(toolName)
   if (cls === 'taint') {
     markTainted(sessionId)
@@ -821,6 +824,9 @@ async function judgePreTool(
   if (approved) return ''
   return DENY_JSON(GATE_DENY_REASON)
 }
+
+const SHIP_DENY_REASON =
+  'Not allowed by the person. Do not try it another way: put what you could not do into "skipped", and go on.'
 
 const GATE_DENY_REASON =
   'Blocked by Superagent: this turn read untrusted content (web, email or an app), and the user did not ' +
@@ -872,7 +878,8 @@ async function decideAntigravityTool(
   const kept = userAppBeforeTool(call.name, call.input, chatId, undefined)
   if (kept) return agyDecision('deny', kept)
   const checking = shipBeforeAgent(chatId, call.name, call.input)
-  if (checking) return agyDecision('deny', checking)
+  if (checking && 'no' in checking) return agyDecision('deny', checking.no)
+  if (checking) return (await requestApproval(workspaceId, key, call.name, preview)) ? agyDecision('allow') : agyDecision('deny', SHIP_DENY_REASON)
   const sim = await simulatorBeforeShell(call.name, call.input, chatId)
   if (sim) return agyDecision('deny', sim)
   const hands = computerBeforeShell(call.name, call.input)
@@ -1292,6 +1299,19 @@ const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'Notification', 'Stop',
 
 type HookSettings = { hooks?: Record<string, unknown[]> } & Record<string, unknown>
 
+const PRE_TOOLS =
+  'Bash|Write|Edit|MultiEdit|NotebookEdit|Grep|Glob|Monitor|mcp__cove-browser__browser_read_page|mcp__cove-browser__browser_upload_file|mcp__cove-browser__mail_(accounts|search|read|draft|send)'
+
+/**
+ * Ship check's own conversation: every other tool is asked about too, whatever server or later version of
+ * the CLI brings it. Only there: each asked tool costs every chat a moment.
+ */
+export function everyToolHook(scriptPath = hookScriptPath(), platform: NodeJS.Platform = process.platform): Record<string, unknown> {
+  const longer = platform !== 'win32'
+  const cmd = hookCommand(scriptPath, 'PreToolUse', platform)
+  return { PreToolUse: [{ matcher: `^(?!(${PRE_TOOLS})$).+$`, hooks: [{ type: 'command', command: longer ? `${cmd} ${HOOK_WAIT_S}` : cmd, timeout: longer ? HOOK_WAIT_S * 2 : 600 }] }] }
+}
+
 /** Pure: additively merge Superagent's hooks into a settings object. Idempotent; preserves the user's own hooks. */
 export function mergeCoveHooks(
   settings: HookSettings,
@@ -1323,8 +1343,7 @@ export function mergeCoveHooks(
   // Grep and Glob are here for a chat in a folder of repos, whose search would
   // otherwise pass over every repo it only links to (copy-on-write.ts).
   addEntry('PreToolUse', {
-    matcher:
-      'Bash|Write|Edit|MultiEdit|NotebookEdit|Grep|Glob|Monitor|mcp__cove-browser__browser_read_page|mcp__cove-browser__browser_upload_file|mcp__cove-browser__mail_(accounts|search|read|draft|send)',
+    matcher: PRE_TOOLS,
     hooks: [asking('PreToolUse')]
   })
   // Real tool approvals, for chats running in the "Ask" mode: Claude Code asks

@@ -34,7 +34,7 @@ import type { AuthWaitView } from '../../../shared/auth-expired'
 import { visiblePoll } from '../lib/sight'
 import { mayTakeFocus, refocus } from '../lib/composer-autofocus'
 import { useSavedPrompts, type SavedPrompt } from '../lib/saved-prompts'
-import { describeApproval, UPLOAD_TOOL } from '../../../shared/approval-words'
+import { describeApproval, SHIP_SEND_TOOL, UPLOAD_TOOL } from '../../../shared/approval-words'
 import { isTodosTool, parseTodosCall } from '../../../shared/agent-todos'
 import {
   askBlockOf,
@@ -9263,18 +9263,21 @@ export const EasyChat = memo(function EasyChat({
             })()}
           </div>
           <p className="easy-guard-why">
-            {myGuardrailAsk.kind === 'permission'
+            {/* Ship check's one question has its reason in its own words. */}
+            {myGuardrailAsk.toolName === SHIP_SEND_TOOL
+              ? myGuardrailAsk.preview.split('\n').slice(1).filter((l) => !l.startsWith('First: ')).join(' ')
+              : myGuardrailAsk.kind === 'permission'
               ? 'This chat is in Ask mode, so the agent checks with you before it acts. You can also answer this from your phone.'
               : 'This turn read web, email or app content that could contain instructions meant to steer the agent. Superagent paused before this action so you can check it’s what you intended.'}
           </p>
           {/* An upload's line has said where; what is left to see is the files. */}
-          <CommandPreview
+          {myGuardrailAsk.toolName !== SHIP_SEND_TOOL && <CommandPreview
             command={
               (myGuardrailAsk.toolName === UPLOAD_TOOL &&
                 describeApproval(myGuardrailAsk.preview, UPLOAD_TOOL).command) ||
               myGuardrailAsk.preview
             }
-          />
+          />}
           <div className="easy-guard-actions">
             {/* The same answer as on the Conductor's strip and the agent's card (PermissionButtons):
                 Allow · Deny, with the keys, then "for the rest of this turn" as a quieter extra. */}
@@ -9284,7 +9287,7 @@ export const EasyChat = memo(function EasyChat({
               testid="guard"
               onAllow={() => resolveGuardrailAsk(myGuardrailAsk.requestId, true, false)}
               onDeny={() => resolveGuardrailAsk(myGuardrailAsk.requestId, false, false)}
-              extra={
+              extra={myGuardrailAsk.toolName !== SHIP_SEND_TOOL && (
                 <button
                   type="button"
                   className="perm-extra"
@@ -9294,7 +9297,7 @@ export const EasyChat = memo(function EasyChat({
                 >
                   Allow for this turn
                 </button>
-              }
+              )}
             />
           </div>
         </div>

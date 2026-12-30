@@ -7,7 +7,9 @@ import { spawn, ChildProcessWithoutNullStreams } from 'child_process'
 import { randomUUID } from 'crypto'
 import { StringDecoder } from 'node:string_decoder'
 import os from 'os'
-import { compactHook, finishHookPath, getHookUrl } from '../hooks'
+import { compactHook, everyToolHook, finishHookPath, getHookUrl } from '../hooks'
+import { shipAppId } from '../ship-guard'
+import { SHIP_AGENT_TOOLS } from '../../shared/ship-check'
 import { finishHookSettings } from '../finish-check'
 import { getMcpUrl } from '../mcp'
 import { buildAppendedPrompt, userAppBrief } from '../prompts'
@@ -132,7 +134,9 @@ export function buildAgentArgs(
   const memoryDir = projectMemoryDir(opts.cwd)
   // The finish check (main/finish-check.ts): a Stop hook that may send the agent back once it reports
   // the work finished. Claude Code adds these hooks to the person's own; Superagent decides per call.
-  const hooks = { ...(ctx.finishHook ? finishHookSettings(ctx.finishHook) : {}), ...ctx.compactHook }
+  // Ship check's conversation has a short list of tools and no connected service (shared/ship-check.ts).
+  const checking = !!shipAppId(opts.chatId)
+  const hooks = { ...(ctx.finishHook ? finishHookSettings(ctx.finishHook) : {}), ...ctx.compactHook, ...(checking ? everyToolHook() : {}) }
   const settings: Record<string, unknown> = {
     ...(memoryDir ? { autoMemoryDirectory: memoryDir } : {}),
     ...(Object.keys(hooks).length ? { hooks } : {})
@@ -148,6 +152,7 @@ export function buildAgentArgs(
   // are Claude's task-tracking surface that the Tasks panel now reads, so
   // they're allowed. Unknown names are no-ops. Variadic, so this must stay
   // last — it would otherwise swallow whatever follows as tool names.
+  if (checking) args.push('--strict-mcp-config', '--tools', SHIP_AGENT_TOOLS.join(','))
   args.push('--disallowedTools', 'CronCreate', 'CronDelete', 'CronList', 'ScheduleWakeup')
   return args
 }

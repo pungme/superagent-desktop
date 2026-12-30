@@ -1036,6 +1036,7 @@ function attachPaneView(pane: BrowserPane): void {
 
 export function createBrowserPane(window: BrowserWindow, id: string, partition: string): void {
   if (panes.has(id)) return
+  if (ownPanes.has(id)) return ensureOffscreenPane(window, id, partition)
   paneLog('create', id, partition)
   // Identity is left honest (see the note by applyBrowserIdentity) — no header rewrite.
 
@@ -1279,6 +1280,8 @@ export function applyZoom(id: string, action: 'in' | 'out' | 'reset'): number {
  */
 export function ensureOffscreenPane(window: BrowserWindow, id: string, partition: string): void {
   if (panes.has(id)) return
+  const own = ownPanes.get(id)
+  if (own) partition = own.partition
   // Identity is left honest (see the note by applyBrowserIdentity) — no header rewrite.
   const view = new WebContentsView({
     webPreferences: {
@@ -1299,6 +1302,17 @@ export function ensureOffscreenPane(window: BrowserWindow, id: string, partition
   wireBigEsc(id, view.webContents)
   // The window shows this page too (the mini browser, the chat opened later): same rule.
   watchPlace(window, id, view.webContents)
+  own?.made(view.webContents)
+}
+
+/**
+ * Panes with a session and limits of their own, whoever makes or wakes them: never the person's signed-in
+ * browser, and nothing is loaded before `made` has set the limits (Ship check, main/ship-session.ts).
+ */
+const ownPanes = new Map<string, { partition: string; made: (wc: Electron.WebContents) => void }>()
+export function setOwnPane(id: string, own: { partition: string; made: (wc: Electron.WebContents) => void } | null): void {
+  if (own) ownPanes.set(id, own)
+  else ownPanes.delete(id)
 }
 
 /**

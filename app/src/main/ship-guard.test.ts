@@ -1,0 +1,51 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, beforeEach, expect, it, vi } from 'vitest'
+
+const h = vi.hoisted(() => ({ root: '', state: undefined as object | undefined }))
+vi.mock('electron', () => ({ app: { getPath: () => h.root } }))
+vi.mock('./store', () => ({ getDb: () => ({}) }))
+vi.mock('./user-apps-store', () => ({ appRowByChat: (_: unknown, c: string) => (c === 'ship' ? { id: 'a', origin: 'ours', catalogId: 'ship-check' } : c === 'mine' ? { id: 'b', origin: 'own' } : undefined) }))
+vi.mock('./ship-state', () => ({ shipState: () => h.state }))
+import { shipBeforeAgent } from './ship-guard'
+
+h.root = realpathSync(mkdtempSync(join(tmpdir(), 'ship-guard-')))
+const files = join(h.root, 'apps/a/files')
+const shop = join(h.root, 'shop')
+mkdirSync(files, { recursive: true })
+mkdirSync(shop)
+for (const f of ['.env', 'a.ts']) writeFileSync(join(shop, f), 'x')
+afterAll(() => rmSync(h.root, { recursive: true, force: true }))
+beforeEach(() => void (h.state = { folder: shop, at: shop, run: 'npm run dev', running: true }))
+const is = (tool: string, input: object, chat = 'ship'): string => {
+  const v = shipBeforeAgent(chat, tool, input, files)
+  return !v ? 'go' : 'no' in v ? 'no' : 'ask'
+}
+
+it('reads the project it checks and its own page, and no keys', () => {
+  expect(is('Read', { file_path: join(shop, 'a.ts') })).toBe('go')
+  expect(is('Read', { file_path: 'index.html' })).toBe('go')
+  expect(is('Glob', { path: shop, pattern: '**/*.ts' })).toBe('go')
+  for (const p of [join(shop, '.env'), join(h.root, 'cove.db'), '/etc/passwd', '~/.ssh/id_rsa', join(shop, '../other/a.ts'), '']) expect(is('Read', { file_path: p }), p).toBe('no')
+  h.state = undefined
+  expect(is('Read', { file_path: join(shop, 'a.ts') })).toBe('no')
+})
+it('its page, which works out the verdict, is not changed while a check goes on', () => {
+  expect(is('Edit', { file_path: 'index.html' })).toBe('no')
+  h.state = { folder: shop, running: false }
+  expect(is('Edit', { file_path: 'index.html' })).toBe('go')
+  expect(is('Write', { file_path: 'from-agent.json' })).toBe('no')
+  expect(is('Write', { file_path: join(shop, 'a.ts') })).toBe('no')
+})
+it('commands: the start goes, the unknown is asked, and of a live app there is nothing to run', () => {
+  expect(is('Bash', { command: `cd ${shop} && npm run dev` })).toBe('go')
+  expect(is('Bash', { command: 'python3 x.py' })).toBe('ask')
+  expect(is('Bash', { command: 'git push' })).toBe('no')
+  expect(is('Monitor', { command: 'git push' })).toBe('no')
+  h.state = { live: true, running: true }
+  expect(is('Bash', { command: 'git log' })).toBe('no')
+})
+it('no other conversation is touched', () => {
+  for (const c of ['mine', 'chat']) expect(is('Bash', { command: 'git push' }, c)).toBe('go')
+})
