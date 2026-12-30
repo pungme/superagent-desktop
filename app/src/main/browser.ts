@@ -6,6 +6,7 @@ import {
   hasKeyboard,
   logKeyboardWith,
   personActedIn,
+  personGesture,
   restoreKeyboard,
   waitForPersonToPause,
   watchPlace
@@ -54,6 +55,9 @@ import {
   siteGrants
 } from './site-permissions'
 import { registerPageDownloadsIpc, saveTo, wireDownloads } from './page-downloads'
+import { isFindText, isId, pointOf, speaksFor, type Caller } from './pane-caller'
+import { openPopupWindow, popupPagePreferences } from './popup-window'
+import { connectionOf } from '../shared/site-address'
 import { KIND_LABEL, canRemember, siteName, siteOf, type SiteKind } from '../shared/site-permissions'
 
 // Lightweight pane-lifecycle trail for the "agent-opened pane is blank" reports —
@@ -357,12 +361,17 @@ function wireSession(ses: Electron.Session): void {
   }
   guardSession(ses, paneOf, (pane) => leaveFull(pane.id))
   wireDownloads(ses, {
-    byPerson: (pane, wc) => {
-      if (!noAgentNear(pane.id)) return false
-      if (pane.visible && personActedIn(pane.window, pane.id)) return true
-      // Their click opened the tab this file came in.
+    gestureOf: (pane, wc) => {
+      if (!noAgentNear(pane.id)) return null
+      // Their click opened the tab this file came in: the same click, also for the page they clicked in.
       const own = !wc.getURL() && tabOpener.get(paneIdOfWebContents(wc) ?? '')
-      return !!own && Date.now() - own.at < OPENED_MS
+      const at =
+        own && Date.now() - own.at < OPENED_MS
+          ? own.gesture
+          : pane.visible
+            ? personGesture(pane.window, pane.id)
+            : null
+      return at === null ? null : `${pane.window.id} ${at}`
     },
     paneOf: (wc) => {
       const pane = paneOf(wc) ?? panes.get(popupOpener.get(wc) ?? '') ?? null
@@ -375,10 +384,6 @@ function wireSession(ses: Electron.Session): void {
     }
   })
 }
-
-/** Our own window, the only one that may answer for the person: never a page or a pop-up. */
-const isAppWindow = (e: Electron.IpcMainInvokeEvent): boolean =>
-  [...panes.values()].some((p) => !p.window.isDestroyed() && p.window.webContents === e.sender)
 
 // Sessions that already route PDF saves back to the source file.
 const pdfSaveWired = new WeakSet<Electron.Session>()
@@ -656,7 +661,7 @@ const hasTabs = (id: string): boolean => chatTabs(tabBase(id)).some((t) => t.id 
 /** The page a pop-up window came from. */
 const popupOpener = new WeakMap<Electron.WebContents, string>()
 /** The tab a link was opened from, until the new tab has shown a page. */
-const tabOpener = new Map<string, { id: string; at: number }>()
+const tabOpener = new Map<string, { id: string; at: number; gesture: number }>()
 const OPENED_MS = 10_000
 
 function tabsCommand(window: BrowserWindow, id: string, op: string): void {
@@ -670,7 +675,8 @@ function openInTab(id: string, url: string, background: boolean): boolean {
   if (!pane || pane.window.isDestroyed() || !hasTabs(id)) return false
   // The tab's name is ours, so what it downloads can be told to belong here.
   const tabId = `${tabBase(id)}::t${Date.now()}-${randomUUID().slice(0, 4)}`
-  tabOpener.set(tabId, { id, at: Date.now() })
+  const at = Date.now()
+  tabOpener.set(tabId, { id, at, gesture: personGesture(pane.window, id) ?? at })
   if (!background && hasKeyboard(pane.window, id))
     keyboardMoves.set(tabBase(id), { from: id, at: Date.now() })
   pane.window.webContents.send('browser:tabs-command', {
@@ -717,16 +723,15 @@ export function siteMenuTemplate(
 ): Electron.MenuItemConstructorOptions[] {
   const site = siteOf(url)
   if (!site) return [{ label: 'Not a website', enabled: false }]
-  const local = ALLOWED_INSECURE.has(new URL(url).hostname)
-  const secure = url.startsWith('https:')
+  const connection = connectionOf(url)
   return [
     { label: siteName(site), enabled: false },
     {
       label: !loaded
         ? 'This page did not load'
-        : secure
+        : connection === 'secure'
           ? 'The connection is secure'
-          : local
+          : connection === 'local'
             ? 'A page on this Mac'
             : 'Not secure: others can read what you type here',
       enabled: false
@@ -776,8 +781,6 @@ export async function clearSiteData(ses: Electron.Session, site: string): Promis
   await ses.clearStorageData({ origin: site })
 }
 
-const ALLOWED_INSECURE = new Set(['localhost', '127.0.0.1', '[::1]'])
-
 /**
  * file:// is reachable only through `browser:navigate`, which our own UI calls
  * (clicking a file in the tree). It stays out of isNavigable so a remote page
@@ -794,9 +797,7 @@ function isLocalFile(url: string): boolean {
 function isNavigable(url: string): boolean {
   try {
     const u = new URL(url)
-    if (u.protocol === 'https:') return true
-    if (u.protocol === 'http:') return ALLOWED_INSECURE.has(u.hostname) || true // http allowed in v0 spike; tighten in M4
-    return false
+    return u.protocol === 'https:' || u.protocol === 'http:'
   } catch {
     return false
   }
@@ -1370,16 +1371,24 @@ function makePane(
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
-          width,
-          height,
-          parent: window,
-          // A quiet test run (see quiet.ts) shows no windows; read here, not imported,
-          // because quiet.ts touches Electron the moment it is loaded.
-          // Opened by an agent's click, it appears without taking the keyboard (below).
-          show: process.env.COVE_E2E_QUIET !== '1' && !unseen && personActedIn(window, id),
-          autoHideMenuBar: true,
-          title: 'Sign in',
-          webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true }
+          webPreferences: popupPagePreferences
+        },
+        // Not Electron's bare window: ours, with a bar that says whose page this is (popup-window.ts).
+        createWindow: (options) => {
+          const site = siteOf(wc.getURL())
+          const { window: child, page } = openPopupWindow({
+            parent: window,
+            width,
+            height,
+            // A quiet test run (see quiet.ts) shows no windows; read here, not imported,
+            // because quiet.ts touches Electron the moment it is loaded.
+            // Opened by an agent's click, it appears without taking the keyboard (below).
+            show: process.env.COVE_E2E_QUIET !== '1' && !unseen && personActedIn(window, id),
+            openedBy: site ? siteName(site) : '',
+            contents: (options as { webContents?: Electron.WebContents }).webContents
+          })
+          wirePopup(child, page)
+          return page
         }
       }
     }
@@ -1391,12 +1400,12 @@ function makePane(
     }
     return { action: 'deny' }
   })
-  wc.on('did-create-window', (child) => {
+  const wirePopup = (child: BrowserWindow, page: Electron.WebContents): void => {
     // The same browser the pane is, or Google turns the popup away.
-    applyBrowserIdentity(child.webContents)
-    child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    applyBrowserIdentity(page)
+    page.setWindowOpenHandler(() => ({ action: 'deny' }))
     popups.add(child)
-    popupOpener.set(child.webContents, id)
+    popupOpener.set(page, id)
     if (!child.isVisible() && process.env.COVE_E2E_QUIET !== '1') {
       if (pane.visible) child.showInactive()
       else unseenPopups.set(child, id)
@@ -1405,6 +1414,11 @@ function makePane(
       popups.delete(child)
       unseenPopups.delete(child)
     })
+  }
+  // Every pop-up is made above, with its bar. One Electron made by itself would name no site: it does not stay.
+  wc.on('did-create-window', (bare) => {
+    paneLog('popup-without-bar', id)
+    bare.destroy()
   })
   wc.once('did-navigate', () => tabOpener.delete(id))
   wc.once('destroyed', () => {
@@ -2357,32 +2371,40 @@ export function registerBrowserIpc(): void {
     if (wc.isLoading()) wc.stop()
     wc.reloadIgnoringCache()
   })
-  registerSitePermissionsIpc(isAppWindow)
-  registerPageDownloadsIpc(isAppWindow)
+  registerSitePermissionsIpc()
+  registerPageDownloadsIpc()
+  /** The pane this window may speak for (pane-caller.ts). */
+  const ownPane = (e: Caller, id: unknown): BrowserPane | null => {
+    const pane = isId(id) ? panes.get(id) : undefined
+    return pane && speaksFor(e, pane.window) ? pane : null
+  }
   // Find in page: `next` steps on from the last match, otherwise the words are new.
-  ipcMain.on('browser:find', (_e, id: string, text: string, back: boolean, next: boolean) => {
-    const wc = livePage(panes.get(id))
-    if (!wc) return
-    if (text) wc.findInPage(text, { forward: !back, findNext: !next })
+  ipcMain.on('browser:find', (e, id: unknown, text: unknown, back: unknown, next: unknown) => {
+    const wc = livePage(ownPane(e, id) ?? undefined)
+    if (!wc || !isFindText(text)) return
+    if (text) wc.findInPage(text, { forward: back !== true, findNext: next !== true })
     else wc.stopFindInPage('clearSelection')
   })
-  ipcMain.on('browser:find-stop', (_e, id: string) => {
-    const pane = panes.get(id)
+  ipcMain.on('browser:find-stop', (e, id: unknown) => {
+    const pane = ownPane(e, id)
+    if (!pane) return
     livePage(pane)?.stopFindInPage('keepSelection')
     // The bar had the keyboard; the page they were reading gets it back.
-    if (pane?.visible && !pane.window.isDestroyed()) giveKeyboard(pane.window, id)
+    if (pane.visible) giveKeyboard(pane.window, pane.id)
   })
-  ipcMain.handle('browser:site-menu', (e, id: string, at: { x: number; y: number }) => {
-    const pane = panes.get(id)
-    const wc = livePage(pane)
-    if (!pane || !wc || !isAppWindow(e)) return
+  ipcMain.handle('browser:site-menu', (e, paneId: unknown, where: unknown) => {
+    const pane = ownPane(e, paneId)
+    const wc = livePage(pane ?? undefined)
+    const at = pointOf(where)
+    if (!pane || !wc || !at) return
+    const { id } = pane
     const url = errorUrlByPane.get(id) ?? wc.getURL()
     Menu.buildFromTemplate(
       siteMenuTemplate(url, siteGrants(siteOf(url) ?? ''), {
         set: setSiteGrant,
         clear: (site) => void clearSite(pane.window, id, site)
       }, !errorUrlByPane.has(id))
-    ).popup({ window: pane.window, x: Math.round(at.x), y: Math.round(at.y) })
+    ).popup({ window: pane.window, x: at.x, y: at.y })
   })
   ipcMain.handle('browser:zoom', (_e, id: string, action: 'in' | 'out' | 'reset') =>
     applyZoom(id, action)

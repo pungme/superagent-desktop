@@ -12,6 +12,68 @@ export interface DownloadRow {
   total: number
   /** Can run programs: never opened from here, only shown in Finder. */
   risky: boolean
+  /** The folder the person picked for it; without one it goes to Downloads. */
+  where?: string
+  /** Why it stopped, when there is more to say than that. */
+  why?: string
+  /** It is saved, but macOS's "from the web" mark did not take: macOS will not check it when it is opened. */
+  unmarked?: boolean
+}
+
+/** One page's downloads that wait or run, and everybody's: past these a new one is refused. */
+export const MAX_OPEN_PER_PANE = 8
+export const MAX_OPEN = 24
+/** Finished rows kept in one pane's list (the files stay). */
+export const MAX_FINISHED = 20
+
+const isOpen = (d: DownloadRow): boolean => d.state !== 'done' && d.state !== 'failed'
+
+/** Whatever state they are in: also what the person started counts. */
+export function roomForDownload(mine: DownloadRow[], all: DownloadRow[]): boolean {
+  return mine.filter(isOpen).length < MAX_OPEN_PER_PANE && all.filter(isOpen).length < MAX_OPEN
+}
+
+/**
+ * One click or key of the person's stands behind one download. The first takes it; what else the page starts
+ * from the same press has to ask.
+ */
+export function createGestures(now: () => number = Date.now): (gesture: string | null) => boolean {
+  const used = new Map<string, number>()
+  const KEEP_MS = 60_000
+  return (gesture) => {
+    if (gesture === null) return false
+    for (const [g, at] of used) if (now() - at > KEEP_MS) used.delete(g)
+    if (used.has(gesture)) return false
+    used.set(gesture, now())
+    return true
+  }
+}
+
+/** The place the person picked for one file of one page. */
+export interface Choice {
+  url: string
+  path: string
+  /** Unused by then, it is over: the site never sent the file. */
+  until: number
+}
+export const CHOICE_MS = 60_000
+
+/** An address as Chromium writes it, without the part after "#" (never sent). */
+const plain = (url: string): string => {
+  try {
+    const u = new URL(url)
+    if (u.protocol !== 'data:') u.hash = ''
+    return u.href
+  } catch {
+    return url
+  }
+}
+
+/** Takes the choice made for this download out of its page's list. `asked`: the address it began at, before redirects. */
+export function takeChoice(choices: Choice[], asked: string | undefined, now: number): Choice | null {
+  for (let i = choices.length - 1; i >= 0; i--) if (choices[i].until <= now) choices.splice(i, 1)
+  const i = asked === undefined ? -1 : choices.findIndex((c) => plain(c.url) === plain(asked))
+  return i < 0 ? null : choices.splice(i, 1)[0]
 }
 
 /** Files that run, install or change settings when opened, on macOS and Windows. */
@@ -75,8 +137,10 @@ export function downloadLine(d: DownloadRow): string {
       return d.state === 'paused' ? `Paused, ${of}` : of
     }
     case 'done':
-      return `Saved in Downloads, ${sizeWords(d.got)}`
+      return d.unmarked
+        ? `Saved in ${d.where ?? 'Downloads'}, but macOS will not check it: it could not be marked as from the web`
+        : `Saved in ${d.where ?? 'Downloads'}, ${sizeWords(d.got)}`
     case 'failed':
-      return 'The download stopped'
+      return d.why ?? 'The download stopped'
   }
 }

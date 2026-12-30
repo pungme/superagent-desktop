@@ -5,10 +5,7 @@ import { browsingHere, coverKind } from '../lib/pane-cover'
 import type { BrowserState } from '../../../preload'
 import { useStore } from '../state'
 import { enterTarget, interpretOmnibox, topHit } from '../lib/omnibox'
-
-/** Plain http to a real site: others on the way can read it. This Mac's own pages are not that. */
-const isOpenLine = (url: string): boolean =>
-  /^http:\/\//.test(url) && !/^http:\/\/(localhost|127\.|0\.0\.0\.0|\[::1\])/.test(url)
+import { connectionOf } from '../../../shared/site-address'
 
 interface BrowserPaneProps {
   paneId: string
@@ -1280,6 +1277,10 @@ export function BrowserPane({
     !!hostRef.current &&
     simFrame.top + simFrame.height + 40 <= hostRef.current.clientHeight
 
+  /** Plain http to a real site: others on the way can read it. This Mac's own pages are not that. */
+  const connection = connectionOf(state.url)
+  const open = connection === 'open'
+
   return (
     <div className={`browser-pane${mini ? ' mini' : ''}`}>
       <div
@@ -1336,11 +1337,11 @@ export function BrowserPane({
           </span>
         </button>
         <div className="browser-omnibox">
-          {/^https?:/.test(state.url) && (
+          {connection && (
             <button
-              className={`browser-lock${isOpenLine(state.url) ? ' open' : ''}`}
-              aria-label="About this site"
-              title="This site: connection, permissions, clear its data"
+              className={`browser-lock${open ? ' open' : ''}`}
+              aria-label={open ? 'About this site, not secure' : 'About this site'}
+              title={`${open ? 'Not secure. ' : ''}This site: connection, permissions, clear its data`}
               onClick={(e) => {
                 const r = e.currentTarget.getBoundingClientRect()
                 window.cove.browserSiteMenu(paneId, { x: r.left, y: r.bottom + 4 })
@@ -1348,9 +1349,9 @@ export function BrowserPane({
             >
               <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden>
                 <rect x="3.2" y="7" width="9.6" height="6.4" rx="1.6" />
-                <path d={isOpenLine(state.url) ? 'M5.4 7V4.8a2.6 2.6 0 0 1 5-1' : 'M5.4 7V4.8a2.6 2.6 0 0 1 5.2 0V7'} />
+                <path d={open ? 'M5.4 7V4.8a2.6 2.6 0 0 1 5-1' : 'M5.4 7V4.8a2.6 2.6 0 0 1 5.2 0V7'} />
               </svg>
-              {isOpenLine(state.url) && <span>Not secure</span>}
+              {open && <span>Not secure</span>}
             </button>
           )}
           <input

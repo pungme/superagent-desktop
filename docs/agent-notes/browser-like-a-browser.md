@@ -24,6 +24,21 @@ old page, the next ⌘W closed that one. Page keys (`browserKey`) work only whil
 on its own waits as a row; until the yes it is only `<userData>/browser-downloads/<id>.part`. Files get macOS's quarantine
 mark (Electron sets none). A program is never opened from the row.
 
+One click or key is one download (`createGestures`; a held key is still one, and so is a click that opened a tab): what else the page
+starts asks. At most 8 open per page and 24 in all, whatever their state. "Save As…" (`saveTo`) belongs to its page and one download, ends
+when the page goes elsewhere or after a minute, and replaces nothing until the file is whole and marked. No mark: not kept, and the row says why.
+
+**Who may call** (`main/pane-caller.ts`). Every channel about a pane, reads too, answers only the main frame of the window that pane is in
+(`speaksFor`), and looks at its arguments. A new channel does the same; `main/browser-guards.test.ts` calls the real handlers.
+
+**This Mac or a site** (`shared/site-address.ts`): `connectionOf` reads the parsed host name, for the lock, the site menu and pop-ups alike.
+Never test how an address begins. The lock stays at every width: it is the one way to a site's permissions.
+
+**Pop-ups** (`main/popup-window.ts`). The window's own page is our bar with the site's address (host and path, never the part after "?"); the
+site is a view under it. Made through `createWindow`, so Electron sends no `did-create-window`; that listener only closes a window without a bar.
+
+**Find words** (`lib/find-words.ts`) are kept per project.
+
 **Full screen** (`goFull`). `disableHtmlFullscreenWindowResize` is on; the page fills our window and the window the screen, for the
 person's click only. A line drawn by us names the site; Esc always leaves; a question for the person leaves it first.
 

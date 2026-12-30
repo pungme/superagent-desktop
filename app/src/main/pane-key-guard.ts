@@ -34,13 +34,15 @@ export interface KeyboardOwner {
   /** The person pressed the mouse there. */
   mouseDown: (place: Place) => void
   /** A key arrived there. Null: it is where it belongs. Otherwise the place it was typed for. */
-  key: (place: Place, key?: string) => Place | null
+  key: (place: Place, key?: string, repeat?: boolean) => Place | null
   /** A page took the keyboard. Null: it may. Otherwise the place to hand it back to. */
   paneFocused: (place: Place) => Place | null
   /** The person is in the middle of typing in one of the places `match` names. */
   typingIn: (match: (place: Place) => boolean) => boolean
   /** The person clicked or typed there a moment ago. */
   actedIn: (place: Place) => boolean
+  /** That click or key, as its time: one of theirs is one gesture. A key held down is still one. */
+  gesture: (place: Place) => number | null
 }
 
 export function createKeyboardOwner(now: () => number = Date.now): KeyboardOwner {
@@ -48,6 +50,7 @@ export function createKeyboardOwner(now: () => number = Date.now): KeyboardOwner
   let keyAt = -Infinity
   let tabAt = -Infinity
   let actedAt = -Infinity
+  let gestureAt = -Infinity
   const move = (place: Place): void => {
     if (place !== owner) keyAt = tabAt = -Infinity
     owner = place
@@ -58,9 +61,9 @@ export function createKeyboardOwner(now: () => number = Date.now): KeyboardOwner
     mouseDown(place): void {
       move(place)
       tabAt = -Infinity
-      actedAt = now()
+      actedAt = gestureAt = now()
     },
-    key(place, key): Place | null {
+    key(place, key, repeat): Place | null {
       // Only a page can hold the keyboard without the person: our own pages take it when asked to.
       if (place !== owner && !ours(place)) {
         keyAt = now()
@@ -68,6 +71,7 @@ export function createKeyboardOwner(now: () => number = Date.now): KeyboardOwner
       }
       move(place)
       keyAt = actedAt = now()
+      if (!repeat) gestureAt = actedAt
       tabAt = key === 'Tab' ? keyAt : -Infinity
       return null
     },
@@ -80,7 +84,8 @@ export function createKeyboardOwner(now: () => number = Date.now): KeyboardOwner
       return owner
     },
     typingIn: (match) => match(owner) && now() - keyAt <= TYPING_MS,
-    actedIn: (place) => place === owner && now() - actedAt <= ACTED_MS
+    actedIn: (place) => place === owner && now() - actedAt <= ACTED_MS,
+    gesture: (place) => (place === owner && now() - gestureAt <= ACTED_MS ? gestureAt : null)
   }
 }
 

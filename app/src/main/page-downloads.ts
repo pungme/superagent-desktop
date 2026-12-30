@@ -1,25 +1,36 @@
-import { app, ipcMain, shell, type BrowserWindow, type DownloadItem, type Session, type WebContents } from 'electron'
+import { app, dialog, ipcMain, shell, type BrowserWindow, type DownloadItem, type Session, type WebContents } from 'electron'
 import { randomUUID } from 'crypto'
 import { existsSync, mkdirSync, renameSync, copyFileSync, rmSync } from 'fs'
 import { execFile } from 'child_process'
-import { join } from 'path'
+import { basename, dirname, join } from 'path'
 import {
+  CHOICE_MS,
+  MAX_FINISHED,
+  createGestures,
   freeName,
   isRisky,
+  roomForDownload,
   safeName,
+  takeChoice,
   waitsForPerson,
+  downloadLine,
+  type Choice,
   type DownloadRow
 } from '../shared/page-downloads'
 import { siteName, siteOf } from '../shared/site-permissions'
+import { isId, isOneOf, speaksFor } from './pane-caller'
 
 /**
  * Downloads from pages in the built-in browser. Each one used to stop the person with macOS's save window,
  * also when an agent's click started it.
  *
- * What the person starts goes to the Downloads folder at once. What they did not start (an agent's press, a
+ * What the person starts goes to the Downloads folder at once, one file for one click. What they did not start (an agent's press, a
  * page on its own), and anything that can run programs, waits as a row in the pane for their yes. Until then
  * it is only in a folder of Superagent's, under a name that opens nothing, and it is deleted with a no.
  * The row is Superagent's own HTML: no page and no agent's tool can press it.
+ *
+ * "Save As…" from our own menu goes the same way, to the place the person picked. That pick belongs to the
+ * page it was made on and to one download; it is over when the page goes elsewhere or after a minute.
  */
 
 interface Pane {
@@ -29,31 +40,51 @@ interface Pane {
 }
 interface Entry {
   row: DownloadRow
-  pane: Pane
+  /** Null: saved from the app's own window, which has no list. */
+  pane: Pane | null
   item: DownloadItem
   /** Where the bytes are while it is not finished. */
   part: string
+  /** Picked by the person, who also said yes to replacing what is there. */
+  to?: string
   file?: string
   agreed: boolean
   finishing?: boolean
 }
 
-const MAX_WAITING = 8
+interface Wiring {
+  /** The pane whose bar shows it. */
+  paneOf: (wc: WebContents) => Pane | null
+  /** The person's own press behind this, no agent near: which one, or null. */
+  gestureOf: (pane: Pane, wc: WebContents) => string | null
+}
+
 let swept = false
 const entries = new Map<string, Entry>()
-/** "Save As…" from our own menu: the place the person just picked for this address. */
-const picked = new Map<string, string>()
+const useGesture = createGestures()
+const wirings = new WeakMap<Session, Wiring | null>()
+const choices = new WeakMap<WebContents, Choice[]>()
 
+/** "Save As…" from our own menu: this address, from this page, once, to the place the person just picked. */
 export function saveTo(wc: WebContents, url: string, path: string): void {
-  picked.set(url, path)
+  if (wc.isDestroyed()) return
+  listen(wc.session)
+  let mine = choices.get(wc)
+  if (!mine) {
+    choices.set(wc, (mine = []))
+    wc.on('did-start-navigation', (d) => {
+      if (d.isMainFrame && !d.isSameDocument) choices.get(wc)?.splice(0)
+    })
+  }
+  mine.push({ url, path, until: Date.now() + CHOICE_MS })
   wc.downloadURL(url)
 }
 
 const rowsOf = (paneId: string): DownloadRow[] =>
-  [...entries.values()].filter((e) => e.pane.id === paneId).map((e) => e.row)
+  [...entries.values()].filter((e) => e.pane?.id === paneId).map((e) => e.row)
 
-function show(pane: Pane): void {
-  if (!pane.window.isDestroyed())
+function show(pane: Pane | null): void {
+  if (pane && !pane.window.isDestroyed())
     pane.window.webContents.send(`browser:downloads:${pane.id}`, rowsOf(pane.id))
 }
 
@@ -72,13 +103,16 @@ const downloadsDir = (): string => {
   return dir
 }
 
-function move(from: string, to: string): void {
+/** True: written anew on another disk, where the mark may not have come along. */
+function move(from: string, to: string): boolean {
   try {
     renameSync(from, to)
+    return false
   } catch {
     // Downloads on another disk.
     copyFileSync(from, to)
     rmSync(from, { force: true })
+    return true
   }
 }
 
@@ -91,19 +125,36 @@ const markFromWeb = (file: string): Promise<void> =>
     execFile('/usr/bin/xattr', ['-w', 'com.apple.quarantine', mark, file], (e) => (e ? fail(e) : done()))
   })
 
-/** Finished and agreed to: under its own name in Downloads. */
+/** Nothing is kept, and the person reads why. */
+function fail(e: Entry, why?: string): void {
+  rmSync(e.part, { force: true })
+  e.row = { ...e.row, state: 'failed', why }
+  if (!e.pane) dialog.showErrorBox(`${e.row.name} was not saved`, why ?? 'The download stopped.')
+  show(e.pane)
+}
+
+/** Finished and agreed to: under its own name in Downloads, or where the person picked. */
 async function finish(e: Entry): Promise<void> {
   if (e.finishing) return
   e.finishing = true
   try {
     await markFromWeb(e.part)
-    const dir = downloadsDir()
-    const file = join(dir, freeName(e.row.name, (n) => existsSync(join(dir, n))))
-    move(e.part, file)
-    e.file = file
-    e.row = { ...e.row, name: file.slice(dir.length + 1), state: 'done' }
   } catch {
-    e.row = { ...e.row, state: 'failed' }
+    return fail(e, 'Not kept: it could not be marked as from the web, so macOS would not check it')
+  }
+  try {
+    const dir = e.to ? dirname(e.to) : downloadsDir()
+    const file = e.to ?? join(dir, freeName(e.row.name, (n) => existsSync(join(dir, n))))
+    const again = move(e.part, file)
+    e.file = file
+    e.row = { ...e.row, name: basename(file), state: 'done' }
+    if (again) await markFromWeb(file).catch(() => (e.row = { ...e.row, unmarked: true }))
+  } catch {
+    return fail(e, `It could not be saved in ${e.row.where ?? 'Downloads'}`)
+  }
+  if (!e.pane) {
+    entries.delete(e.row.id)
+    if (e.row.unmarked) dialog.showErrorBox(e.row.name, downloadLine(e.row))
   }
   show(e.pane)
 }
@@ -114,92 +165,100 @@ function forget(e: Entry): void {
   show(e.pane)
 }
 
-export function wireDownloads(
-  ses: Session,
-  {
-    paneOf,
-    byPerson
-  }: {
-    /** The pane whose bar shows it. */
-    paneOf: (wc: WebContents) => Pane | null
-    /** The person pressed something in this pane just now, and no agent was near. */
-    byPerson: (pane: Pane, wc: WebContents) => boolean
-  }
-): void {
+export function wireDownloads(ses: Session, wiring: Wiring): void {
   // What a crash or a quit left behind; once, a later session's downloads may be going.
   if (!swept) rmSync(join(app.getPath('userData'), 'browser-downloads'), { recursive: true, force: true })
   swept = true
+  listen(ses)
+  wirings.set(ses, wiring)
+}
+
+function listen(ses: Session): void {
+  if (wirings.has(ses)) return
+  wirings.set(ses, null)
   ses.on('will-download', (event, item, wc) => {
     // A local PDF saved back to its own file (browser.ts).
     if (item.getSavePath()) return
-    const chosen = item.getURLChain().map((u) => picked.get(u)).find(Boolean)
-    if (chosen) {
-      for (const u of item.getURLChain()) picked.delete(u)
-      item.setSavePath(chosen)
-      item.once('done', (_e, state) => void (state === 'completed' && markFromWeb(chosen).catch(() => {})))
-      return
-    }
-    const pane = wc ? paneOf(wc) : null
-    const asking = [...entries.values()].filter((e) => e.pane.id === pane?.id && e.row.state === 'ask')
-    if (!pane || asking.length >= MAX_WAITING) return event.preventDefault()
-    const id = randomUUID()
-    const name = safeName(item.getFilename())
-    const risky = isRisky(name)
-    const waits = waitsForPerson(byPerson(pane, wc), risky)
-    const part = join(holdDir(), `${id}.part`)
-    item.setSavePath(part)
-    const site = siteOf(wc.getURL()) ?? siteOf(item.getURL())
-    const e: Entry = {
-      row: {
-        id,
-        name,
-        from: site ? siteName(site) : 'This page',
-        state: waits ? 'ask' : 'going',
-        got: 0,
-        total: item.getTotalBytes(),
-        risky
-      },
-      pane,
-      item,
-      part,
-      agreed: !waits
-    }
-    entries.set(id, e)
-    if (waits) item.pause()
-    let told = 0
-    item.on('updated', (_ev, state) => {
-      if (!e.agreed) return
-      e.row = {
-        ...e.row,
-        got: item.getReceivedBytes(),
-        total: item.getTotalBytes(),
-        state: state === 'interrupted' ? 'failed' : item.isPaused() ? 'paused' : 'going'
-      }
-      if (Date.now() - told < 250) return
-      told = Date.now()
-      show(pane)
-    })
-    item.once('done', (_ev, state) => {
-      if (!entries.has(id)) return rmSync(part, { force: true })
-      e.row = { ...e.row, got: item.getReceivedBytes() }
-      if (state !== 'completed') e.row = { ...e.row, state: 'failed' }
-      // A small file can be whole before the pause took hold: it still waits.
-      else if (e.agreed) void finish(e)
-      show(pane)
-    })
-    show(pane)
+    const choice = takeChoice((wc && choices.get(wc)) ?? [], item.getURLChain()[0], Date.now())
+    const wiring = wirings.get(ses)
+    // Not ours to answer: the app's own window, and nobody picked a place.
+    if (!choice && !wiring) return
+    const pane = (wc && wiring?.paneOf(wc)) || null
+    if (choice) return start(item, pane, wc, choice.path)
+    const all = [...entries.values()].map((e) => e.row)
+    if (!pane || !roomForDownload(rowsOf(pane.id), all)) return event.preventDefault()
+    start(item, pane, wc, undefined, useGesture(wiring!.gestureOf(pane, wc)))
   })
 }
 
-export type DownloadAct = 'keep' | 'pause' | 'resume' | 'cancel' | 'open' | 'show' | 'hide'
+function start(item: DownloadItem, pane: Pane | null, wc: WebContents, to?: string, byPerson = true): void {
+  const id = randomUUID()
+  const name = to ? basename(to) : safeName(item.getFilename())
+  const risky = isRisky(name)
+  // They picked this file and its place in macOS's own window: that is the yes.
+  const waits = !to && waitsForPerson(byPerson, risky)
+  const part = join(holdDir(), `${id}.part`)
+  item.setSavePath(part)
+  const site = siteOf(wc.getURL()) ?? siteOf(item.getURL())
+  const e: Entry = {
+    row: {
+      id,
+      name,
+      from: site ? siteName(site) : 'This page',
+      state: waits ? 'ask' : 'going',
+      got: 0,
+      total: item.getTotalBytes(),
+      risky,
+      ...(to ? { where: basename(dirname(to)) || dirname(to) } : {})
+    },
+    pane,
+    item,
+    part,
+    to,
+    agreed: !waits
+  }
+  entries.set(id, e)
+  const over = pane ? rowsOf(pane.id).filter((r) => r.state === 'done' || r.state === 'failed') : []
+  for (const old of over.slice(0, Math.max(0, over.length - MAX_FINISHED))) forget(entries.get(old.id)!)
+  if (waits) item.pause()
+  let told = 0
+  item.on('updated', (_ev, state) => {
+    if (!e.agreed) return
+    e.row = {
+      ...e.row,
+      got: item.getReceivedBytes(),
+      total: item.getTotalBytes(),
+      state: state === 'interrupted' ? 'failed' : item.isPaused() ? 'paused' : 'going'
+    }
+    if (Date.now() - told < 250) return
+    told = Date.now()
+    show(pane)
+  })
+  item.once('done', (_ev, state) => {
+    if (!entries.has(id)) return rmSync(part, { force: true })
+    e.row = { ...e.row, got: item.getReceivedBytes() }
+    if (state !== 'completed') return fail(e)
+    // A small file can be whole before the pause took hold: it still waits.
+    if (e.agreed) void finish(e)
+    show(pane)
+  })
+  show(pane)
+}
 
-export function registerPageDownloadsIpc(
-  isAppWindow: (e: Electron.IpcMainInvokeEvent) => boolean
-): void {
-  ipcMain.handle('browser:downloads-now', (_e, paneId: string) => rowsOf(paneId))
-  ipcMain.handle('browser:download-act', async (ev, id: string, act: DownloadAct): Promise<boolean> => {
-    const e = entries.get(id)
-    if (!e || !isAppWindow(ev)) return false
+const ACTS = ['keep', 'pause', 'resume', 'cancel', 'open', 'show', 'hide'] as const
+export type DownloadAct = (typeof ACTS)[number]
+
+export function registerPageDownloadsIpc(): void {
+  ipcMain.handle('browser:downloads-now', (ev, paneId: unknown): DownloadRow[] =>
+    isId(paneId)
+      ? [...entries.values()]
+          .filter((e) => e.pane?.id === paneId && speaksFor(ev, e.pane.window))
+          .map((e) => e.row)
+      : []
+  )
+  ipcMain.handle('browser:download-act', async (ev, id: unknown, act: unknown): Promise<boolean> => {
+    const e = isId(id) ? entries.get(id) : undefined
+    if (!e?.pane || !speaksFor(ev, e.pane.window) || !isOneOf(ACTS, act)) return false
     const { item, row } = e
     switch (act) {
       case 'keep':
@@ -220,8 +279,8 @@ export function registerPageDownloadsIpc(
         e.row = { ...row, state: 'going' }
         break
       case 'open':
-        // Never a program: those are only shown in Finder.
-        if (row.state !== 'done' || !e.file || row.risky) return false
+        // Never a program, nor what macOS would not check: those are only shown in Finder.
+        if (row.state !== 'done' || !e.file || row.risky || row.unmarked) return false
         return (await shell.openPath(e.file)) === ''
       case 'show':
         if (row.state !== 'done' || !e.file) return false
