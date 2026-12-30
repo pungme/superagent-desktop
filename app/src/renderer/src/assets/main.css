@@ -2646,29 +2646,29 @@ html:not(.platform-win):not(.platform-linux)
    currently selected"). With a box on every button the selected one was 2% darker than its
    neighbours, and a hovered neighbour darker still. Hover stays well under the selected fill.
    The strip's other icons (Contacts, Builds, own apps, Add apps) look the same. */
-:is(.toolbar-btn[data-tab], .desk-tabs .toolbar-btn) {
+:is(.toolbar-btn[data-tab], .toolbar-btn[data-board-view], .desk-tabs .toolbar-btn) {
   background: transparent;
 }
-:is(.toolbar-btn[data-tab], .desk-tabs .toolbar-btn):hover {
+:is(.toolbar-btn[data-tab], .toolbar-btn[data-board-view], .desk-tabs .toolbar-btn):hover {
   background: var(--hover);
 }
-:is(.toolbar-btn[data-tab], .desk-tabs .toolbar-btn).on {
+:is(.toolbar-btn[data-tab], .toolbar-btn[data-board-view], .desk-tabs .toolbar-btn).on {
   background: color-mix(in srgb, var(--accent) 18%, transparent);
   color: var(--accent);
 }
-:is(.toolbar-btn[data-tab], .desk-tabs .toolbar-btn).on .toolbar-ic {
+:is(.toolbar-btn[data-tab], .toolbar-btn[data-board-view], .desk-tabs .toolbar-btn).on .toolbar-ic {
   stroke-width: 1.6;
 }
 /* The pane opened beside the tab (⌥-click): open too, so a full-strength glyph in a clear outline;
    the fill stays with the tab. */
-:is(.toolbar-btn[data-tab], .desk-tabs .toolbar-btn).on.beside {
+:is(.toolbar-btn[data-tab], .toolbar-btn[data-board-view], .desk-tabs .toolbar-btn).on.beside {
   background: transparent;
   box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 45%, transparent);
 }
-:is(.toolbar-btn[data-tab], .desk-tabs .toolbar-btn).on.beside:hover {
+:is(.toolbar-btn[data-tab], .toolbar-btn[data-board-view], .desk-tabs .toolbar-btn).on.beside:hover {
   background: var(--hover);
 }
-:is(.toolbar-btn[data-tab], .desk-tabs .toolbar-btn):focus-visible {
+:is(.toolbar-btn[data-tab], .toolbar-btn[data-board-view], .desk-tabs .toolbar-btn):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }

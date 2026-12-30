@@ -966,7 +966,7 @@ export const ChatDesk = memo(function ChatDesk({
       aria-pressed={showing('board', view)}
       title={`${boardName(view)} · ⌥-click: open beside`}
     >
-      <BuiltinAppIcon id={view} />
+      <BuiltinAppIcon id={view} className="toolbar-ic" />
     </button>
   )
   const agentRevealAt = useStore((s) => s.agentRevealAt[deskKey] ?? 0)
@@ -1676,7 +1676,7 @@ export const ChatDesk = memo(function ChatDesk({
                   <path d={TAB_LOOK.board.path} />
                 </svg>
               ) : (
-                <BuiltinAppIcon id={tileView} />
+                <BuiltinAppIcon id={tileView} className="toolbar-ic" />
               )}
             </button>
             {!plain && (

@@ -71,6 +71,8 @@ test('pictures: each of the three views, wide and narrow, light and dark', async
     await icon(page, 'Contacts').click()
     await expect.poll(() => lit(page)).toEqual(['Contacts'])
     await expect(page.locator('.files-side:visible')).toHaveCount(0)
+    // The box fades out; the pointer stays on Contacts, where the click left it.
+    await expect(icon(page, 'Files')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
     const colours = await strip(page).evaluate((bar) => {
       const box = (n: string): string =>
         getComputedStyle(bar.querySelector(`[aria-label="${n}"]`)!).backgroundColor
@@ -78,7 +80,6 @@ test('pictures: each of the three views, wide and narrow, light and dark', async
       return { files: box('Files'), contacts: box('Contacts'), hover: root.getPropertyValue('--hover') }
     })
     console.log('strip colours', JSON.stringify(colours))
-    expect(colours.files).toBe('rgba(0, 0, 0, 0)')
     for (const theme of ['light', 'dark']) {
       await app.evaluate(
         ({ BrowserWindow }, theme) =>
@@ -234,11 +235,25 @@ test('everything still lands on the right view, and nothing is out of reach', as
         await expect(title(page)).toContainText(name)
       }
       await page.waitForTimeout(600)
-      await title(page).getByRole('button').click()
-      await expect(item('Builds')).toBeVisible()
-      await page.waitForTimeout(300)
-      await page.screenshot({ path: join(SHOTS!, `after-split-${width}.png`) })
-      await item('Todo').click()
+      // The window's one icon for this pane is lit like a tab: the strong fill and the heavier glyph.
+      const one = page.locator('.tile-tools:visible [data-board-view=contacts]')
+      await expect(one).toHaveClass(/\bon\b/)
+      await expect(one).toHaveCSS('background-color', /0\.18\)$/)
+      await expect(one.locator('.toolbar-ic')).toHaveCSS('stroke-width', '1.6px')
+      for (const theme of ['light', 'dark']) {
+        await app.evaluate(
+          ({ BrowserWindow }, theme) =>
+            BrowserWindow.getAllWindows()[0].webContents.send('app:set-theme', { theme }),
+          theme
+        )
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+        await title(page).getByRole('button').click()
+        await expect(item('Builds')).toBeVisible()
+        await page.waitForTimeout(500)
+        await page.screenshot({ path: join(SHOTS!, `after-split-${width}-${theme}.png`) })
+        await item(theme === 'light' ? 'Builds' : 'Todo').click()
+        if (theme === 'light') await ask(page, 'contacts')
+      }
     }
   } finally {
     await app.close()
