@@ -8,6 +8,19 @@
  */
 export type DeskTab = 'files' | 'board' | 'term' | 'browser'
 
+/** The board's pane holds three views, each with its own icon in the strip. */
+export type BoardView = 'todo' | 'contacts' | 'builds'
+
+/**
+ * The view to show for a saved one. `ships` is whether the project ships builds, undefined while
+ * main has not answered yet: Builds stays until it is known that there are none. Anything else
+ * saved (the Agents tab this pane once had) is Todo.
+ */
+export function boardViewOf(saved: string | null, ships: boolean | undefined): BoardView {
+  if (saved === 'contacts') return 'contacts'
+  return saved === 'builds' && ships !== false ? 'builds' : 'todo'
+}
+
 export type DeskTabsOpen = Record<DeskTab, boolean>
 
 /** What the desk draws in front when several are open (state saved by an older build). */

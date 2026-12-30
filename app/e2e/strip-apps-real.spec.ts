@@ -152,10 +152,7 @@ test('real stores: membership, temporary tools, own panes and 0/4/12 apps', asyn
       if (pane === 'files') await expect(page.locator('.files-side:visible')).toBeVisible()
       if (pane === 'browser') await expect(page.locator('.cbt-strip:visible')).toBeVisible()
       if (pane === 'contacts')
-        await expect(page.getByTestId('tab-contacts').filter({ visible: true })).toHaveAttribute(
-          'aria-selected',
-          'true'
-        )
+        await expect(page.locator('[data-testid=board-title]:visible')).toHaveText('Contacts')
     }
     await page.getByRole('button', { name: 'Keep in the bar', exact: true }).click()
     await expect(bar().getByRole('button', { name: 'Contacts', exact: true })).toHaveAttribute(
@@ -163,12 +160,9 @@ test('real stores: membership, temporary tools, own panes and 0/4/12 apps', asyn
       'true'
     )
     await bar().getByRole('button', { name: 'Contacts', exact: true }).click()
-    await expect(page.getByTestId('tab-contacts').filter({ visible: true })).toHaveCount(0)
+    await expect(page.locator('[data-testid=board-title]:visible')).toHaveCount(0)
     await bar().getByRole('button', { name: 'Contacts', exact: true }).click()
-    await expect(page.getByTestId('tab-contacts').filter({ visible: true })).toHaveAttribute(
-      'aria-selected',
-      'true'
-    )
+    await expect(page.locator('[data-testid=board-title]:visible')).toHaveText('Contacts')
     await setMembership([], originals)
 
     const own: string[] = []
