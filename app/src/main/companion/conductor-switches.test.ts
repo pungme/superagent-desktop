@@ -78,7 +78,9 @@ beforeAll(async () => {
   enrollApprovalKey('has-key', (publicKey.export({ format: 'der', type: 'spki' }) as Buffer).subarray(-65).toString('base64'))
   expect([approvalKeyOf('no-key'), approvalKeyOf('has-key')]).toEqual([null, expect.any(String)])
 })
-afterAll(() => {
+afterAll(async () => {
+  // A git read's news waits 200 ms: it must not look for its project in a closed database.
+  ;(await import('../session-git')).setGitUpdateHandler(null)
   store.getDb().close()
   rmSync(h.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
 })
