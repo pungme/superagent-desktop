@@ -38,6 +38,7 @@ import { connect as tcpConnect } from 'net'
 import { fileURLToPath } from 'url'
 import { basename, join } from 'path'
 import { EventEmitter } from 'events'
+import { randomUUID } from 'crypto'
 import { appendFileSync, renameSync, statSync } from 'fs'
 import { execFile } from 'child_process'
 import { listeningPids } from './platform-shell'
@@ -52,6 +53,7 @@ import {
   setSiteGrant,
   siteGrants
 } from './site-permissions'
+import { registerPageDownloadsIpc, saveTo, wireDownloads } from './page-downloads'
 import { KIND_LABEL, canRemember, siteName, siteOf, type SiteKind } from '../shared/site-permissions'
 
 // Lightweight pane-lifecycle trail for the "agent-opened pane is blank" reports —
@@ -335,18 +337,43 @@ function destroyTwin(window: BrowserWindow): void {
   twin = null
 }
 
+/** Set by index.ts: no agent has used this pane or the screen for a while (login-hand.ts). */
+let noAgentNear: (paneId: string) => boolean = () => false
+export function setNoAgentNear(fn: typeof noAgentNear): void {
+  noAgentNear = fn
+}
+
 const wiredSessions = new WeakSet<Electron.Session>()
 
-/** Everything a page's session needs before it loads anything. */
+/** Everything a page's session needs before it loads anything: PDFs, permissions, downloads. */
 function wireSession(ses: Electron.Session): void {
   if (wiredSessions.has(ses)) return
   wiredSessions.add(ses)
+  // Before the downloads: a local PDF's own save is settled first.
   wirePdfSaveBack(ses)
   const paneOf = (wc: Electron.WebContents): BrowserPane | null => {
     const id = paneIdOfWebContents(wc)
     return (id && panes.get(id)) || null
   }
   guardSession(ses, paneOf)
+  wireDownloads(ses, {
+    byPerson: (pane, wc) => {
+      if (!noAgentNear(pane.id)) return false
+      if (pane.visible && personActedIn(pane.window, pane.id)) return true
+      // Their click opened the tab this file came in.
+      const own = !wc.getURL() && tabOpener.get(paneIdOfWebContents(wc) ?? '')
+      return !!own && Date.now() - own.at < OPENED_MS
+    },
+    paneOf: (wc) => {
+      const pane = paneOf(wc) ?? panes.get(popupOpener.get(wc) ?? '') ?? null
+      // A link that opened a tab only to be a file: the row goes where the person clicked, the empty tab away.
+      const from = pane && !wc.getURL() ? tabOpener.get(pane.id) : undefined
+      const opener = from && panes.get(from.id)
+      if (!pane || !opener) return pane
+      setImmediate(() => tabsCommand(pane.window, pane.id, 'close'))
+      return opener
+    }
+  })
 }
 
 /** Our own window, the only one that may answer for the person: never a page or a pop-up. */
@@ -419,13 +446,7 @@ async function saveImageAs(
     defaultPath: suggestedImageName(url, suggested)
   })
   if (canceled || !filePath) return
-  const ses = wc.session
-  const onWillDownload = (_e: Electron.Event, item: Electron.DownloadItem): void => {
-    item.setSavePath(filePath)
-    ses.removeListener('will-download', onWillDownload)
-  }
-  ses.on('will-download', onWillDownload)
-  wc.downloadURL(url)
+  saveTo(wc, url, filePath)
 }
 
 /**
@@ -604,6 +625,12 @@ const tabBase = (id: string): string => id.replace(/::t[^:]*$/, '')
 /** Its tab strip is up, so a new tab has somewhere to go. */
 const hasTabs = (id: string): boolean => chatTabs(tabBase(id)).some((t) => t.id === id)
 
+/** The page a pop-up window came from. */
+const popupOpener = new WeakMap<Electron.WebContents, string>()
+/** The tab a link was opened from, until the new tab has shown a page. */
+const tabOpener = new Map<string, { id: string; at: number }>()
+const OPENED_MS = 10_000
+
 function tabsCommand(window: BrowserWindow, id: string, op: string): void {
   if (!window.isDestroyed())
     window.webContents.send('browser:tabs-command', { basePaneId: tabBase(id), op, tabId: id })
@@ -613,12 +640,16 @@ function tabsCommand(window: BrowserWindow, id: string, op: string): void {
 function openInTab(id: string, url: string, background: boolean): boolean {
   const pane = panes.get(id)
   if (!pane || pane.window.isDestroyed() || !hasTabs(id)) return false
+  // The tab's name is ours, so what it downloads can be told to belong here.
+  const tabId = `${tabBase(id)}::t${Date.now()}-${randomUUID().slice(0, 4)}`
+  tabOpener.set(tabId, { id, at: Date.now() })
   if (!background && hasKeyboard(pane.window, id))
     keyboardMoves.set(tabBase(id), { from: id, at: Date.now() })
   pane.window.webContents.send('browser:tabs-command', {
     basePaneId: tabBase(id),
     op: 'open',
     url,
+    tabId,
     background,
     after: id
   })
@@ -1323,6 +1354,7 @@ function makePane(
     applyBrowserIdentity(child.webContents)
     child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     popups.add(child)
+    popupOpener.set(child.webContents, id)
     if (!child.isVisible() && process.env.COVE_E2E_QUIET !== '1') {
       if (pane.visible) child.showInactive()
       else unseenPopups.set(child, id)
@@ -1332,7 +1364,9 @@ function makePane(
       unseenPopups.delete(child)
     })
   })
+  wc.once('did-navigate', () => tabOpener.delete(id))
   wc.once('destroyed', () => {
+    tabOpener.delete(id)
     for (const w of popups) if (!w.isDestroyed()) w.close()
     popups.clear()
   })
@@ -2187,6 +2221,7 @@ export function registerBrowserIpc(): void {
     wc.reloadIgnoringCache()
   })
   registerSitePermissionsIpc(isAppWindow)
+  registerPageDownloadsIpc(isAppWindow)
   // Find in page: `next` steps on from the last match, otherwise the words are new.
   ipcMain.on('browser:find', (_e, id: string, text: string, back: boolean, next: boolean) => {
     const wc = livePage(panes.get(id))

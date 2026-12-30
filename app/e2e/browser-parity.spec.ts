@@ -402,6 +402,38 @@ const saved = (): string[] => {
 }
 const row = (text: string) => window.locator('.browser-bar.download:visible', { hasText: text })
 
+test("the person's download is saved at once; a program and an agent's wait for a yes", async () => {
+  for (const b of await window.locator('.browser-bar.download:visible button[aria-label="Hide"]').all()) await b.click()
+  rmSync(join(dataDir, 'Downloads'), { recursive: true, force: true })
+  await quiet()
+  await press('file')
+  await expect(row('order.pdf')).toContainText('Saved in Downloads')
+  expect(saved()).toEqual(['order.pdf'])
+  // macOS checks what came from the web before it opens it.
+  expect(execFileSync('xattr', [join(dataDir, 'Downloads', 'order.pdf')], { encoding: 'utf8' })).toContain('com.apple.quarantine')
+  await press('tool')
+  await expect(row('setup.command')).toContainText('can run programs')
+  expect(saved()).toEqual(['order.pdf'])
+  await shot('downloads')
+  await row('setup.command').getByText('Don’t Save').click()
+  await expect(row('setup.command')).toHaveCount(0)
+  expect(readdirSync(join(dataDir, 'browser-downloads'))).toEqual([])
+
+  // A link that opens a tab only to be a file: no empty tab stays behind.
+  const open = await tabs(window).count()
+  await press('blankfile')
+  await expect(row('list.zip')).toContainText('Saved in Downloads')
+  await expect(tabs(window)).toHaveCount(open)
+
+  await window.waitForTimeout(3200)
+  await tool('browser_click', { text: 'Order form (PDF)' })
+  await expect(row('wants to save order.pdf')).toBeVisible()
+  expect(saved()).toEqual(['list.zip', 'order.pdf'])
+  await row('wants to save order.pdf').getByText('Save', { exact: true }).click()
+  await expect.poll(saved).toEqual(['list.zip', 'order (1).pdf', 'order.pdf'])
+  await quiet()
+})
+
 test("clearing a site's data removes its cookies and no other site's", async () => {
   const names = (): Promise<string[]> =>
     app.evaluate(async ({ session }) =>

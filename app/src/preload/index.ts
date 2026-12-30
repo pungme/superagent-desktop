@@ -1,5 +1,7 @@
 import type { BuildsPage } from '../shared/builds'
 import type { PermissionAnswer, PermissionCard } from '../main/site-permissions'
+import type { DownloadAct } from '../main/page-downloads'
+import type { DownloadRow } from '../shared/page-downloads'
 import type { ChatRef } from '../main/chat-spaces'
 export type { ChatRef }
 import type { RemoveResult } from '../shared/folder-stays'
@@ -494,6 +496,10 @@ export interface CoveApi {
   browserPermissionNow: (id: string) => Promise<PermissionCard | null>
   browserPermissionAnswer: (cardId: string, answer: PermissionAnswer) => Promise<boolean>
   onBrowserPermission: (id: string, cb: (card: PermissionCard | null) => void) => () => void
+  /** Downloads of this page (main/page-downloads.ts). */
+  browserDownloadsNow: (id: string) => Promise<DownloadRow[]>
+  browserDownloadAct: (downloadId: string, act: DownloadAct) => Promise<boolean>
+  onBrowserDownloads: (id: string, cb: (rows: DownloadRow[]) => void) => () => void
   /** The native menu behind the address bar's lock. */
   browserSiteMenu: (id: string, at: { x: number; y: number }) => void
   /** The person's own apps (main/user-apps.ts). */
@@ -1293,6 +1299,7 @@ export interface CoveApi {
       basePaneId: string
       op: 'open' | 'switch' | 'close' | 'reopen' | 'next' | 'prev'
       url?: string
+      /** With 'open': the new tab's id, when main chose it. */
       tabId?: string
       /** With 'open': the page in front stays in front. */
       background?: boolean
@@ -2488,6 +2495,11 @@ const cove: CoveApi = {
     ipcRenderer.invoke('browser:permission-answer', cardId, answer),
   onBrowserPermission: (id, cb) =>
     subscribe(`browser:permission:${id}`, (c) => cb(c as PermissionCard | null)),
+  browserDownloadsNow: (id) => ipcRenderer.invoke('browser:downloads-now', id),
+  browserDownloadAct: (downloadId, act) =>
+    ipcRenderer.invoke('browser:download-act', downloadId, act),
+  onBrowserDownloads: (id, cb) =>
+    subscribe(`browser:downloads:${id}`, (r) => cb(r as DownloadRow[])),
   browserSiteMenu: (id, at) => void ipcRenderer.invoke('browser:site-menu', id, at),
   userApps: {
     list: () => ipcRenderer.invoke('user-apps:list'),

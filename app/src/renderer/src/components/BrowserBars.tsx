@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PermissionAnswer, PermissionCard } from '../../../main/site-permissions'
+import type { DownloadAct } from '../../../main/page-downloads'
+import { downloadLine, type DownloadRow } from '../../../shared/page-downloads'
 import './browser-bars.css'
 
 /**
- * The bars between a page's toolbar and the page: a question from the site, find in page.
+ * The bars between a page's toolbar and the page: a question from the site, its downloads, find in page.
  * They push the page down: a page is a native view, so nothing can be drawn over it, and it cannot draw over
  * these. What only the person may answer is marked `data-agent-off` (lib/agent-guard.ts).
  */
@@ -17,6 +19,7 @@ export function BrowserBars({
   return (
     <>
       <PermissionBar paneId={paneId} />
+      <DownloadRows paneId={paneId} />
       <FindBar paneId={paneId} visible={visible} />
     </>
   )
@@ -75,6 +78,55 @@ function PermissionBar({ paneId }: { paneId: string }): React.JSX.Element | null
         <button onClick={() => say('once')}>{card.remember ? 'Only This Time' : 'Allow'}</button>
         {card.remember && <button onClick={() => say('allow')}>Always Allow</button>}
         {card.remember && <Close label="Not now" onClick={() => say('close')} />}
+      </div>
+    </div>
+  )
+}
+
+function DownloadRows({ paneId }: { paneId: string }): React.JSX.Element | null {
+  const rows = useFromMain<DownloadRow[]>(
+    paneId,
+    [],
+    window.cove.browserDownloadsNow,
+    window.cove.onBrowserDownloads
+  )
+  if (!rows.length) return null
+  return (
+    <div className="browser-downloads" data-agent-off aria-label="Downloads">
+      {rows.map((d) => (
+        <Download key={d.id} row={d} />
+      ))}
+    </div>
+  )
+}
+
+function Download({ row: d }: { row: DownloadRow }): React.JSX.Element {
+  const act = (a: DownloadAct): void => void window.cove.browserDownloadAct(d.id, a)
+  const asks = d.state === 'ask'
+  const moving = d.state === 'going' || d.state === 'paused'
+  return (
+    <div
+      className={`browser-bar download ${d.state}${d.risky ? ' risky' : ''}`}
+      {...(asks ? { 'data-agent-pending': '' } : {})}
+    >
+      <div className="browser-bar-words">
+        {!asks && <strong title={d.name}>{d.name}</strong>}
+        <span role={asks ? 'alert' : undefined}>{downloadLine(d)}</span>
+        {moving && d.total > 0 && (
+          <progress value={d.got} max={d.total} aria-label={`${d.name}, downloading`} />
+        )}
+      </div>
+      <div className="browser-bar-acts">
+        {asks && <button onClick={() => act('cancel')}>Don’t Save</button>}
+        {asks && <button onClick={() => act('keep')}>{d.risky ? 'Keep' : 'Save'}</button>}
+        {d.state === 'going' && <button onClick={() => act('pause')}>Pause</button>}
+        {d.state === 'paused' && <button onClick={() => act('resume')}>Resume</button>}
+        {moving && <button onClick={() => act('cancel')}>Cancel</button>}
+        {d.state === 'done' && !d.risky && <button onClick={() => act('open')}>Open</button>}
+        {d.state === 'done' && <button onClick={() => act('show')}>Show in Finder</button>}
+        {(d.state === 'done' || d.state === 'failed') && (
+          <Close label="Hide" onClick={() => act('hide')} />
+        )}
       </div>
     </div>
   )

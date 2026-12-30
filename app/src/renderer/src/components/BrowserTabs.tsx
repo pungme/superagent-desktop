@@ -197,9 +197,9 @@ export function BrowserTabs({
 
   const openTab = (
     url?: string,
-    { after, background }: { after?: string; background?: boolean } = {}
+    { id, after, background }: { id?: string; after?: string; background?: boolean } = {}
   ): void => {
-    const t: Tab = { id: newTabId(basePaneId), initialUrl: url }
+    const t: Tab = { id: id ?? newTabId(basePaneId), initialUrl: url }
     // `chosenId` null means "the first one": pin it, or a tab put before it would come to the front.
     setChosenId(background ? activeId : t.id)
     setTabs((cur) => {
@@ -252,7 +252,7 @@ export function BrowserTabs({
   useEffect(() => {
     return window.cove.onBrowserTabsCommand(({ basePaneId: forId, op, url, tabId, background, after }) => {
       if (forId !== basePaneId) return
-      if (op === 'open') openTab(url, { background, after })
+      if (op === 'open') openTab(url, { id: tabId, background, after })
       else if (op === 'reopen') reopenTab()
       else if (op === 'next' || op === 'prev') stepActive(op === 'next' ? 1 : -1)
       else if (tabs.some((t) => t.id === tabId)) {
