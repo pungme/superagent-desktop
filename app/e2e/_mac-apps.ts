@@ -69,7 +69,7 @@ print(json.dumps({'total': sum(months.values()), 'months': [{'month': k, 'count'
 /** Long, with words written from right to left, and a file that is not the app's. */
 export const REPORT = (file: string): string[] => ['/bin/echo', 'אבג/safe', 'rm', '-rf', '/Users/example/Documents', 'דהו/x', ...Array.from({ length: 24 }, (_, i) => `Part ${i + 1}: convert the holiday pictures into small ones and keep the originals where they are, in the folder of that year`), file, 'the end']
 
-export const HARBOR = (port: number, file: string): Record<string, string> => ({
+export const HARBOR = (port: number, file: string, tool: string): Record<string, string> => ({
   'index.html': page('Harbor', 'Connect it to begin', 'Connect…', '--bg:light-dark(#e8eff3,#15202a);--card:light-dark(#fff,#1e2c38);--line:light-dark(#c3d6de,#34495a);--main:#0b6b82').replace('</style>', 'main{grid-template-columns:repeat(3,1fr)}</style>'),
   'app.js': `${COMMON}
 async function show() {
@@ -87,7 +87,11 @@ async function show() {
       b.onclick = async () => { const s = await run('start', { project: 'tide-tables' }); if (s.ok) b.replaceWith(el('p', 'ok', s.value)) }
       const c = el('button', '', 'Print a report…'); c.id = 'report'
       c.onclick = () => run('report')
-      d.append(b, c)
+      const l = el('button', '', 'Tidy up…'); l.id = 'tidy'
+      l.onclick = () => run('tidy')
+      const n = el('button', '', 'Count…'); n.id = 'count'
+      n.onclick = () => run('count')
+      d.append(b, c, l, n)
     }
     return d
   }))
@@ -99,7 +103,10 @@ show()
     helpers: [
       { name: 'projects', why: 'It shows what changed in your projects.', kind: 'fenced', run: 'helpers/projects.sh', gives: 'json', example: [{ name: 'Bakery site', branch: 'main', changes: 3, unsaved: 0 }] },
       { name: 'start', why: 'It starts the server of a project you pick.', kind: 'full', command: ['/bin/sh', 'helpers/start.sh', '{project}'], inputs: { project: { type: 'choice', of: ['tide-tables', 'bakery-site'] } } },
-      { name: 'report', why: 'It prints a report.', kind: 'full', command: REPORT(file) }
+      { name: 'report', why: 'It prints a report.', kind: 'full', command: REPORT(file) },
+      // A link of the person's own to a program of the system, and a program that is installed.
+      { name: 'tidy', why: 'It tidies up the project.', kind: 'full', command: [tool, 'tide-tables'] },
+      { name: 'count', why: 'It counts the tides.', kind: 'full', command: ['node', 'helpers/count.js'] }
     ]
   }),
   'helpers/projects.sh': `# Branch, commits of the week and unsaved files of every project in the folder.
@@ -115,6 +122,8 @@ for d in */; do
 done
 [ "$sep" = '[' ] && printf '['
 printf ']'
+`,
+  'helpers/count.js': `console.log('12 tides')
 `,
   'helpers/start.sh': `# Starts the project's own server and leaves it running.
 /usr/bin/python3 -m http.server ${port} --bind 127.0.0.1 >/dev/null 2>&1 &

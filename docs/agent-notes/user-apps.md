@@ -290,7 +290,12 @@ the person picked, allowed once) and **full** (one command, shown exactly, asked
   come from that copy, the command runs in it, and it is deleted when nobody of its group is left. So an edit while the
   question is open, right after the yes or while the script runs changes nothing. Never run from the app's own folder, and never
   read the card's text from it. Shown whole: files the command names, and app files a shown file speaks of; the rest is named.
-  A script outside the app is refused; other things outside are named as "can still change after your yes".
+  Everything outside is walked name by name without following links (`outsideOf`): only what root alone may write, with every
+  folder and link on the way, is the system's and goes unsaid. The rest is named as "can still change after your yes", with where
+  a link leads, and compared after the yes (links, folders, file; also what was not there). An installed program found by its plain name (npm, brew's
+  links) is one calm line (`installed`). Refused without a question: a script outside, as the program or for a shell or interpreter
+  (`runsCode`; also a file it would only read: the script must name that itself), `..`, `/.vol`, and app files that hold the app's id, so
+  its real folder. Names in the copy are matched by inode, as the disk does. `sameCopy` leaves nothing out.
 - **Taking back raises the Keychain count first**, then writes the file; either is enough, both are retried every 5 s
   (`writeOwed`). When neither worked the person is told it is off only until Superagent quits (`MacState.unsaved`).
 - An app is always `The app “X”` in a question, never bare, and `reservedName` (shared/user-apps.ts) refuses names like
@@ -303,7 +308,7 @@ the person picked, allowed once) and **full** (one command, shown exactly, asked
   fenced helpers must not ship. New ways out go into that test first.
 - An app that asks, or ever was connected, gets `APP_CSP_STRICT` (no script in the page's text), and its own agent's turn counts
   as having read a stranger's text after `apps_check` (`readsTheMac`). `apps_check` never runs a helper: it gives the `example`.
-- Known limits: a hard link in the folder is a file of the folder; free disk space and load are visible; a copy can still be changed by somebody who may write in Superagent's own data (checked again before the start, not while it runs); `.git/config` may hold
+- Known limits: a script can still put together the real folder's path out of pieces (`cd ~/Library/App*/…/*/files`), it is on the card then; a hard link in the folder is a file of the folder; free disk space and load are visible; a copy can still be changed by somebody who may write in Superagent's own data (checked again before the start, not while it runs); `.git/config` may hold
   a token in a URL; the list of unreadable key files is known names only; a full command that leaves its process group
   outlives Disconnect (the card says so); `sandbox-exec` is deprecated by Apple.
 - Tests: `main/app-fence.test.ts`, `main/app-mac-store.test.ts`, `main/user-app-mac.test.ts`, `shared/user-app-names.test.ts`, `shared/user-app-mac.test.ts`; two made apps in the real app

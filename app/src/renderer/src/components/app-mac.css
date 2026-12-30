@@ -26,6 +26,7 @@
 .mac-link:hover { color: var(--text-primary); }
 .mac-ask .mac-no, .mac-panel .mac-no, .mac-connections .mac-no { margin: 6px 0 0; color: var(--uapp-warn); font-weight: 600; }
 .mac-warn { margin: 8px 0 0; color: var(--uapp-warn); overflow-wrap: anywhere; }
+.mac-installed { margin: 8px 0 0; color: var(--text-secondary); overflow-wrap: anywhere; }
 .mac-command, .mac-code pre, .mac-files pre { margin: 0; padding: 11px 13px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-content); font: 12.5px/1.5 ui-monospace, 'SF Mono', Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 /* The order on the screen is the order that runs: letters of a language written from right to left would else turn words round. */
 .mac-command, .mac-code pre, .mac-files pre, .mac-path, .mac-ltr, .mac-event small { direction: ltr; unicode-bidi: bidi-override; }

@@ -1,6 +1,6 @@
 import { expect, test, type ElectronApplication } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { HARBOR, SHOEBOX } from './_mac-apps'
 import { inApp, openFromPage, rig, shoot } from './_user-apps'
@@ -29,7 +29,7 @@ const press = async (app: ElectronApplication, id: string, sel: string): Promise
 const up = (): Promise<boolean> => fetch(`http://127.0.0.1:${PORT}/`).then((r) => r.ok, () => false)
 
 test('Shoebox and Harbor', async () => {
-  test.setTimeout(120_000)
+  test.setTimeout(300_000)
   if (SHOTS) mkdirSync(SHOTS, { recursive: true })
   const r = rig()
   const home = realpathSync.native(join(r.tmp, 'home'))
@@ -57,16 +57,20 @@ test('Shoebox and Harbor', async () => {
     if (branch === 'new-map') for (const f of ['map.js', 'tides.csv']) writeFileSync(join(d, f), '')
   }
 
+  const tool = join(home, 'Tools', 'tidy')
+  mkdirSync(join(home, 'Tools'))
+  symlinkSync('/usr/bin/true', tool)
+
   const env = { HOME: home }
   let { app, page } = await r.launch(env)
   const ids: string[] = []
-  for (const [name, files] of [['Shoebox', SHOEBOX], ['Harbor', HARBOR(PORT, join(invoices, '2026-12 Power.pdf'))]] as const) {
+  for (const [name, files] of [['Shoebox', SHOEBOX], ['Harbor', HARBOR(PORT, join(invoices, '2026-12 Power.pdf'), tool)]] as const) {
     writeFileSync(join(r.pages, `${name.toLowerCase()}.html`), files['index.html'])
     const m = await page.evaluate((n) => window.cove.userApps.make(`Make ${n} page:${n.toLowerCase()}`), name)
     ids.push(m!.id)
     await page.evaluate(([id, n]) => window.cove.userApps.rename(id, n), [m!.id, name])
     const dir = join(r.data, 'apps', m!.id, 'files')
-    await expect.poll(() => existsSync(join(dir, 'index.html')), { timeout: 15_000 }).toBe(true)
+    await expect.poll(() => existsSync(join(dir, 'index.html')), { timeout: 60_000 }).toBe(true)
     await page.waitForTimeout(1500)
     for (const [f, body] of Object.entries(files)) {
       mkdirSync(join(dir, f, '..'), { recursive: true })
@@ -168,7 +172,7 @@ test('Shoebox and Harbor', async () => {
       const script = ask.getByTestId('mac-file')
       await expect(script.locator('pre')).toBeHidden()
       await script.locator('summary').click()
-      await expect(script.locator('pre')).toHaveText(HARBOR(PORT, '')['helpers/start.sh'])
+      await expect(script.locator('pre')).toHaveText(HARBOR(PORT, '', '')['helpers/start.sh'])
       await pic(null, `10b-harbor-command-script-${t}`)
       await page.getByTestId('mac-no').click()
       await expect.poll(() => inApp(app, harbor, 'window.last')).toBe('refused')
@@ -199,6 +203,26 @@ test('Shoebox and Harbor', async () => {
       await expect(page.getByTestId('mac-outside')).toContainText('Invoices/2026-12 Power.pdf')
       await expect(page.getByTestId('mac-outside')).toContainText('can still change after your yes')
       await pic(null, `10d-harbor-long-command-end-${t}`)
+      await page.getByTestId('mac-no').click()
+      await page.waitForTimeout(3100)
+      // A link of the person's own, though it leads to the system's: named, and where it leads.
+      await press(app, harbor, '#tidy')
+      await expect(page.getByTestId('mac-outside')).toContainText(`${tool} → /usr/bin/true`)
+      await expect(page.getByTestId('mac-installed')).toBeHidden()
+      await expect(page.getByTestId('mac-yes')).toHaveAttribute('aria-disabled', 'false')
+      await pic(null, `12-harbor-link-${t}`)
+      // Turned while the question is open: nothing runs.
+      rmSync(tool)
+      symlinkSync('/usr/bin/false', tool)
+      await yes()
+      await expect.poll(() => inApp(app, harbor, 'window.last')).toBe('stopped')
+      rmSync(tool)
+      symlinkSync('/usr/bin/true', tool)
+      // An installed program is said calmly, and is no warning.
+      await press(app, harbor, '#count')
+      await expect(page.getByTestId('mac-installed')).toContainText('installed on your Mac')
+      await expect(page.getByTestId('mac-outside')).toBeHidden()
+      await pic(null, `13-harbor-installed-${t}`)
       await page.getByTestId('mac-no').click()
       await page.waitForTimeout(3100)
       // Somebody who keeps clicking: the wait starts again each time.

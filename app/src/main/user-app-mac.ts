@@ -403,7 +403,7 @@ async function runFull(w: BrowserWindow | MacAnswer, a: AppRow, request: Request
     const program = findProgram(filled[0], path, copy.dir)
     if (!program) return no('failed', `There is no program "${filled[0].slice(0, 80)}" on this Mac.`)
     const argv = [program, ...filled.slice(1)]
-    const named = await namedBy(argv, copy, [real, realOr(real), ...ours().flatMap((d) => [d, realOr(d)])])
+    const named = await namedBy(argv, !filled[0].includes('/'), copy, [real, realOr(real), ...ours().flatMap((d) => [d, realOr(d)])])
     if ('why' in named) return no('bad-call', named.why)
     const command = shownCommand([program.startsWith(`${copy.dir}/`) ? `./${program.slice(copy.dir.length + 1)}` : program, ...filled.slice(1)])
     if (open || w.isDestroyed() || (turns.get(a.id) ?? 0) !== turn) return no('busy', 'A question is open already.')
@@ -411,7 +411,7 @@ async function runFull(w: BrowserWindow | MacAnswer, a: AppRow, request: Request
       window: w,
       request,
       folder: null,
-      ask: { token: randomUUID(), appId: a.id, appName: shownName(a.name), kind: 'command', name, why: h.why, command, files: named.files, others: named.others, outside: named.outside }
+      ask: { token: randomUUID(), appId: a.id, appName: shownName(a.name), kind: 'command', name, why: h.why, command, files: named.files, others: named.others, outside: named.outside, installed: named.installed }
     })
     if (!y.yes) {
       refusedAt.set(`${a.id}:${name}`, Date.now())

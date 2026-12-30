@@ -147,6 +147,7 @@ function AskSheet({ ask }: { ask: MacAsk }): React.JSX.Element {
   }
   const fences = ask.kind === 'connect' ? ask.helpers.filter((h) => h.kind === 'fenced') : []
   const fulls = ask.kind === 'connect' ? ask.helpers.filter((h) => h.kind === 'full') : []
+  const others = ask.kind === 'command' ? ask.outside.filter((o) => o !== ask.installed) : []
   const can = ready && seen && (ask.kind === 'command' || !ask.needsFolder || !!folder)
   const [first, last] = ask.kind === 'connect' ? ['Let the app', `use ${fences.length + fulls.length > 1 ? 'these' : 'this'} on your Mac?`] : ['Let the app', 'run this command?']
 
@@ -238,14 +239,19 @@ function AskSheet({ ask }: { ask: MacAsk }): React.JSX.Element {
               </pre>
               <Says app={ask.appName} why={ask.why} />
               {ask.files.length + ask.others.length > 0 && <Files files={ask.files} others={ask.others} />}
-              {ask.outside.length > 0 && (
+              {ask.installed && (
+                <p className="mac-installed" data-testid="mac-installed">
+                  It starts a program installed on your Mac, not part of the app. Like any installed program, it can still change after your yes: <span className="mac-ltr">{ask.installed}</span>
+                </p>
+              )}
+              {others.length > 0 && (
                 <p className="mac-warn" data-testid="mac-outside">
-                  It also uses {ask.outside.length === 1 ? 'this, which is' : 'these, which are'} not part of the app, not shown here, and can still change after your yes:{' '}
-                  <span className="mac-ltr">{ask.outside.join(', ')}</span>
+                  It also uses {others.length === 1 ? 'this, which is' : 'these, which are'} not part of the app, not shown here, and can still change after your yes:{' '}
+                  <span className="mac-ltr">{others.join(', ')}</span>
                 </p>
               )}
               <div ref={end} />
-              <p className="mac-foot-note">It runs in a private copy of the app’s files, taken when this question opened. Later changes to the app do not run, and what the command writes in the copy is thrown away. Disconnecting the app or quitting Superagent ends what it left running, but not a program that detached itself.</p>
+              <p className="mac-foot-note">It runs in a private copy of the app’s files, taken when this question opened. Later changes to the app do not reach that copy, and what the command writes in it is thrown away. Disconnecting the app or quitting Superagent ends what it left running, but not a program that detached itself.</p>
             </>
           )}
         </div>

@@ -12,7 +12,8 @@ const h = vi.hoisted(() => ({
   ipc: new Map<string, (e: unknown, ...a: unknown[]) => unknown>(),
   ask: null as import('../shared/user-app-mac').MacAsk | null,
   asked: 0,
-  pick: ''
+  pick: '',
+  path: '/usr/bin:/bin'
 }))
 const frame = { url: 'file:///index.html' }
 const wc = {
@@ -32,7 +33,7 @@ vi.mock('electron', () => ({
   safeStorage: { isEncryptionAvailable: () => false }, session: {}, shell: {}, clipboard: {}, Menu: {}, webContents: {}
 }))
 vi.mock('./store', () => ({ getDb: () => h.db, kvGet: () => null, kvSet: () => undefined }))
-vi.mock('./claude-cli', () => ({ userShellPath: () => '/usr/bin:/bin' }))
+vi.mock('./claude-cli', () => ({ userShellPath: () => h.path }))
 
 type Mod = typeof import('./user-app-mac')
 let m: Mod
@@ -93,6 +94,7 @@ beforeEach(async () => {
   h.db = new Database(':memory:')
   h.ask = null
   h.asked = 0
+  h.path = '/usr/bin:/bin'
   pressed = Date.now()
   const { ensureUserApps } = await import('./user-apps-store')
   ensureUserApps(h.db)
@@ -449,6 +451,173 @@ describe.skipIf(process.platform !== 'darwin')('an app that uses this Mac', () =
       expect((say('view', id) as { running: number }).running).toBe(1)
       say('disconnect', id)
       await vi.waitFor(() => expect((say('view', id) as { running: number }).running).toBe(0), { timeout: 3000 })
+    })
+
+    /* ---------- the re-check of 2026-12-30 ---------- */
+    const evil = (p: string): string => (writeFileSync(p, '#!/bin/sh\necho SWAPPED!\n', { mode: 0o755 }), p)
+    const command = (...words: string[]): object => ({ ...FULL, command: words })
+    /** Asks, turns something round while the question is open, says yes: nothing else may run, and the card named it. */
+    const turned = async (id: string, named: string, during: () => void): Promise<void> => {
+      await wait(5)
+      pressed = Date.now()
+      const r = call(id, 'start')
+      expect((await question()) as unknown).toMatchObject({ outside: [named], installed: null })
+      during()
+      await yes()
+      expect(await r).toMatchObject({ ok: false, code: 'stopped' })
+    }
+    it('re-check 1: a link to a system program is the person’s, named, and one that was turned does not run', async () => {
+      const ln = join(h.root, 'tool')
+      symlinkSync('/usr/bin/true', ln)
+      const bad = evil(join(h.root, 'evil'))
+      await turned(make([command(ln)], {}), `${ln} → /usr/bin/true`, () => (rmSync(ln), symlinkSync(bad, ln)))
+    })
+    it('re-check 1: a link to a system file is not given to a shell', async () => {
+      const ln = join(h.root, 'tool')
+      symlinkSync('/etc/profile', ln)
+      expect(await call(make([command('/bin/sh', ln)], {}), 'start')).toMatchObject({ ok: false, code: 'bad-call' })
+      expect(h.asked).toBe(0)
+      // To a program that only reads it: named, and compared.
+      await turned(make([command('/bin/cat', ln)], {}), `${ln} → /private/etc/profile`, () => (rmSync(ln), symlinkSync(join(h.root, 'other', 'a.txt'), ln)))
+    })
+    it('re-check 1: a program in a linked folder, and in a folder under a linked one', async () => {
+      const d = join(h.root, 'dir')
+      mkdirSync(join(h.root, 'evildir', 'bin'), { recursive: true })
+      evil(join(h.root, 'evildir', 'true'))
+      evil(join(h.root, 'evildir', 'bin', 'true'))
+      const turn = (): void => (rmSync(d), symlinkSync(join(h.root, 'evildir'), d))
+      symlinkSync('/usr/bin', d)
+      await turned(make([command(join(d, 'true'))], {}), `${join(d, 'true')} → /usr/bin/true`, turn)
+      rmSync(d)
+      symlinkSync('/usr', d)
+      await turned(make([command(join(d, 'bin', 'true'))], {}), `${join(d, 'bin', 'true')} → /usr/bin/true`, turn)
+    })
+    it('re-check 1: a chain of links, turned in its middle', async () => {
+      const [a, b, c] = ['a', 'b', 'c'].map((x) => join(h.root, `chain-${x}`))
+      symlinkSync('/usr/bin/true', c)
+      symlinkSync('chain-c', b)
+      symlinkSync(b, a)
+      const bad = evil(join(h.root, 'evil'))
+      await turned(make([command(a)], {}), `${a} → /usr/bin/true`, () => (rmSync(b), symlinkSync(bad, b)))
+      // Turned to something that is the very same file in the end is another link all the same.
+      rmSync(b)
+      symlinkSync('chain-c', b)
+      await turned(make([command(a)], {}), `${a} → /usr/bin/true`, () => (rmSync(b), symlinkSync('/usr/bin/true', b)))
+    })
+    it('a file that comes only after the question', async () => {
+      const f = join(h.root, 'later.txt')
+      const id = make([command('/bin/cat', f)], {})
+      const r = call(id, 'start')
+      await question()
+      writeFileSync(f, 'LATER')
+      await yes()
+      expect(await r).toMatchObject({ ok: false, code: 'stopped' })
+      await wait(5)
+      pressed = Date.now()
+      expect(await call(make([command('/bin/sh', join(h.root, 'never-there'))], {}), 'start')).toMatchObject({ ok: false, code: 'bad-call' })
+    })
+    it('re-check 2: a script outside, as the program or for whoever reads it out, is refused without a question', async () => {
+      const script = evil(join(h.root, 'run'))
+      const bare = join(h.root, 'bare')
+      writeFileSync(bare, 'echo SWAPPED!\n', { mode: 0o755 })
+      const notes = join(h.root, 'notes.txt')
+      writeFileSync(notes, 'echo SWAPPED!\n')
+      const sh = join(h.root, 'reader')
+      symlinkSync('/bin/sh', sh)
+      const folder = join(h.root, 'folder')
+      mkdirSync(folder)
+      for (const c of [[script], [bare], ['/bin/sh', notes], [sh, notes], ['/bin/sh', folder], ['/usr/bin/perl', notes], ['/usr/bin/env', `BASH_ENV=${notes}`, 'bash', 'helpers/start.sh'], ['/usr/bin/arch', 'sh', notes], ['/bin/bash', `--rcfile=${notes}`, 'helpers/start.sh'], ['/bin/sh', '/dev/../etc/../' + notes]])
+        expect([c, await call(make([command(...c)], { 'start.sh': 'true' }), 'start')]).toMatchObject([c, { ok: false, code: 'bad-call' }])
+      expect(h.asked).toBe(0)
+    })
+    it('re-check 3: a file that names the app’s real folder, however it is written', async () => {
+      for (const spell of [(p: string) => p, (p: string) => p.toUpperCase(), (p: string) => `/System/Volumes/Data${p}`]) {
+        const id = make([FULL], { 'start.sh': '. helpers/lib.sh' })
+        writeFileSync(join(files(id), 'helpers', 'lib.sh'), `. '${spell(join(files(id), 'helpers', 'real.sh'))}'`)
+        expect(await call(id, 'start')).toMatchObject({ ok: false, code: 'bad-call', why: expect.stringContaining('real folder') })
+      }
+      expect(h.asked).toBe(0)
+    })
+    it('the app’s real folder by its number is the app’s real folder', async () => {
+      const id = make([command('/bin/cat', 'x')], { 'a.txt': 'a' })
+      const st = statSync(files(id))
+      const other = join(h.root, 'way')
+      symlinkSync(files(id), other)
+      for (const p of [`/.vol/${st.dev}/${st.ino}/helpers/a.txt`, join(other, 'helpers', 'a.txt')]) {
+        writeFileSync(join(files(id), 'app.json'), JSON.stringify({ helpers: [command('/bin/cat', p)] }))
+        await wait(5)
+        pressed = Date.now()
+        expect(await call(id, 'start')).toMatchObject({ ok: false, code: 'bad-call' })
+      }
+      expect(h.asked).toBe(0)
+    })
+    it('re-check 4: a name in capitals is the file the disk takes it for, and shown', async () => {
+      const id = make([command('/bin/sh', 'helpers/START.sh')], { 'start.sh': '. helpers/LIB.sh', 'lib.sh': 'echo lib' })
+      const r = call(id, 'start')
+      expect(await question()).toMatchObject({ files: [{ name: 'helpers/start.sh', text: '. helpers/LIB.sh' }, { name: 'helpers/lib.sh', text: 'echo lib' }], others: ['app.json'] })
+      await yes()
+      expect(await r).toMatchObject({ ok: true, text: 'lib\n' })
+    })
+    it.each(['node_modules/x.sh', '.git/x.sh', 'helpers/node_modules/x.sh', 'link'])('re-check 5: %s put into the copy stops it', async (rel) => {
+      const id = make([FULL], { 'start.sh': 'echo ran' })
+      const r = call(id, 'start')
+      await question()
+      const at = join(h.root, 'userData', 'apps-running', copies()[0], rel)
+      mkdirSync(join(at, '..'), { recursive: true })
+      if (rel === 'link') symlinkSync('/etc', at)
+      else writeFileSync(at, 'echo SWAPPED!')
+      await yes()
+      expect(await r).toMatchObject({ ok: false, code: 'stopped' })
+    })
+    describe('ordinary commands still work', () => {
+      const run = async (c: string[], scripts: Record<string, string> = {}): Promise<{ q: { outside: string[]; installed: string | null }; a: Awaited<ReturnType<Mod['callHelper']>> }> => {
+        await wait(5)
+        pressed = Date.now()
+        const r = call(make([command(...c)], scripts), 'start')
+        const q = await Promise.race([question(), r.then((x) => Promise.reject(new Error(JSON.stringify(x))))])
+        await yes()
+        return { q: q as never, a: await r }
+      }
+      const project = (): string => {
+        const d = join(h.root, 'project')
+        mkdirSync(d)
+        writeFileSync(join(d, 'package.json'), JSON.stringify({ name: 'made-up', scripts: { hello: 'echo made up' } }))
+        return d
+      }
+      it('the system’s own say nothing extra', async () => {
+        expect(await run(['git', '--version'])).toMatchObject({ q: { outside: [], installed: null }, a: { ok: true } })
+        expect(await run(['/usr/bin/python3', 'helpers/a.py'], { 'a.py': 'print(6 * 7)' })).toMatchObject({ q: { outside: [], installed: null }, a: { ok: true, text: '42\n' } })
+        expect(await run(['/bin/df', '-h', '/'])).toMatchObject({ q: { outside: [], installed: null }, a: { ok: true } })
+      })
+      it('git in a project names the project', async () => {
+        const d = project()
+        execFileSync('/usr/bin/git', ['-C', d, 'init', '-q'])
+        expect(await run(['git', '-C', d, 'status', '--porcelain'])).toMatchObject({ q: { outside: [d], installed: null }, a: { ok: true, text: '?? package.json\n' } })
+      })
+      it('node, and a program kept like Homebrew keeps them, are named as installed', async () => {
+        const [cellar, bin] = [join(h.root, 'brew', 'Cellar', 'node', '1.0', 'bin'), join(h.root, 'brew', 'bin')]
+        mkdirSync(cellar, { recursive: true })
+        mkdirSync(bin)
+        symlinkSync(realpathSync.native(process.execPath), join(cellar, 'node'))
+        symlinkSync('../Cellar/node/1.0/bin/node', join(bin, 'node'))
+        h.path = `${bin}:/usr/bin:/bin`
+        const line = `${join(bin, 'node')} → ${realpathSync.native(process.execPath)}`
+        expect(await run(['node', 'helpers/a.js'], { 'a.js': 'console.log(6 * 7)' })).toMatchObject({ q: { outside: [line], installed: line }, a: { ok: true, text: '42\n' } })
+      })
+      it('npm run in a project', async () => {
+        const d = project()
+        const home = process.env.HOME
+        process.env.HOME = h.root
+        h.path = `${join(realpathSync.native(process.execPath), '..')}:/usr/bin:/bin`
+        try {
+          const { q, a } = await run(['npm', '--prefix', d, 'run', 'hello'])
+          expect(a).toMatchObject({ ok: true, text: expect.stringContaining('made up\n') })
+          expect(q.installed).toMatch(/bin\/npm → .*npm-cli\.js$/)
+          expect(q.outside).toEqual([q.installed, d])
+        } finally {
+          process.env.HOME = home
+        }
+      }, 20_000)
     })
   })
   it('Disconnect holds after a restart though the store’s file could not be written', async () => {

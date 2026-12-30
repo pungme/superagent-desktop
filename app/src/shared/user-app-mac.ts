@@ -69,6 +69,11 @@ const SHELLS = /^(ba|z|da|k|c|tc|fi)?sh$/
 const INLINE_CODE = /^(-[A-Za-z]*[ceE]|--?(eval|command|execute|print|run)(=.*)?|-[er].+)$/
 const INTERPRETERS = /^((python|perl|ruby|node|php|osascript|lua|tclsh|deno|bun|swift|env|xargs|sudo|doas|nohup|nice|time|script|expect|awk|gawk|sed|find|ssh)[\d.]*|(ba|z|da|k|c|tc|fi)?sh)$/
 
+/** More of them, whose first file is code. */
+const READERS = /^(wish|irb|erb|rscript|pwsh|java|jshell|tsx|ts-node)[\d.]*$/
+/** A program that reads a file out as code, or starts another program that may. */
+export const runsCode = (name: string): boolean => INTERPRETERS.test(name.toLowerCase()) || READERS.test(name.toLowerCase())
+
 export type Read = { ok: true; helpers: MacHelper[] } | { ok: false; why: string }
 
 const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -257,6 +262,8 @@ export type MacAsk = {
       others: string[]
       /** Named by the command and not of the app: they can change after the yes. */
       outside: string[]
+      /** The one of `outside` that is the program itself, installed on this Mac and found by its name. */
+      installed: string | null
     }
 )
 
