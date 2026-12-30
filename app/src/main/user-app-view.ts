@@ -158,13 +158,30 @@ const webPreferences = (ses: Session): Electron.WebPreferences => ({
 
 /** A page of an app that may still save, and what others changed since it took its entries. */
 interface PageHere {
+  wc: WebContents
   frame: string
   /** By the phone or a newer page: this one may not write over it. */
   newer: Set<string>
   /** By an older page that was slow to go: this one may, and what it takes the place of is kept aside. */
   unseen: Map<string, string | null>
 }
-const pagesOf = new WeakMap<WebContents, PageHere[]>()
+/**
+ * All of one app that may still save, the newest start first: also those of a view that is closing, which can take
+ * seconds and be on while the phone saves or the app is open again.
+ */
+interface AppPages {
+  list: PageHere[]
+  restarted: number
+  /** The next start is ours, not one of the page's: the one still going keeps its place. */
+  ours: boolean
+}
+const noPages = (): AppPages => ({ list: [], restarted: 0, ours: false })
+const pagesOf = new Map<string, AppPages>()
+function pagesFor(id: string): AppPages {
+  let p = pagesOf.get(id)
+  if (!p) pagesOf.set(id, (p = noPages()))
+  return p
+}
 
 /** The guards on the page itself, and its one channel to main. Nothing of the app loads before this. */
 async function lockPage(
@@ -173,6 +190,7 @@ async function lockPage(
   data: {
     get: () => AppData
     save: (d: AppData) => void
+    pages: AppPages
     /** Entries that lost to newer ones, for the person to have after all. */
     aside?: (rows: unknown[][]) => void
   }
@@ -210,25 +228,26 @@ async function lockPage(
     !!e.senderFrame && e.senderFrame === wc.mainFrame && e.senderFrame.url.startsWith(own)
   // The page on screen and the one before it, which hands over its last entries as it goes: by then
   // another may be in its place. Only a frame that was the app's page itself is ever one of them.
-  let pages: PageHere[] = []
-  let restarted = 0
-  /** The next start is ours, not one of the page's: the one still going keeps its place. */
-  let ours = false
+  const { pages } = data
+  wc.once('destroyed', () => {
+    pages.list = pages.list.filter((p) => p.wc !== wc)
+  })
   const frameOf = (e: Electron.IpcMainEvent): string => `${e.processId}:${e.frameId}`
   wc.ipc.on('sa-app:load', (e) => {
     const ok = fromPage(e)
     if (ok) {
       const frame = frameOf(e)
-      pages = [{ frame, newer: new Set<string>(), unseen: new Map<string, string | null>() }, ...pages.filter((p) => p.frame !== frame)].slice(0, ours ? 3 : 2)
-      ours = false
-      pagesOf.set(wc, pages)
+      const here = { wc, frame, newer: new Set<string>(), unseen: new Map<string, string | null>() }
+      const before = pages.list.filter((p) => p.wc === wc && p.frame !== frame).slice(0, pages.ours ? 2 : 1)
+      pages.list = [here, ...pages.list.filter((p) => p.wc !== wc || before.includes(p))]
+      pages.ours = false
     }
     e.returnValue = ok ? { ...data.get() } : {}
   })
   wc.ipc.on('sa-app:save', (e, changes) => {
-    const at = pages.findIndex((p) => p.frame === frameOf(e))
+    const at = pages.list.findIndex((p) => p.wc === wc && p.frame === frameOf(e))
     if (at < 0) return
-    const { newer, unseen } = pages[at]
+    const { newer, unseen } = pages.list[at]
     const late = Array.isArray(changes) ? changes.filter((c) => Array.isArray(c) && newer.has(c[0])) : []
     if (late.length) data.aside?.(late)
     const take = late.length ? changes.filter((c: unknown) => !late.includes(c)) : changes
@@ -241,14 +260,15 @@ async function lockPage(
       if (over.length) data.aside?.(over)
       for (const [k, v] of rows) {
         unseen.delete(k)
-        pages.forEach((p, i) => (i > at ? p.newer.add(k) : i < at && p.unseen.set(k, v)))
+        pages.list.forEach((p, i) => (i > at ? p.newer.add(k) : i < at && p.unseen.set(k, v)))
       }
       // The new page already took its entries, without these: it starts once more. Not again and
       // again, for one that saves each time it goes.
-      if (at && Date.now() - restarted > 2000) {
-        restarted = Date.now()
-        ours = true
-        wc.reload()
+      const top = pages.list[0].wc
+      if (at && Date.now() - pages.restarted > 2000 && (top === wc || appPage(id) === top)) {
+        pages.restarted = Date.now()
+        pages.ours = true
+        top.reload()
       }
     }
     // Its store counts as we do (shared/user-app-data.ts), so this is not a page of ours any more.
@@ -322,15 +342,36 @@ function freshen(l: Live): void {
   l.view.webContents.reload()
 }
 
-/** Whether the page says it is made for the dark. Asked in a world of our own, so it only reads. */
-const SAYS_DARK = `/\\bdark\\b/.test(getComputedStyle(document.documentElement).colorScheme) ||
-  [...document.querySelectorAll('meta[name="color-scheme" i]')].some((m) => /\\bdark\\b/i.test(m.content))`
+const DARK_RULE = /prefers-color-scheme\s*:\s*dark/i
+/**
+ * Whether the page is made for the dark: it says so, has rules for it, or its words are light. If not
+ * known, its style files, which a page without an origin cannot read itself. Asked in a world of our
+ * own, so it only reads. The phone asks the same (AppPageScripts.swift, saysDark).
+ */
+const SAYS_DARK = String.raw`(() => {
+  const says = (t) => /\bdark\b/i.test(t), query = (t) => ${DARK_RULE}.test(t ?? '')
+  const has = (rules) => [...rules].some((r) => query(r.media?.mediaText) || (r.cssRules && has(r.cssRules)) || (r.styleSheet && within(r.styleSheet)))
+  const files = [...document.querySelectorAll('link[rel~="stylesheet" i]')].map((l) => l.href)
+  const within = (sheet) => { try { return query(sheet.media.mediaText) || has(sheet.cssRules) } catch { files.push(sheet.href); return false } }
+  const c = document.body && getComputedStyle(document.body).color.match(/^rgba?\((\d+), (\d+), (\d+)/)
+  return says(getComputedStyle(document.documentElement).colorScheme) ||
+    [...document.querySelectorAll('meta[name="color-scheme" i]')].some((m) => says(m.content)) ||
+    [...document.styleSheets, ...document.adoptedStyleSheets].some(within) ||
+    !!c && 0.3 * c[1] + 0.6 * c[2] + 0.1 * c[3] > 140 || files.slice(0, 50).map(String)
+})()`
 /** One that is not has the engine's black words, and nothing behind them: on the dark ground nobody can read it. */
-function groundOf(view: WebContentsView): void {
+function groundOf(id: string, view: WebContentsView): void {
   const wc = view.webContents
+  const darkFile = (url: unknown): boolean => {
+    const f = readAppFile(paths(id).files, id, String(url))
+    return f.ok && DARK_RULE.test(f.body.toString('utf8'))
+  }
   wc.on('dom-ready', () => {
     void wc.executeJavaScriptInIsolatedWorld(1001, [{ code: SAYS_DARK }]).then(
-      (dark) => !wc.isDestroyed() && view.setBackgroundColor(dark ? '#00000000' : '#ffffff'),
+      (r) => {
+        const dark = Array.isArray(r) ? r.some(darkFile) : r === true
+        if (!wc.isDestroyed()) view.setBackgroundColor(dark ? '#00000000' : '#ffffff')
+      },
       () => undefined
     )
   })
@@ -348,12 +389,13 @@ function open(window: BrowserWindow, id: string): Promise<Live> {
     // Clear, so the page's own ground shows and nothing flashes white in the dark.
     view.setBackgroundColor('#00000000')
     const wc = view.webContents
-    groundOf(view)
+    groundOf(id, view)
     const next: Live = { id, view, window, shown: false, usedAt: Date.now(), stale: false, watcher: null }
     try {
       await lockPage(id, wc, {
         get: () => keep.data(id),
         save: (d) => keep.save(id, d),
+        pages: pagesFor(id),
         aside: (rows) => keepAside(id, rows)
       })
     } catch (e) {
@@ -450,6 +492,9 @@ export function closeAppsOf(window: BrowserWindow): void {
 /** The folder is going away: nothing of it may be written or served after this. */
 export function forgetApp(id: string): void {
   closeApp(id)
+  const pages = pagesOf.get(id)
+  if (pages) pages.list = []
+  pagesOf.delete(id)
   keep.forget(id)
   asideHeld.delete(id)
   wanted.delete(id)
@@ -566,9 +611,10 @@ export async function savePhoneChanges(id: string, changes: PhoneChange[]): Prom
   }
   if (joined.keys.length) {
     keep.save(id, joined.data)
+    // Also a page that is closing: it is no longer held, and saves as it goes.
+    for (const p of pagesOf.get(id)?.list ?? []) for (const k of joined.keys) p.newer.add(k)
     const now = live.get(id)
     if (now) {
-      for (const p of pagesOf.get(now.view.webContents) ?? []) for (const k of joined.keys) p.newer.add(k)
       now.stale = true
       if (now.shown) {
         now.stale = false
@@ -630,7 +676,7 @@ export function checkApp(
       ])
     try {
       disown(wc)
-      await lockPage(id, wc, { get: () => copy, save: (d) => (copy = d) })
+      await lockPage(id, wc, { get: () => copy, save: (d) => (copy = d), pages: noPages() })
       let result: string | undefined
       await within(wc.loadURL(`${APP_SCHEME}://${id}/index.html`), 8000, 'opening')
       if (o.run) {

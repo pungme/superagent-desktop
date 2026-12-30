@@ -511,13 +511,16 @@ test('an app made only for light can be read in the dark', async () => {
     }
     await expect.poll(ground).toEqual([255, 255, 255, 255])
     // Made for both: as it was, with nothing white behind it.
-    const both = ['<meta name="color-scheme" content="light dark">', '<style>:root{color-scheme:light dark}</style>', '<style>:root{color-scheme:dark}</style>']
+    const both = ['<meta name="color-scheme" content="light dark">', '<style>:root{color-scheme:light dark}</style>', '<style>:root{color-scheme:dark}</style>',
+      // Its dark look is only in a rule for it, here and in a file, or in the words themselves.
+      '<style>@media (prefers-color-scheme: dark){body{color:#ccc}}</style>', '<link rel="stylesheet" href="dark.css">', '<style>body{color:#ddd}</style>']
+    writeFileSync(join(r.data, 'apps', id, 'files', 'dark.css'), '@supports (color: red) { @media (prefers-color-scheme:dark) { h1 { color: #ccc } } }')
     for (const [i, says] of both.entries()) {
       await show(2 + i, `${says}<h1>Words</h1>`)
       await expect.poll(async () => (await ground())[0], { message: says }).toBeLessThan(80)
     }
     // Its own ground is its own.
-    await show(9, '<style>body{background:#102030;color:#eee}</style><h1>Words</h1>')
+    await show(20, '<style>body{background:#102030;color:#eee}</style><h1>Words</h1>')
     // (Near enough: the picture is in the screen's own colours.)
     await expect.poll(async () => (await ground()).every((c, i) => Math.abs(c - [16, 32, 48, 255][i]) < 6)).toBe(true)
   } finally {

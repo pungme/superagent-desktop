@@ -9,7 +9,7 @@ import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { appsRpc } from '../src/main/companion/apps-rpc'
 import { getDb, initStore } from '../src/main/store'
-import { appPage, placeApp, setUserAppsRoot } from '../src/main/user-app-view'
+import { appPage, closeApp, placeApp, setUserAppsRoot } from '../src/main/user-app-view'
 import { addAppRow, appRow, ensureUserApps } from '../src/main/user-apps-store'
 import { registerPdfScheme } from '../src/main/pdf-scheme'
 
@@ -46,6 +46,7 @@ void app.whenReady().then(async () => {
         if (req.url === '/rpc') return appsRpc(b.method, b.params, 'test-phone')
         // The person at the Mac: the app on screen there, or off it.
         if (req.url === '/show') return placeApp(window, b.id, b.on ? { x: 0, y: 0, width: 800, height: 600 } : null).then(() => ({}))
+        if (req.url === '/close') return (closeApp(b.id), {})
         if (req.url === '/in') return { value: (await appPage(b.id)?.executeJavaScript(b.code, true)) ?? null }
         return null
       })().then(

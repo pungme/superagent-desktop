@@ -141,6 +141,37 @@ test('what a newer page took the place of is offered too', async () => {
   expect(disk()['d:a']).toBe('"newer"')
 })
 
+/** Closed, and it takes a while to go: then it saves. */
+const slowToClose = (ms: number): Promise<unknown> =>
+  onMac(`addEventListener('pagehide', () => { const t = Date.now(); while (Date.now() - t < ${ms}); superagent.data.set('a', 'older'); superagent.data.set('b', 'mine') }); 0`)
+
+for (const ms of [100, 350])
+  test(`closed on the Mac and ${ms} ms slow to go: the phone's save meanwhile stays`, async () => {
+    await host.ask('/show', { id: ID, on: true })
+    await expect.poll(shown).toBe('a=1,b=1')
+    await slowToClose(ms)
+    await host.ask('/close', { id: ID })
+    expect(await save([['d:a', '"phone"', '"1"']])).toMatchObject({ result: { saved: true } })
+    await expect.poll(() => disk()['d:b']).toBe('"mine"')
+    expect(disk()['d:a']).toBe('"phone"')
+    expect(aside()).toEqual({ entries: { 'd:a': ['"older"'] }, skipped: 0 })
+  })
+
+test('closed and opened again while the first is slow to go: the newer value stays, and the page shows what came late', async () => {
+  await host.ask('/show', { id: ID, on: true })
+  await expect.poll(shown).toBe('a=1,b=1')
+  await slowToClose(450)
+  await host.ask('/close', { id: ID })
+  await host.ask('/show', { id: ID, on: true })
+  await onMac(`new Promise((r) => (document.readyState === 'complete' ? r() : addEventListener('load', () => r()))).then(() => {
+    superagent.data.set('a', 'newer'); dispatchEvent(new Event('x')) })`)
+  await expect.poll(() => disk()['d:b'], { timeout: 4000 }).toBe('"mine"')
+  await new Promise((r) => setTimeout(r, 900))
+  expect(disk()['d:a']).toBe('"newer"')
+  expect(aside()).toEqual({ entries: { 'd:a': ['"older"'] }, skipped: 0 })
+  await expect.poll(shown).toBe('a=newer,b=mine')
+})
+
 test('an older page cannot fill the disk with what is kept aside, or end the hold with an event of its own', async () => {
   await host.ask('/show', { id: ID, on: true })
   await expect.poll(shown).toBe('a=1,b=1')

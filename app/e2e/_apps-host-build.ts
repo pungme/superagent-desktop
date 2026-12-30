@@ -35,7 +35,7 @@ export async function buildAppsHost(): Promise<void> {
 
 export interface Host {
   port: number
-  ask: (path: '/rpc' | '/show' | '/in', body: object) => Promise<any> // eslint-disable-line @typescript-eslint/no-explicit-any
+  ask: (path: '/rpc' | '/show' | '/close' | '/in', body: object) => Promise<any> // eslint-disable-line @typescript-eslint/no-explicit-any
   stop: () => Promise<void>
 }
 export async function startAppsHost(data: string, rows: object[], port = 0): Promise<Host> {
