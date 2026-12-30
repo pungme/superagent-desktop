@@ -7,6 +7,8 @@ export function sharedAppDevices<T extends PoolDevice>(devices: T[], created: Re
     Object.values(POOL_NAMES).includes(d.name) && devices.filter((other) => other.name === d.name).length === 1)
 }
 
+/** Apple's own. */
+const NEVER_REMOVED = /^com\.apple\./i
 export const APP_GRACE_MS = 5 * 60_000
 export const APP_UNINSTALL_MS = 10_000
 /** A handover looks this long at most before it either sends its one uninstall or gives the device on. */
@@ -25,6 +27,8 @@ export interface AppCleanupDeps {
   waiting?(udid: string): string[]
   /** This agent works or waits for something: its apps stay. Not known: it does. */
   active?(chatId: string): boolean
+  /** Every agent `active` says yes to now: the possible owners of an app nobody is known for. Null: cannot be told. */
+  about?(): string[] | null
   /** A pane still shows it. At a handover only test runners go then, never an app someone may be looking at. */
   viewed?(udid: string): boolean
   simctl(args: string[], signal: AbortSignal): Promise<string>
@@ -48,6 +52,16 @@ export const uncertainAppNote = (udid: string): string =>
  * while exactly these had the device; otherwise they are only who was about when it was first seen.
  */
 interface SeenApp { bundle: string; since: number; by: ReadonlySet<string>; sure: boolean }
+/** Stands for "somebody" where the active agents cannot be listed. */
+const SOMEBODY = '?'
+const strings = (x: unknown): x is string[] => Array.isArray(x) && x.every((v) => typeof v === 'string')
+/** One saved app, or as good as never seen when the entry has a wrong shape: then whose it is is not known. */
+function savedApp(x: unknown): SeenApp {
+  const [bundle, since, by, sure] = Array.isArray(x) ? (x as unknown[]) : []
+  return typeof bundle === 'string' && Number.isFinite(since) && strings(by) && typeof sure === 'boolean'
+    ? { bundle, since: since as number, by: new Set(by), sure }
+    : { bundle: '', since: 0, by: new Set(), sure: false }
+}
 type SavedApps = Record<string, { had: string[]; apps?: Record<string, [bundle: string, since: number, by: string[], sure: boolean]> }>
 
 /** The value, or null once `signal` fires. */
@@ -67,6 +81,8 @@ export class SimAppCleanup {
   private seen = new Map<string, Map<string, SeenApp>>()
   /** Who had the device since the last look at its apps: a new app is one of theirs. */
   private tenants = new Map<string, Set<string>>()
+  /** Those who claimed it while a look is under way: they stay tenants after it. */
+  private during = new Map<string, Set<string>>()
   private requested = new Map<string, number>()
   private running = new Set<string>()
   private flights = new Map<string, Promise<void>>()
@@ -77,10 +93,12 @@ export class SimAppCleanup {
     this.uncertain = new Set(uncertain.map((u) => u.toUpperCase()))
     this.installUnsafe = new Set(this.uncertain)
     try {
-      for (const [u, d] of Object.entries(JSON.parse(apps || '{}') as SavedApps)) {
-        const seen = d.apps && new Map(Object.entries(d.apps).map(([id, [bundle, since, by, sure]]) => [id, { bundle, since, by: new Set(by), sure }]))
+      for (const [u, d] of Object.entries(JSON.parse(apps || '{}') as Record<string, { had?: unknown; apps?: unknown } | null>)) {
+        // Without who had it since, nothing on it can be put down to anybody: as if never looked at.
+        if (!d || !strings(d.had)) continue
         this.tenants.set(u, new Set(d.had))
-        if (seen) this.seen.set(u, seen)
+        if (d.apps && typeof d.apps === 'object' && !Array.isArray(d.apps))
+          this.seen.set(u, new Map(Object.entries(d.apps).map(([id, a]) => [id, savedApp(a)])))
       }
     } catch { // a broken record: as if nothing had been looked at yet
       this.tenants.clear()
@@ -102,6 +120,7 @@ export class SimAppCleanup {
   /** Only the ones that may still lose an app: a pause after a confirmed removal ends with Superagent's restart. */
   private save(): void { this.deps.saveUncertain?.([...this.installUnsafe]) }
   private had(u: string, chatId: string): void {
+    this.during.get(u)?.add(chatId)
     if (this.tenants.get(u)?.has(chatId)) return
     this.tenants.set(u, (this.tenants.get(u) ?? new Set()).add(chatId))
     this.saveApps()
@@ -189,33 +208,36 @@ export class SimAppCleanup {
       if (!(await safe())) { this.idle.delete(udid); return [] }
       const since = this.idle.get(udid) ?? this.deps.now()
       this.idle.set(udid, since)
+      // The record keeps everybody until the answer is in: Superagent may stop meanwhile.
+      this.during.set(udid, new Set())
+      const apps = inventory(await this.deps.simctl(['listapps', udid], signal))
       const had = new Set(this.tenants.get(udid))
-      this.tenants.delete(udid)
-      let apps: Record<string, unknown>
-      try {
-        apps = inventory(await this.deps.simctl(['listapps', udid], signal))
-      } catch (e) {
-        for (const c of had) this.had(udid, c)
-        throw e
-      }
-      // Somebody who came during the look may have installed something in it.
-      for (const c of this.tenants.get(udid) ?? []) had.add(c)
       // Installation identity is the container path from simctl, not just the bundle ID. A reinstall
       // changes it and restarts the grace. A real app without one is never removed.
       // Whose it is: known for certain only when it was not there at the look before and somebody had the device
-      // since. Otherwise it may be anybody's who had it or waits for it now.
+      // since. Otherwise it may be anybody's who had it, waits for it, or is active at all now.
       const previous = this.seen.get(udid)
       const inLine = this.deps.waiting?.(udid) ?? []
-      const sure = !!previous && had.size > 0
-      const may = sure ? had : new Set([...had, ...inLine])
+      let anybody: Set<string> | null = null
       const observed = new Map<string, SeenApp>()
       for (const [id, value] of Object.entries(apps)) {
         const bundle = value && typeof value === 'object' ? (value as Record<string, unknown>).Bundle : null
         if (typeof bundle !== 'string' || !bundle) continue
         const old = previous?.get(id)
-        observed.set(id, old?.bundle === bundle ? old
-          : { bundle, since: this.deps.now(), by: new Set([...(old?.by ?? []), ...may]), sure })
+        if (old?.bundle === bundle) {
+          observed.set(id, old)
+          continue
+        }
+        const sure = !!previous && had.size > 0 && old?.bundle !== ''
+        if (!sure && !anybody && !NEVER_REMOVED.test(id)) {
+          const about = this.deps.about ? this.deps.about() : this.deps.active ? [SOMEBODY] : []
+          // Not to be told now: nothing is decided or written down, the next look tries again.
+          if (!about) return []
+          anybody = new Set([...had, ...inLine, ...about])
+        }
+        observed.set(id, { bundle, since: this.deps.now(), by: new Set([...(old?.by ?? []), ...(sure ? had : (anybody ?? []))]), sure })
       }
+      this.tenants.set(udid, new Set(this.during.get(udid)))
       this.seen.set(udid, observed)
       this.saveApps()
       for (const [id, value] of Object.entries(apps)) {
@@ -224,7 +246,7 @@ export class SimAppCleanup {
           continue
         }
         const app = value as Record<string, unknown>
-        if (id.toLowerCase().startsWith('com.apple.') || app.ApplicationType === 'System') continue
+        if (NEVER_REMOVED.test(id) || app.ApplicationType === 'System') continue
         if (app.ApplicationType !== 'User' || app.CFBundleIdentifier !== id || !/^[A-Za-z0-9][A-Za-z0-9.-]+$/.test(id)) {
           this.deps.log(`sim app cleanup kept ${id}: ownership/type unknown`)
           continue
@@ -285,7 +307,10 @@ export class SimAppCleanup {
       }
     } catch (e) {
       this.deps.log(`sim app cleanup kept remaining apps on ${udid}: ${String(e)}`)
-    } finally { this.running.delete(udid) }
+    } finally {
+      this.during.delete(udid)
+      this.running.delete(udid)
+    }
     return gone
   }
 }

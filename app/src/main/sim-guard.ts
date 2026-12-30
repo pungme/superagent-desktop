@@ -25,7 +25,7 @@ import {
  */
 
 const UDID = /\b[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\b/gi
-const MAY_DRIVE = /\b(?:simctl|xcodebuild|xcrun|maestro|fastlane|idb|baguette|sim\w*|make)\b|\.(?:sh|py|rb|mjs|cjs|js|swift)\b/i
+const MAY_DRIVE = /\b(?:simctl|xcodebuild|xcrun|maestro|fastlane|idb|baguette|sim\w*|make|expo|flutter|detox|react-native|run:ios|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?ios)\b|\.(?:sh|py|rb|mjs|cjs|js|swift)\b/i
 /** simctl verbs that only look. */
 const READS = /^(list|help|runtime|getenv|get_app_container|listapps|appinfo|diagnose|logverbose)$/
 
@@ -125,8 +125,8 @@ export function simShellVerdict(command: string, who: SimHolders): string | null
   return null
 }
 
-/** Told once that a script may hit a device that must restart first (chat and device). */
-const warned = new Set<string>()
+/** Told once, per command, that a script may hit a device that must restart first (by chat and device). */
+const warned = new Map<string, Set<string>>()
 
 /** Called before a shell tool runs; null lets it through. */
 export async function simulatorBeforeShell(
@@ -158,8 +158,8 @@ export async function simulatorBeforeShell(
     // Only what installs, launches or tests on this device waits for the restart: reading, git, unit tests, builds go on.
     const does = deviceCommand(command, udid, udid.toUpperCase() === mine?.toUpperCase())
     if (does === 'drives') return `Not run: ${unsafe}`
-    if (does === 'unclear' && !warned.has(asked)) {
-      warned.add(asked)
+    if (does === 'unclear' && !warned.get(asked)?.has(command)) {
+      warned.set(asked, (warned.get(asked) ?? new Set()).add(command))
       return `Not run, said once: ${unsafe} If this command does not install or test on that simulator, run it again as it is.`
     }
   }

@@ -129,9 +129,14 @@ describe('what a command does to a device that must restart first', () => {
     'nice -n 5 xcodebuild test -scheme A', 'env CI=1 xcodebuild test -scheme A', 'bash -lc "xcodebuild test -scheme A"',
     'set -o pipefail; xcodebuild test -scheme A | xcbeautify', `xcodebuild test -destination "platform=iOS Simulator,id=${DUO}"`,
     'bundle exec fastlane test', 'maestro test flow.yaml', `./ios-run.sh ${DUO}`, `node run.js --device=${DUO}`,
-    'bash <<EOF\nxcodebuild test -scheme A\nEOF'
+    'bash <<EOF\nxcodebuild test -scheme A\nEOF', `cat <<'EOF' | bash\nxcodebuild test -scheme A\nEOF`,
+    'timeout -s KILL 600 xcodebuild test -scheme A', 'gtimeout --signal KILL 10m xcodebuild test -scheme A',
+    'env -u X xcodebuild test -scheme A', 'sudo -u me xcodebuild test -scheme A', 'arch -arm64 xcodebuild test -scheme A',
+    'caffeinate -i xcodebuild test -scheme A', 'xcrun -sdk iphonesimulator simctl install "$UDID" A.app',
+    'OUT="$(xcodebuild test -scheme A)"', `echo A.app | xargs xcrun simctl install ${DUO}`,
+    `find . -name '*.app' -exec xcrun simctl install ${DUO} {} ;`, `UDID=${DUO} ./ios-run.sh`
   ])('drives: %s', (l) => expect(does(l)).toBe('drives'))
-  it.each(['./ios-run.sh', 'bash scripts/ios-run.sh', 'npx expo run:ios', 'flutter run', 'make test-ios'])('unclear: %s', (l) =>
+  it.each(['./ios-run.sh', 'bash scripts/ios-run.sh', 'npx expo run:ios', 'flutter run', 'make test-ios', 'npm run ios', 'yarn detox test'])('unclear: %s', (l) =>
     expect(does(l)).toBe('unclear')
   )
   it.each([
@@ -139,6 +144,13 @@ describe('what a command does to a device that must restart first', () => {
     `xcrun simctl io ${DUO} screenshot a.png`, `xcrun simctl listapps ${DUO}`, `gh pr view 1 --json ${DUO}`,
     `gh pr comment 1 --body "run xcodebuild test on ${DUO}"`, `git commit -m "simctl install ${DUO}"`, `grep -rn ${DUO} docs`,
     `cat > notes.md <<'EOF'\nxcrun simctl install ${DUO} A.app\nEOF`, 'make lint', 'npx vitest run a.test.js',
-    'python3 tools/x.py', 'cat ios-run.sh', `xcodebuild test -destination id=${IPAD}`, `xcrun simctl shutdown ${DUO} && xcrun simctl boot ${DUO}`
+    'npx vitest run src/shared/sim-line.test.ts', 'node node_modules/vitest/vitest.mjs run src/main/sim-guard.test.ts',
+    'xcodebuild -scheme test build', 'python3 tools/x.py', 'cat ios-run.sh', `xcodebuild test -destination id=${IPAD}`, `xcrun simctl shutdown ${DUO} && xcrun simctl boot ${DUO}`
   ])('neither: %s', (l) => expect(does(l)).toBeNull())
+})
+
+it('ends on every wrapper, with or without options of its own', () => {
+  for (const w of ['nice', 'arch', 'time', 'nohup', 'caffeinate', 'timeout', 'env', 'sudo', 'xcrun', 'exec'])
+    for (const o of ['', '-x', '5', '-x 5 -y']) expect(deviceCommand(`${w} ${o}`, DUO, true)).toBeNull()
+  expect(deviceCommand('echo "$(', DUO, true)).toBeNull()
 })

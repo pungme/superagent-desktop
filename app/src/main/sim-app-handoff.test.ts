@@ -47,7 +47,7 @@ it('warns once about a script it cannot judge, and anew when the device is block
   quarantined()
   expect(await run('./ios-run.sh')).toContain('said once')
   expect(await run('./ios-run.sh')).toBeNull()
-  expect(await run('npx expo run:ios')).toBeNull()
+  expect(await run('npx expo run:ios')).toContain('said once') // another command, its own warning
   expect(await run('timeout 600 xcodebuild test -scheme A')).toContain('sim_boot')
   await starting(U, async () => undefined)
   expect(await run('./ios-run.sh')).toBeNull()

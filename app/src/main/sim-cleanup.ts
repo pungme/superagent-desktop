@@ -989,17 +989,36 @@ const APP_UNCERTAIN_KEY = 'sim.appCleanupUncertain'
 const APP_OWNERS_KEY = 'sim.appOwners'
 let appCleaner: SimAppCleanup | null = null
 const startedAt = Date.now()
+/** This long after its last turn an agent that did not say how it stands may still wait for the person. */
+const OPEN_END_MS = 24 * 60 * 60_000
+interface OwnerRow { c: number | null; s: string | null; at: number }
+const OWNER_COLUMNS = 'conductorClosedAt AS c, conductorState AS s, updatedAt AS at'
+/** Just started: agents that were cut off are being resumed and do not show as working yet. */
+const starting = (now: number): boolean => now - startedAt < APP_GRACE_MS
+function ownerActive(chatId: string, r: OwnerRow | undefined, now: number): boolean {
+  if (isAgentBusy(chatId) || simWanted(chatId)) return true
+  if (!r || r.c != null || r.s === 'done') return false
+  if (r.s === 'waiting' || r.s === 'needs-you' || r.s === 'ready') return true
+  // An ordinary chat saves no state, and a stopped or parked agent may have ended on a question.
+  return !(now - r.at >= OPEN_END_MS)
+}
 /** Its apps on a shared simulator stay: it works, waits for something or somebody, or that cannot be told. */
 export function appOwnerActive(chatId: string, now = Date.now()): boolean {
-  // Just started: agents that were cut off are being resumed and do not show as working yet.
-  if (now - startedAt < APP_GRACE_MS || isAgentBusy(chatId) || simWanted(chatId)) return true
+  if (starting(now)) return true
   try {
-    const r = getDb()
-      .prepare('SELECT conductorClosedAt AS c, conductorState AS s FROM chats WHERE id = ?')
-      .get(chatId) as { c: number | null; s: string | null } | undefined
-    return !!r && r.c == null && (r.s === 'waiting' || r.s === 'needs-you')
+    return ownerActive(chatId, getDb().prepare(`SELECT ${OWNER_COLUMNS} FROM chats WHERE id = ?`).get(chatId) as OwnerRow | undefined, now)
   } catch {
     return true
+  }
+}
+/** Every agent whose apps stay now: the possible owners of an app nobody is known for. Null: cannot be told. */
+export function activeAppOwners(now = Date.now()): string[] | null {
+  if (starting(now)) return null
+  try {
+    const rows = getDb().prepare(`SELECT id, ${OWNER_COLUMNS} FROM chats`).all() as (OwnerRow & { id: string })[]
+    return rows.filter((r) => ownerActive(r.id, r, now)).map((r) => r.id)
+  } catch {
+    return null
   }
 }
 function makeAppCleaner(uncertain: string[]): SimAppCleanup {
@@ -1009,6 +1028,7 @@ function makeAppCleaner(uncertain: string[]): SimAppCleanup {
   viewed: isMirroring,
   waiting: simWaiters,
   active: (chatId) => appOwnerActive(chatId),
+  about: () => activeAppOwners(),
   saveApps: (json) => kvSet(APP_OWNERS_KEY, json),
   unused: async (u, handoff) => {
     if (chatsOnSimulator(u).length || (!handoff && (isMirroring(u) || simHasWaiters(u)))) return false
