@@ -39,8 +39,47 @@ describe('the state block says what changed', () => {
     expect(b).toContain('Open promises: 2 as before')
     expect(b).toContain('Open watches: 1 as before')
     expect(b).not.toContain('Land the rules')
-    // Never shortened: Main must not relay one of these as a wait.
-    expect(b).toContain('but it already happened')
+    // Named on every message, with the rule: Main must not relay one of these as a wait.
+    expect(b).toMatch(/STALE WAITS \(.*never call them waiting on it.*\): #102, as said before\./)
+  })
+  it('a stale wait goes in full when it is new or its words change, the others by name', () => {
+    const [, , c, d] = chain({}, { staleWaits: [...base.staleWaits!, '- #103 waits on "CI", but it already happened'] }, { staleWaits: ['- #102 waits on "#91", but it already happened'] })
+    expect(c).toContain('- #103 waits on "CI"')
+    expect(c).toContain('- as said before: #102')
+    expect(c).not.toContain('waits on "#90"')
+    expect(d).toContain('waits on "#91"')
+  })
+  it('"status?" gets every agent whole, and the rest still as changes', () => {
+    const [, b, c] = chain({ message: 'how far is it?', wholeAgents: true }, {})
+    for (const w of ['- #101 · Import · Working', '- #102 · Rules', ASK]) expect(b).toContain(w)
+    expect(b).toContain('Open promises: 2 as before')
+    expect(b).not.toContain('Land the rules')
+    expect(c).toContain('#101 Working; #102 Waiting')
+  })
+  it('the index names an entry once, and says a deleted one; another order of projects is no change', () => {
+    const row = (key: string, text = key): { key: string; kind: string; text: string; updatedAt: number } => ({ key, kind: 'fact', text, updatedAt: 1 })
+    const m = [row('alpha schema', 'alpha words'), row('gamma', 'gamma words')]
+    const t = chain(
+      { memory: m, otherConductors: ['Moff', 'Abel'], prev: null },
+      { memory: m, otherConductors: ['Abel', 'Moff'], message: 'alpha schema' },
+      { memory: [...m, row('delta', 'delta words')], otherConductors: ['Abel', 'Moff'] },
+      { memory: [m[0]], otherConductors: ['Abel', 'Moff'] }
+    )
+    expect(t[1]).toContain('gamma words')
+    expect(t[2]).not.toContain('gamma words')
+    expect(t[2]).not.toContain('Moff')
+    expect(t[3]).toMatch(/Index, new or changed:\n- \[fact\] delta: delta words\n(?!- )/)
+    expect(t[4]).toContain('Deleted from your memory: gamma; delta.')
+  })
+  it("the Mac's lines go when they change; two of one subject go together", () => {
+    const load = ['Mac load 3 on 18 cores.', 'iPhone simulator: held by #1', 'iPhone simulator: held by #2']
+    const t = chain({ load, prev: null }, { load }, { load: ['Mac load 9 on 18 cores.', load[1]] })
+    expect(t[1]).toContain('held by #2')
+    expect(t[2]).not.toContain('held by')
+    expect(t[2]).toContain('Unchanged since your last message: ')
+    expect(t[3]).toContain('Mac load 9')
+    expect(t[3]).toContain('held by #1')
+    expect(t[3]).not.toContain('None any more')
   })
   it('an agent that changed goes whole, one that left is named, a clock is no change', () => {
     const [, b, c] = chain(

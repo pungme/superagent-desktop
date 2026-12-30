@@ -86,6 +86,10 @@ describe('buildAgentArgs', () => {
       expect(both.hooks.Stop[0].hooks[0]).toMatchObject({ type: 'command', command: "sh '/u/s.sh'", timeout: 600 })
       const only = JSON.parse(valueAfter(buildAgentArgs({ cwd: root }, { finishHook: '/u/s.sh' }), '--settings')!)
       expect(Object.keys(only)).toEqual(['hooks'])
+      expect(Object.keys(only.hooks)).toEqual(['Stop'])
+      // A Conductor's compaction note stands beside the Stop hook, not instead of it.
+      const main = JSON.parse(valueAfter(buildAgentArgs({ cwd: root }, { finishHook: '/u/s.sh', compactHook: { PreCompact: [1] } }), '--settings')!)
+      expect(Object.keys(main.hooks)).toEqual(['Stop', 'PreCompact'])
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

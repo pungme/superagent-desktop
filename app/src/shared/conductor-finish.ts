@@ -2,7 +2,7 @@ import { judgeReply, endsMidWork, statusLine, waitsOnPerson } from './conductor-
 import { judgeIdle } from './conductor-keepgoing'
 import { imagesInText } from './agent-images'
 import { withAskRef } from './ask-link'
-import { CHECK_BEFORE_REPORTING, auditFinish, auditText, type ImageFact } from './finish-audit'
+import { CHECK_BEFORE_REPORTING, CHECK_BEFORE_REPORTING_SHORT, auditFinish, auditText, type ImageFact } from './finish-audit'
 
 /**
  * Finish reports (2026-11-30, WD-231): the Conductor told the person "#123 is still making the
@@ -178,8 +178,12 @@ function excerpt(reply: string, max: number): string {
   return `${cut} …${ask ? `\n${ask}` : ''}`
 }
 
-/** The message that wakes Main: every agent that finished in this batch, one block each. */
-export function finishReportText(items: FinishItem[]): string {
+/**
+ * The message that wakes Main: every agent that finished in this batch, one block each. `known`: the whole
+ * order is further up in its conversation (since the last compaction), so it goes in short: 3.2 KB word for
+ * word with every finish filled a busy Conductor (2026-12-29).
+ */
+export function finishReportText(items: FinishItem[], known = false): string {
   const n = items.length
   const per = n <= 2 ? 1400 : n <= 5 ? 700 : 350
   const pics = n <= 5 ? 4 : 2
@@ -187,7 +191,7 @@ export function finishReportText(items: FinishItem[]): string {
     n === 1
       ? `[Superagent] Finished: ${label(items[0])} ${KIND_WORDS[items[0].kind]}.`
       : `[Superagent] Finished: ${n} agents. ${items.map((i) => `${label(i)} ${KIND_WORDS[i.kind]}`).join('; ')}.`
-  const how =
+  const how = known ? CHECK_BEFORE_REPORTING_SHORT :
     'Do the next step BEFORE you report (2026-12-13, never relay a finish without it): for each agent below whose work is on main (conductor_verify) with nothing open, mark it done but do not close it: the person has not seen it yet, and Superagent closes it by itself once they have. A real-device check stays a to-do for the person, not a reason to leave it unmarked. Start or send whatever else an agent can do. ' +
     'Tell the person now, on your own, in one short message (they did not ask and should not have to): ' +
     'per agent one or two plain sentences with what it delivered, or exactly what it needs from them. ' +
