@@ -21,7 +21,6 @@ const BUILTINS = new Set([
 ])
 
 export const COMPACT_NOTICE = 'Compacted: kept notes, open promises and the agent list'
-export const COMPACTING_NOTICE = 'Compacting the conversation…'
 export const COMPACT_QUEUED_NOTICE = 'Compacting as soon as this turn ends.'
 
 export const HELP_REPLY =

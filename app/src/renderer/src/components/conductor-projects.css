@@ -1,10 +1,4 @@
 /* Settings → Conductor: the rail of Conductors and the side-by-side rules (ConductorRules.tsx). */
-.cset-intro {
-  margin: 0 2px 18px;
-  font-size: 13px;
-  line-height: 1.4;
-  color: var(--text-secondary);
-}
 /* One column: the Conductors are a row of chips above the cards, and every section label, card and
    note below shares the page column's left and right edges (2026-12-17, "can u align ui please"). */
 .cset-layout,

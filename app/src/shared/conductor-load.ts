@@ -9,11 +9,7 @@
  * person sees.
  */
 
-import { LOAD_POLICY, isWarmLoad, overBusyLine } from './load-policy'
-
-/** The gate's kinds (shared/heavy-jobs.ts HeavyKind), plus a booted simulator. */
-export type HeavyJobKind =
-  'typecheck' | 'build' | 'test' | 'e2e' | 'install' | 'xcode' | 'simulator'
+import { isWarmLoad, overBusyLine } from './load-policy'
 
 /** Words Main and the person read: "tests", "app build", "iOS build". */
 export function jobWord(kind: string): string {
@@ -38,12 +34,6 @@ export function jobWord(kind: string): string {
       return kind
   }
 }
-
-/**
- * Kinds that never run twice at once across the fleet: each one alone can fill the Mac. The gate
- * caps them (load-policy.ts kindCaps); the Conductor is told so too.
- */
-export const EXCLUSIVE_KINDS: readonly string[] = Object.keys(LOAD_POLICY.kindCaps)
 
 export interface LoadSample {
   /** One-minute load average. */

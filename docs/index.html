@@ -23,7 +23,7 @@
   <meta name="theme-color" content="#ffffff" />
   <meta property="og:title" content="Superagent — A simpler way to control your agent." />
   <meta property="og:description" content="Say what you need. It does the work on your computer: make a PDF, sort your email, analyse a spreadsheet, fill in forms. Free, open-source Mac and Windows app for Claude Code, Codex, and Antigravity. No API key." />
-  <meta property="og:image" content="https://superagent.computer/link-preview-2026-12-29.png" />
+  <meta property="og:image" content="https://superagent.computer/link-preview-2026-12-30.png" />
   <meta property="og:url" content="https://superagent.computer/" />
   <meta property="og:type" content="website" />
   <meta name="twitter:card" content="summary_large_image" />
@@ -31,11 +31,11 @@
   <meta property="og:locale" content="en_US" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
-  <meta property="og:image:alt" content="Superagent. A simpler way to control your agent. The app on a Mac: one chat with the Conductor, and beside it three agents working on dinners, expenses and an invitation." />
+  <meta property="og:image:alt" content="Superagent. A simpler way to control your agent. The app on a Mac: one chat with the Conductor, and beside it three agents on a failing checkout test, dark mode for settings and a slow product search. One asks a question." />
   <meta name="twitter:title" content="Superagent — A simpler way to control your agent." />
   <meta name="twitter:description" content="Say what you need. It does the work on your computer: make a PDF, sort your email, analyse a spreadsheet, fill in forms. Free, open-source Mac and Windows app for Claude Code, Codex, and Antigravity. No API key." />
-  <meta name="twitter:image" content="https://superagent.computer/link-preview-2026-12-29.png" />
-  <meta name="twitter:image:alt" content="Superagent. A simpler way to control your agent. The app on a Mac: one chat with the Conductor, and beside it three agents working on dinners, expenses and an invitation." />
+  <meta name="twitter:image" content="https://superagent.computer/link-preview-2026-12-30.png" />
+  <meta name="twitter:image:alt" content="Superagent. A simpler way to control your agent. The app on a Mac: one chat with the Conductor, and beside it three agents on a failing checkout test, dark mode for settings and a slow product search. One asks a question." />
   <meta name="keywords" content="Claude Code GUI, Claude Code desktop app, Codex desktop app, Antigravity, AI coding agent, Mac app, browser automation, iOS Simulator, git worktree, parallel agents" />
   <script type="application/ld+json">
 {
@@ -1135,7 +1135,7 @@
     .mock-glow { position: absolute; inset: 8% 6% 14%; border-radius: 40px; background: linear-gradient(120deg, #c7d2fe, #fbcfe8 55%, #a5f3fc); filter: blur(60px); opacity: 0.75; z-index: 0; }
     .mock-win { position: relative; z-index: 1; aspect-ratio: 1440 / 900; }
     .mock-mac img { display: block; width: 100%; height: 100%; border-radius: 14px; box-shadow: 0 50px 100px -30px rgba(30, 30, 60, 0.45), 0 18px 40px -20px rgba(30, 30, 60, 0.30); }
-    .mock-phone { position: absolute; z-index: 2; left: -6%; bottom: 0; height: auto; width: 23%; max-width: 260px; filter: drop-shadow(0 30px 40px rgba(20, 20, 40, 0.35)); }
+    .mock-phone { position: absolute; z-index: 2; left: -6%; bottom: -24px; height: auto; width: 18.5%; max-width: 211px; filter: drop-shadow(0 30px 40px rgba(20, 20, 40, 0.35)); }
     .mock-toggle { position: absolute; z-index: 3; left: 50%; bottom: 8px; transform: translateX(-50%); display: inline-flex; padding: 3px; border-radius: 980px; background: rgba(255, 255, 255, 0.8); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
     .mock-toggle button { font: inherit; font-size: 13px; border: 0; background: transparent; color: var(--ink-2); padding: 5px 14px; border-radius: 980px; cursor: pointer; }
     .mock-toggle button[aria-pressed="true"] { background: var(--ink); color: #fff; }
@@ -1205,9 +1205,9 @@
     }
     @media (max-width: 734px) {
       .mock { margin-top: 40px; padding-bottom: 56px; width: 94%; }
-      .mock-win { aspect-ratio: 560 / 860; }
-      .mock-mac img { border-radius: 12px; }
-      .mock-phone, .hl-phone { display: none; }
+      /* A window this small cannot be read: the iPhone app stands in for it. */
+      .mock-win { display: none; }
+      .mock-phone { position: relative; display: block; left: auto; bottom: auto; width: min(100%, 340px); max-width: none; margin: 0 auto; }
       main > section.why { padding-top: 80px; }
       .why h2 { font-size: 32px; }
       .why-grid { grid-template-columns: 1fr; gap: 12px; margin-top: 32px; width: 94%; max-width: 94%; }
@@ -1275,8 +1275,8 @@
       </div>
       <div class="mock" data-theme="light">
         <div class="mock-glow" aria-hidden="true"></div>
-        <div class="mock-win"><picture class="mock-mac"><source media="(max-width: 734px)" srcset="shots/hero-m-light-560.webp 560w, shots/hero-m-light-1120.webp 1120w" sizes="94vw" /><img src="shots/hero-light-2400.webp" srcset="shots/hero-light-1200.webp 1200w, shots/hero-light-2400.webp 2400w" sizes="1140px" width="2400" height="1500" loading="lazy" decoding="async" alt="Superagent on a Mac: asked to turn a pile of receipts into an expense report and email it to finance, it made November expenses, a one-page PDF for &euro;1,486.40, open beside the chat, and asks before sending the email." /></picture></div>
-        <img class="mock-phone" src="shots/hero-phone-light-600.webp" srcset="shots/hero-phone-light-300.webp 300w, shots/hero-phone-light-600.webp 600w" sizes="260px" width="600" height="1227" loading="lazy" decoding="async" alt="The same chat on an iPhone, with Allow and Deny buttons for the email." />
+        <div class="mock-win"><picture class="mock-mac"><img src="shots/hero-conductor-light-2400.webp" srcset="shots/hero-conductor-light-1200.webp 1200w, shots/hero-conductor-light-2400.webp 2400w" sizes="1140px" width="2400" height="1500" loading="lazy" decoding="async" alt="Superagent on a Mac. The Conductor of a project called storefront gave three jobs to three agents, listed beside its chat: slow product search asks whether to add an index or cache the results, the failing checkout test and dark mode for settings are being worked on." /></picture></div>
+        <img class="mock-phone" src="shots/hero-conductor-phone-light-680.webp" srcset="shots/hero-conductor-phone-light-340.webp 340w, shots/hero-conductor-phone-light-680.webp 680w" sizes="(max-width: 734px) 340px, 211px" width="680" height="1391" loading="lazy" decoding="async" alt="The same three agents on an iPhone, with the question and its two answers." />
         <div class="mock-toggle" role="group" aria-label="Screenshot appearance"><button type="button" data-t="light" aria-pressed="true">Light</button><button type="button" data-t="dark" aria-pressed="false">Dark</button></div>
         <script>
           /* The live hero (hero-live.js) replaces these pictures when motion is allowed, so they are not fetched
@@ -2488,6 +2488,7 @@
       reduce.addEventListener('change', () => { if (reduce.matches) show(0); });
     })();
   </script>
+  <script src="hero-app.js" defer></script>
   <script src="hero-live.js" defer></script>
   <script src="download-tracking.js" defer></script>
 </body>

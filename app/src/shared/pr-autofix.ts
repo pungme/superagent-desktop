@@ -552,10 +552,6 @@ export function prNotice(action: PrAction, f: PrFacts, brief?: string): string |
   }
 }
 
-export function describePr(cond: PrWatchCond): string {
-  return `PR #${cond.pr}`
-}
-
 /**
  * A shell command that may change the CI config (`.github/workflows/`): a redirect, an in-place
  * edit, a copy, move or delete, a git command that rewrites files, or an interpreter (which could do
