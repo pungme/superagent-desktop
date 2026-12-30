@@ -64,7 +64,9 @@ const GEN_MAGIC = 'superagent-logins-gen'
  */
 export function sealedGenStore(
   raw: { get(): string | null | 'unavailable'; set(value: string): boolean },
-  cipher: () => Cipher | null
+  cipher: () => Cipher | null,
+  /** Each vault its own word, so one's count cannot be put in the other's place. */
+  magic = GEN_MAGIC
 ): GenStore {
   return {
     read: () => {
@@ -75,14 +77,14 @@ export function sealedGenStore(
       const text = c.open(Buffer.from(v, 'base64'))
       try {
         const p = text ? (JSON.parse(text) as { magic?: string; gen?: unknown }) : null
-        return p && p.magic === GEN_MAGIC && typeof p.gen === 'number' ? p.gen : null
+        return p && p.magic === magic && typeof p.gen === 'number' ? p.gen : null
       } catch {
         return null
       }
     },
     write: (gen) => {
       const c = cipher()
-      return !!c && raw.set(c.seal(JSON.stringify({ magic: GEN_MAGIC, gen })).toString('base64'))
+      return !!c && raw.set(c.seal(JSON.stringify({ magic, gen })).toString('base64'))
     }
   }
 }
