@@ -2,6 +2,10 @@ import { test, expect, _electron as electron, type ElectronApplication } from '@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { NO_KEYCHAIN, standIn } from './stand-in'
+
+const cli = standIn()
+test.afterAll(() => cli.remove())
 
 /**
  * Quitting waits for conversations to save — and for nothing else. A crashed
@@ -14,9 +18,10 @@ function launch(
   extra: Record<string, string> = {}
 ): Promise<ElectronApplication> {
   return electron.launch({
-    args: [join(__dirname, '..', 'out', 'main', 'index.js')],
+    args: [...NO_KEYCHAIN, join(__dirname, '..', 'out', 'main', 'index.js')],
     env: {
       ...process.env,
+      ...cli.env,
       COVE_USER_DATA: data,
       COVE_E2E_PROJECT: proj,
       NODE_ENV: 'production',

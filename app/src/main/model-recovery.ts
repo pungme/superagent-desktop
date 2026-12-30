@@ -11,6 +11,7 @@ import {
   isSilentFailure
 } from '../shared/network-failure'
 import { isModelFailure } from '../shared/model-failure'
+import { authFailureIn } from '../shared/auth-expired'
 import { apiReachable } from './net-probe'
 
 let probe: () => Promise<boolean> = apiReachable
@@ -555,8 +556,12 @@ export function startWithModelRecovery(
   }
   const recover = (reason: unknown, networkHint = false, quiet = false): boolean => {
     if (stopped || cutting || interrupted || limitSeen || isUsageStop(reason)) return false
+    const network = networkHint || (typeof reason === 'string' && isNetworkFailure(reason))
+    // A refused sign-in is agent.ts's (startAuthRecovery: renewed, another account, or the Sign in card).
+    // Asked again here, the same account refused ten times and the chat paused without ever saying so.
+    if (!network && typeof reason === 'string' && authFailureIn(reason)) return false
     const long = waitedOut(reason)
-    if (networkHint || (typeof reason === 'string' && isNetworkFailure(reason))) {
+    if (network) {
       generation++
       retire()
       offlineTries++

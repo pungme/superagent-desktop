@@ -10,6 +10,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { NO_KEYCHAIN } from './stand-in'
 
 /**
  * A chat no Mac window has open (the phone sent the message; the Today box uses the same
@@ -28,6 +29,8 @@ if (cmd === 'mcp' || cmd === 'update') process.exit(0)
 // A one-shot title: text in, text out.
 if (args.includes('text')) { console.log('Limit test'); process.exit(0) }
 const who = process.env.CLAUDE_CODE_OAUTH_TOKEN ? 'token' : 'login'
+const ri = args.indexOf('--resume')
+const resumed = ri >= 0 ? args[ri + 1] : null
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n')
 out({ type: 'system', subtype: 'init', session_id: 's-' + who, model: 'claude-fable-5-2', tools: [] })
 let buf = ''
@@ -41,7 +44,7 @@ process.stdin.on('data', (c) => {
     if (msg.type !== 'user') continue
     const content = msg.message && msg.message.content
     const text = typeof content === 'string' ? content : (content || []).map((b) => b.text || '').join(' ')
-    fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ who, text }) + '\\n')
+    fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ who, text, resumed }) + '\\n')
     if (who === 'login' && process.env.FAKE_LIMIT_AS_REPLY) {
       // The CLI's own words as an ordinary reply, and the turn ends as a success.
       out({ type: 'assistant', message: { id: 'l1', role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: "You've hit your 5-hour limit · resets 7:10pm (Europe/Berlin)" }] } })
@@ -57,7 +60,7 @@ process.stdin.on('data', (c) => {
 `
 
 for (const asReply of [false, true]) {
-  test(`out of allowance with no window on the chat: main moves it and sends the message again${asReply ? ' (the limit said as an ordinary reply, the turn a success)' : ''}`, async () => {
+  test(`out of allowance with no window on the chat: main moves it and it carries on${asReply ? ' (the limit said as an ordinary reply, the turn a success)' : ''}`, async () => {
     const data = mkdtempSync(join(tmpdir(), 'cove-nowin-data-'))
     const proj = mkdtempSync(join(tmpdir(), 'cove-nowin-proj-'))
     const fake = mkdtempSync(join(tmpdir(), 'cove-nowin-cli-'))
@@ -72,7 +75,7 @@ for (const asReply of [false, true]) {
     writeFileSync(join(fake, 'claude'), FAKE)
     chmodSync(join(fake, 'claude'), 0o755)
     const app = await electron.launch({
-      args: [join(__dirname, '..', 'out', 'main', 'index.js')],
+      args: [...NO_KEYCHAIN, join(__dirname, '..', 'out', 'main', 'index.js')],
       env: {
         ...process.env,
         COVE_USER_DATA: data,
@@ -100,7 +103,7 @@ for (const asReply of [false, true]) {
         window.cove.todayAsk('Rename the screenshots on my desktop')
       )
       expect(r).toBeTruthy()
-      const runs = (): { who: string; text: string }[] =>
+      const runs = (): { who: string; text: string; resumed: string | null }[] =>
         existsSync(log)
           ? readFileSync(log, 'utf8')
               .trim()
@@ -108,11 +111,15 @@ for (const asReply of [false, true]) {
               .filter(Boolean)
               .map((l) => JSON.parse(l))
           : []
-      // First on the CLI's own login, which is out; then the same message on the second account.
+      // First on the CLI's own login, which is out; then the second account goes on with it.
       await expect
         .poll(() => runs().map((x) => x.who), { timeout: 40_000 })
         .toEqual(['login', 'token'])
-      expect(runs()[1].text).toContain('Rename the screenshots on my desktop')
+      expect(runs()[0].text).toContain('Rename the screenshots on my desktop')
+      // The same conversation, which holds the message: told to carry on, not the brief again
+      // (shared/account-limits.ts LIMIT_CARRY_ON, 2026-11-30).
+      expect(runs()[1].resumed).toBe('s-login')
+      expect(runs()[1].text).toContain('your last turn was cut off by a usage limit')
       // And the chat stays on it.
       const accounts = JSON.parse(readFileSync(join(data, 'accounts.json'), 'utf8')) as {
         accounts: { id: string; name: string }[]

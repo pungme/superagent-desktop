@@ -77,7 +77,7 @@ import { alignBaseline, itemKeys, mergeTranscripts, storedFromTail, type Keyed }
 import { TranscriptWriter } from '../../../shared/transcript-writer'
 import { lostSends, putBack, withEarly } from '../../../shared/lost-sends'
 import { answerNeedsQuestion } from '../../../shared/answer-context'
-import { createPortal } from 'react-dom'
+import { createPortal, flushSync } from 'react-dom'
 import { resetLabel } from '../../../shared/usage-reset'
 import {
   Fragment,
@@ -3888,7 +3888,16 @@ export const EasyChat = memo(function EasyChat({
     )
   }, [saveNow])
 
-  useEffect(() => window.cove.registerTranscriptFlusher(() => saveNow()), [saveNow])
+  // Quitting: the words still waiting to be drawn (up to a second of them in a chat off screen) are
+  // put in the list first, or the save would leave them out.
+  useEffect(
+    () =>
+      window.cove.registerTranscriptFlusher(() => {
+        flushSync(drainStream)
+        return saveNow()
+      }),
+    [saveNow, drainStream]
+  )
 
   /**
    * The phone can drive this chat while this window sits here with an older
