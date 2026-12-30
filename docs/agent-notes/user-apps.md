@@ -253,7 +253,11 @@ The person: "Apps should be more agent like. Theres an agent for that etc". The 
 - **By itself** (`user-app-own.ts`, `shared/app-schedule.ts`): a row in `routines` with `appId` and `schedule`
   ("fri 15:00", "weekdays 08:30", "daily 08:00"), off until "Switch it on". A run is a `[Superagent]` message into the app's
   own chat, with that chat's agent, account and mode: no new power. Only for ours, never a made or received app. Busy: tried again in 15 minutes; waiting on the person: in an hour. A missed time is caught up once, only
-  while Superagent is open. Off from the strip, the Routines page, or by removing or deleting the app.
+  while Superagent is open. **It is the person's alone** (review 2026-12-30, M1): the words that run are the catalog's `own.job`, which
+  the sheet shows; the row keeps what was switched on, and a row with other words goes off and says so (`settleOwnJobs`), also
+  after an update that words the job anew. `updateRoutine` refuses a row with `appId` (tools, Routines page, phone); `app_routine`
+  only pauses it; the sheet and every switch / Run of such a row carry `data-agent-off`. Keep all of that for a new way in
+  (`main/user-app-own-hands.test.ts`). Not covered: an agent's shell writing cove.db, as for everything kept there. Off from the strip, the Routines page, or by removing or deleting the app.
 - `routines.ts` gets the runner through `setAppJob` in user-app-own.ts: `user-apps.ts` must not import `routines.ts`
   (it pulls in mcp and agent).
 - Tests: `shared/app-schedule.test.ts`, `main/user-app-own.test.ts`, `e2e/agent-apps.spec.ts`; pictures

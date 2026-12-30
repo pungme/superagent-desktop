@@ -87,7 +87,7 @@ export function RoutinesPanel({ ws, onClose, embedded = false }: RoutinesPanelPr
         {routines.map((r) => (
           <div key={r.id} className="routine-item">
             <div className="routine-item-top">
-              <span className={`routine-toggle ${r.enabled ? 'on' : ''}`}>
+              <span className={`routine-toggle ${r.enabled ? 'on' : ''}`} data-agent-off={r.appId ? '' : undefined}>
                 <input
                   type="checkbox"
                   checked={r.enabled === 1}
@@ -97,6 +97,7 @@ export function RoutinesPanel({ ws, onClose, embedded = false }: RoutinesPanelPr
               <span className="routine-cadence">{relativeInterval(r.intervalMs)}</span>
               <button
                 className="routine-run"
+                data-agent-off={r.appId ? '' : undefined}
                 onClick={() => {
                   window.cove.routinesRunNow(r.id)
                   openRoutineRun(r.id) // show the live run in the chat column…

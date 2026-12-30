@@ -409,8 +409,9 @@ button.appsp-tile:hover { background: var(--hover); }
 .uapp-agentbar:has(.uapp-own) { flex-wrap: wrap; }
 .uapp-agentbar:has(.uapp-own) .uapp-doing { flex: 1 1 260px; }
 
+.rov-prompt.own, .rov-prompt.own:hover { cursor: default; color: var(--text-primary); }
 .uapp-owntime blockquote { margin: 10px 0 14px; padding: 10px 13px; border-radius: 10px; background: var(--hover); }
-.uapp-owntime ul { margin: 16px 0 0; padding-left: 17px; color: var(--text-secondary); }
+.uapp-owntime ul { margin: 16px 0 0; padding-left: 17px; color: color-mix(in srgb, var(--text-primary) 78%, transparent); }
 .uapp-owntime li + li { margin-top: 5px; }
 .uapp-when { display: flex; align-items: center; gap: 8px; }
 .uapp-when select { height: 32px; padding: 0 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-content); color: var(--text-primary); font: inherit; }

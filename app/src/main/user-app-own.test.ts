@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import Database from 'better-sqlite3'
+import { agentOf } from '../shared/app-catalog'
 import { describeNotice, isSystemNotice } from '../shared/system-notice'
 import { dropOwnTime, ownTime, ownWords, runOwnJob, setOwnTime, type OwnDeps } from './user-app-own'
 import type { AppRow } from './user-apps-store'
@@ -47,7 +48,7 @@ describe('a run', () => {
     const clock = { now: t('2027-01-01T15:00:20') }
     const sent: string[] = []
     const d: OwnDeps = {
-      app: () => ({ name: 'Weekly report', chatId: 'c1', origin: 'ours' }),
+      app: () => ({ catalogId: 'weekly-report', chatId: 'c1', origin: 'ours' }),
       working: () => false,
       waits: () => null,
       send: async (_c, text) => (sent.push(text), { ok: true }),
@@ -58,7 +59,7 @@ describe('a run', () => {
     }
     return { d, sent, clock }
   }
-  const job = { prompt: 'Write the report.', appId: 'a', schedule: 'fri 15:00', nextRunAt: t('2027-01-01T15:00') }
+  const job = { prompt: agentOf(app())!.own!.job, appId: 'a', schedule: 'fri 15:00', nextRunAt: t('2027-01-01T15:00') }
 
   it('is a message in the app’s own chat, and ends with what the agent said', async () => {
     const { d, sent } = rig()
@@ -90,7 +91,7 @@ describe('a run', () => {
     expect((await runOwnJob(job, rig({ latest: () => ({ text: 'old', at: 5 }) }).d)).status).toBe('error')
     expect(await runOwnJob(job, rig({ send: async () => ({ ok: false, error: 'signed out' }) }).d)).toMatchObject({ status: 'error', summary: expect.stringContaining('signed out') })
     expect(await runOwnJob(job, rig({ app: () => undefined }).d)).toMatchObject({ gone: true })
-    expect(await runOwnJob(job, rig({ app: () => ({ name: 'x', chatId: 'c', origin: 'received' }) }).d)).toMatchObject({ gone: true })
+    expect(await runOwnJob(job, rig({ app: () => ({ catalogId: 'weekly-report', chatId: 'c', origin: 'received' }) }).d)).toMatchObject({ gone: true })
   })
   it('is shown as Superagent’s message, not as the person’s', () => {
     const text = ownWords('Weekly report', 'Write it.', t('2027-01-01T15:00'))
