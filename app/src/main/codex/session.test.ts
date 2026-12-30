@@ -228,3 +228,25 @@ it('a long command is on the card whole, and a very long one says how much is no
   expect(await ask(long)).toBe(long)
   expect(await ask('b'.repeat(20_010))).toMatch(/10 more characters are not shown here/)
 })
+
+it('declines a command that takes the screen without a card, and tells the running turn why', async () => {
+  const { client } = run('m')
+  await settle()
+  vi.mocked(requestApproval).mockReset().mockResolvedValue(true)
+  const ask = (command: string) => {
+    const respond = vi.fn()
+    client.emit('request', { method: 'item/commandExecution/requestApproval', params: { command }, respond, respondError: vi.fn() })
+    return respond
+  }
+  expect(ask('open build/Notes.app')).toHaveBeenCalledWith({ decision: 'decline' })
+  expect(requestApproval).not.toHaveBeenCalled()
+  await vi.waitFor(() =>
+    expect(client.turnSteer).toHaveBeenCalledWith('original-thread', 'turn-1', [
+      expect.objectContaining({ text: expect.stringMatching(/not the person[\s\S]*agents work headless[\s\S]*open build\/Notes\.app/) })
+    ])
+  )
+  // The person asked for it: the ordinary permission question, not a free pass.
+  const yes = ask('SUPERAGENT_ON_SCREEN=1 open build/Notes.app')
+  await vi.waitFor(() => expect(yes).toHaveBeenCalledWith({ decision: 'accept' }))
+  expect(requestApproval).toHaveBeenCalledTimes(1)
+})
