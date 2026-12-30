@@ -120,13 +120,15 @@ test('updater recovers checks and verified downloads after its network service c
       join(dir, 'executor.cjs')
     )
     console.log(JSON.stringify(result))
-    expect(result.stale).toContain('net::ERR_FAILED')
-    expect(result.closed).toContain('net::ERR_FAILED')
+    // Electron 45 opens its connection again by itself after the crash; 39 stayed on ERR_FAILED,
+    // which is what the recovering executor is for. If this fails again, the engine lost that.
+    expect(result.stale).not.toContain('net::ERR_FAILED')
+    expect(result.closed).not.toContain('net::ERR_FAILED')
     expect(result.check).toBe(1024 * 1024)
     expect(result.downloaded).toBe(true)
     expect(result.interruptedDownload).toBe(true)
     expect(result.badHash).toContain('checksum mismatch')
-    expect(result.defaultFetch).toContain('net::ERR_FAILED')
+    expect(result.defaultFetch).toBe(200)
     expect(result.recoveredFetch).toBe(200)
   } finally {
     await instance.close()

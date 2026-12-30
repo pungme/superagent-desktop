@@ -62,6 +62,12 @@ const urlOf = (id: string): Promise<string> =>
     return ''
   }, id)
 
+const loading = (id: string): Promise<boolean> =>
+  app.evaluate(({ webContents }, id) => {
+    const wc = webContents.getAllWebContents().find((w) => w.getURL().includes(`/${id}/`))
+    return !wc || wc.isLoading()
+  }, id)
+
 test('hidden pages sleep, their processes go, and they open again where they were', async () => {
   const ids = ['ws::a', 'ws::b', 'ws::c']
   const before = await renderers()
@@ -86,6 +92,9 @@ test('hidden pages sleep, their processes go, and they open again where they wer
   const woke = await page.evaluate(() => window.cove.browserCreate('ws::b', 'persist:browser'))
   expect(woke).toBe(`${base}/b/2`)
   await expect.poll(() => urlOf('b')).toBe(`${base}/b/2`)
+  // Loaded first: on Electron 45 a Back within ~50 ms of waking kills the page, but only under a
+  // debugger that pauses every new page (Playwright's own attachment). Without one it is fine.
+  await expect.poll(() => loading('b')).toBe(false)
   await page.evaluate(() => window.cove.browserBack('ws::b'))
   await expect.poll(() => urlOf('b')).toBe(`${base}/b/1`)
   expect(await renderers()).toBe(before + 1)
