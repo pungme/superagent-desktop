@@ -182,6 +182,19 @@ export const SHORTCUT_SHEET: readonly SheetSection[] = [
       { keys: [['⌘', 'R']], label: 'Reload the page' },
       {
         keys: [
+          ['⌃', '⇥'],
+          ['⌃', '⇧', '⇥']
+        ],
+        label: 'Next / previous browser tab',
+        when: 'while the page has the keyboard'
+      },
+      {
+        keys: [['⌘', '⇧', 'T']],
+        label: 'Reopen the closed browser tab',
+        when: 'while the page has the keyboard'
+      },
+      {
+        keys: [
           ['⌘', ','],
           ['⌘', '/']
         ],

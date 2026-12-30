@@ -341,6 +341,42 @@ test("a frame of another site and an agent's unseen page are refused without a q
   await quiet()
 })
 
+test("the person's link opens a tab beside theirs; an agent's stays in its page", async () => {
+  await press('blank')
+  await expect(tabs(window)).toHaveCount(2)
+  await expect.poll(() => shown()).toBe(base + '/two')
+  await shot('tabs')
+  await key('w', 'meta')
+  await expect(tabs(window)).toHaveCount(1)
+  await expect.poll(() => shown()).toBe(base + '/')
+  await press('plain', true)
+  await expect(tabs(window)).toHaveCount(2)
+  // ⌘-click: behind.
+  expect(await shown()).toBe(base + '/')
+  await key('Tab', 'control')
+  await expect.poll(() => shown()).toBe(base + '/three')
+  await key('w', 'meta')
+  await expect(tabs(window)).toHaveCount(1)
+  await expect.poll(() => shown()).toBe(base + '/')
+  await press('plain', true)
+  await expect(tabs(window)).toHaveCount(2)
+  await key('Tab', 'control')
+  await expect.poll(() => shown()).toBe(base + '/three')
+  await key('w', 'meta')
+  await expect.poll(() => shown()).toBe(base + '/')
+  await key('t', 'meta', 'shift')
+  await expect.poll(() => shown()).toBe(base + '/three')
+  await key('w', 'meta')
+  await expect(tabs(window)).toHaveCount(1)
+
+  await window.waitForTimeout(3200)
+  expect(await tool('browser_click', { text: 'Watering guide' })).toContain('clicked')
+  await expect.poll(() => shown()).toBe(base + '/two')
+  await expect(tabs(window)).toHaveCount(1)
+  await quiet()
+  await go('/')
+})
+
 const saved = (): string[] => {
   const dir = join(dataDir, 'Downloads')
   return existsSync(dir) ? readdirSync(dir).sort() : []

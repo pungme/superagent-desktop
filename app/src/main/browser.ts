@@ -45,6 +45,7 @@ import { normalizeUrl, broadcastToWindows, SHARED_BROWSER_PARTITION } from './ut
 import { getRecentHistory } from './store'
 import { panesToSleep, isRoutinePane, PANE_IDLE_MS, PANE_SLEEP_TICK_MS } from '../shared/pane-sleep'
 import { openInSystemBrowser } from './links'
+import { chatTabs } from './chat-browser-tabs'
 import {
   guardSession,
   registerSitePermissionsIpc,
@@ -598,6 +599,32 @@ function wireContextMenu(view: WebContentsView, window: BrowserWindow): void {
   })
 }
 
+/** The chat's browser a tab belongs to: "<base>::t…" is one of its later tabs. */
+const tabBase = (id: string): string => id.replace(/::t[^:]*$/, '')
+/** Its tab strip is up, so a new tab has somewhere to go. */
+const hasTabs = (id: string): boolean => chatTabs(tabBase(id)).some((t) => t.id === id)
+
+function tabsCommand(window: BrowserWindow, id: string, op: string): void {
+  if (!window.isDestroyed())
+    window.webContents.send('browser:tabs-command', { basePaneId: tabBase(id), op, tabId: id })
+}
+
+/** Ask the strip for a tab beside this one. False: this pane has no tabs. */
+function openInTab(id: string, url: string, background: boolean): boolean {
+  const pane = panes.get(id)
+  if (!pane || pane.window.isDestroyed() || !hasTabs(id)) return false
+  if (!background && hasKeyboard(pane.window, id))
+    keyboardMoves.set(tabBase(id), { from: id, at: Date.now() })
+  pane.window.webContents.send('browser:tabs-command', {
+    basePaneId: tabBase(id),
+    op: 'open',
+    url,
+    background,
+    after: id
+  })
+  return true
+}
+
 /**
  * The lock in the address bar: whether what is typed here is private on its way, what the site may use, and
  * clearing what it keeps. A native menu: only the person's pointer or keys reach it.
@@ -1101,6 +1128,12 @@ const lastAgentLoadAt = new Map<string, number>()
 export function markAgentLoad(paneId: string): void {
   lastAgentLoadAt.set(paneId, Date.now())
 }
+/**
+ * The person's own key or click in a page is about to put another tab in front: the keyboard goes along.
+ * Left with the old page, the next ⌘W closed that one, out of sight.
+ */
+const keyboardMoves = new Map<string, { from: string; at: number }>()
+const KEYBOARD_MOVES_MS = 3000
 function agentLoadedRecently(paneId: string): boolean {
   const at = lastAgentLoadAt.get(paneId)
   return !!at && Date.now() - at < 3000
@@ -1119,6 +1152,11 @@ function attachPaneView(pane: BrowserPane): void {
     if (of !== pane.id) continue
     unseenPopups.delete(w)
     if (!w.isDestroyed()) w.showInactive()
+  }
+  const moves = keyboardMoves.get(tabBase(pane.id))
+  if (moves && moves.from !== pane.id) {
+    keyboardMoves.delete(tabBase(pane.id))
+    if (Date.now() - moves.at < KEYBOARD_MOVES_MS) giveKeyboard(pane.window, pane.id)
   }
   // The person was typing in this page when it was taken off screen.
   if (hasKeyboard(pane.window, pane.id)) restoreKeyboard(pane.window)
@@ -1266,7 +1304,12 @@ function makePane(
         }
       }
     }
-    if (how === 'pane' && isNavigable(url)) wc.loadURL(url)
+    if (how === 'pane' && isNavigable(url)) {
+      // The person's click gets a tab, as in any browser: loaded here, it took the page they were on.
+      // An agent's click still loads here: its tools stay on the tab it works in.
+      const background = disposition === 'background-tab'
+      if (!(personActedIn(window, id) && openInTab(id, url, background))) void wc.loadURL(url).catch(() => {})
+    }
     return { action: 'deny' }
   })
   wc.on('did-create-window', (child) => {
@@ -1326,6 +1369,7 @@ function makePane(
     if (input.type !== 'keyDown' || event.defaultPrevented) return
     if (!(input.meta || input.control)) return
     const key = input.key
+    if (browserKey(window, id, input)) return event.preventDefault()
     if (key === '=' || key === '+') {
       applyZoom(id, 'in')
       event.preventDefault()
@@ -1337,6 +1381,26 @@ function makePane(
       event.preventDefault()
     }
   })
+}
+
+/** The keys every browser has, pressed by the person in the page. True: taken. */
+function browserKey(window: BrowserWindow, id: string, input: Electron.Input): boolean {
+  if (input.alt || !personActedIn(window, id)) return false
+  const key = input.key.toLowerCase()
+  const mac = process.platform === 'darwin'
+  const cmd = mac ? input.meta && !input.control : input.control
+  if (!hasTabs(id)) return false
+  const tabs = (op: string): true => {
+    keyboardMoves.set(tabBase(id), { from: id, at: Date.now() })
+    tabsCommand(window, id, op)
+    return true
+  }
+  if (cmd && key === 't' && input.shift) return tabs('reopen')
+  // With one tab these stay the app's own (in a split, ⌘W puts the window away).
+  if (chatTabs(tabBase(id)).length < 2) return false
+  if (cmd && key === 'w' && !input.shift) return tabs('close')
+  if (input.control && !input.meta && key === 'tab') return tabs(input.shift ? 'prev' : 'next')
+  return false
 }
 
 /**

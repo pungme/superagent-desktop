@@ -1284,9 +1284,13 @@ export interface CoveApi {
   onBrowserTabsCommand: (
     cb: (c: {
       basePaneId: string
-      op: 'open' | 'switch' | 'close'
+      op: 'open' | 'switch' | 'close' | 'reopen' | 'next' | 'prev'
       url?: string
       tabId?: string
+      /** With 'open': the page in front stays in front. */
+      background?: boolean
+      /** With 'open': beside this tab, not at the end. */
+      after?: string
     }) => void
   ) => () => void
   /** A typed `/loop …`, run by main (main/loops.ts); returns the line to show. */
