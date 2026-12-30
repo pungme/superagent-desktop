@@ -1976,6 +1976,11 @@ export interface CoveApi {
     path: string,
     opts?: { base?: string; width?: number }
   ) => Promise<{ mediaType: string; data: string } | { missing: true } | null>
+  /** Whether a picture is still there and how large it is, without decoding it. Null: cannot tell. */
+  fileLook: (
+    path: string,
+    base?: string
+  ) => Promise<{ size: { w: number; h: number } } | { missing: true } | null>
   /** What a chat card for a PDF shows: page count, size, first page. */
   filePdfInfo: (
     path: string,
@@ -3230,6 +3235,7 @@ const cove: CoveApi = {
   filesOpenExternal: (path) => ipcRenderer.invoke('files:openExternal', path),
   fileRead: (path) => ipcRenderer.invoke('files:read', path),
   fileThumbnail: (path, opts) => ipcRenderer.invoke('files:thumbnail', path, opts),
+  fileLook: (path, base) => ipcRenderer.invoke('files:thumbnail', path, { base, look: true }),
   imageSave: (req) => ipcRenderer.invoke('image:save', req),
   imageReveal: (path) => ipcRenderer.send('image:reveal', path),
   fileReadPdf: (path, base) => ipcRenderer.invoke('files:readPdf', path, base),

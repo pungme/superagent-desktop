@@ -70,12 +70,13 @@ export function receiptVerdicts(calls: ReceiptCall[]): Map<string, ReceiptVerdic
   routing.forEach(({ c, tool, outcome }, i) => {
     if (outcome === 'ok') return void out.set(c.id, 'show')
     if (outcome === 'pending') return void out.set(c.id, 'hide')
-    const later = routing.slice(i + 1).filter((r) => r.outcome === 'ok' && r.tool === tool)
     const next = routing[i + 1]
     // A refused change to a card stays said: the next one is about another field or on the person's word.
     const retried =
       tool !== 'conductor_update_session' &&
-      (later.some((r) => sameTarget(tool, c, r.c)) ||
+      (routing.some(
+        (r, j) => j > i && r.outcome === 'ok' && r.tool === tool && sameTarget(tool, c, r.c)
+      ) ||
         (!!next && next.tool === tool && next.outcome !== 'failed'))
     out.set(c.id, retried || plainWhy(c.why) === CUT_WHILE_RUNNING ? 'hide' : 'failed')
   })

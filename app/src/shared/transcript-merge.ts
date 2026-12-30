@@ -57,6 +57,23 @@ export function mergeTranscripts<T extends Keyed>(
 }
 
 /**
+ * mergeTranscripts when it is known which items are the other writer's (a tail that joined on): only
+ * those are looked up, not the thousands before them.
+ */
+export function withAdded<T extends Keyed>(added: readonly T[], local: readonly T[]): T[] {
+  const fresh = new Map<string, T>()
+  for (const it of added) {
+    const k = itemKey(it)
+    if (k && !fresh.has(k)) fresh.set(k, it)
+  }
+  for (let i = local.length - 1; i >= 0 && fresh.size; i--) {
+    const k = itemKey(local[i])
+    if (k) fresh.delete(k)
+  }
+  return fresh.size ? [...local, ...fresh.values()] : (local as T[])
+}
+
+/**
  * The writer's new baseline after a merge: `stored` (what the Mac holds now), but where the same item
  * (same key, same place) was already in the window's last saved baseline, that earlier object. The
  * writer compares by identity, so a baseline of freshly parsed objects made every item look changed:
@@ -68,6 +85,10 @@ export function alignBaseline<T extends Keyed>(prev: readonly T[], stored: reado
   const out = new Array<T>(stored.length)
   for (let i = 0; i < stored.length; i++) {
     const p = prev[i]
+    if (p === stored[i]) {
+      out[i] = p
+      continue
+    }
     const k = p ? itemKey(p) : null
     out[i] = p && k && k === itemKey(stored[i]) ? p : stored[i]
   }

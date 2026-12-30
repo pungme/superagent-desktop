@@ -184,6 +184,13 @@ on the first painted frame (2026-11-30: a Conductor opened 140,000 px above its 
   frame; `initialOffset` makes its first window the end. A chat the person scrolled up in keeps its
   place while it stays mounted (`keptTopRef`).
 - A spec that scrolls with `scrollTop = …` must send a wheel event first, like a person.
+- Nothing above the view may move the text under the pointer: pictures start from their kept size
+  (`lib/picture-memory.ts`), and `followRowResizes` (`lib/row-resize.ts`) corrects for a row above the view that
+  changes height, also while scrolling up (the library does not).
+- The place while scrolled up is a message and an offset into it (`keptRowRef`), never pixels: older history lands above.
+- A streamed word reads only the open end of the transcript again (`rowReader` in EasyChat, `row-reader.test.ts`
+  proves it equals reading it all). A new rule in `readRows` that looks further back belongs in that test.
+- `e2e/chat-scroll-steady.spec.ts` guards all of it; `e2e/perf/scroll-perf.spec.ts` measures it on copies of real stores.
 - Real-data check: `e2e/conductor-open-bottom-real.spec.ts` (COVE_PERF_DATA, BOTTOM_SHOTS): every
   frame after each open, switch and return sampled for its distance from the end.
 
