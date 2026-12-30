@@ -202,6 +202,8 @@ export function startWithModelRecovery(
   let ownRuns = false
   /** What the CLI says about a compaction since ours was sent. */
   let making: 'no' | 'runs' | 'over' = 'no'
+  /** Behind ours when the person pressed Stop: the CLI may still begin them, and their failed results are no failures. */
+  let stoppedBehind: Pending[] = []
   const give = (b: AgentBackend, p: Pending): boolean =>
     p.uuid ? b.send(p.text, p.images, p.paths, p.uuid) : b.send(p.text, p.images, p.paths)
   // While the API is unreachable: one notice, rewritten in place with the count, and no relaunch
@@ -352,6 +354,7 @@ export function startWithModelRecovery(
     },
     interrupt() {
       cutTurn ||= !!backend && (pending.length > 0 || producedOutput)
+      if (backend && (ownRuns || stoppedBehind.length)) stoppedBehind.push(...pending.filter((p) => !p.own))
       endTurn()
       backend?.interrupt()
     },
@@ -530,7 +533,8 @@ export function startWithModelRecovery(
   /** Our own /compact is over, however it ended. What was sent behind it is still to be answered. */
   const ownOver = (): void => {
     ownRuns = false
-    cutTurn = false
+    // A Stop that came after the message is about its turn too, and that is still to come.
+    cutTurn = stoppedBehind.length > 0
     for (const p of pending) if (p.own) stored.delete(p)
     pending = pending.filter(p => !p.own)
     request = request.filter(p => !p.own)
@@ -539,21 +543,28 @@ export function startWithModelRecovery(
     hasReply = false
     limitSeen = false
   }
+  const idsOf = (event: Record<string, unknown>): unknown[] | null =>
+    Array.isArray(event.user_message_uuids) && event.user_message_uuids.length ? event.user_message_uuids : null
+  const names = (ids: unknown[] | null, p: Pending): boolean => !!p.uuid && !!ids?.includes(p.uuid)
   /**
    * Ours never got a result, and the turn of a message sent behind it is here already: ours is over now, or that
-   * turn's failure or limit would pass for ours, and the message would stay unanswered without a word.
+   * turn's failure or limit would pass for ours, and the message would stay unanswered without a word. Never taken
+   * from what may be the compaction's own: while it runs only a result that names the message tells.
    */
   const ownSkipped = (event: Record<string, unknown>): void => {
     if (!ownRuns || cutting || !pending.some((p) => !p.own)) return
-    const ids = event.type === 'result' && Array.isArray(event.user_message_uuids) ? event.user_message_uuids : []
+    const ids = idsOf(event)
+    const named = pending.some((p) => !p.own && names(ids, p))
+    if (ids && !named) return
     const answers = event.type === 'stream_event' ||
       (event.type === 'assistant' && (event.message as { model?: string } | undefined)?.model !== '<synthetic>' && networkLine(event) === null)
     const asks = event.type === 'system' && event.subtype === 'status' && event.status === 'requesting'
-    if (!pending.some((p) => !p.own && p.uuid && ids.includes(p.uuid)) && !(making !== 'runs' && answers) && !(making === 'over' && asks)) return
-    // What was heard since is that turn's own.
-    const was = { held, limitSeen }
+    const itsResult = named && event.type === 'result'
+    if (!itsResult && !(making !== 'runs' && answers) && !(making === 'over' && asks)) return
+    // What was heard since is that turn's own; its words too, if its result is here.
+    const was = { held, limitSeen, hasReply: itsResult && hasReply }
     ownOver()
-    ;({ held, limitSeen } = was)
+    ;({ held, limitSeen, hasReply } = was)
     host.event(quietEnd({ type: 'result', own_skipped: true }))
   }
   /** One failed run more: whether they have waited long enough together. */
@@ -653,6 +664,9 @@ export function startWithModelRecovery(
     const own = ++generation
     steps.clear()
     sign()
+    // A new process owes no result of a turn that was stopped in the old one.
+    if (stoppedBehind.length) cutTurn = false
+    stoppedBehind = []
     const live = () => !stopped && own === generation
     try {
       start(next, ctx, {
@@ -714,11 +728,14 @@ export function startWithModelRecovery(
           ownSkipped(event)
           if (event.type === 'system' && event.subtype === 'status') {
             if (event.status === 'compacting') making = 'runs'
-            else if (making === 'runs') making = 'over'
+            // Its end says `null` with a `compact_result` (all 29 recorded ones); a change of permission mode says `null` too.
+            else if (making === 'runs' && event.status === null && ('compact_result' in event || !('permissionMode' in event))) making = 'over'
           }
           // Also one we ended, whatever it reports: what was sent since is still to be answered, and stays pending.
           if (event.type === 'result' && ownRuns) {
             const cut = cutTurn
+            const ids = idsOf(event)
+            stoppedBehind = stoppedBehind.filter((p) => !names(ids, p))
             ownOver()
             if (!failed) backOnline()
             host.event(cut && failed ? quietEnd(event) : event)
@@ -760,9 +777,19 @@ export function startWithModelRecovery(
             if (p?.type === 'tool_use' && p.id) steps.add(p.id)
             else if (p?.type === 'tool_result' && p.tool_use_id) steps.delete(p.tool_use_id)
           if (event.type === 'result') {
-            const cut = cutTurn && (failed || empty) && !network
-            cutTurn = false
+            const ids = idsOf(event)
+            const stopped = stoppedBehind.some((p) => names(ids, p))
+            // It names another: the CLI never began the ones that were stopped.
+            if (stoppedBehind.length && ids && !stopped) {
+              stoppedBehind = []
+              cutTurn = false
+              if (!echoes && producedOutput) for (const p of request) stored.add(p)
+            }
+            stoppedBehind = ids ? stoppedBehind.filter((p) => !names(ids, p)) : stoppedBehind.slice(1)
+            const cut = cutTurn && (failed || empty) && (stopped || !network)
+            cutTurn = stoppedBehind.length > 0
             if (cut) {
+              held = undefined
               // What was sent since the interrupt is still to be answered: it stays pending.
               producedOutput = false
               hasReply = false
@@ -789,7 +816,8 @@ export function startWithModelRecovery(
           ) {
             if (!event.parent_tool_use_id) {
               producedOutput = true
-              if (!echoes) for (const p of request) stored.add(p)
+              // What ours or a stopped turn still says is no proof that the message behind it was read.
+              if (!echoes && !ownRuns && !cutTurn) for (const p of request) stored.add(p)
             }
             backOnline()
           }

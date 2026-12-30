@@ -111,7 +111,7 @@ Measured (`.superagent/slow-answers-2/`, `wait.py` on a data_copy, `ask.cjs` + `
 - **The step**: a Conductor's shell step is asked to move to the background after 8 s (`MAIN_MOVE_MS`, `early-move` in agents.log),
   once per step; a refusal changes nothing. The cut stays at 30 s. One look does one thing (`stepRule`): with both due, the cut was
   swallowed by the move under way and never came again. "Answer now", ⌘↩ and the 30 s rule wait for a move under way, then go on.
-- **A compaction** (about 370k tokens, over a minute) holds everything. It cannot be hurried from here; the chat says so.
+- **A compaction** (from about 250k tokens, `ROOM_MAX`; 370k until 2026-12-29, over a minute) holds everything. It cannot be hurried from here; the chat says so.
 - The state block is not worth shrinking for speed: an idle question with no tool calls had words after 4 s (median, real chats).
 Tests: `shared/progress-update.test.ts`, `shared/interjection.test.ts`, `shared/queued-interrupt.test.ts`, `main/owed-answer.test.ts`,
 `main/transcript.test.ts`, `main/agent-interrupt.test.ts`,
@@ -165,8 +165,8 @@ Four messages from the phone stood three minutes behind a compaction ("Answer me
   belongs in `here` (`buildStateBlock`). Stale waits and titles always whole. **Claude only**: nobody
   hears of a compaction in Codex or Antigravity, so their blocks stay as they were.
 - A compaction forgets the block when it STARTS (`compactingBegan`): the first message sent meanwhile carries the whole one, once.
-- **`shared/tidy.ts`, `tidyPass` (agent.ts)**: from 70% of the room (280k) a Conductor is sent `/compact` between two turns once the person
-  was quiet for 3 min and nobody else wrote for one; from 85%, 45 s and no such minute. A message of the person ends it (`endTidying`, a plain `interrupt`) while there is room;
+- **`shared/tidy.ts`, `tidyPass` (agent.ts)**: from 60% of the room (150k of `ROOM_MAX`, 250k; less in a smaller window) a Conductor is sent `/compact` between two turns once the person
+  was quiet for 3 min and nobody else wrote for one; from 80%, 45 s and no such minute. A message of the person ends it (`endTidying`, a plain `interrupt`) while there is room;
   the conversation stays as it was and the message begins the next turn. If it is not over within 3 s, the quick reply answers and the chat says
   that it waits, also when the CLI has not said `compacting` yet (`making`). The interrupt is never sent twice: a late one would cut the
   person's own turn.
@@ -174,9 +174,11 @@ Four messages from the phone stood three minutes behind a compaction ("Answer me
   "empty turn" retry, no limit or sign-in carry-on. A limit is only noted (`holdOut`); the next message then moves by itself. In the first
   version an old answered order came back as the person's. A process that died gets one empty successor. Whatever result ours ends
   with, a message sent behind it stays pending. If ours gets no result at all, it is over once the message's turn shows (`ownSkipped`: a real
-  answer, a new request after the compaction, or a result that names the message), so a failure or a limit there is the message's.
+  answer or a new request once the compaction said `null`, or a result that names the message), so a failure or a limit there is the message's.
+  Nothing said while it runs counts, nor what names another message. A Stop stays final: messages stopped behind ours are
+  remembered (`stoppedBehind`), and their failed results end quietly.
 - **One that made no room counts as failed, however it ended** (`tidyTries`, per chat, counted before it runs): 5, 15, 30 min apart, and
-  after three none until a turn has ended. "Made room" is a `compact_boundary` that leaves less than 70%. Before, one that failed was sent
+  after three none until a turn has ended. "Made room" is a `compact_boundary` that leaves less than 60%. Before, one that failed was sent
   again every five seconds.
   agents.log: `tidy`, `tidy-ended`, `tidy-over`, `tidy-limit`. That a real CLI ends `/compact` on `interrupt` is read from its own text ("Compaction canceled."),
   not tried: no real session was allowed in this work.

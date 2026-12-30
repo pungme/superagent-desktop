@@ -204,3 +204,17 @@ describe.each([
     expect(state.procs.length).toBe(2)
   })
 })
+
+it('a request and words while the compaction runs, then a limit: the compaction’s own, nothing is sent on', async () => {
+  accounts.addClaudeToken('Second', `sk-ant-oat01-${'a'.repeat(40)}`)
+  const id = await untilTidy(null, false)
+  sendToAgent(id, 'what is running?', [], { from: 'ios' })
+  await vi.advanceTimersByTimeAsync(1000)
+  const { host } = state.procs[0]
+  host.event({ type: 'system', subtype: 'status', status: 'requesting' })
+  host.event({ type: 'stream_event', event: { delta: { text: 'Summary' } } })
+  limitHits()
+  await vi.advanceTimersByTimeAsync(5000)
+  expect([resent, state.procs.length]).toEqual([[], 1])
+  expect(accounts.listAccounts('claude')[0].limitedUntil).toBeTruthy()
+})
