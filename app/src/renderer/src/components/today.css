@@ -242,12 +242,90 @@
   overflow: hidden;
   overflow-wrap: anywhere;
 }
-.tr-proj {
-  color: var(--text-tertiary);
-  font-weight: 500;
+/* A row's project: its own icon small beside its name, so it never reads as the row's topic. */
+.today-proj {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: min(100%, 240px);
+  vertical-align: bottom;
+  color: var(--text-secondary);
+  font-weight: 600;
 }
-.tr-ask .tr-top .tr-dot {
-  margin: 0 3px;
+.project-tile.today-proj-tile {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+}
+.project-tile.today-proj-tile svg {
+  width: 10px;
+  height: 10px;
+}
+.today-proj-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.today-proj-space {
+  flex: none;
+  font-weight: 500;
+  color: var(--text-tertiary);
+}
+.tr-line + .tr-line {
+  margin-top: 1px;
+}
+.tr-line .today-proj {
+  max-width: min(55%, 240px);
+}
+/* On a line of its own (a permission ask), so the command below keeps both of its lines. */
+.tr-projline .today-proj {
+  max-width: 100%;
+}
+.today-td .today-td-t small {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.today-td .today-td-t .today-proj {
+  max-width: 100%;
+}
+/* A name two workspaces share needs both halves: the state drops under it before either is cut. */
+.today-td .today-td-t small:has(.today-proj-space) {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+.today-td .today-td-t small > span:not(.today-proj) {
+  flex: none;
+}
+
+/* Follow-ups, under their project. */
+.today-follow-g + .today-follow-g {
+  margin-top: 6px;
+}
+.today-follow-p {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  padding: 2px 0;
+  font-size: 11.5px;
+}
+.today-follow-p .today-proj {
+  max-width: 100%;
+}
+.today-follow-p small {
+  max-width: 100%;
+  padding-left: 19px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-tertiary);
+}
+.today-follow-g .today-follow-row {
+  padding-left: 19px;
 }
 .tr-acts {
   display: flex;
@@ -282,4 +360,14 @@
   .tr-top > .tr-ref:first-of-type {
     min-width: 0;
   }
+  .tr-plain .tr-top > .tr-title,
+  .tr-plain .tr-top > .cd-pill {
+    grid-column: 2 / -1;
+  }
+}
+
+/* "Show all" is some 900 rows: the ones off screen are not laid out or painted. */
+.today-td {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 62px;
 }

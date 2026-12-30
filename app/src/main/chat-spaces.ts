@@ -97,3 +97,51 @@ export function elsewhere(
     .all({ space: activeSpace, desk: desktopWorkspaceId }) as ElsewhereChat[]
   return { projects, chats }
 }
+
+/** A chat a row points at, wherever it lives: any workspace, archived or not. */
+export interface ChatRef {
+  /** What was asked for: the chat's id, or its agent's session id. */
+  key: string
+  id: string
+  workspaceId: string
+  title: string
+  spaceId: string
+  /** The chat, or its project, is in the Archive. */
+  archived: boolean
+}
+
+export function chatRefs(
+  db: Db,
+  keys: string[],
+  desktopWorkspaceId: string,
+  firstSpaceId: string
+): ChatRef[] {
+  const select = `SELECT c.id, c.workspaceId, COALESCE(c.title, '') AS title, c.claudeSessionId AS session,
+            COALESCE(CASE WHEN c.workspaceId = @desk THEN c.spaceId ELSE w.spaceId END, @first) AS spaceId,
+            (c.archivedAt IS NOT NULL OR (w.archivedAt IS NOT NULL AND c.workspaceId != @desk)) AS archived
+     FROM chats c LEFT JOIN workspaces w ON w.id = c.workspaceId`
+  type Row = Omit<ChatRef, 'key' | 'archived'> & { session: string | null; archived: number }
+  const names = { desk: desktopWorkspaceId, first: firstSpaceId }
+  const found = new Map<string, Row>()
+  const byId = db.prepare(`${select} WHERE c.id = @key`)
+  const asked = [...new Set(keys)]
+  for (const key of asked) {
+    const r = byId.get({ ...names, key }) as Row | undefined
+    if (r) found.set(key, r)
+  }
+  // The rest as session ids, all in one pass: there is no index on them, and a to-do whose chat
+  // was deleted must not cost a read of every chat.
+  const rest = asked.filter((k) => !found.has(k))
+  if (rest.length) {
+    const rows = db
+      .prepare(`${select} WHERE c.claudeSessionId IN (SELECT value FROM json_each(@keys))`)
+      .all({ ...names, keys: JSON.stringify(rest) }) as Row[]
+    for (const r of rows) found.set(r.session!, r)
+  }
+  return asked.flatMap((key) => {
+    const r = found.get(key)
+    if (!r) return []
+    const { session: _session, archived, ...ref } = r
+    return [{ ...ref, key, archived: !!archived }]
+  })
+}
