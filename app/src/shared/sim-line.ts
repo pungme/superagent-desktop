@@ -11,6 +11,12 @@ export interface InLine {
   since: number
   /** It was offered the device while busy with something else, and did not take it: the next one goes first. */
   passed?: boolean
+  /** The agents whose tests it runs too (a joined run), with the places they had: back in line if it never does. */
+  covers?: Covered[]
+}
+export interface Covered {
+  chatId: string
+  since: number
 }
 
 /** Nobody waits longer than this without asking again. */
@@ -47,15 +53,41 @@ export class SimLine {
   }
 
   /** Join at the end, or keep the place it has. `since`: back to a place it had before. */
-  join(udid: string, chatId: string, since: number, passed = false): void {
+  join(udid: string, chatId: string, since: number, passed = false, covers?: Covered[]): void {
     if (this.of(udid).some((e) => e.chatId === chatId)) return
-    const list = [...this.of(udid), { chatId, since, ...(passed ? { passed } : {}) }]
+    const list = [...this.of(udid), { chatId, since, ...(passed ? { passed } : {}), ...(covers ? { covers } : {}) }]
     this.set(udid, list.sort((a, b) => a.since - b.since))
   }
 
   leave(udid: string, chatId: string): void {
     const list = this.of(udid)
     if (list.some((e) => e.chatId === chatId)) this.set(udid, list.filter((e) => e.chatId !== chatId))
+  }
+
+  /**
+   * `by` tests for `chats` too: they leave the line and it takes the earliest of their places, its own included.
+   * Whoever was before that place stays before it. `front`: one of them had the device already and did not use it.
+   * Returns who left, or null when none of them is in the line.
+   */
+  cover(udid: string, by: string, chats: readonly string[], front?: InLine): Covered[] | null {
+    const list = this.of(udid)
+    const group = list.filter((e) => e.chatId === by || chats.includes(e.chatId))
+    const best = front ?? group.find((e) => !e.passed) ?? group[0]
+    if (!best) return null
+    const covers = new Map<string, Covered>()
+    for (const e of front ? [front, ...group] : group)
+      for (const c of [e, ...(e.covers ?? [])])
+        if (c.chatId !== by) covers.set(c.chatId, { chatId: c.chatId, since: c.since })
+    const rest = (l: readonly InLine[]): InLine[] => l.filter((e) => !group.includes(e))
+    const at = front ? 0 : list.indexOf(best)
+    const entry: InLine = {
+      chatId: by,
+      since: front ? Math.min(front.since, ...list.map((e) => e.since)) : best.since,
+      ...(best.passed ? { passed: true } : {}),
+      ...(covers.size ? { covers: [...covers.values()] } : {})
+    }
+    this.set(udid, [...rest(list.slice(0, at)), entry, ...rest(list.slice(at))])
+    return [...covers.values()]
   }
 
   /** Who gets the device next. */
@@ -83,7 +115,9 @@ export class SimLine {
     if (list.length)
       this.set(
         udid,
-        list.filter((e) => e.chatId !== chatId).map(({ chatId: c, since }) => ({ chatId: c, since }))
+        list
+          .filter((e) => e.chatId !== chatId)
+          .map(({ chatId: c, since, covers }) => ({ chatId: c, since, ...(covers ? { covers } : {}) }))
       )
   }
 
@@ -98,6 +132,11 @@ const nth = (n: number): string =>
 /** The answer when a call's wait ran out: it says what happens by itself, so nobody asks again and again. */
 export function inLineText(waited: string, place: number): string {
   return `${waited} You are ${nth(place)} in line and keep your place: Superagent gives it to you and sends you a message the moment it is yours. Do not call this again and do not sleep to wait for it. Do other work that needs no simulator, or end your turn with agent_status waiting_on (the simulator).`
+}
+
+/** The answer to an open call of an agent whose tests another agent runs now. */
+export function coveredText(device: string, by: string): string {
+  return `Not waiting for the ${device} simulator any more: ${by} runs your simulator checks in one joined test, and the Conductor sends you the result. Do not start a simulator for them. If you need one for something else, call this again: you join the line at the end.`
 }
 
 /** What wakes the agent whose turn it is. */

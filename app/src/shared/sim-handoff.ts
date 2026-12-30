@@ -93,14 +93,58 @@ export function wentOnText(device: string, udid: string, to: string): string {
   return `The ${deviceWord(device)} simulator went to ${to}: you had not used it for ${Math.round(UNUSED_MS / 60_000)} minutes and it was waited for. Call sim_boot with ${udid} to get in line for it again; your app may have to be installed again.`
 }
 
+/** One simulator as the line knows it, in chat ids (two agents can share a name, and ticket numbers repeat). */
+export interface SimQueue {
+  device: string
+  holder: string | null
+  kind: HolderKind | null
+  booted: boolean
+  /** Who waits, the next one first; never the holder. */
+  waiting: string[]
+}
+
+/** One simulator as one project's Conductor reads it. */
 export interface SimHold {
   device: string
   /** Display name of the holder ("#201 Wrapped 2026 build"), or null when nobody holds it. */
   holder: string | null
   kind: HolderKind | null
   booted: boolean
-  /** Display names of agents waiting for it. */
+  /** Display names of agents waiting for it, the next one first. */
   waiting: string[]
+  /** Those of them that are this project's agents. */
+  ownWaiting?: string[]
+  /** The holder is not this project's agent: its Conductor cannot free it. */
+  foreignHolder?: boolean
+}
+
+/**
+ * What one project's Conductor may read of the lines: its own agents by name. Anybody else's never by a ticket
+ * number, which every project counts from #101 (a "#102" of another project read as its own).
+ */
+export function holdsFor(
+  queues: readonly SimQueue[],
+  whose: (chatId: string) => { name: string; own: boolean } | null
+): SimHold[] {
+  const other = "another project's agent"
+  return queues.map((q) => ({
+    device: q.device,
+    kind: q.kind,
+    booted: q.booted,
+    holder: q.holder ? (whose(q.holder)?.name ?? other) : null,
+    foreignHolder: !!q.holder && !whose(q.holder)?.own,
+    waiting: q.waiting.map((c) => whose(c)?.name ?? other),
+    ownWaiting: q.waiting.flatMap((c) => {
+      const w = whose(c)
+      return w?.own ? [w.name] : []
+    })
+  }))
+}
+
+/** "iPhone", or the whole name when two devices of that kind are listed. */
+export function holdWord(h: SimHold, all: readonly SimHold[]): string {
+  const word = deviceWord(h.device)
+  return all.filter((x) => deviceWord(x.device) === word).length > 1 ? h.device : word
 }
 
 /**
@@ -111,7 +155,7 @@ export function holdLines(holds: SimHold[]): string[] {
   const out: string[] = []
   for (const h of holds) {
     if (!h.holder && !h.waiting.length) continue
-    const dev = deviceWord(h.device)
+    const dev = holdWord(h, holds)
     const waits = h.waiting.length ? ` · waiting: ${h.waiting.join(', ')}; next: ${h.waiting[0]}` : ''
     if (!h.holder || !h.kind) {
       out.push(`${dev} simulator: free${waits}`)
@@ -120,7 +164,7 @@ export function holdLines(holds: SimHold[]): string[] {
     const free = canTakeOver(h.kind)
     const flag = free
       ? h.waiting.length
-        ? ` — FREE TO TAKE: ${h.holder} runs nothing; Superagent hands it to ${h.waiting[0]} now (conductor_free_simulator does it at once)`
+        ? ` — FREE TO TAKE: ${h.holder} runs nothing; Superagent hands it to ${h.waiting[0]} now${h.foreignHolder ? '' : ' (conductor_free_simulator does it at once)'}`
         : ' — runs nothing; Superagent frees it for the next agent'
       : h.waiting.length
         ? ` — in use; ${h.waiting.join(', ')} wait${h.waiting.length === 1 ? 's' : ''} for it`
@@ -146,6 +190,8 @@ export interface HandoffDeps {
   waiting: (line: string, since: number, h: Holder) => void
   /** Called once when the wait is over, either way. */
   finished: () => void
+  /** Set once the asker need not wait any more (another agent runs its tests): the answer it gets. */
+  cancelled?: () => string | null
   sleep: (ms: number) => Promise<void>
   now: () => number
   timeoutMs: number
@@ -167,6 +213,8 @@ export async function handOff(device: string, d: HandoffDeps): Promise<HandoffRe
     for (;;) {
       const h = await d.holder()
       const waited = d.now() - since
+      const off = d.cancelled?.()
+      if (off) return { took: false, text: off, waitedMs: waited }
       if (!h) return { took: true, note: '', waitedMs: waited }
       if (canTakeOver(h.kind)) {
         await d.takeOver(h)

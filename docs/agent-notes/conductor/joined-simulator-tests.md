@@ -1,40 +1,32 @@
 # Joined simulator tests and queue-aware planning
 
-The Conductor uses a single joined test run when two or more implementation-finished features
-need the same simulator. This is a standing instruction for every project, not a release permission.
+2026-12-30, "if u agree we should implement this conductor behavior": finished features that wait for one simulator
+are tested in one run, fewer new simulator features start while the line is long, and the person reads who holds it.
+Files: `shared/conductor-simulator.ts` (words), `shared/sim-line.ts` (`cover`), `shared/sim-handoff.ts` (`holdsFor`),
+`main/sim-handoff.ts` (`joinTests`), `main/conductor-tools.ts` (`conductor_join_simulator_tests`, `simWhose`).
 
-`shared/conductor-simulator.ts` supplies the rule through `WORKING_RULES_PROMPT`. The coordinator
-inspects readiness and compatibility, pins commits and feature acceptance checks in a manifest,
-joins them in a temporary local checkout, excludes conflicting features for standalone tests,
-builds once, and runs the checks together. Results name each feature and tested head. Failures
-require a base check and isolated reruns/bisection before blame; interactions and unknown failures
-remain explicit. Changed commits need another check. Logs survive in `.superagent`; the temporary
-checkout/branch is removed even after failure. No push to main, merge, submission or release follows
-from this testing permission.
+**In code**
+- The queue line is written per project. `simHolds` gives chat ids; `holdsFor` names this project's agents, and calls
+  everybody else "another project's agent" (ticket numbers start at #101 in every project). "Join them" shows only when two
+  or more waiters are its own; the short "start at most one new feature" part shows to every project while two wait.
+- `conductor_join_simulator_tests`: the covered agents leave the line of that device and the coordinator takes the earliest
+  of their places. Whoever was before that place stays before it; `find` only knows this project's agents. A device that is
+  worked or tested on is never taken; one that was only just given to a covered agent, unused, goes to the coordinator.
+  An open sim_boot call of a covered agent ends with who tests for it; asking again puts it at the end of the line.
+- The coordinator is closed, or its turn ends without using the device: the covered agents have their places back
+  (`InLine.covers`, kept over a restart with the line, then `Promised.covers`).
+- A woken agent whose turn ended without using the device loses it about 15 to 20 s after it was told (was 5 minutes):
+  `Promised.ended`, looked at in `pumpOnce`. One a command uses, or whose turn runs, keeps it.
 
-This coordination belongs in instructions because branch compatibility, app targets and meaningful
-acceptance checks are project-specific. It is not a new automatic git-merge engine. Existing tools
-do the checkout/build/test work; these rules do not certify that an LLM actually performed it.
+**Words only** (the Conductor or the coordinator may fail to do them): whether features are really finished and compatible,
+the temporary branch and its removal, never main, leaving a conflicting feature out, finding which feature broke the run,
+results per feature, telling the owners, and starting fewer phone features while the line is long.
 
-Code owns facts: `simHoldLines` adds `simulatorPlanLines` to the state block from the actual simulator
-queue. At least two distinct waiters **on one device** prompt the Conductor to start at most one new
-feature for that device at a time and prefer non-simulator work. A queue entry is not readiness.
-One waiter on each of two devices does not trigger it. Advice disappears as the queue drains.
-`holdLines` explicitly names who is next when several wait. These are planning instructions, not a
-spawn refusal; work without a simulator has no additional gate. CPU/load thresholds, FIFO, ownership,
-release/review/approval checks are unchanged. A batch cannot displace an active owner or jump the line.
+The rule in the prompt is short on purpose: `conductor-prompt-size.test.ts` caps the whole prompt at 49,000 characters. The
+steps (`JOINED_RUN_STEPS`) come with the tool's answer, when they are needed.
 
-The separate #794 branch (`2ab663f6`, `simulator-leftover-apps.md`) owns uninstalling leftover apps.
-That draft is disabled pending safe handoff. This work neither enables nor duplicates it.
+#794 (`simulator-leftover-apps.md`) owns removing leftover apps and also changes the hand-off (`afterRelease`).
 
-Verification: targeted shared policy/prompt tests, existing simulator handoff and FIFO tests,
-Conductor capacity tests, typecheck, and an opt-in headless real-data rendering check. Fake agents
-and a stand-in simulator only: no real model runs, Xcode builds, simulator installs or release.
-Prompt assertions establish the instructions' presence, not successful autonomous execution of a
-joined build. A real project joined-build run remains a separate integration validation.
-
-Branch verification (2026-12-30): 28 targeted tests passed; node and renderer typechecks passed.
-`e2e/conductor-simulator-plan-real.spec.ts` passed headless with 373,160 copied transcript items,
-115 project agents and a running fake agent. Its light/dark screenshots show a seeded reply made
-from the production queue formatter, in the same Conductor conversation view as the request's
-screenshot. This verifies rendering, not a model's decision to batch. No UI layout was changed.
+Tests: `shared/conductor-simulator.test.ts` (two projects in one line), `main/sim-line-flow.test.ts` (covered agents, woken
+with nothing to do), `e2e/conductor-simulator-plan-real.spec.ts` (COVE_PERF_DATA, SIM_PLAN_SHOTS; a seeded reply, not a
+model's decision). No live joined Xcode run has been done.

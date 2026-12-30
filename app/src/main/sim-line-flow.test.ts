@@ -67,9 +67,11 @@ vi.mock('./sim-cleanup', async () => {
 })
 import {
   afterRelease,
+  joinTests,
   PROMISED_MS,
   pumpLine,
   releaseAtTurnEnd,
+  simHolds,
   simulatorWentOn,
   reservationOver,
   reserveSimulator,
@@ -308,5 +310,168 @@ describe('the line for a simulator', () => {
     start()
     await holderEnds()
     expect([owner(), told.map((x) => x[0])]).toEqual(['a', ['a']])
+  })
+})
+
+/** The turn of an agent that was given the device ends without using it. */
+const turnEnds = async (c: string): Promise<void> => {
+  w.busy.delete(c)
+  await releaseAtTurnEnd(c)
+}
+const waiting = async (): Promise<string[]> => (await simHolds())[0]?.waiting ?? []
+
+describe('a woken agent with nothing to do', () => {
+  it('does not keep the device for five minutes: seconds after its turn the next one has it', async () => {
+    await queued('a', 'b')
+    await holderEnds()
+    later(5_000)
+    await turnEnds('a')
+    await pumpLine()
+    expect(owner()).toBe('a')
+    later(10_000)
+    await pumpLine()
+    expect([owner(), told.map((x) => x[0])]).toEqual(['b', ['a', 'b']])
+  })
+
+  it('keeps it while its turn runs or a command uses it, and when only the turn before ended', async () => {
+    await queued('a', 'b')
+    await holderEnds()
+    later(1_000)
+    // The end of the turn before arrives late; the woken one is running.
+    w.busy.delete('a')
+    await releaseAtTurnEnd('a')
+    w.busy.add('a')
+    later(60_000)
+    await pumpLine()
+    expect(owner()).toBe('a')
+    w.busy.delete('a')
+    w.ps = [`/usr/bin/xcodebuild test -destination platform=iOS Simulator,id=${PHONE}`]
+    await pumpLine()
+    expect(owner()).toBe('a')
+  })
+})
+
+describe('one agent tests for others', () => {
+  it('they leave the line and are never woken; the run comes at the earliest of their places', async () => {
+    await queued('b', 'other', 'c', 'run')
+    const r = await joinTests('run', ['b', 'c'], 'iPhone')
+    expect(r).toEqual({ ok: true, device: 'iPhone', place: 1, left: ['b', 'c'], keep: [] })
+    expect(await waiting()).toEqual(['run', 'other'])
+    await holderEnds()
+    expect([owner(), told.map((x) => x[0])]).toEqual(['run', ['run']])
+    expect((await waitForSimulator('run', phone)).took).toBe(true)
+    w.owners.claim('run', PHONE, t + 1)
+    later(60_000)
+    await pumpLine()
+    await turnEnds('run')
+    await pumpLine()
+    expect([owner(), told.map((x) => x[0])]).toEqual(['other', ['run', 'other']])
+    expect(await waiting()).toEqual([])
+  })
+
+  it("never past another project's agent that was before all of them", async () => {
+    await queued('other', 'b', 'c')
+    const r = await joinTests('c', ['b'], 'iPhone')
+    expect(r).toMatchObject({ place: 2, left: ['b'] })
+    await holderEnds()
+    expect(owner()).toBe('other')
+  })
+
+  it('one that never asked can run it, in the place of those it covers', async () => {
+    await queued('b', 'c', 'other')
+    expect(await joinTests('run', ['b', 'c'], 'iPhone')).toMatchObject({ place: 1, left: ['b', 'c'] })
+    expect(await waiting()).toEqual(['run', 'other'])
+  })
+
+  it('never takes the device from one that works or tests, one of them included', async () => {
+    await queued('b', 'c')
+    expect(await joinTests('b', ['c', 'holder'], 'iPhone')).toMatchObject({ place: 1, left: ['c'], keep: ['holder'] })
+    expect(owner()).toBe('holder')
+    w.busy.delete('holder')
+    w.ps = [`/usr/bin/xcodebuild test -destination platform=iOS Simulator,id=${PHONE}`]
+    await pumpLine()
+    expect(owner()).toBe('holder')
+  })
+
+  it('one that was just given the device and does not use it gives it to the run', async () => {
+    await queued('b', 'other', 'run')
+    await holderEnds()
+    later(5_000)
+    w.busy.delete('b')
+    expect(await joinTests('run', ['b'], 'iPhone')).toMatchObject({ place: 0, left: ['b'], keep: [] })
+    expect(owner()).toBe('run')
+    expect(await waiting()).toEqual(['other'])
+  })
+
+  it('one that was given it and works keeps it, and the run waits its turn', async () => {
+    await queued('b', 'other', 'run')
+    await holderEnds()
+    later(5_000)
+    expect(await joinTests('run', ['b'], 'iPhone')).toMatchObject({ place: 2, left: [], keep: ['b'] })
+    expect(owner()).toBe('b')
+  })
+
+  it('an open call of a covered agent ends with who tests for it, and it does not join again by itself', async () => {
+    vi.stubEnv('VITEST', '')
+    w.busy.add('b').add('run')
+    let text = ''
+    void waitForSimulator('b', phone).then((r) => !r.took && (text = r.text))
+    await vi.advanceTimersByTimeAsync(3_000)
+    await joinTests('run', ['b'], 'iPhone')
+    await vi.advanceTimersByTimeAsync(3_000)
+    vi.unstubAllEnvs()
+    expect(text).toMatch(/^Not waiting for the iPhone simulator any more: run runs your simulator checks/)
+    expect(await waiting()).toEqual(['run'])
+    // Left out of the run: it asks for itself, at the end.
+    await waitForSimulator('b', phone)
+    expect(await waiting()).toEqual(['run', 'b'])
+  })
+
+  it('the run is closed before its turn, or ends without using it: the others have their places back', async () => {
+    await queued('b', 'other', 'c')
+    await joinTests('c', ['b'], 'iPhone')
+    w.gone.add('c')
+    await pumpLine()
+    expect(await waiting()).toEqual(['b', 'other'])
+
+    await joinTests('run', ['b'], 'iPhone')
+    await holderEnds()
+    expect(owner()).toBe('run')
+    later(5_000)
+    await turnEnds('run')
+    later(15_000)
+    await pumpLine()
+    expect(owner()).toBe('b')
+  })
+
+  it('a restart keeps who is covered', async () => {
+    await queued('b', 'c')
+    await joinTests('c', ['b'], 'iPhone')
+    start()
+    w.gone.add('c')
+    await pumpLine()
+    expect(await waiting()).toEqual(['b'])
+  })
+
+  it('nothing changes for a finished one, or when none of them waits for that device', async () => {
+    await queued('b', 'c')
+    w.done.add('run')
+    expect(await joinTests('run', ['b', 'c'], 'iPhone')).toMatchObject({ ok: false })
+    expect(await joinTests('x', ['y'], 'iPhone')).toMatchObject({ ok: false })
+    expect(await joinTests('b', ['c'], 'iPad Pro')).toMatchObject({ ok: false })
+    expect(await waiting()).toEqual(['b', 'c'])
+  })
+
+  it('the holder is not one of those who wait', async () => {
+    vi.stubEnv('VITEST', '')
+    w.busy.add('a')
+    void waitForSimulator('a', phone)
+    await vi.advanceTimersByTimeAsync(100)
+    w.busy.delete('holder')
+    await releaseAtTurnEnd('holder')
+    const [q] = await simHolds()
+    expect([q.holder, q.waiting]).toEqual(['a', []])
+    await vi.advanceTimersByTimeAsync(3_000)
+    vi.unstubAllEnvs()
   })
 })

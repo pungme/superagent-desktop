@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from '
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { holdLines } from '../src/shared/sim-handoff'
+import { holdLines, holdsFor } from '../src/shared/sim-handoff'
 import { simulatorPlanLines } from '../src/shared/conductor-simulator'
 
 // Rendering/integration check only: the stand-in agent does not prove LLM compliance or build iOS.
@@ -88,15 +88,12 @@ for (const name of ['spawn', 'execFile', 'execFileSync', 'spawnSync']) {
     })
     await page.reload()
     await page.waitForSelector('.sidebar', { timeout: 30_000 })
-    const holds = [
-      {
-        device: 'iPhone 17',
-        holder: '#901 Checkout checks',
-        kind: 'testing' as const,
-        booted: true,
-        waiting: ['#902 Search', '#903 Profile']
-      }
-    ]
+    // Two projects in one line: the wepush Conductor reads its own agents by name, the other one's not.
+    const mine: Record<string, string> = { h: '#901 Checkout checks', a: '#902 Search', b: '#903 Profile' }
+    const holds = holdsFor(
+      [{ device: 'iPhone 17', holder: 'h', kind: 'testing', booted: true, waiting: ['a', 'other', 'b'] }],
+      (c) => (mine[c] ? { name: mine[c], own: true } : null)
+    )
     const reply = [...holdLines(holds), ...simulatorPlanLines(holds)].join('\n\n')
     const found = await page.evaluate(async (text) => {
       const ws = (await window.cove.storeTree())
@@ -144,12 +141,14 @@ for (const name of ['spawn', 'execFile', 'execFileSync', 'spawnSync']) {
       .toBe('working')
     const result = page
       .locator('.easy-assistant:visible')
-      .filter({ hasText: '2 waiting; next is #902 Search' })
+      .filter({ hasText: '3 waiting; next is #902 Search' })
       .last()
     await result.scrollIntoViewIfNeeded()
     await expect(result).toContainText('held by #901 Checkout checks (running a test)')
     await expect(result).toContainText('next: #902 Search')
-    await expect(result).toContainText('Never hold work without a simulator')
+    await expect(result).toContainText('2 are yours (#902 Search, #903 Profile)')
+    await expect(result).toContainText("another project's agent")
+    await expect(result).toContainText('hold no other work')
     mkdirSync(SHOTS!, { recursive: true })
     for (const theme of ['light', 'dark']) {
       await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme)
@@ -160,7 +159,7 @@ for (const name of ['spawn', 'execFile', 'execFileSync', 'spawnSync']) {
       JSON.stringify({
         copiedEvents: count,
         projectAgents: found.agents,
-        queueWaiters: 2,
+        queueWaiters: 3,
         next: '#902 Search',
         standIn: 'working'
       })

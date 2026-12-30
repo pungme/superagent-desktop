@@ -1,4 +1,6 @@
 import { workMark } from './work-mark'
+import type { JoinedTests } from './sim-handoff'
+import { JOIN_TOOL_TEXT, JOINED_RUN_STEPS } from '../shared/conductor-simulator'
 import { chatHistoryBus } from './chat-history-bus'
 import { pendingFromEvents } from './pending-person-messages'
 import { apiReachable } from './net-probe'
@@ -530,9 +532,11 @@ let reclaimInfo: {
   /** Booted simulators per chat (from the last simctl look). */
   simsHeldAll: () => Map<string, number>
   /** Who holds which simulator and who waits (sim-handoff.ts), as state-block lines. */
-  simHoldLines: () => string[]
+  simHoldLines: (whose: (chatId: string) => { name: string; own: boolean } | null) => string[]
   /** Free an idle or finished agent's simulators now; a working one's or one running a test is kept. */
   freeSim: (chatId: string) => Promise<{ freed: string[]; kept: string[] }>
+  /** One agent runs the simulator checks of the others too: they leave the line, it has their place. */
+  joinTests: (by: string, chats: string[], device: string) => Promise<JoinedTests>
   /** What runs for these agents, and unclaimed servers under these folders (agent-reclaim.ts). */
   processes: (
     chats: Map<string, { name: string; finished: boolean; working: boolean }>,
@@ -549,6 +553,7 @@ let reclaimInfo: {
   simsHeldAll: () => new Map(),
   simHoldLines: () => [],
   freeSim: async () => ({ freed: [], kept: [] }),
+  joinTests: async () => ({ ok: false, why: 'simulators are not ready yet' }),
   processes: async () => [],
   stop: async () => []
 }
@@ -6088,6 +6093,22 @@ function agentNamer(workspaceId: string): (chatId: string) => string | null {
   }
 }
 
+/** Whose chat a simulator line names, for this project's Conductor; null for another project's. */
+export function simWhose(
+  workspaceId: string,
+  namer = agentNamer(workspaceId)
+): (chatId: string) => { name: string; own: boolean } | null {
+  return (chatId) => {
+    const c = getChat(chatId)
+    if (!c || c.workspaceId !== workspaceId) return null
+    const title = (c.title || 'Untitled').slice(0, 40)
+    const name = namer(chatId)
+    // A chat the person opened themselves: this project's, but no agent of the Conductor.
+    if (!name) return { name: `the person's chat "${title}"`, own: false }
+    return { name: name.startsWith('"') || name.includes(title) ? name : `${name} ${title}`, own: true }
+  }
+}
+
 /** The Mac's lines in Main's state block (none while it is calm and nothing heavy runs). */
 export function loadLinesFor(workspaceId: string, now = Date.now()): string[] {
   const sample = loadSample()
@@ -6110,7 +6131,7 @@ export function loadLinesFor(workspaceId: string, now = Date.now()): string[] {
       now
     }),
     ...leakLinesFor(namer),
-    ...reclaimInfo.simHoldLines()
+    ...reclaimInfo.simHoldLines(simWhose(workspaceId, namer))
   ]
 }
 
@@ -7925,6 +7946,42 @@ export function registerConductorTools(mcp: McpServer, ctx: { chatId: string | n
       refresh()
       if (r.freed.length) return said(`Freed the ${r.freed.join(' and ')} simulator${r.freed.length === 1 ? '' : 's'} of ${nameOf(s)}.${r.kept.length ? ` Kept: ${r.kept.join(', ')}.` : ''}`)
       return said(r.kept.length ? `Not freed: ${r.kept.join(', ')}. Wait for it; it is handed over when it stops.` : `${nameOf(s)} holds no simulator.`)
+    }
+  )
+
+  server.registerTool(
+    'conductor_join_simulator_tests',
+    {
+      description: JOIN_TOOL_TEXT,
+      inputSchema: {
+        coordinator: z.object(sessionRef).describe('The agent that runs the joined test'),
+        covers: z.array(z.object(sessionRef)).min(1).max(20).describe('The agents whose checks it runs too'),
+        device: z.enum(['iPhone', 'iPad Pro', 'iPhone Duo']).describe('The simulator they wait for')
+      }
+    },
+    async ({ coordinator, covers, device }) => {
+      const by = find(coordinator)
+      const list = covers.map((c) => find(c))
+      // Only this project's agents are found, so another project's place in the line cannot be touched.
+      if (!by || list.some((s) => !s)) return notFound()
+      const rows = list.filter((s): s is NonNullable<typeof s> => !!s && s.chatId !== by.chatId)
+      if (!rows.length) return said('Nothing to join: name at least one other agent in `covers`.', true)
+      const r = await reclaimInfo.joinTests(by.chatId, rows.map((s) => s.chatId), device)
+      refresh()
+      if (!r.ok) return said(`Nothing changed: ${r.why}.`, true)
+      const names = (ids: string[]): string => rows.filter((s) => ids.includes(s.chatId)).map(nameOf).join(', ')
+      const apart = rows.filter((s) => !r.left.includes(s.chatId) && !r.keep.includes(s.chatId))
+      return said(
+        [
+          `${nameOf(by)} ${r.place ? `is number ${r.place} in line for` : 'has'} the ${r.device} simulator${r.place ? '' : ' now'}.`,
+          r.left.length ? `Out of the line, tested by it: ${names(r.left)}.` : '',
+          r.keep.length ? `Left alone, has the simulator now: ${names(r.keep)}. Let it finish its own test.` : '',
+          apart.length ? `Not in line, it can cover them all the same: ${names(apart.map((s) => s.chatId))}.` : '',
+          JOINED_RUN_STEPS
+        ]
+          .filter(Boolean)
+          .join(' ')
+      )
     }
   )
 
