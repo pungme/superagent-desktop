@@ -109,8 +109,13 @@ describe('reading', () => {
     expect(v.trouble).toMatchObject({ why: 'stopped' })
     expect(v.cards.length).toBeGreaterThan(0)
     expect(v.cards.length).toBeLessThan(12)
+    expect(v.done).toMatchObject({ read: v.cards.length, of: 12 })
     await r.inbox.read()
     expect(r.inbox.view().cards).toHaveLength(12)
+    // One reading in two halves is counted as one; the next one starts anew.
+    expect(r.inbox.view().done).toMatchObject({ read: 12, of: 12, left: 0 })
+    await r.inbox.read()
+    expect(r.inbox.view().done).toMatchObject({ read: 0, of: 0 })
     expect(r.inbox.view()).not.toHaveProperty('trouble')
   })
   it('out of allowance half way: said so, nothing lost, nobody marked as read', async () => {

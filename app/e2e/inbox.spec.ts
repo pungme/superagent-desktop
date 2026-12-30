@@ -7,7 +7,7 @@ import { rig, type Rig } from './_user-apps'
 /**
  * Inbox in the real app, with a made-up Apple Mail (_fake-mail.cjs) and a stand-in agent that answers
  * from _inbox-box.cjs. Neither the person's Mail nor a real agent is ever started.
- *   [INBOX_SHOTS=<folder>] npx playwright test e2e/inbox.spec.ts
+ *   [INBOX_SHOTS=<folder>] [INBOX_PICTURE=<folder>, the store's two pictures] npx playwright test e2e/inbox.spec.ts
  */
 const { box, big } = require('./_inbox-box.cjs') as { big: () => Record<string, unknown>; box: (o?: { only?: string[]; quietOnly?: boolean }) => Record<string, unknown> }
 const SHOTS = process.env.INBOX_SHOTS
@@ -93,10 +93,18 @@ for (const theme of ['light', 'dark'] as const) {
       await shot(page, '2-half-way', theme)
       await expect(page.getByTestId('inbox-result')).toBeVisible({ timeout: 40_000 })
       await expect(page.getByRole('heading', { level: 1 })).toHaveText('4 people need you')
+      // The people in the headline and the cards add up: 4 and 2 are 6.
+      await expect(page.locator('.ibx-besides')).toHaveText('And 2 things to look at.')
+      await expect(page.locator('.ibx-place')).toHaveText('Card 1 of 6')
       await expect(page.getByTestId('inbox-read-line')).toContainText('Read 34 mails since')
       await expect(card).toContainText('Anna Berg')
       await expect(card.getByTestId('inbox-draft')).toContainText('To anna@bergstudio.example')
       await shot(page, '3-result', theme)
+      if (process.env.INBOX_PICTURE) {
+        const b = (await page.getByTestId('inbox').boundingBox())!
+        await page.waitForTimeout(450)
+        await page.screenshot({ path: join(process.env.INBOX_PICTURE, `inbox-${theme}.jpg`), type: 'jpeg', quality: 88, clip: { x: b.x + (b.width - 900) / 2, y: b.y + 8, width: 900, height: 600 } })
+      }
       // The bill the reader wanted to put away is here, and the fake Superagent got no draft.
       await page.locator('.ibx-next').getByText('Stadtwerke Lindenau').click()
       await expect(card).toContainText('It speaks of a bill, so it is not put away.')
@@ -199,6 +207,8 @@ for (const theme of ['light', 'dark'] as const) {
       writeFileSync(join(x.r.tmp, 'how'), '')
       await page.getByRole('button', { name: 'Carry on' }).click()
       await expect(page.getByRole('heading', { level: 1 })).toHaveText('4 people need you', { timeout: 40_000 })
+      // Both halves of the reading, not only the second.
+      await expect(page.getByTestId('inbox-read-line')).toContainText('Read 34 mails since')
       await sized(app, 820, 800)
       await page.waitForTimeout(500)
       await shot(page, '12-narrow', theme)

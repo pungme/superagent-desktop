@@ -47,7 +47,7 @@ vi.mock('./store', () => ({
   DESKTOP_WORKSPACE_ID: 'desk'
 }))
 
-import { OFFERED } from '../shared/app-catalog'
+import { OFFERED, runsItself } from '../shared/app-catalog'
 import { buildAppendedPrompt, setUserAppProbe } from './prompts'
 import { addCatalogApp } from './user-app-catalog'
 import { appDesign } from './user-app-design'
@@ -93,7 +93,14 @@ describe('who is told how an app should look', () => {
   })
   it('each ready-made app of ours, and only for a change to its page', () => {
     for (const c of OFFERED) {
-      const { chatId } = userApp(addCatalogApp(c.id)!.id)!
+      const app = userApp(addCatalogApp(c.id)!.id)!
+      const { chatId } = app
+      // Drawn by Superagent itself, it has no page to change, and its chat is told so.
+      if (runsItself(app)) {
+        expect(userAppPrompt(chatId)).toContain('Superagent draws and runs itself')
+        for (const p of AGENTS) expect(briefing(chatId, p)).not.toContain(FULL)
+        continue
+      }
       everyAgent(chatId)
       expect(userAppPrompt(chatId)).toContain(`For such a change, and only then: ${FULL}`)
     }

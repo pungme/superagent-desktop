@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { scheduleWords } from '../../../../shared/app-schedule'
 import {
-  GAP, headline, isOpen, needsYou, notReady,
+  besides, GAP, headline, isOpen, needsYou, notReady,
   type Card, type InboxDid, type InboxState, type QuietKind, type Unanswered
 } from '../../../../shared/inbox'
 import type { UserApp } from '../../../../shared/user-apps'
@@ -179,6 +179,7 @@ function Reading({ app, st, did, error }: { app: UserApp; st: InboxState; did: D
       {found.length > 0 && (
         <>
           <h2>{headline(st.cards)} so far</h2>
+          {besides(st.cards) && <p className="ibx-besides">{besides(st.cards)}</p>}
           <ul className="ibx-next">
             {found.map((c) => (
               <li key={c.id}>
@@ -253,6 +254,7 @@ function Result({ app, st, did, read, error, trouble }: { app: UserApp; st: Inbo
     <div className="ibx-result" data-testid="inbox-result" onClickCapture={early}>
       <header>
         <h1>{whole || now ? headline(st.cards) : 'Not finished yet'}</h1>
+        {besides(st.cards) && <p className="ibx-besides">{besides(st.cards)}</p>}
         <p className="ibx-fine" data-testid="inbox-read-line">
           {done && `Read ${done.read} ${done.read === 1 ? 'mail' : 'mails'} since ${sinceWords(done.since)}, ${done.own ? 'by itself ' : ''}at ${clock(done.at)}.`}{' '}
           <button className="ibx-link" onClick={() => read()}>
@@ -281,7 +283,7 @@ function Result({ app, st, did, read, error, trouble }: { app: UserApp; st: Inbo
       )}
       {now ? (
         <>
-          <OneCard key={now.id} app={app} st={st} card={now} did={did} dealt={dealt} place={todo.length > 1 ? `${at} of ${todo.length}` : ''} />
+          <OneCard key={now.id} app={app} st={st} card={now} did={did} dealt={dealt} place={todo.length > 1 ? `Card ${at} of ${todo.length}` : ''} />
           {error}
           {todo.length > 1 && (
             <ul className="ibx-next" aria-label="Next">

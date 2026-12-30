@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { GAP, headline, notReady, type Card } from './inbox'
+import { besides, GAP, headline, notReady, type Card } from './inbox'
 import {
   alarmOf, answerTo, asksSecret, bulkOf, cardOf, cleanDraft, DAY, draftOf, finderPrompt, forReader, foundOf, habitOf, inOrder, isLoginCode, joined, LEFT_OUT,
   newPart, personOf, plain, readerPrompt, readingOf, rewritePrompt, styleOf, whoNeverAnswered, type Mail, type SentMail
@@ -133,6 +133,16 @@ describe('order, people, conversations', () => {
     expect(headline([...two, c('x', {})])).toBe('2 people need you')
     expect(headline([c('b', { kind: 'todo' })])).toBe('One thing to look at')
     expect(headline([c('b', { state: 'done' })])).toBe('All answered')
+  })
+  it('says what else there is, so that the people and the number of cards agree', () => {
+    const bill = c('bill', { kind: 'todo' })
+    const again = { ...c('b', {}), from: { name: 'a', address: 'a@x.example' } }
+    expect(besides([c('a', {}), c('x', {})])).toBe('')
+    expect(besides([c('a', {}), bill])).toBe('And one thing to look at.')
+    expect(besides([c('a', {}), bill, c('w', { kind: 'warn' }), c('l', { kind: 'later' }), c('d', { state: 'done' })])).toBe('And 2 things to look at.')
+    expect(besides([c('a', {}), again])).toBe('In 2 mails.')
+    expect(besides([c('a', {}), again, bill])).toBe('In 2 mails, and one thing to look at.')
+    expect(besides([bill])).toBe('')
   })
   it('one conversation is one card that still says what came before; a bill is never folded in', () => {
     const same = { from: { name: 'A', address: 'a@x.example' }, subject: 'Trip' }

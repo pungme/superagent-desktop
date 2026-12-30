@@ -116,6 +116,8 @@ export class Inbox {
     const at = this.now()
     const last = this.k.done && !this.k.done.left && !o.days ? this.k.done.at - 60 * 60_000 : this.k.done?.since
     const since = o.days ? at - o.days * DAY : Math.min(at, Math.max(last ?? at - FIRST_DAYS * DAY, at - 30 * DAY))
+    // Going on where it ended, stopped or at the end of a round, is the same reading: its count goes on too.
+    const before = !o.days && this.k.done?.left ? this.k.done.read : 0
     const stopper = (this.stopper = new AbortController())
     const { signal } = stopper
     const run: InboxRun = (this.run = { at, of: 0, read: 0, since, now: [] })
@@ -144,14 +146,14 @@ export class Inbox {
         this.trouble = { why: 'stopped', text: 'You stopped it.' }
         return OK
       }
-      this.k.done = { at, since, read: run.read, of: open.length + beyond, left, ...(o.own ? { own: true as const } : {}) }
+      this.k.done = { at, since, read: before + run.read, of: before + open.length + beyond, left, ...(o.own ? { own: true as const } : {}) }
       return OK
     } catch (e) {
       this.trouble = mailTrouble(e)
       return no(this.trouble.text)
     } finally {
       // Stopped half way, the next round starts at the same day and skips what is known.
-      if (this.trouble && run.of) this.k.done = { at, since, read: run.read, of: run.of, left: Math.max(1, run.of - run.read) }
+      if (this.trouble && run.of) this.k.done = { at, since, read: before + run.read, of: before + run.of, left: Math.max(1, run.of - run.read) }
       this.run = undefined
       this.stopper = undefined
       this.forgetOld()

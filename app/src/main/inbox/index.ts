@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { app, ipcMain } from 'electron'
-import { INBOX_CALLS, INBOX_EVENT, isInboxApp, type Card, type InboxDid, type InboxState } from '../../shared/inbox'
+import { besides, headline, INBOX_CALLS, INBOX_EVENT, isInboxApp, needsYou, type Card, type InboxDid, type InboxState } from '../../shared/inbox'
 import { personOf, plain, type SentMail } from '../../shared/inbox-read'
 import { allProjects } from '../dot-projects'
 import { detectEnvironment, type EnvStatus } from '../environment'
@@ -135,8 +135,8 @@ async function byItself(id: string): Promise<OwnRun> {
   const r = await e.read({ own: true })
   const v = e.view()
   if (!r.ok || v.trouble) return { status: 'error', summary: v.trouble?.text ?? 'It could not read your mail.' }
-  const n = new Set(v.cards.filter((c) => c.state === 'open' && c.kind === 'answer').map((c) => c.from.address)).size
-  return { status: 'ok', summary: n ? `${n} ${n === 1 ? 'person needs' : 'people need'} you.` : 'Nobody waits for an answer.' }
+  // The same words as in the window: a bill or a warning is said here too.
+  return { status: 'ok', summary: needsYou(v.cards).length ? `${headline(v.cards)}. ${besides(v.cards)}`.trim() : 'Nobody waits for an answer.' }
 }
 
 export function registerInbox(): void {

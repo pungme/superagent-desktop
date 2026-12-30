@@ -27,6 +27,7 @@
 .ibx p { margin: 0; }
 .ibx button { font: inherit; cursor: default; }
 .ibx button:focus-visible, .ibx input:focus-visible, .ibx pre:focus-visible { outline: 2px solid var(--ibx); outline-offset: 2px; }
+.ibx-besides { margin: 0; font-size: 15px; }
 .ibx-fine { color: var(--text-secondary); font-size: 13px; }
 .ibx-why { margin: 14px 0 0 !important; color: var(--ibx-warn); }
 .ibx-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

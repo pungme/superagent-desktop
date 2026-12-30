@@ -179,3 +179,12 @@ export function headline(cards: Card[]): string {
   if (!people) return other === 1 ? 'One thing to look at' : `${other} things to look at`
   return people === 1 ? 'One person needs you' : `${people} people need you`
 }
+/** What stands between the people in the headline and the number of cards: "And 2 things to look at." Empty when they are the same. */
+export function besides(cards: Card[]): string {
+  const answers = needsYou(cards).filter((c) => c.kind === 'answer')
+  const other = needsYou(cards).length - answers.length
+  if (!answers.length) return ''
+  const more = answers.length > new Set(answers.map((c) => c.from.address)).size ? `in ${answers.length} mails` : ''
+  const words = [more, other ? `and ${other === 1 ? 'one thing' : `${other} things`} to look at` : ''].filter(Boolean).join(', ')
+  return words && `${words[0].toUpperCase()}${words.slice(1)}.`
+}
