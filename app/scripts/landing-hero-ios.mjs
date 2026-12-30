@@ -54,9 +54,10 @@ try {
       const file = join(docsDir(), 'realchat.json')
       try { sim('terminate', udid, app) } catch {}
       writeFileSync(file, JSON.stringify(chat[id].map((data, n) => ({ seq: n + 1, ts: now - (60 - n) * 1000, chatId: 'c1', data }))))
+      // -hang.chats: a slow start on a busy Mac makes the app call the chat frozen and say so above it; it starts with no such memory.
       // -withAsk: the demo mode's chat is not at work (its own words are replaced by the file).
-      sim('launch', '--terminate-running-process', udid, app, '-sidebarHarness', '-realChat', '-openChat', 'c1', '-chatTitle', p.title, '-siteName', p.project, '-tab', 'projects', '-sidebar.mode', 'projects', '-permissionMode', 'ask', ...(id === 'sent' ? ['-withAsk'] : []))
-      await wait(3500)
+      sim('launch', '--terminate-running-process', udid, app, '-sidebarHarness', '-realChat', '-openChat', 'c1', '-chatTitle', p.title, '-siteName', p.project, '-tab', 'projects', '-sidebar.mode', 'projects', '-permissionMode', 'ask', '-noKeyboard', '-hang.chats', '{}', ...(id === 'sent' ? ['-withAsk'] : []))
+      await wait(9000) // the chat opens over the start screen; on a busy Mac that takes a while
       sim('io', udid, 'screenshot', join(out, `ios-${id}-${theme}.png`)); rmSync(file, { force: true })
     }
   }
