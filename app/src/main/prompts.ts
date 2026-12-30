@@ -81,7 +81,8 @@ function realBrowserPrompt(current: string, openPage?: { url: string; title: str
     'while the agent drives the browser ("This browser or app may not be secure"). Superagent ' +
     'handles that by itself: it reopens the browser without you for the user to sign in, and your ' +
     'browser tools say the user is signing in until they are through. Tell the user to sign in in ' +
-    'that window, then wait and try again.'
+    'that window, then wait and try again. A "verify you are human" box inside a sign-in form fails the same way: ' +
+    'Superagent asks the user by itself when it sees one, or call browser_ask_user with without_agent: true.'
   )
 }
 

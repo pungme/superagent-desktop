@@ -519,7 +519,7 @@ test('"Sign in yourself…" opens it without the agent and says what happens nex
   const pill = window.getByTestId('chat-settings-button').filter({ visible: true })
   await pill.click()
   await window.getByRole('button', { name: 'Sign in yourself…' }).click()
-  await expect(window.locator('.external-pane-signin')).toContainText('carries on by itself', {
+  await expect(window.locator('.external-pane-signin')).toContainText('open without the agent', {
     timeout: 10_000
   })
   // It says how to finish, and offers to end it now.

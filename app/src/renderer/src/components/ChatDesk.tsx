@@ -515,6 +515,7 @@ export const ChatDesk = memo(function ChatDesk({
   const browserEl = external ? (
     <ExternalBrowserPane
       paneId={browserPaneId}
+      browserId={projectBrowser}
       browserName={EXTERNAL_NAMES[projectBrowser] ?? projectBrowser}
       visible={paneVisible}
       onClose={() =>

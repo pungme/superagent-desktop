@@ -950,10 +950,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('agy:models', () => agyModels())
   setTimeout(() => void agyModels(), 8_000)
   registerExternalBrowserIpc(icon)
-  // A message from the user, on the Mac or the phone, means they're back from
-  // any sign-in window: hand the browser back to the agent without being asked.
   agentBus.on('user', () => {
-    finishSignIn()
     // A browser the user closed may be opened again once they speak: they are back.
     allowBrowserReopen()
   })
@@ -962,7 +959,10 @@ app.whenReady().then(async () => {
   agentBus.on(
     'user',
     ({ chatId, text, source }: { chatId?: string; text?: string; source?: string }) => {
-      noteUserMessage(chatId, text, source)
+      // A message from the user, on the Mac or the phone, means they're back from any sign-in
+      // window: hand the browser back to the agent without being asked. Only their own: with agents
+      // running, a notice or a Conductor's send closed the window while they were still typing in it.
+      if (noteUserMessage(chatId, text, source)) finishSignIn()
       // The person's own words (not a Conductor send or a [Superagent] notice): their click on "Stop".
       if (chatId) notePersonMessage(chatId, String(text ?? ''), source)
     }
