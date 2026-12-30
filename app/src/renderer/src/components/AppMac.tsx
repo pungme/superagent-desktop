@@ -198,7 +198,7 @@ function AskSheet({ ask }: { ask: MacAsk }): React.JSX.Element {
                 </p>
               )}
               {ask.files.length > 0 && <Files files={ask.files} />}
-              <p className="mac-foot-note">Runs in {ask.cwd}. What it leaves running stops when you disconnect the app or quit Superagent.</p>
+              <p className="mac-foot-note">Runs in {ask.cwd}. Disconnecting the app or quitting Superagent ends what it left running, but not a program that detached itself.</p>
             </>
           )}
         </div>

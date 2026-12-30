@@ -80,7 +80,7 @@ export function runHelper(o: {
   cwd: string
   env: Record<string, string>
   ms: number
-  /** What it leaves running when it ends stays until `stopRuns` (a server it started). */
+  /** What it leaves running in its group stays until `stopRuns` (a server it started). A program that leaves the group is out of reach. */
   leaves?: boolean
 }): Running {
   let ended: Ran['ended']

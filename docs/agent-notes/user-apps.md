@@ -276,6 +276,10 @@ the person picked, allowed once) and **full** (one command, shown exactly, asked
   allows nothing. Never in cove.db, the app's folder, its data or its history. One fingerprint covers the whole request
   and every fenced script: any change is a new question.
 - Only origin `made`. `received` and `ours` get nothing and ask nothing. Never open the call to a phone or an agent's tool.
+- The card of a command shows what its files hold (closed, whole, up to 128 KB; hidden characters are written out). Text and
+  fingerprint come from one read; a file that changed before the yes is asked about again, at most three times, and all are
+  looked at once more right before the start. Between that look and the program opening its file a few milliseconds stay.
+  What a script loads in its turn is not followed, and the card says so.
 - A question needs a real press in the page (`input-event`, 5 s) or "Connect…" above the app. Script clicks do not count.
 - No fence, no run: `fenceHolds()` tries it once per start. After a macOS update run `main/app-fence.test.ts`; if it fails,
   fenced helpers must not ship. New ways out go into that test first.
@@ -283,6 +287,6 @@ the person picked, allowed once) and **full** (one command, shown exactly, asked
   as having read a stranger's text after `apps_check` (`readsTheMac`). `apps_check` never runs a helper: it gives the `example`.
 - Known limits: a hard link in the folder is a file of the folder; free disk space and load are visible; `.git/config` may hold
   a token in a URL; the list of unreadable key files is known names only; a full command that leaves its process group
-  outlives Disconnect; `sandbox-exec` is deprecated by Apple.
+  outlives Disconnect (the card says so); `sandbox-exec` is deprecated by Apple.
 - Tests: `main/app-fence.test.ts`, `main/user-app-mac.test.ts`, `shared/user-app-mac.test.ts`; two made apps in the real app
   `e2e/user-apps-mac.spec.ts` (COVE_PERF_DATA, MAC_SHOTS).
