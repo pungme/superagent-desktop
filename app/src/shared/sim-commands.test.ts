@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { shellCommands, simUseOf, simulatorsNamedByCommands, xcodeMayUse } from './sim-commands'
+import { deviceCommand, shellCommands, simUseOf, simulatorsNamedByCommands, xcodeMayUse } from './sim-commands'
 
 const DUO = '426F0C68-6FB3-4DB1-A42D-1D79A3CB7D8B'
 const IPAD = 'D3ACAEA0-8250-470C-AE50-432B0C6E4EE2'
@@ -119,4 +119,26 @@ describe('an Xcode job counts for the device it names, and for every device when
     expect(xcodeMayUse(runner, DUO)).toBe(true)
     expect(xcodeMayUse('/usr/bin/vim notes.txt', IPAD)).toBe(false)
   })
+})
+
+describe('what a command does to a device that must restart first', () => {
+  const does = (l: string): string | null => deviceCommand(l, DUO, true)
+  it.each([
+    `xcrun simctl install ${DUO} A.app`, 'xcrun simctl install "$UDID" A.app', `U=${DUO}; xcrun simctl install $U A.app`,
+    'xcrun --sdk iphonesimulator simctl install "$UDID" A.app', 'timeout 600 xcodebuild test -scheme A',
+    'nice -n 5 xcodebuild test -scheme A', 'env CI=1 xcodebuild test -scheme A', 'bash -lc "xcodebuild test -scheme A"',
+    'set -o pipefail; xcodebuild test -scheme A | xcbeautify', `xcodebuild test -destination "platform=iOS Simulator,id=${DUO}"`,
+    'bundle exec fastlane test', 'maestro test flow.yaml', `./ios-run.sh ${DUO}`, `node run.js --device=${DUO}`,
+    'bash <<EOF\nxcodebuild test -scheme A\nEOF'
+  ])('drives: %s', (l) => expect(does(l)).toBe('drives'))
+  it.each(['./ios-run.sh', 'bash scripts/ios-run.sh', 'npx expo run:ios', 'flutter run', 'make test-ios'])('unclear: %s', (l) =>
+    expect(does(l)).toBe('unclear')
+  )
+  it.each([
+    `xcodebuild build -scheme A -destination id=${DUO}`, 'xcodebuild build-for-testing -scheme A',
+    `xcrun simctl io ${DUO} screenshot a.png`, `xcrun simctl listapps ${DUO}`, `gh pr view 1 --json ${DUO}`,
+    `gh pr comment 1 --body "run xcodebuild test on ${DUO}"`, `git commit -m "simctl install ${DUO}"`, `grep -rn ${DUO} docs`,
+    `cat > notes.md <<'EOF'\nxcrun simctl install ${DUO} A.app\nEOF`, 'make lint', 'npx vitest run a.test.js',
+    'python3 tools/x.py', 'cat ios-run.sh', `xcodebuild test -destination id=${IPAD}`, `xcrun simctl shutdown ${DUO} && xcrun simctl boot ${DUO}`
+  ])('neither: %s', (l) => expect(does(l)).toBeNull())
 })

@@ -688,8 +688,8 @@ function buildServer(
       try {
         // One booted at a time (sim-idle.ts): an idle agent's simulator makes room first.
         crowded = await makeRoomForBoot(udid, CHAT_ID ?? undefined)
-        // As in ownSim: ends an app clean-up that never finished.
-        if (!share && simAppInstallNote(udid)) await simctl(['shutdown', udid]).catch(() => undefined)
+        // As in ownSim: ends an app clean-up that never finished. Never under another agent that shares the device.
+        if (simAppInstallNote(udid) && !(share && chatHoldingSimulator(udid, CHAT_ID))) await simctl(['shutdown', udid]).catch(() => undefined)
         await starting(udid, () => simctl(['boot', udid])).catch((e) => {
           if (!String(e).includes('current state: Booted')) throw e
         })
@@ -726,6 +726,7 @@ function buildServer(
                   ? `Booted ${udid}. "${otherName}" is using this simulator too, as asked: installing or launching here replaces what it is running.`
                   : `Booted ${udid}. This conversation now drives that device; other conversations can use their own.`) +
               (crowded ? ` ${crowded}` : '') +
+              (simAppInstallNote(udid) ? ` Not restarted, so installs and tests here are still refused. ${simAppInstallNote(udid)}` : '') +
               ' When your turn ends it goes to the next agent, or is turned off by itself: do not shut it down.'
           }
         ]

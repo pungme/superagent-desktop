@@ -105,15 +105,21 @@ export const PROMISED_MS = 5 * 60_000
 export const UNTOLD_MS = 2 * 60_000
 
 let queue = new SimLine()
-/** The agents that want this device: in line, promised it, or with a call open. */
-export function simWaiters(udid: string): string[] {
-  const u = udid.toUpperCase()
-  const p = promised.get(u)
+/** Every agent that wants a simulator, and which: in line, promised one, or with a call open. */
+function simWants(): { udid: string; chatId: string }[] {
   return [
-    ...queue.of(u).map((e) => e.chatId),
-    ...(p ? [p.chatId] : []),
-    ...[...waiters].filter(([, w]) => w.udid === u).map(([c]) => c)
+    ...queue.udids().flatMap((udid) => queue.of(udid).map((e) => ({ udid, chatId: e.chatId }))),
+    ...[...promised].map(([udid, p]) => ({ udid, chatId: p.chatId })),
+    ...[...waiters].map(([chatId, w]) => ({ udid: w.udid, chatId }))
   ]
+}
+/** The agents that want this device: their apps on it stay. */
+export function simWaiters(udid: string): string[] {
+  return simWants().flatMap((w) => (w.udid === udid.toUpperCase() ? [w.chatId] : []))
+}
+/** This agent wants a simulator, any of them, or has a tool or background work running (not known: it has). */
+export function simWanted(chatId: string): boolean {
+  return simWants().some((w) => w.chatId === chatId) || (lineDeps.runs?.(chatId) ?? true)
 }
 /** Includes queued calls and reserved handoffs, even when their agents are waiting. */
 export function simHasWaiters(udid: string): boolean {

@@ -1,5 +1,5 @@
 import { beforeSimAppUse, simAppInstallNote } from './sim-app-activity'
-import { commandDrives } from '../shared/sim-commands'
+import { deviceCommand } from '../shared/sim-commands'
 import { getChat } from './store'
 import { simulatorWentOn } from './sim-handoff'
 import {
@@ -125,6 +125,9 @@ export function simShellVerdict(command: string, who: SimHolders): string | null
   return null
 }
 
+/** Told once that a script may hit a device that must restart first (chat and device). */
+const warned = new Set<string>()
+
 /** Called before a shell tool runs; null lets it through. */
 export async function simulatorBeforeShell(
   toolName: string,
@@ -147,8 +150,18 @@ export async function simulatorBeforeShell(
   for (const udid of targets) {
     await beforeSimAppUse(udid)
     const unsafe = simAppInstallNote(udid)
-    // Only what names or drives this device waits for the restart: reading, git, unit tests and builds go on.
-    if (unsafe && commandDrives(command, udid, udid.toUpperCase() === mine?.toUpperCase())) return `Not run: ${unsafe}`
+    const asked = `${chatId} ${udid.toUpperCase()}`
+    if (!unsafe) {
+      warned.delete(asked)
+      continue
+    }
+    // Only what installs, launches or tests on this device waits for the restart: reading, git, unit tests, builds go on.
+    const does = deviceCommand(command, udid, udid.toUpperCase() === mine?.toUpperCase())
+    if (does === 'drives') return `Not run: ${unsafe}`
+    if (does === 'unclear' && !warned.has(asked)) {
+      warned.add(asked)
+      return `Not run, said once: ${unsafe} If this command does not install or test on that simulator, run it again as it is.`
+    }
   }
   const verdict = simShellVerdict(command, {
     mine: simulatorsByChat().get(chatId) ?? null,

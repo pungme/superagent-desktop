@@ -43,20 +43,25 @@ const base = (word: string): string =>
     .replace(/^[-\\]/, '')
     .toLowerCase()
 
-/** What one command (already split into words) does to `udid`. */
-function commandUse(input: string[], udid: string): SimUse {
+/** The command itself, without what only wraps it: keywords, VAR=…, `nice -n 5`, `timeout 600`, `xcrun --sdk x`, `bundle exec`. */
+function unwrap(input: string[]): string[] {
   const w = [...input]
-  // What only wraps the command: keywords, VAR=…, `nice -n 5`, `timeout 600`, `xcrun --sdk x`.
   for (;;) {
-    if (!w.length) return null
+    if (!w.length) return w
     const b = base(w[0])
     if (/^[A-Za-z_]\w*=/.test(w[0])) w.shift()
+    else if (b === 'bundle' && w[1] === 'exec') w.splice(0, 2)
     else if (PREFIXES.has(b) || b === 'timeout' || b === 'gtimeout' || b === 'xcrun') {
       w.shift()
       while (w.length && (/^-/.test(w[0]) || /^\d+[smh]?$/.test(w[0])))
         if (/^--?(sdk|toolchain)$/.test(w.shift()!)) w.shift()
-    } else break
+    } else return w
   }
+}
+
+/** What one command (already split into words) does to `udid`. */
+function commandUse(input: string[], udid: string): SimUse {
+  const w = unwrap(input)
   if (!w.some((x) => x.toUpperCase().includes(udid))) return null
   const name = base(w[0])
   if (name === 'xcodebuild') return w.includes('-showdestinations') ? null : 'use'
@@ -193,25 +198,61 @@ export function simUseOf(line: string, udid: string): SimUse {
   return commandUse([path, ...rest.split(/\s+/).filter(Boolean)], want)
 }
 
+/** Text a here-document writes somewhere is not run; one that feeds a shell is. */
+const withoutHeredocs = (script: string): string =>
+  script.replace(/^(.*)<<-?\s*(['"]?)(\w+)\2(.*)\n[\s\S]*?\n\s*\3(?=\n|$)/gm, (all, before: string, _q, _end, after: string) =>
+    /(^|[\s;&|])(sh|bash|zsh)\b/.test(before) ? all : `${before}${after}`
+  )
+const UUID = /[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}/i
+/** Tools that only take a UDID as text. */
+const TEXT_TOOLS = /^(gh|glab|hub|jj|hg)$/
+
 /**
- * Does this shell command drive `udid`: does it name it to a program that uses it, or (`own`: the agent's own device,
- * which it need not name) install, launch or test? Reading files that hold the UDID, git and unit tests do not.
+ * Does this shell command install, launch or test on `udid`, or change it otherwise? `own`: the agent's own device,
+ * which it need not name. `unclear`: a script or a runner that may, and does not say. Reading, git, unit tests, plain
+ * builds, screenshots and a UDID in a text do not.
  */
-export function commandDrives(command: string, udid: string, own: boolean): boolean {
-  return shellCommands(command).some((c) => {
-    const at = c.findIndex((x) => !PREFIXES.has(x) && !/^[A-Za-z_]\w*=/.test(x) && base(x) !== 'xcrun')
-    const name = base(c[at] ?? '')
-    const flag = SHELLS.has(name) ? c.findIndex((x, i) => i > at && /^-\w*c$/.test(x)) : -1
-    if (flag > 0) return commandDrives(c[flag + 1] ?? '', udid, own)
-    const text = c.slice(Math.max(at, 0)).join(' ')
-    if (name === 'simctl' && /^\S+\s+(boot|bootstatus)\b/.test(text)) return false // part of a restart
-    if (simUseOf(text, udid) !== null) return true
-    if (!own || /[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}/i.test(text)) return false
-    if (name === 'simctl') return c.some((x) => /^(install|uninstall|launch|install_app_data)$/.test(x))
-    if (name === 'xcodebuild') return c.some((x) => /^test(-without-building)?$/.test(x))
-    return /^(maestro|fastlane|idb|baguette)$/.test(name)
-  })
+export function deviceCommand(command: string, udid: string, own: boolean): 'drives' | 'unclear' | null {
+  let unclear = false
+  for (const c of shellCommands(withoutHeredocs(command))) {
+    const w = unwrap(c)
+    const name = base(w[0] ?? '')
+    const flag = SHELLS.has(name) ? w.findIndex((x, i) => i > 0 && /^-\w*c$/.test(x)) : -1
+    if (flag > 0 || name === 'eval') {
+      const r = deviceCommand(flag > 0 ? (w[flag + 1] ?? '') : w.slice(1).join(' '), udid, own)
+      if (r === 'drives') return r
+      if (r) unclear = true
+      continue
+    }
+    const args = w.slice(1)
+    // As an argument (`<UDID>`, `--device=<UDID>`, `platform=…,id=<UDID>`), not inside a sentence or a path.
+    const named = args.some((x) => x.toUpperCase().endsWith(udid.toUpperCase()) && /^([^\s/]*=|[\w =,-]*\bid=)?[0-9A-F-]{36}$/i.test(x))
+    const here = named || (own && !args.some((x) => UUID.test(x)))
+    if (name === 'simctl') {
+      const verb = args.filter((x, i) => !x.startsWith('-') && args[i - 1] !== '--set')[0] ?? ''
+      if (SIMCTL_PASSIVE.has(verb) || /^(boot|bootstatus|io)$/.test(verb)) continue
+      if (named || (here && /^(install|uninstall|launch|install_app_data)$/.test(verb))) return 'drives'
+    } else if (name === 'xcodebuild') {
+      if (here && args.some((x) => /^test(-without-building)?$/.test(x))) return 'drives'
+    } else if (/^(maestro|fastlane|idb|baguette)$/.test(name)) {
+      if (here) return 'drives'
+    } else if (PASSIVE.has(name) || TEXT_TOOLS.test(name)) continue
+    else if (named) return 'drives'
+    else if (
+      own &&
+      (/\.(sh|bash|zsh|command)$/.test(name) ||
+        ((SHELLS.has(name) || /^(source|\.)$/.test(w[0])) && args.some((x) => !x.startsWith('-'))) ||
+        name === 'flutter' ||
+        (/^(make|npx|npm|yarn|pnpm|bun|node|python[\d.]*|ruby|swift)$/.test(name) &&
+          /\b(ios|iphone|ipad|sim|simulator|simctl|uitests?|xctest|expo|react-native)\b/i.test(args.join(' ')))) &&
+      !args.some((x) => UUID.test(x))
+    )
+      unclear = true
+  }
+  return unclear ? 'unclear' : null
 }
+export const commandDrives = (command: string, udid: string, own: boolean): boolean =>
+  deviceCommand(command, udid, own) === 'drives'
 
 /** The simulators running commands use. `off`: those switched off, where only a certain use counts. */
 export function simulatorsNamedByCommands(

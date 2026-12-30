@@ -14,7 +14,7 @@ it.skipIf(!folder)('replays the real iPad inventory without invoking simctl', as
   let busy = true
   const cleaner = new SimAppCleanup({
     now: () => now, unused: async () => !busy, unclaimed: () => !busy,
-    log: () => undefined,
+    log: () => undefined, active: () => false,
     simctl: async (args) => {
       expect(args[1]).toBe('FAKE-IPAD')
       if (args[0] === 'listapps') return JSON.stringify(apps)
@@ -54,7 +54,7 @@ it.skipIf(!folder)('makes bounded progress on the real inventory with agents alw
   const removed: string[] = []
   let now = 0
   let held = false
-  const cleaner = new SimAppCleanup({ now: () => now, log: () => undefined,
+  const cleaner = new SimAppCleanup({ now: () => now, log: () => undefined, active: () => false,
     unused: async (_u, handoff) => !held && !!handoff,
     unclaimed: (_u, handoff) => !held && !!handoff,
     simctl: async (args) => {

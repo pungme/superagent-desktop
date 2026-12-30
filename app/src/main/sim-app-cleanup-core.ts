@@ -21,14 +21,18 @@ export interface AppCleanupDeps {
   unused(udid: string, handoff?: boolean): Promise<boolean>
   /** Synchronous final check, after every asynchronous look. */
   unclaimed(udid: string, handoff?: boolean): boolean
-  /** The agents in line for it: their apps stay at a handover. */
+  /** The agents in line for it: their apps stay. */
   waiting?(udid: string): string[]
+  /** This agent works or waits for something: its apps stay. Not known: it does. */
+  active?(chatId: string): boolean
   /** A pane still shows it. At a handover only test runners go then, never an app someone may be looking at. */
   viewed?(udid: string): boolean
   simctl(args: string[], signal: AbortSignal): Promise<string>
   log(line: string): void
   /** Devices where an uninstall may still be under way. Saved before dispatch, so a crash cannot forget one. */
   saveUncertain?(udids: string[]): void
+  /** Whose apps are whose, so that a restart of Superagent does not forget it. */
+  saveApps?(json: string): void
 }
 const inventory = (text: string): Record<string, unknown> => {
   const raw: unknown = JSON.parse(text)
@@ -37,10 +41,14 @@ const inventory = (text: string): Record<string, unknown> => {
 }
 /** What the agent on the device is told, with the one step that ends it. */
 export const uncertainAppNote = (udid: string): string =>
-  `Superagent's cleanup of old apps on the simulator ${udid} did not finish, so a new build could still be removed. Before you install or test on it, call the sim_boot tool with ${udid}: Superagent restarts it and this is over. Your app may need installing again.`
+  `Superagent's cleanup of old apps on the simulator ${udid} did not finish, so a new build could still be removed. Before you install or test on it, call the sim_boot tool with ${udid} (without share): Superagent restarts it and this is over. Your app may need installing again.`
 
-/** One installed app as the cleaner knows it. `by`: the agents that had the device when it appeared (empty: not known). */
-interface SeenApp { bundle: string; since: number; by: ReadonlySet<string> }
+/**
+ * One installed app as the cleaner knows it. `by`: the agents it may belong to. `sure`: it appeared between two looks,
+ * while exactly these had the device; otherwise they are only who was about when it was first seen.
+ */
+interface SeenApp { bundle: string; since: number; by: ReadonlySet<string>; sure: boolean }
+type SavedApps = Record<string, { had: string[]; apps?: Record<string, [bundle: string, since: number, by: string[], sure: boolean]> }>
 
 /** The value, or null once `signal` fires. */
 function orStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T | null> {
@@ -65,14 +73,38 @@ export class SimAppCleanup {
   private uncertain = new Set<string>()
   private installUnsafe = new Set<string>()
 
-  constructor(private deps: AppCleanupDeps, uncertain: string[] = []) {
+  constructor(private deps: AppCleanupDeps, uncertain: string[] = [], apps?: string) {
     this.uncertain = new Set(uncertain.map((u) => u.toUpperCase()))
     this.installUnsafe = new Set(this.uncertain)
+    try {
+      for (const [u, d] of Object.entries(JSON.parse(apps || '{}') as SavedApps)) {
+        const seen = d.apps && new Map(Object.entries(d.apps).map(([id, [bundle, since, by, sure]]) => [id, { bundle, since, by: new Set(by), sure }]))
+        this.tenants.set(u, new Set(d.had))
+        if (seen) this.seen.set(u, seen)
+      }
+    } catch { // a broken record: as if nothing had been looked at yet
+      this.tenants.clear()
+      this.seen.clear()
+    }
+  }
+  private saveApps(): void {
+    if (!this.deps.saveApps) return
+    const out: SavedApps = {}
+    for (const u of new Set([...this.seen.keys(), ...this.tenants.keys()])) {
+      const seen = this.seen.get(u)
+      out[u] = {
+        had: [...(this.tenants.get(u) ?? [])],
+        ...(seen && { apps: Object.fromEntries([...seen].map(([id, a]) => [id, [a.bundle, a.since, [...a.by], a.sure]])) })
+      }
+    }
+    try { this.deps.saveApps(JSON.stringify(out)) } catch (e) { this.deps.log(`sim app owners not saved: ${String(e)}`) }
   }
   /** Only the ones that may still lose an app: a pause after a confirmed removal ends with Superagent's restart. */
   private save(): void { this.deps.saveUncertain?.([...this.installUnsafe]) }
   private had(u: string, chatId: string): void {
+    if (this.tenants.get(u)?.has(chatId)) return
     this.tenants.set(u, (this.tenants.get(u) ?? new Set()).add(chatId))
+    this.saveApps()
   }
 
   /** Synchronous claim gate: no ownership can begin during the ONE dispatched uninstall. */
@@ -170,18 +202,22 @@ export class SimAppCleanup {
       for (const c of this.tenants.get(udid) ?? []) had.add(c)
       // Installation identity is the container path from simctl, not just the bundle ID. A reinstall
       // changes it and restarts the grace. A real app without one is never removed.
-      // Whose it is: known only for an app that was not there at the look before. What the first look finds is
-      // nobody's we know of.
+      // Whose it is: known for certain only when it was not there at the look before and somebody had the device
+      // since. Otherwise it may be anybody's who had it or waits for it now.
       const previous = this.seen.get(udid)
+      const inLine = this.deps.waiting?.(udid) ?? []
+      const sure = !!previous && had.size > 0
+      const may = sure ? had : new Set([...had, ...inLine])
       const observed = new Map<string, SeenApp>()
       for (const [id, value] of Object.entries(apps)) {
         const bundle = value && typeof value === 'object' ? (value as Record<string, unknown>).Bundle : null
         if (typeof bundle !== 'string' || !bundle) continue
         const old = previous?.get(id)
         observed.set(id, old?.bundle === bundle ? old
-          : { bundle, since: this.deps.now(), by: new Set([...(old?.by ?? []), ...(previous ? had : [])]) })
+          : { bundle, since: this.deps.now(), by: new Set([...(old?.by ?? []), ...may]), sure })
       }
       this.seen.set(udid, observed)
+      this.saveApps()
       for (const [id, value] of Object.entries(apps)) {
         if (!value || typeof value !== 'object') {
           this.deps.log(`sim app cleanup kept ${id}: ownership/type unknown`)
@@ -195,13 +231,17 @@ export class SimAppCleanup {
         }
         const known = observed.get(id)
         // Read again for every app: agents join and leave the line meanwhile.
-        const kept = (): boolean => handoff &&
-          [nextOwner, ...(this.deps.waiting?.(udid) ?? [])].some((c) => known?.by.has(c))
+        const kept = (): boolean => {
+          const line = this.deps.waiting?.(udid) ?? []
+          // Never looked before, and somebody else waits: a runner may be theirs.
+          if (handoff && !previous && line.some((c) => c !== nextOwner)) return true
+          return [...(known?.by ?? [])].some((c) => c === nextOwner || line.includes(c) || (this.deps.active?.(c) ?? true))
+        }
         if (kept()) continue
         if (!id.endsWith('.xctrunner')) {
           if (this.deps.viewed?.(udid) || !known) continue
           // With agents about, an app whose agent is not known waits for a time nobody needs the device.
-          if (handoff && !known.by.size) continue
+          if (handoff && !known.sure) continue
           // Both the app and, without a handover, the quiet on the device must be old enough.
           const graceSince = handoff ? known.since : Math.max(known.since, since)
           if (this.deps.now() - graceSince < APP_GRACE_MS) continue

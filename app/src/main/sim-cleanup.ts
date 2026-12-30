@@ -1,6 +1,6 @@
 import { setSimAppActivity } from './sim-app-activity'
-import { simHasWaiters, simWaiters } from './sim-handoff'
-import { SimAppCleanup, sharedAppDevices } from './sim-app-cleanup-core'
+import { simHasWaiters, simWaiters, simWanted } from './sim-handoff'
+import { APP_GRACE_MS, SimAppCleanup, sharedAppDevices } from './sim-app-cleanup-core'
 import { appCleanupSimctl } from './sim-app-command'
 import { BrowserWindow, dialog, ipcMain } from 'electron'
 import { execFile } from 'child_process'
@@ -986,13 +986,30 @@ async function askShutDownAll(names: string[], affected: string[]): Promise<bool
 
 /** Only shared pool devices Superagent made itself (sim-created.ts); neither a familiar name nor adoption counts. */
 const APP_UNCERTAIN_KEY = 'sim.appCleanupUncertain'
+const APP_OWNERS_KEY = 'sim.appOwners'
 let appCleaner: SimAppCleanup | null = null
+const startedAt = Date.now()
+/** Its apps on a shared simulator stay: it works, waits for something or somebody, or that cannot be told. */
+export function appOwnerActive(chatId: string, now = Date.now()): boolean {
+  // Just started: agents that were cut off are being resumed and do not show as working yet.
+  if (now - startedAt < APP_GRACE_MS || isAgentBusy(chatId) || simWanted(chatId)) return true
+  try {
+    const r = getDb()
+      .prepare('SELECT conductorClosedAt AS c, conductorState AS s FROM chats WHERE id = ?')
+      .get(chatId) as { c: number | null; s: string | null } | undefined
+    return !!r && r.c == null && (r.s === 'waiting' || r.s === 'needs-you')
+  } catch {
+    return true
+  }
+}
 function makeAppCleaner(uncertain: string[]): SimAppCleanup {
   return new SimAppCleanup({
   now: Date.now,
   unclaimed: (u, handoff) => !chatsOnSimulator(u).length && (handoff || (!isMirroring(u) && !simHasWaiters(u))),
   viewed: isMirroring,
   waiting: simWaiters,
+  active: (chatId) => appOwnerActive(chatId),
+  saveApps: (json) => kvSet(APP_OWNERS_KEY, json),
   unused: async (u, handoff) => {
     if (chatsOnSimulator(u).length || (!handoff && (isMirroring(u) || simHasWaiters(u)))) return false
     const devices = await scanSimulators(5_000)
@@ -1012,7 +1029,7 @@ function makeAppCleaner(uncertain: string[]): SimAppCleanup {
   simctl: appCleanupSimctl,
   log: healthLog,
   saveUncertain: (udids) => kvSet(APP_UNCERTAIN_KEY, JSON.stringify(udids))
-  }, uncertain)
+  }, uncertain, kvGet(APP_OWNERS_KEY) ?? undefined)
 }
 
 const appUnknownLogged = new Set<string>()

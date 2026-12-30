@@ -42,6 +42,18 @@ it('blocks only what drives the device, and names the one step out', async () =>
     `cd ios && xcodebuild test -scheme A -destination id=${U}`, 'maestro test flow.yaml'])
     expect(await run(command), command).toContain(`call the sim_boot tool with ${U}`)
 })
+it('warns once about a script it cannot judge, and anew when the device is blocked anew', async () => {
+  const run = (command: string): Promise<string | null> => simulatorBeforeShell('Bash', { command }, 'mine')
+  quarantined()
+  expect(await run('./ios-run.sh')).toContain('said once')
+  expect(await run('./ios-run.sh')).toBeNull()
+  expect(await run('npx expo run:ios')).toBeNull()
+  expect(await run('timeout 600 xcodebuild test -scheme A')).toContain('sim_boot')
+  await starting(U, async () => undefined)
+  expect(await run('./ios-run.sh')).toBeNull()
+  quarantined()
+  expect(await run('./ios-run.sh')).toContain('said once')
+})
 it('only a successful new boot lifts quarantine; already booted does not', async () => {
   quarantined()
   await expect(starting(U, async () => { throw new Error('current state: Booted') })).rejects.toThrow('Booted')

@@ -29,15 +29,20 @@ shared; the question is open. Never add a device on its name, its owner or its w
 - Only `ApplicationType = User` with a matching bundle id, never `com.apple.*`. Anything unclear stays.
 - **On a device nobody uses, shows or waits for**: test runners (`*.xctrunner`) at once; other apps when both the device
   has been quiet and the app itself has been there for five minutes. An app without a known container stays.
-- **Between two agents** (`afterRelease`): at most one app, and never one of the next agent or of anyone in line
-  (`simWaiters`), runners included. Another agent's app must have been there five minutes. A real app whose agent is not
-  known waits for a quiet device; an old runner of nobody's goes. While a pane still shows the device, runners only.
+- **Between two agents** (`afterRelease`): at most one app. Another agent's app must have been there five minutes. A real
+  app whose agent is not known for certain waits for a quiet device. While a pane still shows the device, runners only.
+- **In both cases an app stays while any agent it may belong to is next, in line, or active** (`appOwnerActive` in
+  `sim-cleanup.ts`): in a turn, a tool or background work running, in any simulator's line, or its saved state is
+  `waiting` or `needs-you`. Not known, or Superagent started less than five minutes ago (agents are being resumed): active.
+  So the app of an agent that asked the person something stays until it is answered, or the agent is done or closed.
 - Whose an app is: `SimAppCleanup.tenants` collects everyone who claimed the device since the last look; an app that was
-  not there at that look is theirs. In memory only: after a restart of Superagent what is found first is nobody's.
+  not there at that look is theirs (`sure`). On the very first look, or when nobody claimed the device, it may be of
+  anyone who had it or is in line. Kept in kv `sim.appOwners`, so a restart of Superagent forgets nothing.
+- The very first look at a handover takes no runner while somebody else waits.
 
-So on a day with agents always waiting, old runners go one per handover, and real apps from before go at the first five
-quiet minutes. Replay of the real iPad's list (29 user apps, 39 system apps): 15 runners at handovers, the 14 builds
-when quiet, no system app touched.
+So on a day with agents always waiting, old runners go one per handover once the agents that were about at the first look
+are done, and real apps from before go at the first five quiet minutes. Replay of the real iPad's list (29 user apps, 39
+system apps, no agent active): 15 runners at handovers, the 14 builds when quiet, no system app touched.
 
 ## In use
 
@@ -50,18 +55,25 @@ only the bundle id ends in `.xctrunner`, the folder does not. Any look that fail
 
 - The device is held for the first in line while the app goes (`granting` in `sim-handoff.ts`). `waitForSimulator` gives
   up the place in line only once the device is really that agent's.
-- `grant` is the hand-over itself; `afterRelease` only puts the clean-up in front of it. **When the joined test runs
-  (#810, `covers`) are on main too, `simWaiters` must also return `covers` of the line and of the promise**: agents
-  covered by a joined run leave the line, may come back to it, and their apps must stay.
+- `grant` is the hand-over itself; `afterRelease` only puts the clean-up in front of it.
+- **Joining with the joined test runs (#810, checked against `db1ee847`)**: git merges the two without a conflict, but
+  one line is needed. Covered agents leave the line until the results are in, and their apps must stay, so `simWants` in
+  `sim-handoff.ts` must also list `runs` (sim-joined.ts, which #810 keeps until the run is reported or given up):
+  `...runs.all().flatMap((r) => [r.by, ...r.covers.map((c) => c.chatId)].map((chatId) => ({ udid: r.udid, chatId })))`.
+  `sim-app-joined.test.ts` sleeps until `sim-joined.ts` exists and then fails without that line. Delete this item then.
 - 15 seconds of looking at most (`HANDOFF_LOOK_MS`), then the device goes on and nothing more is sent. An uninstall that
   was sent is awaited: 10 seconds, plus 5 to see whether the app is gone.
 - An uninstall that failed or timed out may still finish later. Unless the app is confirmed gone, the device is fenced
   (kv `sim.appCleanupUncertain`, saved before each uninstall): installs, launches and tests there are refused
-  (`commandDrives`; reading files, git, unit tests and builds go on). The way out is one call, **`sim_boot` with the
-  UDID: Superagent restarts the device itself**. A restart from a shell alone does not lift the fence.
+  (`deviceCommand`: also behind `timeout`, `nice`, `xcrun --sdk`, `bundle exec`; reading files, git, unit tests, plain
+  builds, screenshots and a UDID in a text go on). A script or runner that does not say what it does (`./ios-run.sh`,
+  `npx expo run:ios`) is refused once with the reason, then let through. The way out is one call, **`sim_boot` with the
+  UDID, without `share`: Superagent restarts the device itself**. With `share` it restarts only when no other agent has
+  the device, and says so otherwise. A restart from a shell alone does not lift the fence.
 
 ## Tests
 
-`sim-app-cleanup-core`, `sim-app-busy`, `sim-app-queue`, `sim-app-handoff`, `sim-app-command`, `sim-created` (main) and
+`sim-app-cleanup-core`, `sim-app-busy`, `sim-app-queue`, `sim-app-handoff`, `sim-app-command`,
+`sim-app-active`, `sim-app-joined`, `sim-created` (main) and
 `shared/sim-commands.test.ts`. All use a fake simctl. The replay is opt-in: `SIM_APP_REPLAY=<folder with ipad-apps.json>`.
 Not proven anywhere: a real uninstall, how long it takes, and what CoreSimulator does after a timeout.
