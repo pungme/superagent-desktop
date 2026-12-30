@@ -1,7 +1,7 @@
 # The browser, like a browser (2026-12-30)
 
 "can we improve our browser to be up on par with real browser please". The gap list with what is built, missing and
-waiting for a decision: `.superagent/browser-parity/GAPS.md`. e2e: `browser-parity.spec.ts` (local pages; BARS_SHOTS=<dir>).
+waiting for a decision: `.superagent/browser-parity/GAPS.md`. e2e: `e2e/browser-parity.spec.ts` (local pages; BARS_SHOTS=<dir>).
 
 **One way to make a page.** `makePane` (main/browser.ts) makes both the person's page and the hidden one an agent works in,
 because the window shows that same page when the chat is opened. Add page wiring there, never in only one of the two. A
@@ -16,11 +16,11 @@ that only looks sees "denied" until the person allows it. The lock in the addres
 
 **Bars** (`BrowserBars.tsx`) are in the flow between toolbar and page: nothing can be drawn over a native view.
 
-**Links and tabs.** The person's click on a new-tab link opens a tab beside theirs; an agent's click still loads in its page
+**Links and tabs.** The person's click on a new-tab link opens a tab beside theirs (`BrowserTabs.tsx`); an agent's click still loads in its page
 (its tools stay on one tab). `personActedIn` tells them apart. The keyboard goes with the tab (`keyboardMoves`): left with the
 old page, the next ⌘W closed that one. Page keys (`browserKey`) work only while the page has the keyboard.
 
-**Downloads** (`main/page-downloads.ts`). The person's click saves to Downloads at once. A program, an agent's click or a page
+**Downloads** (`main/page-downloads.ts`, rules and words `shared/page-downloads.ts`). The person's click saves to Downloads at once. A program, an agent's click or a page
 on its own waits as a row; until the yes it is only `<userData>/browser-downloads/<id>.part`. Files get macOS's quarantine
 mark (Electron sets none). A program is never opened from the row.
 
