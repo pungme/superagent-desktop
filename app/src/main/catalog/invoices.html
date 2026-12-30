@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Get my invoices</title>
+<!-- A month of papers. What is here is quiet ink; the one strong colour is only for what is missing or has to be looked at. -->
+<style>
+/* shared.css */
+:root { color-scheme: light dark; --bg: #f7f5ef; --ink: #1d1b19; --dim: #6b665e; --card: #fffefa; --line: #1d1b1922; --hot: #c93a12; --wash: #ffe5d8; --act: #1d1b19; --on: #fff; --bad: #c93a12; --paper: #fff; --pick: #ece8dd }
+@media (prefers-color-scheme: dark) { :root { --bg: #191816; --ink: #f2eee6; --dim: #a8a196; --card: #24221f; --line: #f2eee624; --hot: #ff8f66; --wash: #45251a; --act: #f2eee6; --on: #191816; --bad: #ff8f66; --paper: #ebe7de; --pick: #2d2a26 } }
+body { background: var(--bg); font: 500 15px/1.5 -apple-system, "Segoe UI", system-ui, sans-serif }
+main { max-width: 1180px; margin: 0 auto; padding: 24px 18px 70px } @media (min-width: 760px) { main { padding: 38px 36px 60px } }
+h1 { margin: 0; font-size: clamp(44px, 11vw, 92px); line-height: .95; font-weight: 800; letter-spacing: -.05em; text-wrap: balance } h1.words { font-size: clamp(34px, 7.4vw, 62px); letter-spacing: -.04em; max-width: 13em }
+.sum { margin: 14px 0 0; font-size: clamp(18px, 3vw, 23px); font-weight: 600; letter-spacing: -.015em; font-variant-numeric: tabular-nums } .sum em { font-style: normal; color: var(--hot) }
+.more { margin: 5px 0 0; color: var(--dim); max-width: 44em }
+/* One small sheet for each invoice of the month: there, on its way, or missing. */
+.sheets { display: flex; flex-wrap: wrap; gap: 5px; margin: 20px 0 0 } .sheets i { width: 19px; height: 25px; border-radius: 2px 7px 2px 2px; background: var(--ink) } .sheets .missing, .sheets .needs, .sheets .stop { background: none; box-shadow: inset 0 0 0 2px var(--hot) } .sheets .fetching { background: var(--hot); animation: soft 1.1s ease-in-out infinite alternate } @keyframes soft { to { opacity: .35 } }
+.two { display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; margin-top: 30px } @media (min-width: 900px) { .two.open { grid-template-columns: minmax(0, 1fr) 330px } }
+h2 { margin: 0 0 4px; font-size: 15px; font-weight: 700 } h2.hot { color: var(--hot) } section + section { margin-top: 28px }
+ul { list-style: none; margin: 0; padding: 0 } li { border-top: 1px solid var(--line) } li:last-child { border-bottom: 1px solid var(--line) }
+.row { display: grid; grid-template-columns: 4.6em minmax(0, 1fr) auto; align-items: baseline; gap: 0 14px; width: 100%; padding: 12px 10px; margin: 0; text-align: left } .row:hover { background: var(--pick) } .row[aria-expanded=true] { background: var(--pick) } .row:focus-visible { outline-offset: -3px }
+.row time { color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap } .row b { font-weight: 650; font-size: 16.5px; letter-spacing: -.01em } .row small { display: block; color: var(--dim); font-size: 13.5px } .row small.hot { color: var(--hot); font-weight: 600 }
+.row strong { font-weight: 650; font-size: 16.5px; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap } .row strong small { font-weight: 500 } .row strong.none { color: var(--hot) }
+.gone .row { grid-template-columns: minmax(0, 1fr) auto; background: var(--wash) } .gone .row:hover, .gone .row[aria-expanded=true] { background: color-mix(in srgb, var(--wash), var(--hot) 14%) } .gone small { color: var(--ink) } .tag { color: var(--hot); font-weight: 700; font-size: 13.5px; white-space: nowrap }
+.view { position: relative } @media (min-width: 900px) { .view { position: sticky; top: 20px; align-self: start } } .view img { display: block; max-width: 100%; max-height: 62vh; background: var(--paper); border-radius: 3px; box-shadow: 0 1px 2px #0003, 0 14px 34px #0002 } .view h2 { font-size: 21px; letter-spacing: -.02em; line-height: 1.2; margin: 16px 0 6px } .view p { margin: 0 0 6px; color: var(--dim); font-size: 14px } .view .hot { color: var(--hot); font-weight: 600 } .view .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px } .view .btn { height: 34px; padding: 0 13px }
+.blank { display: grid; place-items: center; height: 190px; border-radius: 3px; background: var(--paper); color: #6b665e; font-size: 14px; text-align: center; padding: 20px }
+li .view { padding: 14px 10px 22px; max-width: 420px } @media (min-width: 900px) { li .view { display: none } } @media (max-width: 899px) { .two > .view { display: none } }
+.foot { margin-top: 26px; color: var(--dim); font-size: 14px } .foot b { color: var(--ink); font-weight: 600 } .foot p { margin: 0 0 4px }
+.months { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0 0 14px } .months button { color: var(--dim); font-weight: 600; padding: 4px 0 } .months button:hover { color: var(--ink) } .months button[aria-current=true] { color: var(--ink); box-shadow: 0 2px var(--hot) }
+/* How it will look, before the first month: a real page of it, named as an example. */
+.sample { margin-top: 40px; max-width: 760px } .sample h2 { color: var(--dim) } .sample .row:hover { background: none } .sample .gone .row:hover { background: var(--wash) }
+@media (max-width: 520px) { .row { grid-template-columns: minmax(0, 1fr) auto } .row time { grid-column: 1 / -1; font-size: 13px } }
+</style>
+</head>
+<body>
+<main>
+  <div id="came"></div><nav class="months" id="months" aria-label="Months"></nav><h1 id="title"></h1><p class="sum" id="sum" role="status"></p><p class="more" id="more"></p>
+  <div class="sheets" id="sheets" aria-hidden="true"></div>
+  <div class="two" id="two"><div id="list"></div></div>
+  <div class="foot" id="foot"></div>
+</main>
+<script>
+// Superagent fills it from the papers themselves; the agent cannot. invoices: { id, month, name, state, settled, date, amount, cur, tax, number, file, where, picture, from, note, doubts }.
+// The person's: mine = the fields they corrected, out = left out. months: { id: '2026-12', folder, at, phase, zip, sheet, draft }. `picked` and `month` are read by Superagent.
+const LISTS = {
+  invoices: { agent: { month: 'line', name: 'line', state: ['found', 'missing', 'needs', 'stop', 'fetching'], settled: 'yes', date: 'day or none', amount: 'number', cur: 'currency', tax: 'number', number: 'line', file: 'line', where: 'line', picture: 'picture', from: ['mail', 'site', 'before'], note: 'line', doubts: 'lines' }, needs: ['month', 'name', 'state'] },
+  months: { agent: { folder: 'line', at: 'number', phase: ['mail', 'sites', 'done', 'stopped'], cut: 'yes', zip: 'line', sheet: 'line', draft: 'line' }, needs: ['at', 'phase'] }
+}
+/* shared.js */
+CHECK.picture = (v) => (typeof v === 'string' && v.length < 400000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(v) ? v : undefined)
+const monthDay = (m) => new Date(+m.slice(0, 4), +m.slice(5, 7) - 1, 1)
+const monthName = (m, year) => monthDay(m).toLocaleDateString('en-GB', { month: 'long', ...(year ? { year: 'numeric' } : {}) })
+const money = (n, cur) => { try { return new Intl.NumberFormat(undefined, cur ? { style: 'currency', currency: cur } : { minimumFractionDigits: 2 }).format(n) } catch { return n.toFixed(2) + ' ' + cur } }
+const shortDay = (d) => (isDay(d) ? dayOf(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : 'No date')
+/** The month started last comes to the front; pictures of older months go, since the papers are in the folder. */
+function onCame(rec) {
+  const m = [...DB.months].sort((a, b) => b.at - a.at)[0]
+  if (!m || superagent.data.get('begun', 0) === m.at) return
+  superagent.data.set('begun', m.at); superagent.data.set('month', m.id); superagent.data.set('picked', '')
+  for (const x of DB.invoices) if (x.month !== m.id && x.picture) delete x.picture
+  save('invoices')
+}
+const pick = (id) => { superagent.data.set('picked', superagent.data.get('picked', '') === id ? '' : id); redraw() }
+const change = (x) => {
+  const was = { ...x }
+  sheet('Correct ' + x.name, x, [['name', 'Company', 'line', true], ['date', 'Date on the invoice', 'day'], ['number', 'Invoice number', 'line'], ['amount', 'Amount', 'number'], ['tax', 'Of that, tax', 'number'], ['cur', 'Currency, like EUR', 'line']], (v) => {
+    const n = {}
+    for (const k of ['amount', 'tax']) { const s = String(v[k] ?? '').trim().replace(/\s/g, ''); if (!s) { n[k] = undefined; continue } const c = s.includes('.') && s.includes(',') ? (s.lastIndexOf(',') > s.lastIndexOf('.') ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '')) : s.replace(',', '.'); if (!/^-?\d+(\.\d{1,2})?$/.test(c)) return `The ${k} is not a sum, like 1284.50.`; n[k] = +c }
+    if (v.cur && !curName(v.cur)) return `There is no currency “${v.cur}”. Like EUR, USD or GBP.`
+    if (n.amount !== undefined && !v.cur) return 'In which currency? Like EUR.'
+    const now = { name: CHECK.line(v.name), date: v.date || '', number: CHECK.line(v.number ?? '') || '', ...n, cur: curName(v.cur) }
+    for (const [k, y] of Object.entries(now)) if ((y ?? '') !== (was[k] ?? '')) { if (y === undefined) delete x[k]; else x[k] = y; x.mine = [...new Set([...(x.mine || []), k])] }
+    if (x.mine) { x.doubts = []; stale(x.month) }
+    save(); redraw()
+  })
+}
+const stale = (m) => { const e = DB.months.find((y) => y.id === m); if (e?.sheet) e.old = e.at }
+const leaveOut = (x, on = true) => { x.out = on; stale(x.month); if (on) superagent.data.set('picked', ''); save(); redraw(); if (on) toast(x.name + ' is left out', () => leaveOut(x, false)) }
+
+/** The paper beside its line. */
+function view(x) {
+  const has = x.state === 'found', tidy = (x.doubts || []).map((d) => el('p', 'hot', d))
+  const facts = [x.number && 'Number ' + x.number, x.tax !== undefined && x.cur && 'of that ' + money(x.tax, x.cur) + ' tax', { mail: 'from your mail', site: 'from their site', before: 'was in the folder' }[x.from]].filter(Boolean).join(', ')
+  let top = ''
+  if (x.picture) { top = el('img'); top.src = x.picture; top.alt = 'First page of the invoice from ' + x.name } else if (has) top = el('div', 'blank', 'Press Show the file above to see it')
+  return el('div', 'view', top, el('h2', '', x.name), ...tidy, facts && has ? el('p', '', facts.charAt(0).toUpperCase() + facts.slice(1)) : '', x.file && has ? el('p', '', x.file) : '', !has && el('p', '', x.note || ''), !has && x.state !== 'fetching' && el('p', '', 'Press Get it above to try again.' + (x.where ? ' Open the page takes you to their site.' : '')), el('div', 'acts', has && button('btn plain', 'Correct it', 'Correct ' + x.name, () => change(x)), button('btn plain', has ? 'Leave out' : 'Nothing to expect', 'Leave out ' + x.name, () => leaveOut(x))))
+}
+function line(x, picked) {
+  const has = x.state === 'found', open = x.id === picked, b = button('row', '', '', () => pick(x.id))
+  if (has) {
+    const d = x.doubts?.length ? el('small', 'hot', 'Check this: ' + x.doubts[0]) : x.number ? el('small', '', x.number) : ''
+    b.append(el('time', '', shortDay(x.date)), el('span', '', el('b', '', x.name), d), x.amount === undefined ? el('strong', 'none', 'No amount') : el('strong', '', money(x.amount, x.cur), x.tax !== undefined ? el('small', '', money(x.tax, x.cur) + ' tax') : ''))
+  } else b.append(el('span', '', el('b', '', x.name), el('small', '', x.note || '')), el('span', 'tag', { needs: 'Needs you', stop: 'Yours to fetch', fetching: 'Fetching…' }[x.state] || 'Missing'))
+  b.setAttribute('aria-expanded', open); b.dataset.key = x.id
+  return el('li', '', b, open && view(x))
+}
+function empty() {
+  $('title').className = 'words'; $('title').textContent = 'Every invoice of the month, in one folder'
+  $('sum').textContent = AGENT ? 'Choose the month above. The first ones are here in seconds.' : ''
+  $('more').textContent = 'Found in Apple Mail, fetched from the sites where you are signed in, named, and put in one table for your accountant.'
+  const row = (day, name, sub, sum) => el('li', '', el('div', 'row', el('time', '', day), el('span', '', el('b', '', name), el('small', '', sub)), el('strong', '', sum)))
+  $('list').replaceChildren(el('div', 'sample', el('h2', '', 'An example of a finished month'), el('ul', 'gone', el('li', '', el('div', 'row', el('span', '', el('b', '', 'Harbor Hosting'), el('small', '', 'Sign in on their site, then press Get it.')), el('span', 'tag', 'Needs you')))), el('ul', '', row('3 Dec', 'Northwind Cloud', 'NW-2291', money(24, 'EUR')), row('9 Dec', 'Lantern Print', 'Rechnung 8812', money(318.5, 'EUR')), row('14 Dec', 'Tidewater Phone', 'T-55120', money(19.99, 'EUR')))))
+}
+function draw() {
+  $('came').replaceChildren(came(redraw)); for (const k of ['months', 'sheets', 'foot', 'list', 'sum', 'more']) $(k).replaceChildren()
+  $('two').className = 'two'; $('two').querySelector(':scope > .view')?.remove(); $('title').className = ''
+  const all = [...DB.months].sort((a, b) => b.id.localeCompare(a.id)), m = all.find((x) => x.id === superagent.data.get('month', '')) || all[0]
+  if (!m) return empty()
+  if (all.length > 1) $('months').append(...all.slice(0, 12).map((x) => { const b = button('', monthName(x.id, x.id.slice(0, 4) !== m.id.slice(0, 4)), '', () => { superagent.data.set('month', x.id); superagent.data.set('picked', ''); redraw() }); b.setAttribute('aria-current', x.id === m.id); b.dataset.key = 'm' + x.id; return b }))
+  const rows = DB.invoices.filter((x) => x.month === m.id), on = rows.filter((x) => !x.out), out = rows.filter((x) => x.out)
+  const have = on.filter((x) => x.state === 'found').sort((a, b) => (a.date || '9').localeCompare(b.date || '9')), gone = on.filter((x) => x.state !== 'found').sort((a, b) => 'fetching needs missing stop'.indexOf(a.state) - 'fetching needs missing stop'.indexOf(b.state))
+  // A phase left by a Mac that went off is not work going on.
+  const phase = m.phase !== 'done' && Date.now() - m.at > 3 * 36e5 ? 'stopped' : m.phase, busy = phase === 'mail' || phase === 'sites'
+  const sums = {}; for (const x of have) if (x.amount !== undefined && x.cur) sums[x.cur] = Math.round(((sums[x.cur] || 0) + x.amount) * 100) / 100
+  const cash = Object.entries(sums).sort((a, b) => b[1] - a[1]).map(([c, n]) => money(n, c)).join(' and '), odd = have.filter((x) => x.doubts?.length || x.amount === undefined).length
+  $('title').textContent = monthName(m.id)
+  $('sheets').append(...[...have, ...gone].map((x) => el('i', x.state)))
+  if (!on.length) {
+    $('sum').textContent = phase === 'mail' ? 'Looking through your mail' : phase === 'stopped' ? 'Stopped before anything was found' : 'No invoices found'
+    $('more').textContent = phase === 'mail' ? 'Each one shows up here as it is read.' : phase === 'stopped' ? 'Nothing was changed. Start it again above.' : 'No mail in Apple Mail came with an invoice for this month, and nobody who bills you regularly was missing one. If they come to another address, add that account in Mail. Or name a company and its site above, like: Northwind, northwind.example'
+    return
+  }
+  $('sum').append(phase === 'mail' ? plural(have.length, 'invoice') + ' so far' : gone.length ? `${have.length} of ${on.length} invoices` : have.length === 1 ? 'The one invoice is here' : `All ${have.length} invoices are here`, cash ? ', ' + cash : '', odd ? el('em', '', `. ${odd} to check`) : '')
+  $('more').textContent = [phase === 'stopped' && 'It stopped before the end, so more may be missing. What is here is safe in the folder. Start it again above to go on.', phase === 'sites' && gone.length && 'Now fetching the missing ones, one site after the other.', m.cut && 'Your mailbox is very large: not every mail was looked at.'].filter(Boolean).join(' ')
+  const picked = superagent.data.get('picked', ''), shown = on.find((x) => x.id === picked)
+  if (gone.length) $('list').append(el('section', 'gone', el('h2', 'hot', busy ? 'Still missing' : 'Missing'), el('ul', '', ...gone.map((x) => line(x, picked)))))
+  if (have.length) $('list').append(el('section', '', el('h2', '', gone.length ? 'Here' : 'In the folder'), el('ul', '', ...have.map((x) => line(x, picked)))))
+  if (out.length) $('list').append(el('section', '', el('p', 'reads', 'Left out', ...out.map((x) => { const b = button('', x.name, 'Take back in: ' + x.name, () => leaveOut(x, false)); b.dataset.key = 'o' + x.id; return b }))))
+  if (shown) { $('two').className = 'two open'; $('two').append(view(shown)) }
+  if (have.length) $('foot').append(el('p', '', 'In ', el('b', '', m.folder || 'your folder')), m.sheet && phase === 'done' ? el('p', '', m.old === m.at ? 'You changed something since the table was made. Press Update the table above.' : `With the table ${m.sheet} and everything together in ${m.zip}.`) : '', m.draft ? el('p', '', `A draft to ${m.draft} is in Mail. You send it.`) : '')
+}
+const redraw = again(draw)
+redraw()
+</script>
+</body>
+</html>

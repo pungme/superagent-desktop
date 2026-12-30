@@ -96,6 +96,8 @@ export interface AppAgentState {
   job?: AppJobState
   /** What waits in the app and was never looked into. */
   open?: AppOpenItem[]
+  /** What a start for a month begins with: the month asked for most likely now, and the folder used last. */
+  offer?: { month: string; folder: string }
   /** The entry the person chose in the page, whose address or file can be opened. */
   picked?: { text: string; where: string }
 }
@@ -130,10 +132,12 @@ export interface AppGiven {
   action?: string
   /** `words` are a follow-up on the result, said as they are. */
   follow?: true
+  /** For an app that starts for a month (AppStart.month): 2026-12, with the folder in `paths`. */
+  month?: string
   /** The last one once more. */
   again?: true
 }
-export type AppStarted = { ok: true } | { ok: false; why: string; offline?: true }
+export type AppStarted = { ok: true } | { ok: false; why: string; offline?: true; /** Apple Mail has to be connected first: the panel has the button. */ mail?: true }
 export interface AppOwnTime {
   /** shared/app-schedule.ts */
   when: string

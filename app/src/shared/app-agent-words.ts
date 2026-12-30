@@ -18,6 +18,10 @@ export function stepWords(data: string | undefined): string {
   }
   if (name === 'Read') return file && file.length <= 40 ? `Reading ${file}` : 'Reading a file'
   if (name === 'Edit' || name === 'Write' || name === 'MultiEdit') return 'Changing the page'
+  if (name === 'invoices_from_mail') return 'Looking through your mail'
+  if (name === 'invoices_finish') return 'Making the table and the zip'
+  if (name === 'invoices_draft') return 'Saving the draft in Mail'
+  if (/^invoices_(open|look|press|download)$/.test(name) || name === 'sign_in') return 'Fetching from their sites'
   if (name.startsWith('mail_')) return 'Looking at your mail'
   return 'Working on it'
 }

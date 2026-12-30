@@ -79,6 +79,7 @@ import { receivedChatScope } from './user-app-guard'
 import { isGenerating, logBus } from './companion/log'
 import { appAgentState } from './user-app-agent'
 import { startApp, startState } from './user-app-start'
+import { invoicesOffer, invoicesOver, readyInvoices } from './invoices-job'
 import { authWaitOf } from './auth-waits'
 import { closeAsk, disconnect, forgetMac, macState, onMacChanged, registerUserAppMac } from './user-app-mac'
 import { dropOwnTime, ownTime, runOwnJob, setAppJob, setOwnTime } from './user-app-own'
@@ -112,7 +113,8 @@ function agentState(a: AppRow, working: boolean): AppAgentState {
           ...(wait ? { signIn: { accountId: wait.accountId, who: wait.who } } : {})
         },
         kvGet
-      )
+      ),
+      ...invoicesOffer(a)
     }
   } catch (e) {
     console.error('[user-apps] could not read its job', a.id, e)
@@ -182,8 +184,10 @@ export async function startUserApp(id: string, given: AppGiven): Promise<AppStar
     send: (chatId, text) => askFromDot(chatId, text),
     get: kvGet,
     set: kvSet,
-    now: Date.now
+    now: Date.now,
+    ready: readyInvoices
   })
+  if (!done.ok) invoicesOver(id)
   tellApps()
   return done
 }
@@ -192,6 +196,7 @@ const toGiven = (g: unknown): AppGiven => {
   const o = (g && typeof g === 'object' ? g : {}) as Record<string, unknown>
   return {
     ...(typeof o.words === 'string' ? { words: o.words } : {}),
+    ...(typeof o.month === 'string' ? { month: o.month } : {}),
     ...(Array.isArray(o.paths) ? { paths: o.paths.filter((p): p is string => typeof p === 'string') } : {}),
     ...(typeof o.item === 'string' ? { item: o.item } : {}),
     ...(typeof o.action === 'string' ? { action: o.action } : {}),

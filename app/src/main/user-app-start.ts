@@ -2,7 +2,8 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, statSync } from 'node:fs'
 import { basename, isAbsolute } from 'node:path'
 import { agentOf } from '../shared/app-catalog'
-import { jobState, openItems, pickedPlace, type GivenJob, type JobEvent } from '../shared/app-job'
+import { isMonth, monthWords } from '../shared/invoices'
+import { countFound, jobState, openItems, pickedPlace, type GivenJob, type JobEvent } from '../shared/app-job'
 import type { AppGiven, AppJobState, AppOpenItem, AppStarted } from '../shared/user-apps'
 import { handIn } from './user-app-hand'
 import { readData, type AppPaths } from './user-app-files'
@@ -22,12 +23,14 @@ export interface StartDeps {
   get: (key: string) => string | undefined
   set: (key: string, value: string) => void
   now: () => number
+  /** An app's own code gets ready before its agent is told: checks, a folder made. Says why it cannot start. */
+  ready?: (a: { id: string; catalogId: string | null; chatId: string }, given: AppGiven, kept: Kept) => Promise<{ why: string; mail?: true } | undefined>
 }
 const keyOf = (id: string): string => `appJob:${id}`
 
 /** One app's entries, read again only when they changed on disk. */
 const seen = new Map<string, { at: number; size: number; data: Record<string, string> }>()
-type Kept = { lists: (list: string) => Record<string, unknown>[]; picked: unknown }
+export type Kept = { lists: (list: string) => Record<string, unknown>[]; picked: unknown; month: unknown }
 export function keptIn(p: AppPaths): Kept {
   let data: Record<string, string> = {}
   try {
@@ -50,7 +53,8 @@ export function keptIn(p: AppPaths): Kept {
       const v = one(list)
       return Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []
     },
-    picked: one('picked')
+    picked: one('picked'),
+    month: one('month')
   }
 }
 
@@ -73,11 +77,14 @@ export async function startApp(id: string, given: AppGiven, d: StartDeps): Promi
   if (!d.online()) return { ok: false, why: 'No internet connection. Your agent needs one.', offline: true }
   starting.add(id)
   try {
-    const { lists } = keptIn(d.paths(id))
+    const kept = keptIn(d.paths(id))
+    const { lists } = kept
     const job = given.again ? givenJob(id, d.get) : prepare(a, given, d, lists)
     if (!job) return { ok: false, why: 'There is nothing to start on yet.' }
     if ('why' in job) return { ok: false, why: job.why }
-    const now: GivenJob = { ...job, at: d.now(), had: lists(agent.start.found.list).length }
+    const no = await d.ready?.(a, given, kept)
+    if (no) return { ok: false, ...no }
+    const now: GivenJob = { ...job, at: d.now(), had: countFound(agent.start, lists) }
     const before = d.get(keyOf(id))
     d.set(keyOf(id), JSON.stringify(now))
     const sent = await d.send(a.chatId, now.text)
@@ -101,6 +108,11 @@ function prepare(
   if (g.item) {
     const x = open && openItems(a, lists).find((i) => i.id === g.item)
     return x && { what: x.text, text: `${open?.say ?? say}\n\n${x.text}\n\n(It is in the app already, with the id ${x.id}.)`, item: x.id }
+  }
+  if (agent.start.month && !g.follow && g.action === undefined) {
+    const [folder] = g.paths ?? []
+    if (!isMonth(g.month) || !folder || !isAbsolute(folder)) return undefined
+    return { what: monthWords(g.month), text: `${say}\n\n${monthWords(g.month)}\n${folder}` }
   }
   const words = (g.words ?? '').trim()
   const paths = (g.paths ?? []).slice(0, 50)

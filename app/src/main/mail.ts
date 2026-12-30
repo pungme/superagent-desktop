@@ -123,16 +123,22 @@ function scriptArgs(input: { op: string } & Record<string, unknown>): string[] {
 
 const READ_TIMEOUT_MS = 30_000
 
+/** A quiet test copy never talks to Apple Mail: its mailbox is a made-up file (main/mail-made-up.ts). */
+let madeUpMail: ((input: { op: string } & Record<string, unknown>) => Promise<unknown>) | undefined
+if (process.env.COVE_E2E_QUIET === '1' && process.env.COVE_USER_DATA)
+  madeUpMail = async (input) => (await import('./mail-made-up')).madeUpMailbox(input)
+
 function runMail(
   input: { op: string } & Record<string, unknown>,
   timeoutMs = input.op === 'connect' ? 120_000 : READ_TIMEOUT_MS
 ): Promise<unknown> {
   const startedGeneration = generation
+  if (madeUpMail) return madeUpMail(input)
   return new Promise((resolve, reject) => {
     execFile(
       '/usr/bin/osascript',
       scriptArgs(input),
-      { timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024 },
+      { timeout: timeoutMs, maxBuffer: (input.op === 'source' || input.op === 'between' ? 90 : 2) * 1024 * 1024 },
       (error, stdout, stderr) => {
         if (error) {
           // Never echo the command: it contains draft text and recipient addresses.
@@ -241,6 +247,31 @@ export async function callMail(op: keyof typeof mailSchemas, input: unknown): Pr
   }
   return guard(await runRead({ ...data, op }))
 }
+
+/**
+ * Mail for "Get my invoices" (main/invoices.ts), which reads it in main and shows its agent none of it:
+ * not among `mailSchemas`, so no tool can ask for a whole mailbox or a raw mail.
+ */
+export interface MailHead {
+  accountId: string
+  mailboxPath: string[]
+  messageId: number
+  subject: string
+  sender: string
+  date: string
+  rfc: string
+}
+async function readForMain<T>(input: { op: string } & Record<string, unknown>, timeoutMs: number): Promise<T> {
+  if (!mailConnected()) throw new Error('Apple Mail is not connected.')
+  const current = generation
+  const r = await runMail(input, timeoutMs)
+  if (current !== generation || !mailConnected()) throw new Error('Apple Mail was disconnected meanwhile.')
+  return r as T
+}
+export const mailBetween = (from: string, to: string, budgetMs = 45_000): Promise<{ messages: MailHead[]; cut: boolean }> =>
+  readForMain({ op: 'between', from, to, budgetMs }, budgetMs + 45_000)
+export const mailSource = (m: Pick<MailHead, 'accountId' | 'mailboxPath' | 'messageId'>): Promise<{ source: string; files: number; tooBig?: boolean }> =>
+  readForMain({ op: 'source', accountId: m.accountId, mailboxPath: m.mailboxPath, messageId: m.messageId }, 60_000)
 
 export function registerMailIpc(): void {
   ipcMain.handle('mail:status', mailStatus)

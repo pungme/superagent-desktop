@@ -100,6 +100,50 @@ function run(argv) {
     result.truncated = body.length > req.maxChars;
     return JSON.stringify(result);
   }
+  // For "Get my invoices" (main/invoice-mail.ts), never offered to an agent. Subjects and senders between
+  // two days, from every mailbox but sent, drafts, junk and trash, inboxes first, until its time is up.
+  if (req.op === 'between') {
+    var until = Date.now() + req.budgetMs, all = [], cut = false, left = 400;
+    var skip = /^(sent|drafts?|junk|spam|trash|bin|outbox|deleted|notes|gesendet|entw|papierkorb|gel.scht|werbung|envoy|brouillons|corbeille|ind.sirables|enviad|borrador|papelera|inviat|bozz|cestino|verzonden|concept|prullenbak|ongewenst|elk.ld|piszkozat|kuka|lev.lszem)/i;
+    var inboxes = [], others = [];
+    function collect(aid, parent, prefix) {
+      if (prefix.length >= 8) return;
+      var bs = parent.mailboxes;
+      for (var i = 0; i < bs.length; i++) {
+        if (--left < 0) { cut = true; return; }
+        var n = bs[i].name(), p = prefix.concat([n]);
+        if (skip.test(n)) continue;
+        (/^(inbox|posteingang|bo.te de r.ception|bandeja de entrada|postvak in|be.rkez)/i.test(n) ? inboxes : others).push({ aid: aid, path: p, box: bs[i] });
+        collect(aid, bs[i], p);
+      }
+    }
+    for (var a = 0; a < Math.min(mail.accounts.length, 50); a++) {
+      if (!mail.accounts[a].enabled()) continue;
+      collect(mail.accounts[a].id(), mail.accounts[a], []);
+    }
+    var boxes = inboxes.concat(others);
+    for (var k = 0; k < boxes.length; k++) {
+      if (Date.now() > until) { cut = true; break; }
+      try {
+        var sel = boxes[k].box.messages.whose({ _and: [{ dateReceived: { _greaterThan: new Date(req.from) } }, { dateReceived: { _lessThan: new Date(req.to) } }] });
+        var ids = sel.id();
+        if (!ids.length) continue;
+        var subs = sel.subject(), froms = sel.sender(), days = sel.dateReceived(), rfc = sel.messageId();
+        // Mail arrived between two of these questions: the lists no longer belong together.
+        if ([subs, froms, days, rfc].some(function (l) { return l.length !== ids.length; })) { cut = true; continue; }
+        for (var j = 0; j < ids.length && all.length < 6000; j++)
+          all.push({ accountId: boxes[k].aid, mailboxPath: boxes[k].path, messageId: ids[j], subject: clip(subs[j], 300), sender: clip(froms[j], 300), date: days[j].toISOString(), rfc: clip(rfc[j], 300) });
+      } catch (_) { cut = true; }
+    }
+    return JSON.stringify({ messages: all, cut: cut });
+  }
+  // One mail as it came, with what is attached. Reads only: Mail saves nothing and marks nothing.
+  if (req.op === 'source') {
+    var sm = box(req.accountId, req.mailboxPath).messages.byId(req.messageId);
+    if (!sm.exists()) throw new Error('Message moved or removed. Search again.');
+    if (sm.messageSize() > 45e6) return JSON.stringify({ source: '', tooBig: true, files: 0 });
+    return JSON.stringify({ source: String(sm.source() || ''), files: sm.mailAttachments.length });
+  }
   if (req.op === 'findDrafts') {
     // Read back from the global Drafts mailbox (every account's): the proof for mail_draft.
     var d = mail.draftsMailbox.messages.whose({ subject: req.subject });

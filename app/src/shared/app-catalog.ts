@@ -60,8 +60,10 @@ export interface AppStart {
   say: string
   /** What it can be given beside words: a project of the person's, any folder, files. */
   choose?: ('project' | 'folder' | 'files')[]
+  /** It is started for one month and into one folder, with nothing to type: a month to turn, a folder to change, the button. */
+  month?: true
   /** What it finds, counted while it works. */
-  found: { list: string; one: string; many: string }
+  found: { list: string; one: string; many: string; /** Only entries with this field count. */ having?: string }
   /**
    * A list whose entries each wait for the agent until `done` is set: each has its button above the app
    * (`button`, else the one above), the one `picked` in the page first. `typed`: what the person types becomes one.

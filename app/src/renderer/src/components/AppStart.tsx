@@ -3,6 +3,7 @@ import type { AppAction, AppAgent } from '../../../shared/app-catalog'
 import type { AppGiven, AppTrouble, UserApp } from '../../../shared/user-apps'
 import { showLocalMenu } from '../lib/local-menu'
 import { changeApp, refreshApps, startApp } from '../lib/user-apps'
+import { isMonth, monthAfter, monthWords } from '../../../shared/invoices'
 import { useStore } from '../state'
 import { FieldMic } from './FieldMic'
 
@@ -30,11 +31,14 @@ const CHOOSE = { project: 'Choose a project…', folder: 'Choose a folder…', f
 export function AppStartField({ app, job }: { app: UserApp; job: AppAgent }): React.JSX.Element {
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<{ text: string; given: AppGiven } | null>(null)
+  const [error, setError] = useState<{ text: string; given: AppGiven; mail?: true } | null>(null)
   const [over, setOver] = useState(false)
   const [anew, setAnew] = useState(false)
   const [all, setAll] = useState(false)
+  const [month, setMonth] = useState('')
+  const [folder, setFolder] = useState('')
   const box = useRef<HTMLTextAreaElement>(null)
+  const begin = useRef<HTMLButtonElement>(null)
   const { start, actions = [] } = job
   const g = app.agent
   const first = !g?.job && !g?.last && !g?.open
@@ -42,7 +46,7 @@ export function AppStartField({ app, job }: { app: UserApp; job: AppAgent }): Re
   const follow = done && !anew
   // Nothing in it yet: the one thing to do has the cursor.
   useEffect(() => {
-    if (first) box.current?.focus()
+    if (first) (box.current ?? begin.current)?.focus()
     // Only as it opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [app.id])
@@ -60,7 +64,7 @@ export function AppStartField({ app, job }: { app: UserApp; job: AppAgent }): Re
     setError(null)
     const r = await startApp(app.id, given)
     setBusy(false)
-    if (!r.ok) return setError({ text: r.why, given })
+    if (!r.ok) return setError({ text: r.why, given, ...(r.mail ? { mail: true } : {}) })
     setAnew(false)
     if (given.words !== undefined) setText('')
   }
@@ -94,8 +98,20 @@ export function AppStartField({ app, job }: { app: UserApp; job: AppAgent }): Re
     if (typeof r === 'string') window.open(r)
     else if (!r) setError({ text: 'That file is not there any more.', given: {} })
   }
+  // Started for a month: nothing to type, only the month and the folder, both already chosen.
+  const now = month || g?.offer?.month || ''
+  const into = folder || g?.offer?.folder || ''
+  const byMonth = !!start.month && !follow && isMonth(now)
+  const latest = new Date().toLocaleDateString('sv').slice(0, 7)
+  const connect = async (given: AppGiven): Promise<void> => {
+    setBusy(true)
+    const r = await window.cove.mailConnect().catch(() => null)
+    setBusy(false)
+    if (r?.connected) return go(given)
+    setError({ text: r?.error || 'Mail did not say yes. macOS asks once; you can change it in System Settings → Privacy & Security → Automation.', given, mail: true })
+  }
   const items = g?.open ?? []
-  const shown = all ? items : items.slice(0, follow ? 1 : 3)
+  const shown = all ? items : items.slice(0, follow || g?.job?.trouble ? 1 : 3)
   const hint = follow ? (job.follow ?? 'Ask about this, or say what to change') : start.hint
   const ways = start.choose
   return (
@@ -142,7 +158,26 @@ export function AppStartField({ app, job }: { app: UserApp; job: AppAgent }): Re
           Show {items.length - shown.length} more
         </button>
       )}
-      <div className="uapp-field">
+      {byMonth && (
+        <div className="uapp-month" data-testid="app-month">
+          <div role="group" aria-label="Month">
+            <button aria-label="Month before" onClick={() => setMonth(monthAfter(now, -1))}>
+              ‹
+            </button>
+            <b aria-live="polite">{monthWords(now)}</b>
+            <button aria-label="Month after" disabled={now >= latest} onClick={() => setMonth(monthAfter(now, 1))}>
+              ›
+            </button>
+          </div>
+          <button className="uapp-into" title={into} disabled={busy} onClick={() => void window.cove.userApps.choose('folder').then(([p]) => p && setFolder(p))}>
+            Into <b>{into.split('/').pop()}</b> <small>Change</small>
+          </button>
+          <button ref={begin} className="uapp-job" disabled={busy} onClick={() => void go({ month: now, paths: [into] })}>
+            {busy ? 'Starting…' : start.button}
+          </button>
+        </div>
+      )}
+      {!byMonth && <div className="uapp-field">
         <textarea
           ref={box}
           rows={1}
@@ -165,11 +200,16 @@ export function AppStartField({ app, job }: { app: UserApp; job: AppAgent }): Re
         <button className="uapp-job" disabled={busy || !words} onClick={send}>
           {busy ? 'Starting…' : follow ? 'Send' : start.button}
         </button>
-      </div>
+      </div>}
       {error && (
         <p className="uapp-trouble" role="alert">
           <span>{error.text}</span>
-          {Object.keys(error.given).length > 0 && (
+          {error.mail && (
+            <button className="uapp-job" disabled={busy} onClick={() => void connect(error.given)}>
+              Connect Apple Mail
+            </button>
+          )}
+          {!error.mail && Object.keys(error.given).length > 0 && (
             <button className="uapp-job" onClick={() => void go(error.given)}>
               Try again
             </button>

@@ -101,6 +101,45 @@ describe('the JXA program executed against Mail-shaped objects', () => {
   })
 })
 
+describe('the mails of a month, for the invoices', () => {
+  const day = (d: string): Date => new Date(d)
+  const message = (id: number, subject: string, date: string): Record<string, () => unknown> => ({ id: () => id, subject: () => subject, sender: () => 'a@b.example', dateReceived: () => day(date), messageId: () => `m${id}`, messageSize: () => 900, source: () => 'raw', exists: () => true, mailAttachments: [1] as never })
+  // Mail answers a whole list for each field of a filtered specifier.
+  const box = (name: string, all: ReturnType<typeof message>[], kids: object[] = [], broken = false): object => ({
+    name: () => name,
+    exists: () => true,
+    mailboxes: Object.assign(kids, { byName: (n: string) => kids.find((k) => (k as { name: () => string }).name() === n) }),
+    messages: {
+      byId: (id: number) => all.find((m) => m.id() === id) ?? { exists: () => false },
+      whose: (f: { _and: [{ dateReceived: { _greaterThan: Date } }, { dateReceived: { _lessThan: Date } }] }) => {
+        if (broken) throw new Error('Mail got an error')
+        const [{ dateReceived: a }, { dateReceived: z }] = f._and
+        const some = all.filter((m) => +(m.dateReceived() as Date) > +a._greaterThan && +(m.dateReceived() as Date) < +z._lessThan)
+        return Object.fromEntries(['id', 'subject', 'sender', 'dateReceived', 'messageId'].map((k) => [k, () => some.map((m) => m[k]())]))
+      }
+    }
+  })
+  const run = (boxes: object[], input: object): Record<string, unknown> => {
+    const account = { id: () => 'acc', name: () => 'Work', enabled: () => true, exists: () => true, mailboxes: Object.assign(boxes, { byName: (n: string) => boxes.find((k) => (k as { name: () => string }).name() === n) }) }
+    return JSON.parse(runInNewContext(MAIL_SCRIPT + '\nrun(argv)', { Application: () => ({ accounts: Object.assign([account], { byId: () => account }) }), argv: [JSON.stringify(input)] }))
+  }
+  const month = { op: 'between', from: '2026-12-01T00:00:00Z', to: '2027-01-01T00:00:00Z', budgetMs: 5000 }
+  it('looks in every mailbox but sent, junk and trash, inboxes first, and only between the two days', () => {
+    const r = run([box('Sent Messages', [message(9, 'x', '2026-12-02')]), box('Bills', [message(2, 'filed', '2026-12-05')], [box('Old', [message(3, 'deep', '2026-12-06')])]), box('INBOX', [message(1, 'new', '2026-12-04'), message(4, 'old', '2026-10-04')]), box('Trash', [message(8, 'x', '2026-12-02')])], month) as { messages: { subject: string; mailboxPath: string[] }[]; cut: boolean }
+    expect(r.messages.map((m) => m.subject)).toEqual(['new', 'filed', 'deep'])
+    expect(r.messages[2].mailboxPath).toEqual(['Bills', 'Old'])
+    expect(r.cut).toBe(false)
+  })
+  it('says when a mailbox could not be read, and goes on', () => {
+    const r = run([box('Broken', [], [], true), box('INBOX', [message(1, 'new', '2026-12-04')])], month) as { messages: unknown[]; cut: boolean }
+    expect([r.messages.length, r.cut]).toEqual([1, true])
+  })
+  it('hands over a mail as it came, and Mail is never told to save a file', () => {
+    expect(run([box('INBOX', [message(1, 'new', '2026-12-04')])], { op: 'source', accountId: 'acc', mailboxPath: ['INBOX'], messageId: 1 })).toEqual({ source: 'raw', files: 1 })
+    expect(MAIL_SCRIPT).not.toMatch(/\bsave\b\s*\(|\.save\b|readStatus\s*=|\.delete\b/)
+  })
+})
+
 it('places macOS privacy usage strings at the top level of extendInfo', () => {
   const yaml = createRequire(import.meta.url)('js-yaml') as {
     load: (s: string) => { mac: { extendInfo: Record<string, string> } }

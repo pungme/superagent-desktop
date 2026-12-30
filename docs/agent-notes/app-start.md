@@ -55,6 +55,10 @@ agent: {
   what the person types becomes such an entry at once.
 - **`opens`: proof one click away.** The picked entry's `where` (a web address or a file's path) is offered as "Open
   the page" or "Show the file". Nothing else is opened, and the page itself cannot.
+- **`month: true`: started for a month, with nothing to type.** The panel shows a month to turn, the folder and the button. The
+  defaults come from `AppAgentState.offer`; the start arrives as `{ month, paths: [folder] }`. An app's own code gets ready
+  in `StartDeps.ready` (checks, a folder made) and may say why not; `mail: true` there gives "Connect Apple Mail" in place.
+- **`found.having`**: only entries with that field are counted.
 - **`fill`** (beside `agent`) tells the agent the lists and their fields, and what it must never do.
 
 ## What it gets, with no code of its own

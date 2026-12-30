@@ -1,6 +1,8 @@
 import { registerAppTools } from './app-tools'
 import { registerUserAppTools } from './user-apps-tools'
 import { strangersFileRefusal } from './user-app-guard'
+import { invoicesAppId, invoicesBeforeTool } from './invoices-guard'
+import { invoicePane, registerInvoiceTools } from './invoices'
 import { noteCreated } from './sim-created'
 import { registerConductorTools, registerWorkerTools } from './conductor-tools'
 import { registerNotifyTool } from './push-intent'
@@ -188,7 +190,8 @@ function scrubOutputs(server: McpServer, chatId: string | null): void {
     const given = TAKES_A_PATH[String(args[0])]
     const wrapped = async (...h: unknown[]): Promise<unknown> => {
       const no =
-        given && strangersFileRefusal(given((h[0] ?? {}) as Record<string, unknown>), chatId)
+        invoicesBeforeTool(chatId, `mcp__cove-browser__${String(args[0])}`, h[0]) ||
+        (given && strangersFileRefusal(given((h[0] ?? {}) as Record<string, unknown>), chatId))
       if (no) return { isError: true, content: [{ type: 'text', text: no }] }
       let out: { content?: { type: string; text?: string }[] }
       try {
@@ -254,6 +257,11 @@ function buildServer(
       sessionId: chatId ?? paneId,
       chatId
     })
+  // "Get my invoices" has its own tools and its own page, in its own conversation only (invoices.ts).
+  if (chatId && invoicesAppId(chatId)) {
+    registerInvoiceTools(server, chatId)
+    if (proven) registerLoginTools(server, { basePane: invoicePane(chatId), pane: () => invoicePane(chatId), chatId, callerPid })
+  }
   // Only a project's Main chat gets these (conductor-tools.ts); for every other chat it adds nothing.
   if (!paneId.endsWith('::routine')) registerConductorTools(server, { chatId })
   // A Conductor's worker gets agent_status: where it stands at each turn's end, read before its words.

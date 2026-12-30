@@ -1,3 +1,4 @@
+import { claimDownload } from './page-file'
 import { recoveringFetch } from './recovering-fetch'
 import { raiseOverlays } from './overlay-stack'
 import { APP_PLACE } from './pane-key-guard'
@@ -356,7 +357,9 @@ const pdfSaveWired = new WeakSet<Electron.Session>()
 function wirePdfSaveBack(ses: Electron.Session): void {
   if (pdfSaveWired.has(ses)) return
   pdfSaveWired.add(ses)
-  ses.on('will-download', (_e, item, wc) => {
+  ses.on('will-download', (e, item, wc) => {
+    // Asked for by our own code, for one of its own pages: no window, no row (page-file.ts).
+    if (claimDownload(e, item, wc)) return
     try {
       const pageUrl = wc.getURL()
       if (!pageUrl.startsWith('file://') || !/\.pdf$/i.test(pageUrl.split('?')[0])) return

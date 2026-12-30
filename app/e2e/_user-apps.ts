@@ -29,7 +29,7 @@ async function work(plan) {
     const id = 't' + Math.random()
     speak({ type: 'tool_use', id, name, input })
     let said = 'ok'
-    if (name.endsWith('__apps_hand_in')) said = await fetch(mcp, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'apps_hand_in', arguments: input } }) }).then((r) => r.text(), String)
+    if (/__(apps_hand_in|invoices_\\w+)$/.test(name)) said = await fetch(mcp, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: name.split('__').pop(), arguments: input } }) }).then((r) => r.text(), String)
     fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ tool: name, said }) + '\\n')
     out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: said }] } })
   }
@@ -50,7 +50,7 @@ process.stdin.on('data', (c) => {
     const text = [].concat(m.message.content).map((p) => p.text || p).join('')
     fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ text, pid: process.pid, cwd: process.cwd() }) + '\\n')
     // FAKE_PLAN: [{ when, steps: [[ms, tool, input], …], say, end: 'auth' | 'limit' | 'die' }], read anew each time: an agent
-    // that works in steps. apps_hand_in is really called, at the address this chat was given.
+    // that works in steps. apps_hand_in and the invoices_ tools are really called, at the address this chat was given.
     let plan
     try { plan = JSON.parse(fs.readFileSync(process.env.FAKE_PLAN, 'utf8')).find((k) => text.includes(k.when)) } catch {}
     if (plan) { void work(plan); continue }
