@@ -16,7 +16,7 @@ const DIGEST = 'superagent-ask-v1'
 const ANSWER = 'superagent-answer-v1'
 
 /** Everything on the card, each field with its length in front so no two cards read the same. */
-export function askDigest(a: SecureAsk): string {
+export function askDigest(a: Omit<SecureAsk, 'what'> & { what: string }): string {
   const h = createHash('sha256').update(DIGEST)
   for (const f of [
     a.id,

@@ -34,6 +34,7 @@ import type {
   TranscriptTail
 } from '../shared/transcript'
 import type { LogMark, SentMessage } from '../shared/lost-sends'
+import type { ChatMark } from '../shared/chat-marks'
 import type { MailConnectionStatus } from '../shared/mail'
 import type { CloudChoice, CloudInstallRoute, CloudProvider, CloudState } from '../shared/cloud-cli'
 import type {
@@ -805,6 +806,10 @@ export interface CoveApi {
   ) => () => void
   /** A chat's stored transcript grew while no window owned it (the phone). */
   onChatAppended: (cb: (p: { chatId: string }) => void) => () => void
+  /** From a phone: a message was pinned or unpinned, or the chat was cut back to before message `id`. */
+  onChatMarked: (
+    cb: (p: { chatId: string; id: string; pinned?: boolean; cut?: true }) => void
+  ) => () => void
   /** The worktrees a chat has, and how many repos it only reads through a link. */
   worktreeCopies: (
     cwd: string
@@ -1301,6 +1306,8 @@ export interface CoveApi {
   chatLoadFrom: (chatId: string, from: number) => Promise<TranscriptTail>
   /** The last few items, for a chat that is opening to draw at once (JSON, or null). */
   chatLoadTail: (chatId: string) => Promise<string | null>
+  /** Pinned or unpinned here, and saved: a phone showing the chat asks for its pins again. */
+  chatPinsChanged: (chatId: string) => void
   chatSavePatch: (chatId: string, patch: TranscriptPatch) => Promise<TranscriptAck>
   /** Items made while the saved conversation was still loading, stored at its end at once. */
   chatAppendEarly: (chatId: string, items: unknown[]) => void
@@ -2627,6 +2634,10 @@ const cove: CoveApi = {
       cb(p as { workspaceId: string; path: string; icon: string | null; name: string })
     ),
   onChatAppended: (cb) => subscribe('chat:appended', (p) => cb(p as { chatId: string })),
+  onChatMarked: (cb) =>
+    subscribe('chat:marked', (p) =>
+      cb(p as { chatId: string } & ChatMark)
+    ),
   worktreeCopies: (cwd) => ipcRenderer.invoke('worktree:copies', cwd),
   onWorktreeCopied: (cb) =>
     subscribe('worktree:copied', (p) => cb(p as { chatId: string; name: string; branch: string })),
@@ -2767,6 +2778,7 @@ const cove: CoveApi = {
   chatLoadSnapshot: (chatId) => ipcRenderer.invoke('chat:load-snapshot', chatId),
   chatLoadFrom: (chatId, from) => ipcRenderer.invoke('chat:load-from', chatId, from),
   chatLoadTail: (chatId) => ipcRenderer.invoke('chat:load-tail', chatId),
+  chatPinsChanged: (chatId) => ipcRenderer.send('chat:pins-changed', chatId),
   chatSavePatch: (chatId, patch) => ipcRenderer.invoke('chat:save-patch', chatId, patch),
   chatLoad: (chatId) => ipcRenderer.invoke('chat:load', chatId),
   chatSetModel: (chatId, model) => ipcRenderer.invoke('chat:set-model', chatId, model),

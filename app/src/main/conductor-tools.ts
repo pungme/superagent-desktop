@@ -1,4 +1,5 @@
 import { workMark } from './work-mark'
+import { chatHistoryBus } from './chat-history-bus'
 import { pendingFromEvents } from './pending-person-messages'
 import { apiReachable } from './net-probe'
 import { defaultBranch, failedLog, forgetPr, ghReady, prFacts, registerFixerFromBrief } from './pr-autofix'
@@ -257,6 +258,8 @@ function workerWorkspace(chatId: string): string | null {
 import { conductorPrompt } from '../shared/conductor'
 import { ORDER_KEY, applyOrder, parseOrder } from '../shared/conductor-order'
 import type { PaletteAgent, PaletteConductor } from '../shared/palette-conductor'
+import type { WireAutoAllowRule } from '../shared/companion-protocol'
+import type { MoveResult } from './account-move'
 import { parseBefore } from '../shared/conductor-bulk-delete'
 import { clipTail, forConductor, pendingAsk, type ChoiceSpec } from '../shared/ask-block'
 import { askSig, askThread, withAskRef } from '../shared/ask-link'
@@ -273,7 +276,7 @@ import {
   type SentCheck
 } from '../shared/ready-check'
 import { describeApproval } from '../shared/approval-words'
-import { resolve } from 'path'
+import { dirname, resolve, sep } from 'path'
 import { setConductorProbe } from './prompts'
 import { addPersonWaitApprovalProbe, answeredItself, waitsOnPerson } from './person-wait'
 import { createKeeper } from './conductor-keepgoing'
@@ -415,7 +418,7 @@ import {
 } from './conductor-watches'
 import { describeCond, parseTime, promiseReminderDue, waitsOnLoad, type WatchCond } from '../shared/conductor-watch'
 import { sleepingHint } from '../shared/agent-sleep'
-import { appendFileSync, existsSync, readFileSync, statSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { loadRouted } from './routed-images'
 import { allProjects } from './dot-projects'
 import { findProject } from '../shared/find-project'
@@ -3277,6 +3280,7 @@ function untilDoneChanged(chatId: string): void {
   const info = conductorOfWorker(db, chatId)
   if (info) broadcastToWindows('conductor:changed', { workspaceId: info.workspaceId })
   broadcastToWindows('until-done:changed', { chatId, state: untilDoneOf(chatId) })
+  chatHistoryBus.emit('changed', chatId)
 }
 
 export function untilDoneOf(chatId: string): UntilDoneState {
@@ -5560,6 +5564,43 @@ function mainBehindOf(info: ConductorInfo): MainBehind | undefined {
     : undefined
 }
 
+/**
+ * Why a pull has to wait: a chat (an agent, Main, or any other) is mid-turn in this checkout, so its files
+ * would change under it. A chat of this project in the folder above the repository counts too: from there it
+ * works in this one. A copy of its own (a worktree) is another checkout and does not.
+ */
+function workingIn(repo: string, workspaceId: string): string | null {
+  const real = (p: string): string => {
+    try {
+      return realpathSync(p)
+    } catch {
+      return resolve(p)
+    }
+  }
+  const here = real(repo)
+  // A chat with no folder of its own runs in its project's.
+  const rows = getDb()
+    .prepare(
+      `SELECT c.id, c.workspaceId ws, COALESCE(c.incognito, 0) incognito, COALESCE(c.cwd, w.path) dir
+         FROM chats c JOIN workspaces w ON w.id = c.workspaceId`
+    )
+    .all() as { id: string; ws: string; incognito: number; dir: string | null }[]
+  for (const c of rows) {
+    if (!c.dir || !isGenerating(c.id)) continue
+    const dir = real(c.dir)
+    const above = c.ws === workspaceId && here.startsWith(dir.endsWith(sep) ? dir : dir + sep)
+    if (!above && checkoutOf(dir) !== here) continue
+    const who = c.incognito ? 'A chat' : nameOfChat(c.id)
+    return `${who} is working in this folder, and a pull would change files under it. Nothing was changed. Pull when it is finished.`
+  }
+  return null
+}
+
+/** The checkout a folder belongs to: the nearest one up with a `.git` (a folder, or a worktree's file). */
+function checkoutOf(dir: string): string {
+  for (let d = dir; ; d = dirname(d)) if (existsSync(join(d, '.git')) || d === dirname(d)) return d
+}
+
 /** Pull (fast-forward) the project's local main from its remote, when the person asks. */
 export async function conductorPullMain(
   workspaceId: string
@@ -5567,7 +5608,8 @@ export async function conductorPullMain(
   const info = getConductor(getDb(), workspaceId)
   const g = info ? behindFact(info) : null
   if (!g?.repo || !g.localBase) return { ok: false, error: 'main is not behind' }
-  const r = await pullMain(g.repo, g.localBase)
+  const repo = g.repo
+  const r = await pullMain(repo, g.localBase, () => workingIn(repo, workspaceId))
   changed(workspaceId)
   return r.ok ? { ok: true } : { ok: false, error: r.error }
 }
@@ -9322,6 +9364,73 @@ export function conductorStateFor(workspaceId: string): ConductorState | null {
   return stateOf(workspaceId)
 }
 
+/** One agent (or the Main chat) to another account: its card's choice, on the Mac and on the phone. */
+export async function moveAgentAccount(chatId: string, target: string): Promise<MoveResult> {
+  const { moveChatToAccount } = await import('./account-move')
+  const r = await moveChatToAccount(chatId, target, { busy: isGenerating(chatId) })
+  const wsId =
+    conductorOfWorker(getDb(), chatId)?.workspaceId ?? conductorOfMain(getDb(), chatId)?.workspaceId
+  if (wsId) broadcastToWindows('conductor:changed', { workspaceId: wsId })
+  return r
+}
+
+/** Every agent of the project (and its Main) that is stuck on a used-up account. */
+export async function moveLimitedAgents(
+  workspaceId: string,
+  target: string
+): Promise<{ moved: { chatId: string; account: string }[]; error?: string }> {
+  const { moveLimitedChats } = await import('./account-move')
+  const main = getConductor(getDb(), workspaceId)?.chatId
+  const ids = [...(main ? [main] : []), ...listSessions(getDb(), workspaceId).map((r) => r.chatId)]
+  const r = await moveLimitedChats(ids, target, (id) => isGenerating(id))
+  broadcastToWindows('conductor:changed', { workspaceId })
+  return r
+}
+
+/** The project's Main chat, or null without a Conductor. */
+export const conductorChatOf = (workspaceId: string): string | null =>
+  getConductor(getDb(), workspaceId)?.chatId ?? null
+
+/** How many commits of an agent are not on main, as its card says (from the kept git look; never asks git itself). */
+export const unmergedOf = (chatId: string): number =>
+  cachedGit(getChat(chatId)?.cwd ?? null, 60_000).unmerged ?? 0
+
+/** Whether a chat is this project's agent or its Main: what the phone may name in a call about it. */
+export function inConductor(workspaceId: string, chatId: string): boolean {
+  return (
+    conductorOfWorker(getDb(), chatId)?.workspaceId === workspaceId ||
+    getConductor(getDb(), workspaceId)?.chatId === chatId
+  )
+}
+
+/** The project's chats a Conductor could take over (never an earlier Conductor's own chat, never an incognito one). */
+export function connectableChats(workspaceId: string): { chatId: string; title: string }[] {
+  const former = new Set(formerMainsOf(workspaceId))
+  const rows = getDb()
+    .prepare(
+      `SELECT id, title FROM chats
+        WHERE workspaceId = ? AND conductorParentId IS NULL AND COALESCE(incognito, 0) = 0 AND archivedAt IS NULL
+          AND COALESCE(title, '') <> '' AND id <> COALESCE((SELECT conductorChatId FROM workspaces WHERE id = ?), '')
+        ORDER BY updatedAt DESC`
+    )
+    .all(workspaceId, workspaceId) as { id: string; title: string }[]
+  return rows.filter((r) => !former.has(r.id)).map((r) => ({ chatId: r.id, title: r.title }))
+}
+
+/** Every Conductor's Auto-allow switch by project. An archived project's only while it is on: it still counts. */
+export function autoAllowRules(): WireAutoAllowRule[] {
+  const rows = getDb()
+    .prepare('SELECT id, name, archivedAt FROM workspaces WHERE conductorChatId IS NOT NULL ORDER BY name')
+    .all() as { id: string; name: string; archivedAt: number | null }[]
+  return rows
+    .map((w) => ({ workspaceId: w.id, project: w.name, ...autoAllowState(w.id), gone: w.archivedAt != null }))
+    .filter((r) => r.on || !r.gone)
+    .map(({ gone: _gone, ...r }) => r)
+}
+
+/** Where a project is on this Mac, for the card that turns its Auto-allow on. */
+export const projectFolder = (workspaceId: string): string => getWorkspace(workspaceId)?.path ?? ''
+
 /** Confirm or Auto, from the phone. */
 export function setConductorRouting(workspaceId: string, mode: 'auto' | 'confirm'): boolean {
   if (!getConductor(getDb(), workspaceId)) return false
@@ -9400,6 +9509,8 @@ export async function conductorRemove(
   const snap = removeConductor(db, workspaceId, { renameMainTo: endedTitle() })
   if (!snap) return { ok: false, running: 0, error: 'no Conductor in this project' }
   removed.set(workspaceId, snap)
+  // Auto-allow goes with it: a Conductor started here later asks again. Undo does not turn it back on.
+  if (autoAllow?.isOn(workspaceId)) void setAutoAllow(workspaceId, false)
   setTimeout(() => {
     if (removed.get(workspaceId) === snap) removed.delete(workspaceId)
   }, REMOVE_KEEP_MS).unref?.()
@@ -9949,6 +10060,8 @@ export function registerConductorIpc(): void {
   // Settings → Conductor: may the Conductor answer low-risk asks from the person's saved decisions?
   // Auto-allow: per Conductor, off at start unless "Keep on" (shared/auto-allow.ts).
   autoAllow = new AutoAllow({ get: (k) => kvGet(k), set: (k, v) => kvSet(k, v) })
+  // Kept on by a Conductor removed before removal cleared it.
+  autoAllow.dropWithout((ws) => !!getConductor(getDb(), ws))
   void import('./hooks').then(({ setAutoAllowProbe, setAutoAllowOnProbe }) => {
     setAutoAllowProbe(autoAllowDecide)
     setAutoAllowOnProbe((sessionId) => {
@@ -9992,14 +10105,9 @@ export function registerConductorIpc(): void {
     'conductor:main-id',
     (_e, ws: string) => getConductor(getDb(), String(ws))?.chatId ?? null
   )
-  ipcMain.handle('conductor:set-account', async (_e, chatId: string, target: string) => {
-    const id = String(chatId)
-    const { moveChatToAccount } = await import('./account-move')
-    const r = await moveChatToAccount(id, String(target || 'best'), { busy: isGenerating(id) })
-    const wsId = conductorOfWorker(getDb(), id)?.workspaceId ?? conductorOfMain(getDb(), id)?.workspaceId
-    if (wsId) broadcastToWindows('conductor:changed', { workspaceId: wsId })
-    return r
-  })
+  ipcMain.handle('conductor:set-account', (_e, chatId: string, target: string) =>
+    moveAgentAccount(String(chatId), String(target || 'best'))
+  )
   ipcMain.handle('conductor:send', async (_e, chatId: string, text: string, pics?: unknown, saved?: unknown) => {
     if (!conductorOfWorker(getDb(), String(chatId))) return { ok: false, error: 'not a session' }
     let t = String(text ?? '').trim()
