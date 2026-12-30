@@ -6,8 +6,9 @@ on two lines became one line. Agent + account, model, ONE settings button, the m
 - **`components/ChatSettings.tsx`** (`chat-settings.css`, state in `hooks/useChatSettings.ts`, rules in
   `lib/chat-settings.ts`): the button and its panel, the same for a chat, a Conductor's Main and an opened agent. One
   `SettingRow` per setting (`data-testid="setting-<id>"`, `data-value`): Mode, Until done, Routing and Answers (Main
-  only), Browser. Choices sit side by side, one line says what the chosen or pointed-at one does (all lines share one
-  grid cell, so the panel never jumps). A new setting is one more `SettingRow`, never another pill.
+  only), Browser. Choices sit side by side, one short line says what the chosen or pointed-at one does (all lines share
+  one grid cell, so pointing never moves the panel; the row is as tall as the longest, so a long text goes in the
+  choice's `more`, shown under the row only while it is chosen). A new setting is one more `SettingRow`, never another pill.
 - **What the button names** (`notableSettings`): the mode always, "Full access" included, and every setting not at its
   default (Until done 2/50, Answers obvious, Auto routing, Brave). Nothing that gives an agent more room is only inside.
   Names are whole or counted in "+N" (`namesThatFit`), measured by a ResizeObserver, never per render.
