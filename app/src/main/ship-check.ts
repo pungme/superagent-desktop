@@ -278,20 +278,27 @@ const workspaceOf = (path: string): { id: string; name: string } | undefined =>
  * "Fix this": an ordinary conversation in the project, on a branch of its own, with that project's agent
  * and permissions. Only ever from the person's press in Superagent's own window, never from the page or an agent.
  */
+/** Given to an agent before the page has taken that in: a second press starts no second one. */
+const onIt = new Set<string>()
 export async function fixShipProblem(appId: string, problemId: string): Promise<AppStarted> {
   const p = entries(appId, 'problems').find((x) => x.id === problemId) as (FixProblem & { id: string; check: string; fixing?: string }) | undefined
   const c = p && (entries(appId, 'checks').find((x) => x.id === p.check) as { where?: string; project?: string } | undefined)
   if (!p || !c?.where) return { ok: false, why: 'That problem is not there any more.' }
-  if (p.fixing) return { ok: false, why: 'An agent is on that one already.' }
+  const key = `${appId}:${p.id}`
+  if (p.fixing || onIt.has(key)) return { ok: false, why: 'An agent is on that one already.' }
   const ws = workspaceOf(c.where)
   if (!ws) return { ok: false, why: `Add the folder of ${c.project ?? 'this app'} as a project first, so that an agent can work in it.` }
+  onIt.add(key)
   const chatId = createChat(ws.id)
   markPendingBranch(chatId)
   setChatTitle(chatId, `Fix: ${String(p.title).replace(/\s+/g, ' ').slice(0, 60)}`)
   broadcastToWindows('projects:changed', {})
   const { askFromDot } = await import('./companion/rpc')
   const sent = await askFromDot(chatId, fixBrief(p, ws.name))
-  if (!sent.ok) return { ok: false, why: `Its agent did not start: ${sent.error}` }
+  if (!sent.ok) {
+    onIt.delete(key)
+    return { ok: false, why: `Its agent did not start: ${sent.error}` }
+  }
   put(appId, { problems: [{ id: p.id, fixing: ws.name }] }, 'An agent is on it')
   return { ok: true, chat: { id: chatId, workspace: ws.id } }
 }

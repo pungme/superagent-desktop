@@ -171,6 +171,10 @@ for (const theme of THEMES)
         await expect(panel(page)).toContainText('An agent is on it', { timeout: 30_000 })
         await expect.poll(() => told(t.r).at(-1), { timeout: 30_000 }).toContain('Problem: The cart shows the wrong total')
         const fixer = readFileSync(t.r.log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).findLast((l) => l.text?.includes('Fix one problem'))
+        // Pressed again at once, before the page knows: no second agent.
+        const again = await page.evaluate((id) => window.cove.userApps.start(id, { item: 'p-total' }), t.id)
+        expect(again).toMatchObject({ ok: false })
+        expect(told(t.r).filter((x) => x.includes('Fix one problem'))).toHaveLength(1)
         // Not in the person's own copy of the project, and not in the app's folder.
         expect(fixer.cwd).not.toBe(t.dir)
         expect(fixer.cwd).not.toContain(join('apps', t.id))
