@@ -19,6 +19,8 @@ export interface Ran {
 }
 export interface Running {
   done: Promise<Ran>
+  /** When nobody is left in its group: after `done`, for a server it started much later. */
+  gone: Promise<void>
   stop: () => void
 }
 
@@ -89,6 +91,8 @@ export function runHelper(o: {
     ended ??= why
     if (pid) end(pid)
   }
+  let left: () => void = () => undefined
+  const empty = new Promise<void>((r) => (left = r))
   const done = new Promise<Ran>((resolve) => {
     const child = spawn(o.argv[0], o.argv.slice(1), { cwd: o.cwd, env: o.env, shell: false, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
     pid = child.pid ?? 0
@@ -116,6 +120,7 @@ export function runHelper(o: {
       const over = (): void => {
         alive.delete(pid)
         unwatch()
+        left()
       }
       if (!o.leaves || ended) {
         if (pid) end(pid)
@@ -145,5 +150,5 @@ export function runHelper(o: {
       })
     })
   })
-  return { done, stop: () => cut('stopped') }
+  return { done, gone: empty, stop: () => cut('stopped') }
 }

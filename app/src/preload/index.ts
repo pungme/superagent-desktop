@@ -517,7 +517,8 @@ export interface CoveApi {
       view: (id: string) => Promise<MacView | null>
       connected: () => Promise<MacConnected[]>
       connect: (id: string) => Promise<string | null>
-      disconnect: (id: string) => Promise<void>
+      /** True: it could not be written, so it is off only until Superagent quits. */
+      disconnect: (id: string) => Promise<boolean>
       open: () => Promise<MacAsk | null>
       folder: (token: string) => Promise<{ folder: { name: string; path: string } } | { why: string } | null>
       answer: (token: string, yes: boolean) => Promise<boolean>

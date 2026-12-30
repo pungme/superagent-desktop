@@ -2,7 +2,7 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { devTools, fenced, fenceEnv, fenceProfile, folderProblem, lookAtFolder, runtimeFor, tryFence } from './app-fence'
 import { runHelper, runsOf, stopRuns, type Ran } from './app-mac-run'
@@ -100,6 +100,28 @@ b=ctypes.create_string_buffer(1024); st=os.stat(F)
 t('names by number',lambda:(ck(libc.fsgetpath(b,ctypes.c_size_t(1024),(ctypes.c_int*2)(${st.dev},26),ctypes.c_uint64(${st.ino}))),b.value))
 t('disks',lambda:ck(libc.getfsstat(None,0,2)))`)
       expect(r.n).toBeGreaterThan(20)
+      expect(r.got).toEqual([])
+    })
+    it('what the Mac is and who it talks to (security review, 2026-12-30)', async () => {
+      const r = await attack(`
+def ask(name):
+    n=ctypes.c_size_t(0); ck(libc.sysctlbyname(name.encode(),None,ctypes.byref(n),None,ctypes.c_size_t(0))); b=ctypes.create_string_buffer(n.value+65536); n=ctypes.c_size_t(n.value+65536); ck(libc.sysctlbyname(name.encode(),b,ctypes.byref(n),None,ctypes.c_size_t(0))); return n.value
+def mib(*m):
+    a=(ctypes.c_int*len(m))(*m); n=ctypes.c_size_t(0); ck(libc.sysctl(a,len(m),None,ctypes.byref(n),None,ctypes.c_size_t(0))); return n.value
+for x in ['net.inet.tcp.pcblist','net.inet.tcp.pcblist_n','net.inet.udp.pcblist_n','net.local.stream.pcblist','kern.uuid','kern.bootsessionuuid','kern.boottime','kern.hostname','kern.bootargs','hw.model','machdep.cpu.brand_string']: t(x,lambda:ask(x))
+t('network cards',lambda:mib(4,17,0,0,3,0)); t('neighbours',lambda:mib(4,17,0,2,10,0x400)); t('programs',lambda:mib(1,14,0,0)); t('hostname',lambda:mib(1,10))
+u=ctypes.create_string_buffer(16); t('the Mac by its number',lambda:ck(libc.gethostuuid(u,(ctypes.c_long*2)(1,0))))`)
+      expect(r.n).toBe(16)
+      expect(r.got).toEqual([])
+    })
+    it('files that hold keys, in the folder itself', async () => {
+      const keys = ['prod.env', '.env.local', 'c.key', 'A.PEM', 'credentials.json', 'kubeconfig', '.docker/config.json', '.claude/settings.local.json', 'ID_RSA']
+      for (const k of keys) {
+        mkdirSync(dirname(join(inside, 'k', k)), { recursive: true })
+        writeFileSync(join(inside, 'k', k), 'SECRET-MADE-UP')
+      }
+      const r = await attack(`\nfor k in ${JSON.stringify(keys)}: t(k,rd(F+'/k/'+k))`)
+      rmSync(join(inside, 'k'), { recursive: true })
       expect(r.got).toEqual([])
     })
     it('writing, anywhere', async () => {
@@ -278,4 +300,13 @@ describe('which folder', () => {
     expect(lookAtFolder(join(inside, 'a.txt'), []).ok).toBe(false)
   })
   it('a name that ends the text of the profile does not', () => expect(fenceProfile('/x/a") (allow default) ("')).toContain('(subpath "/x/a\\") (allow default) (\\"")'))
+})
+
+it.each(['.local', '.cargo', '.npm', '.cursor', '.anything/deep'])('a hidden folder of the home folder cannot be chosen: %s', (d) => {
+  expect(folderProblem(`/Users/mila/${d}`, [], '/Users/mila')).toMatch(/hidden folder/)
+  expect(folderProblem(`/Volumes/Backup/Users/mila/${d}`, [], '/Users/mila')).toMatch(/hidden folder/)
+})
+it('nor what programs keep, on another disk or of another person; a project may', () => {
+  for (const p of ['/Volumes/Backup/Users/mila/Library', '/Volumes/Backup/Library/Mail', '/Users/other/Library', '/Volumes/Backup/Users/mila']) expect(folderProblem(p, [], '/Users/mila'), p).not.toBeNull()
+  for (const p of ['/Users/mila/Code/.worktrees/x', '/Users/mila/Documents', '/Volumes/Backup/Invoices']) expect(folderProblem(p, [], '/Users/mila'), p).toBeNull()
 })

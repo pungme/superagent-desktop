@@ -28,7 +28,7 @@ function useOverApps(): void {
 
 const Says = ({ app, why }: { app: string; why: string }): React.JSX.Element => (
   <p className="mac-says">
-    {app} says: <q>{why}</q>
+    The app “<bdi>{app}</bdi>” says: <q>{why}</q>
   </p>
 )
 
@@ -48,12 +48,13 @@ const lines = (t: string): string => {
   return n === 1 ? '1 line' : `${n} lines`
 }
 /** What the files of a command hold, closed until the person wants it. */
-const Files = ({ files }: { files: MacAskFile[] }): React.JSX.Element => (
+const Files = ({ files, others }: { files: MacAskFile[]; others: string[] }): React.JSX.Element => (
   <div className="mac-files">
-    <p className="mac-warn">
-      The command uses {files.length === 1 ? 'this file, which' : 'these files, which'} an agent may have written. Other files{' '}
-      {files.length === 1 ? 'it uses' : 'they use'} are not shown.
-    </p>
+    {files.length > 0 && (
+      <p className="mac-warn">
+        The command uses {files.length === 1 ? 'this file of the app' : 'these files of the app'}. An agent may have written {files.length === 1 ? 'it' : 'them'}.
+      </p>
+    )}
     {files.map((f) =>
       f.text === null ? (
         <p className="mac-file-not" key={f.name}>
@@ -67,6 +68,14 @@ const Files = ({ files }: { files: MacAskFile[] }): React.JSX.Element => (
           <pre tabIndex={0}>{f.text}</pre>
         </details>
       )
+    )}
+    {others.length > 0 && (
+      <details data-testid="mac-others">
+        <summary>
+          {others.length} more {others.length === 1 ? 'file' : 'files'} of the app it could use, not shown
+        </summary>
+        <p className="mac-file-not mac-ltr">{others.join(', ')}</p>
+      </details>
     )}
   </div>
 )
@@ -88,12 +97,36 @@ function AskSheet({ ask }: { ask: MacAsk }): React.JSX.Element {
   const [folder, setFolder] = useState(ask.kind === 'connect' ? ask.folder : null)
   const [why, setWhy] = useState('')
   const [code, setCode] = useState(false)
-  // A press that was meant for the app does not land here.
+  // A press that was meant for the app does not land here: the yes waits, and every press before it is
+  // ready lets it wait again (main holds to the same, user-app-mac.ts SETTLE_MS).
   const [ready, setReady] = useState(false)
   useEffect(() => {
-    const t = setTimeout(() => setReady(true), 600)
-    return () => clearTimeout(t)
+    if (ready) return
+    let t = setTimeout(() => setReady(true), 600)
+    const again = (): void => {
+      clearTimeout(t)
+      t = setTimeout(() => setReady(true), 600)
+    }
+    window.addEventListener('pointerdown', again, true)
+    return () => {
+      clearTimeout(t)
+      window.removeEventListener('pointerdown', again, true)
+    }
+  }, [ready])
+  // Yes to a command only once its end, and what is said about it, was on the screen.
+  const scroller = useRef<HTMLDivElement>(null)
+  const end = useRef<HTMLDivElement>(null)
+  const [seen, setSeen] = useState(ask.kind === 'connect')
+  const look = useCallback(() => {
+    const [s, e] = [scroller.current, end.current]
+    if (s && e && e.getBoundingClientRect().bottom <= s.getBoundingClientRect().bottom + 1) setSeen(true)
   }, [])
+  useEffect(() => {
+    look()
+    const r = new ResizeObserver(look)
+    if (scroller.current) r.observe(scroller.current)
+    return () => r.disconnect()
+  }, [look])
   const answer = (yes: boolean): void => void mac().answer(ask.token, yes)
   const choose = async (): Promise<void> => {
     const r = await mac().folder(ask.token)
@@ -104,8 +137,8 @@ function AskSheet({ ask }: { ask: MacAsk }): React.JSX.Element {
   }
   const fences = ask.kind === 'connect' ? ask.helpers.filter((h) => h.kind === 'fenced') : []
   const fulls = ask.kind === 'connect' ? ask.helpers.filter((h) => h.kind === 'full') : []
-  const can = ready && (ask.kind === 'command' || !ask.needsFolder || !!folder)
-  const title = ask.kind === 'connect' ? `Let ${ask.appName} use ${fences.length + fulls.length > 1 ? 'these' : 'this'} on your Mac?` : `Let ${ask.appName} run this command?`
+  const can = ready && seen && (ask.kind === 'command' || !ask.needsFolder || !!folder)
+  const [first, last] = ask.kind === 'connect' ? ['Let the app', `use ${fences.length + fulls.length > 1 ? 'these' : 'this'} on your Mac?`] : ['Let the app', 'run this command?']
 
   return (
     <div className="sc-scrim">
@@ -113,7 +146,7 @@ function AskSheet({ ask }: { ask: MacAsk }): React.JSX.Element {
         className="sc-modal mac-ask"
         role="alertdialog"
         aria-modal="true"
-        aria-label={title}
+        aria-label={`${first} “${ask.appName}” ${last}`}
         data-testid="mac-ask"
         data-agent-off=""
         data-agent-pending=""
@@ -127,13 +160,15 @@ function AskSheet({ ask }: { ask: MacAsk }): React.JSX.Element {
           answer(false)
         }}
       >
-        <div className="mac-scroll">
+        <div className="mac-scroll" ref={scroller} onScroll={look} data-testid="mac-scroll">
           <div className="mac-marks" aria-hidden="true">
             {app && <AppTile app={app} size={52} />}
             <i />
             <span className="mac-us" />
           </div>
-          <h2>{title}</h2>
+          <h2>
+            {first} “<bdi>{ask.appName}</bdi>” {last}
+          </h2>
           {ask.kind === 'connect' ? (
             <>
               <p className="mac-sub">
@@ -147,7 +182,7 @@ function AskSheet({ ask }: { ask: MacAsk }): React.JSX.Element {
                     <div>
                       <b>{folder ? `Read the folder ${folder.name}` : 'Read one folder you choose'}</b>
                       <p>
-                        Everything in it. It cannot change anything, go online, or read outside this folder.
+                        Everything in it, also passwords and keys kept in it. It cannot change anything, go online, or read outside this folder.
                       </p>
                       {folder && <p className="mac-path">{folder.path}</p>}
                       {fences.map((h) => (
@@ -192,22 +227,24 @@ function AskSheet({ ask }: { ask: MacAsk }): React.JSX.Element {
                 {ask.command}
               </pre>
               <Says app={ask.appName} why={ask.why} />
-              {ask.again && (
-                <p className="mac-no" role="alert">
-                  A file changed while you were deciding. This is how it is now.
+              {ask.files.length + ask.others.length > 0 && <Files files={ask.files} others={ask.others} />}
+              {ask.outside.length > 0 && (
+                <p className="mac-warn" data-testid="mac-outside">
+                  It also uses {ask.outside.length === 1 ? 'this, which is' : 'these, which are'} not part of the app, not shown here, and can still change after your yes:{' '}
+                  <span className="mac-ltr">{ask.outside.join(', ')}</span>
                 </p>
               )}
-              {ask.files.length > 0 && <Files files={ask.files} />}
-              <p className="mac-foot-note">Runs in {ask.cwd}. Disconnecting the app or quitting Superagent ends what it left running, but not a program that detached itself.</p>
+              <div ref={end} />
+              <p className="mac-foot-note">It runs in a private copy of the app’s files, taken when this question opened. Later changes to the app do not run, and what the command writes in the copy is thrown away. Disconnecting the app or quitting Superagent ends what it left running, but not a program that detached itself.</p>
             </>
           )}
         </div>
         <div className="mac-foot">
-          <span>{ask.kind === 'connect' ? 'Take it back any time, above the app.' : 'This yes is for this one time.'}</span>
+          <span>{ask.kind === 'connect' ? 'Take it back any time, above the app.' : seen ? 'This yes is for this one time.' : 'Scroll down to read all of it first.'}</span>
           <button className="appsp-bt" data-testid="mac-no" onClick={() => answer(false)}>
             {ask.kind === 'connect' ? 'Not now' : 'Don’t run'}
           </button>
-          <button className="appsp-bt go" data-testid="mac-yes" disabled={!can} onClick={() => answer(true)}>
+          <button className="appsp-bt go" data-testid="mac-yes" aria-disabled={!can} onClick={() => can && answer(true)}>
             {ask.kind === 'connect' ? 'Allow' : 'Run once'}
           </button>
         </div>
@@ -215,6 +252,9 @@ function AskSheet({ ask }: { ask: MacAsk }): React.JSX.Element {
     </div>
   )
 }
+
+/** Disconnected, and it could be written nowhere (main/app-mac-store.ts). */
+const OFF_FOR_NOW = 'Disconnected, but Superagent could not save that. It is off until you quit Superagent, which keeps trying to save it. Your disk may be full.'
 
 const Plug = (): React.JSX.Element => (
   <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">
@@ -227,7 +267,7 @@ export function MacButton({ app, words }: { app: UserApp; words: boolean }): Rea
   const [at, setAt] = useState<{ right: number; top: number } | null>(null)
   if (!app.mac) return null
   const { on, helpers, problem } = app.mac
-  const label = on ? `${helpers} ${helpers === 1 ? 'connection' : 'connections'}` : problem ? 'Not connected' : 'Connect…'
+  const label = on ? `${helpers} ${helpers === 1 ? 'connection' : 'connections'}` : app.mac.notHere ? 'Not available here' : problem ? 'Not connected' : 'Connect…'
   return (
     <>
       <button
@@ -314,9 +354,9 @@ function DidPanel({ app, at, close }: { app: UserApp; at: { right: number; top: 
               </div>
             ))}
         </div>
-        {why && (
+        {(why || view?.state.unsaved) && (
           <p className="mac-no" role="alert">
-            {why}
+            {why || OFF_FOR_NOW}
           </p>
         )}
         <div className="mac-foot">
@@ -352,6 +392,7 @@ function DidPanel({ app, at, close }: { app: UserApp; at: { right: number; top: 
 
 function MayDo({ app, view }: { app: UserApp; view: MacView }): React.JSX.Element {
   const [code, setCode] = useState(false)
+  if (view.state.notHere) return <p className="mac-none">{view.state.problem}</p>
   if (view.state.problem)
     return (
       <p className="mac-none">
@@ -395,6 +436,7 @@ function MayDo({ app, view }: { app: UserApp; view: MacView }): React.JSX.Elemen
 /** Settings, Connections: every app that may use this Mac. */
 export function AppConnections(): React.JSX.Element {
   const [list, setList] = useState<MacConnected[] | null>(null)
+  const [unsaved, setUnsaved] = useState(false)
   const look = useCallback(() => void mac().connected().then(setList), [])
   useEffect(() => {
     look()
@@ -411,12 +453,17 @@ export function AppConnections(): React.JSX.Element {
             <b>{a.name}</b>
             <span title={a.folder?.path}>{a.folder ? `Reads the folder ${a.folder.name}` : 'Runs commands, and asks each time'}</span>
           </div>
-          <button className="settings-agent-btn" onClick={() => void mac().disconnect(a.id).then(look)}>
+          <button className="settings-agent-btn" onClick={() => void mac().disconnect(a.id).then((late) => (setUnsaved(late), look()))}>
             Disconnect
           </button>
         </div>
       ))}
       {list && !list.length && <p className="mac-none">None is connected.</p>}
+      {unsaved && (
+        <p className="mac-no" role="alert">
+          {OFF_FOR_NOW}
+        </p>
+      )}
     </div>
   )
 }

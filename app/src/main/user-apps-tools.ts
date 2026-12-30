@@ -2,7 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { doneByAgent, OFFERED } from '../shared/app-catalog'
 import { addCatalogApp } from './user-app-catalog'
-import { APP_COLORS, APP_ICONS, type UserApp } from '../shared/user-apps'
+import { APP_COLORS, APP_ICONS, cleanAppName, RESERVED_NAME, reservedName, type UserApp } from '../shared/user-apps'
 import { askedForApp } from '../shared/user-apps-ask'
 import { bringAppForward } from './app-hotkey'
 import { isTainted, markTainted } from './guardrail'
@@ -337,6 +337,7 @@ export function registerUserAppTools(
       if (!it) return none(a.id)
       const no = await refused(it, 'apps_change', `Change the name, icon or colour of your app “${it.name}”${a.name ? ` (new name: “${a.name}”)` : ''}`)
       if (no) return no
+      if (a.name && reservedName(cleanAppName(a.name))) return said(RESERVED_NAME)
       const n = changeUserApp(it.id, a)
       return said(`It is now "${n?.name}".`)
     }

@@ -1,6 +1,6 @@
 import { expect, test, type ElectronApplication } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { HARBOR, SHOEBOX } from './_mac-apps'
 import { inApp, openFromPage, rig, shoot } from './_user-apps'
@@ -60,7 +60,7 @@ test('Shoebox and Harbor', async () => {
   const env = { HOME: home }
   let { app, page } = await r.launch(env)
   const ids: string[] = []
-  for (const [name, files] of [['Shoebox', SHOEBOX], ['Harbor', HARBOR(PORT)]] as const) {
+  for (const [name, files] of [['Shoebox', SHOEBOX], ['Harbor', HARBOR(PORT, join(invoices, '2026-12 Power.pdf'))]] as const) {
     writeFileSync(join(r.pages, `${name.toLowerCase()}.html`), files['index.html'])
     const m = await page.evaluate((n) => window.cove.userApps.make(`Make ${n} page:${n.toLowerCase()}`), name)
     ids.push(m!.id)
@@ -121,12 +121,13 @@ test('Shoebox and Harbor', async () => {
       expect(await inApp(app, shoebox, `fetch('http://127.0.0.1:${PORT}/').then(() => 'reached', () => 'stopped')`)).toBe('stopped')
 
       await connect()
-      await expect(ask).toContainText('Let Shoebox use this on your Mac?')
+      await expect(ask).toContainText('Let the app “Shoebox” use this on your Mac?')
       await expect(page.getByTestId('mac-yes')).toBeDisabled()
       await pic(null, `1-shoebox-question-${t}`)
       await pick(invoices)
       await page.getByTestId('mac-folder').click()
       await expect(ask).toContainText('Read the folder Invoices')
+      await expect(ask).toContainText('also passwords and keys kept in it')
       await pic(null, `2-shoebox-folder-chosen-${t}`)
       await yes()
       // The page looks again by itself.
@@ -167,37 +168,47 @@ test('Shoebox and Harbor', async () => {
       const script = ask.getByTestId('mac-file')
       await expect(script.locator('pre')).toBeHidden()
       await script.locator('summary').click()
-      await expect(script.locator('pre')).toHaveText(HARBOR(PORT)['helpers/start.sh'])
+      await expect(script.locator('pre')).toHaveText(HARBOR(PORT, '')['helpers/start.sh'])
       await pic(null, `10b-harbor-command-script-${t}`)
       await page.getByTestId('mac-no').click()
       await expect.poll(() => inApp(app, harbor, 'window.last')).toBe('refused')
       expect(await up()).toBe(false)
       await page.waitForTimeout(3100)
-      // The next press asks again.
-      await press(app, harbor, '#start')
-      await expect(ask).toBeVisible()
-      // Its script changes before the yes: nothing runs, and the question comes again with what it holds now.
-      const at = join(r.data, 'apps', harbor, 'files', 'helpers', 'start.sh')
-      const was = readFileSync(at, 'utf8')
-      writeFileSync(at, `# changed\n${was}`)
-      await expect(page.getByTestId('mac-yes')).toBeEnabled()
-      await page.getByTestId('mac-yes').click()
-      await expect(ask).toContainText('A file changed while you were deciding')
-      expect(await up()).toBe(false)
-      await script.locator('summary').click()
-      await expect(script.locator('pre')).toHaveText(`# changed\n${was}`)
-      await pic(null, `10c-harbor-command-changed-${t}`)
+      // A long command: no yes before its end was on the screen, and a clicking hand does not get one either.
+      await press(app, harbor, '#report')
+      await expect(ask).toContainText('run this command?')
+      await page.waitForTimeout(900)
+      await expect(page.getByTestId('mac-yes')).toHaveAttribute('aria-disabled', 'true')
+      await expect(ask).toContainText('Scroll down to read all of it first')
+      await pic(null, `10c-harbor-long-command-${t}`)
+      // Every letter stands where it is in the command, also those of a language written from the right.
+      const order = await page.getByTestId('mac-command').evaluate((el) => {
+        const n = el.firstChild as Text
+        const at = [...n.data.slice(0, 60)].map((_, i) => {
+          const r = document.createRange()
+          r.setStart(n, i)
+          r.setEnd(n, i + 1)
+          const b = r.getBoundingClientRect()
+          return [Math.round(b.top), b.left]
+        })
+        return at.every(([y, x], i) => !i || y > at[i - 1][0] + 4 || x >= at[i - 1][1] - 0.5)
+      })
+      expect(order).toBe(true)
+      await page.getByTestId('mac-scroll').evaluate((e) => e.scrollTo(0, e.scrollHeight))
+      await expect(page.getByTestId('mac-yes')).toHaveAttribute('aria-disabled', 'false')
+      await expect(page.getByTestId('mac-outside')).toContainText('Invoices/2026-12 Power.pdf')
+      await expect(page.getByTestId('mac-outside')).toContainText('can still change after your yes')
+      await pic(null, `10d-harbor-long-command-end-${t}`)
       await page.getByTestId('mac-no').click()
-      await expect(ask).toBeHidden()
-      expect(await up()).toBe(false)
-      writeFileSync(at, was)
-      // A changed file loads the page again (this window never has the focus, so it is told that it does); then a press and a yes run it once.
       await page.waitForTimeout(3100)
-      await app.evaluate(({ BrowserWindow }) => void BrowserWindow.getAllWindows()[0].emit('focus'))
-      await page.waitForTimeout(1000)
-      await expect.poll(() => text(app, harbor), { timeout: 15_000 }).toContain('Start its server')
+      // Somebody who keeps clicking: the wait starts again each time.
       await press(app, harbor, '#start')
       await expect(ask).toBeVisible()
+      for (let i = 0; i < 5; i++) {
+        await ask.locator('h2').click()
+        await page.waitForTimeout(250)
+        expect(await page.getByTestId('mac-yes').getAttribute('aria-disabled')).toBe('true')
+      }
       await yes()
       await expect.poll(up, { timeout: 15_000 }).toBe(true)
       await expect.poll(() => text(app, harbor)).toContain('Running on localhost')

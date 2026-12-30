@@ -220,6 +220,10 @@ export interface MacState {
   changed: boolean
   /** app.json cannot be used, in a sentence. */
   problem?: string
+  /** This computer is no Mac. */
+  notHere?: boolean
+  /** Disconnected, but that could be written nowhere: off until Superagent quits. It keeps trying. */
+  unsaved?: boolean
 }
 
 export interface MacAskHelper {
@@ -248,14 +252,15 @@ export type MacAsk = {
       name: string
       why: string
       command: string
-      cwd: string
       files: MacAskFile[]
-      /** Asked again: one of the files changed before the yes. */
-      again: boolean
+      /** The app's files that are in the copy and not shown. */
+      others: string[]
+      /** Named by the command and not of the app: they can change after the yes. */
+      outside: string[]
     }
 )
 
-/** A file a command uses, as it is while the question stands there: what the card shows is what runs. */
+/** A file of the app a command uses, out of the private copy that runs (main/app-mac-copy.ts). */
 export interface MacAskFile {
   name: string
   /** Whole, with nothing hidden in it. Null: it cannot be shown, and `why` says so. */

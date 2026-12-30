@@ -66,7 +66,10 @@ print(json.dumps({'total': sum(months.values()), 'months': [{'month': k, 'count'
 `
 }
 
-export const HARBOR = (port: number): Record<string, string> => ({
+/** Long, with words written from right to left, and a file that is not the app's. */
+export const REPORT = (file: string): string[] => ['/bin/echo', 'אבג/safe', 'rm', '-rf', '/Users/example/Documents', 'דהו/x', ...Array.from({ length: 24 }, (_, i) => `Part ${i + 1}: convert the holiday pictures into small ones and keep the originals where they are, in the folder of that year`), file, 'the end']
+
+export const HARBOR = (port: number, file: string): Record<string, string> => ({
   'index.html': page('Harbor', 'Connect it to begin', 'Connect…', '--bg:light-dark(#e8eff3,#15202a);--card:light-dark(#fff,#1e2c38);--line:light-dark(#c3d6de,#34495a);--main:#0b6b82').replace('</style>', 'main{grid-template-columns:repeat(3,1fr)}</style>'),
   'app.js': `${COMMON}
 async function show() {
@@ -82,7 +85,9 @@ async function show() {
     if (p.name === 'Tide tables') {
       const b = el('button', '', 'Start its server…'); b.id = 'start'
       b.onclick = async () => { const s = await run('start', { project: 'tide-tables' }); if (s.ok) b.replaceWith(el('p', 'ok', s.value)) }
-      d.append(b)
+      const c = el('button', '', 'Print a report…'); c.id = 'report'
+      c.onclick = () => run('report')
+      d.append(b, c)
     }
     return d
   }))
@@ -93,7 +98,8 @@ show()
   'app.json': JSON.stringify({
     helpers: [
       { name: 'projects', why: 'It shows what changed in your projects.', kind: 'fenced', run: 'helpers/projects.sh', gives: 'json', example: [{ name: 'Bakery site', branch: 'main', changes: 3, unsaved: 0 }] },
-      { name: 'start', why: 'It starts the server of a project you pick.', kind: 'full', command: ['/bin/sh', 'helpers/start.sh', '{project}'], inputs: { project: { type: 'choice', of: ['tide-tables', 'bakery-site'] } } }
+      { name: 'start', why: 'It starts the server of a project you pick.', kind: 'full', command: ['/bin/sh', 'helpers/start.sh', '{project}'], inputs: { project: { type: 'choice', of: ['tide-tables', 'bakery-site'] } } },
+      { name: 'report', why: 'It prints a report.', kind: 'full', command: REPORT(file) }
     ]
   }),
   'helpers/projects.sh': `# Branch, commits of the week and unsaved files of every project in the folder.

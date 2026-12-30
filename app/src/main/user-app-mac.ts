@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { app, BrowserWindow, dialog, ipcMain } from 'electron'
-import { readFileSync, statSync } from 'node:fs'
+import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import {
@@ -13,7 +13,6 @@ import {
   shownCommand,
   type MacAnswer,
   type MacAsk,
-  type MacAskFile,
   type MacAskHelper,
   type MacConnected,
   type MacEvent,
@@ -24,14 +23,15 @@ import {
 } from '../shared/user-app-mac'
 import { visible } from '../shared/keys'
 import { cardText } from './guardrail'
-import { filesNamed } from './asked-files'
 import { fenced, fenceEnv, fenceHolds, fenceProfile, lookAtFolder, runtimeFor, type Folder } from './app-fence'
 import { runHelper, runsOf, stopRuns, type Ran } from './app-mac-run'
+import { copyApp, dropCopies, dropCopy, namedBy, sameCopy, sameOutside, type Copied } from './app-mac-copy'
 import { AppMacStore, type AppGrant } from './app-mac-store'
 import { userShellPath } from './claude-cli'
 import { findProgram } from './key-run'
 import { appGens, cipher } from './logins'
 import { getDb } from './store'
+import { RESERVED_NAME, reservedName } from '../shared/user-apps'
 import { appRow, type AppRow } from './user-apps-store'
 import { appPaths, readSourceFile, type AppPaths } from './user-app-files'
 
@@ -43,8 +43,8 @@ import { appPaths, readSourceFile, type AppPaths } from './user-app-files'
  *   → the app is `made`, never `received`; the request is read from its files now
  *   → its mark is the one the person said yes to, else a question, and only right after a real press
  *   → fenced: the very bytes that were marked run in the macOS fence (app-fence.ts), folder looked at again
- *   → full: a question every time with the exact command and what its files hold; one that changed before
- *     the yes is asked about again, and all are looked at once more right before the start
+ *   → full: a question every time with the exact command. The app's files are copied into a private folder
+ *     when it opens; the card is written from that copy and the command runs in it (app-mac-copy.ts)
  *   → what came out goes to the page as text, and a line without contents into the app's list.
  *
  * The yes is given in Superagent's own window (AppMac.tsx), which an agent that works the Mac cannot
@@ -52,9 +52,20 @@ import { appPaths, readSourceFile, type AppPaths } from './user-app-files'
  */
 let theStore: AppMacStore | null = null
 const store = (): AppMacStore =>
-  (theStore ??= new AppMacStore(join(app.getPath('userData'), 'apps-allowed.vault'), cipher, appGens()))
+  (theStore ??= new AppMacStore(join(app.getPath('userData'), 'apps-allowed.vault'), cipher, appGens(), () => tell()))
 const pathsOf = (id: string): AppPaths => appPaths(join(app.getPath('userData'), 'apps'), id)
 const ours = (): string[] => [app.getPath('userData')]
+/** Where the private copies are that commands run from. Never in an app's own folder. */
+const copiesRoot = (): string => join(app.getPath('userData'), 'apps-running')
+const realOr = (p: string): string => {
+  try {
+    return realpathSync(p)
+  } catch {
+    return p
+  }
+}
+/** In a question it stands between quotes, so it cannot end them. */
+const shownName = (n: string): string => visible(n).replace(/["“”„«»]/g, "'")
 const sha = (x: string | Buffer): string => createHash('sha256').update(x).digest('hex')
 const tell = (): void => {
   for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('user-apps:mac-changed')
@@ -114,11 +125,16 @@ const mayAsk = (id: string): AppRow | null => {
   return a?.origin === 'made' ? a : null
 }
 
+const NOT_HERE = 'Apps can use your files and commands on a Mac only, not on this computer.'
+const here = (): boolean => process.platform === 'darwin'
+
 /** For its button and the Apps page. Null: it asks for nothing. */
 export function macState(id: string, origin: string): MacState | undefined {
   if (origin !== 'made') return undefined
   const r = requestOf(id)
+  if (!here()) return r.ok && !r.request ? undefined : { helpers: r.ok ? r.request!.helpers.length : 0, on: false, changed: false, notHere: true, problem: NOT_HERE }
   const g = store().grant(id)
+  if (store().unsaved(id)) return { helpers: r.ok && r.request ? r.request.helpers.length : 0, on: false, changed: false, unsaved: true }
   if (!r.ok) return { helpers: 0, on: false, changed: false, problem: r.why }
   if (!r.request) return g ? { helpers: 0, on: false, changed: true } : undefined
   return { helpers: r.request.helpers.length, on: g?.mark === r.request.mark, changed: !!g && g.mark !== r.request.mark }
@@ -199,7 +215,7 @@ async function connect(a: AppRow, request: Request, window: BrowserWindow): Prom
     ask: {
       token: randomUUID(),
       appId: a.id,
-      appName: visible(a.name),
+      appName: shownName(a.name),
       kind: 'connect',
       changed: !!was,
       helpers: helpersShown(request),
@@ -252,7 +268,8 @@ const NOT_CONNECTED = 'The person has not connected this app yet. Show a button 
 export async function callHelper(c: Caller, name: unknown, inputs: unknown): Promise<MacAnswer> {
   const a = mayAsk(c.id)
   if (!a) return no('refused', NOT_FOR_RECEIVED)
-  if (process.platform !== 'darwin') return no('not-here', 'Helpers run on a Mac only.')
+  if (!here()) return no('not-here', 'Helpers run on a Mac only.')
+  if (reservedName(a.name)) return no('refused', RESERVED_NAME)
   if (!c.strict()) {
     c.reload()
     return no('not-connected', 'The page is loaded again first.')
@@ -367,135 +384,74 @@ async function runFenced(a: AppRow, request: Request, name: string, values: Reco
   })
 }
 
-/** What a yes to this command is for: the program and every file it names, as they are now. */
-function pin(argv: string[], cwd: string, path: string): { program: string; files: Map<string, string> } | null {
-  const program = findProgram(argv[0], path, cwd)
-  if (!program) return null
-  const words = [program, ...argv.slice(1)]
-  // The program itself is looked at like a file it names.
-  return { program, files: new Map([...filesNamed([{ argv: ['', program] }], null), ...filesNamed([{ argv: words }], cwd)]) }
-}
-type Pin = NonNullable<ReturnType<typeof pin>> & { shown: (MacAskFile & { sha: string })[] }
-
-/**
- * The files the card shows: the app's own, and other plain texts that are not the system's. Text and
- * fingerprint come from one read, so what is compared later is what stood on the card.
- */
-function shownFiles(files: Map<string, string>, cwd: string): Pin['shown'] {
-  const out: Pin['shown'] = []
-  for (const [p, mark] of files) {
-    if (mark === 'none') continue
-    const own = p.startsWith(`${cwd}/`)
-    const name = visible(own ? p.slice(cwd.length + 1) : p)
-    const not = (why: string): void => void (own && out.push({ name, text: null, why, sha: mark }))
-    const st = statSync(p)
-    if (!own && st.uid === 0) continue
-    if (!st.isFile()) {
-      not('It is a folder.')
-      continue
-    }
-    if (st.size > MAC_LIMITS.script) {
-      not('It is too big to show.')
-      continue
-    }
-    const body = readFileSync(p)
-    const text = body.toString('utf8')
-    if (!Buffer.from(text, 'utf8').equals(body) || text.includes('\0')) not('It is not plain text.')
-    else out.push({ name, text: cardText('', text), sha: sha(body) })
-  }
-  return out
-}
-function lookAt(argv: string[], cwd: string, path: string): Pin | null {
-  const p = pin(argv, cwd, path)
-  return p && { ...p, shown: shownFiles(p.files, cwd) }
-}
-/** The same program, and every file as it was, also the ones that were not there. */
-const samePin = (a: Pin, b: Pin | null): boolean =>
-  !!b && JSON.stringify([a.program, [...a.files], a.shown]) === JSON.stringify([b.program, [...b.files], b.shown])
-/** So often a changed file is asked about again before it is left. */
-const AGAIN = 3
-
 async function runFull(w: BrowserWindow | MacAnswer, a: AppRow, request: Request, name: string, values: Record<string, string>, json: boolean): Promise<MacAnswer> {
   if ('ok' in w) return w
   const h = request.helpers.find((x) => x.name === name)! as Extract<MacHelper, { kind: 'full' }>
-  const argv = fillCommand(h.command, values)
-  const cwd = pathsOf(a.id).files
+  const filled = fillCommand(h.command, values)
   const path = userShellPath() ?? '/usr/bin:/bin:/usr/sbin:/sbin'
-  const look = (): Pin | null | 'many' => {
-    try {
-      return lookAt(argv, cwd, path)
-    } catch {
-      return 'many'
-    }
-  }
-  const blocked = (command: string): MacAnswer => {
-    note(a.id, 'Tried to run a command', 'Blocked', `It changed after the question: ${command}`)
-    return no('stopped', 'The command or a file it uses changed after the question. Ask again.')
-  }
+  const real = pathsOf(a.id).files
   const turn = turns.get(a.id) ?? 0
-  /** The app, its request and its connection are still what they were when it asked. */
-  const still = (): boolean => {
-    const now = requestOf(a.id)
-    return !!mayAsk(a.id) && now.ok && now.request?.mark === request.mark && (turns.get(a.id) ?? 0) === turn
+  let copy: Copied
+  try {
+    copy = await copyApp(real, copiesRoot())
+  } catch {
+    return no('failed', 'The app’s folder could not be copied to run from: at most 300 files and 5 MB, without links.')
   }
-  let was = look()
-  let command = ''
-  for (let times = 0; ; times++) {
-    if (was === 'many') return no('failed', 'The files this command names cannot be checked, so it was not asked for.')
-    if (!was) return no('failed', `There is no program "${argv[0].slice(0, 80)}" on this Mac.`)
-    command = shownCommand([was.program, ...argv.slice(1)])
-    if (open || w.isDestroyed()) return no('busy', 'A question is open already.')
+  /** The copy goes when nobody runs in it any more. */
+  let kept = false
+  try {
+    const program = findProgram(filled[0], path, copy.dir)
+    if (!program) return no('failed', `There is no program "${filled[0].slice(0, 80)}" on this Mac.`)
+    const argv = [program, ...filled.slice(1)]
+    const named = await namedBy(argv, copy, [real, realOr(real), ...ours().flatMap((d) => [d, realOr(d)])])
+    if ('why' in named) return no('bad-call', named.why)
+    const command = shownCommand([program.startsWith(`${copy.dir}/`) ? `./${program.slice(copy.dir.length + 1)}` : program, ...filled.slice(1)])
+    if (open || w.isDestroyed() || (turns.get(a.id) ?? 0) !== turn) return no('busy', 'A question is open already.')
     const y = await show({
       window: w,
       request,
       folder: null,
-      ask: {
-        token: randomUUID(),
-        appId: a.id,
-        appName: visible(a.name),
-        kind: 'command',
-        name,
-        why: h.why,
-        command,
-        cwd: visible(cwd),
-        files: was.shown.map(({ name, text, why }) => ({ name, text, ...(why ? { why } : {}) })),
-        again: times > 0
-      }
+      ask: { token: randomUUID(), appId: a.id, appName: shownName(a.name), kind: 'command', name, why: h.why, command, files: named.files, others: named.others, outside: named.outside }
     })
     if (!y.yes) {
       refusedAt.set(`${a.id}:${name}`, Date.now())
       note(a.id, 'Asked to run a command', 'You said no', command)
       return no('refused', 'The person said no.')
     }
-    if (!still()) return blocked(command)
-    const now = look()
-    if (now !== 'many' && samePin(was, now)) break
-    // The yes was for what the card showed. This is something else, so it is another question.
-    if (times >= AGAIN) return blocked(command)
-    was = now
+    /** The app, its request and its connection are still what they were when it asked. */
+    const still = (): boolean => {
+      const now = requestOf(a.id)
+      return !!mayAsk(a.id) && now.ok && now.request?.mark === request.mark && (turns.get(a.id) ?? 0) === turn
+    }
+    const same = (await sameCopy(copy)) && (await sameOutside(named))
+    if (!same || !still()) {
+      note(a.id, 'Tried to run a command', 'Blocked', `It changed after the question: ${command}`)
+      return no('stopped', 'The command or a file it uses changed after the question. Ask again.')
+    }
+    const g = store().grant(a.id)
+    if (g?.mark !== request.mark && !store().allow(a.id, { mark: request.mark, folder: null, at: Date.now() }))
+      return no('failed', 'Your yes could not be kept, so nothing ran.')
+    return await counted(a.id, async () => {
+      const run = runHelper({
+        app: a.id,
+        argv,
+        cwd: copy.dir,
+        // Superagent's own surroundings (keys of its agents among them) are not passed on.
+        env: { PATH: path, HOME: homedir(), LANG: 'en_US.UTF-8', TMPDIR: app.getPath('temp'), ...(process.env.USER ? { USER: process.env.USER, LOGNAME: process.env.USER } : {}) },
+        ms: MAC_LIMITS.fullMs,
+        leaves: true
+      })
+      kept = true
+      void run.gone.then(() => dropCopy(copy))
+      const r = await run.done
+      const off = (turns.get(a.id) ?? 0) !== turn
+      const o = off ? 'Stopped' : outcomeOf(r)
+      note(a.id, 'Ran a command', o === 'Allowed' ? 'You said yes' : o, command)
+      return off ? no('stopped', 'Disconnected.') : answerOf(r, json)
+    })
+  } finally {
+    if (!kept) void dropCopy(copy)
   }
-  const { program } = was
-  const g = store().grant(a.id)
-  if (g?.mark !== request.mark && !store().allow(a.id, { mark: request.mark, folder: null, at: Date.now() }))
-    return no('failed', 'Your yes could not be kept, so nothing ran.')
-  // Once more, with nothing between this look and the start.
-  const last = look()
-  if (!still() || last === 'many' || !samePin(was, last)) return blocked(command)
-  return counted(a.id, async () => {
-    const r = await runHelper({
-      app: a.id,
-      argv: [program, ...argv.slice(1)],
-      cwd,
-      // Superagent's own surroundings (keys of its agents among them) are not passed on.
-      env: { PATH: path, HOME: homedir(), LANG: 'en_US.UTF-8', TMPDIR: app.getPath('temp'), ...(process.env.USER ? { USER: process.env.USER, LOGNAME: process.env.USER } : {}) },
-      ms: MAC_LIMITS.fullMs,
-      leaves: true
-    }).done
-    const off = (turns.get(a.id) ?? 0) !== turn
-    const o = off ? 'Stopped' : outcomeOf(r)
-    note(a.id, 'Ran a command', o === 'Allowed' ? 'You said yes' : o, command)
-    return off ? no('stopped', 'Disconnected.') : answerOf(r, json)
-  })
 }
 
 /** What the page gets while its agent looks at it: the example the agent wrote, and nothing runs. */
@@ -570,16 +526,19 @@ export function registerUserAppMac(): void {
     }) : []
   )
   ipcMain.handle('user-apps:mac-disconnect', (e, id: unknown) => {
-    if (!own(e)) return
+    if (!own(e)) return false
     disconnect(String(id))
     // What it read goes off the screen too.
     reloadPage(String(id))
+    return store().unsaved(String(id))
   })
   /** "Connect…" above the app: the person asks for the question themselves. */
   ipcMain.handle('user-apps:mac-connect', async (e, id: unknown): Promise<string | null> => {
     const w = own(e)
     const a = mayAsk(String(id))
     if (!w || !a || open) return null
+    if (!here()) return NOT_HERE
+    if (reservedName(a.name)) return RESERVED_NAME
     const r = requestOf(a.id)
     if (!r.ok) return r.why
     if (r.request && (await connect(a, r.request, w))) reloadPage(a.id)
@@ -590,8 +549,8 @@ export function registerUserAppMac(): void {
     const o = asked(e, token)
     if (!o || o.ask.kind !== 'connect') return null
     const r = await dialog.showOpenDialog(o.window, {
-      title: `Choose the folder ${o.ask.appName} may read`,
-      message: `${o.ask.appName} can read everything in this folder and nothing else.`,
+      title: `Choose the folder the app “${o.ask.appName}” may read`,
+      message: `The app “${o.ask.appName}” can read everything in this folder and nothing else.`,
       buttonLabel: 'Choose',
       properties: ['openDirectory'],
       ...(o.folder ? { defaultPath: o.folder.path } : {})
@@ -607,7 +566,11 @@ export function registerUserAppMac(): void {
     const o = asked(e, token)
     if (!o) return false
     if (yes !== true) return close({ yes: false }), true
-    if (Date.now() - o.at < SETTLE_MS) return false
+    if (Date.now() - o.at < SETTLE_MS) {
+      // Somebody who keeps clicking has not read it yet.
+      o.at = Date.now()
+      return false
+    }
     if (o.ask.kind === 'connect' && o.ask.needsFolder && !o.folder) return false
     close({ yes: true, folder: o.folder })
     return true
@@ -617,8 +580,12 @@ export function registerUserAppMac(): void {
       if (open?.window === w) close({ yes: false })
     })
   })
+  // Of a Superagent that was killed.
+  dropCopies(copiesRoot())
   app.on('will-quit', () => {
     stopRuns()
+    dropCopies(copiesRoot())
+    theStore?.tryAgain()
     theStore?.saveLog()
   })
 }

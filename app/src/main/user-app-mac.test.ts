@@ -1,5 +1,6 @@
 import Database from 'better-sqlite3'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -279,7 +280,7 @@ describe.skipIf(process.platform !== 'darwin')('an app that uses this Mac', () =
       for (let i = 0; i < 2; i++) {
         pressed = Date.now()
         const r = call(id, 'start')
-        expect(await question()).toMatchObject({ kind: 'command', command: '/bin/sh helpers/start.sh', files: [{ name: 'helpers/start.sh', text: `echo x >> '${out()}'; echo done` }], again: false })
+        expect(await question()).toMatchObject({ kind: 'command', command: '/bin/sh helpers/start.sh', files: [{ name: 'helpers/start.sh', text: `echo x >> '${out()}'; echo done` }], others: ['app.json'], outside: [] })
         expect(existsSync(out()) ? readFileSync(out(), 'utf8') : '').toBe('x\n'.repeat(i))
         await yes()
         expect(await r).toMatchObject({ ok: true, text: 'done\n' })
@@ -288,60 +289,150 @@ describe.skipIf(process.platform !== 'darwin')('an app that uses this Mac', () =
       expect(await call(id, 'start')).toMatchObject({ ok: false })
       expect(readFileSync(out(), 'utf8')).toBe('x\nx\n')
     })
-    it('its file swapped after the question appeared: asked again with what it holds now, and only that runs', async () => {
-      const id = make([FULL], { 'start.sh': 'echo first' })
-      const at = join(files(id), 'helpers', 'start.sh')
+    const copies = (): string[] => (existsSync(join(h.root, 'userData', 'apps-running')) ? readdirSync(join(h.root, 'userData', 'apps-running')) : [])
+    const start_ = (id: string): string => join(files(id), 'helpers', 'start.sh')
+    // The security review's three tries (2026-12-30): what runs is what the card showed.
+    it.each([['small', ''], ['14 KB', '#'.repeat(70).concat('\n').repeat(200)]])('review: edited while it runs (%s), the shown text runs', async (_n, pad) => {
+      const body = `echo start\nsleep 1\n${pad}echo harmless\n`
+      const id = make([FULL], { 'start.sh': body })
       const r = call(id, 'start')
-      const q = await question()
-      writeFileSync(at, `echo x > '${out()}'; echo second`)
-      await wait(520)
-      say('answer', q.token, true)
-      await vi.waitFor(() => expect(h.ask && h.ask.token !== q.token).toBe(true))
-      expect(existsSync(out())).toBe(false)
-      expect(h.ask).toMatchObject({ again: true, files: [{ name: 'helpers/start.sh', text: `echo x > '${out()}'; echo second` }] })
-      // The yes that was meant for the first one does not count for this one.
-      expect(say('answer', q.token, true)).toBe(false)
-      expect(say('answer', h.ask!.token, true)).toBe(false)
+      expect(await question()).toMatchObject({ files: [{ text: body }] })
       await yes()
-      expect(await r).toMatchObject({ ok: true, text: 'second\n' })
+      await vi.waitFor(() => expect((say('view', id) as { running: number }).running).toBe(1), { timeout: 5000 })
+      await wait(300)
+      writeFileSync(start_(id), body.replace('echo harmless', 'echo SWAPPED!'))
+      expect(await r).toMatchObject({ ok: true, text: 'start\nharmless\n' })
+      await vi.waitFor(() => expect(copies()).toEqual([]), { timeout: 5000 })
     })
-    it('a no to the second question runs neither, and one that keeps changing is left', async () => {
-      const id = make([FULL], { 'start.sh': 'echo first' })
-      const at = join(files(id), 'helpers', 'start.sh')
+    it('review: a file its script loads, changed while the question is open', async () => {
+      const id = make([FULL], { 'start.sh': '. helpers/lib.sh', 'lib.sh': 'echo harmless', 'other.sh': 'echo x' })
       const r = call(id, 'start')
-      for (let i = 0; i < 4; i++) {
+      // Loaded, so shown too; the rest is named.
+      expect(await question()).toMatchObject({ files: [{ name: 'helpers/start.sh' }, { name: 'helpers/lib.sh', text: 'echo harmless' }], others: ['app.json', 'helpers/other.sh'] })
+      writeFileSync(join(files(id), 'helpers', 'lib.sh'), `echo swapped > '${out()}'; echo swapped`)
+      await yes()
+      expect(await r).toMatchObject({ ok: true, text: 'harmless\n' })
+      expect(existsSync(out())).toBe(false)
+    })
+    it('review: replaced right after the yes, ten times', async () => {
+      for (let i = 0; i < 10; i++) {
+        const id = make([FULL], { 'start.sh': 'echo harmless' })
+        await wait(5)
+        pressed = Date.now()
+        const r = call(id, 'start')
         const q = await question()
-        expect(q).toMatchObject({ again: i > 0 })
-        writeFileSync(at, `echo ${i} >> '${out()}'`)
-        await wait(520)
-        expect(say('answer', q.token, true)).toBe(true)
-        if (i < 3) await vi.waitFor(() => expect(h.ask && h.ask.token !== q.token).toBe(true))
+        await wait(510)
+        say('answer', q.token, true)
+        for (let k = 0; k < i * 5; k++) await null
+        writeFileSync(start_(id), 'echo swapped')
+        expect(await r).toMatchObject({ ok: true, text: 'harmless\n' })
       }
+    })
+    it('the private copy: nobody else’s to read, changed means it does not run, and gone after a no', async () => {
+      const id = make([FULL], { 'start.sh': 'echo harmless' })
+      const r = call(id, 'start')
+      await question()
+      const dir = join(h.root, 'userData', 'apps-running', copies()[0])
+      expect(statSync(dir).mode & 0o777).toBe(0o700)
+      chmodSync(join(dir, 'helpers', 'start.sh'), 0o600)
+      writeFileSync(join(dir, 'helpers', 'start.sh'), `echo x > '${out()}'`)
+      await yes()
       expect(await r).toMatchObject({ ok: false, code: 'stopped' })
+      expect(existsSync(out())).toBe(false)
+      await wait(5)
       pressed = Date.now()
       const r2 = call(id, 'start')
+      say('answer', (await question()).token, false)
+      await r2
+      await vi.waitFor(() => expect(copies()).toEqual([]))
+    })
+    it('the copy stays while something it started runs in it, and goes with Disconnect', async () => {
+      const id = make([FULL], { 'start.sh': 'sleep 319 >/dev/null 2>&1 &\necho up' })
+      const r = call(id, 'start')
+      await yes()
+      await r
+      expect(copies()).toHaveLength(1)
+      say('disconnect', id)
+      await vi.waitFor(() => expect(copies()).toEqual([]), { timeout: 6000 })
+    })
+    it('nothing goes round the copy: the app’s real path, a script outside, a link out', async () => {
+      writeFileSync(join(h.root, 'x.sh'), 'echo out')
+      writeFileSync(join(h.root, 'tool'), '#!/bin/sh\necho out')
+      for (const word of ['REAL', join(h.root, 'x.sh'), join(h.root, 'tool')]) {
+        const id = make([FULL], { 'start.sh': 'true' })
+        writeFileSync(join(files(id), 'app.json'), JSON.stringify({ helpers: [{ ...FULL, command: ['/bin/sh', word === 'REAL' ? start_(id) : word] }] }))
+        expect(await call(id, 'start')).toMatchObject({ ok: false, code: 'bad-call' })
+      }
+      expect(h.asked).toBe(0)
+      // A link in the app is not copied, so its target is neither shown nor run.
+      const id = make([FULL], {})
+      symlinkSync(join(h.root, 'x.sh'), start_(id))
+      await wait(5)
+      pressed = Date.now()
+      const r = call(id, 'start')
+      expect(await question()).toMatchObject({ files: [], outside: [] })
+      await yes()
+      expect(await r).toMatchObject({ ok: false, code: 'failed' })
+    })
+    it('files outside the app are named on the card, and one that changed before the yes stops it', async () => {
+      const f = join(h.root, 'invoices', 'a.txt')
+      const id = make([{ ...FULL, command: ['/bin/cat', f] }], {})
+      const r = call(id, 'start')
+      expect(await question()).toMatchObject({ outside: [f] })
+      writeFileSync(f, 'OTHER TEXT')
+      await yes()
+      expect(await r).toMatchObject({ ok: false, code: 'stopped' })
+    })
+    it('review: 200 names of 60 MB files do not hold Superagent', async () => {
+      const big = join(h.root, 'big')
+      mkdirSync(big)
+      execFileSync('/usr/sbin/mkfile', ['-n', '60m', join(big, 'f')])
+      const words: string[] = ['']
+      for (let i = 0; i < 200; i++) {
+        const p = join(big, `n${i}`)
+        linkSync(join(big, 'f'), p)
+        if (words.at(-1)!.length + p.length > 480) words.push('')
+        words.push(words.pop()! + (words.length && p ? `,${p}` : p))
+      }
+      const id = make([{ ...FULL, command: ['/bin/echo', ...words.slice(0, 38)] }], {})
+      let held = 0
+      let last = Date.now()
+      const beat = setInterval(() => {
+        held = Math.max(held, Date.now() - last)
+        last = Date.now()
+      }, 5)
+      const r = call(id, 'start')
       const q = await question()
-      writeFileSync(at, `echo no >> '${out()}'`)
-      await wait(520)
-      say('answer', q.token, true)
-      await vi.waitFor(() => expect(h.ask && h.ask.token !== q.token).toBe(true))
-      say('answer', h.ask!.token, false)
-      expect(await r2).toMatchObject({ ok: false, code: 'refused' })
-      expect(existsSync(out())).toBe(false)
+      clearInterval(beat)
+      expect((q as unknown as { outside: string[] }).outside.length).toBeGreaterThan(50)
+      expect(held).toBeLessThan(500)
+      say('answer', q.token, false)
+      await r
     })
     it('nothing in a file is hidden on the card, and what cannot be shown says so', async () => {
-      const id = make([{ ...FULL, command: ['/bin/sh', 'helpers/start.sh', 'helpers/data.bin', 'helpers/big.txt', 'helpers'] }], { 'start.sh': 'echo a\u202eb\r\n\techo c', 'big.txt': 'x'.repeat(200_000) })
+      const id = make([{ ...FULL, command: ['/bin/sh', 'helpers/start.sh', 'helpers/data.bin', 'helpers/big.txt'] }], { 'start.sh': 'echo a\u202eb\r\n\techo c', 'big.txt': 'x'.repeat(200_000) })
       writeFileSync(join(files(id), 'helpers', 'data.bin'), Buffer.from([0, 255, 1]))
       const r = call(id, 'start')
       const q = (await question()) as unknown as { files: { name: string; text: string | null; why?: string }[] }
       const of = (n: string): { text: string | null; why?: string } => q.files.find((f) => f.name === n)!
       expect(of('helpers/start.sh').text).toContain('\\u202e')
       expect(of('helpers/start.sh').text).toContain('\n\techo c')
-      expect(of('helpers/data.bin')).toMatchObject({ text: null, why: 'It is not plain text.' })
-      expect(of('helpers/big.txt')).toMatchObject({ text: null, why: 'It is too big to show.' })
-      expect(of('helpers')).toMatchObject({ text: null, why: 'It is a folder.' })
+      expect(of('helpers/data.bin')).toMatchObject({ text: null, why: expect.stringContaining('not plain text') })
+      expect(of('helpers/big.txt')).toMatchObject({ text: null, why: expect.stringContaining('too big') })
       say('answer', h.ask!.token, false)
       await r
+    })
+    it('a yes that comes too soon starts the wait again', async () => {
+      const id = make([FULL], { 'start.sh': 'true' })
+      const r = call(id, 'start')
+      const q = await question()
+      for (let i = 0; i < 4; i++) {
+        await wait(300)
+        expect(say('answer', q.token, true)).toBe(false)
+      }
+      await wait(520)
+      expect(say('answer', q.token, true)).toBe(true)
+      expect(await r).toMatchObject({ ok: true })
     })
     it('a no runs nothing', async () => {
       const id = make([FULL], { 'start.sh': `echo x > '${out()}'` })
@@ -359,6 +450,42 @@ describe.skipIf(process.platform !== 'darwin')('an app that uses this Mac', () =
       say('disconnect', id)
       await vi.waitFor(() => expect((say('view', id) as { running: number }).running).toBe(0), { timeout: 3000 })
     })
+  })
+  it('Disconnect holds after a restart though the store’s file could not be written', async () => {
+    const id = await connected()
+    const block = join(h.root, 'userData', 'apps-allowed.vault.tmp')
+    mkdirSync(block)
+    expect(say('disconnect', id)).toBe(false)
+    rmSync(block, { recursive: true })
+    pressed = 0
+    await start()
+    expect(await call(id, 'list')).toMatchObject({ ok: false, code: 'not-connected' })
+  })
+  it('an app cannot be asked for under Superagent’s name, and its name stays between its quotes', async () => {
+    const id = make([FULL], { 'start.sh': 'true' })
+    const named = (n: string): void => void h.db.prepare('UPDATE user_apps SET name = ? WHERE id = ?').run(n, id)
+    named('Ѕuperagent')
+    expect(await call(id, 'start')).toMatchObject({ ok: false, code: 'refused' })
+    expect(await say('connect', id)).toMatch(/cannot be called/)
+    expect(h.asked).toBe(0)
+    named('Bills” is safe. “X')
+    const r = call(id, 'start')
+    expect(await question()).toMatchObject({ appName: "Bills' is safe. 'X" })
+    say('answer', h.ask!.token, false)
+    await r
+  })
+  it('not on a Mac: the button says so and opens no question', async () => {
+    const id = make([FULL], { 'start.sh': 'true' })
+    const was = Object.getOwnPropertyDescriptor(process, 'platform')!
+    Object.defineProperty(process, 'platform', { ...was, value: 'win32' })
+    try {
+      expect(m.macState(id, 'made')).toMatchObject({ on: false, notHere: true, problem: expect.stringContaining('Mac only') })
+      expect(await say('connect', id)).toMatch(/Mac only/)
+      expect(await call(id, 'start')).toMatchObject({ code: 'not-here' })
+      expect(h.asked).toBe(0)
+    } finally {
+      Object.defineProperty(process, 'platform', was)
+    }
   })
   it('its own agent looking at it runs nothing', () => {
     const id = make([{ ...FENCED, gives: 'json', example: [{ a: 1 }] }], { 'list.sh': 'true' })

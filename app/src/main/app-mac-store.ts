@@ -26,18 +26,25 @@ interface Allowed {
 const MAGIC = 'superagent-apps'
 const LOG_MAGIC = 'superagent-apps-log'
 export const EVENTS_KEPT = 100
+/** How soon a write that failed is tried again. */
+export const RETRY_MS = 5000
 
 export class AppMacStore {
   private data: Allowed | null = null
   private events: Record<string, MacEvent[]> | null = null
   /** Taken back, also when that could not be written: these are off until the person says yes again. */
   private readonly halted = new Set<string>()
+  /** Of those, the ones an older file would bring back after a restart: neither it nor the count could be written. */
+  private readonly owed = new Set<string>()
+  private again: ReturnType<typeof setTimeout> | undefined
   private late: ReturnType<typeof setTimeout> | undefined
 
   constructor(
     private readonly path: string,
     private readonly cipher: () => Cipher | null,
-    private readonly gens: GenStore
+    private readonly gens: GenStore,
+    /** What `unsaved` says is another now. */
+    private readonly settled: () => void = () => undefined
   ) {}
 
   private open(path: string, magic: string): Record<string, unknown> | null {
@@ -80,7 +87,7 @@ export class AppMacStore {
     d.gen += 1
     this.write(this.path, { magic: MAGIC, ...d })
     // File first, then the count: a crash in between is a newer file, which is fine.
-    this.gens.write(d.gen)
+    if (!this.gens.write(d.gen)) console.error('[app-mac] the count could not be raised')
   }
 
   grant(app: string): AppGrant | null {
@@ -106,20 +113,64 @@ export class AppMacStore {
       return false
     }
     this.halted.delete(app)
+    // That file holds no yes of an app that was taken back meanwhile either.
+    if (this.owed.size) {
+      this.owed.clear()
+      this.settled()
+    }
     return true
   }
-  /** Off from this moment, written or not. */
+  /**
+   * Off from this moment, and after a restart. The count goes up first: then the file that still says
+   * yes is older than it and allows nothing, also when the new one is never written. (The other apps'
+   * yeses are in that file too: they would be asked again, the safe way round.)
+   */
   takeBack(app: string): void {
     this.halted.add(app)
     const d = this.load()
     if (!Object.hasOwn(d.apps, app)) return
     delete d.apps[app]
+    this.owed.add(app)
+    this.writeOwed()
+  }
+  /** Taken back, but only until Superagent quits: it is tried again, and the person is told. */
+  unsaved = (app: string): boolean => this.owed.has(app)
+  /** Before Superagent quits, and every few seconds while something is owed. */
+  tryAgain(): void {
+    if (this.owed.size) this.writeOwed()
+  }
+  private writeOwed(): void {
+    clearTimeout(this.again)
+    this.again = undefined
+    const d = this.load()
+    d.gen += 1
+    let counted = false
+    let written = false
     try {
-      this.save()
+      counted = this.gens.write(d.gen)
+    } catch (e) {
+      console.error('[app-mac] the count could not be raised', String(e))
+    }
+    try {
+      this.write(this.path, { magic: MAGIC, ...d })
+      written = true
     } catch (e) {
       console.error('[app-mac] taking back could not be written', String(e))
     }
+    // Either one is enough for the yes to stay taken back. Without the count an older copy of the file
+    // would count again, without the file the others' yeses are lost: so both are wanted in the end.
+    if (counted || written) {
+      if (this.owed.size) {
+        this.owed.clear()
+        this.settled()
+      }
+    }
+    // No Keychain here: no yes outlives a restart anyway, and there is nothing to raise.
+    if (written && (counted || this.gens.read() === 'unavailable')) return
+    this.again = setTimeout(() => this.writeOwed(), RETRY_MS)
+    this.again.unref?.()
   }
+
   /** The app is gone, with what it kept. */
   forget(app: string): void {
     this.takeBack(app)

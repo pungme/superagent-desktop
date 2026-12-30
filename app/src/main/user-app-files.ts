@@ -223,7 +223,7 @@ export function readBounded(fd: number, max: number): Buffer | null {
 }
 
 /** macOS: a link anywhere in the path, not only at its end, fails the open. Not in Node's constants. */
-const O_NOFOLLOW_ANY = 0x20000000
+export const O_NOFOLLOW_ANY = 0x20000000
 
 /**
  * One listed file for a package that leaves this Mac: its own bytes, or a refusal. The list is made

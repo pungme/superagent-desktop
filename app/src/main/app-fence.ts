@@ -65,6 +65,8 @@ const above = (p: string): string[] => {
 const CALLS = {
   // Leaving the group we end it by. posix_spawn can do both by itself; fork and exec still start programs.
   setpgid: 82, setsid: 147, posix_spawn: 244,
+  // The Mac's own fixed number.
+  gethostuuid: 142,
   // Names of files and disks anywhere.
   getfsstat: 18, fsgetpath_ext: 217, searchfs: 225, getfsstat64: 347, mac_getfsstat: 426, fsgetpath: 427, openbyid_np: 479,
   // System V memory, semaphores and messages: `ipc-sysv*` is asked about the ones that exist, not about a new one.
@@ -72,12 +74,22 @@ const CALLS = {
 }
 
 /**
+ * What the shell, Perl, Python and Git ask about the Mac itself: how many processors, how big a page.
+ * Everything else is refused: `sysctl` also tells the network's connections, cards and neighbours.
+ */
+const FACTS = [
+  'hw.activecpu', 'hw.byteorder', 'hw.cputype', 'hw.logicalcpu', 'hw.logicalcpu_max', 'hw.machine', 'hw.memsize', 'hw.ncpu', 'hw.pagesize', 'hw.pagesize_compat', 'hw.physicalcpu', 'hw.physicalcpu_max',
+  'kern.argmax', 'kern.maxfilesperproc', 'kern.ngroups', 'kern.osproductversion', 'kern.osrelease', 'kern.ostype', 'kern.osvariant_status', 'kern.osversion', 'kern.usrstack64', 'kern.version'
+]
+
+/**
  * What usually holds keys stays shut inside the folder too. Only the contents: Git asks whether the
  * files it knows are there. A list of known names, not a promise.
  */
 const SHUT = [
-  '/\\.env(\\.[^/]*)?$', '/\\.envrc$', '/\\.netrc$', '/\\.npmrc$', '/\\.pypirc$', '/\\.pgpass$', '/\\.git-credentials$',
-  '/\\.(ssh|aws|kube|gnupg|azure)/', '/\\.config/gcloud/', '/id_(rsa|dsa|ecdsa|ed25519)$', '\\.(pem|p12|pfx|p8|keychain|keychain-db|kdbx|mobileprovision)$'
+  '\\.env(\\.[^/]*)?$', '/(credentials|service[-_]?account|client_secret)[^/]*\\.json$', '/kubeconfig[^/]*$', '\\.kubeconfig$', '/\\.docker/config\\.json$', '/\\.(claude|codex|gemini|cursor)/', '/\\.claude\\.json$',
+  '/\\.envrc$', '/\\.netrc$', '/\\.npmrc$', '/\\.pypirc$', '/\\.pgpass$', '/\\.git-credentials$',
+  '/\\.(ssh|aws|kube|gnupg|azure)/', '/\\.config/gcloud/', '/id_(rsa|dsa|ecdsa|ed25519)$', '\\.(pem|key|p12|pfx|p8|ppk|jks|keystore|keychain|keychain-db|kdbx|mobileprovision)$'
 ]
 
 export function fenceProfile(folder: string, never: string[] = []): string {
@@ -99,8 +111,8 @@ export function fenceProfile(folder: string, never: string[] = []): string {
 (deny file-read-data ${SHUT.map((r) => `(regex #"${r}")`).join(' ')})
 ${never.length ? `(deny file-read* ${sub(never)})` : ''}
 (allow file-write-data (literal "/dev/null"))
-(allow sysctl-read)
-(deny sysctl-read (sysctl-name-prefix "kern.proc") (sysctl-name-prefix "kern.hostname"))
+(deny sysctl-read)
+(allow sysctl-read ${FACTS.map((n) => `(sysctl-name "${n}")`).join(' ')})
 (allow process-info* (target self))
 (allow signal (target self))
 (deny syscall-unix (syscall-number ${Object.values(CALLS).join(' ')}))
@@ -159,6 +171,11 @@ export function folderProblem(real: string, ours: string[], home = homedir()): s
     return 'That folder belongs to macOS.'
   if (within(p, `${h}/library`) && !(within(p, `${h}/library/mobile documents`) && p !== `${h}/library/mobile documents`))
     return 'That folder holds what other apps keep, passwords among it.'
+  // Hidden folders of a home folder, this one's or one on another disk: settings, keys and sign-ins of programs.
+  if (/^\.[^/]/.test(within(p, h) ? p.slice(h.length + 1) : '') || /\/users\/[^/]+\/\./.test(p)) return 'That is a hidden folder of a home folder. Those usually hold keys and settings.'
+  if (/\/users\/[^/]+\/library(\/|$)/.test(p) && !within(p, h) || /^\/volumes\/.*\/library(\/|$)/.test(p))
+    return 'That folder holds what other apps keep, passwords among it.'
+  if (/^\/users\/[^/]+$/.test(p) || /^\/volumes\/.*\/users\/[^/]+$/.test(p)) return 'That is too much for one app. Choose one folder inside it.'
   const rel = within(p, h) ? p.slice(h.length + 1) : p
   if (rel.split(sep).some((x) => /^\.(ssh|aws|kube|gnupg|azure|config|docker|claude|codex|gemini|password-store)$/.test(x)))
     return 'That folder usually holds keys and settings.'

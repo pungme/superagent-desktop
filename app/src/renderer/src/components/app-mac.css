@@ -24,9 +24,11 @@
 .mac-foot-note { margin: 12px 0; color: var(--text-secondary); font-size: 12.5px; overflow-wrap: anywhere; }
 .mac-link { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .mac-link:hover { color: var(--text-primary); }
-.mac-ask .mac-no, .mac-panel .mac-no { margin: 6px 0 0; color: var(--uapp-warn); font-weight: 600; }
+.mac-ask .mac-no, .mac-panel .mac-no, .mac-connections .mac-no { margin: 6px 0 0; color: var(--uapp-warn); font-weight: 600; }
 .mac-warn { margin: 8px 0 0; color: var(--uapp-warn); overflow-wrap: anywhere; }
 .mac-command, .mac-code pre, .mac-files pre { margin: 0; padding: 11px 13px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-content); font: 12.5px/1.5 ui-monospace, 'SF Mono', Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+/* The order on the screen is the order that runs: letters of a language written from right to left would else turn words round. */
+.mac-command, .mac-code pre, .mac-files pre, .mac-path, .mac-ltr, .mac-event small { direction: ltr; unicode-bidi: bidi-override; }
 .mac-command { font-size: 13px; }
 .mac-files summary { width: fit-content; max-width: 100%; margin-top: 8px; font-weight: 600; font-size: 12.5px; overflow-wrap: anywhere; }
 .mac-files summary small { margin-left: 4px; color: var(--text-secondary); font-size: 12px; font-weight: 400; }
@@ -42,7 +44,7 @@
 .mac-ask .mac-foot { border-top: 1px solid var(--border); padding-top: 16px; }
 .mac-foot > span { flex: 1; color: var(--text-secondary); font-size: 12.5px; }
 .mac-foot .appsp-bt { padding: 7px 15px; border-radius: 9px; font-size: 13px; }
-.mac-foot .appsp-bt:disabled { opacity: 0.4; }
+.mac-foot .appsp-bt[aria-disabled='true'] { opacity: 0.4; }
 .mac-ask button:focus-visible, .mac-panel button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .mac-button .toolbar-ic { color: var(--text-secondary); }
@@ -73,3 +75,4 @@
 .mac-connected > div { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .mac-connected b { font-weight: 600; }
 .mac-connected div span { color: var(--text-secondary); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-name-no { color: var(--uapp-warn); font-size: 12px; white-space: normal; }
