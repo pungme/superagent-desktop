@@ -97,10 +97,10 @@ export const silentNote = (seconds: number): string =>
   'Nobody stopped your work and no step was cut. Answer the messages below first, then go on with what you were doing, from where it stood, unless they change it. ' +
   'None of this is a yes to anything you asked the person.'
 
-/** The same after a "stop" that still stands (re-check of 30259a54, R1): here nothing may say "go on". */
+/** The same after a stop, written or pressed, that still stands (re-check of 30259a54, R1): here nothing may say "go on". */
 export const silentAfterStop = (seconds: number): string =>
   `[Superagent] Claude gave no answer to your last request for ${seconds} seconds, so Superagent ended that request and makes it again with what the person wrote meanwhile. ` +
-  'Before that the person said stop, and that stands: do not take up again what they stopped. Answer the messages below, and do only what they asked for after the stop. ' +
+  'Before that the person stopped your work, and that stands: do not take up again what they stopped. Answer the messages below. What they asked for after the stop still holds: finish that, and do nothing else. ' +
   'None of this is a yes to anything you asked the person.'
 
 export const STOPPED_FOR_YOU_LINE = 'Stopped what I was doing. I read your message now.'

@@ -1129,9 +1129,10 @@ describe('a quick reply beside a Conductor’s turn', () => {
       sendToAgent(id, 'hello?')
       await vi.advanceTimersByTimeAsync(25_000)
       expect(state.ended).toBe(2)
-      expect(last()).toMatch(/the person said stop, and that stands[\s\S]*\n\nstop\n\n[\s\S]*hello\?$/)
+      expect(last()).toMatch(/the person stopped your work, and that stands[\s\S]*\n\nstop\n\n[\s\S]*hello\?$/)
       expect(last().replace('Do not go on with the work', '')).not.toMatch(GO_ON)
       // The stop is answered and a step taken: it still stands in this turn.
+      expect(last()).toMatch(/What they asked for after the stop still holds: finish that, and do nothing else/)
       const { host } = state.procs[0]
       host.event({ type: 'assistant', message: { id: 's', content: [{ type: 'text', text: 'Stopped.' }, { type: 'tool_use', id: 't5', name: 'Bash', input: { command: 'ls' } }] } })
       host.event({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't5' }] } })
@@ -1168,6 +1169,76 @@ describe('a quick reply beside a Conductor’s turn', () => {
       expect(state.ended).toBeGreaterThan(before)
       expect(last()).toContain('that stands')
       expect(last().replace('Do not go on with the work', '')).not.toMatch(GO_ON)
+    })
+    // Re-check of d0396956, A (Q6): the Stop button of the Mac, the phone and the dot.
+    const buttons: [string, Parameters<typeof hardInterruptAgent>[1]][] = [['Mac', { window: true, why: 'stop' }], ['phone', { why: 'phone' }], ['dot', { why: 'dot' }]]
+    it.each(buttons)('the Stop button stands too, until the turn after it has ended (%s)', async (_n, by) => {
+      state.side = 'ORDER'
+      const first = await inStep(window_)
+      void hardInterruptAgent(first, by)
+      await vi.advanceTimersByTimeAsync(3000)
+      const id = startAgent(window_, { chatId: 'c1', provider: 'claude' })
+      const run = state.procs.at(-1)!
+      const ask = (): void => run.host.event({ type: 'system', subtype: 'status', status: 'requesting' })
+      sendToAgent(id, 'why did you do that?')
+      await vi.advanceTimersByTimeAsync(1500)
+      ask()
+      sendToAgent(id, 'hello?')
+      await vi.advanceTimersByTimeAsync(25_000)
+      expect(state.ended).toBe(1)
+      expect(run.got.at(-1)).toMatch(/the person stopped your work, and that stands/)
+      expect(run.got.at(-1)).not.toMatch(GO_ON)
+      run.host.event({ type: 'assistant', message: { id: 'z', content: [{ type: 'text', text: 'Because.' }] } })
+      run.host.event({ type: 'result', subtype: 'success', is_error: false })
+      sendToAgent(id, 'Draw the bar')
+      await vi.advanceTimersByTimeAsync(1500)
+      ask()
+      sendToAgent(id, 'in blue')
+      await vi.advanceTimersByTimeAsync(25_000)
+      expect(run.got.at(-1)).toMatch(/Nobody stopped your work/)
+    })
+    it.each(['Stop with no run up', '"stop" typed while the run restarts'])('%s stands too', async (how) => {
+      state.side = 'ORDER'
+      const first = await inStep(window_)
+      void hardInterruptAgent(first, { window: true, takingOver: true })
+      if (how.startsWith('"')) sendToAgent(first, 'stop')
+      await vi.advanceTimersByTimeAsync(500)
+      // The phone and the dot, between two runs (companion/rpc.ts).
+      if (!how.startsWith('"')) takeBackSends('c1')
+      const id = startAgent(window_, { chatId: 'c1', provider: 'claude' })
+      const run = state.procs.at(-1)!
+      await vi.advanceTimersByTimeAsync(4000)
+      sendToAgent(id, 'what was that?')
+      await vi.advanceTimersByTimeAsync(1500)
+      run.host.event({ type: 'system', subtype: 'status', status: 'requesting' })
+      sendToAgent(id, 'hello?')
+      await vi.advanceTimersByTimeAsync(25_000)
+      expect(state.ended).toBe(1)
+      expect(run.got.at(-1)).toMatch(/the person stopped your work, and that stands/)
+      expect(run.got.at(-1)).not.toMatch(GO_ON)
+    })
+    // B (Q8): a sub-agent's card names the same chat and the same tool.
+    it.each(['background', 'in the turn'])('a sub-agent waited for the yes (%s): the command that ran is not called "never started"', async (where) => {
+      let open = true
+      const close = (p: { closed?: string[] }): void => { open = false; p.closed?.push('Bash') }
+      const id = startAgent(window_, { chatId: 'c1', provider: 'claude' })
+      sendToAgent(id, 'Long work')
+      await vi.advanceTimersByTimeAsync(3000)
+      const { host } = state.procs[0]
+      const bash = { type: 'tool_use', id: 'b1', name: 'Bash', input: { command: 'npm run deploy' } }
+      const agent = { type: 'tool_use', id: 'a1', name: 'Agent', input: { prompt: 'x' } }
+      if (where === 'background') host.event({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'g' }] })
+      host.event({ type: 'assistant', message: { id: 'm', content: where === 'background' ? [bash] : [bash, agent] } })
+      host.event({ type: 'assistant', parent_tool_use_id: 'a1', message: { id: 'n', content: [{ type: 'tool_use', id: 's1', name: 'Bash', input: { command: 'rm x' } }] } })
+      setApprovalOpenProbe(() => open)
+      agentBus.on('interrupted', close)
+      sendToAgent(id, 'stop')
+      await vi.advanceTimersByTimeAsync(3000)
+      agentBus.off('interrupted', close)
+      setApprovalOpenProbe(() => false)
+      expect(last()).toMatch(/May have gone through, that is not known: npm run deploy/)
+      expect(last()).not.toContain('Never started')
+      expect(quick()).toEqual(['Stopped, but a step that had already begun may still finish. I read your message now.'])
     })
     // R2: whoever closes the card says for which tool.
     it('the step that waited for a yes never started, once its card is closed', async () => {

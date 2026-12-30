@@ -253,7 +253,7 @@ test('a request made again after "stop" does not take the work up again', async 
     await say('hello?')
     await expect(msg(page, 'Stopped. No agent is running')).toHaveCount(1, { timeout: 40_000 })
     expect(read()).toHaveLength(3)
-    expect(read()[2]).toMatch(/the person said stop, and that stands[\s\S]*They said stop[\s\S]*hello\?$/)
+    expect(read()[2]).toMatch(/the person stopped your work, and that stands[\s\S]*They said stop[\s\S]*hello\?$/)
     expect(read()[2].replace('Do not go on with the work', '')).not.toMatch(/Nobody stopped|go on with/)
     await shoot(page, '6-stop-stands')
   })

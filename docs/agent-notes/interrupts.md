@@ -305,9 +305,12 @@ ends with a terminal failure too; not rerun in the targeted-tests-only review fo
   (`saysStop`; also German, French, Thai, Chinese; a number in it makes it an order) ends the turn at once (why `typed-stop`)
   and is answered by the next one. `stopNote` tells what became of every open call (`stoppedCalls`: only a shell command
   surely ended). It emits `interrupted` with `typed`, so loops, "Until done", open questions and the phone's queue
-  (`keepPastAnswer`) hear it like the Stop button. A stop stands (`stopStands`) until the turn that answers it has ended: a re-ask before that says so (`silentAfterStop`) and
+  (`keepPastAnswer`) hear it like the Stop button. Every way to stop marks the chat (`stopStands`): the words (`stopTurn`; `holdForNextRun` while the run restarts; ⌘↩ with only
+  "stop" goes the same way) and every Stop button (`takeBackSends`: Mac, phone, dot, `app_stop_chat`, also between two runs).
+  A new way to stop has to as well. It stands until the turn after it has ended: a re-ask before that says so (`silentAfterStop`) and
   nothing passed on says "go on" (`withoutGoOn`). A stop, typed or pressed, closes the chat's open permission cards
-  (`closeGates` in hooks.ts, from index.ts), so a later Allow finds nothing; the call that waited is told as "never started".
+  (`closeGates` in hooks.ts, from index.ts), so a later Allow finds nothing; the call that waited is told as "never started",
+  or as unknown when a sub-agent's card may have been the one.
   A key box stays open, and the note says so. A stop or a re-ask is never the person's yes. Quick replies and the watch
   are Claude on this Mac only: a Codex Conductor gets the typed stop, nothing else of this. The person's words go in before Superagent's notices that wait
   (`aheadOfNews`, `personFirst`, `holdPart`). `goes_on` on the cut turn's result keeps the window at work. A message passed on

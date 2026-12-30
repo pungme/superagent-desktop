@@ -747,7 +747,7 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
         if (event.type === 'result' && !event.parent_tool_use_id) {
           session.quicks = []
           // The turn that answered the stop is over; one we ended ourselves, or one with the stop still unread, is not that.
-          if (session.chatId && !own && !session.handing && !stopWaits(session)) stopStands.delete(session.chatId)
+          if (session.chatId && !own && !session.handing && !cutRuns.has(id) && !stopWaits(session)) stopStands.delete(session.chatId)
         }
         noteRoom(session, event)
       }
@@ -2470,7 +2470,7 @@ async function silenceOver(session: AgentSession): Promise<void> {
   }
 }
 
-/** Chats whose person said stop, until the turn that answers it has ended. */
+/** Chats whose person stopped the work, in words or with a Stop button, until the turn after it has ended. */
 const stopStands = new Set<string>()
 /** A bare "stop" the agent has not answered. */
 const stopWaits = (session: AgentSession): boolean =>
@@ -2485,8 +2485,12 @@ const LOOKS_ONLY = /^(Read|Grep|Glob|LS|ToolSearch|WebSearch|WebFetch|TodoWrite)
 /** What became of the calls that were open at a stop. Only a command of its own surely ends with the turn. */
 function stoppedCalls(session: AgentSession, open: PhaseCall[], closed: string[]): StoppedCall[] {
   return open.map((c, i) => {
-    // It waited for the person's yes, and that question is gone. Two of the same tool: which one is not known.
-    if (closed.includes(c.name) && open.filter((o) => o.name === c.name).length === 1) return { what: c.what, ran: 'never' }
+    // A card for this tool was closed: the call that waited for it never started. But a sub-agent's card names the
+    // same chat, and of two calls only one may have waited: then it is not known which.
+    if (closed.includes(c.name)) {
+      const its = !session.background && !open.some((o) => o.id !== c.id && (o.name === c.name || /^(Agent|Task)$/.test(o.name)))
+      return its ? { what: c.what, ran: 'never' } : { what: c.what, ran: 'unknown', may: i === 0 && !LOOKS_ONLY.test(c.name) }
+    }
     if (isActingStep(c.name)) {
       const { ran = 'unknown', answer } = actingCall(session.chatId, c.id)
       return { what: c.what, ran, answer, may: i === 0 && ran === 'unknown' }
@@ -2716,6 +2720,7 @@ function holdForNextRun(
   if (!chatId || (origin.silent && origin.from === 'desktop') || isNudgeSend({ text, origin })) return false
   announceSend(session, text, images, origin)
   agentLog('held-for-next', session.id, `chat=${chatId}`)
+  if (origin.source !== 'superagent' && saysStop(stripInterjection(text))) stopStands.add(chatId)
   forNextRun.set(chatId, [...(forNextRun.get(chatId) ?? []), { text, images, origin }])
   if (cutRuns.get(session.id)?.over) passOn(chatId, sessionOfChat(chatId) ? 0 : WINDOW_RESTART_MS)
   return true
@@ -2766,6 +2771,8 @@ function leaveForNextRun(
 
 /** Stopped: what the person sent for the next run is taken back. True when something was. */
 export function takeBackSends(chatId: string): boolean {
+  // Every Stop button comes through here, also with no run up at that moment.
+  stopStands.add(chatId)
   const waiting = forNextRun.get(chatId) ?? []
   const keep = waiting.filter((w) => w.origin.source === 'superagent')
   if (keep.length) forNextRun.set(chatId, keep)

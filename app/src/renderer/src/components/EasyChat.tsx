@@ -240,6 +240,7 @@ import { LoginOfferCard } from './LoginOfferCard'
 import { KeyCard, KeyUseCard } from './KeyCard'
 import type { LoginOffer } from '../../../preload'
 import type { QuickKind } from '../../../shared/quick-reply'
+import { saysStop } from '../../../shared/quick-reply'
 import { PhaseNow, WaitingLine } from './WaitingLine'
 import { inWorktree, worktreeProject } from '../../../shared/worktree-path'
 
@@ -9948,7 +9949,10 @@ export const EasyChat = memo(function EasyChat({
                 e.preventDefault()
                 // ⌘⏎ (or ⌥⏎) while it's working: stop what it's doing and take
                 // this message now, instead of queueing it behind the current step.
-                if ((cmdKey(e) || e.altKey) && (generating || thinking)) {
+                // "stop" to a Conductor is no message to take over with: main ends the turn (agent.ts stopTurn),
+                // and nothing is told to start the cut step again.
+                const onlyStop = conductorMain && !pendingImages.length && !pendingFiles.length && saysStop(input)
+                if ((cmdKey(e) || e.altKey) && (generating || thinking) && !onlyStop) {
                   const text = composed(input.trim())
                   const [images, files] = [pendingImages, pendingFiles]
                   if (text || images.length || files.length) {
