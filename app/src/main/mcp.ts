@@ -1,3 +1,4 @@
+import { authHeld, anyAuthHeld, HTTP_AUTH_WAIT } from './http-auth-guard'
 import { registerAppTools } from './app-tools'
 import { registerUserAppTools } from './user-apps-tools'
 import { strangersFileRefusal } from './user-app-guard'
@@ -179,14 +180,20 @@ const TAKES_A_PATH: Record<string, (a: Record<string, unknown>) => unknown> = {
   browser_open_tab: (a) => a.url,
   browser_upload_file: (a) => a.paths
 }
-function scrubOutputs(server: McpServer, chatId: string | null): void {
+function scrubOutputs(server: McpServer, chatId: string | null, paneId: string): void {
   const register = server.registerTool.bind(server) as (...a: unknown[]) => unknown
   ;(server as unknown as { registerTool: (...a: unknown[]) => unknown }).registerTool = (
     ...args: unknown[]
   ) => {
     const handler = args[args.length - 1] as (...h: unknown[]) => Promise<unknown>
     const given = TAKES_A_PATH[String(args[0])]
+    const authBlocked = (): boolean => {
+      const name = String(args[0])
+      return (name.startsWith('computer_') && anyAuthHeld()) ||
+        ((name.startsWith('browser_') && name !== 'browser_ask_user' || name === 'sign_in') && authHeld(paneId))
+    }
     const wrapped = async (...h: unknown[]): Promise<unknown> => {
+      if (authBlocked()) return { isError: true, content: [{ type: 'text', text: HTTP_AUTH_WAIT }] }
       const no =
         given && strangersFileRefusal(given((h[0] ?? {}) as Record<string, unknown>), chatId)
       if (no) return { isError: true, content: [{ type: 'text', text: no }] }
@@ -199,6 +206,7 @@ function scrubOutputs(server: McpServer, chatId: string | null): void {
         if (e instanceof Error) e.message = scrubForAgent(e.message)
         throw e
       }
+      if (authBlocked()) return { isError: true, content: [{ type: 'text', text: HTTP_AUTH_WAIT }] }
       if (out && Array.isArray(out.content))
         for (const c of out.content)
           if (c.type === 'text' && typeof c.text === 'string') c.text = scrubForAgent(c.text)
@@ -225,7 +233,7 @@ function buildServer(
   const PANE_ID = paneId
   const CHAT_ID = chatId
   const server = new McpServer({ name: 'cove-browser', version: '0.1.0' })
-  scrubOutputs(server, CHAT_ID)
+  scrubOutputs(server, CHAT_ID, PANE_ID)
   registerCloudTools(server)
   macOnlyTools(server)
   registerMailTools(server, {

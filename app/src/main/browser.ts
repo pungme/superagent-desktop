@@ -1,3 +1,5 @@
+import { scrubHttpSecrets } from './http-auth-guard'
+import { watchHttpAuth, refreshHttpAuth } from './browser-http-auth'
 import { recoveringFetch } from './recovering-fetch'
 import { raiseOverlays } from './overlay-stack'
 import { APP_PLACE } from './pane-key-guard'
@@ -62,7 +64,7 @@ export function paneLog(event: string, id: string, detail = ''): void {
         /* first run — no log yet */
       }
     }
-    appendFileSync(file, `${new Date().toISOString()} ${event} ${id} ${detail}\n`)
+    appendFileSync(file, scrubHttpSecrets(`${new Date().toISOString()} ${event} ${id} ${detail}\n`))
   } catch {
     /* logging must never break browsing */
   }
@@ -136,8 +138,8 @@ function emitPaneState(id: string, wc: Electron.WebContents, window?: BrowserWin
   const empty = emptyPanes.has(id)
   const errUrl = errorUrlByPane.get(id)
   const state: BrowserPaneState = {
-    url: empty ? '' : (errUrl ?? wc.getURL()),
-    title: empty ? 'New tab' : errUrl ? `Couldn't load ${hostOf(errUrl)}` : wc.getTitle(),
+    url: scrubHttpSecrets(empty ? '' : (errUrl ?? wc.getURL())),
+    title: scrubHttpSecrets(empty ? 'New tab' : errUrl ? `Couldn't load ${hostOf(errUrl)}` : wc.getTitle()),
     canGoBack: !empty && wc.navigationHistory.canGoBack(),
     canGoForward: !empty && wc.navigationHistory.canGoForward(),
     // isLoading() also stays true while one subresource (a long-poll, a stalled
@@ -1067,6 +1069,7 @@ export function createBrowserPane(window: BrowserWindow, id: string, partition: 
 
   const wc = view.webContents
   applyBrowserIdentity(wc)
+  watchHttpAuth(wc, id, window)
   const sendState = (): void => {
     if (window.isDestroyed()) return
     emitPaneState(id, wc, window)
@@ -1160,9 +1163,10 @@ export function createBrowserPane(window: BrowserWindow, id: string, partition: 
     if (how === 'pane' && isNavigable(url)) wc.loadURL(url)
     return { action: 'deny' }
   })
-  wc.on('did-create-window', (child) => {
+  wc.on('did-create-window', (child, details) => {
     // The same browser the pane is, or Google turns the popup away.
     applyBrowserIdentity(child.webContents)
+    watchHttpAuth(child.webContents, id, child, true, details.url)
     child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     popups.add(child)
     if (!child.isVisible() && process.env.COVE_E2E_QUIET !== '1') child.showInactive()
@@ -1506,6 +1510,7 @@ function hidePane(pane: BrowserPane): void {
   compositingHidden.delete(pane.id)
   if (pane.visible || !paneHiddenAt.has(pane.id)) paneHiddenAt.set(pane.id, Date.now())
   pane.visible = false
+  refreshHttpAuth(pane.id)
 }
 
 // Panes kept in the window's view tree but parked off-screen, so they keep
@@ -1715,6 +1720,7 @@ export function registerBrowserIpc(): void {
     // window's edge or of no size cannot be where the renderer meant it.
     const applied = clampToContent(toWindowPixels(pane.window, bounds), contentSize)
     pane.view.setBounds(applied)
+    refreshHttpAuth(id)
     if (applied.width > 0 && applied.height > 0)
       pane.shown = { width: applied.width, height: applied.height }
     // A pane that reaches the bottom of the window is covering the composer,
@@ -1761,6 +1767,7 @@ export function registerBrowserIpc(): void {
       pane.window.contentView.removeChildView(pane.view)
       if (twin?.forPane === id) destroyTwin(pane.window)
       pane.visible = false
+      refreshHttpAuth(id)
     } catch {
       // Window torn down mid-freeze; nothing left to detach from.
     }

@@ -1,3 +1,4 @@
+import { authHeld, authAware, HTTP_AUTH_WAIT } from './http-auth-guard'
 import { onPaneInput, playingInput, type InputKind } from './keyboard-owner'
 import { sealedPanes } from './sign-in-seal'
 import { basePaneOf, HELD_MESSAGE, holdHooks, isHeld } from './login-hold'
@@ -133,6 +134,7 @@ export const SEALED_MESSAGE =
   'Superagent is signing in on this page right now. Wait for sign_in to finish, then carry on.'
 
 export function isSealed(paneId: string): boolean {
+  if (authHeld(paneId)) return true
   for (const base of sealedPanes.keys())
     if (paneId === base || paneId.startsWith(`${base}::`)) return true
   return false
@@ -166,6 +168,7 @@ export function dropRecordedSince(base: string, since: number): void {
 }
 
 function assertNotSealed(paneId: string, opts: Quiet): void {
+  if (authHeld(paneId)) throw new Error(HTTP_AUTH_WAIT)
   if (opts.internal || opts.quiet) return
   if (isSealed(paneId)) throw new Error(SEALED_MESSAGE)
   // The person just filled a saved login here (login-hand.ts).
@@ -360,6 +363,7 @@ interface PageDriver {
 
 /** Console and network events, into the pane's buffers — same shape from either browser. */
 function recordCdpEvent(paneId: string, method: string, params: Record<string, unknown>): void {
+  if (isSealed(paneId)) return
   if (method === 'Runtime.consoleAPICalled') {
     const args = (params.args ?? []) as { value?: unknown; description?: string }[]
     const message = args
@@ -803,7 +807,7 @@ async function navigateInner(paneId: string, url: string, opts: Quiet = {}): Pro
   paneLog('load-start', paneId, target.slice(0, 60))
   markAgentLoad(paneId)
   try {
-    await contents.loadURL(target)
+    await authAware(paneId, contents.loadURL(target))
     paneLog('load-done', paneId)
   } catch (err) {
     if (/ERR_ABORTED/.test(String(err))) {
@@ -811,7 +815,7 @@ async function navigateInner(paneId: string, url: string, opts: Quiet = {}): Pro
       // still matters, so try once more after the dust settles.
       paneLog('agent-navigate-aborted-retry', paneId, target.slice(0, 120))
       await new Promise((r) => setTimeout(r, 600))
-      await wc(paneId, opts).loadURL(target)
+      await authAware(paneId, wc(paneId, opts).loadURL(target))
     } else {
       // A rejected loadURL leaves the pane blank — the empty-pane report.
       // Record it here too (did-fail-load in browser.ts has the event view).

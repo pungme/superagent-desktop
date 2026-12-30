@@ -1,3 +1,4 @@
+import { scrubHttpSecrets } from './http-auth-guard'
 import { app, BrowserWindow, ipcMain, safeStorage } from 'electron'
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'crypto'
 import { existsSync, readFileSync, writeFileSync } from 'fs'
@@ -171,7 +172,7 @@ function rememberCode(code: string): void {
 }
 
 export function scrubForAgent(text: string): string {
-  return hideKeys(scrubLogins(text))
+  return scrubHttpSecrets(hideKeys(scrubLogins(text)))
 }
 
 /** The kept keys' part of the scrub (handed in by keys.ts, which imports this file). */

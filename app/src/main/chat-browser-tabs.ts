@@ -1,3 +1,4 @@
+import { cancelHttpAuth } from './browser-http-auth'
 import { ipcMain } from 'electron'
 
 /**
@@ -82,6 +83,8 @@ export function setAgentChatTab(basePaneId: string, tabId: string): void {
 
 export function registerChatBrowserTabsIpc(): void {
   ipcMain.on('browser:tabs-report', (_e, basePaneId: string, tabs: ChatTabInfo[]) => {
+    for (const old of tabsByChat.get(basePaneId) ?? [])
+      if (!tabs.some(t => t.id === old.id)) cancelHttpAuth(old.id)
     // Numbered as they arrive, so the first numbers follow the order on screen.
     for (const t of tabs) tabNumber(basePaneId, t.id)
     if (tabs.length) tabsByChat.set(basePaneId, tabs)

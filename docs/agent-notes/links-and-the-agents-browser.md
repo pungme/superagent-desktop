@@ -47,3 +47,68 @@ faked: the person signs in in a Brave without the agent.
   the window or ten minutes end it. The page and its session cookies survive both reopenings (tried on Brave).
 - Tests: `google-signin.test.ts`, `sign-ins-check.test.ts` (`src/test/check-site.ts` is a page that fails the same way;
   `COVE_E2E_CHECK_HOST`, quiet runs only), real data `e2e/sign-in-check-real.spec.ts` (COVE_PERF_DATA, CHECK_SHOTS, CHECK_PROJECT).
+
+## Browser username/password challenges (2026-12-30)
+
+"we dont support popup for username password for the browser window?"
+
+- Reproduced on `7c8f52b2` with a loopback HTTP server: the built-in pane loaded the server's
+  401 response without a sign-in prompt. Electron's internal `login` listener is present,
+  but the app supplied no answer UI.
+- `main/browser-http-auth.ts` watches each pane's Electron `login` event and page-opened
+  popup. `preload/http-auth.ts` draws a separate sandboxed WebContentsView over that page;
+  it has no bridge to the app renderer or the website, no scripts from the website, no
+  navigation, no DevTools. Main accepts answers only from that view's main frame, with
+  its current nonce; preload accepts trusted submit/click/Escape events only. Return submits.
+  The password goes to Electron's callback, never into website JavaScript or the app renderer.
+- The prompt names the requesting origin (including a non-default port), warns on HTTP,
+  and labels a proxy by its own host and port. Proxy transport security cannot be inferred
+  from the destination's HTTPS URL, so its warning explicitly says that. Realm text is
+  never displayed. Cross-origin subresource/frame requests are cancelled, rather than
+  attributing them to the top page (`shared/http-auth.ts`). Top-level redirects update attribution.
+- Same pane + origin/proxy + scheme + realm share one question. Three submitted attempts
+  per challenge per navigation, then cancel to the server's own response. A rejection
+  says "not accepted" on the next prompt. Cancel calls Electron's callback without credentials.
+  Navigating away, tab removal, page destruction/crash and sleep release pending callbacks.
+- Only the visible full pane displays its question; background tabs wait. The opened
+  agent's **miniature preview does not show the form**: open its full browser pane to answer.
+  Page-opened windows show their own prompt and hold their opener's chat's tools.
+  The view follows the pane bounds and detaches with the existing HTML overlay lock,
+  so it cannot cover an app dialog or spill across another split pane. Keyboard ownership
+  uses `watchPlace`; opening a challenge does not raise an unfocused app window.
+- `main/http-auth-guard.ts`: browser tools and `sign_in` are refused for the whole chat,
+  and computer tools globally, while a question or response inspection is pending.
+  An already running agent navigation returns a sign-in waiting message immediately
+  (`authAware`), instead of waiting for the person inside `loadURL`. MCP checks before
+  and after each relevant tool; driver calls also check. The form waits while a computer
+  tool is already running. A pane with DevTools open cancels authentication instead of filling.
+- Submitted secrets stay in main-process memory for this app run only (including the
+  username:password pair used by Basic), for output redaction. No new credential store.
+  Known forms are removed from MCP text, pane logs, and published page titles/addresses.
+  Console/network events during the hold are discarded. The response is checked in every
+  frame before tools resume; a reflected secret keeps the page held until a clean navigation
+  or close. This uses the existing DOM echo representation (`login-echo.ts`), with no
+  ordinary-word exemption for HTTP passwords. It is not proof against an arbitrary hostile
+  server: delayed/novel encodings, images/canvas and page scripts that defeat DOM inspection
+  need independent security review. Do not describe the passing fixture as such a proof.
+- Saved-login fill/save is deliberately **not connected**. The existing grant, fresh-page,
+  top-form and form-target rules do not describe an HTTP challenge or proxy. The existing
+  "Save this login?" form path and its approval rules are unchanged.
+- The person's Brave/Chrome/Edge was checked **only in code and docs**. `external-browser.ts`
+  enables Page/Runtime/Network and sends Page.navigate; it does not enable Fetch authentication
+  interception or supply auth responses. Therefore no suppression of the browser's own HTTP
+  auth prompt was found. CDP's [Fetch definition](https://github.com/ChromeDevTools/devtools-protocol/blob/master/pdl/domains/Fetch.pdl)
+  makes auth interception explicit with `handleAuthRequests`; Electron documents its own
+  [login event](https://www.electronjs.org/docs/latest/api/web-contents#event-login).
+  No real browser, profile or Keychain was opened for this work.
+- Verification: `shared/http-auth.test.ts`, `main/http-auth-guard.test.ts`, the existing
+  `main/computer-tools.test.ts`, node/web typecheck, and `e2e/browser-http-auth.spec.ts`.
+  The latter uses a stand-in agent, fresh data, quiet windows, mock Keychain flags and
+  invented credentials on loopback only. Covers right/wrong/three attempts, Return/Escape,
+  cancel, concurrent requests, cross-origin frame, proxy, response echo, MCP refusal/output,
+  logs, navigation/close/sleep, background and overlay lock, split bounds, popup windows and
+  agent navigation waiting. Pictures: project `.superagent/browser-auth-popup/`, light/dark,
+  650 and 280 CSS-pixel panes. Playwright forces light by default, so picture tests also
+  set its media preference. Digest and NTLM handshakes, real-browser runtime behavior and
+  arbitrary hostile response transformations remain unproven. No merge or release; independent
+  security review is required before landing.
