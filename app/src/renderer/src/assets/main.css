@@ -14742,6 +14742,12 @@ html:not(.platform-win):not(.platform-linux)
   background: var(--hover);
   vertical-align: top;
 }
+/* A picture drawn before, while its bytes are read again: the room it takes. */
+.md-img-hold {
+  display: block;
+  max-width: 100%;
+  background: var(--hover);
+}
 .md-img-missing {
   display: inline-flex;
   align-items: center;

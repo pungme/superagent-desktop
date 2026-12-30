@@ -30,6 +30,12 @@ interface Tab {
  *  tab back to a bare hostname until its page next navigates. */
 const pageLook = new Map<string, { title?: string; favicon?: string }>()
 
+/** Tabs closed in this run, per chat, newest last (⇧⌘T, or a tab's menu). */
+const closedTabs = new Map<string, { url: string; after?: string }[]>()
+const MAX_CLOSED = 20
+/** The tab a link was opened from. */
+const openedFrom = new Map<string, string>()
+
 const newTabId = (basePaneId: string): string =>
   `${basePaneId}::t${Date.now()}-${Math.random().toString(36).slice(2, 5)}`
 
@@ -189,10 +195,32 @@ export function BrowserTabs({
   // The release after a drag (or after Esc) must not count as a click on the tab.
   const dragged = useRef(false)
 
-  const openTab = (url?: string): void => {
-    const t: Tab = { id: newTabId(basePaneId), initialUrl: url }
-    setTabs((cur) => [...cur, t])
-    setChosenId(t.id)
+  const openTab = (
+    url?: string,
+    { id, after, background }: { id?: string; after?: string; background?: boolean } = {}
+  ): void => {
+    const t: Tab = { id: id ?? newTabId(basePaneId), initialUrl: url }
+    // `chosenId` null means "the first one": pin it, or a tab put before it would come to the front.
+    setChosenId(background ? activeId : t.id)
+    setTabs((cur) => {
+      const at = cur.findIndex((x) => x.id === after)
+      if (at < 0) return [...cur, t]
+      // After the ones the same page already opened, so three ⌘-clicks read left to right.
+      let to = at + 1
+      while (to < cur.length && openedFrom.get(cur[to].id) === after) to++
+      openedFrom.set(t.id, after!)
+      return [...cur.slice(0, to), t, ...cur.slice(to)]
+    })
+  }
+
+  const reopenTab = (): void => {
+    const last = closedTabs.get(basePaneId)?.pop()
+    if (last) openTab(last.url, { after: last.after })
+  }
+
+  const stepActive = (by: 1 | -1): void => {
+    const i = tabs.findIndex((t) => t.id === activeId)
+    setChosenId(tabs[(i + by + tabs.length) % tabs.length].id)
   }
 
   const closeTab = (id: string): void => {
@@ -201,10 +229,19 @@ export function BrowserTabs({
     // toolbar already does; the tab strip's own ✕ only ever removes an EXTRA
     // tab, never the last one.
     if (tabs.length <= 1) return
+    const gone = tabs.findIndex((t) => t.id === id)
+    const url = gone >= 0 ? urlOf(tabs[gone]) : ''
+    if (url)
+      closedTabs.set(basePaneId, [
+        ...(closedTabs.get(basePaneId) ?? []).slice(1 - MAX_CLOSED),
+        { url, after: tabs[gone - 1]?.id }
+      ])
     setTabs((cur) => {
       const i = cur.findIndex((t) => t.id === id)
       const next = cur.filter((t) => t.id !== id)
-      if (id === activeId) setChosenId((next[Math.min(i, next.length - 1)] ?? next[0]).id)
+      // Back to the page a link was opened from, as every browser does; else its neighbour.
+      const from = next.find((t) => t.id === openedFrom.get(id))
+      if (id === activeId) setChosenId((from ?? next[Math.min(i, next.length - 1)] ?? next[0]).id)
       return next
     })
   }
@@ -213,9 +250,11 @@ export function BrowserTabs({
   // chat's own agent — filtered to OUR basePaneId, since every open chat with
   // a browser has one of these mounted at once.
   useEffect(() => {
-    return window.cove.onBrowserTabsCommand(({ basePaneId: forId, op, url, tabId }) => {
+    return window.cove.onBrowserTabsCommand(({ basePaneId: forId, op, url, tabId, background, after }) => {
       if (forId !== basePaneId) return
-      if (op === 'open') openTab(url)
+      if (op === 'open') openTab(url, { id: tabId, background, after })
+      else if (op === 'reopen') reopenTab()
+      else if (op === 'next' || op === 'prev') stepActive(op === 'next' ? 1 : -1)
       else if (tabs.some((t) => t.id === tabId)) {
         if (op === 'switch') setChosenId(tabId!)
         else closeTab(tabId!)
@@ -272,6 +311,12 @@ export function BrowserTabs({
                   }}
                   onClose={() => closeTab(t.id)}
                   onMove={(to) => stepTab(t.id, to)}
+                  onDuplicate={url ? () => openTab(url, { after: t.id }) : undefined}
+                  onCloseOthers={() => {
+                    for (const o of tabs) if (o.id !== t.id) closeTab(o.id)
+                    setChosenId(t.id)
+                  }}
+                  onReopen={closedTabs.get(basePaneId)?.length ? reopenTab : undefined}
                 />
               )
             })}
@@ -348,7 +393,10 @@ function TabButton({
   count,
   onSelect,
   onClose,
-  onMove
+  onMove,
+  onDuplicate,
+  onCloseOthers,
+  onReopen
 }: {
   id: string
   url: string
@@ -361,6 +409,11 @@ function TabButton({
   onSelect: (byKey?: boolean) => void
   onClose: () => void
   onMove: (to: number) => void
+  /** Not for an empty tab. */
+  onDuplicate?: () => void
+  onCloseOthers: () => void
+  /** Only when a closed tab can come back. */
+  onReopen?: () => void
 }): React.JSX.Element {
   const { setNodeRef, listeners, transform, transition, isDragging } = useSortable({
     id,
@@ -385,10 +438,13 @@ function TabButton({
       }}
       onContextMenu={(e) => {
         e.preventDefault()
-        if (count < 2) return
         showLocalMenu(e.clientX, e.clientY, [
           { label: 'Move Tab Left', enabled: place > 0, run: () => onMove(place - 1) },
-          { label: 'Move Tab Right', enabled: place < count - 1, run: () => onMove(place + 1) }
+          { label: 'Move Tab Right', enabled: place < count - 1, run: () => onMove(place + 1) },
+          { label: 'Duplicate Tab', enabled: !!onDuplicate, run: () => onDuplicate?.() },
+          { label: 'Reopen Closed Tab', enabled: !!onReopen, run: () => onReopen?.() },
+          { label: 'Close Tab', enabled: count > 1, run: onClose },
+          { label: 'Close Other Tabs', enabled: count > 1, run: onCloseOthers }
         ])
       }}
       onKeyDown={(e) => {

@@ -36,7 +36,10 @@ describe('settings in the quick search', () => {
     ['voice', 'control.speak'],
     ['updates', 'about.version'],
     ['phone', 'phone.pair'],
-    ['notifcation', 'notify.done']
+    ['notifcation', 'notify.done'],
+    ['your apps', 'connections.apps'],
+    ['app folder', 'connections.apps'],
+    ['disconnect app', 'connections.apps']
   ])('"%s" finds %s', (q, key) => {
     expect(keys(q)).toContain(key)
   })
