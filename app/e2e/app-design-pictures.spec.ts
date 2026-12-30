@@ -1,12 +1,13 @@
 import { expect, test } from '@playwright/test'
-import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { rig } from './_user-apps'
 
 /**
  * The way the design text (main/user-app-design.ts) tells an app's agent to look at its work, with the
  * real apps_check in a quiet app: example entries only in its copy, 380 and 1100 wide, light and dark,
- * and empty. Pictures of the pages in DESIGN_PAGES/<set>/<app>.html go to DESIGN_SHOTS.
+ * and empty. Pictures of the pages in DESIGN_PAGES/<set>/<app>.html go to DESIGN_SHOTS. A page that keeps its
+ * entries in a way of its own has <app>.json beside it: {data, draw}, the same entries in its shape.
  */
 const PAGES = process.env.DESIGN_PAGES
 const SHOTS = process.env.DESIGN_SHOTS
@@ -78,6 +79,10 @@ for (const set of PAGES ? readdirSync(PAGES).filter((d) => !d.startsWith('.')).s
       test.setTimeout(150_000)
       mkdirSync(SHOTS!, { recursive: true })
       const r = rig()
+      const own = join(PAGES!, set, `${name}.json`)
+      const { data, draw } = existsSync(own)
+        ? (JSON.parse(readFileSync(own, 'utf8')) as { data: Record<string, unknown>; draw: string })
+        : { data: DATA[name], draw: DRAW }
       copyFileSync(join(PAGES!, set, `${name}.html`), join(r.pages, `${name}.html`))
       const { app, page } = await r.launch()
       try {
@@ -98,12 +103,12 @@ for (const set of PAGES ? readdirSync(PAGES).filter((d) => !d.startsWith('.')).s
           }
           for (const width of [380, 1100])
             for (const state of ['', '-empty']) {
-              const fill = state ? '' : Object.entries(DATA[name]).map(([k, v]) => `superagent.data.set(${JSON.stringify(k)},${JSON.stringify(v)});`).join('')
+              const fill = state ? '' : Object.entries(data).map(([k, v]) => `superagent.data.set(${JSON.stringify(k)},${JSON.stringify(v)});`).join('')
               const mode = set === 'before' ? '' : `document.documentElement.style.colorScheme='${scheme}';`
               const { text, png } = await check({
                 width,
                 height: width === 380 ? 820 : 760,
-                run: `${DAY}${mode}${fill}${DRAW}await new Promise(r=>setTimeout(r,350));const small=[...document.querySelectorAll('button,input')].filter(e=>e.offsetParent&&e.type!=='checkbox'&&e.getBoundingClientRect().height<44).length;return {dark:matchMedia('(prefers-color-scheme:dark)').matches,sideways:document.documentElement.scrollWidth-innerWidth,small}`
+                run: `${DAY}${mode}${fill}${draw}await new Promise(r=>setTimeout(r,350));const small=[...document.querySelectorAll('button,input')].filter(e=>e.offsetParent&&e.type!=='checkbox'&&e.getBoundingClientRect().height<44).length;return {dark:matchMedia('(prefers-color-scheme:dark)').matches,sideways:document.documentElement.scrollWidth-innerWidth,small}`
               })
               const file = `${name}-${set}-${width === 380 ? 'narrow' : 'wide'}-${scheme}${state}`
               if (set === 'before') expect(text).toContain(`"dark":${scheme === 'dark'}`)
@@ -115,8 +120,8 @@ for (const set of PAGES ? readdirSync(PAGES).filter((d) => !d.startsWith('.')).s
         writeFileSync(join(SHOTS!, `${name}-${set}.txt`), said.join('\n') + '\n')
         // The narrowest and widest it is told to work at: nothing goes over the side.
         for (const width of set === 'before' ? [] : [320, 1400]) {
-          const fill = Object.entries(DATA[name]).map(([k, v]) => `superagent.data.set(${JSON.stringify(k)},${JSON.stringify(v)});`).join('')
-          const { text } = await check({ width, run: `${DAY}${fill}${DRAW}return {over: Math.max(0, document.documentElement.scrollWidth - innerWidth)}` })
+          const fill = Object.entries(data).map(([k, v]) => `superagent.data.set(${JSON.stringify(k)},${JSON.stringify(v)});`).join('')
+          const { text } = await check({ width, run: `${DAY}${fill}${draw}return {over: Math.max(0, document.documentElement.scrollWidth - innerWidth)}` })
           expect(text).toContain('"over":0')
         }
         // None of the examples got into what the person keeps.
