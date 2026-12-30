@@ -1,5 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { basename, join } from 'node:path'
 import { app, ipcMain } from 'electron'
 import { besides, headline, INBOX_CALLS, INBOX_EVENT, isInboxApp, needsYou, type Card, type InboxDid, type InboxState } from '../../shared/inbox'
 import { DAY, personOf, plain, repliesTo, type SentMail } from '../../shared/inbox-read'
@@ -14,7 +13,8 @@ import { setInboxJob, type OwnRun } from '../user-app-own'
 import { allAppRows, appRow, type AppRow } from '../user-apps-store'
 import { broadcastToWindows } from '../util'
 import { askBare, type ReaderId } from './agent'
-import { EMPTY, Inbox, type InboxMail, type Kept, type OutMail } from './engine'
+import { cardsFile } from './cards-file'
+import { Inbox, type InboxMail, type OutMail } from './engine'
 import { passagesFor } from './lookup'
 import { SEND_CARD, sendPreview } from './send-card'
 
@@ -24,28 +24,6 @@ import { SEND_CARD, sendPreview } from './send-card'
  * its cards lie sealed on the disk, like saved logins, since not every agent has a guard before its file reads.
  */
 const fileOf = (id: string): string => join(appPaths(join(app.getPath('userData'), 'apps'), id).dir, 'inbox', 'cards.sealed')
-function load(id: string): Kept {
-  try {
-    const k = JSON.parse(cipher()?.open(readFileSync(fileOf(id))) ?? 'null') as Kept | null
-    return Array.isArray(k?.cards) ? { ...structuredClone(EMPTY), ...k } : structuredClone(EMPTY)
-  } catch {
-    return structuredClone(EMPTY)
-  }
-}
-function keep(id: string, k: Kept): void {
-  const to = fileOf(id)
-  try {
-    // No key on this Mac to seal them with: they last until Superagent quits, and are never written in the open.
-    const c = cipher()
-    if (!c) return
-    mkdirSync(dirname(to), { recursive: true, mode: 0o700 })
-    writeFileSync(`${to}.tmp`, c.seal(JSON.stringify(k)), { mode: 0o600 })
-    renameSync(`${to}.tmp`, to)
-  } catch (e) {
-    console.error('[inbox] could not be saved', e)
-  }
-}
-
 const NAMES: Record<ReaderId, string> = { claude: 'Claude', codex: 'Codex' }
 let env: { at: number; is: Promise<EnvStatus | null> } | undefined
 async function reader(): Promise<InboxState['agent']> {
@@ -103,8 +81,7 @@ function engine(row: AppRow): Inbox {
       return a ? askBare(a.id, system, prompt, signal) : { ok: false, why: 'signin', text: 'No agent is signed in.' }
     },
     passages: passagesFor,
-    load: () => load(row.id),
-    keep: (k) => keep(row.id, k),
+    ...cardsFile(fileOf(row.id), cipher),
     changed: () => {
       telling ??= setTimeout(() => {
         telling = undefined
@@ -169,6 +146,7 @@ export function registerInbox(): void {
   on('apart', (e, id, earlier) => e.apart(String(id), String(earlier)))
   on('mail', (e, id) => e.text(String(id)))
   on('forgetStyle', (e) => e.forgetStyle())
+  on('lostSeen', (e) => e.lostSeen())
   on('setProjects', (e, paths) => {
     // Only the person's own projects by their own names, never any path the window hands over.
     const mine = new Map(allProjects().filter((p) => p.path && p.kind !== 'computer' && p.kind !== 'browser').map((p) => [p.path, p.name]))

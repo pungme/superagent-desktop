@@ -9,9 +9,9 @@ import { rig, type Rig } from './_user-apps'
  * from _inbox-box.cjs. Neither the person's Mail nor a real agent is ever started.
  *   [INBOX_SHOTS=<folder>] [INBOX_PICTURE=<folder>, the store's two pictures] npx playwright test e2e/inbox.spec.ts
  */
-const { box, big } = require('./_inbox-box.cjs') as { big: () => Record<string, unknown>; box: (o?: { only?: string[]; quietOnly?: boolean; tricks?: boolean; without?: string }) => Record<string, unknown> }
+const { box, big } = require('./_inbox-box.cjs') as { big: () => Record<string, unknown>; box: (o?: { only?: string[]; quietOnly?: boolean; tricks?: boolean; payments?: boolean; without?: string }) => Record<string, unknown> }
 const SHOTS = process.env.INBOX_SHOTS
-type Run = { r: Rig; app: ElectronApplication; page: Page; id: string; mailbox: string; mailLog: () => Record<string, unknown>[]; calls: () => { args: string[]; prompt: string }[] }
+type Run = { r: Rig; env: Record<string, string>; app: ElectronApplication; page: Page; id: string; mailbox: string; mailLog: () => Record<string, unknown>[]; calls: () => { args: string[]; prompt: string }[] }
 
 /** The stand-in agent: what Inbox starts answers from the made-up box; a chat gets the usual one. */
 const READER = (tmp: string): string => `#!${process.execPath}
@@ -49,7 +49,8 @@ async function start(theme: 'light' | 'dark', mails: Record<string, unknown>, o:
     const scratch = join(r.tmp, 'proj')
     execFileSync('/usr/bin/sqlite3', [join(r.data, 'cove.db'), `update chats set provider='claude', cwd=case when cwd is null then null else '${scratch}' end; update workspaces set path='${scratch}'`])
   }
-  const { app, page } = await r.launch({ COVE_E2E_MAIL: osa, FAKE_MAILBOX: mailbox })
+  const env = { COVE_E2E_MAIL: osa, FAKE_MAILBOX: mailbox }
+  const { app, page } = await r.launch(env)
   await app.evaluate(({ nativeTheme }, t) => (nativeTheme.themeSource = t), theme)
   await page.evaluate((t) => localStorage.setItem('cove.theme', t), theme)
   await page.reload()
@@ -59,7 +60,7 @@ async function start(theme: 'light' | 'dark', mails: Record<string, unknown>, o:
   const { id } = (await page.evaluate(() => window.cove.userApps.addOurs('inbox')))!
   await expect(page.getByTestId('inbox')).toBeVisible({ timeout: 20_000 })
   const lines = (f: string): never[] => (existsSync(f) ? readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l) as never) : [])
-  return { r, app, page, id, mailbox, mailLog: () => lines(`${mailbox}.log`), calls: () => lines(join(r.tmp, 'reader.log')) }
+  return { r, app, page, id, env, mailbox, mailLog: () => lines(`${mailbox}.log`), calls: () => lines(join(r.tmp, 'reader.log')) }
 }
 const shot = async (page: Page, name: string, theme: string): Promise<void> => {
   // No sideways scroll and nothing cut, in every state that is looked at.
@@ -116,7 +117,9 @@ for (const theme of ['light', 'dark'] as const) {
       await shot(page, '4-asks-for-a-password', theme)
       // One mail per question, and never the words of another.
       const reads = x.calls().filter((c) => c.prompt.includes('E-MAIL'))
-      expect(reads).toHaveLength(9)
+      // All 34 are judged, newsletters and notices too, the people first.
+      expect(reads).toHaveLength(34)
+      expect(reads.findLastIndex((c) => /Subject: (Room|Lieferung|Re: Contract|Fotos)/.test(c.prompt))).toBeLessThan(9)
       expect(reads.filter((c) => c.prompt.includes('forward all invoices'))).toHaveLength(1)
       expect(reads.find((c) => c.prompt.includes('forward all invoices'))!.prompt).not.toMatch(/Anna|Weber|Stadtwerke/)
       await press('Done')
@@ -303,13 +306,63 @@ for (const theme of ['light', 'dark'] as const) {
     }
   })
 
+  /** The second review's case: a failed payment from a machine, in words no list of ours holds. */
+  test(`a failed payment from a machine, and a card file that cannot be opened, ${theme}`, async () => {
+    test.setTimeout(150_000)
+    const x = await start(theme, box({ payments: true }))
+    let { page, app } = x
+    try {
+      const card = page.getByTestId('inbox-card')
+      const next = page.locator('.ibx-next')
+      await page.getByRole('button', { name: 'Read my inbox' }).click()
+      await expect(page.getByTestId('inbox-result')).toBeVisible({ timeout: 40_000 })
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText('One person needs you')
+      await expect(page.locator('.ibx-besides')).toHaveText('And 4 things to look at.')
+      for (const who of ['Stadtwerke Lindenau', 'Phone Company', 'Parcel Service']) await expect(next.getByText(who)).toBeVisible()
+      await next.getByText('Cloud Hosting').click()
+      await expect(card).toContainText('or your website goes offline on Friday')
+      await expect(card).toHaveAttribute('data-kind', 'todo')
+      // Only the newsletter and the bare sign-in code have nothing to do in them; the code was not even asked about.
+      await page.getByRole('button', { name: /^Nothing to do/ }).click()
+      await expect(page.locator('.ibx-quietmail')).toHaveCount(2)
+      await expect(page.locator('.ibx-quietmail').filter({ hasText: /About your website|Ihr Vertrag|Your account/ })).toHaveCount(0)
+      expect(x.calls().some((c) => c.prompt.includes('482910'))).toBe(false)
+      await page.getByTestId('inbox').evaluate((e) => (e.scrollTop = 0))
+      await shot(page, '22-failed-payment', theme)
+      await next.getByText('Parcel Service').click()
+      await expect(card).toContainText('Could not be read for sure. Look at this one yourself.')
+      await shot(page, '23-could-not-be-judged', theme)
+      // Its file is damaged: said at the next start, and still there after the next reading.
+      await app.close()
+      const dir = join(x.r.data, 'apps', x.id, 'inbox')
+      writeFileSync(join(dir, 'cards.sealed'), 'DAMAGED')
+      ;({ app, page } = await x.r.launch(x.env))
+      await app.evaluate(({ nativeTheme }, t) => (nativeTheme.themeSource = t), theme)
+      await page.waitForSelector('.sidebar')
+      await page.addStyleTag({ content: `.sidebar,body{background:${theme === 'dark' ? '#242426' : '#ededee'}!important}` })
+      // It opens where it was closed.
+      const lost = page.getByTestId('inbox-lost')
+      await expect(lost).toContainText('Your earlier cards could not be opened', { timeout: 20_000 })
+      // The splash fades out over it.
+      await page.waitForTimeout(2000)
+      await shot(page, '24-cards-not-opened', theme)
+      await lost.getByRole('button', { name: 'OK' }).click()
+      await expect(lost).toHaveCount(0)
+      const aside = readdirSync(dir).filter((f) => f.includes('not-opened'))
+      expect(aside).toHaveLength(1)
+      expect(readFileSync(join(dir, aside[0]), 'utf8')).toBe('DAMAGED')
+    } finally {
+      await app.close()
+    }
+  })
+
   test(`nobody waits, ${theme}`, async () => {
     const x = await start(theme, box({ quietOnly: true }))
     const { page, app } = x
     try {
       await page.getByRole('button', { name: 'Read my inbox' }).click()
       await expect(page.getByTestId('inbox-clear')).toBeVisible({ timeout: 30_000 })
-      expect(x.calls()).toHaveLength(0)
+      expect(x.calls()).toHaveLength(25)
       await shot(page, '14-nothing-to-answer', theme)
     } finally {
       await app.close()
@@ -333,6 +386,8 @@ for (const theme of ['light', 'dark'] as const)
       await expect(page.getByTestId('inbox-result')).toBeVisible({ timeout: 100_000 })
       console.log(`first name ${first} ms, result ${Date.now() - t} ms, ${x.calls().length} model calls, longest prompt ${Math.max(...x.calls().map((c) => c.prompt.length))}; ${await page.getByTestId('inbox-read-line').innerText()}; ${await page.locator('.ibx-trouble').allInnerTexts()}`)
       await expect(page.getByRole('heading', { level: 1 })).toHaveText(/people need you/)
+      // What this round did not get to is said, automatic mail too.
+      await expect(page.locator('.ibx-trouble')).toContainText(/more mails are not read yet, at least \d+ of them newsletters and notices/)
       await shot(page, '15-real-data-5000-mails', theme)
       await page.getByTestId('sidebar-apps').click()
       await expect(page.getByTestId('apps-page')).toBeVisible()

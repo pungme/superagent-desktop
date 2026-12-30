@@ -117,6 +117,8 @@ export interface InboxDone {
   of: number
   /** Not read in this round: too many at once. */
   left: number
+  /** How many of those are known to be automatic. */
+  leftAuto?: number
   /** By itself in the morning. */
   own?: true
 }
@@ -141,6 +143,8 @@ export interface InboxState {
   style: InboxStyle
   /** Folders a look-up may search, chosen by the person. */
   projects: { name: string; path: string }[]
+  /** When the earlier cards could not be opened: their file was kept aside, and these are new ones. */
+  lost?: number
   /** Cards something is being done to right now. */
   busy: Record<string, 'draft' | 'look' | 'save' | 'send'>
 }
@@ -166,11 +170,13 @@ export interface InboxApi {
   mail: (app: string, id: string) => Promise<{ text: string } | { why: string }>
   setProjects: (app: string, paths: string[]) => Promise<InboxDid>
   forgetStyle: (app: string) => Promise<InboxDid>
+  /** The person has seen that the earlier cards could not be opened. */
+  lostSeen: (app: string) => Promise<InboxDid>
   on: (cb: (app: string) => void) => () => void
 }
 export const INBOX_CALLS = {
   state: 'state', read: 'read', stop: 'stop', rewrite: 'rewrite', keep: 'keep', look: 'look', found: 'found', save: 'save',
-  send: 'send', mark: 'mark', answerThere: 'answer-there', apart: 'apart', mail: 'mail', setProjects: 'projects', forgetStyle: 'forget-style'
+  send: 'send', mark: 'mark', answerThere: 'answer-there', apart: 'apart', mail: 'mail', setProjects: 'projects', forgetStyle: 'forget-style', lostSeen: 'lost-seen'
 } as const
 export const INBOX_EVENT = 'inbox:changed'
 
@@ -182,11 +188,14 @@ export function notReady(draft: string, fact?: Fact): string | null {
   return null
 }
 /** Said on every kind of card and on the send question, whenever a mail asks for its answers to go elsewhere. */
+const SHOWN = 5
 export function replyNote(c: Pick<Card, 'kind' | 'from' | 'to' | 'elsewhere' | 'draft'>): string | null {
   if (!c.elsewhere?.length) return null
-  const there = c.elsewhere.join(', ')
-  if (c.to !== c.from.address) return `This answer goes to ${c.to}, as you chose. The mail came from ${c.from.address || 'an unknown address'}.`
-  const asks = `Careful: this mail wants its answers sent to ${there}, not to ${c.from.address || 'who wrote it'}.`
+  const more = c.elsewhere.length - SHOWN
+  const strange = c.elsewhere.some((a) => /[^\x20-\x7e]/.test(a)) ? ' It has letters that may only look like plain ones.' : ''
+  const there = `${c.elsewhere.slice(0, SHOWN).join(', ')}${more > 0 ? ` and ${more} more` : ''}`
+  if (c.to !== c.from.address) return `This answer goes to ${c.to}, as you chose. The mail came from ${c.from.address || 'an unknown address'}.${strange}`
+  const asks = `Careful: this mail wants its answers sent to ${there}, not to ${c.from.address || 'who wrote it'}.${strange}`
   return c.kind === 'answer' || c.draft ? `${asks} Yours goes to who wrote it.` : asks
 }
 export const unprovenNote = (c: Pick<Card, 'from' | 'unproven'>): string | null =>

@@ -3,7 +3,7 @@ import { GAP } from '../../shared/inbox'
 import { DAY, type Mail, type SentMail } from '../../shared/inbox-read'
 import { MailError } from '../mail-draft'
 import type { Said } from './agent'
-import { EMPTY, Inbox, ONE_ROUND, type EngineDeps, type Kept, type OutMail } from './engine'
+import { AUTO_ROUND, EMPTY, Inbox, ONE_ROUND, type EngineDeps, type Kept, type OutMail } from './engine'
 
 const NOW = Date.parse('2026-01-14T10:00:00Z')
 type Box = Mail & { gone?: true }
@@ -64,12 +64,12 @@ describe('reading', () => {
     expect(r.out).toEqual({ saved: [], sent: [] })
   })
   it('says what it read and since when, and reads nothing twice', async () => {
-    const r = rig([mail('Anna', 'Can we meet?'), mail('News', 'Sale!', { headers: 'List-Id: x' })], { read: () => form() })
+    const r = rig([mail('Anna', 'Can we meet?'), mail('News', 'Sale!', { headers: 'List-Id: x' })], { read: (p) => form(p.includes('Sale!') ? { kind: 'nothing', wants: 'Advertises', draft: '' } : {}) })
     await r.inbox.read()
     expect(r.inbox.view().done).toMatchObject({ read: 2, of: 2, left: 0, since: NOW - 3 * DAY })
     expect(r.inbox.view().quiet).toMatchObject([{ kind: 'newsletter' }])
     await r.inbox.read()
-    expect(r.asked).toHaveLength(1)
+    expect(r.asked).toHaveLength(2)
     expect(r.inbox.view().cards).toHaveLength(1)
   })
   it('a newsletter that is a bill, or asks for a password, is read after all', async () => {
@@ -86,17 +86,19 @@ describe('reading', () => {
   it('5,000 mails: a round has an end, the rest is said, and the next rounds go on', async () => {
     const now = NOW
     const box = Array.from({ length: 5000 }, (_, i) => mail(`P${i}`, i % 3 ? 'Weekly deals' : 'Can you help?', { at: now - i * 1000, ...(i % 3 ? { headers: 'List-Id: x' } : {}) }))
-    const r = rig(box)
+    const r = rig(box, { read: (p) => form(p.includes('Weekly deals') ? { kind: 'nothing', wants: 'Advertises', draft: '' } : {}) })
     const t = Date.now()
+    const each = ONE_ROUND + AUTO_ROUND
     await r.inbox.read()
-    expect(r.asked).toHaveLength(ONE_ROUND)
+    expect(r.asked).toHaveLength(each)
     const first = r.inbox.view().done!
     expect(first.read + first.left).toBe(5000)
     await r.inbox.read()
-    expect(r.asked).toHaveLength(2 * ONE_ROUND)
+    expect(r.asked).toHaveLength(2 * each)
     expect(r.inbox.view().done!.left).toBeLessThan(first.left)
     for (let i = 0; i < 3; i++) await r.inbox.read()
-    expect(r.asked).toHaveLength(5 * ONE_ROUND)
+    // Fewer people than a round holds are left by then: their places stay empty.
+    expect(r.asked.length).toBeGreaterThan(4 * each)
     expect(Date.now() - t).toBeLessThan(8000)
   })
   it('Stop keeps what is there, and carrying on reads only what is missing', async () => {

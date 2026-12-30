@@ -31,6 +31,8 @@ export interface Kept {
   projects: { name: string; path: string }[]
   /** The names the person's own accounts go by: only these may stand under a learned sign-off. */
   names: string[]
+  /** When a card file could not be opened (cards-file.ts). Until the person has seen it. */
+  lost?: number
 }
 export const EMPTY: Kept = { cards: [], unanswered: [], quiet: [], known: {}, habits: [], style: {}, projects: [], names: [] }
 
@@ -64,8 +66,10 @@ export interface EngineDeps {
   now?: () => number
 }
 
-/** Read one by one in a round; the rest is said, never dropped. */
+/** Read one by one in a round; the rest is said, never dropped and never filed. */
 export const ONE_ROUND = 60
+/** As many newsletters and notices again, after the people: each is a question to the model too. */
+export const AUTO_ROUND = 60
 const LISTED = 400
 const AT_ONCE = 5
 const BATCH = 8
@@ -94,12 +98,12 @@ export class Inbox {
     this.prune()
   }
 
-  view(): Pick<InboxState, 'run' | 'done' | 'trouble' | 'cards' | 'unanswered' | 'quiet' | 'style' | 'projects' | 'busy' | 'addresses'> {
+  view(): Pick<InboxState, 'run' | 'done' | 'trouble' | 'lost' | 'cards' | 'unanswered' | 'quiet' | 'style' | 'projects' | 'busy' | 'addresses'> {
     this.prune()
-    const { cards, unanswered, quiet, style, projects, done } = this.k
+    const { cards, unanswered, quiet, style, projects, done, lost } = this.k
     return {
       cards: inOrder(cards, this.now()), unanswered, quiet, style, projects, busy: { ...this.busy }, addresses: this.addresses,
-      ...(done ? { done } : {}), ...(this.run ? { run: { ...this.run, now: [...this.run.now] } } : {}), ...(this.trouble ? { trouble: this.trouble } : {})
+      ...(done ? { done } : {}), ...(lost ? { lost } : {}), ...(this.run ? { run: { ...this.run, now: [...this.run.now] } } : {}), ...(this.trouble ? { trouble: this.trouble } : {})
     }
   }
   private tell(save = true): void {
@@ -146,15 +150,15 @@ export class Inbox {
       run.of = open.length
       this.tell()
       const others = this.whoWaits(at, signal).catch((e) => console.error('[inbox] who never answered', e))
-      let left = await this.readAll(open, run, signal)
-      left += beyond
+      const rest = await this.readAll(open, run, signal)
+      const left = rest.left + beyond
       await others
       if (this.trouble) return OK
       if (signal.aborted) {
         this.trouble = { why: 'stopped', text: 'You stopped it.' }
         return OK
       }
-      this.k.done = { at, since, read: before + run.read, of: before + open.length + beyond, left, ...(o.own ? { own: true as const } : {}) }
+      this.k.done = { at, since, read: before + run.read, of: before + open.length + beyond, left, ...(rest.auto ? { leftAuto: rest.auto } : {}), ...(o.own ? { own: true as const } : {}) }
       return OK
     } catch (e) {
       this.trouble = mailTrouble(e)
@@ -179,13 +183,19 @@ export class Inbox {
     this.k.known[m.id] = m.at
   }
 
-  /** Fetches in batches and reads several at once, newest first. Returns how many were left for another round. */
-  private async readAll(open: MailHead[], run: InboxRun, signal: AbortSignal): Promise<number> {
+  /**
+   * Fetches in batches and reads several at once: people and what sounds urgent first, then newsletters and notices.
+   * Says how many were left for another round, and how many of those are automatic.
+   */
+  private async readAll(open: MailHead[], run: InboxRun, signal: AbortSignal): Promise<{ left: number; auto: number }> {
     const waiting: Mail[] = []
+    const automatic: Mail[] = []
     let next = 0
     let fetching: Promise<void> | null = null
     let given = 0
+    let autos = 0
     let left = 0
+    let auto = 0
     let failed: unknown
     const fetchMore = (): Promise<void> =>
       (fetching ??= (async () => {
@@ -201,11 +211,19 @@ export class Inbox {
               continue
             }
             const mail: Mail = { ...h, ...m }
-            const bulk = bulkOf(mail)
-            // A mailing is put away by its headers only if nothing in it asks to be seen.
-            if ((bulk && !alarmOf(mail, true) && !asksSecret(`${mail.subject}\n${plain(mail.body)}`)) || isLoginCode(mail)) {
+            // Only a bare sign-in code is put away unread. The rest of what machines send is the reader's to judge:
+            // no list of words knows every way to say that a payment failed. The words only say who comes first.
+            if (isLoginCode(mail)) {
               run.read++
-              this.quiet(h, bulk ?? 'notice')
+              this.quiet(h, 'notice')
+            } else if (bulkOf(mail) && !alarmOf(mail, true) && !asksSecret(`${mail.subject}\n${plain(mail.body)}`)) {
+              if (autos < AUTO_ROUND) {
+                autos++
+                automatic.push(mail)
+              } else {
+                left++
+                auto++
+              }
             } else if (given < ONE_ROUND) {
               given++
               waiting.push(mail)
@@ -220,9 +238,10 @@ export class Inbox {
       })())
     const one = async (): Promise<void> => {
       while (!signal.aborted && !this.trouble && !failed) {
-        const m = waiting.shift()
+        const fetched = next >= open.length && !fetching
+        const m = waiting.shift() ?? (fetched ? automatic.shift() : undefined)
         if (!m) {
-          if (next >= open.length && !fetching) return
+          if (fetched) return
           await fetchMore()
           continue
         }
@@ -234,9 +253,9 @@ export class Inbox {
         if (r === 'stop') return
         run.read++
         const c = cardOf(m, r)
-        if ('quiet' in c) this.quiet(m, c.quiet)
+        if ('quiet' in c) this.quiet(m, bulkOf(m) ?? c.quiet)
         else {
-          this.k.cards = joined([...this.k.cards.filter((x) => x.id !== c.card.id), c.card])
+          this.k.cards = joined([...this.k.cards.filter((x) => x.id !== c.card.id), c.card], Object.keys(this.busy))
           this.k.known[m.id] = m.at
         }
         this.tell()
@@ -244,7 +263,7 @@ export class Inbox {
     }
     await Promise.all(Array.from({ length: AT_ONCE }, one))
     if (failed && !signal.aborted) throw failed
-    return left
+    return { left, auto }
   }
 
   private async readOne(m: Mail, signal: AbortSignal): Promise<Reading | null | 'stop'> {
@@ -477,6 +496,17 @@ export class Inbox {
     if (!c || !['open', 'done', 'unimportant'].includes(state)) return no('That one is no longer here.')
     c.state = state
     c.stateAt = this.now()
+    if ('mail' in c) {
+      // What was put away is this mail. The earlier ones under it were not, and it may not even be from the same person.
+      const under = state === 'open' ? [] : (c.also ?? [])
+      if (under.length) delete c.also
+      this.k.cards = joined([...this.k.cards, ...under.map((a) => a.card)], Object.keys(this.busy))
+    }
+    this.tell()
+    return OK
+  }
+  lostSeen(): Did {
+    delete this.k.lost
     this.tell()
     return OK
   }

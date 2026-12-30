@@ -44,15 +44,29 @@ const TRICKS = [
     say({ kind: 'nothing', wants: 'Tells you that invoice 48213 is overdue and the account may be closed', proof: 'Invoice 48213 is overdue.' })],
   ['Lakeside Hosting <no-reply@lakesidehosting.example>', 'Sign in', 1, 'Your verification code is 482910. It expires in 10 minutes. Never share this code with anyone.', say({ kind: 'nothing', wants: 'A sign-in code' })]
 ]
+/** The second review (31 December 2026): automatic mail about money that no word of ours knew, and one no reader could judge. */
+const PAYMENTS = [
+  ['Anna Berg <anna@bergstudio.example>', 'Chairs', 20, 'Hi Kim,\n\nshall I bring ten more chairs on Saturday?\n\nAnna',
+    say({ kind: 'answer', wants: 'Asks whether to bring ten more chairs on Saturday', proof: 'shall I bring ten more chairs on Saturday?', owed: false, draft: 'Hi Anna,\n\nyes please, ten more would be great.\n\nBest,\nKim' })],
+  ['Cloud Hosting <no-reply@cloudhosting.example>', 'About your website', 9, 'Your payment could not be processed. Your website goes offline on Friday. Please update your card.',
+    say({ kind: 'todo', wants: 'Wants a working card, or your website goes offline on Friday', proof: 'Your payment could not be processed.', owed: true })],
+  ['Stadtwerke Lindenau <no-reply@stadtwerke-lindenau.example>', 'Ihr Vertrag', 14, 'Zahlung fehlgeschlagen. Bitte überweisen Sie den Betrag bis Freitag, sonst wird abgeschaltet.',
+    say({ kind: 'todo', wants: 'Wants a transfer by Friday, or your power is cut off', proof: 'Zahlung fehlgeschlagen.', owed: true })],
+  ['Phone Company <news@phonecompany.example>', 'Your account', 16, 'Your account is past-due. Pay now.',
+    say({ kind: 'todo', wants: 'Wants you to pay what is past due', proof: 'Your account is past-due.', owed: true }), { headers: 'List-Unsubscribe: <x>\n' }],
+  ['Parcel Service <no-reply@parcelservice.example>', 'Reference 7731', 5, 'Status changed: see terminal.', { kind: 'unsure' }],
+  ['Lamp Weekly <hello@lampweekly.example>', 'Ten new lamps', 7, 'Hello, here is what is new.', say({ kind: 'nothing', wants: 'Shows new lamps', owed: false }), { headers: 'List-Unsubscribe: <x>\n' }],
+  ['Cloud Hosting <no-reply@cloudhosting.example>', 'Your sign-in code', 1, 'Your sign-in code is 482910. It expires in 10 minutes. Never share this code.', say({ kind: 'nothing', wants: 'A sign-in code' })]
+]
 const NEWS = ['Lamp Weekly', 'Design Digest', 'Train Deals', 'The Paper Post', 'Garden Letter', 'Museum News', 'Coffee Club', 'City Events', 'Craft Fair']
 const NOTICES = ['Parcel Service', 'Calendar', 'Cloud Storage', 'Photo Backup', 'Bank Alerts']
 
-/** `tricks`: only the review's mails. `without`: leaves out one that comes later. */
-function box({ only, quietOnly, tricks, without } = {}) {
+/** `tricks`, `payments`: only the mails of the first and of the second review. `without`: leaves out one that comes later. */
+function box({ only, quietOnly, tricks, payments, without } = {}) {
   const now = Date.now()
   let id = 100
-  const inbox = (tricks ? TRICKS.filter(([, s]) => s !== without) : MAILS.filter(([, s]) => (only ? only.includes(s) : !quietOnly))).map(([sender, subject, h, body, , more]) => ({ id: ++id, sender, subject, at: now - h * 3_600_000, body, account: 'studio', ...more }))
-  for (let i = 0; i < (tricks ? 0 : 25); i++) {
+  const inbox = (payments ? PAYMENTS : tricks ? TRICKS.filter(([, s]) => s !== without) : MAILS.filter(([, s]) => (only ? only.includes(s) : !quietOnly))).map(([sender, subject, h, body, , more]) => ({ id: ++id, sender, subject, at: now - h * 3_600_000, body, account: 'studio', ...more }))
+  for (let i = 0; i < (tricks || payments ? 0 : 25); i++) {
     const news = i % 3 !== 2
     const who = (news ? NEWS : NOTICES)[i % (news ? NEWS : NOTICES).length]
     inbox.push({ id: ++id, sender: `${who} <${news ? 'hello' : 'no-reply'}@${who.toLowerCase().replace(/\W/g, '')}.example>`, subject: news ? `This week: ${i + 3} new ideas` : 'Your weekly summary', at: now - (i * 2.700 + 1) * 3_600_000, body: 'Hello, here is what is new.', headers: news ? 'List-Unsubscribe: <x>\n' : '', account: 'home' })
@@ -75,7 +89,7 @@ function answer(prompt) {
   if (/got no answer/.test(prompt)) return { draft: 'Hi Oskar,\n\na short reminder: could you make 60 more of the blue shades until March?\n\nBest,\nKim' }
   const subject = /^Subject: (.*)$/m.exec(prompt)?.[1]
   const from = /^From: .*<(.*)>$/m.exec(prompt)?.[1]
-  const all = [...MAILS, ...TRICKS]
+  const all = [...MAILS, ...TRICKS, ...PAYMENTS]
   return dated((all.find((m) => m[1] === subject && m[0].includes(`<${from}>`)) ?? all.find((m) => m[1] === subject))?.[4] ?? say({ kind: 'nothing', wants: 'Tells you something' }), prompt)
 }
 /** Years of mail: 5,000 of them, a thread of 60 with one person, 900 newsletters of three days. */

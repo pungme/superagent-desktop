@@ -9,13 +9,17 @@ never move the reading into a chat, never give the app's chat the mails, never l
 - **Fetch**: `main/inbox/mail-script.ts`, fixed JXA, only reading, through `mailForInbox` (mail.ts) and its connection gate.
 - **Reader**: `main/inbox/agent.ts`. Claude or Codex, one mail per question, started without tools, MCP servers, settings or
   files, in an empty folder. Claude is ended when its start names a tool or it uses one; Codex when it tries one (a quick read-only
-  command can have run by then: 0.155.1 keeps `unified_exec` on). Such an answer is thrown away. Antigravity is never used.
+  command can have run by then: 0.155.1 keeps `unified_exec` on). Such an answer is thrown away, but **the command has run**: say so wherever the reader's
+  limits are described. Antigravity is never used.
 - **Rules**: `shared/inbox-read.ts`, pure. What the reader says is checked here: form, proof, links, secrets, bills. The answer
   goes to the sender. Every other Reply-To, same domain or not, is said (`replyNote`: card and send question); only the person's
   press (`answerThere`) sends it there. `joined` folds a card only when nothing is hidden by it and keeps it whole in `also`.
-  `isLoginCode` never wins over a bill or a request for a password. A learned sign-off comes from `ownPart` alone, with the account's own name.
-- **Work**: `main/inbox/engine.ts` (rounds of 60, Stop, carry on, learning, look-up in chosen projects with `lookup.ts`).
+  **Automatic mail goes to the reader too**: words cannot tell a harmless notice from a failed payment (31 December review). Only a
+  bare sign-in code skips it (`isLoginCode`: every sentence must be a known one). Do not add words instead; `alarmOf` is only a
+  net under the reader and says who is read first. "Paid" cancels a bill only with the reader's `owed: false`. A learned sign-off comes from `ownPart` alone, with the account's own name.
+- **Work**: `main/inbox/engine.ts` (a round: 60 mails of people, then 60 automatic ones; what is left is said; Stop, carry on, learning, look-up in chosen projects with `lookup.ts`).
 - **Kept**: `apps/<id>/inbox/cards.sealed`, sealed with the logins' cipher (never in the open; without a key, only in memory).
+  A file that cannot be opened is said on the page and moved aside, never written over (`cards-file.ts`).
   Open cards go after 45 days (`prune`, also when nobody opens the app). After "Use it" (`looked`) no prompt holds the mail again.
 - **Save and send** are the existing mail tools. Send asks every time with `send-card.ts`: `ApprovalCard.once` opens all of the text
   and takes "for this turn" away, in hooks.ts too. Only Inbox sets it; a phone and Today show their usual card.
@@ -23,6 +27,7 @@ never move the reading into a chat, never give the app's chat the mails, never l
 - **Numbers**: the headline counts people, the cards also bills and warnings; `besides` says the difference, so they add up.
   A reading stopped and carried on, or done in rounds, is counted as one.
 
-Tests: `main/inbox/*.test.ts` (`review.test.ts`: the security review's four findings, each fails on b5dbd718), `shared/inbox-read.test.ts`, `e2e/inbox.spec.ts` (made-up Mail `_fake-mail.cjs`, stand-in agent;
+Tests: `main/inbox/*.test.ts` (`review.test.ts`: the security review's four findings, each fails on b5dbd718;
+`review-2.test.ts`: the second review's examples), `shared/inbox-read.test.ts`, `e2e/inbox.spec.ts` (made-up Mail `_fake-mail.cjs`, stand-in agent;
 INBOX_SHOTS, INBOX_PICTURE for the store's pictures, COVE_PERF_DATA for 5,000 mails on a data_copy). No test starts a real
 Claude, Codex or Apple Mail.

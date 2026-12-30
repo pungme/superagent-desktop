@@ -94,7 +94,19 @@ function Inside({ app, st, load }: { app: UserApp; st: InboxState; load: () => v
       </Start>
     )
   if (st.run) return <Reading app={app} st={st} did={did} error={error} />
-  const trouble = st.trouble && <Trouble st={st} again={() => read()} />
+  const trouble = (st.trouble || st.lost) && (
+    <>
+      {st.lost && (
+        <div className="ibx-trouble" role="alert" data-testid="inbox-lost">
+          <p>Your earlier cards could not be opened, so Inbox started without them. Their file is kept on this Mac, and nothing was written over it. Mail itself is not touched.</p>
+          <button className="ibx-quiet" onClick={() => void did(api().lostSeen(app.id))}>
+            OK
+          </button>
+        </div>
+      )}
+      {st.trouble && <Trouble st={st} again={() => read()} />}
+    </>
+  )
   if (!st.done && !st.cards.length)
     return (
       <Start title="Who needs an answer?" words="I write drafts. You send.">
@@ -246,12 +258,14 @@ function Result({ app, st, did, read, error, trouble }: { app: UserApp; st: Inbo
     if (e.detail > 1 && Date.now() - came.current < 500) e.stopPropagation()
   }
   const dealt = async (id: string, work: Promise<InboxDid>, text: string, undo = false): Promise<void> => {
+    // `undo`: only this mail was put away. The earlier ones under it are cards again.
+    const under = undo ? (st.cards.find((c) => c.id === id)?.also?.length ?? 0) : 0
     if (!(await did(work))) return
     setPicked(null)
-    setLast({ id, text, undo })
+    setLast({ id, text: under ? `${text} The ${under === 1 ? 'mail' : `${under} mails`} before it ${under === 1 ? 'is' : 'are'} here again.` : text, undo })
   }
   // Mails nobody has read yet may hold somebody who waits: never "All answered" before that.
-  const whole = !trouble && !done?.left
+  const whole = !st.trouble && !done?.left
   const at = now ? todo.indexOf(now) + 1 : 0
   return (
     <div className="ibx-result" data-testid="inbox-result" onClickCapture={early}>
@@ -266,9 +280,9 @@ function Result({ app, st, did, read, error, trouble }: { app: UserApp; st: Inbo
         </p>
       </header>
       {trouble}
-      {!!done?.left && !trouble && (
+      {!!done?.left && !st.trouble && (
         <div className="ibx-trouble">
-          <p>{done.left} more {done.left === 1 ? 'mail is' : 'mails are'} not read yet.</p>
+          <p>{done.left} more {done.left === 1 ? 'mail is' : 'mails are'} not read yet{done.leftAuto ? `, ${done.leftAuto === done.left ? (done.left === 1 ? 'a newsletter or notice' : 'all newsletters and notices') : `at least ${done.leftAuto} of them newsletters and notices`}` : ''}.</p>
           <button className="ibx-quiet" onClick={() => read()}>
             Read them too
           </button>

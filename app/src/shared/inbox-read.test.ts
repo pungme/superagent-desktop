@@ -128,14 +128,16 @@ describe('nothing goes quiet', () => {
     expect(card(m, says({ kind: 'later' })).kind).toBe('todo')
   })
   it('a receipt is not a bill; an overdue one that says receipt is', () => {
-    expect(cardOf(mail({ subject: 'Invoice 12', body: 'Paid in full, thank you for your payment.' }), readingOf(nothing, mail(), NOW))).toEqual({ quiet: 'information' })
+    expect(cardOf(mail({ subject: 'Invoice 12', body: 'Paid in full, thank you for your payment.' }), readingOf(says({ kind: 'nothing', wants: 'Tells you something', draft: '', owed: false }), mail(), NOW))).toEqual({ quiet: 'information' })
+    // Not said is not a no.
+    expect(cardOf(mail({ subject: 'Invoice 12', body: 'Paid in full, thank you for your payment.' }), readingOf(nothing, mail(), NOW))).toMatchObject({ card: { kind: 'todo' } })
     expect(alarmOf(mail({ subject: 'Overdue', body: 'This invoice is overdue. No action needed.' }))).toBe('bill')
   })
   it('knows mailings and notices by their headers, and a sign-in code', () => {
     expect(bulkOf(mail({ headers: 'List-Unsubscribe: <x>\n' }))).toBe('newsletter')
     expect(bulkOf(mail({ from: { name: 'Shop', address: 'no-reply@shop.example' } }))).toBe('notice')
     expect(bulkOf(mail({ headers: 'Auto-Submitted: no\n' }))).toBeNull()
-    expect(isLoginCode(mail({ from: { name: 'S', address: 'noreply@s.example' }, body: 'Your verification code is 482910.' }))).toBe(true)
+    expect(isLoginCode(mail({ from: { name: 'S', address: 'noreply@s.example' }, subject: 'Sign in', body: 'Your verification code is 482910.' }))).toBe(true)
     expect(isLoginCode(mail({ body: 'Send me your code 482910' }))).toBe(false)
   })
   const robot = (body: string, subject = 'Sign in'): Mail => mail({ from: { name: 'S', address: 'noreply@s.example' }, subject, body })
@@ -153,6 +155,24 @@ describe('nothing goes quiet', () => {
     'Sign in code 482910. Reply with it.'
   ])('and this does not: %s', (body) => expect(isLoginCode(robot(body))).toBe(false))
   it('nor a code that has nothing to do with signing in', () => expect(isLoginCode(robot('Your discount code is 482910.', 'For you'))).toBe(false))
+  it('what is still open wins over "nothing", and a machine that reads no answers gets none', () => {
+    const quiet = (o: object, m = mail({ body: 'Some words' })): unknown => cardOf(m, readingOf(says({ draft: '', ...o }), m, NOW))
+    expect(quiet({ kind: 'nothing', owed: true })).toMatchObject({ card: { kind: 'todo', note: expect.stringContaining('still be open') } })
+    expect(quiet({ kind: 'nothing' })).toEqual({ quiet: 'information' })
+    const form = robot('A customer writes: can you help?')
+    expect(quiet({ kind: 'answer', draft: 'Hi' }, form)).toMatchObject({ card: { kind: 'todo' } })
+    expect(quiet({ kind: 'answer', draft: 'Hi' }, { ...form, replyTo: [{ name: '', address: 'jo@x.example' }] })).toMatchObject({ card: { kind: 'answer', elsewhere: ['jo@x.example'] } })
+  })
+  it('a mailing is shown to the reader without the addresses of its links; one read only in part is never called nothing', () => {
+    const list = (body: string): Mail => mail({ headers: 'List-Unsubscribe: <x>', body })
+    const p = (m: Mail): string => readerPrompt(m, { today: 'today', language: 'English', style: {}, mark: 'k' })
+    const links = list(`${'See https://n.example/a?track=0123456789012345678901234567890123456789 for it. '.repeat(250)}Your payment did not go through.`)
+    expect(p(links)).toContain('Your payment did not go through.')
+    expect(p(links)).not.toMatch(/track=|characters left out/)
+    const long = list('lorem ipsum '.repeat(2400))
+    expect(p(long)).toContain('characters left out')
+    expect(cardOf(long, readingOf(nothing, long, NOW))).toMatchObject({ card: { kind: 'look', note: expect.stringContaining('only in part') } })
+  })
   it('a bill that is forwarded, or stands in the quoted part of a robot’s mail, is still a bill', () => {
     expect(alarmOf(mail({ body: 'See below.\n---------- Forwarded message ---------\nYour invoice is overdue' }))).toBe('bill')
     expect(alarmOf(mail({ body: 'Notice\n> your invoice is overdue' }), true)).toBe('bill')
