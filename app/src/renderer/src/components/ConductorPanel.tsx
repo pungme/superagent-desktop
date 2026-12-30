@@ -100,7 +100,7 @@ import { useSectionLinger } from '../lib/use-section-linger'
 import { lingerPlace } from '../../../shared/section-linger'
 import { cardLine, sameText, slotWords } from '../../../shared/agent-card'
 import { useAgentFilter } from '../lib/agent-filter'
-import { onAnswered } from '../lib/permission-answered'
+import { onAnswered, onQuestionSent } from '../lib/permission-answered'
 import { decide } from '../lib/decisions-store'
 import { stepClamped } from '../../../shared/shortcut-sheet'
 import {
@@ -504,6 +504,15 @@ export function ConductorPanel({
         const at = Date.now()
         setAnswerNow(at)
         setAnswers((a) => ({ ...a, [s.chatId]: { key, text: allow ? 'Allowed' : 'Denied', at } }))
+      }),
+    []
+  )
+  useEffect(
+    () =>
+      onQuestionSent(({ chatId, key, text }) => {
+        const at = Date.now()
+        setAnswerNow(at)
+        setAnswers((a) => ({ ...a, [chatId]: { key, text, at } }))
       }),
     []
   )

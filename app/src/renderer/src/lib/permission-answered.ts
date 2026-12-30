@@ -37,3 +37,20 @@ export function onUnanswered(on: (requestId: string) => void): () => void {
   window.addEventListener(PERMISSION_UNANSWERED, h)
   return () => window.removeEventListener(PERMISSION_UNANSWERED, h)
 }
+
+/** An agent's question answered in the card above the Conductor's message box and sent: its card in the list says "Sent: …". */
+export interface QuestionSent {
+  chatId: string
+  /** Which question (`requestKey`), so a newer one is never hidden by this answer. */
+  key: string
+  text: string
+}
+export const QUESTION_SENT = 'cove:question-sent'
+export function announceQuestionSent(detail: QuestionSent): void {
+  window.dispatchEvent(new CustomEvent(QUESTION_SENT, { detail }))
+}
+export function onQuestionSent(on: (a: QuestionSent) => void): () => void {
+  const h = (e: Event): void => on((e as CustomEvent<QuestionSent>).detail)
+  window.addEventListener(QUESTION_SENT, h)
+  return () => window.removeEventListener(QUESTION_SENT, h)
+}

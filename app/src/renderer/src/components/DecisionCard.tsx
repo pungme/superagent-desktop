@@ -4,9 +4,10 @@ import { agentRef, agentTopic, humanApproval, titleWithoutKey, type ConductorSes
 import { isKeyTool, kindWord, kindsLine, openIds, type Decision, type Settled } from '../../../shared/decisions'
 import type { ApprovalAction } from '../lib/approval-keys'
 import { hintOf } from '../lib/approval-keys'
+import { requestKey } from '../lib/card-answer'
 import { backTo, decisions, settled, useDecisions, watchDecisions } from '../lib/decisions-store'
 import { keyAtKeyCard } from '../lib/key-use'
-import { announceAnswered, announceUnanswered } from '../lib/permission-answered'
+import { announceAnswered, announceQuestionSent, announceUnanswered } from '../lib/permission-answered'
 import { usePressPause } from '../lib/press-pause'
 import { usePermissionKeys } from '../lib/use-permission-keys'
 import { useStore } from '../state'
@@ -395,7 +396,10 @@ function Body({
               deliver={!d.main}
               other
               onAnswer={d.main ? onAnswerOwn : undefined}
-              onSent={(text) => settled(workspaceId, d.id, { text, by: 'here' })}
+              onSent={(text) => {
+                settled(workspaceId, d.id, { text, by: 'here' })
+                if (!d.main) announceQuestionSent({ chatId: d.chatId, key: requestKey({ ask: spec })!, text })
+              }}
               onFailed={(why) => decisions.failed(workspaceId, d.id, why)}
               media={d.askImages?.length ? <AskImages images={d.askImages} onOpen={onImage} /> : undefined}
             />

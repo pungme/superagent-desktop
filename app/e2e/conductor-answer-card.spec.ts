@@ -223,7 +223,7 @@ test('Needs you is only a request with choices, and the card answers it', async 
     await expect(card(made.ids.perm).getByTestId('conductor-decide')).toContainText('git push origin main')
     // A plain-text question shows no buttons and no amber, and no ask on the card.
     await expect(card(made.ids.text).getByTestId('conductor-card-ask')).toHaveCount(0)
-    await expect(card(made.ids.text).getByTestId('conductor-pill')).not.toContainText('Needs you')
+    await expect(card(made.ids.text)).not.toContainText('Needs you')
     await shot('before-answering')
 
     // The phone gets the same request, not a flag: `conductor.get` carries the ask block's
