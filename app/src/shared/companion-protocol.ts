@@ -454,6 +454,8 @@ export interface WireMachine {
    * `approval.enroll` {key: P-256 public key, x9.63, base64} once per pairing;
    * `approval.secure` {id, approve, digest, sig?} (sig: required for a yes);
    * `approval.again` {id} puts a question nobody answered in time up once more.
+   * 2 = also `approval.card` {id} -> {ask: SecureAsk}: the card that waits, wherever it is in the chat
+   * (`gone` when it was answered or ran out, `unavailable` when it is too long for a phone).
    */
   approvals?: number
   /**
@@ -1194,6 +1196,7 @@ export type RpcMethod =
   | 'macAsk.open'
   | 'macAsk.answer'
   | 'approval.again'
+  | 'approval.card'
   | 'routines.list'
   | 'routines.runNow'
   | 'board.list'

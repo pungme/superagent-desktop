@@ -1558,6 +1558,7 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
       ['k1', 'approval.enroll', { key: 'AAAA' }],
       ['k2', 'approval.secure', { id: 'gate-x', approve: true, digest: 'd', sig: 's' }],
       ['k3', 'approval.again', { id: 'gate-x' }],
+      ['k7', 'approval.card', { id: 'gate-x' }],
       ['k5', 'macAsk.open', { kind: 'close', workspaceId: 'w1', chatId: 'c1' }],
       ['k6', 'macAsk.answer', { id: 'mac-x', button: 'close' }]
     ] as const) {
