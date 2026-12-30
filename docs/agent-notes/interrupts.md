@@ -214,7 +214,8 @@ chats on 3 accounts, none with a status code, while another chat on one of those
   or a clean-up: those keep the CLI's own retries. A slow answer without a failed try is waited for without limit (healthy first
   answers took up to 199 s that morning). That a new process does better than the CLI's own retry is not proven: both worked at times.
 - **Silence pauses after 30 min or six runs** (`SILENT_MAX_MS`), not after one run: an outage of 17 minutes ends by itself.
-- agents.log has a `recovery` line for each of these. Tests: `main/model-recovery-silent.test.ts` (the times above).
+- agents.log has a `recovery` line for each of these. Tests: `main/model-recovery-silent.test.ts` (the times above), and in the real window
+  `e2e/silent-claude.spec.ts` (SILENT_REAL=1, seven minutes).
 
 `claudeRetryEnv` sets `CLAUDE_CODE_MAX_RETRIES=4` and `API_TIMEOUT_MS=300000` (the CLI's second wait, 10 min by default); explicit
 settings win. **The first wait stays the CLI's own 180 s.** 60 s was set once and taken out in a19c6f21, with the retry limit by
