@@ -36,7 +36,7 @@ The first screen's main button always does something: with nothing written it op
 They are found by their name; nothing else has to list them. The smallest one is `example` (the entry in
 `app-catalog.ts` and `catalog/example.html`), which only the tests can add.
 
-Flags: `featured: true` puts it first on the store page; `left: true` takes it off the page (who has it keeps it, it
+Flags: `featured: true` puts it first on the store page (one app: Monday report until the new Meetings takes it); `left: true` takes it off the page (who has it keeps it, it
 still starts and gets fixes); `retired: true` is the old kind that never changes again.
 
 ## What it declares (`agent` in the entry)
@@ -45,18 +45,23 @@ still starts and gets fixes); `retired: true` is the old kind that never changes
 agent: {
   does: ['…', '…', '…'],          // the store's "What it does"
   uses: ['web', 'files', 'projects', 'mail', 'microphone'],  // the store's "What it may use"; only what is true
+  never: 'I write drafts. You send.',  // one short promise, in the store and on the first screen
   reads: 'One sentence.',         // what it reads outside the app, and that it changes nothing there
   start: {
+    title: 'What happened this week?',      // large on its first screen; without it, the entry's `line`
+    many: true,                             // optional: several projects make one job, ticked; the button starts it
     hint: 'What should it look at?',        // in the empty field
     button: 'Count it',
     say: 'Count what is here:',             // told to the agent; the words and paths follow
-    choose: ['project', 'folder', 'files'], // the picker; dropping works for the same things
+    choose: ['project', 'folder', 'files', 'pages'], // the picker (pages: web pages kept as projects); dropping works for the same things
     found: { list: 'things', one: 'thing', many: 'things' },   // counted while it works: "4 things"
     open: { list, text, done, button, say, typed }             // optional, below
   },
   actions: [                                // buttons under a result
     { label: 'Count again', say: 'Count it again' },
-    { label: 'Save as PDF…', say: 'Save the result as a PDF in this folder:', choose: 'folder' }
+    { label: 'Save as PDF…', say: 'Save the result as a PDF in this folder:', choose: 'folder' },
+    { label: 'Save as PDF…', pdf: true },                      // or Superagent prints the page as it stands, no agent
+    { label: 'Open the folder', show: { list: 'things', where: 'file' } }   // no agent either, below
   ],
   follow: 'Ask about these, or say what to change',            // in the follow-up box
   opens: { list: 'things', text: 'name', where: 'where' }      // optional, below
@@ -76,6 +81,8 @@ agent: {
 - **`found.having`**: only entries with this field filled in are counted ("12 invoices", not the ones still missing).
 - **`own.days: 'month'`** with `when: 'day-1 08:00'`: by itself once a month (`day-1` to `day-28`).
 - **`next`**: the page may set this key (`superagent.data.set('next', 'Write it up')`) to the label of the action that should stand out now. It only orders buttons that are there.
+- **`show`: the folder of what was saved.** The newest entry of the list whose file is still there is shown in its folder. Nothing is opened
+  or run, and with no file left it says so. The entry must keep the whole path.
 - **`fill`** (beside `agent`) tells the agent the lists and their fields, and what it must never do.
 
 ## Steps of its own (`main/user-app-steps.ts`)
@@ -143,5 +150,5 @@ way, finished and failed. No test shows what a real agent does.
 ## Files
 
 `shared/app-catalog.ts` (the shapes), `shared/app-job.ts` (what the panel says, from the chat's events), `main/user-app-start.ts` (the
-start), `main/user-app-steps.ts` (an app's own steps), `renderer/…/AppStart.tsx` (the panel). IPC: `user-apps:start`, `:stop`, `:choose`, `:open-picked`,
+start), `main/user-app-steps.ts` (an app's own steps), `renderer/…/AppStart.tsx` (the panel). IPC: `user-apps:start`, `:stop`, `:choose`, `:open-picked`, `:show-folder`, `:pdf`,
 `:tiles`. What a page saves reaches the panel by `onAppSaved` (`user-app-view.ts`), at once: nothing polls.

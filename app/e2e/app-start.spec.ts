@@ -84,6 +84,20 @@ test('a chosen project, folder or dropped file starts it; the page itself cannot
     await expect(panel(page)).toContainText('Counted.', { timeout: 20_000 })
     expect(told(r)).toEqual([expect.stringContaining(`Count what is here:\n\n${r.pages}`)])
 
+    // The newest saved file is shown in its folder: at once, no agent. None there: said.
+    await run.app.evaluate(({ shell }) => {
+      shell.showItemInFolder = (p) => void ((globalThis as { shown?: string }).shown = p)
+    })
+    const folder = panel(page).getByRole('button', { name: 'Open the folder' })
+    await folder.click()
+    await expect(panel(page)).toContainText('There is no saved file to show yet')
+    await inApp(run.app, t.id, `{ DB.things[0].where = ${JSON.stringify(r.pages)}; save(); void 0 }`)
+    await expect(async () => {
+      await folder.click()
+      expect(await run.app.evaluate(() => (globalThis as { shown?: string }).shown)).toBe(r.pages)
+    }).toPass({ timeout: 15_000 })
+    expect(told(r)).toHaveLength(1)
+
     // Where to save is asked before the job is given.
     await panel(page).getByRole('button', { name: 'Save as PDF…' }).click()
     await expect(panel(page)).toContainText('Saved.', { timeout: 20_000 })

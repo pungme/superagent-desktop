@@ -87,6 +87,8 @@ export interface AppAction {
   choose?: 'folder'
   /** Superagent saves the page as it stands as a PDF, where the person says: at once, with no agent. The page's print styles count. */
   pdf?: true
+  /** Superagent shows the newest file of this list in its folder, at once and with no agent: "Open the folder". Nothing is opened or run. */
+  show?: { list: string; where: string }
 }
 
 /**
@@ -136,6 +138,7 @@ export const CATALOG: CatalogApp[] = [
     icon: 'chart',
     color: 'blue',
     version: 1,
+    featured: true,
     agent: {
       does: ['Reads what changed in the projects, folders and pages you tick', 'Writes the week in one sentence, up to three numbers, and what is done, stuck and next', 'Keeps the source of every number and line, one click away'],
       uses: ['projects', 'files', 'web'],
@@ -292,7 +295,7 @@ export const CATALOG: CatalogApp[] = [
         found: { list: 'things', one: 'thing', many: 'things' },
         open: { list: 'things', text: 'name', done: 'fixed', button: 'Fix this', say: 'Fix this:' }
       },
-      actions: [{ label: 'Count again', say: 'Count it again' }, { label: 'Save as PDF…', say: 'Save the result as a PDF in this folder:', choose: 'folder' }],
+      actions: [{ label: 'Count again', say: 'Count it again' }, { label: 'Save as PDF…', say: 'Save the result as a PDF in this folder:', choose: 'folder' }, { label: 'Open the folder', show: { list: 'things', where: 'where' } }],
       follow: 'Ask about these, or say what to change',
       opens: { list: 'things', text: 'name', where: 'where' }
     },

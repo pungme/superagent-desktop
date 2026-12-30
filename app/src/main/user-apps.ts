@@ -80,7 +80,7 @@ import { setStaysOnAgent } from './accounts'
 import { receivedChatScope } from './user-app-guard'
 import { isGenerating, logBus } from './companion/log'
 import { appAgentState } from './user-app-agent'
-import { startApp, startState } from './user-app-start'
+import { shownFile, startApp, startState } from './user-app-start'
 import { registerExampleSteps } from './user-app-examples'
 import { stepsOf } from './user-app-steps'
 import { changesThisWeek } from './project-pulse'
@@ -546,6 +546,12 @@ export function registerUserApps(): void {
     if (!existsSync(path)) return false
     shell.showItemInFolder(path)
     return true
+  })
+  ipcMain.handle('user-apps:show-folder', (_e, id: unknown, label: unknown) => {
+    const a = isAppId(id) ? appRow(getDb(), id) : undefined
+    const file = a && shownFile(a, String(label), pathsOf(a.id))
+    if (file) shell.showItemInFolder(file)
+    return !!file
   })
   // The page as it stands, on paper: from Superagent's own button. The page itself cannot print or save (user-app-lock.ts).
   ipcMain.handle('user-apps:pdf', async (e, id: unknown): Promise<'saved' | 'cancelled' | 'failed'> => {

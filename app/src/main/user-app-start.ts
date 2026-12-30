@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { existsSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { basename, isAbsolute } from 'node:path'
 import { agentOf } from '../shared/app-catalog'
 import { isMonth, monthWords } from '../shared/months'
@@ -164,6 +165,17 @@ function prepare(
     note = `\n\n(It is in the app already, with the id ${item}.)`
   }
   return { what, text: [say, words, given].filter(Boolean).join('\n\n') + note, ...(item ? { item } : {}) }
+}
+
+/** The newest file the app keeps for this button (`AppAction.show`), if one is still there: only to be shown in its folder. */
+export function shownFile(a: { origin: string; catalogId: string | null }, label: string, p: AppPaths): string | undefined {
+  const show = agentOf(a)?.actions?.find((x) => x.label === label)?.show
+  if (!show) return undefined
+  return keptIn(p)
+    .lists(show.list)
+    .map((x) => String(x[show.where] ?? '').trim().replace(/^~(?=\/)/, homedir()))
+    .reverse()
+    .find((f) => isAbsolute(f) && existsSync(f))
 }
 
 /** What the agent says it is on (apps_hand_in's `doing`): better words than its last tool call. */

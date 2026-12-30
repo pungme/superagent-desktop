@@ -431,9 +431,9 @@ button.appsp-tile:hover { background: var(--hover); }
 .appsp-facts p { margin: 0 0 8px; }
 .appsp-facts ul { margin: 0 0 8px; padding-left: 16px; }
 .appsp-facts li + li { margin-top: 4px; }
-.appsp-three { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 1px; margin: 18px 0 0; border: 1px solid var(--border); border-radius: 14px; background: var(--border); overflow: hidden; }
+.appsp-three { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 1px; margin: 18px 0 0; border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
 .appsp-shot { margin-top: 22px; }
-.appsp-three > div { padding: 11px 15px 12px; background: var(--bg-content); }
+.appsp-three > div { padding: 11px 15px 12px; box-shadow: 0 0 0 1px var(--border); }
 .appsp-three dt { font-size: 12px; color: var(--text-secondary); }
 .appsp-three dd { margin: 2px 0 0; font-size: 13.5px; font-weight: 600; line-height: 1.4; color: var(--text-primary); }
 .appsp-lead .appsp-open b { font-size: 17px; }

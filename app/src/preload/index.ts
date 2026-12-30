@@ -529,6 +529,8 @@ export interface CoveApi {
     choose: (what: 'folder' | 'files' | 'both') => Promise<string[]>
     /** Its web address to open, true when its file is shown in its folder, false when it is not there. */
     openPicked: (id: string) => Promise<string | boolean>
+    /** The newest file an app's button (`AppAction.show`) is about, shown in its folder; false when there is none. */
+    showFolder: (id: string, label: string) => Promise<boolean>
     open: (id: string) => Promise<{ chatId: string } | null>
     rename: (id: string, name: string) => Promise<UserApp | null>
     /** When its agent works by itself (shared/app-schedule.ts); null stops it. */
@@ -2539,6 +2541,7 @@ const cove: CoveApi = {
     pdf: (id) => ipcRenderer.invoke('user-apps:pdf', id),
     choose: (what) => ipcRenderer.invoke('user-apps:choose', what),
     openPicked: (id) => ipcRenderer.invoke('user-apps:open-picked', id),
+    showFolder: (id, label) => ipcRenderer.invoke('user-apps:show-folder', id, label),
     open: (id) => ipcRenderer.invoke('user-apps:open', id),
     rename: (id, name) => ipcRenderer.invoke('user-apps:rename', id, name),
     ownTime: (id, when) => ipcRenderer.invoke('user-apps:own-time', id, when),

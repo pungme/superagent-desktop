@@ -71,6 +71,10 @@ for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
       await expect(page.getByTestId('new-app-sheet')).toBeHidden()
       await expect(store).toBeVisible()
       await store.getByRole('textbox').fill('')
+      // Nothing of their own yet: the shop comes first, with one app large at its top.
+      await expect(store.locator('section').first()).toHaveAttribute('aria-label', 'Get apps')
+      await expect(store.locator('.appsp-lead')).toHaveCount(1)
+      await expect(store.locator('.appsp-lead')).toHaveAttribute('data-app', 'monday-report')
       await store.locator('[data-app="bills"] .appsp-open').click()
       await both('03-app-page')
       await page.keyboard.press('Escape')
@@ -80,7 +84,14 @@ for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
       for (const [catalog, words] of Object.entries(USE)) {
         await page.getByTestId('sidebar-apps').click()
         // Get adds it and becomes Open, where it is; Open opens it at its first screen.
-        await store.getByRole('button', { name: `Get ${NAMES[catalog]}` }).click()
+        const get = store.getByRole('button', { name: `Get ${NAMES[catalog]}` })
+        await get.scrollIntoViewIfNeeded()
+        const before = await get.boundingBox()
+        await get.click()
+        const now = store.locator(`[data-app="${catalog}"]`).getByRole('button', { name: `Open ${NAMES[catalog]}`, exact: true })
+        await expect(now).toBeVisible()
+        // The button stays under the pointer.
+        expect(Math.abs((await now.boundingBox())!.y - before!.y), catalog).toBeLessThan(2)
         await store.getByRole('button', { name: `Open ${NAMES[catalog]}`, exact: true }).first().click()
         await expect(page.getByTestId('app-first').filter({ visible: true })).toBeVisible()
         await expect(store).toBeHidden()
@@ -106,7 +117,15 @@ for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
       await expect(store.locator('.appsp-mine')).toHaveCount(5)
       await expect(store.locator('[data-app="bills"]').getByRole('button', { name: 'Open Bills' })).toBeVisible()
       await expect(store.getByRole('button', { name: /^Get / })).toHaveCount(0)
+      // Theirs come first once they had some.
+      await expect(store.locator('section').first()).toHaveAttribute('aria-label', 'Your apps')
       await both('04-yours')
+      // Removed and got again: as it was, with everything in it.
+      await store.getByRole('button', { name: 'Remove Bills' }).click()
+      await expect(store.locator('.appsp-mine')).toHaveCount(4)
+      await store.getByRole('button', { name: 'Get Bills' }).click()
+      await expect(store.locator('.appsp-mine')).toHaveCount(5)
+      expect(readFileSync(join(r.data, 'apps', ids.bills, 'data.json'), 'utf8')).toContain('Studio Kern')
       // Sending one that has nothing of the person's in it.
       const send = async (): Promise<void> => {
         await store.getByRole('button', { name: 'More for Bills' }).click()
