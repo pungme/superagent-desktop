@@ -61,6 +61,8 @@ final class Session: @unchecked Sendable {
   var volatile = ""
   var lastSaid = ""
   var reader: Task<Void, Never>?
+  /// A meeting's words broke off.
+  var broke = false
 
   init(id: Int, analyzer: SpeechAnalyzer, transcriber: any SpeechModule,
        builder: AsyncStream<AnalyzerInput>.Continuation, target: AVAudioFormat, timed: Bool = false) {
@@ -109,7 +111,8 @@ final class Session: @unchecked Sendable {
 
 /// A meeting's results: each finished stretch once with its times, and what is being said now.
 @available(macOS 26, *)
-func tellSegments(_ st: SpeechTranscriber, id: Int, offset: Double) async {
+/// False when it broke off: "final" must not follow, or what is missing would count as heard.
+func tellSegments(_ st: SpeechTranscriber, id: Int, offset: Double) async -> Bool {
   func at(_ t: CMTime) -> Double { ((offset + t.seconds) * 100).rounded() / 100 }
   do {
     for try await r in st.results {
@@ -123,9 +126,12 @@ func tellSegments(_ st: SpeechTranscriber, id: Int, offset: Double) async {
       }
       say(["t": "heard", "id": id, "to": at(r.range.end)])
     }
+    return true
   } catch is CancellationError {
+    return false
   } catch {
     say(["t": "error", "id": id, "message": error.localizedDescription])
+    return false
   }
 }
 
@@ -272,7 +278,7 @@ actor Engine {
         analysisContext: ctx)
       let s = Session(id: id, analyzer: analyzer, transcriber: transcriber, builder: builder, target: target, timed: timed)
       if timed, let st = transcriber as? SpeechTranscriber {
-        s.reader = Task { await tellSegments(st, id: id, offset: 0) }
+        s.reader = Task { if !(await tellSegments(st, id: id, offset: 0)) { s.broke = true } }
         session = s
         return
       }
@@ -321,7 +327,10 @@ actor Engine {
       // One piece at a time: the next is read when this one is taken, and no more than a minute ahead.
       let last = try await analyzer.analyzeSequence(AsyncStream(unfolding: { pieces.next() }))
       if let last { try await analyzer.finalizeAndFinish(through: last) } else { await analyzer.cancelAndFinishNow() }
-      await reader.value
+      guard await reader.value else {
+        say(["t": "error", "id": 0, "message": "The speech engine stopped"])
+        return
+      }
       if let e = pieces.failed { throw e }
       say(["t": "final", "id": 0, "text": "", "ms": Int(Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000)])
     } catch {
@@ -338,8 +347,13 @@ actor Engine {
       try await s.analyzer.finalizeAndFinishThroughEndOfInput()
     } catch {
       say(["t": "error", "id": s.id, "message": error.localizedDescription])
+      s.broke = true
     }
     await s.reader?.value
+    if s.timed && s.broke {
+      say(["t": "error", "id": s.id, "message": "The speech engine stopped"])
+      return
+    }
     let ms = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000
     say(["t": "final", "id": s.id, "text": s.text, "ms": Int(ms.rounded())])
   }

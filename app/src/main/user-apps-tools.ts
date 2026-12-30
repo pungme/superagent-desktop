@@ -16,6 +16,7 @@ import { checkApp, openApps } from './user-app-view'
 import {
   changeUserApp,
   deleteUserApp,
+  recordingEnds,
   everyUserApp,
   makeUserApp,
   openUserApp,
@@ -374,7 +375,8 @@ export function registerUserAppTools(
     async (a) => {
       const it = pick(a.id)
       if (!it) return none(a.id)
-      const o = await ask('apps_delete', `Move the app “${it.name}” to the Trash, with everything you entered in it`)
+      const ends = await recordingEnds(it.id)
+      const o = await ask('apps_delete', `Move the app “${it.name}” to the Trash, with everything you entered in it${ends && `. ${ends}`}`)
       if (o !== 'yes') return said('The person did not say yes, so it stays.', true)
       const r = await deleteUserApp(it.id)
       return r.ok ? said(`${it.name} is in the Trash.`) : said(r.why, true)

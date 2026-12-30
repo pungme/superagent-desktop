@@ -26,23 +26,35 @@ type Said =
   | { t: 'error' | 'unavailable'; message: string }
   | { t: 'locales'; supported: string[]; installed: string[] }
 
-function eachLine(p: ChildProcess, on: (l: Said) => void): void {
+/** `broke`: what was said could not be taken (the disk is full). Nothing after it is, so no gap is stepped over. */
+function eachLine(p: ChildProcess, on: (l: Said) => void, broke?: (e: unknown) => void): void {
   let buf = ''
+  let stuck = false
   p.stdout?.setEncoding('utf8')
   p.stdout?.on('data', (c: string) => {
     buf += c
     let nl: number
-    while ((nl = buf.indexOf('\n')) >= 0) {
+    while (!stuck && (nl = buf.indexOf('\n')) >= 0) {
       const raw = buf.slice(0, nl)
       buf = buf.slice(nl + 1)
+      let l: Said
       try {
-        on(JSON.parse(raw) as Said)
+        l = JSON.parse(raw) as Said
       } catch {
-        // not a line of ours
+        continue // not a line of ours
+      }
+      if (!l || typeof l !== 'object') continue
+      try {
+        on(l)
+      } catch (e) {
+        stuck = true
+        broke?.(e)
       }
     }
   })
 }
+
+const UNSAVED = 'the disk is full or cannot be written to'
 
 export class LiveSpeech {
   private p: ChildProcess
@@ -52,6 +64,12 @@ export class LiveSpeech {
   constructor(bin: string, lang: string, offset: number, h: Heard, died: (why: string) => void) {
     this.p = spawn(bin, ['--locale', lang], { stdio: ['pipe', 'pipe', 'ignore'] })
     let why = 'The speech engine stopped'
+    let failed = false
+    const fail = (text: string): void => {
+      if (!failed) why = text
+      failed = true
+      this.p.kill()
+    }
     const stop = (): void => {
       if (this.over) return
       this.over = true
@@ -59,7 +77,8 @@ export class LiveSpeech {
       else died(why)
     }
     eachLine(this.p, (l) => {
-      if (this.over) return
+      // After an error nothing counts, least of all "final".
+      if (this.over || failed) return
       if (l.t === 'segment') h.line({ from: offset + l.from, to: offset + l.to, text: l.text })
       else if (l.t === 'words') h.now?.(l.text)
       else if (l.t === 'heard') h.upTo?.(offset + l.to)
@@ -69,9 +88,11 @@ export class LiveSpeech {
         this.ended?.(true)
         this.p.kill()
       } else if (l.t === 'error' || l.t === 'unavailable') {
-        why = l.message
-        this.p.kill()
+        fail(l.message)
       }
+    }, (e) => {
+      console.error('[meetings] could not save what was said', e)
+      fail(UNSAVED)
     })
     this.p.stdin?.on('error', () => {})
     this.p.on('error', stop)
@@ -110,15 +131,24 @@ export function transcribeFile(bin: string, path: string, o: { from: number; lan
   return new Promise((resolve) => {
     const p = spawn(bin, ['--transcribe', path, '--from', String(o.from), '--locale', o.lang], { stdio: ['ignore', 'pipe', 'ignore'] })
     let why: string | null = 'The speech engine stopped'
+    let failed = false
+    const fail = (text: string): void => {
+      if (!failed) why = text
+      failed = true
+      p.kill()
+    }
     const stop = (): void => void p.kill()
     signal?.addEventListener('abort', stop, { once: true })
     eachLine(p, (l) => {
-      if (signal?.aborted) return
+      if (signal?.aborted || failed) return
       if (l.t === 'segment') h.line({ from: l.from, to: l.to, text: l.text })
       else if (l.t === 'heard') h.upTo?.(l.to)
       else if (l.t === 'assets') h.model?.(l.progress)
       else if (l.t === 'final') why = null
-      else if (l.t === 'error' || l.t === 'unavailable') why = l.message
+      else if (l.t === 'error' || l.t === 'unavailable') fail(l.message)
+    }, (e) => {
+      console.error('[meetings] could not save what was said', e)
+      fail(UNSAVED)
     })
     let told = false
     const end = (): void => {

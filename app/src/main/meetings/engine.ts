@@ -4,24 +4,24 @@ import { existsSync, rmSync } from 'node:fs'
 import { basename, extname } from 'node:path'
 import {
   clock, LOUD, loudness, MAX_SECONDS, RATE, SOUND_FILES, timeTitle,
-  type Line, type Meeting, type MeetingEvent, type Minutes, type MinutesAgent, type MinutesItem, type MinutesList, type Problem
+  type Line, type Meeting, type MeetingEvent, type MeetingRow, type Minutes, type MinutesAgent, type MinutesItem, type MinutesList, type Problem
 } from '../../shared/meetings'
 import { closedSoFar, minutesPrompt, readMinutes } from '../../shared/meeting-minutes'
-import { levelsOf, MeetingStore, mendWav, readWav, soundThere, WavFile } from './store'
+import { holdsSound, levelsOf, MeetingStore, mendWav, readWav, sizeOf, soundThere, WavFile } from './store'
 import { CallSound, LiveSpeech, transcribeFile, type Heard } from './speech'
 
 /**
  * What a meeting goes through: recorded, its words, the minutes. Each step is on disk before the next
  * one starts, so a quit or a crash goes on where it was. No Electron here: what it needs is handed in.
  */
-export type Answer = { ok: true; text: string; by: MinutesAgent } | { ok: false; fix: Problem['fix']; why: string }
+export type Answer = { ok: true; text: string; by: MinutesAgent; account?: string } | { ok: false; fix: Problem['fix']; why: string }
 export interface EngineDeps {
   /** native/dictate, or null: the window makes the words (Whisper). */
   speech: string | null
   callSound: string | null
   tell: (e: MeetingEvent) => void
-  /** One answer from the person's agent, which has no tools. */
-  ask: (prompt: string, signal: AbortSignal, soFar: (text: string) => void) => Promise<Answer>
+  /** One answer from the person's agent, which has no tools. `told`: whose the person was told it is. */
+  ask: (prompt: string, signal: AbortSignal, soFar: (text: string) => void, told?: MinutesAgent) => Promise<Answer>
   /** macOS packs and reads sound files; elsewhere the .wav stays. */
   afconvert?: string
   now?: () => number
@@ -52,6 +52,9 @@ export class Meetings {
   private live: Live | null = null
   private jobs = new Map<string, { stop: AbortController; done: Promise<void> }>()
   private wantPieces = new Map<string, () => void>()
+  /** What went wrong and could not even be written down (a full disk): shown until it is tried again. */
+  private stuck = new Map<string, { problem: Problem; cut?: true }>()
+  private closed = false
   constructor(readonly store: MeetingStore, private d: EngineDeps) {}
 
   get recording(): string | null {
@@ -70,16 +73,41 @@ export class Meetings {
     return m
   }
 
+  private stick(id: string, text: string, cut?: true): void {
+    const step = this.store.get(id)?.step
+    this.stuck.set(id, { problem: { fix: step === 'minutes' ? 'minutes' : 'words', text }, ...(cut ? { cut } : {}) })
+    this.d.tell({ t: 'meeting', id })
+    this.d.tell({ t: 'list' })
+  }
+  /** As the person sees it. */
+  view(id: string): Meeting | undefined {
+    const m = this.store.get(id)
+    const s = m && this.stuck.get(id)
+    return s ? { ...m, step: 'ready', problem: s.problem } : m
+  }
+  rows(): MeetingRow[] {
+    return this.store.rows().map((r) => {
+      const s = this.stuck.get(r.id)
+      return s ? { ...r, step: 'ready' as const, problem: s.problem } : r
+    })
+  }
+  /** Written out up to here. A line can be on disk a moment before the note that it is. */
+  private from(id: string): number {
+    return Math.max(this.store.get(id)?.heardTo ?? 0, this.store.lines(id).at(-1)?.to ?? 0)
+  }
+
   // --- recording ------------------------------------------------------------------------------
 
-  start(o: { lang: string; call: boolean; file?: string; title?: string }): Meeting {
+  start(o: { lang: string; call: boolean; file?: string; title?: string; agent?: MinutesAgent }): Meeting {
+    if (this.closed) throw new Error('Meetings is closed.')
     if (this.live) throw new Error('A meeting is being recorded already.')
     const at = this.now()
     const m = this.store.create({
       title: (o.title ?? o.file?.replace(/\.[^.]+$/, ''))?.trim().slice(0, 90) || timeTitle(at),
       // The name it has in the person's calendar is theirs.
       titleBy: o.title ? 'person' : o.file ? 'file' : 'time',
-      startedAt: at, seconds: 0, lang: o.lang, source: o.file ? 'file' : 'recorded', step: 'recording', sound: 'audio.wav', heardTo: 0, levels: []
+      startedAt: at, seconds: 0, lang: o.lang, source: o.file ? 'file' : 'recorded', step: 'recording', sound: 'audio.wav', heardTo: 0, levels: [],
+      ...(o.agent ? { agent: o.agent } : {})
     })
     let wav: WavFile
     try {
@@ -138,7 +166,7 @@ export class Meetings {
 
   private hear(live: Live, m: Meeting): void {
     if (!this.d.speech) return void this.d.tell({ t: 'listen', id: m.id })
-    const from = this.store.get(m.id)?.heardTo ?? 0
+    const from = this.from(m.id)
     live.speech = new LiveSpeech(this.d.speech, m.lang, from, this.heard(m.id, live), (why) => {
       live.speech = null
       console.error('[meetings] speech helper ended while recording:', why)
@@ -207,76 +235,88 @@ export class Meetings {
   }
 
   /** The person pressed Stop (or the window went away): the words are finished and the minutes written. */
-  async stop(id: string): Promise<void> {
+  async stop(id: string, o: { cut?: true } = {}): Promise<void> {
     const live = this.live
     if (!live || live.id !== id || live.over) return
-    live.over = true
-    live.call?.stop()
-    try {
-      live.wav.close()
-    } catch (e) {
-      console.error('[meetings] could not close the sound', e)
-    }
-    this.live = null
+    this.shut(live)
     if (live.wav.seconds < 1) {
       live.speech?.kill()
       this.store.remove(id)
       this.d.tell({ t: 'list' })
       return
     }
-    this.changed(id, { seconds: live.wav.seconds, step: 'words' })
+    try {
+      this.changed(id, { seconds: live.wav.seconds, step: 'words', ...o })
+    } catch (e) {
+      console.error('[meetings] could not note that the recording ended', e)
+      live.speech?.kill()
+      this.stick(id, 'The recording ended and is kept, but the disk is full or cannot be written to. Free some space, then try again.', o.cut)
+      return
+    }
     this.d.tell({ t: 'list' })
     const said = live.speech ? live.speech.end() : Promise.resolve(false)
     await this.go(id, said)
   }
 
-  /** Superagent quits: what is there is right, and the next start goes on with it. */
+  /** Nothing hears any more and nothing says it does. Before any saving, which can fail. */
+  private shut(live: Live): void {
+    live.over = true
+    this.live = null
+    live.call?.stop()
+    try {
+      live.wav.close()
+    } catch (e) {
+      console.error('[meetings] could not close the sound', e)
+    }
+    this.d.tell({ t: 'over', id: live.id })
+  }
+
+  /** Superagent quits, or the app goes to the Trash: what is there is right, and the next start goes on with it. */
   close(): void {
+    this.closed = true
     for (const j of this.jobs.values()) j.stop.abort('quit')
     const live = this.live
     if (!live) return
-    live.over = true
-    live.call?.stop()
     live.speech?.kill()
-    try {
-      live.wav.close()
-    } catch {
-      // mended on the next start
-    }
+    this.shut(live)
   }
 
   /** On start: what a quit or a crash left half done. */
   resume(): Promise<void>[] {
-    return this.store.all().flatMap((m) => {
-      if (m.step === 'ready' || this.jobs.has(m.id) || this.live?.id === m.id) return []
+    return this.store.all().flatMap((m) => this.pickUp(m.id, true) ?? [])
+  }
+  private pickUp(id: string, cut?: true): Promise<void> | null {
+    const m = this.store.get(id)
+    if (!m || m.step === 'ready' || this.jobs.has(id) || this.live?.id === id) return null
+    try {
       if (m.step === 'recording') {
-        let seconds = 0
-        try {
-          seconds = mendWav(this.store.path(m.id, 'audio.wav'))
-        } catch {
-          // no sound at all
+        const wav = this.store.path(id, 'audio.wav')
+        // Only what certainly holds nothing goes. A file that cannot be looked at throws, and stays.
+        if (!holdsSound(wav) && !sizeOf(this.store.path(id, 'words.jsonl'))) {
+          this.store.remove(id)
+          this.d.tell({ t: 'list' })
+          return null
         }
-        if (seconds < 1) {
-          this.store.remove(m.id)
-          return []
-        }
-        // A line can be on disk a moment before the note that it is.
-        const heardTo = Math.min(seconds, Math.max(m.heardTo, this.store.lines(m.id).at(-1)?.to ?? 0))
-        this.store.change(m.id, { seconds, heardTo, step: 'words', cut: true })
+        const seconds = mendWav(wav)
+        this.store.change(id, { seconds, heardTo: Math.min(seconds, this.from(id)), step: 'words', ...(cut ? { cut } : {}) })
       }
-      return [this.go(m.id)]
-    })
+    } catch (e) {
+      console.error('[meetings] could not go on with', id, e)
+      this.stick(id, 'This recording is kept, but it could not be opened or changed. See that the disk has space and its folder may be written to, then try again.', cut)
+      return null
+    }
+    return this.go(id)
   }
 
   // --- a file, or notes -----------------------------------------------------------------------
 
-  async addFile(path: string, lang: string): Promise<Meeting> {
+  async addFile(path: string, lang: string, agent?: MinutesAgent): Promise<Meeting> {
     if (!this.d.afconvert) throw new Error('Not here')
     const ext = extname(path).slice(1).toLowerCase()
     if (!SOUND_FILES.includes(ext)) throw new Error(`This is not a sound file Meetings can read. It reads ${SOUND_FILES.slice(0, 8).join(', ')} and the sound of mp4 and mov.`)
     const at = this.now()
     const name = basename(path, extname(path)).slice(0, 90)
-    const m = this.store.create({ title: name || timeTitle(at), titleBy: 'file', startedAt: at, seconds: 0, lang, source: 'file', step: 'words', sound: 'audio.wav', heardTo: 0, levels: [] })
+    const m = this.store.create({ title: name || timeTitle(at), titleBy: 'file', startedAt: at, seconds: 0, lang, source: 'file', step: 'words', sound: 'audio.wav', heardTo: 0, levels: [], ...(agent ? { agent } : {}) })
     this.d.tell({ t: 'list' })
     const wav = this.store.path(m.id, 'audio.wav')
     const ok = await run(this.d.afconvert, ['-f', 'WAVE', '-d', `LEI16@${RATE}`, '-c', '1', path, wav])
@@ -327,12 +367,12 @@ export class Meetings {
     }
   }
 
-  addNotes(text: string): Meeting | null {
+  addNotes(text: string, agent?: MinutesAgent): Meeting | null {
     const lines = text.replace(/\r/g, '').split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 5000)
     if (!lines.length) return null
     const at = this.now()
     const first = lines[0].replace(/^#+\s*/, '')
-    const m = this.store.create({ title: first.slice(0, 90), titleBy: 'time', startedAt: at, seconds: 0, lang: '', source: 'notes', step: 'minutes', heardTo: 0, levels: [] })
+    const m = this.store.create({ title: first.slice(0, 90), titleBy: 'time', startedAt: at, seconds: 0, lang: '', source: 'notes', step: 'minutes', heardTo: 0, levels: [], ...(agent ? { agent } : {}) })
     for (const t of lines) this.store.addLine(m.id, { from: 0, to: 0, text: t.slice(0, 4000) })
     this.d.tell({ t: 'list' })
     void this.go(m.id)
@@ -345,13 +385,18 @@ export class Meetings {
   go(id: string, live: Promise<boolean> = Promise.resolve(false)): Promise<void> {
     const have = this.jobs.get(id)
     if (have) return have.done
+    if (this.stuck.delete(id)) this.d.tell({ t: 'meeting', id })
     const stop = new AbortController()
     const done = this.steps(id, live, stop.signal)
       .catch((e) => {
         console.error('[meetings]', id, e)
         // Deleted, or its folder went away: nobody to tell.
-        if (this.store.get(id) && !stop.signal.aborted && existsSync(this.store.dir(id)))
+        if (!this.store.get(id) || stop.signal.aborted || !existsSync(this.store.dir(id))) return
+        try {
           this.changed(id, { step: 'ready', problem: { fix: this.store.get(id)!.step === 'words' ? 'words' : 'minutes', text: 'Something went wrong here. The recording is safe.' } })
+        } catch {
+          this.stick(id, 'The disk is full or cannot be written to. What was recorded is kept. Free some space, then try again.')
+        }
       })
       .finally(() => {
         this.jobs.delete(id)
@@ -395,7 +440,7 @@ export class Meetings {
       const path = soundThere(this.store, m)
       if (!path) return 'the sound is gone'
       this.d.tell({ t: 'progress', id: m.id, step: 'words', part: m.heardTo / Math.max(1, m.seconds) })
-      return transcribeFile(this.d.speech, path, { from: this.store.get(m.id)!.heardTo, lang: m.lang }, this.heard(m.id), signal)
+      return transcribeFile(this.d.speech, path, { from: this.from(m.id), lang: m.lang }, this.heard(m.id), signal)
     }
     // The window makes them, a piece at a time.
     return new Promise((resolve) => {
@@ -416,7 +461,7 @@ export class Meetings {
     if (!m || (m.step !== 'recording' && m.step !== 'words')) return null
     const recording = this.live?.id === id
     const have = recording ? this.live!.wav.seconds : m.seconds
-    const from = m.heardTo
+    const from = this.from(id)
     if (recording && have - from < PIECE_MAX) return 'wait'
     if (have - from < 0.3) return null
     const samples = readWav(this.store.path(id, 'audio.wav'), from, Math.min(have, from + PIECE_MAX))
@@ -440,10 +485,11 @@ export class Meetings {
     if (!m || to <= m.heardTo || (m.step !== 'recording' && m.step !== 'words')) return
     const parts = text.match(/[^.!?。？！]+[.!?。？！]*\s*/gu)?.map((t) => t.trim()).filter(Boolean) ?? []
     const all = parts.reduce((n, t) => n + t.length, 0)
-    let at = m.heardTo
+    const from = this.from(id)
+    let at = from
     for (const t of parts) {
       // Whisper gives no times for a sentence: its share of the piece is close enough to find it.
-      const next = at + ((to - m.heardTo) * t.length) / all
+      const next = at + ((to - from) * t.length) / all
       const line = { from: at, to: next, text: t }
       this.d.tell({ t: 'line', id, n: this.store.addLine(id, line), line })
       at = next
@@ -458,7 +504,12 @@ export class Meetings {
     const j = this.jobs.get(id)
     if (this.store.get(id)?.step !== 'words') return
     j?.stop.abort('words')
-    this.changed(id, { step: 'ready', problem: { fix: 'words', text: `The words could not be written out: ${why.slice(0, 160)}. The recording is safe.` } })
+    const text = `The words could not be written out: ${why.slice(0, 160)}. The recording is safe.`
+    try {
+      this.changed(id, { step: 'ready', problem: { fix: 'words', text } })
+    } catch {
+      this.stick(id, text)
+    }
   }
 
   /** An hour as .wav is 115 MB, packed 15. The .wav goes only once the other one is whole. */
@@ -489,7 +540,7 @@ export class Meetings {
       this.d.tell({ t: 'part', id: m.id, title: got.title, minutes: got.minutes })
     }
     const again = async (): Promise<Answer> =>
-      this.d.ask(minutesPrompt({ startedAt: m.startedAt, lang: m.lang, notes: m.source === 'notes', lines, mark: `=====${randomBytes(8).toString('hex')}=====` }), signal, soFar)
+      this.d.ask(minutesPrompt({ startedAt: m.startedAt, lang: m.lang, notes: m.source === 'notes', lines, mark: `=====${randomBytes(8).toString('hex')}=====` }), signal, soFar, this.store.get(m.id)?.agent)
     for (let tries = 0; ; tries++) {
       const a = await again()
       if (signal.aborted || !this.store.get(m.id)) return
@@ -497,7 +548,7 @@ export class Meetings {
       if (a.ok && got) {
         const now = this.store.get(m.id)!
         this.changed(m.id, {
-          step: 'ready', problem: undefined, minutes: got.minutes, by: a.by,
+          step: 'ready', problem: undefined, minutes: got.minutes, by: a.by, account: a.account,
           ...(got.title && now.titleBy !== 'person' ? { title: got.title, titleBy: 'minutes' as const } : {})
         })
         return
@@ -511,13 +562,28 @@ export class Meetings {
 
   // --- the person's own hand ---------------------------------------------------------------------
 
-  again(id: string, step: 'words' | 'minutes'): void {
+  /** `agent`: the person says who may have the words now. */
+  again(id: string, step: 'words' | 'minutes', agent?: MinutesAgent): void {
     const m = this.store.get(id)
+    const s = this.stuck.get(id)
+    if (m && s && m.step !== 'ready') {
+      try {
+        if (agent) this.store.change(id, { agent })
+      } catch {
+        return // Still stuck, and still said.
+      }
+      void this.pickUp(id, s.cut)
+      return
+    }
     if (!m || m.step !== 'ready') return
     if (step === 'words') {
       if (!soundThere(this.store, m)) return
     } else if (!this.store.lines(id).length) return
-    this.changed(id, { step, problem: undefined, cut: undefined })
+    try {
+      this.changed(id, { step, problem: undefined, cut: undefined, ...(agent ? { agent } : {}) })
+    } catch {
+      return this.stick(id, 'The disk is full or cannot be written to. What was recorded is kept. Free some space, then try again.')
+    }
     void this.go(id)
   }
   rename(id: string, title: string): void {
@@ -538,6 +604,7 @@ export class Meetings {
     if (this.live?.id === id) return
     this.jobs.get(id)?.stop.abort('deleted')
     this.store.remove(id)
+    this.stuck.delete(id)
     this.d.tell({ t: 'list' })
   }
 }

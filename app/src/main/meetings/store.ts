@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs'
+import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, truncateSync, writeFileSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
 import { loudness, MINUTES_LISTS, RATE, type Line, type Meeting, type MeetingHit, type MeetingRow, type OpenTodo } from '../../shared/meetings'
 
@@ -9,11 +9,22 @@ import { loudness, MINUTES_LISTS, RATE, type Line, type Meeting, type MeetingHit
  */
 
 const ID = /^[a-z0-9-]{4,60}$/
+/** 0 when it is not there. Any other trouble is thrown: unreadable is not empty. */
+export function sizeOf(path: string): number {
+  try {
+    return statSync(path).size
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return 0
+    throw e
+  }
+}
 export const isMeetingId = (s: unknown): s is string => typeof s === 'string' && ID.test(s)
 
 export class MeetingStore {
   private kept = new Map<string, Meeting>()
   private words = new Map<string, Line[]>()
+  /** The last line on disk is cut: the next one starts on its own. */
+  private torn = new Set<string>()
   constructor(readonly root: string) {}
 
   dir(id: string): string {
@@ -27,16 +38,22 @@ export class MeetingStore {
   create(m: Omit<Meeting, 'id'>, id = `${new Date(m.startedAt).toISOString().slice(0, 10)}-${randomBytes(4).toString('hex')}`): Meeting {
     mkdirSync(this.dir(id), { recursive: true, mode: 0o700 })
     const made = { id, ...m }
-    this.save(made)
+    try {
+      this.save(made)
+    } catch (e) {
+      rmSync(this.dir(id), { recursive: true, force: true })
+      throw e
+    }
     return made
   }
 
   save(m: Meeting): void {
-    this.kept.set(m.id, m)
     // Whole or not at all: a full disk or a crash never leaves half a meeting.
     const to = this.path(m.id, 'meeting.json')
     writeFileSync(`${to}.new`, JSON.stringify(m), { mode: 0o600 })
     renameSync(`${to}.new`, to)
+    // Only now: what is shown is what a restart would find.
+    this.kept.set(m.id, m)
   }
   change(id: string, set: Partial<Meeting>): Meeting | undefined {
     const m = this.get(id)
@@ -77,8 +94,7 @@ export class MeetingStore {
     const out: Line[] = []
     try {
       const raw = readFileSync(this.path(id, 'words.jsonl'), 'utf8')
-      // Cut in the middle of a line: the next one starts on its own.
-      if (raw && !raw.endsWith('\n')) appendFileSync(this.path(id, 'words.jsonl'), '\n')
+      if (raw && !raw.endsWith('\n')) this.torn.add(id)
       for (const l of raw.split('\n')) {
         if (!l) continue
         try {
@@ -96,7 +112,20 @@ export class MeetingStore {
   }
   addLine(id: string, line: Line): number {
     const all = this.lines(id)
-    appendFileSync(this.path(id, 'words.jsonl'), JSON.stringify(line) + '\n', { mode: 0o600 })
+    const p = this.path(id, 'words.jsonl')
+    const before = sizeOf(p)
+    try {
+      appendFileSync(p, `${this.torn.has(id) ? '\n' : ''}${JSON.stringify(line)}\n`, { mode: 0o600 })
+    } catch (e) {
+      // Half of it may be there: taken back, or else the next one starts on its own.
+      try {
+        if (sizeOf(p) > before) truncateSync(p, before)
+      } catch {
+        this.torn.add(id)
+      }
+      throw e
+    }
+    this.torn.delete(id)
     all.push(line)
     return all.length - 1
   }
@@ -152,6 +181,8 @@ export class MeetingStore {
 // --- the sound while it is recorded: a .wav that is right at every moment ---------------------
 
 const HEAD = 44
+/** Whether a recording's file holds any sound at all. */
+export const holdsSound = (path: string): boolean => sizeOf(path) > HEAD + 1
 function wavHead(bytes: number): Buffer {
   const h = Buffer.alloc(HEAD)
   h.write('RIFF', 0)

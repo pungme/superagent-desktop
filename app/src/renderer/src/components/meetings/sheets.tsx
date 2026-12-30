@@ -44,7 +44,7 @@ export function MailSheet({ app, m, close }: { app: string; m: Meeting; close: (
         <i />
         <button onClick={close}>{says?.ok ? 'Done' : 'Cancel'}</button>
         {!says?.ok && (
-          <button className="go" disabled={busy} onClick={() => void save()}>
+          <button className="go" data-agent-off disabled={busy} onClick={() => void save()}>
             {busy ? 'Saving…' : 'Save as a draft'}
           </button>
         )}
@@ -99,7 +99,7 @@ export function SendSheet({ app, m, item, to, close }: { app: string; m: Meeting
       <div className="mt-sheet-foot">
         <i />
         <button onClick={close}>Cancel</button>
-        <button className="go" disabled={busy || !project || !text.trim()} onClick={() => void go()}>
+        <button className="go" data-agent-off disabled={busy || !project || !text.trim()} onClick={() => void go()}>
           {to === 'board' ? 'Add the card' : 'Start the agent'}
         </button>
       </div>

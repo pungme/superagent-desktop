@@ -87,11 +87,11 @@ export function MeetingPage({ app, id, st }: { app: string; id: string; st: Meet
   if (!m || !lines) return <div className="mt-page" />
   const busy = m.step === 'words' || m.step === 'minutes'
   const agent = st.agents.find((a) => a.id === (m.by ?? st.agent))?.name ?? 'Your agent'
-  const other = st.agents.find((a) => a.ready && a.id !== st.agent)
+  const other = st.agents.find((a) => a.ready && a.id !== (m.agent ?? st.agent))
   const minutes = m.minutes && !(m.step === 'minutes') ? m.minutes : part?.minutes
   const point = (list: MinutesList, item: string, set: Partial<MinutesItem> | null): void => void window.cove.meetings.point(app, id, list, item, set)
-  const fix = async (what: 'words' | 'minutes'): Promise<void> => {
-    await window.cove.meetings.again(app, id, what)
+  const fix = async (what: 'words' | 'minutes', who?: 'claude' | 'codex'): Promise<void> => {
+    await window.cove.meetings.again(app, id, what, who)
     void loadMeetings(app)
   }
 
@@ -115,7 +115,7 @@ export function MeetingPage({ app, id, st }: { app: string; id: string; st: Meet
               {new Date(m.startedAt).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}
               {m.seconds > 0 && `, ${new Date(m.startedAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })} · ${lasted(m.seconds)}`}
               {m.source === 'notes' && ' · from notes'}
-              {m.by && ` · written by ${agent}`}
+              {m.by && ` · written by ${agent}${m.account ? ` (${m.account})` : ''}`}
             </p>
           </div>
           {m.minutes && !busy && (
@@ -159,8 +159,8 @@ export function MeetingPage({ app, id, st }: { app: string; id: string; st: Meet
                 {m.cut ? 'Write the minutes' : 'Try again'}
               </button>
             )}
-            {m.problem.fix === 'minutes' && !m.cut && other && (
-              <button className="mt-bt" onClick={() => void setPrefs(app, { agent: other.id }).then(() => fix('minutes'))}>
+            {(m.problem.fix === 'agent' || (m.problem.fix === 'minutes' && !m.cut)) && other && (
+              <button className="mt-bt" data-agent-off onClick={() => void setPrefs(app, { agent: other.id }).then(() => fix('minutes', other.id))}>
                 Use {other.name}
               </button>
             )}

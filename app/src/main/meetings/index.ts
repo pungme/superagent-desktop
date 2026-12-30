@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import {
-  clock, isMeetingsApp, MEETING_EVENT, minutesPage, MINUTES_LISTS, SOUND_FILES, todoContext,
+  clock, isMeetingsApp, mayWrite, MEETING_EVENT, minutesPage, MINUTES_LISTS, SOUND_FILES, todoContext,
   type Meeting, type MeetingEvent, type MeetingsState, type MinutesAgent, type MinutesItem, type MinutesList
 } from '../../shared/meetings'
 import { detectEnvironment, type EnvStatus } from '../environment'
@@ -99,8 +99,11 @@ function engine(appId: string): Promise<Meetings> {
         callSound: canCall(),
         afconvert: process.platform === 'darwin' ? '/usr/bin/afconvert' : undefined,
         tell,
-        ask: async (prompt, signal, soFar) => {
-          const a = (await agent()) ?? (await agent(true))
+        ask: async (prompt, signal, soFar, told) => {
+          const now = async (fresh: boolean): Promise<MinutesAgent | null> => mayWrite(told, await agent(fresh), await agents())
+          const a = (await now(false)) ?? (await now(true))
+          // Never the other company by itself: the person was told whose agent gets the words.
+          if (!a && told) return { ok: false, fix: 'agent', why: `${NAMES[told]} is not signed in, so the minutes are not written yet. Your recording and its words are safe.` }
           if (!a) return { ok: false, fix: 'agent', why: 'No agent is signed in to write the minutes. Your recording and its words are safe.' }
           return askBare(a, prompt, signal, soFar)
         }
@@ -121,14 +124,24 @@ const recording = (): { m: Meetings; id: string } | null => {
 
 /** The app is about to go to the Trash with everything in it. */
 export async function meetingsGone(appId: string): Promise<void> {
-  const m = running.get(appId)
+  const m = await engines.get(appId)?.catch(() => null)
   if (!m) return
+  // Tells the window, which closes the microphone.
   m.close()
   signOff()
   signed = false
   running.delete(appId)
   engines.delete(appId)
 }
+/** It could not go to the Trash after all: what was being recorded is gone on with. */
+export function meetingsBack(appId: string): void {
+  const row = appRow(getDb(), appId)
+  if (row && isMeetingsApp(row)) void engine(appId).then((m) => m.resume()).catch((e) => console.error('[meetings]', e))
+}
+export const recordingIn = (appId: string): boolean => !!running.get(appId)?.recording
+
+/** Who the page last said gets the words. */
+let shown: MinutesAgent | null = null
 
 export function registerMeetings(appWindow: () => BrowserWindow | null): void {
   /** Only Superagent's own window, its own page and not something framed in it. */
@@ -149,11 +162,12 @@ export function registerMeetings(appWindow: () => BrowserWindow | null): void {
     const name = new Intl.DisplayNames(['en'], { type: 'language' })
     const have = new Set((s?.langs.installed ?? ['en-US']).map((l) => l.split('-')[0]))
     const list = (s?.langs.supported ?? ['en-US']).map((id) => ({ id, name: name.of(id) ?? id, ready: have.has(id.split('-')[0]) }))
+    shown = a
     list.sort((x, y) => Number(y.ready) - Number(x.ready) || x.name.localeCompare(y.name))
     const wish = [kvGet('meetings.lang'), ...app.getPreferredSystemLanguages()].filter((x): x is string => !!x)
     const fit = wish.map((w) => list.find((l) => l.id === w) ?? list.find((l) => l.id.split('-')[0] === w.split('-')[0])).find(Boolean)
     return {
-      rows: m.store.rows(), todos: m.store.openTodos(), recording: m.recording,
+      rows: m.rows(), todos: m.store.openTodos(), recording: m.recording,
       engine: s ? 'apple' : 'whisper',
       call: { can: !!canCall(), on: !!canCall() && kvGet('meetings.call') === '1' },
       langs: list, lang: fit?.id ?? list.find((l) => l.id === 'en-US')?.id ?? list[0].id,
@@ -161,7 +175,7 @@ export function registerMeetings(appWindow: () => BrowserWindow | null): void {
     }
   })
   on('get', (m, _w, id: string) => {
-    const x = m.store.get(id)
+    const x = m.view(id)
     return x ? { meeting: x, lines: m.store.lines(id) } : null
   })
   on('search', (m, _w, q: string) => m.store.search(String(q).slice(0, 200)))
@@ -180,7 +194,7 @@ export function registerMeetings(appWindow: () => BrowserWindow | null): void {
     if (recording()) return { why: 'A meeting is being recorded already.' }
     let made: Meeting
     try {
-      made = m.start({ lang: String(o.lang), call: o.call === true, ...(o.file ? { file: String(o.file) } : {}), ...(o.title ? { title: String(o.title) } : {}) })
+      made = m.start({ lang: String(o.lang), call: o.call === true, agent: shown ?? undefined, ...(o.file ? { file: String(o.file) } : {}), ...(o.title ? { title: String(o.title) } : {}) })
     } catch (e) {
       console.error('[meetings] could not start', e)
       return { why: 'The recording could not be started. Free some space if the disk is full, then try again.' }
@@ -204,8 +218,7 @@ export function registerMeetings(appWindow: () => BrowserWindow | null): void {
     // The page is what hears: when it goes (closed, reloaded, crashed) the recording ends there and is kept.
     const lost = (): void => {
       if (m.recording !== id) return
-      m.store.change(id, { cut: true })
-      void m.stop(id)
+      void m.stop(id, { cut: true })
     }
     win.webContents.once('destroyed', lost)
     win.webContents.once('render-process-gone', lost)
@@ -225,12 +238,12 @@ export function registerMeetings(appWindow: () => BrowserWindow | null): void {
     const from = path ?? (await dialog.showOpenDialog(win, SOUND)).filePaths[0]
     if (!from) return null
     try {
-      return { id: (await m.addFile(from, String(lang))).id }
+      return { id: (await m.addFile(from, String(lang), shown ?? undefined)).id }
     } catch (e) {
       return { why: e instanceof Error ? e.message : 'This file could not be read.' }
     }
   })
-  on('notes', (m, _w, text: string) => m.addNotes(String(text).slice(0, 500_000))?.id ?? null)
+  on('notes', (m, _w, text: string) => m.addNotes(String(text).slice(0, 500_000), shown ?? undefined)?.id ?? null)
   on('piece', (m, _w, id: string) => m.piece(id))
   on('said', (m, _w, id: string, to: number, text: string) => m.said(id, Number(to), String(text).slice(0, 20_000)))
   on('cannot-hear', (m, _w, id: string, why: string) => m.cannotHear(id, String(why)))
@@ -255,9 +268,9 @@ export function registerMeetings(appWindow: () => BrowserWindow | null): void {
       page.destroy()
     }
   })
-  on('again', async (m, _w, id: string, step: 'words' | 'minutes') => {
+  on('again', async (m, _w, id: string, step: 'words' | 'minutes', who?: unknown) => {
     if (step === 'minutes') await agent(true)
-    m.again(id, step === 'words' ? 'words' : 'minutes')
+    m.again(id, step === 'words' ? 'words' : 'minutes', who === 'claude' || who === 'codex' ? who : undefined)
   })
   on('rename', (m, _w, id: string, title: string) => m.rename(id, String(title)))
   on('point', (m, _w, id: string, list: MinutesList, item: string, set: Partial<MinutesItem> | null) => {
@@ -276,6 +289,8 @@ export function registerMeetings(appWindow: () => BrowserWindow | null): void {
     if (response !== 0) return false
     m.remove(id)
     forgetOld(pathsOf(appId), id)
+    // A picture of this process's memory can hold its words.
+    void import('../memory-watch').then((w) => w.dropSnapshots())
     return true
   })
   on('folder', (m, _w, id?: string) => {

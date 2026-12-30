@@ -75,7 +75,11 @@ export interface Meeting {
   /** Superagent closed while it recorded. */
   cut?: true
   minutes?: Minutes
+  /** Whose agent the person was told gets the words. Another company only when they say so. */
+  agent?: MinutesAgent
   by?: MinutesAgent
+  /** Which of several accounts wrote them. */
+  account?: string
   /** How loud each stretch was, 0-99, for the picture of the meeting. */
   levels: number[]
 }
@@ -130,10 +134,15 @@ export type MeetingEvent =
   | { t: 'progress'; id: string; step: 'model' | 'words' | 'minutes'; part?: number }
   /** Words are to be made in the window (Whisper). */
   | { t: 'listen'; id: string }
+  /** The recording is over, whoever ended it: the microphone closes now, before anything is saved. */
+  | { t: 'over'; id: string }
   /** Main ended the recording (its file could not be written). */
   | { t: 'ended'; id: string; why: string }
   /** The person asked to see it (menu bar). */
   | { t: 'show'; id: string }
+/** Who may read the words: the one the person was told, or nobody. Without one, whoever is usual now. */
+export const mayWrite = (told: MinutesAgent | undefined, usual: MinutesAgent | null, all: MeetingsState['agents']): MinutesAgent | null =>
+  !told ? usual : all.some((a) => a.id === told && a.ready) ? told : null
 export const MEETING_EVENT = 'meetings:event'
 
 /** Loudness of a piece, 0-99, on a scale the eye reads: a whisper shows, a shout does not flatten the rest. */
@@ -230,7 +239,7 @@ export interface MeetingsApi {
   said: (app: string, id: string, to: number, text: string) => Promise<void>
   cannotHear: (app: string, id: string, why: string) => Promise<void>
   sound: (app: string, id: string) => Promise<{ bytes: Uint8Array; type: string } | null>
-  again: (app: string, id: string, step: 'words' | 'minutes') => Promise<void>
+  again: (app: string, id: string, step: 'words' | 'minutes', agent?: MinutesAgent) => Promise<void>
   rename: (app: string, id: string, title: string) => Promise<void>
   point: (app: string, id: string, list: MinutesList, item: string, set: Partial<MinutesItem> | null) => Promise<void>
   remove: (app: string, id: string) => Promise<boolean>

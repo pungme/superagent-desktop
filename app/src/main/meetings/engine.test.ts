@@ -1,12 +1,14 @@
 import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, truncateSync, writeFileSync, mkdirSync, appendFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { RATE, type MeetingEvent } from '../../shared/meetings'
+import { mayWrite, RATE, type MeetingEvent } from '../../shared/meetings'
 import { appPaths, readData } from '../user-app-files'
-import { CLAUDE_BARE, CODEX_BARE, whyNot } from './agent'
+import { CLAUDE_BARE, CODEX_BARE, CODEX_HARMLESS, whyNot } from './agent'
 import { Meetings, type Answer, type EngineDeps } from './engine'
 import { forgetOld, readOld } from './old'
+import { LiveSpeech, transcribeFile } from './speech'
 import { MeetingStore, mendWav, readWav } from './store'
 
 /** Stands in for native/dictate: one line for every second it hears, "crash" when told to. */
@@ -259,6 +261,187 @@ describe('the run that reads the transcript', () => {
     expect(CLAUDE_BARE.join(' ')).not.toMatch(/dangerously|bypass|allowed-?tools|mcp-config [^-]/i)
     expect(CODEX_BARE).toMatchObject({ 'features.shell_tool': 'false', 'features.unified_exec': 'false', web_search: '"disabled"', mcp_servers: '{}' })
   })
+})
+
+describe('words that could not be made or saved never count as heard', () => {
+  const line = `process.stdout.write(JSON.stringify({ t: 'segment', from: 0, to: 1, text: 'Budget' }) + '\\n' + JSON.stringify({ t: 'heard', to: 1 }) + '\\n' + JSON.stringify({ t: 'final' }) + '\\n')`
+  const full = (): never => { throw new Error('ENOSPC') }
+  it('live: a line that cannot be written is no success, and nothing after it is taken', async () => {
+    const p = bin('one', `#!${process.execPath}\nprocess.stdin.on('data', (c) => { if (c.includes(69)) ${line} })`)
+    let up = 0
+    const live = new LiveSpeech(p, 'en-US', 0, { line: full, upTo: () => up++ }, () => {})
+    expect(await live.end(3000)).toBe(false)
+    expect(up).toBe(0)
+  })
+  it('a file: the same, and it says why', async () => {
+    let up = 0
+    const p = bin('two', `#!${process.execPath}\n${line}`)
+    expect(await transcribeFile(p, 'x.wav', { from: 0, lang: 'en-US' }, { line: full, upTo: () => up++ })).toMatch(/disk is full/)
+    expect(up).toBe(0)
+  })
+  it('the first error stays, whatever is said after it', async () => {
+    const p = bin('three', `#!${process.execPath}\nfor (const o of [{ t: 'error', message: 'First' }, { t: 'error', message: 'Second' }, { t: 'final' }]) console.log(JSON.stringify(o))`)
+    expect(await transcribeFile(p, 'x.wav', { from: 0, lang: 'en-US' }, { line: () => {} })).toBe('First')
+  })
+  it('a line that is no line of ours is still passed over', async () => {
+    const p = bin('four', `#!${process.execPath}\nconsole.log('hello'); console.log('null'); ${line}`)
+    const got: string[] = []
+    expect(await transcribeFile(p, 'x.wav', { from: 0, lang: 'en-US' }, { line: (l) => void got.push(l.text) })).toBeNull()
+    expect(got).toEqual(['Budget'])
+  })
+  it('Try again goes on from the line that failed, without a gap or a double', async () => {
+    const m = make({ speech: bin('dead', '#!/bin/sh\nexit 1\n') })
+    const { id } = m.start({ lang: 'en-US', call: false })
+    for (let i = 0; i < 4; i++) m.add(id, second())
+    // The third line of the file cannot be written.
+    const add = m.store.addLine.bind(m.store)
+    let n = 0
+    const no = vi.spyOn(m.store, 'addLine').mockImplementation((i, l) => (++n === 3 ? full() : add(i, l)))
+    ;(m as unknown as { d: EngineDeps }).d.speech = bin('speech', SPEECH)
+    await m.stop(id)
+    expect(m.store.get(id)).toMatchObject({ step: 'ready', heardTo: 2, problem: { fix: 'words' } })
+    expect(m.store.get(id)!.minutes).toBeUndefined()
+    no.mockRestore()
+    m.again(id, 'words')
+    await until(() => m.store.get(id)!.minutes)
+    expect(m.store.lines(id).map((l) => l.text)).toEqual(['file 0', 'file 1', 'file 2', 'file 3'])
+  })
+})
+
+describe('when saving fails', () => {
+  /** meeting.json cannot be replaced until this is taken away. */
+  const block = (m: Meetings, id: string): string => {
+    const p = m.store.path(id, 'meeting.json.new')
+    mkdirSync(p)
+    return p
+  }
+  it('what is shown stays what is on disk', () => {
+    const m = make()
+    const { id } = m.start({ lang: 'en-US', call: false })
+    block(m, id)
+    expect(() => m.store.change(id, { step: 'words' })).toThrow()
+    expect(m.store.get(id)!.step).toBe('recording')
+  })
+  it('Stop has closed everything before it, says so, and Try again goes on', async () => {
+    const m = make()
+    const { id } = m.start({ lang: 'en-US', call: false })
+    for (let i = 0; i < 3; i++) m.add(id, second())
+    const p = block(m, id)
+    events = []
+    await m.stop(id)
+    expect(events[0]).toEqual({ t: 'over', id })
+    expect(m.recording).toBeNull()
+    expect(m.view(id)).toMatchObject({ step: 'ready', problem: { fix: 'words' } })
+    expect(m.rows()[0].problem!.text).toMatch(/kept/)
+    rmSync(p, { recursive: true })
+    m.again(id, 'words')
+    await until(() => m.store.get(id)!.minutes)
+    expect(m.store.lines(id).length).toBe(3)
+    expect(m.view(id)!.problem).toBeUndefined()
+  })
+  it('the microphone is closed first also when all is well, and when the window went away', async () => {
+    const m = make()
+    const { id } = m.start({ lang: 'en-US', call: false })
+    m.add(id, second())
+    m.add(id, second())
+    events = []
+    let atOver = ''
+    const tell = events.push.bind(events)
+    ;(m as unknown as { d: EngineDeps }).d.tell = (e) => { if (e.t === 'over') atOver = m.store.get(id)!.step; tell(e) }
+    await m.stop(id, { cut: true })
+    expect(atOver).toBe('recording')
+    expect(m.store.get(id)).toMatchObject({ step: 'ready', cut: true, problem: { fix: 'minutes' } })
+  })
+})
+
+describe('after a crash', () => {
+  const crashed = (n: number): { id: string; wav: string } => {
+    const m = make()
+    const { id } = m.start({ lang: 'en-US', call: false })
+    for (let i = 0; i < n; i++) m.add(id, second())
+    ;(m as unknown as { live: { speech: { kill: () => void } } }).live.speech.kill()
+    return { id, wav: m.store.path(id, 'audio.wav') }
+  }
+  it('a recording that cannot be opened is kept, said, and goes on once it can', async () => {
+    const { id, wav } = crashed(3)
+    chmodSync(wav, 0o400)
+    const b = make()
+    b.resume()
+    expect(existsSync(wav)).toBe(true)
+    expect(b.view(id)!.problem!.text).toMatch(/is kept/)
+    chmodSync(wav, 0o600)
+    b.again(id, 'words')
+    await until(() => b.store.get(id)!.step === 'ready')
+    expect(b.store.lines(id).length).toBe(3)
+    expect(b.store.get(id)!.cut).toBe(true)
+  })
+  it('a folder that cannot be looked into is kept', () => {
+    const { id, wav } = crashed(2)
+    const b = make()
+    b.store.get(id)
+    b.store.all()
+    vi.spyOn(b.store, 'all').mockReturnValue([b.store.get(id)!])
+    chmodSync(b.store.dir(id), 0o000)
+    b.resume()
+    chmodSync(b.store.dir(id), 0o700)
+    expect(existsSync(wav)).toBe(true)
+  })
+  it('only one without any sound goes', () => {
+    const { id } = crashed(0)
+    const b = make()
+    b.resume()
+    expect(existsSync(b.store.dir(id))).toBe(false)
+  })
+})
+
+it('the app going to the Trash closes the microphone, and nothing starts in it afterwards', () => {
+  const m = make()
+  const { id } = m.start({ lang: 'en-US', call: false })
+  m.add(id, second())
+  events = []
+  m.close()
+  expect(events).toContainEqual({ t: 'over', id })
+  expect(m.recording).toBeNull()
+  expect(() => m.start({ lang: 'en-US', call: false })).toThrow()
+})
+
+describe('whose agent gets the words', () => {
+  const both = (claude: boolean, codex: boolean): Parameters<typeof mayWrite>[2] => [
+    { id: 'claude', name: 'Claude', ready: claude },
+    { id: 'codex', name: 'Codex', ready: codex }
+  ]
+  it('is the one the person was told, never the other by itself', () => {
+    expect(mayWrite('claude', 'codex', both(true, true))).toBe('claude')
+    expect(mayWrite('claude', 'codex', both(false, true))).toBeNull()
+    expect(mayWrite(undefined, 'codex', both(false, true))).toBe('codex')
+  })
+  it('is kept with the meeting, and changes only on the person’s word', async () => {
+    const told: unknown[] = []
+    const m = make({
+      ask: async (_p, _s, _f, who) => (told.push(who), who === 'codex' ? { ok: true, text: ANSWER, by: 'codex', account: 'Work' } : { ok: false, fix: 'agent', why: 'Claude is not signed in' })
+    })
+    const x = m.addNotes('live 0\nlive 1', 'claude')!
+    await until(() => m.store.get(x.id)!.problem)
+    m.again(x.id, 'minutes')
+    await until(() => told.length === 2 && m.store.get(x.id)!.problem)
+    m.again(x.id, 'minutes', 'codex')
+    await until(() => m.store.get(x.id)!.minutes)
+    expect(told).toEqual(['claude', 'claude', 'codex'])
+    expect(m.store.get(x.id)).toMatchObject({ agent: 'codex', by: 'codex', account: 'Work' })
+  })
+})
+
+/** Asks the installed Codex for its own list; no model is run. Skipped where there is none. */
+it('every feature Codex has on by default is one we know', ({ skip }) => {
+  let list = ''
+  try {
+    list = execFileSync('codex', ['features', 'list'], { env: { ...process.env, CODEX_HOME: dir }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000 })
+  } catch {
+    return skip()
+  }
+  const on = list.split('\n').map((l) => l.trim().split(/\s{2,}/)).filter(([, stage, is]) => is === 'true' && stage !== 'removed').map(([name]) => name)
+  expect(on.length).toBeGreaterThan(5)
+  expect(on.filter((f) => !(`features.${f}` in CODEX_BARE) && !CODEX_HARMLESS.includes(f))).toEqual([])
 })
 
 it('a cut file is mended to a whole number of samples', () => {

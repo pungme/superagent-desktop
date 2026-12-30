@@ -1,6 +1,9 @@
 import { app, Menu, nativeImage, powerSaveBlocker, Tray, type BrowserWindow } from 'electron'
 import { QUIET } from '../quiet'
 
+/** Only a test copy goes without the signs: in the real app no environment variable takes them away. */
+const UNSEEN = !app.isPackaged && (QUIET || !!process.env.COVE_USER_DATA)
+
 /**
  * A recording is seen from everywhere, also with the window behind Zoom or closed to the Dock: the
  * time in the menu bar with Stop under it, and a mark on the Dock icon. The Mac stays awake for it.
@@ -24,7 +27,7 @@ function dot(): Electron.NativeImage {
 export function signOn(o: { win: BrowserWindow | null; time: () => string; stop: () => void; show: () => void }): void {
   signOff()
   awake = powerSaveBlocker.start('prevent-app-suspension')
-  if (QUIET || process.env.COVE_USER_DATA) return
+  if (UNSEEN) return
   if (process.platform === 'win32') o.win?.setOverlayIcon(dot(), 'Recording a meeting')
   else app.dock?.setBadge('REC')
   try {
@@ -51,5 +54,5 @@ export function signOff(win?: BrowserWindow | null): void {
   if (awake !== null && powerSaveBlocker.isStarted(awake)) powerSaveBlocker.stop(awake)
   awake = null
   if (process.platform === 'win32') win?.setOverlayIcon(null, '')
-  else if (!QUIET) app.dock?.setBadge('')
+  else if (!UNSEEN) app.dock?.setBadge('')
 }

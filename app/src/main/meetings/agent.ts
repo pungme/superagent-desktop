@@ -25,12 +25,17 @@ export const CLAUDE_BARE = [
 /** What Codex would otherwise bring along. An unknown name is ignored by a CLI that does not have it. */
 export const CODEX_BARE: Record<string, string> = {
   ...Object.fromEntries(
-    ['shell_tool', 'unified_exec', 'apps', 'browser_use', 'browser_use_external', 'computer_use', 'in_app_browser', 'code_mode_host', 'image_generation', 'view_image', 'multi_agent', 'plugins', 'hooks', 'tool_suggest', 'skill_search', 'sleep_tool', 'goals', 'workspace_dependencies'].map((f) => [`features.${f}`, 'false'])
+    ['shell_tool', 'shell_snapshot', 'unified_exec', 'unified_exec_tty', 'apps', 'browser_use', 'browser_use_external', 'browser_use_full_cdp_access', 'computer_use', 'in_app_browser', 'in_app_chat', 'in_app_local_automation', 'code_mode_host', 'image_generation', 'view_image', 'multi_agent', 'plugins', 'remote_plugin', 'plugin_sharing', 'skill_mcp_dependency_install', 'hooks', 'tool_suggest', 'skill_search', 'sleep_tool', 'goals', 'workspace_dependencies'].map((f) => [`features.${f}`, 'false'])
   ),
   web_search: '"disabled"',
   'tools.view_image': 'false',
   mcp_servers: '{}'
 }
+/** On in Codex by default and left on: none of these gives the model anything to do. A test fails on a name in neither list. */
+export const CODEX_HARMLESS = [
+  'auth_elicitation', 'compaction_image_budget', 'content_item_kinds', 'enable_request_compression', 'fast_mode', 'guardian_approval',
+  'in_app_dictation', 'in_app_updates', 'mentions_v2', 'personality', 'tool_call_mcp_elicitation', 'unbounded_connection_retries'
+]
 
 const LIMIT = /usage limit|rate.?limit|limit (reached|will reset)|out of (usage|credits)|\b429\b/i
 const SIGN_IN = /not logged in|log ?in|sign ?in|unauthori[sz]ed|authentication|\b401\b|invalid api key|oauth/i
@@ -100,17 +105,18 @@ export async function askBare(agent: MinutesAgent, prompt: string, signal: Abort
       .filter((a) => !a.needsAuth && !(a.limitedUntil && a.limitedUntil > now))
       .sort((a, b) => Number(b.isDefault) - Number(a.isDefault))
     // Accounts there are, and none can be used: the CLI's own sign-in would be the same one again.
-    const envs = accounts.length ? accounts.map((a) => accountEnv(a.id)) : [{}]
+    const several = listAccounts(agent).length > 1
+    const envs = accounts.length ? accounts.map((a) => ({ env: accountEnv(a.id), ...(several ? { account: a.name } : {}) })) : [{ env: {} }]
     let last: Answer = whyNot(agent === 'claude' ? 'Claude' : 'Codex', '')
-    for (const env of envs) {
+    for (const { env, ...which } of envs) {
       if (signal.aborted) break
       if (agent === 'claude') {
         const r = await claudeOnce(prompt, cwd, withAccountEnv(agentEnv(findClaude()), env), signal, soFar)
-        if (r.ok) return { ok: true, text: r.text, by: 'claude' }
+        if (r.ok) return { ok: true, text: r.text, by: 'claude', ...which }
         last = whyNot('Claude', r.text)
       } else {
         const r = await codexExec(prompt, { cwd, sandbox: 'read-only', ephemeral: true, bare: true, config: CODEX_BARE, timeoutMs: LONG, env, signal })
-        if (r.ok && r.text) return { ok: true, text: r.text, by: 'codex' }
+        if (r.ok && r.text) return { ok: true, text: r.text, by: 'codex', ...which }
         last = whyNot('Codex', r.error ?? '')
       }
       // Out of allowance or signed out gives way to the next account; anything else would fail there too.

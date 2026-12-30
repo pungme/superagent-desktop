@@ -306,6 +306,7 @@ export async function deleteUserApp(id: string): Promise<{ ok: true } | { ok: fa
       await shell.trashItem(named)
     } catch (e) {
       if (existsSync(named) && !existsSync(from)) renameSync(named, from)
+      ;(await import('./meetings')).meetingsBack(id)
       console.error('[user-apps] could not move to the Trash', id, e)
       return { ok: false, why: 'It could not be moved to the Trash, so nothing was deleted.' }
     }
@@ -324,15 +325,20 @@ export async function deleteUserApp(id: string): Promise<{ ok: true } | { ok: fa
   return { ok: true }
 }
 
+/** For the question before it: a recording that would end with it is said. */
+export const recordingEnds = async (id: string): Promise<string> =>
+  (await import('./meetings')).recordingIn(id) ? 'A meeting is being recorded in it right now. The recording stops, and goes to the Trash too.' : ''
+
 async function askAndDelete(win: BrowserWindow | null, id: string): Promise<boolean> {
   const a = userApp(id)
   if (!a) return false
+  const ends = await recordingEnds(id)
   const o: Electron.MessageBoxOptions = {
     type: 'question',
     message: `Move “${a.name}” to the Trash?`,
-    detail: 'The app goes with everything you entered in it. Its chat moves to Archived.',
+    detail: `${ends && `${ends} `}The app goes with everything you entered in it. Its chat moves to Archived.`,
     buttons: ['Move to Trash', 'Cancel'],
-    defaultId: 0,
+    defaultId: ends ? 1 : 0,
     cancelId: 1
   }
   const { response } = win ? await dialog.showMessageBox(win, o) : await dialog.showMessageBox(o)

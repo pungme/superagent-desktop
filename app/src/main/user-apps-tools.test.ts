@@ -59,7 +59,8 @@ vi.mock('./user-apps', () => ({
   changeUserApp: () => app,
   pathsOf: (id: string) => appPaths(h.root, id),
   undoUserApp: () => ({ ok: true }),
-  deleteUserApp: async () => ({ ok: true })
+  deleteUserApp: async () => ({ ok: true }),
+  recordingEnds: async () => ''
 }))
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

@@ -63,7 +63,8 @@ export async function loadMeetings(app: string): Promise<void> {
 async function loadDoc(): Promise<void> {
   const { app, open } = get()
   if (!app || !open) return
-  const doc = await api().get(app, open)
+  // The whole app can be gone.
+  const doc = await api().get(app, open).catch(() => null)
   if (get().open !== open) return
   // Deleted meanwhile: back to the list.
   if (!doc) return set({ open: null, doc: null })
@@ -357,6 +358,10 @@ function hear(e: MeetingEvent & { app: string }): void {
       return set({ part: { id: e.id, title: e.title, minutes: e.minutes } })
     case 'listen':
       return void listen(e.app, e.id)
+    case 'over':
+      if (s.rec?.id !== e.id) return
+      over(e.id)
+      return void loadDoc()
     case 'ended':
       set({ trouble: { text: e.why } })
       return over(e.id)

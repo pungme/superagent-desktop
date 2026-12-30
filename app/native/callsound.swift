@@ -3,7 +3,8 @@
 // ("System Audio Recording"); there is no call that says whether they agreed, and a no is plain
 // silence, so the app shows a level and says when it has heard nothing.
 //
-// Runs only while main/meetings records, and ends with its stdin. Nothing is written or sent anywhere.
+// Answers only Superagent's own signed main process (onlyours.swift): not a shell, not a copy built from
+// source. Runs only while main/meetings records, and ends with its stdin. Nothing is written or sent anywhere.
 // stdout: 16 kHz mono Int16 little-endian samples. stderr: one JSON line, {"t":"ready"} or {"t":"error","message":"…"}.
 
 import AVFoundation
@@ -76,13 +77,20 @@ final class CallSound {
   }
 }
 
-signal(SIGPIPE, SIG_IGN)
-if #available(macOS 14.2, *) {
-  let sound = CallSound()
-  sound.start()
-  // The app closes stdin to end it, and so does the app's own end.
-  while !FileHandle.standardInput.availableData.isEmpty {}
-  sound.stop()
-} else {
-  fail("Needs macOS 14.2 or later")
+@main
+enum Main {
+  static func main() {
+    // Before anything that touches the sound.
+    if let why = notOurs(team: ownTeam()) { fail(why) }
+    signal(SIGPIPE, SIG_IGN)
+    if #available(macOS 14.2, *) {
+      let sound = CallSound()
+      sound.start()
+      // The app closes stdin to end it, and so does the app's own end.
+      while !FileHandle.standardInput.availableData.isEmpty {}
+      sound.stop()
+    } else {
+      fail("Needs macOS 14.2 or later")
+    }
+  }
 }
