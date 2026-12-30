@@ -5,7 +5,7 @@ import Database from 'better-sqlite3'
  * Superagent quit in the middle of an app's own job: started, it is not started again; never
  * started, it runs once. The real routines on a database in memory; a quit drops everything else.
  */
-const h = vi.hoisted(() => ({ db: null as unknown }))
+const h = vi.hoisted(() => ({ db: null as unknown, kv: new Map<string, string>() }))
 vi.mock('electron', () => ({
   ipcMain: { handle: () => undefined, on: () => undefined },
   BrowserWindow: { getAllWindows: () => [] },
@@ -16,7 +16,12 @@ vi.mock('electron', () => ({
 vi.mock('./browser', () => ({}))
 vi.mock('./automation', () => ({}))
 vi.mock('./mcp', () => ({}))
-vi.mock('./store', () => ({ getDb: () => h.db, kvGet: () => null }))
+vi.mock('./store', () => ({
+  getDb: () => h.db,
+  kvGet: (k: string) => h.kv.get(k) ?? null,
+  kvSet: (k: string, v: string) => void h.kv.set(k, v),
+  kvDel: (k: string) => void h.kv.delete(k)
+}))
 vi.mock('./claude/routine', () => ({}))
 vi.mock('./codex/routine', () => ({}))
 vi.mock('./antigravity/routine', () => ({}))
@@ -32,6 +37,8 @@ vi.mock('./app-tools-more', () => ({ registerMoreAppTools: vi.fn() }))
 vi.mock('./companion/rpc', () => ({}))
 
 import { CATALOG } from '../shared/app-catalog'
+import { MAX_STALL_RESUMES } from '../shared/conductor-stall'
+import { countResume, personWrote, resumesOf } from './restart-resume'
 
 const APP = 'a1b2c3d4e5f6'
 const JOB = CATALOG.find((c) => c.id === 'weekly-report')!.agent!.own!.job
@@ -71,6 +78,7 @@ async function start(): Promise<void> {
           working = true
           return { ok: true }
         },
+        given: personWrote,
         latest: () => latest,
         now: Date.now,
         sleep: (ms) => new Promise((go) => setTimeout(go, ms))
@@ -101,6 +109,7 @@ beforeEach(async () => {
     INSERT INTO user_apps VALUES ('${APP}', 'Weekly report', 'ours', 'weekly-report', 'c1')`)
   h.db = db
   given = []
+  h.kv.clear()
   working = false
   latest = undefined
   hang = false
@@ -222,6 +231,107 @@ describe('a job that had started is not started again', () => {
     await pass(LONG)
     expect(given).toHaveLength(1)
     expect(row().enabled).toBe(0)
+  })
+})
+
+describe('what the review of 7cbb6c57 found', () => {
+  const flip = (when: string | null): boolean =>
+    app.own.setOwnTime(db, { id: APP, chatId: 'c1', origin: 'ours', catalogId: 'weekly-report' } as never, { workspaceId: 'w', cwd: '/tmp/w' }, when)
+  const SUNDAY = new Date(2026, 9, 11, 16, 0).getTime()
+  const done = async (): Promise<void> => {
+    latest = { text: 'The report is ready.', at: Date.now() }
+    working = false
+    await pass(5_000)
+  }
+
+  it.each(['fails', 'answers'])('1: cut off on Friday, opened on Sunday: Sunday runs, once, when the carried-on run %s', async (how) => {
+    await start()
+    flip('daily 15:00')
+    await pass(DUE + 864e5 - Date.now() + 60_000)
+    expect(given).toHaveLength(1)
+    expect(given[0]).toContain('Saturday, 2026-10-10')
+    quit()
+    vi.setSystemTime(SUNDAY)
+    await start()
+    if (how === 'answers') {
+      await pass(8_000)
+      working = true
+      await pass(150_000)
+      await done()
+    }
+    expect(given).toHaveLength(1)
+    await pass(200_000)
+    expect(given).toHaveLength(2)
+    expect(given[1]).toContain('Sunday, 2026-10-11')
+    await done()
+    await pass(LONG)
+    expect(given).toHaveLength(2)
+    expect(row().nextRunAt).toBe(new Date(2026, 9, 12, 15, 0).getTime())
+  })
+  it('1: pressed by hand on Thursday and cut off, Friday’s still runs once', async () => {
+    vi.setSystemTime(DUE - 864e5)
+    await start()
+    void app.r.runRoutine(app.r.listRoutines()[0])
+    await pass(1_000)
+    expect(given[0]).toContain('Thursday')
+    quit()
+    vi.setSystemTime(DUE + 3_600_000)
+    await start()
+    await pass(200_000)
+    expect(given).toHaveLength(2)
+    expect(given[1]).toContain('Friday, 2026-10-09')
+  })
+  it('2: it had answered just before the quit: done, not "Not done last time"', async () => {
+    await start()
+    await pass(60_000)
+    log('assistant', { text: 'The report is ready.' })
+    log('turn_end', { ok: true, subtype: 'success' })
+    quit()
+    await start()
+    await pass(LONG)
+    expect(given).toHaveLength(1)
+    expect(runs()).toEqual([{ status: 'ok', summary: 'The report is ready.' }])
+    expect(app.own.ownTime(db, APP)!.missed).toBeUndefined()
+  })
+  it.each([[], [{ ok: false, subtype: 'error_during_execution' }], [{ ok: true, subtype: 'error_during_execution' }]])(
+    '2: words before it was cut off are not its answer (%j)',
+    async (...ends) => {
+      await start()
+      await pass(60_000)
+      log('assistant', { text: 'I look at the notes.' })
+      for (const e of ends) if (e) log('turn_end', e)
+      quit()
+      await start()
+      await pass(LONG)
+      expect(row()).toMatchObject({ lastRunStatus: 'error', lastRunSummary: app.own.OWN_CUT })
+    }
+  )
+  it('3: switched off or gone, the job is not told again', async () => {
+    await start()
+    await pass(60_000)
+    quit()
+    await start()
+    expect(app.own.unreadJob(db, 'c1')).toContain(JOB)
+    flip(null)
+    expect(app.own.unreadJob(db, 'c1')).toBe('')
+    flip('fri 15:00')
+    db.prepare('DELETE FROM routines').run()
+    expect(app.own.unreadJob(db, 'c1')).toBe('')
+  })
+  it('4: a new job may be carried on again; the same one only so often', async () => {
+    for (let i = 0; i < MAX_STALL_RESUMES; i++) countResume('c1')
+    await start()
+    await pass(60_000)
+    expect(given).toHaveLength(1)
+    expect(resumesOf('c1')).toBe(0)
+    for (let i = 1; i <= MAX_STALL_RESUMES; i++) {
+      quit()
+      await start()
+      countResume('c1')
+      await pass(8_000)
+      expect(resumesOf('c1')).toBe(i)
+    }
+    expect(given).toHaveLength(1)
   })
 })
 

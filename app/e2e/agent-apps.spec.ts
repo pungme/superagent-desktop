@@ -197,6 +197,8 @@ async function dueJob(): Promise<ReturnType<typeof rig>> {
   await page.evaluate((id) => window.cove.userApps.ownTime(id, 'fri 15:00'), id)
   await app.close()
   sql(r, DUE)
+  // Its chat was carried on three times before, and nobody wrote in it since: a new job starts anew.
+  sql(r, "insert or replace into kv (key, value) select 'restartResume.counts', json_object(chatId, 3) from user_apps where catalogId = 'weekly-report'")
   return r
 }
 const routineOf = async (page: Run['page']): Promise<{ lastRunStatus: string | null; nextRunAt: number }> =>

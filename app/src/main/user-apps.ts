@@ -72,7 +72,7 @@ import { isGenerating, logBus } from './companion/log'
 import { appAgentState } from './user-app-agent'
 import { dropOwnTime, ownTime, runOwnJob, setAppJob, setOwnTime } from './user-app-own'
 import { waitsOnPerson } from './person-wait'
-import { restartPending } from './restart-resume'
+import { personWrote, restartPending } from './restart-resume'
 import { firstSentence, readTail } from '../shared/agent-card'
 
 /**
@@ -442,6 +442,7 @@ export function registerUserApps(): void {
       working: (chatId) => isGenerating(chatId) || restartPending(chatId),
       waits: waitsOnPerson,
       send: (chatId, text) => askFromDot(chatId, text, [], 'superagent'),
+      given: personWrote,
       latest: (chatId) => {
         const l = readTail(tailChatTexts(chatId, 12)).latest
         return l && { text: firstSentence(l.text), at: l.at }

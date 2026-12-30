@@ -13,7 +13,7 @@ import { DEFAULT_PROVIDER, toProvider, type AgentProvider } from '../shared/agen
 import type { RoutineStep } from './agent-backend'
 import { accountEnv, listAccounts, markLimited } from './accounts'
 import { nextSlot, parseSchedule } from '../shared/app-schedule'
-import { appJobRunner, settleOwnJobs, startedJobs, type OwnRun } from './user-app-own'
+import { appJobRunner, settleOwnJobs, startedJobs, type CutRun, type OwnRun } from './user-app-own'
 import { nextRunAt, runOnBestAccount, type AccountRunResult } from './routine-accounts'
 
 /**
@@ -330,11 +330,11 @@ export function updateRoutineAndTell(
 }
 
 /** The same history as any run, and nothing else in common: no hidden browser, no agent of its own. `goOn`: the run a restart cut off. */
-async function runAppRoutine(routine: Routine & { appId: string; schedule: string }, goOn?: string): Promise<void> {
+async function runAppRoutine(routine: Routine & { appId: string; schedule: string }, goOn?: CutRun): Promise<void> {
   const appJob = appJobRunner()
   if (!appJob || running.has(routine.id)) return
   running.add(routine.id)
-  const runId = goOn ?? randomUUID()
+  const runId = goOn?.runId ?? randomUUID()
   if (!goOn) {
     // One moment for both: a restart asks the chat what it was told since then (startedJobs).
     const at = nowMs()
@@ -344,7 +344,7 @@ async function runAppRoutine(routine: Routine & { appId: string; schedule: strin
   broadcast()
   let r: OwnRun
   try {
-    r = await appJob(routine, !!goOn)
+    r = await appJob(routine, goOn)
   } catch (e) {
     r = { status: 'error', summary: `Its agent could not start: ${(e as Error).message}` }
   } finally {
@@ -354,9 +354,10 @@ async function runAppRoutine(routine: Routine & { appId: string; schedule: strin
   if (r.changed) settleOwnJobs(db)
   if (!r.gone) {
     // The person may have picked another time, or stopped it, while it ran.
-    const row = db.prepare('SELECT schedule FROM routines WHERE id = ?').get(routine.id) as { schedule: string } | undefined
+    const row = db.prepare('SELECT schedule, nextRunAt FROM routines WHERE id = ?').get(routine.id) as { schedule: string; nextRunAt: number } | undefined
     const slot = parseSchedule(row?.schedule)
-    const next = slot ? nextSlot(slot, nowMs()) : nowMs() + 864e5
+    // Carried on after a restart, its time has moved on already; one that passed meanwhile is still due.
+    const next = goOn && row ? row.nextRunAt : slot ? nextSlot(slot, nowMs()) : nowMs() + 864e5
     db.prepare(
       'UPDATE routines SET lastRunStatus = ?, lastRunSummary = ?, lastRunAt = ?, nextRunAt = ?, runCount = runCount + 1 WHERE id = ?'
     ).run(r.status, r.summary, nowMs(), Math.min(next, r.again ?? next), routine.id)
@@ -537,7 +538,7 @@ export function startRoutines(): void {
   db.prepare('DELETE FROM routines WHERE workspaceId NOT IN (SELECT id FROM workspaces)').run()
   settleOwnJobs(db)
   // An app's job whose agent was told before the quit is not one of these: it goes on in its chat.
-  const started = startedJobs(db, nowMs())
+  const started = startedJobs(db)
   const goOn = appJobRunner() ? started : []
   const kept = JSON.stringify(goOn.map((g) => g.id))
   const keptRuns = JSON.stringify(goOn.map((g) => g.runId))
@@ -552,7 +553,7 @@ export function startRoutines(): void {
   ).run(nowMs(), 'Interrupted — the app restarted mid-run.', keptRuns)
   for (const g of goOn) {
     const r = db.prepare('SELECT * FROM routines WHERE id = ?').get(g.id) as Routine
-    if (r.appId) runAppRoutine({ ...r, appId: r.appId, schedule: r.schedule ?? '' }, g.runId).catch(() => {})
+    if (r.appId) runAppRoutine({ ...r, appId: r.appId, schedule: r.schedule ?? '' }, g).catch(() => {})
   }
   // On launch, pull any overdue routine to exactly one catch-up run (drop the backlog).
   const now = nowMs()

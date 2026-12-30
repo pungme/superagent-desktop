@@ -262,6 +262,7 @@ The person: "Apps should be more agent like. Theres an agent for that etc". The 
   started: the message is in its log in the same breath as the agent is told. Started: its time moves on at once on the next
   start, nothing sends it again, and the same run waits for what the chat says (restart-resume.ts sends the chat on; when the
   agent had shown no sign of the job yet, the job goes along in that message). Not in the log: still due, it runs once.
+  Two rare double runs are left: the app's chat emptied during the run and then a quit (the proof went with it), or the Mac's clock set back to before the job's time.
 - `routines.ts` gets the runner through `setAppJob` in user-app-own.ts: `user-apps.ts` must not import `routines.ts`
   (it pulls in mcp and agent).
 - Tests: `shared/app-schedule.test.ts`, `main/user-app-own.test.ts`, `e2e/agent-apps.spec.ts`; pictures
