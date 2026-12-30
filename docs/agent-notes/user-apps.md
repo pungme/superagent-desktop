@@ -200,3 +200,42 @@ Checks: `shared/strip-apps.test.ts`, existing `lib/desk-tabs.test.ts`, typecheck
 checks fresh/upgrade/restart, Add/Remove, temporary Files/Browser/Terminal/Contacts, own app data across
 removal and restart, and 0/4/12 apps in light/dark at wide/narrow widths, plus actual scrolling with 20 apps. Screenshots include an own
 native app next to the real project chat. No live stores or real agent runs are used.
+
+## The ready-made apps are for work, and their agent fills them (2026-12-29)
+
+The person: "make it more like ai related app maybe and more work oriented". Offered now: Meetings,
+Follow-ups, Weekly report, Research, Bills (`shared/app-catalog.ts`, pages in `main/catalog/`).
+
+- An app page cannot ask the agent for anything and the agent cannot write the person's entries. So the
+  app's own agent has `apps_hand_in` (`user-apps-tools.ts`, only in the chat of one of these apps). Main
+  first tries the entries on a copy (`trial` in the page: what it would leave out, and why), then adds
+  them to a queue, `from-agent.json` in the app's folder (`user-app-hand.ts`: written whole, one entry per
+  hand-in). A hand-in leaves the queue only when its id is in `taken`, which the page keeps together with
+  the entries. Nothing is written over, and `apps_check` (opened with `?check`) takes nothing in.
+- A change beside index.html no longer reloads a page that says it saw to it: main dispatches `sa-files`
+  in the page, with one bit: does the app have the keyboard, or the chat (`user-app-tell.ts`,
+  `hasKeyboard` in `keyboard-owner.ts`). It says so again when the keyboard leaves. A focused field in the
+  page means nothing by itself: it stays focused while the person types in the chat.
+- Only the very text being typed (`hold` in the page names that one field: the letter's draft, a part of this
+  week's report) is put `aside`, kept with the entries, until the person stops for two minutes, leaves the
+  field or goes to the chat. The entry's other fields come in at once, or an old day would land on a newer one.
+  A draft that waits for a letter then marked Sent is dropped (`dropHeld`; Undo of Sent brings it back).
+  Before the day turns the page, half-written text is kept (`keepHalf`).
+  By hand, with real input events and the keyboard moving between app and chat: `e2e/catalog-clicks.spec.ts`
+  (`CLICK_SHOTS`). Examples in our pages must not look private (`app-catalog.test.ts`), or sending one is held back.
+  Undo brings the person's own text back. It takes back one hand-in at a time, newest first (`came`). `again` keeps the
+  cursor and half-written text; an edit sheet saves only the fields the person changed.
+- `LISTS` in each page says what may be set and what is needed; what cannot be shown is left out and
+  counted. No new power for the page, no change to the lock. `fill` in the catalog is what the agent is told.
+- Nothing runs by itself: the words say "ask your agent" (`app-catalog.test.ts`).
+- `readDay` never cuts a name: Sam, Dom, Mar, Sun, Joe Friday. Unsure means: read the day, keep the words.
+  A bill's currency is the one written or the one used last, never a guess (`curName`).
+- `apps_check` gives 20,000 characters at a time and says when there is more (`from`).
+- `const AGENT = true` becomes false in a copy that is sent or shared: no "say in the chat" there.
+- The queue is not part of a version: no Undo step, and Undo leaves it alone.
+- `shared.css` and `shared.js` are written into each page when it is added: one file, like any app.
+- `sourceHash` of ours covers index.html only, so agent work never counts as "the person changed the page".
+- The first five (Freezer, Reading list, Workout log, Birthdays, Habits) are `retired`: not offered,
+  never updated, never replaced. A redesign of them is in commit 0f0d8749, unused.
+- `e2e/catalog-pages.spec.ts` (the pages alone; PAGES=<folder> for others) and `e2e/catalog-apps.spec.ts` (the real
+  app and the real tool) check this without a click; example entries for pictures are in `e2e/_catalog-data.cjs`.

@@ -1,0 +1,49 @@
+/* What every one of these apps has: the ask, what came in, the sheet and the toast. Each sets its own colours. */
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { overflow-wrap: anywhere; margin: 0; color: var(--ink); -webkit-font-smoothing: antialiased }
+/* These get smaller, then hyphens (fit in shared.js). */
+[data-fit] { overflow-wrap: normal !important }
+button, input, textarea, select { font: inherit; color: inherit }
+button { border: 0; background: none; padding: 0; cursor: pointer }
+textarea { resize: none }
+:focus { outline: 0 }
+:focus-visible { outline: 2.5px solid var(--ink); outline-offset: 2px }
+input:placeholder-shown { text-overflow: ellipsis }
+::placeholder { color: var(--dim); opacity: 1 }
+.btn { height: 38px; padding: 0 17px; border-radius: 9px; background: var(--act); color: var(--on); font-weight: 650; flex: none; white-space: nowrap }
+.btn:active { transform: translateY(1px) }
+.btn.plain { background: none; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--line) }
+.btn.plain:hover { box-shadow: inset 0 0 0 1.5px var(--ink) }
+.link { color: var(--dim); font-weight: 600; font-size: 13.5px }
+.link:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px }
+
+/* The sentence to say in the chat beside the app. */
+.ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; color: var(--dim); font-size: 14px; font-weight: 550 }
+.ask q { quotes: none; padding: 7px 13px; border-radius: 14px 14px 14px 4px; background: var(--say, var(--card)); color: var(--ink); font-weight: 600; user-select: all; -webkit-user-select: all; cursor: text; box-shadow: 0 0 0 1.5px var(--line) }
+
+/* What the agent just put in. */
+.came { display: flex; align-items: center; gap: 10px; margin: 0 0 18px; padding: 9px 9px 9px 15px; border-radius: 12px; background: var(--ink); color: var(--bg); font-size: 14px; font-weight: 600 }
+.came span { flex: 1; min-width: 0; overflow-wrap: anywhere }
+.came button { height: 30px; padding: 0 12px; border-radius: 8px; font-weight: 700; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--bg), #0000 55%) }
+.came button:focus-visible { outline-color: var(--bg); outline-offset: -4px }
+.came button:last-child { background: var(--bg); color: var(--ink) }
+
+dialog { width: min(480px, calc(100vw - 24px)); max-height: calc(100vh - 24px); padding: 20px; border: 0; border-radius: 18px; background: var(--card); color: var(--ink); box-shadow: 0 30px 80px #0009 }
+dialog::backdrop { background: #0009 }
+dialog h2 { margin: 0 0 14px; font: inherit; font-size: 19px; font-weight: 750 }
+dialog label { display: block; margin: 0 0 12px; color: var(--dim); font-size: 13px; font-weight: 600 }
+dialog input, dialog textarea { display: block; width: 100%; margin-top: 4px; min-height: 40px; padding: 8px 11px; border: 1.5px solid var(--line); border-radius: 10px; background: none; color: var(--ink); font-size: 15px; font-weight: 500 }
+dialog textarea { min-height: 92px; resize: vertical; line-height: 1.45 }
+dialog input:focus, dialog textarea:focus { border-color: var(--ink); outline: 0 }
+.pick { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px }
+.pick button { height: 34px; padding: 0 13px; border-radius: 9px; box-shadow: inset 0 0 0 1.5px var(--line); color: var(--ink); font-weight: 600; font-size: 14px }
+.pick button[aria-checked=true] { background: var(--ink); color: var(--card); box-shadow: none }
+dialog .wrong { margin: 0 0 12px; color: var(--bad, #c4281c); font-size: 14px; font-weight: 600 }
+dialog .acts { display: flex; gap: 8px; margin-top: 18px }
+dialog .acts .btn:last-child { margin-left: auto }
+
+.toast { position: fixed; z-index: 9; left: 50%; bottom: 18px; translate: -50% 0; display: flex; align-items: center; gap: 6px; max-width: calc(100% - 28px); padding: 6px 6px 6px 16px; border-radius: 13px; background: var(--ink); color: var(--bg); font-weight: 600; font-size: 14px; box-shadow: 0 8px 30px #0005 }
+.toast span { padding: 6px 8px 6px 0; overflow-wrap: anywhere }
+.toast button { height: 34px; padding: 0 14px; border-radius: 9px; background: var(--bg); color: var(--ink); font-weight: 700 }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important } }

@@ -766,6 +766,8 @@ interface EasyChatProps {
   hint?: string
   /** The same in a very narrow column, where the box holds a word. */
   hintShort?: string
+  /** An app whose agent does part of its work: the chat is there to ask, too. */
+  asks?: boolean
   /** Main says this chat's agent is at work, on a turn this view did not start (an app being built). */
   working?: boolean
   /** Told when a card in this chat waits for the person, and when it no longer does. */
@@ -2721,6 +2723,7 @@ export const EasyChat = memo(function EasyChat({
   conductorMain = false,
   hint,
   hintShort,
+  asks,
   working,
   onNeedsYou
 }: EasyChatProps): React.JSX.Element {
@@ -8833,7 +8836,11 @@ export const EasyChat = memo(function EasyChat({
           {showMore && !(toolbarSlot && visible) && renderMore(false)}
           {shownItems.length === 0 && (ready || suspended) && (
             <div className="easy-empty">
-              <p>Tell {agentName} what you&rsquo;d like to build or change.</p>
+              <p>
+                {asks
+                  ? `Ask ${agentName} to do the work here, in the app’s words or your own.`
+                  : `Tell ${agentName} what you’d like to build or change.`}
+              </p>
             </div>
           )}
           {shownItems.length === 0 && !ready && !suspended && !agentFailed && (
