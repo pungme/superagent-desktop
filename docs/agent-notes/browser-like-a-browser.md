@@ -28,3 +28,15 @@ mark (Electron sets none). A program is never opened from the row.
 person's click only. A line drawn by us names the site; Esc always leaves; a question for the person leaves it first.
 
 Test trap: `BrowserWindow.getAllWindows()[0]` is the newest window, so an open pop-up takes the main window's place.
+
+## An address typed with a name and password (2026-12-31)
+
+`http://name:password@site/` signs in and is kept without them. `main/typed-login.ts` (`loadAddress`) loads the bare
+address and lets the name and password answer that site's own question once, for that load; loaded as typed, the page and
+`browser_evaluate` read them back (document.URL, navigation.entries(), performance entries). Everything that shows, saves,
+logs or tells an agent an address also takes them out (`shared/bare-address.ts`): pane state, `browser:create`, peek, tool
+answers, `paneLog`, history, `browserUrl`, saved tabs. Older rows are cleaned at launch (`main/bare-store.ts`: history,
+workspaces, the `kv` mirror; `lib/saved-addresses.ts` for the window's localStorage, before it is copied to `kv`). No row
+is ever removed: where the bare address is in history already, the cleaned row gets an empty `#`. Known: a site already
+signed in to keeps that sign-in, so typing another name for it has no effect until a restart. Tests:
+`typed-login.test.ts`, `bare-store.test.ts`, `e2e/address-passwords.spec.ts`.

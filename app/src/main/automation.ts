@@ -1,3 +1,5 @@
+import { loadAddress } from './typed-login'
+import { bareAddress, bareText } from '../shared/bare-address'
 import { onPaneInput, playingInput, type InputKind } from './keyboard-owner'
 import { sealedPanes } from './sign-in-seal'
 import { basePaneOf, HELD_MESSAGE, holdHooks, isHeld } from './login-hold'
@@ -225,14 +227,17 @@ export async function peek(
         'peek'
       )) as [string, string]
       const jpeg = picture ? await snap(page, w).catch(() => undefined) : undefined
-      return { url: String(url ?? ''), title: String(title ?? ''), jpeg, external }
+      return { url: bareAddress(String(url ?? '')), title: bareText(String(title ?? '')), jpeg, external }
     } catch {
       return null
     }
   }
   const contents = getPaneWebContents(paneId)
   if (!contents) return null
-  const out: PagePeek = { url: contents.getURL(), title: contents.getTitle() }
+  const out: PagePeek = {
+    url: bareAddress(contents.getURL()),
+    title: bareText(contents.getTitle())
+  }
   // Mid sign-in the page is the person's: no debugger, no picture.
   if (!picture || isHandsOff(paneId) || stopped.has(paneId) || detachPending(contents.id))
     return out
@@ -373,14 +378,14 @@ function recordCdpEvent(paneId: string, method: string, params: Record<string, u
   } else if (method === 'Network.responseReceived') {
     const response = params.response as { url?: string; status?: number } | undefined
     pushBounded(netBuffers, paneId, {
-      url: response?.url ?? '(unknown)',
+      url: bareAddress(response?.url ?? '(unknown)'),
       status: response?.status,
       ts: Date.now()
     })
   } else if (method === 'Network.loadingFailed') {
     const request = params.request as { url?: string } | undefined
     pushBounded(netBuffers, paneId, {
-      url: request?.url ?? '(unknown)',
+      url: bareAddress(request?.url ?? '(unknown)'),
       failed: String(params.errorText ?? ''),
       ts: Date.now()
     })
@@ -647,8 +652,8 @@ async function driverInner(paneId: string, opts: Quiet = {}): Promise<PageDriver
     const contents = wc(paneId, opts)
     hookDialogs(contents, paneId)
     return {
-      loadURL: (url) => contents.loadURL(url),
-      getURL: async () => contents.getURL(),
+      loadURL: (url) => loadAddress(contents, url),
+      getURL: async () => bareAddress(contents.getURL()),
       executeJavaScript: (expression) => contents.executeJavaScript(expression),
       sendCommand: <T>(method: string, params?: Record<string, unknown>) =>
         ensureDebugger(paneId, opts).debugger.sendCommand(method, params) as Promise<T>
@@ -800,32 +805,32 @@ async function navigateInner(paneId: string, url: string, opts: Quiet = {}): Pro
   const target = normalizeUrl(url)
   // The agent drives the user's own browser on their own machine — real sites
   // included (that's the whole point of browser automation / routines).
-  paneLog('load-start', paneId, target.slice(0, 60))
+  paneLog('load-start', paneId, bareAddress(target).slice(0, 60))
   markAgentLoad(paneId)
   try {
-    await contents.loadURL(target)
+    await loadAddress(contents, target)
     paneLog('load-done', paneId)
   } catch (err) {
     if (/ERR_ABORTED/.test(String(err))) {
       // Superseded by a competing navigation (pane init, a redirect) — ours
       // still matters, so try once more after the dust settles.
-      paneLog('agent-navigate-aborted-retry', paneId, target.slice(0, 120))
+      paneLog('agent-navigate-aborted-retry', paneId, bareAddress(target).slice(0, 120))
       await new Promise((r) => setTimeout(r, 600))
-      await wc(paneId, opts).loadURL(target)
+      await loadAddress(wc(paneId, opts), target)
     } else {
       // A rejected loadURL leaves the pane blank — the empty-pane report.
       // Record it here too (did-fail-load in browser.ts has the event view).
       paneLog(
         'agent-navigate-failed',
         paneId,
-        `${target.slice(0, 120)} ${String(err).slice(0, 160)}`
+        `${bareAddress(target).slice(0, 120)} ${bareText(String(err)).slice(0, 160)}`
       )
       throw err
     }
   }
   markAgentLoad(paneId)
-  paneLog('agent-navigate', paneId, contents.getURL().slice(0, 120))
-  return contents.getURL()
+  paneLog('agent-navigate', paneId, bareAddress(contents.getURL()).slice(0, 120))
+  return bareAddress(contents.getURL())
 }
 
 /** How long a screenshot may take before the agent is told instead of left waiting. */
@@ -1547,7 +1552,7 @@ export async function lookAtUpload(paneId: string, pick: UploadPick): Promise<Up
     ? existingExternalPage(paneId)
     : contents && {
         loadURL: async () => {},
-        getURL: async () => contents.getURL(),
+        getURL: async () => bareAddress(contents.getURL()),
         executeJavaScript: (js) => contents.executeJavaScript(js),
         sendCommand: async () => {
           throw new Error('only looking')

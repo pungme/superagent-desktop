@@ -1,3 +1,4 @@
+import { bareAddress } from '../../../shared/bare-address'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { DndContext, closestCenter, type Modifier } from '@dnd-kit/core'
 import {
@@ -142,7 +143,7 @@ export function BrowserTabs({
   useEffect(() => {
     localStorage.setItem(
       `browserTabs:${basePaneId}`,
-      JSON.stringify(tabs.map((t) => ({ id: t.id, initialUrl: urlOf(t) || t.initialUrl })))
+      JSON.stringify(tabs.map((t) => ({ id: t.id, initialUrl: urlOf(t) || (t.initialUrl && bareAddress(t.initialUrl)) })))
     )
   }, [basePaneId, tabs, urlOf])
 

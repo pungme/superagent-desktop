@@ -54,6 +54,8 @@ import {
   siteGrants
 } from './site-permissions'
 import { registerPageDownloadsIpc, saveTo, wireDownloads } from './page-downloads'
+import { loadAddress } from './typed-login'
+import { bareAddress, bareText } from '../shared/bare-address'
 import { KIND_LABEL, canRemember, siteName, siteOf, type SiteKind } from '../shared/site-permissions'
 
 // Lightweight pane-lifecycle trail for the "agent-opened pane is blank" reports —
@@ -72,7 +74,7 @@ export function paneLog(event: string, id: string, detail = ''): void {
         /* first run — no log yet */
       }
     }
-    appendFileSync(file, `${new Date().toISOString()} ${event} ${id} ${detail}\n`)
+    appendFileSync(file, `${new Date().toISOString()} ${event} ${id} ${bareText(detail)}\n`)
   } catch {
     /* logging must never break browsing */
   }
@@ -146,8 +148,14 @@ function emitPaneState(id: string, wc: Electron.WebContents, window?: BrowserWin
   const empty = emptyPanes.has(id)
   const errUrl = errorUrlByPane.get(id)
   const state: BrowserPaneState = {
-    url: empty ? '' : (errUrl ?? wc.getURL()),
-    title: empty ? 'New tab' : errUrl ? `Couldn't load ${hostOf(errUrl)}` : wc.getTitle(),
+    // Never the name and password an address was typed with: this goes to the window, which saves it,
+    // to the phone and to the agents' tab list.
+    url: empty ? '' : bareAddress(errUrl ?? wc.getURL()),
+    title: empty
+      ? 'New tab'
+      : errUrl
+        ? `Couldn't load ${hostOf(errUrl)}`
+        : bareText(wc.getTitle()),
     canGoBack: !empty && wc.navigationHistory.canGoBack(),
     canGoForward: !empty && wc.navigationHistory.canGoForward(),
     // isLoading() also stays true while one subresource (a long-poll, a stalled
@@ -636,7 +644,7 @@ function wireContextMenu(view: WebContentsView, window: BrowserWindow): void {
           }
         },
         { type: 'separator' },
-        { label: 'Copy Page URL', click: () => clipboard.writeText(wc.getURL()) },
+        { label: 'Copy Page URL', click: () => clipboard.writeText(bareAddress(wc.getURL())) },
         { type: 'separator' },
         { label: 'Find in Page…', click: () => id && sendKey(window, id, 'find') },
         { label: 'Print…', click: () => wc.print({ printBackground: true }) },
@@ -1436,12 +1444,12 @@ function makePane(
   // show the error page in its place (keeping the intended URL in the omnibox).
   wc.on('did-fail-load', (_e, code, desc, url, isMainFrame) => {
     if (!isMainFrame || code === -3 /* ERR_ABORTED: superseded navigation, normal */) return
-    paneLog('did-fail-load', id, `${code} ${desc} ${url.slice(0, 200)}`)
+    paneLog('did-fail-load', id, `${code} ${desc} ${bareAddress(url).slice(0, 200)}`)
     // The error page itself failing (a data: page) must not get an error page of its own: each one
     // wraps the last, and the address grew until main threw "Invalid string length" and quit.
     if (url.startsWith('data:') || restoring.has(id)) return
     errorUrlByPane.set(id, url)
-    wc.loadURL(errorStateUrl(url, desc || `error ${code}`)).catch(() => {})
+    wc.loadURL(errorStateUrl(bareAddress(url), desc || `error ${code}`)).catch(() => {})
     sendState()
   })
   // ⌘/Ctrl +/-/0 zoom while the native pane has focus (the renderer never sees
@@ -1713,7 +1721,7 @@ function sleepPane(id: string): void {
     empty: emptyPanes.has(id),
     offscreen: !!pane.offscreen
   }
-  paneLog('pane-sleep', id, s.url.slice(0, 100))
+  paneLog('pane-sleep', id, bareAddress(s.url).slice(0, 100))
   destroyBrowserPane(id)
   sleeping.set(id, s)
 }
@@ -1728,7 +1736,7 @@ function wakePane(id: string): BrowserPane | undefined {
   else createBrowserPane(s.window, id, s.partition)
   const pane = panes.get(id)
   const wc = livePage(pane)
-  paneLog('pane-wake', id, s.url.slice(0, 100))
+  paneLog('pane-wake', id, bareAddress(s.url).slice(0, 100))
   if (!wc) return pane
   if (s.empty) {
     emptyPanes.add(id)
@@ -1739,7 +1747,7 @@ function wakePane(id: string): BrowserPane | undefined {
       .restore(s.history)
       .catch(() => {
         // The history would not come back: the page itself, without it.
-        paneLog('pane-wake-restore-failed', id, s.url.slice(0, 100))
+        paneLog('pane-wake-restore-failed', id, bareAddress(s.url).slice(0, 100))
         restoring.delete(id)
         if (!wc.isDestroyed() && !/^https?:|^file:/i.test(wc.getURL()) && isNavigable(s.url))
           return wc.loadURL(s.url)
@@ -1953,13 +1961,13 @@ function reviveDeadPane(pane: BrowserPane, url?: string): BrowserPane | null {
   const recent = Date.now() - (revivedAt.get(id) ?? 0) < 10_000
   revivedAt.set(id, Date.now())
   const was = url ?? (recent ? undefined : lastState.get(id)?.url)
-  paneLog('pane-revived', id, `${recent ? 'again, blank: ' : ''}${(was ?? '').slice(0, 100)}`)
+  paneLog('pane-revived', id, `${recent ? 'again, blank: ' : ''}${bareAddress(was ?? '').slice(0, 100)}`)
   destroyBrowserPane(id)
   if (window.isDestroyed()) return null
   createBrowserPane(window, id, partition)
   const fresh = panes.get(id) ?? null
   const wc = livePage(fresh ?? undefined)
-  if (wc && was && isNavigable(was)) wc.loadURL(was).catch(() => {})
+  if (wc && was && isNavigable(was)) loadAddress(wc, was).catch(() => {})
   return fresh
 }
 
@@ -1985,7 +1993,7 @@ export function registerBrowserIpc(): void {
     if (!panes.has(id) && sleeping.has(id)) {
       const url = sleepingUrl(id)
       const woke = wakePane(id)
-      if (woke) return livePage(woke)?.getURL() || url
+      if (woke) return bareAddress(livePage(woke)?.getURL() || url)
     }
     // A pane whose page has died is replaced, not handed back as it is.
     const existing = panes.get(id)
@@ -2000,7 +2008,7 @@ export function registerBrowserIpc(): void {
     // The window (re)subscribed to this pane just before asking: hand it the truth now, or a
     // toolbar that last heard "loading" keeps spinning on a page that loaded meanwhile.
     resendPaneState(id)
-    return wc?.getURL() ?? ''
+    return bareAddress(wc?.getURL() ?? '')
   })
   // The toolbar asks again while it shows "loading", so one missed event cannot leave the
   // spinner on for good (a quiet page sends nothing more once it is loaded).
@@ -2009,7 +2017,7 @@ export function registerBrowserIpc(): void {
   // (no URL yet) so the pane isn't an empty white card.
   ipcMain.on('browser:show-empty', (_e, id: string) => {
     const wc = getPaneWebContents(id)
-    paneLog('show-empty', id, wc ? `over=${wc.getURL().slice(0, 80)}` : 'NO-PANE')
+    paneLog('show-empty', id, wc ? `over=${bareAddress(wc.getURL()).slice(0, 80)}` : 'NO-PANE')
     if (!wc) return
     emptyPanes.add(id)
     wc.loadURL(emptyStateUrl(getRecentHistory(6)))
@@ -2313,8 +2321,8 @@ export function registerBrowserIpc(): void {
     const url = normalizeUrl(rawUrl)
     // The mount's URL restore, arriving after the agent already loaded a page
     // here — dropping it keeps the agent's page on screen.
-    if (agentLoadedRecently(id) && wc && url !== wc.getURL()) {
-      paneLog('navigate-skipped-stale-restore', id, url.slice(0, 100))
+    if (agentLoadedRecently(id) && wc && bareAddress(url) !== bareAddress(wc.getURL())) {
+      paneLog('navigate-skipped-stale-restore', id, bareAddress(url).slice(0, 100))
       return
     }
     const ok = isNavigable(url) || isLocalFile(url)
@@ -2324,9 +2332,9 @@ export function registerBrowserIpc(): void {
       reviveDeadPane(dead, url)
       return
     }
-    if (!wc || !ok) paneLog('navigate-dropped', id, `${wc ? '' : 'NO-PANE '}${url.slice(0, 120)}`)
+    if (!wc || !ok) paneLog('navigate-dropped', id, `${wc ? '' : 'NO-PANE '}${bareAddress(url).slice(0, 120)}`)
     if (!wc) return
-    if (ok) wc.loadURL(url)
+    if (ok) loadAddress(wc, url).catch(() => {})
   })
   ipcMain.on('browser:back', (_e, id: string) => {
     getPaneWebContents(id)?.navigationHistory.goBack()
@@ -2376,7 +2384,7 @@ export function registerBrowserIpc(): void {
     const pane = panes.get(id)
     const wc = livePage(pane)
     if (!pane || !wc || !isAppWindow(e)) return
-    const url = errorUrlByPane.get(id) ?? wc.getURL()
+    const url = bareAddress(errorUrlByPane.get(id) ?? wc.getURL())
     Menu.buildFromTemplate(
       siteMenuTemplate(url, siteGrants(siteOf(url) ?? ''), {
         set: setSiteGrant,
