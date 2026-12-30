@@ -243,7 +243,8 @@ for (const theme of ['light', 'dark'] as const)
   test(`5,000 mails, on real data, ${theme}`, async () => {
     test.skip(!process.env.COVE_PERF_DATA, 'set COVE_PERF_DATA')
     test.setTimeout(150_000)
-    const x = await start(theme, big(), { data: process.env.COVE_PERF_DATA })
+    // Slow, like a real reader: with 150 ms an answer the names are gone before a busy Mac's test looks.
+    const x = await start(theme, big(), { data: process.env.COVE_PERF_DATA, how: 'slow' })
     const { page, app } = x
     try {
       const t = Date.now()
