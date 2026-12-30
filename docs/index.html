@@ -1144,9 +1144,18 @@
     .mock-win { position: relative; z-index: 1; aspect-ratio: 1440 / 900; }
     .mock-mac img { display: block; width: 100%; height: 100%; border-radius: 14px; box-shadow: 0 50px 100px -30px rgba(30, 30, 60, 0.45), 0 18px 40px -20px rgba(30, 30, 60, 0.30); }
     .mock-phone { position: absolute; z-index: 2; left: -6%; bottom: -24px; height: auto; width: 18.5%; max-width: 211px; filter: drop-shadow(0 30px 40px rgba(20, 20, 40, 0.35)); }
-    .mock-toggle { position: absolute; z-index: 3; left: 50%; bottom: 8px; transform: translateX(-50%); display: inline-flex; padding: 3px; border-radius: 980px; background: rgba(255, 255, 255, 0.8); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
-    .mock-toggle button { font: inherit; font-size: 13px; border: 0; background: transparent; color: var(--ink-2); padding: 5px 14px; border-radius: 980px; cursor: pointer; }
+    .mock-bar { position: absolute; z-index: 3; left: 0; right: 0; bottom: 8px; display: flex; justify-content: center; gap: 12px; pointer-events: none; }
+    .mock-ex, .mock-toggle { pointer-events: auto; display: inline-flex; padding: 3px; border-radius: 980px; background: rgba(255, 255, 255, 0.8); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+    .mock-ex button, .mock-toggle button { font: inherit; font-size: 13px; border: 0; background: transparent; color: var(--ink-2); padding: 5px 14px; border-radius: 980px; cursor: pointer; white-space: nowrap; }
     .mock-toggle button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+    /* The examples: the one that plays fills up, then the next takes over (hero-live.js moves the fill, by transform only) */
+    .mock-ex { visibility: hidden; }
+    .mock.live .mock-ex { visibility: visible; }
+    .mock-ex button { position: relative; overflow: hidden; }
+    .mock-ex button[aria-pressed="true"] { color: var(--ink); background: rgba(0, 0, 0, 0.06); }
+    .mock-ex i { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.13); transform: scaleX(0); transform-origin: 0 50%; }
+    .mock-ex span { position: relative; }
+    .mock-bar button:focus-visible { outline: 2px solid #0071e3; outline-offset: 1px; }
     .mock[data-theme="dark"] .mock-glow { background: linear-gradient(120deg, #312e81, #701a75 55%, #0e7490); }
 
     main > section.why { padding-top: 120px; padding-bottom: 40px; }
@@ -1379,7 +1388,8 @@
       .why h2 { font-size: 48px; }
     }
     @media (max-width: 734px) {
-      .mock { margin-top: 40px; padding-bottom: 56px; width: 94%; }
+      .mock { margin-top: 40px; padding-bottom: 96px; width: 94%; }
+      .mock-bar { flex-direction: column; align-items: center; gap: 10px; }
       /* A window this small cannot be read: the iPhone app stands in for it. */
       .mock-win { display: none; }
       .mock-phone { position: relative; display: block; left: auto; bottom: auto; width: min(100%, 340px); max-width: none; margin: 0 auto; }
@@ -1388,6 +1398,8 @@
       .why-grid { grid-template-columns: 1fr; gap: 12px; margin-top: 32px; width: 94%; max-width: 94%; }
       .wc-team, .wc-auto, .wc-limits, .wc-review, .wc-states, .wc-phone, .wc-mini { grid-column: span 1; }
       .wc-glyph { margin: 24px 26px 28px; }
+      .rv { grid-template-columns: 1fr; grid-template-rows: none; }
+      .rv .rv-pair { grid-column: auto; grid-row: auto; }
       .wc { min-height: 0; border-radius: 22px; }
       .wc-t, .wc-team .wc-t { padding: 28px 26px 0; }
       .wc h3, .wc-team h3 { font-size: 24px; }
@@ -1399,8 +1411,6 @@
       .wc-phone > img { width: 42%; align-self: flex-end; margin: 0 -6% -30% 0; }
       .acc { margin: 22px 18px 22px; }
       .acc-row { padding: 12px 14px; font-size: 14px; }
-      .rv { grid-template-columns: 1fr; grid-template-rows: none; }
-      .rv .rv-pair { grid-column: auto; grid-row: auto; }
       .shot-frame { margin-top: 40px; width: 94%; }
       .shot-frame img { border-radius: 8px; }
     }
@@ -1456,7 +1466,10 @@
         <div class="mock-glow" aria-hidden="true"></div>
         <div class="mock-win"><picture class="mock-mac"><img src="shots/hero-conductor-light-2400.webp" srcset="shots/hero-conductor-light-1200.webp 1200w, shots/hero-conductor-light-2400.webp 2400w" sizes="1140px" width="2400" height="1500" loading="lazy" decoding="async" alt="Superagent on a Mac. The Conductor of a project called storefront gave three jobs to three agents, listed beside its chat: slow product search asks whether to add an index or cache the results, the failing checkout test and dark mode for settings are being worked on." /></picture></div>
         <img class="mock-phone" src="shots/hero-conductor-phone-light-680.webp" srcset="shots/hero-conductor-phone-light-340.webp 340w, shots/hero-conductor-phone-light-680.webp 680w" sizes="(max-width: 734px) 340px, 211px" width="680" height="1391" loading="lazy" decoding="async" alt="The same three agents on an iPhone, with the question and its two answers." />
-        <div class="mock-toggle" role="group" aria-label="Screenshot appearance"><button type="button" data-t="light" aria-pressed="true">Light</button><button type="button" data-t="dark" aria-pressed="false">Dark</button></div>
+        <div class="mock-bar">
+          <div class="mock-ex" role="group" aria-label="Example shown"><button type="button" aria-pressed="true"><i></i><span>Building software</span></button><button type="button" aria-pressed="false"><i></i><span>Everyday jobs</span></button></div>
+          <div class="mock-toggle" role="group" aria-label="Screenshot appearance"><button type="button" data-t="light" aria-pressed="true">Light</button><button type="button" data-t="dark" aria-pressed="false">Dark</button></div>
+        </div>
         <script>
           /* The live hero (hero-live.js) replaces these pictures when motion is allowed, so they are not fetched
              then; they come back for reduced motion, or if the live hero has not started 4 s later. */
@@ -1494,9 +1507,13 @@
         </article>
         <article class="wc wc-review" id="review">
           <div class="wc-t"><h3>A second pair of eyes.</h3><p>Ask for a review before you merge. Another agent reads the changes, runs the app, and says what&rsquo;s wrong.</p></div>
-          <div class="acc" aria-hidden="true">
+          <div class="acc rv" role="img" aria-label="A review of guest checkout. With no email, Pay still went through, so it was sent back. Now the form asks for the email first. Tested again, it passed.">
             <div class="acc-row"><svg class="ln" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.4"/><circle cx="6" cy="19" r="2.4"/><circle cx="18" cy="8" r="2.4"/><path d="M6 7.4v9.2M18 10.4c0 4-6 3-11 6.6"/></svg><b>Guest checkout</b><em>To review</em></div>
             <div class="acc-row bad"><svg class="ln" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.4v.1"/></svg><b>No email, still pays</b><em>Sent back</em></div>
+            <div class="rv-pair">
+              <div><small>Before</small><div class="rv-s"><b>Checkout</b><span>Email</span><i></i><span>Card</span><i>Test card 4242</i><u>Pay €32.50</u><p>Order placed.</p></div></div>
+              <div><small>After</small><div class="rv-s"><b>Checkout</b><span>Email</span><i class="no"></i><p class="no">Enter your email first.</p><span>Card</span><i>Test card 4242</i><u class="off">Pay €32.50</u></div></div>
+            </div>
             <div class="acc-row on"><svg class="ln" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12.4l2.8 2.8L16 9.6"/></svg><b>Fixed and tested</b><em>Passed</em></div>
           </div>
         </article>
@@ -1510,15 +1527,11 @@
         </article>
         <article class="wc wc-phone">
           <div class="wc-t"><h3>Use your computer from anywhere.</h3><p>Start a fix from the train. Ask on your iPhone, answer with a tap, and your computer does the work.</p><a class="link" href="https://apps.apple.com/de/app/superagent-companion-app/id6806598776?l=en-GB" target="_blank" rel="noopener">Get the iPhone app</a></div>
-            <div class="rv-pair">
-              <div><small>Before</small><div class="rv-s"><b>Checkout</b><span>Email</span><i></i><span>Card</span><i>Test card 4242</i><u>Pay €32.50</u><p>Order placed.</p></div></div>
-              <div><small>After</small><div class="rv-s"><b>Checkout</b><span>Email</span><i class="no"></i><p class="no">Enter your email first.</p><span>Card</span><i>Test card 4242</i><u class="off">Pay €32.50</u></div></div>
-            </div>
           <img src="shots/phone-answer-light-600.webp" srcset="shots/phone-answer-light-300.webp 300w, shots/phone-answer-light-600.webp 600w" sizes="240px" width="600" height="1227" loading="lazy" decoding="async" alt="The iPhone app: the Northwind Conductor, with the parking permit agent asking whether to pay €36 and two results ready to check." />
         </article>
         <article class="wc wc-limits">
           <div class="wc-t"><h3>Never stuck on a limit.</h3><p>When one AI plan runs out, the chat carries on with your next one: Claude, ChatGPT or Gemini. Same conversation.</p></div>
-          <div class="acc rv" role="img" aria-label="A review of guest checkout. With no email, Pay still went through, so it was sent back. Now the form asks for the email first. Tested again, it passed.">
+          <div class="acc" aria-hidden="true">
             <div class="acc-row out"><svg><use href="#mk-claude"/></svg><b>Claude &middot; Personal</b><em>Limit reached</em></div>
             <div class="acc-row on"><svg><use href="#mk-claude"/></svg><b>Claude &middot; Work</b><em>Carrying on here</em></div>
             <div class="acc-row"><svg><use href="#mk-codex"/></svg><b>Codex &middot; ChatGPT</b><em>Next in line</em></div>
