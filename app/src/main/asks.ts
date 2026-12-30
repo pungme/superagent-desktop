@@ -138,6 +138,7 @@ export const ledger = createAskLedger({
         ticket: r?.ticket,
         title: r?.title
       })
+      broadcastToWindows('chat:notice', { chatId: w.chatId, text: line })
       void import('./companion/log')
         .then(({ record }) => record(w.chatId, { kind: 'notice', text: line }))
         .catch(() => undefined)

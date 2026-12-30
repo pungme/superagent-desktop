@@ -4287,6 +4287,8 @@ function noteAnswer(
       title: row?.title
     })
     const own = !isKeyTool(card.toolName)
+    broadcastToWindows('chat:notice', { chatId: main.chatId, text })
+    if (own) broadcastToWindows('chat:notice', { chatId: card.chatId, text: text.split(' · ')[0] })
     void import('./companion/log')
       .then(({ record }) => {
         record(main.chatId, { kind: 'notice', text })

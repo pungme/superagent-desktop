@@ -1,0 +1,157 @@
+import { test, expect } from '@playwright/test'
+import { startDecisions, type DecisionApp } from './decisions-app'
+
+/**
+ * One decision at a time, in one card above the Conductor's message box (2026-12-30, "its always feel double
+ * that we ask 2 places"). On a clone of real stores (COVE_PERF_DATA); DECISIONS_SHOTS=<dir> takes pictures,
+ * light and dark; DECISIONS_PROJECT names the project. The pause after a card's change is tested as rules in
+ * lib/press-pause.test.ts; here only that a script's click never uses a key.
+ */
+const DATA = process.env.COVE_PERF_DATA
+test.skip(!DATA, 'set COVE_PERF_DATA')
+
+const MERGE = {
+  question: 'Merge the shorter checkout into main?',
+  next: 'I merge it and delete the branch.',
+  options: [{ label: 'Merge', hint: 'All tests pass' }, { label: 'Not yet', hint: 'Keep it on its branch' }]
+}
+const HEADER = {
+  question: 'Which header should the pricing page get?',
+  next: 'I build the one you pick.',
+  options: [{ label: 'The short one', hint: 'One line, no picture' }, { label: 'The tall one', hint: 'With the picture' }]
+}
+
+test('real data: keys, a question and a merge, one after another in one card', async () => {
+  test.setTimeout(240_000)
+  const d: DecisionApp = await startDecisions({ data: DATA!, shots: process.env.DECISIONS_SHOTS, project: process.env.DECISIONS_PROJECT })
+  const { page, agents, tool, shoot } = d
+  const [one, two, three, four, five] = agents
+  const key = (id: string, program: string[], what = 'See which pods run.'): Promise<string> =>
+    tool(id, 'run_with_key', { what_for: what, keys: [{ key: 'openrouter-dev', give_as: 'env', env_name: 'OPENROUTER_API_KEY' }], commands: [program] })
+  const run = (id: string, command: string): Promise<string> => tool(id, 'permission_prompt', { tool_name: 'Bash', input: { command } })
+  try {
+    await d.keep(one, 'openrouter-dev', 'made-up-key-0011223344')
+    await d.show(d.main)
+    const card = page.locator('[data-testid="conductor-escalations"]:visible')
+    const n = card.getByTestId('approval-strip-more')
+    const once = card.getByTestId('key-use-once')
+    const pause = (): Promise<void> => page.waitForTimeout(800)
+
+    // Four things wait: one line, nothing to press by accident.
+    await d.ask(four, MERGE)
+    await d.ask(three, HEADER)
+    await expect(card).toBeVisible({ timeout: 30_000 })
+    const k1 = key(one, [d.kube, 'get', 'pods', '-n', 'shop'])
+    await page.waitForTimeout(1500)
+    const k2 = key(two, [process.execPath, d.chatScript, 'mia'], 'Second part of the same test chat.')
+    await page.waitForTimeout(2500)
+    if (await n.count()) await card.getByTestId('decision-fold').click()
+    await expect(card).toContainText('4 need your decision')
+    await expect(page.locator('[data-testid="key-use"]:visible')).toHaveCount(0)
+    await shoot('1-bar')
+
+    // The keys first, then the question, then the merge.
+    await card.getByTestId('decision-start').click()
+    await expect(n).toHaveText(/Decision 1 of 4/)
+    await expect(card).toHaveAttribute('data-decision', 'key')
+    await expect(card.getByTestId('key-use-program').first()).toContainText('Library/cache/tools/bin/kubectl')
+    await expect(card.getByTestId('key-use-warn')).toBeVisible()
+    await expect(page.locator('[data-testid="key-use"]:visible')).toHaveCount(1)
+    await pause()
+    // Nothing in the key card is wider than it: no text runs out of sight, no scrollbar.
+    expect(
+      await card.evaluate((el) =>
+        [...el.querySelectorAll<HTMLElement>('*')]
+          .filter((x) => x.scrollWidth > x.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(x).overflowX))
+          .map((x) => `${x.className} ${x.scrollWidth}>${x.clientWidth}: ${[...x.querySelectorAll('*')].filter((c) => c.getBoundingClientRect().right > x.getBoundingClientRect().right + 1).map((c) => c.className || c.tagName).join(',')}`)
+      )
+    ).toEqual([])
+    await shoot('2-key')
+    await n.click()
+    await expect(card.getByTestId('approval-strip-list').locator('li')).toHaveCount(4)
+    await shoot('3-list')
+    await n.click()
+
+    // A script's click uses no key, nor does the route for plain prompts.
+    await once.evaluate((b: HTMLElement) => b.click())
+    const id = await page.evaluate(() => (window as unknown as { __store: { getState(): { guardrailAsks: { requestId: string }[] } } }).__store.getState().guardrailAsks[0].requestId)
+    expect(await page.evaluate(([w, r]) => window.cove.conductorAnswer(w, r, true), [d.ws, id] as const)).toBe(false)
+    await page.waitForTimeout(400)
+    await expect(once).toBeVisible()
+    await expect(n).toHaveText(/Decision 1 of 4/)
+
+    await once.click()
+    await expect(card.getByTestId('decision-answered')).toContainText('Allowed once')
+    expect(await k1).toContain('made-up pods')
+    await expect(n).toHaveText(/Decision 2 of 4/)
+
+    // Later goes on, Previous comes back; neither answers.
+    await pause()
+    await card.getByTestId('decision-later').click()
+    await expect(n).toHaveText(/Decision 3 of 4/)
+    await expect(card).toHaveAttribute('data-decision', 'question')
+    await pause()
+    await shoot('4-question')
+    await card.getByTestId('decision-previous').click()
+    await expect(once).toBeVisible()
+    await pause()
+    await card.getByTestId('decision-later').click()
+
+    // One more while the person reads: it does not take the card's place.
+    const k3 = run(five, 'git push origin shorter-checkout')
+    await expect(card.getByTestId('decision-new')).toContainText('1 new', { timeout: 15_000 })
+    await expect(card).toHaveAttribute('data-decision', 'question')
+    await expect(n).toHaveText(/of 5/)
+    await shoot('5-new-one')
+
+    // The question, answered here: the agent gets exactly that, once.
+    await pause()
+    await card.getByRole('button', { name: /The short one/ }).click()
+    await expect(card.getByTestId('decision-answered')).toContainText('The short one')
+    await expect.poll(() => d.said().filter((s) => s === 'The short one').length).toBe(1)
+    await expect(card).toHaveAttribute('data-decision', 'permission')
+    await pause()
+    await shoot('6-command')
+    await card.getByTestId('approval-strip-approve').click()
+    expect(await k3).toContain('allow')
+    await expect(card).toHaveAttribute('data-decision', 'go')
+    await pause()
+    await card.getByRole('button', { name: /Merge/ }).first().click()
+    await expect.poll(() => d.said().filter((s) => s === 'Merge').length).toBe(1)
+
+    // The end names what was kept for later.
+    await expect(card.getByTestId('decision-end')).toContainText('That’s all')
+    await expect(card.getByTestId('decision-end')).toContainText('still waits')
+    await shoot('7-end')
+    const mainChat = page.locator(`[data-chat-view="${d.main}"]`)
+    await expect(mainChat.getByText(/✓ You: The short one/)).toHaveCount(1)
+    await expect(mainChat.getByText(/✓ You: Allowed once/)).toHaveCount(1)
+    await card.getByTestId('decision-close').click()
+    await expect(card).toContainText('1 kept for later')
+
+    // Its own chat only points to the card, and there is a way back.
+    await d.show(two)
+    const pointer = page.locator('[data-testid="decision-pointer"]:visible')
+    await expect(pointer).toBeVisible()
+    await expect(page.locator('[data-testid="key-use"]:visible')).toHaveCount(0)
+    await shoot('8-agents-chat')
+    await pointer.getByTestId('decision-pointer-go').click()
+    await expect(once).toBeVisible({ timeout: 15_000 })
+    await expect(page.locator('[data-testid="decision-back"]:visible')).toBeVisible()
+    await page.waitForTimeout(2000)
+    await shoot('9-from-the-agents-chat')
+
+    // Opened beside the Conductor: one card, and a pointer.
+    await card.getByTestId('approval-strip-open').click()
+    await expect(pointer).toBeVisible({ timeout: 15_000 })
+    await expect(page.locator('[data-testid="key-use"]:visible')).toHaveCount(1)
+    await page.waitForTimeout(800)
+    await shoot('10-beside')
+
+    await card.getByTestId('key-use-deny').click()
+    expect(await k2).toContain('the person said no')
+    await expect(card).toHaveCount(0, { timeout: 15_000 })
+  } finally {
+    await d.close()
+  }
+})

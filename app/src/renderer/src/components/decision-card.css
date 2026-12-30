@@ -553,6 +553,15 @@ button.dec-n:hover,
   color: var(--text-primary);
   text-underline-offset: 2px;
 }
+/* The key card scrolls: nothing may stand out of it. */
+.key-use .dec-open {
+  margin-right: 0;
+}
+/* On an agent's card in the list: in line with the card's own text. */
+.cd-list .cd-tree.cards:not(.compact) .cr-decide {
+  width: calc(100% - 2 * var(--cr-x));
+  margin: -2px var(--cr-x) 9px;
+}
 @media (prefers-reduced-motion: reduce) {
   .dec,
   .dec-pane,

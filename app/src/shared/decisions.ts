@@ -193,6 +193,8 @@ export function sync(w: Walk, now: readonly Decision[], at: number): Walk {
   if (!begun) round = inOrder([...live.values()]).map((d) => d.id)
   else {
     let next = w.cur ? round.indexOf(w.cur) + 1 : 0
+    // After those that already stand still there: the one that waits longer comes first.
+    while (next < round.length && !done[round[next]] && RANK[items[round[next]].kind] === 0) next++
     for (const d of added) {
       if (RANK[d.kind] === 0) round.splice(next++, 0, d.id)
       else round.push(d.id)
@@ -263,9 +265,9 @@ export function reopen(w: Walk, id: string): Walk {
   return { ...w, done, ...(w.mode === 'end' ? { mode: 'bar' as const } : {}) }
 }
 
-/** Back to one line; what was settled leaves the round, what waits stays. */
+/** Back to one line; what was settled leaves the round, what waits stays, in its order made anew. */
 export function fold(w: Walk): Walk {
-  const round = openIds(w)
+  const round = inOrder(openIds(w).map((id) => w.items[id])).map((d) => d.id)
   if (!round.length) return EMPTY_WALK
   return {
     round,

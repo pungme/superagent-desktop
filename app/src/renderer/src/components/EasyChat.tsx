@@ -74,8 +74,8 @@ import { CommandPreview } from './ApprovalAsk'
 import { PermissionButtons } from './PermissionButtons'
 import { usePermissionKeys } from '../lib/use-permission-keys'
 import { SystemNoticeRow } from './SystemNotice'
-import { describeNotice, isSystemNotice } from '../../../shared/system-notice'
-import { applyQuiet, type QuietRow } from '../../../shared/quiet-turns'
+import { isSystemNotice } from '../../../shared/system-notice'
+import { applyQuiet, noticeLine, type QuietRow } from '../../../shared/quiet-turns'
 import { withMark, type ChatMark } from '../../../shared/chat-marks'
 import { alignBaseline, itemKeys, mergeTranscripts, storedFromTail, type Keyed } from '../../../shared/transcript-merge'
 import { TranscriptWriter } from '../../../shared/transcript-writer'
@@ -2344,7 +2344,7 @@ function withoutNeedsYou(items: Item[]): Item[] {
       it.kind !== 'msg' ||
       it.msg.role !== 'user' ||
       !isSystemNotice(it.msg) ||
-      describeNotice(it.msg.text).kind !== 'needs-you'
+      !/ needs you, let me look$/.test(noticeLine(it.msg.text))
   )
 }
 

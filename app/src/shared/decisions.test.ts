@@ -121,6 +121,11 @@ describe('while the card is up', () => {
     expect(nums(w)).toEqual([2, 4, 3, 5])
     expect(w.fresh).toBe(2)
   })
+  it('of two keys that came later the one that waits longer is first, folded or not', () => {
+    const w = sync(sync(up(), [q(2), go(3), key(4)], 1), [q(2), go(3), key(4), key(5)], 2)
+    expect(nums(w)).toEqual([2, 4, 5, 3])
+    expect(nums(fold(w))).toEqual([4, 5, 2, 3])
+  })
   it('a second prompt of the same agent does not either', () => {
     const w0 = sync(EMPTY_WALK, [key(1, 'gate-a')], 0)
     const w = sync(w0, [key(1, 'gate-b'), key(1, 'gate-a')], 1)
