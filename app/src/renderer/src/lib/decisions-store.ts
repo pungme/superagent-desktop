@@ -112,12 +112,15 @@ export const decisions = {
 
 /**
  * From a pointer: this agent's decision in front, in the Conductor's chat, lit up once. `from`: the agent's
- * chat was open by itself, so the way back stands above the card.
+ * chat was open by itself, so the way back stands above the card. `question`: from a question in a message,
+ * so that one, should the chat have a request open as well.
  */
-export function decide(ws: string, chatId: string, from?: string): void {
+export function decide(ws: string, chatId: string, from?: string, question = false): void {
   const w = get(ws).walk
   const mine = w.round.filter((id) => w.items[id].chatId === chatId && !w.done[id])
-  const id = mine.includes(w.cur ?? '') ? w.cur! : mine[0]
+  const asked = question ? mine.filter((x) => w.items[x].ask) : []
+  const of = asked.length ? asked : mine
+  const id = of.includes(w.cur ?? '') ? w.cur! : of[0]
   if (id) move(ws, (x) => (x.cur === id && x.mode === 'card' ? x : show(x, id)))
   put(ws, { flash: get(ws).flash + 1, back: from ? { chatId, label: from } : undefined })
   // An agent opened beside the Conductor stays where it is.
@@ -170,13 +173,15 @@ export function watchDecisions(ws: string): () => void {
     const soon = (): void => {
       timer ??= setTimeout(() => void load(), 30)
     }
-    const toolOf = (requestId: string): string | undefined =>
-      get(ws).walk.items[`a:${requestId}`]?.approval?.toolName
+    const words = (id: string, allow: boolean, how?: 'always' | 'turn' | 'auto'): string => {
+      const a = get(ws).walk.items[`a:${id}`]?.approval
+      return answerWords(allow, a?.toolName, how, a?.kind)
+    }
     const offs = [
       window.cove.onConductorChanged((p) => p.workspaceId === ws && soon()),
       window.cove.onAsksChanged(soon),
       onAnswered((a) =>
-        settled(ws, `a:${a.requestId}`, { text: answerWords(a.allow, toolOf(a.requestId), a.how), by: 'here' })
+        settled(ws, `a:${a.requestId}`, { text: words(a.requestId, a.allow, a.how), by: 'here' })
       ),
       onUnanswered((id) => {
         clearTimeout(timers.get(ws))
@@ -185,7 +190,7 @@ export function watchDecisions(ws: string): () => void {
       window.cove.onGuardrailResolved((id, end) => {
         if (!end?.outcome) return soon()
         settled(ws, `a:${id}`, {
-          text: answerWords(end.outcome === 'approved', toolOf(id), end.how),
+          text: words(id, end.outcome === 'approved', end.how),
           by: end.how === 'auto' ? 'auto' : end.by === 'ios' ? 'phone' : 'here'
         })
         soon()

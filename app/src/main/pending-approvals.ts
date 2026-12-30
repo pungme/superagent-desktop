@@ -21,6 +21,8 @@ export interface PendingApproval {
   openOnly?: boolean
   /** It stays up after the agent's turn ends (secure-ask.ts). */
   outlives?: boolean
+  /** Not a command: a hand-off, or the person's own browser. */
+  kind?: 'handoff' | 'browser'
   /** The project it belongs to, so the card says so only while that project's switch is on. */
   workspaceId?: string
   at: number
@@ -35,7 +37,7 @@ export class PendingApprovals {
     preview: string,
     at = Date.now(),
     extra: Partial<
-      Pick<PendingApproval, 'toolName' | 'held' | 'workspaceId' | 'turnTrust' | 'openOnly' | 'outlives'>
+      Pick<PendingApproval, 'toolName' | 'held' | 'workspaceId' | 'turnTrust' | 'openOnly' | 'outlives' | 'kind'>
     > = {}
   ): void {
     this.byId.set(requestId, { requestId, chatId, preview: preview.slice(0, 21_000), at, ...extra })

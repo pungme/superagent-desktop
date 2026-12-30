@@ -220,7 +220,10 @@ current-context: prod
       },
       [ws, chat] as const
     )
-  const tool = async (chat: string, name: string, args: object = {}): Promise<string> => {
+  // The app asks the system who calls, for 5 s at most; on a crowded Mac that runs out and it refuses,
+  // before anything is done.
+  const UNKNOWN_CALLER = "answer only this chat's own agent"
+  const tool = async (chat: string, name: string, args: object = {}, again = 3): Promise<string> => {
     const k = await app.evaluate(
       (_e, [w, c]) =>
         (globalThis as unknown as { __mcpToken: (w: string, c: string) => string }).__mcpToken(w, c),
@@ -246,9 +249,10 @@ current-context: prod
     const t = await res.text()
     agentRead.push(t)
     const m = JSON.parse(t.startsWith('{') ? t : t.split('\n').find((l) => l.startsWith('data: '))!.slice(6))
-    return m.error
+    const said = m.error
       ? `ERROR: ${m.error.message}`
       : m.result.content.map((c: { text?: string }) => c.text ?? '').join('\n')
+    return again && said.includes(UNKNOWN_CALLER) ? tool(chat, name, args, again - 1) : said
   }
   const shoot = async (name: string, sel?: string): Promise<void> => {
     if (!OUT) return
@@ -568,7 +572,16 @@ current-context: prod
       reason: 'To see which releases are live.',
       keys: [{ name: 'Release token' }]
     }).catch(() => {})
-    await expect(card().filter({ hasText: 'Release token' })).toHaveCount(1, { timeout: 60_000 })
+    // The Conductor's own box stands in its card of decisions, in line with the agent's.
+    const release = async (): Promise<void> => {
+      const strip = page.locator('[data-testid="conductor-escalations"]:visible')
+      await expect.poll(() => show(main), { timeout: 60_000 }).toBe(true)
+      await expect(strip).toContainText(/2 need your decision|of 2/, { timeout: 60_000 })
+      if (await strip.getByTestId('decision-start').count()) await strip.getByTestId('decision-start').click()
+      if (!(await card().filter({ hasText: 'Release token' }).count())) await strip.getByTestId('decision-later').click()
+      await expect(card().filter({ hasText: 'Release token' })).toHaveCount(1, { timeout: 60_000 })
+    }
+    await release()
 
     // 6. Closed with both open: after a restart they are open again.
     // Killed, not closed, while a script holds a key in a temporary file: the file goes at once.
@@ -601,8 +614,7 @@ current-context: prod
       .toBe(false)
     await app.close().catch(() => undefined)
     ;({ app, page } = await launch())
-    await expect.poll(() => show(main), { timeout: 60_000 }).toBe(true)
-    await expect(card().filter({ hasText: 'Release token' })).toBeVisible({ timeout: 30_000 })
+    await release()
     expect((await page.evaluate(() => window.cove.keysPending())).length).toBe(2)
 
     // 7. The key is nowhere an agent, the phone or a report could read it.

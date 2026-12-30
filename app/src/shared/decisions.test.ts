@@ -11,6 +11,7 @@ import {
   kindsLine,
   later,
   nextOf,
+  phoneFeed,
   previous,
   reopen,
   settle,
@@ -188,6 +189,36 @@ describe('the feed', () => {
     expect(f.open.map((x) => x.ticket)).toEqual([1])
     expect(f.agents).toEqual(['c1', 'c2', 'c4', 'c5'])
   })
+  it('every open request of an agent and of the Conductor itself is in it, once, under its own id', () => {
+    const req = (requestId: string, toolName: string, preview = 'x'): NonNullable<ConductorSession['approval']> => ({ requestId, toolName, preview })
+    const old = req('gate-1', 'Bash')
+    const shown = req('gate-2', 'Bash')
+    const own = [req('gate-3', 'mcp__cove-browser__run_with_key', 'Use the key “k” in:\nls'), req('gate-4', 'mcp__cove-browser__sign_in'), req('gate-5', 'Bash')]
+    const of = (c: string): { approval: NonNullable<ConductorSession['approval']>; at: number }[] =>
+      (c === 'main' ? own : c === 'c1' ? [old, shown] : []).map((approval, i) => ({ approval, at: 10 + i }))
+    const f = decisionFeed('main', [s(1, { approval: shown }), s(2, { ask: ask('A?') })], undefined, of)
+    const w = sync(EMPTY_WALK, f.open.map((x) => toDecision(x)!), 0)
+    expect([...w.round].sort()).toEqual(['a:gate-1', 'a:gate-2', 'a:gate-3', 'a:gate-4', 'a:gate-5', f.open.map((x) => toDecision(x)!).find((d) => d.ask)!.id].sort())
+    expect(f.open.filter((x) => x.main).map((x) => [x.chatId, x.approval])).toEqual(own.map((a) => ['main', a]))
+    // Its whole text, not a cut one: what a yes is checked against.
+    expect(w.items['a:gate-3'].approval!.preview).toBe(own[0].preview)
+    // A request that came to the agent's card before this list was made is there as well.
+    expect(decisionFeed('main', [s(1, { approval: shown })], undefined, () => []).open).toHaveLength(1)
+  })
+  it('a phone gets all of it in order, each under its id', () => {
+    const req = (requestId: string, toolName = 'Bash'): NonNullable<ConductorSession['approval']> => ({ requestId, toolName, preview: 'x' })
+    const of = (c: string): { approval: NonNullable<ConductorSession['approval']>; at: number }[] =>
+      c === 'main' ? [{ approval: req('gate-9', 'mcp__cove-browser__sign_in'), at: 1 }] : c === 'c1' ? [{ approval: req('gate-1'), at: 2 }, { approval: req('gate-2'), at: 3 }] : []
+    const agents = [s(1, { approval: req('gate-2') }), s(2, { ask: ask('Release it?') }), s(3, { ask: ask('A?') })]
+    const p = phoneFeed(decisionFeed('main', agents, { ask: ask('Start the next one?'), at: 5 }, of))
+    expect(p.v).toBe(1)
+    expect(p.open.map((x) => x.id).slice(0, 3)).toEqual(['a:gate-9', 'a:gate-1', 'a:gate-2'])
+    expect(p.open.map((x) => x.ask?.question).slice(3)).toEqual(['A?', 'Start the next one?', 'Release it?'])
+    expect(p.open.filter((x) => x.main).map((x) => x.chatId)).toEqual(['main', 'main'])
+    expect(new Set(p.open.map((x) => x.id)).size).toBe(6)
+    // Without its time the Mac could not take one answer to it only.
+    expect(phoneFeed(decisionFeed('main', [], { ask: ask('Start?') })).open).toEqual([])
+  })
   it('the Conductor’s own question is in it; its copy of an agent’s question is not', () => {
     const agents = [s(1, { ask: ask('Which blue?', 'Lighter', 'Same') })]
     const own = decisionFeed('main', agents, { ask: ask('Start the next one?'), at: 5 })
@@ -202,4 +233,7 @@ it('the line an answer leaves', () => {
   )
   expect(answerLine({ text: answerWords(false, 'Bash'), phone: true })).toBe('✓ You, on your phone: Not allowed')
   expect(answerWords(true, 'Bash', 'turn')).toBe('Allowed for this turn')
+  expect([true, false].map((y) => answerWords(y, 'browser', undefined, 'handoff'))).toEqual(['Done', 'Skipped'])
+  expect([true, false].map((y) => answerWords(y, 'Brave', undefined, 'browser'))).toEqual(['Use Brave', 'Stay here'])
+  expect([true, false].map((y) => answerWords(y, 'mcp__cove-browser__ask_for_key'))).toEqual(['Saved', 'No key given'])
 })

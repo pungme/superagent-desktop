@@ -3,7 +3,7 @@ import type { GuardrailAsk } from '../../../preload'
 import { CLICK_HELP, isPointerClick } from '../lib/key-use'
 
 /**
- * The two small requests that are no command: use a saved login, use the person's own browser. The same in a
+ * The small requests that are no command: use a saved login, use the person's own browser, do something by hand. The same in a
  * chat of its own (EasyChat) and in the one card of a Conductor's decisions (DecisionCard, `inside`).
  */
 interface Props {
@@ -94,6 +94,47 @@ export function BrowserAsk({ ask, agentName, who, tools, inside, answered, boxRe
           </button>
           <button className="easy-guard-trust" onClick={() => onAnswer(true, false)}>
             Use {ask.toolName}
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** Something only a person can do: a captcha, a login, a two-factor code. Done or Skip, once it is. */
+export function HandoffAsk({ ask, inside, answered, boxRef, onAnswer }: Props): React.JSX.Element {
+  return (
+    <div
+      ref={boxRef}
+      className={`easy-guard easy-handoff${inside ? ' inside' : ''}`}
+      role="alertdialog"
+      aria-modal="false"
+      aria-label="The agent needs you"
+      data-testid="handoff-ask"
+    >
+      <div className="easy-guard-head">
+        <span className="easy-guard-shield" aria-hidden>
+          ✋
+        </span>
+        <strong>{inside ? 'The Conductor needs you' : 'The agent needs you'}</strong>
+      </div>
+      <p className="easy-handoff-what">{ask.preview}</p>
+      {answered ?? (
+        <div className="easy-guard-actions">
+          <button className="easy-guard-deny" onClick={() => onAnswer(false, false)}>
+            Skip
+          </button>
+          <div className="easy-guard-spacer" />
+          {ask.toolName !== 'browser' && (
+            <button
+              className="easy-guard-once"
+              onClick={() => void window.cove.browsersShow(`${ask.workspaceId}::${ask.sessionId}`)}
+            >
+              Open {ask.toolName}
+            </button>
+          )}
+          <button className="easy-guard-trust" onClick={() => onAnswer(true, false)}>
+            Done
           </button>
         </div>
       )}

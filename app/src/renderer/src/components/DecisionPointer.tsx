@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect } from 'react'
+import { createContext, useContext, useEffect, useState } from 'react'
 import { useAskView } from '../lib/ask-views'
 import { decide, useDecisions, watchDecisions } from '../lib/decisions-store'
 import { humanApproval, type ConductorSession } from '../../../shared/conductor'
@@ -49,6 +49,21 @@ export function useAgentDecision(
     listed: (feed?.open ?? []).flatMap((s) => (s.chatId === chatId && s.approval ? [s.approval.requestId] : [])),
     onScreen: walk.mode === 'card' && walk.cur === id
   }
+}
+
+/**
+ * Which of these requests of a chat are answered in the one card and not here. One that the card's list never
+ * got shows here after a moment, so it can always be answered.
+ */
+export function useInCard(ids: string[], listed: string[]): (id: string) => boolean {
+  const [late, setLate] = useState<string[]>([])
+  const key = ids.join(' ')
+  useEffect(() => {
+    if (!key) return
+    const t = setTimeout(() => setLate(key.split(' ')), 2000)
+    return () => clearTimeout(t)
+  }, [key])
+  return (id) => ids.includes(id) && (listed.includes(id) || !late.includes(id))
 }
 
 export function DecisionPointer({
@@ -105,12 +120,13 @@ export function useMovedAsk(
   if (view.state === 'open' || view.state === 'aside') {
     const who = view.agent?.chatId ?? chatId
     // Not in the list (yet, or no longer): it is asked here, so it can always be answered.
-    if (!feed?.open.some((s) => s.chatId === who)) return undefined
+    // (The Conductor's own permission may be in it while its question is not.)
+    if (!feed?.open.some((s) => s.chatId === who && (!s.main || !!s.ask))) return undefined
     if (place.in === 'agent') return bare ? <p>{spec.question}</p> : null
     return (
       <div className="dec-inline" data-testid="decision-moved">
         <span>{bare ? spec.question : 'Waiting for your decision'}</span>
-        <button className="dec-q" onClick={() => decide(place.workspaceId, who)}>
+        <button className="dec-q" onClick={() => decide(place.workspaceId, who, undefined, true)}>
           Decide
         </button>
       </div>

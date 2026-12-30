@@ -409,6 +409,8 @@ export interface GuardrailAsk {
   kind?: 'guardrail' | 'permission' | 'handoff' | 'browser' | 'login' | 'key'
   /** A command that uses a kept key: its sentence, and what the agent says it is for. */
   card?: { note: string; says: string; always?: string; noAlways?: string; short?: ShortUse }
+  /** After this nobody can answer it. */
+  expiresAt?: number
 }
 
 export interface BoardCard {
@@ -2349,6 +2351,8 @@ export interface CoveApi {
   /** A tool is gated pending the user's approval (browse-then-execute guard). */
   onGuardrailAsk: (cb: (a: GuardrailAsk) => void) => () => void
   /** A pending gate was resolved elsewhere (e.g. timed out) — dismiss its prompt. */
+  /** Every request that waits now, whole: for a window that was loaded anew. */
+  guardrailPending: () => Promise<GuardrailAsk[]>
   onGuardrailResolved: (cb: (requestId: string, end?: GuardrailEnd) => void) => () => void
   /** Answer a gate: approve/deny, and whether to trust the rest of this turn. */
   guardrailResolve: (requestId: string, approve: boolean, trustRest: boolean) => void
@@ -3356,6 +3360,7 @@ const cove: CoveApi = {
   companionSetKeepAwake: (always) => ipcRenderer.send('companion:set-keep-awake', always),
   companionSetDirect: (on) => ipcRenderer.send('companion:set-direct', on),
   onGuardrailAsk: (cb) => subscribe('guardrail:ask', (a) => cb(a as GuardrailAsk)),
+  guardrailPending: () => ipcRenderer.invoke('guardrail:pending'),
   onGuardrailResolved: (cb) =>
     subscribe('guardrail:resolved', (r) => cb((r as { requestId: string }).requestId, r as GuardrailEnd)),
   guardrailResolve: (requestId, approve, trustRest) =>

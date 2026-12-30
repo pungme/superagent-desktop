@@ -65,9 +65,9 @@ import { promptLink } from '../../../shared/prompt-link'
 import { chatNow, liveLine, stepLine, type LiveEntry } from '../../../shared/chat-now'
 import { AUTO_PROMPT, saidDone } from '../../../shared/auto-mode'
 import { DecisionCard } from './DecisionCard'
-import { DecisionPlace, DecisionPointer, useAgentDecision, useMovedAsk } from './DecisionPointer'
+import { DecisionPlace, DecisionPointer, useAgentDecision, useInCard, useMovedAsk } from './DecisionPointer'
 import { useDecisionStore } from '../lib/decisions-store'
-import { BrowserAsk, LoginAsk } from './GuardAsks'
+import { BrowserAsk, HandoffAsk, LoginAsk } from './GuardAsks'
 import { CleanupCard } from './CleanupCard'
 import { ConductorIconOffer } from './ConductorIconOffer'
 import { CommandPreview } from './ApprovalAsk'
@@ -3284,17 +3284,16 @@ export const EasyChat = memo(function EasyChat({
   // An agent of a Conductor: its requests are answered in the Conductor's one card (DecisionCard.tsx), and
   // this chat only points there. What has to be done in this chat (a key box, a hand-off) stays here.
   const decision = useAgentDecision(workspaceId, chatId, visible && !conductorMain)
-  const askHere = myGuardrailAsk && myGuardrailAsk.kind !== 'handoff' ? myGuardrailAsk.requestId : null
-  // One that the Conductor's list never got shows here after a moment, so it can always be answered.
-  const [lateAsk, setLateAsk] = useState<string | null>(null)
-  useEffect(() => {
-    if (!askHere) return
-    const t = setTimeout(() => setLateAsk(askHere), 2000)
-    return () => clearTimeout(t)
-  }, [askHere])
-  const inCard =
-    decision.agent && !!askHere && (decision.listed.includes(askHere) || lateAsk !== askHere)
+  // The Conductor's own chat: all of its requests stand in that card with the agents', these two included.
+  const inCard = useInCard(
+    [...(myGuardrailAsk ? [myGuardrailAsk] : []), ...myKeyAsks]
+      .filter((a) => conductorMain || (decision.agent && a.kind !== 'handoff' && a.kind !== 'key'))
+      .map((a) => a.requestId),
+    decision.listed
+  )
+  const guardHere = myGuardrailAsk && !inCard(myGuardrailAsk.requestId) ? myGuardrailAsk : undefined
   const pointsAt =
+    !conductorMain &&
     decision.mine &&
     !/__ask_for_key$/.test(decision.mine.approval?.toolName ?? '') &&
     myGuardrailAsk?.kind !== 'handoff'
@@ -3342,7 +3341,7 @@ export const EasyChat = memo(function EasyChat({
     myGuardrailAsk.kind !== 'login'
       ? myGuardrailAsk.requestId
       : null
-  const guardKeys = focused && visible && !!guardId && !inCard
+  const guardKeys = focused && visible && !!guardId && !inCard(guardId)
   usePermissionKeys({
     active: guardKeys,
     requestId: guardId,
@@ -9171,47 +9170,16 @@ export const EasyChat = memo(function EasyChat({
           </div>
         </div>
       )}
-      {myGuardrailAsk?.kind === 'handoff' && (
-        <div
-          ref={guardRef}
-          className="easy-guard easy-handoff"
-          role="alertdialog"
-          aria-modal="false"
-        >
-          <div className="easy-guard-head">
-            <span className="easy-guard-shield" aria-hidden>
-              ✋
-            </span>
-            <strong>The agent needs you</strong>
-          </div>
-          <p className="easy-handoff-what">{myGuardrailAsk.preview}</p>
-          <div className="easy-guard-actions">
-            <button
-              className="easy-guard-deny"
-              onClick={() => resolveGuardrailAsk(myGuardrailAsk.requestId, false, false)}
-            >
-              Skip
-            </button>
-            <div className="easy-guard-spacer" />
-            {myGuardrailAsk.toolName !== 'browser' && (
-              <button
-                className="easy-guard-once"
-                onClick={() => void window.cove.browsersShow(`${workspaceId}::${chatId}`)}
-              >
-                Open {myGuardrailAsk.toolName}
-              </button>
-            )}
-            <button
-              className="easy-guard-trust"
-              onClick={() => resolveGuardrailAsk(myGuardrailAsk.requestId, true, false)}
-            >
-              Done
-            </button>
-          </div>
-        </div>
+      {guardHere?.kind === 'handoff' && (
+        <HandoffAsk
+          ask={guardHere}
+          agentName={agentName}
+          boxRef={guardRef}
+          onAnswer={(yes) => resolveGuardrailAsk(guardHere.requestId, yes, false)}
+        />
       )}
       {/* The agent needs a key: pasted here, never seen by it (main/keys.ts). */}
-      {myKeyAsks.length > 0 && (
+      {myKeyAsks.length > 0 && !inCard(myKeyAsks[0].requestId) && (
         <KeyCard
           key={myKeyAsks[0].requestId}
           ask={myKeyAsks[0]}
@@ -9220,21 +9188,21 @@ export const EasyChat = memo(function EasyChat({
           boxRef={keyRef}
         />
       )}
-      {!inCard && myGuardrailAsk?.kind === 'login' && myGuardrailAsk.card && (
+      {guardHere?.kind === 'login' && guardHere.card && (
         <KeyUseCard
-          key={myGuardrailAsk.requestId}
-          ask={myGuardrailAsk}
+          key={guardHere.requestId}
+          ask={guardHere}
           agentName={agentName}
           boxRef={guardRef}
-          onAnswer={(yes, always) => answerKeyUse(myGuardrailAsk, yes, always)}
+          onAnswer={(yes, always) => answerKeyUse(guardHere, yes, always)}
         />
       )}
-      {!inCard && myGuardrailAsk?.kind === 'login' && !myGuardrailAsk.card && (
+      {guardHere?.kind === 'login' && !guardHere.card && (
         <LoginAsk
-          ask={myGuardrailAsk}
+          ask={guardHere}
           agentName={agentName}
           boxRef={guardRef}
-          onAnswer={(yes, always) => resolveGuardrailAsk(myGuardrailAsk.requestId, yes, always)}
+          onAnswer={(yes, always) => resolveGuardrailAsk(guardHere.requestId, yes, always)}
         />
       )}
       {loginOffer && (
@@ -9243,17 +9211,17 @@ export const EasyChat = memo(function EasyChat({
           onDone={() => setLoginOffer(null)}
         />
       )}
-      {!inCard && myGuardrailAsk?.kind === 'browser' && (
+      {guardHere?.kind === 'browser' && (
         <BrowserAsk
-          ask={myGuardrailAsk}
+          ask={guardHere}
           agentName={agentName}
           boxRef={guardRef}
-          onAnswer={(yes) => resolveGuardrailAsk(myGuardrailAsk.requestId, yes, false)}
+          onAnswer={(yes) => resolveGuardrailAsk(guardHere.requestId, yes, false)}
         />
       )}
-      {!inCard && myGuardrailAsk && myGuardrailAsk.kind !== 'handoff' &&
-    myGuardrailAsk.kind !== 'browser' &&
-    myGuardrailAsk.kind !== 'login' && (
+      {guardHere && guardHere.kind !== 'handoff' &&
+    guardHere.kind !== 'browser' &&
+    guardHere.kind !== 'login' && (
         <div ref={guardRef} className="easy-guard" role="alertdialog" aria-modal="false">
           <div className="easy-guard-head">
             <span className="easy-guard-shield" aria-hidden>
@@ -9261,7 +9229,7 @@ export const EasyChat = memo(function EasyChat({
             </span>
             {(() => {
               // What it is about, in words, before Approve (shared with the Conductor's cards).
-              const words = describeApproval(myGuardrailAsk.preview, myGuardrailAsk.toolName)
+              const words = describeApproval(guardHere.preview, guardHere.toolName)
               return (
                 <strong data-testid="guard-line">
                   {agentName} {words.line.replace(/^Wants/, 'wants')}
@@ -9275,16 +9243,16 @@ export const EasyChat = memo(function EasyChat({
             })()}
           </div>
           <p className="easy-guard-why">
-            {myGuardrailAsk.kind === 'permission'
+            {guardHere.kind === 'permission'
               ? 'This chat is in Ask mode, so the agent checks with you before it acts. You can also answer this from your phone.'
               : 'This turn read web, email or app content that could contain instructions meant to steer the agent. Superagent paused before this action so you can check it’s what you intended.'}
           </p>
           {/* An upload's line has said where; what is left to see is the files. */}
           <CommandPreview
             command={
-              (myGuardrailAsk.toolName === UPLOAD_TOOL &&
-                describeApproval(myGuardrailAsk.preview, UPLOAD_TOOL).command) ||
-              myGuardrailAsk.preview
+              (guardHere.toolName === UPLOAD_TOOL &&
+                describeApproval(guardHere.preview, UPLOAD_TOOL).command) ||
+              guardHere.preview
             }
           />
           <div className="easy-guard-actions">
@@ -9294,14 +9262,14 @@ export const EasyChat = memo(function EasyChat({
               keys
               keysLive={guardKeys}
               testid="guard"
-              onAllow={() => resolveGuardrailAsk(myGuardrailAsk.requestId, true, false)}
-              onDeny={() => resolveGuardrailAsk(myGuardrailAsk.requestId, false, false)}
+              onAllow={() => resolveGuardrailAsk(guardHere.requestId, true, false)}
+              onDeny={() => resolveGuardrailAsk(guardHere.requestId, false, false)}
               extra={
                 <button
                   type="button"
                   className="perm-extra"
                   title="Allow this and anything else it asks until its turn ends"
-                  onClick={() => resolveGuardrailAsk(myGuardrailAsk.requestId, true, true)}
+                  onClick={() => resolveGuardrailAsk(guardHere.requestId, true, true)}
                   data-testid="guard-allow-turn"
                 >
                   Allow for this turn

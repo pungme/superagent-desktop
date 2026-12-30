@@ -3921,6 +3921,12 @@ export function watchConductor(
     const c = conductorOfWorker(getDb(), chatId)
     if (c) broadcastToWindows('conductor:changed', { workspaceId: c.workspaceId })
   }
+  /** A request came or went: the Conductor's own stand in the card of decisions too. */
+  const touchAsk = (chatId: string): void => {
+    const own = conductorOfMain(getDb(), chatId)
+    if (own) broadcastToWindows('conductor:changed', { workspaceId: own.workspaceId })
+    else touch(chatId)
+  }
   logBus.on('event', (({
     event
   }: {
@@ -4261,9 +4267,10 @@ export function watchConductor(
       ...(kind === 'guardrail' && !macOnly ? { turnTrust: true } : {}),
       ...(/__(ask_for_key|run_with_key)$/.test(String(toolName ?? '')) ? { openOnly: true } : {}),
       ...(outlives ? { outlives: true } : {}),
+      ...(kind === 'handoff' || kind === 'browser' ? { kind } : {}),
       ...(workspaceId ? { workspaceId } : {})
     })
-    touch(sessionId)
+    touchAsk(sessionId)
   }) as never)
   hookBus.on('approval-end', (({ requestId, outcome, by, how }: ApprovalEnd) => {
     const card = approvals.get(requestId)
@@ -4276,7 +4283,7 @@ export function watchConductor(
     if (chat && (outcome === 'denied' || (outcome === 'expired' && !tool.startsWith('mcp__cove-browser__'))))
       persist?.denied(chat, step, card?.at ?? 0)
     if (chat && outcome === 'approved') persist?.allowed(chat, step)
-    if (chat) touch(chat)
+    if (chat) touchAsk(chat)
   }) as never)
 }
 
@@ -4300,11 +4307,19 @@ function noteAnswer(
 ): void {
   if (how === 'auto' || /__ask_for_key$/.test(card.toolName ?? '')) return
   try {
+    const words = answerWords(outcome === 'approved', card.toolName, how, card.kind)
+    if (conductorOfMain(getDb(), card.chatId)) {
+      if (isKeyTool(card.toolName)) return
+      const text = answerLine({ text: words, phone: by === 'ios' })
+      broadcastToWindows('chat:notice', { chatId: card.chatId, text })
+      void import('./companion/log').then(({ record }) => record(card.chatId, { kind: 'notice', text })).catch(() => undefined)
+      return
+    }
     const main = conductorOfWorker(getDb(), card.chatId)
     if (!main) return
     const row = listSessions(getDb(), main.workspaceId).find((r) => r.chatId === card.chatId)
     const text = answerLine({
-      text: answerWords(outcome === 'approved', card.toolName, how),
+      text: words,
       phone: by === 'ios',
       ticket: row?.ticket,
       title: row?.title
@@ -4462,7 +4477,8 @@ function approvalView(
       ? { held: open.held }
       : {}),
     ...(open.turnTrust ? { turnTrust: true } : {}),
-    ...(open.openOnly ? { openOnly: true } : {})
+    ...(open.openOnly ? { openOnly: true } : {}),
+    ...(open.kind ? { kind: open.kind } : {})
   }
 }
 
@@ -9362,7 +9378,7 @@ import { jobFollowUps, staleTitleLines, taskKey, TASK_FOLLOWUPS_KEY, TITLE_ACK_K
 import { TITLE_BY_KEY } from '../shared/agent-title'
 import { onMain, releaseState, urlState } from './conductor-checks'
 import { ROLES, ROLE_HELP, withRole } from '../shared/conductor-roles'
-import { answerLine, answerWords, decisionFeed, isKeyTool, type DecisionFeed } from '../shared/decisions'
+import { answerLine, answerWords, decisionFeed, isKeyTool, phoneFeed, type DecisionFeed, type PhoneDecisions } from '../shared/decisions'
 import { asksQuickReview, FULL_REVIEW_HINT, QUICK_SWITCH_TEXT, quickReviewNote } from '../shared/quick-review'
 import { conciseNote, isAgentEvent, relayOnlyNote, settleFirstNote, STATUS_NOTE, finishGateNote, repeatNote, repeatedAsk, statusQuestionIn, type PersonLine } from '../shared/boss-gate'
 
@@ -9452,11 +9468,9 @@ function cachedStateOf(workspaceId: string): ConductorState | null {
 
 /**
  * What waits for the person, one after another (shared/decisions.ts), for the card above Main's message box.
- * Every open prompt of an agent is in it, not only its newest: one that comes in must never take the place of
- * the one being read.
+ * Every open prompt of an agent is in it, and the Conductor's own.
  */
-export function decisionsFor(workspaceId: string): DecisionFeed | null {
-  const st = cachedStateOf(workspaceId)
+export function decisionsFor(workspaceId: string, st = cachedStateOf(workspaceId)): DecisionFeed | null {
   if (!st) return null
   const m = isGenerating(st.chatId) ? undefined : askEntry(st.chatId)
   let own: Parameters<typeof decisionFeed>[2]
@@ -9467,16 +9481,18 @@ export function decisionsFor(workspaceId: string): DecisionFeed | null {
     if ((view.state === 'open' || view.state === 'aside') && !askLedger.sourceOf(req))
       own = { ask: m.ask, at: m.askAt, images: m.images }
   }
-  const feed = decisionFeed(st.chatId, st.sessions, own)
-  const more: DecisionFeed['open'] = []
-  for (const s of feed.open) {
-    if (!s.approval) continue
-    for (const a of approvals.allOf(s.chatId))
-      if (a.requestId !== s.approval.requestId)
-        more.push({ ...s, approval: approvalView(a, s.approval.root), updatedAt: a.at })
-    s.updatedAt = approvals.get(s.approval.requestId)?.at ?? s.updatedAt
-  }
-  return more.length ? { ...feed, open: [...feed.open, ...more] } : feed
+  return decisionFeed(st.chatId, st.sessions, own, (chatId, root) =>
+    approvals.allOf(chatId).map((a) => ({
+      approval: approvalView(a, root ?? getChat(chatId)?.cwd ?? undefined),
+      at: a.at
+    }))
+  )
+}
+
+/** The same list for a phone, each entry with its id, from the very state it is sent with. */
+export function phoneDecisionsFor(workspaceId: string, state: ConductorState): PhoneDecisions | null {
+  const feed = decisionsFor(workspaceId, state)
+  return feed && phoneFeed(feed)
 }
 
 /** For clients that are not this window (the phone): the same picture the Sessions tab shows. */

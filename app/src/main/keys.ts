@@ -181,7 +181,11 @@ function announce(a: KeyAsk, again = false): void {
 }
 
 function close(a: KeyAsk, outcome: Outcome | null): void {
-  broadcastToWindows('guardrail:resolved', { requestId: a.id })
+  broadcastToWindows('guardrail:resolved', {
+    requestId: a.id,
+    // Taken away with its chat: nobody answered.
+    ...(outcome ? { outcome: outcome.saved.length ? 'approved' : 'denied', by: 'desktop' } : {})
+  })
   hookBus.emit('approval-end', {
     requestId: a.id,
     outcome: outcome?.saved.length ? 'approved' : 'denied',

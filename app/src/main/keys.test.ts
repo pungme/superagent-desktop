@@ -734,6 +734,36 @@ describe('Always allow', () => {
     expect(say(g2.requestId, g2.preview, 'true')).toBe('ok')
     expect(await r2).toContain('the person said no')
   })
+  it('a window loaded anew gets the whole of what waits, to look at; a yes from it counts as from the first', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    jsSetup()
+    const list = (frame: object = sender.mainFrame): { requestId: string; preview: string; kind: string; card?: object; expiresAt: number }[] =>
+      h.handlers.get('guardrail:pending')!({ sender, senderFrame: frame }) as never
+    const r = a.call('run_with_key', js())
+    const g = await gate()
+    const ctl = new AbortController()
+    const login = m.hooks.requestLoginApproval('w1', 'c2', 'Sign in to example.com', ctl.signal)
+    const open = list()
+    expect(open.map((x) => x.kind)).toEqual(['login', 'login'])
+    // Exactly what the first window was sent: the id, every word, the card, the time.
+    expect(open[0]).toEqual(g)
+    expect(open[0].expiresAt).toBeGreaterThan(Date.now())
+    expect(open[1]).toMatchObject({ preview: 'Sign in to example.com', sessionId: 'c2' })
+    // A page or a sub-frame sees none of it, and one whose time is up is not in it.
+    expect(list({})).toEqual([])
+    expect(m.hooks.openCards(open[0].expiresAt)).not.toContainEqual(open[0])
+    // Listing answered nothing; an answer needs the whole text, not the short one.
+    const say = (shown: string): unknown =>
+      h.handlers.get('keys:use-answer')!({ sender, senderFrame: sender.mainFrame }, open[0].requestId, shown, true, false)
+    expect(say(open[0].preview.slice(0, 20))).toBe('no')
+    done.add(g.requestId)
+    expect(say(open[0].preview)).toBe('ok')
+    expect(await r).toContain('good')
+    ctl.abort()
+    expect(await login).toBe('expired')
+    expect(list()).toEqual([])
+  })
   it('a yes after its time, or for a command changed since, does not run', async () => {
     const a = await agent()
     await keep(a, TOKEN)

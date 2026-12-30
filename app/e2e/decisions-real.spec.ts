@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type Locator, type Page } from '@playwright/test'
 import { startDecisions, type DecisionApp } from './decisions-app'
 
 /**
@@ -21,6 +21,14 @@ const HEADER = {
   options: [{ label: 'The short one', hint: 'One line, no picture' }, { label: 'The tall one', hint: 'With the picture' }]
 }
 
+/** The window has `n` open requests: a tool call takes its own time to get there on a busy Mac. */
+const waiting = (page: Page, n: number): Promise<unknown> =>
+  page.waitForFunction(
+    (k) => (window as unknown as { __store: { getState(): { guardrailAsks: unknown[] } } }).__store.getState().guardrailAsks.length === k,
+    n,
+    { timeout: 60_000 }
+  )
+
 test('real data: keys, a question and a merge, one after another in one card', async () => {
   test.setTimeout(240_000)
   const d: DecisionApp = await startDecisions({ data: DATA!, shots: process.env.DECISIONS_SHOTS, project: process.env.DECISIONS_PROJECT })
@@ -42,9 +50,10 @@ test('real data: keys, a question and a merge, one after another in one card', a
     await d.ask(three, HEADER)
     await expect(card).toBeVisible({ timeout: 30_000 })
     const k1 = key(one, [d.kube, 'get', 'pods', '-n', 'shop'])
-    await page.waitForTimeout(1500)
+    await waiting(page, 1)
     const k2 = key(two, [process.execPath, d.chatScript, 'mia'], 'Second part of the same test chat.')
-    await page.waitForTimeout(2500)
+    await waiting(page, 2)
+    await page.waitForTimeout(1500)
     if (await n.count()) await card.getByTestId('decision-fold').click()
     await expect(card).toContainText('4 need your decision')
     await expect(page.locator('[data-testid="key-use"]:visible')).toHaveCount(0)
@@ -196,6 +205,154 @@ test('real data: keys, a question and a merge, one after another in one card', a
     await expect(once).toBeEnabled()
     await once.click()
     expect(await long).toContain('--round-0=')
+  } finally {
+    await d.close()
+  }
+})
+
+/** What the card is made of on screen: nothing cut, nothing covered, the box and the chat's header whole. */
+async function fits(card: Locator): Promise<void> {
+  const m = await card.evaluate((el) => {
+    const s = el.querySelector('.key-scroll')
+    const c = el.getBoundingClientRect()
+    const under = [...document.querySelectorAll('textarea')].map((t) => t.getBoundingClientRect()).find((b) => b.width > 0 && b.top > c.top && b.left < c.right && b.right > c.left)
+    const body = el.querySelector('.key-use-body')!
+    const buttons = [...el.querySelectorAll<HTMLElement>('.easy-guard-actions button')].map((b) => b.getBoundingClientRect())
+    return {
+      rest: s ? s.clientHeight % 17 : 0,
+      twice: body.scrollHeight - body.clientHeight,
+      top: c.top,
+      end: c.bottom,
+      box: under?.top ?? 0,
+      boxEnd: under?.bottom ?? 1e6,
+      win: innerHeight,
+      buttons: buttons.length > 1 && buttons.every((b) => b.height > 0 && b.top >= c.top && b.bottom <= c.bottom)
+    }
+  })
+  console.log('fits', JSON.stringify(m))
+  expect(m.rest).toBe(0) // whole lines, none cut in two
+  expect(m.twice).toBeLessThanOrEqual(1) // one scroller at most
+  expect(m.top).toBeGreaterThanOrEqual(85) // the chat's header ends there
+  expect(m.box).toBeGreaterThanOrEqual(m.end)
+  expect(m.boxEnd).toBeLessThanOrEqual(m.win - 8)
+  expect(m.buttons).toBe(true)
+}
+
+test('real data: the Conductor’s own requests are in the same card; a reload keeps them answerable; it fits a small window', async () => {
+  test.setTimeout(240_000)
+  const d: DecisionApp = await startDecisions({ data: DATA!, shots: process.env.DECISIONS_SHOTS, project: process.env.DECISIONS_PROJECT })
+  const { page, agents, tool, shoot, size } = d
+  const [one, two] = agents
+  const key = (id: string, args: string[], what: string): Promise<string> =>
+    tool(id, 'run_with_key', { what_for: what, keys: [{ key: 'openrouter-dev', give_as: 'env', env_name: 'OPENROUTER_API_KEY' }], commands: [[process.execPath, d.chatScript, ...args]] })
+  const run = (id: string, command: string): Promise<string> => tool(id, 'permission_prompt', { tool_name: 'Bash', input: { command } })
+  try {
+    await d.keep(one, 'openrouter-dev', 'made-up-key-0011223344')
+    await d.show(d.main)
+    const card = page.locator('[data-testid="conductor-escalations"]:visible')
+    const n = card.getByTestId('approval-strip-more')
+    const once = card.getByTestId('key-use-once')
+    // Every place in the window where something can be answered.
+    // The key's own box, just answered, is through: what comes next is a round of its own.
+    await page.waitForTimeout(1500)
+    await expect(card).toHaveCount(0)
+    const places = page.locator('.easy-guard:visible:not(.inside), [data-testid="conductor-escalations"]:visible')
+    const pause = (): Promise<void> => page.waitForTimeout(800)
+
+    // One of the Conductor's own, one of an agent: one place, and both are counted.
+    const own = run(d.main, 'git push origin main')
+    await expect(card).toBeVisible({ timeout: 30_000 })
+    const theirs = key(one, ['mia'], 'Second part of the same test chat.')
+    await expect(n.or(card.getByTestId('decision-start'))).toBeVisible({ timeout: 30_000 })
+    if (await card.getByTestId('decision-start').count()) await card.getByTestId('decision-start').click()
+    await expect(n).toHaveText(/Decision \d of 2/)
+    await page.waitForTimeout(2500) // past the moment after which a request nobody lists shows by itself
+    await expect(places).toHaveCount(1)
+    await n.click()
+    await expect(card.getByTestId('approval-strip-list').locator('li')).toHaveCount(2)
+    await shoot('12-conductors-own')
+    await n.click()
+    if ((await card.getAttribute('data-decision')) !== 'permission') await card.getByTestId('decision-later').click()
+    await expect(card).toHaveAttribute('data-decision', 'permission')
+    await expect(card).toContainText('The Conductor')
+    await expect(places).toHaveCount(1)
+    await pause()
+    await card.getByTestId('approval-strip-approve').click()
+    expect(await own).toContain('allow')
+
+    // The Conductor's own sign-in-like request, a key: the same card, its own way in.
+    const ownKey = key(d.main, ['ben'], 'Ask the test chat once more.')
+    await waiting(page, 2)
+    await expect(card).toHaveAttribute('data-decision', 'key', { timeout: 30_000 })
+    await expect(places).toHaveCount(1)
+    if (!(await n.count())) await card.getByTestId('decision-start').click()
+    await expect(n).toHaveText(/of [23]/)
+
+    // The window is loaded anew with both waiting: whole again, and answerable.
+    await page.reload()
+    await page.waitForSelector('.sidebar', { state: 'attached', timeout: 60_000 })
+    await d.show(d.main)
+    await expect(card).toBeVisible({ timeout: 60_000 })
+    await expect(card).toContainText('2 need your decision')
+    await card.getByTestId('decision-start').click()
+    await expect(card.getByTestId('key-use')).toBeVisible()
+    await expect(card).not.toContainText('does not have the whole request')
+    await expect(places).toHaveCount(1)
+    await expect(once).toBeEnabled()
+    await shoot('13-after-a-reload')
+    // Short, everything in sight, in a small window as well.
+    expect((await card.getByTestId('key-use').boundingBox())!.height).toBeLessThan(440)
+    await fits(card)
+    await size(1180, 640)
+    await fits(card)
+    await card.getByTestId('key-use-more').click()
+    await expect(card.getByTestId('key-use-details')).toBeVisible()
+    await fits(card)
+    await shoot('14-small-window')
+    await size(1440, 900)
+    await fits(card)
+    await expect(once).toBeEnabled()
+    await once.click()
+    await pause()
+    await expect(once).toBeEnabled()
+    await once.click()
+    expect((await Promise.all([theirs, ownKey])).map((x) => /talked (mia|ben) true/.exec(x)?.[1]).sort()).toEqual(['ben', 'mia'])
+    // Both of this round are answered: it says so, and goes.
+    await expect(card.getByTestId('decision-end')).toContainText('That’s all', { timeout: 15_000 })
+    await card.getByTestId('decision-close').click()
+    await expect(card).toHaveCount(0, { timeout: 15_000 })
+
+    // One settled while the window comes back does not come back with it; the other does.
+    const gone = key(two, ['eva'], 'Third part.')
+    const stays = key(one, ['liz'], 'Fourth part.')
+    await waiting(page, 2)
+    await expect(card).toBeVisible({ timeout: 30_000 })
+    await expect(n.or(card.getByTestId('decision-start'))).toBeVisible({ timeout: 30_000 })
+    const ask = await page.evaluate((c) => {
+      const s = (window as unknown as { __store: { getState(): { guardrailAsks: { requestId: string; sessionId: string }[] } } }).__store.getState()
+      return s.guardrailAsks.find((a) => a.sessionId === c)!.requestId
+    }, two)
+    const back = page.reload()
+    await d.app.evaluate(({ ipcMain }, id) => void ipcMain.emit('guardrail:resolve', { sender: null }, id, false, false), ask)
+    await back
+    expect(await gone).toContain('the person said no')
+    await page.waitForSelector('.sidebar', { state: 'attached', timeout: 60_000 })
+    await d.show(d.main)
+    await expect(card.getByTestId('key-use')).toBeVisible({ timeout: 60_000 })
+    await expect(card).toContainText('liz')
+    await expect(card).toContainText('Needs your decision')
+    await pause()
+    await card.getByTestId('key-use-deny').click()
+    expect(await stays).toContain('the person said no')
+
+    // A key the Conductor itself needs: its box is in the card, and nowhere else.
+    const box = tool(d.main, 'ask_for_key', { reason: 'To see which releases are live.', keys: [{ name: 'Release token' }] })
+    await expect(card.getByTestId('key-card')).toBeVisible({ timeout: 30_000 })
+    await expect(places).toHaveCount(1)
+    await shoot('15-key-box')
+    await pause()
+    await card.getByTestId('key-cancel').click()
+    await box
   } finally {
     await d.close()
   }

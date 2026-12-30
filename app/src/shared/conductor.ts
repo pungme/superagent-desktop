@@ -110,6 +110,8 @@ export interface ConductorSession {
     turnTrust?: boolean
     /** About a key: no Allow here, only Open, its own card in the agent's chat takes the answer. */
     openOnly?: boolean
+    /** Not a command: something the person does by hand, or their own browser. */
+    kind?: 'handoff' | 'browser'
   }
   /**
    * The question its last message ended with (an ```ask block) while the person has not answered

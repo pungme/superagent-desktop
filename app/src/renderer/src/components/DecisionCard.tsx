@@ -17,8 +17,8 @@ import { CommandPreview, HeldNote, TurnTrust } from './ApprovalAsk'
 import { AskImages } from './AskImages'
 import { AutoAllowStripButton } from './AutoAllow'
 import { LinkText, LinkedChoices } from './Choices'
-import { BrowserAsk, LoginAsk } from './GuardAsks'
-import { KeyUseCard } from './KeyCard'
+import { BrowserAsk, HandoffAsk, LoginAsk } from './GuardAsks'
+import { KeyCard, KeyUseCard } from './KeyCard'
 import { PermissionButtons } from './PermissionButtons'
 import './decision-card.css'
 
@@ -65,6 +65,14 @@ export function DecisionCard({
   if (found) kept.current.set(found.requestId, found)
   const ask = found ?? (reqId ? kept.current.get(reqId) : undefined)
 
+  // A window loaded anew has no card of what was asked before: main gives it, whole.
+  const refresh = useStore((s) => s.refreshGuardrailAsks)
+  const resolve = useStore((s) => s.resolveGuardrailAsk)
+  const missing = reqId && !ask && !done ? reqId : null
+  useEffect(() => {
+    if (missing) refresh()
+  }, [missing, refresh])
+
   const pause = usePressPause(cur && !done && visible ? `${cur.id}|${flash}` : null)
   const box = useRef<HTMLDivElement>(null)
   const [pressed, setPressed] = useState<string | null>(null)
@@ -90,6 +98,7 @@ export function DecisionCard({
   }, [flash])
 
   const inspect = (d: Decision): void => {
+    if (d.main) return
     // Open beside: no way back needed.
     decisions.goneBack(workspaceId)
     window.dispatchEvent(new CustomEvent('cove:conductor-inspect', { detail: { chatId: d.chatId } }))
@@ -101,6 +110,8 @@ export function DecisionCard({
     !(ask && ask.kind && ask.kind !== 'permission' && ask.kind !== 'guardrail')
   const answer = (d: Decision, allow: boolean, trustRest = false): void => {
     const id = d.approval!.requestId
+    // The Conductor's own: the way its chat always answered.
+    if (d.main) return resolve(id, allow, trustRest)
     announceAnswered(id, allow, trustRest ? 'turn' : undefined)
     void window.cove
       .conductorAnswer(workspaceId, id, allow, trustRest)
@@ -297,7 +308,7 @@ export function DecisionCard({
               return (
                 <li key={id}>
                   <button className={id === cur.id ? 'on' : ''} onClick={() => decisions.show(workspaceId, id)}>
-                    {s ? <Check /> : <AgentIcon topic={agentTopic(asSession(d))} size={16} />}
+                    {s ? <Check /> : <AgentIcon topic={d.main ? 'chat' : agentTopic(asSession(d))} size={16} />}
                     <Who d={d} bare />
                     <span className="dec-k">{s ? s.text : walk.later.includes(id) ? 'Later' : kindWord(d)}</span>
                   </button>
@@ -367,6 +378,7 @@ function Body({
   onImage: (src: string) => void
 }): React.JSX.Element {
   const answerKeyUse = useStore((s) => s.answerKeyUse)
+  const known = useStore((s) => s.guardrailAsksKnown)
   const resolve = useStore((s) => s.resolveGuardrailAsk)
   const who = <Who d={d} />
   if (d.ask && !d.approval) {
@@ -374,7 +386,7 @@ function Body({
     return (
       <div data-testid="conductor-card-ask" data-agent-off="" data-agent-pending="">
         <div className="dec-who">
-          <AgentIcon topic={d.main ? 'docs' : agentTopic(asSession(d))} size={20} />
+          <AgentIcon topic={d.main ? 'chat' : agentTopic(asSession(d))} size={20} />
           <span className="dec-x">
             {who} <span className="dec-soft">asks</span>
           </span>
@@ -420,6 +432,11 @@ function Body({
     )
   }
   const a = d.approval!
+  // The Conductor's own chat is this one: what is done by hand is done here.
+  if (d.main && ask?.kind === 'key')
+    return done ? <>{sent}</> : <KeyCard key={ask.requestId} ask={ask} agentName="The Conductor" more={0} inside />
+  if (d.main && ask?.kind === 'handoff')
+    return <HandoffAsk ask={ask} inside agentName="" answered={sent} onAnswer={(yes) => resolve(ask.requestId, yes, false)} />
   if (ask?.kind === 'login' && ask.card)
     return (
       <KeyUseCard
@@ -448,7 +465,7 @@ function Body({
     )
   }
   // Something to type or to do in the agent's own chat or browser: this card only leads there.
-  const there = /__ask_for_key$/.test(a.toolName ?? '') || ask?.kind === 'handoff'
+  const there = !d.main && (/__ask_for_key$/.test(a.toolName ?? '') || ask?.kind === 'handoff')
   return (
     <Request
       d={d}
@@ -460,10 +477,10 @@ function Body({
         sent ??
         (there || a.openOnly || isKeyTool(a.toolName) ? (
           <span className="dec-acts">
-            {!there && (
-              // The window was loaded anew after it asked: without the whole card there is no yes.
+            {!there && known && (
+              // Main has no card of it for this window: without the whole of it there is no yes.
               <>
-                <span className="dec-soft">This window no longer has the whole request. Deny it, and it can ask again.</span>
+                <span className="dec-soft">This window does not have the whole request. Deny it, and it can ask again.</span>
                 <span className="dec-sp" />
                 <button className="easy-guard-deny" onClick={() => resolve(a.requestId, false, false)}>
                   Deny
@@ -483,7 +500,7 @@ function Body({
               extra={a.turnTrust ? <TurnTrust onClick={() => onAnswer(true, true)} /> : undefined}
             />
             <span className="dec-sp" />
-            <AutoAllowStripButton workspaceId={workspaceId} />
+            {!d.main && <AutoAllowStripButton workspaceId={workspaceId} />}
           </span>
         ))
       }
@@ -555,7 +572,7 @@ function Request({
   return (
     <>
       <div className="dec-who">
-        <AgentIcon topic={agentTopic(asSession(d))} size={20} />
+        <AgentIcon topic={d.main ? 'chat' : agentTopic(asSession(d))} size={20} />
         <span className={`dec-x${words.whole ? ' whole' : ''}`} title={command || words.line} data-testid="approval-what">
           <Who d={d} />{' '}
           <span className="dec-say" data-testid="approval-line">

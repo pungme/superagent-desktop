@@ -113,6 +113,17 @@ hookBus.setMaxListeners(50)
 // --- Prompt-injection gate: held approvals -------------------------------
 // When a tainted turn tries to run a machine-acting tool, the PreToolUse hook
 // blocks on the app while a human decides. One entry per outstanding prompt.
+export interface ShownCard {
+  requestId: string
+  workspaceId: string
+  /** The chat it shows in. */
+  sessionId: string
+  toolName: string
+  preview: string
+  kind: ApprovalKind
+  card?: ApprovalCard
+  expiresAt: number
+}
 interface PendingGate {
   sessionId: string
   resolve: (approved: boolean) => void
@@ -128,6 +139,8 @@ interface PendingGate {
   cli: boolean
   kind: ApprovalKind
   expiresAt: number
+  /** What the window was sent, whole: a window loaded anew asks for it (`openCards`). */
+  shown: ShownCard
 }
 const pendingGates = new Map<string, PendingGate>()
 
@@ -149,7 +162,14 @@ export function onPhoneAllowedMac(fn: () => void): void {
   phoneAllowedMac = fn
 }
 
-/** Whether this waiting request can only be allowed at the Mac. */
+/**
+ * Every request that waits now, exactly as the window was sent it (its id, its whole text, its time): for a
+ * window that was loaded anew. To look at only: an answer still goes through its own way in, which checks it.
+ */
+export function openCards(now = Date.now()): ShownCard[] {
+  return [...pendingGates.values()].filter((g) => g.expiresAt > now).map((g) => g.shown)
+}
+
 /** Any approval of this chat's agent still waits for an answer (the sleeper never stops one then). */
 export function hasPendingGate(chatId: string): boolean {
   for (const g of pendingGates.values())
@@ -511,7 +531,18 @@ export function requestApprovalOutcome(
     }
     const timer = setTimeout(expire, timeoutMs)
     const macOnly = MAC_ONLY_TOOLS.has(toolName)
+    const shown: ShownCard = {
+      requestId,
+      workspaceId,
+      sessionId: displaySessionId,
+      toolName,
+      preview,
+      kind,
+      ...(card ? { card } : {}),
+      expiresAt
+    }
     pendingGates.set(requestId, {
+      shown,
       sessionId,
       resolve,
       timer,
@@ -526,15 +557,7 @@ export function requestApprovalOutcome(
     })
     signal?.addEventListener('abort', expire, { once: true })
     life?.onOpen?.(requestId)
-    broadcastToWindows('guardrail:ask', {
-      requestId,
-      workspaceId,
-      sessionId: displaySessionId,
-      toolName,
-      preview,
-      kind,
-      ...(card ? { card } : {})
-    })
+    broadcastToWindows('guardrail:ask', shown)
     hookBus.emit('approval', {
       requestId,
       workspaceId,
@@ -1571,6 +1594,8 @@ export function registerHookIpc(
   ipcMain.handle('keys:use-answer', (e, id: unknown, shown: unknown, yes: unknown, always: unknown) =>
     trusted(e) ? answerKeyUse(String(id), String(shown), yes === true, always === true) : 'no'
   )
+  // Only the app's own window: a page or the dot gets nothing.
+  ipcMain.handle('guardrail:pending', (e) => (trusted(e) ? openCards() : []))
   ipcMain.handle('hooks:status', () => hooksInstalled())
   ipcMain.handle('hooks:install', () => installHooks())
   ipcMain.handle('hooks:uninstall', () => {

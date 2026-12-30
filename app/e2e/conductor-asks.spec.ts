@@ -184,6 +184,8 @@ test('an agent waiting on a question: options on its card and in the agent, answ
     await expect(chat.locator('pre')).toHaveCount(0) // no raw JSON code block
     // The first answer, given on the card, is in the conversation as what was sent.
     await expect(chat).toContainText('Only Hetzner dev for now')
+    // The very same question within two seconds of its answer is that question still (`answeredRecord`).
+    await page.waitForTimeout(2500)
     await chat.locator('textarea.easy-input').fill('SECOND ROUND please')
     await chat.locator('textarea.easy-input').press('Enter')
     // Asked in the card above the Conductor's message box; this chat only says that it waits.

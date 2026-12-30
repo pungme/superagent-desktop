@@ -129,7 +129,14 @@ export async function startDecisions(o: { data: string; shots?: string; project?
       for (const k of ['cove.agentsHidden', ...['paneOpen', 'filesOpen', 'boardOpen', 'termOpen', 'simOpen'].map((x) => `${x}:${m}`)]) localStorage.setItem(k, '0')
     }, main)
     const size = async (w: number, h: number): Promise<void> => {
-      await app.evaluate(({ BrowserWindow }, [x, y]) => BrowserWindow.getAllWindows()[0].setSize(x, y), [w, h])
+      // Playwright now and then loses its own answer to a clean-up of memory in main (logins-hand): ask again.
+      for (let i = 1; ; i++)
+        try {
+          await app.evaluate(({ BrowserWindow }, [x, y]) => BrowserWindow.getAllWindows()[0].setSize(x, y), [w, h])
+          break
+        } catch (e) {
+          if (i > 5 || !/promise was garbage collected/.test(String(e))) throw e
+        }
       await page.waitForTimeout(500)
     }
     await size(1440, 900)
@@ -156,7 +163,10 @@ export async function startDecisions(o: { data: string; shots?: string; project?
           { timeout: 60_000 }
         )
         .toBe(true)
-    const tool = async (id: string, name: string, args: object): Promise<string> => {
+    // The app asks the system who calls, for 5 s at most; on a crowded Mac that runs out and it refuses,
+    // before anything is done.
+    const UNKNOWN_CALLER = "answer only this chat's own agent"
+    const tool = async (id: string, name: string, args: object, again = 3): Promise<string> => {
       try {
         const k = await app.evaluate(
           (_e, [w, c, p]) => {
@@ -173,7 +183,8 @@ export async function startDecisions(o: { data: string; shots?: string; project?
         })
         const t = await res.text()
         const m = JSON.parse(t.startsWith('{') ? t : t.split('\n').find((l) => l.startsWith('data: '))!.slice(6))
-        return m.error ? `ERROR: ${m.error.message}` : m.result.content.map((c: { text?: string }) => c.text ?? '').join('\n')
+        const said = m.error ? `ERROR: ${m.error.message}` : m.result.content.map((c: { text?: string }) => c.text ?? '').join('\n')
+        return again && said.includes(UNKNOWN_CALLER) ? tool(id, name, args, again - 1) : said
       } catch (e) {
         return `CALL ENDED: ${e}`
       }

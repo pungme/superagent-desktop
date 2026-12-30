@@ -19,10 +19,13 @@ export function KeyCard({
   ask,
   agentName,
   more,
+  inside = false,
   boxRef
 }: {
   ask: GuardrailAsk
   agentName: string
+  /** Drawn inside the card of decisions. */
+  inside?: boolean
   /** Boxes that wait behind this one. */
   more: number
   boxRef?: React.Ref<HTMLDivElement>
@@ -118,7 +121,7 @@ export function KeyCard({
   return (
     <div
       ref={boxRef}
-      className="easy-guard key-card"
+      className={`easy-guard key-card${inside ? ' inside' : ''}`}
       role="dialog"
       aria-modal="false"
       aria-label="Paste a key"

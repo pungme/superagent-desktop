@@ -801,7 +801,6 @@ app.whenReady().then(async () => {
   // named and matched to their agent in Main's state block.
   restoreHeldSpawns()
   // Key boxes left open when the app stopped are open again (main/keys.ts).
-  restoreKeyAsks()
   setSimOwnerProbe((udid) => {
     const chatId = chatHoldingSimulator(udid)
     if (!chatId) return null
@@ -877,6 +876,8 @@ app.whenReady().then(async () => {
   setLiveAgentProbe((id) => findSessionByChat(id) !== undefined)
   setLiveModelProbe((id, model) => setLiveModel(id, model))
   watchConductor(logBus, hookBus)
+  // Only now: the Conductor's card has what the watcher heard (a box left open stood in its chat alone).
+  restoreKeyAsks()
   // A sleeping Mac runs no timers: on wake the Conductor's watcher catches up at once, and agents
   // that stopped on the network are tried again (2026-12-11: a send died overnight, nobody looked).
   powerMonitor.on('resume', () => void catchUpAfterWake())

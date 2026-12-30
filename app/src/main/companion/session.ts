@@ -791,7 +791,7 @@ export function machineInfo(): WireMachine {
     // "Control this Mac" from this and from nothing else.
     ...(remoteControlOn() ? { remoteControl: true } : {}),
     // The Conductor methods this build answers (see WireMachine.conductor).
-    conductor: 17,
+    conductor: 18,
     // The prompt library's methods (see WireMachine.promptLibrary).
     promptLibrary: 1,
     // Keys and saved logins can be answered from a phone (see WireMachine.approvals).

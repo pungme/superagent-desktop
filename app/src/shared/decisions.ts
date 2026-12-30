@@ -11,7 +11,7 @@ import type { ConductorSession } from './conductor'
 
 /** Who asks: enough of the agent to name it, and what it asks. */
 export interface DecisionSource extends Pick<ConductorSession, 'chatId' | 'title' | 'ticket' | 'key' | 'icon'> {
-  /** The Conductor's own question, not an agent's. */
+  /** The Conductor's own question or request, not an agent's. */
   main?: true
   approval?: NonNullable<ConductorSession['approval']>
   ask?: ChoiceSpec
@@ -56,8 +56,16 @@ export function decisionId(s: DecisionSource): string | null {
 export const isKeyTool = (tool = ''): boolean => /__(run_with_key|ask_for_key|sign_in)$/.test(tool)
 
 /** What the answer to a prompt is called, on the card and in the chats. */
-export function answerWords(allow: boolean, tool = '', how?: 'always' | 'turn' | 'auto'): string {
+export function answerWords(
+  allow: boolean,
+  tool = '',
+  how?: 'always' | 'turn' | 'auto',
+  kind?: 'handoff' | 'browser'
+): string {
   if (how === 'auto') return 'Allowed by Auto-allow'
+  if (kind === 'handoff') return allow ? 'Done' : 'Skipped'
+  if (kind === 'browser') return allow ? `Use ${tool}` : 'Stay here'
+  if (/__ask_for_key$/.test(tool)) return allow ? 'Saved' : 'No key given'
   if (!allow) return 'Not allowed'
   if (how === 'always') return /__sign_in$/.test(tool) ? 'Always allowed for this project' : 'Always allowed'
   if (how === 'turn') return 'Allowed for this turn'
@@ -92,43 +100,59 @@ export function inOrder(list: readonly Decision[]): Decision[] {
   )
 }
 
+/** One open request of a chat, as `decisionFeed` asks for them. */
+export interface OpenRequest {
+  approval: NonNullable<ConductorSession['approval']>
+  at: number
+}
+
 /**
- * What is open now, from the Conductor's state. `main` is its own open question. A copy of an agent's
+ * What is open now, from the Conductor's state. `main` is its own open question; `requestsOf` gives every
+ * open request of a chat (its newest alone is in the state): all of an agent's, so one that comes in never
+ * takes the place of the one being read, and the Conductor's own, which stand in the same line. A copy of an agent's
  * question that the Conductor put in its own chat is that agent's: it names the agent, and is left out while
  * the agent has something open itself.
  */
 export function decisionFeed(
   chatId: string,
   sessions: readonly ConductorSession[],
-  main?: { ask: ChoiceSpec; at?: number; images?: { src: string; alt?: string }[] }
+  main?: { ask: ChoiceSpec; at?: number; images?: { src: string; alt?: string }[] },
+  requestsOf: (chatId: string, root?: string) => OpenRequest[] = () => []
 ): DecisionFeed {
   const open: DecisionSource[] = []
   for (const s of sessions) {
     if (s.status !== 'needs-you' || s.signIn || (!s.approval && !s.ask)) continue
-    open.push({
+    const who = {
       chatId: s.chatId,
       title: s.title,
       ticket: s.ticket,
       ...(s.key ? { key: s.key } : {}),
-      ...(s.icon ? { icon: s.icon } : {}),
+      ...(s.icon ? { icon: s.icon } : {})
+    }
+    if (s.approval) {
+      const all = requestsOf(s.chatId, s.approval.root)
+      const shown = s.approval.requestId
+      if (!all.some((r) => r.approval.requestId === shown)) open.push({ ...who, approval: s.approval, updatedAt: s.updatedAt })
+      for (const r of all) open.push({ ...who, approval: r.approval, updatedAt: r.at })
+      continue
+    }
+    open.push({
+      ...who,
       updatedAt: s.updatedAt,
-      ...(s.approval
-        ? { approval: s.approval }
-        : {
+      ...{
             ask: s.ask,
             ...(s.askAt ? { askAt: s.askAt } : {}),
             ...(s.askImages?.length ? { askImages: s.askImages } : {})
-          })
+          }
     })
   }
+  const own = { chatId, title: 'The Conductor', ticket: null, main: true as const }
+  for (const r of requestsOf(chatId)) open.push({ ...own, approval: r.approval, updatedAt: r.at })
   if (main) {
     const named = parseAskRef((main.ask as { ask?: unknown }).ask)?.ticket ?? leadTicket(main.ask)
     if (named == null || !open.some((s) => s.ticket === named))
       open.push({
-        chatId,
-        title: 'The Conductor',
-        ticket: null,
-        main: true,
+        ...own,
         ask: main.ask,
         ...(main.at ? { askAt: main.at } : {}),
         ...(main.images?.length ? { askImages: main.images } : {}),
@@ -136,6 +160,24 @@ export function decisionFeed(
       })
   }
   return { chatId, agents: sessions.filter((s) => s.status !== 'closed').map((s) => s.chatId), open }
+}
+
+/** What `conductor.get {decisions: 1}` adds to a phone's answer: everything that is open, in order, under stable ids. */
+export interface PhoneDecisions {
+  v: 1
+  open: (DecisionSource & { id: string })[]
+}
+
+/**
+ * The feed as a phone reads it. The Conductor's own question goes along only with the time it was asked: that is
+ * what lets the Mac take one answer to it, from whichever place is first.
+ */
+export function phoneFeed(feed: DecisionFeed): PhoneDecisions {
+  const open = feed.open
+    .filter((s) => !s.main || s.approval || s.askAt)
+    .map(toDecision)
+    .filter((x): x is Decision => !!x)
+  return { v: 1, open: inOrder(open).map(({ kind: _kind, ...rest }) => rest) }
 }
 
 /** How a decision ended. `by`: here (this window), a phone, or nobody (it went away). */
