@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { pressCounts } from './press-pause'
+import { pauseFor, pressCounts } from './press-pause'
 
 it('a press counts only when it began after the pause', () => {
   const p = { readyAt: 1000, pointer: true }
@@ -11,4 +11,13 @@ it('a press counts only when it began after the pause', () => {
   // Return or a digit on an option has no press, but the pause holds for it too.
   expect(pressCounts({ now: 900, readyAt: 1000, downAt: null, pointer: false })).toBe(false)
   expect(pressCounts({ now: 1001, readyAt: 1000, downAt: null, pointer: false })).toBe(true)
+})
+
+it('a card whose content comes later waits again once it is there', () => {
+  // The pause starts again whenever this changes (usePressPause).
+  expect(pauseFor('a:gate-1', 0, true)).not.toBe(pauseFor('a:gate-1', 0, false))
+  expect(pauseFor('a:gate-2', 0, true)).not.toBe(pauseFor('a:gate-1', 0, true))
+  expect(pauseFor('a:gate-1', 1, true)).not.toBe(pauseFor('a:gate-1', 0, true))
+  // Nothing new on it: it does not wait again.
+  expect(pauseFor('a:gate-1', 0, true)).toBe(pauseFor('a:gate-1', 0, true))
 })

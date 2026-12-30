@@ -13,6 +13,7 @@ if (cmd === '--version') { console.log('2.1.314 (Claude Code)'); process.exit(0)
 if (cmd === 'auth' && sub === 'status') { console.log(JSON.stringify({ loggedIn: true, email: 'e2e@example.com', subscriptionType: 'max' })); process.exit(0) }
 if (cmd === 'mcp' || cmd === 'update') process.exit(0)
 const fs = require('fs')
+if (process.env.COVE_HOOK_URL) fs.writeFileSync(process.env.FAKE_LOG + '.hook', process.env.COVE_HOOK_URL)
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n')
 out({ type: 'system', subtype: 'init', session_id: 's-' + process.pid, model: 'claude-opus-5-5', tools: [] })
 let buf = ''
@@ -45,6 +46,8 @@ export interface DecisionApp {
   stack: string
   kube: string
   tool: (chat: string, name: string, args: object) => Promise<string>
+  /** What the chat's Claude would send its hooks (once a stand-in ran). */
+  hook: (chat: string, event: string, body: object) => Promise<string>
   show: (chat: string) => Promise<void>
   /** The agent asks this question at the end of its turn. */
   ask: (chat: string, spec: object, before?: string) => Promise<void>
@@ -98,10 +101,12 @@ export async function startDecisions(o: { data: string; shots?: string; project?
   const out = process.env.COVE_APP_OUT ?? join(__dirname, '..', 'out')
   const entry = join(out, 'main', 'quiet-launch.cjs')
   copyFileSync(join(__dirname, 'quiet-launch.cjs'), entry)
+  // Run by an agent, this shell holds the address of the person's own running app: nothing here may know it.
+  const { COVE_HOOK_URL: theirs, COVE_MCP_URL: _m, COVE_WORKSPACE_ID: _w, ...outside } = process.env
   const app = await electron.launch({
     args: ['--force-device-scale-factor=2', '--use-mock-keychain', '--password-store=basic', entry],
     env: {
-      ...process.env,
+      ...outside,
       PATH: `${fake}:${process.env.PATH}`,
       COVE_E2E_QUIET: '1',
       COVE_USER_DATA: data,
@@ -189,6 +194,20 @@ export async function startDecisions(o: { data: string; shots?: string; project?
         return `CALL ENDED: ${e}`
       }
     }
+    const hook = async (id: string, event: string, body: object): Promise<string> => {
+      await expect.poll(() => existsSync(`${log}.hook`), { timeout: 40_000 }).toBe(true)
+      const sid = sql(`SELECT claudeSessionId FROM chats WHERE id = '${id}'`)
+      const url = readFileSync(`${log}.hook`, 'utf8')
+      const port = new URL(url).port
+      const owner = execFileSync('/usr/sbin/lsof', ['-nP', '-t', `-iTCP:${port}`, '-sTCP:LISTEN'], { encoding: 'utf8' }).trim()
+      if (url === theirs || owner !== String(app.process().pid)) throw new Error('That hook address is not the test app’s own')
+      const r = await fetch(`${url}/${event}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-cove-workspace': ws },
+        body: JSON.stringify({ session_id: sid, hook_event_name: event, ...body })
+      })
+      return r.text()
+    }
     const said = (): string[] =>
       existsSync(log) ? readFileSync(log, 'utf8').split('\n---\n').map((s) => s.trim()).filter(Boolean) : []
     const ask = async (id: string, spec: object, before = 'It is ready.'): Promise<void> => {
@@ -220,7 +239,7 @@ export async function startDecisions(o: { data: string; shots?: string; project?
       await box.getByTestId('key-save').click()
       expect(await kept).toContain('Saved')
     }
-    return { app, page, ws, main, agents, home, chatScript, stack, kube, tool, show, ask, said, size, shoot, keep, close }
+    return { app, page, ws, main, agents, home, chatScript, stack, kube, tool, hook, show, ask, said, size, shoot, keep, close }
   } catch (e) {
     await close()
     throw e

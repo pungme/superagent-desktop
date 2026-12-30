@@ -8,6 +8,15 @@ export function pressCounts(p: { now: number; readyAt: number; downAt: number | 
 }
 
 /**
+ * What a pause is for: this decision, shown by this pointer, and whether the window has the whole of it. A
+ * login's card can come later than its place in the walk (a window loaded anew): its buttons are new then,
+ * and wait like those of a card that just came.
+ */
+export function pauseFor(id: string, flash: unknown, whole: boolean): string {
+  return `${id}|${flash}|${whole ? 'whole' : 'coming'}`
+}
+
+/**
  * A card that just took another one's place takes no answer for a moment (`what` changed): a fast second
  * click, or one meant for what stood there before, must not answer it. A press in that time does nothing and
  * starts the moment again. Everything inside the box these handlers sit on is covered, whatever it is.

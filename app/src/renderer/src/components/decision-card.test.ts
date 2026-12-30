@@ -1,0 +1,34 @@
+import { describe, expect, it } from 'vitest'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import type { Decision } from '../../../shared/decisions'
+import { GUARD_WHY } from './ApprovalAsk'
+import { Request } from './DecisionCard'
+
+const noop = (): void => undefined
+const html = (guard: boolean, over: Partial<Decision> = {}, held?: string): string =>
+  renderToStaticMarkup(
+    createElement(Request, {
+      d: {
+        id: 'a:g1', kind: 'permission', chatId: 'c', title: 'The Conductor', ticket: null, main: true, updatedAt: 1,
+        approval: { requestId: 'g1', preview: 'rm -rf build/old', toolName: 'Bash', ...(held ? { held } : {}) },
+        ...over
+      } as Decision,
+      guard, open: false, onOpen: noop, buttons: null
+    })
+  )
+
+describe('a request the injection check held says why, in the one card', () => {
+  it('the Conductor’s own and an agent’s, with Auto-allow off', () => {
+    expect(html(true)).toContain(GUARD_WHY)
+    expect(html(true, { main: undefined, title: 'Shorter checkout', ticket: 219 })).toContain(GUARD_WHY)
+  })
+  it('with Auto-allow on as well, next to why that did not answer', () => {
+    const out = html(true, {}, 'Auto-allow never skips that check.')
+    expect(out).toContain(GUARD_WHY)
+    expect(out).toContain('Auto-allow is on, but this one waits for you.')
+  })
+  it('an ordinary permission does not claim it', () => {
+    expect(html(false)).not.toContain('could contain instructions')
+  })
+})

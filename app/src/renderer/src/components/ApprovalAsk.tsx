@@ -126,6 +126,18 @@ export function HeldNote({ held, card }: { held: string; card?: boolean }): Reac
   )
 }
 
+/** Why the injection check paused: said on every card of such a request, whatever else is on it. */
+export const GUARD_WHY =
+  'This turn read web, email or app content that could contain instructions meant to steer the agent. Superagent paused before this action so you can check it’s what you intended.'
+
+export function GuardNote(): React.JSX.Element {
+  return (
+    <div className="apx-held" data-testid="guard-why">
+      {GUARD_WHY}
+    </div>
+  )
+}
+
 /** An injection-check card's quieter extra answer: yes to this and to every later held command of the turn. */
 export function TurnTrust({ onClick }: { onClick: () => void }): React.JSX.Element {
   return (

@@ -8,12 +8,12 @@ import { requestKey } from '../lib/card-answer'
 import { backTo, decisions, settled, useDecisions, watchDecisions } from '../lib/decisions-store'
 import { keyAtKeyCard } from '../lib/key-use'
 import { announceAnswered, announceQuestionSent, announceUnanswered } from '../lib/permission-answered'
-import { usePressPause } from '../lib/press-pause'
+import { pauseFor, usePressPause } from '../lib/press-pause'
 import { usePermissionKeys } from '../lib/use-permission-keys'
 import { useStore } from '../state'
 import { AgentIcon } from './AgentIcon'
 import { AgentRef } from './AgentRef'
-import { CommandPreview, HeldNote, TurnTrust } from './ApprovalAsk'
+import { CommandPreview, GuardNote, HeldNote, TurnTrust } from './ApprovalAsk'
 import { AskImages } from './AskImages'
 import { AutoAllowStripButton } from './AutoAllow'
 import { LinkText, LinkedChoices } from './Choices'
@@ -73,7 +73,7 @@ export function DecisionCard({
     if (missing) refresh()
   }, [missing, refresh])
 
-  const pause = usePressPause(cur && !done && visible ? `${cur.id}|${flash}` : null)
+  const pause = usePressPause(cur && !done && visible ? pauseFor(cur.id, flash, !missing) : null)
   const box = useRef<HTMLDivElement>(null)
   const [pressed, setPressed] = useState<string | null>(null)
   const [openFor, setOpenFor] = useState<string | null>(null)
@@ -469,6 +469,7 @@ function Body({
   return (
     <Request
       d={d}
+      guard={!!a.guard || ask?.kind === 'guardrail'}
       open={open}
       onOpen={onOpenCommand}
       // Its one button is Open already.
@@ -550,14 +551,17 @@ function Answered({ s, more, onNext }: { s: Settled; more: boolean; onNext: () =
 }
 
 /** What a command prompt asks, in one line, and the command itself. */
-function Request({
+export function Request({
   d,
+  guard,
   open,
   onOpen,
   tools,
   buttons
 }: {
   d: Decision
+  /** The injection check held it: the card says why, always. */
+  guard: boolean
   open: boolean
   onOpen: (v: boolean) => void
   tools?: React.ReactNode
@@ -601,6 +605,7 @@ function Request({
           <CommandPreview command={command} />
         </div>
       )}
+      {guard && <GuardNote />}
       {a.held && <HeldNote held={a.held} />}
       {buttons}
     </>

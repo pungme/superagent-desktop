@@ -71,7 +71,7 @@ import { useDecisionStore } from '../lib/decisions-store'
 import { BrowserAsk, HandoffAsk, LoginAsk } from './GuardAsks'
 import { CleanupCard } from './CleanupCard'
 import { ConductorIconOffer } from './ConductorIconOffer'
-import { CommandPreview } from './ApprovalAsk'
+import { CommandPreview, GUARD_WHY } from './ApprovalAsk'
 import { PermissionButtons } from './PermissionButtons'
 import { usePermissionKeys } from '../lib/use-permission-keys'
 import { SystemNoticeRow } from './SystemNotice'
@@ -9413,7 +9413,7 @@ export const EasyChat = memo(function EasyChat({
           <p className="easy-guard-why">
             {guardHere.kind === 'permission'
               ? 'This chat is in Ask mode, so the agent checks with you before it acts. You can also answer this from your phone.'
-              : 'This turn read web, email or app content that could contain instructions meant to steer the agent. Superagent paused before this action so you can check it’s what you intended.'}
+              : GUARD_WHY}
           </p>
           {/* An upload's line has said where; what is left to see is the files. */}
           <CommandPreview

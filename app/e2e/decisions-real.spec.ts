@@ -420,3 +420,93 @@ test('real data: the Conductor’s own requests are in the same card; a reload k
     await d.close()
   }
 })
+
+test('real data: a request after web content says why it waits; a login card that comes late waits like a new one', async () => {
+  test.setTimeout(240_000)
+  const d: DecisionApp = await startDecisions({ data: DATA!, shots: process.env.DECISIONS_SHOTS, project: process.env.DECISIONS_PROJECT })
+  const { page, agents, tool, hook, shoot } = d
+  const [one, two] = agents
+  const site = createServer((_req, res) => {
+    res.setHeader('Content-Type', 'text/html')
+    res.end('<title>Sign in</title><form method="post"><input type="email" name="email"><input type="password" name="password"><button>Sign in</button></form>')
+  })
+  await new Promise<void>((r) => site.listen(0, '127.0.0.1', () => r()))
+  const siteUrl = `http://127.0.0.1:${(site.address() as AddressInfo).port}/`
+  const WHY = 'This turn read web, email or app content that could contain instructions'
+  try {
+    const card = page.locator('[data-testid="conductor-escalations"]:visible')
+    const why = card.getByTestId('guard-why')
+    // One turn of a stand-in, so there is a hook to speak through.
+    await page.evaluate((c) => window.cove.conductorSend(c, 'go'), one)
+    await d.show(d.main)
+
+    // The Conductor's own turn, and an agent's, read a page; Auto-allow is off.
+    for (const [chat, name] of [[d.main, '17-warning-conductor'], [one, '18-warning-agent']] as const) {
+      await hook(chat, 'PreToolUse', { tool_name: 'mcp__cove-browser__browser_read_page', tool_input: {} })
+      const held = hook(chat, 'PreToolUse', { tool_name: 'Bash', tool_input: { command: 'rm -rf build/old' } })
+      await expect(why).toContainText(WHY, { timeout: 30_000 })
+      await expect(card.getByTestId('approval-held')).toHaveCount(0)
+      await expect(page.getByText(WHY)).toHaveCount(1)
+      await shoot(name)
+      await page.waitForTimeout(800)
+      await card.getByTestId('approval-strip-deny').click()
+      expect(await held).toContain('deny')
+      await expect(why).toHaveCount(0, { timeout: 15_000 })
+    }
+
+    // An ordinary request does not say it.
+    const plain = tool(d.main, 'permission_prompt', { tool_name: 'Bash', input: { command: 'git push origin main' } })
+    await expect(card.getByTestId('approval-strip-approve')).toBeVisible({ timeout: 30_000 })
+    await expect(why).toHaveCount(0)
+    await page.waitForTimeout(800)
+    await card.getByTestId('approval-strip-deny').click()
+    await plain
+    await expect(card).toHaveCount(0, { timeout: 15_000 })
+
+    // A login waits; the window is loaded anew and main's list takes 4 s: the card is there long before its content.
+    await page.evaluate((u) => window.cove.loginsSave({ name: 'Shop admin', origins: [u], username: 'qa@example.com', password: 'made-up-pw-5566', scope: 'global' }), siteUrl)
+    expect(await tool(two, 'browser_navigate', { url: siteUrl })).toContain('Now at')
+    await d.show(d.main)
+    const signIn = tool(two, 'sign_in', { login: 'Shop admin' })
+    await waiting(page, 1)
+    await d.app.evaluate(({ ipcMain }) => {
+      const all = (ipcMain as unknown as { _invokeHandlers: Map<string, (...a: unknown[]) => unknown> })._invokeHandlers
+      const real = all.get('guardrail:pending')!
+      const g = globalThis as unknown as { __letCards: () => void }
+      const go = new Promise<void>((r) => (g.__letCards = r))
+      all.set('guardrail:pending', async (...a) => (await go, real(...a)))
+    })
+    await page.reload()
+    await page.waitForSelector('.sidebar', { state: 'attached', timeout: 60_000 })
+    await d.show(d.main)
+    await expect(card).toBeVisible({ timeout: 60_000 })
+    await page.waitForTimeout(1500)
+    // Its own pause is long over, and there is no yes yet.
+    await expect(card).not.toHaveClass(/wait/)
+    await expect(card.getByTestId('login-once')).toHaveCount(0)
+    await page.evaluate(() => {
+      const w = window as unknown as { __first?: { wait: boolean; at: number }; __over?: number }
+      new MutationObserver(() => {
+        const box = document.querySelector('[data-testid="login-once"]')?.closest('[data-testid="conductor-escalations"]')
+        if (!box) return
+        const wait = box.classList.contains('wait')
+        w.__first ??= { wait, at: performance.now() }
+        if (!wait) w.__over ??= performance.now()
+      }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] })
+    })
+    await d.app.evaluate(() => (globalThis as unknown as { __letCards: () => void }).__letCards())
+    await expect(card.getByTestId('login-once')).toBeVisible({ timeout: 15_000 })
+    await expect(card).not.toHaveClass(/wait/)
+    const seen = await page.evaluate(() => {
+      const w = window as unknown as { __first: { wait: boolean; at: number }; __over: number }
+      return { wait: w.__first.wait, ms: w.__over - w.__first.at }
+    })
+    expect(seen.wait).toBe(true)
+    expect(seen.ms).toBeGreaterThan(600)
+    await card.getByTestId('login-deny').click()
+    expect(await signIn).toContain('said no')
+  } finally {
+    site.close()
+    await d.close()
+  }
+})

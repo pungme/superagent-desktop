@@ -108,6 +108,8 @@ export interface ConductorSession {
     held?: string
     /** An injection-check card: "Allow the rest of this turn" is offered (one click covers the turn's later held commands). */
     turnTrust?: boolean
+    /** An injection-check card: this turn read web, email or app content, and the card says so. */
+    guard?: boolean
     /** About a key: no Allow here, only Open, its own card in the agent's chat takes the answer. */
     openOnly?: boolean
     /** Not a command: something the person does by hand, or their own browser. */

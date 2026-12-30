@@ -4265,6 +4265,7 @@ export function watchConductor(
       ...(toolName ? { toolName } : {}),
       ...(held ? { held } : {}),
       ...(kind === 'guardrail' && !macOnly ? { turnTrust: true } : {}),
+      ...(kind === 'guardrail' ? { guard: true } : {}),
       ...(/__(ask_for_key|run_with_key)$/.test(String(toolName ?? '')) ? { openOnly: true } : {}),
       ...(outlives ? { outlives: true } : {}),
       ...(kind === 'handoff' || kind === 'browser' ? { kind } : {}),
@@ -4477,6 +4478,7 @@ function approvalView(
       ? { held: open.held }
       : {}),
     ...(open.turnTrust ? { turnTrust: true } : {}),
+    ...(open.guard ? { guard: true } : {}),
     ...(open.openOnly ? { openOnly: true } : {}),
     ...(open.kind ? { kind: open.kind } : {})
   }

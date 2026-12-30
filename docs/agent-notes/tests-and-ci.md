@@ -26,3 +26,6 @@
   the key. The Mac app that gets signed never uses it: that job runs a full `npm ci`.
 
 Tests: `ci-new-failures.test.ts`.
+- **A test that speaks to a hook must know whose it is.** An agent's shell carries `COVE_HOOK_URL` and `COVE_MCP_URL` of
+  the person's RUNNING app, and `env: {...process.env}` hands them on to stand-in agents: on 2026-12-30 a spec's made-up
+  requests showed as real cards. Leave them out of the env and check the port's owner, as `e2e/decisions-app.ts` does.
