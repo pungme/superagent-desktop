@@ -9,3 +9,12 @@ export function setNewLoginSite(s: string | null): void {
 export function newLoginSite(): string | null {
   return site
 }
+
+/** The login form on Settings → Logins holds something not saved yet: Escape leaves the page open. */
+let touched = false
+export function setLoginFormTouched(on: boolean): void {
+  touched = on
+}
+export function loginFormTouched(): boolean {
+  return touched
+}

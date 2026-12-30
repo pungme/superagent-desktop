@@ -94,6 +94,34 @@
 - Tests: `direct-link.test.ts`, `e2e.test.ts` ("same Wi-Fi"), iOS `DirectLinkTests`; numbers:
   `scripts/phone-link-bench.mjs <relay url | direct>` (`WIFI_RTT_MS`).
 
+## No message over 1 MB (2026-12-28)
+
+`today.get` sent every open card of every board whole (808 cards, 1.2 MB). The self-hosted relay closes the Mac's link on
+a message over 1,048,576 characters (1009). The Cloudflare worker takes up to 32 MiB from the Mac, but the iPhone's
+`URLSessionWebSocketTask` is left at its default `maximumMessageSize` of 1 MiB and fails with "Message too long": also there
+the link drops, the phone reconnects, asks again (Today asks every 15 s), and says the Mac is offline. The same-Wi-Fi link
+takes 8 MB and hid it.
+
+- `today-cards.ts`: title, project, chat; the texts empty (shipped apps need every field), at most 40 a board, and a line
+  "19 more, 59 in all: see this project's Todo list" as the last card of a board that was cut (id `more:<project>`; ticking or
+  handing it is refused in words).
+- `board-cards.ts`: a Todo list goes whole while it fits. The list of a folder holding other projects has all their cards
+  (1.5 MB): its long texts are cut, those of Done cards first, and say so. The phone saves a card's WHOLE text, and two
+  phones (or two sends) can hold two cuts, so the line itself says which: a count and a code over text and cut. A save gets
+  the rest of ITS send back in the line's place (words typed after the line stay after it), or is refused. Without the line
+  it is refused while THAT phone holds a cut text (kv `companion.boardCuts.<device>`, ended only by sending that phone the
+  whole text). An older cut copy can still be on its screen after that (two lists on an iPad, a lost answer), so the places
+  its last three copies were cut stay noted: a save that has the words before one and nothing of what follows is refused. A save over `CARD_BODY_MAX` (shared/card-limits.ts) is refused too: the store
+  would cut the end off without a word.
+- `fit-frame.ts`, called for every frame in `ClientConn.write`: over 1,000,000 sealed characters (8 MB on the same Wi-Fi)
+  an answer becomes an error in words, an event's texts are cut (its number must arrive), streaming text is split, a chat
+  list loses its previews and then its oldest chats (`fitChats`, called before the session notes what the phone holds, or a
+  chat left out would never arrive), anything else is not sent. Each is a line in `companion.log`.
+  `RelayClient.send` refuses what still gets past it.
+- Growing, not over yet (real data, sealed): chat list and welcome 398 KB, Conductor memory 428 KB, one Conductor 364 KB.
+- Tests: `fit-frame.test.ts`, `today-cards.test.ts`, `board-cards.test.ts`, `e2e.test.ts` ("thousands of long cards"); every
+  answer's size on real data: `e2e/phone-frame-sizes-real.spec.ts` (COVE_PERF_DATA, SIZES_OUT).
+
 ## The relay is closed for the day (2026-12-25)
 
 Close code 4413 (`CLOSE_QUOTA` in relay-client.ts): the Mac waits instead of redialling every 30 s. `quotaWaitMs`: right after midnight UTC, or a look every half hour (a plan bought elsewhere, a clock that differs), every minute for 20 minutes after Plus checkout opens. Wake and unlock (`kick()`) do not cut it short; Reconnect in Settings (`kick(true)`) does. Tests: `companion/relay-quota.test.ts` (a stand-in socket).
@@ -117,3 +145,96 @@ files. A submodule is fine while its edits, commits and branches are on its remo
 Both are in `mergeWorktree`, so the window's Keep and the Conductor's merge have them too (`late`: it landed, more came).
 Tests: `chat-stop.test.ts`, `companion/chat-delete.test.ts` (real repos), `companion/e2e.test.ts`, iOS `ChatDeleteTests`, `ChatDeleteUITests`.
 Not covered: `app_delete_chat` (its approval says the changes go), and the window itself, which still uses `copyStatus`.
+- **Project panels on the phone** (2026-12-27, `packages.panels` 1, `companion/panels-rpc.ts`): editing a file, contacts,
+  card pictures, starting a simulator. `phone-files.ts`: a save names the version it opened (`rev`: the real
+  path and the bytes, hashed) and writes nothing when the file is another by now, or the same text in another place (the
+  chat's copy was cleared: the path then means the project's own file). `panels.contactSave` takes a `key` per sheet: the
+  same one again (its answer got lost) makes no second contact or note (`saveAgain`, kept in kv `phone.contactSaves`); paths are resolved (links too) and must stay in the project, never `.git`.
+- **A page in the person's own browser on the phone** (`main/agent-page.ts`): only a tab an agent's tool ran on, only on
+  the site it was working on, never during a sealed sign-in, looked at again after the picture was taken. The pane may
+  show a tab of the person's (`adoptTab`), so never take the picture from the pane. Look only: `browser.open` / `nav` /
+  `input` are refused. A page on another site is the agent's only when its step opened it or the page asked for it during
+  or just after its step (`agentActs`, `Page.frameRequestedNavigation`); an address the person types never is. Phones without the hello cap `agent-page` hear of no page there. `ClientConn.send` also drops `browser`
+  and `simulator` frames of incognito chats, which used to go out.
+
+## Deleting and merging from the phone (2026-12-27, review of #684)
+
+`companion/chat-changes.ts` (Keep, Throw away, a branch's Merge and Delete) never acts on a guess: every git answer it
+builds on is checked for its exit code, and a failed one is said (`unknown` + `refused`), never read as "nothing". Who
+works in a folder is `companion/chat-folders.ts`: real paths (links, capitals), folders above and below each other
+(`sharesFolder`), and running programs (`runsIn`, lsof). Before a folder goes: `saveIgnoredFiles`, then looked at again,
+then `rescueSuperagent`. The splits (`cove.splits`) are written by the window and by main: `isSharedKey` makes the saved
+value win when a window starts, and `shared/split-merge.ts` joins a change made on both sides.
+Tests: `companion/chat-changes-review.test.ts` (the review's cases A to M), `shared/split-merge.test.ts`.
+
+**Which branch may be moved** (2026-12-27, re-review: a copy whose agent had run `git checkout main` had `main` rewound).
+`createWorktree` notes the branch a copy was made with and the commit it started at (`superagent-branch` in the
+worktree's gitdir, `main/copy-branch.ts`; null when the branch was there before); the app's renames go along, and a
+`git branch -m` is followed in git's log. Keep and Throw away ask `notItsBranch` for every part before anything else;
+a copy without the note passes only when git's log says branch and copy were made together. Unsure = refused.
+Nothing lands while the project folder is half way through a merge, or on a base that another folder has checked out
+(`cannotLand`: moving that ref makes the other folder undo the work). A copy another chat is in too is refused, idle or
+not. In a folder of repos `companion/loose-work.ts` reads what lies beside the repos file by file: a repository in it, at
+any depth, stops Throw away. `ignoredOf` and `saveSuperagents` (close-guard-core.ts) go into submodules.
+The phone's Keep and Merge put `.superagent/` in the project's `info/exclude` first (`keepOutOfCommit`); the Mac's own Keep
+(`mergeWorktree`, `git add -A`) does not yet, and still commits one git does not ignore.
+Tests: `companion/chat-changes-rereview.test.ts` (cases N to T2).
+
+## This Mac's settings from the phone (2026-12-27, "i should be able to do everzthing from ipad or ios man")
+
+`mac.*` (`MacSettingsMethod` in shared/companion-protocol.ts; `companion/mac-settings-rpc.ts` loads
+`companion/mac-settings.ts`): notifications, calendar, routines, account order, lid and battery, busy-Mac limits, a waiting
+update, statistics, skills, connections (status only: no address, token or error text). Shown by the phone at
+`machine.packages.macSettings` >= 1.
+
+- The two notification switches live in kv `notify.done` / `notify.needsYou` (`main/notify-prefs.ts`), not in the window's
+  localStorage any more. A change from the phone sends `mac-settings:changed`; Settings re-reads.
+- The phone never makes the Mac open a password dialog: turning the lid setting on without its sudoers rule is refused
+  with `LID_AT_THE_MAC`. Turning it off removes that rule, so the phone warns first.
+- An add carries the phone's `key` (a repeat adds nothing twice); an edit carries `base` (updatedAt) and is refused
+  `gone` when the Mac's copy changed since.
+- An event's colour from the phone is hex, or the stored one unchanged (an agent may have written "blue"). Titles and
+  notes are cut like the Mac's own, never refused for length.
+- `mac.update` also counts running routines and incognito chats (a number only), which a restart ends; the phone's
+  question names them.
+- Stand-ins for a test run (COVE_USER_DATA only): `COVE_E2E_LID=1`, `COVE_E2E_FAKE_UPDATE=<version>` (installing only
+  writes `fake-install.txt` in the data folder).
+- Tests: `companion/mac-settings-rpc.test.ts`; iOS `MacSettingsTests`, and `MacSettingsWalkUITests` (opt-in, against a paired test Mac).
+
+## Running a Conductor from the phone (2026-12-28, "ios should be able to do everything the desktop can do")
+`companion/agents-rpc.ts`, `packages.agents` 1: `agents.details` (last report whole up to 400 KB, else `reportCut`; steps;
+commits not on main), `agents.moveAccount` (one agent, or all on a used-up account; one that is working or was moved a moment ago is not stuck, so its message is
+not sent twice), `agents.pullMain` (fast-forward only,
+its refusal in words from `pullProblem`; never over a file git ignores, and not while a chat is mid-turn in that checkout,
+`workingIn`), `agents.chats` (what a Conductor could take over), and the Auto-allow list (see
+auto-allow-and-the-injection-check.md). Filters and the Queued section are worked out on the phone from `conductor.get`.
+Sizes on real data: `e2e/phone-frame-sizes-real.spec.ts` (`AGENTS_DUMP` keeps what the phone got). Run it inside a
+`sandbox-exec` profile that denies writes outside the clone, with `SIZES_GUARDED=1`: the copy's agents point at real folders.
+
+## A chat on the phone, all of it (2026-12-28, `packages.history` 1, `companion/history-rpc.ts`)
+
+- **Older messages**: `history.before {chatId, before}` hands out the log backwards, at most 400 events and 330 KB
+  sealed a page (1,301 pages of a real store: the largest 323 KB; a chat of 50,110 events read to its first). Each page is
+  seen through the same `PhoneQuiet` as live events, opened with the message its first events belong to, so hidden
+  wake-ups stay hidden across a page's edge.
+- **Pins and Edit live in the saved conversation** (`transcripts.sqlite`, `transcript-marks.ts` in the persistence
+  worker), not in the event log. The two have different ids for the same message: matched by id, else by its words and
+  which one of those it is counted from the end. Each change bumps the revision; `chat:marked` tells an open window,
+  which applies it to its own items (`applyMarks`), or its next save would write the old ones back.
+- **Edit & resend** (`history.editResend`): refuses while a turn runs, when the message is not the person's last, or
+  when the saved copy has moved on. It cuts once per `localId` (kv `chatCuts:<chatId>`), logs a `cut {from, to}` event
+  and sends through `sendToChat`. The Mac can send in the chat while the worker cuts, so **the cut has an end**: `to` is
+  the log's end at the check. A message logged by the time the worker writes makes it refuse; a later one stays in the
+  log, on the phone (`Transcript.cut`) and in the window (`shared/chat-marks.ts` ends at the next message written). The log is never renumbered: a phone hides what the cut covers, older pages come with it
+  hidden, and `sentLog` leaves it out, or the removed message was "put back" as a lost one. The agent's own memory is not
+  rewound, the same as Edit in the window. An Edit made in the WINDOW still logs no cut: phones keep showing the old
+  messages.
+- **Only the app itself may ask**: `history.*` is refused in session.ts (`isHistoryMethod`, `fullPhone`) on the share
+  sheet's `send-only` link and before the hello.
+- **`{t:'history', chatId}`** goes to every phone when a chat's pins or its Until done change (`chat-history-bus.ts`; the
+  window says so after it saved a pin): a chat on screen asks for both again.
+- iOS: `ReadBack.swift`, `TurnWindow.between`. The list only grows at its top, a turn keeps its name as its beginning
+  arrives, and at most 40,000 characters' worth of rows is laid out: reading up, the NEWEST rows go.
+- Tests: `history-rpc.test.ts`, `history-gate.test.ts`, `transcript-marks.test.ts`, `chat-marks.test.ts`;
+  `e2e/phone-history-window.spec.ts` (an open window, both sides sending at once; `HISTORY_ROUNDS`), `e2e/phone-frame-sizes-real.spec.ts` with
+  `SIZES_ONLY=history`; iOS `HistoryPackageTests`, `HistoryUITests`, `GlideUITests`.

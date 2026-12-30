@@ -26,7 +26,6 @@ html.float-window body {
   position: fixed;
   inset: 0;
 }
-.fl-glass,
 .fl-live,
 .fl-peek,
 .fl-box,
@@ -591,20 +590,6 @@ html.float-window body {
 }
 .fl-sp {
   flex: 1;
-}
-.fl-hbtn {
-  border: 0;
-  font: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  color: #333;
-  padding: 4px 9px;
-  border-radius: 7px;
-  background: rgba(0, 0, 0, 0.05);
-  cursor: pointer;
-}
-.fl-hbtn:hover {
-  background: rgba(0, 0, 0, 0.1);
 }
 .fl-dbody {
   flex: 1;

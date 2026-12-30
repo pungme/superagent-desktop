@@ -23,6 +23,8 @@ export interface AgentImage {
 }
 
 export interface AgentStartOptions {
+  /** Claude: compact on its own near this many tokens (a Conductor; shared/tidy.ts). */
+  compactWindow?: number
   /**
    * Which agent CLI runs this chat. Absent means Claude — which is what every
    * chat written before there was a second backend was.
@@ -45,6 +47,8 @@ export interface AgentStartOptions {
   permissionMode?: 'bypassPermissions' | 'acceptEdits' | 'plan' | 'ask'
   /** Model to run on; '' / undefined = whatever the account defaults to. */
   model?: string
+  /** Somebody else's app is in this conversation: set by startAgent alone (claude/session.ts). */
+  confined?: 'app' | 'chat'
 }
 
 /** What a chat needs from whichever CLI is behind it. */
@@ -53,8 +57,10 @@ export interface AgentBackend {
    * Deliver a user message. `imagePaths` are the on-disk copies of `images`
    * (the caller saves them either way), for a backend that prefers file paths
    * to inline base64. False if the session is no longer accepting messages.
+   * `news`: a notice of Superagent's, which gets no line of its own when it fails.
+   * `own`: Superagent's own /compact, never sent again when it fails (model-recovery.ts).
    */
-  send(text: string, images: AgentImage[], imagePaths: string[], uuid?: string): boolean
+  send(text: string, images: AgentImage[], imagePaths: string[], uuid?: string, own?: boolean, news?: boolean): boolean
   /** Take back a message sent with this `uuid`. True: the agent never read it, and never will. Claude only. */
   takeBack?(uuid: string): Promise<boolean>
   /**
@@ -71,6 +77,8 @@ export interface AgentBackend {
   hardInterrupt(): Promise<boolean>
   /** End the session for good. */
   kill(): void
+  /** Stop the entire process tree; true only once it is gone. Recovery waits for this. */
+  killAndWait?(): Promise<boolean>
   /**
    * Have the agent dial one MCP server again (a claude.ai connector just
    * connected), so the running session can use it. Claude only.
@@ -94,6 +102,14 @@ export interface AgentBackend {
    */
   endStep?(): Promise<boolean>
   readonly writable: boolean
+  /** Its last process would not end, so nothing is started beside it: a message goes to `keep`, not `send`. */
+  readonly blocked?: boolean
+  /** Recovery gave up for now with messages of the person still unanswered. */
+  readonly kept?: boolean
+  /** Keep a message until the old process is gone. */
+  keep?(text: string, images: AgentImage[], imagePaths: string[], uuid?: string, news?: boolean): boolean
+  /** This session ends while it keeps messages: they are the caller's now, for the next one. */
+  takeKept?(): { text: string; images: AgentImage[]; paths: string[] }[]
   /**
    * The agent's own process, for the stuck-step watch (stuck-step.ts): what a
    * step runs is under it. Undefined while there is none.

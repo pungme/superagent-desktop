@@ -1,6 +1,7 @@
 /** What a ClientConn needs of what carries its frames: the relay, or a direct socket. */
 export interface PhoneLink {
-  send(conn: string, data: string): void
+  /** `first`: ahead of what waits for other phones (the welcome, which a phone does not wait long for). */
+  send(conn: string, data: string, first?: boolean): void
   /** `flush`: let what was just sent (a `bye`) go out first. */
   closeConn(conn: string, flush?: boolean): void
   /** Bytes not yet taken by the network. */

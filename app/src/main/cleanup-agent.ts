@@ -38,6 +38,7 @@ import { runOnBestAccount } from './routine-accounts'
 import { simulatorsToAsk, switchOffAndClear } from './sim-cleanup'
 import { getDb, kvGet, kvSet } from './store'
 import { broadcastToWindows } from './util'
+import { macAsksChanged } from './companion/mac-asks-live'
 
 /**
  * The clean-up agent's wiring: what there is to look at, when it starts, the run, the card in the chat and the
@@ -67,7 +68,10 @@ const card = (): CleanupCard | null => read<CleanupCard | null>(CARD, null)
 
 let running = false
 export const cleanupView = (): CleanupView => ({ mode: cleanupMode(), card: card(), running })
-const changed = (): void => broadcastToWindows('cleanup:changed', cleanupView())
+const changed = (): void => {
+  broadcastToWindows('cleanup:changed', cleanupView())
+  macAsksChanged('clean-up')
+}
 function setCard(c: CleanupCard | null): void {
   if (JSON.stringify(c) === JSON.stringify(card())) return
   kvSet(CARD, JSON.stringify(c))

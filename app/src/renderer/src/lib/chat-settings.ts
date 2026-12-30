@@ -10,6 +10,8 @@ export type ChatMode = 'bypassPermissions' | 'acceptEdits' | 'plan' | 'ask'
 
 export interface ChatSettingsState {
   mode: ChatMode
+  /** The chat of an app somebody else made: its agent reaches that app's files and nothing else, whatever the mode. */
+  confined?: boolean
   /** "Until done" (shared/keep-until-done.ts): on, how often it was sent on, why it stands still. */
   untilDone: UntilDoneState
   /** null: not a Conductor's Main chat. */
@@ -26,12 +28,21 @@ export interface Notable {
   changed: boolean
 }
 
-/** Until done, On, in the panel. What it promises is what it does: it spots, it does not guard. */
-export function untilDoneHint(o: { main: boolean; costKnown: boolean; mode: ChatMode }): string {
+/** Until done, On: the one line beside the choice. */
+export function untilDoneHint(main: boolean): string {
+  return main
+    ? 'Carries on when its agents stop with work left, within limits'
+    : 'Sent on when it stops, until it says done, within limits'
+}
+
+/**
+ * Said under the row while Until done is on: five lines in the hint's place left Off with a hole.
+ * What it promises is what it does: it spots, it does not guard.
+ */
+export function untilDoneDetails(o: { main: boolean; costKnown: boolean; mode: ChatMode }): string {
   const full = o.mode === 'bypassPermissions'
   return [
-    o.main ? 'Carries on when its agents stop with work left' : 'Sent on when it stops, until it says it is done',
-    `: at most ${limitsText(o.costKnown)} or ${MAX_NO_PROGRESS} tries with no progress.`,
+    `At most ${limitsText(o.costKnown)} or ${MAX_NO_PROGRESS} tries with no progress.`,
     ' It waits when it spots a question or a step that is yours, but can miss one.',
     o.main ? ' A merge or release it says is next does not stop it.' : '',
     ' It approves nothing: Mode and a Conductor’s Auto-allow decide what asks you first',
@@ -49,11 +60,13 @@ const MODE_WORDS: Record<ChatMode, string> = {
 /** What the button names, most important first (the end gives way to "+N" when there is no room). */
 export function notableSettings(s: ChatSettingsState): Notable[] {
   const out: Notable[] = [
-    {
-      id: 'mode',
-      text: MODE_WORDS[s.mode] ?? MODE_WORDS.bypassPermissions,
-      changed: s.mode !== 'bypassPermissions'
-    }
+    s.confined
+      ? { id: 'mode', text: 'Only this app', changed: true }
+      : {
+          id: 'mode',
+          text: MODE_WORDS[s.mode] ?? MODE_WORDS.bypassPermissions,
+          changed: s.mode !== 'bypassPermissions'
+        }
   ]
   if (s.untilDone.on)
     out.push({
@@ -63,7 +76,7 @@ export function notableSettings(s: ChatSettingsState): Notable[] {
     })
   if (s.selfAnswer) out.push({ id: 'answers', text: 'Answers obvious', changed: true })
   if (s.routing === 'auto') out.push({ id: 'routing', text: 'Auto routing', changed: true })
-  if (s.ownBrowser) out.push({ id: 'browser', text: s.ownBrowser, changed: true })
+  if (s.ownBrowser && !s.confined) out.push({ id: 'browser', text: s.ownBrowser, changed: true })
   return out
 }
 

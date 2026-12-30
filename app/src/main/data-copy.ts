@@ -33,6 +33,7 @@ export interface DataCopy {
 }
 
 interface Manifest {
+  companionStripped?: 1
   takenAt: number
   /** The chats that asked for this copy (the cleanup of store copies removes it once all are closed). */
   owners?: string[]
@@ -145,7 +146,7 @@ async function takeCopy(
     const folder = join(root, name)
     const m = await readManifest(folder)
     const age = m ? now() - m.takenAt : Infinity
-    if (!reuse && !fresh && m && age < REUSE_MS && untouched(folder, m)) {
+    if (!reuse && !fresh && m && m.companionStripped === 1 && age < REUSE_MS && untouched(folder, m)) {
       reuse = { folder, files: Object.keys(m.files), takenAt: m.takenAt, reused: true }
       continue
     }
@@ -158,12 +159,13 @@ async function takeCopy(
   let folder = join(root, stamp(takenAt))
   for (let i = 2; existsSync(folder); i++) folder = join(root, `${stamp(takenAt)}-${i}`)
   await mkdir(folder, { recursive: true })
-  const manifest: Manifest = { takenAt, files: {} }
+  const manifest: Manifest = { takenAt, companionStripped: 1, files: {} }
   try {
     for (const file of COPIED_STORES) {
       const src = join(dataDir, file)
       if (!existsSync(src)) continue
       await snapshotStore(src, join(folder, file))
+      if (file === 'cove.db') await stripCopiedCompanion(join(folder, file))
       const st = statSync(join(folder, file))
       manifest.files[file] = { size: st.size, mtimeMs: st.mtimeMs }
     }
@@ -173,6 +175,28 @@ async function takeCopy(
   }
   await writeFile(join(folder, MANIFEST), JSON.stringify(manifest))
   return { folder, files: Object.keys(manifest.files), takenAt, reused: false }
+}
+
+/** On the COPY only. Identity is a separate companion/identity.bin file, never copied here.
+ * safeStorage's keychain key alone cannot recreate it. Remove all phone keys/tokens (including
+ * approval/rekey keys) and companion settings. secure_delete also clears deleted key bytes.
+ */
+export async function stripCopiedCompanion(file: string): Promise<void> {
+  const db = new Database(file, { fileMustExist: true })
+  try {
+    db.pragma('secure_delete = ON')
+    db.transaction(() => {
+      const table = (name: string): boolean => !!db.prepare(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?"
+      ).get(name)
+      if (table('devices')) db.exec('DELETE FROM devices')
+      if (table('kv')) db.exec("DELETE FROM kv WHERE key LIKE 'companion.%'")
+    })()
+    db.pragma('wal_checkpoint(TRUNCATE)')
+  } finally {
+    db.close()
+  }
+  await foldWal(file)
 }
 
 /** What the agent is told. */

@@ -13,7 +13,7 @@ import { join } from 'node:path'
 const OUT = process.env.DESK_BESIDE_SHOTS
 type Tab = 'files' | 'board' | 'term' | 'browser'
 
-const bar = (page: Page): Locator => page.locator('.workspace-toolbar:visible').first()
+const bar = (page: Page): Locator => page.locator('.desk-tabs:visible').first()
 const btn = (page: Page, t: Tab): Locator => bar(page).locator(`[data-tab="${t}"]`)
 const lit = (page: Page): Promise<string[]> =>
   bar(page)
@@ -68,6 +68,11 @@ test('⌥-click and "Open beside" open a second pane next to the tab', async () 
     await page.evaluate(() => {
       localStorage.setItem('cove.onboarded', '1')
       localStorage.setItem('cove.connectionsOffered', '1')
+      // A new install starts with an empty strip.
+      localStorage.setItem(
+        'cove.stripApps.v1',
+        JSON.stringify({ builtins: ['files', 'board', 'term', 'browser'], removed: [] })
+      )
     })
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900))
     await page.reload()
@@ -132,10 +137,10 @@ test('⌥-click and "Open beside" open a second pane next to the tab', async () 
 
     // Remembered per chat: B has nothing, A comes back with both.
     await page.locator('.sidebar').getByText('Beside chat B').first().click()
-    await expect(bar(page).locator('.workspace-chat')).toContainText('Beside chat B')
+    await expect(page.locator('.workspace-toolbar:visible .workspace-chat')).toContainText('Beside chat B')
     await expect.poll(() => lit(page)).toEqual([])
     await page.locator('.sidebar').getByText('Beside chat A').first().click()
-    await expect(bar(page).locator('.workspace-chat')).toContainText('Beside chat A')
+    await expect(page.locator('.workspace-toolbar:visible .workspace-chat')).toContainText('Beside chat A')
     await expect.poll(() => lit(page)).toEqual(['board+', 'browser'])
 
     // ⌥-click on the one beside closes it.

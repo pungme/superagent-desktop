@@ -225,7 +225,7 @@ test('picking Brave launches it with its own profile', async () => {
   expect(res.ok).toBe(true)
   // Shown right away: the pane streams Brave's own tab before the agent has
   // done anything, instead of "Waiting for the agent to open a page".
-  const browserBtn = window.locator('.workspace-toolbar:visible .toolbar-btn:has-text("Browser")')
+  const browserBtn = window.locator('.toolbar-btn[data-tab="browser"]:visible')
   if ((await browserBtn.getAttribute('title')) !== 'Hide the browser') await browserBtn.click()
   await expect(window.locator('.external-pane-view img')).toBeVisible({ timeout: 15_000 })
   await expect(window.locator('.external-pane-url')).not.toContainText('Waiting for the agent')

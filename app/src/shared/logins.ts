@@ -308,5 +308,3 @@ export function parseTotpInput(input: string): string | null {
   return bytes && bytes.length >= 10 ? key : null
 }
 
-/** The answer to the ask card. */
-export type LoginGrant = 'once' | 'always' | 'deny'

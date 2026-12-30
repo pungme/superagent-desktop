@@ -11,10 +11,12 @@ import {
   createBulkFlow,
   type BulkFlow,
   type OneChoice,
+  type OneLook,
   type OneResult
 } from './conductor-bulk-flow'
 import type { BulkFilter } from '../shared/conductor-bulk-delete'
 import type { WireBulkEvent } from '../shared/companion-protocol'
+import { macAsksChanged } from './companion/mac-asks-live'
 import { BulkAsks } from './conductor-bulk-asks'
 import { triageAgents } from './conductor-triage-core'
 import { lostWords, type TriageItem } from '../shared/conductor-triage'
@@ -146,12 +148,6 @@ function peek(): State {
 function write(s: State): void {
   memo = structuredClone(s)
   kvSet(STATE_KEY, JSON.stringify(s))
-}
-
-/** Tests only. */
-export function _resetCleanupMemo(): void {
-  memo = null
-  sweptThisLaunch = false
 }
 
 export function cleanupDays(): number {
@@ -365,13 +361,8 @@ function realDeps(measure: boolean): Deps {
   }
 }
 
-let override: Deps | null = null
-/** Tests only: run with stand-ins for the machine. */
-export function _setCleanupDeps(d: Deps | null): void {
-  override = d
-}
 /** `measure`: the person asked to see sizes (a dry run). Scheduled runs never measure. */
-const deps = (measure = false): Deps => override ?? realDeps(measure)
+const deps = (measure = false): Deps => realDeps(measure)
 
 // --- What the windows see ---------------------------------------------------------------------
 
@@ -440,6 +431,7 @@ function changedAll(workspaceIds: Iterable<string>): void {
   for (const workspaceId of new Set(workspaceIds))
     broadcastToWindows('conductor:changed', { workspaceId })
   broadcastToWindows('projects:changed', {})
+  macAsksChanged('old-agents')
 }
 
 /** What a run would do, for the person to read first. Changes nothing. */
@@ -485,7 +477,6 @@ function postLines(r: RunResult): string[] {
 export async function runCleanup(days: number, only: string[] | null): Promise<RunResult | null> {
   if (running || days <= 0 || off()) return null
   running = true
-  broadcastToWindows('conductor:cleanup-running', { running: true })
   try {
     const s0 = read()
     const all = await applyCleanup(getDb(), days, deps(), only, new Set(s0.exempt))
@@ -505,7 +496,6 @@ export async function runCleanup(days: number, only: string[] | null): Promise<R
     return r
   } finally {
     running = false
-    broadcastToWindows('conductor:cleanup-running', { running: false })
   }
 }
 
@@ -583,8 +573,13 @@ export async function setCleanupDays(raw: unknown): Promise<number> {
 }
 
 /** The first-run question: 'now' cleans up and lets it run quietly after; 'keep' turns it off. */
-export async function answerFirstRun(choice: 'now' | 'keep'): Promise<RunResult | null> {
+/** `shown`: the agents that were on the card. Only those go now, however many are due by then. */
+export async function answerFirstRun(
+  choice: 'now' | 'keep',
+  shown?: string[]
+): Promise<RunResult | null> {
   const s = read()
+  const only = shown ?? s.proposal?.items.map((i) => i.chatId) ?? null
   if (choice === 'keep') {
     s.first = 'keep'
     s.proposal = null
@@ -597,7 +592,7 @@ export async function answerFirstRun(choice: 'now' | 'keep'): Promise<RunResult 
   s.proposal = null
   write(s)
   changedConductors()
-  return runCleanup(cleanupDays() || 30, null)
+  return runCleanup(cleanupDays() || 30, only)
 }
 
 /** The kept notice was seen: stop showing it. The closed card keeps its label. */
@@ -632,13 +627,6 @@ export async function discardKept(chatId: string): Promise<{ ok: boolean; reason
     changedAll(ws ? [ws.workspaceId] : [])
   }
   return r.ok ? { ok: true } : { ok: false, reason: r.reason ? keptLabel(r.reason) : 'unknown' }
-}
-
-export function dismissLine(workspaceId: string): void {
-  const s = read()
-  delete s.lines[workspaceId]
-  write(s)
-  changedAll([workspaceId])
 }
 
 // --- The fast layer: a finished agent's folder ------------------------------------------------
@@ -1086,6 +1074,25 @@ export function setBulkPhones(fn: (e: WireBulkEvent) => void): void {
   tellPhones = fn
 }
 
+/** One agent's Delete, from the Mac's card or a phone. Never throws. */
+export async function deleteOneAgent(ws: string, chatId: string, choice?: OneChoice): Promise<OneResult> {
+  try {
+    return await bulkFlow().deleteOne(ws, chatId, choice)
+  } catch (err) {
+    logLine(`card delete failed: ${String(err)}`)
+    return { kind: 'failed', why: 'Something went wrong. Nothing was deleted.' }
+  }
+}
+
+/** The look alone, for a question that has to be asked again. */
+export const lookOneAgent = (ws: string, chatId: string): Promise<OneLook> => bulkFlow().lookOne(ws, chatId)
+
+/** "Clean up old agents?" when it waits for the person, for the phones (companion/mac-asks-live.ts). */
+export function oldAgentsAsk(): ConductorCleanupProposal | null {
+  const s = peek()
+  return s.first === 'ask' && cleanupDays() > 0 ? s.proposal : null
+}
+
 /** The phone's side of the same confirmation: what is open, the check, the answer and the Undo. */
 export const bulkForPhone = {
   state: () => bulkAsks.snapshot(),
@@ -1120,7 +1127,7 @@ export function startTriage(requestId: string): boolean {
   const sig = { aborted: false }
   triageRuns.set(requestId, sig)
   const ids = e.plan.items.filter((i) => i.outcome === 'tick').map((i) => i.chatId)
-  const write = !(off() && !override)
+  const write = !off()
   void (async () => {
     let items: TriageItem[] = []
     let failed = false
@@ -1168,8 +1175,8 @@ function bulkDeps(): Deps {
   // reads the agents' folders and the project's checkout as they are (git with GIT_OPTIONAL_LOCKS=0,
   // nothing written), so the card shows what the person's would. Removing stays refused: removeCopy
   // says no to every folder in this mode.
-  if (off() && !override && process.env.COVE_E2E_BULK_READ && !app.isPackaged) return d
-  return off() && !override ? { ...d, allowPath: () => false } : d
+  if (off() && process.env.COVE_E2E_BULK_READ && !app.isPackaged) return d
+  return off() ? { ...d, allowPath: () => false } : d
 }
 
 let flow: BulkFlow | null = null
@@ -1209,7 +1216,7 @@ function bulkFlow(): BulkFlow {
     },
     merge: async (ws, chatId) => {
       // A test instance (a copy of the person's stores) points at their real repos: never merge there.
-      if (off() && !override)
+      if (off())
         return { ok: false, why: 'Merging is off in a test run. Nothing was merged or deleted.' }
       const chat = getChat(chatId)
       const wsRow = getWorkspace(ws)
@@ -1282,7 +1289,6 @@ export function registerConductorCleanupIpc(): void {
   )
   ipcMain.handle('conductor:cleanup-keep', (_e, id: string) => keepForever(String(id)))
   ipcMain.handle('conductor:cleanup-discard', (_e, id: string) => discardKept(String(id)))
-  ipcMain.handle('conductor:cleanup-dismiss', (_e, ws: string) => dismissLine(String(ws)))
   ipcMain.handle('conductor:bulk-start', (_e, ws: unknown, raw: unknown) => {
     const filter = parseBulkFilter(raw)
     if (!filter || typeof ws !== 'string') return false
@@ -1295,12 +1301,7 @@ export function registerConductorCleanupIpc(): void {
       if (typeof ws !== 'string' || typeof chatId !== 'string') return { kind: 'gone' }
       const c: OneChoice | undefined =
         choice === 'merge' || choice === 'keep' || choice === 'discard' ? choice : undefined
-      try {
-        return await bulkFlow().deleteOne(ws, chatId, c)
-      } catch (err) {
-        logLine(`card delete failed: ${String(err)}`)
-        return { kind: 'failed', why: 'Something went wrong. Nothing was deleted.' }
-      }
+      return deleteOneAgent(ws, chatId, c)
     }
   )
   ipcMain.handle('conductor:triage-start', (_e, requestId: unknown) =>

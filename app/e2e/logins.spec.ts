@@ -441,7 +441,7 @@ test('an agent lists the logins it may use, without a secret', async () => {
 
 test('never on another origin: the lookalike page gets nothing and nobody is asked', async () => {
   await window.click(`.sidebar-item:has-text("e2e-project")`)
-  await window.click('.workspace-toolbar:visible .toolbar-btn:has-text("Browser")')
+  await window.click('.toolbar-btn[data-tab="browser"]:visible')
   await expect(window.locator('.browser-address:visible')).toBeVisible({ timeout: 10_000 })
   expect(await tool('browser_navigate', { url: `${otherUrl}login` })).toContain('Now at')
   const out = await tool('sign_in', { login: 'Acme' })
@@ -857,7 +857,7 @@ test('an older copy of the logins file put back brings back no "Always" the pers
         .selectChat(ws, c),
     [wsId, chatId]
   )
-  await window.click('.workspace-toolbar:visible .toolbar-btn:has-text("Browser")')
+  await window.click('.toolbar-btn[data-tab="browser"]:visible')
   await tool('browser_navigate', { url: `${siteUrl}login` })
   const p = tool('sign_in', { login: 'Acme' })
   // Asked again, not filled silently.

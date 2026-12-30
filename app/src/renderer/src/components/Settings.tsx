@@ -1,3 +1,4 @@
+import { useMotionChange } from '../lib/motion'
 import { isMac } from '../lib/platform'
 import { useAutoAllow } from './AutoAllow'
 import { AccountSignInButton } from './SignInCard'
@@ -30,6 +31,7 @@ import { StatisticsPanel } from './StatisticsPanel'
 import { MailConnection } from './MailConnection'
 import { CloudConnections } from './CloudConnections'
 import { LoginsSettings } from './LoginsSettings'
+import { loginFormTouched } from '../lib/new-login-site'
 import { CloudEnvSettings } from './CloudEnvSettings'
 import {
   DEFAULT_SIDEBAR_KEY,
@@ -45,11 +47,13 @@ import {
   settingDef,
   settingMark,
   type SettingId,
-  type SettingsSection
+  type SettingsSection,
+  type SettingsTarget
 } from '../lib/settings-index'
 import { RESULTS_ID, resultId, searchSettings, type SearchHit } from '../lib/settings-search'
 import { SettingsResults } from './SettingsResults'
 import { AbsentNote, Row } from './SettingRow'
+import { NavIcon } from './SettingsNavIcon'
 import { AbsentSetting, useSettingLanding } from '../lib/setting-landing'
 import type { Account, Connector, SimCleanupState } from '../../../preload'
 import { useCleanup } from './CleanupCard'
@@ -104,107 +108,15 @@ const AGENT_SETTING: Record<AgentProvider, SettingId> = {
 
 interface SettingsProps {
   initialSection?: SettingsSection
+  /** Sent here by the quick search, while open or not: taken once. */
+  target?: SettingsTarget | null
   onClose: () => void
 }
 
+const takenTargets = new WeakSet<SettingsTarget>()
+
 export type { SettingsSection }
 type SectionId = SettingsSection
-
-/**
- * The section list's icons: one family, drawn as lines in the text colour. They
- * were a mix of emoji and symbol characters, which came out in three sizes and
- * two styles, and the emoji ignored the theme.
- */
-const NAV_ICONS: Record<SectionId, React.JSX.Element> = {
-  cloud: (
-    <>
-      <path d="M5.5 14.5h8.2a3 3 0 0 0 .5-5.96A4.5 4.5 0 0 0 5.6 7.9 3.3 3.3 0 0 0 5.5 14.5Z" />
-    </>
-  ),
-  keyboard: (
-    <>
-      <rect x="2.5" y="5" width="15" height="10" rx="2" />
-      <path d="M6 8.5h.01M10 8.5h.01M14 8.5h.01M6.5 11.8h7" />
-    </>
-  ),
-  general: (
-    <>
-      <path d="M3 5h6M13 5h4M3 10h2M9 10h8M3 15h8M15 15h2" />
-      <circle cx="11" cy="5" r="2" />
-      <circle cx="7" cy="10" r="2" />
-      <circle cx="13" cy="15" r="2" />
-    </>
-  ),
-  connections: (
-    <>
-      <path d="M8.5 11.5a3.5 3.5 0 0 0 5 0l2.5-2.5a3.5 3.5 0 0 0-5-5L10 5" />
-      <path d="M11.5 8.5a3.5 3.5 0 0 0-5 0L4 11a3.5 3.5 0 0 0 5 5l1-1" />
-    </>
-  ),
-  agents: (
-    <>
-      <path d="M10 2.5l1.7 4.3 4.3 1.7-4.3 1.7L10 14.5l-1.7-4.3L4 8.5l4.3-1.7z" />
-      <path d="M15.5 13.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z" />
-    </>
-  ),
-  skills: <path d="M10 2.7l2.2 4.8 5.1.5-3.9 3.5 1.2 5L10 13.9l-4.6 2.6 1.2-5-3.9-3.5 5.1-.5z" />,
-  logins: (
-    <>
-      <circle cx="7" cy="10" r="3.5" />
-      <path d="M10.5 10h7M15 10v2.5M17.5 10v2" />
-    </>
-  ),
-  phone: (
-    <>
-      <rect x="6" y="2.5" width="8" height="15" rx="2" />
-      <path d="M9 15h2" />
-    </>
-  ),
-  conductor: (
-    <>
-      <circle cx="10" cy="4.5" r="2" />
-      <circle cx="4.5" cy="15" r="2" />
-      <circle cx="15.5" cy="15" r="2" />
-      <path d="M10 6.5v3.5M10 10 5.6 13.3M10 10l4.4 3.3" />
-    </>
-  ),
-  advanced: (
-    <>
-      <path d="M12.5 3.5a4 4 0 0 0-4.6 5.3L3 13.7 6.3 17l4.9-4.9a4 4 0 0 0 5.3-4.6l-2.6 2.6-2.4-.6-.6-2.4z" />
-    </>
-  ),
-  statistics: (
-    <>
-      <path d="M3.5 16.5h13" />
-      <path d="M5.5 13.5v-3M9 13.5v-8M12.5 13.5V9M16 13.5V6.5" />
-    </>
-  ),
-  about: (
-    <>
-      <circle cx="10" cy="10" r="7.5" />
-      <path d="M10 9v5M10 6.2v.1" />
-    </>
-  )
-}
-
-function NavIcon({ id }: { id: SectionId }): React.JSX.Element {
-  return (
-    <svg
-      className="settings-nav-icon"
-      viewBox="0 0 20 20"
-      width="16"
-      height="16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden
-    >
-      {NAV_ICONS[id]}
-    </svg>
-  )
-}
 
 /** The small label above a group of settings. */
 /**
@@ -1592,21 +1504,34 @@ function SimulatorCleanup(): React.JSX.Element | null {
   }, [load])
   const [hidden, setHidden] = useState<boolean | null>(null)
   const [guard, setGuard] = useState<boolean | null>(null)
+  const [light, setLight] = useState<boolean | null>(null)
   useEffect(() => {
     void window.cove.simCrashDialogsHidden?.().then(setHidden)
     void window.cove.simCrashGuard?.().then(setGuard)
+    void window.cove.simLight?.().then(setLight)
   }, [])
   if (st === undefined) return null
   const guardRow = (
-    <Row id="advanced.sim-loop">
-      <Toggle
-        checked={guard !== false}
-        onChange={(v) => {
-          setGuard(v)
-          void window.cove.simSetCrashGuard(v).then(setGuard)
-        }}
-      />
-    </Row>
+    <>
+      <Row id="advanced.sim-light">
+        <Toggle
+          checked={light !== false}
+          onChange={(v) => {
+            setLight(v)
+            void window.cove.simSetLight(v).then(setLight)
+          }}
+        />
+      </Row>
+      <Row id="advanced.sim-loop">
+        <Toggle
+          checked={guard !== false}
+          onChange={(v) => {
+            setGuard(v)
+            void window.cove.simSetCrashGuard(v).then(setGuard)
+          }}
+        />
+      </Row>
+    </>
   )
   const popups = (
     <Row id="advanced.sim-popups">
@@ -1797,7 +1722,8 @@ const WIDE_SECTIONS: ReadonlySet<string> = new Set(['statistics'])
 
 export function Settings({
   onClose,
-  initialSection = 'general'
+  initialSection = 'general',
+  target
 }: SettingsProps): React.JSX.Element {
   const theme = useStore((s) => s.theme)
   const accent = useStore((s) => s.accent)
@@ -1955,7 +1881,10 @@ export function Settings({
     helper: true
   })
   useEffect(() => {
-    void window.cove.computerStatus?.().then(setComputer)
+    const read = (): void => void window.cove.computerStatus?.().then(setComputer)
+    read()
+    // Also changed from the menu bar and by a yes to an agent: the switch shows what is true.
+    return window.cove.onComputerChanged?.(read)
   }, [])
   // The permissions are granted in another app; notice when they have been.
   useEffect(() => {
@@ -2052,9 +1981,13 @@ export function Settings({
   const [hasLid, setHasLid] = useState(true)
   const [batteryFloor, setBatteryFloorState] = useState(20)
   useEffect(() => {
-    void window.cove.lidAwake?.().then((on) => setLidAwakeState(!!on))
+    const load = (): void => {
+      void window.cove.lidAwake?.().then((on) => setLidAwakeState(!!on))
+      void window.cove.batteryFloor?.().then((f) => setBatteryFloorState(f))
+    }
+    load()
     void window.cove.hasLid?.().then((yes) => setHasLid(yes !== false))
-    void window.cove.batteryFloor?.().then((f) => setBatteryFloorState(f))
+    return window.cove.onMacSettingsChanged?.(load)
   }, [])
   const toggleLidAwake = async (on: boolean): Promise<void> => {
     setLidAwakeError('')
@@ -2135,6 +2068,7 @@ export function Settings({
   const [active, setActive] = useState(0)
   const searchRef = useRef<HTMLInputElement>(null)
   const { page: pageRef, land, absent } = useSettingLanding()
+  useMotionChange(pageRef, `${section}:${searching}`)
   const goTo = (id: SectionId): void => {
     setSection(id)
     setQuery('')
@@ -2150,6 +2084,16 @@ export function Settings({
     goTo(hit.section)
     if (hit.setting) land(hit.setting)
   }
+  // The quick search's pick: the same as a pick in the search here.
+  useEffect(() => {
+    if (!target || takenTargets.has(target)) return
+    takenTargets.add(target)
+    goTo(target.section)
+    if (pageRef.current) pageRef.current.scrollTop = 0
+    if (target.setting) land(target.setting)
+    // goTo is new on every render; only a new target moves the page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [target])
   // Skills belong to a project (or to all): the one you are in.
   const skillsProject = useStore((s) => {
     const id = s.activeWorkspaceId
@@ -2174,7 +2118,10 @@ export function Settings({
   useEffect(() => {
     if (section !== 'advanced') return
     let alive = true
-    void window.cove.governorSettings?.().then((g) => alive && setGov(g))
+    const limits = (): void =>
+      void window.cove.governorSettings?.().then((g) => alive && setGov(g))
+    limits()
+    const off = window.cove.onMacSettingsChanged?.(limits)
     void window.cove.governorLoad?.().then((m) => alive && setCores(m.cores))
     const cpu = (): void => {
       void window.cove.perfUsage?.().then((u) => alive && setUsage({ cpu: u.cpu }))
@@ -2184,6 +2131,7 @@ export function Settings({
     return () => {
       alive = false
       stop()
+      off?.()
     }
   }, [section])
   /** Measured on entering Advanced, not on every render — du walks gigabytes. */
@@ -2264,17 +2212,22 @@ export function Settings({
     }
   }
   const [devMode, setDevMode] = useState(localStorage.getItem('cove.devMode') === '1')
-  const [notifyDone, setNotifyDone] = useState(localStorage.getItem('cove.notifyDone') !== '0')
-  const [notifyNeedsYou, setNotifyNeedsYou] = useState(
-    localStorage.getItem('cove.notifyNeedsYou') !== '0'
-  )
+  const [notifyDone, setNotifyDone] = useState(true)
+  const [notifyNeedsYou, setNotifyNeedsYou] = useState(true)
+  useEffect(() => {
+    const load = (): void =>
+      void window.cove.notifyPrefs?.().then((p) => {
+        setNotifyDone(p.done)
+        setNotifyNeedsYou(p.needsYou)
+      })
+    load()
+    return window.cove.onMacSettingsChanged?.(load)
+  }, [])
   const toggleNotifyDone = (v: boolean): void => {
-    localStorage.setItem('cove.notifyDone', v ? '1' : '0')
     setNotifyDone(v)
     window.cove.setNotifyPrefs({ done: v })
   }
   const toggleNotifyNeedsYou = (v: boolean): void => {
-    localStorage.setItem('cove.notifyNeedsYou', v ? '1' : '0')
     setNotifyNeedsYou(v)
     window.cove.setNotifyPrefs({ needsYou: v })
   }
@@ -2348,13 +2301,13 @@ export function Settings({
     )
   }
 
-  // Escape clears a search, then closes the page; ⌘F goes to the search (from the menu bar too,
-  // lib/app-shortcuts.ts find()).
+  // Escape clears a search, then closes the page (not over a half-filled login: Done or Cancel does);
+  // ⌘F goes to the search (from the menu bar too, lib/app-shortcuts.ts find()).
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
         if (searching) setQuery('')
-        else onClose()
+        else if (!loginFormTouched()) onClose()
       } else if (
         e.key.toLowerCase() === 'f' &&
         (isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey) &&

@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { openSimModal, useSimHolders } from '../lib/sim-holders'
+import { onSimTurn, readSimTurn } from '../lib/sim-orientation'
 import { deviceWord } from '../../../shared/sim-handoff'
+import { deviceShape, hasTop, type Turn } from '../../../shared/device-frame'
+import { DeviceFrame } from './DeviceFrame'
 import './sim-thumb.css'
 
 /**
@@ -58,32 +61,62 @@ export function SimThumb({ chatId }: { chatId: string }): React.JSX.Element | nu
     }
   }, [live, udid])
 
+  const shape = deviceShape(holder?.model || holder?.name || '', img?.w ?? 0, img?.h ?? 0)
+  // The picture says a device is on its side, not which way. A turn made in Superagent, or read by
+  // the live pane, is heard at once. For the rest it is asked, only where it shows (the island's end,
+  // the Home button's), now and then: main compares two screenshots for the answer.
+  const sideways = !!img && img.w > img.h
+  const ask = live && sideways && hasTop(shape) ? udid : undefined
+  const [turned, setTurned] = useState<{ udid: string; turn: Turn } | null>(null)
+  useEffect(
+    () =>
+      onSimTurn((u, turn) => {
+        if (u !== udid) return
+        // Upright: whichever side it lies on next is not known yet.
+        setTurned((p) =>
+          turn === 'portrait' ? null : p?.udid === u && p.turn === turn ? p : { udid: u, turn }
+        )
+      }),
+    [udid]
+  )
+  useEffect(() => {
+    if (!ask) return
+    // A check that fell while the window was hidden is made up for when it shows again.
+    let missed = false
+    const check = (): void => {
+      missed = document.hidden
+      if (!missed) void readSimTurn(ask)
+    }
+    const shown = (): void => {
+      if (missed && !document.hidden) check()
+    }
+    check()
+    const t = setInterval(check, 30_000)
+    document.addEventListener('visibilitychange', shown)
+    return () => {
+      clearInterval(t)
+      document.removeEventListener('visibilitychange', shown)
+    }
+  }, [ask])
+
   if (!holder) return null
-  const width = img?.w || (/ipad|duo/i.test(holder.name) ? 3 : 48)
-  const height = img?.h || (/ipad|duo/i.test(holder.name) ? 4 : 104)
-  const portrait = height >= width
-  const aspect = Math.max(width, height) / Math.min(width, height)
-  const corner = Math.min(width, height) * (aspect >= 1.95 ? 0.14 : aspect >= 1.6 ? 0 : 0.022)
+  const turn = !sideways ? 'portrait' : turned?.udid === udid ? turned.turn : null
   return (
     <button
       ref={ref}
-      className={`cr-sim ${portrait ? 'is-portrait' : 'is-landscape'}`}
+      className={`cr-sim ${sideways ? 'is-landscape' : 'is-portrait'}`}
       data-testid="conductor-sim-thumb"
       title="Open the simulator bigger"
       onClick={() => openSimModal(chatId)}
     >
-      <span
-        className="cr-sim-screen"
-        style={{
-          aspectRatio: `${width} / ${height}`,
-          borderRadius: `${(corner / width) * 100}% / ${(corner / height) * 100}%`
-        }}
-      >
-        {img ? <img src={img.url} alt="" draggable={false} /> : <span className="cr-sim-wait" />}
-      </span>
+      <DeviceFrame shape={shape} turn={turn} small className="cr-sim-device">
+        {img && <img src={img.url} alt="" draggable={false} />}
+      </DeviceFrame>
       <span className="cr-sim-label">
-        <span className="cr-sim-dot" aria-hidden="true" />
-        {deviceWord(holder.name)} running
+        <span>
+          <span className="cr-sim-dot" aria-hidden="true" />
+          {deviceWord(holder.name)} running
+        </span>
         <span className="cr-sim-hint">Click to open</span>
       </span>
     </button>

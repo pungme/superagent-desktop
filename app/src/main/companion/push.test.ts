@@ -30,9 +30,20 @@ describe('push', () => {
     })
     const aps = payload.aps as Record<string, unknown>
     expect((aps.alert as { title: string }).title).toBe('Claude wants to use your Mac')
-    expect((aps.alert as { body: string }).body).toContain('Allow it on your Mac')
+    expect((aps.alert as { body: string }).body).toBe('Open to allow it with Face ID, or answer on your Mac.')
     // The category with the Approve and Deny buttons is not used.
     expect(aps.category).toBe('DONE')
+  })
+
+  it('a phone that can sign its answer is told to open and read, still with no button', () => {
+    for (const secure of ['key', 'login'] as const) {
+      const { payload } = composePush({ kind: 'approval', approvalId: 'gate-1', detail: 'Wants to use the key “x”', machineName: 'M', login: true, secure })
+      const aps = payload.aps as { alert: { title: string; body: string }; category: string }
+      expect(payload.sa).toMatchObject({ approvalId: 'gate-1' })
+      expect(aps.alert.title).toBe(secure === 'key' ? 'Claude asks to use a key' : 'Claude asks to sign in')
+      expect(aps.alert.body).toContain('Open to read it and answer.')
+      expect(aps.category).toBe('DONE')
+    }
   })
 
   it("a saved login's ask says to answer it on the Mac, with nothing to press", () => {

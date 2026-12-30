@@ -16,7 +16,7 @@ requests, `main/key-vault.ts` the store, `main/key-files.ts` file destinations, 
   cleared if it still holds it. No log, notice, event or error may carry it.
 - **run_with_key**: an argv, no shell. `pipe` = `/dev/fd/3` (kubectl takes it): not on disk, not in `ps`. `file` and `env` can be
   read by any process of the person's while the command runs, and the card says that. Printers, shells and inline code are
-  refused. Asked with kind `login`: Mac only, never Auto-allow, never the phone.
+  refused. Asked with kind `login`: never Auto-allow; the phone answers with a signature (below).
 - **Who may call** the three tools: only the chat's own agent process (peer-pid, as sign_in), or the real codex directly under
   an npm-installed Codex's node (`npmCodexChild`). A shell of the agent is one step further down and refused.
 
@@ -24,7 +24,39 @@ requests, `main/key-vault.ts` the store, `main/key-files.ts` file destinations, 
 
 An agent wrote `~/.curlrc` / `~/.kube/kuberc`, and a command the person had allowed sent the key to a second address.
 
-- **Every use asks. There is no "Always"**, and nothing about a yes is stored.
+- **Every use asks, unless the person pressed "Always allow" on that card** (2026-12-29, "lets please add always allow please"; the
+  first "Always" was removed in this review). It is for ONE command to the letter (`main/key-always.ts`): program, arguments, folder,
+  how the key is given, the files it names, and for a script the code in its folder (node_modules, linked folders and usual settings
+  files too). Anything changed asks again. It counts for every agent of the project, and the card says so.
+  - **Offered for two things only** (four reviews each found one more program that starts another: `arch python3 x.py`, `lockf`, sqlite3's
+    `.shell`, a kubeconfig with `exec:`). (1) python, node, ruby and perl running a file they are given, wherever the interpreter lives (a
+    venv); not `-m`, `-S`, nor a script given another program to start. (2) The short list in `main/key-programs.ts`: kubectl, curl, aws, each only
+    in the forms that start nothing and read no settings from a file. All else is "Allow once" with one sentence why. Never go back to a
+    list of bad programs. psql is left out on purpose (`\!`, `\copy … program`, .psqlrc, service files).
+  - **Adding a program**: read its documentation for every way it starts a program or takes settings from a file or the environment, refuse
+    those forms, and add a row per form to `key-always.test.ts`. kubectl: `--kubeconfig` only as `{key}`, whose content has no exec,
+    auth-provider or file names; no plugins, editors, diff, `-k`. aws: known services only, no `help`, no settings file as the key; its whole
+    install folder counts (`whole`). curl: what `guardArgs` allows, the system's one only.
+  - **Every word is one known to be good, or no Always** (review 6, after three rounds of new spellings; `isWatched`, `keyStandsAlone`,
+    `plainWord` in key-programs.ts). A file: a plain full path, found by `namedPaths`, that is a regular file or not there yet. `{key}`: alone
+    or right behind `name=`, `@`, `file://`, for scripts too (it becomes /dev/fd/3). curl: `curlValue` names what each switch may hold. A form
+    that is missing gets added there as a good one; never add a bad one to look for.
+  - **kubectl and aws have a table** (`KUBE`, `AWS`; review 7): each command with the switches it may have and what each takes. A command or
+    switch that is not there gets no Always; add it there with its kind, from the program's own help. `ALWAYS_FOR_PROGRAMS`
+    (shared/keys.ts) switches kubectl, curl and aws off in one place; scripts keep theirs.
+  - **What a yes would not survive gets none** (review 8): a command that writes or moves a file it names (`lambda invoke out.json`, `s3 cp` to this
+    Mac), except /dev/null. `aws --debug` prints the request, so it asks too; key-hide.ts knows Python's `\\'` spelling.
+  - **Behind the `--` of the real kubectl's exec and run** words are paths in the cluster, never files here (`wordsHere`). Nothing else is cut: called name, path and real file must all be named kubectl and the file must hold kubectl's own text. Belonging to the system is not enough (`/usr/bin/python3 run x -- FILE`).
+  - **A program counts by its real file** (`isReally`): the system's own, or one that holds the text only the real one has. A copy, a link or a
+    script (pyenv, Homebrew's aws) under a listed name gets none. A program built to deceive passes; what is in the file is still pinned.
+  - **A stricter rule raises `ALWAYS_RULE`** (key-vault.ts): what an older one gave leaves the vault at the next start.
+  - **The question's mark holds the code's mark**: code swapped while the card is up is another question, and `same()` looks again after the yes.
+  - **Swapped after the check and put back**: `stampOf` compares inode and ctime before and after each command; a change drops the Always
+    and tells the person. It ran once by then. A folder moved away and back is seen by its ctime moving without its mtime; one also written in
+    afterwards is not (a script may write beside itself, and that must not cost it its Always). The card says an agent could misuse it.
+  - A late Always leaves no one-time yes behind; replacing, deleting or taking back drops unused ones (`dropGrants`).
+  - Kept sealed in the vault, with a counter in the Keychain, so an old copy of the vault cannot bring one back.
+  - Only the card in the app's own window gives it, never the phone or the dot. Taken back in Settings -> Logins.
 - **The surroundings are built up, not cleaned** (`keyEnv`): a new empty home per command, PATH, a few names. Never pass
   `process.env` on. It runs in an empty folder unless it is a project tool or `in_project`; then the card names the folder and warns.
 - **`guardArgs`** (`shared/key-guard.ts`): curl, ssh, scp and psql have a list of ALLOWED switches; all others are refused. A list of
@@ -48,3 +80,42 @@ An agent wrote `~/.curlrc` / `~/.kube/kuberc`, and a command the person had allo
 - Tests: `shared/keys.test.ts`, `shared/key-guard.test.ts`, `main/key-run.test.ts`, `main/key-files.test.ts`, `main/keys.test.ts` (the review's attacks, with
   the real curl and kubectl); real data `e2e/keys-real.spec.ts` (COVE_PERF_DATA, KEYS_SHOTS: every project folder a scratch
   one, a made-up cluster, new random keys each run, a force quit, searches everything for the key).
+
+## Answered from the phone (2026-12-27): use of a key, use of a saved login
+
+"i should be able to do everzthing from ipad or ios man"
+
+- The notice of the request carries the whole card (`ask`, `SecureAsk` in companion-protocol.ts): names and the exact command, never
+  a value. A phone from before draws the notice's text; `approval.answer` (its old way) stays refused for these.
+- **A yes is signed** (`main/secure-answer.ts`, `companion/secure-approvals.ts`): the phone's own P-256 key (Secure Enclave, Face ID /
+  Touch ID / passcode for every signature) over this Mac, this phone, the request id, a digest of everything the card showed and
+  `allow-once`. The first key a phone sends after pairing is kept (`devices.approvalKey`, sealed with the phone's id) and the Mac shows a
+  notification; another one needs pairing again. The phone's id is the connection's, never the frame's.
+- **The Mac decides**: `resolveSecureGate` is the only way in, takes one answer, and looks again at the waiting card, its text and
+  its time. `resolveGate` refuses a phone for keys and logins as before. Never "Always" from the phone.
+- **What it does not prove**: that the key really sits in a Secure Enclave (no App Attest). A hostile program paired as a phone could
+  sign for itself; it needs the pairing, which needs the Mac.
+- **The card is not the last thing in its chat** (2026-12-30, "I open to answer and it doesnt work"): it outlives the call, so the
+  agent goes on under it. The phone's "Open to answer" shows the card itself, not the chat's end, and asks for it by its id
+  (`approval.card`, `approvals: 2`) when its copy of the chat does not hold it. Asking for it answers nothing.
+- A command over 60,000 characters stays on the Mac (`PHONE_COMMAND_MAX`). The key BOX stays on the Mac too: typing a key on the phone
+  is designed, not built.
+- **Waiting** (`main/secure-ask.ts`, `main/tool-call.ts`): Claude Code ends a silent tool call after 5 minutes, so with a phone paired
+  the card outlives the call: 15 minutes, then "Expired" with Show again (24 h, only if nothing changed). A late yes is kept in memory
+  for 10 minutes, once, for the very same command; the agent gets a message to call again. Hook questions wait 29 minutes
+  (`hookWait`): the hook says how long IT waits and the card always ends first, because a hook that gives up reads as "allowed".
+  The script asks again (`x-cove-late`) after its own time-out, and a held command is denied. Without a word from the hook
+  (Antigravity, Windows, an older script) the injection check keeps its 2 minutes, phone or not; a permission has 580 s.
+- **A hook that lost the app says no** (review, 2026-12-27): once the question went out, a quit, a crash, a hang or an HTTP error
+  prints a deny, in `cove-hook.sh`, the PowerShell one and Antigravity's `curl`. Only "could not connect" (curl 7: the app is not
+  running, nothing was asked) lets the tool go on; Antigravity's asking modes refuse then too. The words tell the agent
+  not to run it again: with the app gone a second try would run unasked. The PowerShell script ran in PowerShell 7 on a Mac, not
+  yet on Windows (`windows-paths.test.ts` does it there).
+- **A yes is for the files as they were** (`main/asked-files.ts`): the mark holds what the command's named files and folders contain
+  (scripts, `-f x.yaml`, `@body.json`, a project's package.json / Makefile / Dockerfile …; not the whole project for a `.`) and what an email's attachments contain. Changed while
+  the card was up, or before a late yes is used: asked anew. Not followed: what a script loads in its turn (the card says so).
+- **Stop takes the questions along** (`dropSecureAsks` on `interrupted` / `stopped-idle`): the open one, an unused yes, "Show again".
+- **Nothing hidden on a card**: `visible()` (keys, logins) and `cardText()` (every other card, in `requestApprovalOutcome`) spell out
+  whatever shows nothing, looks like a space or reorders text. Codex's commands are cut at 20,000 characters, and say so.
+- `shared/fixtures/companion/secure-answer.json` holds both apps to the same bytes. Tests: `secure-answer.test.ts`,
+  `companion/secure-approvals.test.ts` (replay, other phone, changed command, expired, answered at the Mac, old app), `hook-wait.test.ts`.

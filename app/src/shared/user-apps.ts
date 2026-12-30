@@ -60,6 +60,10 @@ export interface UserApp {
   spaceId: string | null
   position: number
   createdAt: number
+  /** Who wrote its files: your agent, us, or someone who sent it to you. */
+  origin: 'made' | 'ours' | 'received'
+  /** Which of ours it was added from. */
+  catalogId: string | null
   /** How many earlier versions Undo can go back to. */
   undo: number
   /** Nothing to show yet: its agent has not written the page. */
@@ -68,11 +72,37 @@ export interface UserApp {
   working: boolean
   /** What was entered last is not on disk yet: the write failed and is being tried again. */
   unsaved: boolean
+  /** Its agent, from its own chat (main/user-app-agent.ts). Not for one somebody else made. */
+  agent?: AppAgentState
+  /** When its agent works by itself, once the person has switched that on (main/user-app-own.ts). */
+  own?: AppOwnTime
+}
+
+/** One of these at most, or none before its first job. */
+export interface AppAgentState {
+  /** The step it is on. */
+  now?: string
+  since?: number
+  /** It cannot go on without the person. */
+  needs?: 'permission' | 'answer'
+  /** What it said when it was last done. */
+  last?: { text: string; at: number }
+  /** Asked then, and it stopped without an answer. */
+  stopped?: number
+}
+export interface AppOwnTime {
+  /** shared/app-schedule.ts */
+  when: string
+  on: boolean
+  next: number
+  /** Why the latest run did not happen. */
+  missed?: string
 }
 
 /** One line of text for a name: no line breaks, no direction marks that could disguise it. */
 export function cleanAppName(raw: unknown): string {
-  return String(raw ?? '')
+  // Out of a file or a tool it can be anything, also something that cannot be made into words.
+  return (typeof raw === 'string' || typeof raw === 'number' ? String(raw) : '')
     .replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim()
@@ -83,7 +113,7 @@ export function cleanAppName(raw: unknown): string {
 export const toAppIcon = (v: unknown): AppIcon =>
   APP_ICONS.includes(v as AppIcon) ? (v as AppIcon) : 'app'
 export const toAppColor = (v: unknown): AppColor =>
-  Object.hasOwn(APP_COLORS, String(v)) ? (v as AppColor) : 'graphite'
+  typeof v === 'string' && Object.hasOwn(APP_COLORS, v) ? (v as AppColor) : 'graphite'
 
 /** A first name from what the person typed, until its agent gives it a better one. */
 export function nameFromWords(text: string): string {

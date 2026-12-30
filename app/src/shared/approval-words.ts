@@ -441,6 +441,9 @@ export function describeApproval(
       command: p,
       risk: 'sends an email'
     }
+  // main/sim-cleanup.ts (deleteSimulatorsText).
+  const sims = own === 'sim_delete' && /^Delete (\d+ unused simulators?) for good\./.exec(p)
+  if (sims) return { line: `Wants to delete ${sims[1]}`, command: p, risk: 'deletes' }
   if (own === 'mail_draft') return { line: 'Wants to save an email draft', command: p }
   if (own === 'mail_draft_many') return { line: 'Wants to save email drafts', command: p }
   // main/upload-approval.ts writes the first line; the count is in it, since the list may be cut.

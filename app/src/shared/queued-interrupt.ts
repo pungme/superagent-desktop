@@ -109,11 +109,15 @@ export const WAITS_LINE = 'Stopping it would also end what runs in the backgroun
 export const MOVED_LINE = 'Answering you. The step keeps running meanwhile.'
 export const PAUSED_LINE = 'Paused what it was doing to answer you.'
 export const STOPPED_LINE = 'Stopped.'
+/** The agent was changed in the middle of a request. What matters first: beside an app the row is narrow. */
+export const switchedLine = (to: string): string => `Not finished: you switched to ${to}.`
+const SWITCHED = /^Not finished: you switched to [\w ]{1,40}\.$/
 
 /** The quiet line for a pause or stop of ours, or null. Chats saved before 2026-12-23 hold the older words. */
 export function pauseLineOf(text: string | undefined): string | null {
   if (text === '⏹ Interrupted — picking up your message.') return PAUSED_LINE
   if (text === '⏹ Interrupted.') return STOPPED_LINE
+  if (text && SWITCHED.test(text)) return text
   return text === MOVED_LINE || text === PAUSED_LINE || text === STOPPED_LINE ? text : null
 }
 

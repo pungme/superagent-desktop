@@ -12,9 +12,9 @@ export interface RepoShip {
   tag?: string | null
   /** The repo has release tags at all; the newest one (for "ships next beta"). */
   latestTag?: string | null
-  /** The newest "iOS build N for TestFlight" commit that contains it: N. */
-  testflight?: number | null
-  /** The repo ships TestFlight builds that way at all. */
+  /** The newest TestFlight build that contains it: "233", or "build of 27 Dec" when no number is known. */
+  testflight?: string | null
+  /** The repo has TestFlight builds at all. */
   testflightRepo?: boolean
   /** Every file it changed is the website (a GitHub Pages docs/ folder): live once on main. */
   webOnly?: boolean

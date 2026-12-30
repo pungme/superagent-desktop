@@ -1967,7 +1967,8 @@ function ensureKeyWatch(): void {
     bin: keywatchPath(),
     acting,
     onLost: (restarted) => {
-      broadcastToWindows('computer:keywatch-lost', restarted)
+      // Settings' "take over" row says whether the listener is there.
+      broadcastToWindows('computer:changed')
       try {
         new Notification({
           title: restarted ? 'Key listener restarted' : 'Key listener stopped',
@@ -1979,10 +1980,13 @@ function ensureKeyWatch(): void {
         // no notification support: the Settings row still says it
       }
     },
+    onReady: () => broadcastToWindows('computer:changed'),
     onVerdict: (v) => {
       if (v === 'stop') return stopFromKey()
       noteTakeover()
-      broadcastToWindows('computer:tookover')
+      // Nothing is posted until the agent looks again: the menu-bar tile must not go on saying
+      // "Using your Mac". Its next action says so again. The yes and the stop key stay as they are.
+      broadcastToWindows('computer:active', false)
     }
   })
 }

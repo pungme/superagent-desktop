@@ -1,3 +1,4 @@
+import { OWN_TIME_WORDS } from '../shared/app-schedule'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { existsSync, statSync } from 'fs'
 import { basename, isAbsolute, resolve } from 'path'
@@ -255,7 +256,9 @@ export function registerManageTools(server: McpServer, ctx: ManageToolsContext):
       if (prompt === undefined && intervalMinutes === undefined)
         return said('Give a new prompt, a new intervalMinutes, or both.', true)
       const { listRoutines, updateRoutineAndTell } = await import('./routines')
-      if (!listRoutines().some((r) => r.id === id)) return said(`There is no routine with the id "${id}".`, true)
+      const it = listRoutines().find((r) => r.id === id)
+      if (!it) return said(`There is no routine with the id "${id}".`, true)
+      if (it.appId) return said(OWN_TIME_WORDS, true)
       if (!updateRoutineAndTell(id, { prompt, intervalMinutes }))
         return said('The routine could not be changed (an empty prompt is refused).', true)
       const r = listRoutines().find((x) => x.id === id)

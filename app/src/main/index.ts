@@ -5,6 +5,7 @@ import { restoreKeyboard } from './keyboard-owner'
 import { registerTerminalIpc } from './terminal'
 import { setSelfWindow } from './self-guard'
 import { registerContactsIpc } from './contacts'
+import { registerBuildsIpc } from './builds'
 import { popupMenu, registerCtxMenuIpc } from './ctx-menu'
 import { openInSystemBrowser, registerLinkIpc } from './links'
 import { requestCompact, runPendingCompact, storeSpace, takeCompactResult } from './storage-compact'
@@ -24,6 +25,11 @@ import {
   pokeFolderCleanup,
   startBulkDelete,
   bulkForPhone,
+  answerFirstRun,
+  deleteOneAgent,
+  lookOneAgent,
+  oldAgentsAsk,
+  setCleanupDays,
   setBulkPhones,
   registerConductorCleanupIpc,
   startConductorCleanup,
@@ -31,6 +37,7 @@ import {
 } from './conductor-cleanup'
 import { registerSimCleanupIpc, setSimAgentProbe, startSimCleanup } from './sim-cleanup'
 import { registerSimWatchIpc, startSimWatch } from './sim-watch'
+import { registerSimLight } from './sim-light'
 import './harden'
 import { registerMicIpc } from './mic'
 import { registerDictationIpc } from './dictation'
@@ -54,6 +61,7 @@ import { webContents,
   screen
 } from 'electron'
 import { setBatteryProbe } from './session-git'
+import { startNotifyPrefs } from './notify-prefs'
 import { startGovernor, setGovernorExtras, macIsLoaded, setAgentRootsProbe, gate } from './governor'
 import {
   notePersonMessage,
@@ -120,7 +128,7 @@ import {
 } from './store'
 import { detectProjectIcon, iconKvKey, DetectedIcon } from './project-icon'
 import { distinctLetters, pickSpaceIcon, SpaceIcon } from '../shared/space-icon'
-import { imageFileToPng, registerProjectLookIpc, setProjectLook } from './project-look-ipc'
+import { registerProjectLookIpc, setProjectLook } from './project-look-ipc'
 import { isGenericIcon, okIconPng } from '../shared/project-icon-suggest'
 import { mergeLegacyPartitions, sweepMergedPartitions } from './session-merge'
 import { registerDesktopIpc } from './desktop'
@@ -131,8 +139,11 @@ import { startHookServer, registerHookIpc, hookBus, hasPendingGate } from './hoo
 import { setFixerStore } from './pr-autofix'
 import { registerPromptLibraryIpc } from './prompt-library'
 import { registerAutomationIpc } from './automation'
-import { registerLoginIpc, registerLoginOffer, setAgentPidsProbe } from './logins'
+import { registerLoginIpc, registerLoginOffer, setAgentPidsProbe, trusted } from './logins'
 import { registerKeyIpc, restoreKeyAsks, setCodexPidsProbe, setKeyMessenger } from './keys'
+import { linkMacAsks } from './companion/mac-asks-live'
+import { workMark } from './work-mark'
+import { dropSecureAsks, setSecureAskMessenger } from './secure-ask'
 import { registerRemoteIpc } from './remote/remote-ipc'
 import {
   registerAgentIpc,
@@ -145,6 +156,7 @@ import {
   setTurnPrefixProbe,
   setApprovalOpenProbe,
   setQuickContext,
+  startTidying,
   promisedOf,
   agentPidsOf,
   listSessions as listAgentSessions
@@ -166,6 +178,8 @@ import {
   restoreHeldSpawns,
   conductorTurnPrefix,
   afterCompact,
+  compactingBegan,
+  forgetSentState,
   setGeneratingProbe,
   setBackgroundProbe,
   setCleanupProbes,
@@ -192,7 +206,8 @@ import {
   autoAllowState,
   setAutoAllow,
   agentsNow,
-  digest as conductorDigest
+  digest as conductorDigest,
+  closeForPhone
 } from './conductor-tools'
 import { getConductor } from './conductor-store'
 import { getDb } from './store'
@@ -204,6 +219,7 @@ import {
   registerCompanionIpc,
   companionBus,
   linkBulkDelete,
+  tellMacAsks,
   pushChats
 } from './companion'
 import { startTray, refreshTray } from './tray'
@@ -233,9 +249,14 @@ import { signInBus } from './google-signin'
 import { registerFilesIpc } from './files'
 import { registerPdfScheme, handlePdfScheme } from './pdf-scheme'
 import { registerUserApps } from './user-apps'
+import { catchAppFiles } from './user-app-share'
+
+catchAppFiles()
 
 registerPdfScheme()
 import { registerImageSaveIpc } from './image-save'
+import { startCopyShrink } from './copy-shrink'
+import { cleanupMode } from '../shared/conductor-cleanup'
 import { registerChatCopyIpc, copyStatus, setChatCutProbe } from './chat-copy'
 import {
   registerSimulatorIpc,
@@ -318,7 +339,7 @@ registerPromptLinks()
 import { cleanerMayRunNow, registerDiskSweepIpc } from './disk-sweep'
 import { registerDiskBiggestIpc } from './disk-biggest'
 import { localPorts } from '../shared/agent-processes'
-import { registerCleanupAgentIpc } from './cleanup-agent'
+import { answerCleanup, cleanupView, registerCleanupAgentIpc } from './cleanup-agent'
 import { CAPTURE_BACKING_CSS, wantsCaptureBacking } from '../shared/capture-backing'
 
 // Must run before `ready`: it names the About panel, the menu's first submenu and
@@ -659,12 +680,14 @@ app.whenReady().then(async () => {
   registerChatBrowserTabsIpc()
   registerDeskIpc()
   registerImageSaveIpc()
-  registerHookIpc()
+  registerHookIpc(trusted)
+  startNotifyPrefs()
   registerAutomationIpc()
   registerLoginIpc(isDotWindow)
   registerLoginOffer()
   registerKeyIpc()
   setKeyMessenger((chatId, text) => askFromDot(chatId, text, [], 'superagent'))
+  setSecureAskMessenger((chatId, text) => askFromDot(chatId, text, [], 'superagent'))
   registerRemoteIpc(isDotWindow)
   registerTerminalIpc(isDotWindow)
   setAgentPidsProbe(agentPidsOf)
@@ -703,6 +726,20 @@ app.whenReady().then(async () => {
   registerConductorCleanupIpc()
   // An agent whose folder was cleaned up gets a fresh one on its next message: the Conductor says so.
   setChatCutProbe(freshFolderCut)
+  // A finished agent's untouched worktrees become links again. Never on a copy of real data: its
+  // chats point at real folders.
+  if (cleanupMode(process.env, app.isPackaged).mode === 'on')
+    startCopyShrink(agentBus, {
+      cwdOf: (id) => getChat(id)?.cwd,
+      running: () => listAgentSessions().flatMap((s) => (s.chatId ? [s.chatId] : [])),
+      chatCwds: () =>
+        (
+          getDb().prepare("SELECT cwd FROM chats WHERE cwd IS NOT NULL AND cwd <> ''").all() as {
+            cwd: string
+          }[]
+        ).map((r) => r.cwd),
+      log: healthLog
+    })
   setCleanupProbes({ cardInfo: cleanupCardInfo, poke: pokeFolderCleanup, rule: cleanupRuleNow })
   // Nothing automatic closes an agent with unsaved work: its folder is settled first (close-guard).
   setCloseGuardWrite(closeGuardMayWrite)
@@ -724,6 +761,21 @@ app.whenReady().then(async () => {
   setBulkDeleteProbe((ws, filter) => startBulkDelete(ws, filter, 'agent'))
   // The same question on every phone, answered there or here (conductor-bulk-asks.ts).
   setBulkPhones(linkBulkDelete(bulkForPhone.state))
+  // The Mac's other questions: closing or deleting an agent from the phone, and the clean-up cards.
+  linkMacAsks(
+    {
+      ...closeForPhone,
+      deleteOne: deleteOneAgent,
+      lookOne: lookOneAgent,
+      workMark: (chatId) => workMark(getChat(chatId)?.cwd),
+      cleanupCard: () => cleanupView().card,
+      answerCleanup,
+      oldAgents: oldAgentsAsk,
+      answerOldAgents: answerFirstRun,
+      setDays: setCleanupDays
+    },
+    tellMacAsks
+  )
   // Main gets the Conductor's state and its memory index in front of every message.
   setTurnPrefixProbe(conductorTurnPrefix)
   // A compacted Main gets its state in full again and one quiet line (shared/conductor-slash.ts).
@@ -733,6 +785,16 @@ app.whenReady().then(async () => {
       if (chatId) afterCompact(chatId, pre, post)
     }
   )
+  // Its last state block is gone, or was never read: the next one goes whole (shared/conductor-state-block.ts).
+  agentBus.on('compacting', ({ chatId }: { chatId?: string }) => chatId && compactingBegan(chatId))
+  for (const gone of ['started', 'unread'])
+    agentBus.on(gone, ({ chatId }: { chatId?: string }) => chatId && forgetSentState(chatId))
+  // In the log, so every phone shows it; the window has its own line with the seconds (WaitingLine).
+  agentBus.on('waits-for-room', ({ chatId, text }: { chatId: string; text: string }) => {
+    void import('./companion/log').then(({ record }) => record(chatId, { kind: 'notice', text }))
+  })
+  // Conductors make room between turns while the person is quiet (shared/tidy.ts).
+  startTidying()
   // Agents started while the Mac was busy are still held after a restart; booted simulators are
   // named and matched to their agent in Main's state block.
   restoreHeldSpawns()
@@ -753,10 +815,15 @@ app.whenReady().then(async () => {
   setStoppedProbe((id) => stoppedRecently(id), stoppedAtOf)
   // A cut that takes over goes on with a new message; any other is a Stop.
   agentBus.on('interrupted', (p: { chatId?: string; takingOver?: boolean }) => {
-    if (p.chatId && !p.takingOver) untilDoneStopped(p.chatId)
+    if (p.chatId && !p.takingOver) {
+      untilDoneStopped(p.chatId)
+      // Its open questions go too: a yes later would start the agent the person stopped.
+      dropSecureAsks(p.chatId)
+    }
   })
   // Stop with no agent running, and Stop while a "stop, and do this instead" was still ending.
   agentBus.on('stopped-idle', (p: { chatId: string; heard?: { on: boolean } }) => {
+    dropSecureAsks(p.chatId)
     if (untilDoneOf(p.chatId).on) {
       untilDoneStopped(p.chatId)
       if (p.heard) p.heard.on = true
@@ -819,6 +886,7 @@ app.whenReady().then(async () => {
     }
   })
   registerContactsIpc()
+  registerBuildsIpc()
   registerCtxMenuIpc()
   registerLinkIpc()
   registerEnvironmentIpc()
@@ -1039,6 +1107,7 @@ app.whenReady().then(async () => {
   }
   // A simulator whose SpringBoard crashes in a loop is restarted; the pop-ups can be hidden.
   registerSimWatchIpc()
+  registerSimLight()
   startSimWatch()
   // Menu-bar presence while a phone is paired; follows pairing/relay changes.
   // Quiet tests leave the menu bar alone too.
@@ -1968,23 +2037,6 @@ ipcMain.handle('spaces:icons', async () => {
   return out
 })
 
-ipcMain.handle('project:set-icon', async (e, workspaceId: string) => {
-  const win = BrowserWindow.fromWebContents(e.sender)
-  if (!win) return null
-  const res = await dialog.showOpenDialog(win, {
-    title: 'Choose a project icon',
-    filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'ico', 'svg', 'gif'] }],
-    properties: ['openFile']
-  })
-  if (res.canceled || !res.filePaths[0]) return null
-  const dataUri = await imageFileToPng(res.filePaths[0])
-  if (!dataUri) return null
-  return setProjectLook(workspaceId, { icon: dataUri }).ok ? dataUri : null
-})
-
-ipcMain.handle('project:clear-icon-override', (_e, workspaceId: string) => {
-  setProjectLook(workspaceId, { icon: null })
-})
 registerProjectLookIpc()
 
 /**

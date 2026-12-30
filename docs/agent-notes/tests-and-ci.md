@@ -3,6 +3,10 @@
 - **What runs where.** `.github/workflows/windows.yml`: every push to main, parts side by side (typecheck on Linux, 3 unit shards, e2e,
   installer); `SuperAgent-Setup` is only there to download when all of them passed. `mac-tests.yml`: the unit tests on a
   Mac, newest push only. `release.yml` runs only when `app/package.json` changes, and checks everything itself.
+- **A release** (2026-12-29, "is there a way to make CI pipeline faster?"): checks, Mac build and Windows side by side,
+  files in a draft release (never an artifact: anyone signed in can download those), public in one call by the `publish`
+  job, whose `needs` are the gate: never give it an `if` with `always()` / `failure()`, and add a new check to its `needs` and
+  `discard`'s. Parts: `scripts/release.mjs <part>`; GitHub side: `scripts/release-github.mjs`. Tests: `release-github.test.ts`.
 - **Real git in tests.** `src/test/git-fast.ts` puts the real git before Apple's / Windows' launcher (half the cost of a
   call) and turns maintenance and fsync off. Do not empty `init.templateDir`: repos then have no `.git/info`, which the app
   writes to.
@@ -16,8 +20,9 @@
 - **Windows failures.** The unit tests do not gate there. `scripts/ci-new-failures.mjs` compares them with
   `scripts/windows-known-failures.txt` and warns about a new one (`--gate` would fail the job). A test made
   Windows-clean comes off the list.
-- **The modules cache** (`.github/actions/app-deps`) is keyed by the lockfile and package.json's postinstall
-  line. The typecheck job always runs `npm ci --ignore-scripts`, which fails when package.json and the lockfile disagree;
-  the install scripts run only when the cache has nothing for the key.
+- **The modules cache** (`.github/actions/app-deps`) is keyed by `scripts/deps-key.mjs`: the lockfile without the app's
+  version, package.json's postinstall line, fix-node-pty.mjs. The typecheck jobs always run `npm ci --ignore-scripts`,
+  which fails when package.json and the lockfile disagree; the install scripts run only when the cache has nothing for
+  the key. The Mac app that gets signed never uses it: that job runs a full `npm ci`.
 
 Tests: `ci-new-failures.test.ts`.

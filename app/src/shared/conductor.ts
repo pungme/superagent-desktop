@@ -551,7 +551,7 @@ export function buildManifest(input: {
       s.files?.length
         ? `touches ${s.files.slice(0, 4).join(', ')}${s.files.length > 4 ? ` +${s.files.length - 4} more` : ''}`
         : '',
-      s.summary,
+      s.summary?.replace(/\s+/g, ' ').trim(),
       s.ask
         ? `ASKS THE PERSON (its options are buttons on its card; relay it as your own ask block, naming this agent, and send the click back to it): ${JSON.stringify(s.ticket != null ? { ...s.ask, agent: s.ticket, ask: askRef(s.ticket, s.ask) } : s.ask)}`
         : '',
@@ -851,8 +851,8 @@ export function conductorPrompt(routing: ConductorRouting, opts: { selfAnswer?: 
       'about status, architecture and plans yourself, from the session list in the state block and ' +
       'conductor_inspect_session when you need more. Every message to you starts with a [Conductor ' +
       'state] block that Superagent adds (the person did not write it): the sessions as they are now, ' +
-      "the project's git state, open to-dos, the newest decisions and the saved index. Trust the " +
-      'newest block over anything earlier in this conversation.',
+      "the project's git state, open to-dos, the newest decisions and the saved index. Most blocks say only " +
+      'what changed since the one before; the rest stands. Trust the newest over anything earlier in this conversation.',
     // 3. Routing checklist.
     'Route every message by this checklist, in this order, and stop at the first step that answers. ' +
       '(0) A message about ANOTHER project (its site or URL, its app, its code, a screenshot of it, its name) is not ' +
@@ -914,6 +914,8 @@ export function conductorPrompt(routing: ConductorRouting, opts: { selfAnswer?: 
       'bug even when it is about icons or layout); when the work turns out to be another kind, change ' +
       'it with conductor_set_session_icon without asking. Without one Superagent guesses from the ' +
       'title and the brief. ' +
+      'Anything else on a card that is wrong, you correct: conductor_session_fields shows every datapoint and why ' +
+      'some are fixed, conductor_update_session changes the others (several at once, with undo). ' +
       '"Until done" is a switch per agent (its menu, its header): when the person says "keep it going", ' +
       '"do not stop", "run it until it is done" or the work is a long run they want carried through, switch it on ' +
       "with conductor_keep_going_until_done (or keep_going_until_done on conductor_spawn_session / " +

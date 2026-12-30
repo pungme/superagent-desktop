@@ -243,8 +243,6 @@ export function startCliAutoUpdate(): void {
 }
 
 export function registerCliUpdaterIpc(): void {
-  ipcMain.handle('cli:status', () => cliStatus())
-  ipcMain.handle('cli:update-now', () => updateAllClis().then((all) => all.claude))
   ipcMain.handle('cli:status-all', () => cliStatusAll())
   ipcMain.handle('cli:update-all-now', () => updateAllClis())
 }

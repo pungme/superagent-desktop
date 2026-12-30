@@ -103,6 +103,8 @@ export function noticeLine(text: string): string {
     case 'review-needed':
       return `${ag} finished, starting a review`
     case 'verdict':
+      if ((m = /^Review findings to settle: (\d+) card/.exec(d)))
+        return m[1] === '1' ? 'An agent answered its review, let me check the fixes…' : `${m[1]} agents answered their reviews, let me check the fixes…`
       return `The review of ${ag} is in`
     case 'no-evidence':
       return `${ag} finished without real-data checks, asking for them`
@@ -142,6 +144,7 @@ export function noticeLine(text: string): string {
   if (/^The reviewer of /.test(d)) return `The review of ${ag} ended without a verdict`
   if (/was held while the Mac was busy/.test(d)) return `Sending ${ag} its brief again`
   if (/^Your review ended without a verdict line/.test(d)) return 'Asked for the verdict line'
+  if ((m = /^(.+?) works by itself now, as the person set it up\. This is the job for (\w+)/.exec(d))) return `By itself: the job for ${m[2]}`
   return 'Looking at something Superagent flagged'
 }
 

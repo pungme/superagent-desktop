@@ -156,7 +156,7 @@ test('real data: ⌘K always has a field ready to type', async () => {
     await page.locator('.tile-term-btn:visible').first().click()
 
     // 3. browser pane: a real page whose native view owns the OS focus
-    const browserBtn = page.locator('.workspace-toolbar:visible .toolbar-btn:has-text("Browser")')
+    const browserBtn = page.locator('.toolbar-btn[data-tab="browser"]:visible')
     await browserBtn.click()
     await expect(page.locator('.browser-address:visible')).toBeVisible({ timeout: 15_000 })
     await page.locator('.browser-address:visible').fill('https://example.com')

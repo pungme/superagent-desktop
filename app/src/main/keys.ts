@@ -1,18 +1,21 @@
 import { app, clipboard, ipcMain, shell } from 'electron'
-import { randomUUID } from 'crypto'
+import { createHash, randomUUID } from 'crypto'
 import { existsSync, readFileSync, realpathSync, statSync } from 'fs'
 import { tmpdir } from 'os'
-import { loadAll } from 'js-yaml'
 import { basename, delimiter, isAbsolute, join } from 'path'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
+import { changedSince, filesNamed } from './asked-files'
+import { askSecure, dropGrants, dropSecureAsks, QUESTION_MS } from './secure-ask'
 import { userShellPath } from './claude-cli'
 import { hiddenForms, hideForms, secretParts } from './key-hide'
 import { lookAt, PlaceTaken, writeKeyFile, writeKeyVariable, type Place } from './key-files'
 import { commandHash, findProgram, runWithKeys, sweepKeyRuns } from './key-run'
+import { sameStamp, stampOf, standingFor, type Stamp } from './key-always'
+import { readYaml, wordsHere } from './key-programs'
 import { KeyVault } from './key-vault'
 import { hookBus, requestKeyUseApproval, TOOL_WAIT_MS } from './hooks'
-import { agentPidsFor, audit, cipher, setKeyScrub, trusted } from './logins'
+import { agentPidsFor, audit, cipher, keyGens, setKeyScrub, trusted } from './logins'
 import { callerAllowed, npmCodexChild } from './peer-pid'
 import { joinPath } from './platform-shell'
 import { chatCwd, getChat, getWorkspaceName, getWorkspacePath } from './store'
@@ -22,6 +25,7 @@ import { guardArgs } from '../shared/key-guard'
 import {
   ASKS_PER_CHAT,
   agentSays,
+  alwaysNote,
   cleanKeyName,
   cleanReason,
   commandLine,
@@ -61,7 +65,12 @@ export const KEY_TOOL_NAMES = ['ask_for_key', 'keys_list', 'run_with_key'] as co
 
 let theVault: KeyVault | null = null
 function vault(): KeyVault {
-  return (theVault ??= new KeyVault(join(app.getPath('userData'), 'keys.vault'), cipher))
+  return (theVault ??= new KeyVault(
+    join(app.getPath('userData'), 'keys.vault'),
+    cipher,
+    Date.now,
+    keyGens()
+  ))
 }
 
 /** Keys written to files since the app started: hidden from tool answers too, never kept. */
@@ -249,6 +258,8 @@ export async function answerKeyAsk(id: string, raw: KeyAnswer): Promise<KeyAnswe
       try {
         if (i.dest.kind === 'kept') {
           vault().put(ask.workspaceId, i.name, value)
+          // A yes nobody has used yet was for the key before this one.
+          dropGrants(vault().find(ask.workspaceId, i.name)!.id)
           audit(
             ask.chatId,
             `🔑 You saved the key “${i.name}”. Superagent keeps it encrypted, and agents use it only in commands you allow`
@@ -345,7 +356,7 @@ async function toTrash(paths: string[], values: string[]): Promise<void> {
 
 // --- The agent's tools ------------------------------------------------------
 
-/** How long a use card waits: what is left of the call's five minutes is the command's. */
+/** How long the call waits for its card (which stays longer, secure-ask.ts): what is left of the five minutes is the command's. */
 const USE_WAIT_MS = 150_000
 
 /** A Codex session's own processes (agent.ts, handed in by index.ts). */
@@ -502,7 +513,7 @@ export function registerKeyTools(
     'run_with_key',
     {
       description:
-        'Run a command that needs a kept key (keys_list, ask_for_key) without seeing the key. The person sees the exact command and says yes; Superagent runs it without a shell (no pipes, no $VARIABLES) and gives you its output, where it tries to hide the key. The command gets an empty home and none of your environment, so no settings file (~/.curlrc, ~/.aws, ~/.ssh/config) is read and nothing it saves there stays: give everything as arguments. It runs in an empty folder: use full paths, or in_project for a command that needs the project folder. Several commands in one call are one question, so put a whole check together. ' +
+        'Run a command that needs a kept key (keys_list, ask_for_key) without seeing the key. The person sees the exact command and says yes (once, or always for exactly that command: keep it the same from call to call, and leave a script that works alone); Superagent runs it without a shell (no pipes, no $VARIABLES) and gives you its output, where it tries to hide the key. The command gets an empty home and none of your environment, so no settings file (~/.curlrc, ~/.aws, ~/.ssh/config) is read and nothing it saves there stays: give everything as arguments. It runs in an empty folder: use full paths, or in_project for a command that needs the project folder. Several commands in one call are one question, so put a whole check together. ' +
         'give_as: "pipe" (best: the key is a path only this command can read; write {key} where the path goes, or name the variable that holds the path in env_name. kubectl: ["kubectl","--kubeconfig={key}","auth","can-i","--list"]); "stdin" (a program that reads it from its input); "file" (as pipe but a temporary file, for programs that cannot read a pipe: helm, ssh -i); "env" (the variable env_name holds the key; curl can use it: ["curl","--variable","%API_KEY","--expand-header","Authorization: Bearer {{API_KEY}}","https://…"], or with a pipe "--variable","API_KEY@{key}"; plain request switches only: no -L, no output or settings files). Prefer pipe or stdin. ' +
         'If the key is a bare token and the program wants a file around it (a kubeconfig, .npmrc), give that file as template with {{key}} where the token goes. Several keys: {key1}, {key2}.',
       inputSchema: {
@@ -597,7 +608,7 @@ export function registerKeyTools(
         .split(delimiter)
         .filter((d) => isAbsolute(d) && !agentDirs.some((a) => d === a || d.startsWith(a + '/')))
         .join(delimiter)
-      const found: { argv: string[]; path: string }[] = []
+      const found: { argv: string[]; path: string; here: string[] }[] = []
       for (const argv of commands) {
         const no = refusedCommand(argv)
         if (no) return text(`Not run: ${no}.`)
@@ -609,7 +620,7 @@ export function registerKeyTools(
         if (real) return text(`Not run: ${real}.`)
         const g = guardArgs(argv, name.toLowerCase())
         if ('no' in g) return text(`Not run: ${g.no}.`)
-        found.push({ argv: g.argv, path: p })
+        found.push({ argv: g.argv, path: p, here: wordsHere(g.argv, p) })
       }
       const script = found.some(
         (c) =>
@@ -619,24 +630,104 @@ export function registerKeyTools(
       // Project tools need their folder; for the rest an empty one, where no settings file waits.
       const cwd = script || in_project ? folder : null
       const files = found.some((c) =>
-        c.argv.slice(1).some((a) => agentDirs.some((d) => a.includes(d + '/')) || namesFile(a))
+        c.here.slice(1).some((a) => agentDirs.some((d) => a.includes(d + '/')) || namesFile(a))
       )
-      const hash = commandHash(found, uses, cwd)
+      let hash: string, named: Map<string, string>
+      try {
+        named = filesNamed(found, cwd)
+        hash = commandHash(found, uses, cwd)
+      } catch (e) {
+        return text(`Not run: ${(e as Error).message}. Name the one file the command needs.`)
+      }
       const label = found
         .map((c) => commandLine([basename(c.path), ...c.argv.slice(1)]))
         .join(' ; ')
       const names = uses.map((u) => `“${u.key}”`).join(', ')
       const short = label.length > 160 ? label.slice(0, 159) + '…' : label
-      const answer = await requestKeyUseApproval(
-        ctx.workspaceId,
-        ctx.chatId,
-        usePreview(uses, found, cwd),
-        { note: useNote(uses, script || !!cwd || files), says },
-        AbortSignal.any([extra.signal, AbortSignal.timeout(USE_WAIT_MS)])
-      )
-      if (answer === 'expired')
+      const preview = usePreview(uses, found, cwd)
+      // Taken now, as the card shows it: code that changes while it is up is not what "Always" is for.
+      const standsFor = (): ReturnType<typeof standingFor> =>
+        vault().guarded()
+          ? standingFor(
+              hash,
+              found,
+              cwd,
+              agentDirs,
+              (n) => findProgram(n, path, folder),
+              uses.map((use) => ({
+                use,
+                value: vault().find(ctx.workspaceId, use.key)?.value ?? ''
+              }))
+            )
+          : { no: 'It can’t be always allowed: Superagent can’t reach the Keychain on this Mac.' }
+      const standing = standsFor()
+      const codeAsShown = (): boolean => {
+        const now = standsFor()
+        return 'no' in standing || (!('no' in now) && now.hash === standing.hash)
+      }
+      const card = {
+        note: useNote(uses, script || !!cwd || files),
+        says,
+        ...('no' in standing ? { noAlways: standing.no } : { always: alwaysNote(standing.script) })
+      }
+      const always = (): boolean => {
+        if ('no' in standing) return false
+        const what = createHash('sha256').update(preview).digest('hex')
+        try {
+          // Settings shows all of it, as the card did: two commands that differ at the end look different.
+          vault().allow(ids, standing.hash, what, preview.split('\n').slice(1).join('\n'))
+        } catch {
+          // Not written: it was for this once.
+        }
+        changed()
+        const kept = vault().isAllowed(ids, standing.hash)
+        audit(
+          ctx.chatId,
+          kept
+            ? `🔑 The key ${names}: from now on ${short} runs without asking`
+            : `🔑 The key ${names}: “Always allow” for ${short} could not be saved, so it asks again next time`
+        )
+        return kept
+      }
+      const same = (): boolean => {
+        try {
+          return (
+            commandHash(found, uses, cwd) === hash &&
+            codeAsShown() &&
+            ids.every((id, i) => vault().find(ctx.workspaceId, uses[i].key)?.id === id)
+          )
+        } catch {
+          return false // the program is gone
+        }
+      }
+      const before = !('no' in standing) && vault().isAllowed(ids, standing.hash)
+      const answer = before
+        ? ('always' as const)
+        : await askSecure(
+            {
+              chatId: ctx.chatId,
+              workspaceId: ctx.workspaceId,
+              // The card's own words too, but not what the agent says it is for: that is no part of what runs.
+              // The code beside a script counts: changed while the card is up, it is another question.
+              mark: `key ${'no' in standing ? hash : standing.hash} ${ids.join(',')} ${preview}`,
+              refs: ids,
+              open: (signal, life) =>
+                requestKeyUseApproval(ctx.workspaceId, ctx.chatId, preview, card, signal, life),
+              about: `the use of ${names} in ${short}`,
+              thenCall: 'Call run_with_key again with exactly the same keys and commands.',
+              signed: true,
+              onAlways: always,
+              still: same
+            },
+            extra.signal,
+            USE_WAIT_MS
+          )
+      if (answer === 'cancelled') return text('Not run: the call was cancelled.')
+      if (answer === 'full')
+        return text('Not run: this chat already has several such questions open. Wait for those.')
+      if (answer === 'waiting')
         return text(
-          'Not run: nobody answered in time. Tell the person in one line what waits for their yes, and call again when they are there.'
+          `Not run yet: nobody has answered. The question stays open on the Mac and on the person's phone, ${Math.round(QUESTION_MS / 60_000)} minutes in all. Tell the person in one line what waits for their yes, then carry on with what does not need it, or end your turn: Superagent sends you a message when they answer. Do not ask again before that.`
         )
       if (answer === 'deny') {
         audit(ctx.chatId, `🔑 Did not use the key ${names}: you said no to ${short}`)
@@ -644,10 +735,17 @@ export function registerKeyTools(
           `Not run: the person said no. Do not ask again for this; carry on without it or ask them what to do.`
         )
       }
+      // Which files run, for a yes nobody is there to give: compared again after each command.
+      const pinned = answer === 'always' && !('no' in standing) ? standing : null
+      const stamp = (): Stamp | null => pinned && stampOf(found, cwd, pinned)
+      const stamped = stamp()
       // What they said yes to is what runs: a program swapped while the card was open is another program.
-      if (commandHash(found, uses, cwd) !== hash)
-        return text('Not run: the program changed while the question was open. Call again.')
+      if (!same())
+        return text(
+          'Not run: the program changed while the question was open, or a file the command names or the key did. Call again.'
+        )
       if (extra.signal.aborted) return text('Not run: the call was cancelled.')
+      if (pinned && !before) always()
       const values = ids.map((id, i) => {
         const r = vault().find(ctx.workspaceId, uses[i].key)
         return r?.id === id ? r.value : null
@@ -662,6 +760,12 @@ export function registerKeyTools(
           out.push('(not run: the time was up)')
           continue
         }
+        // A step before this one had time to run: what the person saw named is still what is there.
+        const other = out.length > 1 ? changedSince(named) : null
+        if (other) {
+          out.push(`(not run: ${visible(other)} changed since the person said yes)`)
+          break
+        }
         const r = await runWithKeys({
           path: c.path,
           argv: c.argv,
@@ -674,10 +778,28 @@ export function registerKeyTools(
         if (r.out.trim()) out.push(r.out.trimEnd())
         if (r.err.trim()) out.push(`[errors]\n${r.err.trimEnd()}`)
         out.push(r.stopped ? '(stopped: it took too long)' : `(ended with ${r.code ?? 'a signal'})`)
+        if (pinned && !sameStamp(stamped, stamp())) {
+          try {
+            vault().drop(pinned.hash)
+          } catch {
+            // Not written: it asks until the app starts again, and then only if the files are the same.
+          }
+          audit(
+            ctx.chatId,
+            `🔑 The key ${names}: ${short} is no longer always allowed, because files it uses changed while it ran. The script may have written them itself; if not, something else changed them, and what ran had the key`
+          )
+          out.push(
+            '(files it uses changed while it ran, so the person is asked again next time; the script may have written them itself. Commands after it were not run)'
+          )
+          break
+        }
       }
       vault().used(ids)
       changed()
-      audit(ctx.chatId, `🔑 Used the key ${names} in ${short} (you allowed it)`)
+      audit(
+        ctx.chatId,
+        `🔑 Used the key ${names} in ${short} (${before ? 'you always allow it' : 'you allowed it'})`
+      )
       return text(out.join('\n'))
     }
   )
@@ -686,13 +808,6 @@ export function registerKeyTools(
 /** Programs that read a kubeconfig: a template that cannot be checked never reaches them. */
 const KUBE_TOOL =
   /(^|\/)(kubectl|oc|helm|helmfile|kustomize|k9s|stern|flux|argocd|skaffold|tilt|terraform|tofu)$/i
-
-/** Every document of a YAML or JSON text; throws when it is neither. */
-function readYaml(t: string): unknown[] {
-  const docs: unknown[] = []
-  loadAll(t, (d) => docs.push(d))
-  return docs
-}
 
 /** An argument that names a file which is there: what is in it is not on the card. */
 function namesFile(arg: string): boolean {
@@ -734,10 +849,18 @@ export function registerKeyIpc(): void {
   handle('keys:list', () => (vault().ready() ? vault().list() : []))
   handle('keys:remove', (id: string) => {
     const ok = vault().remove(id)
+    dropGrants(id)
+    changed()
+    return ok
+  })
+  handle('keys:disallow', (id: string, allowedId: string) => {
+    dropGrants(id)
+    const ok = vault().disallow(id, allowedId)
     changed()
     return ok
   })
   onDeskGone((chatId) => {
+    dropSecureAsks(chatId)
     for (const a of theVault
       ?.asks()
       .filter((x) => x.chatId === chatId || x.workspaceId === chatId) ?? []) {

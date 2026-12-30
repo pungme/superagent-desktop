@@ -1,4 +1,4 @@
-import type { WebContents } from 'electron'
+import type { BaseWindow, WebContents } from 'electron'
 
 /**
  * What is taken out of an app's page and of every frame it makes, before any script there:
@@ -36,4 +36,28 @@ export async function takeOut(wc: WebContents, lost: () => void): Promise<void> 
   })
   await wc.debugger.sendCommand('Page.enable')
   await wc.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: TAKE_OUT })
+  // What an `<input type=file>` asks for comes to main (user-app-pick.ts); Electron's own window for
+  // it needs what `disown` takes away.
+  await wc.debugger.sendCommand('Page.setInterceptFileChooserDialog', { enabled: true })
+}
+
+/**
+ * No native pop-up for this page: Electron 39 ends the whole app (SIGSEGV) when a page brings up
+ * the suggestions of a `<datalist>` while its window is not on screen: hidden, minimised, or the
+ * unseen one of `checkApp` (AutofillPopupView::Show makes no widget there, SetItems uses it all the
+ * same; fixed in a later Electron). A page needs no press for it, and when a window hides is not
+ * ours to say, so it is not a question of when: a page whose contents name no owner window is
+ * turned away before any of that (AutofillDriver::ShowAutofillPopup), whatever is in it.
+ *
+ * Attaching a view names the owner again: call this right after, in the same step. Throws when it
+ * did not take, and then the page may not stay.
+ */
+export function disown(wc: WebContents): void {
+  // Electron's own, and not in its types.
+  const own = wc as WebContents & {
+    _setOwnerWindow?: (w: BaseWindow | null) => void
+    getOwnerBrowserWindow: () => unknown
+  }
+  own._setOwnerWindow?.(null)
+  if (own.getOwnerBrowserWindow()) throw new Error('this page could still open native pop-ups')
 }

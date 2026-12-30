@@ -489,6 +489,13 @@ export function setState(
   )
 }
 
+/** Put back exactly what `saved` held before (undo, or a new note beside the same mark); null = never judged. */
+export function restoreSaved(db: Db, chatId: string, s: SavedState | null): void {
+  db.prepare(
+    'UPDATE chats SET conductorState = ?, conductorStateWhy = ?, conductorStateBy = ?, conductorStateVersion = ?, conductorStateNote = ?, conductorStateAt = ? WHERE id = ? AND conductorParentId IS NOT NULL'
+  ).run(s?.state ?? null, s?.why ?? null, s?.by ?? null, s?.version ?? null, s?.note ?? '', s?.at ?? null, chatId)
+}
+
 /** The hand mark a chat carries now (person or Conductor), or null: judged states are not marks. */
 export function getHandMark(db: Db, chatId: string): SavedState | null {
   const r = db
@@ -555,6 +562,38 @@ export function failedVerdict(
   if (which === 'last') said.reverse()
   const hit = said.find((r) => parseVerdict(eventText(r.data))?.verdict === 'fail')
   return hit ? { ts: hit.ts, text: eventText(hit.data) } : null
+}
+
+/** When the Conductor last handed this review's findings to the author after `since`; null when it did not. */
+export function findingsSentAt(db: Db, author: string, ticket: number | null, since: number): number | null {
+  const got = db
+    .prepare("SELECT ts, data FROM chat_events WHERE chatId = ? AND kind = 'user' AND ts >= ? ORDER BY seq DESC LIMIT 200")
+    .all(author, since) as { ts: number; data: string }[]
+  return (
+    got.find((r) => {
+      const e = eventOf(r.data)
+      return e.via === 'conductor' && handsOverFindings(e.text ?? '', ticket)
+    })?.ts ?? null
+  )
+}
+
+/** What the Conductor wrote to an agent from `since` on, oldest first. */
+export function conductorWrote(db: Db, chatId: string, since: number, limit: number): { ts: number; text: string }[] {
+  return (
+    db
+      .prepare("SELECT ts, data FROM chat_events WHERE chatId = ? AND kind = 'user' AND ts >= ? ORDER BY seq LIMIT 60")
+      .all(chatId, since) as { ts: number; data: string }[]
+  )
+    .map((r) => ({ ts: r.ts, ...eventOf(r.data) }))
+    .filter((e) => e.via === 'conductor')
+    .slice(0, limit)
+    .map((e) => ({ ts: e.ts, text: e.text ?? '' }))
+}
+
+/** When a chat's last event was kept; null when it has none. */
+export function lastEventAt(db: Db, chatId: string): number | null {
+  const r = db.prepare('SELECT ts FROM chat_events WHERE chatId = ? ORDER BY seq DESC LIMIT 1').get(chatId) as { ts: number } | undefined
+  return r?.ts ?? null
 }
 
 /** When a chat's first message was kept; null when it has none. */

@@ -1,7 +1,16 @@
-import { ensureChatSpaceColumn, VISIBLE_CHATS_WHERE, chatInSpace, elsewhere } from './chat-spaces'
+import { stripAppsStartup } from './strip-apps-startup'
+import {
+  ensureChatSpaceColumn,
+  VISIBLE_CHATS_WHERE,
+  chatInSpace,
+  elsewhere,
+  chatRefs,
+  type ChatRef
+} from './chat-spaces'
+import { CARD_BODY_MAX } from '../shared/card-limits'
 import { AUTO_FROM_KEY, AUTO_PICK_KEY, isAutoModel, readAutoPick } from '../shared/auto-model'
 import { deskGone } from './terminal-gone'
-import { ensureUserApps } from './user-apps-store'
+import { ensureUserApps, isReceivedChat } from './user-apps-store'
 import {
   ensureArchiveColumn,
   setChatsArchived,
@@ -13,6 +22,7 @@ import {
   type ArchivedChat,
   type ArchivedProject
 } from './chat-archive'
+import { markTitledByPerson } from '../shared/agent-title'
 import { EventTails } from '../shared/tail-cache'
 import { linkPath } from './platform-shell'
 import {
@@ -45,9 +55,11 @@ import {
 import Database from 'better-sqlite3'
 import { endStoreReads, readStore } from './store-reader'
 import type { ReadArgs, ReadResult } from './store-reads'
+import { ensureOldCounts, keepOldCounts } from './old-counts'
 import { randomUUID } from 'crypto'
 import { toProvider, type AgentProvider } from '../shared/agent-provider'
 import { broadcastToWindows } from './util'
+import { chatHistoryBus } from './chat-history-bus'
 import { deskRoot } from './desk'
 import { readThumbnail } from './companion/attachments'
 import { ensureFavoriteColumns } from './favorites'
@@ -95,6 +107,7 @@ export interface Space {
 }
 
 let db: Database.Database
+let hadStore: boolean | undefined
 
 /** Shared connection to cove.db. Call after initStore() has run (during app startup). */
 export function getDb(): Database.Database {
@@ -131,6 +144,12 @@ export function initStore(): void {
   // Another program on the file (a backup, a copy tool) is waited out, at open and at every write
   // later, instead of failing (sqlite-retry.ts).
   db = rideOutOtherPrograms(new Database(dbPath, { timeout: 5000 }), { log: healthLog })
+  // Capture before CREATE TABLE or automatic project seeding, and retain across init retries.
+  hadStore ??= !!db
+    .prepare(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name IN ('kv', 'chats', 'workspaces') LIMIT 1"
+    )
+    .get()
   db.pragma('journal_mode = WAL')
   db.exec(`
     CREATE TABLE IF NOT EXISTS groups (
@@ -276,6 +295,9 @@ export function initStore(): void {
     db.exec('ALTER TABLE devices ADD COLUMN nextSecret BLOB')
     db.exec('ALTER TABLE devices ADD COLUMN rotatedAt INTEGER')
   }
+  // Migration: the key a phone signs its answers with (companion/devices.ts), sealed.
+  if (devCols.length && !devCols.some((c) => c.name === 'approvalKey'))
+    db.exec('ALTER TABLE devices ADD COLUMN approvalKey BLOB')
 
   // Migration: add the project-kind column to pre-existing databases.
   const cols = db.prepare('PRAGMA table_info(workspaces)').all() as { name: string }[]
@@ -449,6 +471,12 @@ export function initStore(): void {
   // 700 ms from the menu bar alone. Moved once; `chats.data` stays, empty.
   indexWords(db)
   db.exec('CREATE TABLE IF NOT EXISTS chat_data (id TEXT PRIMARY KEY, data TEXT NOT NULL)')
+  try {
+    ensureOldCounts(db)
+  } catch (err) {
+    // A full disk: only a help for Statistics, which counts without it. Made at the next start with room.
+    healthLog(`kept transcript counts not set up: ${(err as Error)?.message ?? err}`)
+  }
   // Legacy blobs are retained; the worker migrates each chat atomically on first load.
   initTranscripts(app.getPath('userData'))
 
@@ -896,13 +924,6 @@ export function addProjectWorkspace(name: string, path: string): string {
   return id
 }
 
-/** A workspace's kind ('browser' | 'app'), for picking its session partition. */
-export function getWorkspaceKind(id: string): WorkspaceKind | undefined {
-  const row = db.prepare('SELECT kind FROM workspaces WHERE id = ?').get(id) as
-    { kind: WorkspaceKind } | undefined
-  return row?.kind
-}
-
 // --- Companion event log ----------------------------------------------------
 
 export interface ChatEventRow {
@@ -929,6 +950,14 @@ const tailRead =
     stmt(
       `SELECT chatId, seq, ts, kind, data FROM chat_events WHERE chatId = ? AND ${where} ORDER BY seq DESC LIMIT ?`
     ).all(chatId, n) as ChatEventRow[]
+/** The events before number `before`, newest first, read one by one: stop when there are enough. */
+export function chatEventsBefore(chatId: string, before: number): IterableIterator<ChatEventRow> {
+  return db
+    .prepare(
+      'SELECT chatId, seq, ts, kind, data FROM chat_events WHERE chatId = ? AND seq < ? ORDER BY seq DESC'
+    )
+    .iterate(chatId, before) as IterableIterator<ChatEventRow>
+}
 /** What was said: the condition of the index `chat_events_words`, word for word (SQLite matches the text). */
 const WORDS = `kind IN ('assistant', 'user')`
 /** The same and the agent_status calls: the condition of `chat_events_said`. */
@@ -1154,13 +1183,38 @@ export function appendChatItems(chatId: string, items: unknown[]): Promise<void>
 }
 
 /** What the person sent from this Mac, as the log kept it (shared/lost-sends.ts). */
+/**
+ * "Edit & resend" from a phone took the messages `from` up to (not including) `to` out of the chat
+ * (companion/history-rpc.ts). The log only grows, so they stay in it, and this says they are gone.
+ * `key`: the phone's name for that send; the same one again cuts nothing.
+ */
+export interface ChatCut {
+  from: number
+  to: number
+  key: string
+}
+const cutsKey = (chatId: string): string => `chatCuts:${chatId}`
+export function chatCuts(chatId: string): ChatCut[] {
+  try {
+    return JSON.parse(kvGet(cutsKey(chatId)) ?? '[]') as ChatCut[]
+  } catch {
+    return []
+  }
+}
+export function addChatCut(chatId: string, cut: ChatCut): void {
+  kvSet(cutsKey(chatId), JSON.stringify([...chatCuts(chatId), cut].slice(-200)))
+}
+
 function sentLog(chatId: string): SentMessage[] {
+  // Taken out on purpose: not a lost message to put back.
+  const cuts = chatCuts(chatId)
   const rows = db
     .prepare("SELECT seq, ts, data FROM chat_events WHERE chatId=? AND kind='user' ORDER BY seq")
     .all(chatId) as { seq: number; ts: number; data: string }[]
   return rows.flatMap(({ seq, ts, data }) => {
     const e = JSON.parse(data)
     if (e.from !== 'desktop' || e.source || e.via) return []
+    if (cuts.some((c) => seq >= c.from && seq < c.to)) return []
     return [
       { seq, ts, id: e.id, text: e.text ?? '', imageCount: e.images?.length, replyTo: e.replyTo }
     ]
@@ -1412,8 +1466,15 @@ export const searchChats = (...a: ReadArgs<'searchChats'>): Promise<ReadResult<'
   readStore(db, 'searchChats', ...a)
 export const storageByProject = (): Promise<ReadResult<'storageByProject'>> =>
   readStore(db, 'storageByProject')
-export const getDashboard = (...a: ReadArgs<'getDashboard'>): Promise<ReadResult<'getDashboard'>> =>
-  readStore(db, 'getDashboard', ...a)
+export async function getDashboard(...a: ReadArgs<'getDashboard'>): Promise<unknown> {
+  const { page, counted } = await readStore(db, 'getDashboard', ...a)
+  try {
+    keepOldCounts(db, counted)
+  } catch {
+    // counted again next time; the page is right either way
+  }
+  return page
+}
 
 export function listAllChats(): ChatRow[] {
   return (
@@ -1548,6 +1609,7 @@ export function clearChat(chatId: string): void {
       "UPDATE chats SET data = '[]', claudeSessionId = NULL, agentSessions = NULL, updatedAt = ? WHERE id = ?"
     ).run(now, chatId)
   })()
+  kvDel(cutsKey(chatId))
   tails.forget(chatId)
   tellCleared([chatId])
 }
@@ -1571,7 +1633,10 @@ export function clearWorkspaceChats(workspaceId: string): string[] {
       "UPDATE chats SET data = '[]', claudeSessionId = NULL, agentSessions = NULL, updatedAt = ? WHERE workspaceId = ?"
     ).run(now, workspaceId)
   })()
-  for (const id of ids) void transcriptRequest('clear', id).catch(console.error)
+  for (const id of ids) {
+    void transcriptRequest('clear', id).catch(console.error)
+    kvDel(cutsKey(id))
+  }
   tails.forgetAll()
   tellCleared(ids)
   return ids
@@ -1604,10 +1669,20 @@ export function moveChat(chatId: string, toIndex: number): void {
  * next message hands the new session the conversation so far. A chat running in its own worktree keeps its branch,
  * and so stays where it is.
  */
+function carriesStrangersApp(chatId: string): boolean {
+  try {
+    return isReceivedChat(db, chatId)
+  } catch {
+    return true // cannot tell: it stays where it is
+  }
+}
+
 export function moveChatToWorkspace(chatId: string, toWorkspaceId: string): boolean {
   const chat = getChat(chatId)
   if (!chat || chat.workspaceId === toWorkspaceId) return false
   if (chat.cwd && inWorktree(chat.cwd)) return false
+  // A stranger's words are never carried into a project (user-app-guard.ts).
+  if (carriesStrangersApp(chatId)) return false
   const position =
     ((
       db
@@ -1719,6 +1794,7 @@ export function deleteChat(chatId: string): void {
   db.prepare('DELETE FROM chat_data WHERE id = ?').run(chatId)
   kvDel(pendingKey(chatId))
   kvDel(nowKey(chatId))
+  kvDel(cutsKey(chatId))
 }
 
 /**
@@ -1910,30 +1986,17 @@ export function countQueuedSends(chatId: string): number {
   ).n
 }
 
-/** Claim every message waiting on this chat, oldest first, to send now. */
-export function takeQueuedSends(chatId: string): { id: string; text: string }[] {
-  const rows = db
-    .prepare('SELECT id, text FROM queued_sends WHERE chatId = ? ORDER BY createdAt ASC')
+/** Every message waiting on this chat, oldest first. Each is deleted once an agent has it (phone-queue.ts). */
+export function listQueuedSends(chatId: string): { id: string; text: string }[] {
+  return db
+    .prepare('SELECT id, text FROM queued_sends WHERE chatId = ? ORDER BY createdAt ASC, rowid ASC')
     .all(chatId) as { id: string; text: string }[]
-  if (rows.length) db.prepare('DELETE FROM queued_sends WHERE chatId = ?').run(chatId)
-  return rows
 }
 
 export function kvSet(key: string, value: string): void {
   db.prepare(
     'INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
   ).run(key, value)
-}
-
-/**
- * The workspace a chat belongs to. Per-chat browser panes are keyed by chat id,
- * so main needs this to derive a chat pane's session partition (which stays
- * per-project, so logins are shared across a project's chats).
- */
-export function getChatWorkspace(chatId: string): string | undefined {
-  const row = db.prepare('SELECT workspaceId FROM chats WHERE id = ?').get(chatId) as
-    { workspaceId: string } | undefined
-  return row?.workspaceId
 }
 
 /** A workspace's project path, for resolving a relative file path the agent passes. */
@@ -2109,6 +2172,11 @@ export function openCards(): Card[] {
   ).map(hydrate)
 }
 
+/** The chats Today's rows point at, in any workspace (chat-spaces.ts). */
+export function todayChatRefs(keys: string[]): ChatRef[] {
+  return chatRefs(db, keys, DESKTOP_WORKSPACE_ID, listSpaces()[0]?.id ?? DEFAULT_SPACE_ID)
+}
+
 /** Workspaces whose folder lives inside `rootPath` — the repos a root project contains. */
 function nestedWorkspaces(rootPath: string): Workspace[] {
   return (db.prepare('SELECT * FROM workspaces').all() as Workspace[]).filter((w) =>
@@ -2175,7 +2243,7 @@ export function addCard(
     // the board with no way to say what it was — so the invariant lives here
     // too, where it can't be bypassed.
     title: title.trim().slice(0, 200) || 'Untitled',
-    body: (opts.body ?? '').slice(0, 4000),
+    body: (opts.body ?? '').slice(0, CARD_BODY_MAX),
     status,
     chatId: opts.chatId ?? null,
     branch: opts.branch ?? null,
@@ -2220,7 +2288,7 @@ export function updateCard(
   const next: Card = {
     ...existing,
     title: patch.title === undefined ? existing.title : patch.title.trim().slice(0, 200),
-    body: patch.body === undefined ? existing.body : patch.body.slice(0, 4000),
+    body: patch.body === undefined ? existing.body : patch.body.slice(0, CARD_BODY_MAX),
     status,
     chatId: patch.chatId === undefined ? existing.chatId : patch.chatId,
     branch: patch.branch === undefined ? existing.branch : patch.branch,
@@ -2613,11 +2681,6 @@ export function ensureDesktopWorkspace(): { workspaceId: string; cwd: string } {
 }
 
 function registerStoreIpcTail(): void {
-  // The desk is a real folder and ./files links straight to it (see chat-home),
-  // so there is nothing per-file to sync. Kept as a no-op because the renderer
-  // still calls it after the one-time migration; it simply confirms the link.
-  ipcMain.handle('desktop:sync-files', () => join(app.getPath('userData'), 'desktop-chat', 'files'))
-
   ipcMain.handle('store:createWorkspace', (_e, groupId: string, name: string, path: string) => {
     // Create it, THEN read the tree. Object properties evaluate in order, so
     // `{ tree: getTree(), workspaceId: createWorkspace(...) }` read the tree
@@ -2715,6 +2778,10 @@ function registerStoreIpcTail(): void {
   // shutdown can corrupt — which then resets it wholesale (happened 2026-08-06:
   // onboarding reappeared, pane state lost). SQLite in WAL mode survives kills;
   // the renderer restores any missing keys from here at startup.
+  ipcMain.handle('strip-apps:startup', (_e, local: string | null) => {
+    if (hadStore === undefined) throw new Error('Store startup is not ready')
+    return stripAppsStartup(db, hadStore, typeof local === 'string' ? local : null)
+  })
   ipcMain.handle('kv:all', () => {
     const rows = db.prepare('SELECT key, value FROM kv').all() as {
       key: string
@@ -2821,7 +2888,7 @@ function registerStoreIpcTail(): void {
       }
       // A rename from the window (not its automatic naming) is the person's: never renamed for them.
       if ('title' in patch && !('onlyIfTitle' in patch) && patch.title)
-        kvSet(`agentTitle.by:${id}`, 'person')
+        markTitledByPerson(kvSet, id)
       // Moving to another agent: the one left keeps its session for later, and
       // one that ran this chat before gets its own back instead of nothing.
       if ('provider' in patch && patch.provider && getChat(id)) {
@@ -2866,6 +2933,9 @@ function registerStoreIpcTail(): void {
     const ack = await saveTranscriptPatch(chatId, patch)
     db.prepare('UPDATE chats SET updatedAt=? WHERE id=?').run(Date.now(), chatId)
     return ack
+  })
+  ipcMain.on('chat:pins-changed', (_e, chatId: string) => {
+    if (typeof chatId === 'string') chatHistoryBus.emit('changed', chatId)
   })
   // Compatibility for old callers; no renderer autosave sends a complete blob anymore.
   ipcMain.on('chat:save', (_e, chatId: string, data: string) => {

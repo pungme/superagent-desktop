@@ -110,3 +110,10 @@ export function briefRereviews(brief: string, failed: number, earlier: number[])
   if (earlier.some((e) => new RegExp(`#${e}\\b`).test(own))) return new RegExp(n).test(own)
   return failed === Math.max(...earlier)
 }
+
+/** What an earlier reviewer was asked, out of its own brief (conductor-review `reviewerBrief`); null when it is not one. */
+export function askInBrief(brief: string): { asked: string; criteria: string; ui: boolean } | null {
+  const asked = /^WHAT THE PERSON ASKED \(their words\):\n([\s\S]*?)\n\nWHAT THE AUTHOR CLAIMS/m.exec(brief)?.[1].trim()
+  const criteria = /^ACCEPTANCE CRITERIA:\n([\s\S]*?)\n\nHOW TO VERIFY/m.exec(brief)?.[1].trim()
+  return asked && criteria ? { asked, criteria, ui: /in BOTH light and dark mode/.test(brief) } : null
+}

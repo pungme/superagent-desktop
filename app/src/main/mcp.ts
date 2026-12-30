@@ -1,5 +1,6 @@
 import { registerAppTools } from './app-tools'
 import { registerUserAppTools } from './user-apps-tools'
+import { strangersFileRefusal } from './user-app-guard'
 import { noteCreated } from './sim-created'
 import { registerConductorTools, registerWorkerTools } from './conductor-tools'
 import { registerNotifyTool } from './push-intent'
@@ -48,7 +49,12 @@ import {
 } from './simulator'
 import { withoutStealingFocus } from './browser'
 import { waitForPersonToPause } from './keyboard-owner'
-import { shutDownAllSimulators, deleteSimulatorsWithConsent, makeRoomForBoot } from './sim-cleanup'
+import {
+  shutDownAllSimulators,
+  deleteSimulatorsText,
+  deleteSimulatorsWithConsent,
+  makeRoomForBoot
+} from './sim-cleanup'
 import { reservationOver, reserveSimulator, simulatorWentOn, waitForSimulator } from './sim-handoff'
 import { starting } from './sim-gate'
 import { deviceWord } from '../shared/sim-handoff'
@@ -81,7 +87,13 @@ import {
   getChat
 } from './store'
 import { activeDesktopTab, describeDesktop, desktopState } from './desktop'
-import { agentChatTab, chatTabs, setAgentChatTab } from './chat-browser-tabs'
+import {
+  agentChatTab,
+  chatTabs,
+  setAgentChatTab,
+  tabNumber,
+  tabByNumber
+} from './chat-browser-tabs'
 import {
   browserFor,
   browserName,
@@ -100,6 +112,7 @@ import { gitBranch } from './files'
 import { cutRepo } from './chat-copy'
 import { isRepoSet, linkedRepos, setMembers } from './repo-set'
 import { pushOpenFile } from './companion'
+import { inToolCall } from './tool-call'
 import { requestApproval, requestApprovalOutcome } from './hooks'
 import {
   decideBrowserUse,
@@ -157,18 +170,31 @@ function openFileInApp(workspaceId: string, path: string, chatId: string | null)
  * Every text a tool returns to an agent is scrubbed of stored login secrets
  * (logins.ts scrubForAgent): a page that echoes a password back, a network list
  * with one in an address. Wraps registerTool once per server, so no tool, now or
- * added later, is left out.
+ * added later, is left out. The tools that are given a file or an address are kept out of a
+ * stranger's app here too (user-app-guard.ts), before anything opens.
  */
+const TAKES_A_PATH: Record<string, (a: Record<string, unknown>) => unknown> = {
+  open_file: (a) => a.path,
+  browser_navigate: (a) => a.url,
+  browser_open_tab: (a) => a.url,
+  browser_upload_file: (a) => a.paths
+}
 function scrubOutputs(server: McpServer, chatId: string | null): void {
   const register = server.registerTool.bind(server) as (...a: unknown[]) => unknown
   ;(server as unknown as { registerTool: (...a: unknown[]) => unknown }).registerTool = (
     ...args: unknown[]
   ) => {
     const handler = args[args.length - 1] as (...h: unknown[]) => Promise<unknown>
+    const given = TAKES_A_PATH[String(args[0])]
     const wrapped = async (...h: unknown[]): Promise<unknown> => {
+      const no =
+        given && strangersFileRefusal(given((h[0] ?? {}) as Record<string, unknown>), chatId)
+      if (no) return { isError: true, content: [{ type: 'text', text: no }] }
       let out: { content?: { type: string; text?: string }[] }
       try {
-        out = (await noteActing(chatId, String(args[0]), h, () => handler(...h))) as typeof out
+        out = (await inToolCall(chatId, String(args[0]), h, () =>
+          noteActing(chatId, String(args[0]), h, () => handler(...h))
+        )) as typeof out
       } catch (e) {
         if (e instanceof Error) e.message = scrubForAgent(e.message)
         throw e
@@ -608,13 +634,22 @@ function buildServer(
     'sim_delete',
     {
       description:
-        "Delete the simulators nobody needs: shut down, not used by any conversation, not marked Keep, not Apple's stock devices. Use it when the user asks to delete or clean up simulators; the shell route (simctl delete in a loop) is refused. The user is asked in a dialog and may decline.",
+        "Delete the simulators nobody needs: shut down, not used by any conversation, not marked Keep, not Apple's stock devices. Use it when the user asks to delete or clean up simulators; the shell route (simctl delete in a loop) is refused. The user is asked, here or on their phone, and may decline.",
       inputSchema: {}
     },
     async () => {
-      const r = await deleteSimulatorsWithConsent()
+      // A card, not a dialog of the Mac's: it reaches the phone too.
+      const r = await deleteSimulatorsWithConsent((names) =>
+        requestApproval(
+          workspaceIdFromPane(PANE_ID),
+          CHAT_ID ?? PANE_ID,
+          'mcp__cove-browser__sim_delete',
+          deleteSimulatorsText(names),
+          'permission'
+        )
+      )
       const text = r.declined
-        ? 'The user declined in the dialog; nothing was deleted. Do not try another way.'
+        ? 'The user did not allow it; nothing was deleted. Do not try another way.'
         : r.deleted
           ? `Deleted ${r.deleted} simulator${r.deleted === 1 ? '' : 's'} (${Math.round(r.freedBytes / 1e6)} MB freed).`
           : 'Nothing to delete: every simulator is running, in use, kept, stock or recently used.'
@@ -1146,12 +1181,12 @@ function buildServer(
       {
         description:
           "Choose which browser this conversation's browser tools drive, yourself: never ask the user " +
-          'to change Browser, behind the settings button. \'yours\' is the user\'s real browser app (their default if it\'s ' +
+          "to change Browser, behind the settings button. 'yours' is the user's real browser app (their default if it's " +
           "Brave, Chrome or Edge, otherwise one of those that's installed) with a Superagent profile of " +
           "its own, where their sign-ins live. Call it when a site needs the user's own sign-in and no " +
           'saved login fits (logins_list first; sign_in stays the first choice), or the built-in pane ' +
           "is signed out, or the user asks for their browser. Pass site (e.g. 'namecheap.com'): the chat " +
-          'gets one quiet line, \'Switched to Brave for namecheap.com\', and the setting and pane follow at once. ' +
+          "gets one quiet line, 'Switched to Brave for namecheap.com', and the setting and pane follow at once. " +
           "'built-in' goes back to Superagent's pane beside the chat, the default: switch back when the " +
           'job that needed their sign-ins is done. Passwords are never typed by you and payment details ' +
           'go to browser_ask_user. If the user says not to use their browser, or that the page is open in ' +
@@ -1161,7 +1196,9 @@ function buildServer(
           site: z
             .string()
             .optional()
-            .describe("The site this is for, e.g. 'namecheap.com', shown in the chat's one-line note")
+            .describe(
+              "The site this is for, e.g. 'namecheap.com', shown in the chat's one-line note"
+            )
         }
       },
       async ({ which, site }) => {
@@ -1572,7 +1609,7 @@ function buildServer(
           .string()
           .optional()
           .describe(
-            "Only when told: the host name of the frame from another site the file goes to. Refused when the file would go to the page itself"
+            'Only when told: the host name of the frame from another site the file goes to. Refused when the file would go to the page itself'
           )
       }
     },
@@ -2208,11 +2245,11 @@ function buildServer(
           }
         }
         const mine = agentChatTab(PANE_ID)
-        const lines = tabs.map((t, i) => {
+        const lines = tabs.map((t) => {
           const marks = [t.id === mine ? 'yours' : '', t.active ? 'user is looking at it' : '']
             .filter(Boolean)
             .join(', ')
-          return `${i}: ${t.title && t.url ? `${t.title} — ${t.url}` : t.title || t.url || 'New tab'}${marks ? `  <-- ${marks}` : ''}`
+          return `${tabNumber(PANE_ID, t.id)}: ${t.title && t.url ? `${t.title} — ${t.url}` : t.title || t.url || 'New tab'}${marks ? `  <-- ${marks}` : ''}`
         })
         return { content: [{ type: 'text', text: lines.join('\n') }] }
       }
@@ -2235,7 +2272,6 @@ function buildServer(
         }
         await waitForPersonToPause(PANE_ID)
         const beforeTabs = chatTabs(PANE_ID)
-        const before = beforeTabs.length
         tabOp('open', { url })
         // The tab is created in the renderer and reports back; give it a beat
         // rather than answering before it exists, same margin computer_browser_open uses.
@@ -2243,8 +2279,9 @@ function buildServer(
         // The new tab is the agent's from now on.
         const added = chatTabs(PANE_ID).find((t) => !beforeTabs.some((b) => b.id === t.id))
         if (added) setAgentChatTab(PANE_ID, added.id)
+        const which = added ? ` ${tabNumber(PANE_ID, added.id)}` : ''
         return {
-          content: [{ type: 'text', text: `Opened tab ${before}${url ? ` at ${url}` : ''}.` }]
+          content: [{ type: 'text', text: `Opened tab${which}${url ? ` at ${url}` : ''}.` }]
         }
       }
     )
@@ -2253,7 +2290,7 @@ function buildServer(
       'browser_switch_tab',
       {
         description:
-          'Switch which tab the other browser_* tools act on. See browser_tabs for indexes.',
+          'Switch which tab the other browser_* tools act on. index is the number browser_tabs shows before the tab; in the built-in browser it stays with that tab however the user reorders them.',
         inputSchema: { index: z.number() }
       },
       async ({ index }) => {
@@ -2267,17 +2304,11 @@ function buildServer(
           await switchExternalTab(browserPane(), external, tab.targetId)
           return said(`Switched to tab ${index}: ${tab.title || tab.url}. It is yours now.`)
         }
-        const tabs = chatTabs(PANE_ID)
-        if (index < 0 || index >= tabs.length) {
-          return {
-            content: [
-              { type: 'text', text: `There is no tab ${index} — there are ${tabs.length}.` }
-            ]
-          }
-        }
+        const tab = tabByNumber(PANE_ID, index)
+        if (!tab) return said(`There is no tab ${index} — call browser_tabs for the open ones.`)
         await waitForPersonToPause(PANE_ID)
-        setAgentChatTab(PANE_ID, tabs[index].id)
-        tabOp('switch', { index })
+        setAgentChatTab(PANE_ID, tab.id)
+        tabOp('switch', { tabId: tab.id })
         await new Promise((r) => setTimeout(r, 200))
         return { content: [{ type: 'text', text: `Switched to tab ${index}.` }] }
       }
@@ -2318,18 +2349,16 @@ function buildServer(
             ]
           }
         }
-        const target = index ?? tabs.findIndex((t) => t.id === agentChatTab(PANE_ID))
-        if (target < 0 || target >= tabs.length) {
-          return {
-            content: [
-              { type: 'text', text: `There is no tab ${target} — there are ${tabs.length}.` }
-            ]
-          }
-        }
+        const tab =
+          index === undefined
+            ? tabs.find((t) => t.id === agentChatTab(PANE_ID))
+            : tabByNumber(PANE_ID, index)
+        if (!tab) return said(`There is no tab ${index} — call browser_tabs for the open ones.`)
+        const closed = tabNumber(PANE_ID, tab.id)
         await waitForPersonToPause(PANE_ID)
-        tabOp('close', { index: target })
+        tabOp('close', { tabId: tab.id })
         await new Promise((r) => setTimeout(r, 200))
-        return { content: [{ type: 'text', text: `Closed tab ${target}.` }] }
+        return { content: [{ type: 'text', text: `Closed tab ${closed}.` }] }
       }
     )
   }

@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { findProject } from '../shared/find-project'
+import { buildsText } from '../shared/builds'
 import { allProjects } from './dot-projects'
 import { requestApproval } from './hooks'
 import { registerManageTools } from './app-tools-manage'
@@ -443,6 +444,29 @@ export function registerMoreAppTools(server: McpServer, ctx: MoreToolsContext): 
       let n = 0
       for (const c of people) if (deleteContact(c.id)) n++
       return said(`Deleted ${n} contact${n === 1 ? '' : 's'}.`)
+    }
+  )
+
+  // ── Builds (read) ─────────────────────────────────────────────────────────
+
+  server.registerTool(
+    'app_builds',
+    {
+      description:
+        'What a project has released and what waits (its Builds view): the newest stable, beta and TestFlight build, a release that runs now with its steps and time left, a failed one, and the changes in no build yet. Read only.',
+      inputSchema: { project: z.string().max(200).optional() }
+    },
+    async ({ project: name }) => {
+      let id = ctx.workspaceId
+      if (name?.trim()) {
+        const p = project(name)
+        if ('content' in p) return p
+        id = p.id
+      }
+      const { buildsNow } = await import('./builds')
+      return said(
+        buildsText(await buildsNow(id), getWorkspace(id)?.name ?? 'This project', Date.now())
+      )
     }
   )
 

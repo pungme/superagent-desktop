@@ -10,9 +10,9 @@
 export interface RepoUnreleased {
   /** The repository's folder name. */
   repo: string
-  /** "beta.4", "2.1.4", "TestFlight 240": the last release it has. */
+  /** "beta.4", "2.1.4", "TestFlight 240", "TestFlight build of 27 Dec (d86a4d5)": the last release it has. */
   since: string
-  /** 'tag' (desktop-style release tags) or 'testflight' (iOS "build N for TestFlight" commits). */
+  /** 'tag' (desktop-style release tags) or 'testflight' (iOS builds). */
   kind: 'tag' | 'testflight'
   /** Commits on main after it. */
   count: number
@@ -20,6 +20,8 @@ export interface RepoUnreleased {
   subjects: string[]
   /** Author time of the newest one, in ms. */
   newestAt?: number
+  /** A build of a newer commit that runs now, or failed: not released either way. */
+  build?: { sha: string; state: 'running' | 'failed' }
 }
 
 /** Release bookkeeping is not work: version bumps, notes, CI's own commits. */
@@ -54,10 +56,17 @@ function plural(n: number, one: string, many: string): string {
 export function unreleasedLine(r: RepoUnreleased, max = 4): string {
   const shown = r.subjects.slice(0, max).map((s) => s.replace(/\s+/g, ' ').slice(0, 90))
   const more = r.subjects.length > max ? `; +${r.subjects.length - max} more` : ''
+  const build =
+    r.build?.state === 'running'
+      ? ` [a build of ${r.build.sha} is running now: wait for it, do not ask yet]`
+      : r.build
+        ? ` [the build of ${r.build.sha} failed]`
+        : ''
   return (
     `${r.repo}: ${plural(r.count, 'commit', 'commits')} on main since ${r.since}, in no build yet ` +
     `(next would be ${nextReleaseWord(r)})` +
-    (shown.length ? `: ${shown.join('; ')}${more}` : '')
+    (shown.length ? `: ${shown.join('; ')}${more}` : '') +
+    build
   )
 }
 
@@ -80,7 +89,7 @@ export function unreleasedBlock(rows: RepoUnreleased[]): string {
 export function unreleasedSig(rows: RepoUnreleased[]): string {
   return rows
     .filter((r) => r.count > 0)
-    .map((r) => `${r.repo}:${r.since}:${r.count}`)
+    .map((r) => `${r.repo}:${r.since}:${r.count}${r.build ? `:${r.build.sha} ${r.build.state}` : ''}`)
     .sort()
     .join('|')
 }

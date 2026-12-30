@@ -115,13 +115,9 @@ describe('room for one more agent (replaces the fixed cap of 4)', () => {
     for (const active of [4, 5, 8, 11]) expect(roomNow(active)).toEqual({ ok: true })
   })
 
-  it('busy Mac: held, with the real load in the reason', () => {
-    setLoad('23 18')
-    // 23 is under the 45 busy line: still room. A busy latch needs 2.5 ×.
-    expect(roomNow(3).ok).toBe(true)
+  it('a busy Mac holds no agent: only critical memory pressure does', () => {
     setLoad('60 18')
-    expect(roomNow(3)).toMatchObject({ ok: false, kind: 'busy', why: 'Mac busy: load 60 on 18 cores' })
-    expect(roomNow(3, true).ok).toBe(true) // "start it anyway"
+    expect(roomNow(3)).toEqual({ ok: true })
   })
 
   it("the person's ceiling, from the gate view, and No limit", () => {
@@ -134,11 +130,11 @@ describe('room for one more agent (replaces the fixed cap of 4)', () => {
     expect(roomNow(60).ok).toBe(true)
   })
 
-  it('memory: little available RAM or real pressure holds the next agent', () => {
+  it('memory: only critical pressure holds the next agent', () => {
     setLoad('4 18')
     process.env.COVE_E2E_FREEMEM = '1000'
     expect(macMemory()).toEqual({ availableMb: 1000, pressure: 'normal' })
-    expect(roomNow(2)).toMatchObject({ ok: false, kind: 'memory' })
+    expect(roomNow(2).ok).toBe(true)
     process.env.COVE_E2E_FREEMEM = '6000'
     expect(roomNow(2).ok).toBe(true)
     process.env.COVE_E2E_MEMPRESSURE = '4'
@@ -180,4 +176,12 @@ describe('room for one more agent (replaces the fixed cap of 4)', () => {
     expect(started).toEqual(['a', 'b'])
     q.stop()
   })
+})
+
+it('a look at a queue that has just emptied does nothing (it threw, and nobody caught it)', async () => {
+  const q = createSpawnQueue({ sample: () => ({ load1: 1, cores: 8 }), holdBack: () => true, room: () => true, start: async () => undefined })
+  q.hold({ chatId: 'a', workspaceId: 'w' })
+  q.drop('a')
+  await expect(q.check()).resolves.toBeUndefined()
+  q.stop()
 })

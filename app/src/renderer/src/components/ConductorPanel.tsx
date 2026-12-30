@@ -17,7 +17,8 @@ import type { ConductorState } from '../../../preload'
 import { AgentIcon } from './AgentIcon'
 import { AGENT_REF_MIME, agentChip, setDraggedAgent } from '../lib/agent-chips'
 import { AgentRef, refColumn } from './AgentRef'
-import { ReviewChip } from './ReviewChip'
+import { ReviewChip, ReviewNote } from './ReviewChip'
+import { reviewNote } from '../../../shared/conductor-review'
 import { NudgeChip } from './NudgeChip'
 import { SleepHint } from './SleepHint'
 import { BrowsingHint } from './MiniBrowser'
@@ -790,7 +791,8 @@ export function ConductorPanel({
     const onKeyCapture = (e: KeyboardEvent): void => {
       if (e.defaultPrevented || e.isComposing || !live()) return
       const t = e.target
-      if ((t as Element | null)?.closest?.('.sidebar')) return
+      // The sidebar and the desk's strip have arrows of their own.
+      if ((t as Element | null)?.closest?.('.sidebar, .desk-tabs')) return
       const vertical = e.key === 'ArrowUp' || e.key === 'ArrowDown'
       const d: 1 | -1 = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : -1
       if (inspecting) {
@@ -1589,8 +1591,10 @@ export function ConductorPanel({
     const carriedOn = !!s.keepNote && /^carried on/i.test(s.keepNote) && s.status !== 'closed'
     // A held agent stays open: "Starts when the Mac is less busy" and its Start now are the whole
     // point of the Queued group (2026-12-21), never hidden behind the pointer.
+    // What a review could not check is said on the card, not only under the pointer (2026-12-28).
+    const reviewOpen = s.status !== 'closed' && !!reviewNote(s.review)
     const slim =
-      !hero && !actionable && !full && !s.hand?.note && !outOfUsage && !carriedOn && !isQueued(s)
+      !hero && !actionable && !full && !s.hand?.note && !outOfUsage && !carriedOn && !isQueued(s) && !reviewOpen
     // The pictures get their own row under the summary on an open card only, never on a slim row.
     // While its question is open the strip hides (agent-cards.css): it is not the question's.
     const showPics = pics.length > 0 && !slim
@@ -1707,6 +1711,7 @@ export function ConductorPanel({
               </p>
             )}
             {sentBack && <p className="hpk-why cr-sent-back">{sentBack}</p>}
+            {s.status !== 'closed' && <ReviewNote review={s.review} />}
             {(doing || fallback) && (
               <p className="hpk-sum" data-testid="agent-hover-peek-summary">
                 {doing ? summaryLine(doing) : fallback}
@@ -2013,6 +2018,7 @@ export function ConductorPanel({
                     )}
                   </span>
                 )}
+                {s.status !== 'closed' && <ReviewNote review={s.review} />}
               </span>
             </span>
           </span>

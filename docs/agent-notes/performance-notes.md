@@ -126,7 +126,7 @@
 - **Simulator boots** (2026-12-25): each boot makes 22 of its programs ask fseventsd for the whole disk's
   history. On the old fseventsd (10 days up, 7 to 11 GB, a full core) that added load for minutes; on a fresh
   one five boots cost 2 to 16 % for a minute and no memory, so boots alone do not explain the 11 GB. One idle
-  simulator stays on for the next agent for ten minutes (`main/sim-warm.ts`), with 8 GB free, outside the cap of
+  simulator (two with 16 GB free) stays on for the next agent for ten minutes (`main/sim-warm.ts`), with 8 GB free, outside the cap of
   one unless the Mac is busy: 108 boots in four days of real calls would have been 69.
 - **Nothing synchronous over many files in main** (2026-12-25): the junk scan (`disk-sweep-rules.ts`) held it
   0.5 to 0.9 s every ten minutes; a reply's pictures 0.2 to 0.3 s (now `sips`, a process of its own,
@@ -156,13 +156,22 @@
 - **Reads that go through every conversation run in a thread** (2026-12-25, win hunt). Statistics (`getDashboard`),
   storage by project, the chat search and `chatsMentioning` live in `main/store-reads.ts` and are asked through
   `store-reader.ts` (`readStore`): a worker with a read-only connection, let go after a minute, the same read in
-  main when it dies or was never built. They held main for 1.1 to 1.9 s (search 0.2 s), now 3 to 111 ms. A new read
+  main when it dies or was never built. They held main for 1.1 to 1.9 s (search 0.2 s), now 3 to 111 ms
+  in most runs. Not a cold start: the first Statistics after one still stalls main about 0.34 s (311 to 418 ms, review), and
+  a loaded Mac gave single stalls up to 0.54 s. A new read
   over all of `chat_events` or `chat_data` goes into `READS` there. `e2e/store-reads-real.spec.ts` (COVE_PERF_DATA,
   READS_OUT, COVE_APP_OUT) measures how long main stands still.
 - **A background build's slot ends with the build** (`shared/bg-ends.ts`, `heavy-gate.ts` `taskEnded`): it was kept until
   the agent's turn ended or its 20 minute lease ran out, 15 minutes on average, with others waiting.
 - **Kept message pictures are tidied once per 400** (`companion/attachments.ts` PRUNE_SLACK): at its cap the folder's
   4,000 files were looked up for every picture an agent saw.
+- **The old transcripts are counted once** (`main/old-counts.ts`, 2026-12-25). Statistics takes only counts and times
+  from `chat_data` (230 MB), kept in `chat_counts`. Triggers in the store give a transcript a new `rev` on every
+  insert, change and delete; counts are kept and used only for the `rev` they were made from. Change what
+  `countTranscript` counts: raise `COUNT_RULES`. Change a trigger or the table: give it a new name. The set-up is all or
+  nothing and may fail (a full disk): the app opens and Statistics counts directly. Test `main/old-counts-full-disk.test.ts`.
+  The thread may only read, so it hands new counts to main, which keeps them. The events are read in one walk instead of three. Tests `main/old-counts.test.ts`; times: `store-reads-real.spec.ts`
+  with READS_FIRST=1.
 - **A beachball names itself: `stall-trace` in memory.log** (2026-12-27, "sometimes hangs with the rainbow spinner").
   `stall main=` says only that main stood still; `main/stall-watch.ts` looks from a worker WHILE it does (V8's inspector,
   `connectToMainThread`) and writes the function main was in. Read those lines first. `COVE_STALL_TRACE_MS=150` in a test

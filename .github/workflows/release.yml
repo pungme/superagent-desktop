@@ -21,15 +21,39 @@ concurrency:
   group: release
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
+# The parts run side by side; what makes a release public waits for all that guard it:
+#
+#   draft ─┬─ typecheck ─┐
+#          ├─ tests ─────┼─ publish ─┬─ mirror
+#          ├─ mac ───────┘           └─ windows-beta (stable only, needs windows too)
+#          └─ windows   (adds its files to the draft, or to the release when that is out first)
+#   discard: removes the draft when it was not published
+#
+# The files wait in a DRAFT release, not in workflow artifacts: anyone signed in to GitHub can download
+# the artifacts of a public repository, a draft only those who can push. A draft has no tag and no
+# updater reads it. `publish` makes it public in one call, with the Mac files complete.
+#
+# When a check or a build failed the draft is gone: use "Re-run all jobs". "Re-run failed jobs" stops
+# within a minute and says so: `draft` does not run again then, so its `attempt` is an older one.
+# When the release is out already (`publish` lost its connection right after, or `mirror`,
+# `windows` or `windows-beta` failed) it is the other way round: use "Re-run failed jobs".
+#
+# Mac runners: two here, two in mac-tests.yml on the same push; GitHub runs five at once.
 jobs:
-  release:
-    runs-on: macos-15
+  draft:
+    name: Check the version
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     outputs:
-      version: ${{ steps.check.outputs.version }}
-      skip: ${{ steps.check.outputs.skip }}
-    timeout-minutes: 60
+      version: ${{ steps.draft.outputs.version }}
+      skip: ${{ steps.draft.outputs.skip }}
+      release-id: ${{ steps.draft.outputs.release-id }}
+      attempt: ${{ github.run_attempt }}
     defaults:
       run:
         working-directory: app
@@ -39,41 +63,117 @@ jobs:
           # The script compares HEAD against origin/main, and checks the tag
           # for this version doesn't already exist.
           fetch-depth: 0
+      # Notes there, commit pushed, version new (else skip=true and nothing else runs).
+      - name: Make an empty draft
+        id: draft
+        run: node scripts/release.mjs draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  # Nothing ships that doesn't typecheck and pass its tests.
+  typecheck:
+    name: Check the types
+    needs: draft
+    if: needs.draft.outputs.skip != 'true'
+    # The types are the same on every system; Linux starts and installs fastest.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      # No token that can see drafts in the jobs that run the checks, so by number.
+      - &draft-of-this-try
+        name: Set up, the draft is of this try
+        run: |
+          if [ "$MADE_IN" != "$THIS_TRY" ]; then
+            echo '::error::The draft of the last try is gone. Use "Re-run all jobs", not "Re-run failed jobs".'
+            exit 1
+          fi
+        env:
+          MADE_IN: ${{ needs.draft.outputs.attempt }}
+          THIS_TRY: ${{ github.run_attempt }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: app/package-lock.json
+      # Fails when package.json and the lockfile disagree. No install scripts: types do not need them.
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
 
-      # The newest Xcode on the runner: dictation's engine (native/dictate.swift)
-      # needs the macOS 26 SDK. Without one it is skipped and dictation falls
-      # back to Whisper, so this never fails the release.
-      - name: Use the newest Xcode
+  tests:
+    name: Run the tests
+    needs: draft
+    if: needs.draft.outputs.skip != 'true'
+    runs-on: macos-15
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - *draft-of-this-try
+      # As in the Mac job: some tests compile the native helpers.
+      - &newest-xcode
+        name: Use the newest Xcode
         run: |
           x=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -1)
           if [ -n "$x" ]; then sudo xcode-select -s "$x"; fi
           xcodebuild -version || true
-
-      - run: npm ci
-
-      # Nothing ships that doesn't typecheck and pass its tests.
-      - run: npm run typecheck
+      - uses: ./.github/actions/app-deps
       - run: npm test
 
-      - name: Skip if this version is already released
-        id: check
-        run: |
-          version=$(node -p "require('./package.json').version")
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          if git rev-parse "v$version" >/dev/null 2>&1; then
-            echo "v$version is already tagged — nothing to release."
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-          fi
+  mac:
+    name: Mac app
+    needs: draft
+    if: needs.draft.outputs.skip != 'true'
+    runs-on: macos-15
+    timeout-minutes: 60
+    permissions:
+      # Uploading to the draft.
+      contents: write
+    outputs:
+      files: ${{ steps.build.outputs.files }}
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Build, sign, notarize, publish
-        if: steps.check.outputs.skip != 'true'
-        run: npm run release
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # The newest Xcode on the runner: dictation's engine (native/dictate.swift)
+      # needs the macOS 26 SDK. Without one it is skipped and dictation falls
+      # back to Whisper, so this never fails the release.
+      - *newest-xcode
+
+      - name: Set up, the draft is there
+        run: node scripts/release.mjs check-draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.draft.outputs.release-id }}
+
+      # The app that gets signed is installed from scratch, never from the modules cache: npm checks
+      # every package against the lockfile. Only npm's downloads are kept.
+      - name: Set up, the cache key
+        id: deps
+        run: node scripts/deps-key.mjs >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: npm-downloads-${{ runner.os }}-${{ steps.deps.outputs.hash }}
+          restore-keys: npm-downloads-${{ runner.os }}-
+      - run: npm ci
+
+      - name: Build, sign, notarize
+        id: build
+        run: node scripts/release.mjs build
         env:
           # Developer ID certificate: base64 of the .p12, and its password.
           # electron-builder imports these into a temporary keychain itself.
@@ -83,16 +183,23 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          # Publishing the release, and `gh` inside the script.
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # The Windows installer, added to the release the Mac job just published.
+      - name: Add it to the draft
+        run: node scripts/release.mjs upload
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.draft.outputs.release-id }}
+          MAC_FILES: ${{ steps.build.outputs.files }}
+
+  # The Windows installer. It never holds up the Mac: `publish` does not need this job, and a failure
+  # here leaves a release without Windows files, as before.
   # Off until the repository variable WINDOWS_RELEASE is 'true' (Settings →
   # Secrets and variables → Actions → Variables), so no Windows build ships
   # before it is meant to. Signed when WIN_CSC_LINK / WIN_CSC_KEY_PASSWORD are set.
   windows:
-    needs: release
-    if: needs.release.outputs.skip != 'true' && vars.WINDOWS_RELEASE == 'true'
+    name: Windows installer
+    needs: draft
+    if: needs.draft.outputs.skip != 'true' && vars.WINDOWS_RELEASE == 'true'
     runs-on: windows-latest
     permissions:
       contents: write
@@ -102,14 +209,12 @@ jobs:
         working-directory: app
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: app/package-lock.json
-      - run: npm ci
+      - name: Set up, the release is there
+        run: node scripts/release.mjs check-draft or-public
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.draft.outputs.release-id }}
+      - uses: ./.github/actions/app-deps
       - run: npm run typecheck
       - name: Build the installer
         run: |
@@ -127,15 +232,88 @@ jobs:
           AZ_SIGN_PROFILE: ${{ vars.AZ_SIGN_PROFILE }}
           AZ_SIGN_PUBLISHER: ${{ vars.AZ_SIGN_PUBLISHER }}
       - name: Add it to the release
-        shell: bash
-        run: |
-          v="${{ needs.release.outputs.version }}"
-          gh release upload "v$v" dist/SuperAgent-Setup.exe dist/SuperAgent-Setup.exe.blockmap dist/latest.yml --clobber
-          gh release view "v$v" --json assets -q '[.assets[].name]'
-          # The landing page and README link to windows-beta/SuperAgent-Setup.exe,
-          # so a stable release refreshes that installer too (betas leave it alone).
-          if [[ "$v" != *-* ]]; then
-            gh release upload windows-beta dist/SuperAgent-Setup.exe --clobber
-          fi
+        run: node scripts/release.mjs upload-windows
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.draft.outputs.release-id }}
+
+  # The only job that makes anything public. No status function (always, failure, cancelled) in its `if`:
+  # GitHub then runs it only when every job in `needs` succeeded.
+  publish:
+    name: Publish
+    needs: [draft, typecheck, tests, mac]
+    if: needs.draft.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Make the draft public
+        run: node scripts/release.mjs publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.draft.outputs.release-id }}
+          MAC_FILES: ${{ needs.mac.outputs.files }}
+
+  mirror:
+    name: Feed for older betas
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - name: Mirror the Mac update feed
+        run: node scripts/release.mjs mirror
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # The landing page and README link to windows-beta/SuperAgent-Setup.exe,
+  # so a stable release refreshes that installer too (betas leave it alone).
+  windows-beta:
+    name: Windows download link
+    needs: [draft, publish, windows]
+    if: ${{ !contains(needs.draft.outputs.version, '-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Refresh the installer the site links to
+        run: |
+          gh release download "v$VERSION" --pattern SuperAgent-Setup.exe
+          gh release upload windows-beta SuperAgent-Setup.exe --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.draft.outputs.version }}
+
+  # Runs on a failure and on a cancel too. A release that is public already is left alone.
+  discard:
+    name: Remove the draft
+    needs: [draft, typecheck, tests, mac, windows, publish]
+    if: always() && needs.draft.outputs.release-id != '' && needs.publish.result != 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - name: Remove the draft
+        run: node scripts/release.mjs discard
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.draft.outputs.release-id }}

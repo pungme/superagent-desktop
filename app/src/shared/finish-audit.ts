@@ -92,7 +92,14 @@ export function auditText(a: FinishAudit): string {
   return lines.length ? `Check list:\n${lines.join('\n')}` : ''
 }
 
-/** What Main is told to do with every finish, ahead of the per-agent blocks. */
+/** The same order again in a conversation that has the whole one: every rule still in it, no explanation. */
+export const CHECK_BEFORE_REPORTING_SHORT =
+  'Same steps as with the last finish, for each agent, BEFORE you tell the person: open every screenshot listed (right screen, light and dark, real data, no error, against what was asked); conductor_verify, the changed files, and what the report says it did not check. ' +
+  'On main with nothing open: mark it done, do not close it. Do or send the next step yourself; a release, merge or deploy is asked for with an ask block. ' +
+  'A failed check or an untried step goes back to the agent, not to the person as a success. ' +
+  'Then one short message on your own: per agent one or two plain sentences with what it delivered or needs, its screenshots inline (copy the image lines), its ask block word for word only if nothing settles it, what you checked and what not, its gaps plainly, no tool names. Rename it if its work changed.'
+
+/** What Main is told to do with a finish, ahead of the per-agent blocks. */
 export const CHECK_BEFORE_REPORTING =
   'Check the work BEFORE you tell the person, for each agent: ' +
   '(1) Open every screenshot listed with Read and compare it with the person\'s original ask (conductor_recall or conductor_inspect_session) and the agent\'s own claims: the right screen and state, light AND dark when the UI changed, real-shaped data not an empty fixture, no error dialog, no cut-off text, the number or word the person cares about. ' +

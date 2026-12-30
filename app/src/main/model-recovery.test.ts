@@ -226,7 +226,7 @@ describe('offline: one line, no relaunch until the network answers', () => {
     const ids = new Set(notices(r.events).map((e) => e.noticeId))
     expect(ids.size).toBe(1)
     expect(notices(r.events)[0]).toMatchObject({ update: false, offline: true })
-    expect(String(notices(r.events)[0].message)).toMatch(/^Offline: waiting for the network/)
+    expect(String(notices(r.events)[0].message)).toMatch(/^Connection to Claude dropped/)
     expect(r.events.filter((e) => e.type === 'result')).toHaveLength(0)
 
     online = true
@@ -251,7 +251,7 @@ describe('offline: one line, no relaunch until the network answers', () => {
     })
     const last = notices(r.events).at(-1)!
     expect(last).toMatchObject({ update: true, offline: false, noticeId: [...ids][0] })
-    expect(String(last.message)).toMatch(/Back online, carrying on/)
+    expect(String(last.message)).toMatch(/Connection restored.*Carrying on/)
     await vi.advanceTimersByTimeAsync(10 * 60_000)
     expect(r.launches).toHaveLength(2)
   })
@@ -416,7 +416,8 @@ describe('a process that can never start again', () => {
     expect(r.launches[1].opts.resumeSessionId).toBeUndefined()
     expect(r.launches[1].backend.send).toHaveBeenCalledExactlyOnceWith('Fix these', [], [])
     expect(r.resumeLost).toHaveBeenCalledTimes(1)
-    expect(r.events).toEqual([])
+    // Ten minutes without an answer are said, once; nothing about the lost conversation.
+    expect(r.events).toEqual([expect.objectContaining({ message: expect.stringContaining('No answer from Claude for 2 min') })])
   })
   it('with nothing to answer it is not started again, until a message comes', async () => {
     const r = setup('claude')
@@ -434,13 +435,19 @@ describe('a process that can never start again', () => {
     expect(r.launches).toHaveLength(6)
     expect(r.exit).toHaveBeenCalledTimes(1)
   })
-  it('while someone waits for the answer it keeps trying', async () => {
+  it('while someone waits it tries ten times, then pauses with the message kept', async () => {
     const r = setup('claude')
     r.proxy.send('Work', [], [])
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 11; i++) {
       r.launches.at(-1)!.host.exit(1, 'crashed')
       await vi.advanceTimersByTimeAsync(31_000)
     }
-    expect(r.launches).toHaveLength(13)
+    expect(r.launches).toHaveLength(11)
+    expect(r.events.at(-1)?.message).toMatch(/Paused after ten automatic retries.*kept/)
+    expect(r.events.at(-2)).toMatchObject({ type: 'result', interrupted: true })
+    r.proxy.send('Go on', [], [])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(r.launches).toHaveLength(12)
+    expect(r.launches[11].backend.send).toHaveBeenNthCalledWith(1, 'Work', [], [])
   })
 })

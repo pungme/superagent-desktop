@@ -158,6 +158,22 @@ export const SHORTCUT_SHEET: readonly SheetSection[] = [
   {
     title: 'Window',
     items: [
+      {
+        keys: [
+          ['⌥', '↑'],
+          ['⌥', '↓']
+        ],
+        label: 'Move an app up / down in the strip',
+        when: 'with its icon focused, or drag it'
+      },
+      {
+        keys: [
+          ['⌥', '←'],
+          ['⌥', '→']
+        ],
+        label: 'Move a browser tab left / right',
+        when: 'with the tab focused, or drag it'
+      },
       { keys: [['⌃', '⌘', 'S']], label: 'Show or hide the sidebar' },
       { keys: [['⌘', 'B']], label: 'Toggle the preview' },
       { keys: [['⌘', '⇧', 'B']], label: 'Browser first' },

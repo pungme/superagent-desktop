@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Research</title>
+<!-- One question on top, an answer whose every claim has a number, and the numbered sources that speak for or against. -->
+<style>
+/* shared.css */
+:root { color-scheme: light dark; --bg: #f3f5ff; --ink: #0d1440; --dim: #5a628c; --card: #fff; --line: #0d144022; --act: #2438ff; --on: #fff; --for: #2438ff; --against: #e8431f; --background: #8a90ad; --bad: #c4381c; --say: #fff }
+@media (prefers-color-scheme: dark) { :root { --bg: #0a0d24; --ink: #eceeff; --dim: #a0a7d0; --card: #161b3d; --line: #eceeff26; --act: #8f9bff; --on: #0a0d24; --for: #8f9bff; --against: #ff8262; --background: #868db3; --bad: #ff8f78; --say: #161b3d } }
+body { background: var(--bg); font: 500 15px/1.5 -apple-system, "Segoe UI", system-ui, sans-serif }
+main { max-width: 1160px; margin: 0 auto; padding: 22px 18px 90px }
+@media (min-width: 740px) { main { padding: 34px 40px 60px } }
+.tabs { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-bottom: 22px } .tabs button { max-width: 100%; color: var(--dim); font-weight: 600; font-size: 14px; padding: 3px 0; border-bottom: 2.5px solid #0000; overflow: hidden; text-overflow: ellipsis; white-space: nowrap } .tabs button[aria-pressed=true] { color: var(--ink); border-color: var(--act) } .tabs button:hover { color: var(--ink) }
+h1 { margin: 0; font-size: clamp(31px, 8.6vw, 56px); line-height: 1.04; font-weight: 780; letter-spacing: -.035em; text-wrap: balance; max-width: 18em }
+.answer { margin: 20px 0 0; font-size: 18px; line-height: 1.58; max-width: 40em; white-space: pre-line; font-weight: 450 } @media (min-width: 740px) { .answer { font-size: 19.5px } }
+.n { display: inline-grid; place-items: center; min-width: 21px; height: 21px; padding: 0 5px; border-radius: 7px; background: var(--c); color: var(--on); font: 750 12.5px/1 -apple-system, "Segoe UI", system-ui, sans-serif; font-variant-numeric: tabular-nums }
+.answer .n { margin: 0 2px; vertical-align: 2.5px; min-width: 19px; height: 19px } .answer .n:hover { outline: 2.5px solid color-mix(in srgb, var(--c), #0000 60%) }
+.for { --c: var(--for) } .against { --c: var(--against) } .background { --c: var(--background) } .none { --c: var(--dim) }
+.under { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; margin: 18px 0 30px } .under .link { margin-left: auto }
+
+/* How the sources weigh: one block each. */
+.scale { display: grid; grid-template-columns: 1fr 1fr; gap: 0 4px; margin: 4px 0 24px; font-weight: 700; font-size: 14.5px } .scale > div { display: flex; flex-direction: column; gap: 7px } .scale > div:first-child { align-items: flex-end; text-align: right } .scale span { color: var(--c) } .scale i { display: flex; gap: 3px; width: 100%; height: 14px } .scale > div:first-child i { flex-direction: row-reverse } .scale s { flex: 1; max-width: 15%; background: var(--c); border-radius: 3px } .scale i:empty { border-bottom: 2px solid var(--line) }
+.sides { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px } @media (min-width: 740px) { .sides { grid-template-columns: 1fr 1fr; gap: 24px 22px } .wide { grid-column: 1 / -1 } .wide .cards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 22px } }
+h2 { margin: 0 0 10px; font-size: 15px; font-weight: 750; color: var(--c) }
+.cards { display: grid; gap: 10px } .src { display: flex; gap: 13px; width: 100%; text-align: left; background: var(--card); border-radius: 12px; padding: 15px 16px 15px 14px; align-items: flex-start; box-shadow: 0 1px 2px #0d14401c } .src:hover { box-shadow: 0 0 0 1.5px var(--c) } .src.lit { box-shadow: 0 0 0 3px var(--c) }
+.src > span:last-child { flex: 1; min-width: 0 } .src b { display: block; font-size: 15.5px; line-height: 1.3; font-weight: 700 } .src small { display: block; color: var(--dim); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere } .src p { margin: 7px 0 0; font-weight: 480 } .src q { display: block; margin-top: 8px; padding-left: 11px; border-left: 3px solid var(--c); color: var(--dim); font-size: 14px; quotes: "“" "”" }
+.src em { font-style: normal; font-size: 12.5px; font-weight: 700; color: var(--act) }
+form.big { margin-top: 24px; max-width: 760px } .big textarea { display: block; width: 100%; min-height: 96px; border: 0; border-bottom: 3px solid var(--act); background: none; padding: 0 0 10px; font-size: clamp(22px, 6vw, 30px); line-height: 1.25; font-weight: 600; letter-spacing: -.02em; field-sizing: content } .big textarea:focus-visible { outline: 0 } .big textarea::placeholder { color: color-mix(in srgb, var(--dim), #0000 25%) } .big .bar { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px }
+form.add { display: flex; gap: 6px; margin-top: 24px; border-radius: 12px; border: 1.5px dashed color-mix(in srgb, var(--dim), #0000 40%); padding: 4px 4px 4px 14px } .add input { flex: 1; min-width: 0; height: 40px; border: 0; background: none; font-size: 15px } .add input:focus-visible { outline: 0 } .add:focus-within { border: 1.5px solid var(--act) } .add input:placeholder-shown + .btn { display: none }
+.steps { margin: 34px 0 0; padding: 0; list-style: none; display: grid; gap: 14px; max-width: 760px } .steps li { display: flex; gap: 13px; align-items: flex-start; color: var(--dim); font-size: 15.5px } .steps .n { flex: none; margin-top: 1px }
+.search { display: grid; gap: 8px; max-width: 40em; margin: 22px 0 0 } .search i { height: 11px; border-radius: 4px; background: color-mix(in srgb, var(--ink), #0000 91%) } .search i:last-child { width: 64% }
+</style>
+</head>
+<body>
+<main id="main"></main>
+<script>
+// topics: { id, question, answer }, sources: { id, topic, title, where, date, take, side, quote }. In an answer [source id] is that source.
+const LISTS = {
+  topics: { agent: { question: 'line', answer: 'text' }, needs: ['question'] },
+  sources: { agent: { topic: 'line', title: 'line', where: 'line', date: 'day or none', take: 'text', side: ['for', 'against', 'background'], quote: 'line' }, needs: ['topic', 'title'], ok: (s) => (DB.topics.some((t) => t.id === s.topic) ? '' : 'there is no such question') }
+}
+/* shared.js */
+const SIDES = { for: 'Speaks for it', against: 'Speaks against it', background: 'Background' }
+let picked = superagent.data.get('picked', null), asking = false
+const of = (t) => DB.sources.filter((s) => s.topic === t.id)
+const pick = (id) => { picked = id; asking = false; superagent.data.set('picked', id); redraw(); scrollTo({ top: 0 }) }
+const site = (w) => (w || '').replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')
+const side = (s) => (s.take ? s.side || 'background' : 'none')
+
+function editSource(s) {
+  sheet('Source', s, [['title', 'Title', 'line', true], ['where', 'Address or file', 'line'], ['take', 'What it says about the question', 'text'], ['side', 'It speaks', { for: 'For it', against: 'Against it', background: 'Neither' }], ['quote', 'In its own words', 'text'], ['date', 'Published', 'day']],
+    (v) => { Object.assign(s, v); save('sources'); redraw() },
+    () => { const at = DB.sources.indexOf(s); DB.sources.splice(at, 1); save('sources'); redraw(); toast('Removed: ' + s.title, () => { DB.sources.splice(at, 0, s); save('sources'); redraw() }) })
+}
+
+// The answer with [source id] as the source's number; pressing one shows it.
+function answer(t, all) {
+  const p = el('div', 'answer')
+  for (const [i, part] of t.answer.split(/\[([^\[\]\n]{1,80})\]/).entries()) {
+    const cited = i % 2 ? part.split(/\s*[,;]\s*/).map((id) => all.find((s) => s.id === id)) : []
+    if (!(i % 2)) p.append(part)
+    else if (cited.length && cited.every(Boolean)) p.append(...cited.map((s) => button('n ' + side(s), String(all.indexOf(s) + 1), `Source ${all.indexOf(s) + 1}: ${s.title}`, () => {
+      const c = document.querySelector(`[data-key="s${CSS.escape(s.id)}"]`)
+      c.scrollIntoView({ block: 'center', behavior: calm.matches ? 'auto' : 'smooth' }); c.classList.add('lit'); c.focus({ preventScroll: true }); setTimeout(() => c.classList.remove('lit'), 1800)
+    })))
+    else p.append('[' + part + ']')
+  }
+  return p
+}
+function card(s, all) {
+  const k = side(s), b = button('src ' + k, '', '', () => editSource(s)), body = el('span', '', el('b', '', s.title))
+  const from = [site(s.where), s.date && dayOf(s.date).toLocaleDateString(undefined, { month: 'short', year: 'numeric' })].filter(Boolean).join(' · ')
+  if (from) body.append(el('small', '', from))
+  if (s.take) body.append(el('p', '', s.take)); else body.append(el('em', '', 'Not read yet'))
+  if (s.quote) body.append(el('q', '', s.quote.replace(/^["“”„]+|["“”]+$/g, '')))
+  b.append(el('span', 'n', all.indexOf(s) + 1), body); b.dataset.key = 's' + s.id
+  return b
+}
+
+const big = el('textarea'); big.maxLength = 300; big.dataset.key = 'big'; big.setAttribute('aria-label', 'Your question')
+const question = el('form', 'big', big, el('div', 'bar', button('btn plain', 'Not now', '', () => { asking = false; redraw() }), el('button', 'btn', 'Start')))
+question.onsubmit = (e) => { e.preventDefault(); const q = big.value.replace(/\s+/g, ' ').trim(); if (!q) return big.focus(); const t = { id: uid(), question: q, answer: '' }; DB.topics.push(t); save('topics'); big.value = ''; pick(t.id) }
+big.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); question.requestSubmit() } }
+const line = el('input'); line.maxLength = 400; line.dataset.key = 'add'; line.placeholder = 'Add a source: an address, a file or a title'; line.setAttribute('aria-label', 'Add a source')
+const adding = el('form', 'add', line, el('button', 'btn', 'Add'))
+adding.onsubmit = (e) => { e.preventDefault(); const t = line.value.trim(); if (!t) return; const url = /^(https?:\/\/|www\.)\S+$|^[\w-]+(\.[\w-]+)+\/\S*$/.test(t); DB.sources.push({ id: uid(), topic: picked, title: url ? site(t).split('/')[0] : t, where: url ? t : '', take: '', side: 'background' }); save('sources'); line.value = ''; redraw(); line.focus() }
+
+function draw() {
+  const box = $('main'), t = DB.topics.find((x) => x.id === picked) || DB.topics.at(-1)
+  box.replaceChildren(el('div', '', came(redraw)))
+  if (DB.topics.length) {
+    const tabs = el('nav', 'tabs', ...DB.topics.map((x) => { const b = button('', x.question, '', () => pick(x.id)); b.setAttribute('aria-pressed', x === t && !asking); b.dataset.key = 'q' + x.id; return b }), button('', '+ New question', '', () => { asking = true; redraw(); big.focus() }))
+    tabs.setAttribute('aria-label', 'Questions'); box.append(tabs)
+  }
+  if (!t || asking) {
+    big.placeholder = t ? 'What next?' : 'Should we ship from our own warehouse?'
+    question.querySelector('.plain').hidden = !t
+    box.append(el('h1', '', 'What do you need to know?'), question)
+    if (!t) box.append(el('ol', 'steps', el('li', 'for', el('span', 'n', 1), 'Write the question as you would ask a colleague.'), el('li', 'against', el('span', 'n', 2), AGENT ? 'Ask your agent to look into it. It files its sources here: what speaks for it, and what against.' : 'File your sources: what speaks for it, and what against.'), el('li', 'background', el('span', 'n', 3), AGENT ? 'It writes an answer where every claim has a number, so you can check it.' : 'Write an answer where every claim has a number, so it can be checked.')))
+    return
+  }
+  picked = t.id; const all = of(t), n = (k) => all.filter((s) => side(s) === k), unread = n('none')
+  box.append(fits(el('h1'), .7, t.question))
+  if (t.answer) box.append(answer(t, all)); else box.append(el('div', 'search', el('i'), el('i'), el('i')))
+  const under = el('div', 'under', ask(!all.length ? 'Look into this question and file the sources' : unread.length ? 'Read the sources I added and update the answer' : t.answer ? 'Look for what speaks against this answer' : 'Write the answer from these sources'),
+    button('link', 'Edit', 'Edit question and answer', () => sheet('Question', t, [['question', 'Question', 'line', true], ['answer', 'Answer', 'text']], (v) => { Object.assign(t, v); save('topics'); redraw() },
+      () => { DB.topics = DB.topics.filter((x) => x !== t); DB.sources = DB.sources.filter((s) => s.topic !== t.id); save(); redraw(); toast('Question and its sources removed', () => { DB.topics.push(t); DB.sources.push(...all); save(); redraw() }) })))
+  box.append(under)
+  const f = n('for'), g = n('against')
+  if (f.length + g.length) { const bar = (k, list, w) => el('div', k, el('span', '', list.length + ' ' + w), el('i', '', ...list.slice(0, 12).map(() => el('s')))); box.append(el('div', 'scale', bar('for', f, 'for'), bar('against', g, 'against'))) }
+  const sides = el('div', 'sides')
+  const part = (k, title, list, wide) => list.length && sides.append(el('section', k + (wide ? ' wide' : ''), el('h2', '', title), el('div', 'cards', ...list.map((s) => card(s, all)))))
+  part('none', 'To read', unread, true); part('for', SIDES.for, f); part('against', SIDES.against, g); part('background', SIDES.background, n('background'), true)
+  box.append(sides, adding)
+}
+const redraw = again(draw)
+redraw()
+function onCame(rec, busy) {
+  const at = [...rec.added, ...rec.before], t = at.find(([list]) => list === 'topics')?.[1] ?? DB.sources.find((x) => x.id === at.find(([list]) => list === 'sources')?.[1])?.topic
+  if (t && !busy) pick(t)
+  // The first question is still being written: its place stays.
+  else if (big.value.trim() || document.activeElement === big) asking = true
+}
+</script>
+</body>
+</html>

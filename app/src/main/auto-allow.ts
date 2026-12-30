@@ -15,6 +15,13 @@ export interface AutoAllowState {
   keep: boolean
 }
 
+/**
+ * Whether a change lets agents do more: on while it is off, or kept after a restart while it is not. From a
+ * phone that needs the person's signature (companion/auto-allow-phone.ts); anything else is free.
+ */
+export const allowsMore = (now: AutoAllowState, on: boolean, keep?: boolean): boolean =>
+  on && (!now.on || (keep === true && !now.keep))
+
 export class AutoAllow {
   private on = new Set<string>()
   private kept: Set<string>
@@ -23,6 +30,11 @@ export class AutoAllow {
     this.kept = new Set(parseKept(kv.get(AUTO_ALLOW_KEEP_KEY)))
     // Off at every start, unless the person chose to keep it on.
     for (const ws of this.kept) this.on.add(ws)
+  }
+
+  /** Off, and not kept, for every project `has` says no to: its Conductor went while nobody cleared this. */
+  dropWithout(has: (workspaceId: string) => boolean): void {
+    for (const ws of [...this.kept]) if (!has(ws)) this.set(ws, false)
   }
 
   isOn(workspaceId: string): boolean {

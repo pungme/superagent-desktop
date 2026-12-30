@@ -83,9 +83,10 @@ test('contacts: by hand and by the agent, status history, follow-ups due, Today'
     await page.waitForSelector('.sidebar', { timeout: 20_000 })
     await page.click('.sidebar-item:has-text("e2e-project")')
 
-    // The Todo panel's second tab.
-    await page.locator('.tile-todo-btn:visible, .toolbar-btn[title="Todo"]:visible').first().click()
-    await page.getByTestId('tab-contacts').click()
+    // Asked for by name, as an agent does (a new install has no icon for it yet).
+    await page.evaluate(() =>
+      window.dispatchEvent(new CustomEvent('cove:app-pane', { detail: { pane: 'contacts' } }))
+    )
     const panel = page.getByTestId('contacts-panel')
     await expect(panel).toContainText('Type a name above')
 

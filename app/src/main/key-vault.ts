@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'fs'
 import { randomUUID } from 'crypto'
-import type { Cipher } from './login-vault'
+import type { Cipher, GenStore } from './login-vault'
 import { hiddenForms, secretParts } from './key-hide'
 import { shapeOf, type KeyAsk, type KeyMeta } from '../shared/keys'
 
@@ -10,8 +10,9 @@ import { shapeOf, type KeyAsk, type KeyMeta } from '../shared/keys'
  * a request in cove.db could be written by an agent's shell, with another place than the one the
  * agent was heard asking for.
  *
- * No standing yes is kept: every use asks (security review, 2026-12-22), so an older copy put back
- * brings back older keys and nothing that would let one be used.
+ * "Always allow" is for one exact command (key-always.ts) and follows the logins' rule (login-vault.ts
+ * GenStore): a file put back from an older copy, or a count that is gone, keeps the keys and drops
+ * every "Always".
  */
 
 export interface KeyRecord {
@@ -23,9 +24,19 @@ export interface KeyRecord {
   updatedAt: number
   lastUsedAt?: number
   useCount: number
+  /** Commands the person said "Always" to: by mark, with the line Settings shows. */
+  allowed?: { id: string; hash: string; what: string; label: string; at: number; rule?: number }[]
 }
 
+const ALLOWED_MAX = 50
+/**
+ * Which rule offered an "Always" (key-always.ts, key-programs.ts). Raise it when the rule gets stricter:
+ * what an older one gave is taken out of the vault, so it neither counts nor stands in Settings.
+ */
+export const ALWAYS_RULE = 6
+
 interface VaultFile {
+  gen: number
   keys: KeyRecord[]
   asks: KeyAsk[]
 }
@@ -35,20 +46,28 @@ const MAGIC = 'superagent-keys'
 export class KeyVault {
   private data: VaultFile | null = null
   private unreadable = false
+  /** An older copy could not be told from the real file: no "Always". */
+  private unguarded = false
   /** What is looked for in agents' text; worked out again when the keys change. */
   private forms: string[] | null = null
+  /** Taken back, also when that could not be written: these ask until the app starts again. */
+  private readonly halted = new Set<string>()
 
   constructor(
     private readonly path: string,
     private readonly cipher: () => Cipher | null,
-    private readonly now: () => number = Date.now
+    private readonly now: () => number = Date.now,
+    private readonly gens: GenStore | null = null
   ) {}
 
   private load(): VaultFile | null {
     if (this.data) return this.data
     const c = this.cipher()
     if (!c) return null
+    const kept = this.gens ? this.gens.read() : 'unavailable'
+    if (kept === 'unavailable') this.unguarded = true
     const empty = (): VaultFile => ({
+      gen: typeof kept === 'number' ? kept : 0,
       keys: [],
       asks: []
     })
@@ -57,7 +76,14 @@ export class KeyVault {
       const text = c.open(readFileSync(this.path))
       const p = text ? (JSON.parse(text) as { magic?: string } & VaultFile) : null
       if (p && p.magic === MAGIC && Array.isArray(p.keys)) {
-        this.data = { keys: p.keys, asks: p.asks ?? [] }
+        const gen = typeof p.gen === 'number' ? p.gen : 0
+        this.data = { gen, keys: p.keys, asks: p.asks ?? [] }
+        if ((typeof kept === 'number' && gen < kept) || (kept === null && gen > 0)) {
+          for (const k of this.data.keys) delete k.allowed
+          if (typeof kept === 'number') this.data.gen = kept
+          this.save()
+        }
+        this.dropOldRule()
         return this.data
       }
     } catch {
@@ -65,6 +91,21 @@ export class KeyVault {
     }
     this.unreadable = true
     return (this.data = empty())
+  }
+
+  private dropOldRule(): void {
+    let gone = false
+    for (const k of this.data?.keys ?? []) {
+      const now = k.allowed?.filter((a) => a.rule === ALWAYS_RULE)
+      if (now?.length === k.allowed?.length) continue
+      gone = true
+      k.allowed = now
+    }
+    try {
+      if (gone) this.save()
+    } catch {
+      // Not written: taken out here, and again at the next start.
+    }
   }
 
   private save(): void {
@@ -79,9 +120,12 @@ export class KeyVault {
       this.unreadable = false
     }
     this.forms = null
+    this.data.gen += 1
     const tmp = `${this.path}.tmp`
     writeFileSync(tmp, c.seal(JSON.stringify({ magic: MAGIC, ...this.data })), { mode: 0o600 })
     renameSync(tmp, this.path)
+    // File first, then the count, as login-vault.ts: a crash in between is a newer file, which is fine.
+    if (this.gens && !this.gens.write(this.data.gen)) this.unguarded = true
   }
 
   ready(): boolean {
@@ -99,7 +143,8 @@ export class KeyVault {
         createdAt: k.createdAt,
         updatedAt: k.updatedAt,
         ...(k.lastUsedAt ? { lastUsedAt: k.lastUsedAt } : {}),
-        useCount: k.useCount
+        useCount: k.useCount,
+        ...(k.allowed?.length ? { allowed: k.allowed.map(({ id, label }) => ({ id, label })) } : {})
       }))
   }
 
@@ -120,6 +165,8 @@ export class KeyVault {
     if (old) {
       old.value = value
       old.updatedAt = at
+      // Another key may do more: each command is asked about again.
+      delete old.allowed
     } else
       d.keys.push({
         id: randomUUID(),
@@ -139,6 +186,66 @@ export class KeyVault {
     d.keys = d.keys.filter((k) => k.id !== id)
     this.save()
     return true
+  }
+
+  /** "Always" can be told from an older copy here. */
+  guarded(): boolean {
+    this.load()
+    return !this.unguarded
+  }
+
+  /**
+   * "Always allow", for this mark (key-always.ts), on every key the command gets. `what`: the command as the
+   * card showed it. Allowed again after its code changed, it takes the place of the older yes.
+   */
+  allow(ids: string[], hash: string, what: string, label: string): void {
+    const keys = (this.load()?.keys ?? []).filter((k) => ids.includes(k.id))
+    if (keys.length !== new Set(ids).size) return // one was deleted meanwhile
+    this.setAllowed(keys, (k) =>
+      [
+        ...(k.allowed ?? []).filter((a) => a.what !== what),
+        { id: randomUUID(), hash, what, label, at: this.now(), rule: ALWAYS_RULE }
+      ].slice(-ALLOWED_MAX)
+    )
+    this.halted.delete(hash)
+  }
+
+  /** The list is what the file says: a change that could not be written is undone here, and thrown. */
+  private setAllowed(
+    keys: KeyRecord[],
+    to: (k: KeyRecord) => NonNullable<KeyRecord['allowed']>
+  ): void {
+    const was = keys.map((k) => k.allowed)
+    for (const k of keys) k.allowed = to(k)
+    try {
+      this.save()
+    } catch (e) {
+      keys.forEach((k, i) => (k.allowed = was[i]))
+      throw e
+    }
+  }
+
+  isAllowed(ids: string[], hash: string): boolean {
+    const keys = this.load()?.keys ?? []
+    if (this.unguarded || !ids.length || this.halted.has(hash)) return false
+    return ids.every((id) => keys.find((k) => k.id === id)?.allowed?.some((a) => a.hash === hash))
+  }
+
+  /** Settings: this command asks again. */
+  disallow(id: string, allowedId: string): boolean {
+    const k = this.load()?.keys.find((x) => x.id === id)
+    const gone = k?.allowed?.find((a) => a.id === allowedId)
+    if (!k || !gone) return false
+    this.halted.add(gone.hash)
+    this.setAllowed([k], (x) => (x.allowed ?? []).filter((a) => a.id !== allowedId))
+    return true
+  }
+
+  /** Its files changed while it ran: this mark counts no more, on any key. */
+  drop(hash: string): void {
+    this.halted.add(hash)
+    const keys = (this.load()?.keys ?? []).filter((k) => k.allowed?.some((a) => a.hash === hash))
+    if (keys.length) this.setAllowed(keys, (k) => (k.allowed ?? []).filter((a) => a.hash !== hash))
   }
 
   used(ids: string[]): void {

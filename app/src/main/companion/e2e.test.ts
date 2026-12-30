@@ -34,6 +34,8 @@ const h = vi.hoisted(() => {
     unkept: 'none' as 'none' | 'changes' | 'unknown',
     merges: 0,
     queued: [] as { id: string; text: string }[],
+    /** Every open card of every board; also what any one board lists. */
+    cards: [] as Record<string, unknown>[],
     mergeGate: null as Promise<void> | null,
     mergeAnswer: { ok: true, committed: true } as { ok: boolean; reason?: string; committed?: boolean },
     bulk: {} as typeof import('../conductor-cleanup').bulkForPhone,
@@ -66,6 +68,7 @@ const h = vi.hoisted(() => {
     refuse: '' as string,
     /** The opening message of every chat a branch was cut for, in order. */
     branchCuts: [] as string[],
+    created: [] as string[],
     /** Where the next branch cut puts its copy; null: no copy (no repo here). */
     cutTo: null as string | null,
     /** Each chat's own copy of the project, once one is cut for it. */
@@ -165,9 +168,9 @@ vi.mock('../store', () => ({
           }
         : undefined,
   getWorkspace: (id: string) =>
-    id === 'w1'
+    id === 'w1' || id === 'w2'
       ? {
-          id: 'w1',
+          id,
           groupId: 'g1',
           name: 'rowfill',
           path: '/tmp/rowfill',
@@ -192,14 +195,23 @@ vi.mock('../store', () => ({
   kvDel: (k: string) => h.kv.delete(k),
   kvByPrefix: (p: string) => new Map([...h.kv].filter(([k]) => k.startsWith(p))),
   listCalendarEvents: () => [],
-  openCards: () => [],
+  openCards: () => h.cards,
   isPendingBranch: (id: string) => h.kv.get(`pendingBranch:${id}`) === '1',
   markPendingBranch: (id: string) => h.kv.set(`pendingBranch:${id}`, '1'),
   takePendingBranch: (id: string) => h.kv.delete(`pendingBranch:${id}`),
-  listCards: () => [],
-  createChat: () => 'c-new',
+  announceBoard: () => {},
+  listCards: () => h.cards,
+  getCard: (id: string) => h.cards.find((c) => c.id === id),
+  updateCard: (id: string, patch: object) =>
+    Object.assign(h.cards.find((c) => c.id === id)!, patch),
+  createChat: (workspaceId: string) => (h.created.push(workspaceId), 'c-new'),
+  spaceOfChat: () => 'default',
   deleteChat: () => undefined,
-  takeQueuedSends: () => h.queued.splice(0),
+  listQueuedSends: () => [...h.queued],
+  cancelQueuedSend: (_chatId: string, id: string) => {
+    h.queued = h.queued.filter((q) => q.id !== id)
+    return true
+  },
   setChatTitle: () => undefined,
   setChatSession: () => undefined,
   lastChatPreview: () => null,
@@ -270,6 +282,8 @@ vi.mock('./devices', async () => {
     beginRekey: () => null,
     commitRekey: () => undefined,
     devicesWithPush: () => [],
+    approvalKeyOf: () => null,
+    enrollApprovalKey: () => 'refused',
     allDeviceKeys: () =>
       [...h.devices.values()].map((d) => ({ id: d.id, keys: deriveKeys(d.secret, machineId()) }))
   }
@@ -307,6 +321,7 @@ vi.mock('../agent', () => ({
     })
     return true
   },
+  isFolding: () => false,
   agentPidsOf: () => [],
   hardInterruptAgent: async () => true,
   stopAgent: (id: string) => {
@@ -322,6 +337,9 @@ vi.mock('../hooks', () => ({
   gateIsMacOnly: () => false,
   gateIsLogin: () => false,
   onPhoneAllowedMac: () => {},
+  setPhonePairedProbe: () => {},
+  resolveSecureGate: () => false,
+  TOOL_WAIT_MS: 240_000,
   resolveGate: (id: string, approve: boolean) => {
     if (!h.gates.has(id)) return false
     h.gates.delete(id)
@@ -360,7 +378,10 @@ vi.mock('../files', () => ({
   listWorktrees: async () => []
 }))
 // Saving ignored files, on real repos: chat-delete.test.ts.
-vi.mock('../close-guard-core', () => ({ saveIgnoredFiles: async () => true }))
+vi.mock('../close-guard-core', () => ({
+  saveIgnoredFiles: async () => true,
+  saveSuperagents: async () => true
+}))
 vi.mock('../chat-copy', () => ({
   copyKind: () => 'repo',
   // The first message cuts a branch on a real project. Here there is no repo to
@@ -503,6 +524,9 @@ class FakePhone {
 
 beforeAll(async () => {
   _setLanForTests([{ address: '127.0.0.1', netmask: '255.0.0.0' }])
+  // Tests may only reach a relay that is allowed by name, and on this Mac (network-policy.ts).
+  vi.stubEnv('COVE_E2E_RELAY', '1')
+  vi.stubEnv('COVE_RELAY_URL', `ws://127.0.0.1:${port()}`)
   h.kv.set('companion.relay', `ws://127.0.0.1:${port()}`)
   startCompanionLog()
   startCompanion()
@@ -907,7 +931,7 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     const phone = new FakePhone(secret)
     await phone.connect()
     phone.send({ ...hello, caps: ['bulk-delete'] })
-    expect(await phone.until((f) => f.t === 'welcome')).toMatchObject({ machine: { conductor: 16 } })
+    expect(await phone.until((f) => f.t === 'welcome')).toMatchObject({ machine: { conductor: 17 } })
     const event = async (type: string): Promise<Record<string, never>> => {
       const f = await phone.until((x) => x.t === 'bulkDelete' && x.event.type === type)
       return (f as unknown as { event: Record<string, never> }).event
@@ -1097,6 +1121,45 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
       phone.ws.close()
     }
   )
+
+  it('a Stop leaves the queue for the turn after the next one, though an exit says "not busy" twice', async () => {
+    const phone = new FakePhone(secret)
+    await phone.connect()
+    phone.send({ t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/0.1' })
+    await phone.until((f) => f.t === 'welcome')
+    const s = { id: 's-stop', chatId: 'c1', workspaceId: 'w1', owned: false }
+    const turn = (id: string): unknown => h.agentBus.emit('user', { ...s, id, text: 'x', images: [], from: 'ios' })
+    // What the tests before sent is with its agent.
+    for (const { id } of h.sent) h.agentBus.emit('event', { id, event: { type: 'system' } })
+    await vi.waitFor(() => expect(h.queued).toHaveLength(0))
+    for (const [id, x] of h.sessions) if (x.chatId === 'c1') h.sessions.delete(id)
+    h.agentBus.emit('exit', { ...s, code: null, deliberate: true })
+    h.sessions.set(s.id, s)
+    try {
+      turn(s.id)
+      phone.send({ t: 'req', id: 'q1', method: 'chat.interrupt', params: { chatId: 'c1' } })
+      await phone.until((f) => f.t === 'res' && f.id === 'q1')
+      h.queued.push({ id: 'q-stop', text: 'after stop' })
+      const before = h.sent.length
+      h.sessions.delete(s.id)
+      h.agentBus.emit('exit', { ...s, code: null, deliberate: true })
+      logBus.emit('busy', { chatId: 'c1' }) // reaper.ts
+      await new Promise((r) => setTimeout(r, 100))
+      expect(h.sent.length).toBe(before)
+      expect(h.queued).toHaveLength(1)
+      turn('s-next')
+      h.agentBus.emit('exit', { ...s, id: 's-next', code: null, deliberate: true })
+      await vi.waitFor(() => expect(h.sent.slice(before).map((x) => x.text)).toEqual(['after stop']))
+      // The agent says something: it has it, and only now the row goes.
+      expect(h.queued).toHaveLength(1)
+      h.agentBus.emit('event', { id: h.sent.at(-1)!.id, chatId: 'c1', event: { type: 'system' } })
+      await vi.waitFor(() => expect(h.queued).toHaveLength(0))
+    } finally {
+      h.queued = []
+      for (const [id, x] of h.sessions) if (x.chatId === 'c1') h.sessions.delete(id)
+    }
+    phone.ws.close()
+  })
 
   it('the phone can duplicate a conversation', async () => {
     const phone = new FakePhone(secret)
@@ -1326,6 +1389,67 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     phone.ws.close()
   })
 
+  it('makes one chat for one request, however often a phone asks', async () => {
+    const phone = new FakePhone(secret)
+    await phone.connect()
+    phone.send({ t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/0.1' })
+    await phone.until((f) => f.t === 'welcome')
+    h.created.length = 0
+    const ask = async (id: string, requestId?: string): Promise<unknown> => {
+      phone.send({ t: 'req', id, method: 'chat.create', params: { workspaceId: 'w1', requestId } })
+      return phone.until((f) => f.t === 'res' && (f as { id: string }).id === id)
+    }
+    for (const id of ['q1', 'q2']) {
+      expect(await ask(id, 'share-1')).toMatchObject({ ok: true, result: { chatId: 'c-new' } })
+    }
+    expect(h.created).toEqual(['w1'])
+    await ask('q3', 'share-2')
+    await ask('q4')
+    await ask('q5')
+    expect(h.created).toHaveLength(4)
+    phone.ws.close()
+  })
+
+  // A share whose first new chat failed is aimed at another project: it landed in the first one, and the phone said the second.
+  it('the same request for another project or workspace is another chat', async () => {
+    const phone = new FakePhone(secret)
+    await phone.connect()
+    phone.send({ t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/0.1' })
+    await phone.until((f) => f.t === 'welcome')
+    h.created.length = 0
+    const ask = async (id: string, workspaceId: string, spaceId?: string): Promise<unknown> => {
+      const params = { workspaceId, spaceId, requestId: 'share-moved' }
+      phone.send({ t: 'req', id, method: 'chat.create', params })
+      return phone.until((f) => f.t === 'res' && (f as { id: string }).id === id)
+    }
+    await ask('m1', 'w1')
+    await ask('m2', 'w2')
+    await ask('m3', 'w1', 'hobby')
+    await ask('m4', 'w1')
+    expect(h.created).toEqual(['w1', 'w2', 'w1'])
+    phone.ws.close()
+  })
+
+  // "I have that one" to a message for another chat made the phone say it was there.
+  it('a message id taken in one chat is not taken in another', async () => {
+    const phone = new FakePhone(secret)
+    await phone.connect()
+    phone.send({ t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/0.1' })
+    await phone.until((f) => f.t === 'welcome')
+    const send = async (id: string, chatId: string): Promise<unknown> => {
+      const params = { chatId, text: 'moved', localId: 'L-moved' }
+      phone.send({ t: 'req', id, method: 'chat.send', params })
+      return phone.until((f) => f.t === 'res' && (f as { id: string }).id === id)
+    }
+    expect(await send('v1', 'c1')).toMatchObject({ ok: true })
+    const other = (await send('v2', 'c-new')) as { ok: boolean; result?: { duplicate?: boolean } }
+    expect(other.ok).toBe(true)
+    expect(other.result?.duplicate).toBeUndefined()
+    expect(await send('v3', 'c-new')).toMatchObject({ result: { duplicate: true } })
+    expect(h.sent.filter((s) => s.localId === 'L-moved')).toHaveLength(2)
+    phone.ws.close()
+  })
+
   it('a new conversation from the phone runs its agent in its own copy, not the project folder', async () => {
     const phone = new FakePhone(secret)
     await phone.connect()
@@ -1429,8 +1553,75 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     await sheet.until((f) => (heard.push(f.t), f.t === 'pong'))
     expect(heard).toEqual(['welcome', 'res', 'pong'])
     expect(h.sent.length - before).toBe(1)
+    // Keys and logins: the sheet's link may not answer, nor leave a key to sign with; the app's may.
+    for (const [id, method, params] of [
+      ['k1', 'approval.enroll', { key: 'AAAA' }],
+      ['k2', 'approval.secure', { id: 'gate-x', approve: true, digest: 'd', sig: 's' }],
+      ['k3', 'approval.again', { id: 'gate-x' }],
+      ['k7', 'approval.card', { id: 'gate-x' }],
+      ['k5', 'macAsk.open', { kind: 'close', workspaceId: 'w1', chatId: 'c1' }],
+      ['k6', 'macAsk.answer', { id: 'mac-x', button: 'close' }]
+    ] as const) {
+      sheet.send({ t: 'req', id, method, params })
+      expect(await sheet.until((f) => f.t === 'res')).toMatchObject({
+        id,
+        ok: false,
+        error: { code: 'unavailable' }
+      })
+    }
+    app.send({ t: 'req', id: 'k4', method: 'approval.secure', params: { id: 'gate-x', approve: true, digest: 'd', sig: 's' } })
+    const gone = await app.until((f) => f.t === 'res' && f.id === 'k4')
+    expect(gone).toMatchObject({ ok: false })
+    expect(gone).not.toMatchObject({ error: { code: 'unavailable' } })
+    app.send({ t: 'req', id: 'k8', method: 'approval.card', params: { id: 'gate-x' } })
+    expect(await app.until((f) => f.t === 'res' && f.id === 'k8')).toMatchObject({ ok: false, error: { code: 'gone' } })
     sheet.ws.close()
     app.ws.close()
+  })
+
+  it('the Mac’s clean-up question is on the phones that can show it, answered once, and an older app hears nothing', async () => {
+    const { linkMacAsks, macAsksChanged } = await import('./mac-asks-live')
+    const { tellMacAsks } = await import('./index')
+    let card: import('../../shared/cleanup-agent').CleanupCard | null = null
+    const answers: unknown[] = []
+    linkMacAsks(
+      {
+        cleanupCard: () => card,
+        answerCleanup: async (a: unknown) => {
+          answers.push(a)
+          card = null
+          return { text: 'Freed 6.0 GB.' }
+        },
+        oldAgents: () => null
+      } as never,
+      tellMacAsks
+    )
+    const old = new FakePhone(secret)
+    await old.connect()
+    old.send({ t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/2.0', caps: ['bulk-delete'] })
+    await old.until((f) => f.t === 'welcome')
+    const phone = new FakePhone(secret)
+    await phone.connect()
+    phone.send({ t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/2.0', caps: ['mac-asks'] })
+    type Asks = { asks: { id: string; items: unknown[] }[] }
+    const heard = async (): Promise<Asks> => (await phone.until((f) => f.t === 'macAsks')) as unknown as Asks
+    expect((await heard()).asks).toEqual([])
+    card = { type: 'question', items: [{ id: 'cache:1', kind: 'cache', title: 'Gradle', what: 'Build files.', detail: 'old', bytes: 6e9 }] }
+    macAsksChanged('clean-up')
+    const [ask] = (await heard()).asks
+    const say = async (id: string): Promise<unknown> => {
+      phone.send({ t: 'req', id, method: 'macAsk.answer', params: { id: ask.id, button: 'go', ids: ['cache:1'] } })
+      return phone.until((f) => f.t === 'res' && f.id === id)
+    }
+    expect(await say('m1')).toMatchObject({ ok: true, result: { text: 'Freed 6.0 GB.' } })
+    expect(await say('m2')).toMatchObject({ ok: false, error: { code: 'gone' } })
+    expect(answers).toEqual([{ type: 'question', ids: ['cache:1'] }])
+    const seen: string[] = []
+    old.send({ t: 'ping' })
+    await old.until((f) => (seen.push(f.t), f.t === 'pong'))
+    expect(seen).not.toContain('macAsks')
+    old.ws.close()
+    phone.ws.close()
   })
 
   // ---- the same Wi-Fi link (direct-server.ts) ----
@@ -1854,6 +2045,171 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     expect(h.paneEvents.length).toBe(before)
     h.paneUrl = ''
     phone.ws.close()
+  })
+
+  it('thousands of long cards: Today and a Todo list fit, what cannot is refused, the link stays up', async () => {
+    const lost: unknown[] = []
+    const onLost = (s: { state: string }): void => void (s.state !== 'connected' && lost.push(s))
+    companionBus.on('state', () => onLost(companionState().relay))
+    const card = (i: number, body: string): Record<string, unknown> => ({
+      id: `card-${i}`,
+      workspaceId: `w${i % 9}`,
+      title: `Card ${i}`,
+      body,
+      status: 'todo',
+      chatId: null,
+      branch: null,
+      images: [],
+      tags: [],
+      position: i,
+      createdAt: 1,
+      updatedAt: 1
+    })
+    // What the App Store app says and asks; an older one says no caps at all.
+    for (const caps of [['chats-delta', 'bulk-delete', 'prompts'], undefined]) {
+      const phone = new FakePhone(secret)
+      await phone.connect()
+      phone.send({ t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/1.0.3', caps })
+      await phone.until((f) => f.t === 'welcome')
+      let n = 0
+      const ask = async (method: string, params: unknown): Promise<unknown> => {
+        const id = `big-${++n}`
+        phone.send({ t: 'req', id, method, params })
+        return phone.until((f) => f.t === 'res' && f.id === id)
+      }
+      h.cards = Array.from({ length: 5000 }, (_, i) => card(i, 'long '.repeat(800)))
+      const today = await ask('today.get', { date: '2026-12-28' })
+      expect(today).toMatchObject({ ok: true })
+      const cards = (today as { result: { cards: { title: string }[] } }).result.cards
+      expect(cards).toHaveLength(9 * 41)
+      expect(cards[40].title).toMatch(/^516 more, 556 in all/)
+
+      h.cards = Array.from({ length: 1000 }, (_, i) => card(i, 'long '.repeat(300)))
+      const board = await ask('board.list', { workspaceId: 'w1' })
+      expect((board as { result: unknown[] }).result).toHaveLength(1000)
+
+      // A card opened from that list and saved with a new title: its text on the Mac stays whole.
+      const got = (board as { result: { id: string; body: string }[] }).result[5]
+      expect(got.body.length).toBeLessThan(1500)
+      await ask('board.update', { id: got.id, title: 'Renamed', body: got.body })
+      expect(h.cards[5]).toMatchObject({ title: 'Renamed', body: 'long '.repeat(300) })
+
+      // The list grows and is sent again, cut shorter; the card opened before that is saved.
+      const words = Array.from({ length: 800 }, (_, i) => `w${i} `).join('')
+      h.cards = Array.from({ length: 300 }, (_, i) => card(i, words))
+      const open = async (): Promise<string> =>
+        ((await ask('board.list', { workspaceId: 'w1' })) as { result: { body: string }[] })
+          .result[5].body
+      const first = await open()
+      h.cards.push(...Array.from({ length: 900 }, (_, i) => card(300 + i, words)))
+      expect((await open()).length).toBeLessThan(first.length - 500)
+      expect(
+        await ask('board.update', { id: 'card-5', title: 'A', body: `Hi ${first}` })
+      ).toMatchObject({ ok: true })
+      expect(h.cards[5]).toMatchObject({ title: 'A', body: `Hi ${words}` })
+      // Notes typed after the line, one that fits and one that would push the end out.
+      const noted = await open()
+      expect(
+        await ask('board.update', { id: 'card-5', body: `${noted}\nCalled them.` })
+      ).toMatchObject({ ok: true })
+      expect(h.cards[5]).toMatchObject({ body: `Hi ${words}\nCalled them.` })
+      expect(
+        await ask('board.update', { id: 'card-5', body: `${'x'.repeat(600)}${await open()}` })
+      ).toMatchObject({ ok: false, error: { message: expect.stringMatching(/a card holds 4,000/) } })
+      expect(h.cards[5]).toMatchObject({ body: `Hi ${words}\nCalled them.` })
+      // Saved again from the old text: the card is another by now, so said, not written.
+      expect(await ask('board.update', { id: 'card-5', title: 'B', body: first })).toMatchObject({
+        ok: false,
+        error: { message: expect.stringMatching(/^Not saved/) }
+      })
+      expect(h.cards[5]).toMatchObject({ title: 'A', body: `Hi ${words}\nCalled them.` })
+
+      // Too many for one message even without their texts: said, not sent.
+      h.cards = Array.from({ length: 9000 }, (_, i) => card(i, ''))
+      expect(await ask('board.list', { workspaceId: 'w1' })).toMatchObject({
+        ok: false,
+        error: { code: 'unavailable', message: expect.stringMatching(/too big to send/) }
+      })
+      // The same connection still answers.
+      expect(await ask('chat.list', {})).toMatchObject({ ok: true })
+      expect(phone.ws.readyState).toBe(WebSocket.OPEN)
+      phone.ws.close()
+    }
+    h.cards = []
+    expect(lost).toEqual([])
+    expect(companionState().relay.state).toBe('connected')
+  })
+
+  it('two phones keep separate records of the cards each was sent cut', async () => {
+    const kept = h.devices.get('iphone-1')!
+    const other = randomBytes(32)
+    h.devices.set('iphone-2', { ...kept, id: 'iphone-2', secret: other })
+    h.kv.set('companion.boardCuts.iphone-1', '{}')
+    const words = Array.from({ length: 800 }, (_, i) => `w${i} `).join('')
+    const card = (i: number): Record<string, unknown> => ({
+      id: `card-${i}`,
+      workspaceId: 'w1',
+      title: `Card ${i}`,
+      body: words,
+      status: 'todo',
+      images: [],
+      tags: []
+    })
+    const on = async (
+      device: string,
+      key: Buffer
+    ): Promise<{ ask: (method: string, params: unknown) => Promise<unknown>; ws: WebSocket }> => {
+      const phone = new FakePhone(key)
+      await phone.connect()
+      phone.send({ t: 'hello', v: 1, device, token, app: 'ios/1.0.16' })
+      await phone.until((f) => f.t === 'welcome')
+      let n = 0
+      return {
+        ws: phone.ws,
+        ask: (method, params) => {
+          const id = `${device}-${++n}`
+          phone.send({ t: 'req', id, method, params })
+          return phone.until((f) => f.t === 'res' && f.id === id)
+        }
+      }
+    }
+    const one = await on('iphone-1', secret)
+    const two = await on('iphone-2', other)
+
+    // The first phone is sent the card cut, the second one whole.
+    h.cards = Array.from({ length: 1200 }, (_, i) => card(i))
+    const cut = (await one.ask('board.list', { workspaceId: 'w1' })) as {
+      result: { body: string }[]
+    }
+    expect(cut.result[5].body).toContain('more characters on the Mac')
+    h.cards = [card(5)]
+    const whole = (await two.ask('board.list', { workspaceId: 'w1' })) as {
+      result: { body: string }[]
+    }
+    expect(whole.result[0].body).toBe(words)
+
+    // The first may not replace what it never saw the end of; the second may.
+    const save = { id: 'card-5', body: 'Rewritten' }
+    expect(await one.ask('board.update', save)).toMatchObject({
+      ok: false,
+      error: { message: expect.stringMatching(/^Not saved/) }
+    })
+    expect(h.cards[0]).toMatchObject({ body: words })
+    // Nor once the other is sent the card by a project panel; its own answer from there does count.
+    const answer = { id: 'card-5', path: '/not/one/of/its/pictures' }
+    expect(await two.ask('panels.cardImageRemove', answer)).toMatchObject({ ok: true })
+    expect(await one.ask('board.update', save)).toMatchObject({ ok: false })
+    expect(await two.ask('board.update', save)).toMatchObject({ ok: true })
+    expect(h.cards[0]).toMatchObject({ body: 'Rewritten' })
+    h.cards = [card(5)]
+    expect(await one.ask('panels.cardImageRemove', answer)).toMatchObject({ ok: true })
+    expect(await one.ask('board.update', save)).toMatchObject({ ok: true })
+
+    one.ws.close()
+    two.ws.close()
+    h.cards = []
+    h.devices.delete('iphone-2')
+    pairingBus.emit('changed')
   })
 
   it('phones kept by the relay when our link is replaced are asked to reconnect, then welcomed', async () => {

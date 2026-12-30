@@ -280,6 +280,8 @@ export function _resetLogForTests(): void {
   backfilled.clear()
   projectors.clear()
   generating.clear()
+  generatingSession.clear()
+  cancelledSessions.clear()
 }
 
 /**
@@ -289,6 +291,9 @@ export function _resetLogForTests(): void {
  * turns too.
  */
 const generating = new Map<string, string | undefined>() // chatId → workspaceId
+const generatingSession = new Map<string, string>() // chatId → session that owns the turn
+/** Stopped sessions whose process may still say something on its way out: it starts no turn. */
+const cancelledSessions = new Set<string>()
 /** Another live session runs this chat now: `id` is an old process on its way out. */
 function replacedBy(chatId: string, id: string): boolean {
   return listSessions().some((s) => s.chatId === chatId && s.id !== id)
@@ -311,11 +316,17 @@ export function generatingIn(workspaceId: string): boolean {
   for (const w of generating.values()) if (w === workspaceId) return true
   return false
 }
-function setGenerating(chatId: string, workspaceId: string | undefined, on: boolean): void {
+function setGenerating(chatId: string, workspaceId: string | undefined, on: boolean, sessionId?: string): void {
   const was = generating.has(chatId)
   if (on) generating.set(chatId, workspaceId)
-  else generating.delete(chatId)
+  else { generating.delete(chatId); generatingSession.delete(chatId) }
+  if (on && sessionId) generatingSession.set(chatId, sessionId)
   if (was !== on) logBus.emit('busy', { chatId, workspaceId })
+}
+
+/** A chat whose agent was stopped for good: no exit is reported for a stop that was asked for. */
+export function turnStopped(chatId: string, workspaceId: string): void {
+  setGenerating(chatId, workspaceId, false)
 }
 
 export function startCompanionLog(): void {
@@ -354,8 +365,8 @@ export function startCompanionLog(): void {
       if (!chatId) return
       if (event.type === 'result' && !event.parent_tool_use_id && !replacedBy(chatId, id))
         setGenerating(chatId, workspaceId, false)
-      else if (startsTurnByItself(event) && !replacedBy(chatId, id))
-        setGenerating(chatId, workspaceId, true)
+      else if (startsTurnByItself(event) && !cancelledSessions.has(id) && !replacedBy(chatId, id))
+        setGenerating(chatId, workspaceId, true, id)
       let p = projectors.get(id)
       if (!p) {
         p = new TranscriptProjector()
@@ -445,7 +456,7 @@ export function startCompanionLog(): void {
       via?: 'conductor' | 'agent'
     }) => {
       if (!chatId) return
-      setGenerating(chatId, workspaceId, true)
+      setGenerating(chatId, workspaceId, true, id)
       const data: WireEventData = {
         kind: 'user',
         id: localId ?? `u-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -469,8 +480,8 @@ export function startCompanionLog(): void {
 
   // An automatic resend (after an account/model/provider switch, reset, or retry): the
   // person's bubble is already in the log, so only mark the turn active again.
-  agentBus.on('resend', ({ chatId, workspaceId }: { chatId?: string; workspaceId?: string }) => {
-    if (chatId) setGenerating(chatId, workspaceId, true)
+  agentBus.on('resend', ({ id, chatId, workspaceId }: { id: string; chatId?: string; workspaceId?: string }) => {
+    if (chatId) setGenerating(chatId, workspaceId, true, id)
   })
 
   // The CLI tries the first-choice model again every turn, so this would
@@ -511,6 +522,12 @@ export function startCompanionLog(): void {
       })
   })
 
+  agentBus.on('turn-cancelled', ({ id, chatId, workspaceId }: { id: string; chatId?: string; workspaceId?: string }) => {
+    if (!chatId) return
+    cancelledSessions.add(id)
+    if (generatingSession.get(chatId) === id) setGenerating(chatId, workspaceId, false)
+  })
+
   agentBus.on(
     'exit',
     ({
@@ -525,6 +542,7 @@ export function startCompanionLog(): void {
       deliberate?: boolean
     }) => {
       projectors.delete(id)
+      cancelledSessions.delete(id)
       // A process that was replaced (an account switch starts the new one before the old
       // one has exited) says nothing about the chat's turn: the new run is still working.
       // Clearing it here made #181-#183 read "Not finished" with the limit question on

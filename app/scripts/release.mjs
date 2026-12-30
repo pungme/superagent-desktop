@@ -18,16 +18,42 @@
  * So: every check is a hard failure, the credentials are loaded here rather
  * than relied on from the shell, and nothing is uploaded until the artifacts on
  * disk have been verified to be what they claim.
+ *
+ * `npm run release` does all of it, in a row, on this Mac. The workflow
+ * (.github/workflows/release.yml) does the same parts in jobs side by side:
+ *
+ *   draft            the checks that need no build, and an empty draft release
+ *   build            build, sign, notarize, staple, verify (the only part with Apple's secrets)
+ *   check-draft      is the draft still there? (before a long build)
+ *   upload           the Mac files into the draft
+ *   upload-windows   the Windows files, into the draft or the release
+ *   publish          the draft becomes public; runs only after every check passed
+ *   mirror           the Mac update feed on "windows-beta"
+ *   discard          remove the draft of a run that failed
+ *
+ * What they do on GitHub is in release-github.mjs.
  */
 import { execFileSync, spawnSync } from 'node:child_process'
-import { createReadStream, readFileSync, existsSync, writeFileSync } from 'node:fs'
+import { appendFileSync, createReadStream, readFileSync, existsSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { statSync } from 'node:fs'
-import { join, dirname, basename } from 'node:path'
+import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import {
+  MIRROR_TAG,
+  assertOpen,
+  discardDraft,
+  isBeta,
+  macFiles,
+  makeDraft,
+  publishDraft,
+  uploadMac,
+  uploadWindows
+} from './release-github.mjs'
 
 const APP = join(dirname(fileURLToPath(import.meta.url)), '..')
 const DIST = join(APP, 'dist')
+const dmg = join(DIST, 'SuperAgent.dmg')
 
 const die = (msg, fix) => {
   console.error(`\n  RELEASE STOPPED\n\n  ${msg}\n${fix ? `\n  Fix: ${fix}\n` : ''}`)
@@ -117,24 +143,26 @@ function checkGitClean() {
     die(`these commits are not on origin/${branch} yet:\n\n${ahead}`, `git push origin ${branch}`)
 }
 
-function readVersion() {
+/** `tagged`: a tag is fine when it is on this commit (publishing again after a lost connection). */
+function readVersion({ tagged = false } = {}) {
   const v = JSON.parse(readFileSync(join(APP, 'package.json'), 'utf8')).version
   if (!existsSync(join(APP, `notes-${v}.md`)))
     die(`app/notes-${v}.md is missing — every release has notes.`, `write app/notes-${v}.md`)
   const tags = run('git', ['tag', '--list', `v${v}`]).trim()
-  if (tags) die(`tag v${v} already exists — the version was not bumped.`)
+  if (tags && !(tagged && run('git', ['rev-list', '-n', '1', `v${v}`]).trim() === head()))
+    die(`tag v${v} already exists — the version was not bumped.`)
   return v
 }
 
 // ------------------------------------------------------------ verification
 
-const sha512 = (file) =>
+const hashOf = (file, kind, as) =>
   new Promise((resolve, reject) => {
-    const h = createHash('sha512')
+    const h = createHash(kind)
     createReadStream(file)
       .on('error', reject)
       .on('data', (d) => h.update(d))
-      .on('end', () => resolve(h.digest('base64')))
+      .on('end', () => resolve(h.digest(as)))
   })
 
 /**
@@ -197,7 +225,7 @@ async function rewriteLatestYml(version) {
   for (const name of [`SuperAgent-${version}-arm64-mac.zip`, 'SuperAgent.dmg']) {
     const file = join(DIST, name)
     if (!existsSync(file)) die(`dist/${name} is missing.`)
-    const hash = await sha512(file)
+    const hash = await hashOf(file, 'sha512', 'base64')
     const size = statSync(file).size
     const block = new RegExp(
       `(- url: ${name.replace(/\./g, '\\.')}\\n\\s+sha512: )[^\\n]+(\\n\\s+size: )\\d+`
@@ -215,8 +243,6 @@ async function rewriteLatestYml(version) {
 
 // ------------------------------------------------------------------- main
 
-loadEnv()
-step('Checking credentials, gh and the working tree')
 /** Dictation loads these from beside the page; without them it cannot start. */
 function assertSpeechEngine() {
   const dir = join(APP, 'out', 'renderer', 'ort')
@@ -229,21 +255,6 @@ function assertSpeechEngine() {
     )
 }
 
-checkCredentials()
-checkGh()
-checkGitClean()
-const version = readVersion()
-console.log(`  releasing ${version}`)
-
-step('Building (notarization is a round-trip to Apple — several minutes)')
-runLoud('npm', ['run', 'build:native'])
-// The speech engine's files, which `npm run build` copies in its prebuild and
-// this script, calling electron-vite itself, did not. They are not committed,
-// so a clean checkout built without them — every CI release — and dictation
-// failed in the shipped app with "no available backend found".
-runLoud('npm', ['run', 'copy-ort'])
-runLoud('npx', ['electron-vite', 'build'])
-assertSpeechEngine()
 /**
  * electron-builder, tried up to three times.
  *
@@ -266,14 +277,7 @@ function buildApp() {
     }
   }
 }
-buildApp()
 
-step('Verifying the app was really notarized')
-assertNotarized(join(DIST, 'mac-arm64', 'SuperAgent.app'))
-console.log('  app: Notarized Developer ID ✓')
-
-step('Notarizing and stapling the DMG (notarize: true covers the app, not the DMG)')
-const dmg = join(DIST, 'SuperAgent.dmg')
 /**
  * Submit the DMG, and do it without ever letting the password reach an error.
  *
@@ -320,7 +324,6 @@ function notarizeDmg() {
     }
   }
 }
-notarizeDmg()
 /**
  * Stapling fetches the ticket from the same Apple service validation asks, and
  * the runner's connection to it drops the same way (code 68, "The network
@@ -339,106 +342,120 @@ function stapleDmg() {
     }
   }
 }
-stapleDmg()
-assertNotarized(dmg)
-console.log('  dmg: stapled ✓')
 
-step('Rewriting latest-mac.yml against the stapled files')
-const yml = await rewriteLatestYml(version)
+/** Everything up to files that may ship; name, size and sha256 of each. */
+async function build(version) {
+  step('Building (notarization is a round-trip to Apple — several minutes)')
+  runLoud('npm', ['run', 'build:native'])
+  // The speech engine's files, which `npm run build` copies in its prebuild and
+  // this script, calling electron-vite itself, did not. They are not committed,
+  // so a clean checkout built without them — every CI release — and dictation
+  // failed in the shipped app with "no available backend found".
+  runLoud('npm', ['run', 'copy-ort'])
+  runLoud('npx', ['electron-vite', 'build'])
+  assertSpeechEngine()
+  buildApp()
 
-// A version with a prerelease tag (1.9.0-beta.2) ships to the beta channel:
-// marked prerelease, NOT latest, so only clients with allowPrerelease pick it
-// up and everyone on stable stays where they are. A plain version is a normal
-// latest release.
-const isPrerelease = version.includes('-')
+  step('Verifying the app was really notarized')
+  assertNotarized(join(DIST, 'mac-arm64', 'SuperAgent.app'))
+  console.log('  app: Notarized Developer ID ✓')
 
-step(`Publishing${isPrerelease ? ' (prerelease / beta channel)' : ''}`)
-const assets = [
-  yml,
-  join(DIST, `SuperAgent-${version}-arm64-mac.zip`),
-  join(DIST, `SuperAgent-${version}-arm64-mac.zip.blockmap`),
-  dmg,
-  join(DIST, 'SuperAgent.dmg.blockmap')
-]
-runLoud('gh', [
-  'release',
-  'create',
-  `v${version}`,
-  ...assets,
-  '--title',
-  `Superagent ${version}`,
-  '--notes-file',
-  join(APP, `notes-${version}.md`),
-  // The commit that was built, whichever branch it is on: left to itself gh
-  // tags the default branch's tip, which is not what a release branch built.
-  '--target',
-  run('git', ['rev-parse', 'HEAD']).trim(),
-  // A beta is --prerelease (never latest). A stable release must be --latest,
-  // or the updater asks GitHub for the latest release, is told an older tag,
-  // and reaches nobody — how 1.7.23 and 1.7.24 shipped to no one.
-  isPrerelease ? '--prerelease' : '--latest'
-])
+  step('Notarizing and stapling the DMG (notarize: true covers the app, not the DMG)')
+  notarizeDmg()
+  stapleDmg()
+  assertNotarized(dmg)
+  console.log('  dmg: stapled ✓')
 
-const expectedAssets = assets.map((file) => basename(file)).sort()
-const uploadedAssets = JSON.parse(
-  run('gh', ['release', 'view', `v${version}`, '--json', 'assets', '-q', '[.assets[].name]'])
-).sort()
-if (JSON.stringify(uploadedAssets) !== JSON.stringify(expectedAssets)) {
-  die(
-    `v${version} has the wrong assets:\n\n  expected: ${expectedAssets.join(', ')}\n  uploaded: ${uploadedAssets.join(', ')}`
-  )
-}
+  step('Rewriting latest-mac.yml against the stapled files')
+  await rewriteLatestYml(version)
 
-// gh's `release view --json isLatest` field doesn't exist on older gh builds;
-// ask the API which release GitHub actually serves as latest instead.
-step('Confirming the release is served correctly')
-const latestTag = run('gh', [
-  'api',
-  'repos/{owner}/{repo}/releases/latest',
-  '-q',
-  '.tag_name'
-]).trim()
-if (isPrerelease) {
-  if (latestTag === `v${version}`)
-    die(
-      `v${version} is a beta but GitHub marked it latest — stable users would be pushed a prerelease.`,
-      `gh release edit v${version} --prerelease --latest=false`
-    )
-  console.log(
-    `\n  Released ${version} to the beta channel (prerelease). Latest is still ${latestTag}.\n`
-  )
-} else {
-  if (latestTag !== `v${version}`)
-    die(
-      `v${version} was uploaded but GitHub did not mark it latest (latest=${latestTag}) — users will not be offered it.`,
-      `gh release edit v${version} --latest`
-    )
-  console.log(`\n  Released ${version}, notarized and flagged latest.\n`)
-}
-
-// Mirror the Mac update feed onto the "windows-beta" release. That release only
-// hosts SuperAgent-Setup.exe for the landing page, but GitHub lists it FIRST in
-// releases.atom, and installs up to 2.1.6 (no non-version tag filter) with beta
-// updates on take the first entry as "the newest release". Without a current
-// latest-mac.yml there they either fail with a 404 or are told an old version is
-// the newest (2026-12-11/12). The .exe is never touched.
-const MIRROR_TAG = 'windows-beta'
-let mirrorAssets = null
-try {
-  mirrorAssets = JSON.parse(
-    run('gh', ['release', 'view', MIRROR_TAG, '--json', 'assets', '-q', '[.assets[].name]'])
-  )
-} catch {
-  console.log(`  (no ${MIRROR_TAG} release — nothing to mirror)`)
-}
-if (mirrorAssets) {
-  step(`Mirroring the Mac update feed onto ${MIRROR_TAG}`)
-  runLoud('gh', ['release', 'upload', MIRROR_TAG, ...assets, '--clobber'])
-  const keep = new Set(assets.map((file) => basename(file)))
-  for (const name of mirrorAssets) {
-    if (/^SuperAgent-.+-arm64-mac\.zip(\.blockmap)?$/.test(name) && !keep.has(name))
-      run('gh', ['release', 'delete-asset', MIRROR_TAG, name, '--yes'])
+  const files = []
+  for (const name of macFiles(version)) {
+    const file = join(DIST, name)
+    if (!existsSync(file)) die(`dist/${name} is missing.`)
+    files.push({ name, size: statSync(file).size, sha256: await hashOf(file, 'sha256', 'hex') })
   }
+  return files
+}
+
+// ----------------------------------------------------------------- GitHub
+
+/** gh, quietly. Uploads take a while and say nothing. */
+const gh = (args) => run('gh', args, { maxBuffer: 64 << 20 })
+const head = () => run('git', ['rev-parse', 'HEAD']).trim()
+const packageVersion = () => JSON.parse(readFileSync(join(APP, 'package.json'), 'utf8')).version
+
+/** For the jobs after this one. */
+function output(name, value) {
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${value}\n`)
+}
+
+/** Runs a part that talks to GitHub; whatever goes wrong there stops the release, with gh's own words. */
+function onGithub(what) {
+  try {
+    return what()
+  } catch (e) {
+    return die(`${e.message}${e.stderr ? `\n\n${String(e.stderr).trim()}` : ''}`)
+  }
+}
+
+const draftFor = (version) =>
+  onGithub(() =>
+    makeDraft(gh, {
+      version,
+      sha: head(),
+      notesFile: join(APP, `notes-${version}.md`),
+      inCi: !!process.env.GITHUB_ACTIONS
+    })
+  )
+
+function upload(id, version, files) {
+  step('Uploading to the draft (nobody but the maintainers can see it)')
+  const paths = files.map((f) => join(DIST, f.name))
+  onGithub(() => uploadMac(gh, id, { version, sha: head(), paths, files }))
+  console.log(`  ${files.length} files, checked ✓`)
+}
+
+function publish(id, version, files) {
+  step(`Publishing${isBeta(version) ? ' (prerelease / beta channel)' : ''}`)
+  const latest = onGithub(() =>
+    publishDraft(gh, id, { version, sha: head(), files, wait: () => spawnSync('sleep', ['10']) })
+  )
+  console.log(
+    isBeta(version)
+      ? `\n  Released ${version} to the beta channel (prerelease). Latest is still ${latest}.\n`
+      : `\n  Released ${version}, notarized and flagged latest.\n`
+  )
+}
+
+/**
+ * Mirror the Mac update feed onto the "windows-beta" release. That release only
+ * hosts SuperAgent-Setup.exe for the landing page, but GitHub lists it FIRST in
+ * releases.atom, and installs up to 2.1.6 (no non-version tag filter) with beta
+ * updates on take the first entry as "the newest release". Without a current
+ * latest-mac.yml there they either fail with a 404 or are told an old version is
+ * the newest (2026-12-11/12). The .exe is never touched.
+ *
+ * It is public, so only ever after `publish`.
+ */
+function mirror(version, { download }) {
+  try {
+    gh(['release', 'view', MIRROR_TAG, '--json', 'assets'])
+  } catch {
+    console.log(`  (no ${MIRROR_TAG} release — nothing to mirror)`)
+    return
+  }
+  step(`Mirroring the Mac update feed onto ${MIRROR_TAG}`)
+  const names = macFiles(version)
+  const patterns = names.flatMap((n) => ['--pattern', n])
+  if (download)
+    runLoud('gh', ['release', 'download', `v${version}`, '--dir', DIST, '--clobber', ...patterns])
+  // The feed last: it must never name a zip that is not there yet.
+  const [feed, ...rest] = names.map((n) => join(DIST, n))
+  runLoud('gh', ['release', 'upload', MIRROR_TAG, ...rest, '--clobber'])
+  runLoud('gh', ['release', 'upload', MIRROR_TAG, feed, '--clobber'])
+  // Keep older versioned downloads: publishing a new feed must not remove
+  // assets belonging to an earlier release.
   const mirrored = run('curl', [
     '-sL',
     `https://github.com/pungme/superagent-desktop/releases/download/${MIRROR_TAG}/latest-mac.yml`
@@ -450,3 +467,88 @@ if (mirrorAssets) {
     )
   console.log(`  ${MIRROR_TAG}: Mac feed now ${version} ✓`)
 }
+
+// ------------------------------------------------------------------- main
+
+function preflight({ credentials, tagged }) {
+  step(`Checking ${credentials ? 'credentials and ' : ''}the working tree`)
+  if (credentials) {
+    loadEnv()
+    checkCredentials()
+  }
+  checkGitClean()
+  const version = readVersion({ tagged })
+  console.log(`  releasing ${version}`)
+  return version
+}
+
+const id = process.env.RELEASE_ID
+const builtFiles = () => {
+  try {
+    return JSON.parse(process.env.MAC_FILES ?? '')
+  } catch {
+    return die('MAC_FILES is not the list the build wrote.')
+  }
+}
+
+const parts = {
+  draft() {
+    const version = packageVersion()
+    output('version', version)
+    run('git', ['fetch', 'origin', '--tags', '--quiet'])
+    if (run('git', ['tag', '--list', `v${version}`]).trim()) {
+      console.log(`v${version} is already tagged — nothing to release.`)
+      output('skip', 'true')
+      return
+    }
+    preflight({ credentials: false })
+    output('release-id', draftFor(version))
+    console.log('  empty draft made ✓')
+  },
+  async build() {
+    const files = await build(preflight({ credentials: true }))
+    output('files', JSON.stringify(files))
+    for (const f of files) console.log(`  ${f.sha256}  ${f.name} (${f.size})`)
+  },
+  'check-draft'() {
+    const version = packageVersion()
+    onGithub(() =>
+      assertOpen(gh, id, { version, sha: head(), draft: process.argv[3] !== 'or-public' })
+    )
+  },
+  upload: () => upload(id, packageVersion(), builtFiles()),
+  'upload-windows'() {
+    const version = packageVersion()
+    const pathOf = (n) => join(DIST, n)
+    onGithub(() => uploadWindows(gh, id, { version, sha: head(), pathOf }))
+    console.log('  Windows installer added ✓')
+  },
+  publish: () => publish(id, preflight({ credentials: false, tagged: true }), builtFiles()),
+  mirror: () => mirror(packageVersion(), { download: true }),
+  discard() {
+    const was = onGithub(() => discardDraft(gh, id))
+    console.log(`  draft: ${was}`)
+    // The one failure "Re-run all jobs" cannot repair: it would find the tag and skip everything.
+    if (was === 'public')
+      console.log('  The release is out. Use "Re-run failed jobs" for the rest.')
+  },
+
+  /** `npm run release`: the whole thing on this Mac. Nothing is on GitHub before the files are verified. */
+  async all() {
+    checkGh()
+    const version = preflight({ credentials: true })
+    const files = await build(version)
+    const draft = draftFor(version)
+    // `die` exits, wherever it is called: do not leave the draft behind.
+    process.on('exit', (code) => {
+      if (code) console.error(`  draft: ${discardDraft(gh, draft)}`)
+    })
+    upload(draft, version, files)
+    publish(draft, version, files)
+    mirror(version, { download: false })
+  }
+}
+
+const part = process.argv[2] ?? 'all'
+if (!Object.hasOwn(parts, part)) die(`There is no part "${part}".`, Object.keys(parts).join(', '))
+await parts[part]()

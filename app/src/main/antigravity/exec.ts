@@ -186,11 +186,6 @@ export function parseAgyModels(out: string): AgyModel[] {
 
 let cachedModels: AgyModel[] | null = null
 
-/** The line-up as last fetched, at once; empty before the first answer. */
-export function cachedAgyModels(): AgyModel[] {
-  return cachedModels ?? []
-}
-
 /** The line-up's slugs as last fetched, at once; empty before the first answer. */
 export function cachedAgyModelIds(): string[] {
   return (cachedModels ?? []).map((m) => m.id)

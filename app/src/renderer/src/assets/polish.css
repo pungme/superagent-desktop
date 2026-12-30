@@ -46,12 +46,6 @@
 .workspace-host:not(.in-split) .workspace-view {
   container: desk / inline-size;
 }
-/* Files tree: a file's name started 2px left of a folder's (12px icon against the folders' 14px
-   caret, same gap), so a folder's children did not line up under each other. */
-.file-tree-icon {
-  width: 14px;
-}
-
 /* Settings → Agents → Order across agents: the number badge was as wide as its digit (23.1, 24.6,
    24.8px), so each row's label started at a different x. One 20px circle (the row height), centred digits. */
 .settings-account-priority,
@@ -72,14 +66,6 @@
   scrollbar-gutter: stable;
 }
 
-/* Conductor chat → "X wants to run a command" banner: Deny was filled like Approve, so the two
-   answers looked equally safe, while the same ask on the agent's card shows Approve filled and
-   Deny quiet. Deny is the quiet outline here too. */
-.cd-esc-btns button:nth-child(2) {
-  background: transparent;
-  color: var(--text-primary);
-}
-
 /* Conductor → Search agents: the clear button was WebKit's default bright-blue cross, the one
    saturated blue in a grey toolbar. A quiet grey circled cross in the theme's tertiary colour,
    stronger on hover. */
@@ -96,20 +82,6 @@
 }
 .cd-search::-webkit-search-cancel-button:hover {
   background: var(--text-secondary);
-}
-
-/* Conductor chat → permission banner in a narrow chat column: the three buttons never wrapped,
-   so the agent's name was squeezed to "anal… #10…". The text keeps at least 160px; below that
-   the buttons move to their own line, right-aligned. */
-.cd-esc {
-  flex-wrap: wrap;
-  row-gap: 8px;
-}
-.cd-esc-text {
-  flex: 1 1 160px;
-}
-.cd-esc-btns {
-  margin-left: auto;
 }
 
 /* Conductor receipts ("↳ Sent to <agent> WD-231 · #123   Move ▾") in a narrow chat column: the

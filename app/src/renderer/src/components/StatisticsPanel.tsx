@@ -411,6 +411,8 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
                 <button
                   key={r}
                   className={`mode-switch-btn ${range === r ? 'active' : ''}`}
+                  // A click takes no focus, so a key pressed afterwards (⇧⌘4) draws no ring round it.
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => setRange(r)}
                 >
                   {r} days

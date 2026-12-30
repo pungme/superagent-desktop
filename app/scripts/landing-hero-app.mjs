@@ -1,0 +1,136 @@
+// Opens the BUILT app (out/) as a hidden test copy with made-up projects and stand-in agents, so the landing hero can be
+// copied from the real thing: its pictures (to compare) and its own markup and styles (docs/hero-app.js, see
+// landing-hero-capture.mjs). Nothing of the person's is read: empty home, empty stores, invented names.
+import { _electron as electron } from 'playwright'
+import { appendFileSync, chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const appDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const FAKE = `#!${process.execPath}
+const args = process.argv.slice(2)
+if (args[0] === '--version') { console.log('2.1.325 (Claude Code)'); process.exit(0) }
+if (args[0] === 'auth') { console.log(JSON.stringify({ loggedIn: true, email: 'sam@example.com', subscriptionType: 'max' })); process.exit(0) }
+if (args[0] === 'mcp' || args[0] === 'update' || !args.includes('stream-json')) process.exit(0)
+process.stdout.write(JSON.stringify({ type: 'system', subtype: 'init', session_id: 's-' + process.pid, model: 'claude-opus-5-6', tools: [] }) + '\\n')
+const fs = require('fs'), script = process.env.HERO_SCRIPT
+let on = false, sent = 0
+process.stdin.on('data', (d) => { on ||= String(d).includes('receipts') })
+// A real turn, as far as the app can tell: lines appended to the script file are what the agent says and does.
+setInterval(() => { if (!on || !fs.existsSync(script)) return; const all = fs.readFileSync(script, 'utf8').split('\\n').slice(0, -1); for (; sent < all.length; sent++) process.stdout.write(all[sent] + '\\n') }, 100)
+`
+
+/** projects: [{ name, chats: [title], events: { main: [data], [i]: [data] } }] */
+export async function openDemo(projects) {
+  const tmp = mkdtempSync(join(tmpdir(), 'hero-app-'))
+  const dir = (n) => { const d = join(tmp, n); mkdirSync(d, { recursive: true }); return d }
+  const data = dir('data'), home = dir('home'), bin = dir('bin')
+  dir('home/.claude'); dir('home/.Trash')
+  writeFileSync(join(home, '.claude/settings.json'), '{}'); writeFileSync(join(home, '.claude.json'), '{}')
+  writeFileSync(join(tmp, 'claude'), FAKE); chmodSync(join(tmp, 'claude'), 0o755)
+  for (const b of ['codex', 'agy', 'gemini']) { writeFileSync(join(bin, b), '#!/bin/sh\nexit 1\n'); chmodSync(join(bin, b), 0o755) }
+  const paths = projects.map((p) => { const d = dir('home/' + p.name.toLowerCase()); writeFileSync(join(d, 'README.md'), `# ${p.name}\n`); return d })
+  const entry = join(appDir, 'out/main/quiet-launch.cjs')
+  copyFileSync(join(appDir, 'e2e/quiet-launch.cjs'), entry)
+  const launch = () => electron.launch({
+    colorScheme: null, args: ['--use-mock-keychain', '--password-store=basic', '--force-device-scale-factor=2', entry],
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, COVE_E2E_QUIET: '1', COVE_MCP_URL: '', COVE_HOOK_URL: '', COVE_NO_GIT_FETCH: '1', COVE_USER_DATA: data,
+      COVE_E2E_PROJECT: paths[0], COVE_E2E_CLAUDE_BIN: join(tmp, 'claude'), COVE_E2E_AGY_BIN: '/usr/bin/false', HERO_SCRIPT: join(tmp, 'turn.jsonl'), COVE_RELAY_URL: 'ws://127.0.0.1:9', HOME: home, NODE_ENV: 'production' }
+  })
+  const ready = async (app) => {
+    const page = await app.firstWindow()
+    await page.waitForLoadState('domcontentloaded')
+    await page.evaluate(() => { for (const k of ['cove.onboarded', 'cove.connectionsOffered']) localStorage.setItem(k, '1'); localStorage.setItem('cove.sidebarCollapsed', '0')
+      localStorage.setItem('cove.stripApps.v1', JSON.stringify({ builtins: ['files', 'board', 'term', 'browser'], removed: [] })) })
+    await app.evaluate(async ({ ipcMain, BrowserWindow }) => {
+      await new Promise((r) => setImmediate(r))
+      ipcMain.removeHandler('env:detect')
+      ipcMain.handle('env:detect', () => ({ claude: { installed: true, loggedIn: true }, codex: { installed: true, loggedIn: false }, antigravity: { installed: false, loggedIn: false } }))
+      BrowserWindow.getAllWindows()[0].setSize(1440, 900)
+    })
+    await page.reload(); await page.waitForSelector('.sidebar', { timeout: 60_000 })
+    return page
+  }
+  const app = await launch(), page = await ready(app)
+  const made = await page.evaluate(async ({ projects, paths }) => {
+    const tree = await window.cove.storeTree(), group = tree[0].id, first = tree.flatMap((g) => g.workspaces)[0], out = []
+    for (const [i, p] of projects.entries()) {
+      const ws = i === 0 ? first.id : (await window.cove.createWorkspace(group, p.name, paths[i])).workspaceId
+      await window.cove.updateWorkspace(ws, { name: p.name })
+      const chats = []
+      for (const title of p.chats) { const c = await window.cove.chatCreate(ws); await window.cove.chatUpdate(c, { title }); chats.push(c) }
+      const st = await window.cove.conductorEnable(ws, chats)
+      out.push({ ws, chats, main: st.chatId })
+    }
+    return out
+  }, { projects, paths })
+
+  /** What the sidebar and the agents list are told: [{ agents: [session fields] }], one per project. */
+  const state = async (list) => {
+    const now = Date.now()
+    const full = list.map((agents, i) => ({ ws: made[i].ws, main: made[i].main, name: projects[i].name, sessions: agents.map((a, n) => ({ chatId: made[i].chats[a.i ?? n], ticket: 101 + (a.i ?? n), title: projects[i].chats[a.i ?? n], summary: '', status: a.state === 'working' || a.state === 'needs-you' ? a.state : 'idle', updatedAt: now - n * 1000, ...a })) }))
+    await app.evaluate(({ ipcMain, BrowserWindow }, full) => {
+      globalThis.__get ??= ipcMain._invokeHandlers?.get('conductor:get')
+      for (const c of ['conductor:get', 'conductor:overview']) ipcMain.removeHandler(c)
+      ipcMain.handle('conductor:get', (_e, ws) => { const p = full.find((x) => x.ws === ws); return p ? { chatId: p.main, routing: 'auto', sessions: p.sessions, unlinked: [], groups: [], cleanupDays: 0, autoAllow: { on: false, keep: false } } : null })
+      const n = (p, s) => p.sessions.filter((x) => x.state === s).length
+      ipcMain.handle('conductor:overview', () => full.map((p) => ({ workspaceId: p.ws, name: p.name, mainChatId: p.main, total: p.sessions.length, needsYou: n(p, 'needs-you'), working: n(p, 'working'), waiting: n(p, 'waiting'), later: 0, ready: n(p, 'ready'), idle: 0, done: n(p, 'done'),
+        agents: [...p.sessions].sort((a, b) => ['needs-you', 'ready', 'working', 'waiting', 'done'].indexOf(a.state) - ['needs-you', 'ready', 'working', 'waiting', 'done'].indexOf(b.state)).map(({ chatId, title, ticket, state, icon }) => ({ chatId, title, ticket, state, icon })) })))
+      for (const p of full) BrowserWindow.getAllWindows()[0].webContents.send('conductor:changed', { workspaceId: p.ws })
+    }, full)
+    await page.waitForTimeout(1200)
+  }
+  /** Shows a project's Conductor with these conversations saved: { main: items, [i]: items }. */
+  const show = async (i, talk = {}, t = 'light', beside = null) => {
+    await page.evaluate(({ t, saved, chat, ws, beside }) => {
+      localStorage.setItem(`split:${ws}`, '0.3')
+      for (const k of [chat, `${ws}::${chat}`]) { localStorage.setItem(`paneOpen:${k}`, beside ? '1' : '0'); localStorage.setItem(`paneUrl:${k}`, 'about:blank#' + beside) }
+      localStorage.setItem('cove.theme', t); localStorage.setItem('cove.conductor.chatWidth', '620')
+      for (const [chat, items] of saved) window.cove.chatSave(chat, JSON.stringify(items))
+    }, { t, chat: made[i].main, ws: made[i].ws, beside, saved: Object.entries(talk).map(([who, items]) => [who === 'main' ? made[i].main : made[i].chats[Number(who)], items.map((x, n) => 'start' in x
+      ? { kind: 'tool', tool: { id: `s${x.start}`, name: 'mcp__cove-browser__conductor_spawn_session', detail: projects[i].chats[x.start], ref: { chatId: made[i].chats[x.start], ticket: 101 + x.start, title: projects[i].chats[x.start] }, outcome: 'ok', done: true } }
+      : x.msg ? { ...x, msg: { ...x.msg, at: Date.now() - (items.length - n) * 1000 } } : x)]) })
+    await page.waitForTimeout(400)
+    await page.reload(); await page.waitForSelector('.sidebar', { timeout: 60_000 })
+    const recents = page.locator('.sidebar-chats-toggle', { hasText: 'Recents' }).first()
+    if (await page.locator('.sidebar .sidebar-group-title', { hasText: 'Recents' }).count() && (await recents.getAttribute('aria-expanded')) !== 'false') await recents.click()
+    await page.getByTestId('sidebar-conductor-row').nth(i).locator('.sidebar-conductor-name').click()
+    await page.waitForTimeout(900)
+    const skip = page.getByTestId('icon-offer-skip')
+    if (await skip.isVisible().catch(() => false)) await skip.click()
+    await page.mouse.move(900, 20); await page.waitForTimeout(1600)
+  }
+  /** An everyday person's own workspace: no Conductor, one folder, a few chats. What it asks for is sent for real. */
+  const everyday = async (p) => {
+    await state([]); const at = dir('home/everyday')
+    const ids = await page.evaluate(async ({ at, p }) => {
+      const now = (await window.cove.spacesList()).active, mine = (await window.cove.storeTree()).flatMap((g) => g.workspaces)
+      const sp = (await window.cove.spacesCreate(p.space, false)).id
+      for (const w of mine) await window.cove.spacesAssign(w.id, now) // the developer's projects stay in the developer's workspace
+      await window.cove.spacesSwitch(sp)
+      const home = (await window.cove.desktopChatHome()).workspaceId, ws = (await window.cove.createWorkspace(await window.cove.flatGroup(), p.project, at)).workspaceId
+      await window.cove.spacesAssign(ws, sp)
+      for (const t of [...p.chats].reverse()) { const c = await window.cove.chatCreate(home); await window.cove.chatUpdate(c, { title: t }) }
+      const chat = await window.cove.chatCreate(ws); await window.cove.chatUpdate(chat, { title: p.title })
+      localStorage.setItem(`split:${ws}`, '0.5'); localStorage.setItem('cove.theme', 'light'); localStorage.setItem('cove.permissionMode', 'ask')
+      return { ws, chat }
+    }, { at, p })
+    await page.reload(); await page.waitForSelector('.sidebar', { timeout: 60_000 }); await page.waitForTimeout(1500)
+    await page.locator('.sidebar').getByText(p.project, { exact: true }).filter({ visible: true }).last().click(); await page.waitForTimeout(1200)
+    const recents = page.locator('.sidebar-chats-toggle', { hasText: 'Recents' }).first()
+    if (await recents.count() && (await recents.getAttribute('aria-expanded')) !== 'false') await recents.click()
+    const say = (...lines) => { for (const o of lines) appendFileSync(join(tmp, 'turn.jsonl'), JSON.stringify({ session_id: 's-1', parent_tool_use_id: null, ...o }) + '\n') }
+    let n = 0
+    const words = (text) => say({ type: 'assistant', message: { id: `m${++n}`, role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'text', text }] } })
+    const tool = (name, input, result) => { const id = `t${++n}`
+      say({ type: 'assistant', message: { id: `m${n}`, role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'tool_use', id, name, input }] } })
+      if (result !== undefined) say({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: result }] } })
+      return id }
+    const result = (id, content) => say({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content }] } })
+    const end = () => say({ type: 'result', subtype: 'success', is_error: false, result: '', duration_ms: 61000, num_turns: 1 })
+    const send = (channel, data) => app.evaluate(({ BrowserWindow }, [c, x]) => BrowserWindow.getAllWindows()[0].webContents.send(c, x), [channel, data])
+    return { ...ids, words, tool, result, end, send }
+  }
+  return { app, page, made, state, show, everyday, close: async () => { await app.close().catch(() => {}); rmSync(tmp, { recursive: true, force: true }) } }
+}

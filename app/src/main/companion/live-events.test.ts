@@ -15,6 +15,7 @@ const h = vi.hoisted(() => {
     })
   class FakeConn {
     authenticated = true
+    fullPhone = true
     heard = true
     subs = new Set(['c'])
     behind = false
@@ -67,7 +68,7 @@ vi.mock('./push-digest', () =>
 )
 vi.mock('electron', () => h.nothing({ powerMonitor: { on: () => undefined } }))
 vi.mock('../agent', () => h.nothing({ listSessions: () => [] }))
-vi.mock('../store', () => h.nothing())
+vi.mock('../store', () => h.nothing({ isIncognitoChat: (id: string) => id === 'secret' }))
 vi.mock('../util', () => h.nothing())
 vi.mock('./battery', () => h.nothing())
 vi.mock('./status', () => h.nothing())
@@ -84,6 +85,7 @@ vi.mock('../conductor-store', () => h.nothing())
 
 import { startCompanion } from './index'
 import { logBus } from './log'
+import { chatHistoryBus } from '../chat-history-bus'
 
 it('a live event goes to the phone, or, while its chat is caught up, tells the held text', () => {
   startCompanion()
@@ -96,4 +98,16 @@ it('a live event goes to the phone, or, while its chat is caught up, tells the h
   h.conn.behind = false
   say('assistant')
   expect(h.conn).toMatchObject({ held: ['assistant'], sent: ['event'] })
+})
+
+it('changed pins are told to the app, never of an incognito chat, nor to the share sheet’s link', () => {
+  h.conn.sent = []
+  chatHistoryBus.emit('changed', 'secret')
+  expect(h.conn.sent).toEqual([])
+  h.conn.fullPhone = false
+  chatHistoryBus.emit('changed', 'c')
+  expect(h.conn.sent).toEqual([])
+  h.conn.fullPhone = true
+  chatHistoryBus.emit('changed', 'c')
+  expect(h.conn.sent).toEqual(['history'])
 })

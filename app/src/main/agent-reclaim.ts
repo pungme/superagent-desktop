@@ -28,6 +28,7 @@ import { gate } from './governor'
 import { chatCwd, getDb } from './store'
 import { macMemory } from './conductor-load'
 import { QuietClock, decideIdleStops, pageOpen, stoppedLine, underPressure, type IdleStop } from '../shared/idle-sweep'
+import { isLogStream, pipesNobodyReads } from '../shared/sim-light'
 import { healthLog } from './health'
 import { simOwners } from './simulator'
 
@@ -229,10 +230,6 @@ export function startReclaim(
 export async function reclaimClosed(chatId: string): Promise<void> {
   if (!reclaimer) return
   await reclaimer.reclaim(chatId, 'closed').catch(() => undefined)
-}
-
-export function reclaimerOrNull(): Reclaimer | null {
-  return reclaimer
 }
 
 /** A shell command that boots a simulator by UDID: record it as the agent's (a free device only). */
@@ -618,6 +615,15 @@ export const memoryShort = (): boolean => underPressure(macMemory())
 
 let sweeping = false
 
+/** Log readers whose own reader is gone (shared/sim-light.ts): they keep every simulator's logging busy for nobody. */
+async function stopUnreadLogs(rows: ProcRow[]): Promise<void> {
+  const logs = rows.filter((r) => isLogStream(r) && r.ageSec >= 60)
+  if (!logs.length) return
+  const unread = pipesNobodyReads((await lsof(['-a', '-d', '1', '-FptnP', '-p', logs.map((r) => r.pid).join(',')], true)) ?? '')
+  const gone = await stopSame(logs.filter((r) => unread.includes(r.pid)))
+  for (const g of gone) healthLog(`Stopped a log stream nobody read any more, up ${Math.round(g.ageSec / 60)} min: ${g.args.slice(0, 200)}`)
+}
+
 /**
  * Idle Android emulators and idle dev servers in agent worktrees nobody works in, stopped with no ask
  * (shared/idle-sweep.ts has the rules). One quiet line in memory.log says what went and what it freed.
@@ -626,7 +632,8 @@ export async function autoStopIdle(): Promise<void> {
   if (!reclaimer || sweeping) return
   sweeping = true
   try {
-    const { due } = await judgeIdle()
+    const { due, rows } = await judgeIdle()
+    await stopUnreadLogs(rows).catch(() => undefined)
     if (!due.length) return
     const gone = await stopSame(due)
     // An agent finds its emulator gone when it comes back: its conversation says so.

@@ -2,7 +2,7 @@ import { test, expect, type ElectronApplication, type Page } from '@playwright/t
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { inApp, rig, shoot } from './_user-apps'
+import { inApp, openFromPage, rig, shoot } from './_user-apps'
 
 /**
  * A real agent makes an app from one sentence, changes it when asked, and another chat makes a
@@ -35,7 +35,8 @@ test('a real agent makes, changes and keeps an app', async () => {
   ;({ app, page } = await r.launch(env))
   const composer = (): ReturnType<Page['locator']> => page.locator('textarea.easy-input:visible').first()
   try {
-    await page.getByTestId('new-app').click()
+    await page.getByTestId('sidebar-apps').click()
+    await page.getByTestId('make-own').click()
     const ask = page.getByTestId('new-app-sheet').locator('textarea')
     await ask.fill('Keep a list of what’s in the freezer, with dates, and tell me what to use up first.')
     await ask.press('Enter')
@@ -82,7 +83,7 @@ test('a real agent makes, changes and keeps an app', async () => {
     // A restart: the app, its entries and its Undo are still there.
     await app.close()
     ;({ app, page } = await r.launch(env))
-    await page.locator(`.uapp-row[data-app-id="${a.id}"]`).click()
+    await openFromPage(page, a.id)
     await expect.poll(async () => String(await inApp(app, a.id, read)), { timeout: 20_000 }).toContain('Pea soup')
     say({ step: 'restarted', kept: String(await inApp(app, a.id, read)).slice(0, 400) })
     await page.getByRole('button', { name: 'Undo last change' }).click()
