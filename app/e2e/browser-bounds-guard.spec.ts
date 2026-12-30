@@ -34,6 +34,7 @@ test.beforeAll(async () => {
   await window.waitForLoadState('domcontentloaded')
   await window.evaluate(() => {
     localStorage.setItem('cove.onboarded', '1')
+    localStorage.setItem('cove.stripApps.v1', '{"builtins":["browser"],"removed":[]}')
     localStorage.setItem('cove.connectionsOffered', '1')
   })
   await window.reload()

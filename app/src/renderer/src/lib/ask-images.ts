@@ -17,6 +17,23 @@ export async function askImageUrl(
   }
 }
 
+/** Whether a picture's file is gone, without reading it. */
+export async function askImageGone(src: string, base?: string): Promise<boolean> {
+  if (WEB.test(src)) return false
+  const r = await window.cove.fileLook(src, base).catch(() => null)
+  return !!r && 'missing' in r
+}
+
+/** Pictures of questions whose file was gone when last looked for. A question is mounted again each time it
+ *  comes near the view: drawn with their room first and dropped a moment later, the text below leapt. */
+const goneAsks = new Set<string>()
+const askKey = (src: string, base?: string): string => `${base ?? ''}\n${src}`
+export const askWasGone = (src: string, base?: string): boolean => goneAsks.has(askKey(src, base))
+export function noteAskGone(src: string, base: string | undefined, gone: boolean): void {
+  if (gone) goneAsks.add(askKey(src, base))
+  else goneAsks.delete(askKey(src, base))
+}
+
 /** How many tiles a wide row shows: all of up to 4, else 3 and a "+N more" tile. */
 export function askTilePlan(n: number, max = 4): { shown: number; more: number } {
   if (n <= max) return { shown: n, more: 0 }

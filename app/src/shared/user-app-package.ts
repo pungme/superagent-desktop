@@ -6,6 +6,7 @@
 import {
   APP_LIMITS,
   cleanAppName,
+  reservedName,
   toAppColor,
   toAppIcon,
   type AppColor,
@@ -116,7 +117,7 @@ export function readPackage(
   return {
     ok: true,
     app: {
-      name: cleanAppName(raw.name) || 'App',
+      name: reservedName(cleanAppName(raw.name)) ? 'App' : cleanAppName(raw.name) || 'App',
       line: cleanLine(raw.line),
       icon: toAppIcon(raw.icon),
       color: toAppColor(raw.color),
