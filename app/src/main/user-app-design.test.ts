@@ -91,7 +91,8 @@ describe('who is told how an app should look', () => {
     expect(briefing(a.chatId, 'claude')).not.toContain('DESIGN.')
   })
   it('each ready-made app of ours, and only for a change to its page', () => {
-    for (const c of OFFERED) {
+    // One that Superagent draws itself (Inbox) has no page to change.
+    for (const c of OFFERED.filter((c) => !c.self)) {
       const { chatId } = userApp(addCatalogApp(c.id)!.id)!
       everyAgent(chatId)
       expect(userAppPrompt(chatId)).toContain(`For such a change, and only then: ${FULL}`)

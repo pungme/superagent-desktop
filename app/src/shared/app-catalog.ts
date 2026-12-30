@@ -114,6 +114,24 @@ const FOLDER = 'In a folder only read: never change, move, rename or delete anyt
 
 export const CATALOG: CatalogApp[] = [
   {
+    // Drawn and run by Superagent itself (components/inbox/, main/inbox/); its page is a line that says so.
+    id: 'inbox',
+    name: 'Inbox',
+    line: 'Tells you who needs an answer, and has it written. You send it',
+    icon: 'note',
+    color: 'blue',
+    version: 1,
+    self: true,
+    agent: {
+      does: ['Reads your new mail and shows only the few people who need you, most urgent first', 'Writes a draft for each, and marks what it could not know', 'Never sends by itself, and never answers a mail that asks for a password or a key'],
+      uses: ['mail', 'projects'],
+      never: 'I write drafts. You send.',
+      reads: 'Apple Mail on this Mac, once you connect it, one mail at a time. A project only when you press Look.',
+      start: { hint: '', button: 'Read my inbox', say: '', found: { list: 'cards', one: 'person who needs you', many: 'people who need you' } },
+      own: { offer: 'Have the drafts ready every morning', when: 'weekdays 08:00', days: 'day', job: 'Read the mail that is new in Apple Mail, one mail at a time, and write the drafts. Save nothing in Mail and send nothing.' }
+    }
+  },
+  {
     id: 'meetings',
     name: 'Meetings',
     line: 'Turns rough meeting notes into a recap: what was decided, who does what, what is open',
