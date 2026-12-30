@@ -35,6 +35,7 @@ import {
   warmSimulators,
   warmStep
 } from './sim-warm'
+import { xcodeMayUse } from '../shared/sim-commands'
 import { createdSims, forgetCreated, noteCreated, setStockNames } from './sim-created'
 import { POOL_NAMES, madeByAgents, prunePlan } from '../shared/sim-pool'
 import { claimsToRelease } from '../shared/sim-claims'
@@ -989,16 +990,19 @@ let appCleaner: SimAppCleanup | null = null
 function makeAppCleaner(uncertain: string[]): SimAppCleanup {
   return new SimAppCleanup({
   now: Date.now,
-  unclaimed: (u, handoff) => !chatsOnSimulator(u).length && !isMirroring(u) && (handoff || !simHasWaiters(u)),
+  unclaimed: (u, handoff) => !chatsOnSimulator(u).length && (handoff || (!isMirroring(u) && !simHasWaiters(u))),
+  viewed: isMirroring,
   unused: async (u, handoff) => {
-    if (chatsOnSimulator(u).length || isMirroring(u) || (!handoff && simHasWaiters(u))) return false
+    if (chatsOnSimulator(u).length || (!handoff && (isMirroring(u) || simHasWaiters(u)))) return false
     if (await simulatorAppOpen()) return false
-    // Tests launched outside the ownership hooks may name a destination rather than its UDID.
-    // Fail closed on any test/build process or Device Hub; only pgrep's exit 1 proves absence.
-    for (const args of [['-x', 'DeviceHub|Device Hub|xcodebuild|xctest'], ['-f', '\\.xctrunner/']]) {
-      try { await run('pgrep', args, { timeout: 5_000 }); return false }
-      catch (e) { if ((e as { code?: number }).code !== 1) return false }
-    }
+    // Tests launched outside the ownership hooks: anything that may be on THIS device counts, and so does one that
+    // does not say where it runs. Only pgrep's exit 1 proves absence; a failed look counts as in use.
+    try { await run('pgrep', ['-x', 'DeviceHub|Device Hub|xctest'], { timeout: 5_000 }); return false }
+    catch (e) { if ((e as { code?: number }).code !== 1) return false }
+    try {
+      const { stdout } = await run('ps', ['-wwAo', 'args'], { timeout: 5_000, maxBuffer: 16 * 1024 * 1024 })
+      if (stdout.split('\n').some((l) => xcodeMayUse(l, u))) return false
+    } catch { return false }
     if ((await namedByCommands([u])).has(u.toUpperCase())) return false
     const devices = await scanSimulators(5_000)
     return sharedAppDevices(devices, createdSims()).some((d) => d.udid.toUpperCase() === u && d.state === 'Booted')

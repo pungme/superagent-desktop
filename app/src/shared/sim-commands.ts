@@ -210,3 +210,24 @@ export function simulatorsNamedByCommands(
   }
   return out
 }
+
+/**
+ * Could the Xcode job or test runner behind one `ps -Ao args` line be using `udid`? Stricter than `simUseOf`: a job
+ * that does not say which device it runs on (no destination, or one given by name) counts for every device.
+ */
+export function xcodeMayUse(line: string, udid: string): boolean {
+  const want = udid.toUpperCase()
+  const text = line.trim()
+  if (/^(\/.*\/)?xcodebuild(\s|$)/.test(text)) {
+    const targets = [...text.matchAll(/\s-destination\s+(.*?)(?=\s-[A-Za-z]|$)/g)].map((m) => m[1])
+    if (!targets.length) return true
+    return targets.some((t) => {
+      const id = /(?:^|[\s,'"])id=([0-9A-Za-z-]+)/.exec(t)?.[1]
+      if (id) return id.toUpperCase() === want
+      return !/^['"]?generic\/platform=/.test(t) // builds for no device at all
+    })
+  }
+  if (!text.includes('.xctrunner/')) return false
+  const on = /\/CoreSimulator\/Devices\/([0-9A-Fa-f-]{36})\//.exec(text)?.[1]
+  return !on || on.toUpperCase() === want
+}

@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import { APP_GRACE_MS, SimAppCleanup } from './sim-app-cleanup-core'
 
+/* eslint-disable @typescript-eslint/explicit-function-return-type -- local test fixtures */
 const U = 'FAKE-IPAD'
 const app = (id: string, bundle = `file:///old-container/${id}.app`) => ({ ApplicationType: 'User', CFBundleIdentifier: id, Bundle: bundle })
 function fixture() {
@@ -59,4 +60,24 @@ it('never enters a handover cleanup while a device is still held or in use', asy
   const f = fixture(); f.hold()
   await f.cleaner.handoff(U, 'waiting')
   expect(f.removed).toEqual([])
+})
+it('takes only test runners while a pane still shows the device', async () => {
+  const apps: Record<string, unknown> = { 'example.app': app('example.app'), 'example.test.xctrunner': app('example.test.xctrunner') }
+  let now = 0
+  let shown = true
+  const removed: string[] = []
+  const cleaner = new SimAppCleanup({
+    now: () => now, unused: async () => true, unclaimed: () => true, viewed: () => shown, log: () => undefined,
+    simctl: async (args) => {
+      if (args[0] === 'listapps') return JSON.stringify(apps)
+      removed.push(args[2]); delete apps[args[2]]; return ''
+    }
+  })
+  await cleaner.handoff(U, 'first')
+  now = APP_GRACE_MS
+  await cleaner.handoff(U, 'second')
+  expect(removed).toEqual(['example.test.xctrunner'])
+  shown = false
+  await cleaner.handoff(U, 'third')
+  expect(removed).toEqual(['example.test.xctrunner', 'example.app'])
 })

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { shellCommands, simUseOf, simulatorsNamedByCommands } from './sim-commands'
+import { shellCommands, simUseOf, simulatorsNamedByCommands, xcodeMayUse } from './sim-commands'
 
 const DUO = '426F0C68-6FB3-4DB1-A42D-1D79A3CB7D8B'
 const IPAD = 'D3ACAEA0-8250-470C-AE50-432B0C6E4EE2'
@@ -93,4 +93,29 @@ it('splits a script the way a shell does', () => {
     ['ls'],
     ['pwd']
   ])
+})
+
+describe('an Xcode job counts for the device it names, and for every device when it names none', () => {
+  const X = '/Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild'
+  it.each([
+    `${X} -project a.xcodeproj -destination id=${DUO} ARCHS=arm64 test -only-testing:aUITests/B`,
+    `${X} test-without-building -xctestrun a.xctestrun -destination platform=iOS Simulator,id=${DUO} -quiet`
+  ])('named: %s', (l) => {
+    expect(xcodeMayUse(l, DUO)).toBe(true)
+    expect(xcodeMayUse(l, IPAD)).toBe(false)
+  })
+  it.each([
+    `${X} -scheme a test`,
+    `xcodebuild`,
+    `${X} test -destination platform=iOS Simulator,name=iPad Pro 11-inch (M5) -scheme a`,
+    `${X} test -destination id=${DUO} -destination platform=iOS Simulator,name=iPhone 17`,
+    `/somewhere/aUITests.xctrunner/aUITests-Runner`
+  ])('unknown: %s', (l) => expect(xcodeMayUse(l, IPAD)).toBe(true))
+  it('a build for no device, and a runner on another one, leave it free', () => {
+    expect(xcodeMayUse(`${X} build -destination generic/platform=iOS Simulator -scheme a`, IPAD)).toBe(false)
+    const runner = `/Users/a/Library/Developer/CoreSimulator/Devices/${DUO}/data/Containers/Bundle/Application/1/a.xctrunner/a-Runner`
+    expect(xcodeMayUse(runner, IPAD)).toBe(false)
+    expect(xcodeMayUse(runner, DUO)).toBe(true)
+    expect(xcodeMayUse('/usr/bin/vim notes.txt', IPAD)).toBe(false)
+  })
 })

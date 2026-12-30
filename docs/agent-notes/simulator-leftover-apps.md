@@ -111,3 +111,17 @@ New checks: `sim-app-busy.test.ts`, `sim-app-queue.test.ts`, and the busy real-i
 cleanup wait and post-success quarantine reset. Hung ownership/process probes now have timeouts and
 count as in use; the handover snapshot uses a bounded device scan. A busy handover may still be skipped
 when a real test, a build, a viewer, uncertain ownership, or an unfinished regular scan makes it unsafe.
+
+### Why the handover still almost never ran, and the fix (2026-12-30, evening)
+
+Sampled read-only for 50 s on the busy Mac: `xcodebuild` ran in 25 of 25 samples (2 to 5 at a time), so "no Xcode job
+anywhere" was never true. The jobs' destinations named their device by UDID. `xcodeMayUse` (shared/sim-commands.ts) now
+judges per device: another UDID or `generic/platform=` leaves this one free; no destination, a destination by name, or
+a runner whose device is unreadable still counts as in use. Device Hub, Simulator.app and `xctest` still block all.
+
+At a takeover the previous agent's pane can still be streaming, so `isMirroring` refused that very moment. At a
+handover a shown device now loses test runners only; real apps wait until no pane shows it. The idle sweep still
+skips a shown device completely.
+
+The Duo's device folder dates from 2026-09-29; the recorded iPad and iPhone from 2026-12-07. Nothing recorded says
+Superagent made it, so it stays excluded until the person confirms that UDID.

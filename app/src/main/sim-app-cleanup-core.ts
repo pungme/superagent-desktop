@@ -17,6 +17,8 @@ export interface AppCleanupDeps {
   unused(udid: string, handoff?: boolean): Promise<boolean>
   /** Synchronous final check, after every asynchronous look. */
   unclaimed(udid: string, handoff?: boolean): boolean
+  /** A pane still shows it. At a handover only test runners go then, never an app someone may be looking at. */
+  viewed?(udid: string): boolean
   simctl(args: string[], signal: AbortSignal): Promise<string>
   log(line: string): void
   /** Persist before dispatch, so a crash/restart cannot forget an uncertain uninstall. */
@@ -141,10 +143,12 @@ export class SimAppCleanup {
           continue
         }
         if (!id.endsWith('.xctrunner')) {
+          if (this.deps.viewed?.(udid)) continue
           const graceSince = handoff ? observed.get(id)?.since : since
           if (graceSince === undefined || this.deps.now() - graceSince < APP_GRACE_MS) continue
         }
         if (!(await safe()) || !available()) { this.idle.delete(udid); break }
+        if (!id.endsWith('.xctrunner') && this.deps.viewed?.(udid)) continue // opened during the last look
         // No await from the last synchronous owner/waiter check to establishing the lease.
         let release!: () => void
         const flight = new Promise<void>((resolve) => { release = resolve })
