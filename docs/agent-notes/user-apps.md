@@ -194,6 +194,7 @@ only for projects that ship builds.
   (dnd-kit): 5 px before a press is a drag, ⌥↑/⌥↓ on a focused icon; Move up / Move down are in the
   icon's menu. The Conductor's ⌥↑/↓ skip `.desk-tabs`. The Apps page keeps its two groups (own apps,
   tools), each in this order. A split window's header buttons stay fixed.
+  Test: `e2e/strip-reorder-real.spec.ts` (COVE_PERF_DATA, STRIP_SHOTS).
 - ChatDesk shows one Add apps button at zero, and scrolls the strip when it does not fit. Existing menu,
   file, browser and agent reveal paths are independent of membership. Temporary tools offer Keep in
   the bar. Contacts/Builds keep their project BoardPanel views. An own app uses the existing AppPane

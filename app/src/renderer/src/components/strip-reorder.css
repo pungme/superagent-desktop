@@ -14,9 +14,10 @@
 .strip-slot.landing::after {
   content: '';
   position: absolute;
-  inset: 0;
+  /* Wider than the icon, so it still shows around the one carried over it. */
+  inset: -1px -5px;
   border: 1.5px dashed color-mix(in srgb, var(--accent) 65%, transparent);
-  border-radius: inherit;
+  border-radius: 10px;
   pointer-events: none;
 }
 .strip-slot.landing > button {
