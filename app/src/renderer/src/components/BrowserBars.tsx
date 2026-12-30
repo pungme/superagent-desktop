@@ -11,17 +11,36 @@ import './browser-bars.css'
  */
 export function BrowserBars({
   paneId,
-  visible
+  visible,
+  closed
 }: {
   paneId: string
   visible: boolean
+  /** Opened with a browser username and password: agents are shut out of it. */
+  closed: boolean
 }): React.JSX.Element {
   return (
     <>
+      {closed && <ClosedBar />}
       <PermissionBar paneId={paneId} />
       <DownloadRows paneId={paneId} />
       <FindBar paneId={paneId} visible={visible} />
     </>
+  )
+}
+
+/** What such a sign-in costs, for as long as it does: a page left open in one project pauses the others. */
+function ClosedBar(): React.JSX.Element {
+  return (
+    <div className="browser-bar" role="status">
+      <div className="browser-bar-words">
+        <strong>Agents can’t see this site until Superagent restarts</strong>
+        <span>
+          You opened it with a browser sign-in. While this page is open, this chat’s agent can’t use its browser and
+          computer use is paused in every chat.
+        </span>
+      </div>
+    </div>
   )
 }
 

@@ -1,5 +1,5 @@
 import { cancelHttpAuth } from './browser-http-auth'
-import { authHeld } from './http-auth-guard'
+import { authHeld, publicAddress } from './http-auth-guard'
 import { ipcMain } from 'electron'
 
 /**
@@ -88,6 +88,11 @@ export function registerChatBrowserTabsIpc(): void {
       if (!tabs.some(t => t.id === old.id)) cancelHttpAuth(old.id)
     // Numbered as they arrive, so the first numbers follow the order on screen.
     for (const t of tabs) tabNumber(basePaneId, t.id)
+    // A tab names its address before its page is there.
+    tabs = tabs.map((t) => {
+      const url = publicAddress(basePaneId, t.url)
+      return url === t.url ? t : { ...t, url, title: url }
+    })
     if (tabs.length) tabsByChat.set(basePaneId, tabs)
     else tabsByChat.delete(basePaneId)
   })

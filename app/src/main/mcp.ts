@@ -3,7 +3,8 @@ import {
   authAsking,
   authHeld,
   authMessage,
-  HTTP_AUTH_COMPUTER,
+  computerMessage,
+  heldPages,
   scrubHttpSecrets
 } from './http-auth-guard'
 import { registerAppTools } from './app-tools'
@@ -92,7 +93,8 @@ import {
   updateCard,
   moveCard,
   removeCard,
-  getChat
+  getChat,
+  getWorkspaceName
 } from './store'
 import { activeDesktopTab, describeDesktop, desktopState } from './desktop'
 import {
@@ -198,7 +200,7 @@ function scrubOutputs(server: McpServer, chatId: string | null, paneId: string):
     const scrub = (t: string): string => scrubHttpSecrets(scrubForAgent(t), paneId)
     /** Why this tool may not run, or its answer not be given, now (http-auth-guard.ts). */
     const authNo = (before: boolean): string | null => {
-      if (name.startsWith('computer_')) return anyAuthHeld() ? HTTP_AUTH_COMPUTER : null
+      if (name.startsWith('computer_')) return anyAuthHeld() ? computerMessage(heldPages().map(whereIs)) : null
       if (!name.startsWith('browser_') && name !== 'sign_in') return null
       if (name === 'browser_ask_user' || !authHeld(paneId)) return null
       // The ways out of a closed page. They say nothing about it, and what they lead to is asked again after.
@@ -230,6 +232,14 @@ function scrubOutputs(server: McpServer, chatId: string | null, paneId: string):
     }
     return register(...args.slice(0, -1), wrapped)
   }
+}
+
+/** A held page as the person would look for it: its site, chat and project. */
+function whereIs({ base, site }: { base: string; site: string }): string {
+  const [ws, chat] = base.split('::')
+  const title = chat && getChat(chat)?.title
+  const project = getWorkspaceName(ws)
+  return `${site || 'a page'}${title ? ` in the chat “${title}”` : ''}${project ? ` (project ${project})` : ''}`
 }
 
 /** The page an upload would go to, for the approval card: the one browser_upload_file acts on. */

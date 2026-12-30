@@ -92,6 +92,19 @@ faked: the person signs in in a Brave without the agent.
     closed page (kept as a digest). So Back does not open it either.
   - **Cost, on purpose**: an agent cannot work on a site behind this kind of sign-in, nor behind a proxy that asks for
     one (every page comes through it). The person's saved-login offers are off in that chat meanwhile.
+- **A closed page's address** (second review, R1/R2) may hold the password too, and Back shows it when the password is
+  long forgotten, so it is not scrubbed but cut: `publicAddress` gives only the site for the address bar, tabs, saved
+  tabs, the phone, `browser:create` and the mini browser. It is never put in the address history. `publicText` does it for
+  log lines. A page is closed from the start of a load to a closed address, so a slow or failed Back shows nothing.
+  `openInTab` closes the address for every caller; the strip, which saves its tabs, hears only the site and main
+  keeps the real one for one load (`opensOn`). After a restart such a tab opens the site's front page. Copy Link, Copy Page URL
+  and Open in Browser still use the real address: the person asked for it, and it is then on their clipboard or in their
+  own browser.
+- **What the person is told** (R3): a line in the prompt, a bar on the closed page (`ClosedBar`), and the computer-use refusal
+  names each held page's site, chat and project (`heldPages`). In a page too low for the form the prompt grows up and
+  down over the space around (`promptBox`); the site's name and buttons never scroll away.
+- **Leaving one signed-in page ends all of them**, because Chromium can only forget every sign-in at once. Keeping them until
+  the last page goes would keep credentials for longer; instead the next question says why it asks again.
 - **Other chats and projects.** Chromium keeps HTTP sign-ins for the whole session, which all projects share, and signs
   other panes in without a question. While one is alive, a pane of any chat that asks that site for anything (page,
   frame, image) is closed before the request leaves (`seen`). A request nobody can attribute (a service worker) closes
@@ -108,8 +121,8 @@ faked: the person signs in in a Brave without the agent.
 - **Not covered.** The server knows the password: a hostile one can show it later on another site, or to another chat
   after the sign-in ended. A script an agent left in a page of the same site before the sign-in could store what the
   server echoes. Files are not browser tools: an agent's shell can read Chromium's profile (cookies, site storage) and,
-  if macOS allows it, take its own picture of the screen. The address history keeps the page's address with the known forms of the
-  password removed, not every possible form.
+  if macOS allows it, take its own picture of the screen. A downloaded file's name and contents are
+  the site's own.
 - Saved-login fill/save is deliberately **not connected**. The existing grant, fresh-page,
   top-form and form-target rules do not describe an HTTP challenge or proxy. The existing
   "Save this login?" form path and its approval rules are unchanged.
@@ -121,7 +134,9 @@ faked: the person signs in in a Brave without the agent.
   [login event](https://www.electronjs.org/docs/latest/api/web-contents#event-login).
   No real browser, profile or Keychain was opened for this work.
 - Verification: `shared/http-auth.test.ts`, `main/http-auth-guard.test.ts`, `main/browser-http-auth.test.ts` (the wiring
-  with a stand-in Electron), `e2e/browser-http-auth.spec.ts` (tests F1 to F4 by name; a stand-in agent, fresh data, quiet
-  windows, mock Keychain, invented logins on loopback only). Pictures: project `.superagent/browser-auth-popup/`.
+  with a stand-in Electron), `e2e/browser-http-auth.spec.ts` (tests F1 to F4 by name) and
+  `e2e/browser-http-auth-window.spec.ts` (R1 to R3 in the real window; R1 and R2 fail on `d036bb86`). (A stand-in agent, fresh data, quiet
+  windows, mock Keychain, invented logins on loopback only). Pictures: AUTH_SHOTS=<dir>,
+  kept in `.superagent/browser-auth-popup/`.
   Unproven: Digest and NTLM handshakes, HTTPS sites, a real proxy, service-worker requests, the effect of
   `clearAuthCache` on other tabs' HTTP/2 downloads, real-browser runtime.

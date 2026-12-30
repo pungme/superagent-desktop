@@ -1,4 +1,11 @@
-import { authHeld, closeAddress, scrubHttpSecrets } from './http-auth-guard'
+import {
+  authHeld,
+  closeAddress,
+  isClosedAddress,
+  publicAddress,
+  publicText,
+  scrubHttpSecrets
+} from './http-auth-guard'
 import {
   leavingFor,
   pageClosed,
@@ -81,7 +88,7 @@ export function paneLog(event: string, id: string, detail = ''): void {
       }
     }
     // A page signed in to with the browser's own window can have the password in its address.
-    const said = authHeld(id) ? '(closed page)' : detail
+    const said = authHeld(id) ? '(closed page)' : publicText(id, detail)
     appendFileSync(file, `${new Date().toISOString()} ${event} ${id} ${said}\n`)
   } catch {
     /* logging must never break browsing */
@@ -144,6 +151,8 @@ export interface BrowserPaneState {
   canGoBack: boolean
   canGoForward: boolean
   loading: boolean
+  /** Agents are shut out of this page (http-auth-guard.ts); `url` is only its site. */
+  closed?: boolean
 }
 
 /**
@@ -155,18 +164,21 @@ function emitPaneState(id: string, wc: Electron.WebContents, window?: BrowserWin
   if (wc.isDestroyed()) return
   const empty = emptyPanes.has(id)
   const errUrl = errorUrlByPane.get(id)
-  // The title goes to the address history and the new-tab page, which agents can read later: a page
-  // the person signed in to with the browser's own window is named by its site.
-  const title = pageClosed(wc) ? hostOf(wc.getURL()) : wc.getTitle()
+  // The address and title go to the address history, the saved tabs and the new-tab page, which agents can
+  // read later: of a page the person signed in to with the browser's own window, only its site leaves here.
+  const at = errUrl ?? wc.getURL()
+  const closed = !empty && (pageClosed(wc) || isClosedAddress(id, at))
+  const title = closed ? hostOf(wc.getURL()) : wc.getTitle()
   const state: BrowserPaneState = {
-    url: scrubHttpSecrets(empty ? '' : (errUrl ?? wc.getURL()), id),
+    url: empty ? '' : closed ? publicAddress(id, at, true) : scrubHttpSecrets(at, id),
     title: empty ? 'New tab' : errUrl ? `Couldn't load ${hostOf(errUrl)}` : title,
     canGoBack: !empty && wc.navigationHistory.canGoBack(),
     canGoForward: !empty && wc.navigationHistory.canGoForward(),
     // isLoading() also stays true while one subresource (a long-poll, a stalled
     // request) never finishes, which left the reload button spinning on a page
     // that had long since loaded. The document's load event ends the spinner.
-    loading: !empty && wc.isLoading() && !docLoaded.has(id)
+    loading: !empty && wc.isLoading() && !docLoaded.has(id),
+    ...(closed ? { closed } : {})
   }
   lastState.set(id, state)
   browserBus.emit('state', { paneId: id, state })
@@ -677,6 +689,9 @@ function tabsCommand(window: BrowserWindow, id: string, op: string): void {
     window.webContents.send('browser:tabs-command', { basePaneId: tabBase(id), op, tabId: id })
 }
 
+/** The address a tab from a closed page really opens on, kept out of the window. Used once. */
+const opensOn = new Map<string, string>()
+
 /** Ask the strip for a tab beside this one. False: this pane has no tabs. */
 function openInTab(id: string, url: string, background: boolean): boolean {
   const pane = panes.get(id)
@@ -684,6 +699,13 @@ function openInTab(id: string, url: string, background: boolean): boolean {
   // The tab's name is ours, so what it downloads can be told to belong here.
   const tabId = `${tabBase(id)}::t${Date.now()}-${randomUUID().slice(0, 4)}`
   tabOpener.set(tabId, { id, at: Date.now() })
+  // A closed page picked this address, however the tab is asked for (a click, the page's menu): the tab is
+  // closed too, and the strip, which saves its tabs, hears only the site.
+  if (pageClosed(pane.view.webContents)) {
+    closeAddress(id, url)
+    opensOn.set(tabId, url)
+    url = publicAddress(id, url)
+  }
   if (!background && hasKeyboard(pane.window, id))
     keyboardMoves.set(tabBase(id), { from: id, at: Date.now() })
   pane.window.webContents.send('browser:tabs-command', {
@@ -1401,8 +1423,6 @@ function makePane(
       // The person's click gets a tab, as in any browser: loaded here, it took the page they were on.
       // An agent's click still loads here: its tools stay on the tab it works in.
       const background = disposition === 'background-tab'
-      // A closed page picked this address: the tab it opens is closed too.
-      if (pageClosed(wc)) closeAddress(id, new URL(url).href)
       if (!(personActedIn(window, id) && openInTab(id, url, background))) void wc.loadURL(url).catch(() => {})
     }
     return { action: 'deny' }
@@ -1674,6 +1694,7 @@ export function ensureBackgroundPane(window: BrowserWindow, paneId: string): voi
 
 export function destroyBrowserPane(id: string): void {
   sleeping.delete(id)
+  opensOn.delete(id)
   const pane = panes.get(id)
   if (!pane) return
   panes.delete(id)
@@ -1984,6 +2005,11 @@ function reviveDeadPane(pane: BrowserPane, url?: string): BrowserPane | null {
 /** How long an overlay waits for the page's photograph before the view goes anyway. */
 const FREEZE_DETACH_MS = 80
 
+/** A page's address for the window, which remembers it: of a closed page only the site. */
+function shownAddress(id: string, wc: Electron.WebContents | null | undefined): string {
+  return wc ? publicAddress(id, wc.getURL(), pageClosed(wc)) : ''
+}
+
 export function registerBrowserIpc(): void {
   const idleMs = Number(process.env.COVE_E2E_PANE_IDLE_MS) || PANE_IDLE_MS
   setInterval(
@@ -2003,7 +2029,7 @@ export function registerBrowserIpc(): void {
     if (!panes.has(id) && sleeping.has(id)) {
       const url = sleepingUrl(id)
       const woke = wakePane(id)
-      if (woke) return livePage(woke)?.getURL() || url
+      if (woke) return shownAddress(id, livePage(woke)) || publicAddress(id, url)
     }
     // A pane whose page has died is replaced, not handed back as it is.
     const existing = panes.get(id)
@@ -2018,7 +2044,7 @@ export function registerBrowserIpc(): void {
     // The window (re)subscribed to this pane just before asking: hand it the truth now, or a
     // toolbar that last heard "loading" keeps spinning on a page that loaded meanwhile.
     resendPaneState(id)
-    return wc?.getURL() ?? ''
+    return shownAddress(id, wc)
   })
   // The toolbar asks again while it shows "loading", so one missed event cannot leave the
   // spinner on for good (a quiet page sends nothing more once it is loaded).
@@ -2334,7 +2360,8 @@ export function registerBrowserIpc(): void {
   })
   ipcMain.on('browser:navigate', (_e, id: string, rawUrl: string) => {
     const wc = getPaneWebContents(id)
-    const url = normalizeUrl(rawUrl)
+    const url = opensOn.get(id) ?? normalizeUrl(rawUrl)
+    opensOn.delete(id)
     // The mount's URL restore, arriving after the agent already loaded a page
     // here — dropping it keeps the agent's page on screen.
     if (agentLoadedRecently(id) && wc && url !== wc.getURL()) {

@@ -61,6 +61,7 @@ const SITE = 'http://127.0.0.1:9'
 const children: unknown[] = []
 const window = {
   isDestroyed: () => false,
+  getContentBounds: () => ({ x: 0, y: 0, width: 900, height: 700 }),
   contentView: {
     children,
     addChildView: (v: unknown) => children.push(v),
@@ -203,4 +204,30 @@ it('closes another chat whose page asks the signed-in site for something', async
   other.close()
   away.close()
   expect(authHeld('ws2::other')).toBe(false)
+})
+it('is closed as soon as it heads back to a closed address, before it arrives', async () => {
+  login()
+  await signIn()
+  start('http://else.test/', true)
+  arrive('http://else.test/')
+  expect(authHeld(pane)).toBe(false)
+  start(`${SITE}/landing?p=x`)
+  expect(authHeld(pane)).toBe(true)
+})
+it('says why when leaving another page ended this sign-in', async () => {
+  const other = new FakeContents(wc.session)
+  watchHttpAuth(as(other), 'ws2::ended', window)
+  login()
+  await signIn()
+  const cb = vi.fn()
+  const ask = (): boolean =>
+    other.emit('login', { preventDefault: () => {} }, { url: `${SITE}/x` }, { isProxy: true, host: 'p', port: 1, scheme: 'basic', realm: 'r' }, cb)
+  other.url = `${SITE}/x`
+  ask()
+  await signIn()
+  wc.close()
+  ask()
+  await vi.advanceTimersByTimeAsync(1)
+  expect(h.sent.at(-1)).toMatchObject({ ended: true, retry: false })
+  other.close()
 })

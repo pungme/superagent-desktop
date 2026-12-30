@@ -1139,8 +1139,8 @@ export function BrowserPane({
 
   // Record real navigations for omnibar autocomplete.
   useEffect(() => {
-    if (state.url) window.cove.historyRecord(state.url, state.title)
-  }, [state.url, state.title])
+    if (state.url && !state.closed) window.cove.historyRecord(state.url, state.title)
+  }, [state.url, state.title, state.closed])
 
   // Remember the last page so the preview restores it next launch. Debounced.
   // Only for BROWSER projects: their pane is the workspace, so one workspace-level
@@ -1534,7 +1534,7 @@ export function BrowserPane({
           )}
         </div>
       )}
-      <BrowserBars paneId={paneId} visible={!!visible} />
+      <BrowserBars paneId={paneId} visible={!!visible} closed={!!state.closed} />
       <div
         ref={hostRef}
         className={`browser-host ${!mini && viewport !== 'none' ? 'sim' : ''}`}

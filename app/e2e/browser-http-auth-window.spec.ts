@@ -1,0 +1,306 @@
+import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
+import { execFileSync } from 'child_process'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { createServer, type Server } from 'http'
+import type { AddressInfo } from 'net'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { NO_KEYCHAIN, standIn } from './stand-in'
+
+/**
+ * Where the address of a page behind a browser sign-in goes in the real window: the address history, the
+ * new-tab page, saved tabs, files on disk (the second security review, R1 and R2), and what the person is told
+ * (R3). Invented logins on loopback only. AUTH_SHOTS=<dir> keeps pictures, light and dark.
+ */
+const SHOTS = process.env.AUTH_SHOTS
+const USER = 'local-user'
+const PASS = 'local-test-password'
+const HEADER = 'Basic ' + Buffer.from(`${USER}:${PASS}`).toString('base64')
+const SHUT = 'you get nothing from the browser'
+let app: ElectronApplication, window: Page, site: Server, fake: ReturnType<typeof standIn>
+let base = '',
+  elsewhere = '',
+  data = '',
+  project = '',
+  mcp = '',
+  ws = '',
+  chat = ''
+
+const type = async (address: string): Promise<void> => {
+  const bar = window.locator('.browser-address:visible')
+  await bar.click()
+  await bar.fill(address)
+  await bar.press('Enter')
+}
+/** The address of the page on screen, asked of the page. */
+const shown = (): Promise<string> =>
+  app.evaluate(({ BrowserWindow }) => {
+    const views = BrowserWindow.getAllWindows().find((w) => !w.getParentWindow())!.contentView
+      .children as Electron.WebContentsView[]
+    return (
+      views.filter((v) => v.webContents && v.getVisible() && /^http/.test(v.webContents.getURL())).at(-1)
+        ?.webContents.getURL() ?? ''
+    )
+  })
+const go = async (address: string): Promise<void> => {
+  await type(address)
+  await expect.poll(shown).toBe(address)
+}
+const promptPage = (): Page | undefined =>
+  app.windows().find((p) => !p.isClosed() && p.url().includes('Browser%20sign-in'))
+const signIn = async (): Promise<void> => {
+  await expect.poll(() => !!promptPage()).toBe(true)
+  const p = promptPage()!
+  await p.getByLabel('Username', { exact: true }).fill(USER)
+  await p.getByLabel('Password', { exact: true }).fill(PASS)
+  await p.getByRole('button', { name: 'Sign in', exact: true }).click()
+}
+async function tool(name: string, args: object = {}): Promise<string> {
+  const r = await fetch(`${mcp}?ws=${encodeURIComponent(ws)}&chat=${encodeURIComponent(chat)}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })
+  })
+  return r.text()
+}
+const history = (): Promise<string> =>
+  window.evaluate(async () => JSON.stringify(await window.cove.historySearch('landing', 50)))
+const stored = (): Promise<string> => window.evaluate(() => JSON.stringify({ ...localStorage }))
+/** The app's own files: the database with its journal, and its logs. */
+const files = (): string =>
+  readdirSync(data)
+    .filter((f) => /^cove\.db|\.log$/.test(f))
+    .map((f) => readFileSync(join(data, f), 'latin1'))
+    .join('')
+
+async function shot(name: string): Promise<void> {
+  if (!SHOTS) return
+  mkdirSync(SHOTS, { recursive: true })
+  for (const theme of ['light', 'dark'] as const) {
+    await app.evaluate(({ nativeTheme }, t) => void (nativeTheme.themeSource = t), theme)
+    await window.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme)
+    await promptPage()?.emulateMedia({ colorScheme: theme })
+    await window.waitForTimeout(400)
+    const png = (await window.screenshot()).toString('base64')
+    const size = await window.evaluate(() => ({ w: innerWidth, h: innerHeight }))
+    // Each native view where the app has it, bottom first; a hidden window's own capture never answers.
+    const places = await app.evaluate(({ BrowserWindow }) =>
+      (BrowserWindow.getAllWindows()[0].contentView.children as Electron.WebContentsView[])
+        .filter((v) => v.webContents && v.getVisible())
+        .map((v) => ({ url: v.webContents.getURL(), b: v.getBounds() }))
+    )
+    const views: { x: number; y: number; w: number; h: number; png: string }[] = []
+    for (const { url, b } of places) {
+      const p = app.windows().find((w) => !w.isClosed() && w.url() === url)
+      if (!p || b.x < 0 || b.y < 0 || b.x + 2 > size.w) continue
+      const image = await p.screenshot({ omitBackground: true, timeout: 8000 })
+      views.push({ x: b.x, y: b.y, w: b.width, h: b.height, png: image.toString('base64') })
+    }
+    const json = join(SHOTS, `${name}-${theme}.json`)
+    writeFileSync(json, JSON.stringify([{ x: 0, y: 0, ...size, png }, ...views]))
+    execFileSync('python3', [
+      join(__dirname, '../scripts/_compose-layers.py'),
+      json,
+      join(SHOTS, `${name}-${theme}.png`)
+    ])
+    rmSync(json)
+  }
+}
+
+test.describe.configure({ timeout: 40_000 })
+test.beforeEach(async () => {
+  fake = standIn()
+  site = createServer((q, r) => {
+    const path = q.url?.split('?')[0]
+    const html = { 'content-type': 'text/html', 'cache-control': 'no-store' }
+    if (path === '/hop' || path === '/links') {
+      if (q.headers.authorization !== HEADER) {
+        r.writeHead(401, { 'WWW-Authenticate': 'Basic realm="r"' })
+        return void r.end('no')
+      }
+      if (path === '/hop') return void r.writeHead(302, { Location: `${elsewhere}/landing?p=${PASS}` }).end()
+      r.writeHead(200, html)
+      return void r.end(
+        '<!doctype html><title>Team reports</title><body style="font:16px/1.6 -apple-system,sans-serif;margin:40px;color:#223;background:#fff"><h1>Team reports</h1><p>Weekly numbers for the studio, ready to read.</p>'
+      )
+    }
+    if (path === '/favicon.ico') return void r.writeHead(404).end()
+    r.writeHead(200, html)
+    r.end(`<!doctype html><title>Landing ${q.url}</title><h1>Landing</h1>`)
+  })
+  await new Promise<void>((r) => site.listen(0, '127.0.0.1', r))
+  const { port } = site.address() as AddressInfo
+  base = `http://127.0.0.1:${port}`
+  elsewhere = `http://localhost:${port}`
+  data = mkdtempSync(join(tmpdir(), 'auth-window-'))
+  project = mkdtempSync(join(tmpdir(), 'auth-window-project-'))
+  writeFileSync(join(project, 'README.md'), '# Local authentication test\n')
+  const urlFile = join(data, 'mcp-url.txt')
+  app = await electron.launch({
+    args: [join(__dirname, '../out/main/index.js'), ...NO_KEYCHAIN],
+    env: {
+      ...process.env,
+      ...fake.env,
+      COVE_USER_DATA: data,
+      COVE_E2E_PROJECT: project,
+      COVE_E2E_MCP_URL_FILE: urlFile,
+      COVE_E2E_QUIET: '1',
+      NODE_ENV: 'production'
+    }
+  })
+  window = await app.firstWindow()
+  await window.waitForLoadState('domcontentloaded')
+  await window.evaluate(() => {
+    localStorage.setItem('cove.onboarded', '1')
+    localStorage.setItem('cove.connectionsOffered', '1')
+    localStorage.setItem('cove.stripApps.v1', '{"builtins":["browser"],"removed":[]}')
+  })
+  await window.reload()
+  await window.waitForSelector('.sidebar', { timeout: 20_000 })
+  await expect.poll(() => existsSync(urlFile)).toBe(true)
+  mcp = readFileSync(urlFile, 'utf8')
+  ;[ws, chat] = await window.evaluate(async () => {
+    const tree = await window.cove.storeTree()
+    const w = tree.flatMap((g) => g.workspaces).find((w) => w.name === 'e2e-project')!
+    return [w.id, await window.cove.chatCreate(w.id)]
+  })
+  await app.evaluate(({ BrowserWindow, Menu }) => {
+    const w = BrowserWindow.getAllWindows()[0]
+    w.setContentSize(1500, 900)
+    // In front, as far as the app knows: in a window left behind, pages are taken out (focus guard).
+    w.isFocused = () => true
+    // The Mac's own menu is not shown; what it was given is kept.
+    const build = Menu.buildFromTemplate.bind(Menu)
+    Menu.buildFromTemplate = (t) => {
+      const m = build(t)
+      m.popup = () => void ((globalThis as unknown as { menu: unknown }).menu = m)
+      return m
+    }
+  })
+  window.setDefaultTimeout(8000)
+  await window.click('.sidebar-item:has-text("e2e-project")')
+  await window.click('.toolbar-btn[data-tab="browser"]:visible', { timeout: 10_000 })
+})
+test.afterEach(async () => {
+  await app?.close()
+  site?.close()
+  fake?.remove()
+  for (const d of [data, project]) if (d) rmSync(d, { recursive: true, force: true })
+})
+
+test('R1: after Back, neither the history, the new-tab page nor a file has the closed address', async () => {
+  await type(base + '/hop')
+  await signIn()
+  await expect.poll(shown).toBe(`${elsewhere}/landing?p=${PASS}`)
+  await go(`${elsewhere}/landing?clean`)
+  // The password itself is forgotten by now: nothing is left to scrub with.
+  await window.waitForTimeout(1500)
+  await window.locator('button[aria-label="Back"]:visible, button[title^="Back"]:visible').first().click()
+  await expect.poll(shown).toBe(`${elsewhere}/landing?p=${PASS}`)
+  await window.waitForTimeout(1200)
+  expect(await tool('browser_read_page')).toContain(SHUT)
+  await go(`${elsewhere}/landing?clean`)
+  await window.waitForTimeout(500)
+  const kept = await history()
+  expect(kept).toContain('/landing?clean')
+  expect(kept).not.toContain('landing?p=')
+  expect(kept).not.toContain(PASS)
+  expect(await tool('browser_open_tab')).toContain('Opened tab')
+  let page = ''
+  await expect
+    .poll(async () => (page = await tool('browser_read_page')).includes('UNTRUSTED CONTENT'))
+    .toBe(true)
+  expect(page).toContain('/landing?clean')
+  expect(page).not.toContain(PASS)
+  expect(await tool('browser_tabs')).not.toContain(PASS)
+  expect(await stored()).not.toContain(PASS)
+  expect(files()).not.toContain(PASS)
+  // The address bar of the closed page, too.
+  await window.locator('.cbt-tab:visible').first().click()
+  await window.locator('button[aria-label="Back"]:visible, button[title^="Back"]:visible').first().click()
+  await expect.poll(shown).toBe(`${elsewhere}/landing?p=${PASS}`)
+  await expect(window.locator('.browser-address:visible')).toHaveValue(new RegExp(`^${elsewhere}/?$`))
+})
+
+for (const [label, kind] of [
+  ['Open Link in New Tab', 'link'],
+  ['Open Image in New Tab', 'image']
+])
+  test(`R2: ${label} on a closed page opens a closed tab`, async () => {
+    await type(base + '/links')
+    await signIn()
+    await expect.poll(shown).toBe(base + '/links')
+    const to = `${elsewhere}/landing?p=${PASS}`
+    await app.evaluate(
+      ({ webContents }, { at, to, kind, label }) => {
+        const wc = webContents.getAllWebContents().find((w) => w.getURL() === at)!
+        const image = kind === 'image'
+        wc.emit('context-menu', {}, {
+          x: 10,
+          y: 10,
+          linkURL: image ? '' : to,
+          srcURL: image ? to : '',
+          mediaType: image ? 'image' : 'none',
+          selectionText: '',
+          misspelledWord: '',
+          dictionarySuggestions: [],
+          isEditable: false,
+          editFlags: {}
+        })
+        const menu = (globalThis as unknown as { menu: Electron.Menu }).menu
+        ;(menu.items.find((i) => i.label === label) as unknown as { click(): void }).click()
+      },
+      { at: base + '/links', to, kind, label }
+    )
+    const tabs = window.locator('.cbt-tab:visible')
+    await expect(tabs).toHaveCount(2)
+    expect(await stored()).not.toContain(PASS)
+    // The person looks at it, then closes the page that signed in.
+    await tabs.nth(1).click()
+    await expect.poll(shown).toBe(to)
+    await tabs.nth(0).hover()
+    await tabs.nth(0).locator('.cbt-tab-x').click()
+    await expect(tabs).toHaveCount(1)
+    await window.waitForTimeout(1500)
+    for (const [name, args] of [
+      ['browser_evaluate', { expression: 'location.href' }],
+      ['browser_read_page', {}],
+      ['browser_tabs', {}]
+    ] as [string, object][]) {
+      const said = await tool(name, args)
+      expect(said).not.toContain(PASS)
+      expect(said).toContain(SHUT)
+    }
+    expect(await stored()).not.toContain(PASS)
+    expect(await history()).not.toContain(PASS)
+    expect(files()).not.toContain(PASS)
+  })
+
+test('R3: the person is told before signing in and while the page is open', async () => {
+  await type(base + '/links')
+  await expect.poll(() => !!promptPage()).toBe(true)
+  await expect(promptPage()!.getByRole('dialog')).toContainText('until Superagent restarts')
+  // Whose site it is and both buttons are in sight, also in a pane this low.
+  for (const size of [[1500, 900], [940, 760]] as const) {
+    await app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setContentSize(w, h), size)
+    await window.waitForTimeout(600)
+    await expect(promptPage()!.locator('.origin')).toBeInViewport({ ratio: 1 })
+    for (const name of ['Username', 'Password'])
+      await expect(promptPage()!.getByLabel(name, { exact: true })).toBeInViewport({ ratio: 1 })
+    for (const name of ['Cancel', 'Sign in'])
+      await expect(promptPage()!.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 })
+    await shot(size[0] === 1500 ? 'prompt-wide' : 'prompt-narrow')
+  }
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1500, 900))
+  await signIn()
+  await expect.poll(shown).toBe(base + '/links')
+  const notice = window.locator('.browser-bar[role="status"]:visible')
+  await expect(notice).toContainText('Agents can’t see this site')
+  await expect(notice).toContainText('until Superagent restarts')
+  await shot('closed-wide')
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(940, 760))
+  await window.waitForTimeout(600)
+  await shot('closed-narrow')
+  await go(`${elsewhere}/landing?clean`)
+  await expect(notice).toHaveCount(0)
+})

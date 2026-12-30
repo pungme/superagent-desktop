@@ -24,7 +24,7 @@ const USER = 'local-user',
   PASS = 'local-test-password',
   WRONG = 'local-wrong-password'
 const HEADER = 'Basic ' + Buffer.from(`${USER}:${PASS}`).toString('base64')
-const SHOTS = join(__dirname, '../../..', '.superagent/browser-auth-popup')
+const SHOTS = process.env.AUTH_SHOTS ?? mkdtempSync(join(tmpdir(), 'auth-shots-'))
 let app: ElectronApplication, shell: Page, server: Server, proxy: Server
 let url: string,
   proxyUrl: string,

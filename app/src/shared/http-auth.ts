@@ -41,6 +41,24 @@ export function httpPrompt(url: string, top: string, auth: HttpChallenge): HttpP
   }
 }
 
+interface Box {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+/** The least height that shows it all: side by side the fields take less than one above the other. */
+export const promptMinHeight = (width: number): number => (width < 396 ? 450 : 320)
+/**
+ * Where the prompt goes: over its page, and never wider than it (another pane may be beside it). A page shown
+ * as a small preview is too low for the form, so there it grows up and down into the space around, in the window.
+ */
+export function promptBox(page: Box, windowHeight: number): Box {
+  const height = Math.min(Math.max(page.height, promptMinHeight(page.width)), windowHeight)
+  const y = Math.round(page.y + (page.height - height) / 2)
+  return { ...page, height, y: Math.max(0, Math.min(y, windowHeight - height)) }
+}
+
 /** How much a page may ask of the person. Per pane, the windows its page opened included. */
 export const PROMPT_LIMITS = {
   /** Different questions waiting at once. */

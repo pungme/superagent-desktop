@@ -7,14 +7,18 @@ import {
   authMessage,
   closeAddress,
   closeSite,
+  computerMessage,
   forgetHttpSecret,
   holdAuth,
+  heldPages,
   holdEverywhere,
   HTTP_AUTH_CLOSED,
   HTTP_AUTH_WAIT,
   httpSecretCount,
   isClosedAddress,
   MAX_ADDRESSES,
+  publicAddress,
+  publicText,
   releaseAuth,
   releaseEverywhere,
   rememberHttpSecret,
@@ -86,4 +90,26 @@ it('hides a password in its own chat only, and forgets it with its sign-in', () 
   forgetHttpSecret(one)
   forgetHttpSecret(two)
   expect(httpSecretCount()).toBe(0)
+})
+it('says only the site of a closed address, with no password remembered', () => {
+  closeSite('w::p', 'http://127.0.0.1:9')
+  closeAddress('w::p', 'http://else.test/a?p=local-secret')
+  expect(httpSecretCount()).toBe(0)
+  expect(publicAddress('w::p', 'http://127.0.0.1:9/x?p=local-secret#y')).toBe('http://127.0.0.1:9/')
+  expect(publicAddress('w::p::t2', 'http://ELSE.test/a?p=local-secret')).toBe('http://else.test/')
+  expect(publicAddress('w::p', 'http://else.test/b?q=1')).toBe('http://else.test/b?q=1')
+  expect(publicAddress('w::p', 'http://else.test/b?q=1', true)).toBe('http://else.test/')
+  // A log line cuts addresses short, so there none in that chat is trusted.
+  expect(publicText('w::p', '-105 failed http://u:local-secret@else.test/a?p=local-sec end')).toBe(
+    '-105 failed http://else.test/ end'
+  )
+  expect(publicText('w::q', 'http://else.test/a?b')).toBe('http://else.test/a?b')
+})
+it('names the held pages by site and chat, never by address', () => {
+  const t = {}
+  holdAuth('w::n::t2', t, 'closed', 'http://else.test')
+  expect(heldPages()).toEqual([{ base: 'w::n', site: 'http://else.test' }])
+  expect(computerMessage(['http://else.test in the chat “Fix login”'])).toContain('“Fix login”')
+  releaseAuth('w::n::t2', t)
+  expect(heldPages()).toEqual([])
 })

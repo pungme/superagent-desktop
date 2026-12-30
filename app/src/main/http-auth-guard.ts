@@ -16,13 +16,18 @@ export type HoldKind = 'asking' | 'closed'
 export const HTTP_AUTH_WAIT =
   'This site is waiting for a browser sign-in. The person must open this tab’s full browser pane and enter the username and password in its prompt. Browser tools cannot read, fill or submit it.'
 export const HTTP_AUTH_CLOSED =
-  'A page in this chat was signed in to with the browser’s own username and password window. While it is open you get nothing from the browser (no text, picture, script result, console or network list), so the password cannot reach you. The person sees and uses the page as usual. To go on elsewhere, browser_navigate to another site, or browser_close_tab if it is in another tab. If you need something from the page, ask the person to tell you.'
-export const HTTP_AUTH_COMPUTER =
-  'Computer use is paused: a browser page in Superagent is waiting for, or was signed in to with, the browser’s own username and password window, and it could be on the screen. It works again when that page is closed or left. Ask the person to close it if you need the screen.'
+  'A page in this chat was signed in to with the browser’s own username and password window. While it is open you get nothing from the browser (no text, picture, script result, console or network list), so the password cannot reach you. The person sees and uses the page as usual. To go on elsewhere, browser_navigate to another site, or browser_close_tab if it is in another tab. That site stays closed to this chat until Superagent restarts, so do not go back to it. If you need something from the page, ask the person to tell you.'
+/** `where`: each such page, as the person would find it ("a.test in the chat “Fix login” (shop)"). */
+export function computerMessage(where: string[]): string {
+  const at = where.length ? ` The page: ${where.join('; ')}.` : ''
+  return `Computer use is paused in every chat: a browser page in Superagent is waiting for, or was signed in to with, the browser’s own username and password window, and it could be on the screen.${at} It works again when that page is closed or left. Tell the person which page it is if you need the screen.`
+}
 
 // --- Holds --------------------------------------------------------------------
 
 const held = new Map<string, Map<object, HoldKind>>()
+/** The site of each held page, to tell the person which one it is. Never more of the address. */
+const heldSites = new Map<object, { base: string; site: string }>()
 const everywhere = new Set<object>()
 const listeners = new Set<(base: string) => void>()
 
@@ -39,8 +44,14 @@ export function anyAuthHeld(): boolean {
 export function authMessage(id: string): string {
   return authAsking(id) ? HTTP_AUTH_WAIT : HTTP_AUTH_CLOSED
 }
-export function holdAuth(id: string, token: object, kind: HoldKind): void {
+/** The pages behind the holds, by chat, each once. */
+export function heldPages(): { base: string; site: string }[] {
+  const once = new Map([...heldSites.values()].map((h) => [`${h.base} ${h.site}`, h]))
+  return [...once.values()]
+}
+export function holdAuth(id: string, token: object, kind: HoldKind, site = ''): void {
   const base = basePaneOf(id)
+  heldSites.set(token, { base, site })
   const set = held.get(base) ?? new Map<object, HoldKind>()
   set.set(token, kind)
   held.set(base, set)
@@ -49,6 +60,7 @@ export function holdAuth(id: string, token: object, kind: HoldKind): void {
 export function releaseAuth(id: string, token: object): void {
   const base = basePaneOf(id)
   const set = held.get(base)
+  heldSites.delete(token)
   set?.delete(token)
   if (!set?.size) held.delete(base)
 }
@@ -90,8 +102,16 @@ export function originOf(url: string): string | null {
     return null
   }
 }
+/** One spelling of an address: links, tabs and the page itself write it differently. */
+const spelled = (url: string): string => {
+  try {
+    return new URL(url).href
+  } catch {
+    return url
+  }
+}
 // Only a digest: an address the signed-in page made can have the password in it.
-const digest = (url: string): string => createHash('sha256').update(url).digest('base64')
+const digest = (url: string): string => createHash('sha256').update(spelled(url)).digest('base64')
 const put = (map: Map<string, Set<string>>, base: string, value: string): void => {
   const set = map.get(base) ?? new Set<string>()
   if (set.size <= MAX_ADDRESSES) set.add(value)
@@ -112,6 +132,22 @@ export function isClosedAddress(id: string, url: string): boolean {
   if ((s?.size ?? 0) > MAX_ADDRESSES || (a?.size ?? 0) > MAX_ADDRESSES) return true
   const origin = originOf(url)
   return (!!origin && !!s?.has(origin)) || !!a?.has(digest(url))
+}
+
+/**
+ * What may be shown, saved or logged of this address: a closed one is only its site, for as long as the app
+ * runs. Not a scrub: the password is forgotten when the page is left, and Back shows the address again.
+ */
+export function publicAddress(id: string, url: string, closed = false): string {
+  if (!closed && !isClosedAddress(id, url)) return url
+  const origin = originOf(url)
+  return origin ? `${origin}/` : ''
+}
+/** For a log line, where an address may be cut short: any in a chat with closed pages is only its site. */
+export function publicText(id: string, text: string): string {
+  const base = basePaneOf(id)
+  if (!sites.has(base) && !addresses.has(base)) return text
+  return text.replace(/\b([a-z][a-z0-9+.-]*:\/\/)(?:[^\s/@]*@)?([^\s/?#@]*)[^\s]*/gi, '$1$2/')
 }
 
 // --- Secrets ----------------------------------------------------------------------

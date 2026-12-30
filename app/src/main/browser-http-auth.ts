@@ -1,7 +1,7 @@
 import { ipcMain, WebContentsView, type BrowserWindow, type Session, type WebContents } from 'electron'
 import { randomUUID } from 'crypto'
 import { join } from 'path'
-import { httpPrompt, PROMPT_LIMITS, PromptBudget, type HttpPrompt } from '../shared/http-auth'
+import { httpPrompt, PROMPT_LIMITS, promptBox, PromptBudget, type HttpPrompt } from '../shared/http-auth'
 import {
   closeAddress,
   closeSite,
@@ -25,6 +25,8 @@ interface Question {
   callbacks: Answer[]
   nonce: string
   attempts: number
+  /** Leaving another signed-in page ended this sign-in too: Chromium can only forget all of them. */
+  ended: boolean
 }
 const PAGE =
   'data:text/html;charset=utf-8,' +
@@ -212,7 +214,12 @@ export function watchHttpAuth(
   const sync = (): void => {
     if (queue.length || closed) {
       if (!since) since = Date.now()
-      return holdAuth(paneId, token, queue.length ? 'asking' : 'closed')
+      return holdAuth(
+        paneId,
+        token,
+        queue.length ? 'asking' : 'closed',
+        queue[0]?.info.origin ?? originOf(top) ?? ''
+      )
     }
     if (since) dropRecordedSince(basePaneOf(paneId), since)
     since = 0
@@ -323,12 +330,13 @@ export function watchHttpAuth(
           origin: q.info.origin,
           proxy: q.info.proxy,
           insecure: q.info.insecure,
-          retry: q.attempts > 0
+          retry: q.attempts > 0,
+          ended: q.ended
         })
       })
       void v.webContents.loadURL(PAGE).catch(() => clear())
     }
-    view.setBounds(popup ? { x: 0, y: 0, width: bounds.width, height: bounds.height } : bounds)
+    view.setBounds(popup ? { x: 0, y: 0, width: bounds.width, height: bounds.height } : promptBox(bounds, window.getContentBounds().height))
     const children = window.contentView.children
     if (!attached || children.indexOf(view) < (pane ? children.indexOf(pane.view) : 0))
       window.contentView.addChildView(view)
@@ -397,7 +405,7 @@ export function watchHttpAuth(
     const waiting = [...entries].reduce((n, e) => n + e.waiting(), 0)
     if (waiting >= PROMPT_LIMITS.waiting || !budget.ask(info.origin, Date.now()))
       return callAll([callback])
-    queue.push({ info, callbacks: [callback], nonce: randomUUID(), attempts: tried })
+    queue.push({ info, callbacks: [callback], nonce: randomUUID(), attempts: tried, ended: !!before })
     sync()
     refresh()
     poll ??= setInterval(refresh, 100)
@@ -408,8 +416,12 @@ export function watchHttpAuth(
     attempts.clear()
     const ours = expected !== null && expected === hrefOf(url)
     expected = null
-    nav = { clean: ours && !isClosedAddress(paneId, url) && !isLive(ses, url) }
+    const shut = isClosedAddress(paneId, url) || isLive(ses, url)
+    nav = { clean: ours && !shut }
     top = url
+    // Before it arrives, and if it never does: the browser already names the address, and so would an error page.
+    if (shut) closed = true
+    sync()
   })
   wc.on('did-navigate', (_event, url) => {
     const clean = !!nav?.clean

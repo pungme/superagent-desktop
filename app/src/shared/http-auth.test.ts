@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { httpPrompt, PROMPT_LIMITS, PromptBudget } from './http-auth'
+import { httpPrompt, PROMPT_LIMITS, PromptBudget, promptBox, promptMinHeight } from './http-auth'
 const auth = {
   isProxy: false,
   host: 'localhost',
@@ -61,4 +61,15 @@ describe('how often a page may ask', () => {
     b.personRetry()
     expect(b.ask('a', 1)).toBe(true)
   })
+})
+
+it('puts the prompt over its page, taller than a small preview but never wider or off the window', () => {
+  const page = { x: 50, y: 80, width: 400, height: 550 }
+  expect(promptBox(page, 800)).toEqual(page)
+  const low = { x: 50, y: 400, width: 216, height: 86 }
+  expect(promptBox(low, 800)).toEqual({ x: 50, y: 218, width: 216, height: 450 })
+  expect(promptBox({ ...low, y: 750 }, 800).y).toBe(800 - promptMinHeight(216))
+  expect(promptBox({ ...low, y: 10 }, 800).y).toBe(0)
+  expect(promptBox({ ...low, width: 520 }, 800).height).toBe(320)
+  expect(promptBox(low, 200)).toMatchObject({ y: 0, height: 200 })
 })

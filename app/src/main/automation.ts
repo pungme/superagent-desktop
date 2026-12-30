@@ -1,5 +1,5 @@
-import { authAsking, authAware, authHeld, authMessage } from './http-auth-guard'
-import { leavingFor } from './browser-http-auth'
+import { authAsking, authAware, authHeld, authMessage, publicAddress } from './http-auth-guard'
+import { leavingFor, pageClosed } from './browser-http-auth'
 import { onPaneInput, playingInput, type InputKind } from './keyboard-owner'
 import { sealedPanes } from './sign-in-seal'
 import { basePaneOf, HELD_MESSAGE, holdHooks, isHeld } from './login-hold'
@@ -240,7 +240,11 @@ export async function peek(
   }
   const contents = getPaneWebContents(paneId)
   if (!contents) return null
-  const out: PagePeek = { url: contents.getURL(), title: contents.getTitle() }
+  const at = publicAddress(paneId, contents.getURL(), pageClosed(contents))
+  const out: PagePeek = {
+    url: at,
+    title: at === contents.getURL() ? contents.getTitle() : siteOf(at).site
+  }
   // Mid sign-in the page is the person's: no debugger, no picture.
   if (!picture || isHandsOff(paneId) || stopped.has(paneId) || detachPending(contents.id))
     return out
