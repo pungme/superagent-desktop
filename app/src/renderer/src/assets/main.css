@@ -266,6 +266,24 @@ button {
   /* No scrollbar: the sidebar is a list you scan, and a bar down its edge
      competes with the project rows for the same few pixels. It still scrolls. */
   scrollbar-width: none;
+  /* The list ends softly, never sliced ("design details please", 2026-12-30: PINNED cut in half
+     above the foot). A static mask, not a painted gradient (the sidebar is see-through over the
+     window's vibrancy, so there is no colour to fade into) and nothing that runs on scroll; a mask
+     takes no clicks. The padding equals each fade, so at rest the first row and, scrolled to the
+     end, the last one are whole. The margin takes the top padding back out of the workspace
+     switcher's gap and the empty bottom of its button, so nothing moves. */
+  --sb-fade-top: 14px;
+  --sb-fade-bottom: 20px;
+  margin-top: calc(-1 * var(--sb-fade-top));
+  padding-block: var(--sb-fade-top) var(--sb-fade-bottom);
+  scroll-padding-block: var(--sb-fade-top) var(--sb-fade-bottom);
+  mask-image: linear-gradient(
+    transparent,
+    #000 var(--sb-fade-top),
+    #000 calc(100% - var(--sb-fade-bottom)),
+    rgba(0, 0, 0, 0.55) calc(100% - var(--sb-fade-bottom) / 2),
+    transparent
+  );
 }
 .sidebar-scroll::-webkit-scrollbar {
   width: 0;
@@ -1557,7 +1575,8 @@ button {
     0 -10px 18px -14px rgba(0, 0, 0, 0.6);
 }
 .sidebar-footer {
-  padding: 0 6px 0 0;
+  /* The buttons sit as far from the panel's end as from its top and bottom. */
+  padding: 0 4px 0 0;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -1618,6 +1637,14 @@ button {
 .usage-footer-pct {
   font-variant-numeric: tabular-nums;
   color: var(--text-tertiary);
+}
+/* The number and its window share a baseline: two sizes, centred apart, sat 1px off. */
+.usage-footer-read {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  gap: inherit;
+  white-space: nowrap;
 }
 /* Which window the number is: the 5-hour one or the week. */
 .usage-footer-which {
@@ -1690,7 +1717,8 @@ button {
 @container sidebar-foot (max-width: 259px) {
   .usage-footer-btn {
     gap: 6px;
-    padding: 5px 8px 5px 6px;
+    /* --sb-pad: the ring starts on the column of the cards' icons above it. */
+    padding: 5px 8px;
     width: auto;
     max-width: 100%;
   }
@@ -1926,6 +1954,10 @@ button {
 }
 
 .sidebar-settings {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
   border: none;
   background: none;
   color: var(--text-secondary);
@@ -6881,6 +6913,12 @@ html:not(.platform-win):not(.platform-linux)
   background: var(--accent-soft);
 }
 
+.skills-save {
+  display: flex;
+  flex: 0 1 100%;
+  border-radius: 8px;
+}
+
 /* Add skill: the menu, the sheet, and Remove on a card. */
 .skills-wrap {
   position: relative;
@@ -9268,6 +9306,9 @@ html:not(.platform-win):not(.platform-linux)
 }
 /* width:100% is right in a 380px drawer and absurd across a window — these are
    buttons, not banners. */
+.section-body .skills-save {
+  flex: 0 1 auto;
+}
 .section-body .skills-action {
   width: auto;
   padding: 9px 16px;
@@ -9359,8 +9400,14 @@ html:not(.platform-win):not(.platform-linux)
   border-radius: 3px 3px 1px 1px;
   min-height: 3px;
 }
+/* A line of its own in every column, with or without a date: otherwise the columns that have one
+   stand their bar higher. A date wider than its column spills evenly into the empty ones beside it. */
 .dash-spark-day {
-  text-align: center;
+  display: flex;
+  justify-content: center;
+  height: 12px;
+  line-height: 12px;
+  white-space: nowrap;
   font-size: 9px;
   color: var(--text-tertiary);
 }
@@ -9370,7 +9417,8 @@ html:not(.platform-win):not(.platform-linux)
   color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  min-height: 11px;
+  height: 11px;
+  line-height: 11px;
 }
 .dash-hours {
   display: flex;
@@ -21502,9 +21550,6 @@ html.platform-win .easy-lightbox.gallery {
   .settings-stats-card .dash-spark-val {
     visibility: hidden;
   }
-  .settings-stats-card .dash-spark.many .dash-spark-day {
-    visibility: hidden;
-  }
 }
 /* Statistics in a wide window (2026-12-08, "we waste a lot of space left and right"): the page grows
    to 1160px and its sections sit side by side, each row's cards one height. Under 760px of room it
@@ -22187,6 +22232,11 @@ html.platform-win .app.sidebar-collapsed .content-titlebar {
 }
 .sidebar .ws-switch {
   margin-inline: 0;
+}
+/* The list's top fade reaches under the button's bottom padding: the button keeps its clicks. */
+.sidebar .ws-switch-btn {
+  position: relative;
+  z-index: 1;
 }
 .sidebar .ws-switch-btn {
   padding-inline: var(--sb-pad);

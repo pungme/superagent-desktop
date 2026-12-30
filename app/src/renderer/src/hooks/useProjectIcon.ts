@@ -120,6 +120,36 @@ export function projectLookChanged(workspaceId: string, path: string, icon: stri
   window.dispatchEvent(new CustomEvent('cove:project-icon-refetch', { detail: { workspaceId } }))
 }
 
+type Listener = (e: Event) => void
+const EVENTS = [
+  'cove:workspace-idle',
+  'cove:project-icon-set',
+  'cove:project-icon-refetch'
+] as const
+const listeners = new Map<(typeof EVENTS)[number], Set<Listener>>(EVENTS.map((n) => [n, new Set()]))
+const relay = (e: Event): void => {
+  for (const fn of listeners.get(e.type as (typeof EVENTS)[number])!) fn(e)
+}
+
+/**
+ * Hear the three icon events through one window listener each, however many icons are on screen
+ * (Today's "Show all" draws one per to-do, some 900).
+ */
+export function hearIconEvents(on: Record<(typeof EVENTS)[number], Listener>): () => void {
+  for (const name of EVENTS) {
+    const set = listeners.get(name)!
+    if (!set.size) window.addEventListener(name, relay)
+    set.add(on[name])
+  }
+  return () => {
+    for (const name of EVENTS) {
+      const set = listeners.get(name)!
+      set.delete(on[name])
+      if (!set.size) window.removeEventListener(name, relay)
+    }
+  }
+}
+
 export function useProjectIcon(workspaceId: string, path: string, kind: string): ProjectIconState {
   const key = `${workspaceId}|${path}`
   const [icon, setIcon] = useState<ProjectIconState>(() =>
@@ -145,21 +175,22 @@ export function useProjectIcon(workspaceId: string, path: string, kind: string):
     // The agent finished in this project: its files may have changed, read again (not more than
     // every FORCE_GAP_MS for the project, however many rows show it and agents finish).
     const onIdle = idleFor(workspaceId, () => mayForce(key) && refresh(true))
-    window.addEventListener('cove:workspace-idle', onIdle)
     const onSet = (e: Event): void => {
       const d = (e as CustomEvent<{ workspaceId: string; icon: ProjectIconState }>).detail
       if (alive && d.workspaceId === workspaceId) setIcon(d.icon)
     }
-    window.addEventListener('cove:project-icon-set', onSet)
     const onRefetch = (e: Event): void => {
-      if ((e as CustomEvent<{ workspaceId: string }>).detail?.workspaceId === workspaceId) refresh(false)
+      if ((e as CustomEvent<{ workspaceId: string }>).detail?.workspaceId === workspaceId)
+        refresh(false)
     }
-    window.addEventListener('cove:project-icon-refetch', onRefetch)
+    const off = hearIconEvents({
+      'cove:workspace-idle': onIdle,
+      'cove:project-icon-set': onSet,
+      'cove:project-icon-refetch': onRefetch
+    })
     return () => {
-      window.removeEventListener('cove:project-icon-refetch', onRefetch)
-      window.removeEventListener('cove:project-icon-set', onSet)
       alive = false
-      window.removeEventListener('cove:workspace-idle', onIdle)
+      off()
     }
   }, [workspaceId, path, kind, key])
   return icon
