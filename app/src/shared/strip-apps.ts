@@ -41,6 +41,10 @@ export type BuiltinAppId = (typeof BUILTIN_APPS)[number]['id']
 export interface StripApps {
   builtins: string[]
   removed: string[]
+  /** Own app and tool ids as the person arranged them. Absent until they move something, so an
+   * untouched list follows the built-in order. Ids it holds are never pruned: a removed app, Builds
+   * in a project that ships nothing or another workspace's app keeps its place. */
+  order?: string[]
 }
 export const STRIP_APPS_KEY = 'cove.stripApps.v1'
 export function readStripApps(
@@ -54,7 +58,10 @@ export function readStripApps(
       if (Array.isArray(p.builtins) && Array.isArray(p.removed))
         return {
           builtins: p.builtins.filter((id: unknown) => BUILTIN_APPS.some((b) => b.id === id)),
-          removed: p.removed.filter((id: unknown) => typeof id === 'string')
+          removed: p.removed.filter((id: unknown) => typeof id === 'string'),
+          ...(Array.isArray(p.order) && {
+            order: p.order.filter((id: unknown) => typeof id === 'string')
+          })
         }
     } catch {
       /* Recover the prior install's defaults. */
@@ -79,19 +86,64 @@ export function withApp(s: StripApps, id: string, added: boolean, builtin: boole
       }
 }
 
-/** Both surfaces keep personal apps first, then tools in their familiar canonical order.
- * Removing and adding an app again restores its place rather than shuffling either surface. */
+/** Every app and tool in its place, added or not. Without a saved order: own apps, then tools.
+ * One the saved order does not know goes where new ones always did: an own app after the last own
+ * app, a tool before the first tool that normally follows it. */
+export function fullOrder(saved: readonly string[], appIds: readonly string[]): string[] {
+  const order = [...new Set(saved)]
+  const own = new Set(appIds)
+  const tools: string[] = BUILTIN_APPS.map((b) => b.id)
+  for (const id of appIds) {
+    if (order.includes(id)) continue
+    let last = order.length - 1
+    while (last >= 0 && !own.has(order[last])) last--
+    order.splice(last + 1, 0, id)
+  }
+  tools.forEach((id, rank) => {
+    if (order.includes(id)) return
+    let at = order.findIndex((x) => tools.indexOf(x) > rank)
+    if (at < 0) {
+      at = order.length
+      while (at > 0 && !tools.includes(order[at - 1])) at--
+      if (at === 0) at = order.length
+    }
+    order.splice(at, 0, id)
+  })
+  return order
+}
+
+/** The strip and the Apps page both read this, so they always agree. */
 export function orderedApps<T extends { id: string }>(
   membership: StripApps,
   apps: readonly T[]
 ): ({ kind: 'own'; app: T } | { kind: 'builtin'; app: (typeof BUILTIN_APPS)[number] })[] {
-  return [
-    ...apps
-      .filter((a) => !membership.removed.includes(a.id))
-      .map((app) => ({ kind: 'own' as const, app })),
-    ...BUILTIN_APPS.filter((a) => membership.builtins.includes(a.id)).map((app) => ({
-      kind: 'builtin' as const,
-      app
-    }))
-  ]
+  return fullOrder(
+    membership.order ?? [],
+    apps.map((a) => a.id)
+  ).flatMap((id): ReturnType<typeof orderedApps<T>> => {
+    const builtin = BUILTIN_APPS.find((b) => b.id === id)
+    if (builtin)
+      return membership.builtins.includes(id) ? [{ kind: 'builtin', app: builtin }] : []
+    const app = apps.find((a) => a.id === id)
+    return app && !membership.removed.includes(id) ? [{ kind: 'own', app }] : []
+  })
+}
+
+/** Moves `id` to place `to` among the icons on screen (`shown`, in order). What is not on screen
+ * stays where it was. The same object back when nothing moves. */
+export function moveApp(
+  s: StripApps,
+  appIds: readonly string[],
+  shown: readonly string[],
+  id: string,
+  to: number
+): StripApps {
+  const from = shown.indexOf(id)
+  const target = Math.max(0, Math.min(shown.length - 1, to))
+  if (from < 0 || target === from) return s
+  const rest = shown.filter((x) => x !== id)
+  const order = fullOrder(s.order ?? [], appIds).filter((x) => x !== id)
+  const at = target < rest.length ? order.indexOf(rest[target]) : order.indexOf(rest.at(-1)!) + 1
+  order.splice(at, 0, id)
+  return { ...s, order }
 }
