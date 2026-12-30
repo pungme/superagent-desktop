@@ -73,7 +73,7 @@ import {
   type BoardView
 } from '../lib/desk-tabs'
 import { showLocalMenu, type LocalItem } from '../lib/local-menu'
-import { agentOf, doneByAgent } from '../../../shared/app-catalog'
+import { agentOf, doneByAgent, runsItself } from '../../../shared/app-catalog'
 
 const BOARD_VIEWS: readonly BoardView[] = ['todo', 'contacts', 'builds']
 const boardName = (v: BoardView): string =>
@@ -2355,7 +2355,7 @@ export const ChatDesk = memo(function ChatDesk({
                   conductorMain={isMain}
                   hint={uapp ? (doneByAgent(uapp) ? 'Ask your agent…' : 'Change this app…') : undefined}
                   hintShort={uapp && doneByAgent(uapp) ? 'Ask…' : 'Edit…'}
-                  asks={uapp && doneByAgent(uapp) ? (agentOf(uapp)?.does[0] ?? true) : undefined}
+                  asks={uapp && runsItself(uapp) ? { says: `${uapp.name} works by itself, beside this chat. When it wants to send something, the question comes here.` } : uapp && doneByAgent(uapp) ? (agentOf(uapp)?.does[0] ?? true) : undefined}
                   working={uapp?.working}
                   onNeedsYou={uapp ? setChatAsks : undefined}
                 />

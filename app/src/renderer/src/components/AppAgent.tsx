@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { agentOf } from '../../../shared/app-catalog'
+import { isInboxApp } from '../../../shared/inbox'
 import { DAYS, OWN_JOB_CHANGED, parseSchedule, scheduleWords } from '../../../shared/app-schedule'
 import type { UserApp } from '../../../shared/user-apps'
 import { changeApp, closeOwnTime, setOwnTime, useUserApps } from '../lib/user-apps'
@@ -23,6 +24,7 @@ export function agentLine(a: UserApp, now: number): { kind: 'now' | 'needs' | 'l
   const g = a.agent
   if (g?.needs) return { kind: 'needs', text: g.needs === 'permission' ? 'Asks for your permission' : 'Asks you something' }
   if (a.working) return { kind: 'now', text: a.empty ? 'Building it for you' : (g?.now ?? 'Working on it') }
+  if (isInboxApp(a)) return { kind: 'ready', text: a.own?.on ? `Reads by itself: ${scheduleWords(a.own.when)}` : 'Reads your mail when you press it' }
   if (g?.stopped) return { kind: 'stopped', text: 'Stopped before it answered', when: agoWords(g.stopped, now) }
   if (g?.last) return { kind: 'last', text: g.last.text, when: agoWords(g.last.at, now) }
   return { kind: 'ready', text: 'Ready for its first job' }
@@ -41,10 +43,12 @@ const nextDay = (at: number): string =>
   new Date(at).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })
 
 /** Above an app: its agent. What it is given, what it does now or did last, what it needs, and when it works by itself. */
-export function AppAgentStrip({ app }: { app: UserApp }): React.JSX.Element {
+export function AppAgentStrip({ app }: { app: UserApp }): React.JSX.Element | null {
   const now = useNow(app.working ? 1000 : 30_000)
   const line = agentLine(app, now)
   const job = agentOf(app)
+  // It has its own start, progress and result, and is never given a job through its chat.
+  if (isInboxApp(app)) return null
   const running = line.kind === 'now' || line.kind === 'needs'
   if (!job)
     return (
@@ -161,7 +165,7 @@ export function OwnTimeSheet({ id }: { id: string }): React.JSX.Element | null {
         }}
       >
         <h2 id="uapp-own-title">{own.offer}</h2>
-        <p>{app.name} then does this by itself, in its own chat:</p>
+        <p>{app.name} then does this by itself{isInboxApp(app) ? '' : ', in its own chat'}:</p>
         <blockquote>{own.job}</blockquote>
         <div className="uapp-when">
           <select aria-label="Day" value={day} onChange={(e) => setWhen([e.target.value, time])}>
@@ -181,8 +185,14 @@ export function OwnTimeSheet({ id }: { id: string }): React.JSX.Element | null {
           </select>
         </div>
         <ul>
-          <li>It works with your current permission setting. With Full access it does not ask first.</li>
-          <li>It is told to send, pay, post and delete nothing. What it puts in, you can take out with Undo.</li>
+          {isInboxApp(app) ? (
+            <li>The reader has no tools: it can only write drafts here. Nothing is saved in Mail and nothing is sent.</li>
+          ) : (
+            <>
+              <li>It works with your current permission setting. With Full access it does not ask first.</li>
+              <li>It is told to send, pay, post and delete nothing. What it puts in, you can take out with Undo.</li>
+            </>
+          )}
           <li>It works while Superagent is open. If it was closed then, it starts when you open it again.</li>
           <li>Each time uses some of your agent’s allowance, also when there is little to do.</li>
         </ul>

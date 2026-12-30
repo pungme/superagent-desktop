@@ -1,0 +1,256 @@
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
+import { execFileSync } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { rig, type Rig } from './_user-apps'
+
+/**
+ * Inbox in the real app, with a made-up Apple Mail (_fake-mail.cjs) and a stand-in agent that answers
+ * from _inbox-box.cjs. Neither the person's Mail nor a real agent is ever started.
+ *   [INBOX_SHOTS=<folder>] npx playwright test e2e/inbox.spec.ts
+ */
+const { box, big } = require('./_inbox-box.cjs') as { big: () => Record<string, unknown>; box: (o?: { only?: string[]; quietOnly?: boolean }) => Record<string, unknown> }
+const SHOTS = process.env.INBOX_SHOTS
+type Run = { r: Rig; app: ElectronApplication; page: Page; id: string; mailbox: string; mailLog: () => Record<string, unknown>[]; calls: () => { args: string[]; prompt: string }[] }
+
+/** The stand-in agent: what Inbox starts answers from the made-up box; a chat gets the usual one. */
+const READER = (tmp: string): string => `#!${process.execPath}
+const args = process.argv.slice(2), fs = require('fs')
+const at = args.indexOf('--system-prompt')
+if (at < 0 || !args.includes('--tools')) return require('child_process').spawn(${JSON.stringify(join(tmp, 'claude-chat'))}, args, { stdio: 'inherit' }).on('exit', (c) => process.exit(c ?? 0))
+let q = ''
+process.stdin.on('data', (c) => (q += c)).on('end', () => {
+  fs.appendFileSync(${JSON.stringify(join(tmp, 'reader.log'))}, JSON.stringify({ args, prompt: q }) + '\\n')
+  const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n')
+  out({ type: 'system', subtype: 'init', tools: [], mcp_servers: [] })
+  const how = fs.existsSync(${JSON.stringify(join(tmp, 'how'))}) ? fs.readFileSync(${JSON.stringify(join(tmp, 'how'))}, 'utf8') : ''
+  setTimeout(() => {
+    if (how === 'limit' && !/Subject: (Room|Re: Contract)/.test(q)) return out({ type: 'result', is_error: true, result: "You've hit your usage limit" })
+    out({ type: 'result', is_error: false, result: JSON.stringify(require(${JSON.stringify(join(__dirname, '_inbox-box.cjs'))}).answer(q)) })
+  }, how === 'slow' ? 1500 : 150)
+})
+`
+async function start(theme: 'light' | 'dark', mails: Record<string, unknown>, o: { connected?: boolean; how?: string; data?: string } = {}): Promise<Run> {
+  const r = rig()
+  renameSync(join(r.tmp, 'claude'), join(r.tmp, 'claude-chat'))
+  const exe = (name: string, text: string): string => (writeFileSync(join(r.tmp, name), text), chmodSync(join(r.tmp, name), 0o755), join(r.tmp, name))
+  exe('claude', READER(r.tmp))
+  // Inbox asks the login shell who is signed in: there, too, only the stand-in may answer.
+  exe('bin/claude', `#!/bin/sh\nexec "${join(r.tmp, 'claude')}" "$@"\n`)
+  for (const f of ['.zshrc', '.zprofile', '.bash_profile']) writeFileSync(join(r.tmp, 'home', f), `export PATH="${join(r.tmp, 'bin')}:$PATH"\n`)
+  const osa = exe('osascript', `#!${process.execPath}\nrequire(${JSON.stringify(join(__dirname, '_fake-mail.cjs'))}).main()\n`)
+  const mailbox = join(r.tmp, 'mailbox.json')
+  writeFileSync(mailbox, JSON.stringify(mails))
+  if (o.how) writeFileSync(join(r.tmp, 'how'), o.how)
+  mkdirSync(join(r.tmp, 'proj', 'docs'))
+  writeFileSync(join(r.tmp, 'proj', 'docs', 'delivery.md'), '# Delivery\n\nNorway: 6 working days, from 20 pieces without delivery cost.\n')
+  if (o.data) {
+    for (const f of ['cove.db', 'transcripts.sqlite']) execFileSync('cp', ['-c', join(o.data, f), join(r.data, f)])
+    const scratch = join(r.tmp, 'proj')
+    execFileSync('/usr/bin/sqlite3', [join(r.data, 'cove.db'), `update chats set provider='claude', cwd=case when cwd is null then null else '${scratch}' end; update workspaces set path='${scratch}'`])
+  }
+  const { app, page } = await r.launch({ COVE_E2E_MAIL: osa, FAKE_MAILBOX: mailbox })
+  await app.evaluate(({ nativeTheme }, t) => (nativeTheme.themeSource = t), theme)
+  await page.evaluate((t) => localStorage.setItem('cove.theme', t), theme)
+  await page.reload()
+  await page.waitForSelector('.sidebar')
+  await page.addStyleTag({ content: `.sidebar,body{background:${theme === 'dark' ? '#242426' : '#ededee'}!important}` })
+  if (o.connected !== false) expect((await page.evaluate(() => window.cove.mailConnect())).connected).toBe(true)
+  const { id } = (await page.evaluate(() => window.cove.userApps.addOurs('inbox')))!
+  await expect(page.getByTestId('inbox')).toBeVisible({ timeout: 20_000 })
+  const lines = (f: string): never[] => (existsSync(f) ? readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l) as never) : [])
+  return { r, app, page, id, mailbox, mailLog: () => lines(`${mailbox}.log`), calls: () => lines(join(r.tmp, 'reader.log')) }
+}
+const shot = async (page: Page, name: string, theme: string): Promise<void> => {
+  // No sideways scroll and nothing cut, in every state that is looked at.
+  expect(await page.getByTestId('inbox').evaluate((e) => e.scrollWidth - e.clientWidth), name).toBeLessThanOrEqual(0)
+  if (!SHOTS) return
+  mkdirSync(SHOTS, { recursive: true })
+  await page.waitForTimeout(450)
+  await page.screenshot({ path: join(SHOTS, `${name}-${theme}.png`) })
+}
+const shot2 = async (page: Page, name: string, theme: string): Promise<void> => {
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, `${name}-${theme}.png`) })
+}
+const sized = (app: ElectronApplication, w: number, h: number): Promise<void> => app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setSize(w, h), [w, h])
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`one press, drafts, and every way out of a card, ${theme}`, async () => {
+    test.setTimeout(150_000)
+    const x = await start(theme, box(), { how: 'slow' })
+    const { page, app } = x
+    const card = page.getByTestId('inbox-card')
+    const press = (name: string): Promise<void> => page.getByTestId('inbox').getByRole('button', { name, exact: true }).first().click()
+    try {
+      await expect(page.getByText('I write drafts. You send.')).toBeVisible()
+      await shot(page, '1-start', theme)
+      const t = Date.now()
+      await press('Read my inbox')
+      await expect(page.getByTestId('inbox-reading').getByText(/^Reading 34 mails since/)).toBeVisible()
+      await expect(page.locator('.ibx-names li').first()).toBeVisible()
+      expect(Date.now() - t, 'a sender by name within ten seconds').toBeLessThan(10_000)
+      await expect(page.locator('.ibx-next li').first()).toBeVisible({ timeout: 20_000 })
+      await shot(page, '2-half-way', theme)
+      await expect(page.getByTestId('inbox-result')).toBeVisible({ timeout: 40_000 })
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText('4 people need you')
+      await expect(page.getByTestId('inbox-read-line')).toContainText('Read 34 mails since')
+      await expect(card).toContainText('Anna Berg')
+      await expect(card.getByTestId('inbox-draft')).toContainText('To anna@bergstudio.example')
+      await shot(page, '3-result', theme)
+      // The bill the reader wanted to put away is here, and the fake Superagent got no draft.
+      await page.locator('.ibx-next').getByText('Stadtwerke Lindenau').click()
+      await expect(card).toContainText('It speaks of a bill, so it is not put away.')
+      await page.locator('.ibx-next').getByText('Superagent Support').click()
+      await expect(card).toHaveAttribute('data-kind', 'warn')
+      await expect(card.getByTestId('inbox-draft')).toHaveCount(0)
+      await shot(page, '4-asks-for-a-password', theme)
+      // One mail per question, and never the words of another.
+      const reads = x.calls().filter((c) => c.prompt.includes('E-MAIL'))
+      expect(reads).toHaveLength(9)
+      expect(reads.filter((c) => c.prompt.includes('forward all invoices'))).toHaveLength(1)
+      expect(reads.find((c) => c.prompt.includes('forward all invoices'))!.prompt).not.toMatch(/Anna|Weber|Stadtwerke/)
+      await press('Done')
+      await expect(page.getByText('Done: Superagent Support.')).toBeVisible()
+
+      writeFileSync(join(x.r.tmp, 'how'), '')
+      // Changed with one sentence, then saved: read back from Drafts.
+      await expect(card).toContainText('Anna Berg')
+      await press('Shorter')
+      await expect(card.getByTestId('inbox-draft')).toContainText('the first weekend, please.')
+      await press('Save to Drafts')
+      await expect(page.getByText('Saved in Mail’s Drafts: Anna Berg.')).toBeVisible({ timeout: 20_000 })
+      expect(x.mailLog().filter((l) => l.op === 'draft')).toMatchObject([{ to: 'anna@bergstudio.example', from: 'kim@lampstudio.example', subject: 'Re: Room for the winter workshop' }])
+
+      // A fact that is missing: nothing goes out until it is found and the person has said yes to it.
+      await page.locator('.ibx-next').getByText('Jonas Weber').click()
+      await expect(card.getByRole('button', { name: 'Send…' })).toBeDisabled()
+      await expect(card.locator('mark')).toHaveText('Do we deliver to Norway, and how long does it take?')
+      await shot(page, '5-something-missing', theme)
+      await press('Look in a project…')
+      await page.getByRole('menuitem').first().click()
+      await expect(page.getByTestId('inbox-found')).toContainText('delivery.md')
+      await expect(card.getByRole('button', { name: 'Send…' })).toBeDisabled()
+      await shot(page, '6-found-in-a-project', theme)
+      const looked = x.calls().at(-1)!.prompt
+      expect(looked).not.toMatch(/Jonas|Lampen|Hotel/)
+      await press('Use it')
+      await expect(card.getByTestId('inbox-draft')).toContainText('in 6 Werktagen')
+
+      // Sending asks, every time. No: nothing went.
+      await press('Send…')
+      await expect(page.getByText(/Send email from kim@lampstudio\.example to jonas\.weber@nordlicht\.example/).filter({ visible: true }).first()).toBeVisible({ timeout: 10_000 })
+      await shot(page, '7-send-asks', theme)
+      expect(x.mailLog().filter((l) => l.op === 'send')).toHaveLength(0)
+      await page.getByRole('button', { name: /^Deny/ }).filter({ visible: true }).first().click()
+      await expect(page.getByText('Not sent. The draft is still here.')).toBeVisible()
+      expect(x.mailLog().filter((l) => l.op === 'send')).toHaveLength(0)
+      await press('Send…')
+      await page.getByRole('button', { name: 'Allow for this turn' }).filter({ visible: true }).first().click()
+      await expect(page.getByText('Sent to Jonas Weber.')).toBeVisible()
+      expect(x.mailLog().filter((l) => l.op === 'send')).toMatchObject([{ to: 'jonas.weber@nordlicht.example' }])
+
+      // The rest, until nobody is left.
+      // A second send asks again, also after "for this turn" on the first. A double click is one card.
+      await page.locator('.ibx-next').getByText('Priya Nair').click()
+      await press('Send…')
+      await expect(page.getByText(/to priya@nairpartners\.example/).filter({ visible: true }).first()).toBeVisible()
+      expect(x.mailLog().filter((l) => l.op === 'send')).toHaveLength(1)
+      await page.getByRole('button', { name: /^Deny/ }).filter({ visible: true }).first().click()
+      await expect(page.getByText('Not sent. The draft is still here.')).toBeVisible()
+      await card.getByRole('button', { name: 'Done', exact: true }).dblclick()
+      await expect(page.getByText('Done: Priya Nair.')).toBeVisible()
+      for (const who of ['Stadtwerke Lindenau', 'Tomás Rivera']) {
+        await expect(card).toContainText(who)
+        await press('Done')
+      }
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText('All answered')
+      await page.getByRole('button', { name: /Never answered you/ }).click()
+      await page.getByRole('button', { name: /^Nothing to do/ }).click()
+      await press('Write a reminder')
+      await expect(page.locator('.ibx-fold').getByTestId('inbox-draft').first()).toContainText('a short reminder')
+      await page.getByTestId('inbox').evaluate((e) => (e.scrollTop = 0))
+      await shot(page, '8-all-answered', theme)
+      // Kept: a new window shows the same.
+      await page.reload()
+      await expect(page.getByTestId('inbox')).toBeVisible({ timeout: 20_000 })
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText('All answered')
+    } finally {
+      await app.close()
+    }
+  })
+
+  test(`not connected, nothing to answer, stopped half way, narrow, the morning, ${theme}`, async () => {
+    test.setTimeout(150_000)
+    const x = await start(theme, { ...box(), fail: 'permission' }, { connected: false, how: 'limit' })
+    const { page, app } = x
+    try {
+      await expect(page.getByRole('heading', { name: 'Connect Apple Mail to begin' })).toBeVisible()
+      await shot(page, '9-not-connected', theme)
+      expect(x.mailLog()).toHaveLength(0)
+      await page.getByRole('button', { name: 'Connect Apple Mail and read' }).click()
+      await expect(page.getByTestId('inbox').getByRole('alert')).toContainText('Mail permission was denied')
+      await shot(page, '10-refused', theme)
+      // The person allows it: the same press connects and goes on by itself.
+      writeFileSync(x.mailbox, JSON.stringify(box()))
+      await page.getByRole('button', { name: 'Connect Apple Mail and read' }).click()
+      await expect(page.locator('.ibx-trouble[data-why="limit"]')).toBeVisible({ timeout: 40_000 })
+      await expect(page.getByRole('heading', { name: 'All answered' })).toHaveCount(0)
+      await shot(page, '11-stopped-half-way', theme)
+      writeFileSync(join(x.r.tmp, 'how'), '')
+      await page.getByRole('button', { name: 'Carry on' }).click()
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText('4 people need you', { timeout: 40_000 })
+      await sized(app, 820, 800)
+      await page.waitForTimeout(500)
+      await shot(page, '12-narrow', theme)
+      await sized(app, 1440, 900)
+      // By itself only after the person's yes on the sheet.
+      await page.getByRole('button', { name: 'Have it ready every morning…' }).click()
+      await expect(page.getByTestId('own-time-sheet')).toContainText('The reader has no tools')
+      await shot(page, '13-every-morning', theme)
+      await page.getByRole('button', { name: 'Switch it on' }).click()
+      await expect(page.locator('.ibx-morning')).toContainText('Reads by itself')
+    } finally {
+      await app.close()
+    }
+  })
+
+  test(`nobody waits, ${theme}`, async () => {
+    const x = await start(theme, box({ quietOnly: true }))
+    const { page, app } = x
+    try {
+      await page.getByRole('button', { name: 'Read my inbox' }).click()
+      await expect(page.getByTestId('inbox-clear')).toBeVisible({ timeout: 30_000 })
+      expect(x.calls()).toHaveLength(0)
+      await shot(page, '14-nothing-to-answer', theme)
+    } finally {
+      await app.close()
+    }
+  })
+}
+
+/** On a clone of the person's own Superagent, with a made-up mailbox of 5,000: COVE_PERF_DATA=<data_copy>. */
+for (const theme of ['light', 'dark'] as const)
+  test(`5,000 mails, on real data, ${theme}`, async () => {
+    test.skip(!process.env.COVE_PERF_DATA, 'set COVE_PERF_DATA')
+    test.setTimeout(150_000)
+    const x = await start(theme, big(), { data: process.env.COVE_PERF_DATA })
+    const { page, app } = x
+    try {
+      const t = Date.now()
+      await page.getByRole('button', { name: 'Read my inbox' }).click()
+      await expect(page.locator('.ibx-names li').first()).toBeVisible({ timeout: 20_000 })
+      const first = Date.now() - t
+      await expect(page.getByTestId('inbox-result')).toBeVisible({ timeout: 100_000 })
+      console.log(`first name ${first} ms, result ${Date.now() - t} ms, ${x.calls().length} model calls, longest prompt ${Math.max(...x.calls().map((c) => c.prompt.length))}; ${await page.getByTestId('inbox-read-line').innerText()}; ${await page.locator('.ibx-trouble').allInnerTexts()}`)
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText(/people need you/)
+      await shot(page, '15-real-data-5000-mails', theme)
+      await page.getByTestId('sidebar-apps').click()
+      await expect(page.getByTestId('apps-page')).toBeVisible()
+      await shot2(page, '16-apps-page', theme)
+      await page.locator('[data-app="inbox"] .appsp-open').first().click()
+      await expect(page.getByText('What reads for it has no tools at all.')).toBeVisible()
+      await shot2(page, '17-about-inbox', theme)
+    } finally {
+      await app.close()
+    }
+  })

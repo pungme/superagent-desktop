@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { runsItself } from '../../../shared/app-catalog'
 import type { AppGiven, AppStarted, UserApp } from '../../../shared/user-apps'
 import type { Opened } from '../../../main/user-app-share'
 import { showLocalMenu } from './local-menu'
@@ -128,10 +129,15 @@ export async function deleteApp(app: UserApp): Promise<void> {
 /** What can be done with an app, wherever it is right-clicked or its ··· is pressed. */
 export function appMenu(app: UserApp, x: number, y: number, rename: () => void): void {
   showLocalMenu(x, y, [
-    { label: 'Change', run: () => changeApp(app.id) },
+    { label: runsItself(app) ? 'Ask' : 'Change', run: () => changeApp(app.id) },
     { label: 'Rename…', run: rename },
-    { label: 'Send to someone…', run: () => askSend(app.id) },
-    { label: 'Undo last change', enabled: app.undo > 0, run: () => void undoApp(app.id) },
+    // One that Superagent runs itself has no page to send or to undo.
+    ...(runsItself(app)
+      ? []
+      : [
+          { label: 'Send to someone…', run: () => askSend(app.id) },
+          { label: 'Undo last change', enabled: app.undo > 0, run: () => void undoApp(app.id) }
+        ]),
     { label: 'About this app', run: () => showAbout(app.id) },
     { label: 'Move to Trash…', run: () => void deleteApp(app) }
   ])

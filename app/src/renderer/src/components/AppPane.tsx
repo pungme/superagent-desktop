@@ -1,18 +1,24 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { UserApp } from '../../../shared/user-apps'
 import { doneByAgent } from '../../../shared/app-catalog'
+import { isInboxApp } from '../../../shared/inbox'
 import { appBack, appMenu, changeApp, setAppSolo, showApps, undoApp, useUserApps } from '../lib/user-apps'
 import { useStore } from '../state'
 import { AppName } from './AppName'
 import { MacButton } from './AppMac'
 import { AppTile } from './AppTile'
+import { InboxView } from './inbox/InboxView'
 
 /**
  * Where an app shows. Its page is a native view main owns (main/user-app-view.ts), drawn above
  * all HTML: this box only says where, and shows a still of it while something of the window's own
  * (a menu, a sheet) has to be seen over it.
  */
-export function AppPane({ app, visible }: { app: UserApp; visible: boolean }): React.JSX.Element {
+export function AppPane(o: { app: UserApp; visible: boolean }): React.JSX.Element {
+  // Inbox is drawn by this window, not by a page (components/inbox/).
+  return isInboxApp(o.app) ? <InboxView {...o} /> : <PagePane {...o} />
+}
+function PagePane({ app, visible }: { app: UserApp; visible: boolean }): React.JSX.Element {
   const box = useRef<HTMLDivElement>(null)
   const last = useRef('')
   const covered = useStore((s) => s.overlayCount > 0)
@@ -147,6 +153,7 @@ export function AppActions({
   const folded = useUserApps((s) => !!s.solo[app.id])
   const solo = chat ? !chat.on : folded
   const { working } = app
+  const page = !isInboxApp(app)
   return (
     <>
       <MacButton app={app} words={!!onRename} />
@@ -155,7 +162,7 @@ export function AppActions({
           Not saved yet
         </span>
       )}
-      <button
+      {page && <button
         className="uapp-act"
         disabled={app.undo === 0 || working}
         title={
@@ -172,12 +179,12 @@ export function AppActions({
           <path d="M5.5 3L2.5 6l3 3M2.8 6h6.7a3.7 3.7 0 0 1 0 7.4H6" />
         </svg>
         {onRename && <span className="uapp-act-words">Undo last change</span>}
-      </button>
-      <button className="uapp-act" title="Reload the app" aria-label="Reload the app" onClick={() => window.cove.userApps.reload(app.id)}>
+      </button>}
+      {page && <button className="uapp-act" title="Reload the app" aria-label="Reload the app" onClick={() => window.cove.userApps.reload(app.id)}>
         <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">
           <path d="M13.5 8a5.5 5.5 0 1 1-1.8-4.1M13.8 2.2v3h-3" />
         </svg>
-      </button>
+      </button>}
       {onRename && (
         <button
           className="uapp-act"

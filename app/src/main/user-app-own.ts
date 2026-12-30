@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type Database from 'better-sqlite3'
 import { agentOf, CATALOG } from '../shared/app-catalog'
+import { isInboxApp } from '../shared/inbox'
 import { lastSlot, nextSlot, nominalMs, OWN_JOB_CHANGED, parseSchedule } from '../shared/app-schedule'
 import { firstSentence } from '../shared/agent-card'
 import type { AppOwnTime } from '../shared/user-apps'
@@ -206,6 +207,11 @@ let appJob: AppJob | undefined
 export function setAppJob(f: AppJob): void {
   appJob = f
 }
+/** Inbox reads mail by itself with its own reader (main/inbox/): the chat's agent, which has tools, is never told. */
+let inboxJob: ((appId: string) => Promise<OwnRun>) | undefined
+export function setInboxJob(f: (appId: string) => Promise<OwnRun>): void {
+  inboxJob = f
+}
 export const appJobRunner = (): AppJob | undefined => appJob
 
 const HOUR = 3_600_000
@@ -225,6 +231,7 @@ export async function runOwnJob(
   const job = ownJob(a)
   if (!c || !job) return { status: 'skipped', summary: 'The app is gone.', gone: true }
   if (!goOn && job !== r.prompt) return { status: 'skipped', summary: OWN_JOB_CHANGED, changed: true }
+  if (isInboxApp(a)) return inboxJob ? inboxJob(r.appId) : { status: 'skipped', summary: 'Inbox is not ready yet.' }
   const start = d.now()
   // Its answer from before the quit counts only once nothing more comes.
   if (goOn) return hear(a.chatId, start, d, goOn.answer ? { status: 'ok', summary: goOn.answer } : { status: 'error', summary: OWN_CUT })
