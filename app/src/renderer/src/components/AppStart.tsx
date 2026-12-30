@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import type { AppAction, AppAgent } from '../../../shared/app-catalog'
+import { CATALOG, type AppAction, type AppAgent } from '../../../shared/app-catalog'
 import type { AppGiven, AppTrouble, UserApp } from '../../../shared/user-apps'
 import { showLocalMenu } from '../lib/local-menu'
-import { changeApp, refreshApps, startApp } from '../lib/user-apps'
+import { changeApp, refreshApps, showStart, startApp } from '../lib/user-apps'
 import { useStore } from '../state'
+import { AppTile } from './AppTile'
 import { FieldMic } from './FieldMic'
 
 const toAgents = (): void =>
@@ -20,103 +21,319 @@ function projects(): { name: string; path: string }[] {
   const all = useStore.getState().tree.flatMap((g) => g.workspaces)
   return all.filter((w) => w.kind !== 'browser' && w.path && w.id !== '__desktop_chat__').map((w) => ({ name: w.name, path: w.path }))
 }
-const CHOOSE = { project: 'Choose a project…', folder: 'Choose a folder…', files: 'Choose files…' }
+/** The web pages they keep as projects, by address. */
+const pagesKept = (): { name: string; path: string }[] =>
+  useStore
+    .getState()
+    .tree.flatMap((g) => g.workspaces)
+    .filter((w) => w.kind === 'browser' && /^https?:/i.test(w.browserUrl ?? ''))
+    .map((w) => ({ name: w.name, path: w.browserUrl! }))
+const isPage = (path: string): boolean => /^https?:/i.test(path)
+const given = (all: string[]): AppGiven => {
+  const paths = all.filter((p) => !isPage(p))
+  const pages = all.filter(isPage)
+  return { ...(paths.length ? { paths } : {}), ...(pages.length ? { pages } : {}) }
+}
+const CHOOSE = { project: 'Choose a project…', folder: 'Choose a folder…', files: 'Choose files…', pages: 'Choose a folder…' }
+const nameOf = (path: string): string => path.replace(/\/+$/, '').split('/').pop() || path
 
-/**
- * Where a ready app is given its job: the person's Return, click, chosen project, folder or dropped file is
- * the start (main/user-app-start.ts). Superagent's own field, not the page's: the page cannot start anything.
- * Under a result it is the follow-up box, with the app's own buttons.
- */
-export function AppStartField({ app, job }: { app: UserApp; job: AppAgent }): React.JSX.Element {
-  const [text, setText] = useState('')
+interface Starting {
+  busy: boolean
+  error: { text: string; given: AppGiven } | null
+  go: (given: AppGiven) => Promise<boolean>
+  say: (text: string) => void
+}
+/** One start at a time; why it did not, and what it was given, to try again. */
+function useStarting(app: UserApp): Starting {
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<{ text: string; given: AppGiven } | null>(null)
-  const [over, setOver] = useState(false)
-  const [anew, setAnew] = useState(false)
-  const [all, setAll] = useState(false)
-  const box = useRef<HTMLTextAreaElement>(null)
-  const { start, actions = [] } = job
-  const g = app.agent
-  const first = !g?.job && !g?.last && !g?.open
-  const done = !!g?.last && !g.job?.trouble
-  const follow = done && !anew
-  // Nothing in it yet: the one thing to do has the cursor.
-  useEffect(() => {
-    if (first) box.current?.focus()
-    // Only as it opens.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [app.id])
-  // What the person picks in the page is kept by the page: nothing tells the window, so it looks.
-  const looks = !!(start.open || job.opens)
-  useEffect(() => {
-    if (!looks) return
-    const t = setInterval(() => document.hasFocus() && void refreshApps(), 1500)
-    return () => clearInterval(t)
-  }, [looks])
-
-  const go = async (given: AppGiven): Promise<void> => {
-    if (busy) return
+  const [error, setError] = useState<Starting['error']>(null)
+  const go = async (given: AppGiven): Promise<boolean> => {
+    if (busy) return false
     setBusy(true)
     setError(null)
     const r = await startApp(app.id, given)
     setBusy(false)
-    if (!r.ok) return setError({ text: r.why, given })
-    setAnew(false)
-    if (given.words !== undefined) setText('')
+    if (r.ok) showStart(app.id)
+    else setError({ text: r.why, given })
+    return r.ok
   }
+  return { busy, error, go, say: (text) => setError({ text, given: {} }) }
+}
+/** What the person picks in the page is kept by the page: nothing tells the window, so it looks. */
+function useLooking(on: boolean): void {
+  useEffect(() => {
+    if (!on) return
+    const t = setInterval(() => document.hasFocus() && void refreshApps(), 1500)
+    return () => clearInterval(t)
+  }, [on])
+}
+
+/** The words, with a mic; Return or the button sends them. */
+function Field({ label, button, busy, ready, first, extra, onSend }: {
+  label: string
+  button?: string
+  busy: boolean
+  /** The button may be pressed without words. */
+  ready?: boolean
+  first?: boolean
+  extra?: React.ReactNode
+  onSend: (words: string) => Promise<boolean>
+}): React.JSX.Element {
+  const [text, setText] = useState('')
+  const box = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    if (first) box.current?.focus()
+  }, [first])
   const words = text.trim()
-  const withPaths = (paths: string[]): void => {
-    if (paths.length) void go({ words, paths, ...(follow ? { follow: true } : {}) })
-  }
   const send = (): void => {
-    if (words) void go({ words, ...(follow ? { follow: true } : {}) })
-    else box.current?.focus()
+    if (!words && !ready) return box.current?.focus()
+    void onSend(words).then((ok) => ok && setText(''))
   }
+  return (
+    <div className="uapp-field">
+      <textarea
+        ref={box}
+        rows={1}
+        aria-label={label}
+        placeholder={label}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return
+          e.preventDefault()
+          send()
+        }}
+      />
+      <FieldMic field={() => box.current} setValue={setText} />
+      {extra}
+      {button && (
+        <button className="uapp-job" disabled={busy || (!words && !ready)} onClick={send}>
+          {busy ? 'Starting…' : button}
+        </button>
+      )}
+    </div>
+  )
+}
+
+function Problem({ s }: { s: Starting }): React.JSX.Element | null {
+  if (!s.error) return null
+  const { text, given } = s.error
+  return (
+    <p className="uapp-trouble" role="alert">
+      <span>{text}</span>
+      {Object.keys(given).length > 0 && (
+        <button className="uapp-job" onClick={() => void s.go(given)}>
+          Try again
+        </button>
+      )}
+    </p>
+  )
+}
+
+/** Entries that wait for the agent, each with its button; the one picked in the page stands first. */
+function Waiting({ app, job, s, most }: { app: UserApp; job: AppAgent; s: Starting; most: number }): React.JSX.Element {
+  const [all, setAll] = useState(false)
+  const items = app.agent?.open ?? []
+  const shown = all ? items : items.slice(0, most)
+  const { open, button } = job.start
+  return (
+    <>
+      {shown.map((x) => (
+        <p key={x.id} className="uapp-open" data-testid="app-open-item">
+          <span>
+            <b>{x.text}</b> {!open?.button && <small>Not started yet</small>}
+          </span>
+          <button className="uapp-stop" disabled={s.busy} onClick={() => void s.go({ item: x.id })}>
+            {open?.button ?? button}
+          </button>
+        </p>
+      ))}
+      {items.length > shown.length && (
+        <button className="uapp-act" onClick={() => setAll(true)}>
+          Show {items.length - shown.length} more
+        </button>
+      )}
+    </>
+  )
+}
+
+/** Dropping what the picker would take. */
+function dropping(on: boolean, setOver: (over: boolean) => void, take: (paths: string[]) => void): React.HTMLAttributes<HTMLDivElement> {
+  return {
+    onDragOver: (e) => {
+      if (!on || !e.dataTransfer.types.includes('Files')) return
+      e.preventDefault()
+      setOver(true)
+    },
+    onDragLeave: (e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setOver(false),
+    onDrop: (e) => {
+      setOver(false)
+      if (!on) return
+      e.preventDefault()
+      e.stopPropagation()
+      take([...e.dataTransfer.files].map((f) => window.cove.getPathForFile(f)).filter(Boolean))
+    }
+  }
+}
+const systemWay = (ways: string[]): 'both' | 'files' | 'folder' => (ways.includes('files') ? (ways.includes('folder') ? 'both' : 'files') : 'folder')
+
+/**
+ * A ready app's first screen: one thing to do, large, with what we already know as buttons (the person's
+ * projects, and what changed in them this week). Superagent's own, not the page's: the page cannot start anything.
+ */
+export function AppFirst({ app, job, children }: { app: UserApp; job: AppAgent; children?: React.ReactNode }): React.JSX.Element {
+  const s = useStarting(app)
+  const [over, setOver] = useState(false)
+  const [picked, setPicked] = useState<string[] | null>(null)
+  const [pulse, setPulse] = useState<Record<string, number>>({})
+  const [every, setEvery] = useState(false)
+  const { start } = job
+  const ways = start.choose ?? []
+  const g = app.agent
+  const line = CATALOG.find((c) => c.id === app.catalogId)?.line ?? app.name
+  const known = [...(ways.includes('project') ? projects() : []), ...(ways.includes('pages') ? pagesKept() : [])]
+  const some = known.length > 0
+  useEffect(() => {
+    if (some) void window.cove.userApps.pulse().then(setPulse).catch(() => undefined)
+  }, [some])
+  const busiest = [...known].sort((a, b) => (pulse[b.path] ?? 0) - (pulse[a.path] ?? 0))
+  // Those that changed this week are ticked already, until the person ticks one themselves.
+  const ticked = start.many ? (picked ?? busiest.filter((p) => pulse[p.path]).slice(0, 5).map((p) => p.path)) : []
+  const tiles = [...busiest, ...ticked.filter((p) => !known.some((k) => k.path === p)).map((path) => ({ path, name: nameOf(path) }))]
+  const shown = every ? tiles : tiles.slice(0, 6)
+  const give = (paths: string[]): void => {
+    if (!paths.length) return
+    if (start.many) setPicked([...new Set([...ticked, ...paths])])
+    else void s.go(given(paths))
+  }
+  const other = (): void => void window.cove.userApps.choose(systemWay(ways)).then(give)
+  const more = ways.length > 0 && (
+    <button className="uapp-act" disabled={s.busy} onClick={other}>
+      {some ? { both: 'Files or another folder…', files: 'Files…', folder: 'Another folder…' }[systemWay(ways)] : CHOOSE[ways.includes('files') ? 'files' : 'folder']}
+    </button>
+  )
+  // It answered without putting anything in, such as with a question: what is said next goes on with that.
+  const goesOn = !!children
+  return (
+    <div className={`uapp-first${over ? ' over' : ''}`} data-testid="app-first" {...dropping(ways.length > 0, setOver, give)}>
+      <div className="uapp-first-in">
+        <AppTile app={app} size={68} />
+        <h1>{start.title ?? line}</h1>
+        {g?.job?.trouble && <Trouble trouble={g.job.trouble} what={g.job.what} found={g.job.found} again={() => void s.go({ again: true })} busy={s.busy} />}
+        {children && (
+          <div className="uapp-answered">
+            {children}
+            <button className="uapp-stop" onClick={() => changeApp(app.id)}>
+              Read it all
+            </button>
+          </div>
+        )}
+        <Waiting app={app} job={job} s={s} most={3} />
+        {some && (
+          <div className="uapp-projects" role="group" aria-label={start.many ? 'Projects for it' : 'Start with a project'}>
+            {shown.map((p) => {
+              const on = ticked.includes(p.path)
+              const n = pulse[p.path]
+              return (
+                <button
+                  key={p.path}
+                  className={on ? 'on' : ''}
+                  aria-pressed={start.many ? on : undefined}
+                  title={p.path}
+                  disabled={s.busy}
+                  onClick={() => (start.many ? setPicked(on ? ticked.filter((x) => x !== p.path) : [...ticked, p.path]) : give([p.path]))}
+                >
+                  <b>{p.name}</b>
+                  <small>{isPage(p.path) ? p.path.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/.*$/, '') : n ? `${n} ${n === 1 ? 'change' : 'changes'} this week` : n === 0 ? 'No commits this week' : ' '}</small>
+                </button>
+              )
+            })}
+            {tiles.length > shown.length && (
+              <button className="more" onClick={() => setEvery(true)}>
+                <b>{tiles.length - shown.length} more…</b>
+              </button>
+            )}
+          </div>
+        )}
+        <Field
+          label={goesOn ? 'Answer, or say what to change' : start.hint}
+          button={goesOn ? 'Send' : start.button}
+          busy={s.busy}
+          ready={ticked.length > 0}
+          first
+          extra={!goesOn && more}
+          onSend={(words) => s.go({ words, ...given(ticked), ...(goesOn && !ticked.length ? { follow: true } : {}) })}
+        />
+        <Problem s={s} />
+        {job.never && <p className="uapp-never">{job.never}</p>}
+        <button className="uapp-act" onClick={() => showStart(app.id, 'page')}>
+          {g?.blank ? 'Fill it in by hand' : 'Back to what is there'}
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * Above an app that has something in it: what came out and the next step, in one row, and the box to go on. Before
+ * its first job, or when one stopped, the box starts a new one.
+ */
+export function AppStartField({ app, job, done, children }: { app: UserApp; job: AppAgent; done?: React.ReactNode; children?: React.ReactNode }): React.JSX.Element {
+  const s = useStarting(app)
+  const [over, setOver] = useState(false)
+  const { start, actions = [] } = job
+  const g = app.agent
+  const ways = start.choose ?? []
+  useLooking(!!(start.open || job.opens))
   const act = async (x: AppAction): Promise<void> => {
+    if (x.pdf) {
+      if ((await window.cove.userApps.pdf(app.id)) === 'failed') s.say('The PDF could not be saved. Choose another folder, or free some space.')
+      return
+    }
     const paths = x.choose ? await window.cove.userApps.choose(x.choose) : undefined
     if (paths && !paths.length) return
-    void go({ action: x.label, ...(paths ? { paths } : {}) })
+    void s.go({ action: x.label, ...(paths ? { paths } : {}) })
+  }
+  const give = (paths: string[]): void => {
+    if (paths.length) void s.go({ paths, ...(done ? { follow: true } : {}) })
   }
   const choose = (at: HTMLElement): void => {
-    const ways = start.choose ?? []
-    const system = ways.includes('files') ? (ways.includes('folder') ? 'both' : 'files') : 'folder'
-    const other = (): void => void window.cove.userApps.choose(system).then(withPaths)
+    const other = (): void => void window.cove.userApps.choose(systemWay(ways)).then(give)
     const mine = ways.includes('project') ? projects() : []
     if (!mine.length) return other()
     const r = at.getBoundingClientRect()
     showLocalMenu(r.left, r.bottom + 4, [
-      ...mine.slice(0, 14).map((p) => ({ label: p.name, run: () => withPaths([p.path]) })),
-      ...(ways.length > 1 || mine.length > 14 ? [{ label: { both: 'Files or another folder…', files: 'Files…', folder: 'Another folder…' }[system], run: other }] : [])
+      ...mine.slice(0, 14).map((p) => ({ label: p.name, run: () => give([p.path]) })),
+      ...(ways.length > 1 || mine.length > 14 ? [{ label: { both: 'Files or another folder…', files: 'Files…', folder: 'Another folder…' }[systemWay(ways)], run: other }] : [])
     ])
   }
   const open = async (): Promise<void> => {
     const r = await window.cove.userApps.openPicked(app.id)
     if (typeof r === 'string') window.open(r)
-    else if (!r) setError({ text: 'That file is not there any more.', given: {} })
+    else if (!r) s.say('That file is not there any more.')
   }
-  const items = g?.open ?? []
-  const shown = all ? items : items.slice(0, follow ? 1 : 3)
-  const hint = follow ? (job.follow ?? 'Ask about this, or say what to change') : start.hint
-  const ways = start.choose
   return (
-    <div
-      className={`uapp-start${over ? ' over' : ''}${first ? ' first' : ''}`}
-      data-testid="app-start"
-      onDragOver={(e) => {
-        if (!ways || !e.dataTransfer.types.includes('Files')) return
-        e.preventDefault()
-        setOver(true)
-      }}
-      onDragLeave={() => setOver(false)}
-      onDrop={(e) => {
-        setOver(false)
-        if (!ways) return
-        e.preventDefault()
-        e.stopPropagation()
-        withPaths([...e.dataTransfer.files].map((f) => window.cove.getPathForFile(f)).filter(Boolean))
-      }}
-    >
-      {g?.job?.trouble && <Trouble trouble={g.job.trouble} what={g.job.what} again={() => void go({ again: true })} busy={busy} />}
+    <div className={`uapp-start${over ? ' over' : ''}`} data-testid="app-start" {...dropping(ways.length > 0, setOver, give)}>
+      {g?.job?.trouble && <Trouble trouble={g.job.trouble} what={g.job.what} found={g.job.found} again={() => void s.go({ again: true })} busy={s.busy} />}
+      {(done || children) && (
+        <div className="uapp-done">
+          {done}
+          <span className="uapp-next">
+            {done &&
+              actions.map((x, i) => (
+                <button key={x.label} className={i ? 'uapp-stop' : 'uapp-job'} disabled={s.busy} onClick={() => void act(x)}>
+                  {x.label}
+                </button>
+              ))}
+            {done && (
+              <button className="uapp-stop" onClick={() => showStart(app.id, 'start')}>
+                New
+              </button>
+            )}
+            {children}
+          </span>
+        </div>
+      )}
       {g?.picked && (
         <p className="uapp-open" data-testid="app-picked">
           <span>
@@ -127,79 +344,28 @@ export function AppStartField({ app, job }: { app: UserApp; job: AppAgent }): Re
           </button>
         </p>
       )}
-      {shown.map((x) => (
-        <p key={x.id} className="uapp-open" data-testid="app-open-item">
-          <span>
-            <b>{x.text}</b> {!start.open?.button && <small>Not started yet</small>}
-          </span>
-          <button className="uapp-job" disabled={busy} onClick={() => void go({ item: x.id })}>
-            {start.open?.button ?? start.button}
-          </button>
-        </p>
-      ))}
-      {items.length > shown.length && (
-        <button className="uapp-act" onClick={() => setAll(true)}>
-          Show {items.length - shown.length} more
-        </button>
-      )}
-      <div className="uapp-field">
-        <textarea
-          ref={box}
-          rows={1}
-          aria-label={hint}
-          placeholder={hint}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return
-            e.preventDefault()
-            send()
-          }}
-        />
-        <FieldMic field={() => box.current} setValue={setText} />
-        {ways && !follow && (
-          <button className="uapp-act" disabled={busy} aria-haspopup="menu" onClick={(e) => choose(e.currentTarget)}>
-            {CHOOSE[ways[0]]}
-          </button>
-        )}
-        <button className="uapp-job" disabled={busy || !words} onClick={send}>
-          {busy ? 'Starting…' : follow ? 'Send' : start.button}
-        </button>
-      </div>
-      {error && (
-        <p className="uapp-trouble" role="alert">
-          <span>{error.text}</span>
-          {Object.keys(error.given).length > 0 && (
-            <button className="uapp-job" onClick={() => void go(error.given)}>
-              Try again
+      <Waiting app={app} job={job} s={s} most={done ? 1 : 3} />
+      <Field
+        label={done ? (job.follow ?? 'Ask about this, or say what to change') : start.hint}
+        button={done ? 'Send' : start.button}
+        busy={s.busy}
+        extra={
+          ways.length > 0 &&
+          !done && (
+            <button className="uapp-act" disabled={s.busy} aria-haspopup="menu" onClick={(e) => choose(e.currentTarget)}>
+              {CHOOSE[ways[0]]}
             </button>
-          )}
-        </p>
-      )}
-      {done && (
-        <p className="uapp-next">
-          {actions.map((x) => (
-            <button key={x.label} className="uapp-stop" disabled={busy} onClick={() => void act(x)}>
-              {x.label}
-            </button>
-          ))}
-          <button
-            className="uapp-act"
-            onClick={() => {
-              setAnew(follow)
-              box.current?.focus()
-            }}
-          >
-            {follow ? 'Start a new one' : 'Back to this one'}
-          </button>
-        </p>
-      )}
+          )
+        }
+        onSend={(words) => s.go({ words, ...(done ? { follow: true } : {}) })}
+      />
+      <Problem s={s} />
     </div>
   )
 }
 
 /** Why it stopped, in plain words, and the one button that helps. */
-function Trouble({ trouble, what, again, busy }: { trouble: AppTrouble; what: string; again: () => void; busy: boolean }): React.JSX.Element {
+function Trouble({ trouble, what, found, again, busy }: { trouble: AppTrouble; what: string; found?: string; again: () => void; busy: boolean }): React.JSX.Element {
   const [nobody, setNobody] = useState(false)
   const [signing, setSigning] = useState(false)
   // An agent that never began may be one that was never signed in: only then is it worth asking.
@@ -220,6 +386,7 @@ function Trouble({ trouble, what, again, busy }: { trouble: AppTrouble; what: st
     <p className="uapp-trouble" role="alert" data-why={why}>
       <span>
         <b>{what}</b> {nobody ? 'No agent is signed in.' : trouble.text}
+        {found && <small> What it found so far is kept: {found}.</small>}
       </span>
       {why === 'signin' && (
         <button
@@ -248,32 +415,49 @@ function Trouble({ trouble, what, again, busy }: { trouble: AppTrouble; what: st
   )
 }
 
-/** While it works: the step it is on, what it has found, and Stop. A bar moves only while this shows. */
-export function AppWorking({ app, now }: { app: UserApp; now: number }): React.JSX.Element {
+/** What a step was, once it is done. */
+const past = (t: string): string =>
+  t.replace(/^Reading /, 'Read ').replace(/^Searching for /, 'Searched for ').replace(/^Searching/, 'Searched').replace(/^Looking at /, 'Looked at ').replace(/^Changing/, 'Changed')
+
+/**
+ * While it works: the step it is on, those done, what it has found, and Stop. The whole screen until the first
+ * result is there (`full`), a strip above the page from then on. A bar moves only while this shows.
+ */
+export function AppWorking({ app, now, full }: { app: UserApp; now: number; full?: boolean }): React.JSX.Element {
   const [stopping, setStopping] = useState(false)
   const g = app.agent
   const steps = g?.job?.steps ?? []
-  // Its own words for what it is on, or the step that still runs. Between two steps it thinks.
   const running = steps.at(-1)
-  const on = g?.job?.waits ?? (g?.now && !/^(Working on it|Putting its)/.test(g.now) && g.now !== running?.text ? g.now : running && !running.done ? running.text : steps.length || g?.job?.found ? 'Thinking it through' : 'Getting started')
-  const ticked = steps.filter((s) => s.done && s.text !== on)
+  // Its own words for what it is on, or the step that still runs. Between two steps it thinks.
+  const own = g?.now && !/^(Working on it|Putting its)/.test(g.now) && !steps.some((s) => s.text === g.now) ? g.now : undefined
+  const on = g?.needs
+    ? g.needs === 'permission'
+      ? 'Asks for your permission'
+      : 'Asks you something'
+    : (g?.job?.waits ?? own ?? (running && !running.done ? running.text : steps.length || g?.job?.found ? 'Thinking it through' : 'Getting started'))
+  const ticked = steps.filter((s) => s.done && s.text !== on).slice(full ? -4 : -3)
+  const status = (
+    <p role="status">
+      <i className="uapp-dot" aria-hidden="true" />
+      <span>{on}</span>
+      {g?.job?.found && <em>{g.job.found}</em>}
+      {g?.job && <small>{spent(now - g.job.at)}</small>}
+    </p>
+  )
   return (
-    <div className="uapp-working" data-testid="app-working">
+    <div className={`uapp-working${full ? ' full' : ''}`} data-testid="app-working">
+      {full && <AppTile app={app} size={68} />}
       <div className="uapp-working-words">
-        {g?.job && <b title={g.job.what}>{g.job.what}</b>}
-        <p role="status">
-          <i className="uapp-dot" aria-hidden="true" />
-          <span>{g?.needs ? (g.needs === 'permission' ? 'Asks for your permission' : 'Asks you something') : on}</span>
-          {g?.job?.found && <em>{g.job.found}</em>}
-          {g?.job && <small>{spent(now - g.job.at)}</small>}
-        </p>
+        {g?.job && (full ? <h1>{g.job.what}</h1> : <b title={g.job.what}>{g.job.what}</b>)}
+        {!full && status}
         {ticked.length > 0 && (
           <ul aria-label="Done so far">
-            {ticked.slice(-3).map((s) => (
-              <li key={s.text}>{s.text.replace(/^Reading /, 'Read ').replace(/^Searching for /, 'Searched for ').replace(/^Searching/, 'Searched').replace(/^Looking at /, 'Looked at ').replace(/^Changing/, 'Changed')}</li>
+            {ticked.map((s) => (
+              <li key={s.text}>{past(s.text)}</li>
             ))}
           </ul>
         )}
+        {full && status}
       </div>
       {g?.needs && (
         <button className="uapp-job" onClick={() => changeApp(app.id)}>

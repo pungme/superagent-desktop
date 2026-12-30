@@ -1,4 +1,5 @@
-import { CATALOG } from '../shared/app-catalog'
+import { agentOf, CATALOG } from '../shared/app-catalog'
+import { writeFile } from 'node:fs/promises'
 import { app, BrowserWindow, dialog, ipcMain, net, shell } from 'electron'
 import { AGENT_PROVIDERS, type AgentProvider } from '../shared/agent-provider'
 import { randomBytes } from 'node:crypto'
@@ -32,6 +33,7 @@ import {
 } from './user-app-share'
 import { appPaths, keepVersion, listSource, undoSteps, undoVersion, type AppPaths } from './user-app-files'
 import {
+  appPage,
   appStill,
   appUnsaved,
   onAppUnsaved,
@@ -79,6 +81,7 @@ import { receivedChatScope } from './user-app-guard'
 import { isGenerating, logBus } from './companion/log'
 import { appAgentState } from './user-app-agent'
 import { startApp, startState } from './user-app-start'
+import { changesThisWeek } from './project-pulse'
 import { authWaitOf } from './auth-waits'
 import { closeAsk, disconnect, forgetMac, macState, onMacChanged, registerUserAppMac } from './user-app-mac'
 import { dropOwnTime, ownTime, runOwnJob, setAppJob, setOwnTime } from './user-app-own'
@@ -193,6 +196,7 @@ const toGiven = (g: unknown): AppGiven => {
   return {
     ...(typeof o.words === 'string' ? { words: o.words } : {}),
     ...(Array.isArray(o.paths) ? { paths: o.paths.filter((p): p is string => typeof p === 'string') } : {}),
+    ...(Array.isArray(o.pages) ? { pages: o.pages.filter((p): p is string => typeof p === 'string') } : {}),
     ...(typeof o.item === 'string' ? { item: o.item } : {}),
     ...(typeof o.action === 'string' ? { action: o.action } : {}),
     ...(o.follow === true ? { follow: true } : {}),
@@ -530,6 +534,31 @@ export function registerUserApps(): void {
     if (!existsSync(path)) return false
     shell.showItemInFolder(path)
     return true
+  })
+  // The page as it stands, on paper: from Superagent's own button. The page itself cannot print or save (user-app-lock.ts).
+  ipcMain.handle('user-apps:pdf', async (e, id: unknown): Promise<'saved' | 'cancelled' | 'failed'> => {
+    const a = isAppId(id) ? appRow(getDb(), id) : undefined
+    const page = a && appPage(a.id)
+    if (!a || !page || !agentOf(a)?.actions?.some((x) => x.pdf)) return 'failed'
+    const win = winOf(e)
+    const o: Electron.SaveDialogOptions = {
+      defaultPath: join(app.getPath('documents'), `${a.name.replace(/[\\/:]/g, '-')} ${new Date().toLocaleDateString('sv')}.pdf`),
+      filters: [{ name: 'PDF', extensions: ['pdf'] }]
+    }
+    const r = win ? await dialog.showSaveDialog(win, o) : await dialog.showSaveDialog(o)
+    if (r.canceled || !r.filePath) return 'cancelled'
+    try {
+      await writeFile(r.filePath, await page.printToPDF({ pageSize: 'A4', printBackground: true, preferCSSPageSize: true }))
+      shell.showItemInFolder(r.filePath)
+      return 'saved'
+    } catch (err) {
+      console.error('[user-apps] could not save the PDF', a.id, err)
+      return 'failed'
+    }
+  })
+  ipcMain.handle('user-apps:pulse', () => {
+    const all = getDb().prepare("SELECT path FROM workspaces WHERE kind != 'browser' AND id != '__desktop_chat__' ORDER BY position").all() as { path: string }[]
+    return changesThisWeek(all.map((w) => w.path).filter(Boolean))
   })
   ipcMain.handle('user-apps:choose', async (e, what: unknown) => {
     const win = winOf(e)

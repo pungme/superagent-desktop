@@ -6,7 +6,7 @@ import { buildsShown, type BuildsPage } from '../../../shared/builds'
 import { AppTile } from './AppTile'
 import { AppActions, AppBar, AppPane } from './AppPane'
 import { AppAgentStrip } from './AppAgent'
-import { appOfChat, useUserApps, showApps, changeApp } from '../lib/user-apps'
+import { appFills as onFirstScreen, appOfChat, useUserApps, showApps, changeApp } from '../lib/user-apps'
 import { cmdKey, ctrlKey } from '../lib/platform'
 import { ArchivedChip } from './ArchivedChip'
 import { AutoAllowChip } from './AutoAllow'
@@ -245,6 +245,7 @@ export const ChatDesk = memo(function ChatDesk({
   // The conversation of an app the person had made: the app is its desk, always.
   const uapp = useUserApps((s) => (plain && !dock ? appOfChat(s.apps, chatId) : undefined))
   const stripApps = useStripApps()
+  const appShows = useUserApps((s) => s.shows)
   const allApps = useUserApps((s) => s.apps)
   const [stripAppId, setStripAppId] = useState<string | null>(null)
   const stripApp = allApps.find((a) => a.id === stripAppId)
@@ -570,7 +571,7 @@ export const ChatDesk = memo(function ChatDesk({
   const surface = conductorView ? (
     cdPanel
   ) : uapp ? (
-    <AppPane key={uapp.id} app={uapp} visible={paneVisible} />
+    !onFirstScreen(uapp, appShows) && <AppPane key={uapp.id} app={uapp} visible={paneVisible} />
   ) : stripApp ? (
     <div className="strip-app-surface">
       <div className="strip-app-head">
@@ -591,7 +592,7 @@ export const ChatDesk = memo(function ChatDesk({
         </button>
       </div>
       {agentOf(stripApp) && <AppAgentStrip app={stripApp} />}
-      <AppPane key={stripApp.id} app={stripApp} visible={paneVisible} />
+      {!onFirstScreen(stripApp, appShows) && <AppPane key={stripApp.id} app={stripApp} visible={paneVisible} />}
     </div>
   ) : termOpen && !bigPage && !besideIs('term') ? (
     termEl
@@ -2168,7 +2169,7 @@ export const ChatDesk = memo(function ChatDesk({
                     onChange={setChatPx}
                   />
                 )}
-                {(surface || deskKept) && (
+                {(surface || uapp || deskKept) && (
                   <div
                     className="desk-card"
                     style={

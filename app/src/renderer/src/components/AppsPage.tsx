@@ -334,6 +334,24 @@ export function AppsPage(): React.JSX.Element {
           )}
         </div>
         {c && oops(c)}
+        {c?.agent && (
+          <dl className="appsp-three">
+            <div>
+              <dt>Needs</dt>
+              <dd>{c.agent.uses.map((u) => USES[u][0]).join(', ').replace(/, (\w)/g, (_, x: string) => `, ${x.toLowerCase()}`) || 'Only what you type'}</dd>
+            </div>
+            {c.agent.never && (
+              <div>
+                <dt>Never</dt>
+                <dd>{c.agent.never}</dd>
+              </div>
+            )}
+            <div>
+              <dt>Kept</dt>
+              <dd>On this Mac. Your agent reads what you give it.</dd>
+            </div>
+          </dl>
+        )}
         {c && picture(c)}
         <div className="appsp-facts">
           {c?.agent && (

@@ -500,6 +500,10 @@ export interface CoveApi {
     /** The person's one action in the field above an app: its agent is on it. */
     start: (id: string, given: AppGiven) => Promise<AppStarted>
     stop: (id: string) => Promise<boolean>
+    /** How many changes each project had this week, by its path. */
+    pulse: () => Promise<Record<string, number>>
+    /** The app's page as a PDF, where the person says. */
+    pdf: (id: string) => Promise<'saved' | 'cancelled' | 'failed'>
     choose: (what: 'folder' | 'files' | 'both') => Promise<string[]>
     /** Its web address to open, true when its file is shown in its folder, false when it is not there. */
     openPicked: (id: string) => Promise<string | boolean>
@@ -2481,6 +2485,8 @@ const cove: CoveApi = {
     make: (brief, provider) => ipcRenderer.invoke('user-apps:make', brief, provider),
     start: (id, given) => ipcRenderer.invoke('user-apps:start', id, given),
     stop: (id) => ipcRenderer.invoke('user-apps:stop', id),
+    pulse: () => ipcRenderer.invoke('user-apps:pulse'),
+    pdf: (id) => ipcRenderer.invoke('user-apps:pdf', id),
     choose: (what) => ipcRenderer.invoke('user-apps:choose', what),
     openPicked: (id) => ipcRenderer.invoke('user-apps:open-picked', id),
     open: (id) => ipcRenderer.invoke('user-apps:open', id),

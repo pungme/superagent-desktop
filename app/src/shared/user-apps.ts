@@ -94,6 +94,8 @@ export interface AppAgentState {
   stopped?: number
   /** What the person started with one action, while the chat is still about it (shared/app-job.ts). */
   job?: AppJobState
+  /** Nothing is in it yet: its first screen shows instead of an empty page. */
+  blank?: true
   /** What waits in the app and was never looked into. */
   open?: AppOpenItem[]
   /** The entry the person chose in the page, whose address or file can be opened. */
@@ -125,6 +127,8 @@ export interface AppOpenItem {
 export interface AppGiven {
   words?: string
   paths?: string[]
+  /** Web addresses, of pages the person ticked. */
+  pages?: string[]
   item?: string
   /** A button of the app's (AppAction.label), with the folder in `paths` if it asks for one. */
   action?: string

@@ -4,7 +4,7 @@ import { basename, isAbsolute } from 'node:path'
 import { agentOf } from '../shared/app-catalog'
 import { jobState, openItems, pickedPlace, type GivenJob, type JobEvent } from '../shared/app-job'
 import type { AppGiven, AppJobState, AppOpenItem, AppStarted } from '../shared/user-apps'
-import { handIn } from './user-app-hand'
+import { handIn, waiting } from './user-app-hand'
 import { readData, type AppPaths } from './user-app-files'
 
 /**
@@ -27,7 +27,7 @@ const keyOf = (id: string): string => `appJob:${id}`
 
 /** One app's entries, read again only when they changed on disk. */
 const seen = new Map<string, { at: number; size: number; data: Record<string, string> }>()
-type Kept = { lists: (list: string) => Record<string, unknown>[]; picked: unknown }
+type Kept = { lists: (list: string) => Record<string, unknown>[]; picked: unknown; blank: boolean }
 export function keptIn(p: AppPaths): Kept {
   let data: Record<string, string> = {}
   try {
@@ -50,7 +50,8 @@ export function keptIn(p: AppPaths): Kept {
       const v = one(list)
       return Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []
     },
-    picked: one('picked')
+    picked: one('picked'),
+    blank: !Object.keys(data).some((k) => k.startsWith('d:') && !/^d:(taken|came|aside)$/.test(k) && Array.isArray(one(k.slice(2))) && (one(k.slice(2)) as unknown[]).length)
   }
 }
 
@@ -104,19 +105,22 @@ function prepare(
   }
   const words = (g.words ?? '').trim()
   const paths = (g.paths ?? []).slice(0, 50)
+  const pages = choose?.includes('pages') ? (g.pages ?? []).filter((p) => /^https?:\/\/[^\s]{3,1500}$/i.test(p)).slice(0, 20) : []
+  const given = [...paths, ...pages].join('\n')
   const action = g.action === undefined ? undefined : agent.actions?.find((x) => x.label === g.action)
   if (g.action !== undefined && !action) return undefined
   if (paths.length && !(action ? action.choose : choose) ) return { why: 'This app takes no files.' }
   const lost = paths.find((p) => !isAbsolute(p) || !existsSync(p))
   if (lost) return { why: `${basename(lost)} is not there any more.` }
   if (action) {
+    if (!action.say) return undefined
     if (action.choose && !paths.length) return undefined
     return { what: action.label.replace(/…$/, ''), text: [action.say, paths.join('\n')].filter(Boolean).join('\n\n') }
   }
-  if (!words && !paths.length) return undefined
+  if (!words && !given) return undefined
   if (words.length > 100_000) return { why: 'That is too long. Put it in a file and drop that here.' }
-  const what = (words.replace(/\s+/g, ' ') || paths.map((p) => basename(p)).join(', ')).slice(0, 300)
-  if (g.follow) return { what, text: [words, paths.join('\n')].filter(Boolean).join('\n\n') }
+  const what = ((!(agent.start.many && given) && words.replace(/\s+/g, ' ')) || [...paths.map((p) => basename(p)), ...pages.map((p) => new URL(p).hostname.replace(/^www\./, ''))].join(', ')).slice(0, 300)
+  if (g.follow) return { what, text: [words, given].filter(Boolean).join('\n\n') }
   let note = ''
   let item: string | undefined
   if (open?.typed && words) {
@@ -125,7 +129,7 @@ function prepare(
     if (!kept.ok) return kept
     note = `\n\n(It is in the app already, with the id ${item}.)`
   }
-  return { what, text: [say, words, paths.join('\n')].filter(Boolean).join('\n\n') + note, ...(item ? { item } : {}) }
+  return { what, text: [say, words, given].filter(Boolean).join('\n\n') + note, ...(item ? { item } : {}) }
 }
 
 /** What the agent says it is on (apps_hand_in's `doing`): better words than its last tool call. */
@@ -141,9 +145,9 @@ export function startState(
   p: AppPaths,
   o: { working: boolean; online: boolean; stoppedAt: number; signIn?: { accountId: string; who: string } },
   get: StartDeps['get']
-): { job?: AppJobState; open?: AppOpenItem[]; picked?: { text: string; where: string }; now?: string } {
+): { blank?: true; job?: AppJobState; open?: AppOpenItem[]; picked?: { text: string; where: string }; now?: string } {
   if (!agentOf(a)) return {}
-  const { lists, picked } = keptIn(p)
+  const { lists, picked, blank } = keptIn(p)
   const given = givenJob(a.id, get)
   const job = given && jobState(a, given, events(), lists, { ...o, stopped: o.stoppedAt >= given.at })
   // The one it is on, or that just stopped, has its own line.
@@ -151,6 +155,8 @@ export function startState(
   const place = pickedPlace(a, lists, picked)
   const say = doing.get(a.id)
   return {
+    // What waits to be taken in shows once the page is there.
+    ...(blank && !waiting(p).length ? { blank: true as const } : {}),
     ...(job ? { job } : {}),
     ...(open.length ? { open } : {}),
     ...(place ? { picked: place } : {}),

@@ -1,37 +1,15 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from '@playwright/test'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { inApp, rig, shoot, type Rig } from './_user-apps'
+import { inApp, shoot } from './_user-apps'
+import { begin, field, HAND, panel, told, type Step } from './_app-start'
 
 /**
  * Giving an app the thing starts its agent: words and Return, a folder, a dropped file, a button. In the
  * hidden test copy, with a stand-in agent that works in steps and really hands in. START_SHOTS=<folder>
  * takes pictures. What these cannot show: a real agent's work.
  */
-type Run = Awaited<ReturnType<Rig['launch']>>
-type Step = [number, string, object]
-interface Plan { when: string; steps?: Step[]; last?: number; say?: string; end?: 'auth' | 'limit' | 'die' | 'net' }
 const SHOTS = process.env.START_SHOTS
-const HAND = 'mcp__cove-browser__apps_hand_in'
-const told = (r: Rig): string[] =>
-  readFileSync(r.log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l).text).filter(Boolean)
-const panel = (page: Page): ReturnType<Page['locator']> => page.getByTestId('app-agent').filter({ visible: true })
-const field = (page: Page): ReturnType<Page['locator']> => panel(page).locator('.uapp-field textarea')
-
-async function begin(app: string, plan: Plan[], entries?: object): Promise<{ r: Rig; run: Run; id: string; page: Page; close: () => Promise<void> }> {
-  const r = rig()
-  const file = join(r.tmp, 'plan.json')
-  writeFileSync(file, JSON.stringify(plan))
-  const run = await r.launch({ FAKE_PLAN: file })
-  // Its chat folded away, as Get leaves it.
-  const id = (await run.page.evaluate((a) => window.cove.userApps.addOurs(a, false), app))!.id
-  await run.page.evaluate((id) => localStorage.setItem(`appSolo:${id}`, '1'), id)
-  if (entries) writeFileSync(join(r.data, 'apps', id, 'data.json'), JSON.stringify(Object.fromEntries(Object.entries(entries).map(([k, v]) => [`d:${k}`, JSON.stringify(v)]))))
-  await run.page.evaluate((id) => window.cove.userApps.open(id), id)
-  await expect(panel(run.page)).toBeVisible({ timeout: 30_000 })
-  await expect.poll(() => inApp(run.app, id, 'document.readyState'), { timeout: 30_000 }).toBe('complete')
-  return { r, run, id, page: run.page, close: () => run.app.close() }
-}
 const thing = (n: number, o: object = {}): Step => [500, HAND, { say: `${n} read`, doing: `Counting thing ${n + 1}`, put: { things: [{ id: `t${n}`, name: `Thing ${n}`, where: `https://t${n}.example/page`, ...o }] } }]
 
 test('words and Return: started once, shown while it works, the result in the app, then follow-ups', async () => {
@@ -87,9 +65,11 @@ test('words and Return: started once, shown while it works, the result in the ap
 
 test('a chosen project, folder or dropped file starts it; the page itself cannot', async () => {
   test.setTimeout(150_000)
-  const t = await begin('example', [{ when: 'Count', say: 'Counted.' }, { when: 'PDF', say: 'Saved.' }])
+  const t = await begin('example', [{ when: 'Count', steps: [thing(1)], say: 'Counted.' }, { when: 'PDF', say: 'Saved.' }])
   const { page, r, run } = t
   try {
+    await page.getByTestId('app-first').getByRole('button', { name: 'Fill it in by hand' }).click()
+    await expect.poll(() => inApp(run.app, t.id, 'document.readyState'), { timeout: 30_000 }).toBe('complete')
     // Everything a page has: its store, its hand-in event, a click and a key of its own making.
     await inApp(run.app, t.id, `{ superagent.data.set('job', { text: 'go' }); superagent.data.set('appJob:${t.id}', 'go'); dispatchEvent(new CustomEvent('sa-files', { cancelable: true, detail: true })); document.body.click(); void 0 }`)
     expect(await inApp(run.app, t.id, 'Object.keys(superagent).join()')).toBe('data,mac')
@@ -118,9 +98,12 @@ test('a chosen project, folder or dropped file starts it; the page itself cannot
     expect(told(r)).toHaveLength(2)
 
     // A project of the person's, by its name.
-    await panel(page).getByRole('button', { name: 'Start a new one' }).click()
-    await panel(page).getByRole('button', { name: 'Choose a project…' }).click()
-    await page.getByRole('menuitem').or(page.locator('.ctxmenu button, .context-menu button')).first().click()
+    await panel(page).getByRole('button', { name: 'New', exact: true }).click()
+    await expect(page.getByTestId('app-pane')).toHaveCount(0)
+    await page.getByRole('button', { name: 'Back to what is there' }).click()
+    await expect(page.getByTestId('app-pane')).toBeVisible()
+    await panel(page).getByRole('button', { name: 'New', exact: true }).click()
+    await page.getByRole('group', { name: 'Start with a project' }).getByRole('button').first().click()
     await expect.poll(() => told(r).length, { timeout: 20_000 }).toBe(3)
     expect(told(r).at(-1)).toContain(join(r.tmp, 'proj'))
   } finally {
@@ -206,7 +189,7 @@ for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
   test(`Research: a question and Return, and one typed before that never ran (${theme})`, async () => {
     test.setTimeout(200_000)
     const old = { id: 'old1', question: 'How do small shops handle returns?', answer: '' }
-    const t = await begin('research', [], { topics: [old] })
+    const t = await begin('research', [], { topics: [old] }, { theme })
     const { page, r, run } = t
     const file = join(r.tmp, 'plan.json')
     if (SHOTS) mkdirSync(SHOTS, { recursive: true })
@@ -214,11 +197,6 @@ for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
       if (SHOTS) await shoot(run.app, page, t.id, join(SHOTS, `research-${name}-${theme}.png`))
     }
     try {
-      await run.app.evaluate(({ nativeTheme }, x) => (nativeTheme.themeSource = x), theme)
-      await page.evaluate((x) => {
-        localStorage.setItem('cove.theme', x)
-        document.documentElement.setAttribute('data-theme', x)
-      }, theme)
       // Never ran: a button, and nothing that looks like loading.
       const waits = page.getByTestId('app-open-item')
       await expect(waits).toContainText(old.question)

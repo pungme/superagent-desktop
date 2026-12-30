@@ -2,6 +2,24 @@
 const pad = (n) => String(n).padStart(2, '0')
 const d = (n) => { const x = new Date(); x.setDate(x.getDate() + n); return x.getFullYear() + '-' + pad(x.getMonth() + 1) + '-' + pad(x.getDate()) }
 module.exports = {
+  'monday-report': (() => {
+    const back = (n) => { const x = new Date(); x.setDate(x.getDate() - ((x.getDay() + 6) % 7) - 7 * n); return x.getFullYear() + '-' + pad(x.getMonth() + 1) + '-' + pad(x.getDate()) }, w = back(1), G = 'https://git.example/shop/commit/'
+    const line = (id, kind, text, source, where, o = {}) => ({ id, report: w, kind, text, source, where, ...o })
+    return {
+      reports: [{ id: back(2), line: 'The new checkout went to its first customers, and held.' }, { id: w, line: 'Paying works again on every phone, and one in five more orders got through.' }],
+      sources: [{ id: 'shop', report: w, name: 'Shop', where: '/Users/you/work/shop', note: '23 changes, 2 releases', read: true }, { id: 'app', report: w, name: 'Courier app', where: '/Users/you/work/courier', note: '9 changes, none released', read: true }, { id: 'stats', report: w, name: 'Shop statistics', where: 'https://stats.example/shop', note: 'orders and errors, both weeks', read: true }, { id: 'help', report: w, name: 'Help desk', where: 'https://help.example', note: 'it asks for a sign-in', read: false }],
+      lines: [
+        line('n1', 'number', 'orders that got through', 'stats', 'https://stats.example/shop/orders', { value: '1,284', before: '1,066', how: 'Paid orders, Monday to Sunday, from the orders page' }),
+        line('n2', 'number', 'checkouts that failed', 'stats', 'https://stats.example/shop/errors', { value: '1.4%', before: '3.1%', how: 'Failed checkouts out of all checkouts, from the errors page' }),
+        line('n3', 'number', 'releases', 'shop', 'https://git.example/shop/releases', { value: '2', before: '1', how: 'Version tags made in the shop’s project that week' }),
+        line('l1', 'done', 'Paying with a saved card works again on older iPhones', 'shop', G + '4e1f'),
+        line('l2', 'done', 'The address is asked for once, not on three pages', 'shop', G + 'a27c'),
+        line('l3', 'done', 'Couriers see the day’s stops without a connection', 'app', 'https://git.example/courier/commit/77d0'),
+        line('l4', 'stuck', 'The courier app waits for the store’s review since Tuesday', 'app', '/Users/you/work/courier/RELEASE.md'),
+        line('l5', 'next', 'Refunds from the order page, started on Friday', 'shop', 'https://git.example/shop/branches/refunds')
+      ]
+    }
+  })(),
   meetings: {
     meetings: [
       { id: 'm1', title: 'Checkout redesign, weekly', date: d(0), sorted: true, recap: 'The checkout becomes one page. It stays with 5% of customers until errors are under 1%. Mira redraws the address step by Thursday, because most people missed the company field.', notes: 'With Mira, Jonas, Tom.\nAddress step tested with 6 people. 4 of them missed the company field.\nWe go with one page instead of three steps.\nMira redraws the address step by Thursday.\nJonas checks what Apple Pay costs us at 40k orders a month.\nTom asks if we still need the fax field for the Swiss customers. Nobody knows.\nBeta stays on 5% until the error rate is under 1%.' },
@@ -88,45 +106,6 @@ module.exports = {
       { id: 'r3', project: 'p1', version: '2.3.0', date: d(-41), intro: 'Vouchers.', new: ['Voucher codes at checkout'], fixed: ['The back button keeps what you typed'] }
     ]
   },
-  'page-watch': {
-    pages: [
-      { id: 'w1', name: 'Kestrel Bikes, prices', where: 'https://kestrelbikes.example/prices', what: 'Prices and plans' },
-      { id: 'w2', name: 'City of Aldern, small shops', where: 'https://aldern.example/shops/rules', what: 'New rules for shop signs' },
-      { id: 'w3', name: 'Payment service, terms', where: 'https://paylane.example/terms', what: 'Fees and notice periods' },
-      { id: 'w4', name: 'Jobs at Northwind Studio', where: 'https://northwind.example/jobs', what: 'Design jobs' }
-    ],
-    looks: [
-      ...['w1', 'w2', 'w3', 'w4'].flatMap((page, p) => Array.from({ length: 12 }, (_, i) => ({ id: `${page}-${i}`, page, date: d(i - 12), state: i === 0 ? 'first' : (i * 7 + p * 5) % 11 === 3 ? 'small' : p === 3 && i === 8 ? 'off' : 'same', title: 'Wording on the page', ok: true }))),
-      { id: 'n1', page: 'w1', date: d(0), state: 'changed', title: 'The city bike is €200 cheaper', was: 'City bike €1,890\nDelivery €49', now: 'City bike €1,690\nDelivery free until 31 January' },
-      { id: 'n2', page: 'w3', date: d(0), state: 'small', title: 'Card fees go up in March', was: '1.4% + €0.25 for each card payment', now: '1.6% + €0.25 for each card payment, from 1 March' },
-      { id: 'n3', page: 'w2', date: d(0), state: 'same' }, { id: 'n4', page: 'w4', date: d(0), state: 'same' }
-    ]
-  },
-  'morning-brief': {
-    topics: [{ id: 't1', name: 'Cargo bikes' }, { id: 't2', name: 'Small shop rules' }, { id: 't3', name: 'Ferry prices' }],
-    briefs: [
-      { id: d(0), headline: 'Aldern pays for cargo bikes again', opening: 'The city has money for 400 more grants, and the form opens on Monday. Shops get a year longer for the new signs.', quiet: ['Ferry prices'] },
-      { id: d(-1), headline: 'A quiet start', opening: 'One thing worth knowing.' }, { id: d(-2), headline: 'Two makers, one battery', opening: '' }
-    ],
-    stories: [
-      { id: 's1', day: d(0), topic: 't1', title: 'Grants of up to €1,000 are back from Monday', take: 'Last year the money was gone in nine days. Businesses can apply for up to three bikes, and need the offer from the shop when they do.', source: 'Aldern Courier', where: 'https://aldern-courier.example/cargo-grants', big: true },
-      { id: 's2', day: d(0), topic: 't1', title: 'A recall for two child seats', take: 'The belt can come loose. The maker sends a new one for free.', source: 'Wheel Weekly', where: 'https://wheelweekly.example/recall-seats' },
-      { id: 's3', day: d(0), topic: 't2', title: 'New shop signs: a year longer', take: 'The deadline moves to the end of next year. Lit signs still need a permit.', source: 'City of Aldern', where: 'https://aldern.example/news/signs' },
-      { id: 's4', day: d(0), topic: 't2', title: 'Receipts on paper only when asked', take: 'From July a shop may send them by mail instead.', source: 'Shopkeeper', where: 'https://shopkeeper.example/receipts' },
-      { id: 's5', day: d(-1), topic: 't3', title: 'Winter timetable is out', take: 'Two crossings a day.', where: 'https://blueferry.example/winter' }
-    ]
-  },
-  'site-check': {
-    sites: [{ id: 'h1', name: 'kestrelbikes.example', where: 'https://kestrelbikes.example' }],
-    checks: [{ id: 'c1', site: 'h1', date: d(0), says: 'Nobody can book a test ride: the form answers with an error. Two smaller things can wait.' }],
-    pages: ['Home', 'Bikes', 'City bike', 'Cargo bike', 'Folding bike', 'Prices', 'Test ride', 'Repairs', 'Opening hours', 'About us', 'Team', 'Jobs', 'News', 'Winter tips', 'Contact', 'Imprint', 'Privacy', 'Delivery'].map((name, i) => ({ id: 'p' + i, site: 'h1', name, state: i === 6 ? 'broken' : i === 10 || i === 13 ? 'poor' : i === 17 ? 'unread' : 'ok', says: i === 6 ? 'the form answers with error 500' : i === 10 ? 'two pictures are missing' : i === 13 ? 'a link leads nowhere' : '' })),
-    finds: [
-      { id: 'f1', site: 'h1', state: 'broken', title: 'The test ride page shows an error', what: 'Where the form should be, a visitor reads “Internal Server Error”.', fix: 'The page answers with status 500 since yesterday. Look at what was changed on the booking form then.', where: 'kestrelbikes.example/test-ride', found: d(-1), gone: '' },
-      { id: 'f2', site: 'h1', state: 'poor', title: 'Two team pictures are missing', what: 'Empty frames for Ola and Marek.', fix: 'The files ola.jpg and marek.jpg are not on the server.', where: 'kestrelbikes.example/team', found: d(-3), gone: '' },
-      { id: 'f3', site: 'h1', state: 'poor', title: 'A link in Winter tips leads nowhere', what: '“Our tyre guide” opens “Page not found”.', fix: 'The guide moved to /guides/tyres.', where: 'kestrelbikes.example/news/winter-tips', found: d(0), gone: '' },
-      { id: 'f4', site: 'h1', state: 'broken', title: 'Opening hours did not load on phones', found: d(-9), gone: d(-6) }
-    ]
-  },
   'bug-triage': {
     places: [{ id: 'q1', name: 'support-inbox.csv', where: '~/Downloads/support-inbox.csv' }, { id: 'q2', name: 'Issues of pocket-app', where: 'https://code.example/pocket-app/issues' }],
     bugs: [
@@ -138,17 +117,6 @@ module.exports = {
     reports: [
       ...['Got a call, came back, basket empty. Again.', 'I had eleven things in there and all gone after a phone call', 'Why does it forget everything when I switch apps?', 'Basket is empty after I answered the phone', 'Lost my order twice today', 'After the update my basket disappears'].map((quote, i) => ({ id: 'r' + i, bug: 'b1', quote, who: ['Ines', 'Tom W.', 'Farah', 'Jo', 'Pavel', 'Mei'][i], where: i % 2 ? 'Issue ' + (212 + i) : 'Support', date: d(-i) })),
       ...['b2', 'b2', 'b2', 'b2', 'b3', 'b3', 'b3', 'b4'].map((bug, i) => ({ id: 'x' + i, bug, quote: 'It does not work', date: d(-i) }))
-    ]
-  },
-  paperwork: {
-    folders: [{ id: 'o1', name: 'Letters', where: '~/Documents/Letters' }, { id: 'o2', name: 'Contracts', where: '~/Documents/Contracts' }],
-    papers: [
-      { id: 'a1', name: 'Phone contract', kind: 'Contract', from: 'Telmo', date: d(-700), gist: 'Runs two years, then renews for one more.', fact: '€39 a month', file: '~/Documents/Contracts/telmo.pdf', act: d(9), todo: 'Cancel it, or it runs another year' },
-      { id: 'a2', name: 'Letter about the heating', kind: 'Letter', from: 'Harbour Homes', date: d(-12), gist: 'They read the meters and need somebody at home.', fact: '', file: '~/Documents/Letters/heating.pdf', act: d(3), todo: 'Say when somebody is at home' },
-      { id: 'a3', name: 'Tax notice', kind: 'Tax', from: 'Tax office Aldern', date: d(-20), gist: 'Extra payment for last year. Objections within a month.', fact: '€412.60', file: '~/Documents/Letters/tax-notice.pdf', act: d(18), todo: 'Pay it, or object in writing' },
-      { id: 'a4', name: 'Home insurance', kind: 'Insurance', from: 'Aster', date: d(-200), gist: 'Water damage is covered, bikes outside are not.', fact: 'Covers €45,000', file: '~/Documents/Contracts/aster.pdf', act: d(95), todo: 'Compare it before it renews' },
-      { id: 'a5', name: 'Rental agreement', kind: 'Contract', from: 'Harbour Homes', date: d(-1100), gist: 'Three months’ notice, pets allowed.', fact: '€980 a month', file: '~/Documents/Contracts/rent.pdf' },
-      { id: 'a6', name: 'Warranty, washing machine', kind: 'Warranty', from: 'Lund', date: d(-300), gist: 'Keep the receipt with it.', fact: 'Until ' + d(430).slice(0, 4), file: '~/Documents/Letters/lund.pdf' }
     ]
   }
 }

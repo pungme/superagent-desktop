@@ -39,7 +39,8 @@ export function troubleOf(
 ): AppTrouble | undefined {
   if (o.signIn) return { why: 'signin', text: `${o.signIn.who} is signed out.`, accountId: o.signIn.accountId }
   const end = after.findLast((e) => e.kind === 'turn_end')
-  const ended = !!end && read(end).ok !== false
+  // Stopped before a word came back: some runs still end that turn as a good one.
+  const ended = !!end && read(end).ok !== false && !(o.stopped && !after.some((e) => e.kind === 'assistant'))
   if (o.stopped && !ended) return { why: 'stopped', text: 'You stopped it.' }
   const said = after
     .filter((e) => e.kind === 'notice')

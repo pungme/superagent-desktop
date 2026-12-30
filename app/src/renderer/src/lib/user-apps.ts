@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type { AppGiven, AppStarted, UserApp } from '../../../shared/user-apps'
+import { agentOf } from '../../../shared/app-catalog'
 import type { Opened } from '../../../main/user-app-share'
 import { showLocalMenu } from './local-menu'
 import { useStore } from '../state'
@@ -25,11 +26,13 @@ interface Apps {
   solo: Record<string, boolean>
   /** Apps whose page stopped by itself. */
   gone: Record<string, boolean>
+  /** Ready apps whose first screen (`start`) or whose page (`page`) the person asked for; else what is in it decides. */
+  shows: Record<string, 'start' | 'page' | undefined>
   /** Something to say in an app's bar for a moment (why Undo did nothing). */
   note: { id: string; text: string } | null
 }
 const soloKey = (id: string): string => `appSolo:${id}`
-export const useUserApps = create<Apps>(() => ({ apps: [], asking: false, draft: '', changing: null, ownTime: null, view: { item: null }, send: null, received: null, solo: {}, gone: {}, note: null }))
+export const useUserApps = create<Apps>(() => ({ apps: [], asking: false, draft: '', changing: null, ownTime: null, view: { item: null }, send: null, received: null, solo: {}, gone: {}, shows: {}, note: null }))
 const set = useUserApps.setState
 
 function take(apps: UserApp[]): void {
@@ -76,6 +79,10 @@ export async function getOurApp(catalogId: string): Promise<string | null> {
   if (made) setAppSolo(made.id, true)
   return made?.id ?? null
 }
+export const showStart = (id: string, what?: 'start' | 'page'): void => set((s) => ({ shows: { ...s.shows, [id]: what } }))
+/** A ready app's own first screen, in place of its page: nothing is in it yet, or a new one is asked for. */
+export const appFills = (a: UserApp | undefined, shows: Apps['shows']): boolean =>
+  !!a && !!agentOf(a) && (shows[a.id] === 'start' ? !a.working : shows[a.id] !== 'page' && !!a.agent?.blank)
 export const refreshApps = (): Promise<void> => window.cove.userApps.list().then(take).catch(() => undefined)
 /** The person's one action in the field above an app. */
 export const startApp = (id: string, given: AppGiven): Promise<AppStarted> =>
