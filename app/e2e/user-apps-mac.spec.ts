@@ -8,8 +8,8 @@ import { inApp, openFromPage, rig, shoot } from './_user-apps'
 /**
  * Two made apps that use this Mac, in the real app: Shoebox reads one chosen folder in the macOS
  * fence; Harbor does too, and may ask to run a command. Connected from above the app, in Superagent's
- * own window. The question for a command needs a real press in the app's page, which no script here
- * makes: main/user-app-mac.test.ts covers it with a real command.
+ * own window. The question for a command needs a real press in the app's page: `press` hands one to that
+ * page of this hidden test copy only (the person allowed it, 2026-12-30), never to the Mac.
  *
  * With COVE_PERF_DATA=<data_copy> on a clone of real data; MAC_SHOTS=<dir> keeps the pictures.
  */
@@ -19,6 +19,14 @@ const PORT = 47913
 test.skip(process.platform !== 'darwin', 'helpers run on a Mac')
 
 const text = (app: ElectronApplication, id: string): Promise<string> => inApp(app, id, 'document.body.innerText') as Promise<string>
+const press = async (app: ElectronApplication, id: string, sel: string): Promise<void> => {
+  const at = (await inApp(app, id, `(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } })()`)) as { x: number; y: number }
+  await app.evaluate(({ webContents }, { id, at }) => {
+    const wc = webContents.getAllWebContents().find((w) => w.getURL().startsWith(`sa-app://${id}/`))!
+    for (const type of ['mouseDown', 'mouseUp'] as const) wc.sendInputEvent({ type, ...at, button: 'left', clickCount: 1 })
+  }, { id, at })
+}
+const up = (): Promise<boolean> => fetch(`http://127.0.0.1:${PORT}/`).then((r) => r.ok, () => false)
 
 test('Shoebox and Harbor', async () => {
   test.setTimeout(120_000)
@@ -148,14 +156,35 @@ test('Shoebox and Harbor', async () => {
       await expect.poll(() => inApp(app, harbor, 'window.last')).toBe('not-connected')
       await expect(ask).toBeHidden()
       await pic(harbor, `6-harbor-${t}`)
+      // A press: the exact command, and a no runs nothing.
+      expect(await up()).toBe(false)
+      await press(app, harbor, '#start')
+      await expect(page.getByTestId('mac-command')).toHaveText('/bin/sh helpers/start.sh tide-tables')
+      await expect(ask).toContainText('full access to your Mac')
+      await expect(page.getByTestId('mac-yes')).toBeEnabled()
+      await pic(null, `10-harbor-command-${t}`)
+      await page.getByTestId('mac-no').click()
+      await expect.poll(() => inApp(app, harbor, 'window.last')).toBe('refused')
+      expect(await up()).toBe(false)
+      await page.waitForTimeout(3100)
+      // The next press asks again; a yes runs it once and the server stays up.
+      await press(app, harbor, '#start')
+      await expect(ask).toBeVisible()
+      await yes()
+      await expect.poll(up, { timeout: 15_000 }).toBe(true)
+      await expect.poll(() => text(app, harbor)).toContain('Running on localhost')
+      await pic(harbor, `11-harbor-running-${t}`)
 
       /* --- what it did, Settings, and taking it back --- */
       await button.click()
-      await expect(page.getByTestId('mac-event').first()).toContainText('Read the folder Code')
+      await expect(page.getByTestId('mac-event').first()).toContainText('Ran a command')
+      await expect(page.getByTestId('mac-panel')).toContainText('You said no')
       await pic(null, `7-harbor-what-it-did-${t}`)
       await page.getByRole('button', { name: 'What it may do' }).click()
       await pic(null, `8-harbor-what-it-may-do-${t}`)
       await page.getByTestId('mac-disconnect').click()
+      // The server it started ends with it.
+      await expect.poll(up, { timeout: 5000 }).toBe(false)
       await expect(page.getByTestId('mac-connect')).toBeVisible()
       await page.getByTestId('mac-panel').press('Escape')
       await expect(page.getByTestId('mac-panel')).toBeHidden()
