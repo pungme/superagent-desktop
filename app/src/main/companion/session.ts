@@ -795,7 +795,7 @@ export function machineInfo(): WireMachine {
     // The prompt library's methods (see WireMachine.promptLibrary).
     promptLibrary: 1,
     // Keys and saved logins can be answered from a phone (see WireMachine.approvals).
-    approvals: 1,
+    approvals: 2,
     // The phone's work packages (see WireMachine.packages).
     ...(packages ? { packages } : {})
   }
