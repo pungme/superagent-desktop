@@ -37,8 +37,9 @@ describe('push', () => {
 
   it('a phone that can sign its answer is told to open and read, still with no button', () => {
     for (const secure of ['key', 'login'] as const) {
-      const { payload } = composePush({ kind: 'approval', detail: 'Wants to use the key “x”', machineName: 'M', login: true, secure })
+      const { payload } = composePush({ kind: 'approval', approvalId: 'gate-1', detail: 'Wants to use the key “x”', machineName: 'M', login: true, secure })
       const aps = payload.aps as { alert: { title: string; body: string }; category: string }
+      expect(payload.sa).toMatchObject({ approvalId: 'gate-1' })
       expect(aps.alert.title).toBe(secure === 'key' ? 'Claude asks to use a key' : 'Claude asks to sign in')
       expect(aps.alert.body).toContain('Open to read it and answer.')
       expect(aps.category).toBe('DONE')
