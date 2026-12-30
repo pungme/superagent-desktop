@@ -57,6 +57,35 @@ describe('updater session recovery', () => {
     expect(request.abort).toHaveBeenCalled()
     expect(ended).toEqual(['network timeout'])
   })
+  it('lets go of redirected and unfinished requests', () => {
+    const make = (): EventEmitter & { abort: ReturnType<typeof vi.fn> } =>
+      Object.assign(new EventEmitter(), { abort: vi.fn() })
+    const [redirected, unread] = [make(), make()]
+    vi.mocked(net.request)
+      .mockReturnValueOnce(redirected as never)
+      .mockReturnValueOnce(unread as never)
+    const executor = new RecoveringUpdateExecutor(() => {})
+    executor.createRequest({}, () => {})
+    executor.createRequest({}, () => {})
+    // Followed on the same request (the differential download): still ours to end.
+    redirected.emit('redirect')
+    executor.abortAll(new Error('network timeout'))
+    expect(redirected.abort).toHaveBeenCalledTimes(1)
+    redirected.abort.mockClear()
+    unread.abort.mockClear()
+    const abandoned = make()
+    vi.mocked(net.request).mockReturnValueOnce(abandoned as never)
+    executor.createRequest({}, () => {})
+    abandoned.emit('abort')
+    executor.abortAll(new Error('network timeout'))
+    expect(abandoned.abort).not.toHaveBeenCalled()
+    const forgotten = make()
+    vi.mocked(net.request).mockReturnValueOnce(forgotten as never)
+    executor.createRequest({}, () => {})
+    executor.release()
+    executor.abortAll(new Error('network timeout'))
+    expect(forgotten.abort).not.toHaveBeenCalled()
+  })
   it('stops after the recovery attempt fails', async () => {
     const task = vi
       .spyOn(ElectronHttpExecutor.prototype, 'request')

@@ -34,6 +34,11 @@ export class RecoveringUpdateExecutor extends ElectronHttpExecutor {
     this.open.clear()
   }
 
+  /** Forget what is left: a redirected request or an unread error answer never says `end`. */
+  release(): void {
+    this.open.clear()
+  }
+
   private getSession(): Session {
     return (this.updaterSession ??= session.fromPartition(`superagent-updater-${++partition}`, {
       cache: false
@@ -71,6 +76,9 @@ export class RecoveringUpdateExecutor extends ElectronHttpExecutor {
     // long before a server that says nothing is done with it.
     this.open.add(request)
     request.on('error', () => this.open.delete(request))
+    // On a redirect the library mostly aborts this one and makes another. Not on `redirect` itself:
+    // the differential download follows it on the same request, which must stay.
+    request.on('abort', () => this.open.delete(request))
     request.on('response', (response) => response.on('end', () => this.open.delete(request)))
     request.on('response', callback)
     request.on('login', this.onLogin)

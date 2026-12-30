@@ -61,6 +61,7 @@ vi.mock('./update-executor', () => ({
     abortAll(): void {
       s.aborted++
     }
+    release(): void {}
   },
   isUpdateSessionError: () => false,
   UPDATE_REOPEN_MESSAGE: 'reopen'
@@ -223,6 +224,27 @@ describe('update status for the phone', () => {
     s.on['update-downloaded']({ version: '2.2.0' })
     await vi.advanceTimersByTimeAsync(11 * 60_000)
     expect(u.updateStatus().state).toBe('failed')
+  })
+
+  it('names a preparation that took too long, and takes its late answer', async () => {
+    const u = await fresh()
+    await downloading(u)
+    s.on['update-downloaded']({ version: '2.2.0' })
+    await vi.advanceTimersByTimeAsync(11 * 60_000)
+    expect(u.updateStatus().problem).toMatch(/^macOS did not finish preparing/)
+    s.native['update-downloaded']()
+    expect(u.updateReadyVersion()).toBe('2.2.0')
+    expect(u.updateStatus()).toEqual({ state: 'idle' })
+  })
+
+  it('keeps the first reason when one failure is reported twice', async () => {
+    const u = await fresh()
+    await downloading(u)
+    s.on['update-downloaded']({ version: '2.2.0' })
+    const bad = new Error('Code signature at URL did not pass validation')
+    s.on['error'](bad)
+    s.on['error'](bad)
+    expect(u.updateStatus().problem).toMatch(/^macOS could not prepare/)
   })
 
   it('has no second step on Windows', async () => {

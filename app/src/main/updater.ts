@@ -87,6 +87,8 @@ let stall: ReturnType<typeof setTimeout> | undefined
 let download: { cancel: () => void } | null = null
 /** The version macOS is preparing: downloaded, not yet installable. */
 let staging: string | null = null
+/** The version we stopped waiting for while macOS prepared it: its late answer still counts. */
+let late: string | null = null
 /** We ended this attempt ourselves: what it says on its way down does not overwrite why. */
 let gaveUp = false
 
@@ -148,6 +150,8 @@ function checkOnce(): ReturnType<typeof autoUpdater.checkForUpdates> {
     .finally(() => {
       clearTimeout(limit)
       checking = null
+      // A download it started keeps its requests: it may still have to end them.
+      if (status.state !== 'downloading') executor?.release()
     })
   return checking
 }
@@ -163,7 +167,8 @@ export function checkForUpdateNow(): void {
 }
 
 function failed(err: unknown): void {
-  if (gaveUp) return
+  // macOS can report one failure twice; the first says what happened.
+  if (gaveUp || status.state === 'failed') return
   const preparing = staging !== null
   downloadOver()
   const msg = String((err as Error)?.message ?? err)
@@ -454,13 +459,13 @@ export function startAutoUpdate(): void {
     status = { state: 'upToDate' }
   })
   const stalled = (): void => {
-    logLine('error', `the download of ${status.next} stopped`)
+    logLine('error', `${staging ? 'preparing' : 'the download of'} ${status.next} stopped`)
+    late = staging
+    const problem = staging
+      ? 'macOS did not finish preparing the update. Check for updates to try again.'
+      : 'The download stopped. Check for updates to try again.'
     downloadOver()
-    status = {
-      state: 'failed',
-      next: status.next,
-      problem: 'The download stopped. Check for updates to try again.'
-    }
+    status = { state: 'failed', next: status.next, problem }
     gaveUp = true
     download?.cancel()
     executor?.abortAll(silence())
@@ -469,6 +474,7 @@ export function startAutoUpdate(): void {
   }
   autoUpdater.on('update-available', (info) => {
     gaveUp = false
+    late = null
     pendingVersion = info.version
     watchDownload(STALL_LIMIT_MS, stalled)
     status = { state: 'downloading', next: info.version, percent: 0 }
@@ -483,6 +489,7 @@ export function startAutoUpdate(): void {
 
   const ready = (version: string): void => {
     downloadOver()
+    late = null
     const news = readyVersion !== version
     updateDownloaded = true
     readyVersion = version
@@ -502,12 +509,14 @@ export function startAutoUpdate(): void {
   const macOS = process.platform === 'darwin'
   if (macOS)
     nativeUpdater.on('update-downloaded', () => {
-      if (staging) ready(staging)
+      const version = staging ?? late
+      if (version) ready(version)
     })
   autoUpdater.on('update-downloaded', (info) => {
     // The two-hourly check hands over the same version again: it is already staged.
     if (!macOS || (updateDownloaded && readyVersion === info.version)) return ready(info.version)
     gaveUp = false
+    late = null
     staging = info.version
     status = { state: 'downloading', next: info.version, percent: 100 }
     watchDownload(STAGING_LIMIT_MS, stalled)
