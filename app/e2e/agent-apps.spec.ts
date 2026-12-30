@@ -180,3 +180,75 @@ test('by itself is in the person’s hands: an agent cannot change it, switch it
     await app.close()
   }
 })
+
+/** Quit in the middle of its own job: started, it is not started again; never started, it runs once. */
+const JOBS = '[Superagent] Weekly report works by itself now'
+const jobs = (log: string): number => told(log).filter((t) => t.startsWith(JOBS)).length
+const sql = (r: ReturnType<typeof rig>, q: string): string =>
+  execFileSync('/usr/bin/sqlite3', ['-cmd', '.timeout 5000', join(r.data, 'cove.db'), q], { encoding: 'utf8' }).trim()
+const DUE = "update routines set nextRunAt = (strftime('%s','now') - 3 * 86400) * 1000"
+/** Weekly report, switched on, its time passed while Superagent was closed. */
+async function dueJob(): Promise<ReturnType<typeof rig>> {
+  const r = rig()
+  const { app, page } = await r.launch({ FAKE_MAP: MAP })
+  await page.evaluate(() => window.cove.userApps.addOurs('weekly-report'))
+  await expect(strip(page)).toBeVisible({ timeout: 30_000 })
+  const id = await weekly(page)
+  await page.evaluate((id) => window.cove.userApps.ownTime(id, 'fri 15:00'), id)
+  await app.close()
+  sql(r, DUE)
+  return r
+}
+const routineOf = async (page: Run['page']): Promise<{ lastRunStatus: string | null; nextRunAt: number }> =>
+  (await page.evaluate(() => window.cove.routinesList()))[0]
+
+for (const how of ['quit just after the start', 'killed while it works'])
+  test(`${how}: the job is carried on in its chat, not started again`, async () => {
+    test.setTimeout(300_000)
+    const r = await dueJob()
+    let { app, page } = await r.launch({ FAKE_MS: '60000', FAKE_MAP: MAP })
+    try {
+      await expect.poll(() => jobs(r.log), { timeout: 100_000, intervals: [50] }).toBe(1)
+      if (how.startsWith('quit')) await app.close()
+      else {
+        await page.waitForTimeout(3000)
+        const gone = app.waitForEvent('close')
+        app.process().kill('SIGKILL')
+        await gone
+      }
+      ;({ app, page } = await r.launch({ FAKE_MS: '1500', FAKE_MAP: MAP }))
+      expect((await routineOf(page)).nextRunAt).toBeGreaterThan(Date.now())
+      await expect.poll(async () => (await routineOf(page)).lastRunStatus, { timeout: 60_000 }).toBe('ok')
+      await expect(strip(page).or(page.getByTestId('sidebar-apps')).first()).toBeVisible()
+      // Past the first looks at what is due.
+      await page.waitForTimeout(75_000)
+      expect(jobs(r.log)).toBe(1)
+      const on = told(r.log).filter((t) => t.startsWith('[Superagent] Continue from where you stopped'))
+      expect(on).toHaveLength(1)
+      // It had shown no sign of the job, so the job goes along, to be done once.
+      expect(on[0]).toContain('Unless its job is already done, do it now, once')
+      expect(sql(r, 'select count(*) from routine_runs')).toBe('1')
+    } finally {
+      await app.close()
+    }
+  })
+
+test('quit just before the start: the job still runs, once', async () => {
+  test.setTimeout(300_000)
+  const r = await dueJob()
+  // Marked as running, and closed before its agent was told.
+  sql(
+    r,
+    "update routines set lastRunStatus = 'running', lastRunAt = strftime('%s','now') * 1000; insert into routine_runs (id, routineId, startedAt, status) select 'cut', id, lastRunAt, 'running' from routines"
+  )
+  const { app, page } = await r.launch({ FAKE_MS: '1500', FAKE_MAP: MAP })
+  try {
+    await expect.poll(() => jobs(r.log), { timeout: 100_000 }).toBe(1)
+    await expect.poll(async () => (await routineOf(page)).lastRunStatus, { timeout: 30_000 }).toBe('ok')
+    await page.waitForTimeout(65_000)
+    expect(jobs(r.log)).toBe(1)
+    expect((await routineOf(page)).nextRunAt).toBeGreaterThan(Date.now())
+  } finally {
+    await app.close()
+  }
+})
