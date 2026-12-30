@@ -134,6 +134,25 @@ const CURL: Switches = {
   )
 }
 
+export interface CurlPart {
+  sw: string
+  value: string
+}
+
+/** A curl command that passed `guardArgs`, taken apart: each switch with its value, and the plain words. Null when it is not one. */
+export function curlParts(args: string[]): { switches: CurlPart[]; words: string[] } | null {
+  const switches: CurlPart[] = []
+  const plain: string[] = []
+  const values: Switches['values'] = new Map(
+    [...CURL.values.keys()].map((sw) => [
+      sw,
+      (value: string) => (switches.push({ sw, value }), null)
+    ])
+  )
+  const no = walk(args, { flags: CURL.flags, values }, (w) => (plain.push(w), null))
+  return no ? null : { switches, words: plain }
+}
+
 // --- ssh and scp ----------------------------------------------------------------------------------
 
 /** ssh's own settings that neither start a program nor change where it goes. */

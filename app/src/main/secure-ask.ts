@@ -30,8 +30,10 @@ export interface Question {
   about: string
   /** What the agent does with a late yes. */
   thenCall: string
-  /** "Always for this project", chosen on the Mac after the call had ended. */
-  onAlways?: () => void
+  /** "Always", chosen on the Mac after the call had ended: keeps it, and says whether it is kept. */
+  onAlways?: () => boolean
+  /** What it uses (key ids): an unused yes goes when one of them is replaced, deleted or taken back. */
+  refs?: string[]
   /** Only a phone that can sign its answer may bring it back (keys, logins). */
   signed?: boolean
   /** Before it is put up again: is it still the same question? */
@@ -46,7 +48,7 @@ interface Open {
 }
 
 const open = new Map<string, Open>()
-const grants = new Map<string, number>()
+const grants = new Map<string, { until: number; refs: string[] }>()
 /** Questions nobody answered in time, by the request id their card had. */
 const lapsed = new Map<string, { q: Question; until: number }>()
 
@@ -75,12 +77,15 @@ function raise(q: Question): Open {
       }
       if (o.waiter) return o.waiter(a)
       // The call that asked is over: the yes waits for the next one, the agent is told either way.
-      if (a === 'always') q.onAlways?.()
-      if (a !== 'deny') grants.set(key, Date.now() + GRANT_MS)
+      const kept = a === 'always' && !!q.onAlways?.()
+      // A kept Always answers the next call by itself. A spare yes beside it would outlive taking it back.
+      if (a !== 'deny' && !kept) grants.set(key, { until: Date.now() + GRANT_MS, refs: q.refs ?? [] })
       const text =
         a === 'deny'
           ? `The person said no to ${q.about}. Do not ask again for this; carry on without it or ask them what to do.`
-          : `The person allowed ${q.about}, once. ${q.thenCall} The yes is good for ten minutes and for exactly that.`
+          : kept
+            ? `The person allowed ${q.about}, also from now on. ${q.thenCall}`
+            : `The person allowed ${q.about}, once. ${q.thenCall} The yes is good for ten minutes and for exactly that.`
       void tell(q.chatId, `[Superagent] ${text}`).catch(() => undefined)
     })
   return o
@@ -89,7 +94,7 @@ function raise(q: Question): Open {
 /** Ask, or join the same question when it is up already; back within `waitMs`. */
 export function askSecure(q: Question, signal: AbortSignal, waitMs: number): Promise<AskResult> {
   const key = keyOf(q)
-  const until = grants.get(key)
+  const until = grants.get(key)?.until
   grants.delete(key)
   if (signal.aborted) return Promise.resolve('cancelled')
   if (until !== undefined && Date.now() < until) return Promise.resolve('once')
@@ -128,6 +133,11 @@ export function askAgain(requestId: string, canSign: boolean): 'open' | 'gone' {
   lapsed.delete(requestId)
   if (!open.has(keyOf(l.q))) raise(l.q)
   return 'open'
+}
+
+/** This key was replaced, deleted or taken back: no unused yes for it is left. */
+export function dropGrants(ref: string): void {
+  for (const [k, g] of grants) if (g.refs.includes(ref)) grants.delete(k)
 }
 
 /** The conversation is gone, or the person stopped its agent: its questions, its unused yes and what could come back go too. */

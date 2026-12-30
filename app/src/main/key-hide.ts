@@ -89,11 +89,39 @@ function innerBase64(s: string): string[] {
   return out.filter((x) => x.length >= 12)
 }
 
+/**
+ * As Python prints it, the way `aws --debug` and a traceback do (review 8): `\'` and `\\`, for text and for
+ * bytes, and the same around the JSON of a request. The quote is only escaped when both kinds are in the text.
+ */
+function pythonForms(s: string): string[] {
+  const json = JSON.stringify(s).slice(1, -1)
+  const ascii = json.replace(
+    /[\u007f-\uffff]/g,
+    (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')
+  )
+  const x = (n: number): string => '\\x' + n.toString(16).padStart(2, '0')
+  const named: Record<string, string> = { '\n': '\\n', '\r': '\\r', '\t': '\\t' }
+  const out = [ascii]
+  for (const t of [s, json, ascii]) {
+    const text = t
+      .replace(/\\/g, '\\\\')
+      // eslint-disable-next-line no-control-regex
+      .replace(/[\u0000-\u001f\u007f]/g, (c) => named[c] ?? x(c.charCodeAt(0)))
+    const bytes = text.replace(/[^\u0000-\u007f]+/g, (c) =>
+      [...Buffer.from(c, 'utf8')].map(x).join('')
+    )
+    for (const f of [text, bytes]) out.push(f, f.replace(/'/g, "\\'"))
+  }
+  return out
+}
+
 /** Every spelling of these parts that is looked for, longest first. */
 export function hiddenForms(parts: string[]): string[] {
   const all = new Set<string>()
   for (const p of parts) {
-    for (const f of secretForms(p)) all.add(f)
+    const plain = secretForms(p)
+    for (const f of plain) all.add(f)
+    if (plain.length) for (const f of pythonForms(p)) all.add(f)
     for (const f of innerBase64(p)) all.add(f)
     if (p.length >= 8) {
       all.add(hexOf(p))
