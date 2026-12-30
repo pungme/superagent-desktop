@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
+  boardViewOf,
   chatBasis,
   columnsRoom,
   DIVIDER_W,
@@ -26,6 +27,17 @@ const open = (...t: (keyof DeskTabsOpen)[]): DeskTabsOpen =>
   Object.fromEntries(
     Object.keys(none).map((k) => [k, t.includes(k as keyof DeskTabsOpen)])
   ) as DeskTabsOpen
+
+describe('the view the board pane shows', () => {
+  it('Builds stays until it is known that the project ships none; anything unknown is Todo', () => {
+    expect(boardViewOf('contacts', false)).toBe('contacts')
+    expect(boardViewOf('builds', true)).toBe('builds')
+    expect(boardViewOf('builds', undefined)).toBe('builds')
+    expect(boardViewOf('builds', false)).toBe('todo')
+    expect(boardViewOf('sessions', true)).toBe('todo')
+    expect(boardViewOf(null, undefined)).toBe('todo')
+  })
+})
 
 describe('desk tabs', () => {
   it('one or none open: nothing to close', () => {

@@ -409,7 +409,7 @@ test('the Builds tab: real repositories, made-up ones, and none where nothing sh
         await page.screenshot({ path: join(OUT!, `mac-${name}-${t}.png`) })
       }
     }
-    const tab = (): Locator => page.locator('[data-testid=tab-builds]:visible')
+    const tab = (): Locator => page.locator('.desk-tabs:visible [data-board-view=builds]')
     const panel = (): Locator => page.locator('[data-testid=builds-panel]:visible')
 
     // The real one, asked as an agent would first: the page is then known, and shown by name.
@@ -439,7 +439,7 @@ test('the Builds tab: real repositories, made-up ones, and none where nothing sh
     expect(wide).toBeLessThanOrEqual(0)
     await size(1440, 900)
 
-    // GitHub gone: the tab and the page stay, and it says so.
+    // GitHub gone: the icon and the page stay, and it says so.
     writeFileSync(join(fix, 'offline'), '')
     // Something runs there, so it is looked at again after half a minute; the tool asks for that look.
     await expect(async () => {
@@ -466,7 +466,7 @@ test('the Builds tab: real repositories, made-up ones, and none where nothing sh
     await expect(panel()).not.toContainText('Everything is in the last build')
     await shots('unchecked')
 
-    // Ships nothing: the tool says so and stays where it is; its Todo has no such tab, and GitHub never heard of it.
+    // Ships nothing: the tool says so and stays where it is; its strip has no such icon, and GitHub never heard of it.
     const none = await call('app_open_view', { view: 'builds', project: 'Handbook' })
     expect(none).toContain('Handbook has no builds')
     await expect(panel()).toContainText('newer builds may be missing')

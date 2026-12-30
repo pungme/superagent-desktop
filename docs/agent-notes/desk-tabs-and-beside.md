@@ -24,6 +24,13 @@ then "or no its more like its add more to the split view?".
   the browser switch down to 360px. No strip in a split's window (tabs in its own small header), a docked agent, an app,
   or Chats (its one Browser button leads the header). Find a tab in a test by `[data-tab="…"]`, not in the toolbar. Every icon in the strip (Contacts, Builds, own
   apps, Add apps too) is a bare glyph unless its tool shows; the faint tint is the pointer's hover (`files-sidebar-real.spec.ts`).
+- **No tabs inside the pane** (2026-12-30, "redundant here as well lets get rid of the top tabbar switching"): Todo,
+  Contacts and Builds are three views of one pane (`boardOpen`), switched only by their icons. ChatDesk alone knows the view
+  (`boardPicked` = `boardViewOf(saved, ships)`, saved in `deskTab:<project>`) and hands it to BoardPanel, which shows its name
+  as a title. `pickBoard(view)`, `pickBeside('board', view)`; a view taken out of the strip gets its icon while it shows.
+  A window of a split has no strip: there the title is a small menu, and the header's one icon wears the view that shows.
+  ⌘K: "Toggle todo board" is always Todo, "Show contacts". Real data: `e2e/strip-no-tabs-real.spec.ts`
+  (COVE_PERF_DATA, STRIP_SHOTS; STRIP_BEFORE=1 + COVE_APP_OUT for the build before).
 - **The look** (2026-12-25, "it should be clear to the user which one is currently selected"; main.css
   `.toolbar-btn[data-tab]`): only the open pane's button has a box (18% of the accent, bolder glyph); the others are
   bare glyphs, hover is a faint box. Beside = an outline and a full-strength glyph. Never give the unselected ones a

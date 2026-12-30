@@ -68,6 +68,11 @@ test('⌥-click and "Open beside" open a second pane next to the tab', async () 
     await page.evaluate(() => {
       localStorage.setItem('cove.onboarded', '1')
       localStorage.setItem('cove.connectionsOffered', '1')
+      // A new install starts with an empty strip.
+      localStorage.setItem(
+        'cove.stripApps.v1',
+        JSON.stringify({ builtins: ['files', 'board', 'term', 'browser'], removed: [] })
+      )
     })
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900))
     await page.reload()
