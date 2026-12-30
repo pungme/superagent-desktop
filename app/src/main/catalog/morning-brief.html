@@ -56,10 +56,10 @@ function draw() {
   for (const s of rest) groups.set(topicOf(s), [...(groups.get(topicOf(s)) || []), s])
   sky.append(el('h1', '', b.headline), b.opening ? el('p', 'open', b.opening) : ''); sky.style.setProperty('--up', Math.min(all.length, 7))
   box.replaceChildren(sky)
-  if (big) box.append(el('article', 'lead', el('span', 'topic', topicOf(big)), el('h2', '', big.title), el('p', '', big.take), from(big)))
+  if (big) box.append(el('article', 'lead', el('span', 'topic', topicOf(big)), el('h2', '', big.title), el('p', '', big.take), from(big), button('link', 'Edit', 'Edit: ' + big.title, () => drop(big))))
   if (rest.length) box.append(el('div', 'cols', ...[...groups].map(([name, list]) => el('section', '', el('h3', '', name), ...list.map((s) => el('article', 'story', el('h4', '', s.title), el('p', '', s.take), from(s), button('link', 'Edit', 'Edit: ' + s.title, () => drop(s))))))))
   if (b.quiet?.length) box.append(el('p', 'quiet', 'Nothing new on ' + b.quiet.join(', ') + '.'))
-  if (list.length > 1) { const d = el('nav', 'days', ...list.slice(0, 14).map((x) => { const y = button('', show(x.id), '', () => { shown = x.id; redraw(); scrollTo({ top: 0 }) }); y.setAttribute('aria-pressed', x === b); y.dataset.key = 'd' + x.id; return y })); d.setAttribute('aria-label', 'Earlier briefs'); box.append(d) }
+  if (list.length > 1) { const d = el('nav', 'days', ...upTo('days', list, 14).map((x) => { const y = button('', show(x.id), '', () => { shown = x.id; redraw(); scrollTo({ top: 0 }) }); y.setAttribute('aria-pressed', x === b); y.dataset.key = 'd' + x.id; return y })); d.setAttribute('aria-label', 'Earlier briefs'); box.append(d, showRest('days', list, 14)) }
   box.append(el('div', '', ask(b.id === today() ? 'Tell me more about ' + (big ? topicOf(big) : 'this') : 'Write today’s brief')), el('p'), topics, hand)
 }
 const redraw = again(draw)

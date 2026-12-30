@@ -97,6 +97,12 @@ describe('who is told how an app should look', () => {
       expect(userAppPrompt(chatId)).toContain(`For such a change, and only then: ${FULL}`)
     }
   })
+  it('the agent of a copy the person changed is told that it may lack today’s lists', () => {
+    const { id, chatId } = userApp(addCatalogApp('bills')!.id)!
+    expect(userAppPrompt(chatId)).not.toContain('stayed an older one')
+    setAppRow(h.db, id, { version: 1 })
+    expect(userAppPrompt(chatId)).toContain('read LISTS in index.html and use only what is there')
+  })
   it('no other chat', () => {
     createUserApp({ name: 'Mine' })
     for (const p of AGENTS)

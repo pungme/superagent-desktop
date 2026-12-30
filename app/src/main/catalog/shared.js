@@ -98,6 +98,8 @@ const ask = (...lines) => { const e = el('div', 'ask', 'Say in the chat:', ...li
 
 /** The first job, when there is nothing yet. */
 const firstJob = (...lines) => { const e = ask(...lines); e.classList.add('first'); return e }
+/** A day inside a sentence. */
+const low = (d) => show(d).replace(/^(Today|Yesterday|Tomorrow)$/, (w) => w.toLowerCase())
 /** Doing it by hand: the agent does the filling, so this is there and folded away. Made once, so it stays open and keeps what is half typed. */
 const byHand = (label, ...kids) => el('details', 'byhand', el('summary', '', label), ...kids)
 /** One field to add an entry by hand; `make` gives the entry, or nothing. */
@@ -121,8 +123,26 @@ function edit(list, title, x, fields, also = {}) {
 }
 /** What the agent reads for this app, as buttons. */
 const reads = (list, words, title, fields, also) => (DB[list].length ? el('div', 'reads', words, ...DB[list].map((x) => { const b = button('', x.name, 'Change ' + x.name, () => edit(list, title, x, fields, also)); b.dataset.key = list + x.id; return b })) : '')
+/**
+ * What the person put away: seen, done. It holds for the words (`keys`) it was pressed for, so what the agent
+ * changes since comes back, and taking that hand-in out again puts it away again.
+ */
+function putAway(list, flag, keys) {
+  const as = (x) => JSON.stringify(keys.map((k) => x[k] ?? '')), of = flag + 'For'
+  for (const x of DB[list]) if (x[flag] && x[of] === undefined) x[of] = as(x)
+  return {
+    is: (x) => !!x[flag] && x[of] === as(x),
+    /** The answer takes it back. */
+    set: (x, v = true) => { const was = [x[flag], x[of]]; x[flag] = v; x[of] = as(x); save(list); redraw(); return () => { [x[flag], x[of]] = was; save(list); redraw() } },
+    clear: (x) => { delete x[flag]; delete x[of]; save(list); redraw() }
+  }
+}
+/** A long list is cut only with a button that shows the rest. */
+const unfolded = new Set()
+const upTo = (key, list, n) => (unfolded.has(key) ? list : list.slice(0, n))
+const showRest = (key, list, n) => { if (list.length <= n || unfolded.has(key)) return ''; const b = button('link', `Show ${list.length - n} more`, '', () => { unfolded.add(key); redraw() }); b.dataset.key = 'rest-' + key; return el('p', 'rest', b) }
 /** "~/work/shop/" is called shop; an address is called by its site. */
-const nameOf = (where) => (/^(https?:\/\/|www\.)/i.test(where) || !/[\\/]/.test(where) ? where.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '') : where.replace(/[\\/]+$/, '').split(/[\\/]/).pop()) || where
+const nameOf = (where) => (/^(https?:\/\/|www\.)/i.test(where) || !/[\\/]/.test(where) ? where.replace(/^(https?:\/\/)?(www\.)?/i, '').replace(/\/$/, '') : where.replace(/[\\/]+$/, '').split(/[\\/]/).pop()) || where
 
 let undo = null, toastTimer
 function toast(text, back) {
@@ -220,6 +240,8 @@ function putIn(put) {
     if (!Object.keys(v).length) { out.push(`${name}: nothing in it to use`); continue }
     const e = old ? { ...old, ...v } : { ...L.fresh?.(), ...v, id }, why = L.ok?.(e)
     if (why) { out.push(`${name}: ${why}`); continue }
+    const unknown = Object.keys(raw).filter((k) => k !== 'id' && !(k in L.agent) && !(k in (L.once ?? {})))
+    if (unknown.length) odd.push(`${name}: ${unknown.map((k) => k.slice(0, 40)).slice(0, 8).join(', ')} left out, not something you can set here`)
     if (bad.length) odd.push(`${name} came in, but without ${bad.join(', ')} (not readable)`)
     if (old) { rec.before.push([list, id, Object.fromEntries(Object.keys(v).map((k) => [k, old[k] ?? null])), v]); Object.assign(old, v) }
     else { DB[list].push(e); rec.added.push([list, id]) }

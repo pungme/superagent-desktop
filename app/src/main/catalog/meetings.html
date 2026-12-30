@@ -159,7 +159,7 @@ function owed(todos) {
   return el('div', 'people', ...[...who].sort(([a], [b]) => !a - !b).map(([name, list]) => el('section', '', el('h3', '', el('span', 'face', name ? name.split(/\s+/).map((w) => w[0]).slice(0, 2).join('') : '?'), name || 'Nobody yet'), el('ul', 'todos', ...list.map(todoRow)))))
 }
 /** What came out of one meeting: this is what the app is for. */
-function outcome(m) {
+function outcome(m, more) {
   const all = of(m), kind = (k) => all.filter((i) => i.kind === k), decided = kind('decision'), asked = kind('question'), todos = kind('todo').filter((i) => !i.done)
   const box = el('article', 'outcome')
   if (!m.sorted && !all.length) {
@@ -171,7 +171,7 @@ function outcome(m) {
   lines('decision', 'Decided', decided)
   if (todos.length) box.append(el('section', 'part', el('h2', '', pen('todo', 'Who does what')), owed(todos)))
   lines('question', 'Still open', asked)
-  box.append(ask(m.recap ? 'Put this recap in my mail drafts for everyone who was there' : 'Write the recap of ' + m.title))
+  box.append(ask(m.recap ? 'Put this recap in my mail drafts for everyone who was there' : 'Write the recap of ' + m.title, ...(more ? ['Sort my new notes'] : [])))
   return box
 }
 
@@ -190,8 +190,7 @@ function draw() {
   }
   // From the other meetings, and what has none.
   const rest = todos.filter((i) => !i.done && i.meeting !== m?.id), unsorted = list.filter((x) => x !== m && !x.sorted && !of(x).length)
-  $('left').replaceChildren(...(m ? [outcome(m)] : []))
-  if (unsorted.length) $('left').append(ask('Sort my new notes'))
+  $('left').replaceChildren(...(m ? [outcome(m, unsorted.length > 0)] : []))
   if (rest.length) $('left').append(el('section', 'part', el('h2', '', m ? 'From earlier' : ''), owed(rest)))
   $('left').append(hand)
   if (done.length) $('left').append(el('p', '', button('link', showDone ? 'Hide what’s done' : plural(done.length, 'done', 'done'), '', () => { showDone = !showDone; redraw() })), showDone ? el('ul', 'todos', ...done.map(todoRow)) : '')

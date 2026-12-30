@@ -48,7 +48,7 @@ h1 { margin: 0; font-size: clamp(42px, 13vw, 84px); line-height: .98; font-weigh
 </main>
 <script>
 // bills: { id, name, amount, cur, every: 'once' | 'week' | 'month' | 'quarter' | 'year', due, note, paid: [days] }. What repeats is taken to pay itself.
-// folders: { id, name, where }, finds: { id, title, text, bill, year: what it would save, cur, seen: the person pressed OK }
+// folders: { id, name, where }, finds: { id, title, text, bill, year: what it would save, cur, seen: the person pressed Seen, seenFor: the words they saw }
 const LISTS = { folders: { agent: { name: 'line', where: 'line' }, needs: ['name', 'where'] }, finds: { agent: { title: 'line', text: 'text', bill: 'line', year: 'number', cur: 'currency' }, needs: ['title', 'text'], ok: (f) => (f.year && !f.cur ? 'its currency is missing' : '') }, bills: { agent: { name: 'line', amount: 'number', cur: 'currency', every: ['once', 'week', 'month', 'quarter', 'year'], due: 'day', note: 'line' }, needs: ['name', 'amount', 'cur', 'due'], whole: ['amount', 'cur', 'due'], fresh: () => ({ every: 'once', paid: [] }) } }
 /* shared.js */
 const EVERY = { once: 'Once', week: 'Every week', month: 'Every month', quarter: 'Every quarter', year: 'Every year' }, A_YEAR = { week: 52, month: 12, quarter: 4, year: 1 }
@@ -146,17 +146,18 @@ function slip(title, under, rows, late) {
   return el('section', 'slip', box)
 }
 
+const away = putAway('finds', 'seen', ['title', 'text', 'year'])
 /** Something in the bills worth a look: one glance, one press to put it away. */
 function find(f) {
   const cur = curName(f.cur), e = el('article', 'find', el('h2', '', f.title), el('p', '', f.text))
   if (f.year > 0 && cur) e.append(el('strong', '', money(f.year, cur, true), el('small', '', ' a year')))
-  const ok = button('btn plain', 'Seen', 'Seen: ' + f.title, () => { f.seen = true; save('finds'); redraw(); toast('Put away: ' + f.title, () => { delete f.seen; save('finds'); redraw() }) })
+  const ok = button('btn plain', 'Seen', 'Seen: ' + f.title, () => toast('Put away: ' + f.title, away.set(f)))
   ok.dataset.key = 'f' + f.id; e.append(ok); return e
 }
 
 function draw() {
   const now = today(), all = DB.bills, to30 = shift(now, 30), roll = $('roll'), every = $('every')
-  $('came').replaceChildren(came(redraw)); roll.replaceChildren(); every.replaceChildren(); $('hint').replaceChildren(); $('finds').replaceChildren(...DB.finds.filter((f) => !f.seen).map(find)); $('from').replaceChildren(reads('folders', 'Invoices come from', 'Where the invoices are', [['name', 'Name', 'line', true], ['where', 'Folder', 'line', true]])); roll.classList.toggle('ghost', !all.length)
+  $('came').replaceChildren(came(redraw)); roll.replaceChildren(); every.replaceChildren(); $('hint').replaceChildren(); $('finds').replaceChildren(...DB.finds.filter((f) => !away.is(f)).map(find)); $('from').replaceChildren(reads('folders', 'Invoices come from', 'Where the invoices are', [['name', 'Name', 'line', true], ['where', 'Folder', 'line', true]])); roll.classList.toggle('ghost', !all.length)
   $('new').placeholder = all.length ? 'Name, amount, how often, day' : 'Print shop €1850 on 15 January'
   $('title').classList.toggle('words', !all.length)
   if (!all.length) {

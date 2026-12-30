@@ -318,5 +318,9 @@ the work: the page opens on the job and its result, and what is typed by hand is
 - An `own.job` names only what the person put in the app ("named here"). Weekly report's job changed, so `settleOwnJobs` switches
   it off for who had it on and says why: they switch it on again.
 - `bugs.fixed`, `papers.done`, `finds.seen`, `looks.ok` are the person's; the page takes none of them from the agent.
+- Done and seen hold only for the words they were pressed for (`putAway` in `shared.js`, kept as `doneFor` / `seenFor` / `okFor`): a new
+  date or a new change comes back. Whatever is put away stays findable with a way back, not only in the Undo note.
+- A list is never cut silently: `upTo` with `showRest` ("Show 3 more"). A field the app does not know is named in the answer to the agent.
+- The agent of a copy the person edited is told it is an older one and reads `LISTS` first (`userAppPrompt`).
 - Later, only once an app's agent may use the computer: mail, calendar, commands (a brief before each meeting, answers waiting in Mail).
 - Pictures: `node e2e/_shot-pages.cjs <out> [app,app]` (every state, light, dark, narrow, wide); `CATALOG=1` makes the Apps page's own.

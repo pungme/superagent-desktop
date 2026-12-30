@@ -13,43 +13,48 @@ body { background: var(--bg); font: 500 15px/1.5 -apple-system, "Segoe UI", syst
 main { max-width: 1140px; margin: 0 auto; padding: 24px 16px 90px } @media (min-width: 740px) { main { padding: 36px 36px 60px } }
 h1 { margin: 0; font-size: clamp(37px, 10.5vw, 66px); line-height: 1; font-weight: 800; letter-spacing: -.045em; text-wrap: balance } .sum { margin: 9px 0 20px; font-size: 17px; color: var(--dim) }
 /* The next weeks as a line; a paper hangs where it needs something. */
-.time { position: relative; height: 62px; margin: 6px 0 14px; border-bottom: 3px solid var(--ink) } .time span { position: absolute; bottom: -30px; translate: -50% 0; font-size: 12.5px; font-weight: 600; color: var(--dim); white-space: nowrap } .time span:first-child { translate: 0 0 } .time i { position: absolute; bottom: 0; width: 24px; height: 32px; translate: -50% 0; border-radius: 4px 9px 0 0; background: var(--c); box-shadow: -2px 0 0 var(--bg) }
+.time { position: relative; height: 62px; margin: 6px 0 14px; border-bottom: 3px solid var(--ink) } .time span { position: absolute; bottom: -30px; translate: -50% 0; font-size: 12.5px; font-weight: 600; color: var(--dim); white-space: nowrap } .time span:first-child { translate: 0 0 } .time i { position: absolute; bottom: 0; width: 24px; height: 32px; translate: -50% 0; border-radius: 4px 9px 0 0; background: var(--c); box-shadow: -2px 0 0 var(--bg); color: var(--bg); font: 750 13px/32px -apple-system, "Segoe UI", system-ui, sans-serif; text-align: center }
 .late { --c: var(--late) } .soon { --c: var(--soon) } .far { --c: var(--far) }
-.needs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 14px; margin: 46px 0 0 }
+.needs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 14px; margin: 46px 0 0 } .rest { margin: 14px 0 0 }
 .need { display: flex; flex-direction: column; align-items: flex-start; position: relative; padding: 20px; border-radius: 4px 22px 14px 14px; background: var(--card); border-top: 7px solid var(--c); box-shadow: 0 18px 36px -30px #2a1230 } .need time { font-size: 23px; line-height: 1.1; font-weight: 780; letter-spacing: -.025em; color: var(--c) } .need h2 { margin: 8px 0 0; font-size: 18px; line-height: 1.28; font-weight: 720 } .need p { margin: 5px 0 14px; color: var(--dim); font-size: 14.5px } .need .btn { margin-top: auto; height: 36px }
 h3 { margin: 36px 0 8px; font-size: 20px; font-weight: 760; letter-spacing: -.02em }
 .kinds { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px } .kinds button { height: 32px; padding: 0 12px; border-radius: 9px; color: var(--dim); font-weight: 650; font-size: 14px } .kinds button[aria-pressed=true] { background: var(--ink); color: var(--bg) }
 .papers { list-style: none; margin: 0; padding: 0; background: var(--card); border-radius: 16px; overflow: hidden } .papers li + li { border-top: 1.5px solid var(--line) } .papers button { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px 20px; width: 100%; text-align: left; padding: 13px 16px } .papers button:hover { background: color-mix(in srgb, var(--tab), #0000 65%) } .papers button:focus-visible { outline-offset: -3px }
 .papers b { font-weight: 700; font-size: 15.5px } .papers small { display: block; color: var(--dim); font-size: 13px } .papers .kind { width: fit-content; height: fit-content; padding: 1px 9px; border-radius: 6px; background: var(--tab); font-size: 13px; font-weight: 650 } .papers .fact { font-weight: 600; font-variant-numeric: tabular-nums }
 @media (min-width: 760px) { .papers button { grid-template-columns: 112px minmax(0, 1.5fr) minmax(0, 1fr) 118px; align-items: baseline } .papers .when { text-align: right } }
+.papers.undone { margin-top: 8px } .undone li { display: flex; align-items: center; gap: 14px; padding: 12px 16px } .undone li > span { flex: 1; min-width: 0 } .undone li .btn { display: block; width: auto; flex: none; padding: 0 14px; height: 36px }
 .pile { display: block; width: min(100%, 420px); margin: 0 0 22px } .how { margin: 0 0 20px; font-size: 18px; color: var(--dim); max-width: 33em } .foot { margin-top: 22px }
 </style>
 </head>
 <body>
 <main><div id="came"></div><h1 id="title"></h1><p class="sum" id="sum"></p><div id="page"></div></main>
 <script>
-// folders: { id, name, where }, papers: { id, name, kind, from, date, gist, fact, file, act: the day it needs the person, todo, done: the person's }
+// folders: { id, name, where }, papers: { id, name, kind, from, date, gist, fact, file, act: the day it needs the person, todo, done: the person's, doneFor: the day it was for }
 const LISTS = {
   folders: { agent: { name: 'line', where: 'line' }, needs: ['name', 'where'] },
   papers: { agent: { name: 'line', kind: 'line', from: 'line', date: 'day or none', gist: 'text', fact: 'line', file: 'line', act: 'day or none', todo: 'line' }, needs: ['name', 'file'], ok: (p) => (p.act && !p.todo ? 'todo missing: what the person has to do by that day' : '') }
 }
 /* shared.js */
-let kind = '', over = false
+let kind = '', over = false, old = false
+const done = putAway('papers', 'done', ['act']), needing = () => DB.papers.filter((p) => p.act && !done.is(p)).sort((a, b) => a.act.localeCompare(b.act)), task = (p) => p.todo || p.name
 const FIELDS = [['name', 'What it is', 'line', true], ['kind', 'Kind', 'line'], ['from', 'From', 'line'], ['fact', 'The number that matters', 'line'], ['todo', 'What it asks of you', 'line'], ['act', 'By', 'day'], ['date', 'Date on it', 'day'], ['gist', 'In short', 'text'], ['file', 'File', 'line', true]]
 const change = (p) => edit('papers', 'Paper', p, FIELDS)
 const hand = handAdd('Name a folder by hand', 'folders', '~/Documents/Letters', (t) => ({ name: nameOf(t), where: t }))
 const tone = (day) => (until(day) < 0 ? 'late' : until(day) < 31 ? 'soon' : 'far')
 const file = (p) => p.file.split(/[\\/]/).pop()
-function finish(p) { p.done = today(); save('papers'); redraw(); toast('Done: ' + p.todo, () => { delete p.done; save('papers'); redraw() }) }
+function finish(p) { const back = done.set(p, today()); toast('Done: ' + task(p), back) }
 function line(list) {
   const span = Math.max(30, ...list.map((p) => Math.min(until(p.act), 180))) + 3, at = (n) => 1 + (Math.max(0, Math.min(n, span)) / span) * 95 + '%', put = (e, n) => { e.style.left = at(n); return e }
-  const t = el('div', 'time', el('span', '', 'Today'), ...[.5, 1].map((k) => { const n = Math.round((span - 3) * k); return put(el('span', '', dayOf(shift(today(), n)).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })), n) }), ...[...list].reverse().map((p) => put(el('i', tone(p.act)), until(p.act))))
-  t.setAttribute('role', 'img'); t.setAttribute('aria-label', list.map((p) => `${p.todo}, ${show(p.act)}`).join('; ')); return t
+  // Tabs that would lie on each other are one, with how many.
+  const room = 26 / Math.max(240, $('page').clientWidth), tabs = []
+  for (const p of list) { const x = Math.max(0, Math.min(until(p.act), span)) / span * .95, t = tabs.at(-1); if (t && x - t.x < room) t.all.push(p); else tabs.push({ x, all: [p] }) }
+  const t = el('div', 'time', el('span', '', 'Today'), ...[.5, 1].map((k) => { const n = Math.round((span - 3) * k); return put(el('span', '', dayOf(shift(today(), n)).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })), n) }), ...tabs.map(({ all }) => put(el('i', tone(all[0].act), all.length > 1 ? String(all.length) : ''), until(all[0].act))))
+  t.setAttribute('role', 'img'); t.setAttribute('aria-label', list.map((p) => `${task(p)}, ${show(p.act)}`).join('; ')); return t
 }
 const PILE = '<svg class="pile" viewBox="0 0 420 160" aria-hidden="true"><g fill="var(--card)" stroke="var(--ink)" stroke-width="3.500" stroke-linejoin="round"><path d="M26 44l84-20 24 100-84 20z"/><path d="M48 22l88 6-8 104-88-6z"/><path d="M62 30h86v106H62z"/></g><path d="M78 54h54M78 72h54M78 90h34" stroke="var(--dim)" stroke-width="5" stroke-linecap="round"/><path d="M176 82h48m-14-13 14 13-14 13" fill="none" stroke="var(--act)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><rect x="250" y="24" width="160" height="114" rx="12" fill="var(--card)"/><path d="M250 36a12 12 0 0 1 12-12h136a12 12 0 0 1 12 12v16H250z" fill="var(--act)"/><path d="M268 74h44M268 96h44M268 118h44M332 74h60M332 96h38M332 118h52" stroke="var(--dim)" stroke-width="5" stroke-linecap="round"/></svg>'
 
 function draw() {
-  const box = $('page'), all = DB.papers, need = all.filter((p) => p.act && !p.done).sort((a, b) => a.act.localeCompare(b.act)), soon = need.filter((p) => until(p.act) < 31)
+  const box = $('page'), all = DB.papers, need = needing(), gone = all.filter(done.is).sort((a, b) => b.done.localeCompare(a.done)), soon = need.filter((p) => until(p.act) < 31)
   $('came').replaceChildren(came(redraw)); box.replaceChildren()
   const from = reads('folders', 'Read from', 'Folder', [['name', 'Name', 'line', true], ['where', 'Folder', 'line', true]])
   if (!all.length) {
@@ -59,7 +64,8 @@ function draw() {
   }
   $('title').textContent = soon.length ? `${soon.length} ${soon.length === 1 ? 'needs' : 'need'} you this month` : need.length ? 'Nothing this month' : 'Nothing needs you'
   $('sum').textContent = `${plural(all.length, 'paper')} read${need.length > soon.length ? `, ${need.length - soon.length} more later` : ''}.`
-  if (need.length) box.append(line(need), el('div', 'needs', ...need.slice(0, 6).map((p) => el('article', 'need ' + tone(p.act), el('time', '', until(p.act) < 0 ? plural(-until(p.act), 'day') + ' late' : show(p.act)), el('h2', '', p.todo), el('p', '', [p.name, p.from].filter(Boolean).join(' · ')), button('btn plain', 'Done', 'Done: ' + p.todo, () => finish(p))))))
+  if (need.length) box.append(line(need), el('div', 'needs', ...upTo('needs', need, 6).map((p) => el('article', 'need ' + tone(p.act), el('time', '', until(p.act) < 0 ? plural(-until(p.act), 'day') + ' late' : show(p.act)), el('h2', '', task(p)), el('p', '', [p.todo && p.name, p.from].filter(Boolean).join(' · ')), button('btn plain', 'Done', 'Done: ' + task(p), () => finish(p))))), showRest('needs', need, 6))
+  if (gone.length) box.append(el('p', 'rest', button('link', old ? 'Hide done' : gone.length + ' done', '', () => { old = !old; redraw() })), old ? el('ul', 'papers undone', ...gone.map((p) => { const b = button('btn plain', 'Not done', 'Not done after all: ' + task(p), () => done.clear(p)); b.dataset.key = 'd' + p.id; return el('li', '', el('span', '', el('b', '', task(p)), el('small', '', [p.todo && p.name, 'By ' + show(p.act), 'done ' + low(p.done)].filter(Boolean).join(' · '))), b) })) : '')
   const kinds = [...new Set(all.map((p) => p.kind).filter(Boolean))].sort()
   if (!kinds.includes(kind)) kind = ''
   const chosen = all.filter((p) => !kind || p.kind === kind).sort((a, b) => (b.date || '').localeCompare(a.date || ''))
@@ -71,6 +77,7 @@ function draw() {
 }
 const redraw = again(draw)
 redraw(); eachDay(redraw)
+addEventListener('resize', () => { const t = document.querySelector('.time'); if (t) t.replaceWith(line(needing())) })
 </script>
 </body>
 </html>

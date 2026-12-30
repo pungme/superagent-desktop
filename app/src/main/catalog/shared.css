@@ -52,7 +52,7 @@ dialog .wrong { margin: 0 0 12px; color: var(--bad, #c4281c); font-size: 14px; f
 dialog .acts { display: flex; gap: 8px; margin-top: 18px }
 dialog .acts .btn:last-child { margin-left: auto }
 
-.toast { position: fixed; z-index: 9; left: 50%; bottom: 18px; translate: -50% 0; display: flex; align-items: center; gap: 6px; max-width: calc(100% - 28px); padding: 6px 6px 6px 16px; border-radius: 13px; background: var(--ink); color: var(--bg); font-weight: 600; font-size: 14px; box-shadow: 0 8px 30px #0005 }
+.toast { position: fixed; z-index: 9; left: 50%; bottom: 18px; translate: -50% 0; display: flex; align-items: center; gap: 6px; width: max-content; max-width: calc(100% - 28px); padding: 6px 6px 6px 16px; border-radius: 13px; background: var(--ink); color: var(--bg); font-weight: 600; font-size: 14px; box-shadow: 0 8px 30px #0005 }
 .toast span { padding: 6px 8px 6px 0; overflow-wrap: anywhere }
-.toast button { height: 34px; padding: 0 14px; border-radius: 9px; background: var(--bg); color: var(--ink); font-weight: 700 }
+.toast button { flex: none; white-space: nowrap; height: 34px; padding: 0 14px; border-radius: 9px; background: var(--bg); color: var(--ink); font-weight: 700 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important } }
