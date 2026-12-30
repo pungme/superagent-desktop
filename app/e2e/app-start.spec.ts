@@ -130,6 +130,22 @@ for (const [end, words, button] of [
     }
   })
 
+test('Bills: its button with nothing written asks for the files, and starts with them', async () => {
+  test.setTimeout(90_000)
+  const t = await begin('bills', [{ when: 'invoices', steps: [[300, 'Read', { file_path: '/x/a.pdf' }]], say: 'Nothing is due.' }])
+  const { page, r, run } = t
+  try {
+    await run.app.evaluate(({ dialog }, p) => {
+      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [p] })) as never
+    }, join(r.tmp, 'proj'))
+    await page.getByTestId('app-first').getByRole('button', { name: 'Read them' }).click()
+    await expect.poll(() => told(r).length, { timeout: 20_000 }).toBe(1)
+    expect(told(r)[0]).toContain(join(r.tmp, 'proj'))
+  } finally {
+    await t.close()
+  }
+})
+
 for (const [end, words] of [
   ['net', 'could not reach the internet. Trying again by itself'],
   ['die', 'was cut off. Trying again by itself']

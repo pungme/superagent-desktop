@@ -78,7 +78,7 @@ function useStarting(app: UserApp): Starting {
   return { busy, error, chat, go, connect, say: (text) => setError({ text, given: {} }) }
 }
 /** The words, with a mic; Return or the button sends them. */
-function Field({ label, button, busy, ready, first, extra, onSend }: {
+function Field({ label, button, busy, ready, first, extra, onEmpty, onSend }: {
   label: string
   button?: string
   busy: boolean
@@ -86,6 +86,8 @@ function Field({ label, button, busy, ready, first, extra, onSend }: {
   ready?: boolean
   first?: boolean
   extra?: React.ReactNode
+  /** The button with nothing written: what else it can start with. Without it, the box gets the keyboard. */
+  onEmpty?: (at: HTMLElement) => void
   onSend: (words: string) => Promise<boolean>
 }): React.JSX.Element {
   const [text, setText] = useState('')
@@ -116,7 +118,7 @@ function Field({ label, button, busy, ready, first, extra, onSend }: {
       <FieldMic field={() => box.current} setValue={setText} />
       {extra}
       {button && (
-        <button className="uapp-job" disabled={busy || (!words && !ready)} onClick={send}>
+        <button className="uapp-job" disabled={busy} onClick={(e) => (onEmpty && !words && !ready ? onEmpty(e.currentTarget) : send())}>
           {busy ? 'Starting…' : button}
         </button>
       )}
@@ -366,6 +368,7 @@ export function AppFirst({ app, job, children }: { app: UserApp; job: AppAgent; 
           ready={ticked.length > 0}
           first
           extra={!goesOn && more}
+          onEmpty={ways.length && !goesOn ? other : undefined}
           onSend={(words) => s.go({ words, ...given(ticked), ...(goesOn && !ticked.length ? { follow: true } : {}) })}
         />}
         <Problem s={s} />
@@ -463,6 +466,7 @@ export function AppStartField({ app, job, done, children }: { app: UserApp; job:
             </button>
           )
         }
+        onEmpty={ways.length && !done ? choose : undefined}
         onSend={(words) => s.go({ words, ...(done ? { follow: true } : {}) })}
       />}
       <Problem s={s} />

@@ -76,6 +76,8 @@ test('project lines, the app’s own words, the button that stands out, and a jo
     expect(told(r)).toEqual([`Look at this, in my own words:\n\n${join(r.tmp, 'proj')}`])
     const main = panel(page).locator('.uapp-next .uapp-job')
     await expect(main).toHaveText('Look again')
+    // Its page takes a moment to come after the hand-in.
+    await expect.poll(() => inApp(run.app, t.id, 'document.readyState')).toBe('complete')
     await inApp(run.app, t.id, "superagent.data.set('next', 'Write it up')")
     await expect(main).toHaveText('Write it up', { timeout: 10_000 })
 

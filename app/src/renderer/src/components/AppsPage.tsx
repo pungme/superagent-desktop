@@ -342,7 +342,7 @@ export function AppsPage(): React.JSX.Element {
             </div>
             {c.agent.never && (
               <div>
-                <dt>Never</dt>
+                <dt>Promise</dt>
                 <dd>{c.agent.never}</dd>
               </div>
             )}
@@ -352,7 +352,7 @@ export function AppsPage(): React.JSX.Element {
             </div>
           </dl>
         )}
-        {c && picture(c)}
+        {c && <div className="appsp-shot">{picture(c)}</div>}
         <div className="appsp-facts">
           {c?.agent && (
             <section>
