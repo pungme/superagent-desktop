@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { expected, followRefusal, INVOICES, invoicesToolRefusal, keyOf, likelyMonth, mayBill, monthAfter, namesCompany, openRefusal, remember, requestRefusal, saysKeepOut, senderOf, siteOfHost, tally, tallyWords, type Senders } from './invoices'
+import { expected, followRefusal, INVOICES, invoicesToolRefusal, keyOf, likelyMonth, mayBill, monthAfter, fitOf, openRefusal, remember, requestRefusal, saysKeepOut, senderOf, siteOfHost, tally, tallyWords, whose, type Senders } from './invoices'
 
 describe('who bills', () => {
   it('is one company however its mails are signed', () => {
@@ -53,9 +53,11 @@ describe('what a company’s site may do and where it may lead (R1, R3)', () => 
     expect(openRefusal('https://bob.github.io/invoices', ['github.io'])).toMatch(/Not opened/)
   })
   it('the paper has to name the company', () => {
-    expect(namesCompany('Invoice 4\nWillow Domains Ltd', 'Willow Domains', '127.0.0.1:4000')).toBe(true)
-    expect(namesCompany('Invoice 4\nbilling@northwind.example', 'NW Cloud', site)).toBe(true)
-    expect(namesCompany('Invoice 4\nSomebody Else AG', 'Willow Domains', 'willow.example')).toBe(false)
+    const fit = (text: string, name: string, s: string, issuer?: string): string | null => fitOf(text, issuer, { name, site: s })
+    expect(fit('Invoice 4\nWillow Domains Ltd', 'Willow Domains', '127.0.0.1:4000', 'Willow Domains Ltd')).toBe('theirs')
+    expect(fit('Invoice 4\nWillow Domains B.V.\nBill to: X', 'Willow Domains', '127.0.0.1:4000')).toBe('like')
+    expect(fit('Invoice 4\nbilling@northwind.example', 'NW Cloud', site)).toBe('named')
+    expect(fit('Invoice 4\nSomebody Else AG', 'Willow Domains', 'willow.example')).toBeNull()
   })
   it('opens only the companies’ own sites', () => {
     const s = ['northwind.example', '127.0.0.1:4000', 'amazon.de']
@@ -97,4 +99,30 @@ it('says before the first start what leaves this Mac, and promises only what is 
   for (const w of [/words of each invoice go to Claude/, /your own account/, /stay on this Mac/, /To remove it/]) expect(a.start.before).toMatch(w)
   expect(a.reads).toMatch(/go to Claude/)
   expect(JSON.stringify(a)).not.toMatch(/never pays|never changes/i)
+})
+
+describe('whose paper a saved file is (N2)', () => {
+  const [kestrel, harbor, bill] = [{ name: 'Kestrel Mobile', site: 'kestrel.example' }, { name: 'Harbor', site: 'harbor.example' }, { name: 'Bill', site: 'bill.example' }]
+  const paper = (from: string, more = ''): string => `${from}\nInvoice number: 7\nBill to: Example Studio\nTotal amount 96.00 EUR\n${more}`
+  it('only the issuer counts: a mention, a part of a word or "Bill to" is not enough', () => {
+    expect(whose(paper('Willow Domains', 'Paid with your Kestrel Mobile account'), 'Willow Domains', 'willow.pdf', [kestrel])).toMatchObject({ why: expect.stringContaining('names Kestrel Mobile, but does not say that it is from them') })
+    // Also when no model could say who issued it.
+    expect(whose(paper('Willow Domains', 'Paid with your Kestrel Mobile account'), undefined, 'willow.pdf', [kestrel])).toHaveProperty('why')
+    expect(whose(paper('Harborside Ferries'), 'Harborside Ferries', 'x.pdf', [harbor])).toMatchObject({ why: expect.stringContaining('not from a company that is missing') })
+    expect(whose(paper('Willow Domains'), 'Willow Domains', 'x.pdf', [bill])).toHaveProperty('why')
+    expect(whose(paper('Example Studio', 'x').replace('Example Studio\n', 'Kestrel Mobile\n'), 'Willow Domains', 'x.pdf', [kestrel])).toHaveProperty('why')
+    // The customer is no issuer, also on a line of its own.
+    expect(whose('Willow Domains\nInvoice to\nKestrel Mobile\nTotal 5.00 EUR', undefined, 'x.pdf', [kestrel])).toHaveProperty('why')
+  })
+  it('its own is taken, whatever stands behind the name; nearly its own only with a doubt', () => {
+    for (const is of ['Kestrel Mobile', 'KestrelMobile', 'Kestrel Mobile B.V.', 'KESTREL MOBILE GmbH & Co. KG', 'Kestrel']) expect([is, whose(paper(is), is, 'x.pdf', [kestrel, harbor])]).toEqual([is, { row: kestrel, sure: true }])
+    expect(whose(paper('Harbor Freight'), 'Harbor Freight', 'x.pdf', [harbor])).toEqual({ row: harbor, sure: false })
+    expect(whose(paper('Kestrel Mobile'), undefined, 'x.pdf', [kestrel])).toEqual({ row: kestrel, sure: false })
+  })
+  it('two that fit: left, until the person says it in the name of the file', () => {
+    const two = [{ name: 'Harbor Hosting', site: 'a.example' }, { name: 'Harbor Cloud', site: 'b.example' }]
+    expect(whose(paper('Harbor'), 'Harbor', 'x.pdf', two)).toMatchObject({ why: expect.stringContaining('could be from Harbor Hosting or Harbor Cloud') })
+    expect(whose(paper('Harbor'), 'Harbor', 'Harbor Cloud december.pdf', two)).toEqual({ row: two[1], sure: false })
+    expect(whose(paper('Willow Domains', 'Kestrel Mobile'), 'Willow Domains', 'kestrel-mobile.pdf', [kestrel])).toEqual({ row: kestrel, sure: false })
+  })
 })

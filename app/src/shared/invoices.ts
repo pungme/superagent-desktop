@@ -201,12 +201,75 @@ export function followRefusal(url: string, site: string): string | null {
   return BILLS.test(u.pathname + u.search) ? null : 'Not opened: its address does not say that it is about bills.'
 }
 
-/** Whether the paper names the company it was fetched for: its name, or its site. */
-export function namesCompany(text: string, name: string, site: string): boolean {
-  const flat = (s: string): string => s.toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]/gu, '')
-  const all = flat(text)
-  const own = /^[\d.]+(:\d+)?$|^localhost/.test(site) ? '' : flat(site.split('.')[0])
-  return [flat(name), own].some((w) => w.length >= 4 && all.includes(w)) || (flat(name).length >= 2 && new RegExp(`(^|[^\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\p{L}\\p{N}]|$)`, 'iu').test(text))
+// ---------- whose paper it is ----------
+const LEGAL = new Set('gmbh mbh ltd limited inc incorporated llc llp lp ag se sa sas sarl bv nv ab as oy aps sl slu spa srl kft zrt bt co corp corporation company plc kg ug pbc pty ek ev sro doo'.split(' '))
+/** "Harbor B.V." as harbor, bv: whole words, never a part of one. */
+const tokens = (s: string): string[] =>
+  s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/(?<![\p{L}\p{N}])(?:\p{L}\.){2,}/gu, (m) => `${m.replaceAll('.', '')} `).split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+const nameOf = (s: string): string[] => {
+  const t = tokens(s)
+  while (t.length > 1 && LEGAL.has(t[t.length - 1])) t.pop()
+  return t
+}
+/** The name of its site; nothing for a site on this Mac, which has none. */
+const ownWord = (site: string): string => (/^[\d.]+(:\d+)?$|^localhost/.test(site) ? '' : tokens(site.split('.')[0]).join(''))
+/** The words in a row, also when one of the two writes them together: KestrelMobile. */
+function says(all: string[], name: string): boolean {
+  const want = nameOf(name).join('')
+  if (want.length < 2) return false
+  return all.some((_, i) => {
+    let s = ''
+    for (let j = i; j < all.length && s.length < want.length; j++) s += all[j]
+    return s === want
+  })
+}
+const siteIn = (text: string, site: string): boolean => !!ownWord(site) && new RegExp(`(?<![\\p{L}\\p{N}-])${site.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?!\\.?[\\p{L}\\p{N}-])`, 'iu').test(text)
+/** Where the paper starts to speak of who gets it. */
+const TO = /\b(bill(ed)?|invoice|ship|sold|issued) to\b|\b(customer|client|recipient|rechnung an|kunde|empfänger|facturé à|destinataire|client[ei]|klant|vevő)\b/i
+type Company = { name: string; site: string }
+/** Worth asking a model who issued it: some word of the company is there at all. */
+export const mayName = (text: string, c: Company): boolean => {
+  const all = tokens(text)
+  return says(all, c.name) || siteIn(text, c.site) || all.includes(nameOf(c.name)[0]) || (!!ownWord(c.site) && all.includes(ownWord(c.site)))
+}
+/**
+ * How far a paper is this company's. `issuer`: who issued it, as a model read it and the paper says it. Theirs is only
+ * one whose issuer has their name. `like`: nearly that name, or nobody could say and it stands alone on top. `named`:
+ * it is only mentioned, as in "Paid with your Kestrel account".
+ */
+export function fitOf(text: string, issuer: string | undefined, c: Company): 'theirs' | 'like' | 'named' | null {
+  const [is, want] = [nameOf(issuer ?? ''), nameOf(c.name)]
+  if (is.length && want.length) {
+    const it = is.join('')
+    if (it === want.join('') || it === ownWord(c.site)) return 'theirs'
+    if (want.every((w, i) => i >= is.length || w === is[i])) return 'like'
+  } else if (want.length) {
+    const top = text.split(/\r?\n/).filter((l) => l.trim()).slice(0, 8)
+    const to = top.findIndex((l) => TO.test(l))
+    if (top.slice(0, to < 0 ? 8 : to).some((l) => nameOf(l).join('') === want.join(''))) return 'like'
+  }
+  return says(tokens(text), c.name) || siteIn(text, c.site) ? 'named' : null
+}
+/** The doubt about a paper whose issuer is not surely that company; the person settles it with the company's name, or says they checked. */
+export const issuerDoubt = (issuer: string | undefined, name: string): { of: 'name'; say: string } => ({ of: 'name', say: issuer && nameOf(issuer).join('') !== nameOf(name).join('') ? `The paper says it is from ${issuer}. Check that it is from ${name}.` : `It is not clear who this paper is from. Check that it is from ${name}.` })
+
+/**
+ * Whose of the missing ones a saved file is: the one it was issued by. Nearly that name: with a doubt. Where it only
+ * mentions one, or two fit, the person's own name for the file settles it, also with a doubt; else it is left (`why`).
+ */
+export function whose<C extends Company>(text: string, issuer: string | undefined, file: string, gone: C[]): { row: C; sure: boolean } | { why: string } {
+  const fits = gone.map((c) => ({ c, fit: fitOf(text, issuer, c) }))
+  for (const fit of ['theirs', 'like', 'named'] as const) {
+    const of = fits.filter((f) => f.fit === fit).map((f) => f.c)
+    if (!of.length) continue
+    if (of.length === 1 && fit !== 'named') return { row: of[0], sure: fit === 'theirs' }
+    const called = of.filter((c) => says(tokens(file), c.name))
+    if (called.length === 1) return { row: called[0], sure: false }
+    const names = of.map((c) => c.name)
+    const how = `If it is theirs, put ${of.length === 1 ? `“${names[0]}”` : 'the company'} into the file’s name and press Look again.`
+    return { why: of.length === 1 ? `names ${names[0]}, but does not say that it is from them. ${how}` : `could be from ${names.slice(0, 3).join(' or ')}. ${how}` }
+  }
+  return { why: 'is not from a company that is missing here, so it is not counted.' }
 }
 
 // ---------- what its agent has in hand ----------
@@ -271,7 +334,7 @@ export const INVOICES: CatalogApp = {
       say: 'Find my invoices for this month and put them in this folder:',
       month: true,
       before:
-        'Good to know before the first time: the words of each invoice go to Claude, through your own account, to read who, when and how much. So does the text of the company pages it opens. Your files, the table and the zip stay on this Mac; company names and totals also show in this app’s chat. To remove it: delete this app and its archived chat, and the month’s folder.',
+        'Good to know before the first time: the words of each invoice go to Claude, through your own account, to read who, when and how much. The text of the company pages it opens goes to the agent of this app’s chat: Claude, or Google if you chose Antigravity there. It only opens links, but on a badly built site opening a link can itself change something. Stop ends the work at once; it cannot take back a draft Mail was already asked for. Your files, the table and the zip stay on this Mac; company names and totals also show in this app’s chat. To remove it: delete this app and its archived chat, and the month’s folder.',
       choose: ['folder'],
       found: { list: 'invoices', one: 'invoice', many: 'invoices', having: 'file' },
       open: { list: 'invoices', text: 'name', done: 'settled', button: 'Get it', say: 'Try to get this missing invoice again:' }

@@ -13,6 +13,12 @@ const fs = require('fs'), path = require('path')
 const args = process.argv.slice(2)
 if (args[0] === '--version') { console.log('2.1.325 (Claude Code)'); process.exit(0) }
 if (args[0] === 'auth') { console.log(JSON.stringify({ loggedIn: true, email: 'e2e@example.com', subscriptionType: 'max' })); process.exit(0) }
+// FAKE_READS: asked with no tools what a paper says, it names its first line as who issued it.
+if (process.env.FAKE_READS && args.includes('-p') && !args.includes('stream-json')) {
+  const [, doc] = fs.readFileSync(0, 'utf8').split('=====DOCUMENT=====')
+  if (doc) console.log(JSON.stringify({ company: doc.trim().split('\\n')[0].trim() }))
+  process.exit(0)
+}
 if (args[0] === 'mcp' || args[0] === 'update' || !args.includes('stream-json')) process.exit(0)
 const r = args.indexOf('--resume')
 const sid = r >= 0 ? args[r + 1] : 's-' + process.pid

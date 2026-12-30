@@ -1,10 +1,10 @@
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { basename, join } from 'node:path'
-import { bill, mail } from '../src/main/__fixtures__/invoices/make'
+import { bill, mail, pdf } from '../src/main/__fixtures__/invoices/make'
 import { likelyMonth, monthAfter, monthWords } from '../src/shared/invoices'
 import { inApp, rig, shoot, type Rig } from './_user-apps'
 
@@ -69,15 +69,18 @@ async function site(): Promise<{ at: string; other: string; asked: string[]; gon
     if (url === '/billing')
       return page(`<h1>Billing</h1><p><a href="/invoices/WD-404.pdf">Invoice ${WORDS}</a></p><p><a href="/invoices/WD-377.pdf">Invoice before</a></p><p><a href="/invoices/helper">Download invoice helper</a></p>
         <p><a href="/invoices/moved">Invoice ${WORDS}, copy</a></p><p><a href="/invoices/other.pdf">Invoice</a></p><p><a href="${other}/invoices/WD-404.pdf">Invoice</a></p>
-        <p><a href="/invoices/pay">Download invoice</a></p><form method="post" action="/cancel" target="f"><button>Download invoice</button></form><iframe name="f"></iframe>
+        <p><a href="/invoices/pay">Download invoice</a></p><p><a href="/invoices/partner.pdf">Partner invoice</a></p><form method="post" action="/cancel" target="f"><button>Download invoice</button></form><iframe name="f"></iframe>
         <button onclick="fetch('/pay',{method:'POST'})" aria-label="Download invoice">Pay 14.40 EUR</button>
         <script>setTimeout(() => {
           fetch('/pay', { method: 'POST' }).catch(() => {}); navigator.sendBeacon('/pay', 'x'); document.forms[0].submit()
           try { new WebSocket('ws://' + location.host + '/socket') } catch {}
           navigator.serviceWorker?.register('/worker.js').catch(() => {})
+          try { new SharedWorker('/shared.js') } catch {}
           open('/invoices/pushed'); const a = document.createElement('a'); a.href = '/invoices/pushed'; a.download = 'x.dmg'; a.click()
         }, 100)</script>`)
     if (url === '/worker.js') return void r.writeHead(200, { 'content-type': 'text/javascript' }).end("self.addEventListener('install', (e) => e.waitUntil(fetch('/pay', { method: 'POST' }).catch(() => {})))")
+    // To another host, without saying where it comes from.
+    if (url === '/shared.js') return void r.writeHead(200, { 'content-type': 'text/javascript' }).end(`fetch('${other}/pay', { method: 'POST', mode: 'no-cors', referrerPolicy: 'no-referrer' }).catch(() => {})`)
     if (url === '/only-button') return page(`<p>Your invoice is ready.</p><button onclick="open('/invoices/WD-404.pdf')">Open receipt</button>`)
     if (url === '/account') return page(`<p>One moment</p><script>location.href = '${other}/account/enter'</script>`)
     if (url === '/slow') return page('<a href="/invoices/slow">Invoice</a>')
@@ -89,6 +92,7 @@ async function site(): Promise<{ at: string; other: string; asked: string[]; gon
     if (url === '/invoices/WD-404.pdf') return file(paper, '../../../.zshrc.pdf')
     if (url === '/invoices/WD-377.pdf') return file(older, 'old.pdf')
     if (url === '/invoices/other.pdf') return file(inv('Somebody Else', 'SE-1', 18, '1.00', '0.20', '1.20'), 'other.pdf')
+    if (url === '/invoices/partner.pdf') return file(inv('Quillfeather Post', 'QP-1', 19, '2.00', '0.40', '2.40', 'EUR', ['Paid with your Willow Domains account']), 'partner.pdf')
     if (url === '/invoices/moved') return void r.writeHead(302, { location: `${other}/invoices/WD-404.pdf` }).end()
     if (url === '/invoices/helper' || url === '/invoices/pushed') return file(Buffer.from('#!/bin/sh\ntouch /tmp/owned\n'), 'invoice.pdf')
     if (url === '/invoices/slow') {
@@ -108,12 +112,12 @@ const ACTED = /^(?!GET)|^SOCKET|pay|cancel|upgrade/
 
 const panel = (page: Page): ReturnType<Page['locator']> => page.getByTestId('app-agent').filter({ visible: true })
 interface Ready { r: Rig; run: Run; id: string; page: Page; folder: string; text: () => Promise<string>; files: () => string[]; shot: (name: string) => Promise<void>; go: () => Promise<void>; calls: () => { tool: string; said: string }[]; say: (w: string) => Promise<void>; direct: (name: string, args: object) => Promise<string> }
-async function begin(box: object[], plan: Plan[], o: { width?: number; connected?: boolean } = {}): Promise<Ready> {
+async function begin(box: object[], plan: Plan[], o: { width?: number; connected?: boolean; reads?: boolean } = {}): Promise<Ready> {
   const r = rig()
   const [file, box_] = [join(r.tmp, 'plan.json'), join(r.tmp, 'mail.json')]
   writeFileSync(file, JSON.stringify(plan))
   writeFileSync(box_, JSON.stringify(box))
-  const run = await r.launch({ FAKE_PLAN: file, COVE_E2E_MAIL: box_ })
+  const run = await r.launch({ FAKE_PLAN: file, COVE_E2E_MAIL: box_, ...(o.reads ? { FAKE_READS: '1' } : {}) })
   const { page } = run
   if (o.width) await run.app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setSize(w, 900), o.width)
   if (o.connected !== false) await page.evaluate(() => window.cove.mailConnect())
@@ -171,6 +175,9 @@ test('one press: the month from the mail, filed, the missing ones on top, a tabl
     // Before the very first start: what leaves this Mac, what stays, how to remove it.
     await expect(page.getByTestId('app-before')).toContainText('the words of each invoice go to Claude')
     await expect(page.getByTestId('app-before')).toContainText('stay on this Mac')
+    await expect(page.getByTestId('app-before')).toContainText('opening a link can itself change something')
+    await expect(page.getByTestId('app-before')).toContainText('it cannot take back a draft')
+    await expect(page.getByTestId('app-before')).toContainText('Google if you chose Antigravity')
     await expect(page.getByTestId('app-bar')).not.toContainText('Saved on this Mac')
     await t.shot('1-start')
     // Nothing to type; Mail is asked for in place and it goes on by itself.
@@ -256,12 +263,12 @@ test('a site: links only, nothing it tries by itself gets out, and only its own 
     { when: 'Find my invoices', steps: [T('from_mail'), T('finish')], say: 'Two are here.' },
     {
       when: 'Willow Domains',
-      steps: [T('add', { name: 'Elsewhere', site: 'elsewhere.example' }), T('add', { name: 'Willow Domains', site: s.at }), T('open', { id }), T('open', { id, link: 0 }, 800), T('look', {}, 1500), D(2), D(3), D(4), D(1), D(0), D(99), T('draft', { to: 'books@ledger.example' }), T('finish')],
+      steps: [T('add', { name: 'Elsewhere', site: 'elsewhere.example' }), T('add', { name: 'Willow Domains', site: s.at }), T('open', { id }), T('open', { id, link: 0 }, 800), T('look', {}, 1500), D(2), D(3), D(4), D(1), D(0), D(5), D(99), T('draft', { to: 'books@ledger.example' }), T('finish')],
       last: 500,
       say: 'It is here.'
     },
     { when: 'Thornbury', steps: [T('add', { name: 'Thornbury Robots', site: s.other }), T('open', { id: other }), T('mark', { id: other, why: 'yours' }), T('finish')], say: 'That one is yours.' }
-  ])
+  ], { reads: true })
   const { page } = t
   try {
     await t.go()
@@ -282,17 +289,21 @@ test('a site: links only, nothing it tries by itself gets out, and only its own 
     expect(said[7]).toContain('does not name Willow Domains')
     expect(said[8]).toContain('was not kept')
     expect(said[9]).toContain('Filed')
-    expect(said[10]).toMatch(/no link with that number|Open that company/)
-    expect(said[11]).toContain('Not in this job')
-    // Its page, its worker, its form, its socket and its beacon all tried.
-    expect(s.asked).toContain('GET /worker.js')
+    // Another's paper that only mentions them, on their own site: kept, but never as if it were surely theirs (N2).
+    expect(said[10]).toContain('Filed')
+    expect(await t.text()).toContain('The paper says it is from Quillfeather Post. Check that it is from Willow Domains.')
+    expect(await t.text()).toContain('1 to check')
+    expect(said[11]).toMatch(/no link with that number|Open that company/)
+    expect(said[12]).toContain('Not in this job')
+    // Its page, its form, its socket and its beacon all tried; a worker it cannot even start (n1).
+    expect(s.asked.filter((a) => /worker|shared/.test(a))).toEqual([])
     expect(s.asked.filter((a) => ACTED.test(a))).toEqual([])
     expect(t.files()).toContain(`${day(M, 18)} Willow Domains WD-404.pdf`)
-    expect(t.files().filter((f) => f.endsWith('.pdf'))).toHaveLength(3)
+    expect(t.files().filter((f) => f.endsWith('.pdf'))).toHaveLength(4)
     // No row waits for a yes either, and nothing of what was pushed is left anywhere.
     const { chatId } = (await page.evaluate((id) => window.cove.userApps.list().then((l) => l.find((a) => a.id === id)), t.id))! as unknown as { chatId: string }
     expect(await page.evaluate((c) => window.cove.browserDownloadsNow(`__desktop_chat__::${c}`), chatId)).toEqual([])
-    expect(await t.text()).toContain('All 3 invoices are here')
+    expect(await t.text()).toContain('4 invoices found')
 
     await t.say(`Thornbury Robots ${s.other}`)
     await expect(panel(page)).toContainText('That one is yours.', { timeout: 60_000 })
@@ -317,7 +328,7 @@ test('a file in the folder is taken in, a site that forbids programs is left, on
     { when: 'Find my invoices', steps: [T('from_mail'), T('mark', { id: row('Harbor', 'harbor.example'), why: 'yours' }), T('finish')], say: 'One is yours.' },
     { when: 'Look for the invoices of this month again', steps: [T('from_mail'), T('finish')], say: 'It was in the folder.' },
     { when: 'Willow', steps: [T('add', { name: 'Willow Domains', site: s.at }), T('open', { id }), T('finish')], say: 'Looked there.' }
-  ])
+  ], { reads: true })
   try {
     await t.go()
     await expect(panel(t.page)).toContainText('One is yours.', { timeout: 60_000 })
@@ -376,6 +387,111 @@ test('Stop in the middle of a download: nothing is filed, and the pane is an ord
   } finally {
     await run.app.close()
     s.server.close()
+  }
+})
+
+test('a mail with a damaged invoice is named, also when that company has another one here (N1)', async () => {
+  const box = mailbox().slice(0, 2)
+  const broken = inv('Northwind Cloud', 'NW-2292', 20, '10.00', '2.00', '12.00').subarray(0, 700)
+  const t = await begin([...box, letter('Northwind Cloud <billing@northwind.example>', 'Your invoice NW-2292', day(M, 20), [broken])], [{ when: 'Find my invoices', steps: [T('from_mail'), T('finish')], say: 'Two are here.' }], { reads: true })
+  try {
+    await t.go()
+    await expect(panel(t.page)).toContainText('Two are here.', { timeout: 60_000 })
+    await expect.poll(t.text).toContain('2 invoices found')
+    expect(await t.text()).not.toContain('invoices are here')
+    expect(await t.text()).toMatch(/There may be more: .*One mail could not be read whole: Northwind Cloud, 20 \w+ \(a PDF in it is damaged\)/)
+    expect(t.calls().at(-1)?.said).toContain('Not everything was looked at')
+    expect(readFileSync(join(t.folder, `Invoices ${M}.csv`), 'utf8')).toContain('a PDF in it is damaged')
+    await t.shot('11-damaged-invoice')
+  } finally {
+    await t.run.app.close()
+  }
+})
+
+test('files the person saved: only the issuer counts, the zip has our names, and what is left is said (N2, N3)', async () => {
+  const ready = ['Harbor Hosting', 'Kestrel Mobile', 'Osprey Travel'].map((c, i) => letter(`${c} <billing@${c.split(' ')[0].toLowerCase()}.example>`, 'Your invoice is ready', day(M, 6 + i)))
+  const mark = (c: string): Step => T('mark', { id: row(c, `${c}.example`), why: 'yours' })
+  const t = await begin(ready, [
+    { when: 'Find my invoices', steps: [T('from_mail'), mark('harbor'), mark('kestrel'), mark('osprey'), T('finish')], say: 'Three are yours.' },
+    { when: 'Look for the invoices of this month again', steps: [T('from_mail'), T('finish')], say: 'Looked again.' }
+  ], { reads: true })
+  const again = async (): Promise<void> => {
+    const n = t.calls().length
+    await panel(t.page).getByRole('button', { name: 'Look again' }).click()
+    await expect.poll(() => t.calls().length, { timeout: 60_000 }).toBeGreaterThanOrEqual(n + 2)
+    await expect(panel(t.page)).toHaveAttribute('data-state', 'last', { timeout: 30_000 })
+  }
+  const rows = async (): Promise<Record<string, [string, string]>> => JSON.parse(String(await inApp(t.run.app, t.id, 'JSON.stringify(Object.fromEntries(DB.invoices.map((x) => [x.name, [x.file, (x.doubts || []).join()]])))')))
+  const save = (name: string, data: Buffer): void => writeFileSync(join(t.folder, name), data)
+  try {
+    await t.go()
+    await expect(panel(t.page)).toContainText('Three are yours.', { timeout: 60_000 })
+    save('Harbor invoice.hta', inv('Harbor Hosting', 'HH-1', 6, '10.00', '2.00', '12.00'))
+    save('willow.pdf', inv('Willow Domains', 'WD-1', 18, '80.00', '16.00', '96.00', 'EUR', ['Paid with your Kestrel Mobile account']))
+    save('older.pdf', inv('Osprey Travel', 'OT-1', 6, '10.00', '2.00', '12.00', 'EUR', [], monthAfter(M, -1)))
+    save('cut.pdf', inv('Osprey Travel', 'OT-2', 6, '10.00', '2.00', '12.00').subarray(0, 400))
+    save('terms.pdf', pdf(['General terms of Osprey Travel', 'Nothing here is to be paid by anybody']))
+    await again()
+    expect(await rows()).toEqual({ 'Harbor Hosting': ['Harbor invoice.hta', ''], 'Kestrel Mobile': ['', ''], 'Osprey Travel': ['', ''] })
+    const text = await t.text()
+    expect(text).toContain('“willow.pdf” names Kestrel Mobile, but does not say that it is from them.')
+    expect(text).toContain(`“older.pdf” is of ${monthWords(monthAfter(M, -1))}, not of ${WORDS}.`)
+    expect(text).toContain('“cut.pdf” could not be opened')
+    expect(text).not.toContain('terms.pdf')
+    // The accountant gets what it really is, under our name; the person's own file stays as they called it.
+    const inside = (): string[] => execFileSync('/usr/bin/zipinfo', ['-1', join(t.folder, `Invoices ${M}.zip`)], { encoding: 'utf8' }).trim().split('\n').sort()
+    expect(inside()).toEqual([`${day(M, 6)} Harbor Hosting HH-1.pdf`, `Invoices ${M}.csv`])
+    expect(readFileSync(join(t.folder, `Invoices ${M}.csv`), 'utf8')).toContain(`"${day(M, 6)} Harbor Hosting HH-1.pdf","In the folder this file has another name."`)
+    expect(t.files()).toContain('Harbor invoice.hta')
+
+    // The person says whose it is with the name of the file; one that is nearly the name, and has no day, is taken too. Both to check.
+    renameSync(join(t.folder, 'willow.pdf'), join(t.folder, 'Kestrel Mobile willow.pdf'))
+    save('trip.pdf', bill({ company: 'Osprey', number: 'OT-9', date: 'see above', net: '10.00', tax: '2.00', total: '12.00', cur: 'EUR' }))
+    save('trip2.pdf', bill({ company: 'Osprey Travel Insurance', number: 'OI-9', date: 'see above', net: '11.00', tax: '2.00', total: '13.00', cur: 'EUR' }))
+    await again()
+    const now = await rows()
+    expect(now['Kestrel Mobile']).toEqual(['Kestrel Mobile willow.pdf', 'The paper says it is from Willow Domains. Check that it is from Kestrel Mobile.'])
+    expect(now['Osprey Travel']).toEqual(['trip.pdf', 'Its date could not be read.'])
+    expect(await t.text()).toContain('“trip2.pdf” is not from a company that is missing here')
+    expect(await t.text()).toMatch(/3 invoices found.*2 to check/)
+    await inApp(t.run.app, t.id, `pick(DB.invoices.find((x) => x.name === 'Kestrel Mobile').id)`)
+    await expect(t.page.getByTestId('app-picked')).toContainText('Kestrel Mobile')
+    await t.shot('12-unsure-saved-file')
+    await inApp(t.run.app, t.id, `checked(DB.invoices.find((x) => x.name === 'Kestrel Mobile'), 'name')`)
+    await expect.poll(t.text).toMatch(/All 3 invoices are here.*1 to check/)
+  } finally {
+    await t.run.app.close()
+  }
+})
+
+test('a draft Mail answers late stays with its month, not with the one started since (n4)', async () => {
+  const before = monthAfter(M, -1)
+  const t = await begin(mailbox().slice(0, 1), [
+    { when: 'Find my invoices', steps: [T('from_mail'), T('finish')], say: 'One is here.' },
+    { when: 'books@ledger.example', steps: [T('draft', { to: 'books@ledger.example' })], last: 20_000, say: 'Drafted.' }
+  ])
+  const slow = join(t.r.tmp, 'mail.json.slow')
+  const months = async (): Promise<Record<string, [string, string]>> => JSON.parse(String(await inApp(t.run.app, t.id, "JSON.stringify(Object.fromEntries(DB.months.map((m) => [m.id, [m.phase, m.draft || '']])))")))
+  try {
+    await t.go()
+    await expect(panel(t.page)).toContainText('One is here.', { timeout: 60_000 })
+    writeFileSync(slow, '')
+    const zip = (): number => statSync(join(t.folder, `Invoices ${M}.zip`)).ino
+    const was = zip()
+    await t.say('Send it to books@ledger.example')
+    await expect.poll(zip, { timeout: 30_000 }).not.toBe(was)
+    await t.page.waitForTimeout(800)
+    await panel(t.page).getByRole('button', { name: 'Stop' }).click()
+    // The person starts another month, as the button above the app does.
+    writeFileSync(join(t.r.tmp, 'plan.json'), JSON.stringify([{ when: 'Find my invoices', steps: [T('from_mail', {}, 15_000)] }]))
+    await expect.poll(() => t.page.evaluate(([id, month, folder]) => window.cove.userApps.start(id, { month, paths: [folder] }), [t.id, before, join(t.folder, '..')] as const), { timeout: 30_000 }).toEqual({ ok: true })
+    await expect.poll(async () => (await months())[before]?.[0], { timeout: 30_000 }).toBe('mail')
+    rmSync(slow)
+    await expect.poll(async () => (await months())[M], { timeout: 20_000 }).toEqual(['done', 'books@ledger.example'])
+    expect((await months())[before]).toEqual(['mail', ''])
+  } finally {
+    rmSync(slow, { force: true })
+    await t.run.app.close()
   }
 })
 

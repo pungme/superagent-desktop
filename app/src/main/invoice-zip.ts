@@ -4,7 +4,7 @@ import { open } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { promisify } from 'node:util'
 import { crc32, deflateRaw } from 'node:zlib'
-import { markOf } from './invoice-files'
+import { kindOf, markOf, zipName, type nameFor } from './invoice-files'
 import { MAX_FILE } from './invoice-mime'
 import { readIn } from './invoice-place'
 
@@ -19,7 +19,8 @@ export interface ZipJob {
   /** Its name while it is not finished, in `dir`. */
   part: string
   table: string
-  files: { id: string; name: string; mark: string }[]
+  /** `name` is how it is called in the folder, perhaps by a stranger; `of` is what its name in the zip is made from. */
+  files: { id: string; name: string; mark: string; of: Parameters<typeof nameFor>[0] }[]
   /** Made by us before: may be replaced when it is still exactly that. */
   old: { name: string; mark: string }[]
   limit: { bytes: number; files: number }
@@ -27,6 +28,8 @@ export interface ZipJob {
 export interface Packed {
   /** The rows whose paper is there, unchanged. */
   have: string[]
+  /** What each of them is called in the zip. */
+  names: Record<string, string>
   /** Gone, or not the paper that was filed. */
   lost: string[]
   /** Over the limit: the papers were looked at, but there is no zip. */
@@ -63,7 +66,8 @@ export async function makeZip(job: ZipJob, table: (p: Packed) => Promise<Buffer>
     }
   }
   const add = async (name_: string, data: Buffer): Promise<void> => {
-    const name = Buffer.from(basename(name_), 'utf8')
+    if (/[/\\]|^\.|[\u0000-\u001f]/.test(name_)) throw new Error('Not a file name')
+    const name = Buffer.from(name_, 'utf8')
     const body = await deflate(data)
     const h = Buffer.alloc(26)
     // Version 2.0, names in UTF-8, deflate.
@@ -82,18 +86,21 @@ export async function makeZip(job: ZipJob, table: (p: Packed) => Promise<Buffer>
     await put(Buffer.from('PK\x03\x04', 'latin1'), h, name, body)
   }
   try {
-    const packed: Packed = { have: [], lost: [], big: job.files.length > job.limit.files }
+    const packed: Packed = { have: [], names: {}, lost: [], big: job.files.length > job.limit.files }
+    const used = new Set([job.table.toLowerCase()])
     let read = 0
     for (const f of job.files) {
       const data = readIn(job.dir, basename(f.name), MAX_FILE)
-      if (!data || markOf(data) !== f.mark) {
+      const kind = data && kindOf(data)
+      if (!data || !kind || markOf(data) !== f.mark) {
         packed.lost.push(f.id)
         continue
       }
       packed.have.push(f.id)
+      const name = (packed.names[f.id] = zipName(f.of, kind, f.name, used))
       read += data.length
       if (read > job.limit.bytes) packed.big = true
-      if (!packed.big) await add(f.name, data)
+      if (!packed.big) await add(name, data)
     }
     await add(job.table, await table(packed))
     const dir = Buffer.concat(list)

@@ -72,12 +72,17 @@ function cellsOf(text: string, sep: string): string[][] | null {
   }
   return !quoted && end() ? rows : null
 }
+/** The person's spreadsheet may be told by the file itself where to cut. */
+const OWN_CUT = /^[\s"'\ufeff]*sep\s*=/i
 /**
  * Every cell of the whole file, cut at each sign a spreadsheet might cut at (which one it takes depends on the
  * person's country): none may be something it would run. One that cannot be cut cleanly is not kept.
+ * Programs do not agree on where a quote begins (` "a,=1+1"` is two cells to some), so no quote is believed: whatever
+ * stands behind any separator or line end is looked at as if a cell began there, since in every program one can only begin there.
  */
 export function safeTable(text: string): boolean {
   if (Buffer.byteLength(text) > TABLE.bytes) return false
+  if (OWN_CUT.test(text) || text.split(/[,;\t|\r\n\v\f\u0085\u2028\u2029]/).some(runs)) return false
   let table = false
   for (const sep of [',', ';', '\t', '|']) {
     const rows = cellsOf(text, sep)
@@ -109,6 +114,20 @@ export function nameFor(f: { date?: string; month: string; company: string; numb
   const company = cleanCompany(f.company).replace(/[.\s]+$/, '') || 'Unknown'
   const number = (f.number ?? '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30)
   return `${[f.date ?? f.month, company, number].filter(Boolean).join(' ')}.${kind}`
+}
+
+/**
+ * Its name in the zip for the accountant: always one made here, with the ending of what it really is, whatever it is
+ * called in the folder. Ours there already (perhaps with a " (2)") stays the same. `used`: the names given so far.
+ */
+export function zipName(f: Parameters<typeof nameFor>[0], kind: Kind, inFolder: string, used: Set<string>): string {
+  const made = nameFor(f, kind)
+  const stem = made.slice(0, -kind.length - 1)
+  const ours = inFolder.startsWith(stem) && /^( \(\d{1,3}\))?$/.test(inFolder.slice(stem.length, -kind.length - 1)) && inFolder.endsWith(`.${kind}`)
+  let name = ours ? inFolder : made
+  for (let i = 2; used.has(name.normalize('NFC').toLowerCase()); i++) name = `${stem} (${i}).${kind}`
+  used.add(name.normalize('NFC').toLowerCase())
+  return name
 }
 
 /** Written whole under a name of its own, then given its real one only if nothing has that: never over a file, never half. Its name. */

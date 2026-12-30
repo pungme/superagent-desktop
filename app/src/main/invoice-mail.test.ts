@@ -106,11 +106,43 @@ describe('what is left out is said (R6)', () => {
     expect((await run(many.slice(0, 400))).left).toBe('')
     const files = Array.from({ length: 13 }, (_, i) => inv({ company: 'Many', number: `M-${i + 100}`, total: `${i + 30}.00` }))
     const r = await run([m('Many <billing@many.example>', 'Invoice', '2026-12-04', files)])
-    expect([r.found.length, r.left]).toEqual([12, 'One mail could not be read whole.'])
+    expect([r.found.length, r.left]).toEqual([12, 'One mail could not be read whole: Many, 4 December (it has more files than are looked at).'])
     // Also when the same company has another invoice here, so that no line of its own says it.
     const one = m('Two <billing@two.example>', 'Invoice', '2026-12-04', [inv({ company: 'Two', number: 'T-200' })])
     const two = await run([one, { ...m('Two <billing@two.example>', 'Invoice again', '2026-12-05'), files: 1 }])
-    expect([two.found.length, two.left]).toEqual([1, 'One mail could not be read whole.'])
+    expect([two.found.length, two.left]).toEqual([1, 'One mail could not be read whole: Two, 5 December (its file is not on this Mac yet).'])
+  })
+  // N1. Each beside a good invoice of the same company, which hid it before.
+  const good = inv({ company: 'Two', number: 'T-200' })
+  const second = (files: { name: string; data: Buffer; type?: string; cid?: true }[]): M[] => {
+    const head = m('Two <billing@two.example>', 'Invoice again', '2026-12-05')
+    const source = mail({ from: head.sender, subject: head.subject, text: 'Hello', files })
+    return [m('Two <billing@two.example>', 'Invoice', '2026-12-04', [good]), { ...head, source: files.reduce((s, f) => (f.cid ? s.replace(`Content-Disposition: attachment; filename="${f.name}"`, `Content-ID: <${f.name}>\nContent-Disposition: inline; filename="${f.name}"`) : s), source), files: files.length }]
+  }
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(60_000)])
+  const other = inv({ company: 'Two', number: 'T-201', total: '36.00' })
+  const LOCKED = pdf(['locked'])
+  const open = async (b: Buffer): Promise<Paper | null> => (b.equals(LOCKED) ? { pages: 1, text: '', locked: true } as Paper : b.includes('damaged inside') ? null : words(b))
+  it.each([
+    ['cut off', [{ name: 'a.pdf', data: other.subarray(0, 300) }], 1, 'a PDF in it is damaged'],
+    ['damaged inside', [{ name: 'a.pdf', data: Buffer.from('%PDF-1.4 damaged inside %%EOF') }], 1, 'a PDF in it is damaged'],
+    ['locked beside another', [{ name: 'a.pdf', data: other }, { name: 'b.pdf', data: LOCKED }], 2, 'a PDF in it is locked'],
+    ['a table that runs something', [{ name: 'a.csv', type: 'text/csv', data: Buffer.from('Date,Amount\n2026-12-01,=1+1\n') }], 1, 'a table in it is damaged or could run something'],
+    ['a kind nobody keeps', [{ name: 'a.docx', type: 'application/msword', data: Buffer.from('PK\x03\x04'.padEnd(90, 'x')) }], 1, 'a file in it is of a kind that is not kept'],
+    ['attached and empty', [{ name: 'a.pdf', data: Buffer.alloc(0) }], 1, 'its file is not on this Mac yet'],
+    ['a large picture without words', [{ name: 'photo.png', type: 'image/png', data: PNG }], 1, 'a picture in it has no words to read']
+  ])('a mail whose paper is %s is counted and named, also beside another invoice of theirs (N1)', async (_what, files, found, why) => {
+    const r = await run(second(files), {}, { open })
+    expect([r.found.length, r.left]).toEqual([found, `One mail could not be read whole: Two, 5 December (${why}).`])
+  })
+  it('what is no paper is no reason to worry: a logo in the words, a signature, a date', async () => {
+    const r = await run(second([{ name: 'a.pdf', data: other }, { name: 'logo.png', type: 'image/png', data: PNG, cid: true }, { name: 'smime.p7s', type: 'application/pkcs7-signature', data: Buffer.alloc(90, 1) }, { name: 'due.ics', type: 'text/calendar', data: Buffer.from('BEGIN:VCALENDAR'.padEnd(40)) }]), {}, { open })
+    expect([r.found.length, r.left]).toEqual([2, ''])
+  })
+  it('many of them are counted, three are named', async () => {
+    const r = await run(Array.from({ length: 5 }, (_, i) => m(`C${i} <billing@c${i}.example>`, 'Invoice', `2026-12-0${i + 1}`, [other.subarray(0, 300)])))
+    expect(r.left).toMatch(/^5 mails could not be read whole: C0, 1 December .*; C2, 3 December \(a PDF in it is damaged\); and 2 more\.$/)
+    expect(r.left.length).toBeLessThan(400)
   })
 })
 

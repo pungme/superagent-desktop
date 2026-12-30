@@ -20,7 +20,7 @@ export interface Facts {
  * the last four are about the paper as a whole, which no single correction settles.
  */
 export interface Doubt {
-  of: 'amount' | 'cur' | 'date' | 'scan' | 'unread' | 'part' | 'second'
+  of: 'amount' | 'cur' | 'date' | 'name' | 'scan' | 'unread' | 'part' | 'second'
   /** A short sentence for the person. */
   say: string
 }

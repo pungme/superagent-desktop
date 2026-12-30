@@ -79,8 +79,10 @@ describe('a table a stranger sent (R4)', () => {
     expect(safeTable('a,b\n"never closed,1\n')).toBe(false)
   })
   it('no cell runs, whatever stands before it and wherever a spreadsheet cuts', () => {
-    for (const c of ['=1+1', '"=1+1"', '" =1+1"', '\u00a0=1+1', '"\'=1+1"', '@SUM(1)', '+1+cmd|\' /C x\'!A0', '-2+3', '\uff1d1+1', '"two\nlines";=1+1', 'x;=1+1', 'x|=1+1']) expect([c, safeTable(`Date,Amount\n2026-12-01,${c}\n`)]).toEqual([c, false])
-    for (const c of ['-5.00', '+12', '"1,234.50"', '-', '-10%', '"a ""quoted"" word"', '"two\nlines"']) expect([c, safeTable(`Date,Amount\n2026-12-01,${c}\n`)]).toEqual([c, true])
+    for (const c of ['=1+1', '"=1+1"', '" =1+1"', '\u00a0=1+1', '"\'=1+1"', '@SUM(1)', '+1+cmd|\' /C x\'!A0', '-2+3', '\uff1d1+1', '"two\nlines";=1+1', 'x;=1+1', 'x|=1+1', ' "a,=1+1,b"', 'x"a,=1+1,b"', '\u00a0"a;=1+1"', '"a" "b,=1+1"', '"a\n=1+1"', '"a""b",=1+1']) expect([c, safeTable(`Date,Amount\n2026-12-01,${c}\n`)]).toEqual([c, false])
+    for (const c of ['-5.00', '+12', '"1,234.50"', '-', '-10%', '"a ""quoted"" word"', '"two\nlines"', ' "a, b"', '"a;b"']) expect([c, safeTable(`Date,Amount\n2026-12-01,${c}\n`)]).toEqual([c, true])
+    // The file may not say itself where it is cut.
+    expect(safeTable('sep=^\na,b\nx^=1+1,2\n')).toBe(false)
   })
 })
 

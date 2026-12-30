@@ -4,9 +4,12 @@ import { MAX_FILE } from './invoice-mime'
 
 /**
  * A pane while "Get my invoices" looks at one company's site in it. Superagent only loads addresses there and
- * presses nothing. While it is held, whatever the page itself tries: nothing leaves but plain reads (no POST, no
- * socket, also not from its workers), the page goes nowhere but that company's site, no window opens and no file
- * comes. The rule is `requestRefusal` (shared/invoices.ts), asked for every request and every hop of a redirect.
+ * presses nothing. While it is held, whatever the page itself tries: nothing leaves it but plain reads (no POST, no
+ * socket), it goes nowhere but that company's site, no window opens and no file comes. The rule is `requestRefusal`
+ * (shared/invoices.ts), asked for every request and every hop of a redirect. A page that is loaded here can start no
+ * worker (`worker-src 'none'` on it), since a shared or service worker outlives the page and its requests name no page.
+ * Not covered: a service worker the site put into this browser on an earlier, ordinary visit. It is the person's
+ * browser's, so it is not removed; it may answer for the site and send by itself, now and after Stop, as on any visit.
  * Let go, it is an ordinary pane again: its windows and downloads are browser.ts's and page-downloads.ts's.
  */
 export interface Hold {
@@ -31,7 +34,10 @@ export async function holdPage(wc: WebContents, site: string): Promise<Hold> {
   const ses = wc.session
   const n = watched.get(ses) ?? 0
   watched.set(ses, n + 1)
-  if (!n) ses.webRequest.onBeforeRequest(ask)
+  if (!n) {
+    ses.webRequest.onBeforeRequest(ask)
+    ses.webRequest.onHeadersReceived(noWorkers)
+  }
   const id = wc.id
   wc.once('destroyed', () => drop(id, ses))
   return h
@@ -48,14 +54,23 @@ function ask(d: Electron.OnBeforeRequestListenerDetails, answer: (r: Electron.Ca
   }
   answer({})
 }
+/** One more policy beside the page's own: both hold. */
+function noWorkers(d: Electron.OnHeadersReceivedListenerDetails, answer: (r: Electron.HeadersReceivedResponse) => void): void {
+  if (d.webContentsId === undefined || !held.has(d.webContentsId) || (d.resourceType !== 'mainFrame' && d.resourceType !== 'subFrame')) return answer({})
+  const h = { ...d.responseHeaders }
+  const key = Object.keys(h).find((k) => k.toLowerCase() === 'content-security-policy') ?? 'Content-Security-Policy'
+  h[key] = [...(h[key] ?? []), "worker-src 'none'"]
+  answer({ responseHeaders: h })
+}
 function drop(id: number, ses: Session): void {
   if (!held.delete(id)) return
   const n = (watched.get(ses) ?? 1) - 1
   if (n > 0) return void watched.set(ses, n)
   watched.delete(ses)
   ses.webRequest.onBeforeRequest(null)
+  ses.webRequest.onHeadersReceived(null)
 }
-/** The site's page goes first, then the hold: nothing of it is left running without it. */
+/** The site's page goes first, then the hold: no page of it is left running without it, and it could start no worker. */
 export function letGo(wc: WebContents): Promise<void> {
   const { id } = wc
   if (!held.has(id)) return Promise.resolve()

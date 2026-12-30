@@ -17,17 +17,24 @@ files them and writes the rows; the agent never sets an amount, a name or a row 
 - **The folder** (`main/invoice-place.ts`): known by inode and birth time, reached through `/.vol/<dev>/<inode>` where the disk
   can, looked at before and after each piece of work (`inPlace`). Changed: `FolderChanged` ends the run, nothing is written.
 - **Files:** only real PDF, picture, XML or CSV by their content; our names; never over a file (`main/invoice-files.ts`).
-  A CSV is parsed whole, at each separator a spreadsheet might use; over `TABLE` it is refused.
+  A CSV is parsed whole, at each separator a spreadsheet might use; over `TABLE` it is refused. No quote in it is believed:
+  whatever follows any separator or line end is looked at as a cell of its own.
+- **Whose paper** (`fitOf`, `whose` in `shared/invoices.ts`): the issuer has to have the company's name, in whole words. Nearly
+  the name: taken with a doubt (`of: 'name'`). Only mentioned, or two fit: a saved file is left and listed (`months.aside`), unless its
+  file name says the company; a paper from the company's own site is taken with the doubt. Every saved paper that is not taken is listed.
 - **Table and zip** (`main/invoice-zip.ts`, in `invoice-zip-worker.ts`): each paper is hashed again as it goes in, the table
-  is made from what went in, a lost or changed one becomes "Missing". 250 MB / 400 files; over that a table, no zip, no draft.
+  is made from what went in, a lost or changed one becomes "Missing". Names in the zip are always ours, with the ending of what the file is (`zipName`), also for a file the person
+  saved under another name; the table lists the names in the zip. 250 MB / 400 files; over that a table, no zip, no draft.
 - **Sites** (`main/own-page.ts`): it only loads addresses. No click, no field, no saved login. While a page is held,
   `requestRefusal` (`shared/invoices.ts`) is asked for every request: only GET/HEAD/OPTIONS, no socket, the page itself only on
-  the company's site, also at each redirect and for workers. `followRefusal` picks the links. The word lists there only narrow
+  the company's site, also at each redirect. A held page can start no worker (`worker-src 'none'`). A service worker the site left in this browser on an
+  earlier ordinary visit is the person's: it is not removed, and may send by itself, also after Stop. `followRefusal` picks the links. The word lists there only narrow
   it; they are not what protects. The rest is the person's ("Get it yourself"): saved into the month's folder, "Look again" takes it in.
 - **Downloads:** `fetchFile` is our own GET with the browser's sign-ins, each hop on the company's site; the paper has to name
   the company. It is no page download, so `page-downloads.ts` never sees it. What a held page pushes is refused
   (`refuseDownload`, first in `wirePdfSaveBack`; `wireDownloads` skips a prevented event). A pane let go is ordinary again.
-- **Left out** (`leftOutOf`, `Job.looked`): every limit in the mail script, the pass and a paper is said on the page, in the table
+- **Left out** (`leftOutOf`, `Job.looked`): every mail with a paper that was damaged, locked, refused or not on this Mac is named, also
+  when its company has another invoice here (logos, signatures and dates do not count); every limit in the mail script, the pass and a paper is said on the page, in the table
   and in the draft; a month with any is never called whole. **Doubts** say what they are about (`openDoubts`): each goes with
   its own field, or with "I checked it".
 - **The lock:** `invoicesBeforeTool` (`main/invoices-guard.ts`) in the Claude and Antigravity hooks and in `scrubOutputs`
@@ -36,7 +43,7 @@ files them and writes the rows; the agent never sets an amount, a name or a row 
   corrected (`mine`) or left out (`out`) lives in the page's data, is read back from it and is never written over.
 
 **Limits.** Mac and Apple Mail only; Claude or Antigravity; the built-in browser only; a site that changes something on a plain
-GET, or a file kept on another host (a CDN), cannot be told apart or fetched; WebRTC is not covered by `requestRefusal`; a site's terms are only seen when the open page says them; no "on the 1st of each month"
+GET, or a file kept on another host (a CDN), cannot be told apart or fetched; WebRTC is not covered by `requestRefusal`; Stop cannot take back a draft Mail was already asked for (`noteDraft` puts it on its own month); a site's terms are only seen when the open page says them; no "on the 1st of each month"
 (`shared/app-schedule.ts` has no monthly time); a page cannot open a file, so the first page is shown as a picture.
 
 **Tests:** `shared/invoice*.test.ts`, `main/invoice-*.test.ts`, `e2e/invoices.spec.ts` (made-up mailbox `COVE_E2E_MAIL`,

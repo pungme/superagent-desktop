@@ -150,7 +150,7 @@ function begin(a: { id: string; chatId: string }, was: Job): undefined {
   if (!run.powers.includes('mail')) return void setJob(a.id, was)
   const { [was.month]: _, ...looked } = was.looked ?? {}
   setJob(a.id, { ...was, at: run.at, phase: 'mail', looked })
-  tellMonth(a.id, 'mail', { cut: false, left: '', why: '' })
+  tellMonth(a.id, 'mail', { cut: false, left: '', why: '', aside: [] })
   sweepParts(was.place)
 }
 /** Halves of ours that a crash left in the month's folder: only names nobody else gives. */
@@ -186,6 +186,10 @@ export function tellMonth(id: string, phase: Job['phase'], more: Record<string, 
   if (!j) return
   setJob(id, { ...j, phase })
   handIn(paths(id), { say: '', mine: true, put: { months: [{ id: j.month, folder: monthName(j), at: j.at, phase, ...more }] } })
+}
+/** The draft is in Mail: said on the month it is of, whatever the person has started since. That one is not touched. */
+export function noteDraft(id: string, month: string, to: string): void {
+  handIn(paths(id), { say: '', mine: true, put: { months: [{ id: month, draft: to }] } })
 }
 /** "~/Documents/…": how the person knows it. */
 const tilde = (path: string): string => path.replace(new RegExp(`^${homedir().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=/)`), '~')

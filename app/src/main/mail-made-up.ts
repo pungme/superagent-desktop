@@ -24,6 +24,8 @@ export async function madeUpMailbox(input: { op: string } & Record<string, unkno
       return { source: m.source, files: (m.source.match(/filename=/g) ?? []).length }
     }
     case 'draft':
+      // Mail that takes its time: it answers once the file is gone.
+      while (existsSync(`${file}.slow`)) await new Promise((r) => setTimeout(r, 100))
       appendFileSync(`${file}.drafts`, JSON.stringify({ to: input.to, subject: input.subject, body: input.body, attachments: input.attachments }) + '\n')
       return { saved: true, sent: false, attachments: (input.attachments as string[]).length, strayWindowsClosed: 0 }
     case 'findDrafts':

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { z } from 'zod'
 import { cleanCompany, looksLikeInvoice, isCreditNote } from '../shared/invoice-facts'
-import { expected, followRefusal, INVOICES_ID, keepsOut, keyOf, monthWords, namesCompany, saysKeepOut, siteOfHost, type Why } from '../shared/invoices'
+import { expected, followRefusal, INVOICES_ID, keepsOut, keyOf, fitOf, issuerDoubt, mayName, monthWords, saysKeepOut, siteOfHost, whose, type Why } from '../shared/invoices'
 import { accountEnv, accountForChat } from './accounts'
 import { agentBus } from './agent'
 import * as auto from './automation'
@@ -20,7 +20,7 @@ import { FolderChanged, inPlace, readIn } from './invoice-place'
 import { openPaper, readPaper, type Ask, type Paper } from './invoice-read'
 import { endsWork, grip, onRevoke, revoke, runOf, type Grip, type Power, type Run } from './invoice-run'
 import { ZIP_LIMIT, type Packed, type ZipJob } from './invoice-zip'
-import { addMissing, fileInvoice, invoicesOver, jobOf, keepInMind, known, leftOf, leftOut, lostFile, noteJob, recall, rowsOf, saveSenders, sendersOf, setWhy, siteUrl, tallyOf, tellMonth, words, type Job, type Known, type Rec } from './invoices-job'
+import { addMissing, fileInvoice, invoicesOver, jobOf, keepInMind, known, leftOf, leftOut, lostFile, noteDraft, noteJob, recall, rowsOf, saveSenders, sendersOf, setWhy, siteUrl, tallyOf, tellMonth, words, type Job, type Known, type Rec } from './invoices-job'
 import { invoicesAppId } from './invoices-guard'
 import { callMail, mailBetween, mailSource, type MailHead } from './mail'
 import { fetchFile, holdPage, letGo, type Hold } from './own-page'
@@ -105,7 +105,7 @@ const byDay = (a: Known, b: Known): number => Number(b.state === 'found') - Numb
  */
 async function makeSheet(g: Grip, j: Job): Promise<{ sheet: string; zip: string; rows: Known[] }> {
   const { id } = g.run
-  const files = known(id, j.month).flatMap(({ rec }) => (rec.state === 'found' ? [{ id: rec.id, name: rec.file ?? '', mark: rec.mark ?? '' }] : []))
+  const files = known(id, j.month).flatMap(({ rec }) => (rec.state === 'found' ? [{ id: rec.id, name: rec.file ?? '', mark: rec.mark ?? '', of: { date: rec.facts?.date, month: j.month, company: rec.name, number: rec.facts?.number } }] : []))
   const name = `Invoices ${j.month}`
   const key = `${id}:${j.month}`
   let ours: Record<string, string> = {}
@@ -124,7 +124,7 @@ async function makeSheet(g: Grip, j: Job): Promise<{ sheet: string; zip: string;
     const left = leftOf(id, j.month)
     return (table = csv([
       ['Date', 'Company', 'Invoice number', 'Amount', 'Tax', 'Currency', 'File', 'Note'],
-      ...rows.map((k) => (k.state === 'found' ? [k.date ?? '', k.name, k.number ?? '', cash(k.amount), cash(k.tax), k.cur ?? '', k.rec.file ?? '', k.doubts.map((d) => d.say).join(' ')] : ['', k.name, '', '', '', '', '', 'Missing'])),
+      ...rows.map((k) => (k.state === 'found' ? [k.date ?? '', k.name, k.number ?? '', cash(k.amount), cash(k.tax), k.cur ?? '', p.names[k.rec.id] ?? '', [...k.doubts.map((d) => d.say), ...(p.names[k.rec.id] === k.rec.file ? [] : ['In the folder this file has another name.'])].join(' ')] : ['', k.name, '', '', '', '', '', 'Missing'])),
       ...(left ? [['', '', '', '', '', '', '', `Not everything was looked at: ${left}`]] : [])
     ]))
   }
@@ -225,24 +225,57 @@ export function registerInvoices(): void {
   })
 }
 
-/** What the person put into the month's folder themselves, for a company that is still missing. Named and left as it is. */
-async function takeIn(g: Grip, j: Job, reader: Ask): Promise<void> {
+/** So many files of the person's are looked at in one go. */
+const SAVED = 60
+/**
+ * What the person put into the month's folder themselves, for a company that is still missing. Named and left as it is.
+ * Which company it is from is `whose` (shared/invoices.ts). Gives back, for the page, each paper that was not taken and why.
+ */
+async function takeIn(g: Grip, j: Job, reader: Ask): Promise<string[]> {
   const { id } = g.run
   const rows = rowsOf(id, j.month)
-  const have = new Set(rows.filter((r) => r.state === 'found').map((r) => r.file))
+  const here = rows.filter((r) => r.state === 'found')
   const gone = rows.filter((r) => r.state !== 'found')
-  if (!gone.length) return
-  const names = inPlace(j.place, plainFiles).filter((n) => !have.has(n) && !/^Invoices 20\d\d-\d\d/.test(n)).slice(0, 60)
-  for (const n of names) {
+  const all = inPlace(j.place, plainFiles).filter((n) => !here.some((r) => r.file === n) && !/^Invoices 20\d\d-\d\d/.test(n))
+  const aside: string[] = []
+  for (const n of all.slice(0, SAVED)) {
+    const leave = (why: string): void => void aside.push(`“${n.length > 60 ? `${n.slice(0, 40)}…${n.slice(-15)}` : n}” ${why}`)
     const data = inPlace(j.place, (dir) => readIn(dir, n, MAX_FILE))
     const kind = data && kindOf(data)
     const paper = kind && (await g.wait(openPaper(data, kind, undefined, g.signal)))
-    if (!paper || !looksLikeInvoice(paper.text)) continue
-    const r = gone.find((r) => (r.mark && r.mark === markOf(data)) || namesCompany(paper.text, r.name, r.site))
-    if (!r) continue
-    const facts = signed(paper, await g.wait(readPaper(paper, reader)))
-    if (facts.date?.slice(0, 7) === j.month) fileInvoice(g, j, { key: r.key, company: r.name, site: r.site, facts, kind, data, picture: paper.picture, from: 'before' })
+    if (!data || !kind || !paper) {
+      if (/\.(pdf|png|jpe?g|xml|csv)$/i.test(n)) leave('could not be opened, or is not what its name says.')
+      continue
+    }
+    const mark = markOf(data)
+    // Another copy of one that counts already.
+    if (here.some((r) => r.mark === mark)) continue
+    const back = gone.find((r) => r.mark === mark)
+    if (!back && (paper.locked || paper.text.trim().length < 20)) {
+      leave('has no words anybody could read.')
+      continue
+    }
+    if (!back && !looksLikeInvoice(paper.text)) continue
+    const mine = back || gone.some((r) => mayName(paper.text, r))
+    const facts = mine ? signed(paper, await g.wait(readPaper(paper, reader))) : undefined
+    const is = back ? { row: back, sure: true } : whose(paper.text, facts?.company, n, facts ? gone : [])
+    if ('why' in is || !facts) {
+      leave('why' in is ? is.why : 'was not read.')
+      continue
+    }
+    const r = is.row
+    if (facts.date && facts.date.slice(0, 7) !== j.month) {
+      leave(`is of ${monthWords(facts.date.slice(0, 7))}, not of ${monthWords(j.month)}.`)
+      continue
+    }
+    // Without a day it is taken with the doubt that says so: it lies in this month's folder.
+    if (!is.sure) facts.doubts.push(issuerDoubt(facts.company, r.name))
+    if (fileInvoice(g, j, { key: r.key, company: r.name, site: r.site, facts, kind, data, picture: paper.picture, from: 'before' }) === 'had') leave('is an invoice that is here already.')
+    else gone.splice(gone.indexOf(r), 1)
   }
+  if (all.length > SAVED) aside.push(`${all.length - SAVED} more files in this folder were not looked at. Move what is not an invoice elsewhere and press Look again.`)
+  // The page takes so many lines.
+  return aside.length > SAVED ? [...aside.slice(0, SAVED - 1), aside[aside.length - 1]] : aside
 }
 /** A credit note takes away. */
 function signed(paper: Paper, facts: Awaited<ReturnType<typeof readPaper>>): typeof facts {
@@ -308,11 +341,11 @@ export function registerInvoiceTools(server: McpServer, chatId: string): void {
     for (const [key, p] of pass.pending) if (!rowsOf(id, j.month).some((r) => r.key === key)) addMissing(id, j, { key, name: p.company, site: p.site, why: p.why, note: p.lost })
     const senders = sendersOf(id)
     for (const key of expected(senders, j.month)) addMissing(id, j, { key, name: senders[key].name, site: senders[key].site, why: 'none' })
-    await takeIn(g, j, reader)
+    const aside = await takeIn(g, j, reader)
     const left = leftOutOf(pass)
     noteJob(id, { looked: { ...jobOf(id)?.looked, [j.month]: left } })
-    tellMonth(id, 'sites', { cut: !!left, left })
-    return said(`${words(id, j.month)}\n${left ? 'The page says what was left out.\n' : ''}${missing(j)}`)
+    tellMonth(id, 'sites', { cut: !!left, left, aside })
+    return said(`${words(id, j.month)}\n${left ? 'The page says what was left out.\n' : ''}${aside.length ? 'The page says which files the person saved were left as they are, and why.\n' : ''}${missing(j)}`)
   })
 
   tool('invoices_open', 'sites', 'Opens the site of a missing company in this app’s own browser, with the person’s sign-ins, and shows the page with the links that may be followed, numbered. With link: follows that one of the page that is open. Nothing is ever pressed, typed or sent there.', { id: z.string().max(120), link: z.number().int().min(0).max(200).optional() }, async (g, j, a) => {
@@ -378,9 +411,13 @@ export function registerInvoiceTools(server: McpServer, chatId: string): void {
     if (!paper) return no('That file could not be opened, so it was thrown away.')
     if (paper.locked || paper.text.trim().length < 20) return no('Nobody can read that file, so nobody can say that it is the right one. It was thrown away. Mark the company with invoices_mark, why yours.')
     if (!looksLikeInvoice(paper.text)) return no('That is not an invoice, so it was thrown away. Look for the invoice itself.')
-    if (!namesCompany(paper.text, r.name, r.site)) return no(`That paper does not name ${r.name}, so it was thrown away. Look for theirs, or mark the company with invoices_mark, why yours.`)
+    if (!mayName(paper.text, r)) return no(`That paper does not name ${r.name}, so it was thrown away. Look for theirs, or mark the company with invoices_mark, why yours.`)
     const facts = signed(paper, await g.wait(readPaper(paper, readerOf(g))))
     if (facts.date && facts.date.slice(0, 7) !== j.month) return no(`That invoice is of ${monthWords(facts.date.slice(0, 7))}, not of ${monthWords(j.month)}, so it was not kept. Find the one of ${monthWords(j.month)}, or mark this company not_found.`)
+    const fit = fitOf(paper.text, facts.company, r)
+    const others = rowsOf(id, j.month).filter((o) => o.key !== r.key && fitOf(paper.text, facts.company, o) === 'theirs')
+    if (!fit || (fit !== 'theirs' && others.length)) return no(`That paper is not from ${r.name}, so it was thrown away. Look for theirs, or mark the company with invoices_mark, why yours.`)
+    if (fit !== 'theirs') facts.doubts.push(issuerDoubt(facts.company, r.name))
     const done = fileInvoice(g, j, { key: r.key, company: r.name, site: r.site, facts, kind, data: got.data, picture: paper.picture, from: 'site' })
     return said(done === 'had' ? 'That one is here already. Nothing was filed twice.' : `Filed. If this company has another invoice for ${monthWords(j.month)}, download it too; else go on with the next company.`)
   })
@@ -443,7 +480,8 @@ export function registerInvoiceTools(server: McpServer, chatId: string): void {
     const r = (await callMail('draft', { to: [to], subject: `Invoices ${monthWords(j.month)}`, body, attachments: [zip] })) as { saved?: boolean }
     if (!r?.saved) return no('Not saved: Mail did not confirm the draft. Tell the person.')
     keepInMind('accountant', id, to)
-    tellMonth(id, 'done', { draft: to })
+    noteDraft(id, j.month, to)
+    if (g.over) return no('Stopped. Mail had already been asked for the draft, and it is there.')
     return said(`The draft to ${to} is saved in Mail with the zip attached. Tell the person they can read it and send it there.`)
   })
 }

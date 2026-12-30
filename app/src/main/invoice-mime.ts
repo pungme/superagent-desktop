@@ -8,6 +8,8 @@ export interface MailPart {
   /** What the sender calls it. Never used as a name on this Mac. */
   name: string
   data: Buffer
+  /** Drawn inside the words of the mail (a logo), not attached to it. */
+  inline?: true
 }
 export interface OpenedMail {
   files: MailPart[]
@@ -97,7 +99,10 @@ export function openMail(source: string): OpenedMail {
     if (type === 'message/rfc822') return walk(body, depth + 1)
     if (body.length > MAX_FILE * 1.4) return void (out.partly = true)
     const data = decode(body, h.get('content-transfer-encoding') ?? '')
-    if (data.length) out.files.push({ type, name: name.slice(0, 200), data })
+    const inline = !/^attachment/i.test(where) && h.has('content-id')
+    if (data.length) out.files.push({ type, name: name.slice(0, 200), data, ...(inline ? { inline: true as const } : {}) })
+    // Attached, and nothing of it is here.
+    else if (!inline) out.partly = true
   }
   walk(source, 0)
   out.text = (out.text.trim() || html).replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim().slice(0, 60_000)

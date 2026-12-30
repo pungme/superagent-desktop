@@ -5,7 +5,7 @@
 import { isCreditNote, looksLikeInvoice, type Facts } from '../shared/invoice-facts'
 import { isGoBetween, keyOf, mayBill, monthAfter, remember, senderOf, type Senders } from '../shared/invoices'
 import { kindOf, markOf, type Kind } from './invoice-files'
-import { openMail } from './invoice-mime'
+import { openMail, type MailPart } from './invoice-mime'
 import type { Paper } from './invoice-read'
 import { endsWork } from './invoice-run'
 
@@ -34,6 +34,9 @@ export interface MailDeps<H extends Head> {
 /** A company that wrote about an invoice without one we could keep. `lost`: the mail is there, its file is not. */
 export interface Pending { company: string; site: string; why: 'site' | 'nowhere'; lost?: string }
 
+/** A mail that nobody read whole, and what was the matter with it. */
+export interface Unread { name: string; day: string; why: string }
+
 export interface MailPass<H extends Head = Head> {
   month: string
   queue: H[]
@@ -41,14 +44,21 @@ export interface MailPass<H extends Head = Head> {
   at: number
   /** The list of mails is not whole. */
   cut: boolean
-  /** Mails of this month of which something was left out. */
-  partly: number
+  /** Every mail of which something was left out, whether or not its company has another invoice here. */
+  partly: Unread[]
   done: boolean
   marks: Set<string>
   numbers: Set<string>
   found: Set<string>
   pending: Map<string, Pending>
 }
+/** What a mail brings along that is no paper: a drawing in its words, a signature, a date, a card. By what it calls itself, unless its name says it is a paper. */
+const aside = (f: MailPart): boolean =>
+  !/\.(pdf|xml|csv)$/i.test(f.name) &&
+  ((!!f.inline && /^image\//.test(f.type)) || /^(image\/(gif|svg)|text\/(calendar|x-vcard|vcard)|application\/(ics|(x-)?pkcs7-signature|pgp-)|message\/)/.test(f.type) || /\.(p7s|asc|sig|ics|vcf)$/i.test(f.name))
+/** Why a file that is not one we keep was left in the mail. */
+const refused = (f: MailPart): string =>
+  f.data.subarray(0, 5).toString('latin1') === '%PDF-' ? 'a PDF in it is damaged' : /\.csv$|csv/i.test(f.name + f.type) ? 'a table in it is damaged or could run something' : 'a file in it is of a kind that is not kept'
 const ORDER: Kind[] = ['pdf', 'jpg', 'png', 'xml', 'csv']
 
 /** The mails to open: of this month and a little after it, since December's invoice often comes in January. The three months before only say who bills. */
@@ -72,8 +82,10 @@ export async function beginMail<H extends Head>(month: string, senders: Senders,
     }
   const due = bills.filter((m) => m.date >= start).sort((a, b) => a.date.localeCompare(b.date))
   const queue = due.slice(0, 400)
-  return { month, queue, all: queue.length, at: 0, cut: cut || due.length > queue.length, partly: 0, done: queue.length === 0, marks: new Set(), numbers: new Set(), found: new Set(), pending: new Map() }
+  return { month, queue, all: queue.length, at: 0, cut: cut || due.length > queue.length, partly: [], done: queue.length === 0, marks: new Set(), numbers: new Set(), found: new Set(), pending: new Map() }
 }
+
+const DAMAGED = 'The file in their mail is damaged. Ask them for it again, or get it on their site.'
 
 async function one<H extends Head>(m: H, p: MailPass<H>, d: MailDeps<H>): Promise<void> {
   const who = senderOf(m.sender)!
@@ -83,28 +95,49 @@ async function one<H extends Head>(m: H, p: MailPass<H>, d: MailDeps<H>): Promis
   let kept = false
   let elsewhere = false
   let lost: string | undefined
+  // Said also when the company has another invoice here: this mail may hold one more. The first reason is enough.
+  let unread: string | undefined
   try {
     const raw = await d.source(m)
     const mail = openMail(raw.source)
-    if (raw.tooBig || (raw.files > 0 && !mail.files.length)) lost = 'Its file is not on this Mac yet. Open the mail once in Mail, then look again.'
+    if (raw.tooBig || (raw.files > 0 && !mail.files.length)) {
+      lost = 'Its file is not on this Mac yet. Open the mail once in Mail, then look again.'
+      unread = 'its file is not on this Mac yet'
+    }
     const all = mail.files
-      .map((f) => ({ data: f.data, kind: kindOf(f.data) }))
-      .filter((f): f is { data: Buffer; kind: Kind } => !!f.kind)
+      .map((f) => ({ data: f.data, kind: kindOf(f.data), logo: aside(f) }))
+      .filter((f): f is { data: Buffer; kind: Kind; logo: boolean } => !!f.kind)
       .sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind))
     const papers = all.slice(0, 12)
-    // Said also when the company has another invoice here: this one may hold one more.
-    if (mail.partly || all.length > papers.length || lost) p.partly++
+    const left = mail.files.find((f) => !kindOf(f.data) && !aside(f))
+    if (mail.partly) unread ??= 'a part of it is missing, too large or cut off'
+    if (all.length > papers.length) unread ??= 'it has more files than are looked at'
+    if (left) unread ??= refused(left)
+    const alone = papers.filter((f) => !f.logo).length === 1
+    if (left?.data.subarray(0, 5).toString('latin1') === '%PDF-') lost ??= DAMAGED
     if (mail.files.length && !papers.length) lost ??= 'The file in their mail is not a PDF, a picture or an XML, so it was left there.'
-    for (const { data, kind } of papers) {
+    for (const { data, kind, logo } of papers) {
       if (d.stopped()) return
       const mark = markOf(data)
       if (p.marks.has(mark)) { kept = true; continue }
       const paper = await d.open(data, kind)
       if (d.stopped()) return
-      if (!paper) continue
-      // A logo in the mail is a picture too, and says nothing about an invoice; one nobody can read, alone in the mail, is kept and marked.
-      const unread = paper.locked || (kind === 'pdf' && paper.text.trim().length < 20)
-      if (!looksLikeInvoice(paper.text) && !(unread && papers.length === 1)) continue
+      if (!paper) {
+        if (logo) continue
+        unread ??= `a ${kind === 'pdf' ? 'PDF' : 'file'} in it is damaged`
+        lost ??= DAMAGED
+        continue
+      }
+      // A logo in the mail is a picture too, and says nothing about an invoice; a PDF nobody can read, alone in the mail, is kept and marked.
+      const blind = paper.locked || paper.text.trim().length < 20
+      if (!looksLikeInvoice(paper.text) && !(blind && kind === 'pdf' && alone)) {
+        // A large picture without words may be a photo of an invoice, unless the mail brought its invoice already.
+        if (blind && !logo && (kind === 'pdf' || (!kept && data.length > 40_000))) {
+          unread ??= paper.locked ? 'a PDF in it is locked' : `a ${kind === 'pdf' ? 'PDF' : 'picture'} in it has no words to read`
+          lost ??= paper.locked ? 'A file in their mail is locked. Open it yourself with its password.' : 'Nobody could read the file in their mail. Look at it yourself.'
+        }
+        continue
+      }
       const facts = await d.read(paper, mailed)
       if (d.stopped()) return
       const of = (facts.date ?? mailed).slice(0, 7)
@@ -127,9 +160,10 @@ async function one<H extends Head>(m: H, p: MailPass<H>, d: MailDeps<H>): Promis
     // Stopped, or the folder is not the chosen one any more: that is no unread mail.
     if (endsWork(e)) throw e
     if (d.stopped()) return
-    p.partly++
+    unread ??= 'it did not open'
     lost ??= 'That mail could not be read. Look again later.'
   }
+  if (unread) p.partly.push({ name: who.name, day: mailed, why: unread })
   if (!kept && !elsewhere && mailed.startsWith(p.month) && !p.pending.has(key)) p.pending.set(key, { company: who.name, site, why: site ? 'site' : 'nowhere', ...(lost ? { lost } : {}) })
 }
 
@@ -149,6 +183,11 @@ export async function goOnMail<H extends Head>(p: MailPass<H>, d: MailDeps<H>, m
   return p.done
 }
 
-/** What was not looked at, in the person's words; empty: everything was. */
-export const leftOutOf = (p: Pick<MailPass, 'cut' | 'partly'>): string =>
-  [p.cut && 'your mailbox is very large, so some mails were left out.', p.partly > 0 && `${p.partly === 1 ? 'one mail' : `${p.partly} mails`} could not be read whole.`].filter(Boolean).join(' Also, ').replace(/^./, (c) => c.toUpperCase())
+const dayWords = (d: string): string => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' })
+/** What was not looked at, in the person's words, with each mail by name; empty: everything was. */
+export function leftOutOf(p: Pick<MailPass, 'cut' | 'partly'>): string {
+  const n = p.partly.length
+  const some = [...p.partly].sort((a, b) => a.day.localeCompare(b.day)).slice(0, 3).map((u) => `${u.name}, ${dayWords(u.day)} (${u.why})`)
+  const mails = n > 0 && `${n === 1 ? 'one mail' : `${n} mails`} could not be read whole: ${some.join('; ')}${n > 3 ? `; and ${n - 3} more` : ''}.`
+  return [p.cut && 'your mailbox is very large, so some mails were left out.', mails].filter(Boolean).join(' Also, ').replace(/^./, (c) => c.toUpperCase())
+}
