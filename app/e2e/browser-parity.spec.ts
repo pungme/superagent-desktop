@@ -434,6 +434,27 @@ test("the person's download is saved at once; a program and an agent's wait for 
   await quiet()
 })
 
+test('the page menu: a tab for a link, spelling, print, PDF', async () => {
+  const open = (p: object): Promise<void> =>
+    app.evaluate(({ webContents }, [u, params]) => {
+      const wc = webContents.getAllWebContents().find((w) => w.getURL() === u)!
+      wc.emit('context-menu', {}, {
+        x: 10, y: 10, linkURL: '', srcURL: '', mediaType: 'none', selectionText: '', misspelledWord: '',
+        dictionarySuggestions: [], isEditable: false, editFlags: {}, ...(params as object)
+      })
+    }, [base + '/', p] as const)
+  const before = await tabs(window).count()
+  await open({ linkURL: base + '/two' })
+  expect(await menu()).toContain('Open Link in New Tab')
+  await pick('Open Link in New Tab')
+  await expect(tabs(window)).toHaveCount(before + 1)
+  expect(await shown()).toBe(base + '/')
+  await open({})
+  expect(await menu()).toEqual(expect.arrayContaining(['Find in Page…', 'Print…', 'Save Page as PDF…']))
+  await open({ isEditable: true, misspelledWord: 'tomatos', dictionarySuggestions: ['tomatoes'] })
+  expect((await menu())[0]).toBe('tomatoes')
+})
+
 test("clearing a site's data removes its cookies and no other site's", async () => {
   const names = (): Promise<string[]> =>
     app.evaluate(async ({ session }) =>

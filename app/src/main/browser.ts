@@ -39,7 +39,7 @@ import { fileURLToPath } from 'url'
 import { basename, join } from 'path'
 import { EventEmitter } from 'events'
 import { randomUUID } from 'crypto'
-import { appendFileSync, renameSync, statSync } from 'fs'
+import { appendFileSync, renameSync, statSync, writeFileSync } from 'fs'
 import { execFile } from 'child_process'
 import { listeningPids } from './platform-shell'
 import { normalizeUrl, broadcastToWindows, SHARED_BROWSER_PARTITION } from './util'
@@ -549,8 +549,24 @@ function wireContextMenu(view: WebContentsView, window: BrowserWindow): void {
       if (template.length) template.push({ type: 'separator' })
     }
 
+    const id = paneIdOfWebContents(wc)
+    // The word first, as everywhere on the Mac.
+    if (params.misspelledWord) {
+      for (const word of params.dictionarySuggestions.slice(0, 5))
+        template.push({ label: word, click: () => wc.replaceMisspelling(word) })
+      if (!params.dictionarySuggestions.length)
+        template.push({ label: 'No Suggestions', enabled: false })
+      template.push({
+        label: `Learn “${params.misspelledWord}”`,
+        click: () => void wc.session.addWordToSpellCheckerDictionary(params.misspelledWord)
+      })
+      sep()
+    }
     if (params.linkURL) {
-      template.push({ label: 'Copy Link', click: () => clipboard.writeText(params.linkURL) })
+      const link = params.linkURL
+      if (id && isNavigable(link) && hasTabs(id))
+        template.push({ label: 'Open Link in New Tab', click: () => void openInTab(id, link, true) })
+      template.push({ label: 'Copy Link', click: () => clipboard.writeText(link) })
     }
 
     if (params.mediaType === 'image' && params.srcURL) {
@@ -560,6 +576,14 @@ function wireContextMenu(view: WebContentsView, window: BrowserWindow): void {
           label: 'Save Image As…',
           click: () => void saveImageAs(window, wc, params.srcURL, params.suggestedFilename)
         },
+        ...(id && /^https?:/i.test(params.srcURL) && hasTabs(id)
+          ? [
+              {
+                label: 'Open Image in New Tab',
+                click: () => void openInTab(id, params.srcURL, true)
+              }
+            ]
+          : []),
         // The rendered pixels, not a re-fetch — works even behind a login the
         // agent's own network fetch wouldn't carry, and never fights hotlink
         // protection.
@@ -612,7 +636,11 @@ function wireContextMenu(view: WebContentsView, window: BrowserWindow): void {
           }
         },
         { type: 'separator' },
-        { label: 'Copy Page URL', click: () => clipboard.writeText(wc.getURL()) }
+        { label: 'Copy Page URL', click: () => clipboard.writeText(wc.getURL()) },
+        { type: 'separator' },
+        { label: 'Find in Page…', click: () => id && sendKey(window, id, 'find') },
+        { label: 'Print…', click: () => wc.print({ printBackground: true }) },
+        { label: 'Save Page as PDF…', click: () => void savePageAsPdf(window, wc) }
       )
     }
 
@@ -660,6 +688,18 @@ function openInTab(id: string, url: string, background: boolean): boolean {
 type PaneKey = 'find' | 'find-next' | 'find-prev'
 function sendKey(window: BrowserWindow, id: string, key: PaneKey): void {
   if (!window.isDestroyed()) window.webContents.send(`browser:key:${id}`, key)
+}
+
+/** The page as a PDF, where the person says. */
+async function savePageAsPdf(window: BrowserWindow, wc: Electron.WebContents): Promise<void> {
+  const title = wc.getTitle().replace(/[/\\:]/g, '-').slice(0, 120) || 'Page'
+  const { canceled, filePath } = await dialog.showSaveDialog(window, { defaultPath: `${title}.pdf` })
+  if (canceled || !filePath || wc.isDestroyed()) return
+  try {
+    writeFileSync(filePath, await wc.printToPDF({ printBackground: true, preferCSSPageSize: true }))
+  } catch (e) {
+    dialog.showErrorBox('The PDF could not be saved', String((e as Error).message ?? e))
+  }
 }
 
 /**
