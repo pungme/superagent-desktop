@@ -83,6 +83,6 @@ export function WaitingLine({
 /** Beside "Working 12s" while no step and no waiting line says what it does. */
 export function PhaseNow({ chatId }: { chatId: string }): React.JSX.Element | null {
   const { info, now } = usePhase(chatId)
-  const words = info && now - info.since > 2000 ? phaseWords(info) : null
+  const words = info && now - info.since > 2000 ? phaseWords(info, now) : null
   return words ? <span className="easy-step-now">· {words}</span> : null
 }

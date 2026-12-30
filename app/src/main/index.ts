@@ -139,7 +139,7 @@ import { startHookServer, registerHookIpc, hookBus, hasPendingGate } from './hoo
 import { setFixerStore } from './pr-autofix'
 import { registerPromptLibraryIpc } from './prompt-library'
 import { registerAutomationIpc } from './automation'
-import { registerLoginIpc, registerLoginOffer, setAgentPidsProbe } from './logins'
+import { registerLoginIpc, registerLoginOffer, setAgentPidsProbe, trusted } from './logins'
 import { registerKeyIpc, restoreKeyAsks, setCodexPidsProbe, setKeyMessenger } from './keys'
 import { linkMacAsks } from './companion/mac-asks-live'
 import { workMark } from './work-mark'
@@ -681,7 +681,7 @@ app.whenReady().then(async () => {
   registerChatBrowserTabsIpc()
   registerDeskIpc()
   registerImageSaveIpc()
-  registerHookIpc()
+  registerHookIpc(trusted)
   startNotifyPrefs()
   registerAutomationIpc()
   registerLoginIpc(isDotWindow)
@@ -826,7 +826,8 @@ app.whenReady().then(async () => {
   // Stop with no agent running, and Stop while a "stop, and do this instead" was still ending.
   agentBus.on('stopped-idle', (p: { chatId: string; heard?: { on: boolean } }) => {
     dropSecureAsks(p.chatId)
-    failedAgentStopped(p.chatId)
+    // The phone's Stop is then answered with yes, not "no running agent".
+    if (failedAgentStopped(p.chatId) && p.heard) p.heard.on = true
     if (untilDoneOf(p.chatId).on) {
       untilDoneStopped(p.chatId)
       if (p.heard) p.heard.on = true

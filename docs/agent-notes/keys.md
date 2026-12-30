@@ -24,7 +24,39 @@ requests, `main/key-vault.ts` the store, `main/key-files.ts` file destinations, 
 
 An agent wrote `~/.curlrc` / `~/.kube/kuberc`, and a command the person had allowed sent the key to a second address.
 
-- **Every use asks. There is no "Always"**, and nothing about a yes is stored.
+- **Every use asks, unless the person pressed "Always allow" on that card** (2026-12-29, "lets please add always allow please"; the
+  first "Always" was removed in this review). It is for ONE command to the letter (`main/key-always.ts`): program, arguments, folder,
+  how the key is given, the files it names, and for a script the code in its folder (node_modules, linked folders and usual settings
+  files too). Anything changed asks again. It counts for every agent of the project, and the card says so.
+  - **Offered for two things only** (four reviews each found one more program that starts another: `arch python3 x.py`, `lockf`, sqlite3's
+    `.shell`, a kubeconfig with `exec:`). (1) python, node, ruby and perl running a file they are given, wherever the interpreter lives (a
+    venv); not `-m`, `-S`, nor a script given another program to start. (2) The short list in `main/key-programs.ts`: kubectl, curl, aws, each only
+    in the forms that start nothing and read no settings from a file. All else is "Allow once" with one sentence why. Never go back to a
+    list of bad programs. psql is left out on purpose (`\!`, `\copy … program`, .psqlrc, service files).
+  - **Adding a program**: read its documentation for every way it starts a program or takes settings from a file or the environment, refuse
+    those forms, and add a row per form to `key-always.test.ts`. kubectl: `--kubeconfig` only as `{key}`, whose content has no exec,
+    auth-provider or file names; no plugins, editors, diff, `-k`. aws: known services only, no `help`, no settings file as the key; its whole
+    install folder counts (`whole`). curl: what `guardArgs` allows, the system's one only.
+  - **Every word is one known to be good, or no Always** (review 6, after three rounds of new spellings; `isWatched`, `keyStandsAlone`,
+    `plainWord` in key-programs.ts). A file: a plain full path, found by `namedPaths`, that is a regular file or not there yet. `{key}`: alone
+    or right behind `name=`, `@`, `file://`, for scripts too (it becomes /dev/fd/3). curl: `curlValue` names what each switch may hold. A form
+    that is missing gets added there as a good one; never add a bad one to look for.
+  - **kubectl and aws have a table** (`KUBE`, `AWS`; review 7): each command with the switches it may have and what each takes. A command or
+    switch that is not there gets no Always; add it there with its kind, from the program's own help. `ALWAYS_FOR_PROGRAMS`
+    (shared/keys.ts) switches kubectl, curl and aws off in one place; scripts keep theirs.
+  - **What a yes would not survive gets none** (review 8): a command that writes or moves a file it names (`lambda invoke out.json`, `s3 cp` to this
+    Mac), except /dev/null. `aws --debug` prints the request, so it asks too; key-hide.ts knows Python's `\\'` spelling.
+  - **Behind the `--` of the real kubectl's exec and run** words are paths in the cluster, never files here (`wordsHere`). Nothing else is cut: called name, path and real file must all be named kubectl and the file must hold kubectl's own text. Belonging to the system is not enough (`/usr/bin/python3 run x -- FILE`).
+  - **A program counts by its real file** (`isReally`): the system's own, or one that holds the text only the real one has. A copy, a link or a
+    script (pyenv, Homebrew's aws) under a listed name gets none. A program built to deceive passes; what is in the file is still pinned.
+  - **A stricter rule raises `ALWAYS_RULE`** (key-vault.ts): what an older one gave leaves the vault at the next start.
+  - **The question's mark holds the code's mark**: code swapped while the card is up is another question, and `same()` looks again after the yes.
+  - **Swapped after the check and put back**: `stampOf` compares inode and ctime before and after each command; a change drops the Always
+    and tells the person. It ran once by then. A folder moved away and back is seen by its ctime moving without its mtime; one also written in
+    afterwards is not (a script may write beside itself, and that must not cost it its Always). The card says an agent could misuse it.
+  - A late Always leaves no one-time yes behind; replacing, deleting or taking back drops unused ones (`dropGrants`).
+  - Kept sealed in the vault, with a counter in the Keychain, so an old copy of the vault cannot bring one back.
+  - Only the card in the app's own window gives it, never the phone or the dot. Taken back in Settings -> Logins.
 - **The surroundings are built up, not cleaned** (`keyEnv`): a new empty home per command, PATH, a few names. Never pass
   `process.env` on. It runs in an empty folder unless it is a project tool or `in_project`; then the card names the folder and warns.
 - **`guardArgs`** (`shared/key-guard.ts`): curl, ssh, scp and psql have a list of ALLOWED switches; all others are refused. A list of

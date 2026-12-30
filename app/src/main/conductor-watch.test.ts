@@ -106,15 +106,16 @@ describe('conductor: what the workers say without being asked', () => {
       (h.db as InstanceType<typeof Database>).prepare("SELECT conductorStateWhy AS why FROM chats WHERE id = 'wk'").get()
     fail()
     expect(saved()).toEqual({ why: 'stopped on an error' })
-    failedAgentStopped('wk')
+    expect(failedAgentStopped('wk')).toBe(true)
     expect(saved()).toEqual({ why: 'stopped' })
+    expect(failedAgentStopped('wk')).toBe(false)
     // A new message is new work: the next failure is one again.
     say({ kind: 'user', text: 'go on' })
     fail()
     expect(saved()).toEqual({ why: 'stopped on an error' })
     // Mid-turn the Stop is the turn's own business.
     setGeneratingProbe(() => true)
-    failedAgentStopped('wk')
+    expect(failedAgentStopped('wk')).toBe(false)
     expect(saved()).toEqual({ why: 'stopped on an error' })
   })
 })

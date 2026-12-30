@@ -227,6 +227,10 @@ export interface ApprovalCard {
   note: string
   /** What the agent says it is for: its claim, shown as a quote of it. */
   says: string
+  /** "Always allow" is offered, on the Mac only, and what it covers. */
+  always?: string
+  /** Why it is not. */
+  noAlways?: string
 }
 
 /** How long a card waits when it is not what its kind says, and whether it outlives its call (secure-ask.ts). */
@@ -250,19 +254,22 @@ export function requestKeyUseApproval(
   card: ApprovalCard,
   signal: AbortSignal,
   life?: CardLife
-): Promise<'once' | 'deny' | 'expired'> {
+): Promise<'once' | 'always' | 'deny' | 'expired'> {
+  let rest = false
   return requestApprovalOutcome(
     workspaceId,
     sessionId,
     'mcp__cove-browser__run_with_key',
     preview,
     'login',
-    undefined,
+    (r) => {
+      rest = r
+    },
     false,
     signal,
     card,
     life
-  ).then((o) => (o === 'expired' ? 'expired' : o === 'no' ? 'deny' : 'once'))
+  ).then((o) => (o === 'expired' ? 'expired' : o === 'no' ? 'deny' : rest && card.always ? 'always' : 'once'))
 }
 
 /**
@@ -1505,7 +1512,8 @@ export function uninstallHooks(): void {
   }
 }
 
-export function registerHookIpc(): void {
+/** `trusted` (logins.ts): the message comes from the app's own window, its top frame. */
+export function registerHookIpc(trusted: (e: Electron.IpcMainEvent) => boolean): void {
   // Module scope must stay Electron-free (tests import this file): IPC wiring
   // belongs here, at registration time.
   ipcMain.on('notify:prefs', (_e, prefs: { done?: boolean; needsYou?: boolean }) => {
@@ -1515,9 +1523,11 @@ export function registerHookIpc(): void {
   // The user answered a prompt-injection gate. `trustRest` waves through the rest
   // of this (tainted) turn so a legitimate browse-then-code flow isn't a tap per
   // command.
-  ipcMain.on('guardrail:resolve', (_e, requestId: string, approve: boolean, trustRest: boolean) =>
+  ipcMain.on('guardrail:resolve', (e, requestId: string, approve: boolean, trustRest: boolean) => {
+    // "Always" for a key or a login lasts: only from the card itself, never from a page or the dot.
+    if (approve && trustRest && pendingGates.get(requestId)?.login && !trusted(e)) return
     resolveGate(requestId, approve, trustRest, 'desktop')
-  )
+  })
   ipcMain.handle('hooks:status', () => hooksInstalled())
   ipcMain.handle('hooks:install', () => installHooks())
   ipcMain.handle('hooks:uninstall', () => {

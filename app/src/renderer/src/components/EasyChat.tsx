@@ -9150,7 +9150,9 @@ export const EasyChat = memo(function EasyChat({
           ask={myGuardrailAsk}
           agentName={agentName}
           boxRef={guardRef}
-          onAnswer={(yes) => resolveGuardrailAsk(myGuardrailAsk.requestId, yes, false)}
+          onAnswer={(yes, always) =>
+            resolveGuardrailAsk(myGuardrailAsk.requestId, yes, always)
+          }
         />
       )}
       {myGuardrailAsk?.kind === 'login' && !myGuardrailAsk.card && (

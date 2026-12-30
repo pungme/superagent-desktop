@@ -3349,20 +3349,21 @@ export function untilDoneStopped(chatId: string): void {
 
 /**
  * The person pressed Stop on an agent whose turn had already failed. Its card says so, and that is kept:
- * read after a restart as "stopped on an error", the sweep sent it on.
+ * read after a restart as "stopped on an error", the sweep sent it on. True when there was one to stop.
  */
-export function failedAgentStopped(chatId: string): void {
+export function failedAgentStopped(chatId: string): boolean {
   try {
     const db = getDb()
     const info = conductorOfWorker(db, chatId)
-    if (!info || isGenerating(chatId) || getHandMark(db, chatId)) return
+    if (!info || isGenerating(chatId) || getHandMark(db, chatId)) return false
     const row = listSessions(db, info.workspaceId, { includeClosed: true }).find((r) => r.chatId === chatId)
-    if (row?.saved?.why !== 'stopped on an error') return
+    if (row?.saved?.why !== 'stopped on an error') return false
     lastTurnEnd.set(chatId, 'stopped')
     setState(db, chatId, { state: 'waiting', why: 'stopped', by: 'agent', version: STATE_RULES_VERSION })
     broadcastToWindows('conductor:changed', { workspaceId: info.workspaceId })
+    return true
   } catch {
-    // no store in this run
+    return false // no store in this run
   }
 }
 

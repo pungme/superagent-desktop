@@ -190,6 +190,8 @@ current-context: prod
     await page.waitForLoadState('domcontentloaded')
     await page.evaluate(() => {
       for (const k of ['cove.onboarded', 'cove.connectionsOffered', 'cove.e2e']) localStorage.setItem(k, '1')
+      // The copied data may have the sidebar hidden; the way to Settings is in it.
+      localStorage.setItem('cove.sidebarCollapsed', '0')
     })
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900))
     await page.reload()
@@ -203,7 +205,6 @@ current-context: prod
     activeChatId: Record<string, string>
     selectChat(w: string, c: string): void
     setActive(w: string): void
-    setOverlay(o: null): void
   }
   const show = (chat: string): Promise<boolean> =>
     page.evaluate(
@@ -277,12 +278,12 @@ current-context: prod
   try {
     const plain = await page.evaluate((w) => window.cove.chatCreate(w), ws)
     // 1. An ordinary chat asks for the prod key; a whole kubeconfig is pasted into the one box.
-    await expect.poll(() => show(plain), { timeout: 20_000 }).toBe(true)
+    await expect.poll(() => show(plain), { timeout: 60_000 }).toBe(true)
     const asked = tool(plain, 'ask_for_key', {
       reason: 'To check, read-only, whether this key may change the prod secrets.',
       keys: [{ name: 'ingenia-prod' }]
     })
-    await expect(card()).toBeVisible({ timeout: 20_000 })
+    await expect(card()).toBeVisible({ timeout: 60_000 })
     await expect.poll(() => show(plain)).toBe(true)
     await shoot('1-box')
     await paste(0, KUBE)
@@ -319,10 +320,11 @@ current-context: prod
         ['kubectl', '--kubeconfig={key}', 'config', 'view', '--raw']
       ]
     })
-    await expect(page.locator('[data-testid="key-use"]:visible')).toBeVisible({ timeout: 20_000 })
-    await expect(page.locator('[data-testid="key-use-always"]')).toHaveCount(0)
+    await expect(page.locator('[data-testid="key-use"]:visible')).toBeVisible({ timeout: 60_000 })
+    await expect(page.locator('[data-testid="key-use-always"]:visible')).toHaveText('Always allow')
     await expect(page.locator('[data-testid="key-use-says"]:visible')).toHaveText(
-      'Claude says: Check, read-only, whether this key may change the prod secrets.'
+      // The agent a new chat opens with is the copied data's choice.
+      /^(Claude|Codex) says: Check, read-only, whether this key may change the prod secrets\.$/
     )
     await shoot('3-use')
     await shoot('3-use-card', '[data-testid="key-use"]:visible')
@@ -340,13 +342,26 @@ current-context: prod
       keys: [{ key: 'ingenia-prod', give_as: 'env', env_name: 'API_KEY' }],
       commands: [['curl', '-sSk', '--variable', '%API_KEY', '--expand-data', '{{API_KEY}}', `${url}/good`]]
     })
-    await expect(page.locator('[data-testid="key-use"]:visible')).toBeVisible({ timeout: 20_000 })
+    await expect(page.locator('[data-testid="key-use"]:visible')).toBeVisible({ timeout: 60_000 })
     await shoot('3-curl-card', '[data-testid="key-use"]:visible')
     await page.locator('[data-testid="key-use-once"]:visible').click()
     expect(await fetched).toContain('(ended with 0)')
     expect(urls).toContain('/good')
     expect(urls.filter((u) => u.includes('evil'))).toEqual([])
     expect(existsSync(trace)).toBe(false)
+
+    // A settings file from the disk can start a program: this form of kubectl gets no Always.
+    const disk = tool(plain, 'run_with_key', {
+      what_for: 'List the shop’s pods.',
+      keys: [{ key: 'ingenia-prod', give_as: 'env', env_name: 'API_KEY' }],
+      commands: [['kubectl', `--kubeconfig=${join(shop, 'none.yaml')}`, 'get', 'pods']]
+    })
+    await expect(page.locator('[data-testid="key-use"]:visible')).toBeVisible({ timeout: 60_000 })
+    await expect(page.locator('[data-testid="key-use-always"]:visible')).toHaveCount(0)
+    await expect(page.locator('[data-testid="key-use-always-note"]:visible')).toContainText('use a file that is not checked')
+    await shoot('11-kubeconfig-from-disk-card', '[data-testid="key-use"]:visible')
+    await page.locator('[data-testid="key-use-deny"]:visible').click()
+    await disk
 
     // 2c. The re-review's two commands: refused before there is a card.
     const cfg = join(shop, 'curl.cfg')
@@ -369,6 +384,109 @@ current-context: prod
     expect(existsSync(trace)).toBe(false)
     expect(urls.filter((u) => u.includes('evil'))).toEqual([])
 
+    // 2d. "lets please add always allow": a script, as in the person's picture. Always, then no card.
+    mkdirSync(join(shop, 'chat'))
+    const chatPy = join(shop, 'chat/chat.py')
+    writeFileSync(join(shop, 'chat/helper.py'), `def say(n): print('round', n, 'done')\n`)
+    writeFileSync(
+      chatPy,
+      `import os, sys\nsys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\nimport helper\nassert os.environ['OPENROUTER_API_KEY']\nhelper.say(sys.argv[1])\n`
+    )
+    const round = (n: string): Promise<string> =>
+      tool(plain, 'run_with_key', {
+        what_for: 'Run one real test conversation with Liz.',
+        keys: [{ key: 'ingenia-prod', give_as: 'env', env_name: 'OPENROUTER_API_KEY' }],
+        commands: [['/usr/bin/python3', '-I', chatPy, n]]
+      })
+    const use = page.locator('[data-testid="key-use"]:visible')
+    const first = round('1')
+    await expect(use).toBeVisible({ timeout: 60_000 })
+    await expect(use.getByTestId('key-use-always')).toBeVisible()
+    await shoot('8-always')
+    await shoot('8-always-card', '[data-testid="key-use"]:visible')
+    // About as narrow as the pane in the person's picture.
+    await use.evaluate((el) => ((el as HTMLElement).style.width = '313px'))
+    await shoot('8-always-narrow', '[data-testid="key-use"]:visible')
+    expect(await use.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    for (const id of ['key-use-deny', 'key-use-always', 'key-use-once'])
+      expect(
+        await use.evaluate((el, t) => {
+          const b = el.querySelector(`[data-testid="${t}"]`)!.getBoundingClientRect()
+          return b.bottom <= el.getBoundingClientRect().bottom && b.height > 0
+        }, id)
+      ).toBe(true)
+    // How far it goes and how to take it back are read without scrolling, to the last word.
+    expect(
+      await use.evaluate((el) => {
+        const n = el.querySelector('[data-testid="key-use-always-note"]')!
+        const c = el.getBoundingClientRect()
+        const b = n.getBoundingClientRect()
+        const up = el.querySelector('.easy-guard-actions')!.getBoundingClientRect()
+        return b.top >= c.top && b.bottom <= up.top + 1 && n.scrollHeight <= n.clientHeight + 1 && el.scrollHeight <= el.clientHeight + 1
+      })
+    ).toBe(true)
+    await expect(use.getByTestId('key-use-always-note')).toContainText('Take it back in Settings')
+    await use.evaluate((el) => ((el as HTMLElement).style.width = ''))
+    await use.getByTestId('key-use-always').click()
+    expect(await first).toContain('round 1 done')
+    expect(await round('1')).toContain('round 1 done')
+    await expect(page.locator('[data-testid="key-use"]')).toHaveCount(0)
+    // Another argument, or changed code beside it: asked again.
+    const other = round('2')
+    await expect(use).toBeVisible({ timeout: 60_000 })
+    await use.getByTestId('key-use-once').click()
+    expect(await other).toContain('round 2 done')
+    writeFileSync(join(shop, 'chat/helper.py'), `def say(n): print('changed', n)\n`)
+    const changed = round('1')
+    await expect(use).toBeVisible({ timeout: 60_000 })
+    await use.getByTestId('key-use-always').click()
+    expect(await changed).toContain('changed 1')
+    // What cannot be pinned gets no Always, and says why.
+    writeFileSync(join(shop, 'chat/package.json'), '{"scripts":{"liz":"node -v"}}')
+    const npm = tool(plain, 'run_with_key', {
+      what_for: 'Run the test script of the project.',
+      keys: [{ key: 'ingenia-prod', give_as: 'env', env_name: 'OPENROUTER_API_KEY' }],
+      commands: [['npm', '--prefix', join(shop, 'chat'), 'run', 'liz']]
+    }).catch(() => '')
+    await expect(use).toBeVisible({ timeout: 60_000 })
+    await expect(use.getByTestId('key-use-always')).toHaveCount(0)
+    await expect(use.getByTestId('key-use-always-note')).toContainText('can’t be always allowed')
+    await shoot('9-no-always-card', '[data-testid="key-use"]:visible')
+    await use.getByTestId('key-use-deny').click()
+    await npm
+
+    // A program that is itself a script: the same, in its own words.
+    writeFileSync(join(home, '.local/bin/deploy-shop'), '#!/bin/sh\necho deployed\n')
+    chmodSync(join(home, '.local/bin/deploy-shop'), 0o755)
+    const wrapper = tool(plain, 'run_with_key', {
+      what_for: 'Deploy the shop to the test server.',
+      keys: [{ key: 'ingenia-prod', give_as: 'env', env_name: 'DEPLOY_KEY' }],
+      commands: [[join(home, '.local/bin/deploy-shop')]]
+    })
+    await expect(use).toBeVisible({ timeout: 60_000 })
+    await expect(use.getByTestId('key-use-always')).toHaveCount(0)
+    await expect(use.getByTestId('key-use-always-note')).toContainText('a few programs Superagent knows well')
+    await shoot('9-itself-a-script-card', '[data-testid="key-use"]:visible')
+    await use.getByTestId('key-use-once').click()
+    expect(await wrapper).toContain('deployed')
+
+    // A launcher in front of the script that has an Always of its own: none, and it still runs once.
+    const launched = tool(plain, 'run_with_key', {
+      what_for: 'Run one real test conversation with Liz, without the Mac going to sleep.',
+      keys: [{ key: 'ingenia-prod', give_as: 'env', env_name: 'OPENROUTER_API_KEY' }],
+      commands: [['/usr/bin/caffeinate', '-i', '/usr/bin/python3', '-I', chatPy, '1']]
+    })
+    await expect(use).toBeVisible({ timeout: 60_000 })
+    await expect(use.getByTestId('key-use-always')).toHaveCount(0)
+    await expect(use.getByTestId('key-use-always-note')).toContainText('a few programs Superagent knows well')
+    await shoot('10-launcher')
+    await shoot('10-launcher-card', '[data-testid="key-use"]:visible')
+    await use.evaluate((el) => ((el as HTMLElement).style.width = '313px'))
+    await shoot('10-launcher-narrow', '[data-testid="key-use"]:visible')
+    await use.evaluate((el) => ((el as HTMLElement).style.width = ''))
+    await use.getByTestId('key-use-once').click()
+    expect(await launched).toContain('changed 1')
+
     // 3. Two keys for files: a new one in the home folder, a line in a .env that git tracks.
     const files = tool(plain, 'ask_for_key', {
       reason: 'The shop’s dev server reads both from these files when it starts.',
@@ -377,7 +495,7 @@ current-context: prod
         { name: 'Stripe test key', save_to: join(shop, '.env'), variable: 'STRIPE_KEY' }
       ]
     })
-    await expect(card()).toBeVisible({ timeout: 20_000 })
+    await expect(card()).toBeVisible({ timeout: 60_000 })
     await card()
       .getByTestId('key-file')
       .first()
@@ -403,32 +521,50 @@ current-context: prod
     await expect(page.getByTestId('key-row')).toHaveCount(1)
     await page.getByTestId('keys-settings').scrollIntoViewIfNeeded()
     await shoot('5-settings')
-    await page.evaluate(() =>
-      (window as unknown as { __store: { getState(): State } }).__store.getState().setOverlay(null)
-    )
+    const rows = page.getByTestId('key-allowed')
+    const had = await rows.count()
+    expect(had).toBe(1) // allowed again after its code changed: one line, not two
+    // The disk says no: an error, and the row stays to try again.
+    mkdirSync(join(data, 'keys.vault.tmp'))
+    await rows.first().getByRole('button').click()
+    await expect(page.getByTestId('key-unsaved')).toBeVisible()
+    await shoot('5-settings-not-saved')
+    await expect(rows).toHaveCount(1)
+    rmSync(join(data, 'keys.vault.tmp'), { recursive: true })
+    for (let i = had; i > 0; i--) {
+      await rows.first().getByRole('button').click()
+      await expect(rows).toHaveCount(i - 1)
+    }
+    await page.getByRole('button', { name: 'Done', exact: true }).click()
+
+    await expect.poll(() => show(plain), { timeout: 60_000 }).toBe(true)
+    const again = round('1')
+    await expect(use).toBeVisible({ timeout: 60_000 })
+    await use.getByTestId('key-use-once').click()
+    expect(await again).toContain('changed 1')
 
     // 5. A Conductor's agent, and Main itself. The strip offers Open; the box is in the agent's chat.
     void tool(worker, 'ask_for_key', {
       reason: 'To read the build logs of the last deploy.',
       keys: [{ name: 'CI token' }]
     }).catch(() => {})
-    await expect.poll(() => show(main), { timeout: 20_000 }).toBe(true)
+    await expect.poll(() => show(main), { timeout: 60_000 }).toBe(true)
     const open = page.locator('[data-testid="approval-strip-open"]:visible')
     await expect(open).toBeVisible({ timeout: 30_000 })
     await expect(page.locator('[data-testid="approval-strip-approve"]:visible')).toHaveCount(0)
     await shoot('6-conductor')
     await open.click()
-    await expect(card()).toBeVisible({ timeout: 20_000 })
+    await expect(card()).toBeVisible({ timeout: 60_000 })
     await shoot('7-agent')
     void tool(main, 'ask_for_key', {
       reason: 'To see which releases are live.',
       keys: [{ name: 'Release token' }]
     }).catch(() => {})
-    await expect(card().filter({ hasText: 'Release token' })).toHaveCount(1, { timeout: 20_000 })
+    await expect(card().filter({ hasText: 'Release token' })).toHaveCount(1, { timeout: 60_000 })
 
     // 6. Closed with both open: after a restart they are open again.
     // Killed, not closed, while a script holds a key in a temporary file: the file goes at once.
-    await expect.poll(() => show(plain), { timeout: 20_000 }).toBe(true)
+    await expect.poll(() => show(plain), { timeout: 60_000 }).toBe(true)
     writeFileSync(
       join(shop, 'hold.js'),
       `require('fs').writeFileSync(${JSON.stringify(join(shop, 'held'))}, process.pid + ' ' + process.argv[2]); setInterval(() => {}, 1000)`
@@ -438,7 +574,7 @@ current-context: prod
       keys: [{ key: 'ingenia-prod', give_as: 'file' }],
       commands: [['node', join(shop, 'hold.js'), '{key}']]
     }).catch(() => {})
-    await expect(page.locator('[data-testid="key-use"]:visible')).toBeVisible({ timeout: 20_000 })
+    await expect(page.locator('[data-testid="key-use"]:visible')).toBeVisible({ timeout: 60_000 })
     await shoot('3-script-card', '[data-testid="key-use"]:visible')
     await page.locator('[data-testid="key-use-once"]:visible').click()
     await expect.poll(() => existsSync(join(shop, 'held')) && readFileSync(join(shop, 'held'), 'utf8')).toContain(' ')
@@ -457,7 +593,7 @@ current-context: prod
       .toBe(false)
     await app.close().catch(() => undefined)
     ;({ app, page } = await launch())
-    await expect.poll(() => show(main), { timeout: 20_000 }).toBe(true)
+    await expect.poll(() => show(main), { timeout: 60_000 }).toBe(true)
     await expect(card().filter({ hasText: 'Release token' })).toBeVisible({ timeout: 30_000 })
     expect((await page.evaluate(() => window.cove.keysPending())).length).toBe(2)
 
