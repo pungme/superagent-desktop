@@ -454,7 +454,8 @@ function Body({
       d={d}
       open={open}
       onOpen={onOpenCommand}
-      tools={tools}
+      // Its one button is Open already.
+      tools={there && !sent ? undefined : tools}
       buttons={
         sent ??
         (there || a.openOnly || isKeyTool(a.toolName) ? (

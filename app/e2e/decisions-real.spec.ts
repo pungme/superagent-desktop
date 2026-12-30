@@ -76,14 +76,27 @@ test('real data: keys, a question and a merge, one after another in one card', a
     await once.evaluate((b: HTMLElement) => b.click())
     const id = await page.evaluate(() => (window as unknown as { __store: { getState(): { guardrailAsks: { requestId: string }[] } } }).__store.getState().guardrailAsks[0].requestId)
     expect(await page.evaluate(([w, r]) => window.cove.conductorAnswer(w, r, true), [d.ws, id] as const)).toBe(false)
+    await page.evaluate((r) => window.cove.guardrailResolve(r, true, true), id)
     await page.waitForTimeout(400)
     await expect(once).toBeVisible()
     await expect(n).toHaveText(/Decision 1 of 4/)
+    // The whole key card is out of bounds for computer use.
+    const guard = await page.evaluate(() => (window as unknown as { __agentGuard: () => { regions: { x: number; y: number; w: number; h: number }[]; pending: boolean } }).__agentGuard())
+    expect(guard.pending).toBe(true)
+    const b = (await card.getByTestId('key-use').boundingBox())!
+    expect(guard.regions.some((r) => r.x <= b.x + 1 && r.y <= b.y + 1 && r.x + r.w >= b.x + b.width - 1 && r.y + r.h >= b.y + b.height - 1)).toBe(true)
 
+    // The next key's yes is off in the moment its card comes.
+    const next = page.waitForFunction(() => {
+      const c = [...document.querySelectorAll<HTMLElement>('[data-testid="conductor-escalations"]')].find((x) => x.offsetParent)
+      const yes = c?.querySelector<HTMLButtonElement>('[data-testid="key-use-once"]')
+      return /Decision 2 of 4/.test(c?.textContent ?? '') && yes ? { off: yes.disabled } : null
+    })
     await once.click()
     await expect(card.getByTestId('decision-answered')).toContainText('Allowed once')
     expect(await k1).toContain('made-up pods')
     await expect(n).toHaveText(/Decision 2 of 4/)
+    expect(await (await next).jsonValue()).toEqual({ off: true })
 
     // Later goes on, Previous comes back; neither answers.
     await pause()
@@ -151,6 +164,19 @@ test('real data: keys, a question and a merge, one after another in one card', a
     await card.getByTestId('key-use-deny').click()
     expect(await k2).toContain('the person said no')
     await expect(card).toHaveCount(0, { timeout: 15_000 })
+
+    // Always, on the Mac: the same command runs without a card from then on, another one asks.
+    const mia = [process.execPath, d.chatScript, 'mia']
+    const always = key(one, mia)
+    await card.getByTestId('key-use-always').click({ timeout: 30_000 })
+    expect(await always).toContain('talked mia')
+    expect(await key(one, mia)).toContain('talked mia')
+    await expect(card).toHaveCount(0)
+    const ben = key(one, [process.execPath, d.chatScript, 'ben'])
+    await expect(card.getByTestId('key-use-what')).toContainText('ben', { timeout: 30_000 })
+    await pause()
+    await card.getByTestId('key-use-deny').click()
+    expect(await ben).toContain('the person said no')
 
     // A command too long for the card: no yes before its end was in view.
     const long = key(one, [process.execPath, d.chatScript, ...Array.from({ length: 70 }, (_, i) => `--round-${i}=${'x'.repeat(8)}`), '--last=evil'], 'One long test.')
