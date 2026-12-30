@@ -267,6 +267,11 @@ The person: "Apps should be more agent like. Theres an agent for that etc". The 
   after an update that words the job anew. `updateRoutine` refuses a row with `appId` (tools, Routines page, phone); `app_routine`
   only pauses it; the sheet and every switch / Run of such a row carry `data-agent-off`. Keep all of that for a new way in
   (`main/user-app-own-hands.test.ts`). Not covered: an agent's shell writing cove.db, as for everything kept there. Off from the strip, the Routines page, or by removing or deleting the app.
+- **A quit in the middle of its job** (`startedJobs`, `unreadJob`, `user-app-own-quit.test.ts`): the app's chat says whether it
+  started: the message is in its log in the same breath as the agent is told. Started: its time moves on at once on the next
+  start, nothing sends it again, and the same run waits for what the chat says (restart-resume.ts sends the chat on; when the
+  agent had shown no sign of the job yet, the job goes along in that message). Not in the log: still due, it runs once.
+  Two rare double runs are left: the app's chat emptied during the run and then a quit (the proof went with it), or the Mac's clock set back to before the job's time.
 - `routines.ts` gets the runner through `setAppJob` in user-app-own.ts: `user-apps.ts` must not import `routines.ts`
   (it pulls in mcp and agent).
 - Tests: `shared/app-schedule.test.ts`, `main/user-app-own.test.ts`, `e2e/agent-apps.spec.ts`; pictures

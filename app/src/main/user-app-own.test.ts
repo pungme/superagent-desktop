@@ -54,6 +54,7 @@ describe('a run', () => {
       send: async (_c, text) => (sent.push(text), { ok: true }),
       latest: () => (sent.length ? { text: 'The report is ready.', at: clock.now } : undefined),
       now: () => clock.now,
+      given: () => undefined,
       sleep: async (ms) => void (clock.now += ms),
       ...o
     }

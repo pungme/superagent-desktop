@@ -284,6 +284,7 @@ import {
   restartPending
 } from './restart-resume'
 import { restartMessage } from '../shared/restart-resume'
+import { unreadJob } from './user-app-own'
 import { inWorktree, worktreeProject } from '../shared/worktree-path'
 import { waitsOnPerson } from './person-wait'
 import { agentLog } from './agent-log'
@@ -1698,7 +1699,7 @@ app.whenReady().then(async () => {
       },
       isWorker: isConductorWorker,
       send: (chatId, worker, promised) =>
-        resumeAfterRestart(chatId, restartMessage(worker, promised), resumesOf(chatId) + 1),
+        resumeAfterRestart(chatId, restartMessage(worker, promised) + unreadJob(getDb(), chatId), resumesOf(chatId) + 1),
       loaded: () => macIsLoaded(),
       sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
       changed: (chatId) => {
