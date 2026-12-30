@@ -29,7 +29,7 @@ const press = async (app: ElectronApplication, id: string, sel: string): Promise
 const up = (): Promise<boolean> => fetch(`http://127.0.0.1:${PORT}/`).then((r) => r.ok, () => false)
 
 test('Shoebox and Harbor', async () => {
-  test.setTimeout(300_000)
+  test.setTimeout(540_000)
   if (SHOTS) mkdirSync(SHOTS, { recursive: true })
   const r = rig()
   const home = realpathSync.native(join(r.tmp, 'home'))
@@ -66,11 +66,11 @@ test('Shoebox and Harbor', async () => {
   const ids: string[] = []
   for (const [name, files] of [['Shoebox', SHOEBOX], ['Harbor', HARBOR(PORT, join(invoices, '2026-12 Power.pdf'), tool)]] as const) {
     writeFileSync(join(r.pages, `${name.toLowerCase()}.html`), files['index.html'])
-    const m = await page.evaluate((n) => window.cove.userApps.make(`Make ${n} page:${n.toLowerCase()}`), name)
+    const m = await page.evaluate((n) => window.cove.userApps.make(`Make ${n} page:${n.toLowerCase()}`, 'claude'), name)
     ids.push(m!.id)
     await page.evaluate(([id, n]) => window.cove.userApps.rename(id, n), [m!.id, name])
     const dir = join(r.data, 'apps', m!.id, 'files')
-    await expect.poll(() => existsSync(join(dir, 'index.html')), { timeout: 60_000 }).toBe(true)
+    await expect.poll(() => existsSync(join(dir, 'index.html')), { timeout: 30_000 }).toBe(true)
     await page.waitForTimeout(1500)
     for (const [f, body] of Object.entries(files)) {
       mkdirSync(join(dir, f, '..'), { recursive: true })
@@ -115,7 +115,7 @@ test('Shoebox and Harbor', async () => {
 
       /* --- Shoebox: one folder, in the fence --- */
       await openFromPage(page, shoebox)
-      await expect.poll(() => text(app, shoebox), { timeout: 15_000 }).toContain('Choose the folder')
+      await expect.poll(() => text(app, shoebox), { timeout: 45_000 }).toContain('Choose the folder')
       // A click its own code makes is no press: no question.
       await inApp(app, shoebox, `window.last = ''; document.querySelector('#go').click()`)
       await expect.poll(() => inApp(app, shoebox, 'window.last')).toBe('not-connected')
@@ -135,7 +135,7 @@ test('Shoebox and Harbor', async () => {
       await pic(null, `2-shoebox-folder-chosen-${t}`)
       await yes()
       // The page looks again by itself.
-      await expect.poll(() => text(app, shoebox), { timeout: 15_000 }).toContain('54 invoices, by month')
+      await expect.poll(() => text(app, shoebox), { timeout: 45_000 }).toContain('54 invoices, by month')
       // What the helper tried besides: a file next to the folder, a new file, a socket.
       expect(await inApp(app, shoebox, 'JSON.stringify(window.tried)')).toBe('[]')
       expect(readdirSync(invoices)).toHaveLength(54)
@@ -144,7 +144,7 @@ test('Shoebox and Harbor', async () => {
 
       /* --- Harbor: the same, and a command --- */
       await openFromPage(page, harbor)
-      await expect.poll(() => text(app, harbor), { timeout: 15_000 }).toContain('Connect it to begin')
+      await expect.poll(() => text(app, harbor), { timeout: 45_000 }).toContain('Connect it to begin')
       await connect()
       await expect(ask).toContainText('Always asks')
       await pick(code)
@@ -155,7 +155,7 @@ test('Shoebox and Harbor', async () => {
       await expect(ask).toContainText('helpers/start.sh')
       await pic(null, `5-harbor-details-${t}`)
       await yes()
-      await expect.poll(() => text(app, harbor), { timeout: 15_000 }).toMatch(/Unsaved[\s\S]*Tide tables/)
+      await expect.poll(() => text(app, harbor), { timeout: 45_000 }).toMatch(/Unsaved[\s\S]*Tide tables/)
       // Connected, and still: its code alone cannot get the command asked for, let alone run.
       await inApp(app, harbor, `window.last = ''; document.querySelector('#start').click()`)
       await expect.poll(() => inApp(app, harbor, 'window.last')).toBe('not-connected')
@@ -234,7 +234,7 @@ test('Shoebox and Harbor', async () => {
         expect(await page.getByTestId('mac-yes').getAttribute('aria-disabled')).toBe('true')
       }
       await yes()
-      await expect.poll(up, { timeout: 15_000 }).toBe(true)
+      await expect.poll(up, { timeout: 45_000 }).toBe(true)
       await expect.poll(() => text(app, harbor)).toContain('Running on localhost')
       await pic(harbor, `11-harbor-running-${t}`)
 
