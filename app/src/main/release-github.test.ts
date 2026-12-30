@@ -164,6 +164,35 @@ describe('a release on GitHub', () => {
     expect(() => upload(id)).toThrow(/SuperAgent.dmg is not whole/)
   })
 
+  it('a connection lost right after going public: tried again, and a re-run only checks', () => {
+    const id = draft()
+    upload(id)
+    const files = filesOf(VERSION)
+    let down = 0
+    const flaky = (args: string[]): string => {
+      if (releases[0].draft === false && down-- > 0) throw new Error('HTTP 502')
+      return gh(args)
+    }
+    down = 2
+    let waits = 0
+    expect(publishDraft(flaky, id, { ...at, files, wait: () => waits++ })).toBe('v2.1.37')
+    expect(waits).toBe(2)
+
+    releases[0].draft = true
+    down = 9
+    expect(() => publishDraft(flaky, id, { ...at, files })).toThrow(/502/)
+    expect(releases[0].draft).toBe(false)
+    calls = []
+    expect(publishDraft(gh, id, { ...at, files })).toBe('v2.1.37')
+    expect(calls.some((c) => c.includes('PATCH'))).toBe(false)
+    // Public, but another commit or another file: still refused.
+    expect(() => publishDraft(gh, id, { version: VERSION, sha: 'b'.repeat(40), files })).toThrow(
+      /is for/
+    )
+    releases[0].assets[1].digest = 'sha256:other'
+    expect(() => publishDraft(gh, id, { ...at, files })).toThrow(/not the file/)
+  })
+
   it("Windows' feed goes up after the installer it names, also on a public release", () => {
     const id = draft()
     upload(id)
@@ -209,15 +238,23 @@ describe('a release on GitHub', () => {
 })
 
 describe('the release workflow', () => {
+  interface Step {
+    name?: string
+    run?: string
+    uses?: string
+    if?: string
+    env?: Record<string, string>
+  }
   interface Job {
     needs?: string | string[]
     if?: string
     permissions?: Record<string, string>
-    steps: { run?: string; uses?: string; env?: Record<string, string> }[]
+    steps: Step[]
   }
   const text = readFileSync(join(__dirname, '../../../.github/workflows/release.yml'), 'utf8')
-  let jobs: Record<string, Job> = {}
-  loadAll(text, (d) => (jobs = (d as { jobs: Record<string, Job> }).jobs))
+  let flow = {} as { jobs: Record<string, Job>; permissions: Record<string, string> }
+  loadAll(text, (d) => (flow = d as typeof flow))
+  const jobs = flow.jobs
   const needs = (j: string): string[] => [jobs[j].needs ?? []].flat()
   const runs = (j: string): string => jobs[j].steps.map((s) => s.run ?? '').join('\n')
 
@@ -258,13 +295,56 @@ describe('the release workflow', () => {
       )
       expect(/npm run release|release\.mjs( all)?$/m.test(runs(name)), name).toBe(false)
     }
+    // Word for word: `success() || …` or `!failure()` would open the gate as well.
+    for (const j of ['publish', 'typecheck', 'tests', 'mac'])
+      expect(jobs[j].if, j).toBe("needs.draft.outputs.skip != 'true'")
+    expect(needs('publish').sort()).toEqual(['draft', 'mac', 'tests', 'typecheck'])
+    expect(jobs.mirror.if).toBeUndefined()
+    expect(needs('mirror')).toEqual(['publish'])
     expect(needs('discard').sort()).toEqual([...needs('publish'), 'publish', 'windows'].sort())
     expect(text).not.toContain('continue-on-error')
   })
 
-  it('runs the whole suite and the typecheck', () => {
+  it('talks to releases only through the script, but for the link on the site', () => {
+    for (const [name, j] of Object.entries(jobs))
+      for (const s of j.steps) {
+        const says = `${s.run ?? ''} ${s.uses ?? ''}`
+        if (name === 'windows-beta')
+          expect(s.run?.trim().split('\n')).toEqual([
+            'gh release download "v$VERSION" --pattern SuperAgent-Setup.exe',
+            'gh release upload windows-beta SuperAgent-Setup.exe --clobber'
+          ])
+        else expect(says, name).not.toMatch(/\bgh\b|api\.github|curl|action-gh-release/i)
+      }
+  })
+
+  it('runs the whole suite and the typecheck, with nothing that skips them', () => {
     expect(jobs.tests.steps.map((s) => s.run)).toContain('npm test')
     expect(jobs.typecheck.steps.map((s) => s.run)).toContain('npm run typecheck')
+    for (const j of ['tests', 'typecheck', 'mac', 'publish'])
+      for (const s of jobs[j].steps) expect(s.if, `${j}: ${s.name ?? s.run}`).toBeUndefined()
+  })
+
+  it('stops the checks at once when the draft is of an earlier try', () => {
+    expect((jobs.draft as { outputs?: object }).outputs).toMatchObject({
+      attempt: '${{ github.run_attempt }}'
+    })
+    for (const j of ['tests', 'typecheck']) {
+      const at = jobs[j].steps.findIndex((s) => s.env?.MADE_IN)
+      expect(jobs[j].steps[at].env).toEqual({
+        MADE_IN: '${{ needs.draft.outputs.attempt }}',
+        THIS_TRY: '${{ github.run_attempt }}'
+      })
+      expect(at, j).toBe(1)
+    }
+  })
+
+  it('installs the Mac app that is signed from scratch', () => {
+    expect(jobs.mac.steps.map((s) => s.run)).toContain('npm ci')
+    for (const s of jobs.mac.steps) {
+      expect(s.uses ?? '').not.toContain('app-deps')
+      expect(JSON.stringify(s)).not.toContain('node_modules')
+    }
   })
 
   it("keeps Apple's secrets in the one build step, and files out of artifacts and caches", () => {
@@ -274,7 +354,9 @@ describe('the release workflow', () => {
         expect(apple, name).toBe(s.run === 'node scripts/release.mjs build')
         expect(s.uses ?? '').not.toMatch(/artifact/)
       }
-    expect(jobs.tests.permissions ?? jobs.typecheck.permissions).toBeUndefined()
+    expect(flow.permissions).toEqual({ contents: 'read' })
+    expect(jobs.tests.permissions).toBeUndefined()
+    expect(jobs.typecheck.permissions).toBeUndefined()
   })
 })
 

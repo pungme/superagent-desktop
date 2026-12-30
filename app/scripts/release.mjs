@@ -143,12 +143,14 @@ function checkGitClean() {
     die(`these commits are not on origin/${branch} yet:\n\n${ahead}`, `git push origin ${branch}`)
 }
 
-function readVersion() {
+/** `tagged`: a tag is fine when it is on this commit (publishing again after a lost connection). */
+function readVersion({ tagged = false } = {}) {
   const v = JSON.parse(readFileSync(join(APP, 'package.json'), 'utf8')).version
   if (!existsSync(join(APP, `notes-${v}.md`)))
     die(`app/notes-${v}.md is missing — every release has notes.`, `write app/notes-${v}.md`)
   const tags = run('git', ['tag', '--list', `v${v}`]).trim()
-  if (tags) die(`tag v${v} already exists — the version was not bumped.`)
+  if (tags && !(tagged && run('git', ['rev-list', '-n', '1', `v${v}`]).trim() === head()))
+    die(`tag v${v} already exists — the version was not bumped.`)
   return v
 }
 
@@ -416,7 +418,9 @@ function upload(id, version, files) {
 
 function publish(id, version, files) {
   step(`Publishing${isBeta(version) ? ' (prerelease / beta channel)' : ''}`)
-  const latest = onGithub(() => publishDraft(gh, id, { version, sha: head(), files }))
+  const latest = onGithub(() =>
+    publishDraft(gh, id, { version, sha: head(), files, wait: () => spawnSync('sleep', ['10']) })
+  )
   console.log(
     isBeta(version)
       ? `\n  Released ${version} to the beta channel (prerelease). Latest is still ${latest}.\n`
@@ -466,14 +470,14 @@ function mirror(version, { download }) {
 
 // ------------------------------------------------------------------- main
 
-function preflight({ credentials }) {
+function preflight({ credentials, tagged }) {
   step(`Checking ${credentials ? 'credentials and ' : ''}the working tree`)
   if (credentials) {
     loadEnv()
     checkCredentials()
   }
   checkGitClean()
-  const version = readVersion()
+  const version = readVersion({ tagged })
   console.log(`  releasing ${version}`)
   return version
 }
@@ -519,9 +523,15 @@ const parts = {
     onGithub(() => uploadWindows(gh, id, { version, sha: head(), pathOf }))
     console.log('  Windows installer added ✓')
   },
-  publish: () => publish(id, preflight({ credentials: false }), builtFiles()),
+  publish: () => publish(id, preflight({ credentials: false, tagged: true }), builtFiles()),
   mirror: () => mirror(packageVersion(), { download: true }),
-  discard: () => console.log(`  draft: ${onGithub(() => discardDraft(gh, id))}`),
+  discard() {
+    const was = onGithub(() => discardDraft(gh, id))
+    console.log(`  draft: ${was}`)
+    // The one failure "Re-run all jobs" cannot repair: it would find the tag and skip everything.
+    if (was === 'public')
+      console.log('  The release is out. Use "Re-run failed jobs" for the rest.')
+  },
 
   /** `npm run release`: the whole thing on this Mac. Nothing is on GitHub before the files are verified. */
   async all() {

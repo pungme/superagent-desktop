@@ -1,5 +1,5 @@
 // The picture people see when superagent.computer is shared (og:image): the landing page's logo, headline and live hero
-// (the Conductor with its agents, photographed from docs/index.html) on one 1200x630 card. Run it again when the landing hero changes: `node scripts/link-preview.mjs`.
+// (the Conductor with its three developer jobs, photographed from docs/index.html) on one 1200x630 card. Run it again when the landing hero changes: `node scripts/link-preview.mjs`.
 // Apps cache a preview by its address, so a new picture needs a NEW file name here and in the og:/twitter: tags of
 // docs/index.html, docs/docs/index.html, docs/privacy.html and docs/support.html.
 // Everything that matters stays in the middle: some apps crop the card to a square.
@@ -9,7 +9,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const docs = resolve(dirname(fileURLToPath(import.meta.url)), '../../docs')
-const out = resolve(process.argv[2] || join(docs, 'link-preview-2026-12-29.png'))
+const out = resolve(process.argv[2] || join(docs, 'link-preview-2026-12-30.png'))
 const data = (file, type) => `data:image/${type};base64,${readFileSync(join(docs, file)).toString('base64')}`
 
 const card = (hero) => `<!doctype html><meta charset="utf-8"><style>
@@ -36,10 +36,10 @@ try {
   const site = await browser.newPage({ viewport: { width: 1440, height: 1600 }, deviceScaleFactor: 2, colorScheme: 'light' })
   await site.route(/^https?:/, (r) => r.abort())
   await site.goto(pathToFileURL(join(docs, 'index.html')).href, { waitUntil: 'domcontentloaded' })
-  await site.addStyleTag({ content: '.hl-phone { visibility: hidden !important; } .hl-mac { box-shadow: none !important; }' })
-  await site.waitForFunction(() => document.querySelector('.mock')?.dataset.step === 'conductor-done', null, { timeout: 60_000 })
+  await site.addStyleTag({ content: '.hl-phone { visibility: hidden !important; } .mock-glow { display: none !important; } .hl-mac { box-shadow: none !important; } body, main, section { background: transparent !important; }' })
+  await site.waitForFunction(() => document.querySelector('.mock')?.dataset.step === 'asks', null, { timeout: 60_000 })
   await site.waitForTimeout(900)
-  const hero = (await site.locator('.hl-stage').screenshot({ omitBackground: true })).toString('base64')
+  const hero = (await site.locator('.hl-mac').screenshot({ omitBackground: true })).toString('base64')
   const page = await browser.newPage({ viewport: { width: 1200, height: 630 }, deviceScaleFactor: 1 })
   await page.setContent(card(`data:image/png;base64,${hero}`))
   await page.evaluate(() => Promise.all([...document.images].map((i) => i.decode())))
