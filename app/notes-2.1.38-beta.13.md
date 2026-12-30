@@ -14,7 +14,7 @@
 - **Today shows the project icon and name** beside each row, including projects with the same name.
 - **Drag the icon strip into your own order.** Move up/down and keyboard shortcuts are available too.
 - **The sidebar's bottom edge stays readable**, without cutting labels in half.
-- **Find Settings with quick search.** Search for a page or setting and jump straight to it.
+- **Find Settings with quick search.** Search for a page or setting and jump straight to it. Windows shortcut hints use Ctrl and Alt.
 - **The Statistics chart has a shared baseline**, clearer dates and no leftover ring after a click.
 - **Files has a clearer layout**, with icons by file type, aligned rows and image thumbnails.
 - **Reorder browser tabs** by dragging them.

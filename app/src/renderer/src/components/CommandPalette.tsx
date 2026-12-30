@@ -1370,7 +1370,7 @@ function Footer({
           onClick={a.on}
         >
           {a.label}
-          <kbd>{a.keys}</kbd>
+          <kbd>{keyLabel(a.keys)}</kbd>
         </button>
       ))}
     </div>
