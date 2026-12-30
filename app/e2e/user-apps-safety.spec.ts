@@ -438,3 +438,31 @@ test('what a page saves as it goes is kept', async () => {
     if (open) await app.close()
   }
 })
+
+test('an older page that is slow to go does not write over the newer one', async () => {
+  test.setTimeout(120_000)
+  const { r, app, page } = await start()
+  try {
+    const { id } = await made(r, app, page)
+    const saved = (): Record<string, string> => savedIn(join(r.data, 'apps', id, 'data.json'))
+    // The next page writes an entry by itself as it starts: once, not again when it starts once more.
+    writeFileSync(
+      join(r.data, 'apps', id, 'files', 'index.html'),
+      `<!doctype html><title>Two</title><script>if (superagent.data.get('go')) { superagent.data.remove('go'); superagent.data.set('both', 'new') }</script>`
+    )
+    await inApp(app, id, 'location.reload()')
+    await expect.poll(() => inApp(app, id, 'document.title')).toBe('Two')
+    for (const ms of [250, 350, 420]) {
+      await inApp(app, id, `['go', 'both', 'mine'].forEach((k) => superagent.data.remove(k)); superagent.data.set('both', 'start'); 0`)
+      await page.waitForTimeout(800)
+      await inApp(app, id, `superagent.data.set('go', 1); addEventListener('unload', () => { const t = Date.now(); while (Date.now() - t < ${ms});
+        superagent.data.set('both', 'older'); superagent.data.set('mine', ${ms}); superagent.data.set('mine', ${ms} + 1) }); location.reload()`)
+      await expect.poll(() => saved()['d:mine'], { timeout: 5000 }).toBe(`${ms + 1}`)
+      await page.waitForTimeout(700)
+      expect.soft(saved(), `${ms} ms`).toMatchObject({ 'd:both': '"new"', 'd:mine': `${ms + 1}` })
+      expect.soft(await inApp(app, id, "superagent.data.get('mine')"), 'on the page too').toBe(ms + 1)
+    }
+  } finally {
+    await app.close()
+  }
+})
