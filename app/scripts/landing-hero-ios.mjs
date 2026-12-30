@@ -5,14 +5,14 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
-import { projects, steps, settled } from './landing-hero-scenes.mjs'
+import { projects, steps, settled, everyday } from './landing-hero-scenes.mjs'
 
 const [udid, to, only, screen] = process.argv.slice(2), out = resolve(to), tmp = mkdtempSync(join(tmpdir(), 'hero-ios-'))
 mkdirSync(out, { recursive: true })
 const sim = (...a) => execFileSync('xcrun', ['simctl', ...a], { stdio: ['ignore', 'pipe', 'pipe'], env: process.env })
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 const now = Date.now(), app = 'dev.pungme.superagent.ios'
-const BRIEFS = [['It fails since Monday. Find out why and fix it', 'Follow the system, on its own branch', 'Profile it first, then fix the cause'], ['Group the 14 receipts, then email Marta', 'Seven dinners and one shopping list']]
+const BRIEFS = [['It fails since Monday. Find out why and fix it', 'Follow the system, on its own branch', 'Profile it first, then fix the cause'], []]
 const wire = (project, list) => list.map((a, n) => ({ chatId: `${project ? 'h' : 's'}${a.i}`, ticket: 101 + a.i, title: projects[project].chats[a.i], summary: a.summary || a.latest || '', preview: a.latest, icon: a.icon, branch: a.branch, files: a.files, messages: a.messages, progress: a.progress, ask: a.ask, approval: a.approval,
   status: a.state === 'working' || a.state === 'needs-you' ? a.state : 'idle', state: a.state, updatedAt: now - n * 1000 }))
 // A message sent while Main still works waits at the end of the chat: each new one starts after the turn before has ended.
@@ -24,6 +24,14 @@ sim('status_bar', udid, 'override', '--time', '9:41', '--batteryState', 'dischar
 // The app shows real clock times: a time zone in which it is 9:41 now.
 const d = new Date(), off = ((9 * 60 + 41 - d.getUTCHours() * 60 - d.getUTCMinutes() + 720 + 1440) % 1440) - 720
 process.env.SIMCTL_CHILD_TZ = `GMT${off < 0 ? '-' : '+'}${String(Math.floor(Math.abs(off) / 60)).padStart(2, '0')}${String(Math.abs(off) % 60).padStart(2, '0')}`
+// The everyday chat: a normal chat in its own project, from a file the demo mode reads (-realChat).
+const p = everyday, tool = (id, name, detail) => ({ kind: 'tool', id, name, detail }), did = (toolId) => ({ kind: 'tool_result', toolId, ok: true, summary: 'ok' })
+const reading = [{ kind: 'user', id: 'u1', text: p.asks, images: [], from: 'desktop' }, { kind: 'assistant', id: 'a1', text: p.first }, ...Array.from({ length: 14 }, (_, i) => [tool(`r${i}`, 'Read', `receipt-${i + 1}.jpg`), ...(i < 13 ? [did(`r${i}`)] : [])]).flat()]
+const asking = [...reading, did('r13'), tool('w', 'Write', `${p.title}.pdf`), did('w'), { kind: 'assistant', id: 'a2', text: p.ready }, tool('m', 'mcp__cove-browser__mail_send', p.mail.to),
+  { kind: 'approval', id: 'g', toolName: 'mcp__cove-browser__mail_send', preview: p.preview, approvalKind: 'permission', expiresAt: now + 6e5, line: `Wants to send an email to ${p.mail.to}`, risk: 'sends an email' }]
+const sent = [...asking, { kind: 'approval_end', id: 'g', outcome: 'approved', by: 'desktop' }, did('m'), { kind: 'assistant', id: 'a3', text: p.sent }, { kind: 'turn_end', ok: true, subtype: 'success' }]
+const chat = { receipts: reading, 'send-ask': asking, sent }
+const docsDir = () => join(sim('get_app_container', udid, app, 'data').toString().trim(), 'Documents')
 const cache = join(sim('get_app_container', udid, app, 'data').toString().trim(), 'Library/Application Support/cache/harness')
 const before = sim('ui', udid, 'appearance').toString().trim()
 try {
@@ -41,6 +49,16 @@ try {
       sim('launch', '--terminate-running-process', udid, app, '-sidebarHarness', '-withConductor', '-conductorMac', '-siteName', projects[at].name, '-otherName', projects[1 - at].name, '-openChat', 'cm', '-tab', 'projects', '-sidebar.mode', 'projects')
       await wait(screen ? 4500 : 3200)
       sim('io', udid, 'screenshot', join(out, `ios-${step.id}${screen ? '-agents' : ''}-${theme}.png`))
+    }
+    for (const id of Object.keys(chat).filter((x) => !only || only.split(',').includes(x))) {
+      const file = join(docsDir(), 'realchat.json')
+      try { sim('terminate', udid, app) } catch {}
+      writeFileSync(file, JSON.stringify(chat[id].map((data, n) => ({ seq: n + 1, ts: now - (60 - n) * 1000, chatId: 'c1', data }))))
+      // -hang.chats: a slow start on a busy Mac makes the app call the chat frozen and say so above it; it starts with no such memory.
+      // -withAsk: the demo mode's chat is not at work (its own words are replaced by the file).
+      sim('launch', '--terminate-running-process', udid, app, '-sidebarHarness', '-realChat', '-openChat', 'c1', '-chatTitle', p.title, '-siteName', p.project, '-tab', 'projects', '-sidebar.mode', 'projects', '-permissionMode', 'ask', '-noKeyboard', '-hang.chats', '{}', ...(id === 'sent' ? ['-withAsk'] : []))
+      await wait(9000) // the chat opens over the start screen; on a busy Mac that takes a while
+      sim('io', udid, 'screenshot', join(out, `ios-${id}-${theme}.png`)); rmSync(file, { force: true })
     }
   }
 } finally { sim('terminate', udid, app); sim('ui', udid, 'appearance', before); sim('status_bar', udid, 'clear') }
