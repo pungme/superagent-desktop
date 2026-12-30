@@ -58,6 +58,7 @@ export function RoutineRunView({ routine }: { routine: Routine }): React.JSX.Ele
         <button
           className="routine-run-bar-play"
           title="Run now"
+          data-agent-off={routine.appId ? '' : undefined}
           onClick={() => window.cove.routinesRunNow(routine.id)}
         >
           ▶

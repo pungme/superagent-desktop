@@ -13,7 +13,7 @@ import { DEFAULT_PROVIDER, toProvider, type AgentProvider } from '../shared/agen
 import type { RoutineStep } from './agent-backend'
 import { accountEnv, listAccounts, markLimited } from './accounts'
 import { nextSlot, parseSchedule } from '../shared/app-schedule'
-import { appJobRunner, type OwnRun } from './user-app-own'
+import { appJobRunner, settleOwnJobs, type OwnRun } from './user-app-own'
 import { nextRunAt, runOnBestAccount, type AccountRunResult } from './routine-accounts'
 
 /**
@@ -173,11 +173,10 @@ export function updateRoutine(
   id: string,
   patch: { prompt?: string; intervalMs?: number }
 ): boolean {
-  const row = db.prepare('SELECT intervalMs, schedule FROM routines WHERE id = ?').get(id) as
-    { intervalMs: number; schedule: string | null } | undefined
-  if (!row) return false
-  // An app's agent has a day and an hour, set in the app: no interval beside it.
-  if (row.schedule) patch = { prompt: patch.prompt }
+  const row = db.prepare('SELECT intervalMs, appId FROM routines WHERE id = ?').get(id) as
+    { intervalMs: number; appId: string | null } | undefined
+  // An app's agent does what the person switched on above the app, then: nothing else changes it.
+  if (!row || row.appId) return false
   if (typeof patch.prompt === 'string') {
     const prompt = patch.prompt.trim()
     if (!prompt) return false
@@ -348,7 +347,8 @@ async function runAppRoutine(routine: Routine & { appId: string; schedule: strin
     running.delete(routine.id)
   }
   if (r.gone) deleteRoutine(routine.id)
-  else {
+  if (r.changed) settleOwnJobs(db)
+  if (!r.gone) {
     // The person may have picked another time, or stopped it, while it ran.
     const row = db.prepare('SELECT schedule FROM routines WHERE id = ?').get(routine.id) as { schedule: string } | undefined
     const slot = parseSchedule(row?.schedule)
@@ -366,7 +366,8 @@ async function runAppRoutine(routine: Routine & { appId: string; schedule: strin
 }
 
 export async function runRoutine(routine: Routine): Promise<void> {
-  if (routine.appId && routine.schedule) return runAppRoutine({ ...routine, appId: routine.appId, schedule: routine.schedule })
+  // An app's is never run any other way.
+  if (routine.appId) return runAppRoutine({ ...routine, appId: routine.appId, schedule: routine.schedule ?? '' })
   if (running.has(routine.id)) return
   running.add(routine.id)
   const runId = randomUUID()
@@ -530,6 +531,7 @@ export function startRoutines(): void {
   // forever, invisible in the UI, driving the browser in the background — which
   // read as "an agent keeps running though I have no routines".
   db.prepare('DELETE FROM routines WHERE workspaceId NOT IN (SELECT id FROM workspaces)').run()
+  settleOwnJobs(db)
   // No run can survive an app restart (the in-memory `running` set and the child
   // process are both gone), so any routine still marked "running" is stale — clear
   // it, or its Run button and status would look wedged forever.

@@ -2,6 +2,12 @@
  * When an app's agent works by itself: "fri 15:00", "weekdays 08:30", "daily 08:30". Clock time of
  * this Mac, so a change to summer time keeps 15:00 at 15:00 (main/user-app-own.ts runs it).
  */
+/** Said to an agent, or to the phone: this is not a routine like the others. */
+export const OWN_TIME_WORDS =
+  'This is an app’s agent working by itself. What it does and when is only for the person to switch on or change, in the line above that app. Tell them that.'
+/** Why it went off: a newer Superagent words the job differently than the person agreed to. */
+export const OWN_JOB_CHANGED = 'Its job is worded differently now. Look at it and switch it on again.'
+
 export const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const
 export interface Slot {
   days: number[]

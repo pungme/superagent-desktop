@@ -435,7 +435,7 @@ export function registerUserApps(): void {
       app: (id) => {
         const a = isAppId(id) ? appRow(getDb(), id) : undefined
         // Its chat may have been archived or deleted meanwhile: the app's own way back to one.
-        return a && { name: a.name, origin: a.origin, chatId: chatOf(a) }
+        return a && { origin: a.origin, catalogId: a.catalogId, chatId: chatOf(a) }
       },
       working: isGenerating,
       waits: waitsOnPerson,

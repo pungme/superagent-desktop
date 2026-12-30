@@ -272,6 +272,9 @@ function RoutineCard({
               if (e.key === 'Enter' && (cmdKey(e) || ctrlKey(e))) void savePrompt()
             }}
           />
+        ) : r.appId ? (
+          // What the person switched on above the app: read here, changed only there.
+          <p className="rov-prompt own">{r.prompt}</p>
         ) : (
           <button
             className="rov-prompt"
@@ -284,7 +287,8 @@ function RoutineCard({
             {r.prompt}
           </button>
         )}
-        <label className="rov-toggle" title={r.enabled ? 'Pause' : 'Resume'}>
+        {/* An app's agent is switched on and started by the person, never by one that works this window. */}
+        <label className="rov-toggle" data-agent-off={r.appId ? '' : undefined} title={r.enabled ? 'Pause' : 'Resume'}>
           <input
             type="checkbox"
             checked={r.enabled === 1}
@@ -296,6 +300,7 @@ function RoutineCard({
         <button
           className="rov-icon"
           title="Run now"
+          data-agent-off={r.appId ? '' : undefined}
           disabled={status === 'running'}
           onClick={() => {
             window.cove.routinesRunNow(r.id)

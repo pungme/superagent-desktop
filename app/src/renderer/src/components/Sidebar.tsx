@@ -317,6 +317,7 @@ function RoutineRow({ routine }: { routine: Routine }): React.JSX.Element {
       <button
         className="routine-tree-run"
         title="Run now"
+        data-agent-off={routine.appId ? '' : undefined}
         onClick={(e) => {
           e.stopPropagation()
           window.cove.routinesRunNow(routine.id)
