@@ -105,7 +105,9 @@ for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
       await page.getByTestId('sidebar-apps').click()
       await expect(store.locator('.appsp-mine')).toHaveCount(5)
       await expect(store.locator('[data-app="bills"]').getByRole('button', { name: 'Open Bills' })).toBeVisible()
-      await expect(store.getByRole('button', { name: /^Get / })).toHaveCount(0)
+      // Only Inbox is left: it has no page to use here, and inbox.spec.ts of its own.
+      await expect(store.getByRole('button', { name: /^Get / })).toHaveCount(1)
+      await expect(store.getByRole('button', { name: 'Get Inbox' })).toBeVisible()
       await both('04-yours')
       // Sending one that has nothing of the person's in it.
       const send = async (): Promise<void> => {
