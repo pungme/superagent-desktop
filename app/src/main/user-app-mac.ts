@@ -145,20 +145,20 @@ export function macState(id: string, origin: string): MacState | undefined {
  * read may hold anything, and must not become code. Kept once it was connected: it may have kept some of it.
  */
 export function strictPage(id: string): boolean {
-  const a = appRow(getDb(), id)
-  if (!a) return true
-  if (a.origin !== 'made') return false
-  const r = requestOf(id)
-  return !r.ok || !!r.request || store().everAllowed(id)
-}
-/** It asks for the Mac or once had it: what it says is a stranger's text (user-apps-tools.ts). */
-export const readsTheMac = (id: string): boolean => {
   try {
-    return strictPage(id)
-  } catch {
+    const a = appRow(getDb(), id)
+    if (!a) return true
+    if (a.origin !== 'made') return false
+    const r = requestOf(id)
+    return !r.ok || !!r.request || store().everAllowed(id)
+  } catch (e) {
+    // Its page is waiting for this answer: it opens, with the stricter policy.
+    console.error('[user-apps] what this app asks for could not be looked up', id, String(e))
     return true
   }
 }
+/** It asks for the Mac or once had it: what it says is a stranger's text (user-apps-tools.ts). */
+export const readsTheMac = strictPage
 
 /* ---------- questions ---------- */
 
