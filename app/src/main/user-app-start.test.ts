@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { appPaths, type AppPaths } from './user-app-files'
+import { registerAppSteps, stepsOf } from './user-app-steps'
 import { startApp, startState, sayDoing, givenJob, type StartDeps } from './user-app-start'
 
 let dir: string
@@ -86,6 +87,48 @@ describe('starting an app’s agent', () => {
       job: { what: 'x', found: '2 things' },
       now: 'Opening the checkout'
     })
+  })
+  it('takes a month and a folder, and nothing less', async () => {
+    const m = { ...d, app: () => ({ ...row, catalogId: 'example-month' }) }
+    for (const bad of [{}, { month: '2026-12' }, { paths: [dir] }, { month: '2026-13', paths: [dir] }, { month: '2026-12', paths: ['relative'] }, { month: '2026-12', paths: ['/no/such'] }])
+      expect(await startApp(row.id, bad, m)).toMatchObject({ ok: false })
+    expect(sent).toEqual([])
+    keep({ things: [{ id: 'a' }] })
+    expect(await startApp(row.id, { month: '2026-12', paths: [dir] }, m)).toEqual({ ok: true })
+    expect(sent).toEqual([`Count this month:\n\nDecember 2026\n${dir}`])
+    // Only what counts is counted (`having`).
+    keep({ things: [{ id: 'a' }, { id: 'b' }, { id: 'c', where: '/c' }] })
+    expect(startState({ ...row, catalogId: 'example-month' }, () => [], paths, { working: true, online: true, stoppedAt: 0 }, d.get).job?.found).toBe('1 counted thing')
+  })
+  it('an app’s own steps: refused first, its own words, a conversation elsewhere, and put back when it did not start', async () => {
+    const seen: string[] = []
+    const steps = {
+      ready: async (_a: unknown, g: { words?: string }) => (g.words === 'no' ? { why: 'Mail first.', mail: true as const } : undefined),
+      begin: async () => ({ what: 'Mine', text: 'My words', done: () => void seen.push('done') }),
+      apart: async (_id: string, item: string) => ({ ok: true as const, chat: { id: `chat-${item}`, workspace: 'w' } }),
+      over: () => void seen.push('over')
+    }
+    const s = { ...d, app: () => ({ ...row, catalogId: 'example-lines' }), steps: () => steps }
+    expect(await startApp(row.id, { words: 'no' }, s)).toEqual({ ok: false, why: 'Mail first.', mail: true })
+    expect([sent, seen]).toEqual([[], []])
+    expect(await startApp(row.id, { words: 'x' }, s)).toEqual({ ok: true })
+    expect([sent, seen]).toEqual([['My words'], ['done']])
+    expect(await startApp(row.id, { item: 'i1' }, s)).toEqual({ ok: true, chat: { id: 'chat-i1', workspace: 'w' } })
+    expect(sent).toHaveLength(1)
+    expect(await startApp(row.id, { words: 'x' }, { ...s, send: async () => ({ ok: false, error: 'gone' }) })).toMatchObject({ ok: false })
+    expect(seen).toEqual(['done', 'over'])
+    expect(givenJob(row.id, d.get)?.what).toBe('Mine')
+    // A step that breaks is a start that did not happen, and the next one may.
+    expect(await startApp(row.id, { words: 'x' }, { ...s, steps: () => ({ ...steps, begin: async () => Promise.reject(new Error('x')) }) })).toMatchObject({ ok: false })
+    expect(seen).toEqual(['done', 'over', 'over'])
+    expect(await startApp(row.id, { words: 'x' }, s)).toEqual({ ok: true })
+    // Without any steps, a button that goes elsewhere starts nothing.
+    expect(await startApp(row.id, { item: 'i1' }, { ...s, steps: undefined })).toMatchObject({ ok: false })
+  })
+  it('gives steps only to an app of ours', () => {
+    registerAppSteps('example-lines', {})
+    expect(stepsOf({ origin: 'ours', catalogId: 'example-lines' })).toBeTruthy()
+    for (const origin of ['received', 'made']) expect(stepsOf({ origin, catalogId: 'example-lines' })).toBeUndefined()
   })
   it('leaves the page no way to start: only the window’s own channel does', () => {
     for (const f of ['user-app-view.ts', 'user-app-guard.ts', 'user-app-hand.ts', 'user-apps-tools.ts'])

@@ -94,6 +94,12 @@ export interface AppAgentState {
   stopped?: number
   /** What the person started with one action, while the chat is still about it (shared/app-job.ts). */
   job?: AppJobState
+  /** The page's say on which of its buttons stands out now (AppAction.label). */
+  next?: string
+  /** What a start for a month begins with: the month asked for most likely now, and the folder used last. */
+  offer?: { month: string; folder: string }
+  /** Nothing is in it yet: its first screen shows instead of an empty page. */
+  blank?: true
   /** What waits in the app and was never looked into. */
   open?: AppOpenItem[]
   /** The entry the person chose in the page, whose address or file can be opened. */
@@ -125,15 +131,20 @@ export interface AppOpenItem {
 export interface AppGiven {
   words?: string
   paths?: string[]
+  /** Web addresses, of pages the person ticked. */
+  pages?: string[]
   item?: string
   /** A button of the app's (AppAction.label), with the folder in `paths` if it asks for one. */
   action?: string
   /** `words` are a follow-up on the result, said as they are. */
   follow?: true
+  /** For an app that starts for a month (AppStart.month): 2026-12, with the folder in `paths`. */
+  month?: string
   /** The last one once more. */
   again?: true
 }
-export type AppStarted = { ok: true } | { ok: false; why: string; offline?: true }
+/** `chat`: it went to a conversation of its own. `mail`: Apple Mail has to be connected first, the panel has the button. */
+export type AppStarted = { ok: true; chat?: { id: string; workspace: string } } | { ok: false; why: string; offline?: true; mail?: true }
 export interface AppOwnTime {
   /** shared/app-schedule.ts */
   when: string

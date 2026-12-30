@@ -1,4 +1,5 @@
-import { CATALOG } from '../shared/app-catalog'
+import { agentOf, CATALOG } from '../shared/app-catalog'
+import { writeFile } from 'node:fs/promises'
 import { app, BrowserWindow, dialog, ipcMain, net, shell } from 'electron'
 import { isInboxApp } from '../shared/inbox'
 import { AGENT_PROVIDERS, type AgentProvider } from '../shared/agent-provider'
@@ -33,8 +34,10 @@ import {
 } from './user-app-share'
 import { appPaths, keepVersion, listSource, undoSteps, undoVersion, type AppPaths } from './user-app-files'
 import {
+  appPage,
   appStill,
   appUnsaved,
+  onAppSaved,
   onAppUnsaved,
   appsWindowFocused,
   closeAppsOf,
@@ -80,6 +83,9 @@ import { receivedChatScope } from './user-app-guard'
 import { isGenerating, logBus } from './companion/log'
 import { appAgentState } from './user-app-agent'
 import { startApp, startState } from './user-app-start'
+import { registerExampleSteps } from './user-app-examples'
+import { stepsOf } from './user-app-steps'
+import { changesThisWeek } from './project-pulse'
 import { authWaitOf } from './auth-waits'
 import { closeAsk, disconnect, forgetMac, macState, onMacChanged, registerUserAppMac } from './user-app-mac'
 import { dropOwnTime, ownTime, runOwnJob, setAppJob, setOwnTime } from './user-app-own'
@@ -100,7 +106,9 @@ let stoppedAtOf = (_chatId: string): number => 0
 function agentState(a: AppRow, working: boolean): AppAgentState {
   const wait = authWaitOf(a.chatId)
   try {
+    const offer = stepsOf(a)?.offer?.(a)
     return {
+      ...(offer ? { offer } : {}),
       ...appAgentState(a.chatId, working),
       ...startState(
         a,
@@ -181,6 +189,7 @@ export async function startUserApp(id: string, given: AppGiven): Promise<AppStar
     working: (chatId) => isGenerating(chatId) || restartPending(chatId),
     online: () => net.isOnline(),
     send: (chatId, text) => askFromDot(chatId, text),
+    steps: stepsOf,
     get: kvGet,
     set: kvSet,
     now: Date.now
@@ -193,7 +202,9 @@ const toGiven = (g: unknown): AppGiven => {
   const o = (g && typeof g === 'object' ? g : {}) as Record<string, unknown>
   return {
     ...(typeof o.words === 'string' ? { words: o.words } : {}),
+    ...(typeof o.month === 'string' ? { month: o.month } : {}),
     ...(Array.isArray(o.paths) ? { paths: o.paths.filter((p): p is string => typeof p === 'string') } : {}),
+    ...(Array.isArray(o.pages) ? { pages: o.pages.filter((p): p is string => typeof p === 'string') } : {}),
     ...(typeof o.item === 'string' ? { item: o.item } : {}),
     ...(typeof o.action === 'string' ? { action: o.action } : {}),
     ...(o.follow === true ? { follow: true } : {}),
@@ -475,6 +486,12 @@ export function registerUserApps(): void {
   registerUserAppMac()
   onMacChanged(tellApps, reloadApp)
   onAppUnsaved(tellApps)
+  // What the person picks in a ready app's page, or what comes in, shows above it at once.
+  onAppSaved((id) => {
+    const a = appRow(getDb(), id)
+    if (a && agentOf(a)) tellApps()
+  })
+  if (process.env.COVE_E2E_QUIET) registerExampleSteps()
   setUserAppProbe(userAppPrompt)
   setStaysOnAgent((chatId) => !!receivedChatScope(chatId))
   const winOf = (e: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent): BrowserWindow | null =>
@@ -534,6 +551,36 @@ export function registerUserApps(): void {
     if (!existsSync(path)) return false
     shell.showItemInFolder(path)
     return true
+  })
+  // The page as it stands, on paper: from Superagent's own button. The page itself cannot print or save (user-app-lock.ts).
+  ipcMain.handle('user-apps:pdf', async (e, id: unknown): Promise<'saved' | 'cancelled' | 'failed'> => {
+    const a = isAppId(id) ? appRow(getDb(), id) : undefined
+    const page = a && appPage(a.id)
+    if (!a || !page || !agentOf(a)?.actions?.some((x) => x.pdf)) return 'failed'
+    const win = winOf(e)
+    const o: Electron.SaveDialogOptions = {
+      defaultPath: join(app.getPath('documents'), `${a.name.replace(/[\\/:]/g, '-')} ${new Date().toLocaleDateString('sv')}.pdf`),
+      filters: [{ name: 'PDF', extensions: ['pdf'] }]
+    }
+    const r = win ? await dialog.showSaveDialog(win, o) : await dialog.showSaveDialog(o)
+    if (r.canceled || !r.filePath) return 'cancelled'
+    try {
+      await writeFile(r.filePath, await page.printToPDF({ pageSize: 'A4', printBackground: true, preferCSSPageSize: true }))
+      shell.showItemInFolder(r.filePath)
+      return 'saved'
+    } catch (err) {
+      console.error('[user-apps] could not save the PDF', a.id, err)
+      return 'failed'
+    }
+  })
+  ipcMain.handle('user-apps:pulse', () => {
+    const all = getDb().prepare("SELECT path FROM workspaces WHERE kind != 'browser' AND id != '__desktop_chat__' ORDER BY position").all() as { path: string }[]
+    return changesThisWeek(all.map((w) => w.path).filter(Boolean))
+  })
+  // One line of the app's own under each project on screen, such as what waits since its last release.
+  ipcMain.handle('user-apps:tiles', async (_e, id: unknown, paths: unknown) => {
+    const a = isAppId(id) ? appRow(getDb(), id) : undefined
+    return (await stepsOf(a)?.lines?.(Array.isArray(paths) ? paths.map(String).slice(0, 40) : [])) ?? {}
   })
   ipcMain.handle('user-apps:choose', async (e, what: unknown) => {
     const win = winOf(e)

@@ -4,7 +4,7 @@ import { expect, it } from 'vitest'
 import { CATALOG, WITH_AGENT } from './app-catalog'
 
 /** Every app that still gets our pages, on the Apps page or not. */
-const OURS = CATALOG.filter((c) => !c.retired)
+const OURS = CATALOG.filter((c) => !c.retired && (!c.example || c.id === 'example'))
 import { parseSchedule } from './app-schedule'
 import { privateFindings } from './user-app-package'
 
@@ -25,7 +25,7 @@ it.each(OURS.map((c) => [c.id, c]))('%s has a job, one first step, and offers no
   // Its lists are the page's: what it counts, what waits and what can be opened.
   const page = readFileSync(join(__dirname, '..', 'main', 'catalog', `${c.id}.html`), 'utf8')
   // Drawn by Superagent itself, it has no list in a page.
-  if (!c.self) for (const l of [a.start.found.list, a.start.open?.list, a.opens?.list]) if (l) expect(page).toMatch(new RegExp(`\\b${l}: \\{`))
+  if (!c.self) for (const l of [a.start.found.list, a.start.open?.list, a.opens?.list]) if (l) expect(page).toMatch(new RegExp(`\\b${l}: \\{|data\\.set\\('${l}'`))
   for (const w of [c.line, ...a.does]) expect(w).not.toMatch(/automatic|always on|24\/7|for you to approve|sends? (it|them) for you/i)
   if (a.own) {
     expect(parseSchedule(a.own.when)).not.toBeNull()

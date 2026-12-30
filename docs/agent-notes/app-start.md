@@ -55,6 +55,9 @@ agent: {
   what the person types becomes such an entry at once.
 - **`opens`: proof one click away.** The picked entry's `where` (a web address or a file's path) is offered as "Open
   the page" or "Show the file". Nothing else is opened, and the page itself cannot.
+- **`open.apart: true`**: the button starts a conversation of its own in the project (Ship check's "Fix this"), not a job here.
+- **`tiles: 'release'`**: project buttons say what waits since the last release, with their icon and the button's words.
+- **`next`**: the page may set this key to the label of the action that should stand out now.
 - **`fill`** (beside `agent`) tells the agent the lists and their fields, and what it must never do.
 
 ## What it gets, with no code of its own

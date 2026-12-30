@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { inApp, rig, shoot } from './_user-apps'
+import { inApp, openPage, rig, shoot } from './_user-apps'
 
 /**
  * Get apps, and sending one to a person. Every input goes to the hidden test copy's own pages, and
@@ -11,13 +11,16 @@ const SHOTS = process.env.SHOTS
 
 // Types into the first form with something to type in, the way a person would, and submits it.
 const USE: Record<string, string[]> = {
-  meetings: ['Kick-off\nMira sends the plan by Friday'],
+  // These take what is new in the box above them only.
+  meetings: [],
   'follow-ups': ['Ana Ruiz, Kontor 9, offer sent', 'Emre Aksoy'],
-  'weekly-report': ['Shipped the new checkout', 'Hired Lea'],
-  research: ['Which countries first'],
+  'bug-triage': [],
+  'monday-report': [],
   bills: ['Figma 45 EUR monthly', 'Studio Kern 1850']
 }
+const NAMES: Record<string, string> = { meetings: 'Meetings', 'follow-ups': 'Follow-ups', 'bug-triage': 'Bug triage', 'monday-report': 'Monday report', bills: 'Bills' }
 const fill = (words: string[]): string => `(async () => {
+  document.querySelectorAll('details.byhand').forEach((d) => (d.open = true))
   for (const w of ${JSON.stringify(words)}) {
     const el = [...document.querySelectorAll('form textarea, form input')].find((e) => e.offsetParent)
     if (!el) return 'no form'
@@ -76,8 +79,10 @@ for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
       const ids: Record<string, string> = {}
       for (const [catalog, words] of Object.entries(USE)) {
         await page.getByTestId('sidebar-apps').click()
-        await store.locator(`[data-app="${catalog}"]`).locator('.appsp-start').click()
-        await expect(page.getByTestId('app-pane')).toBeVisible()
+        // Get adds it and becomes Open, where it is; Open opens it at its first screen.
+        await store.getByRole('button', { name: `Get ${NAMES[catalog]}` }).click()
+        await store.getByRole('button', { name: `Open ${NAMES[catalog]}`, exact: true }).first().click()
+        await expect(page.getByTestId('app-first').filter({ visible: true })).toBeVisible()
         await expect(store).toBeHidden()
         const find = (): Promise<string | undefined> =>
           page.evaluate(
@@ -86,23 +91,21 @@ for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
           )
         await expect.poll(find).toBeTruthy()
         const id = (ids[catalog] = (await find())!)
-        await expect
-          .poll(() => inApp(app, id, 'document.readyState'), { timeout: 30_000 })
-          .toBe('complete')
+        await both(`1-${catalog}-first`)
+        await openPage(app, page, id)
         await page.waitForTimeout(700)
-        await both(`1-${catalog}-empty`, id)
         const text = String(await inApp(app, id, fill(words)))
-        expect(text, catalog).toContain(words[0].split(/[\n,]| \d/)[0])
+        if (words[0]) expect(text, catalog).toContain(words[0].split(/[\n,]| \d/)[0])
         expect(text, catalog).not.toMatch(/undefined|NaN|\[object|Invalid Date|threw:/)
         await page.waitForTimeout(700)
         await both(`2-${catalog}-used`, id)
       }
 
-      // The person's own come first, and what is added is no longer among the ready ones.
+      // The person's own are listed, and what they have says Open in the shop.
       await page.getByTestId('sidebar-apps').click()
       await expect(store.locator('.appsp-mine')).toHaveCount(5)
-      await expect(store.locator('section').first()).toHaveAttribute('aria-label', 'Your apps')
-      await expect(store.locator('[data-app="bills"]')).toHaveCount(0)
+      await expect(store.locator('[data-app="bills"]').getByRole('button', { name: 'Open Bills' })).toBeVisible()
+      await expect(store.getByRole('button', { name: /^Get / })).toHaveCount(0)
       await both('04-yours')
       // Sending one that has nothing of the person's in it.
       const send = async (): Promise<void> => {

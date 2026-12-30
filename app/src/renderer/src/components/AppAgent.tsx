@@ -3,9 +3,9 @@ import { agentOf } from '../../../shared/app-catalog'
 import { isInboxApp } from '../../../shared/inbox'
 import { DAYS, OWN_JOB_CHANGED, parseSchedule, scheduleWords } from '../../../shared/app-schedule'
 import type { UserApp } from '../../../shared/user-apps'
-import { changeApp, closeOwnTime, setOwnTime, useUserApps } from '../lib/user-apps'
+import { appFills, changeApp, closeOwnTime, setOwnTime, useUserApps } from '../lib/user-apps'
 import { useStore } from '../state'
-import { AppStartField, AppWorking } from './AppStart'
+import { AppFirst, AppStartField, AppWorking } from './AppStart'
 
 /** "just now", "12 min ago", "3 h ago", "Friday", "4 Dec". */
 export function agoWords(at: number, now: number): string {
@@ -50,6 +50,7 @@ export function AppAgentStrip({ app }: { app: UserApp }): React.JSX.Element | nu
   // It has its own start, progress and result, and is never given a job through its chat.
   if (isInboxApp(app)) return null
   const running = line.kind === 'now' || line.kind === 'needs'
+  const full = useUserApps((s) => appFills(app, s.shows))
   if (!job)
     return (
       <div className={`uapp-agentbar ${line.kind}`} data-testid="app-agent" data-state={line.kind}>
@@ -60,14 +61,21 @@ export function AppAgentStrip({ app }: { app: UserApp }): React.JSX.Element | nu
       </div>
     )
   const trouble = !running && app.agent?.job?.trouble
+  // While a new one is being asked for, the last answer is not what this screen is about.
+  const said = line.kind === 'last' && !trouble && !(full && !app.agent?.blank)
+  const done = said && <Doing line={line} found={app.agent?.job?.found} />
   return (
-    <div className={`uapp-agentpanel ${line.kind}`} data-testid="app-agent" data-state={trouble ? 'trouble' : line.kind}>
-      {running ? <AppWorking app={app} now={now} /> : <AppStartField key={app.id} app={app} job={job} />}
-      {!running && (line.kind === 'last' || job.own) && (
-        <div className="uapp-agentbar">
-          {line.kind === 'last' && !trouble ? <Doing line={line} found={app.agent?.job?.found} /> : <span className="uapp-doing" />}
+    <div className={`uapp-agentpanel ${line.kind}${full ? ' full' : ''}`} data-testid="app-agent" data-state={trouble ? 'trouble' : line.kind}>
+      {running ? (
+        <AppWorking app={app} now={now} full={full} />
+      ) : full ? (
+        <AppFirst key={app.id} app={app} job={job}>
+          {done}
+        </AppFirst>
+      ) : (
+        <AppStartField key={app.id} app={app} job={job} done={done}>
           <OwnTime app={app} />
-        </div>
+        </AppStartField>
       )}
     </div>
   )
@@ -139,7 +147,7 @@ export function OwnTimeSheet({ id }: { id: string }): React.JSX.Element | null {
     }
   }, [enter, exit])
   if (!app || !own) return null
-  const days = own.days === 'week' ? [1, 2, 3, 4, 5, 6, 0].map((d) => [DAYS[d], `Every ${DAY_NAMES[d]}`]) : [['weekdays', 'Every workday'], ['daily', 'Every day']]
+  const days = own.days === 'month' ? [1, 5, 10, 15, 20, 25, 28].map((n) => [`day-${n}`, `Each month on the ${n}${n === 1 ? 'st' : 'th'}`]) : own.days === 'week' ? [1, 2, 3, 4, 5, 6, 0].map((d) => [DAYS[d], `Every ${DAY_NAMES[d]}`]) : [['weekdays', 'Every workday'], ['daily', 'Every day']]
   return (
     <div className="sc-scrim" onMouseDown={(e) => e.target === e.currentTarget && closeOwnTime()}>
       <div

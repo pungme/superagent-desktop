@@ -19,6 +19,7 @@ vi.mock('electron', () => ({
 vi.mock('./user-app-view', () => ({
   appUnsaved: () => false,
   onAppUnsaved: () => undefined,
+  onAppSaved: () => undefined,
   setUserAppsRoot: () => undefined,
   flushAllAppData: () => undefined,
   reloadApp: () => undefined
