@@ -94,7 +94,7 @@ test('real data: the browser tab row reads as tabs', async () => {
     const entry = join(__dirname, '..', 'out', 'main', 'quiet-launch.cjs')
     copyFileSync(join(__dirname, 'quiet-launch.cjs'), entry)
     app = await electron.launch({
-      args: [entry],
+      args: ['--use-mock-keychain', '--password-store=basic', entry],
       env: {
         ...process.env,
         COVE_E2E_QUIET: '1',

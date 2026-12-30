@@ -444,6 +444,9 @@ setTimeout(() => {
   const urlFile = join(data, 'mcp-url.txt')
   app = await electron.launch({
     args: [
+      // Never the login keychain (or macOS asks the person for it).
+      '--use-mock-keychain',
+      '--password-store=basic',
       '--host-resolver-rules=MAP *.test 127.0.0.1, MAP *.github.io 127.0.0.1',
       '--ignore-certificate-errors',
       join(__dirname, '..', OUT, 'main', 'index.js')
@@ -469,6 +472,8 @@ setTimeout(() => {
     localStorage.setItem('cove.stripApps.v1', JSON.stringify({ builtins: ['files', 'board', 'term', 'browser'], removed: [] }))
     for (const k of ['cove.onboarded', 'cove.connectionsOffered', 'cove.e2e'])
       localStorage.setItem(k, '1')
+    // A new install has no tools in the strip: this spec needs the Browser.
+    localStorage.setItem('cove.stripApps.v1', '{"builtins":["browser"],"removed":[]}')
   })
   await win.reload()
   await win.waitForSelector('.sidebar', { timeout: 20_000 })
