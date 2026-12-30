@@ -26,6 +26,7 @@ import {
   getChatProvider,
   getWorkspace,
   setChatTitle,
+  isIncognitoChat,
   tailChatEvents,
   getDb,
   watchKv
@@ -35,6 +36,7 @@ import { broadcastToWindows } from '../util'
 import { watchBattery } from './battery'
 import { promptLibraryBus } from '../prompt-library'
 import { libraryRev } from './library-rpc'
+import { chatHistoryBus } from '../chat-history-bus'
 import { listSaved, noteSavedKey, savedPromptsBus } from '../saved-prompts'
 import { DIRECT_VERSION } from './direct-crypto'
 import { devicePushKey, directPhones, listDevices, removeDevice } from './devices'
@@ -200,6 +202,11 @@ export function startCompanion(): void {
   savedPromptsBus.on('changed', (chatId: string) => {
     const prompts = listSaved(chatId)
     for (const c of conns.values()) if (c.authenticated) c.send({ t: 'saved', chatId, prompts })
+  })
+  chatHistoryBus.on('changed', (chatId: string) => {
+    // An incognito chat is not on the phone: not even its id goes there.
+    if (isIncognitoChat(chatId)) return
+    for (const c of conns.values()) if (c.authenticated && c.fullPhone) c.send({ t: 'history', chatId })
   })
   // The prompt library: a phone that shows it hears that there is a new version, and asks for it.
   let telling: NodeJS.Timeout | null = null

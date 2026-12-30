@@ -13,6 +13,7 @@ import { markTitledByPerson } from '../../shared/agent-title'
 import { personWroteAfter } from '../../shared/push-digest'
 import { isSystemNotice } from '../../shared/system-notice'
 import { handCard, todayAsk as todayAsk_ } from '../today'
+import { allowsMore } from '../auto-allow'
 import { isMoreLine, MORE_LINE_WORDS, todayCards } from './today-cards'
 import { boardForPhone, bodyFromPhone, CUT_WORDS, sentWhole, tooLongWords } from './board-cards'
 import { CARD_BODY_MAX } from '../../shared/card-limits'
@@ -772,8 +773,12 @@ export async function handleRpc(
       case 'conductor.autoAllow': {
         const p = conductorAutoAllow.safeParse(params)
         if (!p.success) return fail('bad-params', p.error.message)
-        const { conductorStateFor, setAutoAllow } = await import('../conductor-tools')
+        const { autoAllowState, conductorStateFor, setAutoAllow } = await import('../conductor-tools')
         if (!conductorStateFor(p.data.workspaceId)) return fail('not-found', 'no Conductor in this project')
+        // Unsigned, from an app before `agents.autoAllowRule`: it may allow less, never more. Nothing is
+        // waited for between this look and the change.
+        if (allowsMore(autoAllowState(p.data.workspaceId), p.data.on, p.data.keep))
+          return fail('unavailable', 'Update Superagent on this device, or turn it on at your Mac')
         return { ok: true, result: await setAutoAllow(p.data.workspaceId, p.data.on, p.data.keep) }
       }
       case 'conductor.selfAnswer': {
@@ -2096,7 +2101,7 @@ function noteSent(chatId: string, localId: string): void {
 }
 
 /** A message on its way in goes before what waits: it may stop the running agent and start another. */
-async function sendToChat(p: Parameters<typeof sendToChatNow>[0]): Promise<Awaited<RpcResult>> {
+export async function sendToChat(p: Parameters<typeof sendToChatNow>[0]): Promise<Awaited<RpcResult>> {
   const release = phoneQueue.hold(p.chatId)
   try {
     return await sendToChatNow(p)
