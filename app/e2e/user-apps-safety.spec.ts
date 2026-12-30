@@ -405,3 +405,77 @@ test('the message box beside an app keeps its words on one line, clear of the ic
     await app.close()
   }
 })
+
+test('what a page saves as it goes is kept', async () => {
+  test.setTimeout(120_000)
+  const { r, app, page } = await start()
+  let open = true
+  try {
+    const { id } = await made(r, app, page)
+    const disk = (): Record<string, string> => {
+      const f = join(r.data, 'apps', id, 'data.json')
+      return existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : {}
+    }
+    const kept = (v: number): Record<string, string> => ({ 'd:last': `${v}`, 'd:pagehide': `${v}`, 'd:hidden': `${v}`, 'l:unload': `${v}` })
+    const leaving = (v: number): string => `(() => {
+      addEventListener('pagehide', () => superagent.data.set('pagehide', ${v}))
+      document.addEventListener('visibilitychange', () => document.hidden && superagent.data.set('hidden', ${v}))
+      addEventListener('unload', () => { localStorage.unload = '${v}' })
+      window.old = true
+      superagent.data.set('last', ${v})
+    })()`
+    // It opens itself again.
+    await inApp(app, id, leaving(1))
+    await inApp(app, id, 'location.reload()')
+    await expect.poll(() => inApp(app, id, 'window.old === undefined && document.readyState')).toBe('complete')
+    expect.soft(await inApp(app, id, "['last', 'pagehide', 'hidden'].map((k) => superagent.data.get(k)).join() + localStorage.unload"), 'seen by the next page').toBe('1,1,11')
+    await page.waitForTimeout(1000)
+    expect.soft(disk(), 'opened again').toEqual(kept(1))
+    // In the very moment of a save, again and again.
+    const fresh = (): Promise<unknown> => expect.poll(() => inApp(app, id, 'window.old === undefined && document.readyState')).toBe('complete')
+    for (let i = 0; i < 12; i++) {
+      await inApp(app, id, `window.old = 1; superagent.data.set('list', [...superagent.data.get('list', []), ${i}]); location.href = location.href; 0`)
+      await fresh()
+    }
+    expect.soft(await inApp(app, id, "superagent.data.get('list').join()")).toBe('0,1,2,3,4,5,6,7,8,9,10,11')
+    // So slow to go that the next page is there already: that one starts once more, and once only.
+    await inApp(app, id, `window.old = 1; addEventListener('unload', () => { const t = Date.now(); while (Date.now() - t < 400); superagent.data.set('slow', 1) }); location.reload()`)
+    await expect.poll(() => inApp(app, id, "superagent.data.get('slow')"), { timeout: 5000 }).toBe(1)
+    await inApp(app, id, "['list', 'slow'].forEach((k) => superagent.data.remove(k))")
+    // Superagent is quit.
+    await inApp(app, id, leaving(2))
+    await app.close()
+    open = false
+    expect.soft(disk(), 'quit').toEqual(kept(2))
+  } finally {
+    if (open) await app.close()
+  }
+})
+
+test('an older page that is slow to go does not write over the newer one', async () => {
+  test.setTimeout(120_000)
+  const { r, app, page } = await start()
+  try {
+    const { id } = await made(r, app, page)
+    const saved = (): Record<string, string> => savedIn(join(r.data, 'apps', id, 'data.json'))
+    // The next page writes an entry by itself as it starts: once, not again when it starts once more.
+    writeFileSync(
+      join(r.data, 'apps', id, 'files', 'index.html'),
+      `<!doctype html><title>Two</title><script>if (superagent.data.get('go')) { superagent.data.remove('go'); superagent.data.set('both', 'new') }</script>`
+    )
+    await inApp(app, id, 'location.reload()')
+    await expect.poll(() => inApp(app, id, 'document.title')).toBe('Two')
+    for (const ms of [250, 350, 420]) {
+      await inApp(app, id, `['go', 'both', 'mine'].forEach((k) => superagent.data.remove(k)); superagent.data.set('both', 'start'); 0`)
+      await page.waitForTimeout(800)
+      await inApp(app, id, `superagent.data.set('go', 1); addEventListener('unload', () => { const t = Date.now(); while (Date.now() - t < ${ms});
+        superagent.data.set('both', 'older'); superagent.data.set('mine', ${ms}); superagent.data.set('mine', ${ms} + 1) }); location.reload()`)
+      await expect.poll(() => saved()['d:mine'], { timeout: 5000 }).toBe(`${ms + 1}`)
+      await page.waitForTimeout(700)
+      expect.soft(saved(), `${ms} ms`).toMatchObject({ 'd:both': '"new"', 'd:mine': `${ms + 1}` })
+      expect.soft(await inApp(app, id, "superagent.data.get('mine')"), 'on the page too').toBe(ms + 1)
+    }
+  } finally {
+    await app.close()
+  }
+})

@@ -190,13 +190,37 @@ async function lockPage(
   wc.on('will-prevent-unload', (e) => e.preventDefault())
   const fromPage = (e: Electron.IpcMainEvent): boolean =>
     !!e.senderFrame && e.senderFrame === wc.mainFrame && e.senderFrame.url.startsWith(own)
+  // The page on screen and the one before it, which hands over its last entries as it goes: by then
+  // another may be in its place. Only a frame that was the app's page itself is ever one of them.
+  let pages: string[] = []
+  /** What the page on screen was given: an entry that is another by now is newer than the older page's. */
+  let given: AppData = {}
+  let restarted = 0
+  const frameOf = (e: Electron.IpcMainEvent): string => `${e.processId}:${e.frameId}`
   wc.ipc.on('sa-app:load', (e) => {
-    e.returnValue = fromPage(e) ? { ...data.get() } : {}
+    const ok = fromPage(e)
+    if (ok) pages = [frameOf(e), ...pages.filter((p) => p !== frameOf(e))].slice(0, 2)
+    if (ok) given = data.get()
+    e.returnValue = ok ? { ...data.get() } : {}
   })
   wc.ipc.on('sa-app:save', (e, changes) => {
-    if (!fromPage(e)) return
-    const next = applyData(data.get(), changes)
-    if (next.ok) data.save(next.data)
+    if (!fromPage(e) && !pages.includes(frameOf(e))) return
+    const now = data.get()
+    const late = frameOf(e) !== pages[0]
+    const take =
+      late && Array.isArray(changes) ? changes.filter((c) => now[c?.[0]] === given[c?.[0]]) : changes
+    const next = applyData(now, take)
+    if (next.ok) {
+      if (late && !take.length) return
+      data.save(next.data)
+      if (late) given = { ...given, ...Object.fromEntries(take.map((c: [string]) => [c[0], next.data[c[0]]])) }
+      // The new page already took its entries, without these: it starts once more. Not again and
+      // again, for one that saves each time it goes.
+      if (late && Date.now() - restarted > 2000) {
+        restarted = Date.now()
+        wc.reload()
+      }
+    }
     // Its store counts as we do (shared/user-app-data.ts), so this is not a page of ours any more.
     else console.error('[user-apps] refused a save', id, next.why)
   })
