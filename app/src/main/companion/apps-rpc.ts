@@ -4,7 +4,7 @@ import { isAppId } from '../../shared/user-apps'
 import { getDb } from '../store'
 import { allAppRows, appRow, type AppRow } from '../user-apps-store'
 import { appFiles, appKeeps, appUnsaved, savePhoneChanges } from '../user-app-view'
-import { MAX_PARTS, PART_CHARS, Parts, dataRev, filePiece, openAnswer, pageOf, pieceOf, readChanges } from './apps-core'
+import { MAX_PARTS, PART_CHARS, Parts, dataRev, wellFormed, filePiece, openAnswer, pageOf, pieceOf, readChanges } from './apps-core'
 import type { RpcResult } from './rpc'
 
 /**
@@ -68,7 +68,7 @@ export async function appsRpc(method: string, params: unknown, phone: string): P
     const page = pageOf(a.id, files)
     if (page === 'empty') return fail('unavailable', 'This app has nothing to show yet. Its agent is still building it.')
     if (page === 'big') return fail('unavailable', 'This app is too big to open: it can be 5 MB in all.')
-    const data = appKeeps(a.id)
+    const data = wellFormed(appKeeps(a.id))
     if (m === 'apps.state')
       return { ok: true, result: { page: page.rev, data: dataRev(data), unsaved: appUnsaved(a.id) } }
     const o = p.data as z.infer<typeof openParams>
@@ -78,7 +78,7 @@ export async function appsRpc(method: string, params: unknown, phone: string): P
     const o = p.data as z.infer<typeof pieceParams>
     const piece = o.path
       ? filePiece(a.id, files, o.path, o.hash, o.offset)
-      : pieceOf(Buffer.from(JSON.stringify(appKeeps(a.id))), o.hash, o.offset)
+      : pieceOf(Buffer.from(JSON.stringify(wellFormed(appKeeps(a.id)))), o.hash, o.offset)
     return { ok: true, result: piece ?? { changed: true } }
   }
   const o = p.data as z.infer<typeof saveParams>

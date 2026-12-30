@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { createHash } from 'node:crypto'
-import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buildAppsHost, startAppsHost, type Host } from './_apps-host-build'
@@ -11,6 +11,10 @@ import { HOST_ROWS, ID, THEIRS } from './_apps-host-rows'
  * "saved" means on this Mac's disk, and somebody else's app is not handed out. Real pages in the real lock; the phone is a
  * plain request, so the link itself is not in it.
  */
+const aside = (): Record<string, string> => {
+  const f = join(data, 'apps', ID, 'kept-aside.json')
+  return existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : {}
+}
 const hash = (s: string): string => createHash('sha256').update(s).digest('hex').slice(0, 32)
 
 let data: string, host: Host, saves = 0
@@ -75,10 +79,38 @@ test('open on the Mac but off screen: its older page cannot write over the phone
   expect(disk()['d:a']).toBe('"phone"')
   await host.ask('/show', { id: ID, on: true })
   await expect.poll(shown).toContain('a=phone')
-  // Nothing thrown away in silence: what the older page had for it is beside its entries.
-  const aside = readdirSync(join(data, 'apps', ID)).filter((f) => f.startsWith('kept-aside'))
-  if (aside.length) expect(readFileSync(join(data, 'apps', ID, aside[0]), 'utf8')).toContain('old page')
-  else expect(disk()['d:b']).toBe('"1"')
+  // Nothing thrown away in silence: what the older page had for it is beside its entries, and only that.
+  await expect.poll(aside).toEqual({ 'd:a': '"old page"' })
+  await expect.poll(disk).toEqual({ 'd:a': '"phone"', 'd:b': '"old page"' })
+})
+
+test('an older page cannot fill the disk with what is kept aside, or end the hold with an event of its own', async () => {
+  await host.ask('/show', { id: ID, on: true })
+  await expect.poll(shown).toBe('a=1,b=1')
+  await host.ask('/show', { id: ID, on: false })
+  expect(await save([['d:a', '"phone"', '"1"']])).toMatchObject({ result: { saved: true } })
+  // 60 times a megabyte, each sent at once if a page's own pagehide were taken for the browser's.
+  await onMac(`(async () => { for (let i = 0; i < 60; i++) { superagent.data.set('a', String(i).padEnd(1e6, 'x'));
+    dispatchEvent(new PageTransitionEvent('pagehide')); document.dispatchEvent(new Event('visibilitychange')); if (i % 10 === 9) await new Promise((r) => setTimeout(r, 250)) } })()`)
+  await new Promise((r) => setTimeout(r, 1000))
+  expect(disk()['d:a']).toBe('"phone"')
+  const dir = join(data, 'apps', ID)
+  expect(readdirSync(dir).filter((f) => f.startsWith('kept-aside'))).toEqual(['kept-aside.json'])
+  expect(statSync(join(dir, 'kept-aside.json')).size).toBeLessThan(1_100_000)
+  expect(aside()['d:a']).toMatch(/^"59x/)
+})
+
+test('half an emoji kept on the Mac opens on the phone, and saves back', async () => {
+  await host.ask('/show', { id: ID, on: true })
+  await expect.poll(shown).toBe('a=1,b=1')
+  await onMac("localStorage.setItem('cut 🎉'.slice(0, 5), 'party 🎉'.slice(0, 7))")
+  await expect.poll(() => Object.keys(disk()).length).toBe(3)
+  const o = (await rpc('apps.open', { id: ID, files: [] })).result
+  expect(o.data.text.isWellFormed() && !/\\ud[89a-f]/i.test(o.data.text)).toBe(true)
+  expect(JSON.parse(o.data.text)).toMatchObject({ 'l:cut \ufffd': 'party \ufffd' })
+  expect((await rpc('apps.state', { id: ID })).result.data).toBe(o.data.rev)
+  expect(await save([['l:cut \ufffd', 'whole', 'party \ufffd']])).toMatchObject({ result: { saved: true } })
+  expect(disk()).toEqual({ 'd:a': '"1"', 'd:b': '"1"', 'l:cut \ufffd': 'whole' })
 })
 
 test('the disk takes nothing: "unsaved", and saved by the same request once it does', async () => {

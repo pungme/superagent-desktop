@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import {
-  MAX_PARTS, PART_CHARS, PIECE_BYTES, Parts, dataRev, filePiece, hashOf, joinChanges, openAnswer, pageOf, pieceOf, readChanges,
+  MAX_PARTS, PART_CHARS, PIECE_BYTES, Parts, dataRev, filePiece, hashOf, joinChanges, openAnswer, pageOf, pieceOf, readChanges, wellFormed,
   type PhoneChange
 } from './apps-core'
 import { RELAY_FRAME_MAX, sealedLength } from './fit-frame'
@@ -144,5 +144,18 @@ describe('saving from the phone', () => {
     expect(p.add('ph', 'q', 1, 2, 'b', 200_000)).toBeNull()
     expect(p.add('ph', 'q', 0, MAX_PARTS + 1, 'a')).toBeNull()
     expect(p.add('ph', 'q', 0, 1, 'a'.repeat(PART_CHARS + 1))).toBeNull()
+  })
+})
+
+describe('half letters', () => {
+  const half = '\ud83c'
+  it('are made whole for the phone, and names stay apart', () => {
+    const d = { [`l:${half}`]: `a${half}`, 'l:\ufffd': 'was here', 'd:ok': '"🎉"' }
+    expect(wellFormed(d)).toEqual({ 'l:\ufffd\ufffd': 'a\ufffd', 'l:\ufffd': 'was here', 'd:ok': '"🎉"' })
+    expect(wellFormed(d)).toBe(wellFormed(d))
+  })
+  it('leaves everything else alone, the same object', () => {
+    const d = { 'd:é': '1', 'd:e\u0301': '2' }
+    expect(wellFormed(d)).toBe(d)
   })
 })

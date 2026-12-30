@@ -72,6 +72,8 @@ export interface UserApp {
   working: boolean
   /** What was entered last is not on disk yet: the write failed and is being tried again. */
   unsaved: boolean
+  /** A page here changed entries the phone had changed too: what it had is kept beside them (readAside). */
+  aside?: boolean
 }
 
 /** One line of text for a name: no line breaks, no direction marks that could disguise it. */

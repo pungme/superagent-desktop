@@ -56,7 +56,7 @@ vi.mock('./user-app-files', async (original) => {
     }
   }
 })
-vi.mock('./user-app-view', () => ({
+vi.mock('./user-app-view', () => ({ hasAside: () => false, readAside: () => ({}), dropAside: () => undefined,
   APPS_CHANGED: 'apps',
   appUnsaved: () => false,
   flushAllAppData: () => undefined

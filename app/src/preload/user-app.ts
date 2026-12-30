@@ -33,8 +33,9 @@ function bridge(): void {
     ipcRenderer.send('sa-app:held')
   })
   ipcRenderer.on('sa-app:go-on', flush)
-  window.addEventListener('pagehide', flush)
-  document.addEventListener('visibilitychange', () => document.hidden && flush())
+  // Only the browser's own: a page can send itself any event, and would end the hold with it.
+  window.addEventListener('pagehide', (e) => e.isTrusted && flush())
+  document.addEventListener('visibilitychange', (e) => e.isTrusted && document.hidden && flush())
 
   // The app's own keys and what it puts in localStorage share one store, told apart by a prefix.
   const OWN = 'd:'

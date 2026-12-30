@@ -1,5 +1,5 @@
 import { BrowserWindow, session, WebContentsView, type Session, type WebContents } from 'electron'
-import { existsSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
+import { existsSync, readFileSync, rmSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { join } from 'node:path'
 import { toWindowPixels, withoutStealingFocus, type BrowserBounds } from './browser'
 import { watchPlace } from './keyboard-owner'
@@ -8,7 +8,7 @@ import { clampToContent } from './pane-guard'
 import { disown, takeOut } from './user-app-lock'
 import { pickForPage } from './user-app-pick'
 import { AppKeeper } from './user-app-keep'
-import { dataRev, joinChanges, type PhoneChange } from './companion/apps-core'
+import { dataRev, joinChanges, wellFormed, type PhoneChange } from './companion/apps-core'
 import type { WireAppSaved } from '../shared/companion-protocol'
 import { APP_LIMITS, APP_SCHEME } from '../shared/user-apps'
 import {
@@ -427,10 +427,26 @@ export function appKeeps(id: string): AppData {
 /** Keys the phone changed since the page on this Mac took its entries: that page holds older ones. */
 const fromPhone = new Map<string, Set<string>>()
 
+/** Beside the app's entries: what an older page had for entries the phone changed. One file, no bigger than the entries. */
+const asideFile = (id: string): string => join(paths(id).dir, 'kept-aside.json')
+export const hasAside = (id: string): boolean => existsSync(asideFile(id))
+export function readAside(id: string): AppData {
+  try {
+    const next = applyData({}, Object.entries(JSON.parse(readFileSync(asideFile(id), 'utf8')) as AppData))
+    return next.ok ? next.data : {}
+  } catch {
+    return {}
+  }
+}
+export function dropAside(id: string): void {
+  rmSync(asideFile(id), { force: true })
+  tellUnsaved()
+}
+
 /**
  * An older page may not write over what the phone saved. It was held and is about to load again, so
- * only a script of its own that runs in those milliseconds gets here: what it had is put beside the
- * app's entries, not lost.
+ * only a script of its own that runs in those milliseconds, or a page off screen, gets here: the last
+ * it had for each entry is put beside the app's entries, and the app's bar offers it to the person.
  */
 function notOverPhone(id: string, changes: unknown): unknown {
   const keys = fromPhone.get(id)
@@ -438,7 +454,14 @@ function notOverPhone(id: string, changes: unknown): unknown {
   const late = changes.filter((c) => Array.isArray(c) && keys.has(c[0]))
   if (!late.length) return changes
   try {
-    writeFileSync(join(paths(id).dir, `kept-aside-${Date.now()}.json`), JSON.stringify(late), { mode: 0o600 })
+    const now = keep.data(id)
+    const told = hasAside(id)
+    // The same limits as for the entries themselves: over them, what is there stays as it is.
+    const next = applyData(readAside(id), late.filter(([k, v]) => v !== null && now[k as string] !== v))
+    if (next.ok && Object.keys(next.data).length) {
+      writeFileSync(asideFile(id), JSON.stringify(next.data), { mode: 0o600 })
+      if (!told) tellUnsaved()
+    }
   } catch (e) {
     console.error('[user-apps] could not keep aside', id, e)
   }
@@ -477,7 +500,7 @@ export async function savePhoneChanges(id: string, changes: PhoneChange[]): Prom
   const goOn = (): void => {
     if (l && !l.view.webContents.isDestroyed()) l.view.webContents.send('sa-app:go-on')
   }
-  const before = appKeeps(id)
+  const before = wellFormed(appKeeps(id))
   const joined = joinChanges(before, changes)
   if (!joined.ok) {
     goOn()
@@ -491,13 +514,18 @@ export async function savePhoneChanges(id: string, changes: PhoneChange[]): Prom
       now.stale = true
       if (now.shown) {
         now.stale = false
-        void withoutStealingFocus(() =>
-          now.view.webContents.loadURL(`${APP_SCHEME}://${id}/index.html`).catch(() => undefined)
+        // Once more for what was entered since it was held: a page that is on its way out may not be heard.
+        void hold(now).then(() =>
+          withoutStealingFocus(() =>
+            now.view.webContents.isDestroyed()
+              ? Promise.resolve()
+              : now.view.webContents.loadURL(`${APP_SCHEME}://${id}/index.html`).catch(() => undefined)
+          )
         )
-      }
+      } else goOn() // Off screen it goes on as it is until it is shown: what it saves is sorted by notOverPhone.
     }
   } else goOn()
-  return keep.flush(id) ? { saved: true, data: dataRev(keep.data(id)), was: dataRev(before) } : { unsaved: true }
+  return keep.flush(id) ? { saved: true, data: dataRev(wellFormed(keep.data(id))), was: dataRev(before) } : { unsaved: true }
 }
 
 /* ---------- its agent's look at it ---------- */

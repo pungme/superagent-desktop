@@ -31,6 +31,30 @@ export function dataRev(d: AppData): string {
   return r
 }
 
+/**
+ * What an app keeps, with no half letters in it. JavaScript cuts an emoji in two without a word; no
+ * reader of the phone's takes such text, so the whole of the app's entries would not open there. Two
+ * names that become the same stay two.
+ */
+const whole = new WeakMap<AppData, AppData>()
+export function wellFormed(d: AppData): AppData {
+  const have = whole.get(d)
+  if (have) return have
+  let out = d
+  if (Object.entries(d).some(([k, v]) => !k.isWellFormed() || !v.isWellFormed())) {
+    out = Object.fromEntries(Object.entries(d).filter(([k]) => k.isWellFormed()).map(([k, v]) => [k, v.toWellFormed()]))
+    for (const [k, v] of Object.entries(d)) {
+      if (k.isWellFormed()) continue
+      let name = k.toWellFormed()
+      while (Object.hasOwn(out, name)) name += '\ufffd'
+      out[name] = v.toWellFormed()
+    }
+  }
+  whole.set(d, out)
+  whole.set(out, out)
+  return out
+}
+
 const address = (id: string, path: string): string =>
   `${APP_SCHEME}://${id}/${path.split('/').map(encodeURIComponent).join('/')}`
 
