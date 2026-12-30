@@ -69,7 +69,7 @@ print(json.dumps({'total': sum(months.values()), 'months': [{'month': k, 'count'
 /** Long, with words written from right to left, and a file that is not the app's. */
 export const REPORT = (file: string): string[] => ['/bin/echo', 'אבג/safe', 'rm', '-rf', '/Users/example/Documents', 'דהו/x', ...Array.from({ length: 24 }, (_, i) => `Part ${i + 1}: convert the holiday pictures into small ones and keep the originals where they are, in the folder of that year`), file, 'the end']
 
-export const HARBOR = (port: number, file: string, tool: string): Record<string, string> => ({
+export const HARBOR = (port: number, file: string, tool: string, mark: string): Record<string, string> => ({
   'index.html': page('Harbor', 'Connect it to begin', 'Connect…', '--bg:light-dark(#e8eff3,#15202a);--card:light-dark(#fff,#1e2c38);--line:light-dark(#c3d6de,#34495a);--main:#0b6b82').replace('</style>', 'main{grid-template-columns:repeat(3,1fr)}</style>'),
   'app.js': `${COMMON}
 async function show() {
@@ -123,6 +123,7 @@ done
 [ "$sep" = '[' ] && printf '['
 printf ']'
 `,
+  'helpers/run.txt': mark,
   'helpers/count.js': `console.log('12 tides')
 `,
   'helpers/start.sh': `# Starts the project's own server and leaves it running.

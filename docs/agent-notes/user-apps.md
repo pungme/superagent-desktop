@@ -301,6 +301,12 @@ the person picked, allowed once) and **full** (one command, shown exactly, asked
   links) is one calm line (`installed`). Refused without a question: a script outside, as the program or for a shell or interpreter
   (`runsCode`; also a file it would only read: the script must name that itself), `..`, `/.vol`, and app files that hold the app's id, so
   its real folder. Names in the copy are matched by inode, as the disk does. `sameCopy` leaves nothing out.
+- **A command cannot open the apps' real folders** (`aroundFull` in `main/app-fence.ts`): everything else is allowed, but `<userData>/apps`
+  is shut for it and what it starts, and the folders above cannot be renamed. So a path built of pieces reaches nothing. Price: `sudo`,
+  `at` and `crontab` do not start in it (`ps` and `top` go without a fence), and a program with a sandbox of its own needs
+  its option to go without. It does not bind another app the command asks (`open`, an Apple event to Terminal, launchd), so the card
+  always says that files outside the copy can still change. `carriesCode` refuses words that are code (env -S, awk, git -c, ssh -o,
+  find -exec …), also after the blanks are filled; that list is never complete and nothing rests on it.
 - **Taking back raises the Keychain count first**, then writes the file; either is enough, both are retried every 5 s
   (`writeOwed`). When neither worked the person is told it is off only until Superagent quits (`MacState.unsaved`).
 - An app is always `The app “X”` in a question, never bare, and `reservedName` (shared/user-apps.ts) refuses names like
@@ -313,7 +319,7 @@ the person picked, allowed once) and **full** (one command, shown exactly, asked
   fenced helpers must not ship. New ways out go into that test first.
 - An app that asks, or ever was connected, gets `APP_CSP_STRICT` (no script in the page's text), and its own agent's turn counts
   as having read a stranger's text after `apps_check` (`readsTheMac`). `apps_check` never runs a helper: it gives the `example`.
-- Known limits: a script can still put together the real folder's path out of pieces (`cd ~/Library/App*/…/*/files`), it is on the card then; a hard link in the folder is a file of the folder; free disk space and load are visible; a copy can still be changed by somebody who may write in Superagent's own data (checked again before the start, not while it runs); `.git/config` may hold
+- Known limits: a command can ask another app to run something from the app's real folder; a hard link in the folder is a file of the folder; free disk space and load are visible; a copy can still be changed by somebody who may write in Superagent's own data (checked again before the start, not while it runs); `.git/config` may hold
   a token in a URL; the list of unreadable key files is known names only; a full command that leaves its process group
   outlives Disconnect (the card says so); `sandbox-exec` is deprecated by Apple.
 - Tests: `main/app-fence.test.ts`, `main/app-mac-store.test.ts`, `main/user-app-mac.test.ts`, `shared/user-app-names.test.ts`, `shared/user-app-mac.test.ts`; two made apps in the real app

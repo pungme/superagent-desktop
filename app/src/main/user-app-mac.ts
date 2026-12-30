@@ -5,6 +5,8 @@ import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import {
   APP_FILE,
+  carriesCode,
+  CODE_IN_COMMAND,
   fillCommand,
   MAC_LIMITS,
   NOT_FOR_RECEIVED,
@@ -23,7 +25,7 @@ import {
 } from '../shared/user-app-mac'
 import { visible } from '../shared/keys'
 import { cardText } from './guardrail'
-import { fenced, fenceEnv, fenceHolds, fenceProfile, lookAtFolder, runtimeFor, type Folder } from './app-fence'
+import { aroundFull, fenced, fenceEnv, fenceHolds, fenceProfile, lookAtFolder, runtimeFor, type Folder } from './app-fence'
 import { runHelper, runsOf, stopRuns, type Ran } from './app-mac-run'
 import { copyApp, dropCopies, dropCopy, namedBy, sameCopy, sameOutside, type Copied } from './app-mac-copy'
 import { AppMacStore, type AppGrant } from './app-mac-store'
@@ -388,6 +390,7 @@ async function runFull(w: BrowserWindow | MacAnswer, a: AppRow, request: Request
   if ('ok' in w) return w
   const h = request.helpers.find((x) => x.name === name)! as Extract<MacHelper, { kind: 'full' }>
   const filled = fillCommand(h.command, values)
+  if (carriesCode(filled)) return no('bad-call', `Helper "${name}" ${CODE_IN_COMMAND}.`)
   const path = userShellPath() ?? '/usr/bin:/bin:/usr/sbin:/sbin'
   const real = pathsOf(a.id).files
   const turn = turns.get(a.id) ?? 0
@@ -431,10 +434,17 @@ async function runFull(w: BrowserWindow | MacAnswer, a: AppRow, request: Request
     const g = store().grant(a.id)
     if (g?.mark !== request.mark && !store().allow(a.id, { mark: request.mark, folder: null, at: Date.now() }))
       return no('failed', 'Your yes could not be kept, so nothing ran.')
+    let around: string[]
+    try {
+      around = aroundFull(join(app.getPath('userData'), 'apps'), argv)
+    } catch {
+      note(a.id, 'Tried to run a command', 'Failed', command)
+      return no('failed', 'macOS could not set up the fence for this command, so it did not run.')
+    }
     return await counted(a.id, async () => {
       const run = runHelper({
         app: a.id,
-        argv,
+        argv: around,
         cwd: copy.dir,
         // Superagent's own surroundings (keys of its agents among them) are not passed on.
         env: { PATH: path, HOME: homedir(), LANG: 'en_US.UTF-8', TMPDIR: app.getPath('temp'), ...(process.env.USER ? { USER: process.env.USER, LOGNAME: process.env.USER } : {}) },
@@ -442,12 +452,19 @@ async function runFull(w: BrowserWindow | MacAnswer, a: AppRow, request: Request
         leaves: true
       })
       kept = true
-      void run.gone.then(() => dropCopy(copy))
+      void run.gone.then(() => {
+        void dropCopy(copy)
+        // "Disconnect" stays above the app as long as something runs: said when the last of it is gone, which can be later than the press.
+        tell()
+      })
       const r = await run.done
       const off = (turns.get(a.id) ?? 0) !== turn
       const o = off ? 'Stopped' : outcomeOf(r)
       note(a.id, 'Ran a command', o === 'Allowed' ? 'You said yes' : o, command)
-      return off ? no('stopped', 'Disconnected.') : answerOf(r, json)
+      const answer = off ? no('stopped', 'Disconnected.') : answerOf(r, json)
+      // It wanted a fence of its own, which macOS gives nobody inside another one.
+      if (!answer.ok && /sandbox_apply: Operation not permitted/.test(r.err)) answer.why += ' This program sets up a sandbox of its own, which does not work here. Use its option to go without one, such as --disable-sandbox.'
+      return answer
     })
   } finally {
     if (!kept) void dropCopy(copy)

@@ -74,6 +74,44 @@ const READERS = /^(wish|irb|erb|rscript|pwsh|java|jshell|tsx|ts-node)[\d.]*$/
 /** A program that reads a file out as code, or starts another program that may. */
 export const runsCode = (name: string): boolean => INTERPRETERS.test(name.toLowerCase()) || READERS.test(name.toLowerCase())
 
+/** Options that carry code, or say where code comes from, by program. First the words right after it, then any after it. */
+const CARRIES: [RegExp, 'next' | 'before' | 'any', RegExp][] = [
+  [/^env$/, 'next', /^-/],
+  [/^git$/, 'before', /^(-c|--config-env|--exec-path=)/],
+  [/^[gmn]?awk[\d.]*$/, 'any', /^--?(source|include|load)/],
+  [/^(ssh|scp|sftp)$/, 'any', /^-[A-Za-z0-9]*[oF]/],
+  [/^rsync$/, 'any', /^(-[A-Za-z]*e|--rsh|--rsync-path)/],
+  [/^g?find$/, 'any', /^-(exec|execdir|ok|okdir)$/],
+  // `-wI/dir` is `-w -I/dir`; `-M` takes more than a module's name.
+  [/^(perl|ruby)[\d.]*$/, 'any', /^-[A-Za-z0-9]+I|^-[A-Za-z]*[Mm](?![\w:]+(=[\w:,./-]+)?$)/]
+]
+/**
+ * Whether a word of the command is itself code, so that a yes would be to something nobody can read. No list of
+ * them is complete: what the command may open is held by the fence (main/app-fence.ts `aroundFull`), and the
+ * card says what is left. Asked for the command as written, and again with its blanks filled in.
+ */
+export function carriesCode(command: string[]): boolean {
+  const names = command.map((w) => w.split('/').at(-1)!.toLowerCase())
+  return names.some((n, i) => {
+    const rest = command.slice(i + 1)
+    // Behind `env`, `xargs` and the like stands another program: all words are looked at then.
+    if (INTERPRETERS.test(n) && rest.some((x) => INLINE_CODE.test(x))) return true
+    // Its program is its first word, unless that comes out of a file.
+    if (/^[gmn]?awk[\d.]*$/.test(n) && !rest.some((x) => /^(-f|--file=)/.test(x))) return true
+    return CARRIES.some(([p, where, option]) => {
+      if (!p.test(n)) return false
+      if (where === 'any') return rest.some((x) => option.test(x))
+      if (where === 'next') return !!rest[0] && option.test(rest[0])
+      for (let k = 0; k < rest.length && rest[k].startsWith('-'); k++) {
+        if (option.test(rest[k])) return true
+        if (/^(-C|--git-dir|--work-tree|--namespace|--super-prefix)$/.test(rest[k])) k++
+      }
+      return false
+    })
+  })
+}
+export const CODE_IN_COMMAND = 'has code in the command itself. Put it in a file in the app’s folder and run that file'
+
 export type Read = { ok: true; helpers: MacHelper[] } | { ok: false; why: string }
 
 const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -138,9 +176,7 @@ function readHelper(raw: unknown): MacHelper | string {
   if (!program || /[{}\s]/.test(program)) return no('must name its program plainly, with no blank in it')
   const base0 = program.split('/').at(-1)!.toLowerCase()
   if (SHELLS.test(base0) && !command[1]) return no('starts a shell with nothing to run')
-  // Behind `env`, `xargs` and the like stands another program: all words are looked at then.
-  if (command.some((w, i) => INTERPRETERS.test((i ? w.split('/').at(-1)! : base0).toLowerCase()) && command.slice(i + 1).some((x) => INLINE_CODE.test(x))))
-    return no('has code in the command itself. Put it in a file in the app’s folder and run that file')
+  if (carriesCode(command)) return no(CODE_IN_COMMAND)
   for (const w of command)
     for (const m of w.matchAll(BLANK)) if (!Object.hasOwn(inputs, m[1])) return no(`uses {${m[1]}}, which is not one of its inputs`)
   return { ...base, kind: 'full', command }

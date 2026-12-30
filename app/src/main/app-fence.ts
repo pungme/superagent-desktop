@@ -119,6 +119,25 @@ ${never.length ? `(deny file-read* ${sub(never)})` : ''}
 `
 }
 
+/**
+ * Around a command with full access: it may do everything but open the apps' real folders, whose files an
+ * agent can still change after the yes. So it only ever runs its private copy of them, however the path is
+ * put together (security confirmation, 2026-12-30). The folders above may not be renamed either: the files
+ * would have another path then. `ps` and `top` run with root's rights, which a fence refuses: they only read,
+ * so they go without. It holds for what the command starts itself, not for another app it asks to do something.
+ */
+export function aroundFull(shut: string, argv: string[]): string[] {
+  const real = realpathSync.native(shut)
+  if (/[\p{Cc}]/u.test(real)) throw new Error('This folder’s name cannot be fenced')
+  const profile = `(version 1)
+(allow default)
+(deny file* process-exec* (subpath ${quoted(real)}))
+(deny file-write* ${above(real).map((p) => `(literal ${quoted(p)})`).join(' ')})
+(allow process-exec* (literal "/bin/ps") (literal "/usr/bin/top") (with no-sandbox))
+`
+  return [SANDBOX, '-p', profile, ...argv]
+}
+
 /** Read by the child: nothing of ours, no home, and Git without anybody's settings, hooks or questions. */
 export function fenceEnv(folder: string): Record<string, string> {
   const dev = devTools()

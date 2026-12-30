@@ -241,7 +241,7 @@ function AskSheet({ ask }: { ask: MacAsk }): React.JSX.Element {
               {ask.files.length + ask.others.length > 0 && <Files files={ask.files} others={ask.others} />}
               {ask.installed && (
                 <p className="mac-installed" data-testid="mac-installed">
-                  It starts a program installed on your Mac, not part of the app. Like any installed program, it can still change after your yes: <span className="mac-ltr">{ask.installed}</span>
+                  It starts a program installed on your Mac, not part of the app: <span className="mac-ltr">{ask.installed}</span>
                 </p>
               )}
               {others.length > 0 && (
@@ -250,6 +250,9 @@ function AskSheet({ ask }: { ask: MacAsk }): React.JSX.Element {
                   <span className="mac-ltr">{others.join(', ')}</span>
                 </p>
               )}
+              <p className="mac-installed" data-testid="mac-later">
+                Files outside this copy that the command or its scripts open can still change after your yes.
+              </p>
               <div ref={end} />
               <p className="mac-foot-note">It runs in a private copy of the app’s files, taken when this question opened. Later changes to the app do not reach that copy, and what the command writes in it is thrown away. Disconnecting the app or quitting Superagent ends what it left running, but not a program that detached itself.</p>
             </>

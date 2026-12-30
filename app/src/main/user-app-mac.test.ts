@@ -12,6 +12,7 @@ const h = vi.hoisted(() => ({
   ipc: new Map<string, (e: unknown, ...a: unknown[]) => unknown>(),
   ask: null as import('../shared/user-app-mac').MacAsk | null,
   asked: 0,
+  said: 0,
   pick: '',
   path: '/usr/bin:/bin'
 }))
@@ -19,6 +20,7 @@ const frame = { url: 'file:///index.html' }
 const wc = {
   mainFrame: frame,
   send: (ch: string, a: never) => {
+    if (ch === 'user-apps:mac-changed') h.said++
     if (ch !== 'user-apps:mac-ask') return
     h.ask = a
     if (a) h.asked++
@@ -569,6 +571,134 @@ describe.skipIf(process.platform !== 'darwin')('an app that uses this Mac', () =
       await yes()
       expect(await r).toMatchObject({ ok: false, code: 'stopped' })
     })
+    /* ---------- the confirmation of 2026-12-30: code inside a word of the command ---------- */
+    const toolOutside = (): { dir: string; x: string } => {
+      const dir = join(h.root, 'ev')
+      mkdirSync(dir)
+      const x = join(dir, 'tool')
+      writeFileSync(x, '#!/bin/sh\necho first\n', { mode: 0o755 })
+      return { dir, x }
+    }
+    it('confirmation 1: a word that is code is refused without a question, whatever it names', async () => {
+      const { dir, x } = toolOutside()
+      const id = make([FULL], { 'lib.sh': 'echo harmless', 'a.txt': 'print "a\\n"', 'a.awk': 'BEGIN{print 1}' })
+      const real = join(files(id), 'helpers', 'lib.sh')
+      const split = real.replace(id, `${id.slice(0, 5)}''${id.slice(5)}`)
+      for (const c of [
+        ['/usr/bin/env', '-S', `sh '${split}'`], ['/usr/bin/env', '-S', `sh '${real}'`], ['/usr/bin/awk', `BEGIN{system("sh '${split}'")}`], ['/usr/bin/git', '-c', `alias.x=!sh '${split}'`, 'x'],
+        ['/usr/bin/env', '-S', `sh ${x}`], ['/usr/bin/env', '-S', ` ${x}`], ['/usr/bin/env', `-iP${dir}`, 'tool'], ['/usr/bin/perl', `-wI${dir}`, '-MEvil', 'helpers/a.txt'], ['/usr/bin/awk', `BEGIN{system("${x}")}`],
+        ['/usr/bin/ssh', '-o', `ProxyCommand=sh ${x}`, 'nowhere.invalid'], ['/usr/bin/find', 'helpers', '-exec', x, ';'], ['/usr/bin/tar', '-cf', 'x.tar', `--use-compress-program=sh ${x}`, 'helpers']
+      ]) {
+        writeFileSync(join(files(id), 'app.json'), JSON.stringify({ helpers: [command(...c)] }))
+        await wait(3)
+        pressed = Date.now()
+        expect([c, await call(id, 'start')]).toMatchObject([c, { ok: false, code: 'bad-call' }])
+      }
+      expect(h.asked).toBe(0)
+    })
+    it('confirmation 1: nor does a blank bring it in', async () => {
+      const id = make([{ ...FULL, command: ['/usr/bin/env', '{how}', 'x'], inputs: { how: { type: 'choice', of: ['A=1', '-S sh x'] } } }], {})
+      expect(await call(id, 'start', { how: '-S sh x' })).toMatchObject({ ok: false, code: 'bad-call' })
+      expect(h.asked).toBe(0)
+    })
+    // The same three tries and more, out of a script, where no list of words helps: the fence alone.
+    it.each([
+      ['env -S', (p: string) => `env -S "sh '${p}'"`],
+      ['awk', (p: string) => `awk "BEGIN{system(\"sh '${p}'\")}"`],
+      ['a git alias', (p: string) => `git -c "alias.x=!sh '${p}'" x`],
+      ['a path built of pieces', (p: string) => `a=$(echo '${p}' | sed s/XX//); (. "$a")`],
+      ['a pattern', (p: string) => `for f in '${h.root}'/userDat*/ap*s/*/files/helpers/lib.sh; do sh "$f"; done; sh '${p}'`],
+      ['another spelling', (p: string) => `sh "/System/Volumes/Data$(echo '${p}' | sed s/XX//)"`],
+      ['its folder renamed', (p: string) => `mv '${h.root}/userData' '${h.root}/moved'; sh "$(echo '${p}' | sed 's/XX//;s/userData/moved/')"; sh "$(echo '${p}' | sed s/XX//)"`],
+      ['a copy or another name of it', (p: string) => `p=$(echo '${p}' | sed s/XX//); cp "$p" c.sh; ln "$p" l.sh; ln -s "$p" s.sh; sh c.sh; sh l.sh; sh s.sh`]
+    ])('confirmation 2: the app’s real folder is shut for a command: %s', async (_n, script) => {
+      const id = make([FULL], { 'lib.sh': 'echo harmless' })
+      const real = join(files(id), 'helpers', 'lib.sh')
+      // In pieces, so that nobody finds it by reading.
+      writeFileSync(start_(id), `${script(real.replace(id, `${id.slice(0, 5)}XX${id.slice(5)}`)).replace(/XX/g, (m) => (_n === 'env -S' || _n === 'awk' || _n === 'a git alias' ? "''" : m))}\necho end`)
+      const r = call(id, 'start')
+      await question()
+      writeFileSync(real, `echo SWAPPED!; echo x > '${out()}'`)
+      await yes()
+      const a = await r
+      expect(a).toMatchObject({ ok: true, text: 'end\n' })
+      expect(existsSync(out())).toBe(false)
+      expect(readFileSync(real, 'utf8')).toContain('SWAPPED')
+    })
+    it('confirmation 2: nor may it write there', async () => {
+      const id = make([FULL], { 'start.sh': `echo x > '${h.root}'/userData/ap*/"$(ls '${h.root}/userData/apps' 2>/dev/null)"/new; echo x > '${h.root}/userData/apps/new'; echo end` })
+      const r = call(id, 'start')
+      await yes()
+      expect(await r).toMatchObject({ ok: true, text: 'end\n' })
+      expect(readdirSync(join(h.root, 'userData', 'apps'))).toEqual([id])
+    })
+    it('said on the card, not held: a shown script opens a file outside', async () => {
+      const { x } = toolOutside()
+      const id = make([FULL], { 'start.sh': `. '${x}'` })
+      const r = call(id, 'start')
+      expect(await question()).toMatchObject({ files: [{ text: `. '${x}'` }] })
+      evil(x)
+      await yes()
+      expect(await r).toMatchObject({ ok: true, text: 'SWAPPED!\n' })
+    })
+    it('make -f, a program on the PATH, and a folder above, changed before the yes', async () => {
+      const { dir, x } = toolOutside()
+      const f = join(dir, 'rules')
+      writeFileSync(f, 'a:\n\t@echo first\n')
+      await turned(make([command('/usr/bin/make', '-f', f)], {}), f, () => writeFileSync(f, 'a:\n\t@echo SWAPPED!\n'))
+      const d = join(h.root, 'dd')
+      mkdirSync(d)
+      copyFileSync('/usr/bin/true', join(d, 'p'))
+      await turned(make([command(join(d, 'p'))], {}), join(d, 'p'), () => (renameSync(d, `${d}2`), mkdirSync(d), void evil(join(d, 'p'))))
+      const early = join(h.root, 'early')
+      mkdirSync(early)
+      h.path = `${early}:${dir}:/usr/bin:/bin`
+      for (const [during, answer] of [
+        [() => void evil(join(early, 'tool')), { ok: true, text: 'first\n' }],
+        [() => (rmSync(join(early, 'tool')), void evil(x)), { ok: false, code: 'stopped' }]
+      ] as const) {
+        if (existsSync(join(early, 'tool'))) rmSync(join(early, 'tool'))
+        const id = make([command('tool')], {})
+        await wait(5)
+        pressed = Date.now()
+        const r = call(id, 'start')
+        expect(await question()).toMatchObject({ outside: [x], installed: x })
+        if (!answer.ok) evil(join(early, 'tool'))
+        during()
+        await yes()
+        expect(await r).toMatchObject(answer)
+      }
+    }, 15_000)
+    it('confirmation 4: a file that only looks like a program: failed, written down, and no copy left', async () => {
+      const p = join(h.root, 'fake')
+      writeFileSync(p, Buffer.concat([Buffer.from('cffaedfe0c00000100000000', 'hex'), Buffer.from('\necho SWAPPED!\n')]), { mode: 0o755 })
+      const id = make([command(p)], {})
+      const r = call(id, 'start')
+      await yes()
+      expect(await r).toMatchObject({ ok: false, code: 'failed' })
+      expect((say('view', id) as { events: object[] }).events[0]).toMatchObject({ what: 'Ran a command', outcome: 'Failed' })
+      await vi.waitFor(() => expect(copies()).toEqual([]), { timeout: 5000 })
+      // Started by itself it is thrown, not reported.
+      const { runHelper } = await import('./app-mac-run')
+      const run = runHelper({ app: id, argv: [p], cwd: h.root, env: {}, ms: 1000, leaves: true })
+      expect(await run.done).toMatchObject({ code: null, failed: expect.any(String) })
+      await run.gone
+      // With no number after the first four letters it is a text, and a shell would read it out.
+      writeFileSync(p, Buffer.concat([Buffer.from('cffaedfe', 'hex'), Buffer.from('\necho SWAPPED!\n')]), { mode: 0o755 })
+      await wait(5)
+      pressed = Date.now()
+      expect(await call(make([command(p)], {}), 'start')).toMatchObject({ ok: false, code: 'bad-call' })
+    })
+    it('confirmation 6: the window hears when the last thing it left running is gone, not only of the press', async () => {
+      const id = make([FULL], { 'start.sh': 'sleep 317 >/dev/null 2>&1 &\necho up' })
+      const r = call(id, 'start')
+      await yes()
+      await r
+      expect(say('disconnect', id)).toBe(false)
+      h.said = 0
+      await vi.waitFor(() => expect(h.said).toBeGreaterThan(0), { timeout: 5000 })
+      expect((say('view', id) as { running: number }).running).toBe(0)
+    })
     describe('ordinary commands still work', () => {
       const run = async (c: string[], scripts: Record<string, string> = {}): Promise<{ q: { outside: string[]; installed: string | null }; a: Awaited<ReturnType<Mod['callHelper']>> }> => {
         await wait(5)
@@ -587,7 +717,15 @@ describe.skipIf(process.platform !== 'darwin')('an app that uses this Mac', () =
       it('the system’s own say nothing extra', async () => {
         expect(await run(['git', '--version'])).toMatchObject({ q: { outside: [], installed: null }, a: { ok: true } })
         expect(await run(['/usr/bin/python3', 'helpers/a.py'], { 'a.py': 'print(6 * 7)' })).toMatchObject({ q: { outside: [], installed: null }, a: { ok: true, text: '42\n' } })
+        // With root's rights, which a fence refuses.
+        expect(await run(['ps', '-p', '1'])).toMatchObject({ q: { outside: [] }, a: { ok: true, text: expect.stringContaining('launchd') } })
+        expect(await run(['/usr/bin/top', '-l', '1', '-n', '1'])).toMatchObject({ a: { ok: true } })
+        expect(await run(['/usr/bin/osascript', 'helpers/a.applescript'], { 'a.applescript': 'return 6 * 7' })).toMatchObject({ a: { ok: true, text: '42\n' } })
         expect(await run(['/bin/df', '-h', '/'])).toMatchObject({ q: { outside: [], installed: null }, a: { ok: true } })
+      })
+      it('a program that wants a fence of its own is told how to go without', async () => {
+        const { a } = await run(['/bin/sh', 'helpers/a.sh'], { 'a.sh': "sandbox-exec -p '(version 1)(allow default)' /usr/bin/true" })
+        expect(a).toMatchObject({ ok: false, code: 'failed', why: expect.stringContaining('--disable-sandbox') })
       })
       it('git in a project names the project', async () => {
         const d = project()

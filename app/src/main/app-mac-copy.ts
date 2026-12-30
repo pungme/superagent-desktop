@@ -231,9 +231,10 @@ async function kindOf(p: string): Promise<'binary' | 'script' | 'other'> {
     const f = await open(p, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
     try {
       if (!(await f.stat()).isFile()) return 'other'
-      const b = Buffer.alloc(4)
-      const { bytesRead } = await f.read(b, 0, 4, 0)
-      if (bytesRead === 4 && MACHO.has(b.toString('hex'))) return 'binary'
+      const b = Buffer.alloc(8)
+      const { bytesRead } = await f.read(b, 0, 8, 0)
+      // The kind of processor, or how many kinds, comes next: small numbers, so with a zero in them. A shell takes such a file for no text.
+      if (bytesRead === 8 && MACHO.has(b.toString('hex', 0, 4)) && b.subarray(4).includes(0)) return 'binary'
       return b.toString('latin1').startsWith('#!') ? 'script' : 'other'
     } finally {
       await f.close()
@@ -260,7 +261,10 @@ export async function namedBy(argv: string[], byName: boolean, c: Copied, never:
   const neverIds = new Set((await Promise.all(never.map((d) => stat(d).then(idOf, () => '')))).filter(Boolean))
   const look = looker()
   const program = resolve(argv[0])
-  const paths = new Set([program, ...namedPaths(argv, c.dir)])
+  // Also inside a word that is a text: a path there is named like any other.
+  const inText = argv.slice(1).flatMap((w) => (/[\s'"`()]/.test(w) ? w.split(/[\s'"`()<>;|&{}[\]=,!]+/).filter((x) => x.startsWith('/')) : []))
+  if (inText.some((w) => UP.test(w))) return { why: 'Write the paths in the command without "..".' }
+  const paths = new Set([program, ...namedPaths([...argv, ...inText], c.dir)])
   if (paths.size > 20_000) return { why: 'The command names too many files.' }
   // What stands behind a shell or an interpreter is code to it, whatever it is called.
   const words = [basename(await realpath(program).catch(() => program)), ...argv.slice(1)]

@@ -94,7 +94,19 @@ export function runHelper(o: {
   let left: () => void = () => undefined
   const empty = new Promise<void>((r) => (left = r))
   const done = new Promise<Ran>((resolve) => {
-    const child = spawn(o.argv[0], o.argv.slice(1), { cwd: o.cwd, env: o.env, shell: false, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    const begin = (): ReturnType<typeof spawn> | string => {
+      try {
+        return spawn(o.argv[0], o.argv.slice(1), { cwd: o.cwd, env: o.env, shell: false, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+      } catch (e) {
+        return (e as NodeJS.ErrnoException).code ?? 'unknown'
+      }
+    }
+    // Some refusals are thrown (a file that only looks like a program), others come as `error` below.
+    const child = begin()
+    if (typeof child === 'string') {
+      left()
+      return resolve({ code: null, out: '', err: '', failed: child })
+    }
     pid = child.pid ?? 0
     const unwatch = pid ? watchdog(pid) : () => undefined
     if (pid) alive.set(pid, o.app)
@@ -106,8 +118,8 @@ export function runHelper(o: {
       if (size > MAC_LIMITS.output) return cut('output')
       text[to] += read[to].write(d)
     }
-    child.stdout.on('data', take('out'))
-    child.stderr.on('data', take('err'))
+    child.stdout!.on('data', take('out'))
+    child.stderr!.on('data', take('err'))
     const timer = setTimeout(() => cut('time'), o.ms)
     const memory = setInterval(() => void memoryOf(pid).then((n) => n > MAC_LIMITS.memory && cut('memory')), 1000)
     let settled = false

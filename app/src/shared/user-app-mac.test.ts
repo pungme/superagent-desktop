@@ -25,6 +25,13 @@ describe('what an app may ask for', () => {
     [{ ...full, command: ['df', 'a\u202eb'] }], [{ ...full, command: ['x', 'sk-abcdefghijklmnopqrstuvwxyz'] }],
     [{ ...full, inputs: { where: { type: 'text' } } }], [{ ...full, inputs: { where: { type: 'number' } } }], [{ ...full, inputs: { where: { type: 'choice', of: ['a', 'a'] } } }]
   ])('refuses %j', (h) => expect(readRequest(ask(h)).ok).toBe(false))
+  it.each([
+    ['env', '-i', 'x'], ['env', '-u', 'A', 'x'], ['nice', 'env', '-S', 'x'], ['awk', '{print}'], ['gawk', '--source', 'x', '-f', 'a.awk'], ['git', '-C', '/p', '-c', 'a=b', 'log'], ['git', '--config-env=a=B', 'log'], ['git', '--exec-path=/x', 'log'],
+    ['ssh', '-oProxyCommand=x', 'h'], ['ssh', '-vo', 'ProxyCommand=x', 'h'], ['rsync', '-ae', 'x', 'a', 'b'], ['find', '.', '-execdir', 'x', ';'], ['perl', '-wI/x', 'a.pl'], ['perl', '-MPOSIX;system(1)', 'a.pl']
+  ])('code in a word: refuses %s %s %s', (...command) => expect(readRequest(ask({ ...full, command: command.filter(Boolean) })).ok).toBe(false))
+  it.each([
+    [['env', 'A=1', 'npm', 'run', 'x']], [['awk', '-f', 'a.awk', 'b.txt']], [['git', '-C', '/p', 'log', '-c']], [['git', 'commit', '-m', 'x']], [['ssh', '-p', '22', 'h', 'uptime']], [['find', '/p', '-depth', '1']], [['perl', '-Ihelpers', '-MList::Util=max', 'a.pl']], [['rsync', '-a', 'a', 'b']], [['tar', '-cf', 'a.tar', 'b']]
+  ])('and lets %j through', (command) => expect(readRequest(ask({ ...full, command })).ok).toBe(true))
   it('a script file as an argument is fine', () => {
     expect(one({ ...full, command: ['/bin/sh', 'helpers/start.sh'] }).kind).toBe('full')
     expect(one({ ...full, command: ['/usr/bin/osascript', 'helpers/play.scpt'] }).kind).toBe('full')

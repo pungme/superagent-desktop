@@ -1,5 +1,7 @@
 import { expect, test, type ElectronApplication } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { createServer } from 'node:net'
 import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { HARBOR, SHOEBOX } from './_mac-apps'
@@ -15,7 +17,6 @@ import { inApp, openFromPage, rig, shoot } from './_user-apps'
  */
 const DATA = process.env.COVE_PERF_DATA
 const SHOTS = process.env.MAC_SHOTS
-const PORT = 47913
 test.skip(process.platform !== 'darwin', 'helpers run on a Mac')
 
 const text = (app: ElectronApplication, id: string): Promise<string> => inApp(app, id, 'document.body.innerText') as Promise<string>
@@ -26,7 +27,14 @@ const press = async (app: ElectronApplication, id: string, sel: string): Promise
     for (const type of ['mouseDown', 'mouseUp'] as const) wc.sendInputEvent({ type, ...at, button: 'left', clickCount: 1 })
   }, { id, at })
 }
-const up = (): Promise<boolean> => fetch(`http://127.0.0.1:${PORT}/`).then((r) => r.ok, () => false)
+/** A port of this run's own, so that two runs on one Mac do not meet. */
+const freePort = (): Promise<number> =>
+  new Promise((ok, no) => {
+    const s = createServer().once('error', no).listen(0, '127.0.0.1', () => {
+      const { port } = s.address() as { port: number }
+      s.close(() => ok(port))
+    })
+  })
 
 test('Shoebox and Harbor', async () => {
   test.setTimeout(540_000)
@@ -61,10 +69,15 @@ test('Shoebox and Harbor', async () => {
   mkdirSync(join(home, 'Tools'))
   symlinkSync('/usr/bin/true', tool)
 
+  const PORT = await freePort()
+  // In a file its server serves: an answer is this run's own, or it is somebody else's.
+  const mark = randomUUID()
+  const up = (): Promise<'nobody' | 'ours' | 'another'> =>
+    fetch(`http://127.0.0.1:${PORT}/helpers/run.txt`).then(async (r) => ((await r.text()) === mark ? 'ours' : 'another'), () => 'nobody')
   const env = { HOME: home }
   let { app, page } = await r.launch(env)
   const ids: string[] = []
-  for (const [name, files] of [['Shoebox', SHOEBOX], ['Harbor', HARBOR(PORT, join(invoices, '2026-12 Power.pdf'), tool)]] as const) {
+  for (const [name, files] of [['Shoebox', SHOEBOX], ['Harbor', HARBOR(PORT, join(invoices, '2026-12 Power.pdf'), tool, mark)]] as const) {
     writeFileSync(join(r.pages, `${name.toLowerCase()}.html`), files['index.html'])
     const m = await page.evaluate((n) => window.cove.userApps.make(`Make ${n} page:${n.toLowerCase()}`, 'claude'), name)
     ids.push(m!.id)
@@ -162,21 +175,22 @@ test('Shoebox and Harbor', async () => {
       await expect(ask).toBeHidden()
       await pic(harbor, `6-harbor-${t}`)
       // A press: the exact command, and a no runs nothing.
-      expect(await up()).toBe(false)
+      expect(await up()).toBe('nobody')
       await press(app, harbor, '#start')
       await expect(page.getByTestId('mac-command')).toHaveText('/bin/sh helpers/start.sh tide-tables')
       await expect(ask).toContainText('full access to your Mac')
+      await expect(page.getByTestId('mac-later')).toHaveText('Files outside this copy that the command or its scripts open can still change after your yes.')
       await expect(page.getByTestId('mac-yes')).toBeEnabled()
       await pic(null, `10-harbor-command-${t}`)
       // What its script holds, closed until wanted.
       const script = ask.getByTestId('mac-file')
       await expect(script.locator('pre')).toBeHidden()
       await script.locator('summary').click()
-      await expect(script.locator('pre')).toHaveText(HARBOR(PORT, '', '')['helpers/start.sh'])
+      await expect(script.locator('pre')).toHaveText(HARBOR(PORT, '', '', '')['helpers/start.sh'])
       await pic(null, `10b-harbor-command-script-${t}`)
       await page.getByTestId('mac-no').click()
       await expect.poll(() => inApp(app, harbor, 'window.last')).toBe('refused')
-      expect(await up()).toBe(false)
+      expect(await up()).toBe('nobody')
       await page.waitForTimeout(3100)
       // A long command: no yes before its end was on the screen, and a clicking hand does not get one either.
       await press(app, harbor, '#report')
@@ -211,6 +225,13 @@ test('Shoebox and Harbor', async () => {
       await expect(page.getByTestId('mac-installed')).toBeHidden()
       await expect(page.getByTestId('mac-yes')).toHaveAttribute('aria-disabled', 'false')
       await pic(null, `12-harbor-link-${t}`)
+      if (SHOTS) {
+        const size = (w: number, h: number): Promise<void> => app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setSize(w, h), [w, h])
+        await size(800, 600)
+        await pic(null, `12-harbor-link-narrow-${t}`)
+        await size(1440, 900)
+        await page.waitForTimeout(600)
+      }
       // Turned while the question is open: nothing runs.
       rmSync(tool)
       symlinkSync('/usr/bin/false', tool)
@@ -234,7 +255,7 @@ test('Shoebox and Harbor', async () => {
         expect(await page.getByTestId('mac-yes').getAttribute('aria-disabled')).toBe('true')
       }
       await yes()
-      await expect.poll(up, { timeout: 45_000 }).toBe(true)
+      await expect.poll(up, { timeout: 45_000 }).toBe('ours')
       await expect.poll(() => text(app, harbor)).toContain('Running on localhost')
       await pic(harbor, `11-harbor-running-${t}`)
 
@@ -247,7 +268,7 @@ test('Shoebox and Harbor', async () => {
       await pic(null, `8-harbor-what-it-may-do-${t}`)
       await page.getByTestId('mac-disconnect').click()
       // The server it started ends with it.
-      await expect.poll(up, { timeout: 5000 }).toBe(false)
+      await expect.poll(up, { timeout: 5000 }).toBe('nobody')
       await expect(page.getByTestId('mac-connect')).toBeVisible()
       await page.getByTestId('mac-panel').press('Escape')
       await expect(page.getByTestId('mac-panel')).toBeHidden()
