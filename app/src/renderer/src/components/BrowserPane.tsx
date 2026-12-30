@@ -1534,7 +1534,7 @@ export function BrowserPane({
           )}
         </div>
       )}
-      <BrowserBars paneId={paneId} />
+      <BrowserBars paneId={paneId} visible={!!visible} />
       <div
         ref={hostRef}
         className={`browser-host ${!mini && viewport !== 'none' ? 'sim' : ''}`}

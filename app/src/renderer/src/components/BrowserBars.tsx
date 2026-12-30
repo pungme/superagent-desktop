@@ -1,15 +1,24 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PermissionAnswer, PermissionCard } from '../../../main/site-permissions'
 import './browser-bars.css'
 
 /**
- * The bars between a page's toolbar and the page: a question from the site.
+ * The bars between a page's toolbar and the page: a question from the site, find in page.
  * They push the page down: a page is a native view, so nothing can be drawn over it, and it cannot draw over
  * these. What only the person may answer is marked `data-agent-off` (lib/agent-guard.ts).
  */
-export function BrowserBars({ paneId }: { paneId: string }): React.JSX.Element {
+export function BrowserBars({
+  paneId,
+  visible
+}: {
+  paneId: string
+  visible: boolean
+}): React.JSX.Element {
   return (
-    <PermissionBar paneId={paneId} />
+    <>
+      <PermissionBar paneId={paneId} />
+      <FindBar paneId={paneId} visible={visible} />
+    </>
   )
 }
 
@@ -67,6 +76,148 @@ function PermissionBar({ paneId }: { paneId: string }): React.JSX.Element | null
         {card.remember && <button onClick={() => say('allow')}>Always Allow</button>}
         {card.remember && <Close label="Not now" onClick={() => say('close')} />}
       </div>
+    </div>
+  )
+}
+
+/** The words last looked for, in any page: ⌘G goes on with them, as everywhere on the Mac. */
+let lastWords = ''
+
+function FindBar({
+  paneId,
+  visible
+}: {
+  paneId: string
+  visible: boolean
+}): React.JSX.Element | null {
+  const [open, setOpen] = useState(false)
+  const [text, setText] = useState('')
+  const [found, setFound] = useState<{ at: number; of: number } | null>(null)
+  const input = useRef<HTMLInputElement>(null)
+  /** Each ⌘F puts the keyboard back in the field, its words selected. */
+  const [asked, setAsked] = useState(0)
+  useEffect(() => {
+    if (!asked) return
+    input.current?.focus()
+    input.current?.select()
+  }, [asked])
+
+  const look = useCallback(
+    (words: string, back = false, next = false): void => {
+      if (!words) setFound(null)
+      window.cove.browserFind(paneId, words, back, next)
+    },
+    [paneId]
+  )
+  const start = useCallback((): void => {
+    setOpen(true)
+    setText(lastWords)
+    // The page has the keyboard; the field cannot take it from inside the window.
+    window.cove.browserFocusShell?.()
+    setAsked((n) => n + 1)
+    if (lastWords) look(lastWords)
+  }, [look])
+  const step = (back: boolean): void => {
+    if (!open) start()
+    else if (text) look(text, back, true)
+  }
+  const close = (): void => {
+    setOpen(false)
+    setFound(null)
+    window.cove.browserFindStop(paneId)
+  }
+
+  useEffect(() => window.cove.onBrowserFound(paneId, setFound), [paneId])
+  useEffect(() =>
+    window.cove.onBrowserKey(paneId, (key) => {
+      if (key === 'find') start()
+      else step(key === 'find-prev')
+    })
+  )
+  // A new page has none of the marks: the count must not be the old page's.
+  const url = useRef('')
+  useEffect(
+    () =>
+      window.cove.onBrowserState(paneId, (s) => {
+        if (s.url === url.current) return
+        url.current = s.url
+        setFound(null)
+      }),
+    [paneId]
+  )
+  // The same keys while the toolbar or the bar itself has the keyboard.
+  const bar = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!visible) return
+    const onKey = (e: KeyboardEvent): void => {
+      const pane = bar.current?.closest('.browser-pane') ?? null
+      if (!pane?.contains(e.target as Node) || !(e.metaKey || e.ctrlKey) || e.altKey) return
+      const key = e.key.toLowerCase()
+      if (key === 'f' && !e.shiftKey) start()
+      else if (key === 'g') step(e.shiftKey)
+      else return
+      e.preventDefault()
+      e.stopPropagation()
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  })
+
+  return (
+    <div ref={bar} className={open ? 'browser-bar find' : undefined} role={open ? 'search' : undefined}>
+      {open && (
+        <>
+          <input
+            ref={input}
+            value={text}
+            placeholder="Find in page"
+            aria-label="Find in page"
+            spellCheck={false}
+            onChange={(e) => {
+              lastWords = e.target.value
+              setText(e.target.value)
+              look(e.target.value)
+            }}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return
+              if (e.key === 'Enter') step(e.shiftKey)
+              else if (e.key === 'Escape') {
+                e.stopPropagation()
+                close()
+              } else return
+              e.preventDefault()
+            }}
+          />
+          <span className={`browser-find-count${found?.of === 0 ? ' none' : ''}`} aria-live="polite">
+            {!text || !found ? '' : found.of ? `${found.at} of ${found.of}` : 'Not found'}
+          </span>
+          <div className="browser-bar-acts">
+            <button
+              className="icon"
+              aria-label="Previous match"
+              title="Previous match (⇧⌘G)"
+              disabled={!found?.of}
+              onClick={() => step(true)}
+            >
+              <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden>
+                <path d="M2.5 7.5 6 4l3.5 3.5" />
+              </svg>
+            </button>
+            <button
+              className="icon"
+              aria-label="Next match"
+              title="Next match (⌘G)"
+              disabled={!found?.of}
+              onClick={() => step(false)}
+            >
+              <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden>
+                <path d="M2.5 4.5 6 8l3.5-3.5" />
+              </svg>
+            </button>
+            <Close label="Close find" onClick={close} />
+          </div>
+        </>
+      )}
     </div>
   )
 }

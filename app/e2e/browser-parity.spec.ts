@@ -377,6 +377,25 @@ test("the person's link opens a tab beside theirs; an agent's stays in its page"
   await go('/')
 })
 
+test('⌘F finds in the page and counts', async () => {
+  await press('plain', true)
+  await key('f', 'meta')
+  const box = window.getByRole('textbox', { name: 'Find in page' })
+  // The window itself has no focus in a quiet run.
+  await expect.poll(() => box.evaluate((el) => el === document.activeElement)).toBe(true)
+  await box.fill('tomatoes')
+  await expect(window.locator('.browser-find-count')).toHaveText('1 of 3')
+  await box.press('Enter')
+  await expect(window.locator('.browser-find-count')).toHaveText('2 of 3')
+  await box.press('Shift+Enter')
+  await expect(window.locator('.browser-find-count')).toHaveText('1 of 3')
+  await shot('find')
+  await box.fill('potatoes')
+  await expect(window.locator('.browser-find-count')).toHaveText('Not found')
+  await box.press('Escape')
+  await expect(box).toHaveCount(0)
+})
+
 const saved = (): string[] => {
   const dir = join(dataDir, 'Downloads')
   return existsSync(dir) ? readdirSync(dir).sort() : []

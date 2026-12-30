@@ -483,6 +483,13 @@ export interface CoveApi {
   onLinkOpenPane: (cb: (url: string) => void) => () => void
   /** Main asks every mounted pane to re-push its bounds (e.g. after the user returns). */
   onBrowserResync: (cb: () => void) => () => void
+  /** Find in page. `next`: step from the last match, `back`: upwards; empty text clears. */
+  browserFind: (id: string, text: string, back?: boolean, next?: boolean) => void
+  /** Close the find bar: the match stays selected and the page has the keyboard again. */
+  browserFindStop: (id: string) => void
+  onBrowserFound: (id: string, cb: (r: { at: number; of: number }) => void) => () => void
+  /** A find key pressed while the page had the keyboard. */
+  onBrowserKey: (id: string, cb: (key: 'find' | 'find-next' | 'find-prev') => void) => () => void
   /** What a website asks of the person (main/site-permissions.ts); the answer is theirs alone. */
   browserPermissionNow: (id: string) => Promise<PermissionCard | null>
   browserPermissionAnswer: (cardId: string, answer: PermissionAnswer) => Promise<boolean>
@@ -2470,6 +2477,12 @@ const cove: CoveApi = {
   linkOpenedExternally: () => ipcRenderer.invoke('link:opened-externally'),
   onLinkOpenPane: (cb) => subscribe('link:open-pane', (u) => cb(String(u))),
   onBrowserResync: (cb) => subscribe('browser:resync', () => cb()),
+  browserFind: (id, text, back, next) => ipcRenderer.send('browser:find', id, text, !!back, !!next),
+  browserFindStop: (id) => ipcRenderer.send('browser:find-stop', id),
+  onBrowserFound: (id, cb) =>
+    subscribe(`browser:found:${id}`, (r) => cb(r as { at: number; of: number })),
+  onBrowserKey: (id, cb) =>
+    subscribe(`browser:key:${id}`, (k) => cb(k as Parameters<typeof cb>[0])),
   browserPermissionNow: (id) => ipcRenderer.invoke('browser:permission-now', id),
   browserPermissionAnswer: (cardId, answer) =>
     ipcRenderer.invoke('browser:permission-answer', cardId, answer),

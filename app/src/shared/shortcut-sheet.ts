@@ -180,6 +180,15 @@ export const SHORTCUT_SHEET: readonly SheetSection[] = [
       { keys: [['⌘', 'J']], label: 'Ask Superagent' },
       { keys: [['⌘', 'W']], label: 'Close the browser tab or split window' },
       { keys: [['⌘', 'R']], label: 'Reload the page' },
+      { keys: [['⌘', 'F']], label: 'Find in the page', when: 'while the page has the keyboard' },
+      {
+        keys: [
+          ['⌘', 'G'],
+          ['⌘', '⇧', 'G']
+        ],
+        label: 'Next / previous match',
+        when: 'while the page has the keyboard'
+      },
       {
         keys: [
           ['⌃', '⇥'],

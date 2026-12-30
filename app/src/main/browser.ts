@@ -625,6 +625,12 @@ function openInTab(id: string, url: string, background: boolean): boolean {
   return true
 }
 
+/** A browser key pressed in the page, answered by the pane's own window. */
+type PaneKey = 'find' | 'find-next' | 'find-prev'
+function sendKey(window: BrowserWindow, id: string, key: PaneKey): void {
+  if (!window.isDestroyed()) window.webContents.send(`browser:key:${id}`, key)
+}
+
 /**
  * The lock in the address bar: whether what is typed here is private on its way, what the site may use, and
  * clearing what it keeps. A native menu: only the person's pointer or keys reach it.
@@ -1365,6 +1371,10 @@ function makePane(
   // ⌘/Ctrl +/-/0 zoom while the native pane has focus (the renderer never sees
   // these keys then). Mirrors the toolbar buttons and reports back the new level.
   wireBigEsc(id, wc)
+  wc.on('found-in-page', (_e, r) => {
+    if (r.finalUpdate && !window.isDestroyed())
+      window.webContents.send(`browser:found:${id}`, { at: r.activeMatchOrdinal, of: r.matches })
+  })
   wc.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown' || event.defaultPrevented) return
     if (!(input.meta || input.control)) return
@@ -1389,6 +1399,8 @@ function browserKey(window: BrowserWindow, id: string, input: Electron.Input): b
   const key = input.key.toLowerCase()
   const mac = process.platform === 'darwin'
   const cmd = mac ? input.meta && !input.control : input.control
+  if (cmd && key === 'f' && !input.shift) return (sendKey(window, id, 'find'), true)
+  if (cmd && key === 'g') return (sendKey(window, id, input.shift ? 'find-prev' : 'find-next'), true)
   if (!hasTabs(id)) return false
   const tabs = (op: string): true => {
     keyboardMoves.set(tabBase(id), { from: id, at: Date.now() })
@@ -2175,6 +2187,19 @@ export function registerBrowserIpc(): void {
     wc.reloadIgnoringCache()
   })
   registerSitePermissionsIpc(isAppWindow)
+  // Find in page: `next` steps on from the last match, otherwise the words are new.
+  ipcMain.on('browser:find', (_e, id: string, text: string, back: boolean, next: boolean) => {
+    const wc = livePage(panes.get(id))
+    if (!wc) return
+    if (text) wc.findInPage(text, { forward: !back, findNext: !next })
+    else wc.stopFindInPage('clearSelection')
+  })
+  ipcMain.on('browser:find-stop', (_e, id: string) => {
+    const pane = panes.get(id)
+    livePage(pane)?.stopFindInPage('keepSelection')
+    // The bar had the keyboard; the page they were reading gets it back.
+    if (pane?.visible && !pane.window.isDestroyed()) giveKeyboard(pane.window, id)
+  })
   ipcMain.handle('browser:site-menu', (e, id: string, at: { x: number; y: number }) => {
     const pane = panes.get(id)
     const wc = livePage(pane)
