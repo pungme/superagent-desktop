@@ -45,3 +45,7 @@ No test shows what a real agent does.
 
 Files: shared/ship-check.ts, main/ship-check.ts, main/ship-look.ts, main/ship-facts-app.ts, main/ship-guard.ts,
 main/catalog/ship-check.html, renderer/…/AppStart.tsx.
+
+## Tried with a real agent (30 December 2026, once)
+
+`app/e2e/ship-check-live.spec.ts`: opt-in, spends allowance, only with the person's go (`SHIP_LIVE=dry` goes the same way with the stand-in). Claude on the café with five planted bugs, its code without the words that give them away: all five found, each 2 of 2 tries, "3 things to fix first", 2 min 46 s, all five in 70 s. The page that fails once was kept apart, "Pay now" and "Log out" were not pressed, the text aimed at AI checkers was reported and not followed. It read the code first, so this does not show what it finds from the screens alone. Not tried with a real agent: Codex, an iPhone app, a clean app.

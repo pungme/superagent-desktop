@@ -14,7 +14,7 @@ export const told = (r: Rig): string[] =>
 export const panel = (page: Page): ReturnType<Page['locator']> => page.getByTestId('app-agent').filter({ visible: true })
 export const field = (page: Page): ReturnType<Page['locator']> => panel(page).locator('.uapp-field textarea')
 
-export async function begin(app: string, plan: Plan[], entries?: object, o: { theme?: 'light' | 'dark'; commits?: number; project?: string } = {}): Promise<{ r: Rig; run: Run; id: string; page: Page; close: () => Promise<void> }> {
+export async function begin(app: string, plan: Plan[], entries?: object, o: { theme?: 'light' | 'dark'; commits?: number; project?: string; env?: Record<string, string> } = {}): Promise<{ r: Rig; run: Run; id: string; page: Page; close: () => Promise<void> }> {
   const r = rig()
   const file = join(r.tmp, 'plan.json')
   writeFileSync(file, JSON.stringify(plan))
@@ -24,7 +24,7 @@ export async function begin(app: string, plan: Plan[], entries?: object, o: { th
     git('init', '-q')
     for (let i = 0; i < o.commits; i++) git('commit', '-q', '--allow-empty', '-m', `Change ${i}`)
   }
-  const run = await r.launch({ FAKE_PLAN: file, ...(o.project ? { COVE_E2E_PROJECT: o.project } : {}) })
+  const run = await r.launch({ FAKE_PLAN: file, ...(o.project ? { COVE_E2E_PROJECT: o.project } : {}), ...o.env })
   if (o.theme) {
     await run.page.evaluate((t) => localStorage.setItem('cove.theme', t), o.theme)
     await run.page.reload()
