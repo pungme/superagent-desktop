@@ -109,11 +109,12 @@ describe('an Xcode job counts for the device it names, and for every device when
     `xcodebuild`,
     `${X} test -destination platform=iOS Simulator,name=iPad Pro 11-inch (M5) -scheme a`,
     `${X} test -destination id=${DUO} -destination platform=iOS Simulator,name=iPhone 17`,
-    `/somewhere/aUITests.xctrunner/aUITests-Runner`
+    `/somewhere/aUITests-Runner.app/aUITests-Runner`
   ])('unknown: %s', (l) => expect(xcodeMayUse(l, IPAD)).toBe(true))
   it('a build for no device, and a runner on another one, leave it free', () => {
     expect(xcodeMayUse(`${X} build -destination generic/platform=iOS Simulator -scheme a`, IPAD)).toBe(false)
-    const runner = `/Users/a/Library/Developer/CoreSimulator/Devices/${DUO}/data/Containers/Bundle/Application/1/a.xctrunner/a-Runner`
+    // As `ps` showed it on this Mac during a UI test: the folder ends in -Runner.app, only the bundle id in .xctrunner.
+    const runner = `/Users/a/Library/Developer/CoreSimulator/Devices/${DUO}/data/Containers/Bundle/Application/F2362A6E-A512-4F0C-A04B-08BF5D6D10C4/ChattyAIUITests-Runner.app/ChattyAIUITests-Runner`
     expect(xcodeMayUse(runner, IPAD)).toBe(false)
     expect(xcodeMayUse(runner, DUO)).toBe(true)
     expect(xcodeMayUse('/usr/bin/vim notes.txt', IPAD)).toBe(false)

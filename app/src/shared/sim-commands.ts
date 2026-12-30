@@ -193,6 +193,26 @@ export function simUseOf(line: string, udid: string): SimUse {
   return commandUse([path, ...rest.split(/\s+/).filter(Boolean)], want)
 }
 
+/**
+ * Does this shell command drive `udid`: does it name it to a program that uses it, or (`own`: the agent's own device,
+ * which it need not name) install, launch or test? Reading files that hold the UDID, git and unit tests do not.
+ */
+export function commandDrives(command: string, udid: string, own: boolean): boolean {
+  return shellCommands(command).some((c) => {
+    const at = c.findIndex((x) => !PREFIXES.has(x) && !/^[A-Za-z_]\w*=/.test(x) && base(x) !== 'xcrun')
+    const name = base(c[at] ?? '')
+    const flag = SHELLS.has(name) ? c.findIndex((x, i) => i > at && /^-\w*c$/.test(x)) : -1
+    if (flag > 0) return commandDrives(c[flag + 1] ?? '', udid, own)
+    const text = c.slice(Math.max(at, 0)).join(' ')
+    if (name === 'simctl' && /^\S+\s+(boot|bootstatus)\b/.test(text)) return false // part of a restart
+    if (simUseOf(text, udid) !== null) return true
+    if (!own || /[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}/i.test(text)) return false
+    if (name === 'simctl') return c.some((x) => /^(install|uninstall|launch|install_app_data)$/.test(x))
+    if (name === 'xcodebuild') return c.some((x) => /^test(-without-building)?$/.test(x))
+    return /^(maestro|fastlane|idb|baguette)$/.test(name)
+  })
+}
+
 /** The simulators running commands use. `off`: those switched off, where only a certain use counts. */
 export function simulatorsNamedByCommands(
   lines: string[],
@@ -227,7 +247,8 @@ export function xcodeMayUse(line: string, udid: string): boolean {
       return !/^['"]?generic\/platform=/.test(t) // builds for no device at all
     })
   }
-  if (!text.includes('.xctrunner/')) return false
+  // The bundle id ends in .xctrunner; on disk the app is `…UITests-Runner.app`.
+  if (!/-Runner\.app\/|\.xctrunner\//.test(text)) return false
   const on = /\/CoreSimulator\/Devices\/([0-9A-Fa-f-]{36})\//.exec(text)?.[1]
   return !on || on.toUpperCase() === want
 }

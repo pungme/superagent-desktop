@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/explicit-function-return-type -- local test fixtures */
 import { afterEach, expect, it, vi } from 'vitest'
 import { SimAppCleanup } from './sim-app-cleanup-core'
 import { setSimAppActivity, simAppInstallNote } from './sim-app-activity'
@@ -9,11 +10,11 @@ vi.mock('./simulator', () => ({
   chatHoldingSimulator: () => null,
   noteSimulatorUsed: () => undefined,
   touchSimulator: () => undefined,
-  simulatorsByChat: () => new Map(),
+  simulatorsByChat: () => new Map([['mine', '00000000-0000-4000-8000-00000000FA4E']]),
   knownDeviceNames: () => new Map()
 }))
 import { simulatorBeforeShell } from './sim-guard'
-const U = 'D3ACAEA0-8250-470C-AE50-432B0C6E4EE2'
+const U = '00000000-0000-4000-8000-00000000FA4E' // made up: no such device
 afterEach(() => { setSimAppActivity(undefined); onStarting(null) })
 function quarantined() {
   const cleaner = new SimAppCleanup({ now: Date.now, unused: async () => true,
@@ -28,6 +29,18 @@ it('requires restart before a new shell install or test after an unsettled unins
   }
   expect(await simulatorBeforeShell('Bash', { command: `xcrun simctl shutdown ${U}` }, 'new-agent')).toBeNull()
   expect(await simulatorBeforeShell('Bash', { command: `xcrun simctl boot ${U}` }, 'new-agent')).toBeNull()
+})
+it('blocks only what drives the device, and names the one step out', async () => {
+  quarantined()
+  const run = (command: string): Promise<string | null> => simulatorBeforeShell('Bash', { command }, 'mine')
+  for (const command of ['cat Sources/Foo.swift', 'git diff src/app.js', 'npx vitest run a.test.js', 'make lint',
+    'python3 tools/x.py', `grep -r ${U} notes.sh`, `git log -S${U} -- run.py`, 'xcodebuild build -scheme A',
+    `xcrun simctl shutdown ${U} && xcrun simctl boot ${U}`])
+    expect(await run(command), command).toBeNull()
+  for (const command of [`./run.sh ${U}`, `UDID=${U}; xcrun simctl install $UDID A.app`, `bash -c 'xcrun simctl launch ${U} a.b'`,
+    `xcrun simctl shutdown ${U} && xcrun simctl boot ${U} && xcrun simctl install ${U} A.app`,
+    `cd ios && xcodebuild test -scheme A -destination id=${U}`, 'maestro test flow.yaml'])
+    expect(await run(command), command).toContain(`call the sim_boot tool with ${U}`)
 })
 it('only a successful new boot lifts quarantine; already booted does not', async () => {
   quarantined()

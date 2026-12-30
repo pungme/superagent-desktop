@@ -1,11 +1,12 @@
+/* eslint-disable @typescript-eslint/explicit-function-return-type -- local test fixtures */
 import { describe, expect, it, vi } from 'vitest'
 import { APP_GRACE_MS, SimAppCleanup } from './sim-app-cleanup-core'
 import { SimOwners } from './sim-owners'
 import { setSimAppActivity } from './sim-app-activity'
 
-const U = 'D3ACAEA0-8250-470C-AE50-432B0C6E4EE2'
+const U = '00000000-0000-4000-8000-00000000FA4E' // made up: no such device
 const device = { udid: U, shared: true, booted: true }
-const user = (id: string) => ({ ApplicationType: 'User', CFBundleIdentifier: id })
+const user = (id: string) => ({ ApplicationType: 'User', CFBundleIdentifier: id, Bundle: `file:///container/${id}` })
 function fixture() {
   let now = 0
   let free = true
@@ -141,7 +142,7 @@ describe('leftover simulator apps', () => {
     f.simctl.mockImplementationOnce(async () => JSON.stringify(f.apps))
     f.simctl.mockImplementationOnce(async (args) => { delete f.apps[args[2]]; throw new Error('timeout') })
     expect(await f.cleaner.sweep(device)).toEqual(['example.runner.xctrunner'])
-    expect(f.cleaner.note(U)).toContain('paused')
+    expect(f.cleaner.note(U)).toBeUndefined() // the app is gone for certain: nothing to tell or to block
     expect(f.cleaner.installNote(U)).toBeUndefined()
     f.time(APP_GRACE_MS)
     expect(await f.cleaner.sweep(device)).toEqual([])
@@ -161,6 +162,31 @@ describe('leftover simulator apps', () => {
       unclaimed: () => true, simctl: f.simctl, log: f.log }, saved[0])
     expect(restored.installNote(U)).toContain('restart')
     expect(await restored.sweep(device)).toEqual([])
+  })
+
+  it('an app needs five minutes of its own, and one without a known container always stays', async () => {
+    const f = fixture()
+    await f.cleaner.sweep(device)
+    f.time(APP_GRACE_MS)
+    f.apps['person.app'] = user('person.app')
+    f.apps['no.container'] = { ApplicationType: 'User', CFBundleIdentifier: 'no.container' }
+    expect(await f.cleaner.sweep(device)).not.toContain('person.app')
+    f.time(2 * APP_GRACE_MS - 1)
+    expect(await f.cleaner.sweep(device)).toEqual([])
+    f.time(3 * APP_GRACE_MS)
+    expect(await f.cleaner.sweep(device)).toEqual(['person.app'])
+    expect(f.apps['no.container']).toBeDefined()
+  })
+
+  it('a device whose uninstall was confirmed is not blocked after Superagent restarts', async () => {
+    const f = fixture()
+    let saved: string[] = []
+    const cleaner = new SimAppCleanup({ now: () => 0, unused: async () => true, unclaimed: () => true,
+      simctl: f.simctl, log: f.log, saveUncertain: (u) => { saved = u } })
+    f.simctl.mockImplementationOnce(async () => JSON.stringify(f.apps))
+    f.simctl.mockImplementationOnce(async (args) => { delete f.apps[args[2]]; throw new Error('timeout') })
+    await cleaner.sweep(device)
+    expect(saved).toEqual([])
   })
 
   it('does not overlap two sweeps', async () => {

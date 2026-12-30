@@ -9,6 +9,10 @@ export function sharedAppDevices<T extends PoolDevice>(devices: T[], created: Re
 
 export const APP_GRACE_MS = 5 * 60_000
 export const APP_UNINSTALL_MS = 10_000
+/** A handover looks this long at most before it either sends its one uninstall or gives the device on. */
+export const HANDOFF_LOOK_MS = 15_000
+/** After an uninstall that failed: one short look whether the app is gone. */
+const SETTLE_MS = 5_000
 const REQUEST_GRACE_MS = 15_000
 export interface AppCleanupDevice { udid: string; shared: boolean; booted: boolean }
 export interface AppCleanupDeps {
@@ -17,11 +21,13 @@ export interface AppCleanupDeps {
   unused(udid: string, handoff?: boolean): Promise<boolean>
   /** Synchronous final check, after every asynchronous look. */
   unclaimed(udid: string, handoff?: boolean): boolean
+  /** The agents in line for it: their apps stay at a handover. */
+  waiting?(udid: string): string[]
   /** A pane still shows it. At a handover only test runners go then, never an app someone may be looking at. */
   viewed?(udid: string): boolean
   simctl(args: string[], signal: AbortSignal): Promise<string>
   log(line: string): void
-  /** Persist before dispatch, so a crash/restart cannot forget an uncertain uninstall. */
+  /** Devices where an uninstall may still be under way. Saved before dispatch, so a crash cannot forget one. */
   saveUncertain?(udids: string[]): void
 }
 const inventory = (text: string): Record<string, unknown> => {
@@ -29,13 +35,30 @@ const inventory = (text: string): Record<string, unknown> => {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('unknown app inventory')
   return raw as Record<string, unknown>
 }
-export const UNCERTAIN_APP_NOTE = 'Simulator app cleanup did not finish reliably. Your app may need installing again. Cleanup is paused until this simulator restarts; restart it before installing or testing a new build.'
+/** What the agent on the device is told, with the one step that ends it. */
+export const uncertainAppNote = (udid: string): string =>
+  `Superagent's cleanup of old apps on the simulator ${udid} did not finish, so a new build could still be removed. Before you install or test on it, call the sim_boot tool with ${udid}: Superagent restarts it and this is over. Your app may need installing again.`
+
+/** One installed app as the cleaner knows it. `by`: the agents that had the device when it appeared (empty: not known). */
+interface SeenApp { bundle: string; since: number; by: ReadonlySet<string> }
+
+/** The value, or null once `signal` fires. */
+function orStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T | null> {
+  if (signal.aborted) return Promise.resolve(null)
+  return new Promise((resolve, reject) => {
+    const stop = (): void => resolve(null)
+    signal.addEventListener('abort', stop, { once: true })
+    work.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop))
+  })
+}
 
 export class SimAppCleanup {
   private idle = new Map<string, number>()
   private handoffs = new Map<string, Promise<void>>()
   private lastOwner = new Map<string, string>()
-  private seen = new Map<string, Map<string, { bundle: string; since: number }>>()
+  private seen = new Map<string, Map<string, SeenApp>>()
+  /** Who had the device since the last look at its apps: a new app is one of theirs. */
+  private tenants = new Map<string, Set<string>>()
   private requested = new Map<string, number>()
   private running = new Set<string>()
   private flights = new Map<string, Promise<void>>()
@@ -46,11 +69,16 @@ export class SimAppCleanup {
     this.uncertain = new Set(uncertain.map((u) => u.toUpperCase()))
     this.installUnsafe = new Set(this.uncertain)
   }
-  private save(): void { this.deps.saveUncertain?.([...this.uncertain]) }
+  /** Only the ones that may still lose an app: a pause after a confirmed removal ends with Superagent's restart. */
+  private save(): void { this.deps.saveUncertain?.([...this.installUnsafe]) }
+  private had(u: string, chatId: string): void {
+    this.tenants.set(u, (this.tenants.get(u) ?? new Set()).add(chatId))
+  }
 
   /** Synchronous claim gate: no ownership can begin during the ONE dispatched uninstall. */
-  used(udid: string): boolean {
+  used(udid: string, chatId?: string): boolean {
     const u = udid.toUpperCase()
+    if (chatId) this.had(u, chatId)
     this.idle.delete(u)
     this.requested.set(u, this.deps.now())
     return !this.flights.has(u) && !this.handoffs.has(u)
@@ -65,7 +93,9 @@ export class SimAppCleanup {
     return this.note(u)
   }
   released(udid: string, owner: string | null): void {
-    if (owner) this.lastOwner.set(udid.toUpperCase(), owner)
+    if (!owner) return
+    this.lastOwner.set(udid.toUpperCase(), owner)
+    this.had(udid.toUpperCase(), owner)
   }
   /** Reserve the ownership gap synchronously. The incoming agent gets no mutation rights yet. */
   handoff(udid: string, nextOwner: string): Promise<void> {
@@ -77,11 +107,19 @@ export class SimAppCleanup {
     const pending = new Promise<void>((resolve) => { release = resolve })
     this.handoffs.set(u, pending)
     void (async () => {
+      const look = new AbortController()
+      let timer: ReturnType<typeof setTimeout> | undefined
       try {
-        await this.flights.get(u)
+        const flight = this.flights.get(u)
+        // One removal is under way already: that was this handover's.
+        if (flight) return await flight
+        timer = setTimeout(() => look.abort(), HANDOFF_LOOK_MS)
         // The adapter rechecks recorded pool membership, boot state, processes and ownership.
-        await this.sweep({ udid: u, shared: true, booted: true }, true)
+        await orStopped(this.sweep({ udid: u, shared: true, booted: true }, nextOwner, look.signal), look.signal)
+        // Sent just before the limit: the device goes on only once that is settled.
+        await this.flights.get(u)
       } finally {
+        clearTimeout(timer)
         this.handoffs.delete(u)
         release()
       }
@@ -89,10 +127,10 @@ export class SimAppCleanup {
     return pending
   }
   note(udid: string): string | undefined {
-    return this.uncertain.has(udid.toUpperCase()) ? UNCERTAIN_APP_NOTE : undefined
+    return this.installNote(udid)
   }
   installNote(udid: string): string | undefined {
-    return this.installUnsafe.has(udid.toUpperCase()) ? UNCERTAIN_APP_NOTE : undefined
+    return this.installUnsafe.has(udid.toUpperCase()) ? uncertainAppNote(udid) : undefined
   }
   /** Only a confirmed successful boot after shutdown, never an 'already booted' response. */
   restarted(udid: string): void {
@@ -101,17 +139,17 @@ export class SimAppCleanup {
     this.uncertain.delete(u)
     this.installUnsafe.delete(u)
     this.idle.delete(u)
-    this.seen.delete(u)
     this.save()
   }
 
-  async sweep(device: AppCleanupDevice, handoff = false): Promise<string[]> {
+  /** `nextOwner`: set at a handover, where agents may be waiting and at most one app goes. */
+  async sweep(device: AppCleanupDevice, nextOwner?: string, signal = new AbortController().signal): Promise<string[]> {
+    const handoff = nextOwner !== undefined
     const udid = device.udid.toUpperCase()
     if (!device.shared || !device.booted || this.running.has(udid) || this.uncertain.has(udid)) return []
     this.running.add(udid)
-    const signal = new AbortController().signal
     const gone: string[] = []
-    const available = (): boolean => !this.uncertain.has(udid) &&
+    const available = (): boolean => !signal.aborted && !this.uncertain.has(udid) &&
       (handoff || (!this.handoffs.has(udid) && this.deps.now() - (this.requested.get(udid) ?? -Infinity) >= REQUEST_GRACE_MS)) &&
       this.deps.unclaimed(udid, handoff)
     const safe = async (): Promise<boolean> => (await this.deps.unused(udid, handoff)) && available()
@@ -119,16 +157,29 @@ export class SimAppCleanup {
       if (!(await safe())) { this.idle.delete(udid); return [] }
       const since = this.idle.get(udid) ?? this.deps.now()
       this.idle.set(udid, since)
-      const apps = inventory(await this.deps.simctl(['listapps', udid], signal))
+      const had = new Set(this.tenants.get(udid))
+      this.tenants.delete(udid)
+      let apps: Record<string, unknown>
+      try {
+        apps = inventory(await this.deps.simctl(['listapps', udid], signal))
+      } catch (e) {
+        for (const c of had) this.had(udid, c)
+        throw e
+      }
+      // Somebody who came during the look may have installed something in it.
+      for (const c of this.tenants.get(udid) ?? []) had.add(c)
       // Installation identity is the container path from simctl, not just the bundle ID. A reinstall
-      // changes it and restarts the grace. Missing identity never qualifies a real app at handover.
-      const previous = this.seen.get(udid) ?? new Map<string, { bundle: string; since: number }>()
-      const observed = new Map<string, { bundle: string; since: number }>()
+      // changes it and restarts the grace. A real app without one is never removed.
+      // Whose it is: known only for an app that was not there at the look before. What the first look finds is
+      // nobody's we know of.
+      const previous = this.seen.get(udid)
+      const observed = new Map<string, SeenApp>()
       for (const [id, value] of Object.entries(apps)) {
         const bundle = value && typeof value === 'object' ? (value as Record<string, unknown>).Bundle : null
         if (typeof bundle !== 'string' || !bundle) continue
-        const old = previous.get(id)
-        observed.set(id, { bundle, since: old?.bundle === bundle ? old.since : this.deps.now() })
+        const old = previous?.get(id)
+        observed.set(id, old?.bundle === bundle ? old
+          : { bundle, since: this.deps.now(), by: new Set([...(old?.by ?? []), ...(previous ? had : [])]) })
       }
       this.seen.set(udid, observed)
       for (const [id, value] of Object.entries(apps)) {
@@ -142,34 +193,46 @@ export class SimAppCleanup {
           this.deps.log(`sim app cleanup kept ${id}: ownership/type unknown`)
           continue
         }
+        const known = observed.get(id)
+        // Read again for every app: agents join and leave the line meanwhile.
+        const kept = (): boolean => handoff &&
+          [nextOwner, ...(this.deps.waiting?.(udid) ?? [])].some((c) => known?.by.has(c))
+        if (kept()) continue
         if (!id.endsWith('.xctrunner')) {
-          if (this.deps.viewed?.(udid)) continue
-          const graceSince = handoff ? observed.get(id)?.since : since
-          if (graceSince === undefined || this.deps.now() - graceSince < APP_GRACE_MS) continue
+          if (this.deps.viewed?.(udid) || !known) continue
+          // With agents about, an app whose agent is not known waits for a time nobody needs the device.
+          if (handoff && !known.by.size) continue
+          // Both the app and, without a handover, the quiet on the device must be old enough.
+          const graceSince = handoff ? known.since : Math.max(known.since, since)
+          if (this.deps.now() - graceSince < APP_GRACE_MS) continue
         }
         if (!(await safe()) || !available()) { this.idle.delete(udid); break }
+        if (kept()) continue
         if (!id.endsWith('.xctrunner') && this.deps.viewed?.(udid)) continue // opened during the last look
         // No await from the last synchronous owner/waiter check to establishing the lease.
         let release!: () => void
         const flight = new Promise<void>((resolve) => { release = resolve })
         this.flights.set(udid, flight)
         this.uncertain.add(udid)
+        this.installUnsafe.add(udid)
         try {
           this.save() // If durability fails, never dispatch.
-          await this.deps.simctl(['uninstall', udid, id], signal)
+          // Its own signal: a handover's limit never cuts an uninstall that was sent.
+          await this.deps.simctl(['uninstall', udid, id], new AbortController().signal)
           gone.push(id)
           this.uncertain.delete(udid)
+          this.installUnsafe.delete(udid)
           this.save()
         } catch (e) {
-          this.uncertain.add(udid)
-          this.installUnsafe.add(udid)
           this.deps.log(`sim app cleanup uncertain on ${udid}: ${String(e)}`)
           // Killing simctl is not a cancellation of CoreSimulator's transaction. Observe the result.
           try {
-            const after = inventory(await this.deps.simctl(['listapps', udid], signal))
-            if (!(id in after)) {
+            const settle = AbortSignal.timeout(SETTLE_MS)
+            const after = await orStopped(this.deps.simctl(['listapps', udid], settle), settle)
+            if (after !== null && !(id in inventory(after))) {
               gone.push(id)
               this.installUnsafe.delete(udid)
+              this.save()
               this.deps.log(`sim app cleanup confirmed ${id} absent; further cleanup paused until restart`)
             }
           } catch { /* Unknown: hand over with a note, but fence new installs until restart. */ }

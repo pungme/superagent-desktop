@@ -1,4 +1,5 @@
 import { beforeSimAppUse, simAppInstallNote } from './sim-app-activity'
+import { commandDrives } from '../shared/sim-commands'
 import { getChat } from './store'
 import { simulatorWentOn } from './sim-handoff'
 import {
@@ -146,10 +147,8 @@ export async function simulatorBeforeShell(
   for (const udid of targets) {
     await beforeSimAppUse(udid)
     const unsafe = simAppInstallNote(udid)
-    // Restart and read-only inspection remain available; unknown scripts/tests may install.
-    const restartOrRead = /\bsimctl\s+(shutdown|boot|bootstatus|list|listapps|help|appinfo)\b/.test(command) &&
-      !/\b(install|uninstall|launch|xcodebuild|test|maestro|fastlane)\b|[;&|]|\$\(|`/.test(command)
-    if (unsafe && MAY_DRIVE.test(command) && !restartOrRead) return `Not run: ${unsafe}`
+    // Only what names or drives this device waits for the restart: reading, git, unit tests and builds go on.
+    if (unsafe && commandDrives(command, udid, udid.toUpperCase() === mine?.toUpperCase())) return `Not run: ${unsafe}`
   }
   const verdict = simShellVerdict(command, {
     mine: simulatorsByChat().get(chatId) ?? null,

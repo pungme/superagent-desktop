@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/explicit-function-return-type -- local test fixtures */
 /** Opt-in proof: read-only real listapps inventory, exclusively fake simctl mutations. */
 import { readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
@@ -69,13 +70,14 @@ it.skipIf(!folder)('makes bounded progress on the real inventory with agents alw
   for (let i = 0; i < users.length; i++) {
     const count = removed.length
     await cleaner.handoff('FAKE-IPAD', `next-${i}`)
-    expect(removed.length - count).toBe(1)
+    expect(removed.length - count).toBeLessThanOrEqual(1)
     held = true
     expect(await cleaner.sweep({ udid: 'FAKE-IPAD', shared: true, booted: true })).toEqual([])
     held = false
     now += APP_GRACE_MS
   }
-  expect(removed.sort()).toEqual(users.sort())
+  // Test runners go; the real apps from before are nobody's we know of and wait for a quiet device.
+  expect(removed.sort()).toEqual(users.filter((id) => id.endsWith('.xctrunner')).sort())
   for (const [id, value] of Object.entries(before)) if (value.ApplicationType === 'System') expect(apps[id]).toEqual(value)
   writeFileSync(join(folder!, 'busy-replay-result.json'), JSON.stringify({
     source: 'Read-only real inventory, fake simctl only; continuous waiting line',

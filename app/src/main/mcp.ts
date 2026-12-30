@@ -523,16 +523,18 @@ function buildServer(
       udid = choice.use.udid
       name = choice.use.name
     }
-    const cleanupNote = await beforeSimAppUse(udid)
-    if (cleanupNote) handoffNote = [handoffNote, cleanupNote].filter(Boolean).join(' ')
+    await beforeSimAppUse(udid)
     if (!reserveSimulator(CHAT_ID, udid) || chatAheadOnSimulator(udid, CHAT_ID)) return { error: TOOK_MEANWHILE }
-    if (!('use' in choice) || choice.use.state !== 'Booted') {
+    // An app clean-up that never finished here ends only with a restart: done for the agent, on its own device.
+    const restart = !!simAppInstallNote(udid)
+    if (!('use' in choice) || choice.use.state !== 'Booted' || restart) {
       // Its own from here on: switched off, it was free to take while this agent waited for room.
       if (!reserveSimulator(CHAT_ID, udid) || chatAheadOnSimulator(udid, CHAT_ID))
         return { error: TOOK_MEANWHILE }
       try {
         // At most one booted across all agents: on a busy Mac this waits for room like an iOS build does.
         await makeRoomForBoot(udid, CHAT_ID ?? undefined)
+        if (restart) await simctl(['shutdown', udid]).catch(() => undefined)
         await starting(udid, () => simctl(['boot', udid])).catch((e) => {
           if (!String(e).includes('current state: Booted')) throw e
         })
@@ -671,7 +673,8 @@ function buildServer(
     },
     async ({ udid: asked, share }) => {
       let udid = asked
-      let swapped = (await beforeSimAppUse(asked)) ?? ''
+      await beforeSimAppUse(asked)
+      let swapped = ''
       if (share) allowSharedSimulator(CHAT_ID)
       else if (chatHoldingSimulator(asked, CHAT_ID) || !reserveSimulator(CHAT_ID, asked)) {
         const own = await ownSim(asked)
@@ -685,6 +688,8 @@ function buildServer(
       try {
         // One booted at a time (sim-idle.ts): an idle agent's simulator makes room first.
         crowded = await makeRoomForBoot(udid, CHAT_ID ?? undefined)
+        // As in ownSim: ends an app clean-up that never finished.
+        if (!share && simAppInstallNote(udid)) await simctl(['shutdown', udid]).catch(() => undefined)
         await starting(udid, () => simctl(['boot', udid])).catch((e) => {
           if (!String(e).includes('current state: Booted')) throw e
         })

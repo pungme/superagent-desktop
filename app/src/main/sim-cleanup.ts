@@ -1,5 +1,5 @@
 import { setSimAppActivity } from './sim-app-activity'
-import { simHasWaiters } from './sim-handoff'
+import { simHasWaiters, simWaiters } from './sim-handoff'
 import { SimAppCleanup, sharedAppDevices } from './sim-app-cleanup-core'
 import { appCleanupSimctl } from './sim-app-command'
 import { BrowserWindow, dialog, ipcMain } from 'electron'
@@ -36,7 +36,7 @@ import {
   warmStep
 } from './sim-warm'
 import { xcodeMayUse } from '../shared/sim-commands'
-import { createdSims, forgetCreated, noteCreated, setStockNames } from './sim-created'
+import { createdSims, forgetCreated, madeSims, noteAdopted, setStockNames } from './sim-created'
 import { POOL_NAMES, madeByAgents, prunePlan } from '../shared/sim-pool'
 import { claimsToRelease } from '../shared/sim-claims'
 import { LOAD_POLICY, simBootCap } from '../shared/load-policy'
@@ -628,7 +628,7 @@ export async function sweepExtraSimulators(): Promise<{ deleted: string[]; renam
     // After the deletes, so the pool's name is free.
     try {
       await run('xcrun', ['simctl', 'rename', r.udid, r.name], { timeout: 30_000 })
-      noteCreated(r.udid)
+      noteAdopted(r.udid)
       out.renamed.push(r.name)
     } catch {
       // next sweep
@@ -984,7 +984,7 @@ async function askShutDownAll(names: string[], affected: string[]): Promise<bool
   return response === 1
 }
 
-/** Only recorded, canonical shared pool devices; a familiar name alone is not ownership. */
+/** Only shared pool devices Superagent made itself (sim-created.ts); neither a familiar name nor adoption counts. */
 const APP_UNCERTAIN_KEY = 'sim.appCleanupUncertain'
 let appCleaner: SimAppCleanup | null = null
 function makeAppCleaner(uncertain: string[]): SimAppCleanup {
@@ -992,20 +992,22 @@ function makeAppCleaner(uncertain: string[]): SimAppCleanup {
   now: Date.now,
   unclaimed: (u, handoff) => !chatsOnSimulator(u).length && (handoff || (!isMirroring(u) && !simHasWaiters(u))),
   viewed: isMirroring,
+  waiting: simWaiters,
   unused: async (u, handoff) => {
     if (chatsOnSimulator(u).length || (!handoff && (isMirroring(u) || simHasWaiters(u)))) return false
+    const devices = await scanSimulators(5_000)
+    if (!sharedAppDevices(devices, madeSims()).some((d) => d.udid.toUpperCase() === u && d.state === 'Booted')) return false
     if (await simulatorAppOpen()) return false
     // Tests launched outside the ownership hooks: anything that may be on THIS device counts, and so does one that
     // does not say where it runs. Only pgrep's exit 1 proves absence; a failed look counts as in use.
     try { await run('pgrep', ['-x', 'DeviceHub|Device Hub|xctest'], { timeout: 5_000 }); return false }
     catch (e) { if ((e as { code?: number }).code !== 1) return false }
+    // Last, so that nothing slow lies between it and the uninstall: a job started meanwhile is seen.
     try {
       const { stdout } = await run('ps', ['-wwAo', 'args'], { timeout: 5_000, maxBuffer: 16 * 1024 * 1024 })
-      if (stdout.split('\n').some((l) => xcodeMayUse(l, u))) return false
+      const lines = stdout.split('\n')
+      return !lines.some((l) => xcodeMayUse(l, u)) && !simulatorsNamedByCommands(lines, [u]).size
     } catch { return false }
-    if ((await namedByCommands([u])).has(u.toUpperCase())) return false
-    const devices = await scanSimulators(5_000)
-    return sharedAppDevices(devices, createdSims()).some((d) => d.udid.toUpperCase() === u && d.state === 'Booted')
   },
   simctl: appCleanupSimctl,
   log: healthLog,
@@ -1021,7 +1023,7 @@ export async function cleanLeftoverSimulatorApps(): Promise<void> {
   appSweepRunning = true
   try {
     const all = await scanSimulators()
-    const devices = sharedAppDevices(all, createdSims())
+    const devices = sharedAppDevices(all, madeSims())
     for (const d of all) {
       if (Object.values(POOL_NAMES).includes(d.name) && !devices.includes(d) && !appUnknownLogged.has(d.udid)) {
         appUnknownLogged.add(d.udid)

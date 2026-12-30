@@ -106,7 +106,7 @@ export class SimOwners {
    */
   claim(chatId: string, udid: string, now = Date.now()): boolean {
     const key = udid.toUpperCase()
-    if (!simAppUse(key)) return false
+    if (!simAppUse(key, chatId)) return false
     const o = this.live(key, now)
     if (o && o.chatId !== chatId) return false
     this.byUdid.set(key, { chatId, at: now, since: o?.since ?? now })
@@ -117,7 +117,7 @@ export class SimOwners {
 
   /** Hand a device over on purpose (the agent asked to share or take it). */
   give(chatId: string, udid: string, now = Date.now()): void {
-    if (!simAppUse(udid)) return
+    if (!simAppUse(udid, chatId)) return
     this.byUdid.set(udid.toUpperCase(), { chatId, at: now, since: now })
     this.store?.log?.(`sim owner ${udid.toUpperCase()} -> chat ${chatId} (given)`)
     this.persist()

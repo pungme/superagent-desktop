@@ -105,10 +105,19 @@ export const PROMISED_MS = 5 * 60_000
 export const UNTOLD_MS = 2 * 60_000
 
 let queue = new SimLine()
+/** The agents that want this device: in line, promised it, or with a call open. */
+export function simWaiters(udid: string): string[] {
+  const u = udid.toUpperCase()
+  const p = promised.get(u)
+  return [
+    ...queue.of(u).map((e) => e.chatId),
+    ...(p ? [p.chatId] : []),
+    ...[...waiters].filter(([, w]) => w.udid === u).map(([c]) => c)
+  ]
+}
 /** Includes queued calls and reserved handoffs, even when their agents are waiting. */
 export function simHasWaiters(udid: string): boolean {
-  const u = udid.toUpperCase()
-  return queue.of(u).length > 0 || promised.has(u) || [...waiters.values()].some((w) => w.udid === u)
+  return simWaiters(udid).length > 0
 }
 interface LineDeps {
   tell: (chatId: string, text: string) => Promise<{ ok: boolean }>
@@ -138,24 +147,36 @@ export function reservationOver(chatId: string | null, udid: string): void {
   if (promisedTo(udid)?.chatId === chatId) promised.delete(udid.toUpperCase())
 }
 
+/** Devices between two agents while one old app is removed: nobody has them, and the first in line gets them. */
+const granting = new Map<string, Promise<void>>()
+
 /** Nobody holds `udid` any more: the first in line has it from this moment, so nobody can come in between. */
 export function afterRelease(udid: string): void {
   const key = udid.toUpperCase()
   promised.delete(key)
+  if (granting.has(key)) return
   const n = queue.next(key)
   if (!n) return
   const maintenance = beforeSimAppHandoff(key, n.chatId)
-  if (maintenance) { void maintenance.then(() => grantReleased(key)); return }
-  grantReleased(key)
+  if (!maintenance) return grantReleased(key)
+  granting.set(
+    key,
+    maintenance
+      .catch(() => undefined)
+      .then(() => {
+        granting.delete(key)
+        grantReleased(key, n.chatId)
+      })
+  )
 }
 
-/** Re-read the line after maintenance: agents can close or cancel while one app is removed. */
-function grantReleased(key: string): void {
-  const n = queue.next(key)
+/** After maintenance: to the agent it was held for, unless that one closed or left the line meanwhile. */
+function grantReleased(key: string, heldFor?: string): void {
+  const n = queue.of(key).find((e) => e.chatId === heldFor && !outOfLine(e.chatId)) ?? queue.next(key)
   if (!n || outOfLine(n.chatId)) return
   if (!simOwners.claim(n.chatId, key)) {
     // Cleanup is already uninstalling ONE app: keep the queue and retry after that lease ends.
-    if (!simOwners.ownerOf(key)) void beforeSimAppUse(key).then(() => grantReleased(key))
+    if (!simOwners.ownerOf(key)) void beforeSimAppUse(key).then(() => grantReleased(key, heldFor))
     return
   }
   // An open call sees it within two seconds; that is being told.
@@ -307,9 +328,11 @@ export async function waitForSimulator(
   device: { udid: string; name: string }
 ): Promise<HandoffResult> {
   const udid = device.udid
-  const cleanupNote = await beforeSimAppUse(udid)
+  await beforeSimAppUse(udid)
   const r = await handOff(device.name, {
     holder: async () => {
+      // Between two agents: whose it is shows once it has been given on.
+      await granting.get(udid.toUpperCase())
       const h = await holderOf(udid, askerChatId)
       // Free, or free to take, but somebody asked before: theirs.
       const mine = askerChatId && simOwners.ownerOf(udid) === askerChatId
@@ -318,7 +341,11 @@ export async function waitForSimulator(
         ? { chatId: first, name: agentLabel(first), kind: 'working' }
         : h
     },
-    takeOver: async (h) => takeOver(udid, h),
+    takeOver: async (h) => {
+      takeOver(udid, h)
+      // The place in line is given up (below) only when the device is really this agent's.
+      await granting.get(udid.toUpperCase())
+    },
     waiting: (line, since, h) => {
       if (!askerChatId) return
       queue.join(udid, askerChatId, since)
@@ -344,7 +371,6 @@ export async function waitForSimulator(
     timeoutMs: process.env.VITEST ? 0 : LOAD_POLICY.maxWaitMs,
     pollMs: 2_000
   })
-  if (cleanupNote && r.took) r.note = [r.note, cleanupNote].filter(Boolean).join(' ')
   if (!askerChatId) return r
   if (r.took) {
     queue.taken(udid, askerChatId)
