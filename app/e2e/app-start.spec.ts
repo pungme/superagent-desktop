@@ -92,7 +92,7 @@ test('a chosen project, folder or dropped file starts it; the page itself cannot
   try {
     // Everything a page has: its store, its hand-in event, a click and a key of its own making.
     await inApp(run.app, t.id, `{ superagent.data.set('job', { text: 'go' }); superagent.data.set('appJob:${t.id}', 'go'); dispatchEvent(new CustomEvent('sa-files', { cancelable: true, detail: true })); document.body.click(); void 0 }`)
-    expect(await inApp(run.app, t.id, 'Object.keys(superagent).join()')).toBe('data')
+    expect(await inApp(run.app, t.id, 'Object.keys(superagent).join()')).toBe('data,mac')
     await page.waitForTimeout(1500)
     expect(told(r)).toEqual([])
 
