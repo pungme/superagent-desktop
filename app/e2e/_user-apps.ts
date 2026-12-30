@@ -164,6 +164,12 @@ export async function openFromPage(page: Page, id: string): Promise<void> {
   await (await onAppsPage(page, id)).locator('.appsp-tile').click()
 }
 
+/** An app with nothing in it shows its first screen: past it, to its page, as somebody who fills it in themselves. */
+export async function byHand(page: Page): Promise<void> {
+  const b = page.getByRole('button', { name: 'Fill it in by hand' }).filter({ visible: true })
+  if (await b.count()) await b.first().click({ timeout: 2000 }).catch(() => undefined)
+}
+
 /** Runs a script in an app's own page (its main world, as its own code would run). */
 export const inApp = (app: ElectronApplication, id: string, code: string): Promise<unknown> =>
   app.evaluate(

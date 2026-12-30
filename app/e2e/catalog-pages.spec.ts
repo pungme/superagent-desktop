@@ -121,7 +121,7 @@ test('1 a look at a copy takes nothing in, and says what it would take', async (
 })
 
 const HALF: Record<string, { box: string; put: Put; list: string }> = {
-  meetings: { box: 'textarea.new', put: { items: [{ meeting: 'm1', kind: 'todo', text: 'Came in' }] }, list: 'items' },
+  meetings: { box: '.add input', put: { items: [{ meeting: 'm1', kind: 'todo', text: 'Came in' }] }, list: 'items' },
   'follow-ups': { box: '.add input', put: { people: [{ name: 'Came in', next: '2020-01-01' }] }, list: 'people' },
   'weekly-report': { box: '#new', put: { reports: [{ id: day(-14), headline: 'Came in' }] }, list: 'reports' },
   research: { box: '.add input', put: { sources: [{ topic: 't2', title: 'Came in' }] }, list: 'sources' },
@@ -449,7 +449,7 @@ test('minor: taking back what came in makes the notes unsorted again', async () 
   expect((await a.list('meetings'))[0].sorted).toBe(true)
   await a.run(undo)
   expect((await a.list('meetings'))[0].sorted).toBe(false)
-  expect(await a.text()).toContain('Sort my new notes')
+  expect(await a.text()).toContain('Not read yet.')
 })
 test('minor: a copy without an agent does not send anybody to one', async () => {
   for (const app of Object.keys(DATA))
@@ -535,19 +535,15 @@ for (const width of [340, 620, 1080])
 
 /** The agents that read the web or somebody's files: what they bring is a stranger's text. */
 const READERS: Record<string, { list: string; entry: (x: string) => object }> = {
-  'page-watch': { list: 'looks', entry: (x) => ({ page: 'w1', state: 'changed', title: x, was: x, now: x }) },
-  'morning-brief': { list: 'stories', entry: (x) => ({ title: x, take: x, source: x, where: x }) },
-  'site-check': { list: 'finds', entry: (x) => ({ site: 's1', state: 'broken', title: x, what: x, fix: x, where: x }) },
   'bug-triage': { list: 'bugs', entry: (x) => ({ title: x, why: x, guess: x, weight: 'now' }) },
-  paperwork: { list: 'papers', entry: (x) => ({ name: x, from: x, gist: x, fact: x, file: x, kind: x, todo: x, act: day(3) }) }
+  'monday-report': { list: 'lines', entry: (x) => ({ report: String((DATA['monday-report'] as { reports: { id: string }[] }).reports.map((r) => r.id).sort().at(-1)), kind: 'done', text: x, source: x, where: x, how: x }) },
+  bills: { list: 'finds', entry: (x) => ({ title: x, text: x }) }
 }
 for (const [app, { list, entry }] of Object.entries(READERS))
   test(`${app}: a stranger's markup is only text, a long word stays on the page, nothing is broken`, async () => {
     const nasty = '<img src=x onerror="window.bad=1"><script>window.bad=1</scr' + 'ipt><b id=bad>' + 'Donaudampfschifffahrtselektrizitätenhauptbetriebswerk'
     await Promise.all([340, 620, 1080].map(async (width) => {
       const data = structuredClone(DATA[app]) as Record<string, object[]>
-      if (app === 'page-watch') data.pages.push({ id: 'w1', name: 'W', where: 'w.example' })
-      if (app === 'site-check') data.sites.push({ id: 's1', name: 'S', where: 's.example' })
       const a = await open(app, data, { width })
       const was = (await a.list(list)).length
       await a.hand({ [list]: [entry(nasty)] })
@@ -562,99 +558,20 @@ for (const [app, { list, entry }] of Object.entries(READERS))
   })
 
 const see = (a: Open, words: string): Promise<unknown> => a.run(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === ${JSON.stringify(words)} || b.getAttribute('aria-label') === ${JSON.stringify(words)}).click()`)
-const PAPER = { id: 'a1', name: 'Phone contract', file: '~/a.pdf', act: day(3), todo: 'Cancel it' }
 
-test('paperwork: every deadline can be seen, and the button says how many more', async () => {
-  const a = await open('paperwork', { papers: Array.from({ length: 9 }, (_, i) => ({ id: 'a' + i, name: 'Paper ' + i, file: '/' + i, act: day(i + 1), todo: 'Do number ' + i })) })
-  expect(await a.text()).toContain('9 need you this month')
-  await see(a, 'Show 3 more')
-  expect(await a.run('document.querySelectorAll(".need").length')).toBe(9)
-  expect(await a.text()).not.toContain('more')
-})
-test('paperwork: done is kept with a way back, also after a restart', async () => {
-  const a = await open('paperwork', { papers: [PAPER] })
-  await see(a, 'Done: Cancel it')
-  await a.go()
-  expect(await a.text()).toContain('Nothing needs you')
-  await see(a, '1 done')
-  expect(await a.text()).toContain('Cancel it')
-  await see(a, 'Not done after all: Cancel it')
-  expect(await a.text()).toContain('1 needs you this month')
-})
-test('paperwork: done counts for the day it was pressed for, a new day shows again', async () => {
-  const a = await open('paperwork', { papers: [PAPER] })
-  await see(a, 'Done: Cancel it')
-  await a.hand({ papers: [{ id: 'a1', act: day(20), todo: 'Cancel it this year' }] })
-  expect(await a.run('document.querySelector(".need h2").textContent')).toBe('Cancel it this year')
-  // Taking the hand-in out again: the old day, and that is done.
-  await a.run('undoCame()')
-  expect(await a.run('document.querySelectorAll(".need").length')).toBe(0)
-  // By hand, in the sheet.
-  await a.run(`{ change(DB.papers[0]); const i = [...document.querySelectorAll('dialog label')].find((l) => l.firstChild.textContent === 'By').querySelector('input'); i.value = '${day(25)}'; i.oninput(); document.querySelector('dialog form').requestSubmit() }`)
-  expect(await a.run('document.querySelectorAll(".need").length')).toBe(1)
-})
-test('paperwork: a day without words is no empty card, and no tab lies on another', async () => {
-  const papers = [{ ...PAPER, todo: '' }, ...[1, 2, 3, 4, 60].map((n) => ({ id: 'b' + n, name: 'B' + n, file: '/b', act: day(n), todo: 'Do ' + n }))]
-  for (const width of [340, 1080]) {
-    const a = await open('paperwork', { papers }, { width })
-    expect(await a.run('[...document.querySelectorAll(".need")].every((e) => e.querySelector("h2").textContent.trim() && !/^Done: $/.test(e.querySelector(".btn").getAttribute("aria-label")))')).toBe(true)
-    expect(await a.run('[...document.querySelectorAll(".time i")].map((e) => e.getBoundingClientRect()).every((r, i, all) => !i || r.left >= all[i - 1].right - .5)'), `${width}`).toBe(true)
-    // None is lost: those that are one say how many.
-    expect(await a.run('[...document.querySelectorAll(".time i")].reduce((n, e) => n + (+e.textContent || 1), 0)')).toBe(6)
-  }
-})
-test('seen counts for the words that were seen: Page watch and Bills', async () => {
-  const w = await open('page-watch', { pages: [{ id: 'w1', name: 'Shop', where: 'x' }], looks: [{ id: 'n1', page: 'w1', date: day(0), state: 'small', title: 'A comma moved', was: 'a', now: 'b' }] })
-  await see(w, 'Seen: A comma moved')
-  expect(await w.text()).toContain('Nothing new')
-  await w.hand({ looks: [{ id: 'n1', state: 'changed', title: 'The price doubled', was: '90', now: '180' }] })
-  expect(await w.run('[document.querySelector("h1").textContent, document.querySelector(".change h2").textContent]')).toEqual(['1 page changed', 'The price doubled'])
-  await w.run('undoCame()')
-  expect(await w.text()).toContain('Nothing new')
+test('seen counts for the words that were seen', async () => {
   const b = await open('bills', { finds: [{ id: 'f1', title: 'Hosting went up', text: 'By 5' }] })
   await see(b, 'Seen: Hosting went up')
   expect(await b.run('document.querySelectorAll(".find").length')).toBe(0)
   await b.hand({ finds: [{ id: 'f1', text: 'By 50' }] })
   expect(await b.run('document.querySelectorAll(".find").length')).toBe(1)
 })
-test('what the agent found can be put right by hand: a find, and the story on top', async () => {
-  const s = await open('site-check', { sites: [{ id: 's1', name: 'Shop', where: 'x' }], checks: [{ id: 'c', site: 's1', date: day(0), says: 'x' }], finds: [{ id: 'f1', site: 's1', state: 'broken', title: 'Not true', found: day(0), gone: '' }] })
-  await see(s, 'Change: Not true')
-  await see(s, 'Remove')
-  expect(await s.list('finds')).toEqual([])
-  const m = await open('morning-brief', { briefs: [{ id: day(0), headline: 'H' }], stories: [{ id: 's', day: day(0), title: 'On top', take: 't', where: 'x.example', big: true }] })
-  await see(m, 'Edit: On top')
-  await see(m, 'Remove')
-  expect(await m.list('stories')).toEqual([])
-})
-test('a long list says there is more, a long site name stays in one line, and names have no www', async () => {
-  const m = await open('morning-brief', { briefs: Array.from({ length: 20 }, (_, i) => ({ id: day(-i), headline: 'H' + i })) })
-  await see(m, 'Show 6 more')
-  expect(await m.run('document.querySelectorAll(".days button").length')).toBe(20)
-  const w = await open('page-watch', { pages: [{ id: 'w1', name: 'Shop', where: 'x' }], looks: Array.from({ length: 45 }, (_, i) => ({ id: 'n' + i, page: 'w1', date: day(-i), state: 'changed', title: 'T' + i, ok: true })) })
-  await see(w, '45 earlier changes')
-  await see(w, 'Show 5 more')
-  expect(await w.run('document.querySelectorAll(".change").length')).toBe(45)
-  const f = { site: 's1', state: 'poor', found: day(-9), gone: day(-1) }
-  const s = await open('site-check', { sites: [{ id: 's1', name: 'Donaudampfschifffahrt elektrizitäten hauptbetriebswerk bauunterbeamten gesellschaft', where: 'x' }, { id: 's2', name: 'B', where: 'y' }], finds: Array.from({ length: 33 }, (_, i) => ({ ...f, id: 'f' + i, title: 'T' + i })) }, { width: 340 })
-  await s.run('pick("s1")')
-  expect(await s.run('(() => { const b = document.querySelector("nav button"), r = document.createRange(); r.selectNodeContents(b); return new Set([...r.getClientRects()].map((c) => Math.round(c.top))).size })()')).toBe(1)
-  await see(s, '33 fixed since')
-  await see(s, 'Show 3 more')
-  expect(await s.run('document.querySelectorAll(".find").length')).toBe(33)
-  expect(await s.run('[nameOf("www.one.example/"), nameOf("https://www.one.example"), nameOf("~/work/shop/")]')).toEqual(['one.example', 'one.example', 'shop'])
-})
-test('meetings: "Say in the chat" stands there once', async () => {
-  const a = await open('meetings', DATA.meetings as object)
-  expect(await a.run('document.querySelectorAll("#left .ask").length')).toBe(1)
-  expect(await a.text()).toContain('Sort my new notes')
-})
 test('a field the app does not know is said, not dropped without a word', async () => {
   const a = await open('meetings')
   expect(await a.run(`trial({ put: { meetings: [{ id: 'm', title: 'T', notes: 'n', mood: 'good' }] } })`)).toMatchObject({ took: 1, out: [expect.stringContaining('mood left out')] })
 })
 test('the Undo button stays in one line on a narrow page', async () => {
-  const a = await open('paperwork', { papers: [{ ...PAPER, todo: 'Tell the landlord about the parking space behind the house' }] }, { width: 340 })
-  await see(a, 'Done: Tell the landlord about the parking space behind the house')
+  const a = await open('bills', { bills: [{ id: 'b1', name: 'The landlord, for the parking space behind the house and the cellar', amount: 90, cur: 'EUR', due: day(0), paid: [] }] }, { width: 340 })
+  await a.run(`[...document.querySelectorAll('button')].find((b) => /is paid$/.test(b.getAttribute('aria-label') ?? '')).click()`)
   expect(await a.run('(() => { const b = document.querySelector(".toast button"), r = b.closest(".toast").getBoundingClientRect(); return [b.scrollHeight <= b.clientHeight, r.left >= 0 && r.right <= innerWidth] })()')).toEqual([true, true])
 })

@@ -43,7 +43,7 @@ const USES: Record<AppUse, [string, string]> = {
 
 /**
  * Apps, as a shop: ours, each with Get, and Open once the person has it; its own page with a big picture;
- * and the person's own below. The box searches both, or becomes a wish. What we offer, its order and what
+ * and the person's own, on top once they had some. The box searches both, or becomes a wish. What we offer, its order and what
  * stands first come from the catalog alone (shared/app-catalog.ts).
  */
 export function AppsPage(): React.JSX.Element {
@@ -60,6 +60,8 @@ export function AppsPage(): React.JSX.Element {
   const membership = useStripApps()
   const ordered = orderedApps(membership, apps)
   const active = ordered.flatMap((a) => (a.kind === 'own' ? [a.app] : []))
+  // Who has some finds them first. Settled when the page opens: Get must not move the list under the pointer.
+  const [mineFirst] = useState(active.length > 0)
   const addedTools = ordered.flatMap((a) => (a.kind === 'builtin' ? [a.app] : []))
   useEscapeClose(() => (view.item ? setAppsView({ item: null }) : setOverlay(null)), !modal)
 
@@ -414,6 +416,18 @@ export function AppsPage(): React.JSX.Element {
     </section>
   )
 
+  const yours = (
+    <section aria-label="Your apps">
+      <h2>Your apps</h2>
+      {!active.length && (
+        <p className="appsp-note">
+          None yet. Get one, or create your own by saying what it should do.
+        </p>
+      )}
+      <div className="appsp-tiles">{mineFound.map(own)}</div>
+    </section>
+  )
+
   return (
     <div
       className="appsp"
@@ -455,24 +469,17 @@ export function AppsPage(): React.JSX.Element {
               <h1 className="appsp-hero">Apps that do the work</h1>
               <p className="appsp-sub">Get one, give it the thing, and its agent starts at once.</p>
               <Search q={q} setQ={setQ} enter={enter} />
+              {mineFirst && yours}
               {shop}
-              <section aria-label="Your apps">
-                <h2>Your apps</h2>
-                {!active.length && !membership.builtins.length && (
-                  <p className="appsp-note">
-                    None yet. Get one above, or create your own by saying what it should do.
-                  </p>
-                )}
-                <div className="appsp-tiles">{mineFound.map(own)}</div>
-                {addedTools.some((b) => found(b.name, b.line)) && (
-                  <>
-                    <h3>Tools from Superagent</h3>
-                    <div className="appsp-grid">
-                      {addedTools.filter((b) => found(b.name, b.line)).map(builtinRow)}
-                    </div>
-                  </>
-                )}
-              </section>
+              {!mineFirst && yours}
+              {addedTools.some((b) => found(b.name, b.line)) && (
+                <section aria-label="Tools from Superagent">
+                  <h2>Tools from Superagent</h2>
+                  <div className="appsp-grid">
+                    {addedTools.filter((b) => found(b.name, b.line)).map(builtinRow)}
+                  </div>
+                </section>
+              )}
               {(removed.length > 0 || builtins.some((b) => !membership.builtins.includes(b.id))) && (
               <section aria-label="Ready to add">
                 <h2>Ready to add</h2>

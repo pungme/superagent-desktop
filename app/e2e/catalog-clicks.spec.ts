@@ -1,7 +1,7 @@
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { inApp, rig, shoot, toolsOf } from './_user-apps'
+import { byHand, inApp, rig, shoot, toolsOf } from './_user-apps'
 
 /**
  * Our work apps used by hand: every press and key goes in as an input event at the place on screen,
@@ -47,6 +47,7 @@ async function use(catalogId: string, work: (h: Hands) => Promise<void>): Promis
     const id = (await page.evaluate((c) => window.cove.userApps.addOurs(c), catalogId))!.id
     await expect(async () => {
       if ((await inApp(app, id, '1')) === '(not open)') await page.evaluate((id) => window.cove.userApps.open(id), id)
+      await byHand(page)
       await expect.poll(() => inApp(app, id, 'document.readyState'), { timeout: 5000 }).toBe('complete')
     }).toPass({ timeout: 40_000 })
     const tool = await toolsOf(r, run, id)
@@ -331,29 +332,32 @@ test('Weekly report by hand: notes, a headline written over while a report comes
 
 test('Meetings by hand: notes, marking words, ticking off, entries coming in while typing', async () => {
   await use('meetings', async (h) => {
-    await h.press(one('textarea.new'))
-    await h.type('Budget call\nHanna wants two parts\nTom sends the quote')
-    await h.press(named('Keep notes'))
+    // The notes come through Superagent's own field above the page; its agent puts them in.
+    await h.hand('your notes', { meetings: [{ title: 'Budget call', date: '2026-12-30', notes: 'Hanna wants two parts\nTom sends the quote' }] })
     await expect.poll(() => h.kept('meetings')).toMatchObject([{ title: 'Budget call', notes: 'Hanna wants two parts\nTom sends the quote' }])
     const meeting = String(h.kept('meetings')[0].id)
     await h.drag(one('.notes'), 'Hanna wants two parts')
     await h.press(named('Decision', '.pens button'))
     await expect.poll(() => h.kept('items')).toMatchObject([{ kind: 'decision', text: 'Hanna wants two parts' }])
-    await h.press(one('textarea.new'))
+    await h.press(one('details.byhand summary'))
+    await h.press(one('.add input'))
     await h.type('Half a tho')
     await h.hand('sorted', { items: [{ meeting, kind: 'todo', text: 'Send the quote', who: 'Tom', quote: 'Tom sends the quote' }] })
     await h.type('ught')
-    expect(await h.see("document.querySelector('textarea.new').value")).toBe('Half a thought')
+    expect(await h.see("document.querySelector('.add input').value")).toBe('Half a thought')
+    await h.press(one('.add input'))
+    await h.type('\n')
+    await expect.poll(() => h.kept('items').at(-1)!.text).toBe('Half a thought')
     await h.press(named('Done: Send the quote'))
-    await expect.poll(() => h.kept('items').at(-1)!.done).toBe(true)
+    const quote = (): unknown => h.kept('items').find((i) => i.text === 'Send the quote')!.done
+    await expect.poll(quote).toBe(true)
     await h.press(`document.querySelector('#toast button')`)
-    await expect.poll(() => h.kept('items').at(-1)!.done).toBe(false)
-    await h.press(one('details.byhand summary'))
+    await expect.poll(quote).toBe(false)
     await h.press(one('.add input'))
     await h.type('Book the room tomorrow\n')
     await expect.poll(() => h.kept('items').at(-1)!.text).toBe('Book the room')
     await h.press(one('#came button'))
-    await expect.poll(() => h.kept('items').map((i) => i.text)).toEqual(['Hanna wants two parts', 'Book the room'])
+    await expect.poll(() => h.kept('items').map((i) => i.text)).toEqual(['Hanna wants two parts', 'Half a thought', 'Book the room'])
     await h.press(`${named('Book the room', '.t b')}`)
     await h.press(named('Question', 'dialog button'))
     await h.press(named('Done', 'dialog button'))
@@ -363,10 +367,11 @@ test('Meetings by hand: notes, marking words, ticking off, entries coming in whi
 
 test('Research by hand: a question, sources, an answer with numbers to press', async () => {
   await use('research', async (h) => {
-    await h.press(one('.big textarea'))
-    await h.type('Own warehouse next year\n')
+    // Questions are asked in Superagent's own field above the page.
+    await h.hand('your question', { topics: [{ question: 'Own warehouse next year' }] })
     await expect.poll(() => h.kept('topics')).toHaveLength(1)
     const topic = String(h.kept('topics')[0].id)
+    await h.press(one('details.byhand summary'))
     await h.press(one('.add input'))
     await h.type('Parcel costs\n')
     await h.type('Half a sour')
@@ -379,10 +384,7 @@ test('Research by hand: a question, sources, an answer with numbers to press', a
     await h.press(named('For it', 'dialog button'))
     await h.press(named('Done', 'dialog button'))
     await expect.poll(() => h.kept('sources').find((s) => s.id === 's1')!.side).toBe('for')
-    await h.press(named('+ New question'))
-    await h.press(named('Not now'))
-    await h.press(named('+ New question'))
-    await h.type('Which country first\n')
+    await h.hand('another', { topics: [{ question: 'Which country first' }] })
     await expect.poll(() => h.kept('topics')).toHaveLength(2)
     await h.press(named('Own warehouse next year', '.tabs button'))
     expect(await h.see("document.querySelector('h1').innerText")).toContain('Own warehouse')

@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import DATA from './_catalog-data.cjs'
-import { inApp, rig, shoot, toolsOf } from './_user-apps'
+import { byHand, inApp, rig, shoot, toolsOf } from './_user-apps'
 
 /**
  * Our own apps (main/catalog) in the real app, behind its real lock: what an agent hands in arrives
@@ -11,7 +11,7 @@ import { inApp, rig, shoot, toolsOf } from './_user-apps'
  * SHOTS=<folder> also takes pictures (the entries in them are made up). Nothing here clicks or types.
  */
 const SHOTS = process.env.SHOTS
-const names = ['meetings', 'follow-ups', 'weekly-report', 'research', 'bills', 'release-notes', 'page-watch', 'morning-brief', 'site-check', 'bug-triage', 'paperwork']
+const names = ['meetings', 'follow-ups', 'weekly-report', 'research', 'bills', 'release-notes', 'bug-triage', 'monday-report']
 const RETIRED = ['freezer', 'reading-list', 'workout-log', 'birthdays', 'habits']
 type Rig = ReturnType<typeof rig>
 type Launched = Awaited<ReturnType<Rig['launch']>>
@@ -34,6 +34,7 @@ const show = async ({ app, page }: Launched, id: string): Promise<void> => {
   // Asked again while it is not there: a window that is still starting does not hear the first one.
   await expect(async () => {
     if ((await inApp(app, id, '1')) === '(not open)') await page.evaluate((id) => window.cove.userApps.open(id), id)
+    await byHand(page)
     await expect.poll(() => inApp(app, id, 'document.readyState'), { timeout: 5000 }).toBe('complete')
   }).toPass({ timeout: 40_000 })
 }
@@ -151,11 +152,8 @@ test('what the agent hands in arrives once in each app, checked, and survives a 
     research: { list: 'topics', good: { question: 'Which country first?', answer: 'Germany.' }, bad: { answer: 'No question' }, shows: 'Which country first?' },
     bills: { list: 'bills', good: { name: 'Studio Kern', amount: 1850, cur: '€', due: '2030-01-15', paid: ['2020-01-01'] }, bad: { name: 'No amount', due: 'soon' }, shows: 'Studio Kern' },
     'release-notes': { list: 'releases', good: { project: 'p1', version: '2.4.0', new: ['Pay on one page'] }, bad: { project: 'gone', version: '1.0' }, shows: 'Pay on one page' },
-    'page-watch': { list: 'looks', good: { page: 'w1', state: 'changed', title: 'The bike is cheaper', was: '90', now: '80' }, bad: { page: 'w1', state: 'changed' }, shows: 'The bike is cheaper' },
-    'morning-brief': { list: 'briefs', good: { id: '2030-01-15', headline: 'The bridge opens' }, bad: { id: 'soon', headline: 'x' }, shows: 'The bridge opens' },
-    'site-check': { list: 'finds', good: { site: 's1', state: 'broken', title: 'The form shows an error' }, bad: { site: 'gone', state: 'broken', title: 'x' }, shows: 'The form shows an error' },
     'bug-triage': { list: 'bugs', good: { title: 'The basket is empty', weight: 'now', fixed: '2020-01-01' }, bad: { weight: 'now' }, shows: 'The basket is empty' },
-    paperwork: { list: 'papers', good: { name: 'Phone contract', file: '~/a.pdf', act: '2030-01-15', todo: 'Cancel it', done: '2020-01-01' }, bad: { name: 'No file' }, shows: 'Cancel it' }
+    'monday-report': { list: 'reports', good: { id: '2030-01-14', line: 'The checkout is live' }, bad: { id: 'soon', line: 'x' }, shows: 'The checkout is live' }
   }
   const ids: Record<string, string> = {}
   try {
@@ -168,8 +166,6 @@ test('what the agent hands in arrives once in each app, checked, and survives a 
       expect(await text(run.app, id), c).not.toMatch(BROKEN)
       if (c === 'meetings') await inApp(run.app, id, "{ DB.meetings.push({ id: 'm1', title: 'Plan', date: today(), notes: 'x', sorted: false }); save(); void 0 }")
       if (c === 'release-notes') await inApp(run.app, id, "{ DB.projects.push({ id: 'p1', name: 'checkout', folder: '~/checkout' }); save(); void 0 }")
-      if (c === 'page-watch') await inApp(run.app, id, "{ DB.pages.push({ id: 'w1', name: 'Bikes', where: 'bikes.example' }); save(); void 0 }")
-      if (c === 'site-check') await inApp(run.app, id, "{ DB.sites.push({ id: 's1', name: 'Shop', where: 'shop.example' }); save(); void 0 }")
       writeFileSync(at(r, id, 'files', 'from-agent.json'), JSON.stringify([{ id: 'one', say: 'hello from the test', put: { [list]: [good, bad] } }]))
       await expect.poll(() => kept(r, id, list).length, { message: c, timeout: 15_000 }).toBe(1)
       await expect.poll(() => text(run.app, id)).toContain('From your agent: hello from the test. 1 entry left out')
@@ -178,9 +174,8 @@ test('what the agent hands in arrives once in each app, checked, and survives a 
     }
     // Paid is the person's to say.
     expect(kept(r, ids.bills, 'bills')[0]).toMatchObject({ paid: [], cur: 'EUR' })
-    // Fixed and done are the person's too.
+    // Fixed is the person's too.
     expect(kept(r, ids['bug-triage'], 'bugs')[0].fixed).toBeFalsy()
-    expect(kept(r, ids.paperwork, 'papers')[0].done).toBeFalsy()
     await run.app.close()
     run = await r.launch()
     for (const c of names) {
@@ -269,6 +264,7 @@ for (const theme of ['light', 'dark'] as const)
       try {
         for (const c of names) {
           await page.evaluate((id) => window.cove.userApps.open(id), ids[c])
+          await byHand(page)
           await expect.poll(() => inApp(app, ids[c], 'document.readyState'), { timeout: 30_000 }).toBe('complete')
           await page.waitForTimeout(1200)
           await shoot(app, page, ids[c], join(SHOTS!, `${c}-${fill}-beside-chat-${theme}.png`))

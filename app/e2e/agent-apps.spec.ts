@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { onAppsPage, openFromPage, rig, toolsOf } from './_user-apps'
+import { byHand, onAppsPage, openFromPage, rig, toolsOf } from './_user-apps'
 
 /**
  * Apps as agents, in the hidden test copy with a stand-in agent: the first job, what the line above
@@ -18,47 +18,37 @@ const MAP = JSON.stringify([
   ['What happened', '', 'I kept 3 lines.']
 ])
 const strip = (page: Run['page']): ReturnType<Run['page']['locator']> => page.getByTestId('app-agent').filter({ visible: true })
-const box = (page: Run['page']): ReturnType<Run['page']['locator']> => page.locator('.uapp-desk textarea.easy-input:visible')
 const weekly = (page: Run['page']): Promise<string> =>
   page.evaluate(async () => (await window.cove.userApps.list()).find((a) => a.catalogId === 'weekly-report')!.id)
 
-test('the first job, and what the agent is at', async () => {
+test('the first job, what the agent is at, and what it asks', async () => {
   test.setTimeout(120_000)
   const r = rig()
   const { app, page } = await r.launch({ FAKE_MS: '2500', FAKE_MAP: MAP })
   try {
     await page.getByTestId('sidebar-apps').click()
-    const card = page.locator('[data-app="weekly-report"]')
-    await expect(card).toContainText('writes the report')
-    // One press: added, open, and the first job in the message box. Nothing is sent.
-    await card.getByRole('button', { name: 'Show it your project' }).click()
-    await expect(box(page)).toHaveValue(/^Write my report for this week from what changed in this folder:/, { timeout: 30_000 })
-    await expect(box(page)).toBeFocused()
-    await expect(strip(page)).toHaveAttribute('data-state', 'ready')
+    const get = page.locator('[data-app="follow-ups"] .appsp-get')
+    await get.click()
+    await expect(get).toHaveText('Open')
+    await get.click()
+    const field = strip(page).locator('.uapp-field textarea')
+    await expect(field).toBeFocused()
     expect(told(r.log)).toEqual([])
-    // Words the person has written are never replaced by a button's.
-    await box(page).fill('What happened: checkout is live')
-    await strip(page).getByRole('button', { name: 'Show it your project' }).click()
-    await page.waitForTimeout(500)
-    await expect(box(page)).toHaveValue('What happened: checkout is live')
-
-    await page.locator('.uapp-desk button.easy-send:visible').click()
+    await field.fill('What happened: checkout is live')
+    await field.press('Enter')
     await expect(strip(page)).toHaveAttribute('data-state', 'now')
-    await expect(strip(page).locator('.uapp-job')).toBeDisabled()
+    await expect(strip(page).getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
     await expect(strip(page)).toHaveAttribute('data-state', 'last', { timeout: 20_000 })
     await expect(strip(page)).toContainText('I kept 3 lines.')
     await expect(strip(page)).toContainText('just now')
-    // The next job, one press away; folded away, the chat comes back for it.
-    await page.getByRole('button', { name: 'Hide the chat' }).click()
-    await strip(page).getByRole('button', { name: 'Write this week’s report' }).click()
-    await expect(box(page)).toHaveValue('Write my report for this week')
+    expect(told(r.log)).toHaveLength(1)
 
     // It asks something: that is said above the app, on the Apps page, and answered in its chat.
-    await box(page).fill('Which one do you mean')
-    await page.locator('.uapp-desk button.easy-send:visible').click()
+    await field.fill('Which one do you mean')
+    await field.press('Enter')
     await expect(strip(page)).toHaveAttribute('data-state', 'needs', { timeout: 20_000 })
     await expect(strip(page).getByRole('button', { name: 'Answer it' })).toBeVisible()
-    const id = await weekly(page)
+    const id = await page.evaluate(async () => (await window.cove.userApps.list()).find((a) => a.catalogId === 'follow-ups')!.id)
     await expect(await onAppsPage(page, id)).toContainText('Needs you')
   } finally {
     await app.close()
@@ -73,6 +63,7 @@ test('by itself: off until switched on, in its own chat, one press to stop', asy
   try {
     await page.evaluate(() => window.cove.userApps.addOurs('weekly-report'))
     await expect(strip(page)).toBeVisible({ timeout: 30_000 })
+    await byHand(page)
     expect(await page.evaluate(() => window.cove.routinesList())).toEqual([])
     await strip(page).getByRole('button', { name: 'Let it work by itself…' }).click()
     const sheet = page.getByTestId('own-time-sheet')
@@ -106,6 +97,7 @@ test('by itself: off until switched on, in its own chat, one press to stop', asy
     const id = await weekly(page)
     await expect(await onAppsPage(page, id)).toContainText('Thursdays at')
     await openFromPage(page, id)
+    await byHand(page)
     await strip(page).getByRole('button', { name: 'Stop working by itself' }).click()
     await expect(strip(page)).toContainText('Let it work by itself…')
     expect((await page.evaluate(() => window.cove.routinesList()))[0].enabled).toBe(0)
@@ -129,6 +121,7 @@ test('by itself is in the person’s hands: an agent cannot change it, switch it
   try {
     const { id } = (await page.evaluate(() => window.cove.userApps.addOurs('weekly-report')))!
     await expect(strip(page)).toBeVisible({ timeout: 30_000 })
+    await byHand(page)
     await page.evaluate((id) => window.cove.userApps.ownTime(id, 'fri 15:00'), id)
     const before = await routine()
     const use = await toolsOf(r, run, id)
@@ -158,6 +151,7 @@ test('by itself is in the person’s hands: an agent cannot change it, switch it
 
     // The sheet shows what will run, says how freely, and is the person's to press.
     await openFromPage(page, id)
+    await byHand(page)
     await strip(page).getByRole('button', { name: 'Let it work by itself…' }).click()
     const sheet = page.getByTestId('own-time-sheet')
     const shown = await sheet.locator('blockquote').innerText()

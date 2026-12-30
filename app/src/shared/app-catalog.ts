@@ -134,6 +134,7 @@ export const CATALOG: CatalogApp[] = [
     icon: 'chart',
     color: 'blue',
     version: 1,
+    featured: true,
     agent: {
       does: ['Reads what changed in the projects, folders and pages you tick', 'Writes the week in one sentence, up to three numbers, and what is done, stuck and next', 'Keeps the source of every number and line, one click away'],
       uses: ['projects', 'files', 'web'],

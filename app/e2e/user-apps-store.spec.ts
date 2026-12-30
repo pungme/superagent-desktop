@@ -10,12 +10,13 @@ import { inApp, rig, shoot } from './_user-apps'
 const SHOTS = process.env.SHOTS
 
 // Types into the first form with something to type in, the way a person would, and submits it.
+// Those without words here are filled by their agent only.
 const USE: Record<string, string[]> = {
-  meetings: ['Kick-off\nMira sends the plan by Friday'],
+  'monday-report': [],
+  meetings: [],
   'follow-ups': ['Ana Ruiz, Kontor 9, offer sent', 'Emre Aksoy'],
-  'weekly-report': ['Shipped the new checkout', 'Hired Lea'],
-  research: ['Which countries first'],
-  bills: ['Figma 45 EUR monthly', 'Studio Kern 1850']
+  bills: ['Figma 45 EUR monthly', 'Studio Kern 1850'],
+  'bug-triage': []
 }
 const fill = (words: string[]): string => `(async () => {
   for (const w of ${JSON.stringify(words)}) {
@@ -68,7 +69,11 @@ for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
       await expect(page.getByTestId('new-app-sheet')).toBeHidden()
       await expect(store).toBeVisible()
       await store.getByRole('textbox').fill('')
+      // One stands large at the top, and every app has its button.
+      await expect(store.locator('.appsp-lead')).toHaveCount(1)
+      expect(await store.locator('[data-app]').evaluateAll((all) => all.map((x) => (x as HTMLElement).dataset.app))).toEqual(Object.keys(USE))
       await store.locator('[data-app="bills"] .appsp-open').click()
+      for (const fact of ['Needs', 'Never', 'Kept']) await expect(store.locator('.appsp-three')).toContainText(fact)
       await both('03-app-page')
       await page.keyboard.press('Escape')
 
@@ -76,8 +81,16 @@ for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
       const ids: Record<string, string> = {}
       for (const [catalog, words] of Object.entries(USE)) {
         await page.getByTestId('sidebar-apps').click()
-        await store.locator(`[data-app="${catalog}"]`).locator('.appsp-start').click()
-        await expect(page.getByTestId('app-pane')).toBeVisible()
+        const button = store.locator(`[data-app="${catalog}"] .appsp-get`)
+        await expect(button).toHaveText('Get')
+        await button.click()
+        await expect(button).toHaveText('Open')
+        await expect(store).toBeVisible()
+        await button.click()
+        // Nothing in it yet: what to give it, not an empty page.
+        await expect(page.getByTestId('app-first').filter({ visible: true })).toBeVisible()
+        await page.getByRole('button', { name: 'Fill it in by hand' }).filter({ visible: true }).click()
+        await expect(page.getByTestId('app-pane').filter({ visible: true })).toBeVisible()
         await expect(store).toBeHidden()
         const find = (): Promise<string | undefined> =>
           page.evaluate(
@@ -91,18 +104,24 @@ for (const theme of SHOTS ? (['light', 'dark'] as const) : (['light'] as const))
           .toBe('complete')
         await page.waitForTimeout(700)
         await both(`1-${catalog}-empty`, id)
-        const text = String(await inApp(app, id, fill(words)))
-        expect(text, catalog).toContain(words[0].split(/[\n,]| \d/)[0])
+        const text = String(await inApp(app, id, words.length ? fill(words) : 'document.body.innerText'))
+        if (words.length) expect(text, catalog).toContain(words[0].split(/[\n,]| \d/)[0])
         expect(text, catalog).not.toMatch(/undefined|NaN|\[object|Invalid Date|threw:/)
         await page.waitForTimeout(700)
         await both(`2-${catalog}-used`, id)
       }
 
-      // The person's own come first, and what is added is no longer among the ready ones.
+      // The person's own come first; in the store what they have says Open.
       await page.getByTestId('sidebar-apps').click()
       await expect(store.locator('.appsp-mine')).toHaveCount(5)
       await expect(store.locator('section').first()).toHaveAttribute('aria-label', 'Your apps')
-      await expect(store.locator('[data-app="bills"]')).toHaveCount(0)
+      await expect(store.locator('.appsp-get.has')).toHaveCount(5)
+      // Removed and got again: it is there as it was, with everything in it.
+      await store.getByRole('button', { name: 'Remove Bills' }).click()
+      await expect(store.locator('.appsp-mine')).toHaveCount(4)
+      await store.getByRole('button', { name: 'Get Bills' }).click()
+      await expect(store.locator('.appsp-mine')).toHaveCount(5)
+      expect(readFileSync(join(r.data, 'apps', ids.bills, 'data.json'), 'utf8')).toContain('Studio Kern')
       await both('04-yours')
       // Sending one that has nothing of the person's in it.
       const send = async (): Promise<void> => {
