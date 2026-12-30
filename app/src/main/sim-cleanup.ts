@@ -1,3 +1,5 @@
+import { SimAppCleanup } from './sim-app-cleanup-core'
+import { appCleanupSimctl } from './sim-app-command'
 import { BrowserWindow, dialog, ipcMain } from 'electron'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
@@ -31,7 +33,7 @@ import {
   warmStep
 } from './sim-warm'
 import { createdSims, forgetCreated, noteCreated, setStockNames } from './sim-created'
-import { madeByAgents, prunePlan } from '../shared/sim-pool'
+import { choosePool, POOL_NAMES, madeByAgents, prunePlan } from '../shared/sim-pool'
 import { claimsToRelease } from '../shared/sim-claims'
 import { LOAD_POLICY, simBootCap } from '../shared/load-policy'
 import { loadSample, macMemory } from './conductor-load'
@@ -989,6 +991,46 @@ async function askShutDownAll(names: string[], affected: string[]): Promise<bool
     : await dialog.showMessageBox(options)
   return response === 1
 }
+
+/** Only recorded, canonical shared pool devices; a familiar name alone is not ownership. */
+const appCleaner = new SimAppCleanup({
+  now: Date.now,
+  unclaimed: (u) => !chatsOnSimulator(u).length && !isMirroring(u),
+  unused: async (u) => {
+    if (chatsOnSimulator(u).length || isMirroring(u)) return false
+    if (await simulatorAppOpen()) return false
+    if ((await namedByCommands([u])).has(u.toUpperCase())) return false
+    const devices = await scanSimulators()
+    return sharedAppDevices(devices).some((d) => d.udid.toUpperCase() === u && d.state === 'Booted')
+  },
+  simctl: appCleanupSimctl,
+  log: healthLog
+})
+
+function sharedAppDevices(devices: SimInfo[]): SimInfo[] {
+  const selected = Object.values(choosePool(devices, createdSims()))
+  return devices.filter((d) => selected.some((s) => s?.udid === d.udid) && Object.values(POOL_NAMES).includes(d.name))
+}
+
+let appSweepRunning = false
+/** DRAFT: deliberately not scheduled or called by production. A claim must wait for an in-flight
+ * uninstall to finish; aborting the client cannot cancel CoreSimulator's accepted operation.
+ * Do not enable until the handoff contract is resolved and tested on an exclusively owned device.
+ */
+export async function cleanLeftoverSimulatorApps(): Promise<void> {
+  if (process.env.COVE_USER_DATA || appSweepRunning) return
+  appSweepRunning = true
+  try {
+    const devices = sharedAppDevices(await scanSimulators())
+    for (const d of devices) {
+      const gone = await appCleaner.sweep({ udid: d.udid, shared: true, booted: d.state === 'Booted' })
+      if (gone.length) healthLog(`sim app cleanup removed ${gone.length} leftover apps from ${d.name}`)
+    }
+  } catch (e) {
+    healthLog(`sim app cleanup skipped: ${String(e)}`)
+  } finally { appSweepRunning = false }
+}
+
 
 let sleepTimer: NodeJS.Timeout | null = null
 const SLEEP_EVERY_MS = 60 * 1000
