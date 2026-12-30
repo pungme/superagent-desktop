@@ -210,6 +210,12 @@
 .chat-setting-hints > span.on {
   visibility: visible;
 }
+.chat-setting-more {
+  margin-top: 5px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
 .chat-setting-error {
   margin-top: 5px;
   font-size: 11px;
