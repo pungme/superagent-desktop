@@ -1,6 +1,6 @@
-import { _electron as electron, type ElectronApplication, type Locator, type Page } from '@playwright/test'
+import { _electron as electron, expect, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -186,4 +186,28 @@ l=l.resize((round(w*k),round(h*k))); a.paste(l,(round(x*k),round(y*k)),l); a.sav
     ...[over.b.x, over.b.y, over.b.width, over.b.height, over.w].map(String)
   ])
   rmSync(layer)
+}
+
+/** The app's own conversation, with a stand-in agent, and the tools it is given. */
+export async function toolsOf(r: Rig, run: { page: Page }, id: string): Promise<(name: string, args: object) => Promise<string>> {
+  const chatId = await run.page.evaluate(async (id) => (await window.cove.userApps.list()).find((a) => a.id === id)!.chatId, id)
+  const before = existsSync(r.log) ? readFileSync(r.log, 'utf8').length : 0
+  await run.page.evaluate((chatId) => window.cove.agentStart({ chatId, workspaceId: '__desktop_chat__' }), chatId)
+  let config = ''
+  await expect
+    .poll(() => {
+      for (const l of (existsSync(r.log) ? readFileSync(r.log, 'utf8').slice(before) : '').split('\n').filter(Boolean)) {
+        const args: string[] = JSON.parse(l).args ?? []
+        if (args.includes('--mcp-config')) config = args[args.indexOf('--mcp-config') + 1]
+      }
+      return config
+    }, { timeout: 20_000 })
+    .not.toBe('')
+  const { url } = Object.values(JSON.parse(readFileSync(config, 'utf8')).mcpServers as Record<string, { url: string }>)[0]
+  return async (name, args) =>
+    fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })
+    }).then((x) => x.text())
 }

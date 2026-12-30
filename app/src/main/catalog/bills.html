@@ -67,7 +67,7 @@ function dates(b, from, to) {
 const open = (b) => (!b.every || b.every === 'once') && !b.paid?.length
 const totals = (rows) => { const t = {}; for (const { b } of rows) t[curOf(b)] = (t[curOf(b)] || 0) + b.amount; return Object.entries(t).sort((a, c) => c[1] - a[1]) }
 
-/** "Figma 45 monthly 12 Jan", "Studio Kern €1,850.00 15 January": a name, an amount, how often and when. */
+/** "Figma 45 monthly 12 Jan", "Print shop €1850 15 January": a name, an amount, how often and when. */
 function amountOf(s) {
   const c = s.lastIndexOf(','), p = s.lastIndexOf('.')
   if (c >= 0 && p >= 0) s = c > p ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '')
@@ -110,7 +110,7 @@ function read(text) {
 function look() {
   const s = $('says'), r = read($('new').value)
   if (!$('new').value.trim()) return s.replaceChildren()
-  if (!(r.amount > 0)) return s.replaceChildren('And how much? Like 45, or €1,850.00.')
+  if (!(r.amount > 0)) return s.replaceChildren('And how much? Like 45, or €1850.')
   if (!r.name) return s.replaceChildren('And who is it for?')
   if (!r.cur) return s.replaceChildren('In which currency? ', ...['CHF', 'EUR', 'GBP', 'USD'].map((c) => button('cur', c, '', () => { superagent.data.set('cur', c); look(); $('new').focus() })), ' Or write it, like 45 SEK.')
   s.replaceChildren(el('b', '', r.name), `, ${money(r.amount, r.cur)}, ${EVERY[r.every].toLowerCase()}, ${show(r.due || today()).replace(/^(Today|Tomorrow|Yesterday)$/, (w) => w.toLowerCase())}`)
@@ -144,7 +144,7 @@ function slip(title, under, rows, late) {
 function draw() {
   const now = today(), all = DB.bills, to30 = shift(now, 30), roll = $('roll'), every = $('every')
   $('came').replaceChildren(came(redraw)); roll.replaceChildren(); every.replaceChildren(); $('hint').replaceChildren(); roll.classList.toggle('ghost', !all.length)
-  $('new').placeholder = all.length ? 'Name, amount, how often, day' : 'Studio Kern €1,850 on 15 January'
+  $('new').placeholder = all.length ? 'Name, amount, how often, day' : 'Print shop €1850 on 15 January'
   $('title').classList.toggle('words', !all.length)
   if (!all.length) {
     $('title').textContent = 'What goes out, before it does'; $('sum').textContent = AGENT ? 'Write a bill in one line, or ask your agent to read the invoices.' : 'Write a bill in one line.'

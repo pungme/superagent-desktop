@@ -220,7 +220,10 @@ Follow-ups, Weekly report, Research, Bills (`shared/app-catalog.ts`, pages in `m
   week's report) is put `aside`, kept with the entries, until the person stops for two minutes, leaves the
   field or goes to the chat. The entry's other fields come in at once, or an old day would land on a newer one.
   A draft that waits for a letter then marked Sent is dropped (`dropHeld`; Undo of Sent brings it back).
-  Before the day turns the page, half-written text is kept (`keepHalf`). Undo brings the person's own text back. It takes back one hand-in at a time, newest first (`came`). `again` keeps the
+  Before the day turns the page, half-written text is kept (`keepHalf`).
+  By hand, with real input events and the keyboard moving between app and chat: `e2e/catalog-clicks.spec.ts`
+  (`CLICK_SHOTS`). Examples in our pages must not look private (`app-catalog.test.ts`), or sending one is held back.
+  Undo brings the person's own text back. It takes back one hand-in at a time, newest first (`came`). `again` keeps the
   cursor and half-written text; an edit sheet saves only the fields the person changed.
 - `LISTS` in each page says what may be set and what is needed; what cannot be shown is left out and
   counted. No new power for the page, no change to the lock. `fill` in the catalog is what the agent is told.

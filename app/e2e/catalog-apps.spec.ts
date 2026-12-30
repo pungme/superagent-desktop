@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import DATA from './_catalog-data.cjs'
-import { inApp, rig, shoot } from './_user-apps'
+import { inApp, rig, shoot, toolsOf } from './_user-apps'
 
 /**
  * Our own apps (main/catalog) in the real app, behind its real lock: what an agent hands in arrives
@@ -82,30 +82,6 @@ test('a copy of an app no longer offered stays as it is, and nobody new gets one
     await f.app.close()
   }
 })
-
-/** The app's own conversation, with a stand-in agent, and the tools it is given. */
-async function toolsOf(r: Rig, run: Launched, id: string): Promise<(name: string, args: object) => Promise<string>> {
-  const chatId = await run.page.evaluate(async (id) => (await window.cove.userApps.list()).find((a) => a.id === id)!.chatId, id)
-  const before = existsSync(r.log) ? readFileSync(r.log, 'utf8').length : 0
-  await run.page.evaluate((chatId) => window.cove.agentStart({ chatId, workspaceId: '__desktop_chat__' }), chatId)
-  let config = ''
-  await expect
-    .poll(() => {
-      for (const l of (existsSync(r.log) ? readFileSync(r.log, 'utf8').slice(before) : '').split('\n').filter(Boolean)) {
-        const args: string[] = JSON.parse(l).args ?? []
-        if (args.includes('--mcp-config')) config = args[args.indexOf('--mcp-config') + 1]
-      }
-      return config
-    }, { timeout: 20_000 })
-    .not.toBe('')
-  const { url } = Object.values(JSON.parse(readFileSync(config, 'utf8')).mcpServers as Record<string, { url: string }>)[0]
-  return async (name, args) =>
-    fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })
-    }).then((x) => x.text())
-}
 
 test('its agent hands work in: nothing is lost, and nothing on screen is reloaded', async () => {
   test.setTimeout(200_000)

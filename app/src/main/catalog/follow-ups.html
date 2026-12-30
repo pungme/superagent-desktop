@@ -83,6 +83,8 @@ function letter(p) {
   const text = el('textarea', 'draft'); text.value = p.draft || ''; text.placeholder = `What do you want to say to ${first(p)}?`; text.setAttribute('aria-label', 'Message to ' + p.name); text.maxLength = 20000; text.dataset.key = 'draft'
   text.oninput = () => { if (text.value.trim()) p.draft = text.value; else delete p.draft; save() }
   const go = button('btn', 'Sent', 'Sent to ' + p.name, () => sent(p)), pick = el('div', 'pick'); pick.setAttribute('role', 'radiogroup'); pick.setAttribute('aria-label', 'Write again in')
+  // Part of sending this letter, not leaving it: the cursor stays, and so does what is written.
+  pick.onmousedown = (e) => e.preventDefault()
   for (const [k, w] of Object.entries(AFTER)) { const b = button('', w, '', () => { after = k; superagent.data.set('after', k); [...pick.children].forEach((x) => x.setAttribute('aria-checked', x === b)) }); b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', k === after); pick.append(b) }
   box.append(el('div', 'head', el('div', '', fits(el('h2'), .7, p.name), p.company ? el('p', '', p.company) : ''), stamp(p)))
   if (p.about) box.append(el('p', 'about', p.about))

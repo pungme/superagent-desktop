@@ -264,6 +264,9 @@ function dropHeld(list, id) {
   if (gone.length) superagent.data.set('aside', left)
   return () => { if (gone.length) { superagent.data.set('aside', [...gone, ...asides()]); arrive() } }
 }
+const WAITS = 'Your agent’s new text for this waits while you type. It comes in when you stop, or go to the chat.'
+/** Nothing waits any more: the note that says so goes. */
+function waitOver() { const t = $('toast'); if (t?.firstChild.textContent === soft(WAITS, 19)) t.hidden = true }
 /** Keeps one hand-in with the entries, all of it or nothing. `aside`: what then still waits. */
 function keep(b, waiting, aside) {
   const { now, held } = split(b.put), waits = Object.keys(held).length > 0, some = Object.keys(now).length > 0
@@ -282,7 +285,8 @@ function keep(b, waiting, aside) {
     full = true; return false
   }
   if (some) { if (typeof onCame === 'function') onCame(rec, busy); redraw() }
-  if (waits && !(aside.length || b.again)) toast('Your agent’s new text for this waits while you type. It comes in when you stop, or go to the chat.')
+  if (waits && !(aside.length || b.again)) toast(WAITS)
+  if (!asides().length) waitOver()
   return true
 }
 /** What came in and has no OK yet, oldest first. Undo takes back the newest alone: never with it the letter somebody wrote to a person who came in before. */
