@@ -1,6 +1,7 @@
 import { SaveCorner } from './ChatImages'
 import { picturePathsToImages, spacedImagePaths } from '../../../shared/chat-images'
 import { rehypeStreamWords } from '../lib/stream-words'
+import { pictureKey, replyPictures } from '../lib/picture-cache'
 import { createContext, useContext, useEffect, useState, useMemo, memo } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -125,7 +126,10 @@ function MdImage({
   onImage?: (src: string, origin?: string) => void
 }): React.JSX.Element | null {
   const web = isWebImage(src)
-  const [local, setLocal] = useState<string | null | undefined>(undefined)
+  // Drawn at its size from the first moment when its row scrolls back in (picture-cache.ts).
+  const [local, setLocal] = useState<string | null | undefined>(() =>
+    web ? undefined : replyPictures.get(pictureKey(src, baseDir))
+  )
   // The file is gone and no copy of it was kept: said in words, not a bare chip.
   const [gone, setGone] = useState(false)
   useEffect(() => {
@@ -134,9 +138,12 @@ function MdImage({
     void window.cove
       .fileThumbnail(src, { base: baseDir, width: INLINE_IMAGE_WIDTH })
       .then((r) => {
+        const url = r && 'data' in r ? `data:${r.mediaType};base64,${r.data}` : null
+        if (url) replyPictures.set(pictureKey(src, baseDir), url)
+        else replyPictures.delete(pictureKey(src, baseDir))
         if (!alive) return
         setGone(!!r && 'missing' in r)
-        setLocal(r && 'data' in r ? `data:${r.mediaType};base64,${r.data}` : null)
+        setLocal(url)
       })
       .catch(() => {
         if (alive) setLocal(null)

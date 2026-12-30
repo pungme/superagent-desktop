@@ -91,6 +91,8 @@ import {
   memo
 } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
+import { followRowResizes } from '../lib/row-resize'
+import { replyPictures } from '../lib/picture-cache'
 import {
   useStore,
   useOverlayLock,
@@ -1790,11 +1792,14 @@ function FileHandoffCard({
   // the pane it opened: a card saying "screenshot.png" is a promise to go and
   // look, and the answer was the picture. Fetched as a downscaled JPEG since
   // the chat is HTML and cannot read a path on disk itself.
-  const [shot, setShot] = useState<string | null>(null)
+  const [shot, setShot] = useState<string | null>(() => replyPictures.get(`card\n${path}`) ?? null)
   useEffect(() => {
     let alive = true
     void window.cove.fileThumbnail?.(path).then((im) => {
-      if (alive && im && 'data' in im) setShot(`data:${im.mediaType};base64,${im.data}`)
+      if (!im || !('data' in im)) return
+      const url = `data:${im.mediaType};base64,${im.data}`
+      replyPictures.set(`card\n${path}`, url)
+      if (alive) setShot(url)
     })
     return () => {
       alive = false
@@ -7495,6 +7500,8 @@ export const EasyChat = memo(function EasyChat({
     initialOffset: () => (atBottomRef.current ? Number.MAX_SAFE_INTEGER / 2 : 0),
     getItemKey: (i) => rowKeys[i] ?? i
   })
+  // A row above that changes height never moves what is being read, scrolling up included.
+  followRowResizes(virtualizer)
   // "Show in chat" from the Images view: the row a picture came from is
   // scrolled into the middle and lit for a moment, so it can be picked out.
   const [flashRow, setFlashRow] = useState<number | null>(null)
