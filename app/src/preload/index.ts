@@ -439,6 +439,13 @@ export interface CalendarEvent {
   updatedAt: number
 }
 
+/** How a held request ended; none of it for one whose time ran out. */
+export interface GuardrailEnd {
+  outcome?: 'approved' | 'denied'
+  by?: 'desktop' | 'ios'
+  how?: 'always' | 'turn' | 'auto'
+}
+
 export interface ConductorState {
   chatId: string
   routing: 'confirm' | 'auto'
@@ -1970,6 +1977,8 @@ export interface CoveApi {
   buildsGet: (workspaceId: string) => Promise<BuildsPage | null>
   onBuildsChanged: (cb: (p: { workspaceId: string }) => void) => () => void
   conductorGet: (workspaceId: string) => Promise<ConductorState | null>
+  /** What waits for the person in this Conductor, for the one card (shared/decisions.ts). */
+  conductorDecisions: (workspaceId: string) => Promise<import('../shared/decisions').DecisionFeed | null>
   /** The person's Conductor rules (shared/conductor-rules.ts): global + a project's, or all with none. */
   conductorRules: (
     workspaceId?: string
@@ -2329,7 +2338,7 @@ export interface CoveApi {
   /** A tool is gated pending the user's approval (browse-then-execute guard). */
   onGuardrailAsk: (cb: (a: GuardrailAsk) => void) => () => void
   /** A pending gate was resolved elsewhere (e.g. timed out) — dismiss its prompt. */
-  onGuardrailResolved: (cb: (requestId: string) => void) => () => void
+  onGuardrailResolved: (cb: (requestId: string, end?: GuardrailEnd) => void) => () => void
   /** Answer a gate: approve/deny, and whether to trust the rest of this turn. */
   guardrailResolve: (requestId: string, approve: boolean, trustRest: boolean) => void
   /** Answer the use of a key: `shown` is the card's own text, and a yes counts for nothing else. */
@@ -3182,6 +3191,7 @@ const cove: CoveApi = {
   buildsGet: (ws) => ipcRenderer.invoke('builds:get', ws),
   onBuildsChanged: (cb) => subscribe('builds:changed', (p) => cb(p as { workspaceId: string })),
   conductorGet: (ws) => ipcRenderer.invoke('conductor:get', ws),
+  conductorDecisions: (ws) => ipcRenderer.invoke('conductor:decisions', ws),
   conductorRules: (ws) => ipcRenderer.invoke('conductor:rules', ws),
   conductorRuleAction: (a) => ipcRenderer.invoke('conductor:rule-action', a),
   conductorSelfAnswerGet: (ws) => ipcRenderer.invoke('conductor:self-answer-get', ws),
@@ -3334,7 +3344,7 @@ const cove: CoveApi = {
   companionSetDirect: (on) => ipcRenderer.send('companion:set-direct', on),
   onGuardrailAsk: (cb) => subscribe('guardrail:ask', (a) => cb(a as GuardrailAsk)),
   onGuardrailResolved: (cb) =>
-    subscribe('guardrail:resolved', (r) => cb((r as { requestId: string }).requestId)),
+    subscribe('guardrail:resolved', (r) => cb((r as { requestId: string }).requestId, r as GuardrailEnd)),
   guardrailResolve: (requestId, approve, trustRest) =>
     ipcRenderer.send('guardrail:resolve', requestId, approve, trustRest),
   keyUseAnswer: (requestId, shown, yes, always) =>

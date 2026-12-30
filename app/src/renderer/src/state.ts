@@ -1223,13 +1223,14 @@ export const useStore = create<CoveState>((set, get) => ({
   },
   resolveGuardrailAsk: (requestId, approve, trustRest) => {
     // The same request may show on the Conductor's strip and the agent's card: settle them too.
-    announceAnswered(requestId, approve)
+    const login = useStore.getState().guardrailAsks.find((a) => a.requestId === requestId)?.kind === 'login'
+    announceAnswered(requestId, approve, trustRest ? (login ? 'always' : 'turn') : undefined)
     window.cove.guardrailResolve(requestId, approve, trustRest)
     set((s) => ({ guardrailAsks: s.guardrailAsks.filter((a) => a.requestId !== requestId) }))
   },
   answerKeyUse: (ask, yes, always) => {
     const id = ask.requestId
-    announceAnswered(id, yes)
+    announceAnswered(id, yes, always ? 'always' : undefined)
     set((s) => ({ guardrailAsks: s.guardrailAsks.filter((a) => a.requestId !== id) }))
     void window.cove
       .keyUseAnswer(id, ask.preview, yes, always)

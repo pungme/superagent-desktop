@@ -20,7 +20,7 @@ describe("the Conductor's standing text stays short", () => {
   it("an agent's question stays the person's, in the headline and the nudging rule (switch off)", () => {
     const p = judgementPrompt(false)
     const head = p.slice(0, p.indexOf('Everything else you decide and do'))
-    expect(head).toContain('a question an agent asks the person (relay it, never answer it for them)')
+    expect(head).toContain('never answer a question an agent asks the person (it is already in front of them, do not repeat it)')
     const all = conductorPrompt('auto')
     expect(all).toContain("answer it with checked facts only; a choice is the person's")
     expect(all).not.toContain("answer it yourself if the project's memory")

@@ -21,8 +21,9 @@ import { ASK_RE, parseChoiceSpec } from './ask-block'
  *   one-sentence text (released, a review verdict, a failure that changes plans). That is the
  *   agent's judgement, not a guess from the reply's words;
  * - everything else stays off the phone: progress notes, "On it", routing receipts ("Started #212"),
- *   answers in a conversation, wake-up checks, and every turn of a worker under a Conductor (its
- *   Conductor decides what reaches the person; workers do not get the tool).
+ *   answers in a conversation, wake-up checks, and a worker's turns under a Conductor (its Conductor
+ *   decides what reaches the person; workers do not get the tool). One exception (2026-12-30): a
+ *   worker's own question with choices, which its Conductor no longer repeats.
  * Permission prompts keep their own push (Approve / Deny on it); the agent's Notification hook,
  * which only ever announced that same prompt or "waiting for your input", no longer pushes.
  *
@@ -161,8 +162,16 @@ export function turnMoment(i: {
   /** The turn's `notify_person` text: the agent chose to tell the person this. */
   notice?: string | null
 }): { kind: MomentKind; line: string; ask?: PushAsk } | null {
-  if (i.role === 'worker') return null
   const reply = i.reply ?? ''
+  if (i.role === 'worker') {
+    // Only its question with choices: it stands in the decision card and on the phone as it is
+    // (2026-12-30), and its Conductor no longer repeats it. Everything else is its Conductor's.
+    if (i.quiet || !reply.trim() || judgeReply(reply).state !== 'needs-you') return null
+    const line = askQuestion(reply)
+    if (!line) return null
+    const ask = pushAskOf(reply)
+    return { kind: 'ask', line, ...(ask ? { ask } : {}) }
+  }
   const notice = i.notice ? notifyText(i.notice) : ''
   if (!i.quiet && reply.trim()) {
     const j = judgeReply(reply)

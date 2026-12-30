@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import type { GuardrailAsk } from '../../../preload'
-import type { KeyAskView, KeyCheck, KeyItemView } from '../../../shared/keys'
+import type { KeyAskView, KeyCheck, KeyItemView, ShortRows } from '../../../shared/keys'
 import { CLICK_HELP, isPointerClick } from '../lib/key-use'
 import { onAnswered, onUnanswered } from '../lib/permission-answered'
 import './key-card.css'
@@ -361,6 +361,7 @@ export function KeyUseCard({
   who,
   tools,
   inside = false,
+  answered,
   onAnswer,
   boxRef
 }: {
@@ -372,6 +373,8 @@ export function KeyUseCard({
   tools?: React.ReactNode
   /** Drawn inside another card: no box of its own. */
   inside?: boolean
+  /** It was answered: this in place of the buttons. */
+  answered?: React.ReactNode
   /** `always`: from now on, for exactly this command. */
   onAnswer: (yes: boolean, always: boolean) => void
   boxRef?: React.Ref<HTMLDivElement>
@@ -412,7 +415,7 @@ export function KeyUseCard({
   useEffect(() => {
     if (seen || !whole) return
     const look = (): void => {
-      const pre = body.current?.querySelector('pre')?.getBoundingClientRect()
+      const pre = body.current?.querySelector('[data-key-end]')?.getBoundingClientRect()
       if (!pre?.height) return
       const [out, box] = [
         body.current!,
@@ -433,7 +436,7 @@ export function KeyUseCard({
       return
     }
     // Measured once more: the card may have moved under the pointer since the last look.
-    if (settled && seen && steady()) onAnswer(true, always)
+    if (settled && seen && steady() && !answered) onAnswer(true, always)
   }
   const locked = !seen && (!whole || below)
   const wait = !locked
@@ -467,7 +470,13 @@ export function KeyUseCard({
         <div className="key-what">
           {/* Opened, everything scrolls in this one box, a whole number of lines tall. */}
           <div className={open ? 'key-scroll' : undefined} data-testid="key-use-scroll">
-            <pre data-testid="key-use-what">{open || !short ? rest.join('\n') : short.what}</pre>
+            {!open && short?.rows ? (
+              <UseRows rows={short.rows} />
+            ) : (
+              <pre data-testid="key-use-what" data-key-end="">
+                {open || !short ? rest.join('\n') : short.what}
+              </pre>
+            )}
             {open && (
               <div className="key-more-text" data-testid="key-use-details">
                 <p>{ask.card?.note}</p>
@@ -475,7 +484,7 @@ export function KeyUseCard({
               </div>
             )}
           </div>
-          {!open && short && (
+          {!open && short && !short.rows && (
             <p className="key-place" data-testid="key-use-where">
               {short.where}
             </p>
@@ -511,7 +520,8 @@ export function KeyUseCard({
           {CLICK_HELP}
         </p>
       )}
-      <div className="easy-guard-actions" ref={bar}>
+      {answered}
+      <div className="easy-guard-actions" ref={bar} hidden={!!answered}>
         <button
           className="easy-guard-deny"
           data-testid="key-use-deny"
@@ -548,7 +558,42 @@ export function KeyUseCard({
   )
 }
 
-function KeyGlyph(): React.JSX.Element {
+/** Which program, what it runs, where, and how it gets the key: a line each, nothing left out. */
+function UseRows({ rows }: { rows: ShortRows }): React.JSX.Element {
+  return (
+    <dl className="key-rows" data-testid="key-use-what" data-key-end="">
+      {rows.commands.map((c, i) => (
+        <Fragment key={i}>
+          <dt>Program</dt>
+          <dd data-testid="key-use-program">
+            <code>{c.program}</code>
+            {c.home && (
+              <span className="key-home" data-testid="key-use-home">
+                In your home folder: an agent could have put it there.
+              </span>
+            )}
+          </dd>
+          {c.runs && (
+            <>
+              <dt>Runs</dt>
+              <dd>
+                <code>{c.runs}</code>
+              </dd>
+            </>
+          )}
+        </Fragment>
+      ))}
+      <dt>In</dt>
+      <dd data-testid="key-use-where">
+        {rows.folder === 'an empty folder' ? rows.folder : <code>{rows.folder}</code>}
+      </dd>
+      <dt>Key as</dt>
+      <dd>{rows.as.join(', ')}</dd>
+    </dl>
+  )
+}
+
+export function KeyGlyph(): React.JSX.Element {
   return (
     <svg className="key-glyph" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden>
       <circle cx="5.5" cy="10.5" r="3" stroke="currentColor" strokeWidth="1.5" />

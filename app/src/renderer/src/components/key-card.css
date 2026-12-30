@@ -220,6 +220,33 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.key-rows {
+  margin: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 3px 12px;
+  font-size: 12px;
+  line-height: 17px;
+}
+.key-rows dt {
+  color: var(--k-soft);
+}
+.key-rows dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.key-rows code {
+  font:
+    11.5px/17px ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+}
+.key-home {
+  display: block;
+  font-size: 11.5px;
+  color: var(--k-warn);
+}
 .key-place {
   margin: 4px 0 0;
   font-size: 11.5px;
@@ -298,4 +325,8 @@
 }
 .key-allowed .logins-x {
   text-decoration: underline;
+}
+
+.key-use .easy-guard-actions[hidden] {
+  display: none;
 }

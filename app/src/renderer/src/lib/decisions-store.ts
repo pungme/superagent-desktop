@@ -1,0 +1,206 @@
+import { create } from 'zustand'
+import {
+  ANSWERED_MS,
+  EMPTY_WALK,
+  answerWords,
+  fold,
+  goOn,
+  later,
+  previous,
+  reopen,
+  settle,
+  show,
+  sync,
+  toDecision,
+  waitingIds,
+  type Decision,
+  type DecisionFeed,
+  type Settled,
+  type Walk
+} from '../../../shared/decisions'
+import { onAnswered, onUnanswered } from './permission-answered'
+import { openConductor } from './open-conductor'
+import { useStore } from '../state'
+
+/**
+ * The open decisions of each Conductor on screen and where the person is in them (shared/decisions.ts has the
+ * rules). One per project, however many places look: the card above the Conductor's message box, the quiet
+ * pointers in the agents' chats and on their cards. Nothing in here answers anything.
+ */
+interface One {
+  feed: DecisionFeed | null
+  walk: Walk
+  /** Bumped when a pointer asked for the card: it lights up once. */
+  flash: number
+  /** The agent whose own chat the person came from. */
+  back?: { chatId: string; label: string }
+  /** The card shows the list of all. */
+  list?: boolean
+}
+const NONE: One = { feed: null, walk: EMPTY_WALK, flash: 0 }
+
+export const useDecisionStore = create<{ of: Record<string, One> }>(() => ({ of: {} }))
+
+const get = (ws: string): One => useDecisionStore.getState().of[ws] ?? NONE
+function put(ws: string, next: Partial<One>): void {
+  useDecisionStore.setState((s) => ({ of: { ...s.of, [ws]: { ...(s.of[ws] ?? NONE), ...next } } }))
+}
+
+const timers = new Map<string, ReturnType<typeof setTimeout>>()
+/** What was answered (or went away) while on screen: say so for a moment, then on. */
+function afterSettled(ws: string, id: string, by: Settled['by']): void {
+  const w = get(ws).walk
+  if (w.cur !== id || w.mode !== 'card') return
+  // Answered elsewhere with more to do: the card stays put, so nothing slides under the pointer.
+  const alone = !waitingIds(w).length
+  if (by !== 'here' && by !== 'auto' && !alone) return
+  clearTimeout(timers.get(ws))
+  timers.set(
+    ws,
+    setTimeout(
+      () => {
+        const now = get(ws).walk
+        if (now.cur === id && now.mode === 'card' && now.done[id]) move(ws, goOn)
+      },
+      by === 'here' || by === 'auto' ? ANSWERED_MS : 4000
+    )
+  )
+}
+
+function move(ws: string, f: (w: Walk) => Walk): void {
+  const one = get(ws)
+  const walk = f(one.walk)
+  if (walk !== one.walk) put(ws, { walk, list: false })
+}
+
+export function settled(ws: string, id: string, s: Omit<Settled, 'at'>): void {
+  const before = get(ws).walk
+  const walk = settle(before, id, { ...s, at: Date.now() })
+  if (walk === before) return
+  put(ws, { walk })
+  afterSettled(ws, id, s.by)
+}
+
+export const decisions = {
+  start: (ws: string): void => move(ws, (w) => (waitingIds(w)[0] ?? w.round[0] ? show(w, waitingIds(w)[0] ?? w.round[0]) : w)),
+  show: (ws: string, id: string): void => move(ws, (w) => show(w, id)),
+  next: (ws: string): void => move(ws, goOn),
+  later: (ws: string, id: string): void => move(ws, (w) => later(w, id)),
+  /** On to the one after it, whatever became of it; nothing is kept for later by this. */
+  step: (ws: string): void =>
+    move(ws, (w) => {
+      const n = w.round[(w.round.indexOf(w.cur ?? '') + 1) % w.round.length]
+      return n && n !== w.cur ? show(w, n) : w
+    }),
+  previous: (ws: string): void => move(ws, previous),
+  fold: (ws: string): void => move(ws, fold),
+  seenNew: (ws: string): void => {
+    const w = get(ws).walk
+    if (w.fresh) put(ws, { walk: { ...w, fresh: 0 } })
+  },
+  list: (ws: string, on: boolean): void => put(ws, { list: on }),
+  goneBack: (ws: string): void => put(ws, { back: undefined })
+}
+
+/**
+ * From a pointer: this agent's decision in front, in the Conductor's chat, lit up once. `from`: the agent's
+ * chat was open by itself, so the way back stands above the card.
+ */
+export function decide(ws: string, chatId: string, from?: string): void {
+  const w = get(ws).walk
+  const mine = w.round.filter((id) => w.items[id].chatId === chatId && !w.done[id])
+  const id = mine.includes(w.cur ?? '') ? w.cur! : mine[0]
+  if (id) move(ws, (x) => (x.cur === id && x.mode === 'card' ? x : show(x, id)))
+  put(ws, { flash: get(ws).flash + 1, back: from ? { chatId, label: from } : undefined })
+  // An agent opened beside the Conductor stays where it is.
+  if (from) void openConductor(ws)
+}
+
+export function backTo(ws: string): void {
+  const b = get(ws).back
+  if (!b) return
+  put(ws, { back: undefined })
+  useStore.getState().selectChat(ws, b.chatId)
+}
+
+const watching = new Map<string, { n: number; stop: () => void }>()
+
+/** Keep a project's decisions up to date while somebody shows them; returns the stop. */
+export function watchDecisions(ws: string): () => void {
+  const had = watching.get(ws)
+  if (had) had.n++
+  else {
+    let live = true
+    let timer: ReturnType<typeof setTimeout> | null = null
+    let turn = 0
+    const load = async (): Promise<void> => {
+      timer = null
+      const mine = ++turn
+      const feed = await window.cove.conductorDecisions(ws).catch(() => undefined)
+      if (!live || mine !== turn || feed === undefined) return
+      const now = (feed?.open ?? []).map(toDecision).filter((d): d is Decision => !!d)
+      const w = get(ws).walk
+      // The question on screen is gone: how it was answered, before the card says anything.
+      const cur = w.cur && !w.done[w.cur] && !now.some((d) => d.id === w.cur) ? w.items[w.cur] : undefined
+      if (cur?.ask) {
+        const [v] = await window.cove
+          .asksViews([{ chatId: cur.chatId, at: cur.askAt ?? null, spec: cur.ask }])
+          .catch(() => [])
+        if (!live || mine !== turn) return
+        if (v?.state === 'answered' && v.choice.length)
+          settled(ws, cur.id, {
+            text: v.choice.join(', '),
+            by: v.via === 'phone' ? 'phone' : v.via === 'auto' ? 'auto' : 'here'
+          })
+      }
+      const before = get(ws)
+      const walk = sync(before.walk, now, Date.now())
+      if (walk !== before.walk || JSON.stringify(feed) !== JSON.stringify(before.feed)) put(ws, { feed, walk })
+      if (walk.cur && walk.done[walk.cur]?.by === 'gone' && !before.walk.done[walk.cur])
+        afterSettled(ws, walk.cur, 'gone')
+    }
+    const soon = (): void => {
+      timer ??= setTimeout(() => void load(), 30)
+    }
+    const toolOf = (requestId: string): string | undefined =>
+      get(ws).walk.items[`a:${requestId}`]?.approval?.toolName
+    const offs = [
+      window.cove.onConductorChanged((p) => p.workspaceId === ws && soon()),
+      window.cove.onAsksChanged(soon),
+      onAnswered((a) =>
+        settled(ws, `a:${a.requestId}`, { text: answerWords(a.allow, toolOf(a.requestId), a.how), by: 'here' })
+      ),
+      onUnanswered((id) => {
+        clearTimeout(timers.get(ws))
+        move(ws, (w) => reopen(w, `a:${id}`))
+      }),
+      window.cove.onGuardrailResolved((id, end) => {
+        if (!end?.outcome) return soon()
+        settled(ws, `a:${id}`, {
+          text: answerWords(end.outcome === 'approved', toolOf(id), end.how),
+          by: end.how === 'auto' ? 'auto' : end.by === 'ios' ? 'phone' : 'here'
+        })
+        soon()
+      })
+    ]
+    void load()
+    watching.set(ws, {
+      n: 1,
+      stop: () => {
+        live = false
+        if (timer) clearTimeout(timer)
+        offs.forEach((f) => f())
+      }
+    })
+  }
+  return () => {
+    const w = watching.get(ws)
+    if (!w || --w.n > 0) return
+    w.stop()
+    watching.delete(ws)
+  }
+}
+
+export function useDecisions(ws: string): One {
+  return useDecisionStore((s) => s.of[ws]) ?? NONE
+}

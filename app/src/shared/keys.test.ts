@@ -202,3 +202,20 @@ describe('commands that get a key', () => {
     expect(autoAllowFloor('mcp__cove-browser__ask_for_key')).toBe('a key')
   })
 })
+
+describe('the rows of the card', () => {
+  const o = { home: '/Users/sam', project: '/Users/sam/p', code: true }
+  it('name the program by its whole path, and say when it lies in the home folder', () => {
+    const r = shortUse([{ key: 'k', as: 'env', env: 'K' }], [{ argv: ['node', '/Users/sam/p/a.mjs', 'x y'], path: '/Users/sam/.local/bin/node' }], '/Users/sam/p', o).rows!
+    expect(r.commands).toEqual([{ program: '/Users/sam/.local/bin/node', home: true, runs: "‹project›/a.mjs 'x y'" }])
+    expect([r.folder, r.as]).toEqual(['‹project›', ['K']])
+  })
+  it('say everything `what` says, or are not there', () => {
+    const cut = shortUse([{ key: 'k', as: 'pipe' }], [{ argv: ['x', ...Array.from({ length: 80 }, () => 'word')], path: '/bin/x' }], null, o)
+    expect([cut.cut, cut.rows]).toEqual([true, undefined])
+    expect(shortUse([{ key: 'k', as: 'pipe', template: 'a {{key}}' }], [{ argv: ['x'], path: '/bin/x' }], null, o).rows).toBeUndefined()
+    const sys = shortUse([{ key: 'k', as: 'pipe' }], [{ argv: ['curl', 'https://a.example'], path: '/usr/bin/curl' }], null, o).rows!
+    expect(sys.commands[0]).toEqual({ program: '/usr/bin/curl', runs: 'https://a.example' })
+    expect(sys.folder).toBe('an empty folder')
+  })
+})

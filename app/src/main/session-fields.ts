@@ -220,6 +220,7 @@ export const CARD_KEYS: Record<keyof Required<ConductorSession>, string> = {
   approval: 'approval',
   ask: 'ask',
   askImages: 'ask',
+  askAt: 'ask',
   branch: 'branch',
   unmerged: 'unmerged',
   base: 'unmerged',

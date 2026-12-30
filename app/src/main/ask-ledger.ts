@@ -52,6 +52,11 @@ export interface LedgerDeps {
   deliver(chatId: string, text: string): Promise<{ ok: true } | { ok: false; error: string }>
   /** These chats' questions changed: windows and phones look again. */
   changed(chatIds: string[]): void
+  /**
+   * The person answered an agent's question. `copied`: the Conductor had put a copy of it in its own chat,
+   * which now shows the answer by itself.
+   */
+  answered?(a: { chatId: string; text: string; via: AskVia; copied: boolean }): void
   now(): number
 }
 
@@ -344,7 +349,17 @@ export function createAskLedger(deps: LedgerDeps): {
       save()
       deps.changed(touched)
       const to = r.agentChat ?? (opts.deliver ? req.chatId : null)
-      if (!to) return { ok: true, route: 'self', view: resolve(req).view }
+      const tell = (): void =>
+        deps.answered?.({
+          chatId: r.agentChat ?? req.chatId,
+          text,
+          via: rec.via!,
+          copied: Object.values(d.links).includes(target)
+        })
+      if (!to) {
+        tell()
+        return { ok: true, route: 'self', view: resolve(req).view }
+      }
       let sent: { ok: true } | { ok: false; error: string }
       try {
         sent = await deps.deliver(to, text)
@@ -363,6 +378,7 @@ export function createAskLedger(deps: LedgerDeps): {
         deps.changed(touched)
         return { ok: false, view: resolve(req).view, error: sent.error }
       }
+      tell()
       return { ok: true, route: 'agent', view: resolve(req).view }
     },
     answeredRecord(chatId, spec, since) {

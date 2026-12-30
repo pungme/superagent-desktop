@@ -7,6 +7,7 @@
 import { ipcMain } from 'electron'
 import { type ChoiceSpec } from '../shared/ask-block'
 import { askThread, type AskVia, type ThreadRow } from '../shared/ask-link'
+import { answerLine } from '../shared/decisions'
 import { createAskLedger, type AskInChat, type AskRequest, type LedgerData } from './ask-ledger'
 import { conductorOfMain, conductorOfWorker, listSessions } from './conductor-store'
 import { getDb, kvGet, kvSet, glanceChatTexts, lastChatEventSeq, onChatsCleared } from './store'
@@ -122,6 +123,26 @@ export const ledger = createAskLedger({
         seen.add(ws)
         changedProbe(ws)
       }
+    }
+  },
+  answered: ({ chatId, text, via, copied }) => {
+    if (copied || via === 'auto') return
+    try {
+      const w = conductorOfWorker(getDb(), chatId)
+      if (!w) return
+      const r = listSessions(getDb(), w.workspaceId).find((x) => x.chatId === chatId)
+      const short = text.replace(/\s+/g, ' ')
+      const line = answerLine({
+        text: short.length > 160 ? short.slice(0, 157) + '…' : short,
+        phone: via === 'phone',
+        ticket: r?.ticket,
+        title: r?.title
+      })
+      void import('./companion/log')
+        .then(({ record }) => record(w.chatId, { kind: 'notice', text: line }))
+        .catch(() => undefined)
+    } catch {
+      // the store is gone (quitting)
     }
   },
   now: () => Date.now()

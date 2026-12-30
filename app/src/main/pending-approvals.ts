@@ -73,6 +73,11 @@ export class PendingApprovals {
     return found
   }
 
+  /** Every open prompt of a chat, oldest first. */
+  allOf(chatId: string): PendingApproval[] {
+    return [...this.byId.values()].filter((a) => a.chatId === chatId)
+  }
+
   get(requestId: string): PendingApproval | undefined {
     return this.byId.get(requestId)
   }

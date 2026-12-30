@@ -116,6 +116,11 @@ export function createPushDigest(deps: {
     note(ws, m) {
       let l = ledgers.get(ws)
       if (!l) ledgers.set(ws, (l = new Map()))
+      // The same question already waits from another chat (an agent's own and its Conductor's copy):
+      // one line in the push, and one question to answer.
+      if (m.kind === 'ask')
+        for (const o of l.values())
+          if (o.chatId !== m.chatId && sayKey(o) === sayKey(m)) return
       l.set(m.chatId, m)
       // Already said: it stays in the ledger (counted as an open question), but is no news.
       if (saidBefore(ws, m)) {

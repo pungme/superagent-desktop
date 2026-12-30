@@ -65,6 +65,17 @@ describe('createPushDigest', () => {
     expect(sent[0].push.body).toBe('Release it?\nAlso 2 updates.')
   })
 
+  it("an agent's question and its Conductor's copy of it are one line and one answer", () => {
+    const h = harness()
+    h.d.note('w', h.mo({ kind: 'ask', chatId: 'a', line: 'Merge it?', about: 'Header' }))
+    h.d.note('w', h.mo({ kind: 'ask', chatId: 'main', line: 'Merge it?' }))
+    h.advance(6_000)
+    expect(h.sent).toHaveLength(1)
+    expect(h.sent[0].push).toMatchObject({ chatId: 'a', body: 'Header: Merge it?' })
+    h.d.answered('a')
+    expect(h.d.pending('w')).toEqual([])
+  })
+
   it('projects push separately', () => {
     const { d, sent, advance, mo } = harness()
     d.note('wepush', mo({ kind: 'ask', line: 'Q1?', chatId: 'a' }))

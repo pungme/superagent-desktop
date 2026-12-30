@@ -194,7 +194,7 @@ export function autoAllowOpenGates(): number {
       macOnly: g.macOnly,
       login: !!g.login
     }
-    if (autoAllowProbe(q) && resolveGate(id, true, false, 'desktop')) n++
+    if (autoAllowProbe(q) && resolveGate(id, true, false, 'desktop', false, true)) n++
   }
   return n
 }
@@ -620,7 +620,9 @@ export function resolveGate(
   trustRest: boolean,
   by: 'desktop' | 'ios',
   /** The phone checked its owner (Face ID or passcode) for this very request. */
-  phoneVerified = false
+  phoneVerified = false,
+  /** Auto-allow answered it, not the person. */
+  auto = false
 ): boolean {
   const p = pendingGates.get(requestId)
   if (!p) return false
@@ -639,8 +641,10 @@ export function resolveGate(
   else if (approve && trustRest) trustTurn(p.sessionId)
   p.resolve(!!approve)
   // Whoever didn't answer sees it settle.
-  broadcastToWindows('guardrail:resolved', { requestId })
-  hookBus.emit('approval-end', { requestId, outcome: approve ? 'approved' : 'denied', by })
+  const outcome = approve ? 'approved' : 'denied'
+  const how = auto ? 'auto' : approve && trustRest ? (p.login ? 'always' : 'turn') : undefined
+  broadcastToWindows('guardrail:resolved', { requestId, outcome, by, how })
+  hookBus.emit('approval-end', { requestId, outcome, by, ...(how ? { how } : {}) })
   if (p.macOnly && approve && by !== 'desktop') phoneAllowedMac()
   return true
 }
@@ -658,8 +662,9 @@ export function resolveSecureGate(requestId: string, preview: string, approve: b
   clearTimeout(p.timer)
   p.login(false)
   p.resolve(approve)
-  broadcastToWindows('guardrail:resolved', { requestId })
-  hookBus.emit('approval-end', { requestId, outcome: approve ? 'approved' : 'denied', by: 'ios' })
+  const outcome = approve ? 'approved' : 'denied'
+  broadcastToWindows('guardrail:resolved', { requestId, outcome, by: 'ios' })
+  hookBus.emit('approval-end', { requestId, outcome, by: 'ios' })
   return true
 }
 

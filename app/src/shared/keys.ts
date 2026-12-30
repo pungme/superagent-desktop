@@ -438,6 +438,16 @@ export interface ShortUse {
   code?: boolean
   /** What "Always allow" would cover, when it is offered. */
   always?: string
+  /** The same as `what` and `where`, part by part. Only when nothing is cut and no text is around the key. */
+  rows?: ShortRows
+}
+
+export interface ShortRows {
+  /** `program`: its whole path from the root, never shortened. `home`: it lies in the person's own folder. */
+  commands: { program: string; home?: true; runs: string }[]
+  folder: string
+  /** How each key gets there: "MAILER_KEY", "a pipe only this command can read". */
+  as: string[]
 }
 
 export const SHORT_MAX = 240
@@ -470,6 +480,13 @@ const SHORT_GIVEN: Record<KeyGiveAs, string> = {
   stdin: 'on its input',
   file: 'in a temporary file',
   env: 'as'
+}
+
+const SHORT_ROW: Record<KeyGiveAs, string> = {
+  pipe: 'a pipe only this command can read',
+  stdin: 'its input',
+  file: 'a temporary file',
+  env: 'a variable'
 }
 
 export function shortUse(
@@ -508,7 +525,25 @@ export function shortUse(
     (u) =>
       `${uses.length > 1 ? `“${u.key}”` : 'key'} ${SHORT_GIVEN[u.as]}${u.env ? `${u.as === 'env' ? '' : ','} ${u.env}` : ''}`
   )
+  const rows: ShortRows | undefined =
+    cut || uses.some((u) => u.template)
+      ? undefined
+      : {
+          commands: commands.map((c) => ({
+            program: quoted(c.path),
+            ...(o.home && c.path.startsWith(o.home + '/') ? { home: true as const } : {}),
+            runs: c.argv
+              .slice(1)
+              .map((a) => shortPath(a, o.home, o.project))
+              .join(' ')
+          })),
+          folder: cwd ? shortPath(cwd, o.home, o.project) : 'an empty folder',
+          as: uses.map(
+            (u) => (uses.length > 1 ? `“${u.key}”: ` : '') + (u.env && u.as === 'env' ? u.env : SHORT_ROW[u.as] + (u.env ? `, ${u.env}` : ''))
+          )
+        }
   return {
+    ...(rows ? { rows } : {}),
     what: cut ? `${what} …` : what,
     ...(cut ? { cut } : {}),
     where: [
