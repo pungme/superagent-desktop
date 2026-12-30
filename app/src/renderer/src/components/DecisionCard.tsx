@@ -86,6 +86,8 @@ export function DecisionCard({
   }, [flash])
 
   const inspect = (d: Decision): void => {
+    // Open beside: no way back needed.
+    decisions.goneBack(workspaceId)
     window.dispatchEvent(new CustomEvent('cove:conductor-inspect', { detail: { chatId: d.chatId } }))
   }
   const plain =

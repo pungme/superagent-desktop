@@ -85,8 +85,8 @@ An agent wrote `~/.curlrc` / `~/.kube/kuberc`, and a command the person had allo
 
 "this allow thing should be also on the main conductor no? and it could be more compact please"
 
-- **One card, one request**: `KeyUseCard` is drawn in the agent's chat, in Main's strip (`ConductorEscalations`) and on the agent's card in the
-  wide list, always from the same `guardrailAsks` object (`keyUseOf`). `guardrail:resolved` clears every copy. The slim column and Today keep Open.
+- **One card, one request**: `KeyUseCard` is drawn in Main's decision card (`DecisionCard`, conductor/decisions-one-by-one.md), or in the chat itself
+  in a project without a Conductor, always from the same `guardrailAsks` object (`keyUseOf`). `guardrail:resolved` clears every copy. The slim column and Today keep Open.
 - **Why `openOnly` stays**: the strip shows one line and ⌘⏎ approves there, and `conductor:answer` checks neither the window nor what was
   shown. So `conductor:answer` still refuses keys. A yes goes only through `keys:use-answer` (`answerKeyUse` in hooks.ts): the app's own window, one
   request id, the exact text that was on screen, once. `guardrail:resolve` takes no yes for a key. The dot's window neither (`answerFromDot`): No, or Open.
