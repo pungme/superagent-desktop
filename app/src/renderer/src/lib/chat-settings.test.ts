@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { UNTIL_DONE_OFF } from '../../../shared/keep-until-done'
-import { namesThatFit, notableSettings, untilDoneHint, type ChatSettingsState } from './chat-settings'
+import { namesThatFit, notableSettings, untilDoneDetails, untilDoneHint, type ChatSettingsState } from './chat-settings'
 
 const base: ChatSettingsState = {
   mode: 'bypassPermissions',
@@ -49,20 +49,28 @@ describe('namesThatFit', () => {
 
 describe('what "Until done" promises', () => {
   const chat = { main: false, costKnown: true, mode: 'bypassPermissions' as const }
+  it('keeps the line beside the choice short, so Off leaves no hole, and promises no more', () => {
+    for (const main of [true, false]) {
+      expect(untilDoneHint(main).length).toBeLessThanOrEqual(65)
+      expect(untilDoneHint(main)).toMatch(/within limits$/)
+      expect(untilDoneHint(main)).not.toMatch(/wait|always|never/i)
+    }
+  })
   it('is no guarantee: it can miss a step that is the person’s, and it approves nothing', () => {
     for (const main of [true, false])
       for (const mode of ['bypassPermissions', 'ask', 'acceptEdits', 'plan'] as const) {
-        const hint = untilDoneHint({ main, costKnown: true, mode })
-        expect(hint).toMatch(/can miss one/)
-        expect(hint).toMatch(/It approves nothing: Mode and a Conductor’s Auto-allow decide what asks you first/)
-        expect(hint).not.toMatch(/wait for you|always|never/i)
+        const details = untilDoneDetails({ main, costKnown: true, mode })
+        expect(details).toMatch(/^At most .+ tries with no progress\./)
+        expect(details).toMatch(/can miss one/)
+        expect(details).toMatch(/It approves nothing: Mode and a Conductor’s Auto-allow decide what asks you first/)
+        expect(details).not.toMatch(/wait for you|always|never/i)
       }
   })
   it('says that Full access asks for little, and what the Conductor goes on with', () => {
-    expect(untilDoneHint(chat)).toMatch(/Full access runs most commands without asking$/)
-    expect(untilDoneHint({ ...chat, mode: 'ask' })).not.toMatch(/Full access/)
-    expect(untilDoneHint(chat)).not.toMatch(/merge or release/)
-    expect(untilDoneHint({ ...chat, main: true })).toMatch(/A merge or release it says is next does not stop it/)
-    expect(untilDoneHint({ ...chat, costKnown: false })).not.toMatch(/\$/)
+    expect(untilDoneDetails(chat)).toMatch(/Full access runs most commands without asking$/)
+    expect(untilDoneDetails({ ...chat, mode: 'ask' })).not.toMatch(/Full access/)
+    expect(untilDoneDetails(chat)).not.toMatch(/merge or release/)
+    expect(untilDoneDetails({ ...chat, main: true })).toMatch(/A merge or release it says is next does not stop it/)
+    expect(untilDoneDetails({ ...chat, costKnown: false })).not.toMatch(/\$/)
   })
 })

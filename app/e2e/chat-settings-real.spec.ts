@@ -335,13 +335,31 @@ for (const part of ['conductor', 'chats'] as const)
       expect(await page.evaluate(() => localStorage.getItem('cove.permissionMode'))).toBe('ask')
       await modeRow.getByRole('button', { name: 'Full', exact: true }).click()
       await expect(button).toContainText('Full access')
-      const h0 = (await panel.boundingBox())!.height
-      await keep.getByRole('button', { name: 'On', exact: true }).click()
+      /** The room a row keeps under its chosen line for a longer one (2026-12-30, "why a space here?"). */
+      const gaps = (): Promise<number[]> =>
+        panel.locator('.chat-setting-hints').evaluateAll((els) =>
+          els.map((e) => Math.round(e.clientHeight - e.querySelector<HTMLElement>('.on')!.scrollHeight))
+        )
+      const height = async (): Promise<number> => (await panel.boundingBox())!.height
+      console.log('ROW gaps, wide:', JSON.stringify(await gaps()))
+      // Under one line of text in every row.
+      expect(Math.max(...(await gaps()))).toBeLessThan(14)
+      const onButton = keep.getByRole('button', { name: 'On', exact: true })
+      const h0 = await height()
+      await onButton.hover()
+      await expect(keep.locator('.chat-setting-hints .on')).toContainText('within limits')
+      expect(await height()).toBe(h0)
+      await expect(keep.locator('.chat-setting-more')).toHaveCount(0)
+      await onButton.click()
       await expect(keep).toHaveAttribute('data-value', 'true')
-      expect((await panel.boundingBox())!.height).toBe(h0)
       // What On promises: it spots a step of the person's, it does not guard it.
-      await expect(keep.locator('.chat-setting-hints .on')).toContainText('can miss one')
-      await expect(keep.locator('.chat-setting-hints .on')).toContainText('It approves nothing: Mode and a Conductor’s Auto-allow decide what asks you first')
+      const more = keep.locator('.chat-setting-more')
+      await expect(more).toContainText('can miss one')
+      await expect(more).toContainText('It approves nothing: Mode and a Conductor’s Auto-allow decide what asks you first')
+      await expect(more).toContainText('A merge or release it says is next does not stop it')
+      const h1 = await height()
+      await keep.getByRole('button', { name: 'Off', exact: true }).hover()
+      expect(await height()).toBe(h1)
       await inside()
       await shoot('conductor-until-done-on', main)
       await page.keyboard.press('Escape')
