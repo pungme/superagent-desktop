@@ -176,7 +176,10 @@ Four messages from the phone stood three minutes behind a compaction ("Answer me
   with, a message sent behind it stays pending. If ours gets no result at all, it is over once the message's turn shows (`ownSkipped`: a real
   answer or a new request once the compaction said `null`, or a result that names the message), so a failure or a limit there is the message's.
   Nothing said while it runs counts, nor what names another message. A Stop stays final: messages stopped behind ours are
-  remembered (`stoppedBehind`), and their failed results end quietly.
+  remembered (`stoppedBehind`), and their failed results end quietly. A result that also names a message that waits is that one's: it is retried.
+  Known remainders: if the CLI had read both before that turn failed, the retry says "Continue the pending user request", which may take
+  up the stopped one too; and if results carry no ids (all recorded ones to a message with an id do) and the CLI never began the stopped
+  one, the first failure of the new message that is no network error ends quietly, without a retry.
 - **One that made no room counts as failed, however it ended** (`tidyTries`, per chat, counted before it runs): 5, 15, 30 min apart, and
   after three none until a turn has ended. "Made room" is a `compact_boundary` that leaves less than 60%. Before, one that failed was sent
   again every five seconds.

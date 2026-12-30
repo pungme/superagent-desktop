@@ -778,8 +778,9 @@ export function startWithModelRecovery(
             else if (p?.type === 'tool_result' && p.tool_use_id) steps.delete(p.tool_use_id)
           if (event.type === 'result') {
             const ids = idsOf(event)
-            const stopped = stoppedBehind.some((p) => names(ids, p))
-            // It names another: the CLI never began the ones that were stopped.
+            // Taken into one turn with a message that waits: that one is owed an answer, so it is no stopped turn.
+            const stopped = !pending.some((p) => !p.own && names(ids, p)) && stoppedBehind.some((p) => names(ids, p))
+            // It names one that waits: whatever was stopped before it is over, or was never begun.
             if (stoppedBehind.length && ids && !stopped) {
               stoppedBehind = []
               cutTurn = false

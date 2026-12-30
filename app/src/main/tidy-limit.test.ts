@@ -70,7 +70,7 @@ vi.mock('./claude/session', () => ({ startClaudeSession: starter('claude'), sugg
 vi.mock('./codex/session', () => ({ startCodexSession: starter('codex'), suggestTitleWithCodex: async () => null }))
 
 const accounts = await import('./accounts')
-const { findSessionByChat, killAllAgents, sendToAgent, setResendWithoutWindow, startAgent, tidyPass } = await import('./agent')
+const { findSessionByChat, interruptAgent, killAllAgents, sendToAgent, setResendWithoutWindow, startAgent, tidyPass } = await import('./agent')
 
 const realHome = process.env.HOME
 let dir: string
@@ -217,4 +217,27 @@ it('a request and words while the compaction runs, then a limit: the compactionâ
   await vi.advanceTimersByTimeAsync(5000)
   expect([resent, state.procs.length]).toEqual([[], 1])
   expect(accounts.listAccounts('claude')[0].limitedUntil).toBeTruthy()
+})
+
+it('Stop, then a new message, and one turn takes both and fails: the new one goes in again, the stopped one does not', async () => {
+  const id = await untilTidy(null, false)
+  sendToAgent(id, 'STOPPED ONE', [], { from: 'ios' })
+  await vi.advanceTimersByTimeAsync(500)
+  interruptAgent(id)
+  sendToAgent(id, 'NEW ONE', [], { from: 'ios' })
+  await vi.advanceTimersByTimeAsync(500)
+  const { host } = state.procs[0]
+  const user_message_uuids = state.uuids.slice(-2)
+  expect(new Set(user_message_uuids).size).toBe(2)
+  host.event({ type: 'system', subtype: 'status', status: null, compact_result: 'failed' })
+  host.event({ type: 'result', subtype: 'error_during_execution', is_error: true })
+  host.event({ type: 'system', subtype: 'status', status: 'requesting', user_message_uuids })
+  const why = 'API Error: 500 Internal server error'
+  host.event({ type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text: why }] } })
+  host.event({ type: 'result', subtype: 'success', is_error: true, result: why, user_message_uuids })
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(state.procs).toHaveLength(2)
+  expect(state.procs[1].got).toHaveLength(1)
+  expect(state.procs[1].got[0]).toContain('NEW ONE')
+  expect(state.procs[1].got[0]).not.toContain('STOPPED ONE')
 })
