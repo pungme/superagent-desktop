@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { app, BrowserWindow, dialog, ipcMain } from 'electron'
+import { readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import {
@@ -12,6 +13,7 @@ import {
   shownCommand,
   type MacAnswer,
   type MacAsk,
+  type MacAskFile,
   type MacAskHelper,
   type MacConnected,
   type MacEvent,
@@ -22,7 +24,7 @@ import {
 } from '../shared/user-app-mac'
 import { visible } from '../shared/keys'
 import { cardText } from './guardrail'
-import { changedSince, filesNamed } from './asked-files'
+import { filesNamed } from './asked-files'
 import { fenced, fenceEnv, fenceHolds, fenceProfile, lookAtFolder, runtimeFor, type Folder } from './app-fence'
 import { runHelper, runsOf, stopRuns, type Ran } from './app-mac-run'
 import { AppMacStore, type AppGrant } from './app-mac-store'
@@ -41,7 +43,8 @@ import { appPaths, readSourceFile, type AppPaths } from './user-app-files'
  *   → the app is `made`, never `received`; the request is read from its files now
  *   → its mark is the one the person said yes to, else a question, and only right after a real press
  *   → fenced: the very bytes that were marked run in the macOS fence (app-fence.ts), folder looked at again
- *   → full: a question every time with the exact command; program and files looked at again after the yes
+ *   → full: a question every time with the exact command and what its files hold; one that changed before
+ *     the yes is asked about again, and all are looked at once more right before the start
  *   → what came out goes to the page as text, and a line without contents into the app's list.
  *
  * The yes is given in Superagent's own window (AppMac.tsx), which an agent that works the Mac cannot
@@ -368,8 +371,45 @@ function pin(argv: string[], cwd: string, path: string): { program: string; file
   // The program itself is looked at like a file it names.
   return { program, files: new Map([...filesNamed([{ argv: ['', program] }], null), ...filesNamed([{ argv: words }], cwd)]) }
 }
-const samePin = (a: { program: string; files: Map<string, string> }, b: typeof a | null): boolean =>
-  !!b && a.program === b.program && changedSince(a.files) === null && JSON.stringify([...a.files]) === JSON.stringify([...b.files])
+type Pin = NonNullable<ReturnType<typeof pin>> & { shown: (MacAskFile & { sha: string })[] }
+
+/**
+ * The files the card shows: the app's own, and other plain texts that are not the system's. Text and
+ * fingerprint come from one read, so what is compared later is what stood on the card.
+ */
+function shownFiles(files: Map<string, string>, cwd: string): Pin['shown'] {
+  const out: Pin['shown'] = []
+  for (const [p, mark] of files) {
+    if (mark === 'none') continue
+    const own = p.startsWith(`${cwd}/`)
+    const name = visible(own ? p.slice(cwd.length + 1) : p)
+    const not = (why: string): void => void (own && out.push({ name, text: null, why, sha: mark }))
+    const st = statSync(p)
+    if (!own && st.uid === 0) continue
+    if (!st.isFile()) {
+      not('It is a folder.')
+      continue
+    }
+    if (st.size > MAC_LIMITS.script) {
+      not('It is too big to show.')
+      continue
+    }
+    const body = readFileSync(p)
+    const text = body.toString('utf8')
+    if (!Buffer.from(text, 'utf8').equals(body) || text.includes('\0')) not('It is not plain text.')
+    else out.push({ name, text: cardText('', text), sha: sha(body) })
+  }
+  return out
+}
+function lookAt(argv: string[], cwd: string, path: string): Pin | null {
+  const p = pin(argv, cwd, path)
+  return p && { ...p, shown: shownFiles(p.files, cwd) }
+}
+/** The same program, and every file as it was, also the ones that were not there. */
+const samePin = (a: Pin, b: Pin | null): boolean =>
+  !!b && JSON.stringify([a.program, [...a.files], a.shown]) === JSON.stringify([b.program, [...b.files], b.shown])
+/** So often a changed file is asked about again before it is left. */
+const AGAIN = 3
 
 async function runFull(w: BrowserWindow | MacAnswer, a: AppRow, request: Request, name: string, values: Record<string, string>, json: boolean): Promise<MacAnswer> {
   if ('ok' in w) return w
@@ -377,55 +417,70 @@ async function runFull(w: BrowserWindow | MacAnswer, a: AppRow, request: Request
   const argv = fillCommand(h.command, values)
   const cwd = pathsOf(a.id).files
   const path = userShellPath() ?? '/usr/bin:/bin:/usr/sbin:/sbin'
-  let was: ReturnType<typeof pin>
-  try {
-    was = pin(argv, cwd, path)
-  } catch {
-    return no('failed', 'The files this command names are too many to check, so it was not asked for.')
-  }
-  if (!was) return no('failed', `There is no program "${argv[0].slice(0, 80)}" on this Mac.`)
-  const command = shownCommand([was.program, ...argv.slice(1)])
-  const turn = turns.get(a.id) ?? 0
-  const y = await show({
-    window: w,
-    request,
-    folder: null,
-    ask: {
-      token: randomUUID(),
-      appId: a.id,
-      appName: visible(a.name),
-      kind: 'command',
-      name,
-      why: h.why,
-      command,
-      cwd: visible(cwd),
-      // The app's own files among them were written by its agent.
-      files: [...was.files].filter(([p, m]) => m !== 'none' && p.startsWith(`${cwd}/`)).map(([p]) => visible(p.slice(cwd.length + 1)))
+  const look = (): Pin | null | 'many' => {
+    try {
+      return lookAt(argv, cwd, path)
+    } catch {
+      return 'many'
     }
-  })
-  if (!y.yes) {
-    refusedAt.set(`${a.id}:${name}`, Date.now())
-    note(a.id, 'Asked to run a command', 'You said no', command)
-    return no('refused', 'The person said no.')
   }
-  const now = requestOf(a.id)
-  let same = false
-  try {
-    same = !!mayAsk(a.id) && now.ok && now.request?.mark === request.mark && samePin(was, pin(argv, cwd, path))
-  } catch {
-    // cannot be looked at: not the same
-  }
-  if (!same || (turns.get(a.id) ?? 0) !== turn) {
-    note(a.id, 'Tried to run a command', 'Blocked', 'It changed after you said yes')
+  const blocked = (command: string): MacAnswer => {
+    note(a.id, 'Tried to run a command', 'Blocked', `It changed after the question: ${command}`)
     return no('stopped', 'The command or a file it uses changed after the question. Ask again.')
   }
+  const turn = turns.get(a.id) ?? 0
+  /** The app, its request and its connection are still what they were when it asked. */
+  const still = (): boolean => {
+    const now = requestOf(a.id)
+    return !!mayAsk(a.id) && now.ok && now.request?.mark === request.mark && (turns.get(a.id) ?? 0) === turn
+  }
+  let was = look()
+  let command = ''
+  for (let times = 0; ; times++) {
+    if (was === 'many') return no('failed', 'The files this command names cannot be checked, so it was not asked for.')
+    if (!was) return no('failed', `There is no program "${argv[0].slice(0, 80)}" on this Mac.`)
+    command = shownCommand([was.program, ...argv.slice(1)])
+    if (open || w.isDestroyed()) return no('busy', 'A question is open already.')
+    const y = await show({
+      window: w,
+      request,
+      folder: null,
+      ask: {
+        token: randomUUID(),
+        appId: a.id,
+        appName: visible(a.name),
+        kind: 'command',
+        name,
+        why: h.why,
+        command,
+        cwd: visible(cwd),
+        files: was.shown.map(({ name, text, why }) => ({ name, text, ...(why ? { why } : {}) })),
+        again: times > 0
+      }
+    })
+    if (!y.yes) {
+      refusedAt.set(`${a.id}:${name}`, Date.now())
+      note(a.id, 'Asked to run a command', 'You said no', command)
+      return no('refused', 'The person said no.')
+    }
+    if (!still()) return blocked(command)
+    const now = look()
+    if (now !== 'many' && samePin(was, now)) break
+    // The yes was for what the card showed. This is something else, so it is another question.
+    if (times >= AGAIN) return blocked(command)
+    was = now
+  }
+  const { program } = was
   const g = store().grant(a.id)
   if (g?.mark !== request.mark && !store().allow(a.id, { mark: request.mark, folder: null, at: Date.now() }))
     return no('failed', 'Your yes could not be kept, so nothing ran.')
+  // Once more, with nothing between this look and the start.
+  const last = look()
+  if (!still() || last === 'many' || !samePin(was, last)) return blocked(command)
   return counted(a.id, async () => {
     const r = await runHelper({
       app: a.id,
-      argv: [was.program, ...argv.slice(1)],
+      argv: [program, ...argv.slice(1)],
       cwd,
       // Superagent's own surroundings (keys of its agents among them) are not passed on.
       env: { PATH: path, HOME: homedir(), LANG: 'en_US.UTF-8', TMPDIR: app.getPath('temp'), ...(process.env.USER ? { USER: process.env.USER, LOGNAME: process.env.USER } : {}) },

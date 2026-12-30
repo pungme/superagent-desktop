@@ -243,8 +243,25 @@ export type MacAsk = {
       folder: { name: string; path: string } | null
       needsFolder: boolean
     }
-  | { kind: 'command'; name: string; why: string; command: string; cwd: string; files: string[] }
+  | {
+      kind: 'command'
+      name: string
+      why: string
+      command: string
+      cwd: string
+      files: MacAskFile[]
+      /** Asked again: one of the files changed before the yes. */
+      again: boolean
+    }
 )
+
+/** A file a command uses, as it is while the question stands there: what the card shows is what runs. */
+export interface MacAskFile {
+  name: string
+  /** Whole, with nothing hidden in it. Null: it cannot be shown, and `why` says so. */
+  text: string | null
+  why?: string
+}
 
 export interface MacView {
   state: MacState

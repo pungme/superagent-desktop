@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { MacAsk, MacAskHelper, MacConnected, MacEvent, MacView } from '../../../shared/user-app-mac'
+import type { MacAsk, MacAskFile, MacAskHelper, MacConnected, MacEvent, MacView } from '../../../shared/user-app-mac'
 import type { UserApp } from '../../../shared/user-apps'
 import { useUserApps } from '../lib/user-apps'
 import { settingMark } from '../lib/settings-index'
@@ -40,6 +40,34 @@ const Code = ({ helpers }: { helpers: MacAskHelper[] }): React.JSX.Element => (
         <pre>{h.code}</pre>
       </div>
     ))}
+  </div>
+)
+
+const lines = (t: string): string => {
+  const n = t.replace(/\n$/, '').split('\n').length
+  return n === 1 ? '1 line' : `${n} lines`
+}
+/** What the files of a command hold, closed until the person wants it. */
+const Files = ({ files }: { files: MacAskFile[] }): React.JSX.Element => (
+  <div className="mac-files">
+    <p className="mac-warn">
+      The command uses {files.length === 1 ? 'this file, which' : 'these files, which'} an agent may have written. Other files{' '}
+      {files.length === 1 ? 'it uses' : 'they use'} are not shown.
+    </p>
+    {files.map((f) =>
+      f.text === null ? (
+        <p className="mac-file-not" key={f.name}>
+          <b>{f.name}</b> {f.why}
+        </p>
+      ) : (
+        <details key={f.name} data-testid="mac-file">
+          <summary>
+            Show {f.name} <small>{lines(f.text)}</small>
+          </summary>
+          <pre tabIndex={0}>{f.text}</pre>
+        </details>
+      )
+    )}
   </div>
 )
 
@@ -164,11 +192,12 @@ function AskSheet({ ask }: { ask: MacAsk }): React.JSX.Element {
                 {ask.command}
               </pre>
               <Says app={ask.appName} why={ask.why} />
-              {ask.files.length > 0 && (
-                <p className="mac-warn">
-                  Your agent wrote {ask.files.join(', ')}. The command does what {ask.files.length === 1 ? 'that file says' : 'those files say'}.
+              {ask.again && (
+                <p className="mac-no" role="alert">
+                  A file changed while you were deciding. This is how it is now.
                 </p>
               )}
+              {ask.files.length > 0 && <Files files={ask.files} />}
               <p className="mac-foot-note">Runs in {ask.cwd}. What it leaves running stops when you disconnect the app or quit Superagent.</p>
             </>
           )}

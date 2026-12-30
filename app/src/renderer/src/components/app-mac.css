@@ -26,8 +26,14 @@
 .mac-link:hover { color: var(--text-primary); }
 .mac-ask .mac-no, .mac-panel .mac-no { margin: 6px 0 0; color: var(--uapp-warn); font-weight: 600; }
 .mac-warn { margin: 8px 0 0; color: var(--uapp-warn); overflow-wrap: anywhere; }
-.mac-command, .mac-code pre { margin: 0; padding: 11px 13px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-content); font: 12.5px/1.5 ui-monospace, 'SF Mono', Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.mac-command, .mac-code pre, .mac-files pre { margin: 0; padding: 11px 13px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-content); font: 12.5px/1.5 ui-monospace, 'SF Mono', Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .mac-command { font-size: 13px; }
+.mac-files summary { width: fit-content; max-width: 100%; margin-top: 8px; font-weight: 600; font-size: 12.5px; overflow-wrap: anywhere; }
+.mac-files summary small { margin-left: 4px; color: var(--text-secondary); font-size: 12px; font-weight: 400; }
+.mac-files summary:focus-visible, .mac-files pre:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.mac-files pre { max-height: 220px; margin-top: 8px; overflow: auto; font-size: 11.5px; }
+.mac-file-not { margin: 8px 0 0; color: var(--text-secondary); font-size: 12.5px; overflow-wrap: anywhere; }
+.mac-file-not b { color: var(--text-primary); font-weight: 600; }
 .mac-code { margin: 0 0 14px; }
 .mac-code > div + div { margin-top: 12px; }
 .mac-code b { display: block; margin-bottom: 5px; font-size: 12px; font-weight: 600; }
