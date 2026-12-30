@@ -1016,6 +1016,23 @@ export function CommandPalette({
     // The settings count towards what is drawn.
     const rest = found.slice(0, MAX_RESULTS - settingHits.length)
     const prompts = promptItems(q)
+    const shownClosed = closed.slice(0, MAX_CLOSED)
+    const settingsScore = settingsSectionScore(settingHits, q, {
+      closedTitles: shownClosed.map((h) => h.agent.title),
+      actionKeywords: rest.filter((i) => /^(cmd|nav|app)\./.test(i.id)).map((i) => i.keywords ?? '')
+    })
+    const settings: Group = {
+      title: 'Settings',
+      items: settingHits.map(
+        (h): PaletteItem => ({
+          id: `setting.${h.key}`,
+          label: h.title,
+          subtitle: settingPlace(h),
+          setting: h,
+          run: () => openSetting(h)
+        })
+      )
+    }
     // The main sections go in the order of their best match, so "settings" still leads
     // with Settings and "discve" with the agent; a Conductor named in the query comes first.
     const best = (s: number | undefined): number => s ?? -Infinity
@@ -1040,27 +1057,14 @@ export function CommandPalette({
         s: best(rest[0] ? plainScore(rest[0], q) : undefined)
       },
       {
-        g: {
-          title: 'Settings',
-          items: settingHits.map(
-            (h): PaletteItem => ({
-              id: `setting.${h.key}`,
-              label: h.title,
-              subtitle: settingPlace(h),
-              setting: h,
-              run: () => openSetting(h)
-            })
-          )
-        },
-        s: settingsSectionScore(settingHits, q)
-      },
-      {
         // Named like the query: ranked with the rest. Found only by its text: after them.
         g: { title: 'Prompts', items: prompts },
         s: prompts[0]?.label.toLowerCase().includes(q.toLowerCase()) ? plainScore(prompts[0], q) : 0
-      }
+      },
+      // Among the ranked ones, unless it has to stand below what they do not score.
+      { g: settings, s: settingsScore ?? 0 }
     ]
-      .filter((x) => x.g.items.length > 0)
+      .filter((x) => x.g.items.length > 0 && (x.g !== settings || settingsScore != null))
       .sort((a, b) => b.s - a.s)
       .map((x) => x.g)
     // Asking a Conductor is always one row away: the project on screen's, else the best match's.
@@ -1073,8 +1077,9 @@ export function CommandPalette({
       ...ranked,
       {
         title: 'Closed agents',
-        items: closed.slice(0, MAX_CLOSED).map((h) => agentItem(h, 'closed'))
+        items: shownClosed.map((h) => agentItem(h, 'closed'))
       },
+      ...(settingsScore == null ? [settings] : []),
       { title: 'Ask', items: askTarget ? [sendItem(askTarget, q)] : [] }
     ].filter((g) => g.items.length > 0)
   }, [

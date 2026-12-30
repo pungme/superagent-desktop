@@ -182,6 +182,39 @@ test('typing finds settings, above Ask, and picking one lands on it', async () =
   }
 })
 
+// The words the review found: the first row is what Return takes, and must be what it was without
+// Settings (run once on a build without them with PALSET_TAG=before, then compare the files).
+test('the first row per word', async () => {
+  test.skip(!OUT, 'set PALSET_SHOTS')
+  const words = (
+    'plugin plugins channel channels performance worktree worktrees queued block company shell ' +
+    'command make mak logs put url follow mee usage tokens activity analytic'
+  ).split(' ')
+  const first: Record<string, string> = {}
+  await openPalette()
+  for (const word of words) {
+    await page.fill('.cmdk-input', word)
+    first[word] = (await page.locator('.cmdk-item.active').innerText()).replace(/\s+/g, ' ')
+  }
+  writeFileSync(join(OUT!, `first-${TAG}.json`), JSON.stringify(first, null, 1))
+  if (TAG !== 'before') await expect(settingRows().first()).toContainText('Statistics')
+  await page.press('.cmdk-input', 'Escape')
+})
+
+test('the skill pick leaves nothing for a second Return to press', async () => {
+  test.skip(TAG === 'before', 'an older build only measures')
+  for (const t of ['light', 'dark']) {
+    await theme(t)
+    await pick('save last session', 'Save last session', 'skills.save-session')
+    expect(
+      await page.evaluate(() => document.activeElement?.matches('button, a, input, textarea'))
+    ).toBe(false)
+    await page.waitForTimeout(250)
+    await shot(`fix-skill-${t}`)
+    await page.click('.settings-done')
+  }
+})
+
 test('how long a key takes', async () => {
   test.skip(!OUT, 'set PALSET_SHOTS')
   test.setTimeout(180_000)

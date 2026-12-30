@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { SECTIONS, SETTINGS, settingDef, type SettingId } from './settings-index'
 import {
@@ -59,6 +61,43 @@ describe('settings in the quick search', () => {
   it('ranks a setting named exactly above what only scatters its letters', () => {
     expect(settingsSectionScore(paletteSettings('appearance', all), 'appearance')).toBe(499)
     expect(settingsSectionScore(paletteSettings('analytic', all), 'analytic')).toBe(200)
+  })
+
+  it.each([
+    ['plugins', ['Plugins for the editor'], []],
+    ['worktree', ['Worktree clean-up'], []],
+    ['shell', [], ['shell command line zsh bash console']],
+    ['logs', [], ['bug report triage issue crash freeze logs']],
+    ['url', [], ['share link url prompt']]
+  ])('"%s" goes below a closed agent or an action found by it', (q, closedTitles, actionKeywords) => {
+    const hits = paletteSettings(q, all)
+    expect(hits.length).toBeGreaterThan(0)
+    expect(settingsSectionScore(hits, q, { closedTitles, actionKeywords })).toBeNull()
+  })
+
+  it('keeps its place when the word is only scattered or inside another', () => {
+    const hits = paletteSettings('analytic', all)
+    expect(
+      settingsSectionScore(hits, 'analytic', {
+        closedTitles: ['A nail in a lyric'],
+        actionKeywords: ['dashboard stats usage', 'psychoanalytic']
+      })
+    ).toBe(200)
+  })
+
+  // A second Return after landing must not press anything.
+  it('never marks a control as the place to land', () => {
+    const dir = join(__dirname, '..', 'components')
+    let marks = 0
+    for (const file of readdirSync(dir).filter((f) => f.endsWith('.tsx'))) {
+      const source = readFileSync(join(dir, file), 'utf8')
+      for (const mark of source.matchAll(/\{\.\.\.[^{}]*?settingMark\(/g)) {
+        const tag = [...source.slice(0, mark.index).matchAll(/<([a-zA-Z][\w.]*)(?=\s)/g)].pop()?.[1]
+        expect(['button', 'a', 'input', 'select', 'textarea'], file).not.toContain(tag)
+        marks++
+      }
+    }
+    expect(marks).toBeGreaterThan(20)
   })
 
   it('says where it lives', () => {
