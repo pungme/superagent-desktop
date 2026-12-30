@@ -1,3 +1,4 @@
+import { isWatchMessage, watchMessageAllowed } from './watch-message'
 import { confinedFolder, receivedChatScope } from './user-app-guard'
 import { isBeingDeleted, noteStopping } from './chat-stop'
 import { interjectionNote } from '../shared/interjection'
@@ -1796,6 +1797,13 @@ export function sendToAgent(
   const cut = cutRuns.get(id)?.session ?? (live?.handing ? live : undefined)
   const session = live ?? cut
   if (!session || (!cut && !session.backend.writable && !session.backend.blocked)) return false
+  if (isWatchMessage(text)) {
+    if (!session.chatId || !watchMessageAllowed(session.chatId)) return false
+    // Never queued for a later run: a question could open before it is read.
+    if (cut && !origin.announced) return false
+    // Never invokes person-spoke / authorization handling, including after a retry.
+    origin = { ...origin, source: 'superagent', standalone: true }
+  }
   // The person wrote something new to a chat waiting on a sign-in: that is what goes next, not
   // the message that was refused (a success would otherwise send both).
   if (session.chatId && origin.source !== 'superagent' && !origin.silent && authWaitOf(session.chatId))
@@ -2573,8 +2581,9 @@ function passOn(chatId: string, wait: number): void {
     }
     if (!resendWithoutWindow) return
     // All of it is one message: with the older one alone, the agent did what the correction behind it
-    // had just replaced (2026-12-23, 5 of 5). Only a bare /compact goes in by itself.
-    const alone = waiting.findIndex((w) => isBareCompact(w.text))
+    // had just replaced (2026-12-23, 5 of 5). Only a bare /compact goes in by itself, and a Watch
+    // message: joined to the person's own words it would pass for one of them.
+    const alone = waiting.findIndex((w) => isBareCompact(w.text) || isWatchMessage(w.text))
     const first = waiting.slice(0, alone < 0 ? undefined : Math.max(alone, 1))
     const rest = waiting.slice(first.length)
     if (rest.length) forNextRun.set(chatId, rest)
@@ -2607,6 +2616,11 @@ function handOver(next: AgentSession): void {
   const waiting = forNextRun.get(chatId) ?? []
   forNextRun.delete(chatId)
   for (const [i, w] of waiting.entries()) {
+    // A question opened while it waited: it is dropped, and never holds up what the person wrote after it.
+    if (isWatchMessage(w.text) && !watchMessageAllowed(chatId)) {
+      agentLog('watch-dropped', next.id, `chat=${chatId}`)
+      continue
+    }
     if (deliver(next, w)) continue
     // It ended in this very moment: the rest waits for the run after it.
     keepForNextRun(chatId, waiting.slice(i))

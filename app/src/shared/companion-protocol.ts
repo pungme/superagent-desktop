@@ -1146,6 +1146,8 @@ export type RpcMethod =
   | MacSettingsMethod
   | 'tree.list'
   | 'chat.list'
+  | 'watch.status'
+  | 'watch.message'
   | 'chat.send'
   | 'chat.interrupt'
   | 'chat.loop'

@@ -26,6 +26,7 @@ const state = vi.hoisted(() => ({
   notices: [] as string[],
   chats: new Set(['c1']),
   main: false,
+  watchOk: true,
   limits: [] as unknown[],
   heldOut: [] as string[],
   side: null as string | null,
@@ -113,6 +114,10 @@ vi.mock('./accounts', () => ({
   credentialsWorkAgain: async () => false,
   moveAfterAuthFailure: () => null,
   onAuthRestored: () => undefined
+}))
+vi.mock('./watch-message', async (actual) => ({
+  ...(await actual<object>()),
+  watchMessageAllowed: () => state.watchOk
 }))
 vi.mock('./usage', () => ({ usageFromClaudeEvent: () => null }))
 vi.mock('./connectors', () => ({ connectorsAskedFor: () => [], knownConnectors: () => [] }))
@@ -202,6 +207,7 @@ const {
   interruptAgent
 } = await import('./agent')
 const { noteActing } = await import('./acting-calls')
+const { WATCH_MESSAGE_PREFIX } = await import('./watch-message')
 
 const sent: [string, unknown][] = []
 const window_ = {
@@ -536,6 +542,23 @@ describe.each(['claude', 'codex', 'antigravity'] as const)('%s: an interrupt of 
     await vi.advanceTimersByTimeAsync(60_000)
     expect(alive()).toHaveLength(1)
     expect(state.procs).toHaveLength(2)
+  })
+
+  it.each([true, false])('a Watch message the cut run had is never joined to the words of the person (allowed: %s)', async (allowed) => {
+    state.watchOk = true
+    const id = await working(null)
+    expect(sendToAgent(id, WATCH_MESSAGE_PREFIX + 'FROM-WATCH', [], { from: 'ios' })).toBe(true)
+    void hardInterruptAgent(id, { takingOver: true })
+    expect(sendToAgent(id, WATCH_MESSAGE_PREFIX + 'TOO-LATE', [], { from: 'ios' })).toBe(false)
+    sendToAgent(id, 'MY-ANSWER', [], { from: 'ios' })
+    state.watchOk = allowed
+    await vi.advanceTimersByTimeAsync(60_000)
+    state.watchOk = true
+    const got = state.procs.slice(1).flatMap((p) => p.got)
+    expect(got.filter((t) => t.includes('MY-ANSWER'))).toHaveLength(1)
+    expect(got.filter((t) => t.includes('FROM-WATCH'))).toHaveLength(allowed ? 1 : 0)
+    expect(got.some((t) => t.includes('FROM-WATCH') && t.includes('MY-ANSWER'))).toBe(false)
+    expect(got.join()).not.toContain('TOO-LATE')
   })
 
   it('a second interrupt with a delivery still due does not spin', async () => {

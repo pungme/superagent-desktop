@@ -134,3 +134,24 @@ export function pickOfOpenAsk(chatId: string, text: string): boolean {
     return false
   }
 }
+
+/**
+ * Watch input cannot answer any question, including Main's. Unknown state fails closed.
+ * `permissionsOnly`: a closed or archived chat, whose old question no longer waits for anybody.
+ */
+export function watchWaitsOnPerson(chatId: string, permissionsOnly = false): boolean {
+  try {
+    const d = deps ?? { ...realDeps(), tail: (id: string) => tailChatTexts(id, 150).map((row) => {
+      const value = JSON.parse(row.data) as TailRow
+      const kind = value?.kind ?? row.kind
+      if (!value || typeof kind !== 'string') throw new Error('Unknown chat state')
+      return { ...value, kind }
+    }) }
+    // Unlike the automatic-nudge probe, a failed permission check blocks a Watch message.
+    if (!deps) for (const probe of approvalProbes) { if (probe(chatId)) return true }
+    if (permissionsOnly) return d.openApproval(chatId)
+    const worker = d.conductorOf(chatId)
+    return awaitsPerson({ rows: d.tail(chatId), openApproval: d.openApproval(chatId),
+      mainRows: worker ? d.tail(worker.mainChatId) : undefined, ticket: worker?.ticket }) !== null
+  } catch { return true }
+}

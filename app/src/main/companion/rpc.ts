@@ -1,3 +1,4 @@
+import { WATCH_MESSAGE_PREFIX, watchMessageAllowed } from '../watch-message'
 import { frameWanted, mirrorShotWidth } from '../../shared/mirror-shot'
 import { noteConductorSend } from '../browser-ask'
 import { conductorMarks, conductorOfMain } from '../conductor-store'
@@ -539,6 +540,18 @@ export async function handleRpc(
         return { ok: true, result: listChats() }
       case 'splits.list':
         return { ok: true, result: { splits: listSplits() } }
+      case 'watch.status': {
+        const p = z.object({ chatId: z.string().min(1), projectId: z.string().min(1) }).safeParse(params)
+        if (!p.success) return fail('bad-params', 'Open on iPhone')
+        return { ok: true, result: { version: 1, allowed: watchMessageAllowed(p.data.chatId, p.data.projectId) } }
+      }
+      case 'watch.message': {
+        const p = z.object({ chatId: z.string().min(1), projectId: z.string().min(1),
+          text: z.string().min(1).max(4000), localId: z.string().min(1).max(80) }).safeParse(params)
+        if (!p.success || !watchMessageAllowed(p.data.chatId, p.data.projectId)) return fail('unavailable', 'Open on iPhone')
+        return sendToChat({ chatId: p.data.chatId, text: WATCH_MESSAGE_PREFIX + p.data.text,
+          localId: p.data.localId, source: 'superagent' })
+      }
       case 'chat.send': {
         const p = chatSend.safeParse(params)
         if (!p.success) return fail('bad-params', p.error.message)
