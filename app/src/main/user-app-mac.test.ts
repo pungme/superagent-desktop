@@ -604,7 +604,7 @@ describe.skipIf(process.platform !== 'darwin')('an app that uses this Mac', () =
     // The same three tries and more, out of a script, where no list of words helps: the fence alone.
     it.each([
       ['env -S', (p: string) => `env -S "sh '${p}'"`],
-      ['awk', (p: string) => `awk "BEGIN{system(\"sh '${p}'\")}"`],
+      ['awk', (p: string) => `awk "BEGIN{system(\\"sh '${p}'\\")}"`],
       ['a git alias', (p: string) => `git -c "alias.x=!sh '${p}'" x`],
       ['a path built of pieces', (p: string) => `a=$(echo '${p}' | sed s/XX//); (. "$a")`],
       ['a pattern', (p: string) => `for f in '${h.root}'/userDat*/ap*s/*/files/helpers/lib.sh; do sh "$f"; done; sh '${p}'`],

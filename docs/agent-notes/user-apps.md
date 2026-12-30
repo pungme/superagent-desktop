@@ -319,7 +319,10 @@ the person picked, allowed once) and **full** (one command, shown exactly, asked
   fenced helpers must not ship. New ways out go into that test first.
 - An app that asks, or ever was connected, gets `APP_CSP_STRICT` (no script in the page's text), and its own agent's turn counts
   as having read a stranger's text after `apps_check` (`readsTheMac`). `apps_check` never runs a helper: it gives the `example`.
-- Known limits: a command can ask another app to run something from the app's real folder; a hard link in the folder is a file of the folder; free disk space and load are visible; a copy can still be changed by somebody who may write in Superagent's own data (checked again before the start, not while it runs); `.git/config` may hold
+- Known limits: a command can ask another app or launchd to run something from the app's real folder, the fence does not bind those (the
+  card says it only in general: "can still change after your yes"; accepted for a first version, as the script that asks is on the card);
+  a text can still pass for a program (`kindOf` in `main/app-mac-copy.ts` takes the four magic letters, a line break and a zero for one, and a shell
+  reads the rest out; it is named on the card and compared until the yes; the fix is to check that a known kind of processor follows); a hard link in the folder is a file of the folder; free disk space and load are visible; a copy can still be changed by somebody who may write in Superagent's own data (checked again before the start, not while it runs); `.git/config` may hold
   a token in a URL; the list of unreadable key files is known names only; a full command that leaves its process group
   outlives Disconnect (the card says so); `sandbox-exec` is deprecated by Apple.
 - Tests: `main/app-fence.test.ts`, `main/app-mac-store.test.ts`, `main/user-app-mac.test.ts`, `shared/user-app-names.test.ts`, `shared/user-app-mac.test.ts`; two made apps in the real app
