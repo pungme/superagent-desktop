@@ -455,6 +455,28 @@ test('the page menu: a tab for a link, spelling, print, PDF', async () => {
   expect((await menu())[0]).toBe('tomatoes')
 })
 
+test('a page in full screen fills the window for the person only, and Esc leaves', async () => {
+  const size = (): Promise<number[]> =>
+    app.evaluate(({ BrowserWindow }) => {
+      const w = BrowserWindow.getAllWindows()[0]
+      const v = (w.contentView.children as Electron.WebContentsView[]).filter(
+        (x) => x.webContents && x.getVisible() && /^http/.test(x.webContents.getURL())
+      )
+      return [v.at(-1)!.getBounds().width, w.getContentBounds().width]
+    })
+  const [small, wide] = await size()
+  expect(small).toBeLessThan(wide)
+  await press('full')
+  await expect.poll(async () => (await size())[0]).toBe(wide)
+  await key('Escape')
+  await expect.poll(async () => (await size())[0]).toBe(small)
+  await expect.poll(() => js('!!document.fullscreenElement')).toBe(false)
+  await window.waitForTimeout(3200)
+  await tool('browser_click', { text: 'Full screen' })
+  await window.waitForTimeout(500)
+  expect((await size())[0]).toBe(small)
+})
+
 test("clearing a site's data removes its cookies and no other site's", async () => {
   const names = (): Promise<string[]> =>
     app.evaluate(async ({ session }) =>

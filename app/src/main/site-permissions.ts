@@ -53,6 +53,8 @@ export interface PermissionCard {
 }
 
 let findPane: (wc: WebContents) => Pane | null = () => null
+/** The question must be seen: a page in full screen steps back first. */
+let beforeAsking: (pane: Pane) => void = () => {}
 const waiting: Waiting[] = []
 /** Yes for now: until the page leaves the site. By page, "site kind [about]". */
 const forNow = new WeakMap<WebContents, Set<string>>()
@@ -125,8 +127,13 @@ function known(wc: WebContents, site: string, kind: SiteKind, about?: string): b
   return forNow.get(wc)?.has(noteKey(site, kind, about)) || undefined
 }
 
-export function guardSession(ses: Session, paneOf: typeof findPane): void {
+export function guardSession(
+  ses: Session,
+  paneOf: typeof findPane,
+  before: typeof beforeAsking = () => {}
+): void {
   findPane = paneOf
+  beforeAsking = before
   ses.setDevicePermissionHandler(() => false)
   ses.setPermissionCheckHandler((wc, permission, requestingOrigin, details) => {
     const rule = permissionRule(permission, details)
@@ -155,6 +162,7 @@ export function guardSession(ses: Session, paneOf: typeof findPane): void {
       waiting.filter((w) => w.wc === wc).length >= MAX_WAITING
     )
       return callback(false)
+    beforeAsking(pane)
     watch(wc)
     let over = false
     waiting.push({

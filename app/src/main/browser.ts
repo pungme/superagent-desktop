@@ -355,7 +355,7 @@ function wireSession(ses: Electron.Session): void {
     const id = paneIdOfWebContents(wc)
     return (id && panes.get(id)) || null
   }
-  guardSession(ses, paneOf)
+  guardSession(ses, paneOf, (pane) => leaveFull(pane.id))
   wireDownloads(ses, {
     byPerson: (pane, wc) => {
       if (!noAgentNear(pane.id)) return false
@@ -1265,7 +1265,9 @@ function makePane(
       // The pane's preload in frames too (sign-in forms in a frame, preload/pane.ts); it
       // gives the page nothing, and no Node: nodeIntegration stays off.
       nodeIntegrationInSubFrames: true,
-      sandbox: true
+      sandbox: true,
+      // Full screen is ours to do (goFull): the window grew and the page stayed as small as it was.
+      disableHtmlFullscreenWindowResize: true
     }
   })
   wireSession(view.webContents.session)
@@ -1445,12 +1447,20 @@ function makePane(
   // ⌘/Ctrl +/-/0 zoom while the native pane has focus (the renderer never sees
   // these keys then). Mirrors the toolbar buttons and reports back the new level.
   wireBigEsc(id, wc)
+  wc.on('enter-html-full-screen', () => goFull(id))
+  wc.on('leave-html-full-screen', () => leaveFull(id))
   wc.on('found-in-page', (_e, r) => {
     if (r.finalUpdate && !window.isDestroyed())
       window.webContents.send(`browser:found:${id}`, { at: r.activeMatchOrdinal, of: r.matches })
   })
   wc.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown' || event.defaultPrevented) return
+    if (input.key === 'Escape' && fullPane?.id === id) {
+      // Always out, whatever the page does with the key.
+      event.preventDefault()
+      leaveFull(id)
+      return
+    }
     if (!(input.meta || input.control)) return
     const key = input.key
     if (browserKey(window, id, input)) return event.preventDefault()
@@ -1487,6 +1497,91 @@ function browserKey(window: BrowserWindow, id: string, input: Electron.Input): b
   if (cmd && key === 'w' && !input.shift) return tabs('close')
   if (input.control && !input.meta && key === 'tab') return tabs(input.shift ? 'prev' : 'next')
   return false
+}
+
+/**
+ * A page in full screen (a video): it fills Superagent's window, and the window fills the screen. Only for
+ * the person: an agent's page stays in its pane, whatever it asks for.
+ */
+let fullPane: { id: string; grew: boolean; hint?: WebContentsView; onResize: () => void } | null = null
+
+function fillWindow(pane: BrowserPane): void {
+  const { width, height } = pane.window.getContentBounds()
+  pane.view.setBounds({ x: 0, y: 0, width, height })
+  pane.view.setBorderRadius?.(0)
+}
+
+function goFull(id: string): void {
+  const pane = panes.get(id)
+  if (!pane?.visible || fullPane || pane.window.isDestroyed()) return
+  if (!personActedIn(pane.window, id)) return
+  const { window } = pane
+  const onResize = (): void => fillWindow(pane)
+  fullPane = { id, grew: false, onResize }
+  window.on('resize', onResize)
+  // On top of everything, the floating chat included.
+  window.contentView.addChildView(pane.view)
+  fillWindow(pane)
+  if (!window.isFullScreen() && process.env.COVE_E2E_QUIET !== '1') {
+    fullPane.grew = true
+    window.setFullScreen(true)
+  }
+  // A page this big could draw Superagent itself: say whose it is, above it, where it cannot reach.
+  const site = siteOf(pane.view.webContents.getURL())
+  const hint = new WebContentsView({ webPreferences: { sandbox: true, contextIsolation: true } })
+  hint.setBackgroundColor('#00000000')
+  const place = (): void => {
+    const w = 420
+    if (!window.isDestroyed())
+      hint.setBounds({ x: Math.round((window.getContentBounds().width - w) / 2), y: 24, width: w, height: 44 })
+  }
+  void hint.webContents
+    .loadURL(
+      'data:text/html;charset=utf-8,' +
+        encodeURIComponent(
+          `<!doctype html><meta charset="utf-8"><body style="margin:0;display:flex;justify-content:center"><div style="font:500 13px -apple-system,sans-serif;color:#fff;background:rgba(20,21,25,.92);padding:10px 18px;border-radius:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:380px">${esc(site ? siteName(site) : 'This page')} is full screen. Esc leaves.</div>`
+        )
+    )
+    .catch(() => {})
+  place()
+  window.on('resize', place)
+  window.contentView.addChildView(hint)
+  fullPane.hint = hint
+  const drop = (): void => {
+    window.removeListener('resize', place)
+    if (hint.webContents.isDestroyed()) return
+    if (!window.isDestroyed()) window.contentView.removeChildView(hint)
+    hint.webContents.close()
+  }
+  const t = setTimeout(drop, 4000)
+  hint.webContents.once('destroyed', () => {
+    clearTimeout(t)
+    window.removeListener('resize', place)
+  })
+}
+
+/** Back to its pane, however it ends: Esc, the page, the tab hidden or closed, a question for the person. */
+function leaveFull(id: string): void {
+  if (fullPane?.id !== id) return
+  const { grew, hint, onResize } = fullPane
+  fullPane = null
+  const pane = panes.get(id)
+  const win = pane?.window
+  if (win && !win.isDestroyed()) {
+    win.removeListener('resize', onResize)
+    if (hint && !hint.webContents.isDestroyed()) {
+      win.contentView.removeChildView(hint)
+      hint.webContents.close()
+    }
+    if (grew) win.setFullScreen(false)
+    if (pane.visible) raiseOverlays(win)
+    pane.view.setBorderRadius?.(pane.radius)
+    // The window knows where the pane is.
+    win.webContents.send('browser:resync')
+  }
+  livePage(pane)
+    ?.executeJavaScript('document.fullscreenElement && document.exitFullscreen()')
+    .catch(() => {})
 }
 
 /**
@@ -1744,6 +1839,7 @@ export function holdCompositing(paneId: string, ms: number): void {
 }
 
 function hidePane(pane: BrowserPane): void {
+  leaveFull(pane.id)
   lastHeard.delete(pane.id)
   detachedWhileAway.delete(pane.id)
   if ((pane.visible || compositingHidden.has(pane.id)) && !pane.window.isDestroyed()) {
@@ -1957,6 +2053,7 @@ export function registerBrowserIpc(): void {
     }
     lastHeard.set(id, Date.now())
     watchdogHidden.delete(id)
+    if (fullPane?.id === id) return fillWindow(pane)
     const contentSize = pane.window.getContentBounds()
     // Never wider or taller than the window, never off it: a view past the
     // window's edge or of no size cannot be where the renderer meant it.
@@ -2297,6 +2394,7 @@ export function registerBrowserIpc(): void {
     const pane = panes.get(id)
     if (!pane) return
     pane.radius = Math.max(0, Math.round(radius))
+    if (fullPane?.id === id) return
     pane.view.setBorderRadius?.(pane.radius)
   })
 
