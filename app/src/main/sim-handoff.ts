@@ -130,8 +130,9 @@ interface LineDeps {
   turnAt?: (chatId: string) => number
   /** Background work of its own runs for certain (a build): it goes on by itself when that ends. */
   background?: (chatId: string) => boolean
-  /** Ask the Conductor of `by` about a run nobody reported on. False: it could not be reached. */
-  askAbout?: (by: string, covers: string[]) => Promise<boolean>
+  /** Ask the Conductor of `by` about a run nobody reported on, its turn over for so long, with a background task of
+   *  its own still running or not. False: it could not be reached. */
+  askAbout?: (by: string, covers: string[], minutes: number, stillRuns: boolean) => Promise<boolean>
 }
 let lineDeps: LineDeps = { tell: async () => ({ ok: false }), stopped: () => false, now: Date.now }
 
@@ -141,6 +142,8 @@ let runs = new JoinedRuns()
 export const CUT_MS = 2 * 60_000
 /** A run that began and whose agent does nothing for this long without a report: its Conductor is asked. */
 export const QUIET_MS = 15 * 60_000
+/** The same while something of its own still runs, begun or not: a dev server or a monitor never ends. */
+export const QUIET_LONG_MS = 45 * 60_000
 /** Its turn is over, its build is not. */
 const builds = (r: JoinedRun): boolean => lineDeps.background?.(r.by) ?? false
 /**
@@ -198,7 +201,8 @@ function judgeRuns(now: number): boolean {
       // A stopped turn can take a while to end: only a newer one means it goes on.
       if (turn ? turn > stop : now - stop > 5_000) r.busyAt = now
       r.cut = r.idleSince = undefined
-      runs.set(r, { resting: false })
+      // What it does now may end without a report again: then that is asked about too.
+      runs.set(r, { resting: false, asked: false })
     } else if (stop > (r.busyAt ?? r.at) && turn <= stop) why = 'stopped'
     else if (r.cut !== undefined && now - r.cut >= CUT_MS) why = 'cut off'
     else if (!r.started && !goesOn(r) && !inLine(r) && promisedTo(r.udid)?.chatId !== r.by && simOwners.ownerOf(r.udid) !== r.by)
@@ -217,15 +221,21 @@ function judgeRuns(now: number): boolean {
 const inLine = (r: JoinedRun): boolean => queue.of(r.udid).some((e) => e.chatId === r.by)
 
 /** Its agent does nothing any more and nobody said how the run went. The results may exist, so nobody goes back in
- *  line for it: its Conductor is asked, once. */
+ *  line for it and no device is taken: its Conductor is asked, once until it works again. */
 async function askAboutQuiet(now: number): Promise<void> {
   for (const r of [...runs.all()]) {
-    if (!r.started || r.asked || r.idleSince === undefined || now - r.idleSince < QUIET_MS) continue
-    if (r.cut !== undefined || builds(r) || inLine(r) || isAgentBusy(r.by)) continue
-    const off = offDevices(await scanSimulators().catch(() => []))
-    if ((await namedByCommands([r.udid], off)).has(r.udid)) continue
-    if (!runs.all().includes(r) || isAgentBusy(r.by)) continue
-    const ok = await (lineDeps.askAbout?.(r.by, r.covers.map((c) => c.chatId)) ?? Promise.resolve(false)).catch(() => false)
+    if (r.asked || r.idleSince === undefined || now - r.idleSince < QUIET_MS) continue
+    if (r.cut !== undefined || inLine(r) || isAgentBusy(r.by)) continue
+    const long = now - r.idleSince >= QUIET_LONG_MS
+    if (!long) {
+      if (!r.started || builds(r)) continue
+      const off = offDevices(await scanSimulators().catch(() => []))
+      if ((await namedByCommands([r.udid], off)).has(r.udid)) continue
+      if (!runs.all().includes(r) || isAgentBusy(r.by)) continue
+    }
+    const covers = r.covers.map((c) => c.chatId)
+    const minutes = (long ? QUIET_LONG_MS : QUIET_MS) / 60_000
+    const ok = await (lineDeps.askAbout?.(r.by, covers, minutes, builds(r)) ?? Promise.resolve(false)).catch(() => false)
     if (ok) runs.set(r, { asked: true })
     // Not reached: tried again after as long.
     else r.idleSince = now
@@ -480,9 +490,9 @@ export async function waitForSimulator(
     takeOver: async (h) => takeOver(udid, h),
     waiting: (line, since, h) => {
       if (!askerChatId) return
-      // It let the device go while it built: the place it had for the others is still its own.
+      // It let the device go while it built: the place it had for the others is its own until the results are in.
       const run = runs.of(askerChatId, udid)
-      if (run && !run.started && run.place !== undefined) queue.join(udid, askerChatId, run.place, false, since)
+      if (run && run.place !== undefined) queue.join(udid, askerChatId, run.place, false, since)
       else queue.join(udid, askerChatId, since)
       waiters.set(askerChatId, {
         udid: udid.toUpperCase(),

@@ -126,9 +126,11 @@ describe('joined-test instructions reach every project Conductor', () => {
   })
 
   it('the message about a quiet run names it and both ways to end it', () => {
-    const text = quietRunText('#810 Checkout', ['#811 Search', '#812 Profile'])
+    const text = quietRunText('#810 Checkout', ['#811 Search', '#812 Profile'], 15, false)
     for (const x of ['#810 Checkout', '#811 Search, #812 Profile', 'conductor_join_simulator_tests', "end: 'reported'", "end: 'failed'"])
       expect(text).toContain(x)
+    expect(text).toContain('did nothing for 15 minutes')
+    expect(quietRunText('#810 Checkout', ['#811 Search'], 45, true)).toMatch(/ended its turn 45 minutes ago.*background task of it still runs/)
   })
 
   it('the tool says who may be joined, its answer how to run it', () => {

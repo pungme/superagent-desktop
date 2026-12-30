@@ -77,6 +77,7 @@ import {
   endJoinedTests,
   joinTests,
   PROMISED_MS,
+  QUIET_LONG_MS,
   QUIET_MS,
   pumpLine,
   releaseAtTurnEnd,
@@ -102,6 +103,7 @@ let limited = new Set<string>()
 let turnAt: Record<string, number> = {}
 let background = new Set<string>()
 let asked: [string, string[]][] = []
+let askedHow: [number, boolean][] = []
 let mainReached = true
 let reach = true
 let running = false
@@ -115,8 +117,9 @@ const start = (): void =>
     limited: (c) => limited.has(c),
     turnAt: (c) => turnAt[c] ?? 0,
     background: (c) => background.has(c),
-    askAbout: async (by, covers) => {
+    askAbout: async (by, covers, minutes, stillRuns) => {
       asked.push([by, covers])
+      askedHow.push([minutes, stillRuns])
       return mainReached
     },
     tell: async (c, text) => {
@@ -144,6 +147,7 @@ beforeEach(() => {
   turnAt = {}
   background = new Set()
   asked = []
+  askedHow = []
   mainReached = true
   reach = true
   running = false
@@ -865,6 +869,22 @@ describe('review 2, finding 1: a build or a look at the devices is no beginning'
     expect(JSON.parse(savedRuns!)).toMatchObject([{ by: 'run', started: true, covers: [{ chatId: 'b' }, { chatId: 'c' }] }])
   })
 
+  it('N2: the device was on: the coordinator that built in the background has its place too', async () => {
+    await runs()
+    later(20_000)
+    await build('run')
+    await tick()
+    background.add('run')
+    await turnEnds('run')
+    await tick()
+    expect(owner()).toBe('other')
+    await queued('late')
+    w.busy.add('run')
+    background.clear()
+    await waitForSimulator('run', phone)
+    expect(await waiting()).toEqual(['run', 'late'])
+  })
+
   it('a build that goes on in the background after the turn keeps the run, and its place when it asks again', async () => {
     await runs()
     later(20_000)
@@ -968,6 +988,54 @@ describe('review 2, finding 2: a turn that ends without a report', () => {
     await turnEnds('run')
     await tick()
     expect(told.map((x) => x[0])).toEqual(['run', 'other'])
+    // Nobody is back in line, and the run is still open.
+    expect(await waiting()).toEqual([])
+    expect(JSON.parse(savedRuns!)).toMatchObject([{ by: 'run', covers: [{ chatId: 'b' }, { chatId: 'c' }] }])
+  })
+
+  it('N8: it works again after the question and ends again without a report: asked again', async () => {
+    await runs()
+    boots('run')
+    await tick(20_000)
+    await turnEnds('run')
+    await quiet(QUIET_MS + 120_000)
+    expect(asked).toHaveLength(1)
+    w.busy.add('run')
+    await tick()
+    await turnEnds('run')
+    await quiet(QUIET_MS - 60_000)
+    expect(asked).toHaveLength(1)
+    await quiet(10 * QUIET_MS)
+    expect(asked).toHaveLength(2)
+  })
+
+  it.each([true, false])('N3: a background task that never ends is asked about after 45 minutes, begun: %s', async (begun) => {
+    await runs()
+    later(20_000)
+    w.on = begun
+    if (begun) boots('run')
+    await tick()
+    background.add('run')
+    await turnEnds('run')
+    await quiet(QUIET_LONG_MS - 120_000)
+    expect(asked).toEqual([])
+    const before = [owner(), told.length]
+    await quiet(10 * QUIET_LONG_MS)
+    expect([asked, askedHow]).toEqual([[['run', ['b', 'c']]], [[45, true]]])
+    // Only a question: the run, the line and the device are as before.
+    expect([owner(), told.length]).toEqual(before)
+    expect(await waiting()).toEqual([])
+    expect(JSON.parse(savedRuns!)).toMatchObject([{ by: 'run', covers: [{ chatId: 'b' }, { chatId: 'c' }] }])
+  })
+
+  it('N3: not while it waits for its turn in line', async () => {
+    await queued('b', 'c')
+    await joinTests('run', ['b', 'c'], 'iPhone')
+    background.add('run')
+    w.ps = [`/usr/bin/xcodebuild test -destination platform=iOS Simulator,id=${PHONE}`]
+    for (let i = 0; i < 60; i++) await tick(60_000)
+    expect(await waiting()).toEqual(['run'])
+    expect(asked).toEqual([])
   })
 })
 

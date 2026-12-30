@@ -19,15 +19,23 @@ Files: `shared/conductor-simulator.ts` (words), `shared/sim-line.ts` (`cover`), 
   going on within two minutes (`CUT_MS`), when its boot failed, or when it let the device go unused. Then the covered
   agents have their old places back; each is woken at its turn and told why. Not one that is closed or done, nor one that
   asked for or had the device itself meanwhile.
-- A run has begun only when the device is on and the coordinator's (`noteBooted`, the one place that says so). A build, a
-  script or a device listing is no beginning: the boot may still fail. Joining more agents makes it "not begun" again,
+- A run has begun when the device is on, is the coordinator's and was used since it was given (`noteBooted`, the one place
+  that says so). While the device is **off**, a build, a script or a device listing is no beginning: the boot may still fail.
+  A device left **on** for the next agent counts as begun with the first of those, since "used" cannot tell a build from a
+  test. A build that fails then does not put the covered agents back by itself: the Conductor is asked after 15 minutes. A
+  coordinator marked Done after only that build ends the run as tested, and one cut off by a limit loses its own place. Joining more agents makes it "not begun" again,
   unless the coordinator uses the device at that moment.
 - A device that is off goes to the next in line while the coordinator builds. The run is not judged then, but when its
-  turn is over and no background build of its own runs (`goesOn`); asking again gives it the place it had (`JoinedRun.place`).
-- A coordinator that began and then does nothing for 15 minutes without a report (`QUIET_MS`): its Conductor gets ONE
-  message with both ways to end the run (`askAboutQuietRun`). Nobody goes back by code, since the results may exist.
+  turn is over and no background build of its own runs (`goesOn`); asking again gives it the place it had (`JoinedRun.place`), begun or not.
+- A coordinator that began and then does nothing for 15 minutes without a report (`QUIET_MS`): its Conductor gets one
+  message with both ways to end the run (`askAboutQuietRun`), and another only when the coordinator worked again meanwhile.
+  With a background task of its own still running (a dev server and a monitor count too), begun or not: after 45 minutes
+  (`QUIET_LONG_MS`). Nobody goes back by code, since the results may exist.
 - Cut off before it began, the coordinator keeps its own place (`own`). A returned agent keeps its old order, and the six
   hours of the line count from its return (`InLine.back`).
+- **Known gap:** the 5 s look can fall between the end of a background build and the turn that follows it. A run that has
+  not begun then ends as "never got the device": the covered agents are back in line and the same checks run twice. An
+  older `idleSince` does not close it, since that counts from the end of the turn, not of the build.
 - The first use of a device that was just given is written down at once (`simulatorUnused`, `touchSimulator`), and a script
   still running after the woken turn keeps the device, for at most five minutes.
 - A woken agent whose turn ended without using the device loses it about 15 to 20 s after it was told (was 5 minutes):

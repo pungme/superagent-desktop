@@ -1487,11 +1487,11 @@ function nameOfChat(chatId: string): string {
   return r ? `${r.t != null ? `#${r.t} ` : ''}${r.title || 'this agent'}`.trim() : 'this agent'
 }
 /** A joined simulator test nobody reported on (sim-handoff.ts): its Main is asked. False: Main could not be reached. */
-export async function askAboutQuietRun(by: string, covers: string[]): Promise<boolean> {
+export async function askAboutQuietRun(by: string, covers: string[], minutes: number, stillRuns: boolean): Promise<boolean> {
   const main = conductorOfWorker(getDb(), by)?.chatId
   if (!main) return false
   const { askFromDot } = await import('./companion/rpc')
-  return (await askFromDot(main, quietRunText(nameOfChat(by), covers.map(nameOfChat)), [], 'superagent')).ok
+  return (await askFromDot(main, quietRunText(nameOfChat(by), covers.map(nameOfChat), minutes, stillRuns), [], 'superagent')).ok
 }
 /** One settle per agent at a time; a folder that could not be settled is left alone a while. */
 const settling = new Map<string, Promise<CloseSettle>>()

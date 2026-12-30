@@ -20,7 +20,7 @@ export interface JoinedRun {
   started?: boolean
   /** The last turn of `by` ended by itself; it is not cut off, only quiet. */
   resting?: boolean
-  /** The Conductor was asked about it: once. */
+  /** The Conductor was asked about it, and `by` did not work since. */
   asked?: boolean
   /** Cut off since then (a usage limit, a restart) and not going on. Not on disk. */
   cut?: number
