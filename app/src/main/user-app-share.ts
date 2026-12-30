@@ -13,7 +13,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { FROM_AGENT, WITH_AGENT, WITHOUT_AGENT } from '../shared/app-catalog'
+import { staysHome, WITH_AGENT, WITHOUT_AGENT } from '../shared/app-catalog'
 import {
   APP_FILE_EXT,
   APP_FILE_MAX,
@@ -59,8 +59,8 @@ function sources(
   // Counted by what was read, not by what the list said a moment ago.
   let left: number = APP_LIMITS.sourceBytes
   for (const f of list.files) {
-    // What an agent handed in is the person's material, not the app.
-    if (f === FROM_AGENT) continue
+    // What an agent handed in or worked out is the person's material, not the app.
+    if (staysHome(f)) continue
     if (!goodAppPath(f)) {
       skipped.push(f)
       continue
@@ -82,6 +82,8 @@ export interface ShareCheck {
   files: string[]
   bytes: number
   skipped: string[]
+  /** It uses this Mac: for the other person that part does not work. */
+  needsMac: boolean
   /** Files that can hold rows of things: the person is told to look. */
   dataFiles: string[]
   findings: Finding[]
@@ -105,6 +107,7 @@ function examine(
       files: Object.keys(files),
       bytes: Object.values(files).reduce((n, b) => n + b.length, 0),
       skipped,
+      needsMac: !!a.mac && !a.mac.problem && a.mac.helpers > 0,
       dataFiles: Object.keys(files).filter((f) => /\.(json|csv|txt)$/i.test(f)),
       findings: privateFindings(files, readData(pathsOf(id)))
     }

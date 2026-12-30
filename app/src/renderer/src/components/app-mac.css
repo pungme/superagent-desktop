@@ -1,0 +1,79 @@
+/* An app that uses this Mac (AppMac.tsx): the question, the panel above the app, Settings. The scrim and card are .sc-scrim / .sc-modal (main.css). */
+.mac-ask { width: min(540px, calc(100vw - 48px)); max-height: calc(100vh - 60px); box-sizing: border-box; padding: 0; display: flex; flex-direction: column; overflow: hidden; font-size: 13px; line-height: 1.5; color: var(--text-primary); outline: 0; }
+.mac-scroll { flex: 1; min-height: 0; overflow: auto; padding: 26px 26px 4px; }
+.mac-marks { display: flex; align-items: center; justify-content: center; gap: 10px; }
+.mac-marks i { width: 34px; border-top: 2px dotted var(--text-tertiary); }
+.mac-us { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 14px; background: #17181c; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12); }
+.mac-us::after { content: ''; width: 16px; height: 16px; border-radius: 4.5px; background: #fff; }
+.mac-ask h2 { margin: 18px 0 4px; font-size: 19px; line-height: 1.25; text-align: center; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.mac-sub { margin: 0 0 16px; text-align: center; color: var(--text-secondary); }
+.mac-sub b { color: var(--text-primary); font-weight: 600; }
+.mac-list { border: 1px solid var(--border); border-radius: 12px; background: var(--bg-content); }
+.mac-row { display: flex; align-items: flex-start; gap: 16px; padding: 13px 15px; }
+.mac-row + .mac-row { border-top: 1px solid var(--border); }
+.mac-row > div { flex: 1; min-width: 0; }
+.mac-row b { font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; }
+.mac-row p { margin: 1px 0 0; color: var(--text-secondary); }
+.mac-row .mac-path { font-size: 12px; overflow-wrap: anywhere; }
+.mac-says { margin: 6px 0 0; color: var(--text-secondary); overflow-wrap: anywhere; }
+.mac-row .mac-says { margin-top: 6px; }
+.mac-says q { color: var(--text-primary); }
+.mac-says q::before { content: '“'; }
+.mac-says q::after { content: '”'; }
+.mac-always { flex: none; margin-top: 2px; font-size: 12.5px; font-weight: 600; }
+.mac-foot-note { margin: 12px 0; color: var(--text-secondary); font-size: 12.5px; overflow-wrap: anywhere; }
+.mac-link { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.mac-link:hover { color: var(--text-primary); }
+.mac-ask .mac-no, .mac-panel .mac-no, .mac-connections .mac-no { margin: 6px 0 0; color: var(--uapp-warn); font-weight: 600; }
+.mac-warn { margin: 8px 0 0; color: var(--uapp-warn); overflow-wrap: anywhere; }
+.mac-installed { margin: 8px 0 0; color: var(--text-secondary); overflow-wrap: anywhere; }
+.mac-command, .mac-code pre, .mac-files pre { margin: 0; padding: 11px 13px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-content); font: 12.5px/1.5 ui-monospace, 'SF Mono', Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+/* The order on the screen is the order that runs: letters of a language written from right to left would else turn words round. */
+.mac-command, .mac-code pre, .mac-files pre, .mac-path, .mac-ltr, .mac-event small { direction: ltr; unicode-bidi: bidi-override; }
+.mac-command { font-size: 13px; }
+.mac-files summary { width: fit-content; max-width: 100%; margin-top: 8px; font-weight: 600; font-size: 12.5px; overflow-wrap: anywhere; }
+.mac-files summary small { margin-left: 4px; color: var(--text-secondary); font-size: 12px; font-weight: 400; }
+.mac-files summary:focus-visible, .mac-files pre:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.mac-files pre { max-height: 220px; margin-top: 8px; overflow: auto; font-size: 11.5px; }
+.mac-file-not { margin: 8px 0 0; color: var(--text-secondary); font-size: 12.5px; overflow-wrap: anywhere; }
+.mac-file-not b { color: var(--text-primary); font-weight: 600; }
+.mac-code { margin: 0 0 14px; }
+.mac-code > div + div { margin-top: 12px; }
+.mac-code b { display: block; margin-bottom: 5px; font-size: 12px; font-weight: 600; }
+.mac-code pre { max-height: 260px; overflow: auto; font-size: 11.5px; }
+.mac-foot { flex: none; display: flex; align-items: center; gap: 8px; padding: 14px 26px 20px; }
+.mac-ask .mac-foot { border-top: 1px solid var(--border); padding-top: 16px; }
+.mac-foot > span { flex: 1; color: var(--text-secondary); font-size: 12.5px; }
+.mac-foot .appsp-bt { padding: 7px 15px; border-radius: 9px; font-size: 13px; }
+.mac-foot .appsp-bt[aria-disabled='true'] { opacity: 0.4; }
+.mac-ask button:focus-visible, .mac-panel button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.mac-button .toolbar-ic { color: var(--text-secondary); }
+.mac-button.on .toolbar-ic { color: var(--uapp-live); }
+.mac-veil { position: fixed; inset: 0; z-index: 8900; }
+.mac-panel { position: absolute; display: flex; flex-direction: column; width: min(420px, calc(100vw - 16px)); max-height: min(520px, calc(100vh - 80px)); box-sizing: border-box; border: 1px solid var(--border); border-radius: 14px; background: var(--bg-panel); box-shadow: 0 18px 50px rgba(0, 0, 0, 0.28); font-size: 13px; line-height: 1.4; color: var(--text-primary); outline: 0; }
+.mac-panel h2 { margin: 0; padding: 16px 18px 12px; font-size: 14.5px; font-weight: 650; overflow-wrap: anywhere; }
+.mac-events { flex: 1; min-height: 0; overflow: auto; padding: 0 18px 4px; }
+.mac-event { display: grid; grid-template-columns: 46px minmax(0, 1fr) auto; gap: 10px; padding: 10px 0; border-top: 1px solid var(--border); }
+.mac-event.may { grid-template-columns: minmax(0, 1fr); }
+.mac-event time, .mac-event small { color: var(--text-secondary); }
+.mac-event time { font-variant-numeric: tabular-nums; }
+.mac-event b { font-weight: 600; overflow-wrap: anywhere; }
+.mac-event small { display: block; margin-top: 2px; font-size: 12px; overflow-wrap: anywhere; }
+.mac-event em { font-style: normal; font-weight: 500; font-size: 12.5px; color: var(--text-secondary); white-space: nowrap; }
+.mac-event em.bad { color: var(--uapp-warn); font-weight: 600; }
+.mac-none { margin: 0; padding: 10px 0; color: var(--text-secondary); }
+.mac-panel .mac-code { margin-top: 10px; }
+.mac-panel .mac-link { margin: 4px 0 8px; color: var(--text-secondary); font-size: 12.5px; }
+.mac-panel .mac-no { padding: 0 18px; }
+.mac-panel .mac-foot { padding: 12px 18px 16px; border-top: 1px solid var(--border); }
+.mac-panel .mac-foot .appsp-bt { padding: 6px 13px; font-size: 12.5px; }
+
+.mac-connections { margin-top: 14px; padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-panel); text-align: left; font-size: 13px; }
+.mac-connections > strong { font-size: 14px; }
+.mac-connections p { margin: 4px 0 0; color: var(--text-secondary); }
+.mac-connected { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+.mac-connected > div { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.mac-connected b { font-weight: 600; }
+.mac-connected div span { color: var(--text-secondary); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-name-no { color: var(--uapp-warn); font-size: 12px; white-space: normal; }

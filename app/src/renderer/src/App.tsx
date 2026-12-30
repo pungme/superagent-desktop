@@ -68,6 +68,7 @@ import { StartScreen } from './components/StartScreen'
 import { CommandPalette } from './components/CommandPalette'
 import { NewAppSheet } from './components/NewAppSheet'
 import { OwnTimeSheet } from './components/AppAgent'
+import { MacAskSheet } from './components/AppMac'
 import { ReceivedAppSheet, SendAppSheet } from './components/AppShareSheets'
 import { startUserApps, useUserApps } from './lib/user-apps'
 import './components/user-apps.css'
@@ -1291,6 +1292,7 @@ function App(): React.JSX.Element {
       {ownTimeApp && <OwnTimeSheet key={ownTimeApp} id={ownTimeApp} />}
       {sendingApp && <SendAppSheet key={sendingApp} id={sendingApp} />}
       <ReceivedAppSheet />
+      <MacAskSheet />
       <PromptLibraryHost
         onOpen={() => setPaletteOpen(false)}
         onInsert={() => setSettingsOpen(false)}
