@@ -174,7 +174,11 @@ export async function openPage(app: ElectronApplication, page: Page, id: string)
     await expect.poll(async () => (await byHand.count()) > 0 || (await inApp(app, id, '1')) !== '(not open)', { timeout: 5000 }).toBe(true)
     if (await byHand.count()) await byHand.click()
     await expect.poll(() => inApp(app, id, 'document.readyState'), { timeout: 5000 }).toBe('complete')
-  }).toPass({ timeout: 40_000 })
+  }).toPass({ timeout: 40_000 }).catch(async (e: Error) => {
+    // What was there instead, for whoever reads the failure.
+    const seen = await page.evaluate(() => [...document.querySelectorAll('[data-testid^="app"]')].map((x) => `${x.getAttribute('data-testid')} ${x.getAttribute('data-app-id') ?? ''} ${(x as HTMLElement).offsetWidth}: ${(x as HTMLElement).innerText.slice(0, 80)}`).join('\n'))
+    throw new Error(`${e.message}\n${id} did not open. On screen:\n${seen}`)
+  })
 }
 
 /** Runs a script in an app's own page (its main world, as its own code would run). */

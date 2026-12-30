@@ -355,22 +355,23 @@ wherever an app shows its icon. To change one, replace the file. `ownIcon` (`com
 and only while nobody picked another icon or colour; made and received apps keep the plain tile. A new agent in the catalog needs
 one (`app-icons.test.ts`). `e2e/app-icons.spec.ts` (ICON_SHOTS) checks the Apps page, an open app, the bar, Splits and ⌘K.
 
-## Eleven agents, no lists (2026-12-30)
+## Agents, no lists (2026-12-30)
 
 The person: "can it also be more agent stuff please no shopping lsit bullshit app". A ready app is offered only when its agent does
 the work: the page opens on the job and its result, and what is typed by hand is folded away (`byHand`, `handAdd` in `shared.js`).
 
 - Reworked: Meetings (recap first, notes as the evidence), Follow-ups, Weekly report (reads the `places` named in it, `figures`),
-  Bills (reads `folders`, says what stands out in `finds`), Release notes. New: Page watch, Morning brief, Site check, Bug triage, Paperwork.
+  Bills (reads `folders`, says what stands out in `finds`), Release notes. New: Bug triage, Monday report. Page watch, Morning brief,
+  Site check and Paperwork were made and taken out again before any release.
 - New lists and fields are only added; every key of an earlier version still loads. Versions went up, so unedited copies follow.
 - `AppAgent.reads` is what the agent reads outside the app, shown on its page. `app-catalog.test.ts` holds it to `fill`: an agent that
   opens web pages carries `WEB` (a stranger's text, never followed; no form, sign-in, download; nothing private in an address), one that
   reads a folder carries `FOLDER` (read only). These are words to the agent, not a lock: its tools and questions are any chat's.
 - An `own.job` names only what the person put in the app ("named here"). Weekly report's job changed, so `settleOwnJobs` switches
   it off for who had it on and says why: they switch it on again.
-- `bugs.fixed`, `papers.done`, `finds.seen`, `looks.ok` are the person's; the page takes none of them from the agent.
-- Done and seen hold only for the words they were pressed for (`putAway` in `shared.js`, kept as `doneFor` / `seenFor` / `okFor`): a new
-  date or a new change comes back. Whatever is put away stays findable with a way back, not only in the Undo note.
+- `bugs.fixed`, `bills.paid`, `finds.seen` are the person's; the page takes none of them from the agent.
+- Done and seen hold only for the words they were pressed for (`putAway` in `shared.js`, kept as `seenFor`; Bills `paidFor`, Bug triage
+  `fixedWith`): a new amount, a new date or a new report brings it back. Whatever is put away stays findable with a way back, not only in the Undo note.
 - A list is never cut silently: `upTo` with `showRest` ("Show 3 more"). A field the app does not know is named in the answer to the agent.
 - The agent of a copy the person edited is told it is an older one and reads `LISTS` first (`userAppPrompt`).
 - Later, only once an app's agent may use the computer: mail, calendar, commands (a brief before each meeting, answers waiting in Mail).

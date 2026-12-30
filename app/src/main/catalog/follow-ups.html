@@ -129,7 +129,7 @@ function draw() {
   line.placeholder = DB.people.length ? 'Name, company, note, day' : 'Ana Ruiz, Kontor 9, offer sent, Friday'
   if (!DB.people.length) {
     const s = stamp({ next: today() })
-    $('now').replaceChildren(el('article', 'letter blank', el('div', 'top', el('p', '', AGENT ? 'Say above who you wait for, and what you wrote last. The next message lies here for you to read, change and send.' : 'Write down who you’re waiting for. On the day, they come to the top.'), s), el('div', 'lines', ...'12345'.split('').map(() => el('i')))))
+    $('now').replaceChildren(el('article', 'letter blank', el('div', 'top', el('p', '', AGENT ? 'Say above who you wait for, and what you wrote last. The next message lies here for you to read, change and send.' : 'Write down who you’re waiting for. On the day, they come to the top.'), s)))
     hand.open ||= !AGENT
     $('all').replaceChildren(hand); return
   }
