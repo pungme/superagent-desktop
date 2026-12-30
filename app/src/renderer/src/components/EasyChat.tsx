@@ -3250,6 +3250,7 @@ export const EasyChat = memo(function EasyChat({
   // inline, prominently, right above the composer (see the return below).
   const guardrailAsks = useStore((s) => s.guardrailAsks)
   const resolveGuardrailAsk = useStore((s) => s.resolveGuardrailAsk)
+  const answerKeyUse = useStore((s) => s.answerKeyUse)
   // A key box can stay open for hours: it has its own place, so a permission asked meanwhile still shows.
   const myGuardrailAsk = guardrailAsks.find((a) => a.sessionId === chatId && a.kind !== 'key')
   const myKeyAsks = guardrailAsks.filter((a) => a.sessionId === chatId && a.kind === 'key')
@@ -9141,9 +9142,7 @@ export const EasyChat = memo(function EasyChat({
           ask={myGuardrailAsk}
           agentName={agentName}
           boxRef={guardRef}
-          onAnswer={(yes, always) =>
-            resolveGuardrailAsk(myGuardrailAsk.requestId, yes, always)
-          }
+          onAnswer={(yes, always) => answerKeyUse(myGuardrailAsk, yes, always)}
         />
       )}
       {myGuardrailAsk?.kind === 'login' && !myGuardrailAsk.card && (

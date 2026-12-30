@@ -5,6 +5,7 @@
   --k-soft: #52525b;
   --k-field: #fff;
   --k-warn: #9a5b00;
+  --k-what: #f4f4f5;
   --k-bad: #b42318;
   max-height: min(70vh, 640px);
   overflow-y: auto;
@@ -15,6 +16,7 @@
     --k-soft: #a1a1aa;
     --k-field: #101012;
     --k-warn: #f0b35a;
+    --k-what: #101012;
     --k-bad: #ff8a7d;
   }
 }
@@ -154,42 +156,128 @@
   opacity: 0.45;
   cursor: default;
 }
+/* --- "Use a key?": as short as it can be read (KeyUseCard) --- */
+.key-card.key-use {
+  flex-shrink: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 11px 13px 12px;
+}
+/* Inside the Conductor's strip or an agent's card: that one draws the box. */
+.key-card.key-use.inside {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  animation: none;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.key-use .easy-guard-head {
+  flex: none;
+  align-items: flex-start;
+  font-size: 13px;
+  line-height: 18px;
+}
+.key-use .key-glyph {
+  margin-top: 1px;
+}
+.key-use .easy-guard-head strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .key-says {
-  margin: 8px 0 0;
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  line-height: 1.4;
   overflow-wrap: anywhere;
 }
 .key-says span {
-  color: var(--text-dim);
+  color: var(--k-soft);
 }
 .key-says q {
   quotes: '“' '”';
 }
-.key-use .easy-guard-preview {
-  margin-top: 10px;
-  max-height: 260px;
-}
-.key-use .easy-guard-why {
-  margin: 10px 0 12px;
-}
-.key-use .easy-guard-why.key-always {
-  flex: none;
-  margin: 0;
-  padding-top: 8px;
-}
-/* The text scrolls in a short or narrow pane; the answers stay in sight. */
-.key-card.key-use {
-  display: flex;
-  flex-direction: column;
-}
+/* The text scrolls in a short or narrow pane; the warning and the answers stay in sight. */
 .key-use-body {
   flex: 0 1 auto;
-  min-height: 110px;
+  min-height: 72px;
   overflow-y: auto;
+}
+.key-what {
+  margin-top: 8px;
+  padding: 7px 9px;
+  border: 1px solid var(--k-line);
+  border-radius: 8px;
+  background: var(--k-what);
+}
+.key-what pre {
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  line-height: 17px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.key-place {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--k-soft);
+  overflow-wrap: anywhere;
+}
+/* Whole lines only: every line in here is 17 px, and so is the gap between two parts. */
+.key-scroll {
+  max-height: round(down, clamp(68px, 100vh - 600px, 306px), 17px);
+  overflow-y: auto;
+}
+.key-more-text p {
+  margin: 17px 0 0;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--k-soft);
+}
+.key-warns p {
+  margin: 7px 0 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--k-soft);
+}
+.key-warns {
+  flex: none;
+}
+.key-warns p.code {
+  color: var(--k-warn);
+}
+.key-warns p + p {
+  margin-top: 4px;
+}
+.key-details {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--k-soft);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.key-details:hover {
+  color: inherit;
 }
 .key-use .easy-guard-actions {
   flex: none;
   flex-wrap: wrap;
-  padding-top: 10px;
+  padding-top: 9px;
+}
+.key-use .easy-guard-actions button {
+  padding: 5px 11px;
+}
+/* The half second a new card takes no yes is not shown as switched off. */
+.key-use.seen .easy-guard-actions button:disabled {
+  opacity: 1;
 }
 .key-allowed code {
   display: block;

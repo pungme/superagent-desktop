@@ -343,24 +343,56 @@ function KeyRow({
   )
 }
 
-/** "Claude wants to use the key …": one command, or a few, shown in full before the yes. */
+/** A card that just came up takes no yes yet: the click may have been meant for what was there before. */
+const SETTLE_MS = 500
+
+/**
+ * "Claude wants to use the key …", the same card wherever it shows: the agent's chat, its Conductor card
+ * and the strip above Main's message box. A few lines (shared/keys.ts `shortUse`), with the exact command
+ * and the whole note under "Details". The warning for this command always shows, and a command too long
+ * for the short form has to be opened before a yes. A yes is a real click on a button here: no key and
+ * no script gives it.
+ */
 export function KeyUseCard({
   ask,
   agentName,
+  who,
+  tools,
+  inside = false,
   onAnswer,
   boxRef
 }: {
   ask: GuardrailAsk
   agentName: string
+  /** Who asks, when the card is not in that agent's own chat. */
+  who?: React.ReactNode
+  /** More at the end of the title's line ("+2 more", "Open"). */
+  tools?: React.ReactNode
+  /** Drawn inside another card: no box of its own. */
+  inside?: boolean
   /** `always`: from now on, for exactly this command. */
   onAnswer: (yes: boolean, always: boolean) => void
   boxRef?: React.Ref<HTMLDivElement>
 }): React.JSX.Element {
   const [first, ...rest] = ask.preview.split('\n')
+  const short = ask.card?.short
+  const [open, setOpen] = useState(!short)
+  // Once all of it was on screen, folding it again takes nothing back.
+  const [seen, setSeen] = useState(!short?.cut)
+  const [settled, setSettled] = useState(false)
+  useEffect(() => {
+    const t = setTimeout(() => setSettled(true), SETTLE_MS)
+    return () => clearTimeout(t)
+  }, [])
+  const yes = (e: React.MouseEvent, always: boolean): void => {
+    e.stopPropagation()
+    if (e.nativeEvent.isTrusted && settled && seen) onAnswer(true, always)
+  }
+  const wait = !seen ? 'Show all of the command first' : undefined
   return (
     <div
       ref={boxRef}
-      className="easy-guard key-card key-use"
+      className={`easy-guard key-card key-use${inside ? ' inside' : ''}${seen ? ' seen' : ''}`}
       role="alertdialog"
       aria-modal="false"
       aria-label="Use a key?"
@@ -371,29 +403,63 @@ export function KeyUseCard({
       <div className="easy-guard-head">
         <KeyGlyph />
         <strong>
-          {agentName} wants to {first.replace(/^Use/, 'use').replace(/ in:$/, '')}
+          {who ?? agentName} wants to {first.replace(/^Use/, 'use').replace(/ in:$/, '')}
         </strong>
+        {tools}
       </div>
       <div className="key-use-body">
         {/* The agent's claim, quoted as its own words: plain text, and never Superagent speaking. */}
         <p className="key-says" data-testid="key-use-says">
           <span>{agentName} says:</span> <q>{ask.card?.says}</q>
         </p>
-        {/* All of it, never folded: this is what the yes is for. */}
-        <pre className="easy-guard-preview" data-testid="key-use-what">
-          {rest.join('\n')}
-        </pre>
-        <p className="easy-guard-why">{ask.card?.note}</p>
+        <div className="key-what">
+          {/* Opened, everything scrolls in this one box, a whole number of lines tall. */}
+          <div className={open ? 'key-scroll' : undefined} data-testid="key-use-scroll">
+            <pre data-testid="key-use-what">{open || !short ? rest.join('\n') : short.what}</pre>
+            {open && (
+              <div className="key-more-text" data-testid="key-use-details">
+                <p>{ask.card?.note}</p>
+                <p data-testid="key-use-always-note">{ask.card?.always ?? ask.card?.noAlways}</p>
+              </div>
+            )}
+          </div>
+          {!open && short && (
+            <p className="key-place" data-testid="key-use-where">
+              {short.where}
+            </p>
+          )}
+        </div>
       </div>
-      {/* Not part of what scrolls: how far an Always goes is read before it is pressed. */}
-      <p className="easy-guard-why key-always" data-testid="key-use-always-note">
-        {ask.card?.always ?? ask.card?.noAlways}
-      </p>
+      {short && (
+        <div className="key-warns">
+          <p className={short.code ? 'code' : ''} data-testid="key-use-warn">
+            {short.warn}{' '}
+            <button
+              type="button"
+              className="key-details"
+              aria-expanded={open}
+              data-testid="key-use-more"
+              onClick={(e) => {
+                e.stopPropagation()
+                setOpen(!open)
+                setSeen(true)
+              }}
+            >
+              {open ? 'Less' : seen ? 'Details' : 'Show all of the command'}
+            </button>
+          </p>
+          {/* How far an Always goes is read before it is pressed. */}
+          {short.always && <p data-testid="key-use-always-short">{short.always}</p>}
+        </div>
+      )}
       <div className="easy-guard-actions">
         <button
           className="easy-guard-deny"
           data-testid="key-use-deny"
-          onClick={() => onAnswer(false, false)}
+          onClick={(e) => {
+            e.stopPropagation()
+            onAnswer(false, false)
+          }}
         >
           Deny
         </button>
@@ -402,7 +468,9 @@ export function KeyUseCard({
           <button
             className="easy-guard-once"
             data-testid="key-use-always"
-            onClick={() => onAnswer(true, true)}
+            disabled={!settled || !seen}
+            title={wait}
+            onClick={(e) => yes(e, true)}
           >
             Always allow
           </button>
@@ -410,7 +478,9 @@ export function KeyUseCard({
         <button
           className="easy-guard-trust"
           data-testid="key-use-once"
-          onClick={() => onAnswer(true, false)}
+          disabled={!settled || !seen}
+          title={wait}
+          onClick={(e) => yes(e, false)}
         >
           Allow once
         </button>

@@ -18,7 +18,7 @@ import { defaultChat } from './lib/default-chat'
 import type { TreeGroup, Routine, Chat, GuardrailAsk, SpacesState, Workspace } from '../../preload'
 import { clashWords, keepErrorText } from '../../shared/keep-words'
 import { toProvider, type AgentProvider } from '../../shared/agent-provider'
-import { announceAnswered, onAnswered } from './lib/permission-answered'
+import { announceAnswered, announceUnanswered, onAnswered } from './lib/permission-answered'
 import { inWorktree, worktreeProject } from '../../shared/worktree-path'
 
 export type WorkspaceStatus = 'idle' | 'working' | 'needs-you'
@@ -397,6 +397,8 @@ interface CoveState {
   guardrailAsks: GuardrailAsk[]
   startGuardrailListener: () => void
   resolveGuardrailAsk: (requestId: string, approve: boolean, trustRest: boolean) => void
+  /** The person's answer to the use of a key, from any copy of its card. */
+  answerKeyUse: (ask: GuardrailAsk, yes: boolean, always: boolean) => void
   // Claude's current task list from TodoWrite (live in the chat), keyed by chat
   // id — each conversation keeps its own list, so two chats in one project don't
   // overwrite each other's checklist.
@@ -1224,6 +1226,24 @@ export const useStore = create<CoveState>((set, get) => ({
     announceAnswered(requestId, approve)
     window.cove.guardrailResolve(requestId, approve, trustRest)
     set((s) => ({ guardrailAsks: s.guardrailAsks.filter((a) => a.requestId !== requestId) }))
+  },
+  answerKeyUse: (ask, yes, always) => {
+    const id = ask.requestId
+    announceAnswered(id, yes)
+    set((s) => ({ guardrailAsks: s.guardrailAsks.filter((a) => a.requestId !== id) }))
+    void window.cove
+      .keyUseAnswer(id, ask.preview, yes, always)
+      .catch(() => 'no' as const)
+      .then((r) => {
+        if (r !== 'no') return
+        // Not taken, and it still waits: every copy shows it again.
+        announceUnanswered(id)
+        set((s) =>
+          s.guardrailAsks.some((a) => a.requestId === id)
+            ? s
+            : { guardrailAsks: [...s.guardrailAsks, ask] }
+        )
+      })
   },
   todos: {},
   setTodos: (chatId, todos) => set((s) => ({ todos: { ...s.todos, [chatId]: todos } })),

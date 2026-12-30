@@ -14,6 +14,9 @@ import { CommandPreview, HeldNote, TurnTrust } from './ApprovalAsk'
 import { PermissionButtons } from './PermissionButtons'
 import { usePermissionKeys } from '../lib/use-permission-keys'
 import { AutoAllowStripButton } from './AutoAllow'
+import { KeyUseCard } from './KeyCard'
+import { keyAtKeyCard, keyUseOf } from '../lib/key-use'
+import { useStore } from '../state'
 import './approval-strip.css'
 
 type Asking = ConductorSession & { approval: NonNullable<ConductorSession['approval']> }
@@ -28,6 +31,10 @@ type Asking = ConductorSession & { approval: NonNullable<ConductorSession['appro
  * top of the chat, over the conversation). Answering here, on the card or in the agent's own chat
  * is one answer (lib/permission-answered.ts). Nothing shows while no agent waits, and nothing in
  * any chat that is not a Main.
+ *
+ * The use of a key shows its whole card here (KeyUseCard, the same request object as in the agent's own
+ * chat) and is answered by a click on it only: no key approves it, ⌘⏎ says so. The box a key is typed in
+ * stays in the agent's chat, and so does a key's card this window never got (`openOnly`: Open).
  */
 export function ConductorEscalations({
   workspaceId,
@@ -80,6 +87,11 @@ export function ConductorEscalations({
   )
   const cur = asking[at] as Asking | undefined
   const curId = cur?.approval.requestId
+  const asks = useStore((s) => s.guardrailAsks)
+  const answerKeyUse = useStore((s) => s.answerKeyUse)
+  const keyUse = keyUseOf(asks, cur?.approval)
+  // ⌘⏎ was pressed at a key's card: it says that only a click counts.
+  const [pressed, setPressed] = useState<string | null>(null)
   // Which request has its command open: a new one on show starts folded.
   const [openFor, setOpenFor] = useState<string | null>(null)
   const open = !!curId && openFor === curId
@@ -113,8 +125,12 @@ export function ConductorEscalations({
     box,
     act: (a: ApprovalAction) => {
       if (!cur) return
-      if (cur.approval.openOnly && (a === 'approve' || a === 'deny')) {
-        if (a === 'approve') inspect(cur)
+      if (cur.approval.openOnly) {
+        // A key is never allowed or denied from the keyboard: someone may be typing to the Conductor.
+        const k = keyAtKeyCard(a, !!keyUse)
+        if (k === 'say-click') setPressed(cur.approval.requestId)
+        else if (k === 'inspect') inspect(cur)
+        else if (k) step(k === 'next' ? 1 : -1)
       } else if (a === 'approve') answer(cur, true)
       else if (a === 'deny') answer(cur, false)
       else if (a === 'inspect') inspect(cur)
@@ -123,6 +139,17 @@ export function ConductorEscalations({
   })
 
   if (!cur) return null
+  const moreButton = several ? (
+    <button
+      className={`aps-more${list ? ' on' : ''}`}
+      aria-expanded={list}
+      title={`${asking.length - 1} more waiting (${hintOf('prev')} / ${hintOf('next')} to step through)`}
+      onClick={() => setList((v) => !v)}
+      data-testid="approval-strip-more"
+    >
+      +{asking.length - 1} more
+    </button>
+  ) : null
   return (
     <div
       ref={box}
@@ -155,6 +182,36 @@ export function ConductorEscalations({
           ))}
         </ul>
       )}
+      {keyUse ? (
+        <>
+          <KeyUseCard
+            key={keyUse.requestId}
+            ask={keyUse}
+            inside
+            agentName="It"
+            who={<Who s={cur} />}
+            tools={
+              <span className="aps-tools">
+                {moreButton}
+                <button
+                  className="aps-link"
+                  title={`Open this agent (${hintOf('inspect')})`}
+                  onClick={() => inspect(cur)}
+                  data-testid="approval-strip-open"
+                >
+                  Open
+                </button>
+              </span>
+            }
+            onAnswer={(yes, always) => answerKeyUse(keyUse, yes, always)}
+          />
+          {pressed === keyUse.requestId && (
+            <p className="aps-click" role="status" data-testid="approval-strip-click">
+              A key is allowed with a click, not from the keyboard.
+            </p>
+          )}
+        </>
+      ) : (
       <Request
         key={cur.approval.requestId}
         s={cur}
@@ -164,17 +221,7 @@ export function ConductorEscalations({
           <>
             {/* Auto-allow never answers for a key. */}
             {!cur.approval.openOnly && <AutoAllowStripButton workspaceId={workspaceId} />}
-            {several ? (
-              <button
-                className={`aps-more${list ? ' on' : ''}`}
-                aria-expanded={list}
-                title={`${asking.length - 1} more waiting (${hintOf('prev')} / ${hintOf('next')} to step through)`}
-                onClick={() => setList((v) => !v)}
-                data-testid="approval-strip-more"
-              >
-                +{asking.length - 1} more
-              </button>
-            ) : null}
+            {moreButton}
           </>
         }
         buttons={
@@ -190,6 +237,7 @@ export function ConductorEscalations({
           />
         }
       />
+      )}
     </div>
   )
 }

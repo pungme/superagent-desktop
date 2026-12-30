@@ -26,6 +26,7 @@ import {
   tailChatEvents
 } from './store'
 import { doneLine } from '../shared/done-line'
+import type { ShortUse } from '../shared/keys'
 import { describeApproval } from '../shared/approval-words'
 import { copyBeforeWrite } from './copy-on-write'
 import {
@@ -202,6 +203,25 @@ export function gateIsMacOnly(requestId: string): boolean {
   return pendingGates.get(requestId)?.macOnly ?? false
 }
 
+/**
+ * The person's answer to a key's card in the app's own window (keys:use-answer): in the agent's chat, on
+ * its Conductor card or in Main's strip. `shown` is the text that copy of the card drew: a yes counts
+ * only for exactly what waits here under this id, once, and not after its time. 'gone': there is nothing
+ * left to answer; 'no': it still waits.
+ */
+export function answerKeyUse(
+  requestId: string,
+  shown: string,
+  approve: boolean,
+  always: boolean
+): 'ok' | 'gone' | 'no' {
+  const p = pendingGates.get(requestId)
+  if (!p) return 'gone'
+  if (!isKeyUse(p.toolName) || p.preview !== shown) return 'no'
+  return resolveGate(requestId, approve, approve && always, 'desktop') ? 'ok' : 'no'
+}
+const isKeyUse = (toolName: string): boolean => /__run_with_key$/.test(toolName)
+
 /** Use of a key or a saved login: answered at the Mac, or by a phone through resolveSecureGate only. */
 export function gateIsLogin(requestId: string): boolean {
   return !!pendingGates.get(requestId)?.login
@@ -231,6 +251,8 @@ export interface ApprovalCard {
   always?: string
   /** Why it is not. */
   noAlways?: string
+  /** The same in a few lines (shared/keys.ts `shortUse`); the preview and the note stay the whole of it. */
+  short?: ShortUse
 }
 
 /** How long a card waits when it is not what its kind says, and whether it outlives its call (secure-ask.ts). */
@@ -1513,7 +1535,9 @@ export function uninstallHooks(): void {
 }
 
 /** `trusted` (logins.ts): the message comes from the app's own window, its top frame. */
-export function registerHookIpc(trusted: (e: Electron.IpcMainEvent) => boolean): void {
+export function registerHookIpc(
+  trusted: (e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) => boolean
+): void {
   // Module scope must stay Electron-free (tests import this file): IPC wiring
   // belongs here, at registration time.
   ipcMain.on('notify:prefs', (_e, prefs: { done?: boolean; needsYou?: boolean }) => {
@@ -1526,8 +1550,13 @@ export function registerHookIpc(trusted: (e: Electron.IpcMainEvent) => boolean):
   ipcMain.on('guardrail:resolve', (e, requestId: string, approve: boolean, trustRest: boolean) => {
     // "Always" for a key or a login lasts: only from the card itself, never from a page or the dot.
     if (approve && trustRest && pendingGates.get(requestId)?.login && !trusted(e)) return
+    // A yes to the use of a key says what it was for (below); without that it is none.
+    if (approve && isKeyUse(pendingGates.get(requestId)?.toolName ?? '')) return
     resolveGate(requestId, approve, trustRest, 'desktop')
   })
+  ipcMain.handle('keys:use-answer', (e, id: unknown, shown: unknown, yes: unknown, always: unknown) =>
+    trusted(e) ? answerKeyUse(String(id), String(shown), yes === true, always === true) : 'no'
+  )
   ipcMain.handle('hooks:status', () => hooksInstalled())
   ipcMain.handle('hooks:install', () => installHooks())
   ipcMain.handle('hooks:uninstall', () => {

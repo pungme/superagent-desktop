@@ -3,7 +3,7 @@ import type { UserApp } from '../shared/user-apps'
 import type { Opened, Saved, ShareCheck } from '../main/user-app-share'
 import type { CutWhy, EndStep } from '../shared/queued-interrupt'
 import type { LoginMeta, LoginInput } from '../shared/logins'
-import type { KeyAnswer, KeyAnswerResult, KeyAskView, KeyMeta } from '../shared/keys'
+import type { KeyAnswer, KeyAnswerResult, KeyAskView, KeyMeta, ShortUse } from '../shared/keys'
 import type { RemoteEnv, ProbeResult as RemoteProbe } from '../shared/remote-env'
 const transcriptFlushers = new Set<() => Promise<void>>()
 import type { TermTab } from '../shared/terminal'
@@ -405,7 +405,7 @@ export interface GuardrailAsk {
    *  'browser' = may the agent move to the user's own browser (toolName is its name). */
   kind?: 'guardrail' | 'permission' | 'handoff' | 'browser' | 'login' | 'key'
   /** A command that uses a kept key: its sentence, and what the agent says it is for. */
-  card?: { note: string; says: string; always?: string; noAlways?: string }
+  card?: { note: string; says: string; always?: string; noAlways?: string; short?: ShortUse }
 }
 
 export interface BoardCard {
@@ -2332,6 +2332,13 @@ export interface CoveApi {
   onGuardrailResolved: (cb: (requestId: string) => void) => () => void
   /** Answer a gate: approve/deny, and whether to trust the rest of this turn. */
   guardrailResolve: (requestId: string, approve: boolean, trustRest: boolean) => void
+  /** Answer the use of a key: `shown` is the card's own text, and a yes counts for nothing else. */
+  keyUseAnswer: (
+    requestId: string,
+    shown: string,
+    yes: boolean,
+    always: boolean
+  ) => Promise<'ok' | 'gone' | 'no'>
   onFocusWorkspace: (cb: (workspaceId: string) => void) => () => void
   /** Superagent's own version (package.json / bundle), not Claude Code's. */
   appVersion: () => Promise<string>
@@ -3330,6 +3337,8 @@ const cove: CoveApi = {
     subscribe('guardrail:resolved', (r) => cb((r as { requestId: string }).requestId)),
   guardrailResolve: (requestId, approve, trustRest) =>
     ipcRenderer.send('guardrail:resolve', requestId, approve, trustRest),
+  keyUseAnswer: (requestId, shown, yes, always) =>
+    ipcRenderer.invoke('keys:use-answer', requestId, shown, yes, always),
   onFocusWorkspace: (cb) => subscribe('hook:focus-workspace', (id) => cb(id as string)),
   appVersion: () => ipcRenderer.invoke('app:version'),
   updateCheck: () => ipcRenderer.invoke('update:check'),

@@ -22,6 +22,8 @@ import { reviewNote } from '../../../shared/conductor-review'
 import { NudgeChip } from './NudgeChip'
 import { SleepHint } from './SleepHint'
 import { BrowsingHint } from './MiniBrowser'
+import { KeyUseCard } from './KeyCard'
+import { keyUseOf } from '../lib/key-use'
 import { ApprovalLine, ApprovalWhat, HeldNote, TurnTrust } from './ApprovalAsk'
 import {
   agentTopic,
@@ -355,6 +357,7 @@ export function ConductorPanel({
   // reading the whole record re-drew every card each time Main's browser opened or closed.
   const agentIds = useMemo(() => mineIds.slice(1), [mineIds])
   const browserOpen = useLiveStoreShallow((s) => pickOf(s.browserOpen, agentIds), live)
+  const keyAsks = useStore((s) => s.guardrailAsks)
   const [picked, setPicked] = useState<string | null>(null)
   // Questions folded "for now" on their cards (lib/ask-collapse.ts), remembered across restarts.
   const folds = useAskFolds()
@@ -1602,6 +1605,7 @@ export function ConductorPanel({
     // In a custom group the label is not the state: the row keeps its whole pill.
     // A slim row in a custom group says its state in a word ("Waiting", "Done"): the label above
     // is the group's, so the word is what tells its state (the reason is the tooltip).
+    const keyUse = keyUseOf(keyAsks, s.approval)
     const groupWord = slim && inCustom(s) && !slotPill(s) ? GROUP_LABEL[groupOf(s)] : null
     // A Waiting card, slim or open, says why in a line of its own under its title (2026-12-16, "if
     // its waiting it should say why": the chip beside the title was cut to "Pung picks what…").
@@ -2029,7 +2033,20 @@ export function ConductorPanel({
           </div>
         )}
         <SimThumb chatId={s.chatId} />
-        {s.approval && (
+        {s.approval && keyUse && (
+          // The same card as in the agent's chat and Main's strip. A slim row has no room: Open there.
+          <div className="cr-ask" data-testid="conductor-approval">
+            <KeyUseCard
+              key={keyUse.requestId}
+              ask={keyUse}
+              inside
+              agentName="It"
+              who="It"
+              onAnswer={(yes, always) => useStore.getState().answerKeyUse(keyUse, yes, always)}
+            />
+          </div>
+        )}
+        {s.approval && !keyUse && (
           <div className="cr-ask" data-testid="conductor-approval">
             <ApprovalWhat key={s.approval.requestId} approval={s.approval} />
             <span className="cr-ask-btns">

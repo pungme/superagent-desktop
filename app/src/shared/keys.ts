@@ -414,7 +414,104 @@ export function usePreview(
   return lines.join('\n')
 }
 
-/** The sentence under the title of the use card: true for this way of giving the key. */
+/** A use of keys in a few lines, for the card. What it leaves out is one click away, and says so. */
+export interface ShortUse {
+  /** The commands, long paths as `~/…/stack/chat.mjs`. */
+  what: string
+  /** Part of `what` is missing at its end: no yes before all of it was on screen. */
+  cut?: boolean
+  /** Where it runs and how the key gets there. */
+  where: string
+  /** The warning for this command. Never behind a click. */
+  warn: string
+  /** `warn` is about code an agent may have written. */
+  code?: boolean
+  /** What "Always allow" would cover, when it is offered. */
+  always?: string
+}
+
+export const SHORT_MAX = 240
+export const SHORT_LINES = 4
+
+/**
+ * A long full path with its middle left out, always marked by `…`; anything else as it is. Never an
+ * address, a path with `..`, or one with a character that `quoted` would put in quotes.
+ */
+export function shortPath(arg: string, home = ''): string {
+  const m = /^(--?[\w-]+=@?|@)?(\/[\w.@+%-]+(?:\/[\w.@+%-]+)+\/?)$/.exec(arg)
+  if (!m || /\/\.\.?(\/|$)/.test(m[2])) return quoted(arg)
+  const own = !!home && m[2].startsWith(home + '/')
+  const parts = (own ? m[2].slice(home.length) : m[2]).split('/').filter(Boolean)
+  const end = m[2].endsWith('/') ? '/' : ''
+  const root = own ? '~' : ''
+  const short =
+    parts.length > 3
+      ? `${root}/${own ? '' : `${parts[0]}/`}…/${parts.slice(-2).join('/')}${end}`
+      : `${root}/${parts.join('/')}${end}`
+  return (m[1] ?? '') + short
+}
+
+const SHORT_GIVEN: Record<KeyGiveAs, string> = {
+  pipe: 'through a pipe',
+  stdin: 'on its input',
+  file: 'in a temporary file',
+  env: 'as'
+}
+
+export function shortUse(
+  uses: KeyUse[],
+  commands: { argv: string[]; path: string }[],
+  cwd: string | null,
+  o: { home: string; code: boolean; always?: 'script' | 'program' }
+): ShortUse {
+  const all = commands.map((c) => [c.path, ...c.argv.slice(1)])
+  // Two different files that would read the same are both shown whole.
+  const reads = new Map<string, Set<string>>()
+  for (const a of all.flat()) {
+    const s = shortPath(a, o.home)
+    reads.set(s, (reads.get(s) ?? new Set()).add(a))
+  }
+  const word = (a: string): string => {
+    const s = shortPath(a, o.home)
+    return reads.get(s)!.size > 1 ? quoted(a) : s
+  }
+  const lines = all.map((argv) => argv.map(word).join(' '))
+  for (const u of uses)
+    if (u.template)
+      lines.push(
+        `Text around “${u.key}”:`,
+        ...u.template.split(/\r?\n/).map((l) => '  ' + visible(l))
+      )
+  const whole = lines.join('\n')
+  let what = lines.slice(0, SHORT_LINES).join('\n')
+  if (what.length > SHORT_MAX) what = what.slice(0, SHORT_MAX).replace(/\s+\S*$/, '')
+  const cut = what !== whole
+  const how = uses.map(
+    (u) =>
+      `${uses.length > 1 ? `“${u.key}”` : 'key'} ${SHORT_GIVEN[u.as]}${u.env ? `${u.as === 'env' ? '' : ','} ${u.env}` : ''}`
+  )
+  return {
+    what: cut ? `${what} …` : what,
+    ...(cut ? { cut } : {}),
+    where: [cwd ? `Runs in ${shortPath(cwd, o.home)}` : 'Runs in an empty folder', ...how].join(
+      ' · '
+    ),
+    warn: o.code
+      ? 'Runs project files an agent may have written: they can do anything with the key.'
+      : 'The command can use the key fully: check what it does and where it sends.',
+    ...(o.code ? { code: true } : {}),
+    ...(o.always
+      ? {
+          always:
+            o.always === 'script'
+              ? 'Always allow: just this command, for every agent here. Only the script’s folder is checked for changes.'
+              : 'Always allow: just this command, for every agent here.'
+        }
+      : {})
+  }
+}
+
+/** The whole sentence under "Details" on the use card: true for this way of giving the key. */
 export function useNote(uses: KeyUse[], script: boolean): string {
   const weak = uses.some((u) => u.as === 'file' || u.as === 'env')
   return (

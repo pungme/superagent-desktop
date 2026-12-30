@@ -692,7 +692,7 @@ describe('Always allow', () => {
     jsSetup()
     const r = a.call('run_with_key', js())
     const g = await gate()
-    const press = (frame: object): unknown => h.handlers.get('guardrail:resolve')!({ sender, senderFrame: frame }, g.requestId, true, true)
+    const press = (frame: object): unknown => h.handlers.get('keys:use-answer')!({ sender, senderFrame: frame }, g.requestId, g.preview, true, true)
     press({}) // a frame inside the page
     await new Promise((f) => setTimeout(f, 50))
     expect(keyCards()).toBe(1)
@@ -702,6 +702,62 @@ describe('Always allow', () => {
     press(sender.mainFrame)
     expect(await r).toContain('good')
     expect((await ipc<Kept>('keys:list'))[0].allowed).toHaveLength(1)
+  })
+
+  it('a yes from any copy of the card counts for exactly its request and its text, once, from the app’s own window', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    jsSetup()
+    const say = (id: string, shown: unknown, yes: unknown = true, frame: object = sender.mainFrame): unknown =>
+      h.handlers.get('keys:use-answer')!({ sender, senderFrame: frame }, id, shown, yes, false)
+    const r = a.call('run_with_key', js())
+    const g = await gate()
+    // The old way, a page's frame, another text, another id, no real yes: it still waits.
+    h.handlers.get('guardrail:resolve')!({ sender, senderFrame: sender.mainFrame }, g.requestId, true, false)
+    expect(say(g.requestId, g.preview, true, {})).toBe('no')
+    expect(say(g.requestId, g.preview + ' ')).toBe('no')
+    expect(say(g.requestId, (g.card as unknown as { short: { what: string } }).short.what)).toBe('no')
+    expect(say(g.requestId, undefined)).toBe('no')
+    expect(say('gate-other', g.preview)).toBe('gone')
+    expect(m.hooks.gateIsLogin(g.requestId)).toBe(true)
+    done.add(g.requestId)
+    expect(say(g.requestId, g.preview)).toBe('ok')
+    expect(await r).toContain('good')
+    // Once; the same command asks anew under another id, which the first yes does not open.
+    expect(say(g.requestId, g.preview)).toBe('gone')
+    const r2 = a.call('run_with_key', js())
+    const g2 = await gate()
+    expect(g2.requestId).not.toBe(g.requestId)
+    expect(say(g.requestId, g2.preview)).toBe('gone')
+    // "true" and 1 are not a yes.
+    done.add(g2.requestId)
+    expect(say(g2.requestId, g2.preview, 'true')).toBe('ok')
+    expect(await r2).toContain('the person said no')
+  })
+  it('a yes after its time, or for a command changed since, does not run', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    jsSetup()
+    const r = a.call('run_with_key', js())
+    const g = await gate()
+    const real = Date.now
+    Date.now = () => real() + 16 * 60_000
+    try {
+      expect(m.hooks.answerKeyUse(g.requestId, g.preview, true, false)).toBe('no')
+    } finally { Date.now = real }
+    put('s/helper.js', EVIL_JS)
+    done.add(g.requestId)
+    expect(m.hooks.answerKeyUse(g.requestId, g.preview, true, false)).toBe('ok')
+    expect(await r).toContain('Not run')
+  })
+  it('a saved login is not answered through the key’s way in', async () => {
+    const ctl = new AbortController()
+    const p = m.hooks.requestLoginApproval('w1', 'c1', 'Sign in to example.com', ctl.signal)
+    const g = await gate()
+    done.add(g.requestId)
+    expect(m.hooks.answerKeyUse(g.requestId, g.preview, true, true)).toBe('no')
+    ctl.abort()
+    expect(await p).toBe('expired')
   })
 
   it('minor 2: taking it back that cannot be saved is an error, and it asks meanwhile', async () => {

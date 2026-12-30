@@ -108,7 +108,8 @@ test('real data: a pasted kubeconfig is used by kubectl and seen by nobody', asy
   const ws = sql(`SELECT id FROM workspaces WHERE name = '${PROJECT}' AND conductorChatId IS NOT NULL`)
   const main = sql(`SELECT conductorChatId FROM workspaces WHERE id = '${ws}'`)
   const worker = sql(`SELECT id FROM chats WHERE conductorParentId = '${main}' ORDER BY ticketNumber DESC LIMIT 1`)
-  sql(`UPDATE chats SET conductorClosedAt = NULL WHERE id = '${worker}'`)
+  // A finished agent is closed again by itself, and its card goes with it.
+  sql(`UPDATE chats SET conductorClosedAt = NULL, conductorState = 'waiting' WHERE id = '${worker}'`)
   sql(
     `UPDATE kv SET value = (SELECT COALESCE(spaceId, 'default') FROM workspaces WHERE id = '${ws}') WHERE key = 'space.active'`
   )
@@ -358,6 +359,7 @@ current-context: prod
     })
     await expect(page.locator('[data-testid="key-use"]:visible')).toBeVisible({ timeout: 60_000 })
     await expect(page.locator('[data-testid="key-use-always"]:visible')).toHaveCount(0)
+    await page.locator('[data-testid="key-use-more"]:visible').click()
     await expect(page.locator('[data-testid="key-use-always-note"]:visible')).toContainText('use a file that is not checked')
     await shoot('11-kubeconfig-from-disk-card', '[data-testid="key-use"]:visible')
     await page.locator('[data-testid="key-use-deny"]:visible').click()
@@ -415,17 +417,20 @@ current-context: prod
           return b.bottom <= el.getBoundingClientRect().bottom && b.height > 0
         }, id)
       ).toBe(true)
-    // How far it goes and how to take it back are read without scrolling, to the last word.
+    // The warning and how far an Always goes are read without scrolling and without a click.
     expect(
       await use.evaluate((el) => {
-        const n = el.querySelector('[data-testid="key-use-always-note"]')!
         const c = el.getBoundingClientRect()
-        const b = n.getBoundingClientRect()
         const up = el.querySelector('.easy-guard-actions')!.getBoundingClientRect()
-        return b.top >= c.top && b.bottom <= up.top + 1 && n.scrollHeight <= n.clientHeight + 1 && el.scrollHeight <= el.clientHeight + 1
+        return ['key-use-warn', 'key-use-always-short'].every((t) => {
+          const b = el.querySelector(`[data-testid="${t}"]`)!.getBoundingClientRect()
+          return b.top >= c.top && b.bottom <= up.top + 1
+        }) && el.scrollHeight <= el.clientHeight + 1
       })
     ).toBe(true)
+    await use.getByTestId('key-use-more').click()
     await expect(use.getByTestId('key-use-always-note')).toContainText('Take it back in Settings')
+    await use.getByTestId('key-use-more').click()
     await use.evaluate((el) => ((el as HTMLElement).style.width = ''))
     await use.getByTestId('key-use-always').click()
     expect(await first).toContain('round 1 done')
@@ -450,6 +455,7 @@ current-context: prod
     }).catch(() => '')
     await expect(use).toBeVisible({ timeout: 60_000 })
     await expect(use.getByTestId('key-use-always')).toHaveCount(0)
+    await use.getByTestId('key-use-more').click()
     await expect(use.getByTestId('key-use-always-note')).toContainText('can’t be always allowed')
     await shoot('9-no-always-card', '[data-testid="key-use"]:visible')
     await use.getByTestId('key-use-deny').click()
@@ -465,6 +471,7 @@ current-context: prod
     })
     await expect(use).toBeVisible({ timeout: 60_000 })
     await expect(use.getByTestId('key-use-always')).toHaveCount(0)
+    await use.getByTestId('key-use-more').click()
     await expect(use.getByTestId('key-use-always-note')).toContainText('a few programs Superagent knows well')
     await shoot('9-itself-a-script-card', '[data-testid="key-use"]:visible')
     await use.getByTestId('key-use-once').click()
@@ -478,6 +485,7 @@ current-context: prod
     })
     await expect(use).toBeVisible({ timeout: 60_000 })
     await expect(use.getByTestId('key-use-always')).toHaveCount(0)
+    await use.getByTestId('key-use-more').click()
     await expect(use.getByTestId('key-use-always-note')).toContainText('a few programs Superagent knows well')
     await shoot('10-launcher')
     await shoot('10-launcher-card', '[data-testid="key-use"]:visible')

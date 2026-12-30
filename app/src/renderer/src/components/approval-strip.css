@@ -144,3 +144,28 @@
 .aps-list .aps-who {
   margin-right: 6px;
 }
+
+/* A key's own card in the strip (KeyUseCard): the title's line carries "+N more" and Open. */
+.aps-tools {
+  flex: none;
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+}
+.aps-tools button {
+  padding: 0 5px;
+  line-height: 18px;
+}
+.aps .key-use .aps-who {
+  font-weight: 400;
+}
+.aps-click {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+/* A key's card gives up room before the message box does, in a very short window. */
+.aps:has(.key-use) {
+  flex-shrink: 1;
+  min-height: 0;
+}

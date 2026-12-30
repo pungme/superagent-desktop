@@ -56,7 +56,7 @@ An agent wrote `~/.curlrc` / `~/.kube/kuberc`, and a command the person had allo
     afterwards is not (a script may write beside itself, and that must not cost it its Always). The card says an agent could misuse it.
   - A late Always leaves no one-time yes behind; replacing, deleting or taking back drops unused ones (`dropGrants`).
   - Kept sealed in the vault, with a counter in the Keychain, so an old copy of the vault cannot bring one back.
-  - Only the card in the app's own window gives it, never the phone or the dot. Taken back in Settings -> Logins.
+  - Only the card in the app's own window gives it (the agent's chat, Main's strip, the agents' list), never the phone or the dot. Taken back in Settings -> Logins.
 - **The surroundings are built up, not cleaned** (`keyEnv`): a new empty home per command, PATH, a few names. Never pass
   `process.env` on. It runs in an empty folder unless it is a project tool or `in_project`; then the card names the folder and warns.
 - **`guardArgs`** (`shared/key-guard.ts`): curl, ssh, scp and psql have a list of ALLOWED switches; all others are refused. A list of
@@ -75,11 +75,27 @@ An agent wrote `~/.curlrc` / `~/.kube/kuberc`, and a command the person had allo
   the card says "tries to hide". A command the person allows can send or re-code the key: their yes is the wall. Before Save the
   clipboard is readable by any program. An agent set on it can watch a `file` / `env` run, or replace a program in a folder
   the person's account can write to before it asks.
-- A box waits 4 minutes inside the call; after that the agent is told by a message when it is answered. The Conductor's
-  strip, cards and Today offer only Open (`openOnly`). Keys are managed in Settings -> Logins.
+- A box waits 4 minutes inside the call; after that the agent is told by a message when it is answered. For that box the
+  Conductor's strip, cards and Today offer only Open (`openOnly`). Keys are managed in Settings -> Logins.
 - Tests: `shared/keys.test.ts`, `shared/key-guard.test.ts`, `main/key-run.test.ts`, `main/key-files.test.ts`, `main/keys.test.ts` (the review's attacks, with
   the real curl and kubectl); real data `e2e/keys-real.spec.ts` (COVE_PERF_DATA, KEYS_SHOTS: every project folder a scratch
   one, a made-up cluster, new random keys each run, a force quit, searches everything for the key).
+
+## Allowed in the Conductor, on a short card (2026-12-30)
+
+"this allow thing should be also on the main conductor no? and it could be more compact please"
+
+- **One card, one request**: `KeyUseCard` is drawn in the agent's chat, in Main's strip (`ConductorEscalations`) and on the agent's card in the
+  wide list, always from the same `guardrailAsks` object (`keyUseOf`). `guardrail:resolved` clears every copy. The slim column and Today keep Open.
+- **Why `openOnly` stays**: the strip shows one line and ⌘⏎ approves there, and `conductor:answer` checks neither the window nor what was
+  shown. So `conductor:answer` still refuses keys. A yes goes only through `keys:use-answer` (`answerKeyUse` in hooks.ts): the app's own window, one
+  request id, the exact text that was on screen, once. `guardrail:resolve` takes no yes for a key.
+- **Click only**: ⌘⏎ at a key says so and does nothing (`keyAtKeyCard`). A new card takes no yes for 500 ms, so a double click answers one request.
+- **The short form** (`shortUse`, shared/keys.ts) is made in main and never sent back as the thing approved. Only the middle of a plain local path is
+  left out; an address, `..` or two names that would look alike stay whole. Too long for the card: no yes before "Show all of the command".
+  The warning for project code is always on the card, never only behind Details.
+- Opened, one box scrolls, a whole number of 17 px lines tall. Tests: `KeyUseCard.test.ts`, `lib/agent-guard-marks.test.ts`, `main/keys.test.ts`; real
+  data `e2e/key-card-compact-real.spec.ts` (COVE_PERF_DATA, KEYCARD_SHOTS, KEYCARD_PROJECT).
 
 ## Answered from the phone (2026-12-27): use of a key, use of a saved login
 

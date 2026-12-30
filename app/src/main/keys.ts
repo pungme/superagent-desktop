@@ -1,7 +1,7 @@
 import { app, clipboard, ipcMain, shell } from 'electron'
 import { createHash, randomUUID } from 'crypto'
 import { existsSync, readFileSync, realpathSync, statSync } from 'fs'
-import { tmpdir } from 'os'
+import { homedir, tmpdir } from 'os'
 import { basename, delimiter, isAbsolute, join } from 'path'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
@@ -38,6 +38,7 @@ import {
   templateProblem,
   tidyValue,
   useNote,
+  shortUse,
   usePreview,
   valueProblem,
   visible,
@@ -668,7 +669,12 @@ export function registerKeyTools(
       const card = {
         note: useNote(uses, script || !!cwd || files),
         says,
-        ...('no' in standing ? { noAlways: standing.no } : { always: alwaysNote(standing.script) })
+        ...('no' in standing ? { noAlways: standing.no } : { always: alwaysNote(standing.script) }),
+        short: shortUse(uses, found, cwd, {
+          home: homedir(),
+          code: script || !!cwd || files,
+          ...('no' in standing ? {} : { always: standing.script ? 'script' : 'program' })
+        })
       }
       const always = (): boolean => {
         if ('no' in standing) return false

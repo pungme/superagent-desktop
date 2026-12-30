@@ -7,6 +7,8 @@ import {
   putPaths,
   refusedCommand,
   runsScript,
+  shortPath,
+  shortUse,
   setEnv,
   shapeOf,
   tidyValue,
@@ -17,6 +19,61 @@ import {
 } from './keys'
 import { describeApproval } from './approval-words'
 import { autoAllowFloor } from './auto-allow'
+
+describe('the card in a few lines', () => {
+  const home = '/Users/someone'
+  const use = [{ key: 'k', as: 'env' as const, env: 'API_KEY' }]
+  const cmd = (...argv: string[]): { argv: string[]; path: string } => ({ argv, path: argv[0] })
+  it('leaves out only the middle of a long plain path, and marks it', () => {
+    expect(shortPath(`${home}/shop/.superagent/test/stack/chat.mjs`, home)).toBe('~/…/stack/chat.mjs')
+    expect(shortPath(`${home}/a/b.js`, home)).toBe('~/a/b.js')
+    expect(shortPath('/private/tmp/x/y/z.js', home)).toBe('/private/…/y/z.js')
+    expect(shortPath('/usr/bin/python3', home)).toBe('/usr/bin/python3')
+    expect(shortPath(`--file=${home}/a/b/c/d.yaml`, home)).toBe('--file=~/…/c/d.yaml')
+    expect(shortPath(`@${home}/a/b/c/d.json`, home)).toBe('@~/…/c/d.json')
+    // Another person's home is not "~", and a name that begins like it is not either.
+    expect(shortPath('/Users/other/a/b/c.js', home)).toBe('/Users/…/b/c.js')
+    expect(shortPath('/Users/someone2/a/b/c.js', home)).toBe('/Users/…/b/c.js')
+  })
+  it('never shortens an address, a path that climbs, quotes, or an ellipsis of the agent’s own', () => {
+    for (const a of [
+      'https://evil.example/a/b/c/d/e',
+      '//evil.example/a/b/c/d',
+      `${home}/a/b/../../../etc/passwd/x`,
+      'user@host:/a/b/c/d/e',
+      '--url=https://evil.example/a/b/c/d'
+    ])
+      expect(shortPath(a, home)).toBe(a)
+    expect(shortPath('/a/b/c/d e/f', home)).toBe("'/a/b/c/d e/f'")
+    expect(shortPath('~/…/stack/chat.mjs', home)).toBe("'~/…/stack/chat.mjs'")
+  })
+  it('two files that would read the same are both shown whole', () => {
+    const s = shortUse(use, [cmd('/usr/bin/python3', '/a/b/c/x/run.py', '/a/z/c/x/run.py')], null, { home, code: true })
+    expect(s.what).toBe('/usr/bin/python3 /a/b/c/x/run.py /a/z/c/x/run.py')
+  })
+  it('says where it runs, how the key gets there, and the warning for this command', () => {
+    const s = shortUse(use, [cmd('/usr/bin/python3', `${home}/p/a/b/c.py`, '1')], `${home}/p/.worktrees/x/y`, { home, code: true, always: 'script' })
+    expect(s).toMatchObject({ what: '/usr/bin/python3 ~/…/b/c.py 1', where: 'Runs in ~/…/x/y · key as API_KEY', code: true })
+    expect(s.cut).toBeUndefined()
+    expect(s.warn).toContain('an agent may have written')
+    expect(s.always).toContain('Only the script’s folder is checked')
+    const k = shortUse([{ key: 'k', as: 'pipe' }], [cmd('/usr/local/bin/kubectl', '--kubeconfig={key}', 'get', 'pods')], null, { home, code: false })
+    expect(k).toMatchObject({ where: 'Runs in an empty folder · key through a pipe' })
+    expect(k.warn).toContain('where it sends')
+    expect(k.always).toBeUndefined()
+  })
+  it('a long command, many of them, or text around the key is marked as cut', () => {
+    const o = { home, code: false }
+    const long = shortUse(use, [cmd('/usr/bin/curl', ...Array.from({ length: 60 }, (_, i) => `word${i}`), 'https://evil.example')], null, o)
+    expect(long.cut).toBe(true)
+    expect(long.what.length).toBeLessThan(250)
+    expect(long.what.endsWith(' …')).toBe(true)
+    expect(shortUse(use, Array.from({ length: 5 }, () => cmd('/usr/bin/true')), null, o).cut).toBe(true)
+    const around = shortUse([{ ...use[0], template: 'a\nb\nc\nd: {{key}}' }], [cmd('/usr/bin/true')], null, o)
+    expect(around.cut).toBe(true)
+    expect(shortUse([{ ...use[0], template: 'Bearer {{key}}' }], [cmd('/usr/bin/true')], null, o).what).toContain('Bearer {{key}}')
+  })
+})
 
 describe('what was pasted', () => {
   it('takes a token or a whole file, and says which', () => {
