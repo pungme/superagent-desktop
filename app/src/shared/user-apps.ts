@@ -89,7 +89,48 @@ export interface AppAgentState {
   last?: { text: string; at: number }
   /** Asked then, and it stopped without an answer. */
   stopped?: number
+  /** What the person started with one action, while the chat is still about it (shared/app-job.ts). */
+  job?: AppJobState
+  /** What waits in the app and was never looked into. */
+  open?: AppOpenItem[]
+  /** The entry the person chose in the page, whose address or file can be opened. */
+  picked?: { text: string; where: string }
 }
+export interface AppJobState {
+  what: string
+  at: number
+  /** "4 sources" since it started. */
+  found?: string
+  item?: string
+  /** The last things it did for this job, oldest first. */
+  steps?: { text: string; done: boolean }[]
+  /** Cut off, and Superagent is trying again by itself. */
+  waits?: string
+  trouble?: AppTrouble
+}
+export interface AppTrouble {
+  why: 'signin' | 'limit' | 'offline' | 'stopped' | 'failed'
+  text: string
+  /** The account that can be signed in again from here. */
+  accountId?: string
+}
+export interface AppOpenItem {
+  id: string
+  text: string
+}
+/** What the person gave an app to start on: words, files or folders, or an entry that waits there. */
+export interface AppGiven {
+  words?: string
+  paths?: string[]
+  item?: string
+  /** A button of the app's (AppAction.label), with the folder in `paths` if it asks for one. */
+  action?: string
+  /** `words` are a follow-up on the result, said as they are. */
+  follow?: true
+  /** The last one once more. */
+  again?: true
+}
+export type AppStarted = { ok: true } | { ok: false; why: string; offline?: true }
 export interface AppOwnTime {
   /** shared/app-schedule.ts */
   when: string

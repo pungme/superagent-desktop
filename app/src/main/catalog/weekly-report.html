@@ -30,7 +30,7 @@ ul { list-style: none; margin: 0; padding: 0; font: 500 16.5px/1.42 var(--text) 
 li small { color: var(--dim); font: 600 12.5px/1.9 -apple-system, "Segoe UI", system-ui, sans-serif; white-space: nowrap } li.new small { color: var(--red) }
 .none { color: var(--dim); font: 500 15px/1.5 var(--text); margin: 0 }
 .figures { display: flex; flex-wrap: wrap; margin: 0; border-bottom: 1.5px solid var(--ink) } .figures div { flex: 1 1 150px; padding: 13px 18px 13px 0 } .figures dt { font: 700 clamp(38px, 9vw, 58px)/1 var(--news); letter-spacing: -.02em; font-variant-numeric: lining-nums } .figures dd { margin: 5px 0 0; font: 500 15px/1.35 var(--text); color: var(--dim) }
-.small { margin-top: 14px } .reads { margin-top: 18px } .reads button, .hand { border-radius: 0 } .byhand .kinds { margin: 0 } .ask.first q { border-radius: 0; font-family: var(--text) }
+.small { margin-top: 14px } .reads { margin-top: 18px } .reads button, .hand { border-radius: 0 } .byhand .kinds { margin: 0 }
 .foot { display: flex; flex-wrap: wrap; gap: 14px 20px; align-items: center; justify-content: space-between; padding-top: 16px; border-top: 1.5px solid var(--ink) }
 .came { border-radius: 0 }
 </style>
@@ -90,8 +90,8 @@ function draw() {
   else {
     story.classList.add('unwritten')
     story.append(el('h2', 'head', mine.length ? 'Your headline goes here' : 'Your week, written up'), el('div', 'grey', el('i'), el('i'), el('i')))
-    story.append(!AGENT ? el('p', 'none', 'Keep a line whenever something moves.') : mine.length || DB.places.length ? ask('Write my report for this week') : firstJob('Write my report for this week from what changed in this folder:'))
-    if (AGENT && !mine.length && !DB.places.length) story.append(el('p', 'none small', 'Name the projects or folders you work in, and tell it what no file shows. The headline, the story and the three columns are written from that.'))
+    story.append(!AGENT ? el('p', 'none', 'Keep a line whenever something moves.') : '')
+    if (AGENT && !mine.length && !DB.places.length) story.append(el('p', 'none small', 'Choose your project’s folder above. The headline, the story and the three columns are written from what changed in it this week.'))
     hand.open ||= !AGENT
   }
   p.append(story)
@@ -111,7 +111,7 @@ function draw() {
   p.append(cols)
   const from = reads('places', 'Written from', 'Where it reads', [['name', 'Name', 'line', true], ['where', 'Folder or address', 'line', true]])
   if (from) from.append(mine.length ? 'and ' + plural(mine.length, 'note') : '')
-  if (r) p.append(el('div', 'foot', ask(own ? 'Write my report again with the new notes' : 'Put this report in my mail drafts'), el('span', '', button('link', own ? 'Show the report' : `Show my ${plural(mine.length, 'note')}`, '', () => { notes = !notes; redraw() }))))
+  if (r) p.append(el('div', 'foot', '', el('span', '', button('link', own ? 'Show the report' : `Show my ${plural(mine.length, 'note')}`, '', () => { notes = !notes; redraw() }))))
   p.append(from, hand)
 }
 const redraw = again(draw)

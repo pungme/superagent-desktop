@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { APP_TOUCHES, CATALOG, OFFERED, type CatalogApp } from '../../../shared/app-catalog'
+import { APP_TOUCHES, CATALOG, OFFERED, type AppUse, type CatalogApp } from '../../../shared/app-catalog'
 import { APP_FILE_EXT } from '../../../shared/user-app-package'
 import type { UserApp } from '../../../shared/user-apps'
 import {
-  addOurApp,
   appMenu,
   askNewApp,
   askSend,
+  getOurApp,
   openApp,
   openAppFile,
   setAppsView,
@@ -18,7 +18,7 @@ import { agentLine, useNow } from './AppAgent'
 import { AppName } from './AppName'
 import { AppTile } from './AppTile'
 import type { Tile } from './app-icons'
-import { APP_PICTURES } from './app-pictures'
+import { appPicture } from './app-pictures'
 
 import { scheduleWords } from '../../../shared/app-schedule'
 import { BUILTIN_APPS, orderedApps } from '../../../shared/strip-apps'
@@ -32,7 +32,20 @@ const madeBy = (a: UserApp): string =>
       ? 'From someone else'
       : 'Made by you'
 
-/** Apps, each an agent with a job: the person's own, one click each, and ours, one click to its first job. The box searches both, or becomes a wish. */
+/** What an app may use, in the words of a shop's label. */
+const USES: Record<AppUse, [string, string]> = {
+  web: ['The web', 'M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0ZM2 8h12M8 2c-4 4-4 8 0 12M8 2c4 4 4 8 0 12'],
+  files: ['Files you give it', 'M4 1.5h5L12.5 5v9.5h-8.5zM9 1.5V5h3.5'],
+  projects: ['Projects you choose', 'M1.5 4V3a1 1 0 0 1 1-1H6l1.5 2h6a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z'],
+  mail: ['Your mail', 'M1.5 3.5h13v9h-13zM2 4l6 5 6-5'],
+  microphone: ['The microphone', 'M8 1.5a2 2 0 0 1 2 2v4a2 2 0 0 1-4 0v-4a2 2 0 0 1 2-2ZM3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.5']
+}
+
+/**
+ * Apps, as a shop: ours, each with Get, and Open once the person has it; its own page with a big picture;
+ * and the person's own below. The box searches both, or becomes a wish. What we offer, its order and what
+ * stands first come from the catalog alone (shared/app-catalog.ts).
+ */
 export function AppsPage(): React.JSX.Element {
   const view = useUserApps((s) => s.view)
   const apps = useUserApps((s) => s.apps)
@@ -42,6 +55,8 @@ export function AppsPage(): React.JSX.Element {
   const now = useNow()
   const [q, setQ] = useState('')
   const [renaming, setRenaming] = useState<string | null>(null)
+  const [getting, setGetting] = useState<string | null>(null)
+  const [failed, setFailed] = useState<string | null>(null)
   const membership = useStripApps()
   const ordered = orderedApps(membership, apps)
   const active = ordered.flatMap((a) => (a.kind === 'own' ? [a.app] : []))
@@ -54,10 +69,11 @@ export function AppsPage(): React.JSX.Element {
   const mineFound = active.filter((a) =>
     found(a.name, CATALOG.find((c) => c.id === a.catalogId)?.line ?? '')
   )
-  // An added one is above, among the person's own.
-  const ours = OFFERED.filter((c) => !added(c) && found(c.name, c.line))
+  const ours = OFFERED.filter((c) => found(c.name, c.line))
   const builtins = BUILTIN_APPS.filter((b) => found(b.name, b.line))
-  const removed = apps.filter((a) => membership.removed.includes(a.id) && found(a.name, ''))
+  // One of ours that was removed has its Get above; that brings it back with what was in it.
+  const inShop = (a: UserApp): boolean => a.origin === 'ours' && OFFERED.some((c) => c.id === a.catalogId)
+  const removed = apps.filter((a) => membership.removed.includes(a.id) && !inShop(a) && found(a.name, ''))
 
   const row = (
     key: string,
@@ -77,24 +93,79 @@ export function AppsPage(): React.JSX.Element {
       {actions}
     </div>
   )
-  /** One of ours as what it is: an agent, its job, and the one thing that puts it to work. */
-  const agentCard = (c: CatalogApp): React.JSX.Element => (
-    <div key={c.id} className="appsp-agent" data-app={c.id}>
+  /** Get adds it, and brings a removed one back as it was. Then the same button opens it. */
+  const get = async (c: CatalogApp): Promise<void> => {
+    if (getting) return
+    const have = added(c)
+    if (have) return setAppAdded(have.id, true)
+    setFailed(null)
+    setGetting(c.id)
+    const id = await getOurApp(c.id)
+    setGetting(null)
+    if (!id) setFailed(c.id)
+  }
+  const getButton = (c: CatalogApp): React.JSX.Element => {
+    const mine = added(c)
+    const has = mine && !membership.removed.includes(mine.id)
+    return has ? (
+      <button className="appsp-get has" aria-label={`Open ${c.name}`} onClick={() => openApp(mine.id)}>
+        Open
+      </button>
+    ) : (
+      <button className="appsp-get" aria-label={`Get ${c.name}`} disabled={getting === c.id} onClick={() => void get(c)}>
+        {getting === c.id ? 'Adding…' : 'Get'}
+      </button>
+    )
+  }
+  const oops = (c: CatalogApp): React.ReactNode =>
+    failed === c.id && (
+      <p className="appsp-error" role="alert">
+        It could not be added. Free some space if the disk is full, then try again.
+      </p>
+    )
+  const shopRow = (c: CatalogApp): React.JSX.Element => (
+    <div key={c.id} className="appsp-item-row" data-app={c.id}>
       <button className="appsp-open" title={`About ${c.name}`} onClick={() => setAppsView({ item: c.id })}>
-        <AppTile app={c} size={34} />
+        <AppTile app={c} size={52} />
         <span>
           <b>{c.name}</b>
           <small>{c.line}</small>
         </span>
       </button>
-      {startButton(c, 'appsp-bt')}
+      {getButton(c)}
+      {oops(c)}
     </div>
   )
-  const startButton = (c: CatalogApp, className: string): React.JSX.Element => (
-    <button className={`${className} appsp-start`} onClick={() => void addOurApp(c.id, c.agent?.first.say)}>
-      {c.agent?.first.label ?? 'Add'}
-    </button>
+  /** The first of them, large, with its picture. */
+  const lead = (c: CatalogApp): React.JSX.Element => (
+    <div key={c.id} className="appsp-lead" data-app={c.id}>
+      <button className="appsp-lead-pic" aria-label={`About ${c.name}`} onClick={() => setAppsView({ item: c.id })}>
+        {picture(c)}
+      </button>
+      <div className="appsp-lead-foot">
+        <button className="appsp-open" onClick={() => setAppsView({ item: c.id })}>
+          <AppTile app={c} size={52} />
+          <span>
+            <b>{c.name}</b>
+            <small>{c.line}</small>
+          </span>
+        </button>
+        {getButton(c)}
+      </div>
+      {oops(c)}
+    </div>
   )
+  const picture = (c: CatalogApp): React.ReactNode => {
+    const p = appPicture(c.id)
+    return (
+      p && (
+        <picture className="appsp-pic">
+          <img className="light" src={p.light} alt={`${c.name} with example entries`} />
+          <img className="dark" src={p.dark} alt="" />
+        </picture>
+      )
+    )
+  }
   const state = (a: UserApp): React.JSX.Element =>
     asks.some((x) => x.sessionId === a.chatId) ? (
       <small className="warn">Needs you</small>
@@ -228,93 +299,100 @@ export function AppsPage(): React.JSX.Element {
     const tile = c ?? mine
     if (!tile) return <p className="appsp-note">That app is gone.</p>
     const name = mine?.name ?? c!.name
-    const picture = c && APP_PICTURES[c.id]
+    const away = !!mine && membership.removed.includes(mine.id)
     return (
       <>
-        <div className="appsp-head">
-          <AppTile app={tile} size={56} />
+        <div className="appsp-head big">
+          <AppTile app={tile} size={84} />
           <div>
             <h1>{name}</h1>
             <p>{c?.line ?? (mine ? madeBy(mine) : '')}</p>
+            {mine && away && <p>What you had in it is still there.</p>}
           </div>
-          {mine ? (
-            <>
-              <button
-                className="appsp-bt quiet"
-                onClick={() => setAppAdded(mine.id, membership.removed.includes(mine.id))}
-              >
-                {membership.removed.includes(mine.id) ? 'Add' : 'Remove'}
-              </button>
-              <button className="appsp-bt" onClick={() => askSend(mine.id)}>
-                Send to someone…
-              </button>
-              <button className="appsp-bt go" onClick={() => openApp(mine.id)}>
+          {mine && !away && (
+            <button className="appsp-bt quiet" aria-label={`Remove ${name}`} title="Takes it out of your apps. What is in it is kept." onClick={() => setAppAdded(mine.id, false)}>
+              Remove
+            </button>
+          )}
+          {mine && (
+            <button className="appsp-bt" onClick={() => askSend(mine.id)}>
+              Send to someone…
+            </button>
+          )}
+          {c && !c.retired ? (
+            getButton(c)
+          ) : mine && away ? (
+            <button className="appsp-get" onClick={() => setAppAdded(mine.id, true)}>
+              Add
+            </button>
+          ) : (
+            mine && (
+              <button className="appsp-get has" onClick={() => openApp(mine.id)}>
                 Open
               </button>
-            </>
-          ) : (
-            startButton(c!, 'appsp-bt go')
+            )
           )}
         </div>
-        <div className="appsp-item">
-          {picture && (
-            <picture className="appsp-pic">
-              <img
-                className="light"
-                src={picture.light}
-                alt={`${name} with a few example entries`}
-              />
-              <img className="dark" src={picture.dark} alt="" />
-            </picture>
+        {c && oops(c)}
+        {c && picture(c)}
+        <div className="appsp-facts">
+          {c?.agent && (
+            <section>
+              <h2>What it does</h2>
+              <ul>
+                {c.agent.does.map((d) => (
+                  <li key={d}>{d}</li>
+                ))}
+              </ul>
+              {c.agent.own && (
+                <p>
+                  {`It can also work by itself, for example ${scheduleWords(c.agent.own.when).replace(/^\w/, (x) => x.toLowerCase()).replace(/^fri/, 'Fri')}. That is off until you switch it on.`}
+                </p>
+              )}
+            </section>
           )}
-          <dl>
-            {c?.agent && (
+          <section>
+            <h2>What it may use</h2>
+            {c?.agent ? (
               <>
-                <dt>What it does for you</dt>
-                <dd>
-                  <ul>
-                    {c.agent.does.map((d) => (
-                      <li key={d}>{d}</li>
-                    ))}
-                  </ul>
-                </dd>
-                <dt>What its agent reads</dt>
-                <dd>{c.agent.reads}</dd>
-                <dt>When it works</dt>
-                <dd>
-                  When you ask it, in the chat beside it.
-                  {c.agent.own &&
-                    ` It can also do this by itself, for example ${scheduleWords(c.agent.own.when).replace(/^\w/, (x) => x.toLowerCase()).replace(/^fri/, 'Fri')}. That is off until you switch it on.`}
-                </dd>
+                <div className="appsp-uses">
+                  {c.agent.uses.map((u) => (
+                    <span key={u}>
+                      <svg viewBox="0 0 16 16" aria-hidden="true">
+                        <path d={USES[u][1]} />
+                      </svg>
+                      {USES[u][0]}
+                    </span>
+                  ))}
+                </div>
+                <p>{c.agent.reads}</p>
+                <p>Its agent works with your current permission setting, like any chat.</p>
               </>
+            ) : (
+              <p>{APP_TOUCHES}</p>
             )}
-            <dt>{c?.agent ? 'What the page itself can touch' : 'What it can touch'}</dt>
-            <dd>{APP_TOUCHES}</dd>
-            <dt>Where you find it</dt>
-            <dd>On this page and in the bar beside your chat. ⌘K can open it from anywhere.</dd>
-            <dt>Made by</dt>
-            <dd>
+          </section>
+          <section>
+            <h2>Good to know</h2>
+            <p>
               {c
-                ? 'Superagent. New versions come with Superagent’s own updates.'
-                : mine && madeBy(mine)}
+                ? 'Made by Superagent. New versions come with Superagent’s own updates.'
+                : mine && `${madeBy(mine)}.`}
               {mine?.origin === 'received' &&
-                '. Superagent has not checked it. Its agent can touch only this app’s own files.'}
-            </dd>
-            <dt>Make it yours</dt>
-            <dd>
-              Write what to change in the chat beside it. That agent can then read what you keep in
-              it.
-            </dd>
-          </dl>
+                ' Superagent has not checked it. Its agent can touch only this app’s own files.'}
+            </p>
+            <p>To change the app itself, say so in the chat beside it. That agent can read what you keep in it.</p>
+          </section>
         </div>
       </>
     )
   }
 
-  const agents = ours.length > 0 && (
-    <section aria-label="Ready to work">
-      <h2>Ready to work</h2>
-      <div className="appsp-agents">{ours.map(agentCard)}</div>
+  const [top, ...rest] = q.trim() ? [undefined, ...ours] : ours
+  const shop = ours.length > 0 && (
+    <section aria-label="Get apps">
+      {top && lead(top)}
+      <div className="appsp-shop">{rest.map((c) => c && shopRow(c))}</div>
     </section>
   )
 
@@ -356,15 +434,15 @@ export function AppsPage(): React.JSX.Element {
             item(view.item)
           ) : (
             <>
-              <h1 className="appsp-hero">There’s an agent for that.</h1>
-              <p className="appsp-sub">Give one a job. It reads, sorts and writes in its own chat, and the result stands beside it.</p>
+              <h1 className="appsp-hero">Apps that do the work</h1>
+              <p className="appsp-sub">Get one, give it the thing, and its agent starts at once.</p>
               <Search q={q} setQ={setQ} enter={enter} />
-              {!active.length && agents}
+              {shop}
               <section aria-label="Your apps">
                 <h2>Your apps</h2>
                 {!active.length && !membership.builtins.length && (
                   <p className="appsp-note">
-                    None yet. Start one above, or create your own by saying what it should do.
+                    None yet. Get one above, or create your own by saying what it should do.
                   </p>
                 )}
                 <div className="appsp-tiles">{mineFound.map(own)}</div>
@@ -377,7 +455,6 @@ export function AppsPage(): React.JSX.Element {
                   </>
                 )}
               </section>
-              {active.length > 0 && agents}
               {(removed.length > 0 || builtins.some((b) => !membership.builtins.includes(b.id))) && (
               <section aria-label="Ready to add">
                 <h2>Ready to add</h2>

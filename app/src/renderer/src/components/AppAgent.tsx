@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { agentOf } from '../../../shared/app-catalog'
 import { DAYS, OWN_JOB_CHANGED, parseSchedule, scheduleWords } from '../../../shared/app-schedule'
 import type { UserApp } from '../../../shared/user-apps'
-import { changeApp, closeOwnTime, giveJob, setOwnTime, useUserApps } from '../lib/user-apps'
+import { changeApp, closeOwnTime, setOwnTime, useUserApps } from '../lib/user-apps'
 import { useStore } from '../state'
+import { AppStartField, AppWorking } from './AppStart'
 
 /** "just now", "12 min ago", "3 h ago", "Friday", "4 Dec". */
 export function agoWords(at: number, now: number): string {
@@ -39,54 +40,69 @@ export function useNow(every = 30_000): number {
 const nextDay = (at: number): string =>
   new Date(at).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })
 
-/** Above an app: its agent. What it does now or did last, what it needs, its next job, and when it works by itself. */
+/** Above an app: its agent. What it is given, what it does now or did last, what it needs, and when it works by itself. */
 export function AppAgentStrip({ app }: { app: UserApp }): React.JSX.Element {
-  const line = agentLine(app, useNow())
+  const now = useNow(app.working ? 1000 : 30_000)
+  const line = agentLine(app, now)
   const job = agentOf(app)
-  const { own } = app
-  const next = !job ? undefined : line.kind === 'ready' ? job.first : job.next
+  const running = line.kind === 'now' || line.kind === 'needs'
+  if (!job)
+    return (
+      <div className={`uapp-agentbar ${line.kind}`} data-testid="app-agent" data-state={line.kind}>
+        <Doing line={line} />
+        <button className="uapp-job" disabled={line.kind === 'now'} onClick={() => changeApp(app.id)}>
+          {line.kind === 'needs' ? 'Answer it' : 'Give it a job'}
+        </button>
+      </div>
+    )
+  const trouble = !running && app.agent?.job?.trouble
   return (
-    <div className={`uapp-agentbar ${line.kind}`} data-testid="app-agent" data-state={line.kind}>
+    <div className={`uapp-agentpanel ${line.kind}`} data-testid="app-agent" data-state={trouble ? 'trouble' : line.kind}>
+      {running ? <AppWorking app={app} now={now} /> : <AppStartField key={app.id} app={app} job={job} />}
+      {!running && (line.kind === 'last' || job.own) && (
+        <div className="uapp-agentbar">
+          {line.kind === 'last' && !trouble ? <Doing line={line} found={app.agent?.job?.found} /> : <span className="uapp-doing" />}
+          <OwnTime app={app} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Doing({ line, found }: { line: ReturnType<typeof agentLine>; found?: string }): React.JSX.Element {
+  return (
+    <>
       <i className="uapp-dot" aria-hidden="true" />
       <p className="uapp-doing" role="status" title={line.text}>
-        <b>{{ now: 'Now', needs: 'Needs you', last: 'Last', stopped: 'Last', ready: '' }[line.kind]}</b>
+        <b>{{ now: 'Now', needs: 'Needs you', last: found ? `Done, ${found}` : 'Done', stopped: 'Last', ready: '' }[line.kind]}</b>
         <span>{line.text}</span>
         {line.when && <small>{line.when}</small>}
       </p>
-      {job?.own &&
-        (own?.on ? (
-          <span className="uapp-own on">
-            <button
-              className="uapp-act"
-              title={own.missed ? `Last time: ${own.missed}` : `Next: ${nextDay(own.next)}. Press to change it.`}
-              onClick={() => useUserApps.setState({ ownTime: app.id })}
-            >
-              {own.missed ? <em>Not done last time</em> : 'By itself'}: {scheduleWords(own.when)}
-            </button>
-            <button className="uapp-act" aria-label="Stop working by itself" onClick={() => void setOwnTime(app.id, null)}>
-              Stop
-            </button>
-          </span>
-        ) : (
-          <button className="uapp-act uapp-own" onClick={() => useUserApps.setState({ ownTime: app.id })}>
-            {own?.missed === OWN_JOB_CHANGED ? 'Its own job changed. Look again…' : 'Let it work by itself…'}
-          </button>
-        ))}
-      {line.kind === 'needs' ? (
-        <button className="uapp-job" onClick={() => changeApp(app.id)}>
-          Answer it
-        </button>
-      ) : (
-        <button
-          className="uapp-job"
-          disabled={app.working}
-          title={app.working ? 'One job at a time. You can still write to it in the chat.' : undefined}
-          onClick={() => (next ? giveJob(app.id, next.say) : changeApp(app.id))}
-        >
-          {next?.label ?? 'Give it a job'}
-        </button>
-      )}
-    </div>
+    </>
+  )
+}
+
+/** "By itself: Fridays at 3 PM", or the way to switch that on. */
+function OwnTime({ app }: { app: UserApp }): React.JSX.Element | null {
+  const { own } = app
+  if (!agentOf(app)?.own) return null
+  return own?.on ? (
+    <span className="uapp-own on">
+      <button
+        className="uapp-act"
+        title={own.missed ? `Last time: ${own.missed}` : `Next: ${nextDay(own.next)}. Press to change it.`}
+        onClick={() => useUserApps.setState({ ownTime: app.id })}
+      >
+        {own.missed ? <em>Not done last time</em> : 'By itself'}: {scheduleWords(own.when)}
+      </button>
+      <button className="uapp-act" aria-label="Stop working by itself" onClick={() => void setOwnTime(app.id, null)}>
+        Stop
+      </button>
+    </span>
+  ) : (
+    <button className="uapp-act uapp-own" onClick={() => useUserApps.setState({ ownTime: app.id })}>
+      {own?.missed === OWN_JOB_CHANGED ? 'Its own job changed. Look again…' : 'Let it work by itself…'}
+    </button>
   )
 }
 

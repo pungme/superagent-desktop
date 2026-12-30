@@ -19,7 +19,7 @@ h1 { margin: 0; font-size: clamp(36px, 10vw, 62px); line-height: 1; font-weight:
 .top h2 { margin: 3px 0 0; font-size: clamp(25px, 6.6vw, 38px); line-height: 1.1; font-weight: 770; letter-spacing: -.03em; text-wrap: balance } .why { margin: 12px 0 0; font-size: 17.5px; line-height: 1.5; max-width: 40em }
 .guess { margin: 16px 0 0; padding: 12px 15px; border-radius: 12px; background: var(--bg) } .guess b { font-weight: 720 } .guess code { font: 600 13.5px/1.5 var(--mono) }
 .said { list-style: none; margin: 18px 0 0; padding: 0; display: grid; gap: 10px 26px } @media (min-width: 740px) { .said { grid-template-columns: 1fr 1fr } } .said li { padding-left: 13px; border-left: 3px solid var(--c); min-width: 0 } .said q { quotes: "“" "”"; font-size: 15.5px } .said small { display: block; color: var(--dim); font-size: 13px }
-.acts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 22px } .acts .ask { flex: 1 1 240px }
+.acts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 22px }
 h3 { margin: 32px 0 8px; font-size: 20px; font-weight: 760; letter-spacing: -.02em }
 .rank { list-style: none; margin: 0; padding: 0 } .rank button { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px 22px; align-items: center; width: 100%; text-align: left; padding: 14px 16px; margin-bottom: 6px; border-radius: 14px; background: color-mix(in srgb, var(--card), #0000 45%) } .rank button:hover { background: var(--card) } @media (min-width: 640px) { .rank button { grid-template-columns: 170px minmax(0, 1fr) } } .rank b { display: block; font-size: 16.5px; line-height: 1.3; font-weight: 700 } .rank small { color: var(--t); font-weight: 650; font-size: 13.5px }
 .funnel { display: block; width: min(100%, 460px); margin: 4px 0 22px } .how { margin: 0 0 20px; font-size: 18px; color: var(--dim); max-width: 33em } .foot { margin-top: 22px }
@@ -50,7 +50,7 @@ function card(b, first) {
   if (b.guess) e.append(el('p', 'guess', el('b', '', 'Where it may be: '), b.guess))
   if (all.length) e.append(el('ul', 'said', ...few.map((r) => el('li', '', el('q', '', r.quote.replace(/^["“”„]+|["“”]+$/g, '')), el('small', '', [r.who, r.where, r.date && show(r.date)].filter(Boolean).join(' · '))))))
   if (all.length > 4) e.append(el('p', '', button('link', whole ? 'Show fewer' : `All ${all.length} reports`, '', () => { whole = !whole; redraw() })))
-  e.append(el('div', 'acts', ask(`Write an answer to everyone who reported ${first ? 'the first one' : 'this: ' + b.title}`), button('link', 'Change', 'Change ' + b.title, () => change(b)), button('btn', 'It’s fixed', 'Fixed: ' + b.title, () => fix(b))))
+  e.append(el('div', 'acts', button('link', 'Change', 'Change ' + b.title, () => change(b)), button('btn', 'It’s fixed', 'Fixed: ' + b.title, () => fix(b))))
   return e
 }
 const FUNNEL = '<svg class="funnel" viewBox="0 0 460 170" aria-hidden="true"><g fill="var(--cool)"><circle cx="26" cy="30" r="11"/><circle cx="70" cy="62" r="11"/><circle cx="30" cy="98" r="11"/><circle cx="82" cy="132" r="11"/><circle cx="122" cy="26" r="11"/></g><g fill="var(--warm)"><circle cx="118" cy="92" r="11"/><circle cx="160" cy="56" r="11"/><circle cx="160" cy="140" r="11"/></g><g fill="var(--hot)"><circle cx="196" cy="98" r="11"/><circle cx="204" cy="28" r="11"/></g><path d="M234 85h52m-15-14 15 14-15 14" fill="none" stroke="var(--dim)" stroke-width="4.500" stroke-linecap="round" stroke-linejoin="round"/><rect x="316" y="16" width="138" height="56" rx="13" fill="var(--hot)"/><rect x="316" y="82" width="98" height="38" rx="11" fill="var(--warm)"/><rect x="316" y="130" width="56" height="26" rx="9" fill="var(--cool)"/></svg>'
@@ -62,14 +62,14 @@ function draw() {
   if (!DB.bugs.length) {
     $('title').textContent = 'Forty reports. Which three bugs?'; $('sum').textContent = 'Paste them, attach them, or say where they are.'
     box.innerHTML = FUNNEL; hand.open ||= !AGENT
-    box.append(el('p', 'how', AGENT ? 'Ask your agent, and it reads every report, puts those that mean the same together, and says what to fix first and why.' : 'Reports that mean the same, together, with what to fix first on top.'), firstJob('Sort these bug reports and tell me what to fix first:'), el('div', 'foot', from), hand); return
+    box.append(el('p', 'how', AGENT ? 'Paste the reports above, or say where they are. Those that mean the same come together, with what to fix first and why.' : 'Reports that mean the same, together, with what to fix first on top.'), '', el('div', 'foot', from), hand); return
   }
   $('title').textContent = !list.length ? 'Nothing left to fix' : b === list[0] ? 'Fix this first' : 'Number ' + (list.indexOf(b) + 1)
   $('sum').textContent = list.length ? `${plural(n, 'report')}, ${plural(list.length, 'bug')}.` : plural(done.length, 'bug') + ' fixed.'
   if (b) box.append(card(b, b === list[0]))
   if (list.length > 1) box.append(el('h3', '', b === list[0] ? 'Then' : 'The others'), el('ol', 'rank', ...list.filter((x) => x !== b).map((x) => { const y = button(x.weight, '', '', () => { shown = x.id; whole = false; redraw(); scrollTo({ top: 0, behavior: calm.matches ? 'auto' : 'smooth' }) }); y.append(dots(said(x).length), el('span', '', el('b', '', x.title), el('small', '', `${WEIGHT[x.weight]} · ${plural(said(x).length, 'report')}`))); y.dataset.key = 'b' + x.id; return el('li', '', y) })))
   if (done.length) box.append(el('p', '', button('link', over ? 'Hide fixed' : done.length + ' fixed', '', () => { over = !over; redraw() })), over ? el('ol', 'rank', ...done.map((x) => { const y = button('later', '', 'Not fixed after all: ' + x.title, () => { delete x.fixed; save('bugs'); redraw() }); y.append(el('small', '', 'Fixed ' + show(x.fixed)), el('b', '', x.title)); return el('li', '', y) })) : '')
-  box.append(el('div', 'foot', from, el('p', ''), ask(DB.places.length ? 'Sort the reports that are new' : 'Sort these new reports too')), hand)
+  box.append(el('div', 'foot', from), hand)
 }
 const redraw = again(draw)
 redraw(); eachDay(redraw)

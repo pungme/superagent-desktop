@@ -15,6 +15,8 @@ export interface HandIn {
   id: string
   say: string
   put: Put
+  /** What the person typed themselves: it comes in without a note that their agent did it. */
+  mine?: true
 }
 const ONE = 1024 * 1024
 const ALL = 2 * ONE
@@ -57,9 +59,9 @@ export function setAside(p: AppPaths, id?: string): number {
 
 export function handIn(
   p: AppPaths,
-  o: { say: string; put: Put }
+  o: { say: string; put: Put; mine?: true }
 ): { ok: true; id: string } | { ok: false; why: string } {
-  const b: HandIn = { id: randomBytes(6).toString('hex'), say: o.say, put: o.put }
+  const b: HandIn = { id: randomBytes(6).toString('hex'), say: o.say, put: o.put, ...(o.mine ? { mine: true } : {}) }
   if (Buffer.byteLength(JSON.stringify(b)) > ONE)
     return { ok: false, why: 'That is too much at once (1 MB): hand it in in parts.' }
   const text = JSON.stringify([...waiting(p), b])

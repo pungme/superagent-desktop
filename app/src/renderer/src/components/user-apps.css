@@ -333,14 +333,10 @@ button.appsp-tile:hover { background: var(--hover); }
 .appsp-head > div { flex: 1; min-width: 160px; }
 .appsp-head h1, .appsp-head h2 { margin: 0; font-size: 20px; overflow-wrap: anywhere; }
 .appsp-head p { margin: 2px 0 0; color: var(--text-secondary); font-size: 13px; }
-.appsp-item { display: flex; flex-wrap: wrap; gap: 28px; align-items: flex-start; }
-.appsp-pic { flex: 1 1 420px; min-width: 0; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+.appsp-pic { display: block; min-width: 0; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
 .appsp-pic img { display: block; width: 100%; }
 .appsp-pic img.dark, :root[data-theme='dark'] .appsp-pic img.light { display: none; }
 :root[data-theme='dark'] .appsp-pic img.dark { display: block; }
-.appsp-item dl { flex: 1 1 240px; margin: 0; }
-.appsp-item dt { font-size: 12px; font-weight: 600; margin-bottom: 3px; }
-.appsp-item dd { margin: 0 0 16px; font-size: 13px; line-height: 1.5; color: var(--text-secondary); }
 .appsp-sheet { width: min(520px, calc(100vw - 48px)); max-height: calc(100vh - 60px); overflow: auto; box-sizing: border-box; padding: 24px; font-size: 13px; line-height: 1.5; outline: 0; }
 .appsp-sheet h2 { margin: 0 0 6px; font-size: 17px; }
 .appsp-sheet h3 { margin: 14px 0 2px; font-size: 12px; color: var(--text-secondary); }
@@ -371,16 +367,9 @@ button.appsp-tile:hover { background: var(--hover); }
 /* ---------- apps as agents: the job on the Apps page, the agent above its app ---------- */
 .appsp h1.appsp-hero { margin: 10px 0 4px; font-size: 30px; line-height: 1.15; letter-spacing: -0.022em; font-weight: 700; }
 .appsp-sub { margin: 0 0 18px; font-size: 14px; color: var(--text-secondary); }
-.appsp-agents { display: grid; grid-template-columns: repeat(auto-fill, minmax(236px, 1fr)); gap: 10px; margin-top: 10px; }
-.appsp-agent { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 14px; border: 1px solid var(--border); border-radius: 14px; }
-.appsp-agent .appsp-open { flex: 1; align-items: flex-start; margin: -6px -8px 0; }
-.appsp-agent .appsp-open small { margin-top: 2px; line-height: 1.4; }
-.appsp-agent .appsp-start { align-self: flex-start; }
 .appsp-tile small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .appsp-tile small.own { color: var(--text-tertiary); }
 .appsp-tile small .uapp-dot { display: inline-block; margin-right: 6px; vertical-align: 1px; }
-.appsp-item dd ul { margin: 0; padding-left: 16px; }
-.appsp-item dd li + li { margin-top: 4px; }
 
 .uapp-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--text-tertiary); }
 .now .uapp-dot { background: var(--uapp-live); animation: uapp-pulse 1.6s ease-in-out infinite; }
@@ -416,3 +405,66 @@ button.appsp-tile:hover { background: var(--hover); }
 .uapp-when { display: flex; align-items: center; gap: 8px; }
 .uapp-when select { height: 32px; padding: 0 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-content); color: var(--text-primary); font: inherit; }
 .uapp-when select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* ---------- the shop: Get, then Open; one app's page ---------- */
+.appsp-get { flex: none; min-width: 66px; padding: 6px 16px; border: 0; border-radius: 999px; background: var(--accent); color: #fff; font-size: 13px; font-weight: 700; }
+.appsp-get:hover:not(:disabled) { filter: brightness(1.08); }
+.appsp-get:disabled { opacity: 0.6; }
+.appsp-get.has { background: var(--hover); color: var(--text-primary); }
+.appsp-lead { margin-top: 20px; border: 1px solid var(--border); border-radius: 18px; overflow: hidden; }
+.appsp-lead-pic { display: block; width: 100%; height: 300px; padding: 0; border: 0; background: none; overflow: hidden; }
+.appsp-lead-pic .appsp-pic { border: 0; border-radius: 0; }
+.appsp-lead-foot, .appsp-item-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-width: 0; }
+.appsp-lead-foot { padding: 12px 18px; border-top: 1px solid var(--border); }
+.appsp-shop { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 350px), 1fr)); gap: 0 34px; margin-top: 14px; }
+.appsp-item-row { padding: 9px 0; border-bottom: 1px solid var(--border); }
+.appsp-lead .appsp-open, .appsp-item-row .appsp-open { flex: 1 1 0; }
+.appsp-item-row .appsp-open b, .appsp-lead .appsp-open b { font-size: 14.5px; }
+.appsp-item-row .appsp-open small { line-height: 1.4; }
+.appsp-item-row .appsp-error, .appsp-lead > .appsp-error { flex: 1 0 100%; margin: 4px 0; font-size: 12.5px; }
+.appsp-head.big { gap: 18px; }
+.appsp-head.big h1 { font-size: 26px; letter-spacing: -0.02em; }
+.appsp-head.big p { font-size: 14px; }
+.appsp-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 0 30px; margin-top: 8px; font-size: 13px; line-height: 1.5; color: var(--text-secondary); }
+.appsp-facts h2 { margin: 18px 0 6px; color: var(--text-primary); }
+.appsp-facts p { margin: 0 0 8px; }
+.appsp-facts ul { margin: 0 0 8px; padding-left: 16px; }
+.appsp-facts li + li { margin-top: 4px; }
+.appsp-uses { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.appsp-uses span { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 8px; border-radius: 8px; background: var(--hover); color: var(--text-primary); font-weight: 600; font-size: 12.5px; }
+.appsp-uses svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linejoin: round; }
+
+/* ---------- where an app is given its job, and what it is at ---------- */
+.uapp-agentpanel { flex: none; max-height: 60%; overflow: auto; border-bottom: 1px solid var(--border); background: var(--bg-content); }
+.uapp-agentpanel .uapp-agentbar { min-height: 34px; padding-top: 0; border: 0; }
+.uapp-start { padding: 12px 14px 10px; }
+.uapp-field { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px; padding: 6px 6px 6px 14px; border: 1.5px solid var(--border); border-radius: 13px; }
+.uapp-field:focus-within { border-color: var(--accent); }
+.uapp-start.first .uapp-field { border-color: var(--text-primary); }
+.uapp-start.over .uapp-field { border: 1.5px dashed var(--accent); background: var(--hover); }
+.uapp-field textarea { flex: 1 1 220px; min-width: 0; min-height: 30px; max-height: 180px; box-sizing: border-box; padding: 5px 0; border: 0; outline: 0; resize: none; field-sizing: content; background: none; color: var(--text-primary); font: inherit; font-size: 14px; line-height: 1.45; }
+.uapp-field textarea::placeholder { color: var(--text-tertiary); }
+.uapp-field .uapp-job { padding: 7px 14px; }
+.uapp-open, .uapp-trouble { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 10px; padding: 8px 8px 8px 14px; border-radius: 11px; background: var(--hover); font-size: 13px; color: var(--text-secondary); }
+.uapp-field + .uapp-trouble { margin: 10px 0 0; }
+.uapp-open > span, .uapp-trouble > span { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.uapp-open b, .uapp-trouble b { color: var(--text-primary); font-weight: 600; margin-right: 6px; }
+.uapp-trouble { background: color-mix(in srgb, var(--uapp-warn) 13%, transparent); color: var(--text-primary); }
+.uapp-next { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; }
+.uapp-working { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 12px 14px 15px 16px; }
+.uapp-working-words { flex: 1 1 220px; min-width: 0; }
+.uapp-working-words > b { display: block; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.uapp-working-words p { display: flex; align-items: center; gap: 8px; margin: 3px 0 0; font-size: 13px; color: var(--text-secondary); }
+.uapp-working-words p span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.uapp-working-words ul { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 5px 0 0; padding: 0; list-style: none; font-size: 12.5px; color: var(--text-tertiary); }
+.uapp-working-words li { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.uapp-working-words li::before { content: '✓'; margin-right: 6px; color: var(--uapp-live); font-weight: 700; }
+.uapp-working-words em { flex: none; font-style: normal; font-weight: 600; color: var(--text-primary); }
+.uapp-working-words small { flex: none; font-size: 12px; color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
+.uapp-stop { flex: none; padding: 6px 14px; border: 1px solid var(--border); border-radius: 8px; background: none; color: var(--text-primary); font-size: 12.5px; font-weight: 600; }
+.uapp-stop:hover:not(:disabled) { background: var(--hover); }
+.uapp-stop:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.uapp-bar-run { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; overflow: hidden; background: var(--hover); }
+.uapp-bar-run::after { content: ''; position: absolute; inset: 0 65% 0 0; border-radius: 3px; background: var(--uapp-live); animation: uapp-run 1.5s ease-in-out infinite alternate; }
+@keyframes uapp-run { to { translate: 186% 0; } }
+@media (prefers-reduced-motion: reduce) { .uapp-bar-run::after { inset: 0; animation: none; opacity: 0.5; } }

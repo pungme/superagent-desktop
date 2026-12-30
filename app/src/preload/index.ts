@@ -2,7 +2,7 @@ import type { BuildsPage } from '../shared/builds'
 import type { ChatRef } from '../main/chat-spaces'
 export type { ChatRef }
 import type { RemoveResult } from '../shared/folder-stays'
-import type { UserApp } from '../shared/user-apps'
+import type { AppGiven, AppStarted, UserApp } from '../shared/user-apps'
 import type { Opened, Saved, ShareCheck } from '../main/user-app-share'
 import type { CutWhy, EndStep } from '../shared/queued-interrupt'
 import type { LoginMeta, LoginInput } from '../shared/logins'
@@ -484,7 +484,8 @@ export interface CoveApi {
   /** The person's own apps (main/user-apps.ts). */
   userApps: {
     list: () => Promise<UserApp[]>
-    addOurs: (catalogId: string) => Promise<{ id: string } | null>
+    /** `show` false: added, not opened. */
+    addOurs: (catalogId: string, show?: boolean) => Promise<{ id: string } | null>
     shareCheck: (id: string) => Promise<ShareCheck | { why: string }>
     shareSave: (id: string, o: { name: string; line: string; seen?: string[] }) => Promise<Saved>
     shareCopy: (id: string) => Promise<{ id: string; error?: string } | { why: string } | null>
@@ -495,6 +496,12 @@ export interface CoveApi {
     fileCancel: (token: string) => void
     onFile: (cb: () => void) => () => void
     make: (brief: string, provider?: AgentProvider) => Promise<{ id: string; chatId: string; error?: string } | null>
+    /** The person's one action in the field above an app: its agent is on it. */
+    start: (id: string, given: AppGiven) => Promise<AppStarted>
+    stop: (id: string) => Promise<boolean>
+    choose: (what: 'folder' | 'files' | 'both') => Promise<string[]>
+    /** Its web address to open, true when its file is shown in its folder, false when it is not there. */
+    openPicked: (id: string) => Promise<string | boolean>
     open: (id: string) => Promise<{ chatId: string } | null>
     rename: (id: string, name: string) => Promise<UserApp | null>
     /** When its agent works by itself (shared/app-schedule.ts); null stops it. */
@@ -2447,7 +2454,7 @@ const cove: CoveApi = {
   onBrowserResync: (cb) => subscribe('browser:resync', () => cb()),
   userApps: {
     list: () => ipcRenderer.invoke('user-apps:list'),
-    addOurs: (id) => ipcRenderer.invoke('user-apps:add-ours', id),
+    addOurs: (id, show) => ipcRenderer.invoke('user-apps:add-ours', id, show),
     shareCheck: (id) => ipcRenderer.invoke('user-apps:share-check', id),
     shareSave: (id, o) => ipcRenderer.invoke('user-apps:share-save', id, o),
     shareCopy: (id) => ipcRenderer.invoke('user-apps:share-copy', id),
@@ -2458,6 +2465,10 @@ const cove: CoveApi = {
     fileCancel: (token) => ipcRenderer.send('user-apps:file-cancel', token),
     onFile: (cb) => subscribe('user-apps:file', () => cb()),
     make: (brief, provider) => ipcRenderer.invoke('user-apps:make', brief, provider),
+    start: (id, given) => ipcRenderer.invoke('user-apps:start', id, given),
+    stop: (id) => ipcRenderer.invoke('user-apps:stop', id),
+    choose: (what) => ipcRenderer.invoke('user-apps:choose', what),
+    openPicked: (id) => ipcRenderer.invoke('user-apps:open-picked', id),
     open: (id) => ipcRenderer.invoke('user-apps:open', id),
     rename: (id, name) => ipcRenderer.invoke('user-apps:rename', id, name),
     ownTime: (id, when) => ipcRenderer.invoke('user-apps:own-time', id, when),

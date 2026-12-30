@@ -2,17 +2,6 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { CATALOG, FROM_AGENT, OFFERED, type CatalogApp } from '../shared/app-catalog'
-import meetings from './catalog/meetings.html?raw'
-import followUps from './catalog/follow-ups.html?raw'
-import weeklyReport from './catalog/weekly-report.html?raw'
-import research from './catalog/research.html?raw'
-import bills from './catalog/bills.html?raw'
-import releaseNotes from './catalog/release-notes.html?raw'
-import pageWatch from './catalog/page-watch.html?raw'
-import morningBrief from './catalog/morning-brief.html?raw'
-import siteCheck from './catalog/site-check.html?raw'
-import bugTriage from './catalog/bug-triage.html?raw'
-import paperwork from './catalog/paperwork.html?raw'
 import sharedCss from './catalog/shared.css?raw'
 import sharedJs from './catalog/shared.js?raw'
 import { keepVersion } from './user-app-files'
@@ -21,24 +10,12 @@ import { reloadApp } from './user-app-view'
 import { createUserApp, listUserApps, openUserApp, pathsOf, tellApps } from './user-apps'
 import { getDb } from './store'
 
-/** Our own apps: copied into the person's apps when added, and theirs from then on. */
-const PAGES: Record<string, string> = {
-  meetings,
-  'follow-ups': followUps,
-  'weekly-report': weeklyReport,
-  research,
-  bills,
-  'release-notes': releaseNotes,
-  'page-watch': pageWatch,
-  'morning-brief': morningBrief,
-  'site-check': siteCheck,
-  'bug-triage': bugTriage,
-  paperwork
-}
+/** Our own apps, each catalog/<id>.html: copied into the person's apps when added, and theirs from then on. */
+const PAGES = import.meta.glob<string>('./catalog/*.html', { eager: true, import: 'default', query: '?raw' })
 
 /** One file that stands alone, like any app: what these pages have in common is written into each. */
 const pageOf = (c: CatalogApp): string =>
-  PAGES[c.id].replace('/* shared.css */', () => sharedCss).replace('/* shared.js */', () => sharedJs)
+  PAGES[`./catalog/${c.id}.html`].replace('/* shared.css */', () => sharedCss).replace('/* shared.js */', () => sharedJs)
 
 /** Only the page: what the agent handed in through FROM_AGENT is not a change to the app. */
 const pageHash = (files: string): string =>
@@ -58,18 +35,18 @@ function writePage(appId: string, c: CatalogApp): void {
   })
 }
 
-/** Add one of ours and show it. One that is there already is just opened. */
-export function addCatalogApp(catalogId: string): { id: string } | null {
+/** Add one of ours, and show it unless told not to. One that is there already is just opened. */
+export function addCatalogApp(catalogId: string, show = true): { id: string } | null {
   const c = CATALOG.find((x) => x.id === catalogId)
   if (!c) return null
   const have = listUserApps().find((a) => a.catalogId === c.id)
-  if (!have && !OFFERED.includes(c)) return null
+  if (!have && !OFFERED.includes(c) && !((c.example || c.left) && process.env.COVE_E2E_QUIET)) return null
   const id = have?.id ?? createUserApp(c).id
   if (!have) {
     writePage(id, c)
     tellApps()
   }
-  openUserApp(id)
+  if (show) openUserApp(id)
   return { id }
 }
 

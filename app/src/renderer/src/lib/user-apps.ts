@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { UserApp } from '../../../shared/user-apps'
+import type { AppGiven, AppStarted, UserApp } from '../../../shared/user-apps'
 import type { Opened } from '../../../main/user-app-share'
 import { showLocalMenu } from './local-menu'
 import { useStore } from '../state'
@@ -19,8 +19,6 @@ interface Apps {
   received: Exclude<Opened, null> | null
   /** The app whose chat is about to come out with the cursor in it. */
   changing: string | null
-  /** The job that goes into its message box then, for the person to finish and send. */
-  job: string | null
   /** "Let it work by itself" is open, for this app. */
   ownTime: string | null
   /** Apps whose conversation is folded away, by app id: used as a tool, not worked on. */
@@ -31,7 +29,7 @@ interface Apps {
   note: { id: string; text: string } | null
 }
 const soloKey = (id: string): string => `appSolo:${id}`
-export const useUserApps = create<Apps>(() => ({ apps: [], asking: false, draft: '', changing: null, job: null, ownTime: null, view: { item: null }, send: null, received: null, solo: {}, gone: {}, note: null }))
+export const useUserApps = create<Apps>(() => ({ apps: [], asking: false, draft: '', changing: null, ownTime: null, view: { item: null }, send: null, received: null, solo: {}, gone: {}, note: null }))
 const set = useUserApps.setState
 
 function take(apps: UserApp[]): void {
@@ -69,11 +67,19 @@ export async function openAppFile(path?: string): Promise<void> {
   )
   if (got) set({ received: got })
 }
-/** Added and shown; with `job`, its message box is ready with the first one. */
-export async function addOurApp(catalogId: string, job?: string): Promise<void> {
-  const made = await window.cove.userApps.addOurs(catalogId)
-  if (made && job) giveJob(made.id, job)
+/**
+ * Get: ours is added to the person's apps. Nothing opens and nothing runs; the button becomes Open.
+ * Its chat stays folded away at first: the field above the app is where it starts.
+ */
+export async function getOurApp(catalogId: string): Promise<string | null> {
+  const made = await window.cove.userApps.addOurs(catalogId, false).catch(() => null)
+  if (made) setAppSolo(made.id, true)
+  return made?.id ?? null
 }
+export const refreshApps = (): Promise<void> => window.cove.userApps.list().then(take).catch(() => undefined)
+/** The person's one action in the field above an app. */
+export const startApp = (id: string, given: AppGiven): Promise<AppStarted> =>
+  window.cove.userApps.start(id, given).catch(() => ({ ok: false as const, why: 'It could not be started. Try again.' }))
 export const closeOwnTime = (): void => set({ ownTime: null })
 export const setOwnTime = (id: string, when: string | null): Promise<boolean> =>
   window.cove.userApps.ownTime(id, when).catch(() => false)
@@ -85,16 +91,9 @@ export const openApp = (id: string): void => void window.cove.userApps.open(id)
 /** Reveal this app's existing conversation and put the cursor in its message box. */
 export function changeApp(id: string): void {
   setAppSolo(id, false)
-  set({ changing: id, job: null })
+  set({ changing: id })
   openApp(id)
 }
-/** The same, with a job in the box. Nothing is sent: the person reads it, adds to it and presses Return. */
-export function giveJob(id: string, say: string): void {
-  setAppSolo(id, false)
-  set({ changing: id, job: say })
-  openApp(id)
-}
-
 export function setAppSolo(id: string, on: boolean): void {
   if (on) localStorage.setItem(soloKey(id), '1')
   else localStorage.removeItem(soloKey(id))

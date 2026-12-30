@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="Page watch">
-<defs><clipPath id="sa-page-watch-clip"><path d="M0 37C0 10 10 0 37 0H83C110 0 120 10 120 37V83C120 110 110 120 83 120H37C10 120 0 110 0 83Z"/></clipPath><linearGradient id="sa-page-watch-bg" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#FF6B6B"/><stop offset="1" stop-color="#C4123A"/></linearGradient><linearGradient id="sa-page-watch-w" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#FFFFFF"/><stop offset="1" stop-color="#FFE0E0"/></linearGradient><linearGradient id="sa-page-watch-i" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#7A1030"/><stop offset="1" stop-color="#2E0614"/></linearGradient><filter id="sa-page-watch-sh" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#4A0014" flood-opacity=".38"/></filter></defs>
-<g clip-path="url(#sa-page-watch-clip)"><path d="M0 37C0 10 10 0 37 0H83C110 0 120 10 120 37V83C120 110 110 120 83 120H37C10 120 0 110 0 83Z" fill="url(#sa-page-watch-bg)"/>
-<g filter="url(#sa-page-watch-sh)"><path d="M10 62C24 38 41 27 60 27S96 38 110 62C96 86 79 97 60 97S24 86 10 62Z" fill="url(#sa-page-watch-w)" stroke="url(#sa-page-watch-w)" stroke-width="5" stroke-linejoin="round"/></g>
-<circle cx="60" cy="62" r="26" fill="url(#sa-page-watch-i)"/><path d="M45 72V63M55 72V54M65 72V59" stroke="#FF8D8D" stroke-width="6.5" stroke-linecap="round"/><path d="M75 72V48" stroke="#FFD84D" stroke-width="6.5" stroke-linecap="round"/>
-<circle cx="50" cy="46" r="4.5" fill="#fff" fill-opacity=".85"/>
-<path d="M0 37C0 10 10 0 37 0H83C110 0 120 10 120 37V83C120 110 110 120 83 120H37C10 120 0 110 0 83Z" fill="none" stroke="#fff" stroke-opacity="0.16" stroke-width="1.6"/></g>
-</svg>

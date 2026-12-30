@@ -1,5 +1,5 @@
 import { CATALOG } from '../shared/app-catalog'
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, net, shell } from 'electron'
 import { AGENT_PROVIDERS, type AgentProvider } from '../shared/agent-provider'
 import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -11,6 +11,9 @@ import {
   nameFromWords,
   toAppColor,
   toAppIcon,
+  type AppAgentState,
+  type AppGiven,
+  type AppStarted,
   type UserApp
 } from '../shared/user-apps'
 import { addCatalogApp, updateCatalogApps } from './user-app-catalog'
@@ -62,7 +65,10 @@ import {
   setChatTitle,
   setChatProvider,
   spacesChanged,
-  tailChatTexts
+  tailChatEvents,
+  tailChatTexts,
+  kvDel,
+  kvGet
 } from './store'
 import { broadcastToWindows } from './util'
 import { setUserAppProbe } from './prompts'
@@ -71,6 +77,8 @@ import { setStaysOnAgent } from './accounts'
 import { receivedChatScope } from './user-app-guard'
 import { isGenerating, logBus } from './companion/log'
 import { appAgentState } from './user-app-agent'
+import { startApp, startState } from './user-app-start'
+import { authWaitOf } from './auth-waits'
 import { dropOwnTime, ownTime, runOwnJob, setAppJob, setOwnTime } from './user-app-own'
 import { waitsOnPerson } from './person-wait'
 import { personWrote, restartPending } from './restart-resume'
@@ -84,6 +92,32 @@ import { firstSentence, readTail } from '../shared/agent-card'
 const root = (): string => join(app.getPath('userData'), 'apps')
 export const pathsOf = (id: string): AppPaths => appPaths(root(), id)
 
+/** The chat's word for a deliberate Stop; the module is loaded late (it needs this one). */
+let stoppedAtOf = (_chatId: string): number => 0
+function agentState(a: AppRow, working: boolean): AppAgentState {
+  const wait = authWaitOf(a.chatId)
+  try {
+    return {
+      ...appAgentState(a.chatId, working),
+      ...startState(
+        a,
+        () => tailChatEvents(a.chatId, 120),
+        pathsOf(a.id),
+        {
+          working,
+          online: net.isOnline(),
+          stoppedAt: stoppedAtOf(a.chatId),
+          ...(wait ? { signIn: { accountId: wait.accountId, who: wait.who } } : {})
+        },
+        kvGet
+      )
+    }
+  } catch (e) {
+    console.error('[user-apps] could not read its job', a.id, e)
+    return appAgentState(a.chatId, working)
+  }
+}
+
 function full(a: AppRow): UserApp {
   const p = pathsOf(a.id)
   const working = isGenerating(a.chatId)
@@ -94,7 +128,7 @@ function full(a: AppRow): UserApp {
     empty: !existsSync(join(p.files, 'index.html')),
     working,
     unsaved: appUnsaved(a.id),
-    ...(a.origin === 'received' ? {} : { agent: appAgentState(a.chatId, working) }),
+    ...(a.origin === 'received' ? {} : { agent: agentState(a, working) }),
     ...(own ? { own } : {})
   }
 }
@@ -123,7 +157,43 @@ function heard(chatId: string | undefined): void {
   telling = setTimeout(() => {
     telling = undefined
     tellApps()
+    // What was handed in is on disk a moment after the chat says so: counted then.
+    clearTimeout(counting)
+    counting = setTimeout(tellApps, 1500)
   }, 1000)
+}
+let counting: ReturnType<typeof setTimeout> | undefined
+
+/** The person's one action: their words, files or folder, and the agent is on it. */
+export async function startUserApp(id: string, given: AppGiven): Promise<AppStarted> {
+  const { askFromDot } = await import('./companion/rpc')
+  const done = await startApp(id, given, {
+    app: (id) => {
+      const a = isAppId(id) ? appRow(getDb(), id) : undefined
+      return a && { id: a.id, origin: a.origin, catalogId: a.catalogId, chatId: chatOf(a) }
+    },
+    paths: pathsOf,
+    working: (chatId) => isGenerating(chatId) || restartPending(chatId),
+    online: () => net.isOnline(),
+    send: (chatId, text) => askFromDot(chatId, text),
+    get: kvGet,
+    set: kvSet,
+    now: Date.now
+  })
+  tellApps()
+  return done
+}
+/** Out of the window's message, only what a start can be made of. */
+const toGiven = (g: unknown): AppGiven => {
+  const o = (g && typeof g === 'object' ? g : {}) as Record<string, unknown>
+  return {
+    ...(typeof o.words === 'string' ? { words: o.words } : {}),
+    ...(Array.isArray(o.paths) ? { paths: o.paths.filter((p): p is string => typeof p === 'string') } : {}),
+    ...(typeof o.item === 'string' ? { item: o.item } : {}),
+    ...(typeof o.action === 'string' ? { action: o.action } : {}),
+    ...(o.follow === true ? { follow: true } : {}),
+    ...(o.again === true ? { again: true } : {})
+  }
 }
 
 /** The person's switch for "works by itself". */
@@ -300,6 +370,7 @@ export async function deleteUserApp(id: string): Promise<{ ok: true } | { ok: fa
   }
   dropAppRow(getDb(), id)
   dropOwnTime(getDb(), id)
+  kvDel(`appJob:${id}`)
   broadcastToWindows('routines:changed')
   if (getChat(a.chatId)) {
     // The conversation is kept, archived; its folder is gone, so it works from the Chats folder.
@@ -348,7 +419,7 @@ export function userAppPrompt(chatId?: string): string {
     return [
       `THIS CONVERSATION BELONGS TO ONE APP: "${a.name}" (id ${a.id}), a ready-made one of Superagent's, shown beside this chat. Most messages here ask you to do its work with the person's own material, not to change its page.`,
       `Your working folder is the app: ${files}. What the person has in it: apps_check with run, for example return superagent.data.get("<list>", []). A long answer comes in parts and says so: read on with from until you have all of it, or ask for less (one entry, fewer fields).`,
-      'To put something in, call apps_hand_in: {"say": "<what came in, up to 8 words>", "put": {"<list>": [{...}]}}. It tells you what the app left out and whether the person has it yet; the person sees what came and can undo it. It never deletes. An entry with the id of an existing one changes only the fields you give; without an id it is new. You work when the person asks, or when a message from [Superagent] says it is the time the person set. You cannot set or change that time, so never promise to do something on a later day; the person can switch it on above the app, where this app offers it.',
+      'To put something in, call apps_hand_in: {"say": "<what came in, up to 8 words>", "put": {"<list>": [{...}]}}. It tells you what the app left out and whether the person has it yet; the person sees what came and can undo it. It never deletes. An entry with the id of an existing one changes only the fields you give; without an id it is new. The person starts you from a field above the app and watches the app, not this chat: hand in as you go, each source, document or page as soon as you have read it and not all at the end, and what sums it up last. Say what you are on with doing in apps_hand_in when a step takes longer. Begin at once, without asking first, unless you cannot tell at all what they mean. End with one short sentence on what you found. You work when the person asks, or when a message from [Superagent] says it is the time the person set. You cannot set or change that time, so never promise to do something on a later day; the person can switch it on above the app, where this app offers it.',
       ours.fill,
       ...((appRow(getDb(), a.id)?.version ?? ours.version) < ours.version
         ? ['The person changed the page of this copy, so it stayed an older one and may not have every list and field named above. Before you put anything in, read LISTS in index.html and use only what is there; tell the person plainly when a part of a job has no place in their copy. Do not change the page for that unless they ask.']
@@ -382,7 +453,7 @@ export function registerUserApps(): void {
     BrowserWindow.fromWebContents(e.sender)
 
   ipcMain.handle('user-apps:list', () => listUserApps())
-  ipcMain.handle('user-apps:add-ours', (_e, id: string) => addCatalogApp(String(id)))
+  ipcMain.handle('user-apps:add-ours', (_e, id: string, show?: unknown) => addCatalogApp(String(id), show !== false))
   ipcMain.handle('user-apps:share-check', (_e, id: string) => checkShare(String(id)))
   ipcMain.handle('user-apps:share-save', (e, id: string, o: { name?: unknown; line?: unknown; seen?: unknown }) =>
     saveShare(winOf(e), String(id), { name: String(o?.name ?? ''), line: String(o?.line ?? ''), seen: Array.isArray(o?.seen) ? o.seen.map(String) : [] })
@@ -417,6 +488,35 @@ export function registerUserApps(): void {
     const r = await makeUserApp({ brief: text, provider })
     return { id: r.app.id, chatId: r.app.chatId, error: r.error }
   })
+  ipcMain.handle('user-apps:start', (_e, id: string, given: unknown) => startUserApp(String(id), toGiven(given)))
+  ipcMain.handle('user-apps:stop', async (_e, id: string) => {
+    const a = isAppId(String(id)) ? appRow(getDb(), String(id)) : undefined
+    if (!a) return false
+    const { stopFromDot } = await import('./companion/rpc')
+    const done = await stopFromDot(a.chatId)
+    tellApps()
+    return done
+  })
+  // The entry picked in the page, as main reads it: a web page in the browser, a file only shown in its folder, never run.
+  ipcMain.handle('user-apps:open-picked', (_e, id: string) => {
+    const where = userApp(String(id))?.agent?.picked?.where
+    if (!where) return false
+    if (/^https?:/i.test(where)) return where
+    const path = where.replace(/^~(?=\/)/, app.getPath('home'))
+    if (!existsSync(path)) return false
+    shell.showItemInFolder(path)
+    return true
+  })
+  ipcMain.handle('user-apps:choose', async (e, what: unknown) => {
+    const win = winOf(e)
+    const o: Electron.OpenDialogOptions = {
+      buttonLabel: 'Choose',
+      properties: what === 'files' ? ['openFile', 'multiSelections'] : what === 'folder' ? ['openDirectory', 'createDirectory'] : ['openFile', 'openDirectory', 'multiSelections']
+    }
+    const r = win ? await dialog.showOpenDialog(win, o) : await dialog.showOpenDialog(o)
+    return r.canceled ? [] : r.filePaths
+  })
+  void import('./companion/rpc').then((m) => (stoppedAtOf = m.stoppedAtOf)).catch(() => undefined)
   ipcMain.handle('user-apps:open', (_e, id: string) => openUserApp(String(id)))
   ipcMain.handle('user-apps:rename', (_e, id: string, name: string) =>
     changeUserApp(String(id), { name: String(name) })

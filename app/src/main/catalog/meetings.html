@@ -41,18 +41,17 @@ h2 { margin: 0 0 8px; font-size: 16px; font-weight: 750; display: flex; align-it
 .notes mark { font-weight: 600; animation: draw .5s ease-out backwards; background-repeat: no-repeat; background-size: 100% 100% } @keyframes draw { from { background-size: 0 100% } }
 .pens { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin: 16px 0 0; color: var(--dim); font-size: 13.5px }
 .pens button { height: 32px; padding: 0 12px; border-radius: 8px; background: var(--p); color: #161a26; font-weight: 700; font-size: 13.5px } .pens .link { margin-left: auto; background: none; color: var(--dim); font-weight: 600 }
-h1 .pen { white-space: nowrap } h1 + .ask { margin: -4px 0 22px }
-.paper .ask { margin-top: 16px }
+h1 .pen { white-space: nowrap }
 textarea.new { display: block; width: 100%; min-height: 172px; border: 0; background: none; line-height: 28px; font-size: 16px; padding: 0; resize: none; field-sizing: content; max-height: 60vh } textarea.new:focus-visible { outline: 0 }
 .write { padding-top: 22px } .write.small { padding: 10px 14px 10px 58px; display: flex; align-items: flex-end } .write.small textarea.new { min-height: 38px; line-height: 24px; padding: 7px 0 } .write.small .bar { margin: 0 0 1px } .write.small textarea.new:placeholder-shown + .bar { display: none } .write .bar { display: flex; align-items: center; gap: 12px; margin-top: 10px; color: var(--dim); font-size: 13.5px } .write .bar .btn { margin-left: auto }
 .paper:focus-within { box-shadow: 0 0 0 2px var(--ink) } .paper.read:focus-within { box-shadow: 0 1px 2px #161a2622, 0 18px 36px -24px #161a2688 }
 .more { display: flex; width: 100%; gap: 12px; align-items: baseline; text-align: left; padding: 12px 16px; margin-bottom: 7px; border-radius: 10px; background: color-mix(in srgb, var(--card), #0000 35%); font-weight: 650 } .more:hover { background: var(--card) }
 .more span:first-child { flex: 1; min-width: 0 } .more i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; background: var(--p); margin-left: 4px } .more small { color: var(--dim); font-weight: 550; font-size: 13px; white-space: nowrap }
-.how { color: var(--dim); font-size: 16px; line-height: 2; margin: 0; max-width: 34em } .how + .ask { margin-top: 18px } .how b { font-weight: 650 }
+.how { color: var(--dim); font-size: 16px; line-height: 2; margin: 0; max-width: 34em } .how b { font-weight: 650 }
 #sum { margin: -8px 0 22px; font-size: 17px; font-weight: 600; line-height: 1.9 }
 .recap { display: block; width: 100%; text-align: left; margin: 0; font-size: 20px; line-height: 1.5; font-weight: 550; white-space: pre-line; text-wrap: pretty } button.recap:hover { text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 5px } .recap.wait { color: var(--dim) }
 .grey { display: grid; gap: 12px; margin: 16px 0 24px } .grey i { height: 13px; opacity: .55 } .grey i:nth-child(1) { width: 78% } .grey i:nth-child(2) { width: 92% } .grey i:nth-child(3) { width: 54% }
-.part { margin-top: 26px } .part h2 { font-size: 17px; margin-bottom: 6px } .outcome > .ask { margin-top: 24px }
+.part { margin-top: 26px } .part h2 { font-size: 17px; margin-bottom: 6px }
 .said { list-style: none; margin: 0; padding: 0; font-size: 17px; line-height: 1.4; font-weight: 600 } .said li { padding: 8px 0 } .said li + li { border-top: 1.5px solid var(--line) } .said button { width: 100%; text-align: left } .said button:hover { text-decoration: underline; text-underline-offset: 3px }
 .people { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 14px 24px; margin-top: 10px } h3 { margin: 0; font-size: 15px; font-weight: 750; display: flex; align-items: center; gap: 9px } .face { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--todo); color: var(--mark); font-size: 12.5px; font-weight: 800; text-transform: uppercase } .people .todos li { padding: 9px 0 }
 </style>
@@ -163,7 +162,7 @@ function outcome(m, more) {
   const all = of(m), kind = (k) => all.filter((i) => i.kind === k), decided = kind('decision'), asked = kind('question'), todos = kind('todo').filter((i) => !i.done)
   const box = el('article', 'outcome')
   if (!m.sorted && !all.length) {
-    box.append(el('p', 'recap wait', 'Not read yet.'), el('div', 'grey', el('i', 'pen decision'), el('i', 'pen todo'), el('i', 'pen question')), AGENT ? firstJob('Sort my new notes') : el('p', 'how', 'Mark some words in the notes, then press what they are.'))
+    box.append(el('p', 'recap wait', 'Not read yet.'), el('div', 'grey', el('i', 'pen decision'), el('i', 'pen todo'), el('i', 'pen question')), AGENT ? '' : el('p', 'how', 'Mark some words in the notes, then press what they are.'))
     return box
   }
   if (m.recap) { const r = button('recap', m.recap, 'Change the recap', () => sheet('Recap', m, [['recap', 'What came out of it', 'text']], (v) => { Object.assign(m, v); save('meetings'); redraw() })); r.dataset.key = 'recap'; box.append(r) }
@@ -171,7 +170,6 @@ function outcome(m, more) {
   lines('decision', 'Decided', decided)
   if (todos.length) box.append(el('section', 'part', el('h2', '', pen('todo', 'Who does what')), owed(todos)))
   lines('question', 'Still open', asked)
-  box.append(ask(m.recap ? 'Put this recap in my mail drafts for everyone who was there' : 'Write the recap of ' + m.title, ...(more ? ['Sort my new notes'] : [])))
   return box
 }
 
@@ -185,8 +183,8 @@ function draw() {
   writing.classList.toggle('small', !empty)
   draft.placeholder = empty ? 'Paste or type your notes. The first line is the title.' : 'Paste the notes of the next meeting'
   if (empty) {
-    $('left').replaceChildren(el('p', 'how', 'Rough notes are enough. Out comes what was ', pen('decision', 'decided'), ', who has ', pen('todo', 'to do'), ' what, and what is still ', pen('question', 'open'), ', each marked where it stands in your notes, so you can check it.'), firstJob('Sort these notes and write the recap:'))
-    $('right').replaceChildren(writing); return
+    $('left').replaceChildren(el('p', 'how', 'Rough notes are enough. Out comes what was ', pen('decision', 'decided'), ', who has ', pen('todo', 'to do'), ' what, and what is still ', pen('question', 'open'), ', each marked where it stands in your notes, so you can check it.'), '')
+    $('right').replaceChildren(AGENT ? '' : writing); return
   }
   // From the other meetings, and what has none.
   const rest = todos.filter((i) => !i.done && i.meeting !== m?.id), unsorted = list.filter((x) => x !== m && !x.sorted && !of(x).length)
@@ -194,7 +192,7 @@ function draw() {
   if (rest.length) $('left').append(el('section', 'part', el('h2', '', m ? 'From earlier' : ''), owed(rest)))
   $('left').append(hand)
   if (done.length) $('left').append(el('p', '', button('link', showDone ? 'Hide what’s done' : plural(done.length, 'done', 'done'), '', () => { showDone = !showDone; redraw() })), showDone ? el('ul', 'todos', ...done.map(todoRow)) : '')
-  $('right').replaceChildren(...(m ? [paper(m)] : []), writing)
+  $('right').replaceChildren(...(m ? [paper(m)] : []), AGENT ? '' : writing)
   for (const x of list) if (x !== m) {
     const dots = el('small', '', show(x.date), ...(of(x).length ? of(x).slice(0, 9).map((i) => el('i', i.kind)) : x.sorted ? [] : [' · not sorted yet']))
     const b = button('more', '', '', () => { open = x.id; redraw(); scrollTo({ top: 0, behavior: calm.matches ? 'auto' : 'smooth' }) }); b.append(el('span', '', x.title), dots); b.dataset.key = 'm' + x.id

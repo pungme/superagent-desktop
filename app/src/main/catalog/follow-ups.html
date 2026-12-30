@@ -26,7 +26,6 @@ h1 { margin: 0; font-size: clamp(36px, 10vw, 58px); line-height: 1; font-weight:
 .head .stamp, .stamp { flex: none; width: 74px; height: 83.25px; padding: 7px; background: var(--stamp); -webkit-mask: linear-gradient(#000 0 0) center/calc(100% - 9.25px) calc(100% - 9.25px) no-repeat, radial-gradient(circle 3.7px, #000 92%, #0000) 0 0/9.25px 9.25px; mask: linear-gradient(#000 0 0) center/calc(100% - 9.25px) calc(100% - 9.25px) no-repeat, radial-gradient(circle 3.7px, #000 92%, #0000) 0 0/9.25px 9.25px; transform: rotate(2.5deg) }
 .stamp span { display: grid; align-content: center; gap: 3px; height: 100%; border: 1.5px solid color-mix(in srgb, var(--stampink), #0000 45%); text-align: center; color: var(--stampink); font-weight: 700; font-size: 11.5px; line-height: 1.2 } .stamp b { display: block; font: 700 27px/1 var(--serif) } .stamp.late { --stamp: var(--bad) }
 .draft { display: block; width: 100%; margin: 18px 0 0; min-height: 150px; padding: 14px 0 6px; border: 0; border-top: 1.5px solid var(--line); background: none; font: 500 17px/1.55 var(--serif); field-sizing: content } .draft:focus-visible { outline: 0; border-color: var(--ink) }
-.letter .ask { margin: 4px 0 16px }
 .when { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; border-top: 1.5px solid var(--line); padding-top: 16px } .when .pick { margin: 0 } .when > span { color: var(--dim); font-size: 14px; font-weight: 550 } .when .btn { height: 42px; padding: 0 22px }
 .pick button { height: 32px; padding: 0 11px; font-size: 13.5px }
 .ends { display: flex; gap: 16px; margin-top: 16px } .ends .link:last-child { margin-left: auto }
@@ -42,7 +41,6 @@ h1 { margin: 0; font-size: clamp(36px, 10vw, 58px); line-height: 1; font-weight:
 .blank { padding: 30px 24px 26px } .blank .top { display: flex; align-items: flex-start; gap: 16px } .blank .top p { flex: 1; margin: 0; font: 500 19px/1.5 var(--serif) } .blank .add { background: var(--say); margin: 20px 0 10px } .blank small { color: var(--dim); font-size: 14px }
 .log { margin: 14px 0 0; padding: 0; list-style: none; font-size: 14px; color: var(--dim) } .log li { padding: 8px 0; border-top: 1.5px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere } .log b { color: var(--ink) }
 .blank .lines { display: grid; gap: 13px; margin: 26px 0 14px } .blank .lines i { height: 9px; border-radius: 4px; background: color-mix(in srgb, var(--ink), #0000 90%) } .blank .lines i:nth-child(1) { width: 26% } .blank .lines i:nth-child(4) { width: 72% } .blank .lines i:nth-child(5) { width: 18%; margin-top: 12px }
-#all .ask.first q + q { margin-top: 10px }
 </style>
 </head>
 <body>
@@ -102,7 +100,7 @@ function letter(p) {
   box.append(el('div', 'head', el('div', '', fits(el('h2'), .7, p.name), p.company ? el('p', '', p.company) : ''), stamp(p)))
   if (p.about) box.append(el('p', 'about', p.about))
   box.append(el('p', 'last', (last ? 'Last wrote ' + show(last.date).replace(/^(Today|Yesterday)$/, (w) => w.toLowerCase()) : 'Never written to yet') + (n < 0 ? `. ${plural(-n, 'day')} late.` : n === 0 ? '. Due today.' : `. Next: ${show(p.next)}.`)))
-  box.append(text, p.draft ? ask(`Put the message to ${p.name} in my mail drafts`) : ask(`Draft the next message to ${p.name}`), el('div', 'when', go, el('span', '', 'then again in'), pick))
+  box.append(text, el('div', 'when', go, el('span', '', 'then again in'), pick))
   const ends = el('div', 'ends', button('link', 'Won', p.name + ': won', () => finish(p, 'won')), button('link', 'Close', 'Close ' + p.name, () => finish(p, 'closed')))
   if (p.log?.length) ends.append(button('link', past ? 'Hide earlier' : `Earlier (${p.log.length})`, '', () => { past = !past; redraw() }))
   ends.append(button('link', 'Edit', 'Edit ' + p.name, () => change(p))); box.append(ends)
@@ -131,22 +129,20 @@ function draw() {
   line.placeholder = DB.people.length ? 'Name, company, note, day' : 'Ana Ruiz, Kontor 9, offer sent, Friday'
   if (!DB.people.length) {
     const s = stamp({ next: today() })
-    $('now').replaceChildren(el('article', 'letter blank', el('div', 'top', el('p', '', AGENT ? 'Say who you wait for, and what you wrote last. Ask your agent, and the next message lies here for you to read, change and send.' : 'Write down who you’re waiting for. On the day, they come to the top.'), s), el('div', 'lines', ...'12345'.split('').map(() => el('i')))))
+    $('now').replaceChildren(el('article', 'letter blank', el('div', 'top', el('p', '', AGENT ? 'Say above who you wait for, and what you wrote last. The next message lies here for you to read, change and send.' : 'Write down who you’re waiting for. On the day, they come to the top.'), s), el('div', 'lines', ...'12345'.split('').map(() => el('i')))))
     hand.open ||= !AGENT
-    $('all').replaceChildren(firstJob('Follow up with Ana Ruiz at Kontor 9. I sent the offer last week. Write to her on Friday.', 'Read this folder and tell me who still waits for an answer:'), hand); return
+    $('all').replaceChildren(hand); return
   }
   const p = q.find((x) => x.id === picked) || q[0]
   shown = p?.id
   $('now').replaceChildren(...(p ? [letter(p)] : []))
   const week = el('div', 'week'); week.setAttribute('aria-hidden', 'true')
   for (let i = 0; i < 7; i++) { const day = shift(today(), i), n = q.filter((x) => (i ? x.next === day : x.next <= day)).length; week.append(el('div', i ? '' : 'now', dayOf(day).toLocaleDateString(undefined, { weekday: 'short' }).slice(0, 3), el('b', '', dayOf(day).getDate()), el('i', '', ...Array.from({ length: Math.min(n, 5) }, () => el('s'))))) }
-  const missing = due.filter((x) => !x.draft)
   $('all').replaceChildren(week, el('ul', 'queue', ...q.map((x) => {
     const b = button('', '', '', () => { picked = x.id; past = false; redraw(); $('now').scrollIntoView({ block: 'nearest', behavior: calm.matches ? 'auto' : 'smooth' }) }), n = until(x.next)
     b.append(el('span', 'n', fits(el('b'), .85, x.name), el('span', '', [x.company, x.about].filter(Boolean).join(', '))), el('span', 'd' + (n < 0 ? ' late' : ''), n < 0 ? plural(-n, 'day') + ' late' : show(x.next), x.draft ? el('small', '', 'Draft ready') : ''))
     b.setAttribute('aria-pressed', x === p); b.dataset.key = 'q' + x.id; return el('li', '', b)
   })))
-  if (missing.length > 1) { const a = ask('Draft a message to everyone who is due'); a.style.marginTop = '16px'; $('all').append(a) }
   $('all').append(hand)
   if (over.length) $('all').append(el('p', 'done', button('link', ended ? 'Hide won and closed' : `${over.filter((x) => x.state === 'won').length} won, ${over.filter((x) => x.state === 'closed').length} closed`, '', () => { ended = !ended; redraw() })), ended ? el('ul', 'queue', ...over.map((x) => { const b = button('', '', 'Open again: ' + x.name, () => { x.state = 'open'; picked = x.id; save(); redraw() }); b.append(el('span', 'n', el('b', '', x.name), el('span', '', x.company || '')), el('span', 'd', x.state === 'won' ? 'Won' : 'Closed')); return el('li', '', b) })) : '')
 }

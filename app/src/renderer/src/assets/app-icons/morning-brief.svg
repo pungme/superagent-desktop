@@ -1,9 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="Morning brief">
-<defs><clipPath id="sa-morning-brief-clip"><path d="M0 37C0 10 10 0 37 0H83C110 0 120 10 120 37V83C120 110 110 120 83 120H37C10 120 0 110 0 83Z"/></clipPath><linearGradient id="sa-morning-brief-bg" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#4FB6F5"/><stop offset="1" stop-color="#FFD9A0"/></linearGradient><linearGradient id="sa-morning-brief-s" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#FFE45C"/><stop offset="1" stop-color="#FF9A1F"/></linearGradient><linearGradient id="sa-morning-brief-p" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#FFFFFF"/><stop offset="1" stop-color="#FFF1DC"/></linearGradient><filter id="sa-morning-brief-sh" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#5A2A00" flood-opacity=".38"/></filter></defs>
-<g clip-path="url(#sa-morning-brief-clip)"><path d="M0 37C0 10 10 0 37 0H83C110 0 120 10 120 37V83C120 110 110 120 83 120H37C10 120 0 110 0 83Z" fill="url(#sa-morning-brief-bg)"/>
-<g stroke="#FFF3B8" stroke-width="6.5" stroke-linecap="round"><path d="M60 10V17M27 22L32 28M93 22L88 28M13 50H20M107 50H100"/></g>
-<circle cx="60" cy="54" r="29" fill="url(#sa-morning-brief-s)"/>
-<g filter="url(#sa-morning-brief-sh)"><path d="M18 62Q18 56 24 56H96Q102 56 102 62V122H18Z" fill="url(#sa-morning-brief-p)"/></g>
-<path d="M30 71H90" stroke="#3A1E0A" stroke-width="8" stroke-linecap="round"/><rect x="27" y="83" width="29" height="25" rx="4" fill="#FF8A3C"/><path d="M66 87H90M66 98H90M66 109H81" stroke="#D9B48C" stroke-width="5.500" stroke-linecap="round"/>
-<path d="M0 37C0 10 10 0 37 0H83C110 0 120 10 120 37V83C120 110 110 120 83 120H37C10 120 0 110 0 83Z" fill="none" stroke="#000" stroke-opacity="0.1" stroke-width="1.6"/></g>
-</svg>

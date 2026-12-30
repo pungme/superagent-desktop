@@ -1,4 +1,4 @@
-/* What every one of these apps has: the ask, what came in, the sheet and the toast. Each sets its own colours. */
+/* What every one of these apps has: what came in, the sheet and the toast. Each sets its own colours. */
 * { box-sizing: border-box }
 [hidden] { display: none !important }
 body { overflow-wrap: anywhere; margin: 0; color: var(--ink); -webkit-font-smoothing: antialiased }
@@ -19,11 +19,8 @@ input:placeholder-shown { text-overflow: ellipsis }
 .link:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px }
 
 /* The sentence to say in the chat beside the app. */
-.ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; color: var(--dim); font-size: 14px; font-weight: 550 }
-.ask q { quotes: none; padding: 7px 13px; border-radius: 14px 14px 14px 4px; background: var(--say, var(--card)); color: var(--ink); font-weight: 600; user-select: all; -webkit-user-select: all; cursor: text; box-shadow: 0 0 0 1.5px var(--line) }
 
 /* The first job, before there is anything: the biggest thing after the title. */
-.ask.first { display: block; font-size: 14px } .ask.first q { display: block; width: fit-content; max-width: 34em; margin-top: 8px; padding: 14px 19px; border-radius: 20px 20px 20px 6px; background: var(--act); color: var(--on); box-shadow: none; font-size: 18px; line-height: 1.4; font-weight: 600 }
 
 /* What the agent reads, each to press for a change. And doing it by hand: there, folded away. */
 .reads { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; color: var(--dim); font-size: 13.5px; font-weight: 550 }

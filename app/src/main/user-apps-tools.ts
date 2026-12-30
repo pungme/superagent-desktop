@@ -1,4 +1,5 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { sayDoing } from './user-app-start'
 import { z } from 'zod'
 import { doneByAgent, OFFERED } from '../shared/app-catalog'
 import { addCatalogApp } from './user-app-catalog'
@@ -294,13 +295,16 @@ export function registerUserAppTools(
         description:
           "Put your work into this conversation's own app: entries for its lists, as described in your briefing. It is tried on a copy first, so you hear what the app would leave out and why. The person sees what came and can undo it. Each call adds to the ones before; nothing is replaced or deleted. An entry with the id of an existing one changes only the fields you give.",
         inputSchema: {
-          say: z.string().min(1).max(120).describe('What came in, for the person, up to 8 words'),
-          put: z.record(z.string(), z.array(z.record(z.string(), z.unknown())).max(500))
+          say: z.string().min(1).max(120).describe('What came in, for the person, up to 8 words').optional(),
+          put: z.record(z.string(), z.array(z.record(z.string(), z.unknown())).max(500)).optional(),
+          doing: z.string().min(1).max(100).describe('What you are on next, for the person who watches, up to 8 words: “Opening the sign-up page”. May come alone, without put').optional()
         }
       },
       async (a) => {
         const it = own()
         if (!it) return none()
+        if (a.doing) sayDoing(it.id, a.doing)
+        if (!a.put) return a.doing ? said('Shown.') : said('There is nothing in it.', true)
         const put = a.put as Parameters<typeof handIn>[1]['put']
         if (!Object.values(put).some((l) => l.length)) return said('There is nothing in it.', true)
         const r = await checkApp(it.id, {
@@ -310,7 +314,7 @@ export function registerUserAppTools(
         const t = trialOf(r.result)
         const left = t?.out.length ? `\nLeft out, ${t.out.length}: ${t.out.join('; ')}.` : ''
         if (t && !t.took) return said(`Nothing was handed in: the app cannot use any of it.${left && `\n${UNTRUSTED}${left}`}`, true)
-        const h = handIn(pathsOf(it.id), { say: a.say, put })
+        const h = handIn(pathsOf(it.id), { say: a.say ?? 'New work', put })
         if (!h.ok) return said(h.why, true)
         const there = await arrived(it.id, h.id)
         // How many wait is the page's word too, so it stands with what the page said.

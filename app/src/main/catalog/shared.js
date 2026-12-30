@@ -93,11 +93,6 @@ function fit() {
 }
 addEventListener('resize', fit)
 
-/** What to say in the chat: pressing a sentence marks it, to be copied. */
-const ask = (...lines) => { const e = el('div', 'ask', 'Say in the chat:', ...lines.map((l) => el('q', '', l))); e.hidden = !AGENT; return e }
-
-/** The first job, when there is nothing yet. */
-const firstJob = (...lines) => { const e = ask(...lines); e.classList.add('first'); return e }
 /** A day inside a sentence. */
 const low = (d) => show(d).replace(/^(Today|Yesterday|Tomorrow)$/, (w) => w.toLowerCase())
 /** Doing it by hand: the agent does the filling, so this is there and folded away. Made once, so it stays open and keeps what is half typed. */
@@ -329,7 +324,8 @@ function keep(b, waiting, aside) {
   let say = CHECK.line(b.say) || plural(rec.added.length + rec.before.length, 'thing') + ' came in'
   if (out.length) say += `. ${plural(out.length, 'entry', 'entries')} left out: something was missing`
   try {
-    if (some) { save(); superagent.data.set('came', [...cameIn(), { say, ...rec }].slice(-30)) }
+    // What the person typed themselves needs no note that their agent did it.
+    if (some) { save(); if (!b.mine) superagent.data.set('came', [...cameIn(), { say, ...rec }].slice(-30)) }
     superagent.data.set('aside', waits ? [...aside, { id: String(b.id), say: some ? 'the text you were typing in' : b.say, put: held }] : aside)
     const all = [...new Set([...taken(), String(b.id)])]
     superagent.data.set('taken', all.filter((x, i) => waiting.includes(x) || i >= all.length - 80))

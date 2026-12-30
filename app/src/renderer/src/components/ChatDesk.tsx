@@ -590,6 +590,7 @@ export const ChatDesk = memo(function ChatDesk({
           ✕
         </button>
       </div>
+      {agentOf(stripApp) && <AppAgentStrip app={stripApp} />}
       <AppPane key={stripApp.id} app={stripApp} visible={paneVisible} />
     </div>
   ) : termOpen && !bigPage && !besideIs('term') ? (
@@ -647,19 +648,14 @@ export const ChatDesk = memo(function ChatDesk({
     const frame = requestAnimationFrame(() => {
       next = requestAnimationFrame(() => {
         window.dispatchEvent(new CustomEvent('cove:command-focus-composer'))
-        const { job } = useUserApps.getState()
-        if (job)
-          window.dispatchEvent(
-            new CustomEvent('cove:insert-reference', { detail: { workspaceId: ws.id, text: job, ifEmpty: true } })
-          )
-        useUserApps.setState({ changing: null, job: null })
+        useUserApps.setState({ changing: null })
       })
     })
     return () => {
       cancelAnimationFrame(frame)
       cancelAnimationFrame(next)
     }
-  }, [changingApp, uapp?.id, visible, focused, ws.id])
+  }, [changingApp, uapp?.id, visible, focused])
   // Its agent asks for something (a permission, a key, a sign-in): the chat comes out from behind the
   // app, with nothing of the app over it, until that is answered.
   const [chatAsks, setChatAsks] = useState(false)
