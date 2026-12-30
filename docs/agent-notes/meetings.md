@@ -21,3 +21,10 @@ other apps show `AppPane`, with the chat folded away. The old page's entries are
 
 Tests: `main/meetings/engine.test.ts` (crash, dying helper, call, limit, old data, delete), `shared/meeting-minutes.test.ts`
 (invented points, hostile transcript), `real-sound.test.ts` (MEETINGS_HOUR=<wav>, the real speech engine).
+
+Files: shared/meetings.ts (shapes, words), shared/meeting-minutes.ts (the prompt, what is believed), main/meetings/engine.ts (the
+steps), main/meetings/agent.ts (the run without tools), main/meetings/index.ts (IPC), lib/meetings.ts (the microphone),
+components/meetings/MeetingsView.tsx, native/callsound.swift.
+
+Not proven when it was built (2026-12-30): a click-through in the running app (the person said to leave it untested), a real
+microphone, the call's sound, minutes by a real model, Windows.

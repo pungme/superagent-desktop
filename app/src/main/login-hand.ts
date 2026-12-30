@@ -179,6 +179,13 @@ let computerAt = 0
 const freshAt = new Map<string, number>()
 const filling = new Set<string>()
 
+/** No agent has used this chat's browser, nor this Mac's screen, for a while: a press here is the person's. */
+export function noAgentNear(paneId: string): boolean {
+  return (
+    !agentActingNear(paneId) && !computerActing() && Date.now() - computerAt >= COMPUTER_QUIET_MS
+  )
+}
+
 function mayOffer(c: Current): boolean {
   if (!deps || c.wc.isDestroyed()) return false
   const pane = paneForOffer(c.paneId)
