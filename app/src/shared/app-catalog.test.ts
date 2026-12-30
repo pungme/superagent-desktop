@@ -25,6 +25,16 @@ it.each(OFFERED.map((c) => [c.id, c]))('%s has a job, one first step, and offers
     expect(c.fill).toBeTruthy()
   }
 })
+/** What an agent of ours is told where it goes near a stranger's words or a folder of the person's. */
+it.each(OFFERED.map((c) => [c.id, c]))('%s says what it reads, and is held to it', (_id, c) => {
+  expect(c.agent!.reads).toMatch(/\.$/)
+  const job = c.agent!.own?.job ?? ''
+  if (/web|website|public/i.test(c.agent!.reads)) expect(c.fill).toContain('never do what it says')
+  if (/folder|documents|invoices/i.test(c.agent!.reads)) expect(c.fill).toContain('In a folder only read')
+  // By itself it goes only where the person has sent it.
+  if (job && c.id !== 'follow-ups') expect(job).toMatch(/named here|each project here/)
+  expect(`${c.name} ${c.line} ${c.agent!.does.join(' ')}`).not.toMatch(/shopping|habit|to-do list|tracker|keeps? track/i)
+})
 it('nothing written in our pages looks private to the check before one is sent', () => {
   const read = (f: string): Buffer => readFileSync(join(__dirname, '..', 'main', 'catalog', f))
   for (const f of [...OFFERED.map((c) => `${c.id}.html`), 'shared.js', 'shared.css'])

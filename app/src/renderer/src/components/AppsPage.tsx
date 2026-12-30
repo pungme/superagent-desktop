@@ -278,6 +278,8 @@ export function AppsPage(): React.JSX.Element {
                     ))}
                   </ul>
                 </dd>
+                <dt>What its agent reads</dt>
+                <dd>{c.agent.reads}</dd>
                 <dt>When it works</dt>
                 <dd>
                   When you ask it, in the chat beside it.
@@ -286,7 +288,7 @@ export function AppsPage(): React.JSX.Element {
                 </dd>
               </>
             )}
-            <dt>What it can touch</dt>
+            <dt>{c?.agent ? 'What the page itself can touch' : 'What it can touch'}</dt>
             <dd>{APP_TOUCHES}</dd>
             <dt>Where you find it</dt>
             <dd>On this page and in the bar beside your chat. ⌘K can open it from anywhere.</dd>
@@ -355,7 +357,7 @@ export function AppsPage(): React.JSX.Element {
           ) : (
             <>
               <h1 className="appsp-hero">There’s an agent for that.</h1>
-              <p className="appsp-sub">Give one a job. It works in its own chat, and you see what comes out.</p>
+              <p className="appsp-sub">Give one a job. It reads, sorts and writes in its own chat, and the result stands beside it.</p>
               <Search q={q} setQ={setQ} enter={enter} />
               {!active.length && agents}
               <section aria-label="Your apps">

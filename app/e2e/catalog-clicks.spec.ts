@@ -178,6 +178,7 @@ const LETTER = "document.querySelector('.draft').value"
 
 test('Follow-ups by hand: add, write, the chat and back, Undo, Sent', async () => {
   await use('follow-ups', async (h) => {
+    await h.press(one('details.byhand summary'))
     await h.press(one('.add input'))
     await h.type('Ana Ruiz, Kontor 9, offer sent, tomorrow')
     await h.press(named('Add'))
@@ -236,6 +237,7 @@ test('Follow-ups by hand: add, write, the chat and back, Undo, Sent', async () =
 
 test('Follow-ups by hand: Sent while a draft waits, and the rest of the buttons', async () => {
   await use('follow-ups', async (h) => {
+    await h.press(one('details.byhand summary'))
     await h.press(one('.add input'))
     await h.type('Ana Ruiz\n')
     await expect.poll(() => h.kept('people')).toHaveLength(1)
@@ -284,6 +286,7 @@ test('Follow-ups by hand: Sent while a draft waits, and the rest of the buttons'
 test('Weekly report by hand: notes, a headline written over while a report comes in', async () => {
   await use('weekly-report', async (h) => {
     const head = "document.querySelector('.story h2').textContent"
+    await h.press(one('details.byhand summary'))
     await h.press(one('#new'))
     await h.type('Checkout is live\n')
     await h.type('Errors are down\n')
@@ -345,6 +348,7 @@ test('Meetings by hand: notes, marking words, ticking off, entries coming in whi
     await expect.poll(() => h.kept('items').at(-1)!.done).toBe(true)
     await h.press(`document.querySelector('#toast button')`)
     await expect.poll(() => h.kept('items').at(-1)!.done).toBe(false)
+    await h.press(one('details.byhand summary'))
     await h.press(one('.add input'))
     await h.type('Book the room tomorrow\n')
     await expect.poll(() => h.kept('items').at(-1)!.text).toBe('Book the room')
@@ -387,6 +391,7 @@ test('Research by hand: a question, sources, an answer with numbers to press', a
 
 test('Bills by hand: a line without a currency, Paid, Edit, Remove', async () => {
   await use('bills', async (h) => {
+    await h.press(one('details.byhand summary'))
     await h.press(one('#new'))
     await h.type('Figma 45 monthly')
     expect(await h.text()).toContain('In which currency?')

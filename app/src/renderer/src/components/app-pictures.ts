@@ -11,6 +11,16 @@ import bills_light from '../assets/app-pictures/bills-light.jpg'
 import bills_dark from '../assets/app-pictures/bills-dark.jpg'
 import releaseNotes_light from '../assets/app-pictures/release-notes-light.jpg'
 import releaseNotes_dark from '../assets/app-pictures/release-notes-dark.jpg'
+import pageWatch_light from '../assets/app-pictures/page-watch-light.jpg'
+import pageWatch_dark from '../assets/app-pictures/page-watch-dark.jpg'
+import morningBrief_light from '../assets/app-pictures/morning-brief-light.jpg'
+import morningBrief_dark from '../assets/app-pictures/morning-brief-dark.jpg'
+import siteCheck_light from '../assets/app-pictures/site-check-light.jpg'
+import siteCheck_dark from '../assets/app-pictures/site-check-dark.jpg'
+import bugTriage_light from '../assets/app-pictures/bug-triage-light.jpg'
+import bugTriage_dark from '../assets/app-pictures/bug-triage-dark.jpg'
+import paperwork_light from '../assets/app-pictures/paperwork-light.jpg'
+import paperwork_dark from '../assets/app-pictures/paperwork-dark.jpg'
 import freezer_light from '../assets/app-pictures/freezer-light.jpg'
 import freezer_dark from '../assets/app-pictures/freezer-dark.jpg'
 import readingList_light from '../assets/app-pictures/reading-list-light.jpg'
@@ -29,6 +39,11 @@ export const APP_PICTURES: Record<string, { light: string; dark: string }> = {
   research: { light: research_light, dark: research_dark },
   bills: { light: bills_light, dark: bills_dark },
   'release-notes': { light: releaseNotes_light, dark: releaseNotes_dark },
+  'page-watch': { light: pageWatch_light, dark: pageWatch_dark },
+  'morning-brief': { light: morningBrief_light, dark: morningBrief_dark },
+  'site-check': { light: siteCheck_light, dark: siteCheck_dark },
+  'bug-triage': { light: bugTriage_light, dark: bugTriage_dark },
+  paperwork: { light: paperwork_light, dark: paperwork_dark },
   // No longer offered; whoever has one still sees its picture.
   freezer: { light: freezer_light, dark: freezer_dark },
   'reading-list': { light: readingList_light, dark: readingList_dark },

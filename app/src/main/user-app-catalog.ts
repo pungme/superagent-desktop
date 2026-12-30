@@ -8,6 +8,11 @@ import weeklyReport from './catalog/weekly-report.html?raw'
 import research from './catalog/research.html?raw'
 import bills from './catalog/bills.html?raw'
 import releaseNotes from './catalog/release-notes.html?raw'
+import pageWatch from './catalog/page-watch.html?raw'
+import morningBrief from './catalog/morning-brief.html?raw'
+import siteCheck from './catalog/site-check.html?raw'
+import bugTriage from './catalog/bug-triage.html?raw'
+import paperwork from './catalog/paperwork.html?raw'
 import sharedCss from './catalog/shared.css?raw'
 import sharedJs from './catalog/shared.js?raw'
 import { keepVersion } from './user-app-files'
@@ -23,7 +28,12 @@ const PAGES: Record<string, string> = {
   'weekly-report': weeklyReport,
   research,
   bills,
-  'release-notes': releaseNotes
+  'release-notes': releaseNotes,
+  'page-watch': pageWatch,
+  'morning-brief': morningBrief,
+  'site-check': siteCheck,
+  'bug-triage': bugTriage,
+  paperwork
 }
 
 /** One file that stands alone, like any app: what these pages have in common is written into each. */

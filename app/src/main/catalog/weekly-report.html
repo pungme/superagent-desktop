@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Weekly report</title>
-<!-- Your week as a front page. You jot lines down as they happen; asked to, the agent writes the headline and the story. -->
+<!-- Your week as a front page. The agent reads where you work and what you told it, and writes it. -->
 <style>
 /* shared.css */
 :root { color-scheme: light dark; --bg: #ebebe8; --ink: #121212; --dim: #5d5d59; --card: #fff; --line: #12121233; --act: #121212; --on: #fff; --red: #c4161c; --bad: #c4161c }
@@ -29,6 +29,8 @@ h2 { margin: 0 0 8px; font: 700 25px/1.1 var(--news); letter-spacing: -.01em } .
 ul { list-style: none; margin: 0; padding: 0; font: 500 16.5px/1.42 var(--text) } li { display: flex; gap: 8px; padding: 7px 0 } li + li { border-top: 1px solid var(--line) } li > button:first-child, li > span { flex: 1; min-width: 0; text-align: left; overflow-wrap: anywhere } li > button:first-child:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px }
 li small { color: var(--dim); font: 600 12.5px/1.9 -apple-system, "Segoe UI", system-ui, sans-serif; white-space: nowrap } li.new small { color: var(--red) }
 .none { color: var(--dim); font: 500 15px/1.5 var(--text); margin: 0 }
+.figures { display: flex; flex-wrap: wrap; margin: 0; border-bottom: 1.5px solid var(--ink) } .figures div { flex: 1 1 150px; padding: 13px 18px 13px 0 } .figures dt { font: 700 clamp(38px, 9vw, 58px)/1 var(--news); letter-spacing: -.02em; font-variant-numeric: lining-nums } .figures dd { margin: 5px 0 0; font: 500 15px/1.35 var(--text); color: var(--dim) }
+.small { margin-top: 14px } .reads { margin-top: 18px } .reads button, .hand { border-radius: 0 } .byhand .kinds { margin: 0 } .ask.first q { border-radius: 0; font-family: var(--text) }
 .foot { display: flex; flex-wrap: wrap; gap: 14px 20px; align-items: center; justify-content: space-between; padding-top: 16px; border-top: 1.5px solid var(--ink) }
 .came { border-radius: 0 }
 </style>
@@ -40,10 +42,11 @@ li small { color: var(--dim); font: 600 12.5px/1.9 -apple-system, "Segoe UI", sy
   <div id="page"></div>
 </main>
 <script>
-// jots: { id, text, kind, date }, reports: { id: the week's Monday, headline, lead, done: [], stuck: [], next: [] }
+// jots: { id, text, kind, date }, places: { id, name, where }, reports: { id: the week's Monday, headline, lead, figures: ['1.4% | checkout errors'], done: [], stuck: [], next: [] }
 const LISTS = {
   jots: { agent: { text: 'line', kind: ['done', 'stuck', 'next'], date: 'day' }, needs: ['text'], fresh: () => ({ kind: 'done', date: today() }) },
-  reports: { agent: { headline: 'line', lead: 'text', done: 'lines', stuck: 'lines', next: 'lines' }, needs: ['headline'], id: (v) => (isDay(v) ? monday(v) : ''), idIs: 'its id is not a day of that week, like 2026-01-26' }
+  places: { agent: { name: 'line', where: 'line' }, needs: ['name', 'where'] },
+  reports: { agent: { headline: 'line', lead: 'text', figures: 'lines', done: 'lines', stuck: 'lines', next: 'lines' }, needs: ['headline'], id: (v) => (isDay(v) ? monday(v) : ''), idIs: 'its id is not a day of that week, like 2026-01-26' }
 }
 /* shared.js */
 const KINDS = { done: 'Done', stuck: 'Stuck', next: 'Next' }
@@ -73,6 +76,7 @@ jotting.onsubmit = (e) => {
 }
 const kinds = el('div', 'kinds'); kinds.setAttribute('role', 'radiogroup'); kinds.setAttribute('aria-label', 'Kind')
 for (const k in KINDS) { const b = button('', KINDS[k], '', () => { kind = k; mark(); line.focus() }); b.setAttribute('role', 'radio'); b.dataset.kind = k; kinds.append(b) }
+const hand = byHand('Add a note by hand', jotting, kinds)
 const mark = () => { [...kinds.children].forEach((b) => b.setAttribute('aria-checked', b.dataset.kind === kind)); line.placeholder = { done: 'What got done?', stuck: 'What is stuck, and on whom?', next: 'What comes next?' }[kind] }
 
 function draw() {
@@ -80,15 +84,19 @@ function draw() {
   $('came').replaceChildren(came(redraw)); mark()
   $('when').textContent = `No. ${number(week)} · ${day(week)} to ${day(shift(week, 6))}`
   $('after').disabled = week >= monday(today())
-  p.replaceChildren(jotting, kinds)
+  p.replaceChildren()
   const story = el('article', 'story')
   if (r) story.append(editable(el('h2', 'head'), 'headline', 'Headline', () => r.headline, (v) => { if (v) r.headline = v }), editable(el('p', 'lead'), 'lead', 'Lead', () => r.lead || '', (v) => (r.lead = v)))
   else {
     story.classList.add('unwritten')
-    story.append(el('h2', 'head', mine.length ? 'Your headline goes here' : 'Nothing happened yet'), el('div', 'grey', el('i'), el('i'), el('i')))
-    story.append(mine.length ? ask('Write my report for this week') : el('p', 'none', AGENT ? 'Keep a line whenever something moves. When the week is done, ask your agent, and it turns them into the front page.' : 'Keep a line whenever something moves.'))
+    story.append(el('h2', 'head', mine.length ? 'Your headline goes here' : 'Your week, written up'), el('div', 'grey', el('i'), el('i'), el('i')))
+    story.append(!AGENT ? el('p', 'none', 'Keep a line whenever something moves.') : mine.length || DB.places.length ? ask('Write my report for this week') : firstJob('Write my report for this week from what changed in this folder:'))
+    if (AGENT && !mine.length && !DB.places.length) story.append(el('p', 'none small', 'Name the projects or folders you work in, and tell it what no file shows. The headline, the story and the three columns are written from that.'))
+    hand.open ||= !AGENT
   }
   p.append(story)
+  const figures = (r?.figures || []).map((f) => f.split('|').map((x) => x.trim())).filter((f) => f[0] && f[0].length < 12 && f[1]).slice(0, 4)
+  if (figures.length) p.append(el('dl', 'figures', ...figures.map(([n, w]) => el('div', '', el('dt', '', n), el('dd', '', w)))))
   const own = !r || notes, cols = el('div', 'cols')
   for (const k in KINDS) {
     const s = el('section', k, el('h2', '', KINDS[k])), list = own ? mine.filter((j) => j.kind === k) : r[k] || []
@@ -101,7 +109,10 @@ function draw() {
     cols.append(s)
   }
   p.append(cols)
+  const from = reads('places', 'Written from', 'Where it reads', [['name', 'Name', 'line', true], ['where', 'Folder or address', 'line', true]])
+  if (from) from.append(mine.length ? 'and ' + plural(mine.length, 'note') : '')
   if (r) p.append(el('div', 'foot', ask(own ? 'Write my report again with the new notes' : 'Put this report in my mail drafts'), el('span', '', button('link', own ? 'Show the report' : `Show my ${plural(mine.length, 'note')}`, '', () => { notes = !notes; redraw() }))))
+  p.append(from, hand)
 }
 const redraw = again(draw)
 $('before').onclick = () => { week = shift(week, -7); notes = false; redraw() }

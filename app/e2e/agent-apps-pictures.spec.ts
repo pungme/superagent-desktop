@@ -45,6 +45,16 @@ for (const theme of ['light', 'dark'] as const)
       await expect(page.getByTestId('apps-page')).toBeVisible()
       await page.waitForTimeout(700)
       await shoot(app, page, null, at('1-page-new'))
+      // The whole page in one picture: as tall as what is in it.
+      const tall = await page.locator('.appsp-scroll').evaluate((e) => e.scrollHeight - e.clientHeight)
+      if (tall > 0) {
+        const was = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }))
+        await page.setViewportSize({ width: was.width, height: was.height + tall })
+        await page.waitForTimeout(700)
+        await page.screenshot({ path: at('0-whole-page') })
+        await page.setViewportSize(was)
+        await page.waitForTimeout(400)
+      }
       await page.locator('[data-app="weekly-report"] .appsp-open').click()
       await page.waitForTimeout(700)
       await shoot(app, page, null, at('2-about-weekly-report'))

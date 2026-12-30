@@ -96,6 +96,34 @@ addEventListener('resize', fit)
 /** What to say in the chat: pressing a sentence marks it, to be copied. */
 const ask = (...lines) => { const e = el('div', 'ask', 'Say in the chat:', ...lines.map((l) => el('q', '', l))); e.hidden = !AGENT; return e }
 
+/** The first job, when there is nothing yet. */
+const firstJob = (...lines) => { const e = ask(...lines); e.classList.add('first'); return e }
+/** Doing it by hand: the agent does the filling, so this is there and folded away. Made once, so it stays open and keeps what is half typed. */
+const byHand = (label, ...kids) => el('details', 'byhand', el('summary', '', label), ...kids)
+/** One field to add an entry by hand; `make` gives the entry, or nothing. */
+function handAdd(label, list, hint, make) {
+  const i = el('input'), f = el('form', 'hand', i, el('button', 'btn', 'Add'))
+  i.maxLength = 400; i.placeholder = hint; i.setAttribute('aria-label', label); i.dataset.key = 'hand-' + list
+  f.onsubmit = (e) => { e.preventDefault(); const x = i.value.trim() && make(i.value.trim()); if (!x) return i.focus(); DB[list].push({ id: uid(), ...x }); save(list); i.value = ''; redraw(); i.focus() }
+  return byHand(label, f)
+}
+/** Change or remove any entry, with Undo. `with` are the lists whose entries go with it, by the field that names it. */
+function edit(list, title, x, fields, also = {}) {
+  sheet(title, x, fields, (v) => { Object.assign(x, v); save(list); redraw() }, () => {
+    const was = { [list]: DB[list] }
+    DB[list] = DB[list].filter((y) => y !== x)
+    for (const [l, k] of Object.entries(also)) { was[l] = DB[l]; DB[l] = DB[l].filter((y) => y[k] !== x.id) }
+    const now = Object.fromEntries(Object.keys(was).map((l) => [l, DB[l]]))
+    save(...Object.keys(was)); redraw()
+    // What came in since stays.
+    toast('Removed: ' + (x.name || x.title), () => { for (const l in was) DB[l] = [...was[l], ...DB[l].filter((y) => !now[l].includes(y) && !was[l].includes(y))]; save(...Object.keys(was)); redraw() })
+  })
+}
+/** What the agent reads for this app, as buttons. */
+const reads = (list, words, title, fields, also) => (DB[list].length ? el('div', 'reads', words, ...DB[list].map((x) => { const b = button('', x.name, 'Change ' + x.name, () => edit(list, title, x, fields, also)); b.dataset.key = list + x.id; return b })) : '')
+/** "~/work/shop/" is called shop; an address is called by its site. */
+const nameOf = (where) => (/^(https?:\/\/|www\.)/i.test(where) || !/[\\/]/.test(where) ? where.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '') : where.replace(/[\\/]+$/, '').split(/[\\/]/).pop()) || where
+
 let undo = null, toastTimer
 function toast(text, back) {
   let t = $('toast')

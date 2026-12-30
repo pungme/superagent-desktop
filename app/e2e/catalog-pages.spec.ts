@@ -69,6 +69,8 @@ async function open(app: string, data: object = {}, o: { width?: number; now?: s
   const go = async (query = ''): Promise<void> => {
     await page.goto('http://app/index.html' + query)
     await page.waitForTimeout(250)
+    // What is typed by hand is folded away; as somebody who types there has it.
+    await run("document.querySelectorAll('details.byhand').forEach((d) => (d.open = true))")
   }
   await go()
   return {
@@ -450,7 +452,7 @@ test('minor: taking back what came in makes the notes unsorted again', async () 
   expect(await a.text()).toContain('Sort my new notes')
 })
 test('minor: a copy without an agent does not send anybody to one', async () => {
-  for (const app of Object.keys(HALF))
+  for (const app of Object.keys(DATA))
     for (const data of [{}, DATA[app] as object]) {
       const a = await open(app, data)
       await a.page.route('http://app/index.html?copy', (r) => r.fulfill({ contentType: 'text/html; charset=utf-8', body: file(`${app}.html`).replace('/* shared.css */', () => file('shared.css')).replace('/* shared.js */', () => file('shared.js').replace('const AGENT = true', 'const AGENT = false')) }))
@@ -529,4 +531,32 @@ for (const width of [340, 620, 1080])
         }
       }
     await o.page.close()
+  })
+
+/** The agents that read the web or somebody's files: what they bring is a stranger's text. */
+const READERS: Record<string, { list: string; entry: (x: string) => object }> = {
+  'page-watch': { list: 'looks', entry: (x) => ({ page: 'w1', state: 'changed', title: x, was: x, now: x }) },
+  'morning-brief': { list: 'stories', entry: (x) => ({ title: x, take: x, source: x, where: x }) },
+  'site-check': { list: 'finds', entry: (x) => ({ site: 's1', state: 'broken', title: x, what: x, fix: x, where: x }) },
+  'bug-triage': { list: 'bugs', entry: (x) => ({ title: x, why: x, guess: x, weight: 'now' }) },
+  paperwork: { list: 'papers', entry: (x) => ({ name: x, from: x, gist: x, fact: x, file: x, kind: x, todo: x, act: day(3) }) }
+}
+for (const [app, { list, entry }] of Object.entries(READERS))
+  test(`${app}: a stranger's markup is only text, a long word stays on the page, nothing is broken`, async () => {
+    const nasty = '<img src=x onerror="window.bad=1"><script>window.bad=1</scr' + 'ipt><b id=bad>' + 'Donaudampfschifffahrtselektrizitätenhauptbetriebswerk'
+    await Promise.all([340, 620, 1080].map(async (width) => {
+      const data = structuredClone(DATA[app]) as Record<string, object[]>
+      if (app === 'page-watch') data.pages.push({ id: 'w1', name: 'W', where: 'w.example' })
+      if (app === 'site-check') data.sites.push({ id: 's1', name: 'S', where: 's.example' })
+      const a = await open(app, data, { width })
+      const was = (await a.list(list)).length
+      await a.hand({ [list]: [entry(nasty)] })
+      expect(await a.list(list)).toHaveLength(was + 1)
+      expect(await a.text()).toContain('<img src=x')
+      expect(await a.text()).not.toMatch(/undefined|NaN|\[object|Invalid Date/)
+      expect(await a.run('[typeof window.bad, !!document.querySelector("#bad"), document.documentElement.scrollWidth <= innerWidth]'), `${width}`).toEqual(['undefined', false, true])
+      await a.run('undoCame()')
+      expect(await a.list(list)).toHaveLength(was)
+      await a.page.close()
+    }))
   })

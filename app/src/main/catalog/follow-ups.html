@@ -41,6 +41,8 @@ h1 { margin: 0; font-size: clamp(36px, 10vw, 58px); line-height: 1; font-weight:
 .done { margin-top: 16px }
 .blank { padding: 30px 24px 26px } .blank .top { display: flex; align-items: flex-start; gap: 16px } .blank .top p { flex: 1; margin: 0; font: 500 19px/1.5 var(--serif) } .blank .add { background: var(--say); margin: 20px 0 10px } .blank small { color: var(--dim); font-size: 14px }
 .log { margin: 14px 0 0; padding: 0; list-style: none; font-size: 14px; color: var(--dim) } .log li { padding: 8px 0; border-top: 1.5px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere } .log b { color: var(--ink) }
+.blank .lines { display: grid; gap: 13px; margin: 26px 0 14px } .blank .lines i { height: 9px; border-radius: 4px; background: color-mix(in srgb, var(--ink), #0000 90%) } .blank .lines i:nth-child(1) { width: 26% } .blank .lines i:nth-child(4) { width: 72% } .blank .lines i:nth-child(5) { width: 18%; margin-top: 12px }
+#all .ask.first q + q { margin-top: 10px }
 </style>
 </head>
 <body>
@@ -119,16 +121,19 @@ adding.onsubmit = (e) => {
   move(document.querySelector('.letter'), [{ transform: 'translateY(-18px)', opacity: 0 }, { transform: 'none', opacity: 1 }])
 }
 
+const hand = byHand('Add somebody by hand', adding)
+
 function draw() {
   const q = queue(), due = q.filter((p) => until(p.next) <= 0), over = DB.people.filter((p) => p.state !== 'open')
   $('came').replaceChildren(came(redraw))
-  $('title').textContent = !DB.people.length ? 'Nobody goes quiet on you' : due.length ? due.length + ' to write today' : 'Nobody to write today'
+  $('title').textContent = !DB.people.length ? 'Your next message, written' : due.length ? due.length + ' to write today' : 'Nobody to write today'
   $('sum').textContent = !DB.people.length ? '' : due.length ? plural(due.filter((p) => p.draft).length, 'draft') + ' ready' : q[0] ? 'Next is ' + q[0].name + ', ' + show(q[0].next) : 'Everyone is won or closed'
   line.placeholder = DB.people.length ? 'Name, company, note, day' : 'Ana Ruiz, Kontor 9, offer sent, Friday'
   if (!DB.people.length) {
     const s = stamp({ next: today() })
-    $('now').replaceChildren(el('article', 'letter blank', el('div', 'top', el('p', '', 'Write down who you’re waiting for. On the day, they come to the top.' + (AGENT ? ' Ask your agent, and it drafts the next message for you to look over.' : '')), s), adding, el('small', '', 'A name is enough. With commas, the rest finds its place.')))
-    $('all').replaceChildren(); return
+    $('now').replaceChildren(el('article', 'letter blank', el('div', 'top', el('p', '', AGENT ? 'Say who you wait for, and what you wrote last. Ask your agent, and the next message lies here for you to read, change and send.' : 'Write down who you’re waiting for. On the day, they come to the top.'), s), el('div', 'lines', ...'12345'.split('').map(() => el('i')))))
+    hand.open ||= !AGENT
+    $('all').replaceChildren(firstJob('Follow up with Ana Ruiz at Kontor 9. I sent the offer last week. Write to her on Friday.', 'Read this folder and tell me who still waits for an answer:'), hand); return
   }
   const p = q.find((x) => x.id === picked) || q[0]
   shown = p?.id
@@ -136,12 +141,13 @@ function draw() {
   const week = el('div', 'week'); week.setAttribute('aria-hidden', 'true')
   for (let i = 0; i < 7; i++) { const day = shift(today(), i), n = q.filter((x) => (i ? x.next === day : x.next <= day)).length; week.append(el('div', i ? '' : 'now', dayOf(day).toLocaleDateString(undefined, { weekday: 'short' }).slice(0, 3), el('b', '', dayOf(day).getDate()), el('i', '', ...Array.from({ length: Math.min(n, 5) }, () => el('s'))))) }
   const missing = due.filter((x) => !x.draft)
-  $('all').replaceChildren(week, adding, el('ul', 'queue', ...q.map((x) => {
+  $('all').replaceChildren(week, el('ul', 'queue', ...q.map((x) => {
     const b = button('', '', '', () => { picked = x.id; past = false; redraw(); $('now').scrollIntoView({ block: 'nearest', behavior: calm.matches ? 'auto' : 'smooth' }) }), n = until(x.next)
     b.append(el('span', 'n', fits(el('b'), .85, x.name), el('span', '', [x.company, x.about].filter(Boolean).join(', '))), el('span', 'd' + (n < 0 ? ' late' : ''), n < 0 ? plural(-n, 'day') + ' late' : show(x.next), x.draft ? el('small', '', 'Draft ready') : ''))
     b.setAttribute('aria-pressed', x === p); b.dataset.key = 'q' + x.id; return el('li', '', b)
   })))
   if (missing.length > 1) { const a = ask('Draft a message to everyone who is due'); a.style.marginTop = '16px'; $('all').append(a) }
+  $('all').append(hand)
   if (over.length) $('all').append(el('p', 'done', button('link', ended ? 'Hide won and closed' : `${over.filter((x) => x.state === 'won').length} won, ${over.filter((x) => x.state === 'closed').length} closed`, '', () => { ended = !ended; redraw() })), ended ? el('ul', 'queue', ...over.map((x) => { const b = button('', '', 'Open again: ' + x.name, () => { x.state = 'open'; picked = x.id; save(); redraw() }); b.append(el('span', 'n', el('b', '', x.name), el('span', '', x.company || '')), el('span', 'd', x.state === 'won' ? 'Won' : 'Closed')); return el('li', '', b) })) : '')
 }
 const redraw = again(draw)

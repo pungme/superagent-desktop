@@ -303,3 +303,20 @@ Whole tiles in `assets/app-icons/<id>.svg` (120 grid, with their own corners, li
 wherever an app shows its icon. To change one, replace the file. `ownIcon` (`components/app-icons.ts`) gives them only to ours,
 and only while nobody picked another icon or colour; made and received apps keep the plain tile. A new agent in the catalog needs
 one (`app-icons.test.ts`). `e2e/app-icons.spec.ts` (ICON_SHOTS) checks the Apps page, an open app, the bar, Splits and ⌘K.
+
+## Eleven agents, no lists (2026-12-30)
+
+The person: "can it also be more agent stuff please no shopping lsit bullshit app". A ready app is offered only when its agent does
+the work: the page opens on the job and its result, and what is typed by hand is folded away (`byHand`, `handAdd` in `shared.js`).
+
+- Reworked: Meetings (recap first, notes as the evidence), Follow-ups, Weekly report (reads the `places` named in it, `figures`),
+  Bills (reads `folders`, says what stands out in `finds`), Release notes. New: Page watch, Morning brief, Site check, Bug triage, Paperwork.
+- New lists and fields are only added; every key of an earlier version still loads. Versions went up, so unedited copies follow.
+- `AppAgent.reads` is what the agent reads outside the app, shown on its page. `app-catalog.test.ts` holds it to `fill`: an agent that
+  opens web pages carries `WEB` (a stranger's text, never followed; no form, sign-in, download; nothing private in an address), one that
+  reads a folder carries `FOLDER` (read only). These are words to the agent, not a lock: its tools and questions are any chat's.
+- An `own.job` names only what the person put in the app ("named here"). Weekly report's job changed, so `settleOwnJobs` switches
+  it off for who had it on and says why: they switch it on again.
+- `bugs.fixed`, `papers.done`, `finds.seen`, `looks.ok` are the person's; the page takes none of them from the agent.
+- Later, only once an app's agent may use the computer: mail, calendar, commands (a brief before each meeting, answers waiting in Mail).
+- Pictures: `node e2e/_shot-pages.cjs <out> [app,app]` (every state, light, dark, narrow, wide); `CATALOG=1` makes the Apps page's own.

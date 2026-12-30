@@ -29,16 +29,16 @@ test('the first job, and what the agent is at', async () => {
   try {
     await page.getByTestId('sidebar-apps').click()
     const card = page.locator('[data-app="weekly-report"]')
-    await expect(card).toContainText('Writes your weekly report')
+    await expect(card).toContainText('writes the report')
     // One press: added, open, and the first job in the message box. Nothing is sent.
-    await card.getByRole('button', { name: 'Tell it what happened' }).click()
-    await expect(box(page)).toHaveValue(/^Note what happened this week:/, { timeout: 30_000 })
+    await card.getByRole('button', { name: 'Show it your project' }).click()
+    await expect(box(page)).toHaveValue(/^Write my report for this week from what changed in this folder:/, { timeout: 30_000 })
     await expect(box(page)).toBeFocused()
     await expect(strip(page)).toHaveAttribute('data-state', 'ready')
     expect(told(r.log)).toEqual([])
     // Words the person has written are never replaced by a button's.
     await box(page).fill('What happened: checkout is live')
-    await strip(page).getByRole('button', { name: 'Tell it what happened' }).click()
+    await strip(page).getByRole('button', { name: 'Show it your project' }).click()
     await page.waitForTimeout(500)
     await expect(box(page)).toHaveValue('What happened: checkout is live')
 

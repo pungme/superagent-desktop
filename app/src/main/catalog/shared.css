@@ -22,6 +22,15 @@ input:placeholder-shown { text-overflow: ellipsis }
 .ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; color: var(--dim); font-size: 14px; font-weight: 550 }
 .ask q { quotes: none; padding: 7px 13px; border-radius: 14px 14px 14px 4px; background: var(--say, var(--card)); color: var(--ink); font-weight: 600; user-select: all; -webkit-user-select: all; cursor: text; box-shadow: 0 0 0 1.5px var(--line) }
 
+/* The first job, before there is anything: the biggest thing after the title. */
+.ask.first { display: block; font-size: 14px } .ask.first q { display: block; width: fit-content; max-width: 34em; margin-top: 8px; padding: 14px 19px; border-radius: 20px 20px 20px 6px; background: var(--act); color: var(--on); box-shadow: none; font-size: 18px; line-height: 1.4; font-weight: 600 }
+
+/* What the agent reads, each to press for a change. And doing it by hand: there, folded away. */
+.reads { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; color: var(--dim); font-size: 13.5px; font-weight: 550 }
+.reads button { max-width: 100%; min-height: 30px; padding: 3px 11px; border-radius: 9px; box-shadow: inset 0 0 0 1.5px var(--line); color: var(--ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap } .reads button:hover { box-shadow: inset 0 0 0 1.5px var(--ink) }
+.byhand { margin-top: 18px } .byhand > summary { width: fit-content; min-height: 30px; padding: 4px 0; color: var(--dim); font-size: 13.5px; font-weight: 600; cursor: pointer; list-style: none } .byhand > summary::-webkit-details-marker { display: none } .byhand > summary::before { content: "+ " } .byhand[open] > summary::before { content: "− " } .byhand > summary:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px }
+.hand { display: flex; gap: 6px; margin-top: 6px; max-width: 560px; border-radius: 12px; background: var(--card); padding: 4px 4px 4px 14px; box-shadow: inset 0 0 0 1.5px var(--line) } .hand input { flex: 1; min-width: 0; height: 40px; border: 0; background: none; font-size: 16px } .hand input:focus-visible { outline: 0 } .hand:focus-within { box-shadow: inset 0 0 0 2px var(--act) }
+
 /* What the agent just put in. */
 .came { display: flex; align-items: center; gap: 10px; margin: 0 0 18px; padding: 9px 9px 9px 15px; border-radius: 12px; background: var(--ink); color: var(--bg); font-size: 14px; font-weight: 600 }
 .came span { flex: 1; min-width: 0; overflow-wrap: anywhere }

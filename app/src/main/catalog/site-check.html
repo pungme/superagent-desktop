@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Site check</title>
+<!-- Your website as a wall of windows: lit when a page works, dark red when it is broken. Below, what broke, as a visitor meets it. -->
+<style>
+/* shared.css */
+:root { color-scheme: light dark; --bg: #e3eef7; --ink: #0b2033; --dim: #4c6378; --card: #fff; --line: #0b203324; --act: #0b5cad; --on: #fff; --wall: #0b2033; --ok: #ffd76a; --poor: #ff9b3d; --broken: #ff4d42; --unread: #4d6379; --red: #c0261c; --amber: #8f4e00; --green: #14693a; --bad: #c0261c }
+@media (prefers-color-scheme: dark) { :root { --bg: #0a141d; --ink: #e9f3fb; --dim: #9db3c6; --card: #15232f; --line: #e9f3fb2b; --act: #7cbcff; --on: #0a141d; --wall: #1a2c3b; --red: #ff9189; --amber: #ffb566; --green: #7ddba0; --bad: #ff9189 } }
+body { background: var(--bg); font: 500 15px/1.5 -apple-system, "Segoe UI", system-ui, sans-serif }
+main { max-width: 1160px; margin: 0 auto; padding: 22px 16px 90px } @media (min-width: 740px) { main { padding: 32px 36px 60px } }
+.top { display: grid; gap: 22px } @media (min-width: 820px) { .top { grid-template-columns: 1fr 1fr; gap: 40px; align-items: center } }
+h1 { margin: 0; font-size: clamp(40px, 11.5vw, 72px); line-height: .98; font-weight: 800; letter-spacing: -.045em; text-wrap: balance } .sum { margin: 12px 0 18px; font-size: 18px; line-height: 1.45; color: var(--dim); max-width: 27em; white-space: pre-line }
+nav { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 18px } nav button { height: 34px; padding: 0 14px; border-radius: 9px; color: var(--dim); font-weight: 650; max-width: 100%; overflow: hidden; text-overflow: ellipsis } nav [aria-pressed=true] { background: var(--ink); color: var(--bg) }
+/* The house: one window per page. */
+.house { padding: 18px 18px 0; border-radius: 16px 16px 3px 3px; background: var(--wall) } .wins { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 9px } .wins button { height: 50px; border-radius: 5px 5px 2px 2px; background: linear-gradient(90deg, #0000 47%, #0b203330 47% 53%, #0000 53%), linear-gradient(#0000 47%, #0b203330 47% 53%, #0000 53%), var(--c) } .wins button:hover { outline: 2.5px solid #fff; outline-offset: 2px } .wins :focus-visible { outline-color: #fff } .wins button[aria-pressed=true] { outline: 2.5px solid #fff; outline-offset: 2px }
+.ok { --c: var(--ok) } .poor { --c: var(--poor) } .broken { --c: var(--broken) } .unread { --c: var(--unread) }
+.door { width: 42px; height: 34px; margin: 14px auto 0; border-radius: 5px 5px 0 0; background: var(--unread) } .key { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 10px 0 0; color: var(--dim); font-size: 13.5px } .key i { display: inline-block; width: 11px; height: 11px; margin-right: 6px; border-radius: 3px; background: var(--c); box-shadow: 0 0 0 1px var(--line) } .key .what { flex: 1 1 100%; color: var(--ink); font-weight: 600; min-height: 1.5em }
+.finds { display: grid; gap: 12px; margin-top: 32px } @media (min-width: 820px) { .finds { grid-template-columns: 1fr 1fr } .find.broken:first-child { grid-column: 1 / -1 } }
+.find { position: relative; padding: 20px 20px 18px 28px; border-radius: 14px; background: var(--card); overflow: hidden } .find::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 8px; background: var(--c) } .find .kind { font-weight: 720; font-size: 14px } .find.broken .kind { color: var(--red) } .find.poor .kind { color: var(--amber) } .find h2 { margin: 2px 0 0; font-size: 21px; line-height: 1.22; font-weight: 740; letter-spacing: -.015em } .find p { margin: 7px 0 0 } .find .fix { padding: 10px 13px; border-radius: 10px; background: var(--bg) } .find .fix b { font-weight: 720 } .find small { display: block; margin-top: 9px; color: var(--dim); font-size: 13px }
+.find.gone { opacity: .8 } .find.gone::before { background: var(--green) } .find.gone .kind { color: var(--green) }
+.foot { margin: 24px 0 0 } .blank .wins button { pointer-events: none } .how { font-size: 18px; margin: 14px 0 20px; color: var(--dim) }
+</style>
+</head>
+<body>
+<main><div id="came"></div><div id="page"></div></main>
+<script>
+// sites: { id, name, where }, checks: { id, site, date, says }, pages: { id, site, name, where, state, says }, finds: { id, site, state, title, what, fix, where, found, gone: '' until it works again }
+const has = (x) => (DB.sites.some((s) => s.id === x.site) ? '' : 'there is no such site')
+const LISTS = {
+  sites: { agent: { name: 'line', where: 'line' }, needs: ['name', 'where'] },
+  checks: { agent: { site: 'line', date: 'day', says: 'text' }, needs: ['site', 'says'], fresh: () => ({ date: today() }), ok: has },
+  pages: { agent: { site: 'line', name: 'line', where: 'line', state: ['ok', 'poor', 'broken', 'unread'], says: 'line' }, needs: ['site', 'name', 'state'], ok: has },
+  finds: { agent: { site: 'line', state: ['broken', 'poor'], title: 'line', what: 'text', fix: 'text', where: 'line', found: 'day', gone: 'day or none' }, needs: ['site', 'title', 'state'], fresh: () => ({ found: today(), gone: '' }), ok: has }
+}
+/* shared.js */
+const STATES = { ok: 'Works', poor: 'Not good', broken: 'Broken', unread: 'Not opened' }
+let picked = superagent.data.get('site', null), win = null, gone = false
+const pick = (id) => { picked = id; win = null; superagent.data.set('site', id); redraw() }
+const hand = handAdd('Add a site by hand', 'sites', 'www.example.com', (t) => ({ name: nameOf(t).split('/')[0], where: t }))
+function house(list, blank) {
+  const order = ['broken', 'poor', 'ok', 'unread'], label = el('span', 'what')
+  const wins = el('div', 'wins', ...(blank ? 'ok ok unread ok ok unread ok broken ok ok unread ok ok ok'.split(' ').map((s) => ({ state: s })) : list).map((p) => {
+    if (blank) { const i = button(p.state, ''); i.tabIndex = -1; return i }
+    const words = `${p.name}: ${p.says || STATES[p.state].toLowerCase()}`, b = button(p.state, '', words, () => { win = win === p.id ? null : p.id; redraw() }); b.title = words; b.dataset.key = 'w' + p.id; b.setAttribute('aria-pressed', win === p.id); if (win === p.id) label.textContent = words; return b
+  }))
+  const h = el('div', 'house', wins, el('div', 'door')); if (blank) h.setAttribute('aria-hidden', 'true')
+  return el('div', blank ? 'blank' : '', h, blank ? '' : el('div', 'key', ...order.filter((s) => list.some((p) => p.state === s)).map((s) => el('span', s, el('i'), list.filter((p) => p.state === s).length + ' ' + STATES[s].toLowerCase())), label))
+}
+const low = (d) => show(d).replace(/^(Today|Yesterday)$/, (w) => w.toLowerCase())
+const card = (f) => { const over = !!f.gone; return el('article', `find ${f.state}${over ? ' gone' : ''}`, el('span', 'kind', over ? 'Works again since ' + low(f.gone) : STATES[f.state] + ' since ' + low(f.found)), el('h2', '', f.title), f.what ? el('p', '', f.what) : '', f.fix && !over ? el('p', 'fix', el('b', '', 'To fix it: '), f.fix) : '', f.where ? el('small', '', f.where) : '') }
+
+function draw() {
+  const box = $('page'), s = DB.sites.find((x) => x.id === picked) || DB.sites.at(-1)
+  $('came').replaceChildren(came(redraw))
+  if (!s) {
+    hand.open ||= !AGENT
+    box.replaceChildren(el('div', 'top', el('div', '', el('h1', '', 'Is everything working?'), el('p', 'how', AGENT ? 'Every page of your website is a window. Ask your agent, and it opens them like a visitor would, and says which are dark: dead links, missing pictures, errors.' : 'Every page of your website is a window. The dark ones are broken.'), firstJob('Check my website and tell me what is broken:'), hand), house([], true))); return
+  }
+  const pages = DB.pages.filter((p) => p.site === s.id), finds = DB.finds.filter((f) => f.site === s.id), now = finds.filter((f) => !f.gone).sort((a, b) => a.state.localeCompare(b.state) || b.found.localeCompare(a.found)), over = finds.filter((f) => f.gone).sort((a, b) => b.gone.localeCompare(a.gone)), last = DB.checks.filter((c) => c.site === s.id).sort((a, b) => a.date.localeCompare(b.date)).at(-1), n = now.filter((f) => f.state === 'broken').length
+  const nav = DB.sites.length > 1 ? el('nav', '', ...DB.sites.map((x) => { const b = button('', x.name, '', () => pick(x.id)); b.setAttribute('aria-pressed', x === s); b.dataset.key = 's' + x.id; return b })) : ''
+  box.replaceChildren(nav, el('div', 'top', el('div', '', el('h1', '', !last ? 'Not checked yet' : n ? plural(n, 'thing') + (n === 1 ? ' is' : ' are') + ' broken' : now.length ? 'It works, mostly' : 'All lights on'), el('p', 'sum', last ? last.says : 'Ask in the chat, and every page is opened once.'), last ? el('p', 'sum', `${s.name}, ${plural(pages.length, 'page')}, checked ${show(last.date).replace(/^(Today|Yesterday)$/, (w) => w.toLowerCase())}`) : '', ask(last ? `Check ${s.name} again` : `Check ${s.name}`)), house(pages, !pages.length)))
+  if (now.length) box.append(el('div', 'finds', ...now.map(card)))
+  if (over.length) box.append(el('p', 'foot', button('link', gone ? 'Hide what works again' : `${over.length} fixed since`, '', () => { gone = !gone; redraw() })), gone ? el('div', 'finds', ...over.slice(0, 30).map(card)) : '')
+  box.append(el('div', 'foot', reads('sites', 'Checks', 'Site', [['name', 'Name', 'line', true], ['where', 'Address', 'line', true]], { pages: 'site', finds: 'site', checks: 'site' })), hand)
+}
+const redraw = again(draw)
+redraw(); eachDay(redraw)
+function onCame(rec, busy) { const a = [...rec.added, ...rec.before].find(([list]) => list === 'checks'), s = a && DB.checks.find((c) => c.id === a[1])?.site; if (s && !busy) pick(s) }
+</script>
+</body>
+</html>

@@ -6,8 +6,8 @@ import { FieldMic } from './FieldMic'
 import { AGENT_PROVIDERS, type AgentProvider } from '../../../shared/agent-provider'
 
 const IDEAS: [string, string][] = [
-  ['Sort bug reports', 'Read the bug reports I paste, group the ones that mean the same, and show what to fix first and who waits for it.'],
-  ['Write release notes', 'Read what changed in a project folder I name since its last release, and write release notes from it: new, better, fixed.'],
+  ['Read my reviews', 'Read the customer reviews I paste, put those that say the same together, and show what people love, what annoys them and what to change first.'],
+  ['Prepare a trip', 'Read about the place I name and the days I give you, and lay out a plan for each day with opening times, how to get there and where you read it.'],
   ['Compare offers', 'Read the offers I give you and put them side by side: price, terms, what is missing, and what to ask each of them.']
 ]
 const AGENT: Record<string, string> = { claude: 'Claude', codex: 'Codex', antigravity: 'Gemini' }
@@ -125,7 +125,7 @@ export function NewAppSheet(): React.JSX.Element {
             autoFocus
             rows={3}
             aria-labelledby="uapp-ask"
-            placeholder="Read the bug reports I paste, group the ones that mean the same, and tell me what to fix first."
+            placeholder="Read the reviews I paste, group the ones that say the same, and tell me what to change first."
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
