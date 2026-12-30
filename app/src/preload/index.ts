@@ -3,6 +3,7 @@ import type { ChatRef } from '../main/chat-spaces'
 export type { ChatRef }
 import type { RemoveResult } from '../shared/folder-stays'
 import type { UserApp } from '../shared/user-apps'
+import { MEETING_EVENT, type MeetingsApi } from '../shared/meetings'
 import type { MacAsk, MacConnected, MacView } from '../shared/user-app-mac'
 import type { Opened, Saved, ShareCheck } from '../main/user-app-share'
 import type { CutWhy, EndStep } from '../shared/queued-interrupt'
@@ -483,6 +484,8 @@ export interface CoveApi {
   /** Main asks every mounted pane to re-push its bounds (e.g. after the user returns). */
   onBrowserResync: (cb: () => void) => () => void
   /** The person's own apps (main/user-apps.ts). */
+  /** Meetings, the app Superagent draws itself (main/meetings/). */
+  meetings: MeetingsApi
   userApps: {
     list: () => Promise<UserApp[]>
     addOurs: (catalogId: string) => Promise<{ id: string } | null>
@@ -2459,6 +2462,18 @@ const cove: CoveApi = {
   linkOpenedExternally: () => ipcRenderer.invoke('link:opened-externally'),
   onLinkOpenPane: (cb) => subscribe('link:open-pane', (u) => cb(String(u))),
   onBrowserResync: (cb) => subscribe('browser:resync', () => cb()),
+  meetings: {
+    ...(Object.fromEntries(
+      Object.entries({
+        state: 'state', get: 'get', search: 'search', set: 'set', start: 'start', stop: 'stop', file: 'file', notes: 'notes', piece: 'piece', said: 'said',
+        cannotHear: 'cannot-hear', sound: 'sound', again: 'again', rename: 'rename', point: 'point', folder: 'folder', projects: 'projects',
+        toBoard: 'to-board', toAgent: 'to-agent', mailDraft: 'mail-draft', hearCall: 'hear-call', pdf: 'pdf'
+      }).map(([k, channel]) => [k, (...a: unknown[]) => ipcRenderer.invoke(`meetings:${channel}`, ...a)])
+    ) as unknown as Omit<MeetingsApi, 'audio' | 'remove' | 'on'>),
+    audio: (app, id, pcm) => ipcRenderer.send('meetings:audio', app, id, pcm),
+    remove: (app, id) => ipcRenderer.invoke('meetings:delete', app, app, id),
+    on: (cb) => subscribe(MEETING_EVENT, (e) => cb(e as Parameters<typeof cb>[0]))
+  },
   userApps: {
     list: () => ipcRenderer.invoke('user-apps:list'),
     addOurs: (id) => ipcRenderer.invoke('user-apps:add-ours', id),

@@ -78,6 +78,9 @@ mac:
     # Dictate anywhere (beta): the field reader / typer. Optional.
     - from: native/focusctx
       to: focusctx
+    # Meetings: what the Mac plays (the others in a call), macOS 14.2+. Optional.
+    - from: native/callsound
+      to: callsound
     # The fold helper for foldable simulators, as SOURCE: it is a simulator
     # binary, compiled on first use against the user's own Xcode (simulator.ts).
     - from: native/simfold.c
@@ -95,7 +98,8 @@ mac:
   extendInfo:
     NSAppleEventsUsageDescription: SuperAgent accesses Apple Mail only when you connect it, so your agent can search and read messages and save unsent drafts.
     NSCameraUsageDescription: SuperAgent does not use the camera.
-    NSMicrophoneUsageDescription: SuperAgent records your voice only while you hold the dictation key, and transcribes it on this Mac.
+    NSMicrophoneUsageDescription: SuperAgent hears the microphone only while you dictate or record a meeting, and turns it into text on this Mac.
+    NSAudioCaptureUsageDescription: SuperAgent hears the others in a call only while you record a meeting with that switched on. The sound stays on this Mac.
     NSSpeechRecognitionUsageDescription: SuperAgent turns your dictation into text with the speech recognition built into macOS, on this Mac.
   notarize: true
   # BOTH targets, deliberately: the DMG is what people download; the ZIP is what

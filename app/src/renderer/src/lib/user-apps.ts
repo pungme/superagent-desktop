@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import type { UserApp } from '../../../shared/user-apps'
 import type { Opened } from '../../../main/user-app-share'
+import { isMeetingsApp } from '../../../shared/meetings'
 import { showLocalMenu } from './local-menu'
 import { useStore } from '../state'
 
@@ -128,6 +129,13 @@ export async function deleteApp(app: UserApp): Promise<void> {
 
 /** What can be done with an app, wherever it is right-clicked or its ··· is pressed. */
 export function appMenu(app: UserApp, x: number, y: number, rename: () => void): void {
+  // Drawn by Superagent: there is no page to change, send or undo.
+  if (isMeetingsApp(app))
+    return showLocalMenu(x, y, [
+      { label: 'Rename…', run: rename },
+      { label: 'About this app', run: () => showAbout(app.id) },
+      { label: 'Move to Trash…', run: () => void deleteApp(app) }
+    ])
   showLocalMenu(x, y, [
     { label: 'Change', run: () => changeApp(app.id) },
     { label: 'Rename…', run: rename },

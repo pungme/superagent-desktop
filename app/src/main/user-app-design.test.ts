@@ -93,6 +93,11 @@ describe('who is told how an app should look', () => {
   it('each ready-made app of ours, and only for a change to its page', () => {
     for (const c of OFFERED) {
       const { chatId } = userApp(addCatalogApp(c.id)!.id)!
+      // Drawn by Superagent itself: there is no page to change.
+      if (c.id === 'meetings') {
+        expect(userAppPrompt(chatId)).toMatch(/no page to build or change here/)
+        continue
+      }
       everyAgent(chatId)
       expect(userAppPrompt(chatId)).toContain(`For such a change, and only then: ${FULL}`)
     }

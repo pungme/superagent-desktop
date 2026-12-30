@@ -36,6 +36,7 @@ native/dictate
 native/voice
 native/fm
 native/focusctx
+native/callsound
 
 # Incremental TypeScript caches (seeded into new agent copies by Superagent: main/build-cache.ts)
 .cache

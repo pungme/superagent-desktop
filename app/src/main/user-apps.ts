@@ -1,3 +1,4 @@
+import { isMeetingsApp } from '../shared/meetings'
 import { CATALOG } from '../shared/app-catalog'
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { AGENT_PROVIDERS, type AgentProvider } from '../shared/agent-provider'
@@ -285,6 +286,8 @@ export async function deleteUserApp(id: string): Promise<{ ok: true } | { ok: fa
   const { findSessionByChat, stopAgent } = await import('./agent')
   const s = findSessionByChat(a.chatId)
   if (s) stopAgent(s.id, 'its app was deleted', { final: true })
+  // A recording in it ends, and its files are closed.
+  await (await import('./meetings')).meetingsGone(id)
   // Its helpers stop now, and what was allowed ends, whatever happens to the folder.
   disconnect(id)
   // Its last changes are written before the folder moves.
@@ -354,6 +357,8 @@ const MAC_HELPERS = [
 export function userAppPrompt(chatId?: string): string {
   const a = userAppOfChat(chatId)
   if (!a) return ''
+  if (isMeetingsApp(a))
+    return 'THIS CONVERSATION BELONGS TO MEETINGS, a part of Superagent that the person uses by itself: there is no page to build or change here, and no tool of yours records, reads or changes a meeting. If the person writes here, tell them in one line that Meetings is opened from the Apps page.'
   const { files } = pathsOf(a.id)
   if (a.origin === 'received')
     return [

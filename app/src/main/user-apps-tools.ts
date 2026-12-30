@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { doneByAgent, OFFERED } from '../shared/app-catalog'
+import { isMeetingsApp } from '../shared/meetings'
 import { addCatalogApp } from './user-app-catalog'
 import { APP_COLORS, APP_ICONS, cleanAppName, RESERVED_NAME, reservedName, type UserApp } from '../shared/user-apps'
 import { askedForApp } from '../shared/user-apps-ask'
@@ -23,6 +24,9 @@ import {
   userApp,
   userAppOfChat
 } from './user-apps'
+
+/** Recording is the person's own act, and what was said is theirs: no tool reaches either. */
+const BUILT_IN = 'Meetings is part of Superagent, not a page an agent can read, run or change. The person records and reads there; apps_open shows it to them.'
 
 type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }
 type Result = { content: Content[]; isError?: boolean }
@@ -251,6 +255,7 @@ export function registerUserAppTools(
       if (!it) return none(a.id)
       const closed = strangersAppRefusal(it, ctx.chatId)
       if (closed) return said(closed, true)
+      if (isMeetingsApp(it)) return said(BUILT_IN, true)
       if (it.empty) return said('It has no index.html yet.', true)
       const code = onCard(a.run ?? '')
       const no = await refused(
@@ -352,6 +357,7 @@ export function registerUserAppTools(
     async (a) => {
       const it = pick(a.id)
       if (!it) return none(a.id)
+      if (isMeetingsApp(it)) return said(BUILT_IN, true)
       const no = await refused(it, 'apps_undo', `Undo the last change to your app “${it.name}”`)
       if (no) return no
       // Asked in its own chat, a turn is running: this one, which has changed nothing yet.

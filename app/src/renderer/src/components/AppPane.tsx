@@ -3,6 +3,7 @@ import type { UserApp } from '../../../shared/user-apps'
 import { doneByAgent } from '../../../shared/app-catalog'
 import { appBack, appMenu, changeApp, setAppSolo, showApps, undoApp, useUserApps } from '../lib/user-apps'
 import { useStore } from '../state'
+import { isMeetingsApp } from '../../../shared/meetings'
 import { AppName } from './AppName'
 import { MacButton } from './AppMac'
 import { AppTile } from './AppTile'
@@ -128,7 +129,7 @@ export function AppBar({ app }: { app: UserApp }): React.JSX.Element {
         {app.unsaved ? UNSAVED : note ?? (working && !app.agent ? (app.empty ? 'Being built…' : 'Being changed…') : 'Saved on this Mac')}
       </span>
       <div className="workspace-toolbar-spacer" />
-      <AppActions app={app} onRename={() => setRenaming(true)} />
+      {!isMeetingsApp(app) && <AppActions app={app} onRename={() => setRenaming(true)} />}
     </div>
   )
 }

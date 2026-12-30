@@ -23,7 +23,11 @@ export interface CodexExecOptions {
   config?: Record<string, string>
   /** Don't record this run as a resumable session. */
   ephemeral?: boolean
+  /** Nothing of the person's config, MCP servers or rules: only the sign-in. */
+  bare?: boolean
   timeoutMs?: number
+  /** Ends the run early. */
+  signal?: AbortSignal
   /** The account's own CODEX_HOME and the like. */
   env?: Record<string, string>
 }
@@ -54,6 +58,7 @@ export function codexExec(prompt: string, opts: CodexExecOptions = {}): Promise<
       ...(opts.model ? ['--model', opts.model] : []),
       ...(opts.sandbox ? ['--sandbox', opts.sandbox] : []),
       ...(opts.ephemeral ? ['--ephemeral'] : []),
+      ...(opts.bare ? ['--ignore-user-config', '--ignore-rules'] : []),
       ...Object.entries(opts.config ?? {}).flatMap(([k, v]) => ['-c', `${k}=${v}`]),
       // Read the prompt from stdin.
       '-'
@@ -87,6 +92,8 @@ export function codexExec(prompt: string, opts: CodexExecOptions = {}): Promise<
       opts.timeoutMs ?? 20 * 60_000
     )
 
+    if (opts.signal?.aborted) return done({ ok: false, text: '', events, error: 'stopped' })
+    opts.signal?.addEventListener('abort', () => done({ ok: false, text: '', events, error: 'stopped' }), { once: true })
     proc.stdin.on('error', () => {})
     proc.stdin.end(prompt)
 
