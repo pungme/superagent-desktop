@@ -9,6 +9,7 @@ import { isTainted, markTainted } from './guardrail'
 import { requestApprovalOutcome } from './hooks'
 import { activeSpaceId, getChat, spaceOfChat, tailChatTexts } from './store'
 import { strangersAppRefusal } from './user-app-guard'
+import { readsTheMac } from './user-app-mac'
 import { handIn, setAside, takenIn, waiting } from './user-app-hand'
 import { checkApp, openApps } from './user-app-view'
 import {
@@ -157,7 +158,7 @@ export function registerUserAppTools(
     'apps_create',
     {
       description:
-        'Make the person an app of their own in Superagent: a small tool or page they keep on the Apps page (a tracker, a dashboard, a planner, a calculator, a list), with a conversation of its own that builds it now and changes it later. Use it when the person asks for an app or a small tool for themselves, instead of writing an HTML file. Not for a website, a product or code in a project. `brief` is all its agent gets: what the app should do in the person\'s words, everything you know that it needs, and the full path of any file it should start from. Apps have no internet, mail or schedule yet. If a ready-made one does the job (apps_get lists them), offer that first. It opens beside its conversation; do not build it here as well.',
+        'Make the person an app of their own in Superagent: a small tool or page they keep on the Apps page (a tracker, a dashboard, a planner, a calculator, a list), with a conversation of its own that builds it now and changes it later. Use it when the person asks for an app or a small tool for themselves, instead of writing an HTML file. Not for a website, a product or code in a project. `brief` is all its agent gets: what the app should do in the person\'s words, everything you know that it needs, and the full path of any file it should start from. Apps have no internet, mail or schedule yet; on this Mac they can read one folder the person picks, or run a command the person allows each time. If a ready-made one does the job (apps_get lists them), offer that first. It opens beside its conversation; do not build it here as well.',
       inputSchema: {
         brief: z.string().min(1).max(12_000),
         name: z.string().max(40).optional().describe('1 to 3 words'),
@@ -261,7 +262,8 @@ export function registerUserAppTools(
       // Another chat may have the internet and much else: from here on this turn asks before it acts.
       // Not in the app's own: agents change their app with small scripts, which the gate cannot judge,
       // so every ordinary change there would ask (looked at in real runs, 2026-12-25).
-      if (it.chatId !== ctx.chatId) markTainted(turnKey())
+      // An app that uses the Mac may show what strangers wrote (a file, a name): there it does.
+      if (it.chatId !== ctx.chatId || readsTheMac(it.id)) markTainted(turnKey())
       const ours = doneByAgent(it)
       // Our pages take nothing in while they are only looked at: what is read is what the person has.
       const r = await checkApp(it.id, { ...a, ...(ours ? { query: '?check' } : {}) })

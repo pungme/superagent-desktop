@@ -82,6 +82,8 @@ export interface ShareCheck {
   files: string[]
   bytes: number
   skipped: string[]
+  /** It uses this Mac: for the other person that part does not work. */
+  needsMac: boolean
   /** Files that can hold rows of things: the person is told to look. */
   dataFiles: string[]
   findings: Finding[]
@@ -105,6 +107,7 @@ function examine(
       files: Object.keys(files),
       bytes: Object.values(files).reduce((n, b) => n + b.length, 0),
       skipped,
+      needsMac: !!a.mac && !a.mac.problem && a.mac.helpers > 0,
       dataFiles: Object.keys(files).filter((f) => /\.(json|csv|txt)$/i.test(f)),
       findings: privateFindings(files, readData(pathsOf(id)))
     }

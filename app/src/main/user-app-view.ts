@@ -8,8 +8,10 @@ import { clampToContent } from './pane-guard'
 import { disown, takeOut } from './user-app-lock'
 import { pickForPage } from './user-app-pick'
 import { AppKeeper } from './user-app-keep'
+import { callHelper, exampleOf, strictPage } from './user-app-mac'
 import { teller } from './user-app-tell'
 import { APP_LIMITS, APP_SCHEME } from '../shared/user-apps'
+import { APP_FILE, type MacAnswer } from '../shared/user-app-mac'
 import {
   appHeaders,
   appPaths,
@@ -44,6 +46,8 @@ interface Live {
   shown: boolean
   usedAt: number
   stale: boolean
+  /** The person's last real press in it. */
+  pressedAt: number
   watcher: FSWatcher | null
   reload?: ReturnType<typeof setTimeout>
   beside?: ReturnType<typeof teller>
@@ -91,6 +95,11 @@ const TOO_BIG = page(
   '<title>Too big</title><p>This app is too big to open: it can be 5 MB in all. Ask in the chat to make it smaller.</p>'
 )
 
+/** Apps served with the policy for apps that use the Mac: from the first such page on, until Superagent quits. */
+const strict = new Set<string>()
+/** By page: whether what is in it now was asked for after that. Decided before the page is served. */
+const strictPages = new Map<number, boolean>()
+
 const locked = new Map<string, Promise<Session>>()
 /** This app's session, locked before anything is loaded in it. One per app and run, in memory. */
 function lockedSession(id: string): Promise<Session> {
@@ -104,7 +113,7 @@ function lockedSession(id: string): Promise<Session> {
       const say = (status: number, body: string | Buffer, type = 'text/plain'): Response =>
         new Response(typeof body === 'string' ? body : new Uint8Array(body), {
           status,
-          headers: appHeaders(type)
+          headers: appHeaders(type, strict.has(id))
         })
       if (req.method !== 'GET' && req.method !== 'HEAD') return say(405, 'Not allowed')
       const r = readAppFile(p.files, id, req.url)
@@ -119,6 +128,10 @@ function lockedSession(id: string): Promise<Session> {
       return say(r.status, r.why)
     })
     ses.webRequest.onBeforeRequest((d, cb) => {
+      if (d.resourceType === 'mainFrame' && d.url.startsWith(own)) {
+        if (!strict.has(id) && strictPage(id)) strict.add(id)
+        if (d.webContentsId !== undefined) strictPages.set(d.webContentsId, strict.has(id))
+      }
       cb({ cancel: !(d.url.startsWith(own) || d.url.startsWith('data:') || d.url.startsWith(`blob:${own}`)) })
     })
     ses.setPermissionRequestHandler((_wc, _p, cb) => cb(false))
@@ -159,7 +172,8 @@ const webPreferences = (ses: Session): Electron.WebPreferences => ({
 async function lockPage(
   id: string,
   wc: WebContents,
-  data: { get: () => AppData; save: (d: AppData) => void }
+  data: { get: () => AppData; save: (d: AppData) => void },
+  mac: (name: unknown, inputs: unknown) => Promise<MacAnswer>
 ): Promise<void> {
   const own = `${APP_SCHEME}://${id}/`
   wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
@@ -202,6 +216,17 @@ async function lockPage(
     // Its store counts as we do (shared/user-app-data.ts), so this is not a page of ours any more.
     else console.error('[user-apps] refused a save', id, next.why)
   })
+  // The one thing a page can ask of the Mac: a helper by name, with its blanks (user-app-mac.ts).
+  wc.ipc.handle('sa-app:mac', async (e, name, inputs): Promise<MacAnswer> => {
+    const mine = !!e.senderFrame && e.senderFrame === wc.mainFrame && e.senderFrame.url.startsWith(own)
+    if (!mine) return { ok: false, code: 'refused', why: 'Not from here.' }
+    return mac(name, inputs).catch((err) => {
+      console.error('[user-apps] a helper could not run', id, err)
+      return { ok: false, code: 'failed', why: 'It could not be run.' }
+    })
+  })
+  const wcId = wc.id
+  wc.once('destroyed', () => strictPages.delete(wcId))
   // Last: it opens an empty page, whose preload already asks for its entries.
   await takeOut(wc, () => wc.forcefullyCrashRenderer())
   locked = true
@@ -296,9 +321,21 @@ function open(window: BrowserWindow, id: string): Promise<Live> {
     // Clear, so the page's own ground shows and nothing flashes white in the dark.
     view.setBackgroundColor('#00000000')
     const wc = view.webContents
-    const next: Live = { id, view, window, shown: false, usedAt: Date.now(), stale: false, watcher: null }
+    const next: Live = { id, view, window, shown: false, usedAt: Date.now(), stale: false, pressedAt: 0, watcher: null }
     try {
-      await lockPage(id, wc, { get: () => keep.data(id), save: (d) => keep.save(id, d) })
+      await lockPage(id, wc, { get: () => keep.data(id), save: (d) => keep.save(id, d) }, (name, inputs) =>
+        callHelper(
+          {
+            id,
+            window: () => (live.get(id) === next && next.shown && !window.isDestroyed() && !window.isMinimized() ? window : null),
+            pressedAt: () => next.pressedAt,
+            strict: () => !wc.isDestroyed() && strictPages.get(wc.id) === true,
+            reload: () => sourceChanged(next)
+          },
+          name,
+          inputs
+        )
+      )
     } catch (e) {
       // Not locked is not opened.
       if (!wc.isDestroyed()) wc.close()
@@ -309,6 +346,10 @@ function open(window: BrowserWindow, id: string): Promise<Live> {
       live.get(id) === next && next.shown && !window.isDestroyed() && window.isVisible() ? window : null
     )
     watchPlace(window, `sa-app:${id}`, wc)
+    // Real input only: what a script in the page dispatches does not come this way.
+    wc.on('input-event', (_e, i) => {
+      if (i.type === 'mouseDown' || i.type === 'rawKeyDown' || i.type === 'keyDown' || i.type === 'gestureTap') next.pressedAt = Date.now()
+    })
     wc.on('render-process-gone', (_e, d) => {
       if (live.get(id) !== next || d.reason === 'clean-exit') return
       close(next)
@@ -324,7 +365,7 @@ function open(window: BrowserWindow, id: string): Promise<Live> {
     const beside = (next.beside = besideOf(next))
     try {
       next.watcher = watch(paths(id).files, { recursive: true }, (_e, f) =>
-        f && f !== 'index.html' ? beside.changed() : sourceChanged(next)
+        f && f !== 'index.html' && f !== APP_FILE ? beside.changed() : sourceChanged(next)
       )
       next.watcher.on('error', () => undefined)
     } catch {
@@ -458,7 +499,8 @@ export function checkApp(
       ])
     try {
       disown(wc)
-      await lockPage(id, wc, { get: () => copy, save: (d) => (copy = d) })
+      // Looked at by its agent: a helper gives its example, and nothing of the person's.
+      await lockPage(id, wc, { get: () => copy, save: (d) => (copy = d) }, async (name, inputs) => exampleOf(id, name, inputs))
       let result: string | undefined
       await within(wc.loadURL(`${APP_SCHEME}://${id}/index.html${o.query ?? ''}`), 8000, 'opening')
       if (o.run) {

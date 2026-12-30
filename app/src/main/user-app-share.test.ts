@@ -34,7 +34,7 @@ vi.mock('node:fs', async (original) => {
   }
 })
 vi.mock('electron', () => ({
-  app: { getPath: () => h.root, on: () => undefined },
+  app: { getPath: () => h.root, on: () => undefined, isReady: () => false },
   ipcMain: { handle: () => undefined, on: () => undefined },
   shell: {},
   BrowserWindow: {},

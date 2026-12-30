@@ -30,6 +30,7 @@ import { AccountUsage, KeySpend } from './AccountUsage'
 import { StatisticsPanel } from './StatisticsPanel'
 import { MailConnection } from './MailConnection'
 import { CloudConnections } from './CloudConnections'
+import { AppConnections } from './AppMac'
 import { LoginsSettings } from './LoginsSettings'
 import { loginFormTouched } from '../lib/new-login-site'
 import { CloudEnvSettings } from './CloudEnvSettings'
@@ -3056,6 +3057,7 @@ export function Settings({
             <section className="settings-section">
               <MailConnection />
               <CloudConnections />
+              <AppConnections />
             </section>
           )}
 

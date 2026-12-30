@@ -93,9 +93,15 @@ export const APP_CSP = [
   'sandbox allow-scripts allow-forms'
 ].join('; ')
 
-export const appHeaders = (type: string): Record<string, string> => ({
+/**
+ * For an app that uses the Mac (user-app-mac.ts): only scripts that are files of its own. What a
+ * helper read (a file's name, a line of an invoice) may hold anything, and as HTML it stays text.
+ */
+export const APP_CSP_STRICT = APP_CSP.replace("script-src 'self' 'unsafe-inline'", "script-src 'self'; script-src-attr 'none'")
+
+export const appHeaders = (type: string, strict = false): Record<string, string> => ({
   'content-type': type,
-  'content-security-policy': APP_CSP,
+  'content-security-policy': strict ? APP_CSP_STRICT : APP_CSP,
   'x-content-type-options': 'nosniff',
   // A sandboxed page has no origin, so its own files are "another site's" to it: fetch, modules, fonts.
   // Nobody else can ask: the address is answered in this app's session only.

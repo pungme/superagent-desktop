@@ -5,6 +5,7 @@
  */
 
 import { DATA_LIMITS } from './user-app-data'
+import type { MacState } from './user-app-mac'
 
 /** `sa-app://<app id>/index.html`: an app's own address, answered only inside that app's view. */
 export const APP_SCHEME = 'sa-app'
@@ -76,6 +77,8 @@ export interface UserApp {
   agent?: AppAgentState
   /** When its agent works by itself, once the person has switched that on (main/user-app-own.ts). */
   own?: AppOwnTime
+  /** It asks to use this Mac (shared/user-app-mac.ts). Only one the person's own agent made. */
+  mac?: MacState
 }
 
 /** One of these at most, or none before its first job. */

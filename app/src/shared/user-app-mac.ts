@@ -1,3 +1,4 @@
+import type { AppColor, AppIcon } from './user-apps'
 import { agentSays, commandLine, visible } from './keys'
 
 /**
@@ -251,6 +252,16 @@ export interface MacView {
   helpers: MacAskHelper[]
   events: MacEvent[]
   running: number
+}
+
+/** One line of Settings, Connections. */
+export interface MacConnected {
+  id: string
+  name: string
+  icon: AppIcon
+  color: AppColor
+  folder: { name: string; path: string } | null
+  at: number
 }
 
 /** Why a call failed, for the page's own code: `error.code`. */
