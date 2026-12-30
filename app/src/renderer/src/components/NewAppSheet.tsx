@@ -6,13 +6,13 @@ import { FieldMic } from './FieldMic'
 import { AGENT_PROVIDERS, type AgentProvider } from '../../../shared/agent-provider'
 
 const IDEAS: [string, string][] = [
-  ['Reading list', 'A reading list: books I want to read, am reading and finished, with a rating and a note for each.'],
-  ['Workout log', 'A workout log: what I did each day with sets and weights, and how each exercise is getting on.'],
-  ['Birthdays', 'A birthday list that shows whose birthday is next, how many days are left and how old they turn.']
+  ['Sort bug reports', 'Read the bug reports I paste, group the ones that mean the same, and show what to fix first and who waits for it.'],
+  ['Write release notes', 'Read what changed in a project folder I name since its last release, and write release notes from it: new, better, fixed.'],
+  ['Compare offers', 'Read the offers I give you and put them side by side: price, terms, what is missing, and what to ask each of them.']
 ]
 const AGENT: Record<string, string> = { claude: 'Claude', codex: 'Codex', antigravity: 'Gemini' }
 
-/** "What should your app do?": one sentence, and an agent builds it while the person watches. */
+/** "What should your agent do?": one sentence, and an agent builds it while the person watches. */
 export function NewAppSheet(): React.JSX.Element {
   const [text, setText] = useState(() => useUserApps.getState().draft)
   const [files, setFiles] = useState<{ path: string; name: string }[]>([])
@@ -70,7 +70,7 @@ export function NewAppSheet(): React.JSX.Element {
     if (!made) {
       making.current = false
       setBusy(false)
-      setError('The app could not be started. Try again.')
+      setError('It could not be started. Try again.')
       return
     }
     if (made.error) sayInApp(made.id, made.error)
@@ -118,14 +118,14 @@ export function NewAppSheet(): React.JSX.Element {
           }
         }}
       >
-        <h2 id="uapp-ask">What should your app do?</h2>
+        <h2 id="uapp-ask">What should your agent do?</h2>
         <div className="uapp-ask">
           <textarea
             ref={box}
             autoFocus
             rows={3}
             aria-labelledby="uapp-ask"
-            placeholder="Keep a list of what’s in the freezer, with dates, and tell me what to use up first."
+            placeholder="Read the bug reports I paste, group the ones that mean the same, and tell me what to fix first."
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
@@ -217,12 +217,12 @@ export function NewAppSheet(): React.JSX.Element {
                   onClick={() => { setProvider(p); setError(''); closeAgentMenu() }}>
                   <ProviderLogo provider={p} size={17} />
                   <span className="easy-control-item-text"><span className="easy-control-item-label">{AGENT[p]}</span>
-                    <span className="easy-control-item-hint">{why || 'Builds and changes this app'}</span></span>
+                    <span className="easy-control-item-hint">{why || 'Builds it and does its jobs'}</span></span>
                 </button>
               })}
             </div>}
           </div>
-          <span className="uapp-agent-caption">builds it while you watch</span>
+          <span className="uapp-agent-caption">builds its page while you watch</span>
           <button className="uapp-cancel" onClick={closeNewApp}>
             Cancel
           </button>

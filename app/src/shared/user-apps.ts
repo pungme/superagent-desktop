@@ -72,6 +72,31 @@ export interface UserApp {
   working: boolean
   /** What was entered last is not on disk yet: the write failed and is being tried again. */
   unsaved: boolean
+  /** Its agent, from its own chat (main/user-app-agent.ts). Not for one somebody else made. */
+  agent?: AppAgentState
+  /** When its agent works by itself, once the person has switched that on (main/user-app-own.ts). */
+  own?: AppOwnTime
+}
+
+/** One of these at most, or none before its first job. */
+export interface AppAgentState {
+  /** The step it is on. */
+  now?: string
+  since?: number
+  /** It cannot go on without the person. */
+  needs?: 'permission' | 'answer'
+  /** What it said when it was last done. */
+  last?: { text: string; at: number }
+  /** Asked then, and it stopped without an answer. */
+  stopped?: number
+}
+export interface AppOwnTime {
+  /** shared/app-schedule.ts */
+  when: string
+  on: boolean
+  next: number
+  /** Why the latest run did not happen. */
+  missed?: string
 }
 
 /** One line of text for a name: no line breaks, no direction marks that could disguise it. */

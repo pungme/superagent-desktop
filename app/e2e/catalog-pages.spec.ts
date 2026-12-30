@@ -467,3 +467,66 @@ test('a very long word stays on the page', async () => {
       expect(await a.run('[document.documentElement.scrollWidth - innerWidth, [...document.querySelectorAll("main *")].filter((e) => e.getBoundingClientRect().right > innerWidth + 1).length]')).toEqual([0, 0])
   }
 })
+
+test('meetings: notes given in the chat are kept whole, and nobody’s notes are written over', async () => {
+  const o = await open('meetings')
+  const notes = 'With Mira, Tom.\nWe go with one page.\n' + 'x'.repeat(30_000)
+  await o.hand({ meetings: [{ id: 'a', title: 'Weekly', notes }], items: [{ meeting: 'a', kind: 'decision', text: 'One page', quote: 'We go with one page' }] })
+  const [m] = await o.list('meetings')
+  expect(m.notes).toBe(notes)
+  expect(m.sorted).toBe(true)
+  expect(m.date).toBe(day(0))
+  await o.hand({ meetings: [{ id: 'a', title: 'Weekly, new title', notes: 'mine now' }] })
+  expect((await o.list('meetings'))[0]).toMatchObject({ title: 'Weekly, new title', notes })
+  // Too long to keep whole: not at all, and the agent hears it.
+  const t = await o.run<{ took: number; out: string[] }>(`trial({ put: { meetings: [{ title: 'Long', notes: 'y'.repeat(200001) }] } })`)
+  expect(t.took).toBe(0)
+  expect(t.out[0]).toContain('notes missing or not readable')
+  await o.page.close()
+})
+
+test('release notes: what comes in stands under its project, and a release that is not out is one', async () => {
+  const o = await open('release-notes')
+  expect(await o.text()).toContain('It only reads there.')
+  await o.hand({ projects: [{ id: 'p', name: 'checkout', folder: '~/code/checkout' }], releases: [{ id: 'r', project: 'p', version: '2.4.0', new: ['One page'], fixed: ['Tax'], upTo: 'abc' }] })
+  expect(await o.text()).toMatch(/2\.4\.0[\s\S]*Not out yet[\s\S]*New[\s\S]*One page[\s\S]*Fixed/)
+  await o.hand({ releases: [{ id: 'r', project: 'p', new: ['One page', 'Vouchers'] }, { project: 'nobody', version: '9' }] })
+  const list = await o.list('releases')
+  expect(list).toHaveLength(1)
+  expect(list[0]).toMatchObject({ new: ['One page', 'Vouchers'], fixed: ['Tax'], date: '' })
+  await o.run(`undoCame()`)
+  expect((await o.list('releases'))[0].new).toEqual(['One page'])
+  await o.page.close()
+})
+
+test('release notes: a line half written over stays, the rest comes in', async () => {
+  const o = await open('release-notes', (DATA as Record<string, object>)['release-notes'])
+  await o.run(`(() => { const e = document.querySelector('[data-key="rnew0"]'); e.focus(); e.textContent = 'My own words'; e.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+  await o.hand({ releases: [{ id: 'r1', new: ['From the agent'], fixed: ['Something else'] }] })
+  expect(await o.run(`document.querySelector('[data-key="rnew0"]').innerText`)).toBe('My own words')
+  expect((await o.list('releases'))[0].fixed).toEqual(['Something else'])
+  await o.toChat()
+  expect((await o.list('releases'))[0].new).toEqual(['From the agent'])
+  await o.run(`undoCame()`)
+  expect((await o.list('releases'))[0].new).toContain('My own words')
+  await o.page.close()
+})
+
+for (const width of [340, 620, 1080])
+  test(`release notes: nothing leaves the page at ${width}`, async () => {
+    const o = await open('release-notes', (DATA as Record<string, object>)['release-notes'], { width })
+    expect(await o.text()).not.toMatch(/undefined|NaN|\[object|Invalid Date/)
+    expect(await o.run('document.documentElement.scrollWidth <= innerWidth')).toBe(true)
+    if (process.env.PAGE_SHOTS)
+      for (const scheme of ['light', 'dark'] as const) {
+        await o.page.emulateMedia({ colorScheme: scheme })
+        await o.page.screenshot({ path: `${process.env.PAGE_SHOTS}/release-notes-${width}-${scheme}.png` })
+        if (width === 340) {
+          const e = await open('release-notes', {}, { width: 760 })
+          await e.page.emulateMedia({ colorScheme: scheme })
+          await e.page.screenshot({ path: `${process.env.PAGE_SHOTS}/release-notes-empty-${scheme}.png` })
+          await e.page.close()
+        }
+      }
+    await o.page.close()
+  })

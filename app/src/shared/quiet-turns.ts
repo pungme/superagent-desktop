@@ -144,6 +144,7 @@ export function noticeLine(text: string): string {
   if (/^The reviewer of /.test(d)) return `The review of ${ag} ended without a verdict`
   if (/was held while the Mac was busy/.test(d)) return `Sending ${ag} its brief again`
   if (/^Your review ended without a verdict line/.test(d)) return 'Asked for the verdict line'
+  if ((m = /^(.+?) works by itself now, as the person set it up\. This is the job for (\w+)/.exec(d))) return `By itself: the job for ${m[2]}`
   return 'Looking at something Superagent flagged'
 }
 

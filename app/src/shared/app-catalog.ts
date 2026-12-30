@@ -14,8 +14,21 @@ export interface CatalogApp {
   version: number
   /** Its agent does part of the work: what it is told about putting things in (main/user-apps.ts). */
   fill?: string
+  /** The agent in it: what it does for the person, and the words that put it to work. */
+  agent?: AppAgent
   /** No longer offered. Who has one keeps it as it is, and never gets another page for it. */
   retired?: true
+}
+
+export interface AppAgent {
+  /** What it does, one short sentence each: true of what happens when the person asks. */
+  does: string[]
+  /** The one first step: the button, and what it puts in the message box for the person to finish and send. */
+  first: { label: string; say: string }
+  /** The next job, once it has done one. */
+  next: { label: string; say: string }
+  /** It can do this by itself, once the person switches it on (main/user-app-own.ts). `when`: shared/app-schedule.ts. */
+  own?: { offer: string; job: string; when: string; days: 'week' | 'day' }
 }
 
 /**
@@ -32,47 +45,89 @@ export const CATALOG: CatalogApp[] = [
   {
     id: 'meetings',
     name: 'Meetings',
-    line: 'Paste your notes, then ask your agent to mark decisions, to-dos and questions',
+    line: 'Turns your meeting notes into decisions, to-dos and open questions',
     icon: 'note',
     color: 'orange',
-    version: 1,
-    fill: `Lists: "meetings" {id, title, date, notes, sorted}: title and sorted may be set by you, notes are the person's. "items" {id, meeting (the id of a meeting that is there, required), kind: "decision" | "todo" | "question", text (required, one short line), who, due (2026-01-31), quote, done}. Asked to sort notes: read every meeting with sorted false, add its items, always with quote = the exact words in the notes it comes from (copied letter by letter, one line at most), because the page highlights them. who and due only when the notes say so.`
+    version: 2,
+    agent: {
+      does: ['Marks every decision, to-do and open question right where it stands in your notes', 'Notes who has to do what, and by when, if your notes say so', 'Keeps one list of what is left to do from all your meetings'],
+      first: { label: 'Paste your notes', say: 'Keep these meeting notes, and mark the decisions, to-dos and open questions in them:\n\n' },
+      next: { label: 'Sort new notes', say: 'Sort my new notes' }
+    },
+    fill: `Lists: "meetings" {id, title, date, notes, sorted}: title and sorted may be set by you. Notes the person gives you in the chat: put them in first as a new meeting with an id of your choice, title, date and notes = their words copied letter by letter, all of them; its items can come in the same call. Notes that are there already are the person's and cannot be changed. "items" {id, meeting (the id of a meeting that is there, required), kind: "decision" | "todo" | "question", text (required, one short line), who, due (2026-01-31), quote, done}. Asked to sort notes: read every meeting with sorted false, add its items, always with quote = the exact words in the notes it comes from (copied letter by letter, one line at most), because the page highlights them. who and due only when the notes say so.`
   },
   {
     id: 'follow-ups',
     name: 'Follow-ups',
-    line: 'Who to write to today. Ask your agent to draft the next message',
+    line: 'Keeps track of who you owe a message, and drafts it. You send it',
     icon: 'calendar',
     color: 'green',
     version: 1,
+    agent: {
+      does: ['Keeps who you are waiting for, and brings them up on the day', 'Drafts the next message from what you wrote before, in your tone', 'Never sends anything: you read the draft, change it and send it'],
+      first: { label: 'Tell it who to follow up with', say: 'Follow up with these people for me (name, company, where it stands, when to write):\n' },
+      next: { label: 'Draft today’s messages', say: 'Draft the next message for everyone who is due today' },
+      own: { offer: 'Have the drafts ready in the morning', when: 'weekdays 08:30', days: 'day', job: 'Draft the next message for everyone who is due by today, still open, and has no draft yet. Leave drafts that are there as they are.' }
+    },
     fill: `List: "people" {id, name (required), company, about (where it stands, one line), next (2026-01-31, the day to write), draft (the next message, plain text), log: [{date, text}] what was sent, state: "open" | "won" | "closed"}. Asked to draft: read the person's about and log, write draft in the language and tone of the earlier messages, short, one clear question or next step, no invented facts, prices or dates. The page never sends anything. log and state are the person's to change.`
   },
   {
     id: 'weekly-report',
     name: 'Weekly report',
-    line: 'Jot down what happened, then ask your agent for the week’s report',
+    line: 'Writes your weekly report from what you jotted down',
     icon: 'list',
     color: 'graphite',
     version: 1,
+    agent: {
+      does: ['Turns the lines you keep during the week into a headline and a short story', 'Sorts them into done, stuck and next, with your numbers and names as they are', 'You can write over every word before you pass it on'],
+      first: { label: 'Tell it what happened', say: 'Note what happened this week:\n' },
+      next: { label: 'Write this week’s report', say: 'Write my report for this week' },
+      own: { offer: 'Have the report ready when the week ends', when: 'fri 15:00', days: 'week', job: 'Write the report for that week from its lines. If that week has a report already, leave it as it is.' }
+    },
     fill: `Lists: "jots" {id, text (required), kind: "done" | "stuck" | "next", date (2026-01-31)}: what happened, one line each. "reports" {id (the Monday of that week, like 2026-01-26, required), headline (up to 9 words, the one thing that mattered), lead (2 or 3 sentences), done, stuck, next: each a list of lines}. Asked for the report: use that week's jots, and other places only when the person says so; group what belongs together, keep numbers and names exactly, leave out nothing that is stuck.`
   },
   {
     id: 'research',
     name: 'Research',
-    line: 'Ask your agent to look into a question: sources, and an answer that cites them',
+    line: 'Looks into a question and answers with its sources',
     icon: 'book',
     color: 'blue',
     version: 1,
+    agent: {
+      does: ['Looks for sources and reads them, on the web or in files you give it', 'Files what speaks for it and what against, each with its address', 'Writes an answer that cites them, and says what is not known'],
+      first: { label: 'Ask your first question', say: 'Look into this question, and answer it with sources: ' },
+      next: { label: 'Ask a new question', say: 'Look into this question, and answer it with sources: ' }
+    },
     fill: `Lists: "topics" {id, question, answer}. "sources" {id (yours to choose, like "s-ofcom"), topic (the topic's id, required), title (required), where (its web address or file), date (2026-01-31), take (what it says about the question, one or two sentences), side: "for" | "against" | "background", quote (its own words, short)}. Only sources you really opened, with their real address; a quote is copied, never written by you. In answer (plain text, 1 to 4 short paragraphs) cite with the source id in square brackets, like [s-ofcom]; the page makes it a number. Say in the answer what is not known. Sources without a take were added by the person: read those first.`
   },
   {
     id: 'bills',
     name: 'Bills',
-    line: 'What is due, and what it costs a year. Your agent reads invoices when you ask',
+    line: 'Reads your invoices and keeps track of what is due',
     icon: 'money',
     color: 'teal',
     version: 1,
+    agent: {
+      does: ['Reads an invoice you give it: who, how much, and when it is due', 'Shows what is due next, and what it all costs a year', 'Never pays anything, and leaves out what it cannot read'],
+      first: { label: 'Give it an invoice', say: 'Read the invoices I attach, and keep track of when they are due.' },
+      next: { label: 'Give it an invoice', say: 'Read the invoices I attach, and keep track of when they are due.' }
+    },
     fill: `List: "bills" {id, name (required), amount (required, a number like 1850.5), cur (required, the three letters of the currency on the invoice, like USD or EUR; never a guess), every: "once" | "week" | "month" | "quarter" | "year", due (2026-01-31, required: when it is due, or next due), note (invoice number, what for), paid: [days]}. Asked to read invoices: one entry each, the total to pay with tax, the due date printed on it (or invoice date plus the payment term, and say so in note). If an amount or a date cannot be read, leave that invoice out and tell the person which. paid is the person's: never set it. Nothing here pays anything.`
+  },
+  {
+    id: 'release-notes',
+    name: 'Release notes',
+    line: 'Reads what changed in your project and writes the release notes',
+    icon: 'plane',
+    color: 'purple',
+    version: 1,
+    agent: {
+      does: ['Reads the project’s git history since the last release', 'Writes it for the people who use it: new, better, fixed', 'Only reads your project: it commits, tags and publishes nothing'],
+      first: { label: 'Point it at a project', say: 'Write release notes for the project in this folder: ' },
+      next: { label: 'Write the next notes', say: 'Write the notes for what changed since the last release' },
+      own: { offer: 'Have the notes keep up every week', when: 'fri 14:00', days: 'week', job: 'For each project here, read what changed since its newest notes and add it to the release that is not out yet. Read the project’s git history in its folder, and change nothing there.' }
+    },
+    fill: `Lists: "projects" {id, name (required), folder (where it is on this Mac)}. "releases" {id, project (the project's id, required), version (required, like "2.4.0"; "Next" when nobody has said), date (2026-01-31 when it came out, "" until then), intro (one or two sentences on what this release is about), new, better, fixed: each a list of lines, upTo (the commit you read up to)}. Asked for notes: in the project's folder read git, reading only (git -C <folder> log, tag, show, diff): never commit, tag, push, check out, install or change a file there, unless the person asks for exactly that. Start after upTo of its newest release here, else after the newest version tag, else ask how far back. Write for the people who use it: what they can do now, what got better, what is fixed, one line each, most important first; no commit hashes, file names or names of people. Work nobody will notice stays out: tell the person how many commits you left out. Say nothing a commit does not show. While a release is not out, change that one by its id and give new, better and fixed whole, with the lines that are there as they are, because the person may have changed them. No folder given: ask for it.`
   },
 
   // The first five, for home. Not offered any more; the copies people have stay exactly as they are.
@@ -88,6 +143,9 @@ export const OFFERED = CATALOG.filter((c) => !c.retired)
 /** Its chat is for asking, not only for changing the page. */
 export const doneByAgent = (a: { origin: string; catalogId: string | null }): boolean =>
   a.origin === 'ours' && !!CATALOG.find((c) => c.id === a.catalogId)?.fill
+
+export const agentOf = (a: { origin: string; catalogId: string | null }): AppAgent | undefined =>
+  a.origin === 'ours' ? CATALOG.find((c) => c.id === a.catalogId)?.agent : undefined
 
 /** What every small app may touch, said before it is added (main/user-app-view.ts holds it to this). */
 export const APP_TOUCHES =

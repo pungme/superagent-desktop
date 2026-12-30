@@ -61,7 +61,7 @@ textarea.new { display: block; width: 100%; min-height: 172px; border: 0; backgr
 <script>
 // meetings: { id, title, date, notes, sorted }, items: { id, meeting, kind, text, who, due, quote, done }
 const LISTS = {
-  meetings: { agent: { title: 'line', sorted: 'yes' }, needs: ['notes'] },
+  meetings: { agent: { title: 'line', sorted: 'yes' }, once: { notes: 'paste', date: 'day' }, needs: ['title', 'notes'], fresh: () => ({ date: today(), sorted: false }) },
   items: { agent: { meeting: 'line', kind: ['decision', 'todo', 'question'], text: 'line', who: 'line', due: 'day or none', quote: 'line', done: 'yes' }, needs: ['meeting', 'kind', 'text'], ok: (i) => (!i.meeting || DB.meetings.some((m) => m.id === i.meeting) ? '' : 'there is no such meeting') }
 }
 /* shared.js */

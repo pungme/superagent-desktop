@@ -7,6 +7,7 @@ import followUps from './catalog/follow-ups.html?raw'
 import weeklyReport from './catalog/weekly-report.html?raw'
 import research from './catalog/research.html?raw'
 import bills from './catalog/bills.html?raw'
+import releaseNotes from './catalog/release-notes.html?raw'
 import sharedCss from './catalog/shared.css?raw'
 import sharedJs from './catalog/shared.js?raw'
 import { keepVersion } from './user-app-files'
@@ -21,10 +22,11 @@ const PAGES: Record<string, string> = {
   'follow-ups': followUps,
   'weekly-report': weeklyReport,
   research,
-  bills
+  bills,
+  'release-notes': releaseNotes
 }
 
-/** One file that stands alone, like any app: what the five pages have in common is written into each. */
+/** One file that stands alone, like any app: what these pages have in common is written into each. */
 const pageOf = (c: CatalogApp): string =>
   PAGES[c.id].replace('/* shared.css */', () => sharedCss).replace('/* shared.js */', () => sharedJs)
 

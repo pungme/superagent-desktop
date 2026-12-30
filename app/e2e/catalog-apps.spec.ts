@@ -11,7 +11,7 @@ import { inApp, rig, shoot, toolsOf } from './_user-apps'
  * SHOTS=<folder> also takes pictures (the entries in them are made up). Nothing here clicks or types.
  */
 const SHOTS = process.env.SHOTS
-const names = ['meetings', 'follow-ups', 'weekly-report', 'research', 'bills']
+const names = ['meetings', 'follow-ups', 'weekly-report', 'research', 'bills', 'release-notes']
 const RETIRED = ['freezer', 'reading-list', 'workout-log', 'birthdays', 'habits']
 type Rig = ReturnType<typeof rig>
 type Launched = Awaited<ReturnType<Rig['launch']>>
@@ -44,7 +44,7 @@ test('a copy of an app no longer offered stays as it is, and nobody new gets one
   const r = rig()
   let run = await r.launch()
   const ids: Record<string, string> = {}
-  for (const [i, c] of names.entries()) ids[RETIRED[i]] = await add(run.page, c)
+  for (const [i, c] of names.slice(0, RETIRED.length).entries()) ids[RETIRED[i]] = await add(run.page, c)
   await run.app.close()
   // Turned into what version 1 left behind: its row, its page, its entries.
   const page = (c: string): string =>

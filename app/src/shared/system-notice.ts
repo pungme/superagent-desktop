@@ -240,6 +240,10 @@ export function describeNotice(text: string): NoticeView {
       label: `was not closed: ${m[2]}, so it stays open`
     })
 
+  // main/user-app-own.ts: an app's agent at the time the person set.
+  if ((m = /^(.+?) works by itself now, as the person set it up\. This is the job for (\w+)/.exec(detail)))
+    return view({ kind: 'other', label: `${m[1]} works by itself: its job for ${m[2]}` })
+
   if (/^Your review ended without a verdict line/.test(detail))
     return view({ kind: 'other', label: 'The reviewer was asked for its verdict line' })
 
