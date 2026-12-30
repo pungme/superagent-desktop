@@ -153,11 +153,29 @@ const webPreferences = (ses: Session): Electron.WebPreferences => ({
   spellcheck: false
 })
 
+/**
+ * The pages of one app that may still save, the newest start first: the one on screen and the one before it, which hands over its
+ * last entries as it goes. Kept per app: a view that is closing can take seconds, and the app be open again.
+ */
+interface AppPages {
+  list: { wc: WebContents; frame: string }[]
+  /** What the newest was given: an entry that is another by now is newer than an older page's. */
+  given: AppData
+  restarted: number
+}
+const noPages = (): AppPages => ({ list: [], given: {}, restarted: 0 })
+const pagesOf = new Map<string, AppPages>()
+function pagesFor(id: string): AppPages {
+  let p = pagesOf.get(id)
+  if (!p) pagesOf.set(id, (p = noPages()))
+  return p
+}
+
 /** The guards on the page itself, and its one channel to main. Nothing of the app loads before this. */
 async function lockPage(
   id: string,
   wc: WebContents,
-  data: { get: () => AppData; save: (d: AppData) => void }
+  data: { get: () => AppData; save: (d: AppData) => void; pages: AppPages }
 ): Promise<void> {
   const own = `${APP_SCHEME}://${id}/`
   wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
@@ -192,33 +210,37 @@ async function lockPage(
     !!e.senderFrame && e.senderFrame === wc.mainFrame && e.senderFrame.url.startsWith(own)
   // The page on screen and the one before it, which hands over its last entries as it goes: by then
   // another may be in its place. Only a frame that was the app's page itself is ever one of them.
-  let pages: string[] = []
-  /** What the page on screen was given: an entry that is another by now is newer than the older page's. */
-  let given: AppData = {}
-  let restarted = 0
+  const { pages } = data
+  wc.once('destroyed', () => (pages.list = pages.list.filter((p) => p.wc !== wc)))
   const frameOf = (e: Electron.IpcMainEvent): string => `${e.processId}:${e.frameId}`
   wc.ipc.on('sa-app:load', (e) => {
     const ok = fromPage(e)
-    if (ok) pages = [frameOf(e), ...pages.filter((p) => p !== frameOf(e))].slice(0, 2)
-    if (ok) given = data.get()
+    if (ok) {
+      const frame = frameOf(e)
+      const before = pages.list.find((p) => p.wc === wc && p.frame !== frame)
+      pages.list = [{ wc, frame }, ...pages.list.filter((p) => p.wc !== wc || p === before)]
+      pages.given = data.get()
+    }
     e.returnValue = ok ? { ...data.get() } : {}
   })
   wc.ipc.on('sa-app:save', (e, changes) => {
-    if (!fromPage(e) && !pages.includes(frameOf(e))) return
+    const at = pages.list.findIndex((p) => p.wc === wc && p.frame === frameOf(e))
+    if (at < 0) return
     const now = data.get()
-    const late = frameOf(e) !== pages[0]
+    const late = at > 0
     const take =
-      late && Array.isArray(changes) ? changes.filter((c) => now[c?.[0]] === given[c?.[0]]) : changes
+      late && Array.isArray(changes) ? changes.filter((c) => now[c?.[0]] === pages.given[c?.[0]]) : changes
     const next = applyData(now, take)
     if (next.ok) {
       if (late && !take.length) return
       data.save(next.data)
-      if (late) given = { ...given, ...Object.fromEntries(take.map((c: [string]) => [c[0], next.data[c[0]]])) }
+      if (late) pages.given = { ...pages.given, ...Object.fromEntries(take.map((c: [string]) => [c[0], next.data[c[0]]])) }
       // The new page already took its entries, without these: it starts once more. Not again and
       // again, for one that saves each time it goes.
-      if (late && Date.now() - restarted > 2000) {
-        restarted = Date.now()
-        wc.reload()
+      const top = pages.list[0].wc
+      if (late && Date.now() - pages.restarted > 2000 && (top === wc || appPage(id) === top)) {
+        pages.restarted = Date.now()
+        top.reload()
       }
     }
     // Its store counts as we do (shared/user-app-data.ts), so this is not a page of ours any more.
@@ -306,7 +328,7 @@ function open(window: BrowserWindow, id: string): Promise<Live> {
     const wc = view.webContents
     const next: Live = { id, view, window, shown: false, usedAt: Date.now(), stale: false, watcher: null }
     try {
-      await lockPage(id, wc, { get: () => keep.data(id), save: (d) => keep.save(id, d) })
+      await lockPage(id, wc, { get: () => keep.data(id), save: (d) => keep.save(id, d), pages: pagesFor(id) })
     } catch (e) {
       // Not locked is not opened.
       if (!wc.isDestroyed()) wc.close()
@@ -401,6 +423,8 @@ export function closeAppsOf(window: BrowserWindow): void {
 /** The folder is going away: nothing of it may be written or served after this. */
 export function forgetApp(id: string): void {
   closeApp(id)
+  pagesFor(id).list = []
+  pagesOf.delete(id)
   keep.forget(id)
   wanted.delete(id)
 }
@@ -460,7 +484,7 @@ export function checkApp(
       ])
     try {
       disown(wc)
-      await lockPage(id, wc, { get: () => copy, save: (d) => (copy = d) })
+      await lockPage(id, wc, { get: () => copy, save: (d) => (copy = d), pages: noPages() })
       let result: string | undefined
       await within(wc.loadURL(`${APP_SCHEME}://${id}/index.html`), 8000, 'opening')
       if (o.run) {
