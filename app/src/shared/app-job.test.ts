@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { jobState, pickedPlace, troubleOf, type JobEvent } from './app-job'
+import { agentOf } from './app-catalog'
+import { jobState, openItems, pickedPlace, troubleOf, type JobEvent } from './app-job'
 
 const e = (kind: string, d: object = {}, ts = 2): JobEvent => ({ ts, kind, data: JSON.stringify(d) })
 const at = { online: true, stopped: false }
@@ -56,5 +57,19 @@ describe('what it is on', () => {
     const place = (where: string): unknown => pickedPlace(a, () => [{ id: 'i', name: 'N', where }], 'i')
     expect(place('https://a.example/x')).toEqual({ text: 'N', where: 'https://a.example/x' })
     for (const w of ['javascript:alert(1)', 'file:///etc/passwd', 'x', '']) expect(place(w)).toBeUndefined()
+  })
+})
+
+describe('the entries with a button of their own', () => {
+  it('only those that are missing, when the app says so; the picked one first', () => {
+    const start = agentOf(a)!.start
+    const before = start.open
+    start.open = { ...before!, only: { field: 'state', is: 'missing' } }
+    try {
+      const rows = [{ id: 'a', name: 'A', state: 'missing' }, { id: 'b', name: 'B', state: 'saved' }, { id: 'c', name: 'C', state: 'missing' }]
+      expect(openItems(a, () => rows, 'a').map((x) => x.id)).toEqual(['a', 'c'])
+    } finally {
+      start.open = before
+    }
   })
 })

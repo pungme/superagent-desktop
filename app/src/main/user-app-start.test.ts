@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { appPaths, type AppPaths } from './user-app-files'
-import { startApp, startState, sayDoing, givenJob, type StartDeps } from './user-app-start'
+import { shownFile, startApp, startState, sayDoing, givenJob, type StartDeps } from './user-app-start'
 
 let dir: string
 let paths: AppPaths
@@ -86,6 +86,15 @@ describe('starting an app’s agent', () => {
       job: { what: 'x', found: '2 things' },
       now: 'Opening the checkout'
     })
+  })
+  it('shows the newest saved file that is still there, for the app’s own button only', () => {
+    const file = join(dir, 'one.pdf')
+    writeFileSync(file, 'x')
+    keep({ things: [{ id: 'a', where: file }, { id: 'b', where: join(dir, 'gone.pdf') }, { id: 'c', where: 'https://x.example' }, { id: 'd', where: 'one.pdf' }] })
+    expect(shownFile(row, 'Open the folder', paths)).toBe(file)
+    expect(shownFile(row, 'Count again', paths)).toBeUndefined()
+    keep({ things: [{ id: 'b', where: join(dir, 'gone.pdf') }] })
+    expect(shownFile(row, 'Open the folder', paths)).toBeUndefined()
   })
   it('leaves the page no way to start: only the window’s own channel does', () => {
     for (const f of ['user-app-view.ts', 'user-app-guard.ts', 'user-app-hand.ts', 'user-apps-tools.ts'])

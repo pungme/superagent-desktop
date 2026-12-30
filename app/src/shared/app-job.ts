@@ -122,7 +122,7 @@ export function openItems(a: { origin: string; catalogId: string | null }, lists
   const open = agentOf(a)?.start.open
   if (!open) return []
   return lists(open.list)
-    .filter((x) => x && typeof x.id === 'string' && !x[open.done] && String(x[open.text] ?? '').trim())
+    .filter((x) => x && typeof x.id === 'string' && !x[open.done] && (!open.only || x[open.only.field] === open.only.is) && String(x[open.text] ?? '').trim())
     .map((x) => ({ id: x.id as string, text: String(x[open.text]).replace(/\s+/g, ' ').trim().slice(0, 300) }))
     .reverse()
     .sort((a, b) => Number(b.id === picked) - Number(a.id === picked))

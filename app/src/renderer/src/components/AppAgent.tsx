@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { agentOf } from '../../../shared/app-catalog'
-import { DAYS, OWN_JOB_CHANGED, parseSchedule, scheduleWords } from '../../../shared/app-schedule'
+import { DAYS, nth, OWN_JOB_CHANGED, parseSchedule, scheduleWords } from '../../../shared/app-schedule'
 import type { UserApp } from '../../../shared/user-apps'
 import { appFills, changeApp, closeOwnTime, setOwnTime, useUserApps } from '../lib/user-apps'
 import { useStore } from '../state'
@@ -143,7 +143,7 @@ export function OwnTimeSheet({ id }: { id: string }): React.JSX.Element | null {
     }
   }, [enter, exit])
   if (!app || !own) return null
-  const days = own.days === 'week' ? [1, 2, 3, 4, 5, 6, 0].map((d) => [DAYS[d], `Every ${DAY_NAMES[d]}`]) : [['weekdays', 'Every workday'], ['daily', 'Every day']]
+  const days = own.days === 'week' ? [1, 2, 3, 4, 5, 6, 0].map((d) => [DAYS[d], `Every ${DAY_NAMES[d]}`]) : own.days === 'month' ? Array.from({ length: 28 }, (_, i) => [`month-${i + 1}`, `The ${nth(i + 1)} of every month`]) : [['weekdays', 'Every workday'], ['daily', 'Every day']]
   return (
     <div className="sc-scrim" onMouseDown={(e) => e.target === e.currentTarget && closeOwnTime()}>
       <div

@@ -290,6 +290,10 @@ export function AppStartField({ app, job, done, children }: { app: UserApp; job:
       if ((await window.cove.userApps.pdf(app.id)) === 'failed') s.say('The PDF could not be saved. Choose another folder, or free some space.')
       return
     }
+    if (x.show) {
+      if (!(await window.cove.userApps.showFolder(app.id, x.label))) s.say('There is no saved file to show yet, or it was moved.')
+      return
+    }
     const paths = x.choose ? await window.cove.userApps.choose(x.choose) : undefined
     if (paths && !paths.length) return
     void s.go({ action: x.label, ...(paths ? { paths } : {}) })

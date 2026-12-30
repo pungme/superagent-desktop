@@ -47,7 +47,7 @@ export interface AppAgent {
   /** What it reads outside the app to do that, said on its page: true of `fill` and `own.job`. */
   reads: string
   /** It can do this by itself, once the person switches it on (main/user-app-own.ts). `when`: shared/app-schedule.ts. */
-  own?: { offer: string; job: string; when: string; days: 'week' | 'day' }
+  own?: { offer: string; job: string; when: string; days: 'week' | 'day' | 'month' }
 }
 
 /**
@@ -71,8 +71,9 @@ export interface AppStart {
   /**
    * A list whose entries each wait for the agent until `done` is set: each has its button above the app
    * (`button`, else the one above), the one `picked` in the page first. `typed`: what the person types becomes one.
+   * `only`: just the entries where that field says so, such as those that are missing.
    */
-  open?: { list: string; text: string; done: string; button?: string; say?: string; typed?: true }
+  open?: { list: string; text: string; done: string; button?: string; say?: string; typed?: true; only?: { field: string; is: string } }
 }
 /** A job started by its button; the first of them is the main next step, and stands out. `choose`: a folder is asked for first, such as where to save. Sending mail always asks by itself (mail_send). */
 export interface AppAction {
@@ -82,6 +83,8 @@ export interface AppAction {
   choose?: 'folder'
   /** Superagent saves the page as it stands as a PDF, where the person says: at once, with no agent. The page's print styles count. */
   pdf?: true
+  /** Superagent shows the newest file of this list in its folder, at once and with no agent: "Open the folder". Nothing is opened or run. */
+  show?: { list: string; where: string }
 }
 
 /**
@@ -151,7 +154,7 @@ export const CATALOG: CatalogApp[] = [
       ],
       follow: 'Say what to change, or ask where a number comes from',
       opens: { list: 'lines', text: 'text', where: 'where' },
-      own: { offer: 'Have it ready every Monday', when: 'mon 08:00', days: 'week', job: 'Write the report for the week that just ended, from the same places as the newest report here. Only read those places, and change nothing there. If that week has a report already, leave it as it is.' }
+      own: { offer: 'Have it ready every Monday', when: 'mon 08:00', days: 'week', job: 'Write the report for the week that just ended, from the places named here, the same as for the newest report. Only read those places, and change nothing there. If that week has a report already, leave it as it is.' }
     },
     fill: `Lists: "reports" {id (the Monday of the week it covers, like 2026-01-26, required), line (required: the week in one sentence of up to 18 words, the thing that mattered most, for someone who was not there)}. "sources" {id (yours to choose, like "shop"), report (the report's id, required), name (required), where (required: its folder or web address), note (what it gave, up to 8 words, like "23 changes, 2 releases"; or why it could not be read), read (true once read, false if it could not be)}. "lines" {id, report (the report's id, required), kind: "number" | "done" | "stuck" | "next" (required), text (required: one line a customer would understand; for a number what it counts, up to 6 words), value (for a number, required there: like "1.4%" or "23"), before (for a number: the same for the week before, only if you looked), source (the source's id, required), where (required: the exact place this comes from: a web address, such as the commit's or release's page, or a file or folder on this Mac), how (for a number: how it was counted, one short line, so that somebody can count again)}. Which week: on a Monday the week that ended yesterday, on other days the one it is now, unless the person says otherwise. Work in this order, handing in after each step: first the report with a first plain line, and all sources, so that the page stands at once; then source by source: its lines and its note with read true; last the numbers, and the week's sentence written anew from all of it. In a git project read git, reading only (git -C <folder> log, show, diff, tag), at the project's folder or the repositories right in it; elsewhere the files changed that week. ${FOLDER} The web pages the person names: open them with the browser tools, where the person may be signed in already. ${WEB} Up to 3 numbers, only ones you counted or read yourself, none when nothing is worth one; up to 6 done, 4 stuck, 4 next. Say what it means for people, never which file or how many commits as a success. Next only from what is written down somewhere, such as an open branch, a list or the person's own words: never invent plans. A source you could not read stays in the list with read false and why, and the report never sounds complete without it. Your last message is the week's sentence, and what you could not read.`
   },
@@ -287,7 +290,7 @@ export const CATALOG: CatalogApp[] = [
         found: { list: 'things', one: 'thing', many: 'things' },
         open: { list: 'things', text: 'name', done: 'fixed', button: 'Fix this', say: 'Fix this:' }
       },
-      actions: [{ label: 'Count again', say: 'Count it again' }, { label: 'Save as PDF…', say: 'Save the result as a PDF in this folder:', choose: 'folder' }],
+      actions: [{ label: 'Count again', say: 'Count it again' }, { label: 'Save as PDF…', say: 'Save the result as a PDF in this folder:', choose: 'folder' }, { label: 'Open the folder', show: { list: 'things', where: 'where' } }],
       follow: 'Ask about these, or say what to change',
       opens: { list: 'things', text: 'name', where: 'where' }
     },
