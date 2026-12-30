@@ -14,9 +14,9 @@ export interface AppCleanupDevice { udid: string; shared: boolean; booted: boole
 export interface AppCleanupDeps {
   now(): number
   /** Includes owners, panes, reservations, waiters, tests and external Simulator.app. Unknown = false. */
-  unused(udid: string): Promise<boolean>
+  unused(udid: string, handoff?: boolean): Promise<boolean>
   /** Synchronous final check, after every asynchronous look. */
-  unclaimed(udid: string): boolean
+  unclaimed(udid: string, handoff?: boolean): boolean
   simctl(args: string[], signal: AbortSignal): Promise<string>
   log(line: string): void
   /** Persist before dispatch, so a crash/restart cannot forget an uncertain uninstall. */
@@ -31,6 +31,9 @@ export const UNCERTAIN_APP_NOTE = 'Simulator app cleanup did not finish reliably
 
 export class SimAppCleanup {
   private idle = new Map<string, number>()
+  private handoffs = new Map<string, Promise<void>>()
+  private lastOwner = new Map<string, string>()
+  private seen = new Map<string, Map<string, { bundle: string; since: number }>>()
   private requested = new Map<string, number>()
   private running = new Set<string>()
   private flights = new Map<string, Promise<void>>()
@@ -48,15 +51,40 @@ export class SimAppCleanup {
     const u = udid.toUpperCase()
     this.idle.delete(u)
     this.requested.set(u, this.deps.now())
-    return !this.flights.has(u)
+    return !this.flights.has(u) && !this.handoffs.has(u)
   }
   /** Stop the sweep immediately; await only its dispatched operation and bounded reconciliation. */
   async beforeUse(udid: string): Promise<string | undefined> {
     const u = udid.toUpperCase()
     this.used(u)
+    await this.handoffs.get(u)
     await this.flights.get(u)
     this.used(u)
     return this.note(u)
+  }
+  released(udid: string, owner: string | null): void {
+    if (owner) this.lastOwner.set(udid.toUpperCase(), owner)
+  }
+  /** Reserve the ownership gap synchronously. The incoming agent gets no mutation rights yet. */
+  handoff(udid: string, nextOwner: string): Promise<void> {
+    const u = udid.toUpperCase()
+    const existing = this.handoffs.get(u)
+    if (existing) return existing
+    if (this.lastOwner.get(u) === nextOwner || this.uncertain.has(u)) return Promise.resolve()
+    let release!: () => void
+    const pending = new Promise<void>((resolve) => { release = resolve })
+    this.handoffs.set(u, pending)
+    void (async () => {
+      try {
+        await this.flights.get(u)
+        // The adapter rechecks recorded pool membership, boot state, processes and ownership.
+        await this.sweep({ udid: u, shared: true, booted: true }, true)
+      } finally {
+        this.handoffs.delete(u)
+        release()
+      }
+    })().catch((e) => this.deps.log(`sim app handover skipped: ${String(e)}`))
+    return pending
   }
   note(udid: string): string | undefined {
     return this.uncertain.has(udid.toUpperCase()) ? UNCERTAIN_APP_NOTE : undefined
@@ -67,28 +95,40 @@ export class SimAppCleanup {
   /** Only a confirmed successful boot after shutdown, never an 'already booted' response. */
   restarted(udid: string): void {
     const u = udid.toUpperCase()
-    if (this.flights.has(u)) return
+    if (this.flights.has(u) || this.handoffs.has(u)) return
     this.uncertain.delete(u)
     this.installUnsafe.delete(u)
     this.idle.delete(u)
+    this.seen.delete(u)
     this.save()
   }
 
-  async sweep(device: AppCleanupDevice): Promise<string[]> {
+  async sweep(device: AppCleanupDevice, handoff = false): Promise<string[]> {
     const udid = device.udid.toUpperCase()
     if (!device.shared || !device.booted || this.running.has(udid) || this.uncertain.has(udid)) return []
     this.running.add(udid)
     const signal = new AbortController().signal
     const gone: string[] = []
     const available = (): boolean => !this.uncertain.has(udid) &&
-      this.deps.now() - (this.requested.get(udid) ?? -Infinity) >= REQUEST_GRACE_MS &&
-      this.deps.unclaimed(udid)
-    const safe = async (): Promise<boolean> => (await this.deps.unused(udid)) && available()
+      (handoff || (!this.handoffs.has(udid) && this.deps.now() - (this.requested.get(udid) ?? -Infinity) >= REQUEST_GRACE_MS)) &&
+      this.deps.unclaimed(udid, handoff)
+    const safe = async (): Promise<boolean> => (await this.deps.unused(udid, handoff)) && available()
     try {
       if (!(await safe())) { this.idle.delete(udid); return [] }
       const since = this.idle.get(udid) ?? this.deps.now()
       this.idle.set(udid, since)
       const apps = inventory(await this.deps.simctl(['listapps', udid], signal))
+      // Installation identity is the container path from simctl, not just the bundle ID. A reinstall
+      // changes it and restarts the grace. Missing identity never qualifies a real app at handover.
+      const previous = this.seen.get(udid) ?? new Map<string, { bundle: string; since: number }>()
+      const observed = new Map<string, { bundle: string; since: number }>()
+      for (const [id, value] of Object.entries(apps)) {
+        const bundle = value && typeof value === 'object' ? (value as Record<string, unknown>).Bundle : null
+        if (typeof bundle !== 'string' || !bundle) continue
+        const old = previous.get(id)
+        observed.set(id, { bundle, since: old?.bundle === bundle ? old.since : this.deps.now() })
+      }
+      this.seen.set(udid, observed)
       for (const [id, value] of Object.entries(apps)) {
         if (!value || typeof value !== 'object') {
           this.deps.log(`sim app cleanup kept ${id}: ownership/type unknown`)
@@ -100,7 +140,10 @@ export class SimAppCleanup {
           this.deps.log(`sim app cleanup kept ${id}: ownership/type unknown`)
           continue
         }
-        if (!id.endsWith('.xctrunner') && this.deps.now() - since < APP_GRACE_MS) continue
+        if (!id.endsWith('.xctrunner')) {
+          const graceSince = handoff ? observed.get(id)?.since : since
+          if (graceSince === undefined || this.deps.now() - graceSince < APP_GRACE_MS) continue
+        }
         if (!(await safe()) || !available()) { this.idle.delete(udid); break }
         // No await from the last synchronous owner/waiter check to establishing the lease.
         let release!: () => void
@@ -131,6 +174,7 @@ export class SimAppCleanup {
           this.flights.delete(udid)
           release()
         }
+        if (handoff) break // One pre-existing app, never drain a whole device before granting it.
       }
     } catch (e) {
       this.deps.log(`sim app cleanup kept remaining apps on ${udid}: ${String(e)}`)

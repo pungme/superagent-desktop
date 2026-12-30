@@ -1,4 +1,4 @@
-import { beforeSimAppUse } from './sim-app-activity'
+import { beforeSimAppUse, simAppReleased } from './sim-app-activity'
 import {
   endHidSession,
   hidReady,
@@ -793,6 +793,7 @@ export function noteSimulatorClosed(udid: string): void {
  */
 export function releaseSimulatorClaims(udid: string): void {
   const key = udid.toUpperCase()
+  simAppReleased(key, simOwners.ownerOf(key))
   simOwners.forgetDevice(key)
   windowAskOver(key)
   for (const [chatId, id] of [...simByChat]) {

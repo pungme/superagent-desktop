@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { SimAppCleanup } from './sim-app-cleanup-core'
 import { setSimAppActivity, simAppInstallNote } from './sim-app-activity'
-import { starting } from './sim-gate'
+import { starting, onStarting } from './sim-gate'
 
 vi.mock('./store', () => ({ getChat: () => null }))
 vi.mock('./sim-handoff', () => ({ simulatorWentOn: async () => null }))
@@ -14,7 +14,7 @@ vi.mock('./simulator', () => ({
 }))
 import { simulatorBeforeShell } from './sim-guard'
 const U = 'D3ACAEA0-8250-470C-AE50-432B0C6E4EE2'
-afterEach(() => setSimAppActivity(undefined))
+afterEach(() => { setSimAppActivity(undefined); onStarting(null) })
 function quarantined() {
   const cleaner = new SimAppCleanup({ now: Date.now, unused: async () => true,
     unclaimed: () => true, simctl: async () => '{}', log: () => undefined }, [U])
@@ -47,4 +47,13 @@ it('a newly queued agent prevents dispatch even when the asynchronous unused pro
     unclaimed: () => !waiting, simctl, log: () => undefined })
   expect(await cleaner.sweep({ udid: U, shared: true, booted: true })).toEqual([])
   expect(simctl).toHaveBeenCalledTimes(1)
+})
+
+it('preserves main’s pre-boot lightening hook and clears quarantine only after boot succeeds', async () => {
+  quarantined()
+  const order: string[] = []
+  onStarting(async () => { order.push('lighten'); expect(simAppInstallNote(U)).toContain('restart') })
+  await starting(U, async () => { order.push('boot'); expect(simAppInstallNote(U)).toContain('restart') })
+  expect(order).toEqual(['lighten', 'boot'])
+  expect(simAppInstallNote(U)).toBeUndefined()
 })

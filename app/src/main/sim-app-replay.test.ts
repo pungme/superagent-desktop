@@ -46,3 +46,41 @@ it.skipIf(!folder)('replays the real iPad inventory without invoking simctl', as
   writeFileSync(join(folder!, 'replay-result.json'), JSON.stringify(result, null, 2))
   console.log(`Replay: ${user.length} leftover user apps -> 0; ${system.length} system apps preserved; held-device removals = 0`)
 })
+
+it.skipIf(!folder)('makes bounded progress on the real inventory with agents always waiting', async () => {
+  const before = JSON.parse(readFileSync(join(folder!, 'ipad-apps.json'), 'utf8')) as Record<string, Record<string, unknown>>
+  const apps = structuredClone(before)
+  const removed: string[] = []
+  let now = 0
+  let held = false
+  const cleaner = new SimAppCleanup({ now: () => now, log: () => undefined,
+    unused: async (_u, handoff) => !held && !!handoff,
+    unclaimed: (_u, handoff) => !held && !!handoff,
+    simctl: async (args) => {
+      expect(args[1]).toBe('FAKE-IPAD')
+      if (args[0] === 'listapps') return JSON.stringify(apps)
+      expect(args[0]).toBe('uninstall')
+      expect(apps[args[2]].ApplicationType).toBe('User')
+      expect(held).toBe(false)
+      removed.push(args[2]); delete apps[args[2]]; return ''
+    }
+  })
+  const users = Object.keys(before).filter((id) => before[id].ApplicationType === 'User' && !id.startsWith('com.apple.'))
+  for (let i = 0; i < users.length; i++) {
+    const count = removed.length
+    await cleaner.handoff('FAKE-IPAD', `next-${i}`)
+    expect(removed.length - count).toBe(1)
+    held = true
+    expect(await cleaner.sweep({ udid: 'FAKE-IPAD', shared: true, booted: true })).toEqual([])
+    held = false
+    now += APP_GRACE_MS
+  }
+  expect(removed.sort()).toEqual(users.sort())
+  for (const [id, value] of Object.entries(before)) if (value.ApplicationType === 'System') expect(apps[id]).toEqual(value)
+  writeFileSync(join(folder!, 'busy-replay-result.json'), JSON.stringify({
+    source: 'Read-only real inventory, fake simctl only; continuous waiting line',
+    handovers: users.length, removed: removed.length, maximumPerHandover: 1,
+    remainingUserApps: Object.values(apps).filter((a) => a.ApplicationType === 'User').length,
+    preservedSystemApps: Object.values(apps).filter((a) => a.ApplicationType === 'System').length
+  }, null, 2))
+})

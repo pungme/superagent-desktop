@@ -1,6 +1,8 @@
 /** Claims, shell hooks and tools share the cleaner without importing Electron. */
 interface AppActivity {
   used(udid: string): boolean
+  released(udid: string, owner: string | null): void
+  handoff(udid: string, nextOwner: string): Promise<void>
   beforeUse(udid: string): Promise<string | undefined>
   note(udid: string): string | undefined
   installNote(udid: string): string | undefined
@@ -13,3 +15,8 @@ export async function beforeSimAppUse(udid: string): Promise<string | undefined>
 export function simAppNote(udid: string): string | undefined { return activity?.note(udid) }
 export function simAppInstallNote(udid: string): string | undefined { return activity?.installNote(udid) }
 export function simAppRestarted(udid: string): void { activity?.restarted(udid) }
+
+export function simAppReleased(udid: string, owner: string | null): void { activity?.released(udid, owner) }
+export function beforeSimAppHandoff(udid: string, nextOwner: string): Promise<void> | undefined {
+  return activity?.handoff(udid, nextOwner)
+}

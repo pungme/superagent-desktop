@@ -76,9 +76,9 @@ export function autoCleanOn(): boolean {
 }
 
 /** Every device simctl knows, unavailable ones included, with size and last use. */
-export async function scanSimulators(): Promise<SimInfo[]> {
+export async function scanSimulators(timeout = 30_000): Promise<SimInfo[]> {
   const { stdout } = await run('xcrun', ['simctl', 'list', 'devices', '--json'], {
-    timeout: 30_000,
+    timeout,
     maxBuffer: 16 * 1024 * 1024
   })
   const parsed = JSON.parse(stdout) as {
@@ -274,7 +274,7 @@ function busyWithAnyUser(udid: string): boolean {
 }
 async function simulatorAppOpen(): Promise<boolean> {
   try {
-    await run('pgrep', ['-x', 'Simulator'])
+    await run('pgrep', ['-x', 'Simulator'], { timeout: 5_000 })
     return true // pgrep exits 0 when it found one
   } catch (e) {
     // exit 1: none running. Anything else: cannot tell, so assume someone is using it.
@@ -292,7 +292,7 @@ export async function namedByCommands(
 ): Promise<Set<string>> {
   if (!udids.length) return new Set()
   try {
-    const { stdout } = await run('ps', ['-Ao', 'args'], { maxBuffer: 16 * 1024 * 1024 })
+    const { stdout } = await run('ps', ['-Ao', 'args'], { timeout: 5_000, maxBuffer: 16 * 1024 * 1024 })
     return simulatorsNamedByCommands(stdout.split('\n'), udids, off)
   } catch {
     // Cannot tell: count them all as in use rather than shut one down under a test.
@@ -989,9 +989,9 @@ let appCleaner: SimAppCleanup | null = null
 function makeAppCleaner(uncertain: string[]): SimAppCleanup {
   return new SimAppCleanup({
   now: Date.now,
-  unclaimed: (u) => !chatsOnSimulator(u).length && !isMirroring(u) && !simHasWaiters(u),
-  unused: async (u) => {
-    if (chatsOnSimulator(u).length || isMirroring(u) || simHasWaiters(u)) return false
+  unclaimed: (u, handoff) => !chatsOnSimulator(u).length && !isMirroring(u) && (handoff || !simHasWaiters(u)),
+  unused: async (u, handoff) => {
+    if (chatsOnSimulator(u).length || isMirroring(u) || (!handoff && simHasWaiters(u))) return false
     if (await simulatorAppOpen()) return false
     // Tests launched outside the ownership hooks may name a destination rather than its UDID.
     // Fail closed on any test/build process or Device Hub; only pgrep's exit 1 proves absence.
@@ -1000,7 +1000,7 @@ function makeAppCleaner(uncertain: string[]): SimAppCleanup {
       catch (e) { if ((e as { code?: number }).code !== 1) return false }
     }
     if ((await namedByCommands([u])).has(u.toUpperCase())) return false
-    const devices = await scanSimulators()
+    const devices = await scanSimulators(5_000)
     return sharedAppDevices(devices, createdSims()).some((d) => d.udid.toUpperCase() === u && d.state === 'Booted')
   },
   simctl: appCleanupSimctl,

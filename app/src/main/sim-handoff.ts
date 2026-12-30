@@ -1,4 +1,4 @@
-import { beforeSimAppUse, simAppNote } from './sim-app-activity'
+import { beforeSimAppUse, beforeSimAppHandoff, simAppNote } from './sim-app-activity'
 /**
  * Handing a simulator from one agent to the next (the rules and words are shared/sim-handoff.ts).
  *
@@ -144,9 +144,18 @@ export function afterRelease(udid: string): void {
   promised.delete(key)
   const n = queue.next(key)
   if (!n) return
+  const maintenance = beforeSimAppHandoff(key, n.chatId)
+  if (maintenance) { void maintenance.then(() => grantReleased(key)); return }
+  grantReleased(key)
+}
+
+/** Re-read the line after maintenance: agents can close or cancel while one app is removed. */
+function grantReleased(key: string): void {
+  const n = queue.next(key)
+  if (!n || outOfLine(n.chatId)) return
   if (!simOwners.claim(n.chatId, key)) {
     // Cleanup is already uninstalling ONE app: keep the queue and retry after that lease ends.
-    if (!simOwners.ownerOf(key)) void beforeSimAppUse(key).then(() => afterRelease(key))
+    if (!simOwners.ownerOf(key)) void beforeSimAppUse(key).then(() => grantReleased(key))
     return
   }
   // An open call sees it within two seconds; that is being told.
