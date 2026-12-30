@@ -12,6 +12,9 @@ export function folderStaysWords(use: FolderUse): string | undefined {
     : "Its folder stays, with everything in it: the Mac couldn't tell whether another chat works there."
 }
 
+/** Said to stay before the delete, so it did, though nobody else is in it any more. */
+export const FOLDER_STAYED = 'Its folder stays, with everything in it.'
+
 /** Said with it after a merge or a Keep: git cannot tell whose edits they were. */
 export const ALL_ADDED = 'Everything changed there was added, whichever chat did it.'
 

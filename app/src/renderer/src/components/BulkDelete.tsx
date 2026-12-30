@@ -257,7 +257,12 @@ function Confirm({ ask, onDone }: { ask: BulkAsk; onDone: () => void }): React.J
       })
     : []
   const count = goRows.length + yes.length
-  const one = items.length === 1 ? items[0] : null
+  // The check may have found since the plan that a folder stays: the line over the list says so too.
+  const shown = items.map((i) => {
+    const stays = i.folderStays ?? found?.find((t) => t.chatId === i.chatId)?.folderStays
+    return stays ? { ...i, hasFolder: false, folderStays: stays } : i
+  })
+  const one = shown.length === 1 ? shown[0] : null
   const total = items.length - refuseRows.length
   useEffect(() => {
     if (pressed && !checking) answer(yes)
@@ -299,7 +304,7 @@ function Confirm({ ask, onDone }: { ask: BulkAsk; onDone: () => void }): React.J
             ? one.hasFolder
               ? 'Its chat and its folder go. Anything worth keeping is saved first.'
               : 'Its chat goes. No folder is removed.'
-            : `Their chats and leftover folders go${foldersThatStay(items)}. Anything worth keeping is saved first.`}
+            : `Their chats and leftover folders go${foldersThatStay(shown)}. Anything worth keeping is saved first.`}
           {one && refuseRows.length > 0 && ` ${one.flag ?? 'It cannot be deleted now.'}`}
         </p>
         <div className="bd-scroll bd-sorted">

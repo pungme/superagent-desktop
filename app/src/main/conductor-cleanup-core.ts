@@ -44,6 +44,7 @@ import {
   type BulkPlan,
   type DirtyFile,
   type EditedPaths,
+  type FolderStays,
   type SharedSnapshot
 } from '../shared/conductor-bulk-delete'
 
@@ -958,6 +959,10 @@ function projectEditsOf(db: Db, picked: BulkCandidate[], ctx: BulkCtx): BulkPlan
   }
 }
 
+/** Git could not say what is in the folder, or whether it is on main (null facts: nothing was read). */
+const unread = (f: WorktreeFacts | null): boolean =>
+  !!f && f.running === false && !f.sharedWithOther && (f.dirty === null || f.merged === null)
+
 /** Deleting such an agent never takes a folder, ticked or not. */
 const CHAT_ONLY = new Set<RefuseReason>(['shared', 'project-folder', 'outside-worktrees', 'link'])
 
@@ -983,7 +988,19 @@ export async function planBulk(
   for (const c of picked) {
     const { verdict, files, facts } = await lookBulk(db, c, ctx, deps)
     // Not known who or what is in it: applyBulk leaves it, ticked or not.
-    const unsure = !verdict.safe && verdict.reason === 'unknown' && facts?.running === null
+    const unsure = !verdict.safe && (verdict.reason === 'unknown' || unread(facts))
+    const goes =
+      hasFolder(c) &&
+      !unsure &&
+      !sharesProjectFolder(c, ctx.projects) &&
+      (verdict.safe ? verdict.remove : !CHAT_ONLY.has(verdict.reason))
+    const folderStays: FolderStays | undefined = goes
+      ? undefined
+      : facts?.sharedWithOther
+        ? 'shared'
+        : unsure
+          ? 'unknown'
+          : 'other'
     items.push({
       chatId: c.chatId,
       workspaceId: c.workspaceId,
@@ -995,11 +1012,8 @@ export async function planBulk(
       flag: verdict.safe
         ? undefined
         : `${flagWords(verdict.reason, undefined, files)}${unsure ? ' (only the chat goes)' : ''}`,
-      hasFolder:
-        hasFolder(c) &&
-        !unsure &&
-        !sharesProjectFolder(c, ctx.projects) &&
-        (verdict.safe ? verdict.remove : !CHAT_ONLY.has(verdict.reason)),
+      hasFolder: goes,
+      ...(folderStays ? { folderStays } : {}),
       ...(files?.length ? { files } : {})
     })
   }
@@ -1045,7 +1059,10 @@ export async function applyBulk(
   ids: string[],
   force: ReadonlySet<string>,
   deps: Deps,
-  /** Only the chat goes for these: their folder and branch stay (the card's "Delete, Keep Branch"). */
+  /**
+   * Only the chat goes for these: their folder and branch stay (the card's "Delete, Keep Branch", and
+   * everyone whose folder was said to stay).
+   */
   keepFolder: ReadonlySet<string> = new Set()
 ): Promise<BulkResult> {
   const now = deps.now()
@@ -1075,7 +1092,7 @@ export async function applyBulk(
       // whether its folder goes too. A folder another chat uses, or one that could not be read,
       // stays where it is and only the chat goes.
       const v =
-        facts && !facts.sharedWithOther
+        facts && !facts.sharedWithOther && !unread(facts)
           ? judgeWorktree({ ...facts, dirty: false, merged: true, sharedWithOther: false })
           : null
       folder = !!v && v.safe && v.remove

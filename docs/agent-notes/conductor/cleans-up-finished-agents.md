@@ -51,3 +51,11 @@ several repos is going finds every repo: the ones already gone are links to the 
 `partlyGoneWords` says which. Conductor merges and closes say `ALL_ADDED` when another chat's edits came along;
 `chat.delete` and `conductor.merge` answer the phone with `stays` (the iPhone does not show it yet).
 Tests: `main/folder-use-windows.test.ts`, `shared-copy-delete.test.ts`, `close-paths-picked.test.ts`.
+
+**"Its folder stays" is a promise (2026-12-31, review of e97130e3).** Two open agents in one folder, deleted together, were
+both told it stays, and the second delete took it. So the words travel with the delete as `folderStays` (`BulkItem`,
+`TriageItem`, `deleteChatFully`, `removeChat`, `worktree:merge`, `chat:delete`): then only the conversation goes, even if
+the other chat is gone by then. The Conductor's comes from main's own plan and check (`saidToStay`, `onStays` ->
+`applyBulk`'s `keepFolder`), never from a window. "Could not be read / checked" (`dirty` or `merged` null) stays too. New
+words that say a folder stays must set it. A repo git refuses to remove (locked) keeps its copy of several repos.
+Tests: `main/promise-folder-stays*.test.ts`, `folder-use-mac-drives.test.ts`.

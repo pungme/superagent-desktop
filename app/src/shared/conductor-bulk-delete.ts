@@ -99,6 +99,9 @@ export function flagWords(
   return keptLabel(reason)
 }
 
+/** Why a folder is said to stay: another chat is in it, it could not be read, or it is not the agent's own. */
+export type FolderStays = 'shared' | 'unknown' | 'other'
+
 export interface BulkItem {
   chatId: string
   workspaceId: string
@@ -112,6 +115,8 @@ export interface BulkItem {
   flag?: string
   /** Its folder goes too (a copy of its own exists and may be removed). */
   hasFolder: boolean
+  /** Its folder is said to stay: from then on only the chat goes, whatever changes before the delete. */
+  folderStays?: FolderStays
   /** The files behind its flag, when known (relative to its folder, or to the project folder). */
   files?: string[]
 }
@@ -119,8 +124,8 @@ export interface BulkItem {
 /** For the line over a list of agents: which of their folders do not go. */
 export function foldersThatStay(items: readonly BulkItem[]): string {
   const what = [
-    ...(items.some((i) => i.reason === 'shared') ? ['a folder another chat works in'] : []),
-    ...(items.some((i) => i.reason === 'unknown' && !i.hasFolder)
+    ...(items.some((i) => i.folderStays === 'shared' || i.reason === 'shared') ? ['a folder another chat works in'] : []),
+    ...(items.some((i) => i.folderStays === 'unknown' || (i.reason === 'unknown' && !i.hasFolder))
       ? ['one the Mac could not check']
       : [])
   ]

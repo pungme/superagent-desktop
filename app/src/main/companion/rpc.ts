@@ -113,7 +113,8 @@ import { playingInput } from '../keyboard-owner'
 import { browserInputParams, deliverBrowserInput } from './browser-input'
 import { openSimulators, simStill, deviceLabel, sendSimInput } from '../simulator'
 import { listWorktrees } from '../files'
-import { copyKind, copyUse, cutChatBranch, removeAndSay } from '../chat-copy'
+import { FOLDER_STAYED } from '../../shared/folder-stays'
+import { copyKind, copyStays, copyUse, cutChatBranch, removeAndSay } from '../chat-copy'
 import { deleteSettled, isBeingDeleted, stopAndWait } from '../chat-stop'
 import { deleteChatFromPhone } from './chat-delete'
 import { clearLazyCopy, lazyState, snapshotSharedFolder } from '../lazy-copy'
@@ -2364,16 +2365,20 @@ export function registerResendWithoutWindow(): void {
  */
 export async function deleteChatFully(
   chatId: string,
-  why: string
+  why: string,
+  /** `folderStays`: the person was told so before their yes. Only the conversation goes. */
+  opts: { folderStays?: boolean } = {}
 ): Promise<{ deleted: boolean; stays?: string }> {
   const dying = getChat(chatId)
   if (!dying) return { deleted: false }
   const s = findSessionByChat(chatId)
   if (s) stopAgent(s.id, why, { final: true })
   const copy =
-    dying.cwd && inWorktree(dying.cwd)
-      ? await removeAndSay(worktreeProject(dying.cwd), dying.cwd, [chatId])
-      : undefined
+    !dying.cwd || !inWorktree(dying.cwd)
+      ? undefined
+      : opts.folderStays
+        ? { stays: copyStays(dying.cwd, [chatId]) ?? FOLDER_STAYED }
+        : await removeAndSay(worktreeProject(dying.cwd), dying.cwd, [chatId])
   deleteChat(chatId)
   broadcastToWindows('projects:changed', {})
   pushChats()
