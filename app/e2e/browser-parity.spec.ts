@@ -230,6 +230,8 @@ const pick = (...path: string[]): Promise<void> =>
     }
     ;(hit as unknown as { click: () => void }).click()
   }, path)
+/** The strip tells main of a new tab just after drawing it; no person's key is that quick. */
+const told = (): Promise<void> => window.waitForTimeout(200)
 /** The agent has done nothing for a while. */
 const quiet = (): Promise<void> => window.waitForTimeout(AGENT_MS + 200)
 
@@ -353,6 +355,7 @@ test("the person's link opens a tab beside theirs; an agent's stays in its page"
   await expect(tabs(window)).toHaveCount(2)
   // ⌘-click: behind.
   expect(await shown()).toBe(base + '/')
+  await told()
   await key('Tab', 'control')
   await expect.poll(() => shown()).toBe(base + '/three')
   await key('w', 'meta')
@@ -360,8 +363,7 @@ test("the person's link opens a tab beside theirs; an agent's stays in its page"
   await expect.poll(() => shown()).toBe(base + '/')
   await press('plain', true)
   await expect(tabs(window)).toHaveCount(2)
-  // The strip tells main of a new tab just after drawing it; no person's key is that quick.
-  await window.waitForTimeout(200)
+  await told()
   await key('Tab', 'control')
   await expect.poll(() => shown()).toBe(base + '/three')
   await key('w', 'meta')
