@@ -41,13 +41,15 @@ export function waiting(p: AppPaths): HandIn[] {
   return (Array.isArray(q) ? (q as HandIn[]) : []).filter((b) => b?.id && b.put && !taken.includes(b.id))
 }
 
-/** Entries the page put aside while the person types in that very text, of one hand-in or of all. */
+/** Texts the page put aside while the person types in them, of one hand-in or of all. The page's own word: only ever a number. */
 export function setAside(p: AppPaths, id?: string): number {
   try {
-    const a = JSON.parse(readData(p)['d:aside'] ?? '[]') as HandIn[]
-    return a
-      .filter((b) => id === undefined || b.id === id)
-      .reduce((n, b) => n + Object.values(b.put).reduce((m, l) => m + l.length, 0), 0)
+    const a = JSON.parse(readData(p)['d:aside'] ?? '[]') as unknown
+    let n = 0
+    for (const b of (Array.isArray(a) ? a : []) as (HandIn | null)[])
+      if (b && (id === undefined || b.id === id))
+        for (const l of Object.values(b.put ?? {})) if (Array.isArray(l)) n += l.length
+    return n
   } catch {
     return 0
   }

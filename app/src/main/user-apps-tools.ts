@@ -96,10 +96,10 @@ function trialOf(result: string | undefined): Trial | null {
   }
 }
 const TYPING =
-  'the person is typing in that very text right now. It comes in when they stop, leave that text or go to the chat, and Undo gives them their own back. Nothing is lost: do not hand it in again.'
+  'the person is typing in that very text right now. It comes in when they stop, leave that text or go to the chat, and Undo gives them their own back. Do not hand it in again. Only a draft for a letter they mark Sent meanwhile is dropped: it is out of date then.'
 /** Where a hand-in is, as it is: said to the agent, who tells the person. */
-function whereabouts(id: string, there: boolean, typed: number): string {
-  if (there && typed) return `It is in the person’s app, except for ${typed}: ${TYPING}`
+function whereabouts(id: string, there: boolean, typed: boolean): string {
+  if (there && typed) return `It is in the person’s app, except for one text: ${TYPING}`
   if (there) return 'It is in the person’s app.'
   if (openApps().some((a) => a.id === id))
     return 'It is handed in, but the app, which is open, has not taken it in yet: it is busy, or full (then it says so itself). Nothing is lost: do not hand it in again, look with apps_check in a moment.'
@@ -273,7 +273,7 @@ export function registerUserAppTools(
         left
           ? `${left} of your hand-ins ${left === 1 ? 'is' : 'are'} still waiting for the person’s own page and not in what you see here. Nothing is lost: do not hand it in again.`
           : '',
-        typed ? `${typed} of your entries: ${TYPING}` : '',
+        typed ? `Texts of yours that wait: ${typed}. For each, ${TYPING}` : '',
         r.result !== undefined ? part(r.result, a.from) : ''
       ]
         .filter(Boolean)
@@ -308,16 +308,19 @@ export function registerUserAppTools(
           run: `return typeof trial === 'function' ? await trial(${JSON.stringify({ put })}) : null`
         })
         const t = trialOf(r.result)
-        const out = t?.out.length ? `\n${UNTRUSTED}\nLeft out, ${t.out.length}: ${t.out.join('; ')}.` : ''
-        if (t && !t.took) return said(`Nothing was handed in: the app cannot use any of it.${out}`, true)
+        const left = t?.out.length ? `\nLeft out, ${t.out.length}: ${t.out.join('; ')}.` : ''
+        if (t && !t.took) return said(`Nothing was handed in: the app cannot use any of it.${left && `\n${UNTRUSTED}${left}`}`, true)
         const h = handIn(pathsOf(it.id), { say: a.say, put })
         if (!h.ok) return said(h.why, true)
         const there = await arrived(it.id, h.id)
+        // How many wait is the page's word too, so it stands with what the page said.
+        const typed = there ? setAside(pathsOf(it.id), h.id) : 0
+        const out = (typed ? `\nTexts that wait: ${typed}.` : '') + left
         return said(
-          whereabouts(it.id, there, setAside(pathsOf(it.id), h.id)) +
+          whereabouts(it.id, there, typed > 0) +
             (t ? ` The app can use ${t.took}.` : ' The page could not be tried first, so look with apps_check later.') +
-            out +
-            (out ? '\n(End of what the page said.) Correct only those and hand in just them, or tell the person.' : '')
+            (out ? `\n${UNTRUSTED}${out}\n(End of what the page said.)` : '') +
+            (left ? ' Correct only those left out and hand in just them, or tell the person.' : '')
         )
       }
     )

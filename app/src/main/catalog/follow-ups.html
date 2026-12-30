@@ -70,7 +70,9 @@ function sent(p) {
   const was = structuredClone(p)
   p.log = [...(p.log || []), { date: today(), text: (p.draft || '').trim() }]; delete p.draft
   p.next = shift(today(), +after); picked = null; save()
-  const go = () => { redraw(); toast(`Sent to ${first(p)}. Next: ${show(p.next)}`, () => { p.log = was.log || []; p.next = was.next; p.draft ??= was.draft; picked = p.id; save(); redraw() }) }
+  // A draft that waited while this one was written was for this letter, not for the next.
+  const back = dropHeld('people', String(p.id))
+  const go = () => { redraw(); toast(`Sent to ${first(p)}. Next: ${show(p.next)}`, () => { p.log = was.log || []; p.next = was.next; p.draft ??= was.draft; picked = p.id; save(); redraw(); back() }) }
   const e = document.querySelector('.letter')
   if (calm.matches) return go()
   e.animate([{ transform: 'none', opacity: 1 }, { transform: 'translateX(60%) rotate(5deg)', opacity: 0 }], { duration: 260, easing: 'ease-in', fill: 'forwards' }).onfinish = go
@@ -130,8 +132,8 @@ function draw() {
   if (over.length) $('all').append(el('p', 'done', button('link', ended ? 'Hide won and closed' : `${over.filter((x) => x.state === 'won').length} won, ${over.filter((x) => x.state === 'closed').length} closed`, '', () => { ended = !ended; redraw() })), ended ? el('ul', 'queue', ...over.map((x) => { const b = button('', '', 'Open again: ' + x.name, () => { x.state = 'open'; picked = x.id; save(); redraw() }); b.append(el('span', 'n', el('b', '', x.name), el('span', '', x.company || '')), el('span', 'd', x.state === 'won' ? 'Won' : 'Closed')); return el('li', '', b) })) : '')
 }
 const redraw = again(draw)
-/** A new draft does not write over the letter being typed. The person's own text is what Undo brings back. */
-function hold(list, x) { return list === 'people' && x.draft !== undefined && String(x.id) === shown && typing() === 'draft' }
+/** A new draft does not write over the letter being typed; the rest of the entry comes in. The person's own text is what Undo brings back. */
+function hold(list, x) { return list === 'people' && String(x.id) === shown && typing() === 'draft' ? 'draft' : '' }
 /** Who is on top stays there, also when somebody more urgent comes in. */
 function onCame() { picked ??= shown }
 redraw(); eachDay(redraw)

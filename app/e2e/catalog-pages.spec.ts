@@ -238,6 +238,72 @@ test('held: Weekly report, a headline half typed: notes come in around it, the r
   await a.run(undo)
   expect(await a.run(HEAD)).toBe('My own hea')
 })
+test('held: only the text waits, so an older hand-in never lands on a newer one', async () => {
+  const a = await open('follow-ups', DATA['follow-ups'])
+  await write(a, '.draft', 'draft', 'My rough words')
+  await a.hand({ people: [{ id: 'p1', draft: 'Draft A', about: 'OLD', next: day(5) }] })
+  await a.hand({ people: [{ id: 'p1', about: 'NEW', next: day(9) }] })
+  await a.toChat()
+  expect((await a.list('people'))[0]).toMatchObject({ draft: 'Draft A', about: 'NEW', next: day(9) })
+  await a.run(undo)
+  expect((await a.list('people'))[0]).toMatchObject({ draft: 'My rough words', about: 'NEW', next: day(9) })
+})
+test('held: a draft that waited for a letter marked Sent does not come in, and Undo of Sent brings all back', async () => {
+  const a = await open('follow-ups', DATA['follow-ups'])
+  await write(a, '.draft', 'draft', 'My rough words')
+  await a.hand({ people: [{ id: 'p1', draft: 'Draft A', about: 'Noted', next: day(1) }] })
+  await a.run("sent(DB.people.find((p) => p.id === 'p1'))")
+  await a.page.waitForTimeout(500)
+  await a.toChat()
+  const p = (await a.list('people'))[0]
+  expect(p).toMatchObject({ about: 'Noted', next: day(7) })
+  expect(p.draft).toBeUndefined()
+  expect((p.log as { text: string }[]).at(-1)!.text).toBe('My rough words')
+  expect(await a.text()).not.toContain('One waits')
+  // A draft for the next letter is a new one, and does come in.
+  await a.hand({ people: [{ id: 'p1', draft: 'The next letter' }] }, false, true)
+  expect((await a.list('people'))[0].draft).toBe('The next letter')
+
+  const b = await open('follow-ups', DATA['follow-ups'])
+  await write(b, '.draft', 'draft', 'My rough words')
+  await b.hand({ people: [{ id: 'p1', draft: 'Draft A' }] })
+  await b.run("sent(DB.people.find((p) => p.id === 'p1'))")
+  await b.page.waitForTimeout(500)
+  await b.toChat()
+  await b.run('undo()')
+  await expect.poll(() => letter(b)).toBe('Draft A')
+  await b.run(undo)
+  expect(await letter(b)).toBe('My rough words')
+})
+test('held: Weekly report, only the part being written over waits', async () => {
+  const a = await open('weekly-report', DATA['weekly-report'])
+  const id = String((await a.list('reports'))[0].id)
+  await write(a, '.story h2', 'rheadline', 'My own hea')
+  await a.hand({ reports: [{ id, headline: 'Older', lead: 'Old lead', stuck: ['Old'] }] })
+  // The rest is there at once; the headline alone waits.
+  expect((await a.list('reports'))[0]).toMatchObject({ lead: 'Old lead', stuck: ['Old'] })
+  expect(await a.run('superagent.data.get("aside").map((b) => b.put)')).toEqual([{ reports: [{ id, headline: 'Older' }] }])
+  await a.hand({ reports: [{ id, lead: 'New lead', stuck: ['New'] }] })
+  expect(await a.run(HEAD)).toBe('My own hea')
+  await a.toChat()
+  expect((await a.list('reports'))[0]).toMatchObject({ headline: 'Older', lead: 'New lead', stuck: ['New'] })
+})
+test('held: Weekly report, a half-typed headline outlives the week it was typed in', async () => {
+  const reports = ['2026-12-28', '2027-01-04'].map((id) => ({ id, headline: 'Of ' + id, lead: '', done: [], stuck: [], next: [] }))
+  const a = await open('weekly-report', { reports }, { now: '2027-01-03T23:59:50' })
+  await write(a, '.story h2', 'rheadline', 'My own hea')
+  const at = async (now: string): Promise<void> => {
+    await a.page.clock.setFixedTime(new Date(now))
+    await a.run("document.dispatchEvent(new Event('visibilitychange'))")
+  }
+  // Nobody has said who has the keyboard. The page does not turn under the person's hands …
+  await at('2027-01-04T00:00:20')
+  expect(await a.run(HEAD)).toBe('My own hea')
+  // … and when it does, their words stay with their own week.
+  await at('2027-01-04T00:05:00')
+  expect(await a.run(HEAD)).toBe('Of 2027-01-04')
+  expect((await a.list('reports')).map((r) => r.headline)).toEqual(['My own hea', 'Of 2027-01-04'])
+})
 test('nit: the hint in the add line is whole beside the chat', async () => {
   for (const width of [400, 740, 780, 900, 1280]) {
     const a = await open('follow-ups', DATA['follow-ups'], { width })

@@ -207,8 +207,9 @@ function takeOut(rec) {
 
 /**
  * from-agent.json: every hand-in main has not seen arrive (main/user-app-hand.ts). The page takes
- * each in once, in order, where it stands. Only an entry whose very text the person is typing right
- * now is put `aside`, kept with the entries, and comes in when they stop or leave; the rest passes.
+ * each in once, in order, where it stands. Only the very text the person is typing right now is put
+ * `aside`, kept with the entries, and comes in when they stop or leave; the entry's other fields and
+ * everything else pass, so nothing old ever lands on something newer.
  * An entry counts as taken only once it is kept.
  */
 const CHECKING = location.search === '?check', wait = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -223,7 +224,11 @@ addEventListener('pointerdown', () => (pressing = true), true)
 for (const e of ['pointerup', 'pointercancel', 'dragend', 'blur']) addEventListener(e, () => setTimeout(() => (pressing = false), 50), true)
 addEventListener('input', (e) => { typedIn = e.target.dataset?.key || ''; typedAt = Date.now() }, true)
 addEventListener('focusout', () => { if (!drawing && document.hasFocus()) typedIn = '' }, true)
-const typing = () => (keys && typedIn && document.activeElement?.dataset.key === typedIn && Date.now() - typedAt < 120000 ? typedIn : '')
+/** The field being typed in, also when nobody has said yet who has the keyboard. */
+const writingIn = () => (typedIn && document.activeElement?.dataset.key === typedIn && Date.now() - typedAt < 120000 ? typedIn : '')
+const typing = () => (keys ? writingIn() : '')
+/** What is written over where it stands is only kept on leaving it: keeps it now, before the page turns. */
+function keepHalf() { if (document.activeElement?.isContentEditable && typedIn) { document.activeElement.onblur?.(); typedIn = '' } }
 /** The person is writing: what comes in must not turn the page under them. */
 const midWriting = () => !!document.querySelector('dialog[open]') || (keys && !!document.activeElement?.matches('input, textarea, [contenteditable]')) || [...document.querySelectorAll('input, textarea')].some((e) => e.dataset.key !== 'draft' && e.value.trim())
 async function handedIn() {
@@ -232,26 +237,44 @@ async function handedIn() {
   return (Array.isArray(q) ? q : [q]).filter((b) => b && typeof b === 'object' && b.id && b.put && typeof b.put === 'object')
 }
 const taken = () => superagent.data.get('taken', []).map(String), asides = () => superagent.data.get('aside', [])
-/** What can come in now, and what is for the text being typed. */
+/** What can come in now, and what is for the text being typed: a page's `hold` names that one field. */
 function split(put) {
   const now = {}, held = {}
   for (const list of Object.keys(put)) {
     if (!Array.isArray(put[list])) { now[list] = put[list]; continue }
-    for (const raw of put[list]) ((raw && typeof raw === 'object' && typeof hold === 'function' && hold(list, raw) ? held : now)[list] ??= []).push(raw)
+    for (const raw of put[list]) {
+      const k = raw && typeof raw === 'object' && typeof hold === 'function' && hold(list, raw)
+      if (!k || raw[k] === undefined || raw[k] === null) { (now[list] ??= []).push(raw); continue }
+      const { [k]: text, ...rest } = raw;
+      (held[list] ??= []).push({ id: raw.id, [k]: text })
+      if (Object.keys(rest).some((f) => f in LISTS[list].agent)) (now[list] ??= []).push(rest)
+    }
   }
   return { now, held }
+}
+/** The text of this entry is finished with: what still waits for it is out of date. The answer brings it back. */
+function dropHeld(list, id) {
+  const gone = [], left = []
+  for (const b of asides()) {
+    const all = b.put[list] || [], mine = all.filter((x) => String(x.id) === id), { [list]: _, ...put } = b.put
+    if (mine.length) gone.push({ ...b, put: { [list]: mine } })
+    if (all.length > mine.length) put[list] = all.filter((x) => !mine.includes(x))
+    if (Object.keys(put).length) left.push({ ...b, put })
+  }
+  if (gone.length) superagent.data.set('aside', left)
+  return () => { if (gone.length) { superagent.data.set('aside', [...gone, ...asides()]); arrive() } }
 }
 /** Keeps one hand-in with the entries, all of it or nothing. `aside`: what then still waits. */
 function keep(b, waiting, aside) {
   const { now, held } = split(b.put), waits = Object.keys(held).length > 0, some = Object.keys(now).length > 0
   // What is being written over in the report is saved first, so that Undo has it.
-  if (some && !typing() && document.activeElement?.isContentEditable && typedIn) { document.activeElement.onblur?.(); typedIn = '' }
+  if (some && !typing()) keepHalf()
   const busy = midWriting(), { rec, out } = some ? putIn(now) : { rec: { added: [], before: [] }, out: [] }, was = ['came', 'aside'].map((k) => [k, superagent.data.get(k)])
   let say = CHECK.line(b.say) || plural(rec.added.length + rec.before.length, 'thing') + ' came in'
   if (out.length) say += `. ${plural(out.length, 'entry', 'entries')} left out: something was missing`
   try {
     if (some) { save(); superagent.data.set('came', [...cameIn(), { say, ...rec }].slice(-30)) }
-    superagent.data.set('aside', waits ? [...aside, { id: String(b.id), say: some ? 'the one you were typing in' : b.say, put: held }] : aside)
+    superagent.data.set('aside', waits ? [...aside, { id: String(b.id), say: some ? 'the text you were typing in' : b.say, put: held }] : aside)
     const all = [...new Set([...taken(), String(b.id)])]
     superagent.data.set('taken', all.filter((x, i) => waiting.includes(x) || i >= all.length - 80))
   } catch {
@@ -333,4 +356,4 @@ const again = (draw) => () => {
   } finally { drawing = false }
 }
 let drawnOn = today()
-const eachDay = (draw) => { const f = () => { if (drawnOn !== today() && !typing()) { drawnOn = today(); draw() } }; document.addEventListener('visibilitychange', f); setInterval(f, 30000) }
+const eachDay = (draw) => { const f = () => { if (drawnOn !== today() && !writingIn()) { keepHalf(); drawnOn = today(); draw() } }; document.addEventListener('visibilitychange', f); setInterval(f, 30000) }

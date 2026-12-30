@@ -108,8 +108,8 @@ $('before').onclick = () => { week = shift(week, -7); notes = false; redraw() }
 $('after').onclick = () => { week = shift(week, 7); notes = false; redraw() }
 redraw()
 eachDay(() => { if (week === monday(shift(today(), -1))) week = monday(today()); redraw() })
-/** The report being written over waits; any other week, and every note, comes in. */
-function hold(list, x) { return list === 'reports' && isDay(x.id) && monday(x.id) === week && typing().startsWith('r') }
+/** The part of the report being written over waits (r + headline, lead, done0 …); the rest of it, any other week and every note come in. */
+function hold(list, x) { return list === 'reports' && isDay(x.id) && monday(x.id) === week && typing().startsWith('r') ? typing().slice(1).replace(/\d+$/, '') : '' }
 function onCame(rec, busy) {
   const id = [...rec.added, ...rec.before].find(([list]) => list === 'reports')?.[1]
   if (id && !busy) { week = id; notes = false }

@@ -216,9 +216,11 @@ Follow-ups, Weekly report, Research, Bills (`shared/app-catalog.ts`, pages in `m
   in the page, with one bit: does the app have the keyboard, or the chat (`user-app-tell.ts`,
   `hasKeyboard` in `keyboard-owner.ts`). It says so again when the keyboard leaves. A focused field in the
   page means nothing by itself: it stays focused while the person types in the chat.
-- Only an entry for the very text being typed (`hold` in the page: the letter's draft, this week's report)
-  is put `aside`, kept with the entries, until the person stops for two minutes, leaves the field or goes
-  to the chat. The rest of the hand-in comes in. Undo brings the person's own text back. It takes back one hand-in at a time, newest first (`came`). `again` keeps the
+- Only the very text being typed (`hold` in the page names that one field: the letter's draft, a part of this
+  week's report) is put `aside`, kept with the entries, until the person stops for two minutes, leaves the
+  field or goes to the chat. The entry's other fields come in at once, or an old day would land on a newer one.
+  A draft that waits for a letter then marked Sent is dropped (`dropHeld`; Undo of Sent brings it back).
+  Before the day turns the page, half-written text is kept (`keepHalf`). Undo brings the person's own text back. It takes back one hand-in at a time, newest first (`came`). `again` keeps the
   cursor and half-written text; an edit sheet saves only the fields the person changed.
 - `LISTS` in each page says what may be set and what is needed; what cannot be shown is left out and
   counted. No new power for the page, no change to the lock. `fill` in the catalog is what the agent is told.
