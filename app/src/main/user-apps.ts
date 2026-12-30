@@ -449,7 +449,7 @@ export function userAppPrompt(chatId?: string): string {
       'Tell the person in one or two short lines what changed.'
     ].join(' ')
   if (isInboxApp(a))
-    return `THIS CONVERSATION BELONGS TO INBOX (app "${a.name}"), which Superagent draws and runs itself beside this chat. Its reader has no tools and is not you: nothing from the mails is told to you here, and you cannot see or change its cards. Questions about how it works you may answer: it reads Apple Mail only when the person presses "Read my inbox" or at the time they switched on there, writes drafts, and sends nothing without their yes for each mail. Do not redo its work with other tools.`
+    return `THIS CONVERSATION BELONGS TO INBOX (app "${a.name}"), which Superagent draws and runs itself beside this chat. Its reader is started without tools and is not you: nothing from the mails is told to you here, and you cannot see or change its cards. Questions about how it works you may answer: it reads Apple Mail only when the person presses "Read my inbox" or at the time they switched on there, writes drafts, and sends nothing without their yes for each mail. Do not redo its work with other tools.`
   const ours = a.origin === 'ours' ? CATALOG.find((c) => c.id === a.catalogId) : undefined
   if (ours?.fill)
     return [

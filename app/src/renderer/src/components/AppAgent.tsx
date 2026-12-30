@@ -194,7 +194,7 @@ export function OwnTimeSheet({ id }: { id: string }): React.JSX.Element | null {
         </div>
         <ul>
           {isInboxApp(app) ? (
-            <li>The reader has no tools: it can only write drafts here. Nothing is saved in Mail and nothing is sent.</li>
+            <li>The reader is started without tools, to write drafts here. Nothing is saved in Mail and nothing is sent.</li>
           ) : (
             <>
               <li>It works with your current permission setting. With Full access it does not ask first.</li>

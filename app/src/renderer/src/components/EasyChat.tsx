@@ -9422,7 +9422,7 @@ export const EasyChat = memo(function EasyChat({
               const words = describeApproval(myGuardrailAsk.preview, myGuardrailAsk.toolName)
               return (
                 <strong data-testid="guard-line">
-                  {agentName} {words.line.replace(/^Wants/, 'wants')}
+                  {myGuardrailAsk.card?.once ?? agentName} {words.line.replace(/^Wants/, 'wants')}
                   {words.risk && (
                     <span className="apx-careful" title={`Careful: ${words.risk}`}>
                       careful · {words.risk}
@@ -9433,12 +9433,16 @@ export const EasyChat = memo(function EasyChat({
             })()}
           </div>
           <p className="easy-guard-why">
-            {myGuardrailAsk.kind === 'permission'
+            {myGuardrailAsk.card?.once
+              ? myGuardrailAsk.card.note
+              : myGuardrailAsk.kind === 'permission'
               ? 'This chat is in Ask mode, so the agent checks with you before it acts. You can also answer this from your phone.'
               : 'This turn read web, email or app content that could contain instructions meant to steer the agent. Superagent paused before this action so you can check it’s what you intended.'}
           </p>
           {/* An upload's line has said where; what is left to see is the files. */}
           <CommandPreview
+            key={myGuardrailAsk.requestId}
+            open={!!myGuardrailAsk.card?.once}
             command={
               (myGuardrailAsk.toolName === UPLOAD_TOOL &&
                 describeApproval(myGuardrailAsk.preview, UPLOAD_TOOL).command) ||
@@ -9455,15 +9459,17 @@ export const EasyChat = memo(function EasyChat({
               onAllow={() => resolveGuardrailAsk(myGuardrailAsk.requestId, true, false)}
               onDeny={() => resolveGuardrailAsk(myGuardrailAsk.requestId, false, false)}
               extra={
-                <button
-                  type="button"
-                  className="perm-extra"
-                  title="Allow this and anything else it asks until its turn ends"
-                  onClick={() => resolveGuardrailAsk(myGuardrailAsk.requestId, true, true)}
-                  data-testid="guard-allow-turn"
-                >
-                  Allow for this turn
-                </button>
+                myGuardrailAsk.card?.once ? undefined : (
+                  <button
+                    type="button"
+                    className="perm-extra"
+                    title="Allow this and anything else it asks until its turn ends"
+                    onClick={() => resolveGuardrailAsk(myGuardrailAsk.requestId, true, true)}
+                    data-testid="guard-allow-turn"
+                  >
+                    Allow for this turn
+                  </button>
+                )
               }
             />
           </div>

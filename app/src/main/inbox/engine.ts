@@ -1,11 +1,11 @@
 import { randomBytes } from 'node:crypto'
 import {
-  GAP, isOpen, notReady,
+  GAP, isOpen, notReady, replyNote, unprovenNote,
   type Card, type InboxDid, type InboxRun, type InboxState, type InboxStyle, type InboxTrouble, type QuietMail, type Unanswered
 } from '../../shared/inbox'
 import {
-  alarmOf, asksSecret, bulkOf, cardOf, DAY, draftOf, FINDER_SYSTEM, finderPrompt, foundOf, habitOf, inOrder, isLoginCode, joined, nudgePrompt, oneLine,
-  plain, READER_SYSTEM, readerPrompt, readingOf, rewritePrompt, sameTalk, styleOf, whoNeverAnswered, WRITER_SYSTEM,
+  alarmOf, asksSecret, bulkOf, cardOf, DAY, draftOf, FINDER_SYSTEM, finderPrompt, foundOf, habitOf, inOrder, isLoginCode, joined, namesOf, nudgePrompt, oneLine,
+  ownPart, plain, READER_SYSTEM, readerPrompt, readingOf, rewritePrompt, sameTalk, styleOf, whoNeverAnswered, WRITER_SYSTEM,
   type Mail, type MailHead, type Passage, type Reading, type SentMail
 } from '../../shared/inbox-read'
 import { MailError } from '../mail-draft'
@@ -13,8 +13,8 @@ import type { Said } from './agent'
 
 /**
  * Inbox at work. Everything it touches is handed in, so the whole of it runs in a test on a made-up
- * mailbox. The one way to a model is `ask`, which has no tools; the one way out is `send`, which asks
- * the person each time.
+ * mailbox. The one way to a model is `ask`, which is started without tools; the one way out is `send`,
+ * which asks the person each time.
  */
 export interface Kept {
   cards: Card[]
@@ -29,16 +29,17 @@ export interface Kept {
   /** The person cleared it: what older sent mails show no longer counts. */
   styleSince?: number
   projects: { name: string; path: string }[]
-  /** The words a fact is searched for, by card. */
-  words: Record<string, string[]>
+  /** The names the person's own accounts go by: only these may stand under a learned sign-off. */
+  names: string[]
 }
-export const EMPTY: Kept = { cards: [], unanswered: [], quiet: [], known: {}, habits: [], style: {}, projects: [], words: {} }
+export const EMPTY: Kept = { cards: [], unanswered: [], quiet: [], known: {}, habits: [], style: {}, projects: [], names: [] }
 
 export interface InboxMail {
   addresses(): Promise<string[]>
   list(since: number, max: number): Promise<{ total: number; mails: MailHead[] }>
   mails(ids: number[]): Promise<(Omit<Mail, keyof MailHead> & { id: number })[]>
   heard(since: number): Promise<{ address: string; at: number }[]>
+  /** `me.name` is what Mail sends as the person's own name. */
   sent(since: number, max: number): Promise<SentMail[]>
   save(m: OutMail): Promise<void>
   /** Shows the person the whole mail and sends it only after their yes. */
@@ -49,6 +50,8 @@ export interface OutMail {
   from: string
   subject: string
   body: string
+  /** Said on the send question only: the mail asks for its answers to go elsewhere, or its sender is in doubt. */
+  careful?: string
 }
 export interface EngineDeps {
   mail: InboxMail
@@ -68,6 +71,8 @@ const AT_ONCE = 5
 const BATCH = 8
 export const FIRST_DAYS = 3
 const QUIET_KEPT = 400
+/** A card nobody touched goes after this, with its draft; one with a date still to come stays until then. The first screen says so. */
+export const KEPT_DAYS = 45
 
 type Did = InboxDid
 const no = (why: string): Did => ({ ok: false, why })
@@ -84,11 +89,13 @@ export class Inbox {
   private now: () => number
 
   constructor(private d: EngineDeps) {
-    this.k = { ...EMPTY, ...d.load() }
+    this.k = { ...structuredClone(EMPTY), ...d.load() }
     this.now = d.now ?? Date.now
+    this.prune()
   }
 
   view(): Pick<InboxState, 'run' | 'done' | 'trouble' | 'cards' | 'unanswered' | 'quiet' | 'style' | 'projects' | 'busy' | 'addresses'> {
+    this.prune()
     const { cards, unanswered, quiet, style, projects, done } = this.k
     return {
       cards: inOrder(cards, this.now()), unanswered, quiet, style, projects, busy: { ...this.busy }, addresses: this.addresses,
@@ -125,6 +132,7 @@ export class Inbox {
     this.tell(false)
     try {
       this.addresses = (await this.d.mail.addresses()).map((a) => a.toLowerCase())
+      this.k.names = [...new Set([...this.addresses.flatMap((address) => namesOf({ name: '', address })), ...this.k.names])].slice(0, 40)
       if (!this.addresses.length) throw new MailError('script', 'Apple Mail has no mail account yet. Add one in Mail, then read again.')
       // What was read already does not take the place of what was not.
       const had = Object.values(this.k.known).filter((x) => x > since).length
@@ -195,7 +203,7 @@ export class Inbox {
             const mail: Mail = { ...h, ...m }
             const bulk = bulkOf(mail)
             // A mailing is put away by its headers only if nothing in it asks to be seen.
-            if ((bulk && !alarmOf(mail) && !asksSecret(`${mail.subject}\n${plain(mail.body)}`)) || isLoginCode(mail)) {
+            if ((bulk && !alarmOf(mail, true) && !asksSecret(`${mail.subject}\n${plain(mail.body)}`)) || isLoginCode(mail)) {
               run.read++
               this.quiet(h, bulk ?? 'notice')
             } else if (given < ONE_ROUND) {
@@ -230,8 +238,6 @@ export class Inbox {
         else {
           this.k.cards = joined([...this.k.cards.filter((x) => x.id !== c.card.id), c.card])
           this.k.known[m.id] = m.at
-          const words = r?.fact?.words
-          if (words?.length) this.k.words[c.card.id] = words
         }
         this.tell()
       }
@@ -259,7 +265,8 @@ export class Inbox {
   private async whoWaits(at: number, signal: AbortSignal): Promise<void> {
     const sent = await this.d.mail.sent(at - 21 * DAY, 80)
     if (signal.aborted) return
-    const mine = sent.filter((s) => s.at > (this.k.styleSince ?? 0)).map((s) => habitOf(s.body))
+    this.k.names = [...new Set([...this.k.names, ...sent.flatMap((s) => namesOf({ name: s.name ?? '', address: s.me }))])].slice(0, 40)
+    const mine = sent.filter((s) => s.at > (this.k.styleSince ?? 0)).map((s) => habitOf(s.body, undefined, this.k.names))
     // What the person changed here counts before what their other mails look like.
     this.k.style = { ...styleOf(mine), ...styleOf(this.k.habits) }
     // An answer sent from Mail itself settles its card.
@@ -280,12 +287,24 @@ export class Inbox {
   }
 
   private forgetOld(): void {
-    const old = this.now() - 45 * DAY
+    const now = this.now()
+    const old = now - KEPT_DAYS * DAY
+    const today = new Date(now).toISOString().slice(0, 10)
+    const stays = (c: Card): boolean => (isOpen(c) ? c.at > old || (!!c.by && c.by >= today) : (c.stateAt ?? 0) > now - 14 * DAY)
     for (const [id, at] of Object.entries(this.k.known)) if (at < old) delete this.k.known[id]
-    this.k.cards = this.k.cards.filter((c) => isOpen(c) || (c.stateAt ?? 0) > this.now() - 14 * DAY)
-    this.k.unanswered = this.k.unanswered.filter((c) => isOpen(c) || (c.stateAt ?? 0) > this.now() - 30 * DAY)
-    this.k.quiet = this.k.quiet.filter((q) => q.at > this.now() - 7 * DAY).slice(-QUIET_KEPT)
-    for (const id of Object.keys(this.k.words)) if (!this.k.cards.some((c) => c.id === id)) delete this.k.words[id]
+    this.k.cards = this.k.cards.filter(stays)
+    for (const c of this.k.cards) if (c.also) c.also = c.also.filter((a) => a.at > old)
+    this.k.unanswered = this.k.unanswered.filter((c) => (isOpen(c) ? c.at > old : (c.stateAt ?? 0) > now - 30 * DAY))
+    this.k.quiet = this.k.quiet.filter((q) => q.at > now - 7 * DAY).slice(-QUIET_KEPT)
+  }
+  /** What is too old goes when it is looked at, not only after a reading, and from the disk too. Not under a card that is busy. */
+  private prune(): void {
+    if (this.run || Object.keys(this.busy).length) return
+    const size = (): number =>
+      this.k.cards.length + this.k.unanswered.length + this.k.quiet.length + this.k.cards.reduce((n, c) => n + (c.also?.length ?? 0), 0)
+    const before = size()
+    this.forgetOld()
+    if (size() !== before) this.d.keep(this.k)
   }
 
   // ---------- one card ----------
@@ -345,12 +364,14 @@ export class Inbox {
       if (!('mail' in c) && !c.draft) {
         const mine = (await this.d.mail.sent(c.at - 60_000, 200)).find((s) => `s${s.id}` === c.id)
         if (!mine) return no('Your mail to them is no longer in Sent.')
-        source = plain(mine.body)
+        source = ownPart(plain(mine.body))
         said = await this.d.ask(WRITER_SYSTEM, nudgePrompt(c, source, { today: this.today(), style: this.k.style, mark }), this.never)
       } else {
-        const m = 'mail' in c ? await this.mailOf(c) : null
+        // A fact from the person's files is in this draft: from then on the stranger's mail is not shown beside it.
+        const looked = 'mail' in c && !!c.looked
+        const m = 'mail' in c && !looked ? await this.mailOf(c) : null
         source = `${m ? `${m.subject}\n${plain(m.body)}` : ''}\n${draft}\n${words}`
-        said = await this.d.ask(WRITER_SYSTEM, rewritePrompt({ mail: m ? plain(m.body) : '(none)', draft: draft || '(nothing yet: write the answer)', words: words || 'Write the answer.', style: this.k.style, mark }), this.never)
+        said = await this.d.ask(WRITER_SYSTEM, rewritePrompt({ mail: m ? plain(m.body) : looked ? '(not shown to you)' : '(none)', draft: draft || '(nothing yet: write the answer)', words: words || 'Write the answer.', style: this.k.style, mark }), this.never)
       }
       if (!said.ok) return no(said.text)
       const next = draftOf(said.text, draft, source)
@@ -366,7 +387,7 @@ export class Inbox {
       const f = 'fact' in c ? c.fact : undefined
       if (!f) return no('Nothing is missing here.')
       if (!this.k.projects.length) return no('Choose a project to look in first.')
-      const passages = await this.d.passages(f.question, this.k.words[id] ?? [], this.k.projects, this.never)
+      const passages = await this.d.passages(f.question, f.words ?? [], this.k.projects, this.never)
       const where = this.k.projects.map((p) => p.name).join(', ')
       delete f.nothing
       if (passages.length) {
@@ -389,8 +410,28 @@ export class Inbox {
     if (use) {
       const { text } = f.found
       c.draft = c.draft?.includes(GAP) ? c.draft.replace(GAP, () => text) : `${c.draft ?? ''}\n\n${text}`.trim()
+      ;(c as Card).looked = text
       delete (c as Card).fact
     } else delete f.found
+    this.tell()
+    return OK
+  }
+  /** The person's choice of where an answer goes, between who wrote the mail and the one other address it names. */
+  answerThere(id: string, there: boolean): Did {
+    const c = this.at(id)
+    if (!c || !('mail' in c) || c.kind === 'warn' || c.elsewhere?.length !== 1) return no('There is no other address to choose here.')
+    if (this.busy[id]) return no('It is still busy with this one.')
+    c.to = there ? c.elsewhere[0] : c.from.address
+    this.tell()
+    return OK
+  }
+  /** An earlier mail under this card is a card of its own again, with the draft it had. */
+  apart(id: string, earlier: string): Did {
+    const c = this.k.cards.find((x) => x.id === id)
+    const a = c?.also?.find((x) => x.card.id === earlier)
+    if (!c || !a) return no('That one is no longer here.')
+    c.also = c.also!.filter((x) => x !== a)
+    this.k.cards.push({ ...a.card, apart: true })
     this.tell()
     return OK
   }
@@ -402,10 +443,11 @@ export class Inbox {
     if ('kind' in c && c.kind === 'warn') return 'No answer goes to this one from here.'
     const to = 'mail' in c ? c.to : c.to.address
     if (!to) return 'This mail names no address to answer to.'
-    return { to: [to], from: c.me, subject: /^\s*(re|aw|antw|sv)\s*:/i.test(c.subject) ? c.subject : `Re: ${c.subject}`, body: plain(draft).trim() }
+    const careful = 'mail' in c ? [replyNote({ ...c, draft }), unprovenNote(c)].filter(Boolean).join(' ') : ''
+    return { ...(careful ? { careful } : {}), to: [to], from: c.me, subject: /^\s*(re|aw|antw|sv)\s*:/i.test(c.subject) ? c.subject : `Re: ${c.subject}`, body: plain(draft).trim() }
   }
   private went(c: Card | Unanswered, body: string, state: 'saved' | 'sent'): void {
-    this.k.habits = [...this.k.habits, ...(c.wrote && c.wrote.trim() !== body ? [habitOf(body, c.wrote)] : [])].slice(-12)
+    this.k.habits = [...this.k.habits, ...(c.wrote && c.wrote.trim() !== body ? [habitOf(body, c.wrote, this.k.names)] : [])].slice(-12)
     this.k.style = { ...this.k.style, ...styleOf(this.k.habits) }
     Object.assign(c, { state, stateAt: this.now(), draft: body })
   }

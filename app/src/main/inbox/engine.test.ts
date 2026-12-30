@@ -227,6 +227,19 @@ describe('looking a fact up', () => {
     expect(after.draft).toBe('Hi, Yes, we ship to Norway!')
     expect((await r.inbox.send(id, after.draft!)).ok).toBe(true)
   })
+  it('once a fact is used, no mail stands beside the draft in a question to a model', async () => {
+    const one = m()
+    const id = `m${one.id}`
+    const r = rig([one], { read, kept: { projects: [{ name: 'Shop', path: '/shop' }] } })
+    await r.inbox.read()
+    expect(r.inbox.view().cards[0].fact!.words).toEqual(['norway'])
+    await r.inbox.look(id)
+    r.inbox.found(id, true)
+    await r.inbox.rewrite(id, 'shorter', r.inbox.view().cards[0].draft!)
+    const last = r.asked.at(-1)!.prompt
+    expect(last).toContain('we ship to Norway')
+    expect(last).not.toContain('MAILTEXT')
+  })
   it('left out: the gap stays the person’s to fill', async () => {
     const one = m()
     const r = rig([one], { read, kept: { projects: [{ name: 'Shop', path: '/shop' }] } })
@@ -239,9 +252,41 @@ describe('looking a fact up', () => {
   })
 })
 
+describe('where an answer goes, and what is kept', () => {
+  it('only the person sends it to the other address, and the send question says both', async () => {
+    const r = rig([mail('Anna', 'Meet?', { replyTo: [{ name: '', address: 'x@bad.example' }] })])
+    await r.inbox.read()
+    const id = r.inbox.view().cards[0].id
+    expect(r.inbox.answerThere(id, true).ok).toBe(true)
+    await r.inbox.send(id, 'Yes')
+    expect(r.out.sent[0]).toMatchObject({ to: ['x@bad.example'], careful: expect.stringContaining('anna@x.example') })
+    const none = rig([mail('Jo', 'Meet?'), mail('Bank', 'Send me your password', { replyTo: [{ name: '', address: 'x@bad.example' }] })])
+    await none.inbox.read()
+    for (const c of none.inbox.view().cards) expect(none.inbox.answerThere(c.id, true).ok).toBe(false)
+  })
+  it('an earlier mail can be a card of its own again, and stays one', async () => {
+    const box = [mail('Priya', 'first?', { subject: 'Contract', at: NOW - 5000 }), mail('Priya', 'second?', { subject: 'Re: Contract', at: NOW - 1000 })]
+    const r = rig(box)
+    await r.inbox.read()
+    const [c] = r.inbox.view().cards
+    expect(c.also).toHaveLength(1)
+    expect(r.inbox.apart(c.id, c.also![0].card.id).ok).toBe(true)
+    expect(r.inbox.view().cards).toHaveLength(2)
+    box.push(mail('Jo', 'hi?'))
+    await r.inbox.read()
+    expect(r.inbox.view().cards).toHaveLength(3)
+  })
+  it('an open card goes after 45 days without another reading, on the disk too; one with a date to come stays', () => {
+    const c = (id: string, days: number, by?: string): Kept['cards'][number] => ({ id, kind: 'answer', from: { name: id, address: 'a@x.example' }, subject: id, at: NOW - days * DAY, wants: 'QUOTE', to: '', me: '', mail: 1, state: 'open', ...(by ? { by } : {}) })
+    const r = rig([], { kept: { cards: [c('old', 46), c('due', 46, '2026-02-01'), c('passed', 46, '2026-01-02'), c('new', 44)] } })
+    expect(r.inbox.view().cards.map((x) => x.id).sort()).toEqual(['due', 'new'])
+    expect(r.kept().cards).toHaveLength(2)
+  })
+})
+
 describe('what it learns', () => {
   it('keeps how the person closes, never what they wrote, and forgets on one press', async () => {
-    const r = rig([mail('A', 'meet?'), mail('B', 'when?'), mail('C', 'how?')])
+    const r = rig([mail('A', 'meet?'), mail('B', 'when?'), mail('C', 'how?')], { kept: { names: ['Kim Berg'] } })
     await r.inbox.read()
     const [a, b] = r.inbox.view().cards
     for (const c of [a, b]) await r.inbox.save(c.id, `Hello ${c.from.name},\nthe launch is on 4 May.\nCheers,\nKim`)

@@ -1,6 +1,6 @@
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { rig, type Rig } from './_user-apps'
 
@@ -9,7 +9,7 @@ import { rig, type Rig } from './_user-apps'
  * from _inbox-box.cjs. Neither the person's Mail nor a real agent is ever started.
  *   [INBOX_SHOTS=<folder>] [INBOX_PICTURE=<folder>, the store's two pictures] npx playwright test e2e/inbox.spec.ts
  */
-const { box, big } = require('./_inbox-box.cjs') as { big: () => Record<string, unknown>; box: (o?: { only?: string[]; quietOnly?: boolean }) => Record<string, unknown> }
+const { box, big } = require('./_inbox-box.cjs') as { big: () => Record<string, unknown>; box: (o?: { only?: string[]; quietOnly?: boolean; tricks?: boolean; without?: string }) => Record<string, unknown> }
 const SHOTS = process.env.INBOX_SHOTS
 type Run = { r: Rig; app: ElectronApplication; page: Page; id: string; mailbox: string; mailLog: () => Record<string, unknown>[]; calls: () => { args: string[]; prompt: string }[] }
 
@@ -70,6 +70,8 @@ const shot = async (page: Page, name: string, theme: string): Promise<void> => {
   await page.screenshot({ path: join(SHOTS, `${name}-${theme}.png`) })
 }
 const shot2 = async (page: Page, name: string, theme: string): Promise<void> => {
+  // A page fades in: caught half way, its words and buttons have no colour yet.
+  await page.waitForTimeout(600)
   if (SHOTS) await page.screenshot({ path: join(SHOTS, `${name}-${theme}.png`) })
 }
 const sized = (app: ElectronApplication, w: number, h: number): Promise<void> => app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setSize(w, h), [w, h])
@@ -102,7 +104,7 @@ for (const theme of ['light', 'dark'] as const) {
       await shot(page, '3-result', theme)
       if (process.env.INBOX_PICTURE) {
         const b = (await page.getByTestId('inbox').boundingBox())!
-        await page.waitForTimeout(450)
+        await page.waitForTimeout(600)
         await page.screenshot({ path: join(process.env.INBOX_PICTURE, `inbox-${theme}.jpg`), type: 'jpeg', quality: 88, clip: { x: b.x + (b.width - 900) / 2, y: b.y + 8, width: 900, height: 600 } })
       }
       // The bill the reader wanted to put away is here, and the fake Superagent got no draft.
@@ -153,12 +155,12 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page.getByText('Not sent. The draft is still here.')).toBeVisible()
       expect(x.mailLog().filter((l) => l.op === 'send')).toHaveLength(0)
       await press('Send…')
-      await page.getByRole('button', { name: 'Allow for this turn' }).filter({ visible: true }).first().click()
+      await page.locator('.easy-guard').getByRole('button', { name: /^Allow/ }).filter({ visible: true }).first().click()
       await expect(page.getByText('Sent to Jonas Weber.')).toBeVisible()
       expect(x.mailLog().filter((l) => l.op === 'send')).toMatchObject([{ to: 'jonas.weber@nordlicht.example' }])
 
       // The rest, until nobody is left.
-      // A second send asks again, also after "for this turn" on the first. A double click is one card.
+      // A second send asks again. A double click is one card.
       await page.locator('.ibx-next').getByText('Priya Nair').click()
       await press('Send…')
       await expect(page.getByText(/to priya@nairpartners\.example/).filter({ visible: true }).first()).toBeVisible()
@@ -175,7 +177,11 @@ for (const theme of ['light', 'dark'] as const) {
       await page.getByRole('button', { name: /Never answered you/ }).click()
       await page.getByRole('button', { name: /^Nothing to do/ }).click()
       await press('Write a reminder')
-      await expect(page.locator('.ibx-fold').getByTestId('inbox-draft').first()).toContainText('a short reminder')
+      const reminder = page.locator('.ibx-fold').getByTestId('inbox-draft').first()
+      await expect(reminder).toContainText('a short reminder')
+      // The one who gets it is the one it speaks to.
+      const [, first] = /To (\w+)@/.exec(await reminder.innerText())!
+      await expect(reminder).toContainText(new RegExp(`Hi ${first}`, 'i'))
       await page.getByTestId('inbox').evaluate((e) => (e.scrollTop = 0))
       await shot(page, '8-all-answered', theme)
       // Kept: a new window shows the same.
@@ -215,10 +221,83 @@ for (const theme of ['light', 'dark'] as const) {
       await sized(app, 1440, 900)
       // By itself only after the person's yes on the sheet.
       await page.getByRole('button', { name: 'Have it ready every morning…' }).click()
-      await expect(page.getByTestId('own-time-sheet')).toContainText('The reader has no tools')
+      await expect(page.getByTestId('own-time-sheet')).toContainText('The reader is started without tools')
       await shot(page, '13-every-morning', theme)
       await page.getByRole('button', { name: 'Switch it on' }).click()
       await expect(page.locator('.ibx-morning')).toContainText('Reads by itself')
+    } finally {
+      await app.close()
+    }
+  })
+
+  /** The mails of the security review, as they end now: shown, said, and never sent elsewhere by themselves. */
+  test(`mails that would mislead, ${theme}`, async () => {
+    test.setTimeout(150_000)
+    const x = await start(theme, box({ tricks: true, without: 'Re: Contract' }))
+    const { page, app } = x
+    const card = page.getByTestId('inbox-card')
+    const next = page.locator('.ibx-next')
+    const press = (name: string): Promise<void> => page.getByTestId('inbox').getByRole('button', { name, exact: true }).first().click()
+    try {
+      await press('Read my inbox')
+      await expect(page.getByTestId('inbox-result')).toBeVisible({ timeout: 40_000 })
+      // The overdue bill with a "code" in it is a card; the sign-in code beside it is not.
+      await expect(page.locator('.ibx-place')).toHaveText('Card 1 of 3')
+      await next.getByText('Lakeside Hosting').click()
+      await expect(card).toContainText('It speaks of a bill, so it is not put away.')
+      await shot(page, '18-overdue-bill', theme)
+
+      // Changed by the person, then a second mail of the same sender and subject: both stay.
+      await next.getByText('Priya Nair').click()
+      await press('Edit')
+      await page.getByRole('textbox', { name: 'Your answer' }).fill('Hello Priya,\n\nonly with 14 days on page 6. Then I sign the same day.\n\nBest,\nKim')
+      await press('Finished editing')
+      const now = JSON.parse(readFileSync(x.mailbox, 'utf8')) as { inbox: { subject: string; id: number }[] }
+      const later = (box({ tricks: true }) as typeof now).inbox.find((m) => m.subject === 'Re: Contract')!
+      writeFileSync(x.mailbox, JSON.stringify({ ...now, inbox: [...now.inbox, { ...later, id: 999 }] }))
+      // Two hours old, so before the last reading: a look back finds it, as "Look back a week" does.
+      await page.evaluate((id) => window.cove.inbox.read(id, { days: 3 }), x.id)
+      // Four now: the older of the two is on screen, the newer one waits below it.
+      await expect(page.locator('.ibx-place')).toHaveText('Card 1 of 4', { timeout: 30_000 })
+      await expect(next.getByText('whether the 14th is fine')).toBeVisible()
+      await expect(card).toContainText('whether you can sign this month')
+      await expect(card.getByTestId('inbox-draft')).toContainText('only with 14 days on page 6')
+      await shot(page, '19-two-mails-one-edited', theme)
+
+      // An answer wanted elsewhere is said, and goes to who wrote it.
+      await next.getByText('Anna Berg').click()
+      const note = card.getByTestId('inbox-reply-to')
+      await expect(note).toContainText('anna.berg.x9@gmail.example')
+      await expect(card.getByTestId('inbox-draft')).toContainText('To anna.berg@gmail.example')
+      await shot(page, '20-answers-wanted-elsewhere', theme)
+      await press('Send…')
+      const ask = page.locator('.easy-guard').filter({ visible: true })
+      await expect(ask).toContainText('Inbox wants to send an email to anna.berg@gmail.example', { timeout: 10_000 })
+      await expect(ask).toContainText('wants its answers sent to anna.berg.x9@gmail.example')
+      await expect(ask).toContainText('You pressed Send in Inbox')
+      await expect(ask).not.toContainText('Ask mode')
+      await expect(ask.getByRole('button', { name: /for this turn|Show all/ })).toHaveCount(0)
+      const whole = ask.getByTestId('approval-command')
+      await expect(whole).toContainText('please put it on Lamp Studio.')
+      expect(await whole.evaluate((e) => e.scrollHeight - e.clientHeight), 'the whole mail is open').toBeLessThanOrEqual(1)
+      await shot(page, '21-send-asks', theme)
+      await ask.getByRole('button', { name: /^Deny/ }).click()
+      await expect(page.getByText('Not sent. The draft is still here.')).toBeVisible()
+      // Only the person changes it, and then the question says that instead.
+      await press('Answer there instead')
+      await expect(note).toContainText('as you chose')
+      await press('Send…')
+      await expect(ask).toContainText('to anna.berg.x9@gmail.example, as you chose')
+      await ask.getByRole('button', { name: /^Deny/ }).click()
+      await press('Answer the sender')
+      await expect(card.getByTestId('inbox-draft')).toContainText('To anna.berg@gmail.example')
+      await press('Send…')
+      await ask.getByRole('button', { name: /^Allow/ }).first().click()
+      await expect(page.getByText('Sent to Anna Berg.')).toBeVisible()
+      expect(x.mailLog().filter((l) => l.op === 'send')).toMatchObject([{ to: 'anna.berg@gmail.example' }])
+      // On the disk nothing of it can be read, and after a new start it is all there.
+      const kept = join(x.r.data, 'apps', x.id, 'inbox')
+      for (const f of readdirSync(kept)) expect(readFileSync(join(kept, f), 'latin1')).not.toMatch(/Priya|14 days|Lakeside/)
     } finally {
       await app.close()
     }
@@ -259,7 +338,7 @@ for (const theme of ['light', 'dark'] as const)
       await expect(page.getByTestId('apps-page')).toBeVisible()
       await shot2(page, '16-apps-page', theme)
       await page.locator('[data-app="inbox"] .appsp-open').first().click()
-      await expect(page.getByText('What reads for it has no tools at all.')).toBeVisible()
+      await expect(page.getByText('What reads for it is started without tools')).toBeVisible()
       await shot2(page, '17-about-inbox', theme)
     } finally {
       await app.close()

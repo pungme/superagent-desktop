@@ -31,6 +31,8 @@ export interface Found {
 }
 export interface Fact {
   question: string
+  /** What the files are searched for. The reader chose them with a stranger's mail before it, so they are shown. */
+  words?: string[]
   found?: Found
   /** Looked, and nothing there says so. */
   nothing?: string
@@ -49,14 +51,23 @@ export interface Card {
   by?: string
   /** Why it stands here, when code put it here and not the reader. */
   note?: string
-  /** Earlier mails of the same person in the same conversation. */
-  also?: { wants: string; at: number }[]
+  /** Earlier mails of the same person in the same conversation, each with its own card and draft. */
+  also?: { wants: string; at: number; card: Card }[]
+  /** Taken out of `also` by the person: it stays a card of its own. */
+  apart?: true
   draft?: string
   /** The draft as it was written, to learn from what the person changes. */
   wrote?: string
   fact?: Fact
-  /** The address it goes to, and the one it goes from. Decided by code, never by the mail's text. */
+  /** What a look-up put into the draft. From then on no mail stands beside the draft in a question to a model. */
+  looked?: string
+  /** The address it goes to: who wrote the mail, unless the person pressed "Answer there instead". */
   to: string
+  /** Where the mail asks for answers to go, when that is not who wrote it. */
+  elsewhere?: string[]
+  /** The mail service's own check says it may not come from this address. */
+  unproven?: true
+  /** The address of the person's it goes from. */
   me: string
   /** Mail's own number for it, to read it again. */
   mail: number
@@ -148,6 +159,10 @@ export interface InboxApi {
   save: (app: string, id: string, draft: string) => Promise<InboxDid>
   send: (app: string, id: string, draft: string) => Promise<InboxDid>
   mark: (app: string, id: string, state: Card['state']) => Promise<InboxDid>
+  /** Where the answer goes: to the other address the mail names, or back to who wrote it. */
+  answerThere: (app: string, id: string, there: boolean) => Promise<InboxDid>
+  /** An earlier mail that was put under a newer one becomes a card of its own again. */
+  apart: (app: string, id: string, earlier: string) => Promise<InboxDid>
   mail: (app: string, id: string) => Promise<{ text: string } | { why: string }>
   setProjects: (app: string, paths: string[]) => Promise<InboxDid>
   forgetStyle: (app: string) => Promise<InboxDid>
@@ -155,7 +170,7 @@ export interface InboxApi {
 }
 export const INBOX_CALLS = {
   state: 'state', read: 'read', stop: 'stop', rewrite: 'rewrite', keep: 'keep', look: 'look', found: 'found', save: 'save',
-  send: 'send', mark: 'mark', mail: 'mail', setProjects: 'projects', forgetStyle: 'forget-style'
+  send: 'send', mark: 'mark', answerThere: 'answer-there', apart: 'apart', mail: 'mail', setProjects: 'projects', forgetStyle: 'forget-style'
 } as const
 export const INBOX_EVENT = 'inbox:changed'
 
@@ -166,6 +181,18 @@ export function notReady(draft: string, fact?: Fact): string | null {
   if (draft.includes(GAP)) return 'Something is still missing in the draft. Fill it in, or take it out.'
   return null
 }
+/** Said on every kind of card and on the send question, whenever a mail asks for its answers to go elsewhere. */
+export function replyNote(c: Pick<Card, 'kind' | 'from' | 'to' | 'elsewhere' | 'draft'>): string | null {
+  if (!c.elsewhere?.length) return null
+  const there = c.elsewhere.join(', ')
+  if (c.to !== c.from.address) return `This answer goes to ${c.to}, as you chose. The mail came from ${c.from.address || 'an unknown address'}.`
+  const asks = `Careful: this mail wants its answers sent to ${there}, not to ${c.from.address || 'who wrote it'}.`
+  return c.kind === 'answer' || c.draft ? `${asks} Yours goes to who wrote it.` : asks
+}
+export const unprovenNote = (c: Pick<Card, 'from' | 'unproven'>): string | null =>
+  c.unproven ? `Careful: your mail service could not confirm that this mail comes from ${c.from.address}.` : null
+/** The person changed it, so it is theirs and is never put under another card. */
+export const isEdited = (c: Pick<Card, 'draft' | 'wrote'>): boolean => (c.draft ?? '') !== (c.wrote ?? '')
 export const isOpen = (c: { state: Card['state'] }): boolean => c.state === 'open'
 /** Still the person's to look at now, in the order they are shown. */
 export const needsYou = (cards: Card[]): Card[] => cards.filter((c) => isOpen(c) && c.kind !== 'later')

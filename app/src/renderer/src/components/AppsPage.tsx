@@ -386,7 +386,7 @@ export function AppsPage(): React.JSX.Element {
                 <p>{c.agent.reads}</p>
                 <p>
                   {c.self
-                    ? 'What reads for it has no tools at all. Every send asks you first, whatever your permission setting.'
+                    ? 'What reads for it is started without tools, and its answer is thrown away if it uses one. Every send asks you first, whatever your permission setting.'
                     : 'Its agent works with your current permission setting, like any chat.'}
                 </p>
               </>

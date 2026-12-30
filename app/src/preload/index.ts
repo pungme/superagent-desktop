@@ -413,7 +413,7 @@ export interface GuardrailAsk {
    *  'browser' = may the agent move to the user's own browser (toolName is its name). */
   kind?: 'guardrail' | 'permission' | 'handoff' | 'browser' | 'login' | 'key'
   /** A command that uses a kept key: its sentence, and what the agent says it is for. */
-  card?: { note: string; says: string; always?: string; noAlways?: string }
+  card?: { note: string; says: string; always?: string; noAlways?: string; once?: string }
 }
 
 export interface BoardCard {

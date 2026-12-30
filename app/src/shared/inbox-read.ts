@@ -1,4 +1,4 @@
-import { GAP, type Card, type CardKind, type Found, type InboxStyle, type MailPerson, type QuietKind, type Unanswered } from './inbox'
+import { GAP, isEdited, type Card, type CardKind, type Found, type InboxStyle, type MailPerson, type QuietKind, type Unanswered } from './inbox'
 
 /**
  * What Inbox makes of a mail. A mail is a stranger's text: the reader (main/inbox/agent.ts) has no
@@ -25,6 +25,8 @@ export interface SentMail {
   subject: string
   at: number
   me: string
+  /** What Mail sends as the person's own name. */
+  name?: string
   body: string
 }
 
@@ -40,19 +42,40 @@ export const oneLine = (s: unknown, max: number): string => {
   return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t
 }
 
-/** What the sender wrote now, without the older mails quoted under it. */
+/** What the sender wrote now, without the older mails quoted under it. A forwarded mail stays: it may be the bill. */
 export function newPart(body: string): string {
   const out: string[] = []
   const lines = body.split('\n')
   for (let i = 0; i < lines.length; i++) {
     const l = lines[i].trim()
-    if (/^-{2,}\s*(original message|ursprüngliche nachricht|message d'origine|mensaje original|forwarded message|weitergeleitete nachricht)/i.test(l)) break
+    if (/^-{2,}\s*(original message|ursprüngliche nachricht|message d'origine|mensaje original)/i.test(l)) break
     const two = `${l} ${lines[i + 1]?.trim() ?? ''}`
     if (/^(on|am|le|el|il|op|den)\b.{6,200}\b(wrote|schrieb.*|a écrit|escribió|ha scritto|schreef|skrev)\s*:/i.test(two) && l) break
     if (!l.startsWith('>')) out.push(lines[i])
   }
   const t = out.join('\n').trim()
   return t || body.trim()
+}
+const QUOTE_MARK = /^(-{2,}|_{5,}$|>|begin forwarded message|(original|forwarded) message\b)/i
+const HEAD_FROM = /^\**(from|von|de|da|van|från|fra|od|expéditeur|absender)\s*\**\s*:/i
+const HEAD_REST = /^\**(sent|gesendet|envoyé|enviad[oa]( el| em)?|inviato|verzonden|skickat|sendt|date|datum|data|fecha|to|an|à|para|a|aan|till|til|subject|betreff|objet|asunto|assunto|oggetto|onderwerp|ämne|emne)\s*\**\s*:/i
+const SAID = /^(on|am|le|el|il|op|den|em|dnia)\b[\s\S]{4,}?\b(wrote|schrieb|a écrit|escribió|escreveu|ha scritto|schreef|skrev|napisał)\b[^:]{0,1000}:/i
+/** `Somebody <a@b> …:` or `… 5 Jan 2026 …:` alone in its line, in a language not listed above. */
+const SAID_SOMEHOW = /(<[^<>\s]+@[^<>\s]+>|\b20\d\d\b).*:$/
+/**
+ * What the person wrote themselves in a mail they sent. Everything from the first sign of a quote on goes,
+ * and when nothing is left there is nothing to learn: better too little than a stranger's words as theirs.
+ */
+export function ownPart(body: string): string {
+  const l = body.split('\n').map((x) => x.trim())
+  const end = l.findIndex(
+    (x, i) =>
+      QUOTE_MARK.test(x) ||
+      (HEAD_FROM.test(x) && l.slice(i + 1, i + 7).some((y) => HEAD_REST.test(y))) ||
+      SAID.test(l.slice(i, i + 8).join(' ').slice(0, 4000)) ||
+      SAID_SOMEHOW.test(x)
+  )
+  return (end < 0 ? l : l.slice(0, end)).join('\n').trim()
 }
 const HEAD = 5000
 const TAIL = 2500
@@ -65,17 +88,23 @@ export function personOf(sender: string): MailPerson {
   const at = /<([^<>\s]+@[^<>\s]+)>\s*$/.exec(s)
   const address = (at?.[1] ?? /[^\s<>"',;]+@[^\s<>"',;]+/.exec(s)?.[0] ?? '').toLowerCase()
   const name = (at ? s.slice(0, at.index) : s.replace(/<?[^\s<>]+@[^\s<>]+>?/, '')).replace(/^["'\s]+|["'\s]+$/g, '')
-  return { name: oneLine(name, 60) || address, address }
+  // A name that is somebody else's address would stand where people look for the real one.
+  const poses = (name.match(ADDRESS_LIKE) ?? []).some((a) => a.toLowerCase() !== address)
+  return { name: (!poses && oneLine(name, 60)) || address, address }
 }
+const ADDRESS_LIKE = /[^\s<>"'(),;:[\]]+@[^\s<>"'(),;:[\]]+/g
+/** Every address a Reply-To names: from what Mail says and from the header itself, folded lines too. */
+export function repliesTo(said: string, headers: string): MailPerson[] {
+  const raw = [...headers.replace(/\r?\n[ \t]+/g, ' ').matchAll(/^reply-to:(.*)$/gim)].map((m) => m[1])
+  const all = [said, ...raw].flatMap((t) => plain(t).match(ADDRESS_LIKE) ?? []).map((a) => a.toLowerCase().replace(/[.]+$/, ''))
+  return [...new Set(all)].slice(0, 5).map((address) => ({ name: address, address }))
+}
+/** The first Authentication-Results is the receiving service's own; what stands below, a sender can write. */
+export const isUnproven = (headers: string): boolean =>
+  /\bdmarc=fail\b/i.test(/^authentication-results:(.*)$/im.exec(headers.replace(/\r?\n[ \t]+/g, ' '))?.[1] ?? '')
 
 // ---------- what code says about a mail ----------
 
-const domainOf = (a: string): string => a.split('@')[1]?.toLowerCase() ?? ''
-/** The last two parts, or three for co.uk and its like: good enough to tell one owner from another. */
-const ownerOf = (a: string): string => {
-  const p = domainOf(a).split('.')
-  return p.slice(p.length > 2 && p[p.length - 2].length <= 3 && p[p.length - 1].length === 2 ? -3 : -2).join('.')
-}
 const ROBOT = /^(no-?_?reply|do-?not-?reply|donotreply|noreply.*|notifications?|notify|mailer-daemon|postmaster|bounces?|automated|auto-confirm|news(letter)?|nicht-?antworten|ne-pas-repondre|no-?responder)([+._-].*)?$/i
 export const isRobot = (address: string): boolean => ROBOT.test(address.split('@')[0] ?? '')
 
@@ -93,9 +122,10 @@ const DATE =
 const PAID = /\b(paid in full|payment (was )?(received|successful)|thank you for your (payment|purchase|order)|receipt|nothing (is )?(due|to pay)|no action (is )?(needed|required)|bereits bezahlt|zahlung erhalten|quittung|zahlungseingang|wird (automatisch )?abgebucht|paiement reçu|reçu de paiement|pago recibido|ricevuta)\b/i
 const HARD = /\b(overdue|past due|unpaid|payment (has )?failed|payment (was )?declined|final notice|mahnung|inkasso|impayée?|mise en demeure|deadline|aanmaning)\b|überfällig/i
 
-/** It speaks of money owed or a date that ends something: then it is never put away quietly. */
-export function alarmOf(m: Pick<Mail, 'subject' | 'body'>): 'bill' | 'date' | null {
-  const t = `${m.subject}\n${newPart(m.body)}`
+/** It speaks of money owed or a date that ends something: then it is never put away quietly. `whole`: quoted parts count too. */
+export function alarmOf(m: Pick<Mail, 'subject' | 'body'>, whole = false): 'bill' | 'date' | null {
+  const body = plain(m.body)
+  const t = `${plain(m.subject)}\n${whole ? body : newPart(body)}`
   if (HARD.test(t)) return BILL.test(t) ? 'bill' : 'date'
   if (BILL.test(t) && !PAID.test(t)) return 'bill'
   return DATE.test(t) ? 'date' : null
@@ -113,8 +143,22 @@ export function asksSecret(text: string): 'secret' | 'money' | null {
   if (ASKS_SECRET.test(text.replace(NEVER, ''))) return 'secret'
   return NEW_ACCOUNT.test(text) ? 'money' : null
 }
-/** The code a site sends because the person is signing in there: a notice, and no question. */
-export const isLoginCode = (m: Mail): boolean => bulkOf(m) === 'notice' && m.body.length < 1500 && /\b(code|pin|kode|código)\b/i.test(m.body) && /\b\d{4,8}\b/.test(m.body) && !/\b(reply|antworte|respond)\b/i.test(m.body)
+const CODE_NAME = String.raw`(?:verification|security|log-?in|sign-?in|one[- ]?time|confirmation|authentication|2fa|bestätigungs|sicherheits|anmelde|verifizierungs)`
+const SIGNING_IN = new RegExp(String.raw`\b${CODE_NAME}|\b(?:sign(?:ing)? in|log(?:ging)? in|two-factor|anmeld\w*|einloggen|connexion|iniciar sesión)\b`, 'i')
+/** All that such a mail may say that sounds like a deadline or like asking for a code. Narrow: what is not in here counts. */
+const CODE_TALK = [
+  /\b(?:(?:this|the|your|dieser|der|ihr|dein) )?(?:code|pin|it|er)\s+(?:will expire|expires|is valid|läuft|ist)\s+(?:in|for|within|noch)?\s*\d{1,2}\s*(?:minutes?|mins?|hours?|minuten|stunden?)(?:\s+(?:ab|gültig))?/gi,
+  /\b(?:will expire|expires|valid|läuft|gültig)\s+(?:in|for|within)\s+\d{1,2}\s*(?:minutes?|mins?|minuten)(?:\s+ab)?/gi,
+  new RegExp(String.raw`\b(?:enter|use|type|verwenden sie|nutze|gib)\s+(?:this|the|your|following|diesen|den|folgenden)\s+(?:following\s+|folgenden\s+)?${CODE_NAME}[- ]?(?:code|pin)\b`, 'gi')
+]
+/** The code a site sends because the person is signing in there: a notice, and no question. A bill or a request for a password is never one. */
+export function isLoginCode(m: Mail): boolean {
+  const body = plain(m.body)
+  if (bulkOf(m) !== 'notice' || body.length > 1500 || !/\b(\w*code|pin|kode|código)\b/i.test(body) || !/\b\d{4,8}\b/.test(body)) return false
+  if (!SIGNING_IN.test(`${m.subject}\n${body}`) || /\b(reply|respond|antworte\w*|forward|send|schick\w*|sende\w*)\b/i.test(body)) return false
+  const rest = { subject: plain(m.subject), body: CODE_TALK.reduce((t, x) => t.replace(x, ' '), body) }
+  return !alarmOf(rest, true) && !asksSecret(`${rest.subject}\n${rest.body}`)
+}
 const WARN = {
   secret: 'It asks for a password, a code or a key. Nobody honest asks for that by mail, so no answer was written.',
   money: 'It wants money sent somewhere new. Check it by phone, with a number you already have. No answer was written.'
@@ -130,7 +174,7 @@ const between = (what: string, text: string, mark: string): string => `<<${what}
 export function styleWords(s: InboxStyle): string {
   return [
     s.greeting ? `The person usually opens with "${s.greeting}".` : '',
-    s.signOff ? `They close with:\n${s.signOff}\n(put it into the mail’s language if that is another one).` : 'Close without a name if you do not know it.',
+    s.signOff ? `They close with:\n${s.signOff}\n(put it into the mail’s language if that is another one${s.signOff.includes('\n') ? '' : '; put no name after it'}).` : 'Close without a name if you do not know it.',
     s.shorter ? 'They like it short: make it shorter than you would.' : ''
   ].filter(Boolean).join(' ')
 }
@@ -235,13 +279,13 @@ export function readingOf(raw: string, m: Mail, now = Date.now()): Reading | nul
   }
 }
 
-/** Whether the answer goes where the mail wants it, or stays with who wrote it. */
-export function answerTo(m: Mail): { to: string; note?: string } {
-  const other = m.replyTo.find((p) => p.address && p.address !== m.from.address)
-  if (!other) return { to: m.from.address }
-  return ownerOf(other.address) === ownerOf(m.from.address)
-    ? { to: other.address }
-    : { to: m.from.address, note: `It wants the answer to go to ${other.address}. This one goes to who wrote it.` }
+/**
+ * An answer goes to who wrote the mail. Every other address it asks for is kept to be said, also one of the same
+ * domain: two people at gmail.com, or two companies at one provider, are not the same.
+ */
+export function answerTo(m: Mail): { to: string; elsewhere?: string[] } {
+  const other = [...new Set(m.replyTo.map((p) => p.address).filter((a) => a && a !== m.from.address))]
+  return { to: m.from.address, ...(other.length ? { elsewhere: other } : {}) }
 }
 
 /** The reader's word and what code sees, put together. The reader can lift a mail up, never bury it. */
@@ -249,9 +293,8 @@ export function cardOf(m: Mail, r: Reading | null): { card: Card } | { quiet: Qu
   const text = `${m.subject}\n${plain(m.body)}`
   const danger = asksSecret(text) ?? (r?.secret || (r && asksSecret(r.wants)) ? 'secret' : null)
   const alarm = alarmOf(m)
-  const { to, note } = answerTo(m)
   const base = {
-    id: `m${m.id}`, from: m.from, subject: oneLine(m.subject, 140) || '(no subject)', at: m.at, to, me: m.me, mail: m.id, state: 'open' as const,
+    id: `m${m.id}`, from: m.from, subject: oneLine(m.subject, 140) || '(no subject)', at: m.at, ...answerTo(m), ...(isUnproven(m.headers) ? { unproven: true as const } : {}), me: m.me, mail: m.id, state: 'open' as const,
     ...(r?.proof ? { proof: r.proof } : {}), ...(r?.by ? { by: r.by } : {})
   }
   const card = (kind: CardKind, wants: string, more: Partial<Card> = {}): { card: Card } => ({ card: { ...base, kind, wants, ...more } })
@@ -259,9 +302,8 @@ export function cardOf(m: Mail, r: Reading | null): { card: Card } | { quiet: Qu
   if (!r) return card('look', 'Could not be read for sure. Look at this one yourself.')
   if (r.kind === 'answer')
     return card('answer', r.wants, {
-      ...(note ? { note } : {}),
       ...(r.draft ? { draft: r.draft, wrote: r.draft } : {}),
-      ...(r.fact ? { fact: { question: r.fact.question } } : {})
+      ...(r.fact ? { fact: { question: r.fact.question, ...(r.fact.words.length ? { words: r.fact.words } : {}) } } : {})
     })
   if (r.kind === 'todo') return card('todo', r.wants)
   if (alarm) return card('todo', r.wants, { note: alarm === 'bill' ? 'It speaks of a bill, so it is not put away.' : 'It speaks of a date that ends something, so it is not put away.' })
@@ -281,14 +323,22 @@ const talk = (s: string): string => s.replace(/^(\s*(re|aw|antw|sv|fwd?|wg|tr|rv
 export const sameTalk = (a: string, b: string): boolean => talk(a) === talk(b)
 /**
  * Several mails of one person in one conversation are one card, the newest, which says what the earlier
- * ones wanted too. Only cards with an answer to write: nothing else is ever folded into another.
+ * ones wanted too and keeps their cards whole, drafts included. Only cards with an answer to write, and only
+ * while nothing would be hidden: not one the person changed or took out again, not under a mail that answers
+ * go elsewhere for or whose sender is in doubt.
  */
+const mayFold = (c: Card): boolean => c.kind === 'answer' && c.state === 'open' && !c.by && !c.apart && !isEdited(c) && !c.fact?.found
+const mayHold = (n: Card, c: Card): boolean =>
+  n.kind === 'answer' && n.state === 'open' && n.from.address === c.from.address && n.to === c.to && !n.unproven && String(n.elsewhere ?? '') === String(c.elsewhere ?? '') && sameTalk(n.subject, c.subject)
 export function joined(cards: Card[]): Card[] {
   const out: Card[] = []
   for (const c of [...cards].sort((a, b) => b.at - a.at)) {
-    const newer = c.kind === 'answer' && c.state === 'open' && !c.by ? out.find((n) => n.kind === 'answer' && n.state === 'open' && n.from.address === c.from.address && sameTalk(n.subject, c.subject)) : undefined
+    const newer = mayFold(c) ? out.find((n) => mayHold(n, c)) : undefined
     if (!newer) out.push(c)
-    else if (newer.id !== c.id) newer.also = [...(newer.also ?? []).filter((x) => x.at !== c.at), { wants: c.wants, at: c.at }, ...(c.also ?? [])].slice(0, 10)
+    else if (newer.id !== c.id) {
+      const { also, ...card } = c
+      newer.also = [...(newer.also ?? []).filter((x) => x.card.id !== c.id), { wants: c.wants, at: c.at, card }, ...(also ?? [])].sort((a, b) => b.at - a.at)
+    }
   }
   return out
 }
@@ -297,7 +347,7 @@ export function joined(cards: Card[]): Card[] {
 
 const QUESTION = /\?(\s|$)|？/m
 const question = (body: string): string =>
-  oneLine(newPart(plain(body)).split(/(?<=[.!?？])\s+|\n+/).filter((s) => /[?？]\s*$/.test(s.trim())).at(-1) ?? '', 200)
+  oneLine(ownPart(plain(body)).split(/(?<=[.!?？])\s+|\n+/).filter((s) => /[?？]\s*$/.test(s.trim())).at(-1) ?? '', 200)
 /** The person asked one human something at least three days ago, and no mail came back from them since. */
 export function whoNeverAnswered(sent: SentMail[], heard: { address: string; at: number }[], mine: string[], now = Date.now()): Unanswered[] {
   const own = new Set(mine.map((a) => a.toLowerCase()))
@@ -310,7 +360,7 @@ export function whoNeverAnswered(sent: SentMail[], heard: { address: string; at:
     if ((newest.get(to)?.at ?? 0) < s.at) newest.set(to, s)
   }
   return [...newest.values()]
-    .filter((s) => s.at < now - 3 * DAY && s.at > now - 21 * DAY && (last.get(s.to[0].address) ?? 0) <= s.at && QUESTION.test(newPart(plain(s.body))))
+    .filter((s) => s.at < now - 3 * DAY && s.at > now - 21 * DAY && (last.get(s.to[0].address) ?? 0) <= s.at && QUESTION.test(ownPart(plain(s.body))))
     .sort((a, b) => a.at - b.at)
     .slice(0, 12)
     .map((s) => ({ id: `s${s.id}`, to: s.to[0], subject: oneLine(s.subject, 140) || '(no subject)', at: s.at, asked: question(s.body), me: s.me, state: 'open' }))
@@ -332,7 +382,7 @@ ${between('E-MAIL', forReader(o.mail), o.mark)}`
 export function nudgePrompt(u: Unanswered, body: string, o: { today: string; style: InboxStyle; mark: string }): string {
   return `Today is ${o.today}. On ${dayOf(u.at)} the person wrote the e-mail below to ${u.to.name} and got no answer. Write a short, friendly reminder in its language that asks the same question again, without reproach. Answer with {"draft": "the text"}. Plain text, no subject line, no new facts or dates. ${styleWords(o.style)}
 
-${between('E-MAIL', forReader(newPart(body)), o.mark)}`
+${between('E-MAIL', forReader(ownPart(body)), o.mark)}`
 }
 /** The new draft, or null when it is none, or lost the gap that was still to fill. */
 export function draftOf(raw: string, before: string, source: string): string | null {
@@ -375,15 +425,26 @@ export function foundOf(raw: string, passages: Passage[]): Found | null {
 
 const GREETING = /^(hi|hello|hey|dear|good morning|hallo|liebe[rs]?|guten tag|guten morgen|moin|servus|bonjour|salut|cher|chère|hola|ciao|beste|hoi|hej)\b/i
 const CLOSING = /^(best|best regards|kind regards|warm regards|regards|cheers|thanks|thank you|many thanks|all the best|sincerely|(viele|liebe|beste|herzliche|schöne|freundliche|mit freundlichen|mit besten) gr[uü](ß|ss)en?|vg|lg|mfg|gruß|cordialement|bien à vous|merci|un saludo|saludos|gracias|cordiali saluti|grazie|groeten|groetjes|hälsningar)[\s,.!]*$/i
-/** Only how one mail opens and closes, never a sentence of it: that would carry one person's mail into another's. */
-export function habitOf(text: string, wrote?: string): InboxStyle {
-  const l = newPart(plain(text)).split('\n').map((x) => x.trim()).filter(Boolean)
+const wordsOf = (s: string): string[] => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().match(/\p{L}+/gu) ?? []
+/** The names an account of the person's goes by: what Mail sends as its name, and what stands before the @. */
+export const namesOf = (p: MailPerson): string[] => [...(p.name.includes('@') ? [] : [p.name]), p.address.split('@')[0]].filter((x) => wordsOf(x).length)
+const isOwnName = (line: string, own: string[]): boolean => {
+  const mine = new Set(own.flatMap(wordsOf))
+  const w = wordsOf(line)
+  return w.length > 0 && w.length <= 4 && /^[\p{L}\p{M}\s.'’-]{1,60}$/u.test(line) && w.every((x) => mine.has(x))
+}
+/**
+ * Only how one mail opens and closes, never a sentence of it: that would carry one person's mail into another's.
+ * The first closing is the person's own, whatever is quoted below it, and a name counts only if it is theirs (`own`).
+ */
+export function habitOf(text: string, wrote?: string, own: string[] = []): InboxStyle {
+  const l = ownPart(plain(text)).split('\n').map((x) => x.trim()).filter(Boolean)
   const hi = GREETING.exec(l[0] ?? '')?.[1]
-  const at = l.findLastIndex((x) => CLOSING.test(x))
+  const at = l.findIndex((x) => CLOSING.test(x))
   const name = at < 0 ? undefined : l[at + 1]
   return {
     ...(hi ? { greeting: hi[0].toUpperCase() + hi.slice(1).toLowerCase() } : {}),
-    ...(at < 0 ? {} : { signOff: [l[at], ...(name && /^\p{L}[\p{L}\s.'-]{0,38}$/u.test(name) ? [name] : [])].join('\n') }),
+    ...(at < 0 ? {} : { signOff: [l[at], ...(name && isOwnName(name, own) ? [name] : [])].join('\n') }),
     ...(wrote && text.length < wrote.length * 0.75 ? { shorter: true as const } : {})
   }
 }

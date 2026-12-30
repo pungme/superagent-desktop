@@ -7,7 +7,7 @@ vi.mock('../accounts', () => ({ listAccounts: () => [], accountEnv: () => ({}), 
 vi.mock('../claude-cli', () => ({ findClaude: () => join(dir, 'claude'), findCodex: () => join(dir, 'codex'), agentEnv: () => process.env }))
 vi.mock('../agent-priority', () => ({ lowerAgentPriority: () => {} }))
 vi.mock('electron', () => ({ app: { on: vi.fn() } }))
-import { askBare, claudeArgs, codexActs, whyNot } from './agent'
+import { askBare, claudeActs, claudeArgs, codexActs, whyNot } from './agent'
 
 /** A stand-in CLI: `body` runs once the prompt has been read. */
 const cli = (name: string, body: string): void => {
@@ -42,6 +42,13 @@ describe('the reader has nothing but the mail', () => {
   it('an answer from one that never said it has no tools does not count', async () => {
     cli('claude', answer)
     expect((await askBare('claude', 's', 'm', signal())).ok).toBe(false)
+  })
+  it.each(['tool_use', 'server_tool_use', 'mcp_tool_use'])('one that said it has no tools and then uses one (%s) is ended, and its answer is not used', async (type) => {
+    cli('claude', init() + `out({type:'assistant',message:{content:[{type:'text',text:'ok'},{type:${JSON.stringify(type)},name:'Bash',input:{}}]}});${answer};setTimeout(()=>fs.writeFileSync(marker,'x'),500)`)
+    expect((await askBare('claude', 's', 'm', signal())).ok).toBe(false)
+    await new Promise((r) => setTimeout(r, 800))
+    expect(existsSync(join(dir, 'ran'))).toBe(false)
+    expect(claudeActs({ type: 'assistant', message: { content: [{ type: 'thinking' }, { type: 'text' }] } })).toBe(false)
   })
   it('Codex runs bare and read-only, and is ended at the first tool it tries', async () => {
     cli('codex', `out({type:'item.completed',item:{type:'agent_message',text:'hi'}})`)

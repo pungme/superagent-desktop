@@ -2,30 +2,32 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { app, ipcMain } from 'electron'
 import { besides, headline, INBOX_CALLS, INBOX_EVENT, isInboxApp, needsYou, type Card, type InboxDid, type InboxState } from '../../shared/inbox'
-import { personOf, plain, type SentMail } from '../../shared/inbox-read'
+import { DAY, personOf, plain, repliesTo, type SentMail } from '../../shared/inbox-read'
 import { allProjects } from '../dot-projects'
 import { detectEnvironment, type EnvStatus } from '../environment'
-import { toolPreview } from '../guardrail'
-import { requestApproval } from '../hooks'
+import { requestApprovalOutcome } from '../hooks'
+import { cipher } from '../logins'
 import { callMail, mailConnected, mailForInbox, mailStatus } from '../mail'
 import { DESKTOP_WORKSPACE_ID, getDb } from '../store'
 import { appPaths } from '../user-app-files'
 import { setInboxJob, type OwnRun } from '../user-app-own'
-import { appRow, type AppRow } from '../user-apps-store'
+import { allAppRows, appRow, type AppRow } from '../user-apps-store'
 import { broadcastToWindows } from '../util'
 import { askBare, type ReaderId } from './agent'
 import { EMPTY, Inbox, type InboxMail, type Kept, type OutMail } from './engine'
 import { passagesFor } from './lookup'
+import { SEND_CARD, sendPreview } from './send-card'
 
 /**
  * Inbox, wired to this Mac. Only Superagent's own window reaches these calls, by the person's press:
- * no agent's tool, no app's page and nothing from the phone does. The app's own chat knows nothing of the mails.
+ * no agent's tool, no app's page and nothing from the phone does. The app's own chat knows nothing of the mails:
+ * its cards lie sealed on the disk, like saved logins, since not every agent has a guard before its file reads.
  */
-const fileOf = (id: string): string => join(appPaths(join(app.getPath('userData'), 'apps'), id).dir, 'inbox', 'state.json')
+const fileOf = (id: string): string => join(appPaths(join(app.getPath('userData'), 'apps'), id).dir, 'inbox', 'cards.sealed')
 function load(id: string): Kept {
   try {
-    const k = JSON.parse(readFileSync(fileOf(id), 'utf8')) as Kept
-    return Array.isArray(k?.cards) ? { ...EMPTY, ...k } : EMPTY
+    const k = JSON.parse(cipher()?.open(readFileSync(fileOf(id))) ?? 'null') as Kept | null
+    return Array.isArray(k?.cards) ? { ...structuredClone(EMPTY), ...k } : structuredClone(EMPTY)
   } catch {
     return structuredClone(EMPTY)
   }
@@ -33,8 +35,11 @@ function load(id: string): Kept {
 function keep(id: string, k: Kept): void {
   const to = fileOf(id)
   try {
+    // No key on this Mac to seal them with: they last until Superagent quits, and are never written in the open.
+    const c = cipher()
+    if (!c) return
     mkdirSync(dirname(to), { recursive: true, mode: 0o700 })
-    writeFileSync(`${to}.tmp`, JSON.stringify(k), { mode: 0o600 })
+    writeFileSync(`${to}.tmp`, c.seal(JSON.stringify(k)), { mode: 0o600 })
     renameSync(`${to}.tmp`, to)
   } catch (e) {
     console.error('[inbox] could not be saved', e)
@@ -63,20 +68,20 @@ const mailOf = (a: AppRow): InboxMail => ({
       .filter((m) => !m.gone)
       .map((m) => {
         const to = m.to.map((x) => x.toLowerCase())
-        return { id: m.id, replyTo: m.replyTo ? [personOf(m.replyTo)].filter((p) => p.address) : [], headers: m.headers, me: m.me.find((x) => to.includes(x.toLowerCase())) ?? m.me[0] ?? '', body: m.body }
+        return { id: m.id, replyTo: repliesTo(m.replyTo, m.headers), headers: m.headers, me: m.me.find((x) => to.includes(x.toLowerCase())) ?? m.me[0] ?? '', body: m.body }
       })
   },
   heard: async (since) => ((await mailForInbox({ op: 'inbox.heard', since })) as { heard: { sender: string; at: number }[] }).heard.map((h) => ({ address: personOf(h.sender).address, at: h.at })),
   sent: async (since, max) =>
     ((await mailForInbox({ op: 'inbox.sent', since, max })) as { sent: (Omit<SentMail, 'to'> & { to: { name: string; address: string }[] })[] }).sent.map((s) => ({
-      ...s, me: personOf(s.me).address, to: s.to.map((p) => personOf(p.name ? `${p.name} <${p.address}>` : p.address))
+      ...s, me: personOf(s.me).address, name: personOf(s.me).name, to: s.to.map((p) => personOf(p.name ? `${p.name} <${p.address}>` : p.address))
     })),
   // The existing draft tool: read back from Drafts before it counts as saved.
   save: async (m) => void (await callMail('draft', say(m))),
-  // The existing send with the existing card, each time. No standing yes, whatever the app's chat may do.
+  // The existing send with a card each time that shows all of the mail. No standing yes, whatever the app's chat may do.
   send: async (m) => {
     const tool = 'mcp__cove-browser__mail_send'
-    if (!(await requestApproval(DESKTOP_WORKSPACE_ID, a.chatId, tool, toolPreview(tool, say(m)), 'permission'))) return 'no'
+    if ((await requestApprovalOutcome(DESKTOP_WORKSPACE_ID, a.chatId, tool, sendPreview(m), 'permission', undefined, false, undefined, SEND_CARD)) !== 'yes') return 'no'
     await callMail('send', say(m))
     return 'sent'
   }
@@ -160,6 +165,8 @@ export function registerInbox(): void {
   on('save', (e, id, draft) => e.save(String(id), String(draft ?? '')))
   on('send', (e, id, draft) => e.send(String(id), String(draft ?? '')))
   on('mark', (e, id, state) => e.mark_(String(id), String(state) as Card['state']))
+  on('answerThere', (e, id, there) => e.answerThere(String(id), there === true))
+  on('apart', (e, id, earlier) => e.apart(String(id), String(earlier)))
   on('mail', (e, id) => e.text(String(id)))
   on('forgetStyle', (e) => e.forgetStyle())
   on('setProjects', (e, paths) => {
@@ -168,4 +175,14 @@ export function registerInbox(): void {
     return e.setProjects((Array.isArray(paths) ? paths : []).filter((p): p is string => mine.has(p as string)).map((path) => ({ path, name: mine.get(path) || basename(path) })))
   })
   setInboxJob(byItself)
+  // Old cards go also when nobody opens the app: `view` drops what is too old, on the disk too.
+  const tidy = (): void => {
+    try {
+      for (const row of allAppRows(getDb())) if (isInboxApp(row)) engine(row).view()
+    } catch (e) {
+      console.error('[inbox] old cards could not be cleared', e)
+    }
+  }
+  setTimeout(tidy, 3 * 60_000).unref()
+  setInterval(tidy, DAY).unref()
 }

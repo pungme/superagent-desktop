@@ -10,9 +10,11 @@ import { codexExec } from '../codex/exec'
 import { DETACH_FOR_TREE_KILL, killProcessTree, trackOneShot } from '../kill-tree'
 
 /**
- * One answer from the person's own agent with every tool taken away, in an empty folder: what it is
- * shown is a stranger's mail. Claude says at its start which tools it has: one that has any is ended
- * before it has read a word it could act on. Codex does not say: the first tool it tries ends it.
+ * One answer from the person's own agent, started without tools and in an empty folder: what it is shown
+ * is a stranger's mail. Claude says at its start which tools it has: one that names any is ended there, and
+ * so is one that uses one all the same. Codex does not say, and one of its switches may not hold
+ * (`unified_exec`, seen in 0.155.1): the first tool it tries ends it, but a quick command can have run by
+ * then, read-only. Either way the answer of one that used a tool is thrown away.
  * Antigravity's CLI cannot start without tools and is never used here.
  */
 export type ReaderId = 'claude' | 'codex'
@@ -38,6 +40,13 @@ export const CODEX_BARE: Record<string, string> = {
 export const codexActs = (e: Record<string, unknown>): boolean => {
   const type = (e.item as { type?: unknown } | undefined)?.type
   return typeof e.type === 'string' && e.type.startsWith('item.') && !['agent_message', 'reasoning', 'error', 'todo_list'].includes(String(type))
+}
+
+/** Claude's words and thinking are all it may give; anything else in a message is a tool or what one gave back. */
+export const claudeActs = (e: { type?: unknown; message?: unknown }): boolean => {
+  if (e?.type !== 'assistant' && e?.type !== 'user') return false
+  const content = (e.message as { content?: unknown } | undefined)?.content
+  return Array.isArray(content) && content.some((b) => !['text', 'thinking', 'redacted_thinking'].includes(String((b as { type?: unknown } | null)?.type)))
 }
 
 const LIMIT = /usage limit|rate.?limit|limit (reached|will reset)|hit your .{0,20}limit|out of (usage|credits)|\b429\b/i
@@ -71,7 +80,7 @@ function claudeOnce(system: string, prompt: string, cwd: string, env: NodeJS.Pro
     }
     const stop = (): void => end(false, 'stopped')
     const read = (l: string): void => {
-      let e: { type?: string; subtype?: string; tools?: unknown; mcp_servers?: unknown; result?: unknown; is_error?: boolean }
+      let e: { type?: string; subtype?: string; message?: unknown; tools?: unknown; mcp_servers?: unknown; result?: unknown; is_error?: boolean }
       try {
         e = JSON.parse(l)
       } catch {
@@ -81,7 +90,8 @@ function claudeOnce(system: string, prompt: string, cwd: string, env: NodeJS.Pro
         const none = (v: unknown): boolean => Array.isArray(v) && v.length === 0
         if (!none(e.tools) || (e.mcp_servers !== undefined && !none(e.mcp_servers))) return end(false, 'It had tools, so it was ended.')
         bare = true
-      } else if (e?.type === 'result') final = { ok: !e.is_error, text: typeof e.result === 'string' ? e.result : '' }
+      } else if (claudeActs(e)) return end(false, 'It reached for a tool, so it was ended.')
+      else if (e?.type === 'result') final = { ok: !e.is_error, text: typeof e.result === 'string' ? e.result : '' }
     }
     const t = setTimeout(() => end(false, 'timed out'), LONG)
     signal.addEventListener('abort', stop, { once: true })

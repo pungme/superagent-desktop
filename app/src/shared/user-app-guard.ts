@@ -54,7 +54,7 @@ export function appDataVerdict(
   // From the folder above it.
   if (inside(cwd, root.split('/').slice(0, -2).join('/')) && new RegExp(end(root, 2)).test(text)) return APP_DATA_HINT
   // Up and out of its own folder, or out of any app's.
-  if (/(?:^|[\s=<(/])(?:OWN)?(?:\/?\.\.\/)+(?:data\.json|history\b|[a-z0-9]{12}\b|\*)/.test(text) && (own || inside(cwd, root)))
+  if (/(?:^|[\s=<(/])(?:OWN)?(?:\/?\.\.\/)+(?:data\.json|history\b|inbox\b|[a-z0-9]{12}\b|\*)/.test(text) && (own || inside(cwd, root)))
     return APP_DATA_HINT
   return null
 }

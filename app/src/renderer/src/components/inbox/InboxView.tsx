@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { scheduleWords } from '../../../../shared/app-schedule'
 import {
-  besides, GAP, headline, isOpen, needsYou, notReady,
+  besides, GAP, headline, isOpen, needsYou, notReady, replyNote, unprovenNote,
   type Card, type InboxDid, type InboxState, type QuietKind, type Unanswered
 } from '../../../../shared/inbox'
 import type { UserApp } from '../../../../shared/user-apps'
@@ -141,7 +141,10 @@ const Facts = (): React.JSX.Element => (
       <b>Never</b> sends by itself, opens a link, moves or deletes a mail.
     </li>
     <li>
-      <b>Keeps</b> its cards on this Mac.
+      <b>Keeps</b> its cards on this Mac, locked: who wrote, a line of the mail, and your draft. An open card goes after 45 days, or once its date has passed if that is later.
+    </li>
+    <li>
+      <b>Asks</b> before every send, with the whole mail. That question stays in this app’s chat until you delete the chat, and a paired phone gets it too.
     </li>
   </ul>
 )
@@ -332,7 +335,7 @@ function Result({ app, st, did, read, error, trouble }: { app: UserApp; st: Inbo
         {later.length > 0 && (
           <Fold title="Can wait" n={later.length}>
             {later.map((c) => (
-              <Line key={c.id} app={app} id={c.id} who={c.from.name} at={c.at} text={c.wants}>
+              <Line key={c.id} app={app} id={c.id} who={c.from.name} at={c.at} text={c.wants} notes={<Doubts app={app} st={st} card={c} did={did} />}>
                 <button className="ibx-quiet" onClick={() => void did(api().rewrite(app.id, c.id, '', '')).then((ok) => ok && setPicked(c.id))} hidden={!!c.draft}>
                   {st.busy[c.id] ? 'Writing…' : 'Write an answer'}
                 </button>
@@ -381,12 +384,9 @@ function OneCard({ app, st, card: c, did, dealt, place }: { app: UserApp; st: In
         <span className={c.by ? 'due' : ''}>{c.by ? dueWords(c.by) : waitWords(c.at)}</span>
       </div>
       <h2>{c.wants}</h2>
-      {c.also?.map((a) => (
-        <p key={a.at} className="ibx-also">
-          Before that, {dayWords(a.at)}: {a.wants}
-        </p>
-      ))}
+      <Earlier app={app} card={c} did={did} />
       {c.note && <p className={`ibx-note ${c.kind === 'warn' ? 'warn' : ''}`}>{c.note}</p>}
+      <Doubts app={app} st={st} card={c} did={did} />
       <Proof app={app} card={c} />
       {answer ? (
         <DraftBox app={app} st={st} card={c} did={did} dealt={dealt} main />
@@ -408,6 +408,66 @@ function OneCard({ app, st, card: c, did, dealt, place }: { app: UserApp; st: In
       )}
       {place && <small className="ibx-place">{place}</small>}
     </article>
+  )
+}
+
+/** An answer wanted somewhere else, or a sender in doubt: said on every kind of card, and only the person changes where it goes. */
+function Doubts({ app, st, card: c, did }: { app: UserApp; st: InboxState; card: Card; did: Do }): React.JSX.Element | null {
+  const reply = replyNote(c)
+  const unproven = unprovenNote(c)
+  if (!reply && !unproven) return null
+  const there = c.to !== c.from.address
+  return (
+    <>
+      {unproven && <p className="ibx-note warn">{unproven}</p>}
+      {reply && (
+        <div className="ibx-note warn ibx-reply" data-testid="inbox-reply-to">
+          <p>{reply}</p>
+          {c.elsewhere?.length === 1 && c.kind !== 'warn' && (c.kind === 'answer' || c.draft) && (
+            <button className="ibx-quiet" disabled={!!st.busy[c.id]} onClick={() => void did(api().answerThere(app.id, c.id, !there))}>
+              {there ? 'Answer the sender' : 'Answer there instead'}
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  )
+}
+
+/** Earlier mails of the same talk: what each wanted, and the draft it had. */
+const EARLIER_SHOWN = 3
+function Earlier({ app, card: c, did }: { app: UserApp; card: Card; did: Do }): React.JSX.Element | null {
+  const [open, setOpen] = useState<string | null>(null)
+  const [all, setAll] = useState(false)
+  if (!c.also?.length) return null
+  return (
+    <div className="ibx-earlier" data-testid="inbox-earlier">
+      {c.also.slice(0, all ? undefined : EARLIER_SHOWN).map((a) => (
+        <div key={a.card.id}>
+          <p className="ibx-also">
+            Before that, {dayWords(a.at)}: {a.wants}{' '}
+            <button className="ibx-link" aria-expanded={open === a.card.id} onClick={() => setOpen(open === a.card.id ? null : a.card.id)}>
+              {open === a.card.id ? 'Hide its draft' : 'Its draft'}
+            </button>
+          </p>
+          {open === a.card.id && (
+            <div className="ibx-draft">
+              {a.card.draft ? <Draft text={a.card.draft} question={a.card.fact?.question} /> : <p className="ibx-fine">No draft for this one yet.</p>}
+              <div className="ibx-buttons">
+                <button className="ibx-quiet" onClick={() => void did(api().apart(app.id, c.id, a.card.id))}>
+                  Make it a card of its own
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      ))}
+      {!all && c.also.length > EARLIER_SHOWN && (
+        <button className="ibx-link" onClick={() => setAll(true)}>
+          {c.also.length - EARLIER_SHOWN} more before that
+        </button>
+      )}
+    </div>
   )
 }
 
@@ -450,6 +510,10 @@ function DraftBox({ app, st, card: c, did, dealt, main }: { app: UserApp; st: In
   const wait = notReady(text, fact)
   const who = 'from' in c ? c.from.name : c.to.name
   const to = 'from' in c ? c.to : c.to.address
+  // Reading starts by itself in the morning too, and takes this box away: what was being typed is kept.
+  const typed = useRef<string | null>(null)
+  typed.current = editing && text !== (c.draft ?? '') ? text : null
+  useEffect(() => () => void (typed.current !== null && api().keep(app.id, c.id, typed.current)), [app.id, c.id])
   const change = async (w: string): Promise<void> => {
     setEditing(false)
     if (await did(api().rewrite(app.id, c.id, w, text))) setWords('')
@@ -574,7 +638,7 @@ function Missing({ app, st, card: c, did }: { app: UserApp; st: InboxState; card
     <div className="ibx-missing" data-testid="inbox-missing">
       <p>
         <b>One thing is missing:</b> {f.question}
-        {f.nothing && <small>{f.nothing} Edit the draft to fill it in.</small>}
+        {f.nothing ? <small>{f.nothing} Edit the draft to fill it in.</small> : !!f.words?.length && <small>Searches for: {f.words.join(', ')}</small>}
       </p>
       <div className="ibx-buttons">
         {chosen.length > 0 && (
@@ -608,7 +672,7 @@ function Waiting({ app, st, u, did, dealt }: { app: UserApp; st: InboxState; u: 
   )
 }
 
-function Line({ app, id, who, at, text, children }: { app: UserApp; id: string; who: string; at: number; text: string; children: React.ReactNode }): React.JSX.Element {
+function Line({ app, id, who, at, text, notes, children }: { app: UserApp; id: string; who: string; at: number; text: string; notes?: React.ReactNode; children: React.ReactNode }): React.JSX.Element {
   const [mail, setMail] = useState<string | null>(null)
   return (
     <div className="ibx-line">
@@ -618,6 +682,7 @@ function Line({ app, id, who, at, text, children }: { app: UserApp; id: string; 
           <b>{who}</b> <small>{dayWords(at)}</small>
         </p>
         <p>{text}</p>
+        {notes}
         {mail !== null && <pre className="ibx-mail">{mail}</pre>}
         <div className="ibx-buttons">
           <button
