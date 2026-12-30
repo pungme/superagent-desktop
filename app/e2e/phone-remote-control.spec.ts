@@ -165,6 +165,7 @@ test.beforeAll(async () => {
       ...process.env,
       COVE_USER_DATA: userDataDir,
       COVE_RELAY_URL: `ws://127.0.0.1:${relayPort}`,
+      COVE_E2E_RELAY: '1',
       NODE_ENV: 'production'
     }
   })
