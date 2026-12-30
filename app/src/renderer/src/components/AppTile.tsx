@@ -1,4 +1,5 @@
-import { APP_COLORS, type AppIcon, type UserApp } from '../../../shared/user-apps'
+import { APP_COLORS, type AppIcon } from '../../../shared/user-apps'
+import { ownIcon, type Tile } from './app-icons'
 
 /** Every icon on one 24 grid, one weight. */
 const PATHS: Record<AppIcon, string> = {
@@ -29,9 +30,11 @@ export function AppTile({
   app,
   size
 }: {
-  app: Pick<UserApp, 'icon' | 'color'>
+  app: Tile
   size?: number
 }): React.JSX.Element {
+  const own = ownIcon(app)
+  if (own) return <img className="uapp-icon" src={own} width={size ?? 22} height={size ?? 22} alt="" draggable={false} />
   const box = size ? { width: size, height: size, borderRadius: size * 0.27 } : null
   return (
     <span

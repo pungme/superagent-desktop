@@ -292,3 +292,9 @@ prompt that kind of make the UI UX good".
 - With real agents (2026-12-30, the person's go; `e2e/app-design-live.spec.ts`, CLAUDE_LIVE=1): habits, budget and freezer from
   one plain sentence each, about 2 minutes and $0.95 of usage each. All three drew the answer first, looked 6 to 9 times
   and fixed what they saw. Still weak: adding in budget and freezer is a small form, not one field.
+## The six agents' own icons (2026-12-30, "icon nicer and more variety please")
+
+Whole tiles in `assets/app-icons/<id>.svg` (120 grid, with their own corners, light and edge), drawn by `AppTile` as an `<img>`
+wherever an app shows its icon. To change one, replace the file. `ownIcon` (`components/app-icons.ts`) gives them only to ours,
+and only while nobody picked another icon or colour; made and received apps keep the plain tile. A new agent in the catalog needs
+one (`app-icons.test.ts`). `e2e/app-icons.spec.ts` (ICON_SHOTS) checks the Apps page, an open app, the bar, Splits and ⌘K.
