@@ -2063,6 +2063,8 @@ function noteFirstAnswer(session: AgentSession, e: Record<string, unknown>): voi
     agentLog('first-answer', session.id, `chat=${session.chatId ?? '-'} ms=${Date.now() - asked} tokens=${session.context ?? 0}`)
   else if (e.type === 'system' && e.subtype === 'api_retry')
     agentLog('api-retry', session.id, `chat=${session.chatId ?? '-'} attempt=${e.attempt ?? '-'} status=${e.error_status ?? '-'} ms=${asked ? Date.now() - asked : 0} tokens=${session.context ?? 0}`)
+  else if (e.type === 'system' && e.subtype === 'model_recovery')
+    agentLog('recovery', session.id, `chat=${session.chatId ?? '-'} ${String(e.message ?? '').slice(0, 80)}`)
 }
 const SLOW_ANSWER_MS = 10_000
 
@@ -2360,6 +2362,7 @@ export function phaseOf(chatId: string): PhaseInfo | null {
     phase: s.phase.phase,
     since: s.phase.since,
     requestAt: s.phase.requestAt,
+    ...(s.phase.answering ? { answering: true } : {}),
     calls: s.calls.list().slice(0, 20),
     callsFrom: s.phase.callsFrom,
     turnAt: s.phase.turnAt,
