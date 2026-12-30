@@ -97,22 +97,32 @@ function AskSheet({ ask }: { ask: MacAsk }): React.JSX.Element {
   const [folder, setFolder] = useState(ask.kind === 'connect' ? ask.folder : null)
   const [why, setWhy] = useState('')
   const [code, setCode] = useState(false)
-  // A press that was meant for the app does not land here: the yes waits, and every press before it is
-  // ready lets it wait again (main holds to the same, user-app-mac.ts SETTLE_MS).
+  // A press that was meant for something else does not land on the yes: it waits, and every press
+  // anywhere but on a yes that is ready lets it wait again (main holds to the same, SETTLE_MS).
   const [ready, setReady] = useState(false)
+  const yes = useRef<HTMLButtonElement>(null)
+  const isReady = useRef(false)
   useEffect(() => {
-    if (ready) return
-    let t = setTimeout(() => setReady(true), 600)
-    const again = (): void => {
-      clearTimeout(t)
-      t = setTimeout(() => setReady(true), 600)
+    let t: ReturnType<typeof setTimeout>
+    const set = (v: boolean): void => {
+      isReady.current = v
+      setReady(v)
     }
-    window.addEventListener('pointerdown', again, true)
+    const wait = (): void => {
+      set(false)
+      clearTimeout(t)
+      t = setTimeout(() => set(true), 600)
+    }
+    const press = (e: PointerEvent): void => {
+      if (!isReady.current || !yes.current?.contains(e.target as Node)) wait()
+    }
+    wait()
+    window.addEventListener('pointerdown', press, true)
     return () => {
       clearTimeout(t)
-      window.removeEventListener('pointerdown', again, true)
+      window.removeEventListener('pointerdown', press, true)
     }
-  }, [ready])
+  }, [])
   // Yes to a command only once its end, and what is said about it, was on the screen.
   const scroller = useRef<HTMLDivElement>(null)
   const end = useRef<HTMLDivElement>(null)
@@ -244,7 +254,7 @@ function AskSheet({ ask }: { ask: MacAsk }): React.JSX.Element {
           <button className="appsp-bt" data-testid="mac-no" onClick={() => answer(false)}>
             {ask.kind === 'connect' ? 'Not now' : 'Don’t run'}
           </button>
-          <button className="appsp-bt go" data-testid="mac-yes" aria-disabled={!can} onClick={() => can && answer(true)}>
+          <button className="appsp-bt go" data-testid="mac-yes" ref={yes} aria-disabled={!can} onClick={() => can && answer(true)}>
             {ask.kind === 'connect' ? 'Allow' : 'Run once'}
           </button>
         </div>

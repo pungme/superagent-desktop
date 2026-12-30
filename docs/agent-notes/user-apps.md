@@ -285,20 +285,28 @@ the person picked, allowed once) and **full** (one command, shown exactly, asked
   allows nothing. Never in cove.db, the app's folder, its data or its history. One fingerprint covers the whole request
   and every fenced script: any change is a new question.
 - Only origin `made`. `received` and `ours` get nothing and ask nothing. Never open the call to a phone or an agent's tool.
-- The card of a command shows what its files hold (closed, whole, up to 128 KB; hidden characters are written out). Text and
-  fingerprint come from one read; a file that changed before the yes is asked about again, at most three times, and all are
-  looked at once more right before the start. Between that look and the program opening its file a few milliseconds stay.
-  What a script loads in its turn is not followed, and the card says so.
+- **A command runs from a private copy** (`main/app-mac-copy.ts`, security review 2026-12-30). When the question opens, the app's
+  files go into `<userData>/apps-running/<random>` (0700, 300 files and 5 MB, no links); the card's text and the fingerprints
+  come from that copy, the command runs in it, and it is deleted when nobody of its group is left. So an edit while the
+  question is open, right after the yes or while the script runs changes nothing. Never run from the app's own folder, and never
+  read the card's text from it. Shown whole: files the command names, and app files a shown file speaks of; the rest is named.
+  A script outside the app is refused; other things outside are named as "can still change after your yes".
+- **Taking back raises the Keychain count first**, then writes the file; either is enough, both are retried every 5 s
+  (`writeOwed`). When neither worked the person is told it is off only until Superagent quits (`MacState.unsaved`).
+- An app is always `The app “X”` in a question, never bare, and `reservedName` (shared/user-apps.ts) refuses names like
+  Superagent, Apple, Claude, look-alike letters too.
+- The yes waits 0.6 s after every press, and for a command until its end was on the screen. Commands and paths are drawn with
+  `bidi-override`, so the order shown is the order run.
 - A question needs a real press in the page (`input-event`, 5 s) or "Connect…" above the app. Script clicks do not count;
   one press opens one question, and none from before a Disconnect or a page load.
 - No fence, no run: `fenceHolds()` tries it once per start. After a macOS update run `main/app-fence.test.ts`; if it fails,
   fenced helpers must not ship. New ways out go into that test first.
 - An app that asks, or ever was connected, gets `APP_CSP_STRICT` (no script in the page's text), and its own agent's turn counts
   as having read a stranger's text after `apps_check` (`readsTheMac`). `apps_check` never runs a helper: it gives the `example`.
-- Known limits: a hard link in the folder is a file of the folder; free disk space and load are visible; `.git/config` may hold
+- Known limits: a hard link in the folder is a file of the folder; free disk space and load are visible; a copy can still be changed by somebody who may write in Superagent's own data (checked again before the start, not while it runs); `.git/config` may hold
   a token in a URL; the list of unreadable key files is known names only; a full command that leaves its process group
   outlives Disconnect (the card says so); `sandbox-exec` is deprecated by Apple.
-- Tests: `main/app-fence.test.ts`, `main/user-app-mac.test.ts`, `shared/user-app-mac.test.ts`; two made apps in the real app
+- Tests: `main/app-fence.test.ts`, `main/app-mac-store.test.ts`, `main/user-app-mac.test.ts`, `shared/user-app-names.test.ts`, `shared/user-app-mac.test.ts`; two made apps in the real app
   `e2e/user-apps-mac.spec.ts` (COVE_PERF_DATA, MAC_SHOTS).
 
 ## Apps look good without being asked (2026-12-30)
