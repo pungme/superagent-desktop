@@ -52,6 +52,7 @@ import { ensureOldCounts, keepOldCounts } from './old-counts'
 import { randomUUID } from 'crypto'
 import { toProvider, type AgentProvider } from '../shared/agent-provider'
 import { broadcastToWindows } from './util'
+import { chatHistoryBus } from './chat-history-bus'
 import { deskRoot } from './desk'
 import { readThumbnail } from './companion/attachments'
 import { ensureFavoriteColumns } from './favorites'
@@ -916,13 +917,6 @@ export function addProjectWorkspace(name: string, path: string): string {
   return id
 }
 
-/** A workspace's kind ('browser' | 'app'), for picking its session partition. */
-export function getWorkspaceKind(id: string): WorkspaceKind | undefined {
-  const row = db.prepare('SELECT kind FROM workspaces WHERE id = ?').get(id) as
-    { kind: WorkspaceKind } | undefined
-  return row?.kind
-}
-
 // --- Companion event log ----------------------------------------------------
 
 export interface ChatEventRow {
@@ -949,6 +943,14 @@ const tailRead =
     stmt(
       `SELECT chatId, seq, ts, kind, data FROM chat_events WHERE chatId = ? AND ${where} ORDER BY seq DESC LIMIT ?`
     ).all(chatId, n) as ChatEventRow[]
+/** The events before number `before`, newest first, read one by one: stop when there are enough. */
+export function chatEventsBefore(chatId: string, before: number): IterableIterator<ChatEventRow> {
+  return db
+    .prepare(
+      'SELECT chatId, seq, ts, kind, data FROM chat_events WHERE chatId = ? AND seq < ? ORDER BY seq DESC'
+    )
+    .iterate(chatId, before) as IterableIterator<ChatEventRow>
+}
 /** What was said: the condition of the index `chat_events_words`, word for word (SQLite matches the text). */
 const WORDS = `kind IN ('assistant', 'user')`
 /** The same and the agent_status calls: the condition of `chat_events_said`. */
@@ -1174,13 +1176,38 @@ export function appendChatItems(chatId: string, items: unknown[]): Promise<void>
 }
 
 /** What the person sent from this Mac, as the log kept it (shared/lost-sends.ts). */
+/**
+ * "Edit & resend" from a phone took the messages `from` up to (not including) `to` out of the chat
+ * (companion/history-rpc.ts). The log only grows, so they stay in it, and this says they are gone.
+ * `key`: the phone's name for that send; the same one again cuts nothing.
+ */
+export interface ChatCut {
+  from: number
+  to: number
+  key: string
+}
+const cutsKey = (chatId: string): string => `chatCuts:${chatId}`
+export function chatCuts(chatId: string): ChatCut[] {
+  try {
+    return JSON.parse(kvGet(cutsKey(chatId)) ?? '[]') as ChatCut[]
+  } catch {
+    return []
+  }
+}
+export function addChatCut(chatId: string, cut: ChatCut): void {
+  kvSet(cutsKey(chatId), JSON.stringify([...chatCuts(chatId), cut].slice(-200)))
+}
+
 function sentLog(chatId: string): SentMessage[] {
+  // Taken out on purpose: not a lost message to put back.
+  const cuts = chatCuts(chatId)
   const rows = db
     .prepare("SELECT seq, ts, data FROM chat_events WHERE chatId=? AND kind='user' ORDER BY seq")
     .all(chatId) as { seq: number; ts: number; data: string }[]
   return rows.flatMap(({ seq, ts, data }) => {
     const e = JSON.parse(data)
     if (e.from !== 'desktop' || e.source || e.via) return []
+    if (cuts.some((c) => seq >= c.from && seq < c.to)) return []
     return [
       { seq, ts, id: e.id, text: e.text ?? '', imageCount: e.images?.length, replyTo: e.replyTo }
     ]
@@ -1575,6 +1602,7 @@ export function clearChat(chatId: string): void {
       "UPDATE chats SET data = '[]', claudeSessionId = NULL, agentSessions = NULL, updatedAt = ? WHERE id = ?"
     ).run(now, chatId)
   })()
+  kvDel(cutsKey(chatId))
   tails.forget(chatId)
   tellCleared([chatId])
 }
@@ -1598,7 +1626,10 @@ export function clearWorkspaceChats(workspaceId: string): string[] {
       "UPDATE chats SET data = '[]', claudeSessionId = NULL, agentSessions = NULL, updatedAt = ? WHERE workspaceId = ?"
     ).run(now, workspaceId)
   })()
-  for (const id of ids) void transcriptRequest('clear', id).catch(console.error)
+  for (const id of ids) {
+    void transcriptRequest('clear', id).catch(console.error)
+    kvDel(cutsKey(id))
+  }
   tails.forgetAll()
   tellCleared(ids)
   return ids
@@ -1756,6 +1787,7 @@ export function deleteChat(chatId: string): void {
   db.prepare('DELETE FROM chat_data WHERE id = ?').run(chatId)
   kvDel(pendingKey(chatId))
   kvDel(nowKey(chatId))
+  kvDel(cutsKey(chatId))
 }
 
 /**
@@ -1958,17 +1990,6 @@ export function kvSet(key: string, value: string): void {
   db.prepare(
     'INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
   ).run(key, value)
-}
-
-/**
- * The workspace a chat belongs to. Per-chat browser panes are keyed by chat id,
- * so main needs this to derive a chat pane's session partition (which stays
- * per-project, so logins are shared across a project's chats).
- */
-export function getChatWorkspace(chatId: string): string | undefined {
-  const row = db.prepare('SELECT workspaceId FROM chats WHERE id = ?').get(chatId) as
-    { workspaceId: string } | undefined
-  return row?.workspaceId
 }
 
 /** A workspace's project path, for resolving a relative file path the agent passes. */
@@ -2648,11 +2669,6 @@ export function ensureDesktopWorkspace(): { workspaceId: string; cwd: string } {
 }
 
 function registerStoreIpcTail(): void {
-  // The desk is a real folder and ./files links straight to it (see chat-home),
-  // so there is nothing per-file to sync. Kept as a no-op because the renderer
-  // still calls it after the one-time migration; it simply confirms the link.
-  ipcMain.handle('desktop:sync-files', () => join(app.getPath('userData'), 'desktop-chat', 'files'))
-
   ipcMain.handle('store:createWorkspace', (_e, groupId: string, name: string, path: string) => {
     // Create it, THEN read the tree. Object properties evaluate in order, so
     // `{ tree: getTree(), workspaceId: createWorkspace(...) }` read the tree
@@ -2905,6 +2921,9 @@ function registerStoreIpcTail(): void {
     const ack = await saveTranscriptPatch(chatId, patch)
     db.prepare('UPDATE chats SET updatedAt=? WHERE id=?').run(Date.now(), chatId)
     return ack
+  })
+  ipcMain.on('chat:pins-changed', (_e, chatId: string) => {
+    if (typeof chatId === 'string') chatHistoryBus.emit('changed', chatId)
   })
   // Compatibility for old callers; no renderer autosave sends a complete blob anymore.
   ipcMain.on('chat:save', (_e, chatId: string, data: string) => {

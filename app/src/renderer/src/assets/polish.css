@@ -72,14 +72,6 @@
   scrollbar-gutter: stable;
 }
 
-/* Conductor chat → "X wants to run a command" banner: Deny was filled like Approve, so the two
-   answers looked equally safe, while the same ask on the agent's card shows Approve filled and
-   Deny quiet. Deny is the quiet outline here too. */
-.cd-esc-btns button:nth-child(2) {
-  background: transparent;
-  color: var(--text-primary);
-}
-
 /* Conductor → Search agents: the clear button was WebKit's default bright-blue cross, the one
    saturated blue in a grey toolbar. A quiet grey circled cross in the theme's tertiary colour,
    stronger on hover. */
@@ -96,20 +88,6 @@
 }
 .cd-search::-webkit-search-cancel-button:hover {
   background: var(--text-secondary);
-}
-
-/* Conductor chat → permission banner in a narrow chat column: the three buttons never wrapped,
-   so the agent's name was squeezed to "anal… #10…". The text keeps at least 160px; below that
-   the buttons move to their own line, right-aligned. */
-.cd-esc {
-  flex-wrap: wrap;
-  row-gap: 8px;
-}
-.cd-esc-text {
-  flex: 1 1 160px;
-}
-.cd-esc-btns {
-  margin-left: auto;
 }
 
 /* Conductor receipts ("↳ Sent to <agent> WD-231 · #123   Move ▾") in a narrow chat column: the

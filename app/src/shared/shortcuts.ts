@@ -312,9 +312,3 @@ export function clashOf(accelerator: string, except = 'sidebar', mac = true): Cl
   return null
 }
 
-export interface SidebarKeyState {
-  /** The accelerator in use for Toggle Sidebar. */
-  key: string
-  /** The built-in default, for Reset. */
-  isDefault: boolean
-}

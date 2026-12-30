@@ -51,6 +51,23 @@ function allOut(list: Account[]): string {
 }
 
 /**
+ * Chats just moved with their cut-off message sent again. Their last words stay the limit line until the
+ * agent speaks, and it counts as busy only once it has started: until then a second Move must not take it
+ * for stuck, cut it and send the message twice (#725's review, 2026-12-28).
+ */
+const CARRYING_ON_MS = 15_000
+const carryingOn = new Map<string, number>()
+export const forgetCarryingOn = (): void => carryingOn.clear()
+
+/**
+ * It ended on the limit line (`ended`), or a message is held until a reset (`waits`), and nothing carries it
+ * on yet. A move ends the wait it finds, so one that is there after a move is a new limit: the agent is stuck
+ * again, however short ago it was moved, and the pick must send (it also ends that wait).
+ */
+const isStuck = (chatId: string, busy: boolean, ended: boolean, waits: boolean): boolean =>
+  !busy && (waits || (ended && Date.now() - (carryingOn.get(chatId) ?? -Infinity) >= CARRYING_ON_MS))
+
+/**
  * Put a chat on `target` (an account id or name, or 'best': the preferred account
  * while it has room, else the most headroom). From its next turn; if it ended on a
  * limit message (`resend`), the instruction it was given is sent again now.
@@ -84,9 +101,12 @@ export async function moveChatToAccount(
   if (opts.atWrite) opts.atWrite(write)
   else write()
   broadcastToWindows('accounts:changed')
-  // Stuck: it ended on the limit line, or a message is held until a reset.
-  const resend = opts.resend ?? (endedOnLimit(chatId) || resumeAtFor(chatId) !== null)
-  const how = applyAccountMove(chatId, to.id, resend, !!opts.busy)
+  const waits = resumeAtFor(chatId) !== null
+  const ended = opts.resend === undefined && (waits || endedOnLimit(chatId))
+  const resend = opts.resend ?? isStuck(chatId, !!opts.busy, ended, waits)
+  // Ended on the limit but moved a moment ago: it is starting, so it is treated as mid-turn, never cut.
+  const how = applyAccountMove(chatId, to.id, resend, !!opts.busy || (ended && !resend))
+  if (resend) carryingOn.set(chatId, Date.now())
   return { ok: true, account: { id: to.id, name: to.name }, how, resent: resend }
 }
 
@@ -110,45 +130,16 @@ export async function moveLimitedChats(
     } catch {
       continue
     }
+    // Working again: it carries on where it is, whatever its last words were.
+    if (isBusy(chatId)) continue
     const on = accountForChat(provider, chatId)
-    const stuck = endedOnLimit(chatId) || resumeAtFor(chatId) !== null
-    if (!stuck && !on.limitedUntil) continue
-    if (isBusy(chatId) && !stuck) continue
-    const r = await moveChatToAccount(chatId, target, { resend: stuck, busy: isBusy(chatId) })
+    const waits = resumeAtFor(chatId) !== null
+    const ended = waits || endedOnLimit(chatId)
+    const stuck = isStuck(chatId, false, ended, waits)
+    if (!stuck && (ended || !on.limitedUntil)) continue
+    const r = await moveChatToAccount(chatId, target, { resend: stuck })
     if (r.ok && r.account) moved.push({ chatId, account: r.account.name })
     else if (!r.ok) error = r.error
   }
   return { moved, ...(error && !moved.length ? { error } : {}) }
-}
-
-/** The accounts an agent could run on, how full each is, and the best one. */
-export function accountChoices(chatId: string): {
-  current: string | null
-  accounts: {
-    id: string
-    name: string
-    detail: string
-    limitedUntil: number | null
-    usage: Account['usage']
-    isDefault: boolean
-    needsAuth: string | null
-  }[]
-  best: string | null
-} {
-  const provider = getChatProvider(chatId)
-  const list = listAccounts(provider)
-  const current = accountForChat(provider, chatId)
-  return {
-    current: current.id,
-    accounts: list.map((a) => ({
-      id: a.id,
-      name: a.name,
-      detail: a.detail,
-      limitedUntil: a.limitedUntil,
-      usage: a.usage,
-      isDefault: a.isDefault,
-      needsAuth: a.needsAuth
-    })),
-    best: bestAccount(list)?.id ?? null
-  }
 }

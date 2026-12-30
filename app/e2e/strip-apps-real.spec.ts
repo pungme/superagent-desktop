@@ -172,7 +172,7 @@ test('real stores: membership, temporary tools, own panes and 0/4/12 apps', asyn
     await setMembership([], originals)
 
     const own: string[] = []
-    for (const catalog of ['freezer', 'reading-list', 'workout-log', 'birthdays', 'habits']) {
+    for (const catalog of ['meetings', 'follow-ups', 'weekly-report', 'research', 'bills']) {
       await page.evaluate((id) => window.cove.userApps.addOurs(id), catalog)
       const all = await page.evaluate(() => window.cove.userApps.list())
       own.push(all.find((a) => a.catalogId === catalog)!.id)

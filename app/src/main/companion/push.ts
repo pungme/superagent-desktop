@@ -15,14 +15,6 @@ import type { PushAsk } from '../../shared/push-digest'
  * is on screen right now (it already sees the event live).
  */
 
-export interface PushRequest {
-  token: string
-  env: 'production' | 'sandbox'
-  payload: Record<string, unknown>
-  collapseId?: string
-  pushType?: 'alert'
-}
-
 export type PushKind = 'approval' | 'done' | 'needs-you' | 'test'
 
 export interface PushEvent {

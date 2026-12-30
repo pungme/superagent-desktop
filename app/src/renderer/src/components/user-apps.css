@@ -366,3 +366,51 @@ button.appsp-tile:hover { background: var(--hover); }
 
 .appsp h3 { margin: 20px 0 8px; font-size: 12px; color: var(--text-secondary); font-weight: 600; }
 .appsp-open > svg { flex-shrink: 0; }
+
+/* ---------- apps as agents: the job on the Apps page, the agent above its app ---------- */
+.appsp h1.appsp-hero { margin: 10px 0 4px; font-size: 30px; line-height: 1.15; letter-spacing: -0.022em; font-weight: 700; }
+.appsp-sub { margin: 0 0 18px; font-size: 14px; color: var(--text-secondary); }
+.appsp-agents { display: grid; grid-template-columns: repeat(auto-fill, minmax(236px, 1fr)); gap: 10px; margin-top: 10px; }
+.appsp-agent { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 14px; border: 1px solid var(--border); border-radius: 14px; }
+.appsp-agent .appsp-open { flex: 1; align-items: flex-start; margin: -6px -8px 0; }
+.appsp-agent .appsp-open small { margin-top: 2px; line-height: 1.4; }
+.appsp-agent .appsp-start { align-self: flex-start; }
+.appsp-tile small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.appsp-tile small.own { color: var(--text-tertiary); }
+.appsp-tile small .uapp-dot { display: inline-block; margin-right: 6px; vertical-align: 1px; }
+.appsp-item dd ul { margin: 0; padding-left: 16px; }
+.appsp-item dd li + li { margin-top: 4px; }
+
+.uapp-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--text-tertiary); }
+.now .uapp-dot { background: var(--uapp-live); animation: uapp-pulse 1.6s ease-in-out infinite; }
+.needs .uapp-dot { background: var(--uapp-warn); }
+:root { --uapp-live: #1f8a53; }
+:root[data-theme='dark'] { --uapp-live: #4cc58a; }
+@keyframes uapp-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .now .uapp-dot { animation: none; } }
+
+.uapp-agentbar { flex: none; display: flex; align-items: center; gap: 9px; min-height: 42px; box-sizing: border-box; padding: 5px 10px 5px 16px; border-bottom: 1px solid var(--border); background: var(--bg-content); }
+.uapp-doing { flex: 1 1 auto; display: flex; align-items: baseline; gap: 7px; min-width: 0; margin: 0; font-size: 12.5px; color: var(--text-secondary); }
+.uapp-doing b { flex: none; font-weight: 600; color: var(--text-primary); }
+.uapp-doing b:empty { display: none; }
+.needs .uapp-doing b { color: var(--uapp-warn); }
+.uapp-doing span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.uapp-doing small { flex: none; font-size: 12px; color: var(--text-tertiary); }
+.uapp-own { flex: none; display: inline-flex; }
+.uapp-own.on { border: 1px solid var(--border); border-radius: 8px; }
+.uapp-own.on .uapp-act + .uapp-act { border-left: 1px solid var(--border); border-radius: 0 7px 7px 0; color: var(--text-primary); }
+.uapp-own em { font-style: normal; font-weight: 600; color: var(--uapp-warn); }
+.uapp-job { flex: none; padding: 5px 12px; border: 0; border-radius: 8px; background: var(--text-primary); color: var(--bg-content); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.uapp-job:hover:not(:disabled) { opacity: 0.88; }
+.uapp-job:disabled { opacity: 0.35; }
+.uapp-job:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* A narrow app: the agent's words on their own line, what to press under them. */
+.uapp-agentbar:has(.uapp-own) { flex-wrap: wrap; }
+.uapp-agentbar:has(.uapp-own) .uapp-doing { flex: 1 1 260px; }
+
+.uapp-owntime blockquote { margin: 10px 0 14px; padding: 10px 13px; border-radius: 10px; background: var(--hover); }
+.uapp-owntime ul { margin: 16px 0 0; padding-left: 17px; color: var(--text-secondary); }
+.uapp-owntime li + li { margin-top: 5px; }
+.uapp-when { display: flex; align-items: center; gap: 8px; }
+.uapp-when select { height: 32px; padding: 0 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-content); color: var(--text-primary); font: inherit; }
+.uapp-when select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

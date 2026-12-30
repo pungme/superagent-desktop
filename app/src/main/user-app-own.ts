@@ -1,0 +1,122 @@
+import { randomUUID } from 'node:crypto'
+import type Database from 'better-sqlite3'
+import { agentOf } from '../shared/app-catalog'
+import { lastSlot, nextSlot, nominalMs, parseSchedule } from '../shared/app-schedule'
+import type { AppOwnTime } from '../shared/user-apps'
+import type { Routine } from './routines'
+import type { AppRow } from './user-apps-store'
+
+/**
+ * An app's agent working by itself: a routine like any other (it is in the Routines list, and can be
+ * paused or deleted there), whose run is a message into the app's own chat. So the agent has exactly
+ * the tools, the folder and the permission mode it has when the person asks, and whatever it asks for
+ * waits for the person. Off until the person switches it on; only for our own apps; only while
+ * Superagent is open.
+ */
+type Db = Database.Database
+
+export function ownTime(db: Db, appId: string): AppOwnTime | undefined {
+  try {
+    const r = db
+      .prepare('SELECT schedule, enabled, nextRunAt, lastRunStatus, lastRunSummary FROM routines WHERE appId = ?')
+      .get(appId) as
+      | { schedule: string; enabled: number; nextRunAt: number; lastRunStatus: string | null; lastRunSummary: string | null }
+      | undefined
+    if (!r) return undefined
+    const missed = r.lastRunStatus === 'error' || r.lastRunStatus === 'skipped'
+    return { when: r.schedule, on: !!r.enabled, next: r.nextRunAt, ...(missed && r.lastRunSummary ? { missed: r.lastRunSummary } : {}) }
+  } catch {
+    return undefined // no routines table yet: the list is read while the app starts
+  }
+}
+
+/** The person's switch. `when` null: stop. False when this app has nothing it can do by itself. */
+export function setOwnTime(db: Db, a: AppRow, home: { workspaceId: string; cwd: string }, when: string | null, now = Date.now()): boolean {
+  if (when === null) {
+    db.prepare('UPDATE routines SET enabled = 0 WHERE appId = ?').run(a.id)
+    return true
+  }
+  const own = agentOf(a)?.own
+  const slot = parseSchedule(when)
+  if (!own || !slot) return false
+  const have = db.prepare('SELECT id FROM routines WHERE appId = ?').get(a.id) as { id: string } | undefined
+  if (have)
+    db.prepare(
+      'UPDATE routines SET enabled = 1, schedule = ?, intervalMs = ?, nextRunAt = ?, chatId = ?, lastRunStatus = NULL, lastRunSummary = NULL WHERE id = ?'
+    ).run(when, nominalMs(slot), nextSlot(slot, now), a.chatId, have.id)
+  else
+    db.prepare(
+      `INSERT INTO routines (id, workspaceId, workspacePath, prompt, intervalMs, enabled, nextRunAt, chatId, appId, schedule)
+       VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`
+    ).run(randomUUID(), home.workspaceId, home.cwd, own.job, nominalMs(slot), nextSlot(slot, now), a.chatId, a.id, when)
+  return true
+}
+
+export function dropOwnTime(db: Db, appId: string): void {
+  try {
+    db.prepare('DELETE FROM routine_runs WHERE routineId IN (SELECT id FROM routines WHERE appId = ?)').run(appId)
+    db.prepare('DELETE FROM routines WHERE appId = ?').run(appId)
+  } catch {
+    // no routines table yet
+  }
+}
+
+/** What the agent is told. Opens with [Superagent]: it is not the person talking, and the chat says so. */
+export function ownWords(name: string, job: string, forDay: number): string {
+  const d = new Date(forDay)
+  const day = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((x) => String(x).padStart(2, '0')).join('-')
+  const weekday = d.toLocaleDateString('en-US', { weekday: 'long' })
+  return [
+    `[Superagent] ${name} works by itself now, as the person set it up. This is the job for ${weekday}, ${day}:`,
+    job,
+    'Use only what is in the app and what this job names. The person may not be at the Mac: send, post, pay and delete nothing, and do not change the page. If there is nothing to do, say that in one short line and stop. Otherwise put your work in with apps_hand_in and say in one or two short lines what you did.'
+  ].join('\n')
+}
+
+export interface OwnDeps {
+  app: (id: string) => { name: string; chatId: string; origin: string } | undefined
+  working: (chatId: string) => boolean
+  waits: (chatId: string) => string | null
+  send: (chatId: string, text: string) => Promise<{ ok: true } | { ok: false; error: string }>
+  /** The agent's newest words, with when they came. */
+  latest: (chatId: string) => { text: string; at: number } | undefined
+  now: () => number
+  sleep: (ms: number) => Promise<void>
+}
+export type OwnRun = { status: 'ok' | 'error' | 'skipped'; summary: string; again?: number; gone?: true }
+
+/** Set by user-apps.ts, read by routines.ts: how an app's agent is given its job. Here, so neither has to load the other. */
+type AppJob = (r: Pick<Routine, 'prompt' | 'nextRunAt'> & { appId: string; schedule: string }) => Promise<OwnRun>
+let appJob: AppJob | undefined
+export function setAppJob(f: AppJob): void {
+  appJob = f
+}
+export const appJobRunner = (): AppJob | undefined => appJob
+
+const HOUR = 3_600_000
+/** One run: say it in the app's chat, wait for the answer. Skipped, it is tried again within the hour. */
+export async function runOwnJob(r: Pick<Routine, 'prompt' | 'nextRunAt'> & { appId: string; schedule: string }, d: OwnDeps): Promise<OwnRun> {
+  const a = d.app(r.appId)
+  const slot = parseSchedule(r.schedule)
+  if (!a || a.origin !== 'ours' || !slot) return { status: 'skipped', summary: 'The app is gone.', gone: true }
+  const start = d.now()
+  if (d.working(a.chatId)) return { status: 'skipped', summary: 'Its agent was busy. It tries again soon.', again: start + HOUR / 4 }
+  if (d.waits(a.chatId)) return { status: 'skipped', summary: 'It waits for your answer first.', again: start + HOUR }
+  // Late, it is for the day it was meant for; run by hand, for today.
+  const sent = await d.send(a.chatId, ownWords(a.name, r.prompt, r.nextRunAt <= start ? lastSlot(slot, start) : start))
+  if (!sent.ok) return { status: 'error', summary: `Its agent could not start: ${sent.error}` }
+  let quiet = 0
+  while (d.now() - start < HOUR) {
+    await d.sleep(2000)
+    if (d.waits(a.chatId)) return { status: 'ok', summary: 'It needs you to go on.' }
+    if (d.working(a.chatId)) {
+      quiet = 0
+      continue
+    }
+    const said = d.latest(a.chatId)
+    if (said && said.at >= start) return { status: 'ok', summary: said.text }
+    // Nothing said and nothing running: a moment for an agent that is still starting, no longer.
+    if (++quiet > 45) return { status: 'error', summary: 'Its agent stopped before it was done.' }
+  }
+  return { status: 'ok', summary: 'Still at it after an hour.' }
+}

@@ -425,26 +425,3 @@ export function FoldersPreview({ onClose }: { onClose: () => void }): React.JSX.
   )
 }
 
-/** "Folders: 6 agent folders, 5.8 GB · Clean up now…", with the dry run under it. */
-export function FoldersLine({ compact = false }: { compact?: boolean }): React.JSX.Element | null {
-  const view = useFoldersView()
-  const [open, setOpen] = useState(false)
-  if (!view) return null
-  // Known only after a dry run measured every folder; nothing is measured just to draw this line.
-  const size = view.bytes ? `, ${formatBytes(view.bytes)}` : ''
-  return (
-    <div className={`cc-folders${compact ? ' compact' : ''}`} data-testid="folders-line">
-      <div className="cc-folders-row">
-        <span>
-          <b>Folders</b> {view.count} agent folder{view.count === 1 ? '' : 's'}
-          {view.count ? size : ''}
-          {view.choice === 'off' ? ' · auto clean-up off' : ''}
-        </span>
-        <button className="cc-link" data-testid="folders-open" onClick={() => setOpen((v) => !v)}>
-          {open ? 'Hide' : 'Clean up now…'}
-        </button>
-      </div>
-      {open && <FoldersPreview onClose={() => setOpen(false)} />}
-    </div>
-  )
-}

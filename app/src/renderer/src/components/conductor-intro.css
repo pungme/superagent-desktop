@@ -89,18 +89,6 @@
   border: 1px solid var(--border-strong);
   background: var(--group-card);
 }
-.cs-quiet {
-  border: none;
-  background: none;
-  color: var(--text-secondary);
-  font-size: 13px;
-  padding: 10px 14px;
-  border-radius: 9px;
-}
-.cs-quiet:hover {
-  background: var(--hover);
-  color: var(--text-primary);
-}
 .cs-err {
   margin: 10px 0 0;
   font-size: 12px;

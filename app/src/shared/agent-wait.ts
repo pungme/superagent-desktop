@@ -24,15 +24,6 @@ export type WaitSpec =
   /** Free text, the last resort: re-asked after a while, never checked. */
   | { kind: 'other'; what: string }
 
-export const WAIT_KINDS = [
-  'agent',
-  'release',
-  'person_action',
-  'external',
-  'time',
-  'other'
-] as const
-
 const clip = (s: unknown, n: number): string =>
   typeof s === 'string' ? s.replace(/\s+/g, ' ').trim().slice(0, n) : ''
 

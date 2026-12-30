@@ -122,15 +122,15 @@ for (const theme of ['light', 'dark'] as const)
       await shoot(app, page, id, at('change-narrow'))
       await size(1440)
 
-      for (const c of ['freezer', 'habits']) await page.evaluate((c) => window.cove.userApps.addOurs(c), c)
+      for (const c of ['follow-ups', 'bills']) await page.evaluate((c) => window.cove.userApps.addOurs(c), c)
       await expect.poll(async () => (await list()).length).toBe(3)
-      const freezer = await page.evaluate(
-        async () => (await window.cove.userApps.list()).find((a) => a.catalogId === 'freezer')!.id
+      const first = await page.evaluate(
+        async () => (await window.cove.userApps.list()).find((a) => a.catalogId === 'follow-ups')!.id
       )
-      await openFromPage(page, freezer)
+      await openFromPage(page, first)
       await expect(pane).toBeVisible()
       await page.waitForTimeout(1500)
-      await shoot(app, page, freezer, at('ready-one-open'))
+      await shoot(app, page, first, at('ready-one-open'))
       await row.click()
       await expect(store.locator('.appsp-mine')).toHaveCount(3)
       await page.waitForTimeout(400)
@@ -149,7 +149,7 @@ for (const theme of ['light', 'dark'] as const)
               id: `look-${i}`, name, chatId: `look-chat-${i}`, icon: icons[i], color: colors[i % 4],
               position: i, createdAt: 1, updatedAt: 1, undo: i % 2, empty: false,
               origin: i === 7 ? 'received' : i < 5 ? 'ours' : 'made',
-              catalogId: ['freezer', 'habits', 'birthdays', 'reading-list', 'workout-log'][i] ?? null,
+              catalogId: ['meetings', 'follow-ups', 'weekly-report', 'research', 'bills'][i] ?? null,
               working: i === 6, unsaved: i === 9
             }))
           )

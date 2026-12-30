@@ -69,6 +69,10 @@ export type WireEventData =
       via?: 'conductor' | 'agent'
     }
   | { kind: 'assistant'; id: string; text: string }
+  /** "Edit & resend": the events from number `from` up to, not including, `to` are gone from the chat. What
+   *  came after those, before this event, stays. A phone from before does not know the kind and keeps
+   *  showing them, as it does after an Edit in the window. */
+  | { kind: 'cut'; from: number; to: number }
   | { kind: 'thinking'; id: string; text: string }
   | {
       kind: 'tool'
@@ -195,6 +199,10 @@ export interface SecureAsk {
   chat: string
   expiresAt: number
 }
+
+/** The same card for turning on Auto-allow from a phone (main/companion/auto-allow-phone.ts). `what` is in the
+ *  digest and its id is known there only: a signature for one is no good for the other. */
+export type AutoAllowAsk = Omit<SecureAsk, 'what'> & { what: 'auto-allow' }
 
 /** A persisted, replayable entry. `seq` is per chat and strictly increasing. */
 export interface WireEvent {
@@ -665,6 +673,8 @@ export type ServerFrame =
   | { t: 'battery'; battery: WireBattery | null }
   /** Save for later: a chat's prompts set aside, whenever they change (on the Mac or a phone). */
   | { t: 'saved'; chatId: string; prompts: WireSavedPrompt[] }
+  /** A chat's pins or its "Until done" changed on the Mac or another phone: ask again if it is on screen. */
+  | { t: 'history'; chatId: string }
   /** The prompt library changed; only to a phone whose hello caps include 'prompts'. */
   | { t: 'prompts'; rev: string }
   /** Remote control: a piece of the Mac's screen, while a session is running. */
@@ -745,16 +755,79 @@ export interface WireWorktree {
 
 /** A. Agents: run a whole Conductor from the phone (rows 3, 4, 5, 11, 12, 17, 18). Answered by main/companion/agents-rpc.ts; a name not answered yet is refused as unknown. */
 export type AgentsMethod =
+  /** {chatId} -> WireAgentDetails */
   | 'agents.details'
+  /** {workspaceId, chatId?, to: account id | 'best'} -> WireAccountMove. Without chatId: every agent stuck on a used-up account. */
   | 'agents.moveAccount'
-  | 'agents.mainStatus'
+  /** {workspaceId} -> {}; refused in words when it is no plain fast-forward. That main is behind is `mainBehind` of `conductor.get`. */
   | 'agents.pullMain'
+  /** {workspaceId} -> {chats}: the project's chats a Conductor could take over, newest first. */
+  | 'agents.chats'
+  /** {} -> {rules: WireAutoAllowRule[]} */
   | 'agents.autoAllowRules'
+  /** {workspaceId, on, keep} -> {rules, ask?}; `ask`: nothing changed yet, sign it: {id, digest, sig} -> {rules}. */
   | 'agents.autoAllowRule'
+
+/** One Conductor's Auto-allow switch. */
+export interface WireAutoAllowRule {
+  workspaceId: string
+  project: string
+  on: boolean
+  /** Stays on after Superagent restarts. */
+  keep: boolean
+}
+
+/** What an agent did (shared/agent-card.ts AgentDetails), cut to what a phone's link takes. */
+export interface WireAgentDetails {
+  report?: { text: string; at: number }
+  /** The report is longer than what is here. */
+  reportCut?: boolean
+  steps: { at: number; tool?: string; text: string }[]
+  instruction?: { text: string; at: number; notice?: boolean }
+  background: number
+  commits: { sha: string; subject: string; at: number }[]
+  /** Commits not on main in all; `commits` holds the newest. */
+  unmerged: number
+}
+
+export interface WireAccountMove {
+  moved: { chatId: string; account: string }[]
+  /** Why nothing, or not everything, moved. */
+  why?: string
+}
 
 /** B. Chat: nothing in a chat needs the Mac (rows 2, 7, 10, 25). Answered by main/companion/history-rpc.ts; a name not answered yet is refused as unknown. */
 export type HistoryMethod =
-  'history.before' | 'history.untilDone' | 'history.pins' | 'history.pin' | 'history.editResend'
+  | 'history.before'
+  | 'history.untilDone'
+  | 'history.pins'
+  | 'history.pin'
+  | 'history.editResend'
+  | 'history.files'
+
+/** `history.before`: events older than the ones asked with, oldest first. `atStart`: there are none before them. */
+export interface WireHistoryPage {
+  events: WireEvent[]
+  atStart: boolean
+}
+
+/** `history.untilDone`. `hint`: what it does, in the Mac's words. `max`: the most times it is sent on in one run. */
+export interface WireUntilDone {
+  on: boolean
+  count: number
+  max: number
+  note: string
+  hint: string
+}
+
+/** `history.pins`, in the order of the conversation. No `seq`: the phone's log does not have it. */
+export interface WirePin {
+  id: string
+  role: 'user' | 'assistant'
+  text: string
+  at?: number
+  seq?: number
+}
 
 /** `lists.archived`. */
 export interface WireArchive {

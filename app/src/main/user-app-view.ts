@@ -1,13 +1,14 @@
 import { BrowserWindow, session, WebContentsView, type Session, type WebContents } from 'electron'
-import { existsSync, watch, type FSWatcher } from 'node:fs'
+import { watch, type FSWatcher } from 'node:fs'
 import { join } from 'node:path'
 import { toWindowPixels, withoutStealingFocus, type BrowserBounds } from './browser'
-import { watchPlace } from './keyboard-owner'
+import { hasKeyboard, watchPlace } from './keyboard-owner'
 import { raiseOverlays } from './overlay-stack'
 import { clampToContent } from './pane-guard'
 import { disown, takeOut } from './user-app-lock'
 import { pickForPage } from './user-app-pick'
 import { AppKeeper } from './user-app-keep'
+import { teller } from './user-app-tell'
 import { APP_LIMITS, APP_SCHEME } from '../shared/user-apps'
 import {
   appHeaders,
@@ -45,6 +46,7 @@ interface Live {
   stale: boolean
   watcher: FSWatcher | null
   reload?: ReturnType<typeof setTimeout>
+  beside?: ReturnType<typeof teller>
 }
 const live = new Map<string, Live>()
 
@@ -210,6 +212,7 @@ async function lockPage(
 function close(l: Live): void {
   live.delete(l.id)
   clearTimeout(l.reload)
+  l.beside?.stop()
   l.watcher?.close()
   try {
     if (!l.window.isDestroyed()) l.window.contentView.removeChildView(l.view)
@@ -262,6 +265,19 @@ function sourceChanged(l: Live): void {
     else l.stale = true
   }, 250)
 }
+/** Its agent handed something in, or left a file beside the page (user-app-tell.ts): two fixed sentences. */
+const besideOf = (l: Live): ReturnType<typeof teller> =>
+  teller({
+    alive: () => live.get(l.id) === l && !l.window.isDestroyed() && !l.view.webContents?.isDestroyed(),
+    keys: () => l.shown && l.window.isFocused() && hasKeyboard(l.window, `sa-app:${l.id}`),
+    tell: (keys) =>
+      l.view.webContents.executeJavaScript(
+        keys
+          ? "dispatchEvent(new CustomEvent('sa-files',{cancelable:true,detail:true}))===false"
+          : "dispatchEvent(new CustomEvent('sa-files',{cancelable:true,detail:false}))===false"
+      ),
+    reload: () => sourceChanged(l)
+  })
 function freshen(l: Live): void {
   if (!l.stale) return
   l.stale = false
@@ -305,8 +321,11 @@ function open(window: BrowserWindow, id: string): Promise<Live> {
       keep.release(id)
       if (!window.isDestroyed()) window.webContents.send('user-apps:gone', id)
     })
+    const beside = (next.beside = besideOf(next))
     try {
-      next.watcher = watch(paths(id).files, { recursive: true }, () => sourceChanged(next))
+      next.watcher = watch(paths(id).files, { recursive: true }, (_e, f) =>
+        f && f !== 'index.html' ? beside.changed() : sourceChanged(next)
+      )
       next.watcher.on('error', () => undefined)
     } catch {
       // Not watched: the ↻ in its toolbar still shows the newest.
@@ -394,6 +413,9 @@ export async function appStill(id: string): Promise<string | null> {
 
 /* ---------- its agent's look at it ---------- */
 
+/** More than an app can keep. How much of it an agent reads at once is said in user-apps-tools.ts. */
+const RESULT_MAX = 16 * 1024 * 1024
+
 export interface AppCheck {
   png: Buffer | null
   errors: string[]
@@ -407,7 +429,7 @@ export interface AppCheck {
  */
 export function checkApp(
   id: string,
-  o: { width?: number; height?: number; run?: string } = {}
+  o: { width?: number; height?: number; run?: string; query?: string } = {}
 ): Promise<AppCheck> {
   return withoutStealingFocus(async () => {
     const ses = await lockedSession(id)
@@ -438,7 +460,7 @@ export function checkApp(
       disown(wc)
       await lockPage(id, wc, { get: () => copy, save: (d) => (copy = d) })
       let result: string | undefined
-      await within(wc.loadURL(`${APP_SCHEME}://${id}/index.html`), 8000, 'opening')
+      await within(wc.loadURL(`${APP_SCHEME}://${id}/index.html${o.query ?? ''}`), 8000, 'opening')
       if (o.run) {
         const v = await within(
           wc.executeJavaScript(
@@ -448,7 +470,7 @@ export function checkApp(
           8000,
           'script'
         )
-        if (typeof v === 'string') result = v.slice(0, 4000)
+        if (typeof v === 'string') result = v.slice(0, RESULT_MAX)
       }
       await new Promise((r) => setTimeout(r, 400))
       const img = await within(wc.capturePage(), 5000, 'picture')
@@ -459,4 +481,3 @@ export function checkApp(
   })
 }
 
-export const appHasPage = (id: string): boolean => existsSync(join(paths(id).files, 'index.html'))

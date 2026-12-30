@@ -36,8 +36,10 @@ permissions:
 # the artifacts of a public repository, a draft only those who can push. A draft has no tag and no
 # updater reads it. `publish` makes it public in one call, with the Mac files complete.
 #
-# When a part failed the draft is gone: use "Re-run all jobs", not "Re-run failed jobs" (that stops
-# within a minute and says so).
+# When a check or a build failed the draft is gone: use "Re-run all jobs". "Re-run failed jobs" stops
+# within a minute and says so: `draft` does not run again then, so its `attempt` is an older one.
+# When the release is out already (`publish` lost its connection right after, or `mirror`,
+# `windows` or `windows-beta` failed) it is the other way round: use "Re-run failed jobs".
 #
 # Mac runners: two here, two in mac-tests.yml on the same push; GitHub runs five at once.
 jobs:
@@ -51,6 +53,7 @@ jobs:
       version: ${{ steps.draft.outputs.version }}
       skip: ${{ steps.draft.outputs.skip }}
       release-id: ${{ steps.draft.outputs.release-id }}
+      attempt: ${{ github.run_attempt }}
     defaults:
       run:
         working-directory: app
@@ -80,6 +83,17 @@ jobs:
         working-directory: app
     steps:
       - uses: actions/checkout@v4
+      # No token that can see drafts in the jobs that run the checks, so by number.
+      - &draft-of-this-try
+        name: Set up, the draft is of this try
+        run: |
+          if [ "$MADE_IN" != "$THIS_TRY" ]; then
+            echo '::error::The draft of the last try is gone. Use "Re-run all jobs", not "Re-run failed jobs".'
+            exit 1
+          fi
+        env:
+          MADE_IN: ${{ needs.draft.outputs.attempt }}
+          THIS_TRY: ${{ github.run_attempt }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -100,6 +114,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - *draft-of-this-try
       # As in the Mac job: some tests compile the native helpers.
       - &newest-xcode
         name: Use the newest Xcode

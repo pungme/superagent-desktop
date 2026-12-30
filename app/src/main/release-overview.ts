@@ -105,8 +105,3 @@ export function refreshUnreleased(projectPath: string | null | undefined, force 
     .finally(() => running.delete(projectPath))
 }
 
-/** Tests. */
-export function resetUnreleasedCache(): void {
-  cache.clear()
-  running.clear()
-}

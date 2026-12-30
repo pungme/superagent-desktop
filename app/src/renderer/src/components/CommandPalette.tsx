@@ -625,7 +625,7 @@ export function CommandPalette({
         id: 'app.get',
         label: 'Apps',
         subtitle: 'Your apps, ready ones to add, and one somebody sent you',
-        keywords: 'apps store add freezer habits send receive',
+        keywords: 'apps store add meetings follow-ups report research bills send receive',
         run: showApps
       },
       {

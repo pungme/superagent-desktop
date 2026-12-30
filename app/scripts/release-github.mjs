@@ -125,36 +125,57 @@ export function uploadWindows(gh, id, { version, sha, pathOf }) {
   gh(['release', 'upload', tag, pathOf('latest.yml'), '--clobber'])
 }
 
+/** GitHub drops a connection now and then; asking again changes nothing. */
+function readAgain(read, wait) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return read()
+    } catch (e) {
+      if (attempt === 3) throw e
+      wait()
+    }
+  }
+}
+
 /**
  * Public. The only place that makes a release public.
+ *
+ * A release that is public already, for this very commit and with these files, is only checked again:
+ * the run before this one got that far and lost its connection, and what comes after it (the feed for
+ * older betas, the site's Windows link) still has to run. "Re-run failed jobs" does that.
  *
  * A beta is a prerelease, never latest, so only clients with allowPrerelease pick it up. A stable
  * release must be latest, or the updater asks GitHub for the latest release, is told an older tag,
  * and reaches nobody: how 1.7.23 and 1.7.24 shipped to no one.
  */
-export function publishDraft(gh, id, { version, sha, files }) {
-  assertMacFiles(assertOpen(gh, id, { version, sha, draft: true }), version, files)
+export function publishDraft(gh, id, { version, sha, files, wait = () => {} }) {
+  const open = assertOpen(gh, id, { version, sha, draft: false })
+  assertMacFiles(open, version, files)
   const beta = isBeta(version)
-  gh([
-    'api',
-    '-X',
-    'PATCH',
-    `${REPO}/releases/${id}`,
-    '-F',
-    'draft=false',
-    '-F',
-    `prerelease=${beta}`,
-    '-f',
-    `make_latest=${!beta}`
-  ])
-  const r = readRelease(gh, id)
+  if (open.draft)
+    gh([
+      'api',
+      '-X',
+      'PATCH',
+      `${REPO}/releases/${id}`,
+      '-F',
+      'draft=false',
+      '-F',
+      `prerelease=${beta}`,
+      '-f',
+      `make_latest=${!beta}`
+    ])
+  const r = readAgain(() => readRelease(gh, id), wait)
   if (r.draft || r.prerelease !== beta || r.tag_name !== `v${version}`)
     throw new Error(
       `v${version} is not published as it should be: ${JSON.stringify({ draft: r.draft, prerelease: r.prerelease, tag: r.tag_name })}`
     )
   // gh's `release view --json isLatest` field doesn't exist on older gh builds;
   // ask the API which release GitHub actually serves as latest instead.
-  const latest = gh(['api', `${REPO}/releases/latest`, '-q', '.tag_name']).trim()
+  const latest = readAgain(
+    () => gh(['api', `${REPO}/releases/latest`, '-q', '.tag_name']).trim(),
+    wait
+  )
   if (beta && latest === `v${version}`)
     throw new Error(
       `v${version} is a beta but GitHub marked it latest: stable users would be pushed a prerelease.\n` +

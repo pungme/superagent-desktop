@@ -255,12 +255,15 @@ export function registerManageTools(server: McpServer, ctx: ManageToolsContext):
       if (prompt === undefined && intervalMinutes === undefined)
         return said('Give a new prompt, a new intervalMinutes, or both.', true)
       const { listRoutines, updateRoutineAndTell } = await import('./routines')
-      if (!listRoutines().some((r) => r.id === id)) return said(`There is no routine with the id "${id}".`, true)
+      const it = listRoutines().find((r) => r.id === id)
+      if (!it) return said(`There is no routine with the id "${id}".`, true)
+      if (it.schedule && intervalMinutes !== undefined)
+        return said('This is an app’s agent working by itself, on a day and hour the person sets above that app. Tell them that.', true)
       if (!updateRoutineAndTell(id, { prompt, intervalMinutes }))
         return said('The routine could not be changed (an empty prompt is refused).', true)
       const r = listRoutines().find((x) => x.id === id)
       return said(
-        `Updated: every ${r ? Math.round(r.intervalMs / 60_000) : intervalMinutes} min · ${(r?.prompt ?? prompt ?? '').replace(/\s+/g, ' ').slice(0, 160)}`
+        `Updated: ${r?.schedule ? 'same time' : `every ${r ? Math.round(r.intervalMs / 60_000) : intervalMinutes} min`} · ${(r?.prompt ?? prompt ?? '').replace(/\s+/g, ' ').slice(0, 160)}`
       )
     }
   )

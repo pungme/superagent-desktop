@@ -12,16 +12,9 @@ type State = ReturnType<typeof useStore.getState>
  * component renders in 10 s on the real stores) and a click waited behind them. A frozen view
  * keeps the last value it drew; the moment it is shown again the selector reads the store, so it
  * catches up in the frame it appears in.
+ *
+ * For a selector that builds a new object each time: it re-renders only when an entry changed.
  */
-export function useLiveStore<T>(selector: (s: State) => T, live: boolean): T {
-  const last = useRef<{ v: T } | null>(null)
-  return useStore((s) => {
-    if (live || last.current === null) last.current = { v: selector(s) }
-    return last.current.v
-  })
-}
-
-/** The same, for a selector that builds a new object each time: it re-renders only when an entry changed. */
 export function useLiveStoreShallow<T extends object>(selector: (s: State) => T, live: boolean): T {
   const last = useRef<{ v: T } | null>(null)
   return useStore(

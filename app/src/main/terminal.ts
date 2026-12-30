@@ -95,6 +95,3 @@ export function registerTerminalIpc(isDot: (w: BrowserWindow | null) => boolean)
   })
 }
 
-export function openTerminalCount(): number {
-  return terms?.count() ?? 0
-}

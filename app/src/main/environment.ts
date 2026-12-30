@@ -3,7 +3,7 @@ import { cancelAgentSignIn, signInAgent } from './agent-signin'
 import { execFile, spawn } from 'child_process'
 import { appendFileSync, readFileSync } from 'fs'
 import { homedir } from 'os'
-import { findBinary, loginShellExec, loginShellExecAsync } from './claude-cli'
+import { findBinary, loginShellExecAsync } from './claude-cli'
 import { installCommand, posixShell, useCliDirs } from './platform-shell'
 import { findGitBash } from './git-bash'
 import { ensureGit, gitLine, gitState, onGitState } from './git-download'
@@ -116,27 +116,6 @@ export async function detectVersionAsync(): Promise<
       }
     })
   )
-  if (AGENT_PROVIDERS.some((p) => found[p].installed)) versionCache = found
-  return found
-}
-
-/** Sync twin, for the few callers that run off the IPC path. */
-export function detectVersion(): Record<
-  AgentProvider,
-  { installed: boolean; version: string | null }
-> {
-  if (versionCache) return versionCache
-  const found = {} as Record<AgentProvider, { installed: boolean; version: string | null }>
-  for (const provider of AGENT_PROVIDERS) {
-    try {
-      const raw = loginShellExec(PROBES[provider].version)
-      found[provider] = raw
-        ? { installed: true, version: parseVersion(raw) }
-        : { installed: false, version: null }
-    } catch {
-      found[provider] = { installed: false, version: null }
-    }
-  }
   if (AGENT_PROVIDERS.some((p) => found[p].installed)) versionCache = found
   return found
 }
@@ -431,11 +410,6 @@ export function registerEnvironmentIpc(): void {
       if (!wc.isDestroyed()) wc.send('env:install-progress', line)
     })
   )
-  // Sign in, in a window of ours (agent-signin.ts). The old channel is kept
-  // for callers that only fire it; it no longer opens Terminal.
-  ipcMain.on('env:open-login', (e, provider: AgentProvider) => {
-    void signInAgent(provider, BrowserWindow.fromWebContents(e.sender))
-  })
   ipcMain.handle('env:sign-in', (e, provider: AgentProvider) =>
     signInAgent(provider, BrowserWindow.fromWebContents(e.sender))
   )

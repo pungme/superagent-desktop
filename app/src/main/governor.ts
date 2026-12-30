@@ -136,13 +136,6 @@ export function macIsLoaded(): boolean {
   return now().holdBack
 }
 
-export function macLoadLine(): string {
-  const { load1: l, cores } = loadSample()
-  const n = now()
-  const limit = Number.isFinite(n.slots) ? `${n.slots} at once` : 'no limit'
-  return `Mac load ${l.toFixed(1)} on ${cores} cores${n.holdBack ? ' (busy: holding back)' : ''}; heavy jobs ${limit}, running ${gate.running().length}, waiting ${gate.shownWaiting().length}`
-}
-
 /**
  * The hook's step for a shell command: a heavy one waits here for a slot. Returns when it may run
  * (granted, or after waiting too long). Never throws, never blocks an ordinary command.
