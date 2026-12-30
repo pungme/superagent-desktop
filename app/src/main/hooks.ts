@@ -1585,8 +1585,8 @@ export function registerHookIpc(
   // of this (tainted) turn so a legitimate browse-then-code flow isn't a tap per
   // command.
   ipcMain.on('guardrail:resolve', (e, requestId: string, approve: boolean, trustRest: boolean) => {
-    // "Always" for a key or a login lasts: only from the card itself, never from a page or the dot.
-    if (approve && trustRest && pendingGates.get(requestId)?.login && !trusted(e)) return
+    // Any yes to a login does: a page or the dot shows none of what it signs in to. A No counts from anywhere.
+    if (approve && pendingGates.get(requestId)?.login && !trusted(e)) return
     // A yes to the use of a key says what it was for (below); without that it is none.
     if (approve && isKeyUse(pendingGates.get(requestId)?.toolName ?? '')) return
     resolveGate(requestId, approve, trustRest, 'desktop')

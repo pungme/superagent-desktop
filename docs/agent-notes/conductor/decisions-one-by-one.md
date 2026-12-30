@@ -18,3 +18,15 @@ The person, 2026-12-30: "these things, its always feel double that we ask 2 plac
   (`GUARD_WHY`), Auto-allow on or off; `HeldNote` is only about Auto-allow.
 - The pause starts again when a card's whole request comes after the card itself (`pauseFor`): a login's yes is
   never live at once after a slow reload.
+
+- **Today answers nothing a Conductor's card answers** (2026-12-31; `shared/today-asks.ts`, `TodayAsks.tsx`). Whose
+  chat a request is from comes from main (`today:chat-refs` → `conductor`), never from the list's poll; until main has
+  said, there is no Allow. A Conductor's own request, and an agent's (one row each, "2 requests"), is a row with
+  Decide: `decide(…, requestId)` opens exactly the request it names, also when that chat has a question open, and
+  waits for the list when it is not loaded yet (`want` in decisions-store). Not in the list: the agent's own chat.
+- Other chats are answered on Today with `GuardNote`, the command and the pause. The pause is keyed on where the
+  rows stand (measured), so anything that moves an Allow starts it. Keys and saved logins: only Open, to their card.
+- A held request shows its command from the start, on the card and on Today.
+- A yes to a login (`guardrail:resolve`) and every `conductor:answer` count only from the app's own window
+  (`trusted`); a No to a login counts from anywhere.
+- Tests: `shared/today-asks.test.ts`, `main/answer-window.test.ts`, real data `e2e/today-one-place-real.spec.ts`.

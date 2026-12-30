@@ -2,7 +2,7 @@ import { visiblePoll } from '../lib/sight'
 import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import type { BoardCard, CalendarEvent, Chat, ChatRef, Contact, Workspace } from '../../../preload'
 import { useStore } from '../state'
-import { describeApproval } from '../../../shared/approval-words'
+import { splitAsks } from '../../../shared/today-asks'
 import { groupFollowUps, pickTodos, projectSpaces } from '../../../shared/today'
 import { agentTopic, stateLabel, stateTone, titleWithoutKey } from '../../../shared/conductor'
 import {
@@ -19,10 +19,12 @@ import { AgentRef } from './AgentRef'
 import { ProgressPill } from './AgentProgress'
 import { ReviewChip } from './ReviewChip'
 import { ProjectTile } from './ProjectIcon'
+import { AskPointer, ChatMark, Decide, TodayAsks, moreWaits } from './TodayAsks'
 import { useProjectIcon, type ProjectIconState } from '../hooks/useProjectIcon'
 import { savedFavicon } from '../lib/favicon'
 import { revealWorkspace } from '../lib/reveal-workspace'
 import { openConductor } from '../lib/open-conductor'
+import { decide, useDecisionStore, watchDecisions } from '../lib/decisions-store'
 import './agent-state.css'
 import './agent-stopped.css'
 import './agent-state-menu.css'
@@ -36,7 +38,7 @@ import './today.css'
  * The main column answers three questions from every project's Conductor, with the agents list's
  * own states, pills and ids (shared/today-agents.ts does the grouping): what needs me (Needs you,
  * then Ready to check), what is moving (Working, Later, Waiting), what landed today (Done today).
- * A strip of the Conductors opens Main; every agent row opens that agent. Beside it the calendar
+ * A strip of the Conductors opens Main; every agent row opens that agent, one that waits for an answer the Conductor's one card. Beside it the calendar
  * and every project's open to-dos (a to-do can be handed to an agent: main/today.ts). The box at
  * the bottom asks the assistant that is not tied to a project, in a new chat under Chats.
  */
@@ -64,15 +66,6 @@ const LOOSE = '__desktop_chat__'
 const refsByKey = (refs: ChatRef[]): Record<string, ChatRef> =>
   Object.fromEntries(refs.map((r) => [r.key, r]))
 
-const keyAsk = (a: { kind?: string; toolName: string }): boolean =>
-  a.kind === 'key' || a.toolName.endsWith('__run_with_key')
-
-/** A tool to allow is worded by that tool; a handoff, a sign-in and a browser move say it themselves. */
-const askLine = (a: { kind?: string; toolName: string; preview: string }): string =>
-  !a.kind || a.kind === 'guardrail' || a.kind === 'permission' || keyAsk(a)
-    ? describeApproval(a.preview, a.toolName).line
-    : a.preview.split('\n')[0].slice(0, 200)
-
 export function TodayView({ visible }: { visible: boolean }): React.JSX.Element {
   const now = useNow()
   const today = ymd(now)
@@ -80,7 +73,6 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
   const busy = useStore((s) => s.busy)
   const unread = useStore((s) => s.unread)
   const asks = useStore((s) => s.guardrailAsks)
-  const resolveAsk = useStore((s) => s.resolveGuardrailAsk)
   const setActive = useStore((s) => s.setActive)
   const selectChat = useStore((s) => s.selectChat)
   const setOverlay = useStore((s) => s.setOverlay)
@@ -117,11 +109,16 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
   const spaceOf = useMemo(() => projectSpaces([...byId.values()], spaces), [byId, spaces])
   /** The chats of to-dos and of permission asks, wherever they live. */
   const [cardRefs, setCardRefs] = useState<Record<string, ChatRef>>({})
-  const [askRefs, setAskRefs] = useState<Record<string, ChatRef>>({})
+  /** By the request's session: null when main knows no such chat; missing until it has answered. */
+  const [askRefs, setAskRefs] = useState<Record<string, ChatRef | null>>({})
   const askKeys = asks.map((a) => a.sessionId).join('\n')
   useEffect(() => {
     if (!visible || !askKeys) return
-    void window.cove.todayChatRefs(askKeys.split('\n')).then((r) => setAskRefs(refsByKey(r)))
+    const keys = askKeys.split('\n')
+    void window.cove
+      .todayChatRefs(keys)
+      .then((r) => setAskRefs({ ...Object.fromEntries(keys.map((k) => [k, null])), ...refsByKey(r) }))
+      .catch(() => undefined)
   }, [visible, askKeys])
   /** Contacts in any project whose follow-up has come (ContactsPanel). */
   const [followUps, setFollowUps] = useState<Contact[]>([])
@@ -248,13 +245,26 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
     .filter((c) => unread[c.id] && !busy[c.id]?.generating)
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, 4)
-  /** A permission asked of a chat that is not a Conductor agent (an agent's own is on its row). */
-  const agentApprovals = useMemo(() => {
-    const ids = new Set<string>()
-    for (const a of [...agents.needsYou]) if (a.s.approval) ids.add(a.s.approval.requestId)
-    return ids
-  }, [agents.needsYou])
-  const plainAsks = asks.filter((a) => !agentApprovals.has(a.requestId))
+  /** A Conductor's and its agents' requests are answered in its one card; the rest here. */
+  const { rows: plainAsks, pointers, countOf } = useMemo(
+    () => splitAsks(asks, askRefs, new Set(agents.needsYou.map((a) => a.s.chatId))),
+    [asks, askRefs, agents.needsYou]
+  )
+  // The cards the rows lead to, kept ready.
+  const cardsOf = [...new Set([...pointers, ...agents.needsYou].map((x) => x.workspaceId))].sort().join('\n')
+  useEffect(() => {
+    if (!cardsOf) return
+    const stops = cardsOf.split('\n').map(watchDecisions)
+    return () => stops.forEach((f) => f())
+  }, [cardsOf])
+  const toCard = (workspaceId: string, chatId: string, requestId?: string): void => {
+    const feed = useDecisionStore.getState().of[workspaceId]?.feed
+    // Not in that Conductor's list: its own chat shows it, so it can always be answered.
+    if (feed && !feed.open.some((s) => s.chatId === chatId)) return void open(workspaceId, chatId)
+    setOverlay(null)
+    decide(workspaceId, chatId, undefined, false, requestId)
+    void openConductor(workspaceId)
+  }
   const openAgent = (a: TodayAgent): void => {
     setOverlay(null)
     void openConductor(a.workspaceId, a.s.chatId)
@@ -312,8 +322,8 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
   }
 
   const dateLine = now.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })
-  const headline = todayHeadline(agents)
-  const needCount = agents.needsYou.length + plainAsks.length
+  const needCount = agents.needsYou.length + pointers.length + plainAsks.length
+  const headline = todayHeadline(agents, needCount)
   const movingShown = allMoving ? agents.moving : agents.moving.slice(0, FEW)
   const landedShown = allLanded ? agents.landed : agents.landed.slice(0, FEW)
   const quiet = needCount === 0 && agents.ready.length === 0
@@ -357,63 +367,28 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
               <h2 className={needCount ? 'need' : ''}>
                 Needs you {needCount > 0 && <b>{needCount}</b>}
               </h2>
-              {plainAsks.map((a) => (
-                <div
-                  key={a.requestId}
-                  className="tr tr-plain tr-need tr-ask"
-                  data-agent-off=""
-                  data-agent-pending=""
-                >
-                  <div className="tr-top">
-                    <ChatMark dot="needs-you" />
-                    <span className="tr-title">{askRefs[a.sessionId]?.title || 'New chat'}</span>
-                    <span className="cd-pill needs-you">
-                      <i />
-                      Needs you
-                    </span>
-                  </div>
-                  <p className="tr-line tr-projline">
+              <TodayAsks
+                asks={plainAsks}
+                chats={askRefs}
+                project={(id) => <ProjectName id={id} ws={byId.get(id)} space={spaceOf.get(id)} />}
+                onOpen={(a) => {
+                  const ref = askRefs[a.sessionId]
+                  void open(a.workspaceId, ref?.id ?? a.sessionId, ref?.spaceId)
+                }}
+              />
+              {pointers.map((p) => (
+                <AskPointer
+                  key={p.chatId}
+                  p={p}
+                  project={
                     <ProjectName
-                      id={a.workspaceId}
-                      ws={byId.get(a.workspaceId)}
-                      space={spaceOf.get(a.workspaceId)}
+                      id={p.workspaceId}
+                      ws={byId.get(p.workspaceId)}
+                      space={spaceOf.get(p.workspaceId)}
                     />
-                  </p>
-                  <p className="tr-line">{askLine(a)}</p>
-                  <div className="tr-acts">
-                    {/* About a key: only its own card in the chat takes the answer (KeyCard.tsx). */}
-                    {!keyAsk(a) && (
-                      <>
-                        <button
-                          className="today-pill strong"
-                          onClick={() => resolveAsk(a.requestId, true, false)}
-                        >
-                          Allow
-                        </button>
-                        <button
-                          className="today-pill"
-                          onClick={() => resolveAsk(a.requestId, false, false)}
-                        >
-                          Deny
-                        </button>
-                      </>
-                    )}
-                    <button
-                      className={`today-pill${keyAsk(a) ? ' strong' : ''}`}
-                      onClick={() => {
-                        const ref = askRefs[a.sessionId]
-                        if (keyAsk(a))
-                          return void open(a.workspaceId, ref?.id ?? a.sessionId, ref?.spaceId)
-                        void reveal(a.workspaceId, ref?.spaceId).then(() => {
-                          setOverlay(null)
-                          setActive(a.workspaceId)
-                        })
-                      }}
-                    >
-                      Open
-                    </button>
-                  </div>
-                </div>
+                  }
+                  onDecide={() => toCard(p.workspaceId, p.chatId, p.ask.requestId)}
+                />
               ))}
               {agents.needsYou.map((a) => (
                 <TodayRow
@@ -421,8 +396,13 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
                   ws={byId.get(a.workspaceId)}
                   space={spaceOf.get(a.workspaceId)}
                   a={a}
-                  line={attentionLine(a.s)}
-                  onOpen={() => openAgent(a)}
+                  line={attentionLine(a.s) + moreWaits(countOf.get(a.s.chatId) ?? 0)}
+                  decide={!!(a.s.approval || a.s.ask)}
+                  onOpen={() =>
+                    a.s.approval || a.s.ask
+                      ? toCard(a.workspaceId, a.s.chatId, a.s.approval?.requestId)
+                      : openAgent(a)
+                  }
                 />
               ))}
               {needCount === 0 && (
@@ -837,16 +817,6 @@ function useRowIcon(ws?: Workspace): ProjectIconState {
   return favicon ? { source: 'favicon', dataUri: favicon } : icon
 }
 
-/** A chat that is no agent, in the place of an agent's topic icon, with where it stands. */
-function ChatMark({ dot }: { dot: 'needs-you' | 'ready' | 'working' }): React.JSX.Element {
-  return (
-    <span className="tr-icon">
-      <AgentIcon topic="chat" size={20} named={false} />
-      <i className={`tr-dot ${dot}`} aria-hidden="true" />
-    </span>
-  )
-}
-
 /**
  * One agent, drawn like its card in the agents list: topic icon (a dot for Needs you and Working),
  * its id, its title, its state pill (the list's own colours; the meter while it has an honest
@@ -858,7 +828,8 @@ function TodayRow({
   space,
   line,
   onOpen,
-  landed
+  landed,
+  decide = false
 }: {
   a: TodayAgent
   ws?: Workspace
@@ -866,6 +837,8 @@ function TodayRow({
   line: string
   onOpen: () => void
   landed?: boolean
+  /** Answered in its Conductor's one card: the row leads there. */
+  decide?: boolean
 }): React.JSX.Element {
   const s = a.s
   const full = stateLabel(s)
@@ -904,11 +877,14 @@ function TodayRow({
           </span>
         )}
       </div>
-      <p className="tr-line">
-        <ProjectName id={a.workspaceId} ws={ws} name={a.project} space={space} />
-        {line ? ` · ${line}` : ''}
-        {landed ? ` · ${clock(a.at)}` : ''}
-      </p>
+      <div className="tr-foot">
+        <p className="tr-line">
+          <ProjectName id={a.workspaceId} ws={ws} name={a.project} space={space} />
+          {line ? ` · ${line}` : ''}
+          {landed ? ` · ${clock(a.at)}` : ''}
+        </p>
+        {decide && <Decide />}
+      </div>
     </button>
   )
 }

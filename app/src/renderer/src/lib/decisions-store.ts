@@ -34,6 +34,8 @@ interface One {
   flash: number
   /** The agent whose own chat the person came from. */
   back?: { chatId: string; label: string }
+  /** Asked for before the list was here (from Today): shown as soon as it is. */
+  want?: { chatId: string; requestId?: string; at: number }
   /** Questions whose answer did not go through, and why. */
   failed?: Record<string, string>
   /** The card shows the list of all. */
@@ -47,6 +49,9 @@ const get = (ws: string): One => useDecisionStore.getState().of[ws] ?? NONE
 function put(ws: string, next: Partial<One>): void {
   useDecisionStore.setState((s) => ({ of: { ...s.of, [ws]: { ...(s.of[ws] ?? NONE), ...next } } }))
 }
+
+/** How long a card that was asked for before its list came is still wanted. */
+const WANT_MS = 10_000
 
 const timers = new Map<string, ReturnType<typeof setTimeout>>()
 /** What was answered (or went away) while on screen: say so for a moment, then on. */
@@ -113,16 +118,21 @@ export const decisions = {
 /**
  * From a pointer: this agent's decision in front, in the Conductor's chat, lit up once. `from`: the agent's
  * chat was open by itself, so the way back stands above the card. `question`: from a question in a message,
- * so that one, should the chat have a request open as well.
+ * so that one, should the chat have a request open as well. `requestId`: the row named this request, so
+ * exactly that one, whatever else the chat has open.
  */
-export function decide(ws: string, chatId: string, from?: string, question = false): void {
+export function decide(ws: string, chatId: string, from?: string, question = false, requestId?: string): void {
   const w = get(ws).walk
   const mine = w.round.filter((id) => w.items[id].chatId === chatId && !w.done[id])
   const asked = question ? mine.filter((x) => w.items[x].ask) : []
   const of = asked.length ? asked : mine
-  const id = of.includes(w.cur ?? '') ? w.cur! : of[0]
+  const id = requestId
+    ? mine.find((x) => w.items[x].approval?.requestId === requestId)
+    : of.includes(w.cur ?? '')
+      ? w.cur!
+      : of[0]
   if (id) move(ws, (x) => (x.cur === id && x.mode === 'card' ? x : show(x, id)))
-  put(ws, { flash: get(ws).flash + 1, back: from ? { chatId, label: from } : undefined })
+  put(ws, { flash: get(ws).flash + 1, back: from ? { chatId, label: from } : undefined, want: id ? undefined : { chatId, requestId, at: Date.now() } })
   // An agent opened beside the Conductor stays where it is.
   if (from) void openConductor(ws)
 }
@@ -167,6 +177,15 @@ export function watchDecisions(ws: string): () => void {
       const before = get(ws)
       const walk = sync(before.walk, now, Date.now())
       if (walk !== before.walk || JSON.stringify(feed) !== JSON.stringify(before.feed)) put(ws, { feed, walk })
+      const want = before.want
+      const wanted = (id: string): boolean => {
+        const it = walk.items[id]
+        return !walk.done[id] && it.chatId === want?.chatId && (!want.requestId || it.approval?.requestId === want.requestId)
+      }
+      if (want && walk.round.some(wanted)) {
+        put(ws, { want: undefined })
+        if (Date.now() - want.at < WANT_MS) decide(ws, want.chatId, undefined, false, want.requestId)
+      }
       if (walk.cur && walk.done[walk.cur]?.by === 'gone' && !before.walk.done[walk.cur])
         afterSettled(ws, walk.cur, 'gone')
     }

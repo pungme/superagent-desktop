@@ -10151,7 +10151,10 @@ export function registerConductorIpc(): void {
   })
   ipcMain.handle(
     'conductor:answer',
-    async (_e, ws: string, requestId: string, approve: unknown, trustRest?: unknown) => {
+    async (e, ws: string, requestId: string, approve: unknown, trustRest?: unknown) => {
+      // Only the app's own window has the card these answers come from.
+      const { trusted } = await import('./logins')
+      if (!trusted(e)) return false
       // Only an approval that belongs to a session of this project's Conductor.
       const a = approvals.get(String(requestId))
       if (!a || a.openOnly || !conductorOfWorker(getDb(), a.chatId)) return false

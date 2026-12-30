@@ -327,10 +327,49 @@
 .today-follow-g .today-follow-row {
   padding-left: 19px;
 }
+.tr-line.whole {
+  display: block;
+  overflow: visible;
+}
+/* A row that leads to the Conductor's card: what it is about, and Decide at its end. */
+.tr-foot {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+.tr-foot .tr-line {
+  flex: 1;
+}
+.tr-go {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-top: 6px;
+  color: var(--text-primary);
+}
+.tr-ask .apx-held,
+.tr-ask .apx-cmd-wrap {
+  margin: 7px 0 0 28px;
+}
 .tr-acts {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   margin: 8px 0 0 28px;
+}
+.tr-answer {
+  display: inline-flex;
+  gap: 6px;
+}
+.tr-answer .today-pill {
+  transition: opacity 0.18s;
+}
+/* The moment in which nothing is answered (lib/press-pause.ts). */
+.today-asks.wait .tr-answer .today-pill {
+  opacity: 0.5;
+}
+.today-quiet {
+  border-color: transparent;
 }
 
 @media (prefers-reduced-motion: reduce) {

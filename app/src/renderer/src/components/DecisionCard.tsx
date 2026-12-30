@@ -76,7 +76,8 @@ export function DecisionCard({
   const pause = usePressPause(cur && !done && visible ? pauseFor(cur.id, flash, !missing) : null)
   const box = useRef<HTMLDivElement>(null)
   const [pressed, setPressed] = useState<string | null>(null)
-  const [openFor, setOpenFor] = useState<string | null>(null)
+  /** Whose command was opened or closed by hand; one the injection check held is open from the start. */
+  const [openFor, setOpenFor] = useState<{ id: string; open: boolean } | null>(null)
 
   useEffect(() => {
     if (!walk.fresh) return
@@ -327,8 +328,8 @@ export function DecisionCard({
             tools={tools}
             workspaceId={workspaceId}
             active={active}
-            open={openFor === cur.id}
-            onOpenCommand={(v) => setOpenFor(v ? cur.id : null)}
+            open={openFor?.id === cur.id ? openFor.open : undefined}
+            onOpenCommand={(open) => setOpenFor({ id: cur.id, open })}
             onAnswer={(yes, turn) => answer(cur, yes, turn)}
             onInspect={() => inspect(cur)}
             onAnswerOwn={onAnswerOwn}
@@ -370,7 +371,8 @@ function Body({
   tools?: React.ReactNode
   workspaceId: string
   active: boolean
-  open: boolean
+  /** Undefined: nobody touched it. */
+  open?: boolean
   onOpenCommand: (v: boolean) => void
   onAnswer: (yes: boolean, turn?: boolean) => void
   onInspect: () => void
@@ -554,7 +556,7 @@ function Answered({ s, more, onNext }: { s: Settled; more: boolean; onNext: () =
 export function Request({
   d,
   guard,
-  open,
+  open = guard,
   onOpen,
   tools,
   buttons
@@ -562,7 +564,8 @@ export function Request({
   d: Decision
   /** The injection check held it: the card says why, always. */
   guard: boolean
-  open: boolean
+  /** Until the person opens or closes it: open when it was held, so what to check is in sight. */
+  open?: boolean
   onOpen: (v: boolean) => void
   tools?: React.ReactNode
   buttons: React.ReactNode

@@ -28,6 +28,20 @@ describe('a request the injection check held says why, in the one card', () => {
     expect(out).toContain(GUARD_WHY)
     expect(out).toContain('Auto-allow is on, but this one waits for you.')
   })
+  it('shows its command from the start, unless the person closed it; an ordinary one keeps it folded', () => {
+    const of = (guard: boolean, open?: boolean): string =>
+      renderToStaticMarkup(
+        createElement(Request, {
+          d: { id: 'a:g1', kind: 'permission', chatId: 'c', title: 'x', ticket: 1, updatedAt: 1,
+            approval: { requestId: 'g1', preview: 'rm -rf build/old', toolName: 'Bash' } } as Decision,
+          guard, open, onOpen: noop, buttons: null
+        })
+      )
+    expect(of(true)).toContain('data-testid="approval-command"')
+    expect(of(true)).toContain('Hide command')
+    expect(of(true, false)).not.toContain('data-testid="approval-command"')
+    expect(of(false)).not.toContain('data-testid="approval-command"')
+  })
   it('an ordinary permission does not claim it', () => {
     expect(html(false)).not.toContain('could contain instructions')
   })

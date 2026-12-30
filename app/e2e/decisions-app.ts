@@ -56,6 +56,8 @@ export interface DecisionApp {
   size: (w: number, h: number) => Promise<void>
   shoot: (name: string, at?: Locator) => Promise<void>
   keep: (chat: string, name: string, value: string) => Promise<void>
+  /** Reads the clone's store. */
+  sql: (q: string) => string
   close: () => Promise<void>
 }
 
@@ -79,6 +81,9 @@ export async function startDecisions(o: { data: string; shots?: string; project?
   sql(`UPDATE chats SET conductorClosedAt = COALESCE(conductorClosedAt, 1) WHERE conductorParentId = '${main}'`)
   sql(`UPDATE chats SET conductorClosedAt = NULL, conductorState = 'waiting' WHERE id IN (${agents.map((a) => `'${a}'`).join(',')})`)
   sql(`UPDATE kv SET value = (SELECT COALESCE(spaceId, 'default') FROM workspaces WHERE id = '${ws}') WHERE key = 'space.active'`)
+  // Each project keeps the icon it was last seen with: its scratch folder would show none.
+  sql(`INSERT OR IGNORE INTO kv (key, value) SELECT 'icon:' || w.id, json_extract(k.value, '$.icon.dataUri') FROM workspaces w
+       JOIN kv k ON k.key = 'iconDetected:' || w.path WHERE json_extract(k.value, '$.icon.dataUri') IS NOT NULL`)
   for (const [t, c] of [['workspaces', 'path'], ['chats', 'cwd']] as const)
     for (const p of sql(`SELECT DISTINCT ${c} FROM ${t} WHERE ${c} IS NOT NULL AND ${c} != ''`).split('\n').filter(Boolean)) {
       const to = join(home, 'projects', p.replace(/^\/+/, ''))
@@ -170,7 +175,10 @@ export async function startDecisions(o: { data: string; shots?: string; project?
     // The app asks the system who calls, for 5 s at most; on a crowded Mac that runs out and it refuses,
     // before anything is done.
     const UNKNOWN_CALLER = "only this chat's own agent"
+    /** The chat's own project: a test may ask from a chat of another one. */
+    const projectOf = (id: string): string => sql(`SELECT workspaceId FROM chats WHERE id = '${id}'`)
     const tool = async (id: string, name: string, args: object, again = 3): Promise<string> => {
+      const at = projectOf(id)
       try {
         const k = await app.evaluate(
           (_e, [w, c, p]) => {
@@ -178,9 +186,9 @@ export async function startDecisions(o: { data: string; shots?: string; project?
             g.__loginTestCaller(c as string, p as number)
             return g.__mcpToken(w as string, c as string)
           },
-          [ws, id, process.pid]
+          [at, id, process.pid]
         )
-        const res = await fetch(`${readFileSync(urlFile, 'utf8')}?ws=${ws}&chat=${id}&k=${k}`, {
+        const res = await fetch(`${readFileSync(urlFile, 'utf8')}?ws=${at}&chat=${id}&k=${k}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Connection: 'close' },
           body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })
@@ -199,7 +207,7 @@ export async function startDecisions(o: { data: string; shots?: string; project?
       const url = ownHook(readFileSync(`${log}.hook`, 'utf8'), app.process().pid)
       const r = await fetch(`${url}/${event}`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-cove-workspace': ws },
+        headers: { 'content-type': 'application/json', Connection: 'close', 'x-cove-workspace': projectOf(id) },
         body: JSON.stringify({ session_id: sid, hook_event_name: event, ...body })
       })
       return r.text()
@@ -235,7 +243,7 @@ export async function startDecisions(o: { data: string; shots?: string; project?
       await box.getByTestId('key-save').click()
       expect(await kept).toContain('Saved')
     }
-    return { app, page, ws, main, agents, home, chatScript, stack, kube, tool, hook, show, ask, said, size, shoot, keep, close }
+    return { app, page, ws, main, agents, home, chatScript, stack, kube, tool, hook, show, ask, said, size, shoot, keep, sql, close }
   } catch (e) {
     await close()
     throw e

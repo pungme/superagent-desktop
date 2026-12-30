@@ -109,11 +109,10 @@ export function perProject(list: TodayAgent[]): Map<string, number> {
   return m
 }
 
-/** "2 need you · 3 to check · 5 working · 4 landed", only the parts that are not zero. */
-export function todayHeadline(t: TodayAgents): string {
+/** "2 need you · 3 to check · 5 working · 4 landed", only the parts that are not zero. `needs`: every row under Needs you. */
+export function todayHeadline(t: TodayAgents, needs = t.needsYou.length): string {
   const parts: string[] = []
-  if (t.needsYou.length)
-    parts.push(`${t.needsYou.length} ${t.needsYou.length === 1 ? 'needs' : 'need'} you`)
+  if (needs) parts.push(`${needs} ${needs === 1 ? 'needs' : 'need'} you`)
   if (t.ready.length) parts.push(`${t.ready.length} to check`)
   if (t.working) parts.push(`${t.working} working`)
   if (t.waiting) parts.push(`${t.waiting} waiting`)
