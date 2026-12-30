@@ -7,9 +7,9 @@ import { OwedAnswer } from './owed-answer'
 import { noteActivity } from './restart-resume'
 import { markAnswers } from '../shared/progress-update'
 import { quickReply } from './quick-reply'
-import { TurnPhase, type PhaseInfo } from '../shared/turn-phase'
+import { TurnPhase, type PhaseCall, type PhaseInfo } from '../shared/turn-phase'
 import { pressureNow } from './health'
-import { PASSED_ON, STOPPED_FOR_YOU_LINE, askedAgainLine, namesFiles, quickNote, quickPassedOn, saysStop, stopNote, waitingWords, withQuickNote, type Quick } from '../shared/quick-reply'
+import { PASSED_ON, askedAgainLine, namesFiles, quickNote, quickPassedOn, saysStop, silentNote, stopNote, stoppedLine, waitingWords, withQuickNote, type Quick, type StoppedCall } from '../shared/quick-reply'
 import { isNudge } from '../shared/system-notice'
 import * as phoneQueue from './phone-queue'
 import { ACT_STEP_MAX_MS, MAIN_MOVE_MS, cutStepNote, isActingStep, type CutCall, type CutWhy, type EndStep } from '../shared/queued-interrupt'
@@ -219,8 +219,13 @@ interface AgentSession {
   quickSince?: number
   /** Taking messages back and writing them again, one at a time. */
   midLine?: Promise<unknown>
-  /** Requests without a word that were made again (`askAgain`), since the agent last said something. */
-  askedAgain?: { times: number; answers: number }
+  /** Requests without a word that were ended and made again (`watchSilence`), since the agent last said or did something. */
+  reasks?: number
+  /** When it last answered a side question: Claude is there. */
+  sideAt?: number
+  /** What the watch waits with: messages of the person that ask for something. */
+  watched?: WeakSet<NextSend>
+  watching?: boolean
   /** How often a step was ended to pass on what waited: that takes everything unread along. */
   stepsEnded?: number
   /** Background tasks and sub-agents alive in it, as its CLI says: they end with the process. */
@@ -270,7 +275,7 @@ const agyFallbackTried = new Map<string, Set<string>>()
  *  - 'compacting'  { chatId, workspaceId }: its conversation starts to be compacted ('compacted' at the end)
  *  - 'waits-for-room' { chatId, text }: a message of the person waits for that
  *  - 'unread'      { chatId }: messages it was given were dropped unread and are sent again
- *  - 'interrupted' { chatId }                           a deliberate hard interrupt
+ *  - 'interrupted' { chatId, takingOver?, typed? }      a deliberate hard interrupt; `typed`: "stop", answered by a turn of its own
  *  - 'stopped-idle' { chatId, heard? }                  a Stop with nothing (more) to interrupt
  */
 export const agentBus = new EventEmitter()
@@ -737,6 +742,7 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
       session?.calls.event(event)
       if (session && event) {
         noteFirstAnswer(session, event)
+        if (saysSomething(event)) session.reasks = 0
         session.phase.event(event, session.calls.list().length)
         if (event.type === 'result' && !event.parent_tool_use_id) session.quicks = []
         noteRoom(session, event)
@@ -2034,6 +2040,8 @@ export function sendToAgent(
 /** A message in the running turn, kept so it can be taken back while the agent has not read it. */
 interface MidSend {
   uuid: string
+  /** Written then: a request that began before does not have it. */
+  at: number
   text: string
   images: AgentImage[]
   paths: string[]
@@ -2047,11 +2055,11 @@ function put({ backend }: AgentSession, m: FoldPart, uuid: string, news = false)
 }
 
 /** Write to the agent. Mid-turn the message can be taken back until it is read. */
-function writeTo(session: AgentSession, m: Omit<MidSend, 'uuid'>, midTurn: boolean): boolean {
+function writeTo(session: AgentSession, m: Omit<MidSend, 'uuid' | 'at'>, midTurn: boolean): boolean {
   const uuid = randomUUID()
   if (!put(session, m, uuid, m.sent?.origin.source === 'superagent')) return false
   if (!midTurn) session.mid = []
-  else session.mid = [...session.mid, { ...m, uuid }].slice(-20)
+  else session.mid = [...session.mid, { ...m, uuid, at: Date.now() }].slice(-20)
   return true
 }
 
@@ -2210,7 +2218,7 @@ function startQuick(session: AgentSession, sent: NextSend, midTurn: boolean): vo
   const same = (): boolean => sessions.get(id) === session && !cutRuns.has(id) && session.stepsEnded === stepsEnded
   if (midTurn) moveForPhone(session, at)
   // What it shows is not seen on the side.
-  if (sent.images.length || namesFiles(sent.text)) return
+  if (sent.images.length || namesFiles(sent.text)) return watchSilence(session, sent)
   const text = (origin.replyTo ? replyPrefix(origin.replyTo) : '') + stripInterjection(sent.text)
   const newer = (): boolean => (session.quickWaiting ?? 1) > 1
   // Superagent's own compaction gives way to it (endTidying): once that is over, it begins the next turn.
@@ -2240,7 +2248,7 @@ function startQuick(session: AgentSession, sent: NextSend, midTurn: boolean): vo
     // ("Answer me" behind a picture stood there for three minutes, 2026-12-28).
     const roomy = making()
     const unseen = session.owed.unseenBefore(mine, roomy)
-    if (unseen && !roomy) return
+    if (unseen && !roomy) return watchSilence(session, sent)
     session.quickSince = Date.now()
     let key: string | undefined
     try {
@@ -2251,7 +2259,7 @@ function startQuick(session: AgentSession, sent: NextSend, midTurn: boolean): vo
         working: () => opens && session.phase.callsFrom >= at,
         live: () => [runsNow(session), quickContext!.live(chatId)].filter(Boolean).join('\n'),
         saved: () => quickContext!.saved(chatId),
-        side: (q) => session.backend.sideQuestion?.(q, session.quicks.slice(-5)) ?? Promise.resolve(null),
+        side: (q) => askSide(session, q),
         oneShot: (p) => askLeanClaude(p, session.provider === 'claude' && session.accountId ? accountEnv(session.accountId) : {}),
         state: () => ({ compacting: making(), step: !!session.calls.running() }),
         settled: () => !same() || !session.owed.open(mine) || (read && session.owed.answers > answers),
@@ -2273,8 +2281,8 @@ function startQuick(session: AgentSession, sent: NextSend, midTurn: boolean): vo
         }
       })
       agentLog('quick-reply', id, `chat=${chatId} end=${end} ms=${Date.now() - at}`)
-      // Claude answers, and the turn's own request does not: the promise is kept all the same.
-      if (end === 'resent' || end === 'quiet' || end === 'nothing') void askAgain(session, sent, same)
+      // "thanks!" waits for nothing.
+      if (end !== 'nothing' && end !== 'turn') watchSilence(session, sent)
     } finally {
       session.quickSince = undefined
     }
@@ -2344,7 +2352,7 @@ function writeAgain(session: AgentSession, back: MidSend[], textOf: (m: MidSend)
   // The process died with nothing of these in it: they go to the next run, in order.
   if (lost.length && session.chatId) {
     for (const item of lost) session.unanswered.drop(item)
-    forNextRun.set(session.chatId, [...lost.map(forTakeover), ...(forNextRun.get(session.chatId) ?? [])])
+    forNextRun.set(session.chatId, [...lost.map((s) => forTakeover(s)), ...(forNextRun.get(session.chatId) ?? [])])
     passOn(session.chatId, WINDOW_RESTART_MS)
   }
 }
@@ -2376,31 +2384,79 @@ function aheadOfNews(session: AgentSession, sent: NextSend): Promise<void> {
   })
 }
 
-/** Without a word for this long, while Claude did answer a quick reply: the request is made again. */
-const SILENT_REQUEST_MS = 20_000
-const SILENT_REQUEST_AGAIN_MS = 60_000
+/** A model's own words or a step: the request was answered. */
+const saysSomething = (e: Record<string, unknown>): boolean =>
+  !e.parent_tool_use_id &&
+  ((e.type === 'assistant' && (e.message as { model?: string } | undefined)?.model !== '<synthetic>') ||
+    (e.type === 'stream_event' && (e.event as { type?: string } | undefined)?.type === 'message_start'))
+
+async function askSide(session: AgentSession, question: string): Promise<string | null> {
+  const said = (await session.backend.sideQuestion?.(question, session.quicks.slice(-5))) ?? null
+  if (said) session.sideAt = Date.now()
+  return said
+}
+
+/** Without a word for this long the request is made again: the first time, and once more. After that it may take what it takes. */
+const SILENT_REQUEST_MS = [20_000, 90_000]
+/** Whether Claude is there at all is asked this often, and no more than three times per request. */
+const PROBE_EVERY_MS = 30_000
+const PROBES_MAX = 3
+const PROBE = 'Reply with the one word OK and nothing else.'
 
 /**
  * "I take this up next" has to hold (2026-12-30): a message is read only by the next request, and the running one
- * had no word from Claude for 189 s, while quick replies in the same chat came back in 11 to 24 s. Nothing is lost by
- * ending a request that has said nothing: everything unread goes into a new one, in order.
+ * had no word from Claude for 189 s, while quick replies in the same chat came back in 11 to 24 s. So a silent request
+ * is ended and made again with everything unread, but only once the same conversation did get an answer on the side,
+ * never while Claude Code is retrying by itself, and twice at most: a request that is only slow would never get
+ * through (review of 18afa490). One watch per run, for everything that waits.
  */
-async function askAgain(session: AgentSession, sent: NextSend, same: () => boolean): Promise<void> {
-  const { id } = session
-  const since = Date.now()
-  const { phase, owed } = session
+function watchSilence(session: AgentSession, sent: NextSend): void {
+  if (!session.localClaude || !isMainChat(session.chatId)) return
+  ;(session.watched ??= new WeakSet()).add(sent)
+  if (session.watching) return
+  session.watching = true
+  void silenceOver(session)
+    .catch(console.error)
+    .finally(() => (session.watching = false))
+}
+
+async function silenceOver(session: AgentSession): Promise<void> {
+  const { id, phase } = session
+  const chatId = session.chatId!
+  let probes = { of: 0, n: 0, at: 0 }
+  /** In the request that was made again (`reasks`), or written since the running one began. */
+  const waits = (): boolean =>
+    session.reasks
+      ? session.unanswered.open().some(({ item }) => !isNews(item))
+      : session.mid.some((m) => !!m.sent && !!session.watched?.has(m.sent) && m.at >= phase.requestAt)
+  const limit = (): number | undefined => SILENT_REQUEST_MS[session.reasks ?? 0]
+  const silent = (): boolean =>
+    phase.phase === 'thinking' && !!phase.requestAt && !phase.answering && !phase.retry && !session.tidying && !session.handing &&
+    !session.calls.list().length && Date.now() - phase.requestAt >= limit()!
   for (;;) {
-    // Read (a request began since), answered, or somebody else passed it on.
-    if (!same() || !session.inTurn || !owed.open(sent.origin.localId ?? '') || phase.requestAt > since) return
-    if (session.askedAgain?.answers !== owed.answers) session.askedAgain = { times: 0, answers: owed.answers }
-    const quietMs = Date.now() - phase.requestAt
-    const silent = phase.phase === 'thinking' && !!phase.requestAt && !phase.answering && !session.calls.list().length && !session.tidying
-    if (silent && !session.handing && quietMs >= (session.askedAgain.times ? SILENT_REQUEST_AGAIN_MS : SILENT_REQUEST_MS)) {
-      session.askedAgain.times++
-      const waiting = session.unanswered.open().filter(({ item }) => !isNews(item)).length
-      if ((await endStep(id, { why: 'silent-request', background: 1 })) === 'ended')
-        sayQuick(session, sent, 'order', askedAgainLine(Math.round(quietMs / 1000), waiting))
-      return
+    if (sessions.get(id) !== session || cutRuns.has(id) || !limit()) return
+    // Between the ended turn and the new one nothing runs for a moment.
+    const between = session.handing || heldSends.has(id) || forNextRun.has(chatId)
+    if (!between && (!session.inTurn || !waits())) return
+    if (!between && silent()) {
+      if ((session.sideAt ?? 0) > phase.requestAt) {
+        const quiet = Math.round((Date.now() - phase.requestAt) / 1000)
+        const waiting = session.unanswered.open().filter(({ item }) => !isNews(item)).length
+        const newest = session.unanswered.open().filter(({ item }) => !isNews(item)).at(-1)?.item
+        const nth = (session.reasks ?? 0) + 1
+        session.reasks = nth
+        if ((await endStep(id, { why: 'silent-request', background: 1, note: silentNote(quiet) })) !== 'ended') return
+        // Said once, however often it is tried.
+        if (nth === 1 && newest) sayQuick(session, newest, 'order', askedAgainLine(quiet, waiting))
+      } else {
+        if (probes.of !== phase.requestAt) probes = { of: phase.requestAt, n: 0, at: 0 }
+        if (probes.n < PROBES_MAX && Date.now() - probes.at >= PROBE_EVERY_MS) {
+          probes = { ...probes, n: probes.n + 1, at: Date.now() }
+          // Looked at again after it: the request may have been answered meanwhile.
+          await askSide(session, PROBE).catch(() => null)
+          continue
+        }
+      }
     }
     await new Promise((r) => setTimeout(r, 500))
   }
@@ -2409,29 +2465,55 @@ async function askAgain(session: AgentSession, sent: NextSend, same: () => boole
 /** An order to an agent that is on its way gets this long to arrive before a stop ends the turn. */
 const STOP_WAITS_MS = 3000
 
+/** Changes nothing: whether it still finishes does not matter. */
+const LOOKS_ONLY = /^(Read|Grep|Glob|LS|ToolSearch|WebSearch|WebFetch|TodoWrite)$/
+
+/** What became of the calls that were open at a stop. Only a command of its own surely ends with the turn. */
+function stoppedCalls(session: AgentSession, open: PhaseCall[]): StoppedCall[] {
+  return open.map((c, i) => {
+    if (isActingStep(c.name)) {
+      const { ran = 'unknown', answer } = actingCall(session.chatId, c.id)
+      return { what: c.what, ran, answer, may: i === 0 && ran === 'unknown' }
+    }
+    if (i === 0 && isShell(c.name)) return { what: c.what, ran: 'ended' }
+    return { what: c.what, ran: 'unknown', may: i === 0 && !LOOKS_ONLY.test(c.name) }
+  })
+}
+
 /**
  * The person wrote "stop" to a Conductor at work: its turn ends now, and the next one answers them. It used to be
- * an order like any other, read when the running request was over (2026-12-30: "i sad stop", "stop"). False: it is
- * no stop.
+ * an order like any other, read when the running request was over (2026-12-30: "i sad stop", "stop"). Loops, "Until
+ * done", open questions and the phone's queue hear it as they hear the Stop button. False: it is no stop.
  */
 function stopTurn(session: AgentSession, sent: NextSend): boolean {
   const { id, chatId } = session
   const { origin } = sent
   if (!chatId || origin.announced || origin.standalone || origin.notifyOwner || sent.images.length) return false
   if (!saysStop(stripInterjection(sent.text)) || !isMainChat(chatId)) return false
-  origin.quick = stopNote(session.calls.running()?.what)
   const mine = origin.localId ?? ''
+  const asked = approvalOpen(chatId, session.calls.running()?.name)
+  let line = stoppedLine([])
+  const tell = (open: PhaseCall[]): void => {
+    const calls = stoppedCalls(session, open)
+    line = stoppedLine(calls)
+    origin.quick = stopNote(calls, asked)
+  }
+  agentBus.emit('interrupted', { chatId, takingOver: false, typed: true })
   void (async () => {
     const until = Date.now() + STOP_WAITS_MS
-    let how = await endStep(id, { why: 'typed-stop', background: 1 })
+    const about = { why: 'typed-stop', background: 1, onEnded: tell } as const
+    let how = await endStep(id, { ...about, evenActing: asked })
     while (how === 'acting') {
       await new Promise((r) => setTimeout(r, 200))
       if (sessions.get(id) !== session || !session.owed.open(mine)) return
-      how = await endStep(id, { why: 'typed-stop', background: 1, evenActing: Date.now() >= until })
+      how = await endStep(id, { ...about, evenActing: Date.now() >= until })
     }
     // A CLI that cannot end only its turn: the run ends, and the next one reads everything unread.
-    if (how === 'waits') how = (await hardInterruptAgent(id, { takingOver: true, why: 'typed-stop' })) ? 'ended' : 'busy'
-    if (how === 'ended') sayQuick(session, sent, 'order', STOPPED_FOR_YOU_LINE)
+    if (how === 'waits') {
+      tell(session.calls.list())
+      how = (await hardInterruptAgent(id, { takingOver: true, why: 'typed-stop' })) ? 'ended' : 'busy'
+    }
+    if (how === 'ended') sayQuick(session, sent, 'order', line)
   })().catch(console.error)
   return true
 }
@@ -2625,12 +2707,12 @@ function holdForNextRun(
 const STILL_OPEN = '[Sent before you were interrupted, not answered yet. A later message may replace it.]\n\n'
 
 /** As the next run is given it: with what a quick reply already said, so it is not answered a second time. */
-function forTakeover(item: NextSend): NextSend {
+function forTakeover(item: NextSend, workGoesOn = false): NextSend {
   if (item.origin.source === 'superagent') return item
   const { quick, ...origin } = item.origin
   const text = stripInterjection(item.text)
   if (text.startsWith(STILL_OPEN) || text.startsWith(PASSED_ON)) return { ...item, part: undefined, text }
-  return { ...item, origin, part: undefined, text: (quick ? quickPassedOn(quick) : STILL_OPEN) + text }
+  return { ...item, origin, part: undefined, text: (quick ? quickPassedOn(quick, workGoesOn) : STILL_OPEN) + text }
 }
 
 /** What an interrupted run leaves for the next one, ahead of anything sent since. */
@@ -2638,7 +2720,9 @@ function leaveForNextRun(
   session: AgentSession,
   takingOver: boolean,
   cutStep?: string | CutCall[],
-  open = session.unanswered.take()
+  open = session.unanswered.take(),
+  /** Superagent's word ahead of them: nothing was cut, and the work goes on. */
+  goesOn?: string
 ): void {
   const { chatId } = session
   if (!chatId) return
@@ -2648,8 +2732,10 @@ function leaveForNextRun(
     .filter(({ item }) => !isNudgeSend(item))
     .map(({ item, held }) => {
       if ((held && !item.origin.quick) || item.note || item.origin.source === 'superagent') return item
-      return forTakeover(item)
+      return forTakeover(item, !!goesOn)
     })
+  // `silent`: nobody waits for an answer to it, and it is never passed on a second time.
+  if (goesOn) left.unshift({ text: goesOn, images: [], origin: { from: 'desktop', silent: true }, note: true })
   // Not as a notice of Superagent's: those go in alone, and this is one message with the person's words.
   if (takingOver && cutStep)
     left.unshift({ text: cutStepNote(cutStep), images: [], origin: { from: 'desktop' }, note: true })
@@ -2892,7 +2978,7 @@ const STEP_END_MS = 2000
  */
 export async function endStep(
   id: string,
-  about: { why: CutWhy; step?: string; tool?: string; background?: number; evenActing?: boolean }
+  about: { why: CutWhy; step?: string; tool?: string; background?: number; evenActing?: boolean; note?: string; onEnded?: (open: PhaseCall[]) => void }
 ): Promise<EndStep> {
   const session = sessions.get(id)
   if (cutRuns.has(id) || session?.handing) return 'busy'
@@ -2913,6 +2999,7 @@ export async function endStep(
   const open = session.unanswered.open()
   // Before the step ends: the cut answers every open call.
   const lost = cutCallsOf(session, about.step)
+  const calls = session.calls.list()
   session.handing = true
   const ended = (await session.backend.endStep?.().catch(() => false)) ?? false
   agentLog('end-step', id, `chat=${chatId} why=${about.why} ended=${ended}`)
@@ -2924,7 +3011,8 @@ export async function endStep(
     agentBus.emit('unread', { chatId })
     session.stepsEnded = (session.stepsEnded ?? 0) + 1
     session.mid = []
-    leaveForNextRun(session, true, lost, open)
+    about.onEnded?.(calls)
+    leaveForNextRun(session, true, lost, open, about.note)
     for (const until = Date.now() + STEP_END_MS; session.inTurn && Date.now() < until; )
       await new Promise((r) => setTimeout(r, 50))
     if (cutRuns.has(id) || sessions.get(id) !== session) return 'busy'

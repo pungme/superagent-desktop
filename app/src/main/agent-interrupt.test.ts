@@ -953,32 +953,193 @@ describe('a quick reply beside a Conductor’s turn', () => {
       await vi.advanceTimersByTimeAsync(2000)
       expect(quick()).toEqual([LINE, LINE])
     })
-    it('Claude answers on the side and not in the turn: asked again with all of them, once, in order', async () => {
+    /** One step is done, so the turn's own order counts as taken up; its next request is silent. */
+    async function deepInWork(): Promise<string> {
+      const id = startAgent(window_, { chatId: 'c1', provider: 'claude' })
+      sendToAgent(id, 'Long work')
+      // Given to the agent before it takes the step.
+      await vi.advanceTimersByTimeAsync(3000)
+      const { host } = state.procs[0]
+      host.event({ type: 'assistant', message: { id: 'm', content: [{ type: 'text', text: 'On it.' }, { type: 'tool_use', id: 'tu', name: 'Bash', input: { command: 'swift test' } }] } })
+      await vi.advanceTimersByTimeAsync(1000)
+      host.event({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'tu' }] } })
+      request()
+      return id
+    }
+    const request = (): void => state.procs[0].host.event({ type: 'system', subtype: 'status', status: 'requesting' })
+    const again = (): string[] => quick().filter((l) => l.startsWith('Claude gave no answer'))
+    const last = (): string => state.procs[0].got.at(-1)!
+
+    it('Claude answers on the side and not in the turn: asked again with all of them, in order, and the work goes on', async () => {
       state.side = 'ORDER'
       const id = await silent()
       sendToAgent(id, 'test in the background please')
       await vi.advanceTimersByTimeAsync(10_000)
       expect(state.ended).toBe(0)
       sendToAgent(id, 'no windows please')
-      const before = state.procs[0].got.length
       await vi.advanceTimersByTimeAsync(16_000)
       expect(state.ended).toBe(1)
-      const after = state.procs[0].got.slice(before).at(-1)!
-      expect(after.indexOf('Draw the bar')).toBeGreaterThan(-1)
-      expect(after.indexOf('test in the background')).toBeGreaterThan(after.indexOf('Draw the bar'))
-      expect(after.indexOf('no windows')).toBeGreaterThan(after.indexOf('test in the background'))
-      expect(quick().at(-1)).toMatch(/^Claude gave no answer for 2\d seconds, so I asked again, with your 3 messages\.$/)
+      expect(last()).toMatch(/^\[Superagent\] Claude gave no answer[\s\S]*Nobody stopped your work[\s\S]*Draw the bar[\s\S]*test in the background[\s\S]*no windows/)
+      expect(again()).toEqual([expect.stringMatching(/for 2\d seconds, so I asked again, with your 3 messages\.$/)])
       // The window is told that the work goes on.
       expect(sent.some(([, e]) => (e as { type?: string; goes_on?: boolean })?.type === 'result' && (e as { goes_on?: boolean }).goes_on)).toBe(true)
       expect(state.procs).toHaveLength(1)
     })
-    it('Claude has begun to answer, or a step runs: nothing is ended', async () => {
+    // Review of 18afa490, finding 1 (P1, P2).
+    it('some steps in: the new turn hears that the old order goes on; "thanks!" ends nothing', async () => {
+      state.side = 'NOTHING'
+      const id = await deepInWork()
+      sendToAgent(id, 'thanks!')
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(state.ended).toBe(0)
+      state.side = 'ORDER'
+      sendToAgent(id, 'use blue for the bar')
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(state.ended).toBe(1)
+      expect(last()).toMatch(/Nobody stopped your work and no step was cut\. Answer the messages below first, then go on with what you were doing/)
+      expect(last()).toMatch(/Then go on with your work\.\]\n\nuse blue for the bar$/)
+      expect(last()).not.toContain('reply exactly [quiet]')
+      expect(last()).not.toContain('Long work')
+      expect(last()).toContain('None of this is a yes')
+    })
+    // Finding 2 (P4) and 3 (P3).
+    it('ended twice at most, with a longer wait, one line; then the request may take what it takes', async () => {
+      state.side = 'ORDER'
+      const id = await deepInWork()
+      const ends: number[] = []
+      for (let t = 0; t < 600; t++) {
+        if (t % 30 === 0) sendToAgent(id, `hello ${t}`)
+        await vi.advanceTimersByTimeAsync(1000)
+        if (state.ended > ends.length) {
+          ends.push(t)
+          request()
+        }
+      }
+      expect(ends).toHaveLength(2)
+      expect(ends[0]).toBeLessThan(25)
+      expect(ends[1] - ends[0]).toBeGreaterThanOrEqual(89)
+      expect(again()).toHaveLength(1)
+    })
+    it('the second request is silent too and nobody writes: asked once more; an answer starts the count again', async () => {
+      state.side = 'ORDER'
+      const id = await deepInWork()
+      sendToAgent(id, 'one')
+      await vi.advanceTimersByTimeAsync(24_000)
+      expect(state.ended).toBe(1)
+      request()
+      await vi.advanceTimersByTimeAsync(80_000)
+      expect(state.ended).toBe(1)
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(state.ended).toBe(2)
+      expect(last().split('Nobody stopped your work')).toHaveLength(2)
+      expect(last().endsWith('one')).toBe(true)
+      request()
+      await vi.advanceTimersByTimeAsync(10 * 60_000)
+      expect(state.ended).toBe(2)
+      const { host } = state.procs[0]
+      host.event({ type: 'assistant', message: { id: 'w', content: [{ type: 'text', text: 'One is done.' }, { type: 'tool_use', id: 't9', name: 'Bash', input: { command: 'ls' } }] } })
+      host.event({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't9' }] } })
+      request()
+      sendToAgent(id, 'two')
+      await vi.advanceTimersByTimeAsync(25_000)
+      expect(state.ended).toBe(3)
+    })
+    // Finding 4 (P5, P6).
+    it('the side question had no answer: nothing is ended, whatever another small request said', async () => {
+      state.side = null
+      state.leanSays = 'ORDER'
+      const id = await deepInWork()
+      sendToAgent(id, 'one')
+      await vi.advanceTimersByTimeAsync(10 * 60_000)
+      expect(state.ended).toBe(0)
+      // The quick reply's own, and three looks whether Claude is there.
+      expect(state.sideAsked).toHaveLength(4)
+    })
+    it('Claude Code is retrying by itself: nothing is ended', async () => {
+      state.side = 'ORDER'
+      const id = await deepInWork()
+      state.procs[0].host.event({ type: 'system', subtype: 'api_retry', error_status: 529 })
+      sendToAgent(id, 'one')
+      await vi.advanceTimersByTimeAsync(5 * 60_000)
+      expect(state.ended).toBe(0)
+    })
+    it('Claude has begun to answer: nothing is ended', async () => {
       state.side = 'ORDER'
       const id = await silent()
       state.procs[0].host.event({ type: 'stream_event', event: { type: 'message_start', message: { id: 'x' } } })
       sendToAgent(id, 'one')
       await vi.advanceTimersByTimeAsync(90_000)
       expect(state.ended).toBe(0)
+    })
+    // Finding 5 (P16, P11).
+    it('a picture, and words behind it, are watched like the rest', async () => {
+      state.side = 'OK'
+      const id = await deepInWork()
+      sendToAgent(id, 'why is this red?', [{ mediaType: 'image/png', data: 'aGk=' }])
+      sendToAgent(id, 'NOTICE', [], { from: 'desktop', source: 'superagent' })
+      sendToAgent(id, 'and this?')
+      await vi.advanceTimersByTimeAsync(25_000)
+      expect(state.ended).toBe(1)
+      expect(last()).toMatch(/why is this red\?[\s\S]*attached an image[\s\S]*and this\?[\s\S]*NOTICE/)
+      expect(last().split('why is this red?')).toHaveLength(2)
+      expect(again()).toEqual([expect.stringContaining('with your 2 messages.')])
+    })
+    it('a re-ask and a stop are no new message of the person', async () => {
+      const heard: unknown[] = []
+      const on = (p: unknown): void => void heard.push(p)
+      agentBus.on('user', on)
+      state.side = 'ORDER'
+      const id = await deepInWork()
+      sendToAgent(id, 'one')
+      await vi.advanceTimersByTimeAsync(24_000)
+      sendToAgent(id, 'stop')
+      await vi.advanceTimersByTimeAsync(5000)
+      agentBus.off('user', on)
+      expect(state.ended).toBe(2)
+      expect((heard as { text: string }[]).map((h) => h.text)).toEqual(['Long work', 'one', 'stop'])
+    })
+    // Finding 7 (P9).
+    it('a merge that still runs is not called ended, and what waited behind it never started', async () => {
+      const id = startAgent(window_, { chatId: 'c1', provider: 'claude' })
+      sendToAgent(id, 'Long work')
+      await vi.advanceTimersByTimeAsync(3000)
+      const call = (tid: string, name: string, input: object): object => ({ type: 'tool_use', id: tid, name: `mcp__cove-browser__${name}`, input })
+      state.procs[0].host.event({ type: 'assistant', message: { id: 'm', content: [call('m1', 'conductor_merge_session', { ticket: 720 }), call('m2', 'conductor_send_to_session', { ticket: 721, text: 'go' })] } })
+      let merged = (): void => undefined
+      void noteActing('c1', 'conductor_merge_session', [{ _meta: { 'claudecode/toolUseId': 'm1' } }], () => new Promise<void>((r) => (merged = r)))
+      sendToAgent(id, 'stop')
+      await vi.advanceTimersByTimeAsync(2500)
+      expect(state.ended).toBe(0)
+      await vi.advanceTimersByTimeAsync(4000)
+      expect(state.ended).toBe(1)
+      expect(last()).toMatch(/Had already begun and still finishes by itself, the stop does not undo it: conductor_merge_session #720/)
+      expect(last()).toMatch(/Never started: conductor_send_to_session #721/)
+      expect(last()).not.toContain('Ended in the middle')
+      expect(quick()).toEqual(['Stopped, but a step that had already begun may still finish. I read your message now.'])
+      merged()
+    })
+    it('a question to the person was open: the stop is no yes to it', async () => {
+      const id = await inStep(window_)
+      setApprovalOpenProbe(() => true)
+      sendToAgent(id, 'stop')
+      await vi.advanceTimersByTimeAsync(3000)
+      setApprovalOpenProbe(() => false)
+      expect(last()).toMatch(/A question to them was open\. It was taken back, and they did not say yes\. A stop is never a yes/)
+    })
+    // Finding 8.
+    it('a typed stop is heard like the Stop button, once, before the turn ends; no other message is', async () => {
+      const heard: unknown[] = []
+      const on = (p: unknown): void => void heard.push([p, state.ended])
+      agentBus.on('interrupted', on)
+      state.side = 'ORDER'
+      const id = await inStep(window_)
+      sendToAgent(id, 'stop #720')
+      await vi.advanceTimersByTimeAsync(3000)
+      expect([heard, state.ended]).toEqual([[], 0])
+      sendToAgent(id, 'stop')
+      await vi.advanceTimersByTimeAsync(3000)
+      agentBus.off('interrupted', on)
+      expect(heard).toEqual([[{ chatId: 'c1', takingOver: false, typed: true }, 0]])
     })
     it.each(['stop', 'i sad stop', 'STOP it now!!'])('"%s" ends the turn at once and is answered next', async (text) => {
       state.side = 'ORDER'
@@ -988,14 +1149,14 @@ describe('a quick reply beside a Conductor’s turn', () => {
       expect(state.ended).toBe(1)
       expect(quick()).toEqual(['Stopped what I was doing. I read your message now.'])
       await vi.advanceTimersByTimeAsync(3000)
-      expect(state.procs[0].got.at(-1)).toMatch(/They said stop, so Superagent ended your turn[\s\S]*swift test[\s\S]*what still runs\.\]\n\n/)
+      expect(state.procs[0].got.at(-1)).toMatch(/They said stop, so Superagent ended your turn[\s\S]*Ended in the middle, not finished: swift test[\s\S]*what still runs\.\]\n\n/)
       expect(state.procs[0].got.at(-1)!.endsWith(text)).toBe(true)
       expect(quick()).toHaveLength(1)
     })
-    it('a CLI that cannot end only its turn: the run ends, and the next one reads it', async () => {
-      setResendWithoutWindow(async (chatId, text) => sendToAgent(startAgent(null, { chatId, provider: 'claude' }), text, [], { from: 'desktop', announced: true }))
+    it.each(['claude', 'codex'] as const)('a CLI that cannot end only its turn: the run ends, and the next one reads it (%s)', async (provider) => {
+      setResendWithoutWindow(async (chatId, text) => sendToAgent(startAgent(null, { chatId, provider }), text, [], { from: 'desktop', announced: true }))
       state.ends = false
-      const id = await inStep(null)
+      const id = await inStep(null, { provider })
       sendToAgent(id, 'stop', [], { from: 'ios' })
       await vi.advanceTimersByTimeAsync(20_000)
       expect(state.procs.slice(1).flatMap((p) => p.got).filter((t) => /They said stop[\s\S]*\n\nstop$/.test(t))).toHaveLength(1)

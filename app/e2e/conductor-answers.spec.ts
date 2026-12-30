@@ -30,10 +30,22 @@ const say = (text) => {
 }
 const read = (text) => {
   fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(text) + '\\n')
+  if (/Nobody stopped your work/.test(text) && !/timeline/.test(text)) return setTimeout(() => say('Blue it is. The chart goes on where it stood.'), 900)
   if (/They said stop/.test(text)) return setTimeout(() => say('Stopped. No agent is running, and nothing opens on your screen.'), 900)
   if (/without windows/.test(text)) return setTimeout(() => say('Every test now runs without windows. Sorry, I should have said so at once.'), 900)
   out({ type: 'system', subtype: 'status', status: 'requesting' })
   if (/timeline/.test(text)) return void (turn = 'silent')
+  if (/chart/.test(text)) {
+    // One step, then a request without a word.
+    turn = 'step'
+    out({ type: 'assistant', message: { id: 'm' + n++, role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'tool_use', id: 'tu' + n, name: 'Bash', input: { command: 'npm run chart' } }] } })
+    const id = 'tu' + n
+    return setTimeout(() => { out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] } }); out({ type: 'system', subtype: 'status', status: 'requesting' }) }, 1500)
+  }
+  if (/merge/.test(text)) {
+    turn = 'step'
+    return out({ type: 'assistant', message: { id: 'm' + n++, role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'tool_use', id: 'tu' + n, name: 'mcp__cove-browser__conductor_merge_session', input: { ticket: 12 } }] } })
+  }
   if (/film/.test(text)) {
     turn = 'step'
     return out({ type: 'assistant', message: { id: 'm' + n++, role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'tool_use', id: 'tu' + n, name: 'Bash', input: { command: 'npm run film-test' } }] } })
@@ -179,5 +191,37 @@ test('"stop" ends the running step at once and is answered', async () => {
     await expect(msg(page, 'Got it.')).toHaveCount(0)
     expect(read()[1]).toMatch(/npm run film-test[\s\S]*i sad stop$/)
     await shoot(page, '3-stop')
+  })
+})
+
+test('some steps in: a silent request is made again, and the work it was for goes on', async () => {
+  test.setTimeout(90_000)
+  await conductor(async ({ page, say, read }) => {
+    await say('Draw the chart')
+    await expect.poll(() => read().length, { timeout: 30_000 }).toBe(1)
+    await page.waitForTimeout(3000)
+    await say('make it blue')
+    await expect(msg(page, /Claude gave no answer for 2\d seconds, so I asked again, with your message\./)).toHaveCount(1, { timeout: 30_000 })
+    await expect(msg(page, 'Blue it is. The chart goes on where it stood.')).toHaveCount(1, { timeout: 10_000 })
+    expect(read()).toHaveLength(2)
+    expect(read()[1]).toMatch(/Nobody stopped your work[\s\S]*go on with what you were doing[\s\S]*make it blue$/)
+    await shoot(page, '4-work-goes-on')
+  })
+})
+
+test('"stop" during a merge says that the merge may still finish; "stop #12" is an order', async () => {
+  test.setTimeout(90_000)
+  await conductor(async ({ page, say, read }) => {
+    await say('Please merge it')
+    await expect(page.locator('.easy-step-now:visible').first()).toBeVisible({ timeout: 30_000 })
+    await say('stop #12')
+    await page.waitForTimeout(3000)
+    expect(read()).toHaveLength(1)
+    await say('stop')
+    await expect(msg(page, 'Stopped, but a step that had already begun may still finish. I read your message now.')).toHaveCount(1, { timeout: 10_000 })
+    await expect(msg(page, 'Stopped. No agent is running')).toHaveCount(1, { timeout: 10_000 })
+    expect(read()[1]).toMatch(/that is not known: conductor_merge_session #12\. Look before you say so\./)
+    expect(read()[1]).not.toContain('Ended in the middle')
+    await shoot(page, '5-stop-in-a-merge')
   })
 })

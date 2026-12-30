@@ -296,10 +296,17 @@ ends with a terminal failure too; not rerun in the targeted-tests-only review fo
 - **One "Got it" while messages wait, and it holds** (2026-12-30, "why are you not answering!!!!"). A request to Claude had
   no word for 189 s; every message behind it got its own ORDER_LINE, and "stop" was an order like any other. Now
   `waitingWords` (shared/quick-reply.ts; `OwedAnswer.told`): the fixed line once, then what runs and how many messages go in
-  together, once per thing that runs, then nothing. `askAgain` (agent.ts): a quick reply came back and the turn's own request
-  has had no word for 20 s (60 s the next time): it is ended (`endStep`, why `silent-request`) and made again with everything
-  unread. `stopTurn`: a message that says only stop (`saysStop`) ends the turn at once (why `typed-stop`) and is answered by
-  the next one; "stop the deploy" stays an order. The person's words go in before Superagent's notices that wait
+  together, once per thing that runs, then nothing. `watchSilence` (agent.ts), one watch per
+  run for everything that waits, pictures and files too: a request without a word is ended (`endStep`, why
+  `silent-request`) and made again with everything unread after 20 s, once more after 90 s, then it may take what it takes
+  (words or a step start the count again); one line to the person. Only when the same conversation answered a side question
+  during that request (the quick reply's, or `PROBE`), never while Claude Code retries, never for "thanks!". `silentNote`
+  goes in front: nobody stopped the work, it goes on after the answer. `stopTurn`: a message that says only stop
+  (`saysStop`; also German, French, Thai, Chinese; a number in it makes it an order) ends the turn at once (why `typed-stop`)
+  and is answered by the next one. `stopNote` tells what became of every open call (`stoppedCalls`: only a shell command
+  surely ended). It emits `interrupted` with `typed`, so loops, "Until done", open questions and the phone's queue
+  (`keepPastAnswer`) hear it like the Stop button. A stop or a re-ask is never the person's yes. Quick replies and the watch
+  are Claude on this Mac only: a Codex Conductor gets the typed stop, nothing else of this. The person's words go in before Superagent's notices that wait
   (`aheadOfNews`, `personFirst`, `holdPart`). `goes_on` on the cut turn's result keeps the window at work. A message passed on
   after a cut is not "THE PERSON IS ASKING THIS AGAIN" (conductor-tools.ts). Tests: `agent-interrupt.test.ts` ("several
   messages wait"), `e2e/conductor-answers.spec.ts` (ANSWERS_SHOTS).

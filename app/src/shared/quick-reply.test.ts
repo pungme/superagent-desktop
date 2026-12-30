@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { stripInterjection } from '../main/fold-sends'
 import { INTERJECTION_OPENING, interjectionNote } from './interjection'
-import { NOTHING, namesFiles, quickPassedOn, ORDER_LINE, ORDER_ROOM_LINE, ORDER_STEP_LINE, UNSURE_LINE, quickNote, readQuick, shownText, withQuickNote } from './quick-reply'
+import { NOTHING, namesFiles, quickPassedOn, ORDER_LINE, ORDER_ROOM_LINE, ORDER_STEP_LINE, UNSURE_LINE, quickNote, readQuick, saysStop, shownText, withQuickNote } from './quick-reply'
 
 describe('a quick reply', () => {
   it('is shown in the model’s words only as an answer', () => {
@@ -45,4 +45,15 @@ describe('a quick reply', () => {
   it('sorted as a question by mistake: what it asks for is still done', () => {
     expect(quickNote({ kind: 'answer', text: 'Yes.' }, 'Yes.')).toMatch(/If it asks for anything to be done, do it\./)
   })
+})
+
+describe('a message that only says stop', () => {
+  it.each([
+    'stop', 'STOP!!!', 'i sad stop', 'stopp', 'stop it now', 'can you stop?', 'stop everything', 'no no stop', 'you can stop now', 'ok stop',
+    'hör auf', 'Hör auf bitte', 'halt', 'arrête', 'Arrête, s’il te plaît', 'หยุด', 'หยุด ครับ', '停', '停停停', '停下来！', 'arre\u0302te'
+  ])('stop: %s', (t) => expect(saysStop(t)).toBe(true))
+  it.each([
+    'stop #720', 'stop 720', 'stop 3 and 4', 'stop 14:30', 'what can stop this', 'can this stop?', "don't stop", 'do not stop', 'stop the deploy', 'stop all agents',
+    'why did you stop', 'did it stop', 'stop saying that', 'halt die Seite an', 'arrête le build', 'หยุดการสร้าง', '停止部署', 'stop ๗๒๐', '', '!!'
+  ])('no stop: %s', (t) => expect(saysStop(t)).toBe(false))
 })

@@ -2446,7 +2446,11 @@ const stoppedAt = new Map<string, number>()
 // not exist yet while this file first runs.
 setImmediate(() =>
   // `?.`: a unit test can load this file without agent.ts having finished (agent-images.test).
-  agentBus?.on('interrupted', ({ chatId, takingOver }: { chatId?: string; takingOver?: boolean }) => {
+  agentBus?.on('interrupted', ({ chatId, takingOver, typed }: { chatId?: string; takingOver?: boolean; typed?: boolean }) => {
+    if (chatId && typed) {
+      interruptedChats.add(chatId)
+      phoneQueue.keepPastAnswer(chatId)
+    }
     if (chatId) stoppedAt.set(chatId, Date.now())
     if (chatId && !takingOver) plainStopAt.set(chatId, Date.now())
   })
