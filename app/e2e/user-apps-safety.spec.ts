@@ -392,3 +392,50 @@ test('the message box beside an app keeps its words on one line, clear of the ic
     await app.close()
   }
 })
+
+test('what the phone took the place of is offered, not lost', async () => {
+  test.setTimeout(120_000)
+  const { r, app, page } = await start()
+  try {
+    const { id } = await made(r, app, page)
+    const older = page.getByRole('button', { name: 'Older entries' })
+    await expect(older).toHaveCount(0)
+    const file = join(r.data, 'apps', id, 'kept-aside.json')
+    writeFileSync(file, JSON.stringify({ 'd:list': '["soup"]' }))
+    for (const t of ['light', 'dark'] as const) {
+      await app.evaluate(({ nativeTheme }, t) => (nativeTheme.themeSource = t), t)
+      await page.evaluate((t) => localStorage.setItem('cove.theme', t), t)
+      await page.reload()
+      await openFromPage(page, id)
+      await expect(older).toBeVisible()
+      if (SHOTS) {
+        mkdirSync(SHOTS, { recursive: true })
+        await page.waitForTimeout(600)
+        await shoot(app, page, id, join(SHOTS, `mac-older-entries-${t}.png`))
+      }
+    }
+    const answer = (n: number): Promise<void> =>
+      app.evaluate(({ dialog, clipboard }, n) => {
+        const g = globalThis as unknown as { said: string[] }
+        g.said ??= []
+        clipboard.writeText = (t) => void g.said.push(t)
+        dialog.showMessageBox = (async (_w: unknown, o: Electron.MessageBoxOptions) => {
+          g.said.push(o.detail ?? '')
+          return { response: n, checkboxChecked: false }
+        }) as unknown as typeof dialog.showMessageBox
+      }, n)
+    const said = (): Promise<string[]> => app.evaluate(() => (globalThis as unknown as { said: string[] }).said)
+    await answer(0)
+    await older.click()
+    await expect.poll(said).toHaveLength(2)
+    expect((await said())[0]).toContain('list: ["soup"]')
+    expect((await said())[1]).toBe('list: ["soup"]')
+    await expect(older).toBeVisible()
+    await answer(1)
+    await older.click()
+    await expect(older).toHaveCount(0)
+    expect(existsSync(file)).toBe(false)
+  } finally {
+    await app.close()
+  }
+})
