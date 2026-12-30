@@ -1,7 +1,18 @@
 import { SaveCorner } from './ChatImages'
 import { picturePathsToImages, spacedImagePaths } from '../../../shared/chat-images'
 import { rehypeStreamWords } from '../lib/stream-words'
-import { createContext, useContext, useEffect, useState, useMemo, memo } from 'react'
+import {
+  expectSize,
+  forgetPicture,
+  keepPicture,
+  keptGone,
+  keptPicture,
+  keptSize,
+  noteSettling,
+  pictureKey,
+  sizeOfPicture
+} from '../lib/picture-memory'
+import { createContext, useContext, useEffect, useRef, useState, useMemo, memo } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { PdfCard } from './PdfCard'
@@ -125,28 +136,59 @@ function MdImage({
   onImage?: (src: string, origin?: string) => void
 }): React.JSX.Element | null {
   const web = isWebImage(src)
-  const [local, setLocal] = useState<string | null | undefined>(undefined)
+  const key = pictureKey(src, baseDir)
+  const [local, setLocal] = useState<string | null | undefined>(
+    () => keptPicture(key) ?? (keptGone(key) === undefined ? undefined : null)
+  )
+  const holder = useRef<HTMLSpanElement>(null)
+  const [, setRoom] = useState(0)
   // The file is gone and no copy of it was kept: said in words, not a bare chip.
-  const [gone, setGone] = useState(false)
+  const [gone, setGone] = useState(() => keptGone(key) ?? false)
   useEffect(() => {
     if (web) return
     let alive = true
+    let there = false
+    // Never drawn before: the room it will take, long before it is decoded.
+    if (!keptSize(key) && keptGone(key) === undefined)
+      void window.cove
+        .fileLook(src, baseDir)
+        .then((r) => {
+          if (there || !alive || !r || !('size' in r)) return
+          expectSize(key, r.size, INLINE_IMAGE_WIDTH)
+          noteSettling(holder.current)
+          setRoom((n) => n + 1)
+        })
+        .catch(() => undefined)
     void window.cove
       .fileThumbnail(src, { base: baseDir, width: INLINE_IMAGE_WIDTH })
-      .then((r) => {
+      .then(async (r) => {
+        there = true
+        const data = r && 'data' in r ? `data:${r.mediaType};base64,${r.data}` : null
+        // Read again each time it is drawn (the file may be a new picture by now); mostly the same.
+        if (data && data === keptPicture(key)) {
+          if (alive) setLocal(data)
+          return
+        }
+        if (data) keepPicture(key, data, await sizeOfPicture(data))
+        else forgetPicture(key, !!r && 'missing' in r)
         if (!alive) return
+        noteSettling(holder.current)
         setGone(!!r && 'missing' in r)
-        setLocal(r && 'data' in r ? `data:${r.mediaType};base64,${r.data}` : null)
+        setLocal(data)
       })
       .catch(() => {
-        if (alive) setLocal(null)
+        if (!alive) return
+        noteSettling(holder.current)
+        setLocal(null)
       })
     return () => {
       alive = false
     }
-  }, [src, baseDir, web])
+  }, [src, baseDir, web, key])
   const shown = web ? src : local
-  if (shown === undefined) return <span className="md-img-loading" aria-hidden="true" />
+  const size = web ? undefined : keptSize(key)
+  if (shown === undefined && !size)
+    return <span ref={holder} className="md-img-loading" aria-hidden="true" />
   // Not a picture we could read: say which and why, rather than a broken-image
   // icon or a grey chip that looks like something to click.
   if (shown === null)
@@ -166,15 +208,35 @@ function MdImage({
         </span>
       </span>
     )
-  if (!onImage) return <img className="md-img" src={shown} alt={alt} />
+  // Said outright, so the picture takes its room before it is decoded; the same box its own size
+  // gives it under main.css (at most 180 px high in a frame of at most 280).
+  const box = (max: number): React.CSSProperties | undefined =>
+    size && {
+      width: Math.min(size.w, (max * size.w) / size.h),
+      aspectRatio: `${size.w} / ${size.h}`
+    }
+  // Drawn before, its bytes let go since: the room it will take, not a small box that grows.
+  if (shown === undefined)
+    return (
+      <span ref={holder} className="md-img-wrap" aria-hidden="true">
+        {onImage ? (
+          <span className="md-img-thumb">
+            <span className="md-img-hold" style={box(180)} />
+          </span>
+        ) : (
+          <span className="md-img-hold" style={box(Infinity)} />
+        )}
+      </span>
+    )
+  if (!onImage) return <img className="md-img" src={shown} alt={alt} style={box(Infinity)} />
   return (
-    <span className="md-img-wrap">
+    <span ref={holder} className="md-img-wrap">
       <button
         className="md-img-thumb"
         onClick={() => onImage(shown, src)}
         title={alt ? `${alt} — click to enlarge` : 'Click to enlarge'}
       >
-        <img src={shown} alt={alt} />
+        <img src={shown} alt={alt} style={box(180)} />
       </button>
       <SaveCorner image={{ src: shown, origin: src }} cwd={baseDir} />
     </span>
