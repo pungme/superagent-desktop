@@ -130,6 +130,7 @@ test.beforeAll(async () => {
   await window.waitForLoadState('domcontentloaded')
   await window.evaluate(() => {
     localStorage.setItem('cove.onboarded', '1')
+    localStorage.setItem('cove.stripApps.v1', '{"builtins":["browser"],"removed":[]}')
     localStorage.setItem('cove.connectionsOffered', '1')
     localStorage.setItem('cove.e2e', '1')
   })
@@ -145,7 +146,7 @@ test.beforeAll(async () => {
   wsId = made.wsId
   chatId = made.chatId
   await window.click('.sidebar-item:has-text("e2e-project")')
-  await window.click('.workspace-toolbar:visible .toolbar-btn:has-text("Browser")')
+  await window.click('.toolbar-btn[data-tab="browser"]:visible')
   await expect(window.locator('.browser-address:visible')).toBeVisible({ timeout: 10_000 })
 })
 
@@ -250,7 +251,7 @@ test('a page an agent opened while its chat was off screen reports to the toolba
   )
   const addr = window.locator('.browser-address:visible')
   if (!(await addr.isVisible().catch(() => false)))
-    await window.click('.workspace-toolbar:visible .toolbar-btn:has-text("Browser")')
+    await window.click('.toolbar-btn[data-tab="browser"]:visible')
   await expect(addr).toHaveValue(/\/plain/, { timeout: 10_000 })
   void tool('browser_navigate', { url: siteUrl + '/slow' }, chatB).catch(() => {})
   await expect.poll(loadingNow, { timeout: 3000 }).toBe(true)

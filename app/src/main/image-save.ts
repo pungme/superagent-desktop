@@ -1,4 +1,5 @@
-import { app, ipcMain, net, shell } from 'electron'
+import { recoveringFetch } from './recovering-fetch'
+import { app, ipcMain, shell } from 'electron'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'fs'
 import { basename, extname, join } from 'path'
 import { IMAGE_EXTS, localImagePath } from './files'
@@ -56,7 +57,7 @@ async function saveImage(req: SaveImageRequest): Promise<SaveImageResult> {
     }
 
     if (/^https?:\/\//i.test(req.src)) {
-      const res = await net.fetch(req.src)
+      const res = await recoveringFetch(req.src)
       const type = (res.headers.get('content-type') ?? '').split(';')[0].trim()
       if (!res.ok || !type.startsWith('image/'))
         return { ok: false, error: 'That address did not return a picture.' }

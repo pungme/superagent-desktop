@@ -27,6 +27,7 @@ const ArchivedView = lazy(() =>
 const RoutinesOverview = lazy(() =>
   import('./components/RoutinesOverview').then((m) => ({ default: m.RoutinesOverview }))
 )
+const AppsPage = lazy(() => import('./components/AppsPage').then((m) => ({ default: m.AppsPage })))
 const Onboarding = lazy(() =>
   import('./components/Onboarding').then((m) => ({ default: m.Onboarding }))
 )
@@ -66,15 +67,19 @@ import { ComputerPanel } from './components/ComputerPanel'
 import { StartScreen } from './components/StartScreen'
 import { CommandPalette } from './components/CommandPalette'
 import { NewAppSheet } from './components/NewAppSheet'
+import { OwnTimeSheet } from './components/AppAgent'
+import { MacAskSheet } from './components/AppMac'
+import { ReceivedAppSheet, SendAppSheet } from './components/AppShareSheets'
 import { startUserApps, useUserApps } from './lib/user-apps'
 import './components/user-apps.css'
 import { PromptLibraryHost } from './components/PromptLibrary'
 import { ArchiveToast } from './components/ArchiveToast'
 import { PdfModal } from './components/PdfModal'
 import { setNewLoginSite } from './lib/new-login-site'
+import { SECTIONS, type SettingsTarget } from './lib/settings-index'
 import { keepErrorText } from '../../shared/keep-words'
 import { sendFirst } from './lib/send-first'
-import { useStore, spaceOnScreen, useOverlayLock, keepChatChanges, SHOT_TTL_MS, ACCENTS, type Accent } from './state'
+import { useStore, spaceOnScreen, useOverlayLock, keepChatChanges, removeBranchFolder, SHOT_TTL_MS, ACCENTS, type Accent } from './state'
 
 const SIDEBAR_MIN = 200
 const SIDEBAR_MAX = 460
@@ -225,6 +230,8 @@ function App(): React.JSX.Element {
   // agents keep running and switching back shows it at once instead of rebuilding it.
   const parked = useStore((s) => s.parked)
   const [settingsInitialSection, setSettingsInitialSection] = useState<SettingsSection>('general')
+  // Where the quick search sends Settings, open already or not: a fresh object each time.
+  const [settingsTarget, setSettingsTarget] = useState<SettingsTarget | null>(null)
   const [connectionsOffered, setConnectionsOffered] = useState(
     () => localStorage.getItem('cove.connectionsOffered') === '1'
   )
@@ -372,19 +379,19 @@ function App(): React.JSX.Element {
         const s = useStore.getState()
         const ws = s.tree.flatMap((g) => g.workspaces).find((w) => w.path === projectPath)
         if (action === 'delete') {
-          if (
-            !window.confirm(
-              `Delete "${branch ?? wtPath}" and everything on it?\n\nThis cannot be undone.`
-            )
+          const name = branch ?? wtPath
+          await removeBranchFolder(
+            projectPath,
+            wtPath,
+            name,
+            `Delete "${name}" and everything on it?\n\nThis cannot be undone.`
           )
-            return
-          await window.cove.worktreeRemove(projectPath, wtPath)
-          window.dispatchEvent(new CustomEvent('cove:workspace-idle'))
           return
         }
         const res = await window.cove.worktreeMerge(projectPath, wtPath, branch ?? 'Merge branch')
         if (res.ok) {
           window.dispatchEvent(new CustomEvent('cove:workspace-idle'))
+          if (res.stays) window.alert(`"${branch ?? wtPath}" is merged.\n\n${res.stays}`)
           return
         }
         if (res.reason !== 'conflict' || !ws) {
@@ -422,8 +429,10 @@ function App(): React.JSX.Element {
   // Throw away was confirmed in the native dialog — delete without the unkept
   // guard asking again.
   useEffect(() => {
-    return window.cove.onChatThrowAway(({ chatId, workspaceId }) => {
-      void useStore.getState().removeChat(workspaceId, chatId, true)
+    return window.cove.onChatThrowAway(async ({ chatId, workspaceId, told }) => {
+      const stays = await useStore.getState().removeChat(workspaceId, chatId, true)
+      // Another chat came to work in its copy after the dialog said it would go.
+      if (stays && !told) window.alert(`The chat is deleted. ${stays}`)
     })
   }, [])
 
@@ -552,6 +561,8 @@ function App(): React.JSX.Element {
   const [paletteOpen, setPaletteOpen] = useState(false)
   // Apps people made (Apps in the sidebar).
   const askingApp = useUserApps((s) => s.asking)
+  const sendingApp = useUserApps((s) => s.send)
+  const ownTimeApp = useUserApps((s) => s.ownTime)
   useEffect(() => startUserApps(), [])
   // Keyboard Shortcuts (⌘/, ?, Help menu): the cheat sheet.
   const [sheetOpen, setSheetOpen] = useState(false)
@@ -916,12 +927,6 @@ function App(): React.JSX.Element {
   useEffect(() => {
     startHookListener()
     startGuardrailListener()
-    // Main owns the banner gate but the persisted preference lives here — push it
-    // at startup so a pref set last run holds before any agent finishes.
-    window.cove.setNotifyPrefs({
-      done: localStorage.getItem('cove.notifyDone') !== '0',
-      needsYou: localStorage.getItem('cove.notifyNeedsYou') !== '0'
-    })
     startBrowsingListener()
     startRoutinesListener()
     // Dev-server chips: keep the ones still listening, drop the rest. On a
@@ -957,26 +962,15 @@ function App(): React.JSX.Element {
 
   useEffect(() => {
     // `detail.section` opens it at that section (the Conductor's Mac status links to Advanced,
-    // anything that opened the old Dashboard to Statistics).
+    // anything that opened the old Dashboard to Statistics). The quick search adds `find`: the
+    // search box cleared and, with `setting`, that row scrolled to and marked.
     const openSettings = (e: Event): void => {
-      const section = (e as CustomEvent<{ section?: string } | null>).detail?.section
-      if (
-        section &&
-        [
-          'general',
-          'agents',
-          'statistics',
-          'conductor',
-          'skills',
-          'connections',
-          'logins',
-          'phone',
-          'keyboard',
-          'advanced',
-          'about'
-        ].includes(section)
-      )
-        setSettingsInitialSection(section as SettingsSection)
+      const detail = (e as CustomEvent<Partial<SettingsTarget> & { find?: boolean } | null>).detail
+      const section = SECTIONS.find((s) => s.id === detail?.section)?.id
+      if (section) {
+        setSettingsInitialSection(section)
+        if (detail?.find) setSettingsTarget({ section, setting: detail.setting })
+      }
       setSettingsOpen(true)
     }
     window.addEventListener('cove:open-settings', openSettings)
@@ -1106,7 +1100,7 @@ function App(): React.JSX.Element {
       {autoFold && sidebarPeek && <SidebarPeekCloser onClose={() => setSidebarPeek(false)} />}
       {/* Kept mounted while collapsed so the width can animate (and so the tree
           doesn't rebuild its expansion state on every toggle). */}
-      <Sidebar />
+      <Sidebar pagesCovered={settingsOpen} />
       <SidebarResizer onCollapse={collapseSidebar} />
       {/* The Computer's own menubar is its top chrome and takes the drag
           region with it, so the 8px title strip would read as a gap above it. */}
@@ -1244,6 +1238,14 @@ function App(): React.JSX.Element {
             </Suspense>
           </div>
         )}
+        {/* Apps: ours to add, and your own. */}
+        {overlay === 'apps' && !settingsOpen && (
+          <div className="today-host">
+            <Suspense fallback={null}>
+              <AppsPage />
+            </Suspense>
+          </div>
+        )}
         {/* Routines: every project's scheduled runs on one page. */}
         {overlay === 'routines' && !settingsOpen && (
           <div className="today-host">
@@ -1261,6 +1263,7 @@ function App(): React.JSX.Element {
           <Suspense fallback={null}>
             <Settings
               initialSection={settingsInitialSection}
+              target={settingsTarget}
               onClose={() => {
                 setSettingsOpen(false)
                 setSettingsInitialSection('general')
@@ -1286,6 +1289,10 @@ function App(): React.JSX.Element {
       {intro}
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
       {askingApp && <NewAppSheet />}
+      {ownTimeApp && <OwnTimeSheet key={ownTimeApp} id={ownTimeApp} />}
+      {sendingApp && <SendAppSheet key={sendingApp} id={sendingApp} />}
+      <ReceivedAppSheet />
+      <MacAskSheet />
       <PromptLibraryHost
         onOpen={() => setPaletteOpen(false)}
         onInsert={() => setSettingsOpen(false)}

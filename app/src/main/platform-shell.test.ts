@@ -101,8 +101,18 @@ describe('the hook on Windows', () => {
     expect(hookCommand(ps1, 'PreToolUse', 'win32')).toBe(
       'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "C:/Users/a b/AppData/Roaming/SuperAgent/cove-hook.ps1" PreToolUse'
     )
-    // Fails open like the sh one: everything inside a try, exit 0.
-    expect(hookScriptFor('win32').body).toMatch(/catch \{ \}\s*exit 0/)
+    // Like the sh one: it always exits 0, and stays silent (allowed) only when the connection was
+    // refused, so nothing was asked. Any other failure of a decision event is a no.
+    const body = hookScriptFor('win32').body
+    const rescue = /\n\} catch \{\n([\s\S]*)\n\}\nexit 0\n$/.exec(body)?.[1] ?? ''
+    expect(rescue).toMatch(/^ {2}\$closed = \$false$/m)
+    expect(rescue.match(/\$closed = \$true/g)).toHaveLength(1)
+    expect(rescue).toMatch(
+      /if \(\(\$e -is \[System\.Net\.Sockets\.SocketException\]\) -and \(\$e\.SocketErrorCode -eq \[System\.Net\.Sockets\.SocketError\]::ConnectionRefused\)\) \{ \$closed = \$true \}/
+    )
+    expect(rescue).toContain('if ($decision -and $sent -and -not $closed) {')
+    expect(rescue.match(/"deny"/g)).toHaveLength(2)
+    expect(body.match(/\bexit\b/g)).toHaveLength(2) // no app at all, and the end
   })
 
   it('merges and removes like the Mac one', () => {

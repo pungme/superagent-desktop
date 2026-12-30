@@ -15,6 +15,8 @@ import { basename, dirname, join, relative, resolve, sep, isAbsolute } from 'pat
 import { isRepoSet, looseEntries, setMembers } from './repo-set'
 import { checkoutDirt, claudeEditedPaths } from './shared-folder'
 import { trackChild } from './cleanup-children'
+import { folderUse } from './folder-use'
+import type { FolderUse } from '../shared/folder-stays'
 import { recall, remember } from './conductor-store'
 import {
   clockStart,
@@ -79,11 +81,14 @@ export interface Deps {
   cwdsInUse: () => Promise<string[] | null>
   /** Bytes a folder takes. */
   sizeOf: (path: string) => Promise<number>
-  /** `keepBranch`: only the folder goes (`git worktree remove`), the branch and its commits stay. */
+  /**
+   * `keepBranch`: only the folder goes (`git worktree remove`), the branch and its commits stay.
+   * `leaving`: the agent it goes with; any other chat in the folder keeps it (folder-use.ts).
+   */
   removeCopy: (
     projectPath: string,
     wtPath: string,
-    opts?: { keepBranch?: boolean }
+    opts?: { keepBranch?: boolean; leaving?: readonly string[] }
   ) => Promise<boolean>
   deleteChat: (chatId: string) => void
   /** After a folder went: forget what is cached about it. */
@@ -390,7 +395,8 @@ export async function readFacts(
   ctx: {
     projects: string[]
     cwds: string[] | null
-    stays: Set<string>
+    /** Another chat than this one works in its folder (folder-use.ts). */
+    use: (path: string, chatId: string) => FolderUse
     isRunning: (chatId: string) => boolean
   }
 ): Promise<WorktreeFacts> {
@@ -431,7 +437,8 @@ export async function readFacts(
   const parentReal = real(parent)
   const belongsToProject =
     inWorktreesDir && parentReal !== null && dirname(parentReal) === projectReal
-  const sharedWithOther = ctx.stays.has(path) || (resolved !== null && ctx.stays.has(resolved))
+  const use: FolderUse = exists ? ctx.use(path, c.chatId) : { state: 'free' }
+  const sharedWithOther = use.state === 'used'
   const base: WorktreeFacts = {
     path,
     resolved,
@@ -448,7 +455,14 @@ export async function readFacts(
   // Nothing to read in a folder that is not ours to touch or is not there: the verdict refuses or
   // has nothing to remove without it, and git would only be pointed at someone else's folder.
   if (!exists || isLink || isProjectFolder || !inWorktreesDir || !belongsToProject) return base
-  base.running = agentRunning ? true : inUse(resolved ?? path, ctx.cwds)
+  // A folder that stays for another chat may well have that chat's agent in it.
+  if (agentRunning) base.running = true
+  else if (sharedWithOther) base.running = false
+  // Could not tell whether another chat is there: like a process that could not be looked up.
+  else if (use.state === 'unknown') {
+    base.useUnknown = true
+    base.running = null
+  } else base.running = inUse(resolved ?? path, ctx.cwds)
   if (isRepoSet(path)) {
     const members = setMembers(path)
     const unsaved = await Promise.all(members.map((m) => unsavedFiles(m.path)))
@@ -537,23 +551,18 @@ export function candidates(
   return out
 }
 
-/** Chats that are NOT going and use the same folder as one of the candidates. */
-function stayingCwds(db: Db, goingIds: Set<string>): Set<string> {
-  const rows = db
-    .prepare("SELECT id, cwd FROM chats WHERE cwd IS NOT NULL AND cwd <> ''")
-    .all() as {
-    id: string
-    cwd: string
-  }[]
-  const out = new Set<string>()
-  for (const r of rows) {
-    if (goingIds.has(r.id)) continue
-    out.add(resolve(r.cwd))
-    const rp = real(r.cwd)
-    if (rp) out.add(rp)
-  }
-  return out
+/**
+ * Who else works in a folder, for one pass over a list. An agent that is going too still counts until its
+ * record is gone: it may yet be kept. So of two in one folder the first leaves it and the last takes it.
+ */
+function othersIn(db: Db): (path: string, chatId: string) => FolderUse {
+  const seen = new Map<string, string>()
+  return (path, chatId) => folderUse(db, path, [chatId], seen)
 }
+
+/** Asked again right before a folder is touched. */
+const stillFree = (db: Db, c: Candidate): boolean =>
+  !!c.cwd && folderUse(db, c.cwd, [c.chatId]).state === 'free'
 
 async function judge(
   db: Db,
@@ -573,10 +582,10 @@ async function judge(
   const projects = projectPaths(db)
   // One look at every process's folder (lsof), only when some folder is there to judge.
   const cwds = list.some((c) => c.cwd && existsSync(c.cwd)) ? await deps.cwdsInUse() : []
-  const stays = stayingCwds(db, new Set(list.map((c) => c.chatId)))
+  const use = othersIn(db)
   const out: { c: Candidate; verdict: Verdict }[] = []
   for (const c of list) {
-    const facts = await readFacts(c, { projects, cwds, stays, isRunning: deps.isRunning })
+    const facts = await readFacts(c, { projects, cwds, use, isRunning: deps.isRunning })
     let verdict = judgeWorktree(facts, c.state === 'closed')
     // A Done agent is only cleaned when its work is known to be merged: no folder to check, no go.
     // (Its folder already went in the fast layer, which only removes merged work: that is known.)
@@ -695,10 +704,11 @@ export async function applyCleanup(
     if (verdict.remove && c.cwd) {
       if (verdict.rescue && !(await deps.rescue?.(c))) continue
       bytes = await deps.sizeOf(c.cwd)
+      if (!stillFree(db, c)) continue
       const rescue = rescueSuperagent(c.cwd, c.projectPath)
       if (!rescue.ok) continue
       writeHistory(db, c, true, now)
-      const ok = await deps.removeCopy(c.projectPath, c.cwd)
+      const ok = await deps.removeCopy(c.projectPath, c.cwd, { leaving: [c.chatId] })
       if (!ok || existsSync(c.cwd)) continue
       deps.forgetGit?.(c.cwd)
     } else {
@@ -733,17 +743,20 @@ export async function discardAgent(
   const facts = await readFacts(c, {
     projects: projectPaths(db),
     cwds: await deps.cwdsInUse(),
-    stays: new Set(),
+    use: othersIn(db),
     isRunning: deps.isRunning
   })
   // Judge as if the work were safe: only the folder rules can still refuse.
-  const v = judgeWorktree({ ...facts, dirty: false, merged: true, sharedWithOther: false })
+  const judged = judgeWorktree({ ...facts, dirty: false, merged: true })
+  // Another chat works in its folder: that stays, and only the agent goes.
+  const v: Verdict =
+    !judged.safe && judged.reason === 'shared' ? { safe: true, remove: false } : judged
   if (!v.safe) return { ok: false, reason: v.reason }
   const now = deps.now()
-  if (v.remove && c.cwd) {
+  if (v.remove && c.cwd && stillFree(db, c)) {
     if (!rescueSuperagent(c.cwd, c.projectPath).ok) return { ok: false, reason: 'failed' }
     writeHistory(db, c, facts.merged, now)
-    const ok = await deps.removeCopy(c.projectPath, c.cwd)
+    const ok = await deps.removeCopy(c.projectPath, c.cwd, { leaving: [c.chatId] })
     if (!ok || existsSync(c.cwd)) return { ok: false, reason: 'failed' }
     deps.forgetGit?.(c.cwd)
   } else writeHistory(db, c, null, now)
@@ -800,7 +813,7 @@ export interface BulkLook {
 export interface BulkCtx {
   projects: string[]
   cwds: string[] | null
-  stays: Set<string>
+  use: (path: string, chatId: string) => FolderUse
   /** The project folder's own uncommitted files (null: none known / not looked at). */
   dirt: DirtyFile[] | null
 }
@@ -814,7 +827,7 @@ export async function bulkContext(db: Db, list: Candidate[], deps: Deps): Promis
   return {
     projects: projectPaths(db),
     cwds: list.some(hasFolder) ? await deps.cwdsInUse() : [],
-    stays: stayingCwds(db, new Set(list.map((c) => c.chatId))),
+    use: othersIn(db),
     dirt
   }
 }
@@ -945,6 +958,9 @@ function projectEditsOf(db: Db, picked: BulkCandidate[], ctx: BulkCtx): BulkPlan
   }
 }
 
+/** Deleting such an agent never takes a folder, ticked or not. */
+const CHAT_ONLY = new Set<RefuseReason>(['shared', 'project-folder', 'outside-worktrees', 'link'])
+
 /**
  * What deleting these agents would do now (nothing is changed): the agents a filter names, each as
  * go / needs a tick / refused, and the numbers asked for that do not exist.
@@ -965,7 +981,9 @@ export async function planBulk(
   const ctx = await bulkContext(db, picked, deps)
   const items: BulkItem[] = []
   for (const c of picked) {
-    const { verdict, files } = await lookBulk(db, c, ctx, deps)
+    const { verdict, files, facts } = await lookBulk(db, c, ctx, deps)
+    // Not known who or what is in it: applyBulk leaves it, ticked or not.
+    const unsure = !verdict.safe && verdict.reason === 'unknown' && facts?.running === null
     items.push({
       chatId: c.chatId,
       workspaceId: c.workspaceId,
@@ -974,8 +992,14 @@ export async function planBulk(
       closedAt: c.closedAt,
       outcome: outcomeOf(verdict),
       reason: verdict.safe ? undefined : verdict.reason,
-      flag: verdict.safe ? undefined : flagWords(verdict.reason, undefined, files),
-      hasFolder: hasFolder(c) && !sharesProjectFolder(c, ctx.projects),
+      flag: verdict.safe
+        ? undefined
+        : `${flagWords(verdict.reason, undefined, files)}${unsure ? ' (only the chat goes)' : ''}`,
+      hasFolder:
+        hasFolder(c) &&
+        !unsure &&
+        !sharesProjectFolder(c, ctx.projects) &&
+        (verdict.safe ? verdict.remove : !CHAT_ONLY.has(verdict.reason)),
       ...(files?.length ? { files } : {})
     })
   }
@@ -999,10 +1023,10 @@ async function removeFolderOf(
   deps: Deps,
   now: number
 ): Promise<boolean> {
-  if (!c.cwd) return false
+  if (!c.cwd || !stillFree(db, c)) return false
   if (!rescueSuperagent(c.cwd, c.projectPath).ok) return false
   writeHistory(db, c, merged, now)
-  const ok = await deps.removeCopy(c.projectPath, c.cwd)
+  const ok = await deps.removeCopy(c.projectPath, c.cwd, { leaving: [c.chatId] })
   if (!ok || existsSync(c.cwd)) return false
   deps.forgetGit?.(c.cwd)
   return true
@@ -1041,7 +1065,8 @@ export async function applyBulk(
     let folder = false
     if (verdict.safe) folder = verdict.remove
     else {
-      if (!force.has(c.chatId)) {
+      // Nothing is lost when only the chat goes, so a folder that another chat uses needs no tick.
+      if (!force.has(c.chatId) && verdict.reason !== 'shared') {
         keep(c, verdict.reason)
         continue
       }
@@ -1070,8 +1095,9 @@ export async function applyBulk(
       if (
         !(await removeFolderOf(db, c, verdict.safe ? true : (facts?.merged ?? null), deps, now))
       ) {
-        // The person said delete: the chat goes, the folder that would not go stays on disk.
-        if (!force.has(c.chatId)) {
+        // The person said delete: the chat goes, the folder that would not go stays on disk. So does
+        // one another chat came to work in meanwhile, ticked or not.
+        if (!force.has(c.chatId) && ctx.use(c.cwd!, c.chatId).state !== 'used') {
           keep(c, 'failed')
           continue
         }
@@ -1100,7 +1126,13 @@ export async function applyBulk(
  */
 export function rescueSuperagent(
   wt: string,
-  projectPath: string
+  projectPath: string,
+  opts: {
+    /** Folders in the copy that hold one, beside those found here: deeper than this looks. */
+    also?: string[]
+    /** Only from these folders: the copy stays, and so do the others in it. */
+    only?: string[]
+  } = {}
 ): { ok: boolean; moved: string | null } {
   const found: { from: string; label: string }[] = []
   const look = (dir: string, label: string): void => {
@@ -1109,21 +1141,27 @@ export function rescueSuperagent(
       const st = lstatSync(p)
       if (st.isSymbolicLink() || !st.isDirectory()) return
       if (readdirSync(p).filter((n) => n !== '.DS_Store').length === 0) return
-      found.push({ from: p, label })
+      if (found.some((f) => f.from === p)) return
+      let free = label
+      for (let i = 2; found.some((f) => f.label === free); i++) free = `${label || 'files'}-${i}`
+      found.push({ from: p, label: free })
     } catch {
       // none
     }
   }
-  look(wt, '')
-  const roots = isRepoSet(wt) ? setMembers(wt).map((m) => ({ dir: m.path, label: m.name })) : []
+  if (!opts.only) look(wt, '')
+  const roots = opts.only
+    ? []
+    : isRepoSet(wt) ? setMembers(wt).map((m) => ({ dir: m.path, label: m.name })) : []
   for (const r of roots) look(r.dir, r.label)
   // Deeper ones too (`app/.superagent/` beside an app's own package.json): screenshots an agent
   // saved where it was working.
-  for (const r of [{ dir: wt, label: '' }, ...roots]) {
+  for (const r of opts.only ? [] : [{ dir: wt, label: '' }, ...roots]) {
     for (const rel of nestedSuperagents(r.dir)) {
       look(join(r.dir, rel), [r.label, rel.split('/').join('-')].filter(Boolean).join('-'))
     }
   }
+  for (const rel of opts.only ?? opts.also ?? []) look(join(wt, rel), rel.split('/').join('-'))
   if (!found.length) return { ok: true, moved: null }
   const holder = join(projectPath, '.superagent', 'from-agents')
   try {
@@ -1396,6 +1434,10 @@ export async function applyFolderCleanup(
       if (verdict.rescue && !(await deps.rescue?.(c))) continue
       bytes = await deps.sizeOf(c.cwd)
       branch = await branchOf(c.cwd)
+      if (!stillFree(db, c)) {
+        keep('shared')
+        continue
+      }
       const r = rescueSuperagent(c.cwd, c.projectPath)
       if (!r.ok) {
         keep('failed')
@@ -1403,7 +1445,10 @@ export async function applyFolderCleanup(
       }
       rescued = r.moved
       // A Done agent's branch stays (its commits are on main, but nothing of it is deleted unasked).
-      const ok = await deps.removeCopy(c.projectPath, c.cwd, { keepBranch: c.state === 'done' })
+      const ok = await deps.removeCopy(c.projectPath, c.cwd, {
+        keepBranch: c.state === 'done',
+        leaving: [c.chatId]
+      })
       if (!ok || existsSync(c.cwd)) {
         keep('failed')
         continue
@@ -1412,6 +1457,11 @@ export async function applyFolderCleanup(
     }
     // The agent stays; only where it worked is gone. A gone folder (removed by hand) is the same.
     db.prepare('UPDATE chats SET cwd = NULL WHERE id = ?').run(c.chatId)
+    // A closed agent let go of a folder that is still there (another chat's too): not one cleaned up.
+    if (!verdict.remove && existsSync(c.cwd!)) {
+      deps.detached?.(c.chatId, { branch: null, rescued: null })
+      continue
+    }
     noteFolderGone(db, c, branch, rescued, deps.now())
     deps.detached?.(c.chatId, { branch, rescued })
     result.cleaned.push({

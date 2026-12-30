@@ -1,0 +1,21 @@
+{
+  "note": "A phone's signed answer (secure-answer.ts / SecureAnswer.swift). Regenerate with REGEN_SECURE_ANSWER=1 npx vitest run secure-answer.",
+  "machineId": "abababababababababababababababababababababababababababababababab",
+  "deviceId": "iphone-1",
+  "ask": {
+    "id": "gate-00000000-0000-4000-8000-000000000001",
+    "what": "key",
+    "title": "Wants to use the key “made-up prod”: kubectl auth can-i --list",
+    "command": "Use the key “made-up prod” in:\n/usr/local/bin/kubectl --kubeconfig={key} auth can-i --list\n\nRuns in an empty folder, without your settings files\n\nmade-up prod: through a pipe only this command can read",
+    "note": "The key goes to this command, not to the agent. Größe: ✓ 日本 👩‍💻",
+    "says": "Check, read-only, what 'this key' may change.",
+    "agent": "Claude",
+    "project": "ingenia",
+    "chat": "Check the prod keys",
+    "expiresAt": 1798400000123
+  },
+  "digest": "429461418af94f6a229ddec73ecf068afdde0066155bfed2b89791396a941296",
+  "allowText": "superagent-answer-v1\nabababababababababababababababababababababababababababababababab\niphone-1\ngate-00000000-0000-4000-8000-000000000001\n429461418af94f6a229ddec73ecf068afdde0066155bfed2b89791396a941296\nallow-once",
+  "publicKey": "BFcfrHGwwnn/UamQddqEy/WwAWaA2mscOE4QkCif2hNMtfLx91BzfkIKoEnrXfCbFhtEGlnaw+exx5SJV5csYRs=",
+  "signature": "MEUCIQD0Zq/QtKXlkV538/CfjpBJtq6qN20MG3oBYdGe1NRotQIgFH1+wgmfrJU2e2V6hBL5rlbFhLB5NT+LRAJoCD5Uei4="
+}

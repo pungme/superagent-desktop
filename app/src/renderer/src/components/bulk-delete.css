@@ -22,20 +22,6 @@
   border-top: 1px solid var(--border);
   padding: 4px 12px 8px;
 }
-.bd-group {
-  margin: 12px 12px 4px;
-  font-size: 11px;
-  font-weight: 650;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--text-tertiary);
-}
-.bd-group.warn {
-  color: #e3b341;
-}
-:root[data-theme='light'] .bd-group.warn {
-  color: #a8630a;
-}
 .bd-list {
   list-style: none;
   margin: 0;
@@ -92,72 +78,6 @@
   flex: none;
   font-size: 12px;
   color: var(--text-tertiary);
-}
-.bd-mark {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: color-mix(in srgb, #2fb47a 18%, transparent);
-  position: relative;
-}
-.bd-mark.go::after {
-  content: '';
-  position: absolute;
-  left: 5px;
-  top: 3px;
-  width: 4px;
-  height: 7px;
-  border: solid #2fb47a;
-  border-width: 0 1.6px 1.6px 0;
-  transform: rotate(45deg);
-}
-.bd-mark.refuse {
-  background: color-mix(in srgb, var(--text-tertiary) 25%, transparent);
-}
-.bd-check {
-  flex: none;
-  position: relative;
-  display: grid;
-  width: 16px;
-  height: 16px;
-}
-.bd-check input {
-  position: absolute;
-  inset: 0;
-  margin: 0;
-  opacity: 0;
-  cursor: pointer;
-}
-.bd-box {
-  pointer-events: none;
-  width: 16px;
-  height: 16px;
-  box-sizing: border-box;
-  border: 1.5px solid var(--border-strong, var(--border));
-  border-radius: 5px;
-  background: var(--bg-content);
-  transition:
-    background 0.12s,
-    border-color 0.12s;
-}
-.bd-check input:checked + .bd-box {
-  background: #d64545;
-  border-color: #d64545;
-}
-.bd-check input:checked + .bd-box::after {
-  content: '';
-  display: block;
-  margin: 1px 0 0 4px;
-  width: 4px;
-  height: 8px;
-  border: solid #fff;
-  border-width: 0 1.6px 1.6px 0;
-  transform: rotate(45deg);
-}
-.bd-check input:focus-visible + .bd-box {
-  outline: 2px solid var(--accent, #4a7dff);
-  outline-offset: 2px;
 }
 .bd-note {
   margin: 0;

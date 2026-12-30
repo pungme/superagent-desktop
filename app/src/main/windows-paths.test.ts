@@ -5,8 +5,16 @@
  * removed again. Runs on every OS; the Windows CI job is where it matters.
  */
 import { describe, expect, it } from 'vitest'
-import { execFileSync, spawn } from 'child_process'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { execFileSync, spawn, spawnSync } from 'child_process'
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from 'fs'
 import { createServer } from 'http'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -33,13 +41,13 @@ describe('worktrees on paths with spaces', () => {
       expect(wt).not.toBeNull()
       expect(existsSync(join(wt!.path, 'README.md'))).toBe(true)
       // The dependency folder reads through the link.
-      expect(readFileSync(join(wt!.path, 'node_modules', 'left-pad', 'index.js'), 'utf8')).toContain(
-        'module.exports'
-      )
+      expect(
+        readFileSync(join(wt!.path, 'node_modules', 'left-pad', 'index.js'), 'utf8')
+      ).toContain('module.exports')
       expect(lstatSync(join(wt!.path, 'node_modules')).isSymbolicLink()).toBe(true)
       // The link is never committed from the copy.
       expect(git(wt!.path, 'status', '--porcelain')).toBe('')
-      expect(await removeWorktree(project, wt!.path)).toBe(true)
+      expect(await removeWorktree(project, wt!.path, { mayGo: () => true })).toBe(true)
       expect(existsSync(wt!.path)).toBe(false)
       // Removing the copy leaves the original's node_modules alone.
       expect(existsSync(join(project, 'node_modules', 'left-pad', 'index.js'))).toBe(true)
@@ -122,7 +130,10 @@ describe.runIf(process.platform === 'win32')('the Windows hook script', () => {
       const base = `http://127.0.0.1:${port}/hook/secret`
       expect(await run('PreToolUse', base)).toBe('{"decision":"block"}')
       expect(await run('Stop', base)).toBe('')
-      expect(seen.map((s) => s.path).slice(0, 2)).toEqual(['/hook/secret/PreToolUse', '/hook/secret/Stop'])
+      expect(seen.map((s) => s.path).slice(0, 2)).toEqual([
+        '/hook/secret/PreToolUse',
+        '/hook/secret/Stop'
+      ])
       expect(seen[0].body).toBe('{"tool_name":"Bash"}')
       expect(seen[0].ws).toBe('ws1')
       if (gitBash) expect(await run('PreToolUse', base, 'bash')).toBe('{"decision":"block"}')
@@ -136,6 +147,90 @@ describe.runIf(process.platform === 'win32')('the Windows hook script', () => {
       rmSync(dir, { recursive: true, force: true })
     }
   }, 120_000)
+})
+
+// Once a question went out, silence is a no (security review, 2026-12-27): the app quit, broke or hung
+// while a person may have been looking at the card. Anywhere with a `powershell.exe`, so on Windows.
+const hasPowerShell =
+  spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'exit 0']).status === 0
+it.runIf(process.platform === 'win32')('has the PowerShell the hook needs', () => {
+  expect(hasPowerShell).toBe(true)
+})
+describe.runIf(hasPowerShell)('the Windows hook script when the app fails', () => {
+  it('refuses a decision, stays quiet for the rest, and allows only when nothing listens', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sa hook no '))
+    const script = join(dir, 'cove-hook.ps1')
+    writeFileSync(script, HOOK_SCRIPT_PS1)
+    const quick = join(dir, 'quick.ps1')
+    const short = HOOK_SCRIPT_PS1.replace('{ 590 }', '{ 3 }')
+    expect(short).not.toBe(HOOK_SCRIPT_PS1)
+    writeFileSync(quick, short)
+    let asked = 0
+    const server = createServer((req, res) => {
+      req.resume().on('end', () => {
+        asked++
+        const how = req.url?.split('/')[1]
+        if (how === 'quit') req.socket.destroy()
+        else if (how === 'half') {
+          res.writeHead(200, { 'content-length': '100' })
+          res.write('{"decision"')
+          setTimeout(() => req.socket.destroy(), 50)
+        } else if (how === 'error') res.writeHead(500).end('{"decision":"approve"}')
+        else if (how === 'other') res.writeHead(404).end()
+        else if (how === 'allow') res.end('')
+        // 'hang': never
+      })
+    })
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+    const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`
+    const run = (event: string, url: string, file = script): Promise<string> =>
+      new Promise((resolve, reject) => {
+        const child = spawn(hookCommand(file, event, 'win32'), {
+          env: { ...process.env, COVE_HOOK_URL: url, COVE_WORKSPACE_ID: 'ws1' },
+          shell: true
+        })
+        let out = ''
+        let err = ''
+        child.stdout.on('data', (d) => (out += d))
+        child.stderr.on('data', (d) => (err += d))
+        const timer = setTimeout(() => child.kill(), 60_000)
+        child.on('error', reject)
+        child.on('close', (code) => {
+          clearTimeout(timer)
+          if (code === 0 && !err) resolve(out)
+          else reject(new Error(`hook exited ${code}: ${err}`))
+        })
+        child.stdin.end('{"tool_name":"Bash"}')
+      })
+    const why = expect.stringMatching(/was not run\. Do not run it again: tell the person/)
+    const no = {
+      PreToolUse: { permissionDecision: 'deny', permissionDecisionReason: why },
+      PermissionRequest: { decision: { behavior: 'deny', message: why } }
+    }
+    try {
+      await Promise.all(
+        (['PreToolUse', 'PermissionRequest'] as const).flatMap((event) =>
+          ['quit', 'half', 'error', 'other', 'hang'].map(async (how) => {
+            const out = await run(event, `${base}/${how}`, how === 'hang' ? quick : script)
+            expect(JSON.parse(out), `${event} ${how}`).toEqual({
+              hookSpecificOutput: { hookEventName: event, ...no[event] }
+            })
+          })
+        )
+      )
+      expect(asked).toBe(10)
+      // An answer without words is the app's yes; an event that decides nothing says nothing.
+      expect(await run('PreToolUse', `${base}/allow`)).toBe('')
+      expect(await run('Stop', `${base}/quit`)).toBe('')
+      // Not running: nothing was asked, nobody is stopped.
+      expect(await run('PreToolUse', 'http://127.0.0.1:9/hook/x')).toBe('')
+      expect(await run('PermissionRequest', 'http://127.0.0.1:9/hook/x')).toBe('')
+    } finally {
+      server.closeAllConnections()
+      server.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 180_000)
 })
 
 describe.runIf(process.platform === 'win32')('browsers on Windows', () => {

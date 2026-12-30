@@ -1,3 +1,4 @@
+import { OWN_TIME_WORDS, scheduleWords } from '../shared/app-schedule'
 import { askToOpen } from './open-request'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
@@ -5,6 +6,8 @@ import { bringAppForward } from './app-hotkey'
 import { dotOwns, switchDotProject } from './dot-link'
 import { allProjects } from './dot-projects'
 import { broadcastToWindows } from './util'
+import { markTitledByPerson } from '../shared/agent-title'
+import { inWorktree } from '../shared/worktree-path'
 import { findProject } from '../shared/find-project'
 import { rankChats, searchWords, type FindableChat } from '../shared/find-chat'
 import { requestApproval, requestApprovalOutcome } from './hooks'
@@ -33,8 +36,10 @@ import {
   updateCalendarEvent
 } from './store'
 import { isChatActive } from './companion/reaper'
+import { receivedChatScope } from './user-app-guard'
 import type { LookResult } from './project-look'
 import { registerMoreAppTools } from './app-tools-more'
+import { registerPromptLibraryTools } from './prompt-library-tools'
 
 type Result = { content: { type: 'text'; text: string }[]; isError?: boolean }
 const said = (text: string, isError = false): Result => ({
@@ -87,7 +92,8 @@ async function findable(words: string[]): Promise<(FindableChat & { running: boo
           : (projects.get(c.workspaceId) ?? ''),
       updatedAt: c.updatedAt,
       saidWords: [...(said.get(c.id)?.words ?? [])],
-      snippet: said.get(c.id)?.snippet,
+      // What was said about a stranger's app stays in that chat (user-app-guard.ts).
+      snippet: receivedChatScope(c.id) ? undefined : said.get(c.id)?.snippet,
       running: isChatActive(c.id)
     }))
     .filter((c) => c.projectName)
@@ -330,7 +336,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       if (!getChat(chatId)) return said(`There is no conversation with the id "${chatId}".`, true)
       setChatTitle(chatId, title.trim())
       // Asked by the person (app_* tools act on their word): theirs, never renamed for them.
-      kvSet(`agentTitle.by:${chatId}`, 'person')
+      markTitledByPerson(kvSet, chatId)
       broadcastToWindows('projects:changed', {})
       return said(`Renamed to "${title.trim()}".`)
     }
@@ -527,7 +533,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
     'app_delete_chat',
     {
       description:
-        'Delete a conversation for good: its messages, and its own copy of the project with any changes that were not kept. The user is asked to confirm each one. Not for this conversation itself.',
+        'Delete a conversation for good: its messages, and its own copy of the project with any changes that were not kept (the copy stays while another conversation works in it). The user is asked to confirm each one. Not for this conversation itself.',
       inputSchema: { chatId: z.string().min(1).max(100) }
     },
     async ({ chatId }) => {
@@ -535,17 +541,19 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       if (!chat) return said(`There is no conversation with the id "${chatId}".`, true)
       if (chatId === ctx.chatId)
         return said('That is this conversation; it cannot delete itself.', true)
+      const { copyStays } = await import('./chat-copy')
+      const kept = chat.cwd && inWorktree(chat.cwd) ? copyStays(chat.cwd, [chatId]) : undefined
       const yes = await requestApproval(
         ctx.workspaceId,
         ctx.sessionId,
         'mcp__cove-browser__app_delete_chat',
-        `Delete the conversation "${chat.title ?? 'New chat'}" for good.\nIts messages go, and any changes in its own copy of the project that were not kept.`,
+        `Delete the conversation "${chat.title ?? 'New chat'}" for good.\n${kept ? `Its messages go. ${kept}` : 'Its messages go, and any changes in its own copy of the project that were not kept.'}`,
         'permission'
       )
       if (!yes) return said('The user did not allow deleting it. Leave it as it is.', true)
       const { deleteChatFully } = await import('./companion/rpc')
-      await deleteChatFully(chatId, 'asked for through an agent')
-      return said(`Deleted "${chat.title ?? 'New chat'}".`)
+      const { stays } = await deleteChatFully(chatId, 'asked for through an agent')
+      return said(`Deleted "${chat.title ?? 'New chat'}".${stays ? ` ${stays}` : ''}`)
     }
   )
 
@@ -706,7 +714,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
           ? rows
               .map(
                 (r) =>
-                  `${r.id}  ·  ${names.get(r.workspaceId) ?? 'a project'}  ·  every ${Math.round(r.intervalMs / 60_000)} min  ·  ${r.enabled ? 'on' : 'paused'}  ·  last run ${r.lastRunStatus ?? 'never'}${r.lastRunAt ? ` ${ago(r.lastRunAt)}` : ''}\n    ${r.prompt.replace(/\s+/g, ' ').slice(0, 160)}`
+                  `${r.id}  ·  ${names.get(r.workspaceId) ?? 'a project'}  ·  ${r.schedule ? scheduleWords(r.schedule) : `every ${Math.round(r.intervalMs / 60_000)} min`}  ·  ${r.enabled ? 'on' : 'paused'}  ·  last run ${r.lastRunStatus ?? 'never'}${r.lastRunAt ? ` ${ago(r.lastRunAt)}` : ''}\n    ${r.prompt.replace(/\s+/g, ' ').slice(0, 160)}`
               )
               .join('\n')
           : 'There are no routines.'
@@ -727,6 +735,8 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       const { listRoutines, runRoutine, setRoutineEnabled } = await import('./routines')
       const r = listRoutines().find((x) => x.id === id)
       if (!r) return said(`There is no routine with the id "${id}".`, true)
+      // Off is always allowed; on and now are the person's.
+      if (r.appId && action !== 'pause') return said(OWN_TIME_WORDS, true)
       if (action === 'run') {
         void runRoutine(r)
         return said('The routine is running now; app_routines says how it went.')
@@ -761,6 +771,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
     archived: 'Archived',
     board: 'the todo board',
     contacts: 'the contacts',
+    builds: 'the builds',
     files: 'the files',
     browser: 'the browser',
     simulator: 'the simulator'
@@ -769,7 +780,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
     'app_open_view',
     {
       description:
-        'Show one of Superagent\'s screens. For the whole app: "settings" (with `section` for one page: general, agents, statistics, conductor, skills, keyboard, advanced, about), "computer" (the desktop), "chats" (conversations that belong to no project), "today", "routines" (every routine of every project), "archived" (archived chats and projects). For a project: its "board" (todo list), "contacts" (who it is reaching out to), "files", "browser" or "simulator"; give `project` to go to that project first ("show me the wepush board"), or leave it out for the project on screen.',
+        'Show one of Superagent\'s screens. For the whole app: "settings" (with `section` for one page: general, agents, statistics, conductor, skills, keyboard, advanced, about), "computer" (the desktop), "chats" (conversations that belong to no project), "today", "routines" (every routine of every project), "archived" (archived chats and projects). For a project: its "board" (todo list), "contacts" (who it is reaching out to), "builds" (what is out and what waits; only in a project that ships), "files", "browser" or "simulator"; give `project` to go to that project first ("show me the wepush board"), or leave it out for the project on screen.',
       inputSchema: {
         view: z.enum([
           'settings',
@@ -780,6 +791,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
           'archived',
           'board',
           'contacts',
+          'builds',
           'files',
           'browser',
           'simulator'
@@ -805,6 +817,16 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
               : `No project is called "${project}".`,
             true
           )
+        if (view === 'builds') {
+          const [{ buildsNow }, { buildsShown }] = await Promise.all([
+            import('./builds'),
+            import('../shared/builds')
+          ])
+          if (!buildsShown(await buildsNow(match.id)))
+            return said(
+              `${match.name} has no builds or releases Superagent knows of, so it has no Builds page. Nothing was opened.`
+            )
+        }
         if (revealSpaceOf(match.id)) spacesChanged()
         askToOpen(match.id, '')
         where = ` of ${match.name}`
@@ -813,6 +835,10 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       }
       if (process.env.COVE_E2E_QUIET !== '1') bringAppForward()
       broadcastToWindows('app:open-view', { view, ...(view === 'settings' && section ? { section } : {}) })
+      if (view === 'builds' && !project)
+        return said(
+          'Asked for the builds of the project on screen; only a project that ships has them, elsewhere its todo list shows. Give `project` to be sure.'
+        )
       return said(
         `Superagent is now showing ${VIEW_NAMES[view]}${view === 'settings' && section ? ` (${section})` : ''}${where}.`
       )
@@ -821,4 +847,6 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
 
   // Archive, Favorites, duplicate and move, workspaces, removing items, skills, settings.
   registerMoreAppTools(server, ctx)
+  // Reusable prompt library (shared across projects and synced to the phone).
+  registerPromptLibraryTools(server)
 }

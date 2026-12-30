@@ -1,7 +1,7 @@
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { inApp, rig, shoot, type Rig } from './_user-apps'
+import { inApp, onAppsPage, openFromPage, rig, shoot, type Rig } from './_user-apps'
 
 /**
  * What the security review of the first version found (2026-12-25): a permission card is never under
@@ -102,7 +102,7 @@ async function inSplit(page: Page, id: string): Promise<void> {
   })
   await page.reload()
   await page.waitForSelector('.sidebar')
-  await page.locator(`.uapp-row[data-app-id="${id}"]`).click()
+  await openFromPage(page, id)
   await page
     .locator(`.sidebar [data-chat-id="${chat}"], .sidebar [data-root-chat-id="${chat}"]`)
     .first()
@@ -117,7 +117,7 @@ test('a permission card shows though the app’s chat is folded away', async () 
   try {
     const { id, chatId } = await made(r, app, page)
     const card = page.locator('.easy-guard')
-    await page.getByRole('button', { name: 'Change', exact: true }).click()
+    await page.getByRole('button', { name: 'Hide the chat' }).click()
     await expect.poll(() => chatWidth(page)).toBe(0)
     await ask(app, chatId)
     await expect.poll(() => clear(app, page, id), { message: 'chat folded' }).toBe('clear')
@@ -168,7 +168,7 @@ test('the app’s small window is never over a permission card', async () => {
     await page.evaluate((k) => {
       localStorage.setItem(k, JSON.stringify({ corner: 3, w: 560, h: 700, small: false }))
     }, `mini:${chatId}:surface`)
-    await tile.getByRole('button', { name: 'Change', exact: true }).click()
+    await tile.getByRole('button', { name: 'Hide the chat' }).click()
     await tile.getByRole('button', { name: 'Change', exact: true }).click()
     await expect(mini).toHaveCount(1)
     await page.waitForTimeout(500)
@@ -188,7 +188,8 @@ test('an app out of sight says in the sidebar that its agent waits', async () =>
     const { id, chatId } = await made(r, app, page)
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('cove:new-chat')))
     await ask(app, chatId)
-    await expect(page.locator(`.uapp-row[data-app-id="${id}"]`)).toContainText('Needs you')
+    await expect(page.getByTestId('sidebar-apps')).toContainText('1 needs you')
+    await expect(await onAppsPage(page, id)).toContainText('Needs you')
   } finally {
     await app.close()
   }
@@ -359,31 +360,120 @@ test('the message box beside an app keeps its words on one line, clear of the ic
       [1440, 'light', 'Change this app…'],
       [1200, 'light', /^(Change this app|Edit)…$/],
       [1100, 'light', /^(Change this app|Edit)…$/],
-      [960, 'light', 'Edit…'],
-      [960, 'dark', 'Edit…']
+      // The narrowest with the chat beside the app, then with it under the app, as wide as the desk.
+      [1040, 'light', /^(Change this app|Edit)…$/],
+      [960, 'light', 'Change this app…'],
+      [960, 'dark', 'Change this app…']
     ] as const) {
       await app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setSize(w, 900), w)
       await app.evaluate(({ nativeTheme }, t) => (nativeTheme.themeSource = t), t)
       await page.evaluate((t) => localStorage.setItem('cove.theme', t), t)
       await page.reload()
-      await page.locator(`.uapp-row[data-app-id="${id}"]`).click()
+      await openFromPage(page, id)
       const box = page.locator('.uapp-desk textarea.easy-input:visible')
       await expect(box).toHaveAttribute('placeholder', words)
       await page.waitForTimeout(600)
       if (SHOTS && w === 960) await shoot(app, page, id, join(SHOTS, `6-960-${t}.png`))
       expect((await box.boundingBox())!.height).toBeLessThan(50)
-      // The words end before the first icon.
-      const over = await box.evaluate((el: HTMLTextAreaElement) => {
+      // No button lies over the words, whether it shares their line or sits under the box (a chat
+      // under 420px puts them in a row of their own, composer-narrow.css), and none cuts them off.
+      const seen = await box.evaluate((el: HTMLTextAreaElement) => {
         const cs = getComputedStyle(el)
         const c = document.createElement('canvas').getContext('2d')!
         c.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`
-        const left = el.getBoundingClientRect().left + parseFloat(cs.paddingLeft)
-        const icons = [...el.parentElement!.querySelectorAll('button')]
-          .map((b) => b.getBoundingClientRect())
-          .filter((r) => r.width && r.left > left)
-        return left + c.measureText(el.placeholder).width - Math.min(...icons.map((r) => r.left))
+        const b = el.getBoundingClientRect()
+        const left = b.left + parseFloat(cs.paddingLeft)
+        const top = b.top + parseFloat(cs.paddingTop)
+        const right = left + c.measureText(el.placeholder).width
+        const bottom = top + parseFloat(cs.lineHeight)
+        const buttons = [...el.closest('.easy-input-row')!.querySelectorAll('button')]
+          .map((x) => ({ name: x.getAttribute('aria-label'), r: x.getBoundingClientRect() }))
+          .filter((x) => x.r.width)
+        return {
+          buttons: buttons.length,
+          under: buttons
+            .filter((x) => x.r.left < right && x.r.right > left && x.r.top < bottom && x.r.bottom > top)
+            .map((x) => x.name),
+          cut: right > b.right - parseFloat(cs.paddingRight) + 1
+        }
       })
-      expect(over, `words under an icon at ${w}`).toBeLessThan(0)
+      expect(seen.buttons, `buttons at ${w}`).toBeGreaterThan(3)
+      expect(seen.under, `words under an icon at ${w}`).toEqual([])
+      expect(seen.cut, `words cut off at ${w}`).toBe(false)
+    }
+  } finally {
+    await app.close()
+  }
+})
+
+test('what a page saves as it goes is kept', async () => {
+  test.setTimeout(120_000)
+  const { r, app, page } = await start()
+  let open = true
+  try {
+    const { id } = await made(r, app, page)
+    const disk = (): Record<string, string> => {
+      const f = join(r.data, 'apps', id, 'data.json')
+      return existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : {}
+    }
+    const kept = (v: number): Record<string, string> => ({ 'd:last': `${v}`, 'd:pagehide': `${v}`, 'd:hidden': `${v}`, 'l:unload': `${v}` })
+    const leaving = (v: number): string => `(() => {
+      addEventListener('pagehide', () => superagent.data.set('pagehide', ${v}))
+      document.addEventListener('visibilitychange', () => document.hidden && superagent.data.set('hidden', ${v}))
+      addEventListener('unload', () => { localStorage.unload = '${v}' })
+      window.old = true
+      superagent.data.set('last', ${v})
+    })()`
+    // It opens itself again.
+    await inApp(app, id, leaving(1))
+    await inApp(app, id, 'location.reload()')
+    await expect.poll(() => inApp(app, id, 'window.old === undefined && document.readyState')).toBe('complete')
+    expect.soft(await inApp(app, id, "['last', 'pagehide', 'hidden'].map((k) => superagent.data.get(k)).join() + localStorage.unload"), 'seen by the next page').toBe('1,1,11')
+    await page.waitForTimeout(1000)
+    expect.soft(disk(), 'opened again').toEqual(kept(1))
+    // In the very moment of a save, again and again.
+    const fresh = (): Promise<unknown> => expect.poll(() => inApp(app, id, 'window.old === undefined && document.readyState')).toBe('complete')
+    for (let i = 0; i < 12; i++) {
+      await inApp(app, id, `window.old = 1; superagent.data.set('list', [...superagent.data.get('list', []), ${i}]); location.href = location.href; 0`)
+      await fresh()
+    }
+    expect.soft(await inApp(app, id, "superagent.data.get('list').join()")).toBe('0,1,2,3,4,5,6,7,8,9,10,11')
+    // So slow to go that the next page is there already: that one starts once more, and once only.
+    await inApp(app, id, `window.old = 1; addEventListener('unload', () => { const t = Date.now(); while (Date.now() - t < 400); superagent.data.set('slow', 1) }); location.reload()`)
+    await expect.poll(() => inApp(app, id, "superagent.data.get('slow')"), { timeout: 5000 }).toBe(1)
+    await inApp(app, id, "['list', 'slow'].forEach((k) => superagent.data.remove(k))")
+    // Superagent is quit.
+    await inApp(app, id, leaving(2))
+    await app.close()
+    open = false
+    expect.soft(disk(), 'quit').toEqual(kept(2))
+  } finally {
+    if (open) await app.close()
+  }
+})
+
+test('an older page that is slow to go does not write over the newer one', async () => {
+  test.setTimeout(120_000)
+  const { r, app, page } = await start()
+  try {
+    const { id } = await made(r, app, page)
+    const saved = (): Record<string, string> => savedIn(join(r.data, 'apps', id, 'data.json'))
+    // The next page writes an entry by itself as it starts: once, not again when it starts once more.
+    writeFileSync(
+      join(r.data, 'apps', id, 'files', 'index.html'),
+      `<!doctype html><title>Two</title><script>if (superagent.data.get('go')) { superagent.data.remove('go'); superagent.data.set('both', 'new') }</script>`
+    )
+    await inApp(app, id, 'location.reload()')
+    await expect.poll(() => inApp(app, id, 'document.title')).toBe('Two')
+    for (const ms of [250, 350, 420]) {
+      await inApp(app, id, `['go', 'both', 'mine'].forEach((k) => superagent.data.remove(k)); superagent.data.set('both', 'start'); 0`)
+      await page.waitForTimeout(800)
+      await inApp(app, id, `superagent.data.set('go', 1); addEventListener('unload', () => { const t = Date.now(); while (Date.now() - t < ${ms});
+        superagent.data.set('both', 'older'); superagent.data.set('mine', ${ms}); superagent.data.set('mine', ${ms} + 1) }); location.reload()`)
+      await expect.poll(() => saved()['d:mine'], { timeout: 5000 }).toBe(`${ms + 1}`)
+      await page.waitForTimeout(700)
+      expect.soft(saved(), `${ms} ms`).toMatchObject({ 'd:both': '"new"', 'd:mine': `${ms + 1}` })
+      expect.soft(await inApp(app, id, "superagent.data.get('mine')"), 'on the page too').toBe(ms + 1)
     }
   } finally {
     await app.close()

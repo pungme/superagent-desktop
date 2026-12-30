@@ -16,7 +16,7 @@ vi.mock('./store', async (real) => ({
   kvSet: (k: string, v: string) => void h.kv.set(k, v)
 }))
 const { shutDownSimulatorsOnQuit } = await import('./simulator')
-const { markWarm, warmSimulator } = await import('./sim-warm')
+const { markWarm, warmSimulators } = await import('./sim-warm')
 
 beforeEach(() => {
   h.kv.clear()
@@ -29,7 +29,7 @@ it.runIf(process.platform === 'darwin')('the warm simulator goes at quit, and is
   shutDownSimulatorsOnQuit()
   expect(h.spawned).toHaveLength(1)
   expect(h.spawned[0]).toContain(WARM)
-  expect(warmSimulator()).toBeNull()
+  expect(warmSimulators()).toEqual([])
 })
 it('without one nothing is started', () => {
   shutDownSimulatorsOnQuit()

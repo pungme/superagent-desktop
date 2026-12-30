@@ -158,12 +158,50 @@ export const SHORTCUT_SHEET: readonly SheetSection[] = [
   {
     title: 'Window',
     items: [
+      {
+        keys: [
+          ['⌥', '↑'],
+          ['⌥', '↓']
+        ],
+        label: 'Move an app up / down in the strip',
+        when: 'with its icon focused, or drag it'
+      },
+      {
+        keys: [
+          ['⌥', '←'],
+          ['⌥', '→']
+        ],
+        label: 'Move a browser tab left / right',
+        when: 'with the tab focused, or drag it'
+      },
       { keys: [['⌃', '⌘', 'S']], label: 'Show or hide the sidebar' },
       { keys: [['⌘', 'B']], label: 'Toggle the preview' },
       { keys: [['⌘', '⇧', 'B']], label: 'Browser first' },
       { keys: [['⌘', 'J']], label: 'Ask Superagent' },
       { keys: [['⌘', 'W']], label: 'Close the browser tab or split window' },
       { keys: [['⌘', 'R']], label: 'Reload the page' },
+      { keys: [['⌘', 'F']], label: 'Find in the page', when: 'while the page has the keyboard' },
+      {
+        keys: [
+          ['⌘', 'G'],
+          ['⌘', '⇧', 'G']
+        ],
+        label: 'Next / previous match',
+        when: 'while the page has the keyboard'
+      },
+      {
+        keys: [
+          ['⌃', '⇥'],
+          ['⌃', '⇧', '⇥']
+        ],
+        label: 'Next / previous browser tab',
+        when: 'while the page has the keyboard'
+      },
+      {
+        keys: [['⌘', '⇧', 'T']],
+        label: 'Reopen the closed browser tab',
+        when: 'while the page has the keyboard'
+      },
       {
         keys: [
           ['⌘', ','],

@@ -86,7 +86,6 @@ export const REMOTE_FRAME_JPEG_MAX = 540_000
 // --- keys --------------------------------------------------------------------
 
 export const REMOTE_MODS = ['cmd', 'shift', 'opt', 'ctrl', 'fn'] as const
-export type RemoteMod = (typeof REMOTE_MODS)[number]
 
 const LETTERS = 'abcdefghijklmnopqrstuvwxyz'.split('')
 const DIGITS = '0123456789'.split('')

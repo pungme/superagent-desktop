@@ -27,5 +27,5 @@ export function interjectionNote(provider: string | null | undefined): string {
 
 /** The person's message is in a request the agent has made since: it has been read, not yet answered. */
 export const READ_LINE = 'Your message was read. No answer yet'
-/** The agent makes room in a full conversation first (about a minute); nothing is read meanwhile. */
-export const MAKING_ROOM_LINE = 'Making room first, then your message'
+/** The agent makes room in a full conversation first (one to three minutes); nothing is read meanwhile. */
+export const MAKING_ROOM_LINE = 'Tidying up its memory, your message is next'

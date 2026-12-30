@@ -107,7 +107,10 @@ test.beforeAll(async () => {
   })
   window = await app.firstWindow()
   await window.waitForLoadState('domcontentloaded')
-  await window.evaluate(() => localStorage.setItem('cove.onboarded', '1'))
+  await window.evaluate(() => {
+    localStorage.setItem('cove.onboarded', '1')
+    localStorage.setItem('cove.stripApps.v1', '{"builtins":["browser"],"removed":[]}')
+  })
   await window.reload()
   await window.waitForSelector('.sidebar', { timeout: 20_000 })
   await expect.poll(() => existsSync(urlFile)).toBe(true)
@@ -161,7 +164,7 @@ test('opening the browser picker neither flashes the page nor shows a browsing p
   const picker = window.locator('.pane-source:visible').first()
   await window.waitForTimeout(2500)
   if (!(await picker.isVisible()))
-    await window.click('.workspace-toolbar:visible .toolbar-btn:has-text("Browser")')
+    await window.click('.toolbar-btn[data-tab="browser"]:visible')
   await expect(picker).toBeVisible({ timeout: 15_000 })
   await expect(picker).toBeEnabled({ timeout: 10_000 })
   const paneId = (await window

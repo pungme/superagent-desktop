@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { execFileSync } from 'child_process'
-import { mkdtempSync, rmSync, writeFileSync, utimesSync, existsSync } from 'fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, utimesSync, existsSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { forgetGit, freshGit, setGitFetchEnabled, fetchNow, pullMain, STALE_AFTER } from './session-git'
@@ -200,6 +200,51 @@ describe('the remote ref is fresh, or the number says so', () => {
     commit(other, 'theirs.txt', 'y\n')
     run(other, 'push', '-q', 'origin', 'main')
     const r = await pullMain(me, 'main')
-    expect(r.ok).toBe(false)
+    expect(r).toEqual({ ok: false, error: expect.stringMatching(/^main on this Mac has commits of its own.*Nothing was changed/) })
+    // The same when main is not the branch on screen.
+    const mine = run(me, 'rev-parse', 'main').trim()
+    run(me, 'checkout', '-q', '-b', 'side')
+    expect(await pullMain(me, 'main')).toEqual({ ok: false, error: expect.stringMatching(/commits of its own/) })
+    expect(run(me, 'rev-parse', 'main').trim()).toBe(mine)
+  })
+  it.each([
+    ['a change that is not committed', 'a.txt', /not committed.*Nothing was changed/],
+    ['a new file git was never told of', 'late.txt', /does not keep there \(late\.txt\)\. Nothing was changed/]
+  ])('Pull leaves %s alone, and says so', async (_w, file, words) => {
+    commit(other, file, 'theirs\n')
+    run(other, 'push', '-q', 'origin', 'main')
+    run(me, 'checkout', '-q', 'main')
+    writeFileSync(join(me, file), 'mine, not committed\n')
+    const was = run(me, 'rev-parse', 'main').trim()
+    expect(await pullMain(me, 'main')).toEqual({ ok: false, error: expect.stringMatching(words) })
+    expect(run(me, 'rev-parse', 'main').trim()).toBe(was)
+    expect(readFileSync(join(me, file), 'utf8')).toBe('mine, not committed\n')
+  })
+  it('Pull never replaces a file git ignores here, and names it', async () => {
+    run(me, 'checkout', '-q', 'main')
+    writeFileSync(join(me, '.gitignore'), 'secret.env\n')
+    run(me, 'add', '.gitignore')
+    run(me, 'commit', '-qm', 'ignore')
+    run(me, 'push', '-q', 'origin', 'main')
+    run(other, 'pull', '-q', '--ff-only', 'origin', 'main')
+    writeFileSync(join(other, 'secret.env'), 'theirs\n')
+    run(other, 'add', '-f', 'secret.env')
+    run(other, 'commit', '-qm', 'keep it')
+    run(other, 'push', '-q', 'origin', 'main')
+    writeFileSync(join(me, 'secret.env'), 'mine\n')
+    const was = run(me, 'rev-parse', 'main').trim()
+    expect(await pullMain(me, 'main')).toEqual({ ok: false, error: expect.stringMatching(/does not keep there \(secret\.env\)\. Nothing was changed/) })
+    expect(readFileSync(join(me, 'secret.env'), 'utf8')).toBe('mine\n')
+    expect(run(me, 'rev-parse', 'main').trim()).toBe(was)
+  })
+  it('Pull asks whether it may once the fetch is in, before anything changes', async () => {
+    run(me, 'checkout', '-q', 'main')
+    commit(other, 'late.txt', 'theirs\n')
+    run(other, 'push', '-q', 'origin', 'main')
+    const was = run(me, 'rev-parse', 'main').trim()
+    const r = await pullMain(me, 'main', () => (expect(run(me, 'rev-parse', 'origin/main').trim()).not.toBe(was), 'busy'))
+    expect(r).toEqual({ ok: false, error: 'busy' })
+    expect(run(me, 'rev-parse', 'main').trim()).toBe(was)
+    expect(await pullMain(me, 'main', () => null)).toEqual({ ok: true })
   })
 })

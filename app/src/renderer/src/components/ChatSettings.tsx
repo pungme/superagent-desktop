@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import type { BrowserChoice } from '../../../preload'
 import type { useBrowserSetting, useConductorSettings } from '../hooks/useChatSettings'
-import { namesThatFit, untilDoneHint, type ChatMode, type Notable } from '../lib/chat-settings'
+import {
+  namesThatFit,
+  untilDoneDetails,
+  untilDoneHint,
+  type ChatMode,
+  type Notable
+} from '../lib/chat-settings'
 import {
   runLine,
   type UntilDoneState
@@ -14,14 +19,16 @@ import './chat-settings.css'
  * Routing and Answers (a Conductor's Main chat only) and Browser. They were five pills in a row of
  * seven on two lines (2026-12-21, "this is getting a lot now can we clean it up somehow"). The
  * button names the mode and whatever is not at its default (lib/chat-settings.ts); its panel has
- * one row per setting, all the same control: name, choices, one plain line.
+ * one row per setting, all the same control: name, choices, one short line.
  */
 
 interface Choice<T> {
   value: T
   label: string
-  /** What this choice does, in one plain line. */
+  /** What this choice does, in one short line: every row keeps room for its longest. */
   hint: string
+  /** The rest of it, under the row only while this choice is the chosen one. */
+  more?: string
   icon?: string
 }
 
@@ -50,6 +57,8 @@ function SettingRow<T extends string | boolean>({
   const [pointed, setPointed] = useState<T | null>(null)
   const uid = useId()
   const shown = choices.some((c) => c.value === pointed) ? pointed : value
+  // The chosen one's, never the pointed-at one's: pointing must not move the panel.
+  const more = choices.find((c) => c.value === value)?.more
   const onArrow = (e: React.KeyboardEvent<HTMLDivElement>): void => {
     const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
     if (!step) return
@@ -75,7 +84,7 @@ function SettingRow<T extends string | boolean>({
           className="chat-setting-choices"
           role="group"
           aria-labelledby={`${uid}-name`}
-          aria-describedby={`${uid}-hint`}
+          aria-describedby={more ? `${uid}-hint ${uid}-more` : `${uid}-hint`}
           onKeyDown={onArrow}
           onMouseLeave={() => setPointed(null)}
           onBlur={() => setPointed(null)}
@@ -106,6 +115,11 @@ function SettingRow<T extends string | boolean>({
         ))}
       </div>
       {children}
+      {more && (
+        <div className="chat-setting-more" id={`${uid}-more`}>
+          {more}
+        </div>
+      )}
     </div>
   )
 }
@@ -126,6 +140,7 @@ export function ChatSettings({
   onOpen,
   notable,
   mode,
+  confined,
   modeChoices,
   onPickMode,
   untilDone,
@@ -138,6 +153,8 @@ export function ChatSettings({
   onOpen: (open: boolean) => void
   notable: Notable[]
   mode: ChatMode
+  /** An app somebody else made: what its agent may do is fixed (main/user-app-guard.ts), so it is said, not chosen. */
+  confined: boolean
   modeChoices: Choice<ChatMode>[]
   onPickMode: (m: ChatMode) => void
   untilDone: UntilDoneState
@@ -299,18 +316,31 @@ export function ChatSettings({
           aria-label="Settings"
           data-testid="chat-settings-panel"
         >
-          <SettingRow
-            id="mode"
-            name="Mode"
-            value={mode}
-            choices={modeChoices}
-            onPick={(m) => {
-              // The restart closes every menu; this one stays, as it does for the others.
-              onPickMode(m)
-              onOpen(true)
-            }}
-            agentOff
-          />
+          {confined ? (
+            <div className="chat-setting" data-testid="setting-mode" data-value="confined">
+              <div className="chat-setting-head">
+                <span className="chat-setting-name">Only this app</span>
+              </div>
+              <div className="chat-setting-hints">
+                <span className="on">
+                  Somebody else made this app, so its agent is always Claude and works only on this app’s own files
+                </span>
+              </div>
+            </div>
+          ) : (
+            <SettingRow
+              id="mode"
+              name="Mode"
+              value={mode}
+              choices={modeChoices}
+              onPick={(m) => {
+                // The restart closes every menu; this one stays, as it does for the others.
+                onPickMode(m)
+                onOpen(true)
+              }}
+              agentOff
+            />
+          )}
           <SettingRow
             id="until-done"
             name="Until done"
@@ -326,7 +356,12 @@ export function ChatSettings({
               {
                 value: true,
                 label: 'On',
-                hint: untilDoneHint({ main: !!conductor.routing, costKnown, mode })
+                hint: untilDoneHint(!!conductor.routing),
+                more: untilDoneDetails({
+                  main: !!conductor.routing,
+                  costKnown,
+                  mode: confined ? 'acceptEdits' : mode
+                })
               }
             ]}
           >
@@ -367,12 +402,13 @@ export function ChatSettings({
                 {
                   value: true,
                   label: 'Obvious',
-                  hint: 'The Conductor answers obvious, low-risk ones and tells you. Never releases, merges, deleting, mail, tickets, payments or permissions'
+                  hint: 'The Conductor answers obvious, low-risk ones and tells you',
+                  more: 'Never releases, merges, deleting, mail, tickets, payments or permissions'
                 }
               ]}
             />
           )}
-          {browser.options.length > 0 && (
+          {!confined && browser.options.length > 0 && (
             <SettingRow
               id="browser"
               name="Browser"
@@ -393,12 +429,10 @@ export function ChatSettings({
                 <div className="chat-setting-links">
                   <button
                     type="button"
-                    title={`Opens ${ownName ?? 'it'} without the agent`}
+                    title={`Reopens the page in ${ownName ?? 'it'} without the agent`}
                     onClick={() => {
                       onOpen(false)
-                      void window.cove.browsersSignIn(
-                        browser.current as Exclude<BrowserChoice, 'builtin'>
-                      )
+                      browser.signInYourself()
                     }}
                   >
                     Sign in yourself…

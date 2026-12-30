@@ -444,6 +444,9 @@ setTimeout(() => {
   const urlFile = join(data, 'mcp-url.txt')
   app = await electron.launch({
     args: [
+      // Never the login keychain (or macOS asks the person for it).
+      '--use-mock-keychain',
+      '--password-store=basic',
       '--host-resolver-rules=MAP *.test 127.0.0.1, MAP *.github.io 127.0.0.1',
       '--ignore-certificate-errors',
       join(__dirname, '..', OUT, 'main', 'index.js')
@@ -467,6 +470,8 @@ setTimeout(() => {
   await win.evaluate(() => {
     for (const k of ['cove.onboarded', 'cove.connectionsOffered', 'cove.e2e'])
       localStorage.setItem(k, '1')
+    // A new install has no tools in the strip: this spec needs the Browser.
+    localStorage.setItem('cove.stripApps.v1', '{"builtins":["browser"],"removed":[]}')
   })
   await win.reload()
   await win.waitForSelector('.sidebar', { timeout: 20_000 })
@@ -505,7 +510,7 @@ setTimeout(() => {
         .selectChat(w, c),
     [ws, chat]
   )
-  await win.click('.workspace-toolbar:visible .toolbar-btn:has-text("Browser")')
+  await win.click('.toolbar-btn[data-tab="browser"]:visible')
   await expect(win.locator('.browser-address:visible')).toBeVisible({ timeout: 10_000 })
 })
 
@@ -925,7 +930,7 @@ test('two chats: each keeps its own page closed, the other is free', async () =>
     )
     await show(chat)
     if (!(await win.locator('.browser-address:visible').count()))
-      await win.click('.workspace-toolbar:visible .toolbar-btn:has-text("Browser")')
+      await win.click('.toolbar-btn[data-tab="browser"]:visible')
     await expect(win.locator('.browser-address:visible')).toBeVisible({ timeout: 10_000 })
     // The other chat's own browser works; the screen, where the filled page is, does not.
     const q = await open(at('store.acme.test', '/login'))

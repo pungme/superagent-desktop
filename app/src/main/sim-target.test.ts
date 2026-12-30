@@ -16,7 +16,6 @@ vi.mock('electron', () => ({
   systemPreferences: {},
   shell: {}
 }))
-vi.mock('./browser', () => ({ agentIsDriving: () => false }))
 // The pool's devices are the ones Superagent created (sim-pool.ts); a test says which.
 const made = vi.hoisted(() => new Set<string>())
 vi.mock('./sim-created', () => ({

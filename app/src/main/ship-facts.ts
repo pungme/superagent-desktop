@@ -12,6 +12,8 @@
 import { execGit } from './git-read'
 import { existsSync, lstatSync, readdirSync } from 'fs'
 import { basename, dirname, join, resolve } from 'path'
+import { buildWord } from '../shared/testflight-build'
+import { buildHolding, readTestflightBuilds } from './testflight-builds'
 import { commitIdsIn, shipWords, type RepoShip } from '../shared/ship-label'
 
 const READ_ENV = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' }
@@ -111,15 +113,13 @@ async function repoShip(repo: string, sha: string, knownOnMain?: boolean): Promi
   const latestTag = tags[0] ?? null
   let tag: string | null = null
   if (latestTag && (await ancestor(repo, sha, latestTag))) tag = latestTag
-  let testflight: number | null = null
+  let testflight: string | null = null
   let testflightRepo = false
   if (!tag && base) {
-    const tf = await git(repo, ['log', base, '-1', '--format=%H%x09%s', '--grep=for TestFlight'])
-    const m = tf ? /^(\w+)\t.*\bbuild (\d+) for TestFlight/i.exec(tf.trim()) : null
-    if (m) {
-      testflightRepo = true
-      if (await ancestor(repo, sha, m[1])) testflight = Number(m[2])
-    }
+    const builds = await readTestflightBuilds(repo, base)
+    testflightRepo = builds.shipped.length > 0
+    const held = await buildHolding(repo, builds, sha)
+    if (held) testflight = buildWord(held)
   }
   // The website: every file it touched is under a GitHub Pages docs/ folder (docs/CNAME).
   let webOnly = false

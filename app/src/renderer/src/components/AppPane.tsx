@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { UserApp } from '../../../shared/user-apps'
-import { appBack, appMenu, setAppSolo, undoApp, useUserApps } from '../lib/user-apps'
+import { doneByAgent } from '../../../shared/app-catalog'
+import { appBack, appMenu, changeApp, setAppSolo, showApps, undoApp, useUserApps } from '../lib/user-apps'
 import { useStore } from '../state'
-import { AppName } from './AppsSection'
+import { AppName } from './AppName'
+import { MacButton } from './AppMac'
 import { AppTile } from './AppTile'
 
 /**
@@ -111,6 +113,9 @@ export function AppBar({ app }: { app: UserApp }): React.JSX.Element {
   const { working } = app
   return (
     <div className="workspace-toolbar plain-toolbar uapp-bar" data-testid="app-bar">
+      <button className="uapp-act uapp-back" title="All your apps" onClick={showApps}>
+        ‹ Apps
+      </button>
       <AppTile app={app} />
       {renaming ? (
         <AppName app={app} done={() => setRenaming(false)} className="uapp-bar-rename" />
@@ -120,7 +125,7 @@ export function AppBar({ app }: { app: UserApp }): React.JSX.Element {
         </span>
       )}
       <span className={`uapp-where${app.unsaved ? ' unsaved' : ''}`} role="status" title={app.unsaved ? UNSAVED : KEPT}>
-        {app.unsaved ? UNSAVED : note ?? (working ? (app.empty ? 'Being built…' : 'Being changed…') : 'Saved on this Mac')}
+        {app.unsaved ? UNSAVED : note ?? (working && !app.agent ? (app.empty ? 'Being built…' : 'Being changed…') : 'Saved on this Mac')}
       </span>
       <div className="workspace-toolbar-spacer" />
       <AppActions app={app} onRename={() => setRenaming(true)} />
@@ -144,6 +149,7 @@ export function AppActions({
   const { working } = app
   return (
     <>
+      <MacButton app={app} words={!!onRename} />
       {chat && app.unsaved && (
         <span className="uapp-where unsaved" role="status" title={UNSAVED}>
           Not saved yet
@@ -165,7 +171,7 @@ export function AppActions({
         <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">
           <path d="M5.5 3L2.5 6l3 3M2.8 6h6.7a3.7 3.7 0 0 1 0 7.4H6" />
         </svg>
-        {onRename && 'Undo last change'}
+        {onRename && <span className="uapp-act-words">Undo last change</span>}
       </button>
       <button className="uapp-act" title="Reload the app" aria-label="Reload the app" onClick={() => window.cove.userApps.reload(app.id)}>
         <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">
@@ -188,17 +194,19 @@ export function AppActions({
           </svg>
         </button>
       )}
+      {(onRename || chat) && !solo && <button className="uapp-act" aria-label="Hide the chat" title="Hide the chat"
+        onClick={() => chat ? chat.set(false) : setAppSolo(app.id, true)}>×</button>}
       {(onRename || chat) && (
         <button
           className={`uapp-act uapp-change ${solo ? '' : 'on'}`}
-          aria-pressed={!solo}
-          title={solo ? 'Show the chat that changes this app' : 'Hide the chat'}
-          onClick={() => (chat ? chat.set(solo) : setAppSolo(app.id, !solo))}
+          aria-expanded={!solo}
+          title={doneByAgent(app) ? 'Ask your agent in this app’s chat' : 'Change this app in its chat'}
+          onClick={() => { chat?.set(true); changeApp(app.id) }}
         >
           <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">
             <path d="M8 2.8c-3.2 0-5.8 2.1-5.8 4.8 0 1.3.6 2.4 1.6 3.3l-.6 2.5 2.7-1.2c.7.2 1.4.3 2.1.3 3.2 0 5.8-2.2 5.8-4.9S11.2 2.8 8 2.8z" />
           </svg>
-          Change
+          {doneByAgent(app) ? 'Ask' : 'Change'}
         </button>
       )}
     </>

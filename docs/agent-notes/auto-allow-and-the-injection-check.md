@@ -13,3 +13,13 @@ characters outside quotes and refuses what the shell gives meaning to. Three ind
 limits: ordinary SOURCE edited now can run in a later untainted turn, and a glob can read a symlink that already points
 outside the project. `agents.log` has `approval-card`, `auto-allow-held`, `injection-quiet` lines. Tests:
 `shared/injection-risk.test.ts`, `main/real-path.test.ts`; real data `e2e/held-real.spec.ts` (COVE_PERF_DATA, AA_SHOTS).
+
+**From the phone** (2026-12-28, `packages.agents` 1, `companion/auto-allow-phone.ts`): the list is every project's
+switch, nothing new behind it. Off, or "until a restart", is free. On, or keeping it after a restart, answers with a card
+(`what: 'auto-allow'`) that only that phone's own approval key can sign, once, within 2 minutes (the bytes of
+`secure-answer.ts`). `session.ts` refuses `agents.*` and `conductor.autoAllow` for the share sheet's send-only link.
+The card names the project's folder first: an agent can rename a project, and two then showed the same card.
+The unsigned `conductor.autoAllow` of phone apps from before may only allow less (`allowsMore` in `main/auto-allow.ts` is
+the one test for both calls); more is refused with "Update Superagent on this device, or turn it on at your Mac".
+Removing a Conductor clears its switch, Undo does not bring it back, and leftovers are cleared at start. Tests:
+`companion/conductor-switches.test.ts` (through `handleRpc`), `companion/agents-rpc.test.ts`.

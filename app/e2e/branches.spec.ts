@@ -282,6 +282,15 @@ const worktreePaths = (): Record<string, string> => {
   return out
 }
 
+/** The chat that works in this copy goes, its copy stays: only such a row has the branch menu. */
+const leaveWithoutChat = (wtPath: string): Promise<void> =>
+  window.evaluate(async (at) => {
+    const ws = localStorage.getItem('activeWorkspace')!
+    const chat = (await window.cove.chatList(ws)).find((c) => at.endsWith(c.cwd ?? '-'))
+    if (!chat) throw new Error('no chat works in ' + at)
+    await window.cove.chatDelete(chat.id)
+  }, wtPath)
+
 test("right-click Merge lands a branch's commit on main and clears the branch", async () => {
   window.on('dialog', (d) => void d.accept())
   const before = gitBranches()
@@ -296,6 +305,7 @@ test("right-click Merge lands a branch's commit on main and clears the branch", 
   gitIn(['add', '-A'], wtPath)
   gitIn(['commit', '-m', 'work on the branch'], wtPath)
 
+  await leaveWithoutChat(wtPath)
   await worktreeAction('merge', wtPath, branch, 'main')
 
   // The merge SQUASHES, so the branch's own commit message does not survive —
@@ -317,6 +327,12 @@ test('right-click Delete removes a branch and its folder, leaving main alone', a
   const branch = gitBranches().find((b) => !before.includes(b))!
   const wtPath = worktreePaths()[branch]
 
+  // Not while its chat works there.
+  await worktreeAction('delete', wtPath, branch, 'main')
+  await window.waitForTimeout(1500)
+  expect(existsSync(wtPath)).toBe(true)
+
+  await leaveWithoutChat(wtPath)
   await worktreeAction('delete', wtPath, branch, 'main')
 
   await expect.poll(() => gitBranches(), { timeout: 20_000 }).not.toContain(branch)
@@ -382,12 +398,15 @@ test('deleting a chat takes its branch and its row with it', async () => {
   const wtPath = worktreePaths()[branch]
 
   const rowsBefore = await branchRows().count()
-  await app.evaluate(
-    ({ BrowserWindow }, p) => {
-      BrowserWindow.getAllWindows()[0].webContents.send('worktree:menu-action', p)
-    },
-    { action: 'delete', projectPath: projectDir, wtPath, branch, base: 'main' }
-  )
+  // As the chat's own menu sends it.
+  const chat = await window.evaluate(async (at) => {
+    const workspaceId = localStorage.getItem('activeWorkspace')!
+    const c = (await window.cove.chatList(workspaceId)).find((x) => at.endsWith(x.cwd ?? '-'))
+    return { chatId: c!.id, workspaceId }
+  }, wtPath)
+  await app.evaluate(({ BrowserWindow }, p) => {
+    BrowserWindow.getAllWindows()[0].webContents.send('chat:delete', p)
+  }, chat)
 
   // Branch gone from git...
   await expect.poll(() => gitBranches(), { timeout: 20_000 }).not.toContain(branch)

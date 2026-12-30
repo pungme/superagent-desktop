@@ -38,7 +38,8 @@ vi.mock('./phone-diagnostics', () => ({ savePhoneDiagnostic: () => ({ ok: true }
 vi.mock('./rpc', () => ({
   handleRpc: async () => ({ ok: true, result: 'answer' }),
   listTree: () => [],
-  listChats: () => []
+  listChats: () => [],
+  listSplits: () => []
 }))
 vi.mock('../browser', () => ({ openPanes: () => [] }))
 vi.mock('../simulator', () => ({ openSimulators: () => [], deviceLabel: async () => '' }))

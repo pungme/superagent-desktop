@@ -1,7 +1,6 @@
 import { copyUnchanged, mergeCopy, unkeptWork, type UnkeptWork } from '../chat-copy'
 import { whileDeleting } from '../chat-stop'
-import { saveIgnoredFiles } from '../close-guard-core'
-import { rescueSuperagent } from '../conductor-cleanup-core'
+import { saveIgnoredFiles, saveSuperagents } from '../close-guard-core'
 import { keepErrorText } from '../../shared/keep-words'
 import { inWorktree, worktreeProject } from '../../shared/worktree-path'
 import type { ChatDeleteResult } from '../../shared/companion-protocol'
@@ -14,7 +13,8 @@ import type { ChatDeleteResult } from '../../shared/companion-protocol'
  *
  * Without Throw away, the copy goes only when its agent has exited, nothing is in it that is not in the
  * project, judged again right before, and its ignored files are saved the way the Conductor's clean-up
- * saves them. Messages for the chat wait meanwhile (chat-stop.ts) and go on if it stays.
+ * saves them. A copy another chat works in stays whatever is answered, so there is nothing to ask, to save
+ * or to add to the project: only the conversation goes. Messages for the chat wait meanwhile (chat-stop.ts) and go on if it stays.
  */
 
 /** What the person answered. 'ask': nothing yet, and this phone can put the question. */
@@ -22,10 +22,12 @@ export type ChangesAnswer = 'ask' | 'keep' | 'throw'
 
 export interface ChatDeleteDeps {
   chat: (chatId: string) => { cwd?: string | null; title?: string | null } | null | undefined
+  /** Another chat works in this copy too, or the Mac cannot tell: the copy stays (folder-use.ts). */
+  shared: (chatId: string, cwd: string) => boolean
   /** Stop its agent. Resolves once it has exited; false when it would not in time. */
   stop: (chatId: string, why: string) => Promise<boolean>
   /** Delete the conversation and its copy (rpc.ts deleteChatFully). */
-  remove: (chatId: string, why: string) => Promise<unknown>
+  remove: (chatId: string, why: string) => Promise<{ stays?: string }>
 }
 
 /** For a phone from before the question: it shows this as it is, and has deleted nothing. */
@@ -65,18 +67,19 @@ async function decide(
   answer: ChangesAnswer | undefined,
   deps: ChatDeleteDeps
 ): Promise<Answer> {
-  // Read each time: an agent in the project folder gets its copy when it first writes.
+  // The copy that goes with the chat, read each time: an agent in the project folder gets its copy when it
+  // first writes, and another chat may come to work in it.
   const copy = (): string | null => {
     const cwd = deps.chat(chatId)?.cwd
-    return cwd && inWorktree(cwd) ? cwd : null
+    return cwd && inWorktree(cwd) && !deps.shared(chatId, cwd) ? cwd : null
   }
   const look = async (): Promise<UnkeptWork> => {
     const cwd = copy()
     return cwd ? unkeptWork(worktreeProject(cwd), cwd) : NONE
   }
   const done = async (): Promise<Answer> => {
-    await deps.remove(chatId, WHY)
-    return { deleted: true }
+    const { stays: kept } = await deps.remove(chatId, WHY)
+    return { deleted: true, ...(kept ? { stays: kept } : {}) }
   }
   /** Not deleted, in words. An older phone shows them only as an error. */
   const stays = (words: string): Answer =>
@@ -88,9 +91,9 @@ async function decide(
     return saveIgnoredFiles({ cwd, projectPath: worktreeProject(cwd), title })
   }
   /** The last step before the copy goes: a move, so only once it is sure to go. */
-  const saveSuperagent = (): boolean => {
+  const saveSuperagent = async (): Promise<boolean> => {
     const cwd = copy()
-    return !cwd || rescueSuperagent(cwd, worktreeProject(cwd)).ok
+    return !cwd || (await saveSuperagents(cwd, worktreeProject(cwd)))
   }
   if (answer === 'throw') return done()
 
@@ -100,7 +103,7 @@ async function decide(
     if (!(await deps.stop(chatId, WHY))) return stays(STILL_RUNNING)
     const saved = await saveIgnored()
     work = await look()
-    if (work.state === 'none' && saved && saveSuperagent()) return done()
+    if (work.state === 'none' && saved && (await saveSuperagent())) return done()
     if (work.state === 'none') why = UNSAVED_IGNORED
   }
   if (answer !== 'keep') {
@@ -112,7 +115,9 @@ async function decide(
 
   // Keep. Never merge from a copy git cannot vouch for: git would answer for the project around it.
   const cwd = copy()
-  if (why || !cwd) return stays(`${UNSAVED_IGNORED} Nothing was deleted.`)
+  // Another chat came to work in it since: it stays, so there is nothing to keep.
+  if (!cwd) return (await deps.stop(chatId, WHY)) ? done() : stays(STILL_RUNNING)
+  if (why) return stays(`${UNSAVED_IGNORED} Nothing was deleted.`)
   if (work.state === 'unknown')
     return stays(
       work.baseGone ? `${baseGoneWords(work.baseGone)} Nothing was deleted.` : UNREADABLE
@@ -132,6 +137,6 @@ async function decide(
   const kept = `Its changes are in the project. ${UNSAVED_IGNORED} The chat was not deleted.`
   if (!(await saveIgnored())) return stays(kept)
   if (!(await copyUnchanged(cwd, res.tips ?? []))) return stays(keepErrorText('late'))
-  if (!saveSuperagent()) return stays(kept)
+  if (!(await saveSuperagent())) return stays(kept)
   return done()
 }

@@ -1,6 +1,8 @@
 import { cmdKey, ctrlKey } from '../lib/platform'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { Routine, RoutineRun } from '../../../preload'
+import { scheduleWords } from '../../../shared/app-schedule'
+import { openApp, useUserApps } from '../lib/user-apps'
 import { useStore } from '../state'
 import {
   attentionOrder,
@@ -67,6 +69,7 @@ export function RoutinesOverview({ visible }: { visible: boolean }): React.JSX.E
   const tree = useStore((s) => s.tree)
   const openRoutineRun = useStore((s) => s.openRoutineRun)
   const setActive = useStore((s) => s.setActive)
+  const apps = useUserApps((s) => s.apps)
   const [routines, setRoutines] = useState<Routine[]>([])
   const [runs, setRuns] = useState<Record<string, RoutineRun[]>>({})
   const [loaded, setLoaded] = useState(false)
@@ -101,14 +104,17 @@ export function RoutinesOverview({ visible }: { visible: boolean }): React.JSX.E
     for (const g of tree) for (const w of g.workspaces) names.set(w.id, w.name)
     const by = new Map<string, Routine[]>()
     for (const r of routines) {
-      const list = by.get(r.workspaceId) ?? []
+      // An app's agent working by itself stands under its app, not under the Chats it lives in.
+      const key = r.appId ? `app:${r.appId}` : r.workspaceId
+      const list = by.get(key) ?? []
       list.push(r)
-      by.set(r.workspaceId, list)
+      by.set(key, list)
     }
     return [...by.entries()]
       .map(([id, list]) => ({
         id,
-        name: names.get(id) ?? 'Project',
+        app: list[0].appId ?? null,
+        name: list[0].appId ? (apps.find((a) => a.id === list[0].appId)?.name ?? 'App') : (names.get(id) ?? 'Project'),
         routines: attentionOrder(list)
       }))
       .sort(
@@ -117,7 +123,7 @@ export function RoutinesOverview({ visible }: { visible: boolean }): React.JSX.E
             Number(a.routines.some((r) => r.lastRunStatus === 'error')) ||
           a.name.localeCompare(b.name)
       )
-  }, [routines, tree])
+  }, [routines, tree, apps])
 
   const failed = routines.filter((r) => r.lastRunStatus === 'error').length
   const running = routines.filter((r) => r.lastRunStatus === 'running').length
@@ -126,7 +132,7 @@ export function RoutinesOverview({ visible }: { visible: boolean }): React.JSX.E
     0
   )
   const unmeasured = routines.filter(
-    (r) => r.enabled === 1 && typicalRunTokens(asSamples(runs[r.id] ?? [])) === null
+    (r) => r.enabled === 1 && !r.schedule && typicalRunTokens(asSamples(runs[r.id] ?? [])) === null
   ).length
 
   if (!visible) return <></>
@@ -168,7 +174,7 @@ export function RoutinesOverview({ visible }: { visible: boolean }): React.JSX.E
         {projects.map((p) => (
           <section key={p.id} className="rov-project">
             <h2>
-              <button className="rov-project-name" onClick={() => setActive(p.id)}>
+              <button className="rov-project-name" onClick={() => (p.app ? openApp(p.app) : setActive(p.id))}>
                 {p.name}
               </button>
             </h2>
@@ -179,6 +185,7 @@ export function RoutinesOverview({ visible }: { visible: boolean }): React.JSX.E
                 runs={runs[r.id] ?? []}
                 now={now}
                 onOpenRun={() => {
+                  if (p.app) return openApp(p.app)
                   // The run opens in its project's chat column, so go there first.
                   setActive(p.id)
                   openRoutineRun(r.id)
@@ -265,6 +272,9 @@ function RoutineCard({
               if (e.key === 'Enter' && (cmdKey(e) || ctrlKey(e))) void savePrompt()
             }}
           />
+        ) : r.appId ? (
+          // What the person switched on above the app: read here, changed only there.
+          <p className="rov-prompt own">{r.prompt}</p>
         ) : (
           <button
             className="rov-prompt"
@@ -277,7 +287,8 @@ function RoutineCard({
             {r.prompt}
           </button>
         )}
-        <label className="rov-toggle" title={r.enabled ? 'Pause' : 'Resume'}>
+        {/* An app's agent is switched on and started by the person, never by one that works this window. */}
+        <label className="rov-toggle" data-agent-off={r.appId ? '' : undefined} title={r.enabled ? 'Pause' : 'Resume'}>
           <input
             type="checkbox"
             checked={r.enabled === 1}
@@ -289,6 +300,7 @@ function RoutineCard({
         <button
           className="rov-icon"
           title="Run now"
+          data-agent-off={r.appId ? '' : undefined}
           disabled={status === 'running'}
           onClick={() => {
             window.cove.routinesRunNow(r.id)
@@ -326,6 +338,9 @@ function RoutineCard({
         </div>
       )}
       <div className="rov-meta">
+        {r.schedule ? (
+          <span className="rov-every">{scheduleWords(r.schedule)}</span>
+        ) : (
         <label className="rov-every">
           every
           <select
@@ -340,6 +355,7 @@ function RoutineCard({
             ))}
           </select>
         </label>
+        )}
         <span>
           {status === 'running'
             ? 'running now'
@@ -353,7 +369,9 @@ function RoutineCard({
             : 'not run yet'}
         </span>
         <span className="rov-cost" data-testid="routine-cost">
-          {typical === null
+          {r.schedule
+            ? 'uses your agent’s allowance, like a message'
+            : typical === null
             ? 'cost unknown until it has run'
             : `about ${compactTokens(typical)} per run${
                 week !== null && r.enabled ? ` · ${compactTokens(week)} a week` : ''

@@ -81,7 +81,8 @@ function realBrowserPrompt(current: string, openPage?: { url: string; title: str
     'while the agent drives the browser ("This browser or app may not be secure"). Superagent ' +
     'handles that by itself: it reopens the browser without you for the user to sign in, and your ' +
     'browser tools say the user is signing in until they are through. Tell the user to sign in in ' +
-    'that window, then wait and try again.'
+    'that window, then wait and try again. A "verify you are human" box inside a sign-in form fails the same way: ' +
+    'Superagent asks the user by itself when it sees one, or call browser_ask_user with without_agent: true.'
   )
 }
 
@@ -101,7 +102,7 @@ const CONTACTS_PROMPT =
   '"outreach list", this is what they mean: call contacts_list first, before searching files or asking which one. If it is ' +
   'empty and the project has an outreach file or spreadsheet, import it with contacts_add and keep it in sync. It holds the ' +
   'people the project reaches out to (funders, venues, partners, customers): what was asked, where each stands (not_sent, ' +
-  'sent = waiting on them, replied, yes, no) and a follow-up day; the user sees them on the Contacts tab. When the user works ' +
+  'sent = waiting on them, replied, yes, no) and a follow-up day; the user sees them under Contacts. When the user works ' +
   'on outreach or shares people to contact, keep them there with contacts_add and contacts_update (a reply, a yes or a no, the ' +
   'next follow-up). What the columns do not hold (a budget, a country, a deadline) goes in `fields` by label, not in notes: a new ' +
   'label becomes a field on every contact, and contacts_fields lists them. An email sent with mail_send to a contact updates it by itself.'
@@ -204,7 +205,7 @@ const INLINE_IMAGE_PROMPT =
   'inside the project folder so the phone can fetch it.'
 
 const APP_PROMPT =
-  'When the person asks for an app, a tracker, a dashboard or another small tool of their own, make it with apps_create (it lives in the sidebar under Apps); the apps_* tools list, open, change and undo them. ' +
+  'When the person asks for an app, a tracker, a dashboard or another small tool of their own, make it with apps_create (it lives on the Apps page); the apps_* tools list, open, change and undo them. ' +
   'You can drive Superagent itself with the app_* tools, so the user can ask for things rather than click for ' +
   'them. "Go to the wepush chat about e2e testing", "open that project", "what is running?", "start a chat in ' +
   'the portal to fix the header", "tell the api chat to rerun the tests", "stop it", "rename this", "open ' +
@@ -219,12 +220,14 @@ const APP_PROMPT =
   'change), so "rename this project", "change its logo" are yours to do, never a step for the user, app_open_view shows Settings, the Computer, Chats, or the board, files, browser or simulator of a project, ' +
   'app_board / app_board_add / app_board_move work the todo list of any project, app_calendar / app_calendar_add / ' +
   "app_calendar_update / app_calendar_remove work Superagent's own calendar (put dates and deadlines there with " +
-  'app_calendar_add, many at once; never make an .ics file for it), app_routines and app_routine ' +
+  'app_calendar_add, many at once; never make an .ics file for it), app_prompts / app_prompts_add list and add ' +
+  "named reusable prompts in Superagent's prompt library (one or many at once; saved for the user to insert later, " +
+  'never sent automatically), app_routines and app_routine ' +
   'list, run and pause scheduled tasks, and app_delete_chat deletes a conversation (the user confirms). app_go_back ' +
   'returns to the conversation that was on screen before. The rest of the sidebar is yours too: app_archive_chat / ' +
   'app_archived (archive and bring back), app_favorite_chat, app_duplicate_chat, app_move_chat (another project, Chats or ' +
   'workspace), app_workspaces / app_workspace (create, rename, switch, file a project, delete: the user confirms), ' +
-  'app_archive_project, app_board_remove and contacts_remove (the user confirms), app_skills, app_about and ' +
+  'app_archive_project, app_board_remove and contacts_remove (the user confirms), app_skills, app_builds (what is released and what waits), app_about and ' +
   'app_set_setting (theme, accent, spoken replies, disk cleaning, where links open, keeping the agent CLIs up to date; ' +
   'computer use, accounts, Auto-allow, logins, the phone, connections and which browser agents use are the person\'s ' +
   'alone: say where in Settings), app_group (the sidebar\'s groups), app_add_project and app_delete_project (the user ' +
@@ -502,6 +505,7 @@ export function setConductorProbe(fn: (chatId?: string) => string): void {
 
 /** The agent of an app's own conversation gets that app's rules (user-apps.ts), set there. */
 let userAppProbe: (chatId?: string) => string = () => ''
+export const userAppBrief = (chatId?: string): string => userAppProbe(chatId)
 export function setUserAppProbe(fn: (chatId?: string) => string): void {
   userAppProbe = fn
 }

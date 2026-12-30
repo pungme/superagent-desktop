@@ -1,3 +1,4 @@
+import './sidebar-top.css'
 import { cmdKey, ctrlKey } from '../lib/platform'
 import { visiblePoll } from '../lib/sight'
 import { useSidebarKey } from '../lib/sidebar-key'
@@ -46,7 +47,8 @@ import {
   movedSinceSeen,
   chatIsUnread,
   isChatHomeWorkspace,
-  WorkspaceStatus
+  WorkspaceStatus,
+  removeBranchFolder
 } from '../state'
 import type { Workspace, Routine, Chat } from '../../../preload'
 import { chatPending, isFolderRoot } from '../lib/folder-root'
@@ -71,7 +73,7 @@ import { revealWorkspace } from '../lib/reveal-workspace'
 import { useConductorReorder } from './conductor-reorder'
 import '../assets/conductor-reorder.css'
 import '../assets/favorites.css'
-import { AppsSection } from './AppsSection'
+import { AppsRow } from './AppsRow'
 import { useUserApps } from '../lib/user-apps'
 import { KindIcon, ProjectIcon, ProjectTile } from './ProjectIcon'
 import { useProjectIcon } from '../hooks/useProjectIcon'
@@ -80,6 +82,7 @@ import { SplitsSection } from './SplitsSection'
 import { cancelChatDrag, finishChatDrag, folderChat, moveChatDrag } from '../lib/split-drag'
 import type { SplitTile } from '../lib/split'
 import { idleForThrottled } from '../lib/idle-for'
+import { saveFavicon, savedFavicon } from '../lib/favicon'
 
 const STATUS_LABEL: Record<WorkspaceStatus, string> = {
   idle: 'Idle',
@@ -316,6 +319,7 @@ function RoutineRow({ routine }: { routine: Routine }): React.JSX.Element {
       <button
         className="routine-tree-run"
         title="Run now"
+        data-agent-off={routine.appId ? '' : undefined}
         onClick={(e) => {
           e.stopPropagation()
           window.cove.routinesRunNow(routine.id)
@@ -962,7 +966,7 @@ function WorkspaceRow({ ws, index }: { ws: Workspace; index: number }): React.JS
   // pane reloads and re-emits it.
   const [siteUrl, setSiteUrl] = useState(ws.browserUrl ?? '')
   const [favicon, setFavicon] = useState<string>(
-    () => localStorage.getItem(`favicon:${ws.id}`) ?? ''
+    () => savedFavicon(ws.id)
   )
   // The page lives in the tab's chat pane ("<tab>::<chat>") once it has a
   // conversation, not in a pane named after the tab itself — listening only to
@@ -975,7 +979,7 @@ function WorkspaceRow({ ws, index }: { ws: Workspace; index: number }): React.JS
       if (s.url) setSiteUrl(s.url)
       if (s.favicon) {
         setFavicon(s.favicon)
-        localStorage.setItem(`favicon:${ws.id}`, s.favicon)
+        saveFavicon(ws.id, s.favicon)
       }
     }
     const offs = [window.cove.onBrowserState(ws.id, onState)]
@@ -1382,17 +1386,14 @@ function WorkspaceRow({ ws, index }: { ws: Workspace; index: number }): React.JS
                     return
                   openBranch(ws.id, set.path)
                 }}
-                onRemove={() => {
-                  if (
-                    !window.confirm(
-                      `Remove "${what}" and its copy of ${repoNames}?\n\nThis cannot be undone.`
-                    )
+                onRemove={() =>
+                  void removeBranchFolder(
+                    ws.path,
+                    set.path,
+                    what,
+                    `Remove "${what}" and its copy of ${repoNames}?\n\nThis cannot be undone.`
                   )
-                    return
-                  void window.cove.worktreeRemove(ws.path, set.path).then(() => {
-                    window.dispatchEvent(new CustomEvent('cove:workspace-idle'))
-                  })
-                }}
+                }
                 onMenu={() =>
                   window.cove.worktreeMenu({
                     projectPath: ws.path,
@@ -1498,8 +1499,13 @@ function WorkspaceRow({ ws, index }: { ws: Workspace; index: number }): React.JS
                         return
                       void Promise.all(
                         mayClean.map((w) => window.cove.worktreeRemove(ws.path, w.path))
-                      ).then(() => {
+                      ).then((done) => {
                         window.dispatchEvent(new CustomEvent('cove:workspace-idle'))
+                        const kept = mayClean.filter((_, i) => done[i].stays)
+                        if (kept.length)
+                          window.alert(
+                            `Not removed, because another chat works there (or the Mac couldn't tell): ${kept.map((w) => branchLabel(w)).join(', ')}.`
+                          )
                       })
                     }}
                   >
@@ -1551,15 +1557,12 @@ function WorkspaceRow({ ws, index }: { ws: Workspace; index: number }): React.JS
                     ? () => void removeChatFn(ws.id, chat.id)
                     : () => {
                         const what = wt.branch ?? 'this worktree'
-                        if (
-                          !window.confirm(
-                            `Remove "${what}" and its checkout?\n\nThis cannot be undone.`
-                          )
+                        void removeBranchFolder(
+                          ws.path,
+                          wt.path,
+                          what,
+                          `Remove "${what}" and its checkout?\n\nThis cannot be undone.`
                         )
-                          return
-                        void window.cove.worktreeRemove(ws.path, wt.path).then(() => {
-                          window.dispatchEvent(new CustomEvent('cove:workspace-idle'))
-                        })
                       },
                   onMenu: () => {
                     if (wt.main) return
@@ -1917,7 +1920,7 @@ function ChatsSection(): React.JSX.Element {
     })
   const [editing, setEditing] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
-  // Pinned ones are already listed under Pinned, and an app's own under Apps.
+  // Pinned ones are already listed under Pinned, and an app's own is on the Apps page.
   const apps = useUserApps((s) => s.apps)
   const list = (chats ?? [])
     .filter((c) => !apps.some((a) => a.chatId === c.id))
@@ -2716,7 +2719,7 @@ function RecentsSection(): React.JSX.Element | null {
   if (all.length === 0) return null
   const shown = more ? all : all.slice(0, RECENTS_SHOWN)
   return (
-    <div className="sidebar-recents sidebar-chats" data-testid="sidebar-recents">
+    <div className="sidebar-recents sidebar-chats sidebar-top-section" data-testid="sidebar-recents">
       {/* Headed exactly like Conductor and Chats: the same row, a small mark, the caret. */}
       <div className="sidebar-group-head tabs-head sidebar-chats-head">
         <button
@@ -2973,12 +2976,15 @@ function ConductorRow({
             </span>
           ))}
         </span>
-        <AgentStack
-          ws={row.workspaceId}
-          agents={row.agents ?? []}
-          total={row.total}
-          openAgent={openAgent}
-        />
+        {/* No agents, no row for them: the words already say so (the person, 2026-12-29). */}
+        {(row.total > 0 || (row.agents ?? []).length > 0) && (
+          <AgentStack
+            ws={row.workspaceId}
+            agents={row.agents ?? []}
+            total={row.total}
+            openAgent={openAgent}
+          />
+        )}
       </span>
     </div>
   )
@@ -3049,7 +3055,6 @@ function AgentStack({
         </button>
       ))}
       {more > 0 && <span className="sc-plus">+{more}</span>}
-      {count === 0 && <span className="sc-empty" />}
     </span>
   )
 }
@@ -3169,7 +3174,7 @@ function ConductorEmpty(): React.JSX.Element {
     </button>
   )
   return (
-    <div className="sidebar-chats sidebar-conductor" data-testid="sidebar-conductor-empty">
+    <div className="sidebar-chats sidebar-conductor sidebar-top-section" data-testid="sidebar-conductor-empty">
       <div className="sidebar-group-head tabs-head sidebar-chats-head">
         <span className="sidebar-chats-toggle as-label">
           <ConductorMark />
@@ -3336,7 +3341,7 @@ function ConductorSection(): React.JSX.Element | null {
   return (
     <div
       ref={listRef}
-      className="sidebar-chats sidebar-conductor"
+      className="sidebar-chats sidebar-conductor sidebar-top-section"
       data-testid="sidebar-conductor"
       onPointerDown={open ? onPointerDown : undefined}
     >
@@ -3346,27 +3351,20 @@ function ConductorSection(): React.JSX.Element | null {
           className="sidebar-chats-toggle"
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
+          aria-label={`Conductor${needs > 0 ? `, ${needs} ${needs === 1 ? 'agent needs' : 'agents need'} you` : ''}`}
           title={open ? 'Hide the Conductors' : 'Show the Conductors'}
         >
-          <ConductorMark />
-          <span className="sidebar-group-title">Conductor</span>
-          <span
-            className="sidebar-chats-caret"
-            style={{ transform: open ? 'none' : 'rotate(-90deg)' }}
-          >
-            <Chevron size={11} />
-          </span>
-          {!open && <span className="sidebar-chats-count">{rows.length}</span>}
-          {needs > 0 && (
+          <span className="sidebar-conductor-line">
+            <ConductorMark />
+            <span className="sidebar-group-title">Conductor</span>
             <span
-              className="sidebar-conductor-needs"
-              data-testid="sidebar-conductor-needs"
-              title={`${needs} ${needs === 1 ? 'agent needs' : 'agents need'} you`}
+              className="sidebar-chats-caret"
+              style={{ transform: open ? 'none' : 'rotate(-90deg)' }}
             >
-              {needs}
-              <span className="scn-words"> {needs === 1 ? 'needs' : 'need'} you</span>
+              <Chevron size={11} />
             </span>
-          )}
+            {!open && <span className="sidebar-chats-count">{rows.length}</span>}
+          </span>
         </button>
         {without.length > 0 && (
           <span className="sidebar-head-actions">
@@ -3428,7 +3426,7 @@ function ConductorSection(): React.JSX.Element | null {
   )
 }
 
-export function Sidebar(): React.JSX.Element {
+export function Sidebar({ pagesCovered = false }: { pagesCovered?: boolean }): React.JSX.Element {
   const sidebarKey = useSidebarKey()
   const tree = useStore((s) => s.tree)
   const needsYouCount = useStore((s) => s.guardrailAsks.length)
@@ -3440,6 +3438,7 @@ export function Sidebar(): React.JSX.Element {
     )
   )
   const overlay = useStore((s) => s.overlay)
+  const visiblePage = pagesCovered ? null : overlay
   const refresh = useStore((s) => s.refresh)
   const addGroup = useStore((s) => s.addGroup)
   const setActive = useStore((s) => s.setActive)
@@ -3678,55 +3677,59 @@ export function Sidebar(): React.JSX.Element {
         onDragEnd={onDragEnd}
       >
         <div className="sidebar-scroll">
-          <button
-            className={`sidebar-dash-row ${overlay === 'today' ? 'on' : ''}`}
-            onClick={() => window.dispatchEvent(new CustomEvent('cove:open-today'))}
-          >
-            <svg
-              className="sidebar-dash-icon"
-              viewBox="0 0 16 16"
-              width="14"
-              height="14"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.4"
-              strokeLinecap="round"
+          <nav className="sidebar-top-nav" aria-label="Workspace pages">
+            <button
+              className={`sidebar-dash-row ${visiblePage === 'today' ? 'on' : ''}`}
+              aria-current={visiblePage === 'today' ? 'page' : undefined}
+              onClick={() => window.dispatchEvent(new CustomEvent('cove:open-today'))}
             >
-              <circle cx="8" cy="8" r="3" />
-              <path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1" />
-            </svg>
-            Today
-            {needsYouCount > 0 && (
-              <span className="sidebar-dash-badge">{needsYouCount} needs you</span>
-            )}
-          </button>
-          <button
-            className={`sidebar-dash-row ${overlay === 'routines' ? 'on' : ''}`}
-            data-testid="sidebar-routines"
-            onClick={() => window.dispatchEvent(new CustomEvent('cove:open-routines'))}
-          >
-            <svg
-              className="sidebar-dash-icon"
-              viewBox="0 0 16 16"
-              width="14"
-              height="14"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.4"
-              strokeLinecap="round"
-              strokeLinejoin="round"
+              <svg
+                className="sidebar-dash-icon"
+                viewBox="0 0 16 16"
+                width="14"
+                height="14"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.4"
+                strokeLinecap="round"
+              >
+                <circle cx="8" cy="8" r="3" />
+                <path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1" />
+              </svg>
+              Today
+              {needsYouCount > 0 && (
+                <span className="sidebar-dash-badge">{needsYouCount} needs you</span>
+              )}
+            </button>
+            <button
+              className={`sidebar-dash-row ${visiblePage === 'routines' ? 'on' : ''}`}
+              data-testid="sidebar-routines"
+              aria-current={visiblePage === 'routines' ? 'page' : undefined}
+              onClick={() => window.dispatchEvent(new CustomEvent('cove:open-routines'))}
             >
-              <path d="M13.5 8a5.5 5.5 0 1 1-1.8-4.1" />
-              <path d="M13.8 2.2v3h-3" />
-              <path d="M8 5v3l2 1.2" />
-            </svg>
-            Routines
-            {failedRoutines > 0 && (
-              <span className="sidebar-dash-badge">{failedRoutines} failed</span>
-            )}
-          </button>
+              <svg
+                className="sidebar-dash-icon"
+                viewBox="0 0 16 16"
+                width="14"
+                height="14"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M13.5 8a5.5 5.5 0 1 1-1.8-4.1" />
+                <path d="M13.8 2.2v3h-3" />
+                <path d="M8 5v3l2 1.2" />
+              </svg>
+              Routines
+              {failedRoutines > 0 && (
+                <span className="sidebar-dash-badge">{failedRoutines} failed</span>
+              )}
+            </button>
+            <AppsRow covered={pagesCovered} />
+          </nav>
           <RecentsSection />
-          <AppsSection />
           <ConductorSection />
           {/* Under Today: the fixed way in first, then what you made. */}
           <SplitsSection />
@@ -3839,14 +3842,39 @@ export function Sidebar(): React.JSX.Element {
             title="Settings"
             onClick={() => window.dispatchEvent(new CustomEvent('cove:open-settings'))}
           >
-            ⚙
+            <svg
+              viewBox="0 0 24 24"
+              width="14"
+              height="14"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden
+            >
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
           </button>
           <button
             className="sidebar-settings"
             title={`Hide sidebar (${sidebarKey.label})`}
             onClick={() => window.dispatchEvent(new CustomEvent('cove:toggle-sidebar'))}
           >
-            ⇤
+            <svg
+              viewBox="0 0 24 24"
+              width="15"
+              height="15"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden
+            >
+              <path d="M4 4.5v15M21 12H9M15 6l-6 6 6 6" />
+            </svg>
           </button>
         </div>
       </div>

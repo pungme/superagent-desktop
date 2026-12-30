@@ -35,6 +35,57 @@ export function pickTodos<T extends TodoLike>(
   return { shown: ranked.slice(0, n), hidden: Math.max(0, ranked.length - n) }
 }
 
+/** How many follow-ups Today names; the heading counts them all. */
+export const TODAY_FOLLOWUPS = 5
+
+/**
+ * The follow-ups Today names, under their project: its icon and name are said once, and so is what
+ * was asked when it is the same for all of them.
+ */
+export function groupFollowUps<T extends { workspaceId: string; ask: string }>(
+  due: T[],
+  limit = TODAY_FOLLOWUPS
+): { workspaceId: string; ask: string; contacts: T[] }[] {
+  const byProject = new Map<string, T[]>()
+  for (const c of due.slice(0, limit)) {
+    const list = byProject.get(c.workspaceId)
+    if (list) list.push(c)
+    else byProject.set(c.workspaceId, [c])
+  }
+  return [...byProject].map(([workspaceId, contacts]) => ({
+    workspaceId,
+    ask:
+      contacts.length > 1 && contacts.every((c) => c.ask === contacts[0].ask)
+        ? contacts[0].ask
+        : '',
+    contacts
+  }))
+}
+
+/**
+ * What a project is called on a row. When two workspaces hold a project of the same name, each also
+ * says its workspace, or the rows could not be told apart.
+ */
+export function projectSpaces(
+  projects: { id: string; name: string; spaceId?: string | null }[],
+  spaces: { id: string; name: string }[]
+): Map<string, string> {
+  const spaceOf = (p: { spaceId?: string | null }): string => p.spaceId ?? spaces[0]?.id ?? ''
+  const named = new Map<string, Set<string>>()
+  for (const p of projects) {
+    const key = p.name.toLowerCase()
+    if (!named.has(key)) named.set(key, new Set())
+    named.get(key)!.add(spaceOf(p))
+  }
+  const spaceName = new Map(spaces.map((s) => [s.id, s.name]))
+  const out = new Map<string, string>()
+  for (const p of projects) {
+    const name = spaceName.get(spaceOf(p))
+    if (name && named.get(p.name.toLowerCase())!.size > 1) out.set(p.id, name)
+  }
+  return out
+}
+
 export interface DayEvent {
   title: string
   /** YYYY-MM-DD (all day) or YYYY-MM-DDTHH:mm. */

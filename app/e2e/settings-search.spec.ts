@@ -197,6 +197,10 @@ async function sweep(): Promise<Sweep> {
             kind: el ? 'row' : 'note',
             group,
             row: !!el?.classList.contains('settings-row'),
+            // A second Return must have nothing to press.
+            control: !!document.activeElement?.matches(
+              'button, a, input:not(.settings-search), select, textarea'
+            ),
             icon: !!el?.querySelector('.setting-icon')
           }
         },
@@ -211,6 +215,8 @@ async function sweep(): Promise<Sweep> {
     }
     ;(got.kind === 'row' ? out.landed : out.said).push(id)
     if (got.kind === 'note' && !d.absent) out.wrong.push(`${id}: a note nobody wrote`)
+    // (The search box keeps the focus where only a note is shown.)
+    if (got.control) out.wrong.push(`${id}: the focus is on a control`)
     if (got.row && !got.icon) out.wrong.push(`${id}: no icon`)
     if (got.row && d.group && got.group !== d.group)
       out.wrong.push(`${id}: stands under "${got.group}", the search says "${d.group}"`)

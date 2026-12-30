@@ -4,7 +4,7 @@ import { SettingIcon } from './SettingRow'
 import type { KeyMeta } from '../../../shared/keys'
 
 /**
- * Settings → Logins, the keys: what agents may use by name (main/keys.ts), and Delete. Nothing here shows a key: to change one, delete it and paste a new one when asked.
+ * Settings → Logins, the keys: what agents may use by name (main/keys.ts), the commands always allowed, and Delete. Nothing here shows a key: to change one, delete it and paste a new one when asked.
  */
 export function KeysSettings({
   projectName,
@@ -17,6 +17,8 @@ export function KeysSettings({
 }): React.JSX.Element {
   const [keys, setKeys] = useState<KeyMeta[]>([])
   const [confirm, setConfirm] = useState<string | null>(null)
+  /** The key whose "Ask again" could not be written. */
+  const [unsaved, setUnsaved] = useState<string | null>(null)
   useEffect(() => {
     let live = true
     const load = (): void => void window.cove.keysList().then((k) => live && setKeys(k))
@@ -58,6 +60,29 @@ export function KeysSettings({
                 ? `Last used ${ago(k.lastUsedAt, Math.max(now, k.lastUsedAt))} · ${k.useCount} ${k.useCount === 1 ? 'time' : 'times'}`
                 : 'Not used yet'}
             </span>
+            {k.allowed?.map((a) => (
+              <span className="logins-meta key-allowed" key={a.id} data-testid="key-allowed">
+                Always allowed, for every agent in this project:
+                <code>{a.label}</code>
+                <button
+                  className="logins-x"
+                  title="Superagent asks you again before this command gets the key"
+                  aria-label={`Ask again for ${a.label}`}
+                  onClick={() => {
+                    setUnsaved(null)
+                    window.cove.keysDisallow(k.id, a.id).catch(() => setUnsaved(k.id))
+                  }}
+                >
+                  Ask again
+                </button>
+              </span>
+            ))}
+            {unsaved === k.id && (
+              <span className="key-unsaved" role="alert" data-testid="key-unsaved">
+                That could not be saved. It asks until Superagent restarts; press Ask again once
+                more to keep it that way.
+              </span>
+            )}
           </div>
           <div className="logins-actions">
             {confirm === k.id ? (

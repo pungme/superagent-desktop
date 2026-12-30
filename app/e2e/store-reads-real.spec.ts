@@ -1,6 +1,6 @@
 import { test, expect, _electron as electron } from '@playwright/test'
 import { join } from 'path'
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'fs'
+import { appendFileSync, chmodSync, copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 
 /**
@@ -9,6 +9,8 @@ import { tmpdir } from 'os'
  *
  * COVE_PERF_DATA = a CLONE of a data_copy folder, READS_OUT = a .json for the numbers and the answers
  * (compare two builds' files: the answers must be the same). COVE_APP_OUT = another build (inside app/).
+ * READS_FIRST=1: only the first opening of Statistics after a start and two later ones, one line of
+ * numbers added to READS_OUT; run it once per start.
  */
 const DATA = process.env.COVE_PERF_DATA
 const OUT = process.env.READS_OUT
@@ -44,7 +46,7 @@ test('real data: main goes on while the whole store is read', async () => {
     const page = await app.firstWindow()
     await page.waitForLoadState('domcontentloaded')
     await page.waitForFunction(() => !!window.cove?.eventsDashboard)
-    await page.waitForTimeout(12_000) // start-up settles
+    await page.waitForTimeout(process.env.READS_FIRST ? 6_000 : 12_000) // start-up settles
     // Playwright sometimes loses an evaluate's promise ("garbage collected"): the reading is only
     // reset once it was seen, so asking again loses nothing.
     const ask = async <T>(fn: () => T): Promise<T> => {
@@ -71,6 +73,21 @@ test('real data: main goes on while the whole store is read', async () => {
       const was = await ask(() => Math.round((globalThis as unknown as { gap: number }).gap))
       await ask(() => void ((globalThis as unknown as { gap: number }).gap = 0))
       return was
+    }
+    if (process.env.READS_FIRST) {
+      const line: number[][] = []
+      for (let i = 0; i < 3; i++) {
+        await gap()
+        const ms = await page.evaluate(async () => {
+          const t = performance.now()
+          await window.cove.eventsDashboard(14)
+          return Math.round(performance.now() - t)
+        })
+        line.push([ms, await gap()])
+        await page.waitForTimeout(200)
+      }
+      appendFileSync(OUT!, JSON.stringify(line) + '\n')
+      return
     }
     const runs: Record<string, { answered: number[]; mainStood: number[] }> = {}
     const answers: Record<string, unknown> = {}

@@ -1,10 +1,12 @@
-import { BrowserWindow, ipcMain, app } from 'electron'
+import { BrowserWindow, ipcMain } from 'electron'
 import { statSync } from 'fs'
 import { homedir } from 'os'
 import { fixSpawnHelper } from './terminal-helper'
 import { Terminals, type PtyLike } from './terminal-core'
 import { fromMainWindow } from './remote-control'
 import { onDeskGone } from './terminal-gone'
+import { registerQuitDrain } from './quit-drain'
+import { healthLog } from './health'
 
 /**
  * The Terminal pane's side in main (2026-12-16, "a native terminal in Superagent"). node-pty
@@ -87,9 +89,9 @@ export function registerTerminalIpc(isDot: (w: BrowserWindow | null) => boolean)
     if (ok(e)) manager(isDot).close(String(id))
   })
   onDeskGone((desk) => terms?.closeDesk(desk))
-  app.on('will-quit', () => terms?.closeAll())
+  registerQuitDrain(async () => {
+    const remaining = await terms?.shutdown()
+    if (remaining) healthLog(`quit: ${remaining} terminal exit callback(s) missed the 2s deadline`)
+  })
 }
 
-export function openTerminalCount(): number {
-  return terms?.count() ?? 0
-}

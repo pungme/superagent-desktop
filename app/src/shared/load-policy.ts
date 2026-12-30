@@ -112,8 +112,7 @@ export const LOAD_POLICY = {
 /**
  * Agents at once (2026-12-02, "why limit to 4 agents?"). The old fixed cap of 4 working agents made a
  * ticket wait on a Mac at load 4 of 18 cores. Now an agent starts freely while the Mac has room and is
- * held only when the Mac is really busy (the same latch as the heavy-job gate: load vs cores) or short
- * of memory (each running `claude` is about agentRamMb). The ceiling is only a safety net, set in
+ * held only when macOS reports critical memory pressure. The ceiling is only a safety net, set in
  * Settings → Advanced → "Most agents working at once".
  */
 export const AGENT_LIMITS = {
@@ -146,8 +145,7 @@ export type Room = { ok: true } | { ok: false; kind: RoomKind; why: string; shor
 
 /**
  * May one more agent start working now? Not while the person's ceiling is reached (always, even with
- * hold-back off: it is a ceiling), nor, with hold-back on, while the Mac is busy or has no memory to
- * spare. `now` (the person said "start it anyway") skips the Mac's checks and the ceiling alike.
+ * hold-back off: it is a ceiling), nor, with hold-back on, while macOS reports critical memory pressure. `now` (the person said "start it anyway") skips the Mac's checks and the ceiling alike.
  * `why` is what the person and the Conductor are told, with the real numbers.
  */
 export function agentRoom(input: {
@@ -162,7 +160,7 @@ export function agentRoom(input: {
   now?: boolean
 }): Room {
   if (input.now) return { ok: true }
-  const { ceiling, active, sample } = input
+  const { ceiling, active } = input
   if (ceiling != null && active >= ceiling)
     return {
       ok: false,
@@ -171,29 +169,15 @@ export function agentRoom(input: {
       short: 'agent limit'
     }
   if (!input.holdBack) return { ok: true }
+  // Only when macOS itself says critical (2026-12-29, "the Mac is not out of memory", "way too conservative").
+  // Its warn level, little memory to hand out and a high load hold no agent and no message.
   const mem = input.memory
-  if (mem) {
-    // Real pressure only: the kernel says warn or critical, or what can be handed out at once is truly
-    // short. A Mac whose memory is mostly cache has room (2026-12-03: 0.2 GB "free", 11.5 GB cached).
-    const pressured = mem.pressure === 'warn' || mem.pressure === 'critical'
-    const short = mem.availableMb - AGENT_LIMITS.agentRamMb < AGENT_LIMITS.ramHeadroomMb
-    if (pressured || short)
-      return {
-        ok: false,
-        kind: 'memory',
-        why: pressured
-          ? `Mac under memory pressure (${mem.pressure}): ${memoryText({ availableMb: mem.availableMb })}`
-          : `Mac low on memory: ${memoryText(mem)}, an agent needs about ${AGENT_LIMITS.agentRamMb} MB`,
-        short: pressured ? 'memory pressure' : 'low memory'
-      }
-  }
-  const busy = sample.busy ?? overBusyLine(sample)
-  if (busy)
+  if (mem?.pressure === 'critical')
     return {
       ok: false,
-      kind: 'busy',
-      why: `Mac busy: load ${Math.round(sample.load1)} on ${sample.cores} cores`,
-      short: 'Mac busy'
+      kind: 'memory',
+      why: `Mac under memory pressure (critical): ${memoryText({ availableMb: mem.availableMb })}`,
+      short: 'memory pressure'
     }
   return { ok: true }
 }

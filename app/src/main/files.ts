@@ -41,7 +41,9 @@ import {
   setShownImagesRoot
 } from './shown-images'
 import { pictureThumbnail, tinyThumbnail, type Thumbnail } from './thumbnail'
+import { pictureSize } from './picture-size'
 import { coalesce } from './coalesce'
+import { noteMadeWith, noteRenamed } from './copy-branch'
 
 export const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.heic'])
 
@@ -621,6 +623,13 @@ export async function createWorktree(
     const gd = await run(['rev-parse', '--git-dir'], dir)
     if (gd.code === 0) {
       writeFileSync(join(gd.out.trim(), 'superagent-base'), base)
+      // Which branch is the copy's own, for the phone's Keep and Throw away (copy-branch.ts).
+      const start = await run(['rev-parse', 'HEAD'], dir)
+      if (start.code === 0)
+        noteMadeWith(gd.out.trim(), {
+          branch: opts?.branch ? null : branch,
+          start: start.out.trim()
+        })
       // "The app picked this name, so it may rename it when the chat gets a
       // title." A branch the USER named has no marker and is never touched.
       // This replaces the old superagent/ prefix as the way to tell them
@@ -857,7 +866,11 @@ export function unlinkLinksIn(dir: string, depth = 2): void {
 export function removeWorktree(
   projectPath: string,
   wtPath: string,
-  opts: { keepBranch?: boolean } = {}
+  opts: {
+    keepBranch?: boolean
+    /** Asked at the last moment; false and nothing is touched (folder-use.ts, through removeCopy). */
+    mayGo: () => boolean
+  }
 ): Promise<boolean> {
   return new Promise((resolve) => {
     // The branch has to go with the folder. Removing only the worktree left the
@@ -866,6 +879,7 @@ export function removeWorktree(
     // the folder goes, or there is nothing left to ask.
     execFile('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: wtPath }, (headErr, headOut) => {
       const branch = headErr ? '' : headOut.trim()
+      if (!opts.mayGo()) return resolve(false)
       // Windows: the dependency folders linked in are junctions, which git will not
       // take apart: it stops with the folder half removed. Unlink them first (the
       // originals are untouched), and clear what is left once git is done.
@@ -1018,7 +1032,10 @@ export function renameWorktreeBranch(
       const tryRename = (candidate: string, n: number): void => {
         if (n > 9) return resolve({ ok: false, branch: current })
         execFile('git', ['branch', '-m', current, candidate], { cwd: wtPath }, (renameErr) => {
-          if (!renameErr) return resolve({ ok: true, branch: candidate })
+          if (!renameErr)
+            return void noteRenamed(wtPath, current, candidate).then(() =>
+              resolve({ ok: true, branch: candidate })
+            )
           tryRename(`${newBranch}-${n + 1}`, n + 1)
         })
       }
@@ -1192,9 +1209,10 @@ export type MergeResult =
     }
 
 /**
- * Fold a worktree chat's work back into the project and tidy up: commit
- * whatever the agent left in the worktree, squash it into ONE commit on the
- * project's current branch, then remove the worktree and delete its branch.
+ * Fold a worktree chat's work back into the project: commit whatever the agent
+ * left in the worktree and squash it into ONE commit on the project's current
+ * branch. The worktree and its branch stay: only removeCopy (chat-copy.ts) takes
+ * a folder away.
  * Every failure mode leaves the repo exactly as it was — a half-merged tree is
  * worse than no button.
  *
@@ -1202,26 +1220,14 @@ export type MergeResult =
  * loose edits, the same checks, the merge worked out without being written
  * anywhere — and stops. A chat with a copy of several repos asks every one of
  * them first, so that it never lands in two and then fails in the third.
- * `cleanup: false` lands the work but leaves the worktree and its branch for
- * the caller to remove, for the same reason: nothing is taken away until all
- * of it is safe.
  */
 export async function mergeWorktree(
   projectPath: string,
   wtPath: string,
   message: string,
-  opts: { dryRun?: boolean; cleanup?: boolean } = {}
+  opts: { dryRun?: boolean } = {}
 ): Promise<MergeResult> {
   type R = MergeResult
-  const cleanup = opts.cleanup ?? true
-  // False: something was written in the worktree after it was merged. It stays, with its branch.
-  const tidy = async (branch: string, merged: string): Promise<boolean> => {
-    if (!cleanup) return true
-    if (await changedSince(wtPath, merged)) return false
-    await git(['worktree', 'remove', '--force', wtPath], projectPath)
-    await git(['branch', '-D', branch], projectPath)
-    return true
-  }
 
   // The branch checked out IN the worktree is what we merge.
   const head = await git(['rev-parse', '--abbrev-ref', 'HEAD'], wtPath)
@@ -1314,7 +1320,6 @@ export async function mergeWorktree(
       projectPath
     )
     if (upd.code !== 0) return { ok: false, reason: 'error', detail: upd.out.trim() } as R
-    if (!(await tidy(branch, tip))) return { ok: false, reason: 'late', tip } as R
     return { ok: true, committed: true, tip } as R
   }
 
@@ -1423,9 +1428,6 @@ export async function mergeWorktree(
     await git(['update-ref', '-d', KEEP_BACKUP_REF], projectPath)
   }
 
-  // Merged — now tidy up. Best-effort: the merge already succeeded, so even
-  // if cleanup hiccups the work is safe.
-  if (!(await tidy(branch, tip))) return { ok: false, reason: 'late', tip } as R
   return { ok: true, committed: true, tip } as R
 }
 
@@ -1648,9 +1650,18 @@ export function registerFilesIpc(): void {
    */
   ipcMain.handle(
     'files:thumbnail',
-    async (_e, given: string, opts?: { base?: string; width?: number }): Promise<Thumbnail> => {
+    async (_e, given: string, opts?: { base?: string; width?: number; look?: boolean }): Promise<Thumbnail | { size: { w: number; h: number } }> => {
       try {
         const path = localImagePath(given, opts?.base)
+        // Only whether it (or a kept copy) is still there and how large it is: nothing is decoded.
+        if (opts?.look) {
+          if (!path) return { missing: true }
+          const there = await fsp.access(path).then(() => true, () => false)
+          const file = there ? path : keptShownImage(path)
+          if (!file) return { missing: true }
+          const size = await pictureSize(file)
+          return size && { size }
+        }
         if (!path || !IMAGE_EXTS.has(extname(path).toLowerCase())) return null
         const max = Math.min(Math.max(opts?.width ?? 900, 200), 2400)
         return await pictureThumbnail(path, max)

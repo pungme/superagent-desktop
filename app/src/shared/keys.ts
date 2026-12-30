@@ -84,6 +84,8 @@ export interface KeyMeta {
   updatedAt: number
   lastUsedAt?: number
   useCount: number
+  /** Commands the person said "Always allow" to. */
+  allowed?: { id: string; label: string }[]
 }
 
 export const KEY_MAX = 256 * 1024
@@ -100,14 +102,17 @@ export function cleanKeyName(raw: string): string | null {
 
 export const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,99}$/
 
-// Every control character, and the marks that reorder or hide text, spelled out: on a card a person
-// decides from, nothing may look like something else.
+// Every control character and every letter that shows nothing, looks like a space or reorders the rest
+// (blank Hangul and Braille, variation selectors, tags, no-break spaces), spelled out: on a card a
+// person decides from, nothing may look like something else.
 const INVISIBLE =
-  // eslint-disable-next-line no-control-regex
-  /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g
+  /(?! )[\p{Cc}\p{Cf}\p{Zs}\p{Zl}\p{Zp}\p{Co}\p{Cs}\p{Default_Ignorable_Code_Point}\u2800]/gu
 
 export function visible(s: string): string {
-  return s.replace(INVISIBLE, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))
+  return s.replace(INVISIBLE, (c) => {
+    const n = c.codePointAt(0)!.toString(16)
+    return n.length > 4 ? `\\u{${n}}` : '\\u' + n.padStart(4, '0')
+  })
 }
 
 /** The agent's reason: one plain line. */
@@ -251,6 +256,11 @@ const KUBECTL = new Set(
     'annotate completion alpha api-resources api-versions config plugin version options help'
   ).split(' ')
 )
+/** An interpreter or a runner by name. */
+export const runsCode = (program: string): boolean => {
+  const n = baseOf(program).replace(/\.(exe|cmd|bat|com|ps1)$/, '')
+  return INTERPRETER.test(n) || RUNNER.test(n)
+}
 const INLINE =
   /^(-c|-e|-p|-r|-E|-pe|-ne|-i|--eval|--print|--interactive|eval|repl)$|^-[a-zA-Z]*[ce]$/
 
@@ -331,10 +341,30 @@ export function templateProblem(
   return docs.some(bad) ? no : null
 }
 
+const NAMES_FILE = new Set([
+  'certificate-authority',
+  'client-certificate',
+  'client-key',
+  'tokenfile'
+])
+
+/** Why kubectl with this kubeconfig does more than the card shows: it starts a program, or reads other files. */
+export function kubeconfigProblem(text: string, parse: (text: string) => unknown[]): string | null {
+  const no = templateProblem(text, true, parse)
+  if (no) return no
+  const seen = new Set<unknown>()
+  const names = (v: unknown): boolean => {
+    if (!v || typeof v !== 'object' || seen.has(v)) return false
+    seen.add(v)
+    return Object.entries(v).some(([k, x]) => NAMES_FILE.has(k.trim().toLowerCase()) || names(x))
+  }
+  return parse(text).some(names) ? 'it names other files' : null
+}
+
 /** Variables that name a settings file, a home or a program to start: never the place for a key. */
 export function envRefused(name: string): boolean {
   return (
-    /^(PATH|HOME|SHELL|USER|TMPDIR|ENV|BASH_ENV|KUBERC|CURL_HOME|WGETRC|CFFIXED_|DYLD_|LD_|XDG_|GIT_|SSH_|PYTHON|PERL|RUBY|NODE_|JAVA_|_JAVA|JDK_|TF_CLI_|ANSIBLE_|LESS|PSQLRC|PGHOST|PGSERVICE|PGPASSFILE|SSLKEYLOG)/i.test(
+    /^(PATH|HOME|SHELL|USER|TMPDIR|ENV|BASH_ENV|KUBERC|CURL_HOME|WGETRC|CFFIXED_|DYLD_|LD_|XDG_|GIT_|SSH_|PYTHON|PERL|RUBY|NODE_|JAVA_|_JAVA|JDK_|TF_CLI_|ANSIBLE_|LESS|OPENSSL_|PSQLRC|PGHOST|PGSERVICE|PGPASSFILE|SSLKEYLOG)/i.test(
       name
     ) ||
     /(EDITOR|VISUAL|PAGER|BROWSER|OPTIONS|OPTS|COMMAND|DIFF|ASKPASS|PRELOAD|PROXY|SCRIPT_SHELL)$/i.test(
@@ -396,6 +426,19 @@ export function useNote(uses: KeyUse[], script: boolean): string {
       ? ' This runs code or loads files from the project, which an agent may have written: they can do anything with the key, so allow it only if you trust them.'
       : ' The command itself can use the key fully, so check what it does and where it sends.')
   )
+}
+
+/**
+ * "Always allow" for kubectl, curl and aws too (main/key-programs.ts). Off: for scripts only, and nothing
+ * else has to change; raise ALWAYS_RULE (main/key-vault.ts) with it, so what was given leaves Settings.
+ */
+export const ALWAYS_FOR_PROGRAMS: boolean = true
+
+/** Beside "Always allow" on the card (main/key-always.ts): what it covers, and what it does not. */
+export function alwaysNote(script: boolean): string {
+  return script
+    ? 'Always allow covers this exact command, for every agent in this project. It asks again when the command, the key, or code in the script’s folder changes. Packages, settings and other files are not checked, so an agent that can edit this project could still misuse the key. Take it back in Settings → Logins.'
+    : 'Always allow covers this exact command, for every agent in this project. It asks again when the command, the key, the program or a file it names changes. Take it back in Settings → Logins.'
 }
 
 /** The mark in the args where a pipe's or a file's path goes: {key} or {key1} for the first, {key2}… */

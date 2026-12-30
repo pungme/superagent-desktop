@@ -14,7 +14,6 @@ import {
   COMPACT_FLOOR,
   COMPACT_MAX,
   COMPACT_MIN,
-  ROOM_SLACK,
   VIEW_MIN,
   roomFit,
   roomNeed,
@@ -80,32 +79,23 @@ describe('full view agents pane', () => {
 
 describe('room in a narrow window (review #236)', () => {
   const full = roomNeed('full', 44)
-  const compact = roomNeed('compact')
   it('keeps the chat at its minimum: never under 420-480px', () => {
     expect(CHAT_MIN).toBeGreaterThanOrEqual(420)
     expect(CHAT_MIN).toBeLessThanOrEqual(480)
     expect(full).toBe(CHAT_MIN + AGENTS_FLOOR + 44)
-    expect(compact).toBe(CHAT_MIN + VIEW_MIN + COMPACT_FLOOR)
+    expect(roomNeed('compact')).toBe(CHAT_MIN + VIEW_MIN + COMPACT_FLOOR)
   })
   it('a wide window changes nothing', () => {
-    expect(roomFit(1180, 244, full, false)).toEqual({ collapseSidebar: false, hideAgents: false })
+    expect(roomFit(1180, full)).toEqual({ collapseSidebar: false, hideAgents: false })
+    expect(roomFit(full, full).hideAgents).toBe(false)
   })
-  it('the 800px window folds the sidebar, and the chat and agents both fit', () => {
-    // 800 - 244 sidebar - ~15 of margins.
-    expect(roomFit(541, 244, full, false)).toEqual({ collapseSidebar: true, hideAgents: false })
+  it('a narrow window hides the agents and never folds the sidebar', () => {
+    expect(roomFit(full - 1, full)).toEqual({ collapseSidebar: false, hideAgents: true })
+    for (let room = 0; room <= 2000; room += 5)
+      expect(roomFit(room, full).collapseSidebar).toBe(false)
   })
-  it('the sidebar comes back only with room to spare (no flicker at the edge)', () => {
-    expect(roomFit(full + 2, 244, full, false).collapseSidebar).toBe(false)
-    expect(roomFit(full + 2, 244, full, true).collapseSidebar).toBe(true)
-    expect(roomFit(full + ROOM_SLACK, 244, full, true).collapseSidebar).toBe(false)
-  })
-  it('a page beside the chat: the compact agents step aside when even that is not enough', () => {
-    expect(roomFit(541, 244, compact, false)).toEqual({ collapseSidebar: true, hideAgents: true })
-    expect(roomFit(841, 244, compact, false)).toEqual({ collapseSidebar: true, hideAgents: false })
-  })
-  it('a sidebar the person hid gives nothing back', () => {
-    expect(roomFit(700, 0, full, false)).toEqual({ collapseSidebar: false, hideAgents: true })
-    expect(roomFit(0, 244, full, false)).toEqual({ collapseSidebar: false, hideAgents: false })
+  it('an unmeasured row changes nothing', () => {
+    expect(roomFit(0, full)).toEqual({ collapseSidebar: false, hideAgents: false })
   })
 })
 
@@ -117,21 +107,15 @@ describe('an opened agent is a chat too (review #245)', () => {
     expect(openPaneMin(5000)).toBe(CHAT_MIN + 200)
     expect(roomNeed('open', 44, 60)).toBe(CHAT_MIN * 2 + 60 + 44)
   })
-  it('1100px: the sidebar folds so both chats keep their room', () => {
+  it('no room for two chats: Main steps aside, the sidebar stays', () => {
     // 1100 - 332 sidebar - ~15 margins.
-    expect(roomFit(753, 332, roomNeed('open', 44, 60), false)).toEqual({
-      collapseSidebar: true,
-      hideAgents: false
-    })
-  })
-  it('950px: even folded there is no room for two chats, so Main steps aside', () => {
-    expect(roomFit(603, 332, roomNeed('open', 44, 60), false)).toEqual({
-      collapseSidebar: true,
+    expect(roomFit(753, roomNeed('open', 44, 60))).toEqual({
+      collapseSidebar: false,
       hideAgents: true
     })
   })
   it('1440px: nothing gives way', () => {
-    expect(roomFit(1093, 332, roomNeed('open', 44, 60), false)).toEqual({
+    expect(roomFit(1093, roomNeed('open', 44, 60))).toEqual({
       collapseSidebar: false,
       hideAgents: false
     })

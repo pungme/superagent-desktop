@@ -72,6 +72,7 @@ import {
   isContextOverflowError,
   pinChatAccount,
   pickChatAccount,
+  accountSets,
   removeAccount,
   reorderAccounts,
   recordUsage,
@@ -405,6 +406,18 @@ describe('accounts', () => {
       const work = addClaudeToken('Work', TOKEN)
       markAuth(LOGIN_ID.claude, 'Invalid API key')
       expect(accountForChat('claude', 'c1').id).toBe(work.id)
+    })
+
+    it('counts every pick, away and back too, also over a restart', () => {
+      const work = addClaudeToken('Work', TOKEN)
+      pickChatAccount('c1', work.id)
+      const before = accountSets('c1')
+      pickChatAccount('c1', LOGIN_ID.claude)
+      pickChatAccount('c1', work.id)
+      pickChatAccount('c1', work.id)
+      _resetAccountsForTests()
+      expect(accountSets('c1')).toBe(before + 3)
+      expect(accountSets('c2')).toBe(0)
     })
 
     it('a pick survives a restart', () => {

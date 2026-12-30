@@ -59,32 +59,6 @@ export function ProgressText({
   )
 }
 
-/** The ring around a fleet chip (a rounded square, like the chip). */
-export function ProgressRing({
-  progress
-}: {
-  progress: AgentProgress | undefined
-}): React.JSX.Element | null {
-  if (!progress) return null
-  return (
-    <svg className={`ap-ring ${tone(progress)}`} viewBox="0 0 34 34" aria-hidden="true">
-      <rect className="ap-ring-bg" x="1" y="1" width="32" height="32" rx="11" pathLength={100} />
-      <rect
-        className="ap-ring-fg"
-        data-testid="agent-progress-ring"
-        data-pct={progress.pct}
-        x="1"
-        y="1"
-        width="32"
-        height="32"
-        rx="11"
-        pathLength={100}
-        strokeDasharray={`${progress.pct} 100`}
-      />
-    </svg>
-  )
-}
-
 /**
  * A card's status pill that is also its progress meter (2026-12-01, "the progress bar should show
  * in the same width for every list"): one width on every card, the state's word on the left, the
@@ -121,7 +95,7 @@ export function ProgressPill({
         aria-hidden="true"
         data-testid="agent-progress-bar"
         data-pct={progress.pct}
-        style={{ width: `${progress.pct}%` }}
+        style={{ transform: `scaleX(${Math.max(0, Math.min(100, progress.pct)) / 100})` }}
       />
       <span className="cr-meter-w">{word}</span>
       {reason && <span className="cr-meter-r">{reason}</span>}

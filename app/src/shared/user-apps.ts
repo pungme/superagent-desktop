@@ -5,6 +5,7 @@
  */
 
 import { DATA_LIMITS } from './user-app-data'
+import type { MacState } from './user-app-mac'
 
 /** `sa-app://<app id>/index.html`: an app's own address, answered only inside that app's view. */
 export const APP_SCHEME = 'sa-app'
@@ -60,6 +61,10 @@ export interface UserApp {
   spaceId: string | null
   position: number
   createdAt: number
+  /** Who wrote its files: your agent, us, or someone who sent it to you. */
+  origin: 'made' | 'ours' | 'received'
+  /** Which of ours it was added from. */
+  catalogId: string | null
   /** How many earlier versions Undo can go back to. */
   undo: number
   /** Nothing to show yet: its agent has not written the page. */
@@ -68,11 +73,39 @@ export interface UserApp {
   working: boolean
   /** What was entered last is not on disk yet: the write failed and is being tried again. */
   unsaved: boolean
+  /** Its agent, from its own chat (main/user-app-agent.ts). Not for one somebody else made. */
+  agent?: AppAgentState
+  /** When its agent works by itself, once the person has switched that on (main/user-app-own.ts). */
+  own?: AppOwnTime
+  /** It asks to use this Mac (shared/user-app-mac.ts). Only one the person's own agent made. */
+  mac?: MacState
+}
+
+/** One of these at most, or none before its first job. */
+export interface AppAgentState {
+  /** The step it is on. */
+  now?: string
+  since?: number
+  /** It cannot go on without the person. */
+  needs?: 'permission' | 'answer'
+  /** What it said when it was last done. */
+  last?: { text: string; at: number }
+  /** Asked then, and it stopped without an answer. */
+  stopped?: number
+}
+export interface AppOwnTime {
+  /** shared/app-schedule.ts */
+  when: string
+  on: boolean
+  next: number
+  /** Why the latest run did not happen. */
+  missed?: string
 }
 
 /** One line of text for a name: no line breaks, no direction marks that could disguise it. */
 export function cleanAppName(raw: unknown): string {
-  return String(raw ?? '')
+  // Out of a file or a tool it can be anything, also something that cannot be made into words.
+  return (typeof raw === 'string' || typeof raw === 'number' ? String(raw) : '')
     .replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim()
@@ -80,10 +113,35 @@ export function cleanAppName(raw: unknown): string {
     .trim()
 }
 
+/** Letters that look like another one, as that one; i, l and 1 are one letter. Accents and wide forms go before. */
+const LOOKS: Record<string, string> = {
+  а: 'a', ɑ: 'a', α: 'a', '@': 'a', '4': 'a', ᴀ: 'a', в: 'b', с: 'c', ϲ: 'c', ᴄ: 'c', ԁ: 'd', ɗ: 'd', ᴅ: 'd', е: 'e', ε: 'e', ҽ: 'e', '3': 'e', є: 'e', ᴇ: 'e',
+  ɡ: 'g', ց: 'g', '6': 'g', '9': 'g', ɢ: 'g', һ: 'h', н: 'h', η: 'n', հ: 'h', ʜ: 'h', і: 'l', ı: 'l', ι: 'l', i: 'l', '1': 'l', '|': 'l', '!': 'l', ӏ: 'l', ɪ: 'l', ʟ: 'l', м: 'm', ᴍ: 'm',
+  п: 'n', ո: 'n', ɴ: 'n', о: 'o', ο: 'o', օ: 'o', σ: 'o', '0': 'o', ᴏ: 'o', р: 'p', ρ: 'p', ᴘ: 'p', г: 'r', ʀ: 'r', ѕ: 's', '$': 's', '5': 's', ꜱ: 's', т: 't', τ: 't', '7': 't', ᴛ: 't',
+  ս: 'u', υ: 'u', ʋ: 'u', ц: 'u', ᴜ: 'u', ѵ: 'v', ν: 'v'
+}
+const looksLike = (s: string): string =>
+  [...s.normalize('NFKD').replace(/\p{M}/gu, '').replace(/Ν/g, 'n').replace(/Η/g, 'h').toLowerCase()].map((c) => LOOKS[c] ?? c).join('')
+/** Of Superagent itself, and of who makes the Mac and the agents. An app is called something else. */
+const WHOLE = ['apple', 'claude', 'macos', 'codex', 'openai', 'chatgpt', 'system settings'].map(looksLike)
+const ANYWHERE = ['superagent', 'anthropic'].map(looksLike)
+/**
+ * Whether an app of this name could be taken for Superagent, Apple or Claude in a question. Spaces,
+ * signs and look-alike letters do not help; a word that mixes alphabets is no word anybody needs.
+ */
+export function reservedName(name: string): boolean {
+  if ((name.match(/\p{L}+/gu) ?? []).some((w) => /\p{Script=Latin}/u.test(w) && /[\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Armenian}\p{Script=Cherokee}]/u.test(w))) return true
+  const like = looksLike(name)
+  const words = like.split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+  const all = words.join('')
+  return ANYWHERE.some((n) => all.includes(n)) || WHOLE.some((n) => words.includes(n) || all === n.replace(/ /g, '') || words.includes(`${n}s`))
+}
+export const RESERVED_NAME = 'An app cannot be called like Superagent, Apple, Claude or their systems. Choose another name.'
+
 export const toAppIcon = (v: unknown): AppIcon =>
   APP_ICONS.includes(v as AppIcon) ? (v as AppIcon) : 'app'
 export const toAppColor = (v: unknown): AppColor =>
-  Object.hasOwn(APP_COLORS, String(v)) ? (v as AppColor) : 'graphite'
+  typeof v === 'string' && Object.hasOwn(APP_COLORS, v) ? (v as AppColor) : 'graphite'
 
 /** A first name from what the person typed, until its agent gives it a better one. */
 export function nameFromWords(text: string): string {

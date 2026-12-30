@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { BrowserBars } from './BrowserBars'
 import { BrowserSourceMenu } from './BrowserSourceMenu'
 import { browsingHere, coverKind } from '../lib/pane-cover'
 import type { BrowserState } from '../../../preload'
 import { useStore } from '../state'
-import { interpretOmnibox, topHit } from '../lib/omnibox'
+import { enterTarget, interpretOmnibox, topHit } from '../lib/omnibox'
+
+/** Plain http to a real site: others on the way can read it. This Mac's own pages are not that. */
+const isOpenLine = (url: string): boolean =>
+  /^http:\/\//.test(url) && !/^http:\/\/(localhost|127\.|0\.0\.0\.0|\[::1\])/.test(url)
 
 interface BrowserPaneProps {
   paneId: string
@@ -582,6 +587,8 @@ export function BrowserPane({
   const [showSuggest, setShowSuggest] = useState(false)
   const focusedRef = useRef(false)
   const suggestSeqRef = useRef(0)
+  /** What the bar said when the suggestions on show were made. */
+  const suggestForRef = useRef('')
   const pendingNavRef = useRef<string | null>(null)
   // The refs syncBounds reads are set in layout effects: the show/hide below runs in one, and must
   // see this render's values.
@@ -1157,6 +1164,8 @@ export function BrowserPane({
   const go = (target: string): void => {
     // Show the destination immediately and hold it until the page actually loads
     // (the state.url effect clears pendingNav), so the bar doesn't blink backwards.
+    // A list still on its way must not open over the page we are going to.
+    suggestSeqRef.current++
     pendingNavRef.current = target
     setAddressInput(target)
     window.cove.browserNavigate(paneId, target)
@@ -1193,6 +1202,7 @@ export function BrowserPane({
       out.push({ kind: 'url', target: h.url, label: h.title || h.url, sub: h.url })
       if (out.length >= 7) break
     }
+    suggestForRef.current = text
     setSuggestions(out)
     setSuggestIndex(hit ? 0 : -1)
     setShowSuggest(out.length > 0)
@@ -1210,11 +1220,12 @@ export function BrowserPane({
       // fast typing lands after it ("appstoreconnect.apple.comps").
       input.value = full
       input.setSelectionRange(text.length, full.length)
+      suggestForRef.current = full
       setAddressInput(full)
     }
   }
 
-  const onAddressKeyDown = (e: React.KeyboardEvent): void => {
+  const onAddressKeyDown = (e: React.KeyboardEvent<HTMLInputElement>): void => {
     if (showSuggest && suggestions.length) {
       if (e.key === 'ArrowDown') {
         e.preventDefault()
@@ -1228,8 +1239,12 @@ export function BrowserPane({
       }
     }
     if (e.key === 'Enter') {
-      const picked = suggestIndex >= 0 ? suggestions[suggestIndex] : interpretOmnibox(addressInput)
-      if (picked) go(picked.target)
+      const target = enterTarget(e.currentTarget.value, {
+        forValue: suggestForRef.current,
+        targets: suggestions.map((s) => s.target),
+        index: showSuggest ? suggestIndex : -1
+      })
+      if (target) go(target)
     } else if (e.key === 'Escape') {
       // Claim it, so dismissing the omnibox does not also close a panel behind.
       e.preventDefault()
@@ -1249,7 +1264,8 @@ export function BrowserPane({
       ? {
           position: 'absolute',
           left: simFrame.left,
-          top: simFrame.top,
+          // The card is placed inside the host, which a bar above it moves down.
+          top: simFrame.top + (hostRef.current?.offsetTop ?? 0),
           width: simFrame.width,
           height: CARD_OMNIBAR_H
         }
@@ -1268,7 +1284,7 @@ export function BrowserPane({
     <div className={`browser-pane${mini ? ' mini' : ''}`}>
       <div
         ref={toolbarRef}
-        className={`browser-toolbar ${onCard ? 'on-card' : ''}${barW > 0 && barW < 720 ? ' narrow' : ''}${barW > 0 && barW < 460 ? ' tight' : ''}${barW > 0 && barW < 360 ? ' tighter' : ''}${barW > 0 && barW < 220 ? ' tiny' : ''}`}
+        className={`browser-toolbar ${onCard ? 'on-card' : ''}${barW > 0 && barW < 720 ? ' narrow' : ''}${barW > 0 && barW < 560 ? ' snug' : ''}${barW > 0 && barW < 460 ? ' tight' : ''}${barW > 0 && barW < 360 ? ' tighter' : ''}${barW > 0 && barW < 220 ? ' tiny' : ''}`}
         style={toolbarStyle}
         data-testid="browser-toolbar"
       >
@@ -1320,6 +1336,23 @@ export function BrowserPane({
           </span>
         </button>
         <div className="browser-omnibox">
+          {/^https?:/.test(state.url) && (
+            <button
+              className={`browser-lock${isOpenLine(state.url) ? ' open' : ''}`}
+              aria-label="About this site"
+              title="This site: connection, permissions, clear its data"
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect()
+                window.cove.browserSiteMenu(paneId, { x: r.left, y: r.bottom + 4 })
+              }}
+            >
+              <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden>
+                <rect x="3.2" y="7" width="9.6" height="6.4" rx="1.6" />
+                <path d={isOpenLine(state.url) ? 'M5.4 7V4.8a2.6 2.6 0 0 1 5-1' : 'M5.4 7V4.8a2.6 2.6 0 0 1 5.2 0V7'} />
+              </svg>
+              {isOpenLine(state.url) && <span>Not secure</span>}
+            </button>
+          )}
           <input
             ref={inputRef}
             className={`browser-address${browsing ? ' with-browsing' : ''}`}
@@ -1372,7 +1405,6 @@ export function BrowserPane({
                     e.preventDefault()
                     go(s.target)
                   }}
-                  onMouseEnter={() => setSuggestIndex(idx)}
                 >
                   <span className="omnibox-icon">{s.kind === 'search' ? '🔍' : '🌐'}</span>
                   <span className="omnibox-label">{s.label}</span>
@@ -1502,6 +1534,7 @@ export function BrowserPane({
           )}
         </div>
       )}
+      <BrowserBars paneId={paneId} visible={!!visible} />
       <div
         ref={hostRef}
         className={`browser-host ${!mini && viewport !== 'none' ? 'sim' : ''}`}
@@ -1645,7 +1678,7 @@ export function BrowserPane({
           className="pane-dock"
           style={{
             left: simFrame.left + simFrame.width / 2,
-            top: simFrame.top + simFrame.height + 8,
+            top: simFrame.top + (hostRef.current?.offsetTop ?? 0) + simFrame.height + 8,
             transform: 'translateX(-50%)'
           }}
         >

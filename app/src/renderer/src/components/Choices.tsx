@@ -32,27 +32,6 @@ export function ChoicesAnswered({ text }: { text: string }): React.JSX.Element {
   )
 }
 
-/** A question nobody answered before the conversation moved on: read-only, quiet. */
-export function ChoicesStale({ spec }: { spec: ChoiceSpec }): React.JSX.Element {
-  return (
-    <div className="easy-choices stale" data-testid="choices-stale">
-      {spec.question && (
-        <div className="easy-choices-q">
-          <LinkText text={spec.question} />
-        </div>
-      )}
-      <div className="easy-choices-opts">
-        {spec.options.map((o) => (
-          <span key={o.label} className="easy-choice" aria-disabled="true">
-            <span className="easy-choice-label">{o.label}</span>
-            {o.hint && <span className="easy-choice-hint">{o.hint}</span>}
-          </span>
-        ))}
-      </div>
-    </div>
-  )
-}
-
 export function Choices({
   spec,
   onAnswer,

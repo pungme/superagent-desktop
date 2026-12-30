@@ -1,8 +1,10 @@
+import { packageLevels } from './packages'
 import { ByteTally } from './byte-tally'
-import { baseOf, planChats, type ChatsBase } from './chats-delta'
+import { WELCOME_MAX, baseOf, forPhone, planChats, restOf, type ChatsBase } from './chats-delta'
 import { app } from 'electron'
 import { join } from 'path'
 import { stringifyForPhone } from './wire-json'
+import { DIRECT_FRAME_MAX, RELAY_FRAME_MAX, fitChats, fitFrame, sealedLength } from './fit-frame'
 import { createHash } from 'crypto'
 import { Sealer, Opener, aadFor, probe, newToken, DeviceKeys } from './crypto'
 import { machineId } from './identity'
@@ -16,15 +18,20 @@ import {
   setPushToken
 } from './devices'
 import { pendingPairing, offerPairing, cancelPairing, prettyHostname } from './pairing'
-import { lastChatEventSeq } from '../store'
+import { getChat, isIncognitoChat, lastChatEventSeq } from '../store'
 import { eventsAfter, logDiverged, tailStart } from './log'
 import { PhoneQuiet } from '../../shared/quiet-turns'
-import { isStatusTool } from '../../shared/agent-status'
+import { eventForPhone } from './event-view'
 import { draftOf, saveDraft } from '../drafts'
 import { savePhoneDiagnostic } from './phone-diagnostics'
 import { connLog } from './conn-log'
-import { handleRpc, listTree, listChats } from './rpc'
+import { handleMacAskRpc, isMacAskMethod } from './mac-asks-live'
+import { handleSecureRpc, isSecureMethod } from './secure-approvals'
+import { forFullPhone } from './agents-rpc'
+import { handleRpc, listTree, listChats, listSplits } from './rpc'
+import { isHistoryMethod } from './history-rpc'
 import { openPanes } from '../browser'
+import { openAgentPages, phonePage } from '../agent-page'
 import { wireBrowser, notePhoneSeen } from './index'
 import { noteBattery, readWireBattery } from './battery'
 import { openSimulators, deviceLabel } from '../simulator'
@@ -148,6 +155,11 @@ export class ClientConn {
     return this.deviceId !== null && !this.pairing
   }
 
+  /** The app itself, signed in and past its hello: not the share sheet's link. */
+  get fullPhone(): boolean {
+    return this.deviceId !== null && this.helloDone && !this.sendOnly
+  }
+
   /** Bytes this phone's link has not taken yet. */
   get backlog(): number {
     return this.relay.bufferedAmount
@@ -163,9 +175,12 @@ export class ClientConn {
   /** The phone's hello said whether it can come straight to us on the same Wi-Fi; null before one. */
   takesDirect: boolean | null = null
   /** Its app has the prompt library, and wants to hear when it changes. */
+  /** The phone knows a page in the person's own browser: to look at, not to use (agent-page.ts). */
+  takesAgentPage = false
   takesPrompts = false
   /** Whether its app can show and answer the delete confirmation. */
   takesBulkDelete = false
+  takesMacAsks = false
 
   send(frame: ServerFrame): void {
     if (this.closed || !this.sealer) return
@@ -173,7 +188,24 @@ export class ClientConn {
       if (frame.t === 'welcome') frame = { ...frame, tree: [], chats: [] }
       else if (!SEND_ONLY_HEARS.has(frame.t)) return
     }
+    // Shortened first, if it must be: the next list is compared with what this phone was really sent.
+    if (frame.t === 'welcome' || frame.t === 'chats') {
+      frame = { ...frame, chats: forPhone(frame.chats, this.chatsBase) }
+      const fit = fitChats(frame, this.frameMax)
+      if (fit.note) connLog(`conn ${this.id}: ${fit.note}`)
+      frame = fit.frame
+    }
     if (frame.t === 'delta') return this.addText(frame.chatId, frame.text)
+    if (frame.t === 'browser') {
+      // An incognito chat is the Mac's only, and so is what it browses.
+      const chat = getChat(frame.browser.chatId)
+      if (!chat || chat.incognito === 1) return
+      frame = {
+        ...frame,
+        browser: phonePage(frame.browser, chat.workspaceId, this.takesAgentPage)
+      }
+    }
+    if (frame.t === 'simulator' && isIncognitoChat(frame.simulator.chatId)) return
     // The chat was emptied while it was being caught up: what was read of it is no longer so.
     if (frame.t === 'reset') {
       this.dropText(frame.chatId)
@@ -186,28 +218,26 @@ export class ClientConn {
     if (frame.t === 'event') {
       // The phone puts what was typed so far before the event, and a finished message in its place.
       if (!this.replays.has(frame.event.chatId)) this.flushText(frame.event.chatId)
-      const v = this.quiet.view(frame.event.chatId, frame.event.data)
-      if (v === 'hidden')
-        frame = { ...frame, event: { ...frame.event, data: { kind: 'hidden' } as never } }
-      else if (v !== 'as-is')
-        frame = { ...frame, event: { ...frame.event, data: { kind: 'notice', text: v.notice } } }
-      // A worker's agent_status call is no step on the phone (hidden; its ask reaches the phone as
-      // the agent's question on its card, from the Conductor's sessions: shared/agent-status.ts).
-      const d = frame.event.data
-      if (d.kind === 'tool' && (d.agentStatus || isStatusTool(d.name)))
-        frame = {
-          ...frame,
-          event: {
-            ...frame.event,
-            data: { kind: 'hidden' } as never
-          }
-        }
+      frame = { ...frame, event: eventForPhone(this.quiet, frame.event) }
     }
-    if (frame.t === 'welcome') this.chatsBase = baseOf(frame.chats, stringifyForPhone)
+    if (frame.t === 'welcome') {
+      this.chatsBase = baseOf(frame.chats, stringifyForPhone)
+      this.splitsTold = JSON.stringify(listSplits())
+      return this.welcome(frame)
+    }
     // The whole chat list is the biggest frame we send and goes out on every agent state change;
     // send only what changed, or nothing when it is the list this phone already holds.
     if (frame.t === 'chats') {
-      const { plan, next } = planChats(this.chatsBase, frame.chats, stringifyForPhone, this.chatsDelta)
+      // The phone asks for the splits after a chat list, so a changed split must not be skipped.
+      const splits = JSON.stringify(listSplits())
+      const { plan, next } = planChats(
+        this.chatsBase,
+        frame.chats,
+        stringifyForPhone,
+        this.chatsDelta,
+        splits !== this.splitsTold
+      )
+      this.splitsTold = splits
       this.chatsBase = next
       if (plan.kind === 'skip') return
       if (plan.kind === 'delta') frame = { t: 'chatsDelta', chats: plan.changed }
@@ -215,16 +245,40 @@ export class ClientConn {
     this.write(frame)
   }
 
-  private write(frame: ServerFrame): void {
+  private get frameMax(): number {
+    return this.direct ? DIRECT_FRAME_MAX : RELAY_FRAME_MAX
+  }
+
+  /**
+   * Through the relay a big welcome goes small, and at once behind it what it left out. Every chat is
+   * in it all the same: the phone takes the list as all there is, and forgets what is read of the rest.
+   */
+  private welcome(frame: Extract<ServerFrame, { t: 'welcome' }>): void {
+    const small =
+      !this.direct && this.chatsDelta && sealedLength(stringifyForPhone(frame)) > WELCOME_MAX
+    if (!small) return this.write(frame, true)
+    this.write({ ...frame, chats: frame.chats.map((c) => ({ ...c, preview: undefined })) }, true)
+    for (const chats of restOf(frame.chats)) this.write({ t: 'chatsDelta', chats })
+  }
+
+  /** `first`: ahead of what waits for other phones. */
+  private write(frame: ServerFrame, first = false): void {
     if (!this.sealer) return
-    const wire = stringifyForPhone(frame)
-    const sealed = this.sealer.seal(wire)
-    this.bytes.add(frame.t, sealed.length)
-    this.relay.send(this.id, sealed)
+    // Never more than the way there takes: one message too big ends the link for good, as the phone
+    // comes back and asks for the same again (fit-frame.ts).
+    const { wires, note } = fitFrame(frame, this.frameMax)
+    if (note) connLog(`conn ${this.id}: ${note}`)
+    for (const wire of wires) {
+      const sealed = this.sealer.seal(wire)
+      this.bytes.add(frame.t, sealed.length)
+      this.relay.send(this.id, sealed, first)
+    }
   }
 
   /** The chat list this phone holds, to send the next one as what changed. */
   private chatsBase: ChatsBase | null = null
+  /** The splits as they were when this phone was last told to ask for them. */
+  private splitsTold = '[]'
   /** The phone said it understands `chatsDelta`. */
   private chatsDelta = false
   /** What this phone's link cost the relay since the last log line, by frame kind. */
@@ -488,8 +542,10 @@ export class ClientConn {
 
     if (frame.t === 'hello') {
       this.chatsDelta = Array.isArray(frame.caps) && frame.caps.includes('chats-delta')
+      this.takesAgentPage = Array.isArray(frame.caps) && frame.caps.includes('agent-page')
       this.takesPrompts = Array.isArray(frame.caps) && frame.caps.includes('prompts')
       this.takesBulkDelete = Array.isArray(frame.caps) && frame.caps.includes('bulk-delete')
+      this.takesMacAsks = Array.isArray(frame.caps) && frame.caps.includes('mac-asks')
       this.takesDirect = Array.isArray(frame.caps) && frame.caps.includes('direct')
       this.sendOnly = Array.isArray(frame.caps) && frame.caps.includes('send-only')
       if (frame.v !== PROTOCOL_VERSION) {
@@ -522,6 +578,10 @@ export class ClientConn {
       for (const { paneId, state } of openPanes()) {
         const browser = wireBrowser(paneId, state)
         if (browser?.open) this.send({ t: 'browser', browser })
+      }
+      for (const paneId of openAgentPages()) {
+        const browser = wireBrowser(paneId, null)
+        if (browser) this.send({ t: 'browser', browser })
       }
       // And the simulators, so a phone opening a chat with a device on screen
       // shows it straight away rather than after the next boot.
@@ -655,7 +715,59 @@ export class ClientConn {
           )
           return
         }
-        const res = await handleRpc(frame.method, frame.params)
+        if (isMacAskMethod(frame.method)) {
+          const r =
+            this.deviceId && this.helloDone && !this.sendOnly
+              ? await handleMacAskRpc(this.deviceId, frame.method, frame.params)
+              : {
+                  ok: false as const,
+                  error: { code: 'unavailable' as const, message: 'Open Superagent to answer this.' }
+                }
+          this.send(
+            r.ok
+              ? { t: 'res', id: frame.id, ok: true, result: r.result }
+              : { t: 'res', id: frame.id, ok: false, error: r.error }
+          )
+          return
+        }
+        // Running a Conductor, and Auto-allow above all, is for the app itself: never the share sheet's link.
+        if (forFullPhone(frame.method) && !(this.deviceId && this.helloDone && !this.sendOnly)) {
+          this.send({
+            t: 'res',
+            id: frame.id,
+            ok: false,
+            error: { code: 'unavailable', message: 'Open Superagent to do this.' }
+          })
+          return
+        }
+        // Keys and logins: which phone answers is this connection's, never what the frame says. The
+        // share sheet's link has no business there.
+        if (isSecureMethod(frame.method)) {
+          const r =
+            this.deviceId && this.helloDone && !this.sendOnly
+              ? handleSecureRpc(this.deviceId, frame.method, frame.params)
+              : {
+                  ok: false as const,
+                  error: { code: 'unavailable' as const, message: 'Open Superagent to answer this.' }
+                }
+          this.send(
+            r.ok
+              ? { t: 'res', id: frame.id, ok: true, result: r.result }
+              : { t: 'res', id: frame.id, ok: false, error: r.error }
+          )
+          return
+        }
+        // Whole chats, to read and to change (history-rpc.ts): for the app itself, never the share sheet's link.
+        if (isHistoryMethod(frame.method) && !this.fullPhone) {
+          this.send({
+            t: 'res',
+            id: frame.id,
+            ok: false,
+            error: { code: 'unavailable', message: 'Open Superagent to do this.' }
+          })
+          return
+        }
+        const res = await handleRpc(frame.method, frame.params, this.deviceId ?? undefined)
         this.send(
           res.ok
             ? { t: 'res', id: frame.id, ok: true, result: res.result }
@@ -670,6 +782,7 @@ export class ClientConn {
 }
 
 export function machineInfo(): WireMachine {
+  const packages = packageLevels()
   return {
     name: prettyHostname(),
     appVersion: app.getVersion(),
@@ -678,8 +791,12 @@ export function machineInfo(): WireMachine {
     // "Control this Mac" from this and from nothing else.
     ...(remoteControlOn() ? { remoteControl: true } : {}),
     // The Conductor methods this build answers (see WireMachine.conductor).
-    conductor: 16,
+    conductor: 17,
     // The prompt library's methods (see WireMachine.promptLibrary).
-    promptLibrary: 1
+    promptLibrary: 1,
+    // Keys and saved logins can be answered from a phone (see WireMachine.approvals).
+    approvals: 2,
+    // The phone's work packages (see WireMachine.packages).
+    ...(packages ? { packages } : {})
   }
 }

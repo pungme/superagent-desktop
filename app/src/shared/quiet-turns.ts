@@ -21,6 +21,7 @@
 
 import { describeNotice, isSystemNotice, type NoticeKind } from './system-notice'
 import { parseFinishHead } from './conductor-finish'
+import { oncePer } from './once-per'
 
 /** What Main answers a wake-up with when nothing changed for the person. Never drawn. */
 export const QUIET_MARK = '[quiet]'
@@ -103,6 +104,8 @@ export function noticeLine(text: string): string {
     case 'review-needed':
       return `${ag} finished, starting a review`
     case 'verdict':
+      if ((m = /^Review findings to settle: (\d+) card/.exec(d)))
+        return m[1] === '1' ? 'An agent answered its review, let me check the fixes…' : `${m[1]} agents answered their reviews, let me check the fixes…`
       return `The review of ${ag} is in`
     case 'no-evidence':
       return `${ag} finished without real-data checks, asking for them`
@@ -142,6 +145,7 @@ export function noticeLine(text: string): string {
   if (/^The reviewer of /.test(d)) return `The review of ${ag} ended without a verdict`
   if (/was held while the Mac was busy/.test(d)) return `Sending ${ag} its brief again`
   if (/^Your review ended without a verdict line/.test(d)) return 'Asked for the verdict line'
+  if ((m = /^(.+?) works by itself now, as the person set it up\. This is the job for (\w+)/.exec(d))) return `By itself: the job for ${m[2]}`
   return 'Looking at something Superagent flagged'
 }
 
@@ -185,6 +189,17 @@ export interface QuietRow {
 
 export type Fate = { hide: true } | { line: string }
 
+/** What one row says by itself, read once: the plan is made again at every streamed word. */
+const facts = oncePer((r: QuietRow) => {
+  const notice = r.role === 'user' && isSystemNotice(r)
+  return {
+    notice,
+    line: notice ? noticeLine(r.text ?? '') : '',
+    wake: notice && isWakeNotice(r),
+    marked: r.role === 'assistant' && quietReply(r.text ?? '', false, r.streaming)
+  }
+})
+
 /**
  * What happens to each row (by index, conversation order); rows not in the map are drawn as they
  * are. `clock` writes a time the way the chat does ("23:56").
@@ -198,11 +213,12 @@ export function quietPlan(
   let prev: { index: number; checks: number; since: string; line: string } | null = null
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i]
-    if (r.role === 'assistant' && quietReply(r.text ?? '', false, r.streaming)) {
+    const f = facts(r)
+    if (f.marked) {
       plan.set(i, { hide: true })
       continue
     }
-    if (r.role !== 'user' || !isSystemNotice(r)) {
+    if (!f.notice) {
       // Anything drawn ends a run of quiet checks.
       if (
         r.role === 'user' ||
@@ -212,9 +228,9 @@ export function quietPlan(
         prev = null
       continue
     }
-    const line = noticeLine(r.text ?? '')
+    const line = f.line
     plan.set(i, { line })
-    if (!isWakeNotice(r)) {
+    if (!f.wake) {
       prev = null
       continue
     }

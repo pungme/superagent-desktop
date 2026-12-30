@@ -5,7 +5,13 @@ import { useEscapeClose } from '../hooks/useEscapeClose'
 import { useStore } from '../state'
 import { Markdown } from './Markdown'
 import { ContactsPanel } from './ContactsPanel'
+import { useBuilds } from '../hooks/useBuilds'
+import { BuildsPanel } from './BuildsPanel'
+import { buildsShown } from '../../../shared/builds'
+import { useStripApps, setAppAdded } from '../lib/strip-apps'
 import { when } from '../lib/relative-time'
+import { showLocalMenu } from '../lib/local-menu'
+import type { BoardView } from '../lib/desk-tabs'
 
 type Status = BoardCard['status']
 
@@ -29,33 +35,26 @@ const STAGES: { key: Status; label: string }[] = [
  * four you have to compare. Same table the board_* tools write, redrawn on
  * board:changed, so a card the agent moves moves here while you watch.
  */
-type Tab = 'todo' | 'contacts'
+const TITLE: Record<BoardView, string> = { todo: 'Todo', contacts: 'Contacts', builds: 'Builds' }
 
 export function BoardPanel({
   workspaceId,
+  view: tab,
+  others,
+  onView,
   onClose
 }: {
   workspaceId: string
+  /** Which of the three this pane shows. The strip's icons switch it (ChatDesk). */
+  view: BoardView
+  /** Only where there is no strip (a window of a split): the views the title offers instead. */
+  others?: BoardView[]
+  onView: (v: BoardView) => void
   onClose: () => void
 }): React.JSX.Element {
-  const tabKey = `deskTab:${workspaceId}`
-  const [tab, setTab] = useState<Tab>(() => {
-    // Anything else saved (the Agents tab this panel once had) falls back to Todo.
-    return localStorage.getItem(tabKey) === 'contacts' ? 'contacts' : 'todo'
-  })
-  const pickTab = (t: Tab): void => {
-    localStorage.setItem(tabKey, t)
-    setTab(t)
-  }
-  // Asked for by name ("show me the contacts"): ChatDesk opens the panel and says which tab.
-  useEffect(() => {
-    const on = (e: Event): void => {
-      const d = (e as CustomEvent<{ workspaceId: string; tab: Tab }>).detail
-      if (d?.workspaceId === workspaceId) setTab(d.tab === 'contacts' ? 'contacts' : 'todo')
-    }
-    window.addEventListener('cove:desk-tab', on)
-    return () => window.removeEventListener('cove:desk-tab', on)
-  }, [workspaceId])
+  const builds = useBuilds(workspaceId)
+  const membership = useStripApps()
+  const ships = buildsShown(builds)
   const [cards, setCards] = useState<BoardCard[]>([])
   const [draft, setDraft] = useState('')
   /** The row being dragged, and the row it would land above. */
@@ -155,32 +154,41 @@ export function BoardPanel({
 
   const head = (
     <div className="board-head">
-      {/* Two lists per project: the work, and the people it is reaching out to. */}
-      <div className="board-tabs" role="tablist">
-        <button
-          role="tab"
-          aria-selected={tab === 'todo'}
-          className={`board-tab ${tab === 'todo' ? 'on' : ''}`}
-          onClick={() => pickTab('todo')}
-        >
-          Todo
-        </button>
-        <button
-          role="tab"
-          aria-selected={tab === 'contacts'}
-          className={`board-tab ${tab === 'contacts' ? 'on' : ''}`}
-          data-testid="tab-contacts"
-          onClick={() => pickTab('contacts')}
-        >
-          Contacts
-        </button>
-      </div>
+      <h2 data-testid="board-title">
+        {others?.length ? (
+          <button
+            className="board-title-menu"
+            aria-haspopup="menu"
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect()
+              showLocalMenu(
+                r.left,
+                r.bottom + 4,
+                others.map((v) => ({ label: TITLE[v], run: () => onView(v) }))
+              )
+            }}
+          >
+            {TITLE[tab]}
+            <span aria-hidden="true">⌄</span>
+          </button>
+        ) : (
+          TITLE[tab]
+        )}
+      </h2>
       {tab === 'todo' && (
         <span className="board-sub">
           {cards.length === 0
             ? 'Claude adds work here as it goes — or type your own'
             : `${done} of ${cards.length} done`}
         </span>
+      )}
+      {!membership.builtins.includes(tab === 'todo' ? 'board' : tab) && (
+        <button
+          className="toolbar-btn"
+          onClick={() => setAppAdded(tab === 'todo' ? 'board' : tab, true, true)}
+        >
+          Keep in the bar
+        </button>
       )}
       <div className="board-head-spacer" />
       <button className="board-close" onClick={onClose} title="Close">
@@ -193,6 +201,14 @@ export function BoardPanel({
       <div className="board-panel">
         {head}
         <ContactsPanel workspaceId={workspaceId} />
+      </div>
+    )
+
+  if (tab === 'builds')
+    return (
+      <div className="board-panel">
+        {head}
+        {ships && <BuildsPanel page={builds} />}
       </div>
     )
 

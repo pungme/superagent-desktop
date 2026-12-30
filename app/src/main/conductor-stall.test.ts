@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createStallWatcher, type LiveFacts, type StallDeps } from './conductor-stall'
+import { createStallWatcher, endForConductor, type LiveFacts, type StallDeps } from './conductor-stall'
 
 const LIMIT = "You've hit your 5-hour limit · resets 12pm (Europe/Berlin) · out of usage credits"
 
@@ -70,6 +70,15 @@ describe('the stall watcher', () => {
     expect(sent[0].text).toMatch(/^\[Conductor\] Continue from where you stopped/)
     await vi.advanceTimersByTimeAsync(5 * 60_000)
     expect(sent).toHaveLength(1)
+  })
+
+  it('carries on an agent whose automatic retries ran out, though its last words are only the error', async () => {
+    const { w, sent } = setup()
+    w.onEvent('wk', { kind: 'assistant', text: 'API Error: 500 Internal server error' })
+    w.onEvent('wk', endForConductor({ kind: 'turn_end', ok: true, paused: true }))
+    await vi.advanceTimersByTimeAsync(65_000)
+    expect(sent).toHaveLength(1)
+    expect(sent[0].text).toContain('your last turn ended before it finished')
   })
 
   it('a message from the person or Main in between wins: nothing is sent', async () => {
@@ -317,5 +326,105 @@ describe('the watchdog (2026-12-17: agents sat in Stopped for hours)', () => {
     expect(escalated).toHaveLength(1)
     expect(escalated[0].last).toContain('API Error: 500')
     expect(sent).toHaveLength(3)
+  })
+})
+
+describe('Stop after the turn has ended', () => {
+  /** As the app wires it: `stopped` forgets after a minute, `stoppedAt` does not. */
+  const rig = (why = 'stopped on an error') => {
+    const sent: string[] = []
+    let stoppedAt = 0
+    const w = createStallWatcher({
+      now: () => Date.now(),
+      facts: () => ({
+        working: false, closed: false, state: 'waiting', why, needsPerson: false, background: 0, keeperPending: false,
+        keepOff: false, handMarked: false, held: false, openTasks: null, limitScheduled: false, limitAsk: false
+      }),
+      send: async (_id, text) => (sent.push(text), { ok: true }),
+      stopped: () => Date.now() - stoppedAt < 60_000,
+      stoppedAt: () => stoppedAt,
+      lastTurn: () => ({ ok: false, reply: 'API Error: 500', tools: 0 }),
+      isLimitText: () => false
+    })
+    const end = (data: { ok: boolean; paused?: boolean }): void => {
+      w.onEvent('a', { kind: 'assistant', text: 'API Error: 500 Internal server error' })
+      w.onEvent('a', endForConductor({ kind: 'turn_end', ...data }))
+    }
+    return { w, sent, end, stop: () => (stoppedAt = Date.now()), write: () => w.onEvent('a', { kind: 'user', text: 'go on' }) }
+  }
+  const wait = (ms: number): Promise<unknown> => vi.advanceTimersByTimeAsync(ms)
+
+  for (const [name, data] of [
+    ['the retries ran out', { ok: true, paused: true }],
+    ['an ordinary failed turn', { ok: false }]
+  ] as const) {
+    it(`${name}: Stop 10 s later holds, for good`, async () => {
+      const r = rig()
+      r.end(data)
+      await wait(10_000)
+      r.stop()
+      await wait(20 * 60_000)
+      r.w.sweep(['a'])
+      await wait(20 * 60_000)
+      expect(r.sent).toHaveLength(0)
+    })
+    it(`${name}: Stop during the longer pause after a resume holds too`, async () => {
+      const r = rig()
+      r.end(data)
+      await wait(61_000)
+      expect(r.sent).toHaveLength(1)
+      r.w.onEvent('a', { kind: 'user', source: 'superagent', text: r.sent[0] })
+      r.end(data)
+      await wait(10_000)
+      r.stop()
+      await wait(10 * 60_000)
+      expect(r.sent).toHaveLength(1)
+    })
+    it(`${name}: a new message after the Stop is a new run, also within the minute`, async () => {
+      const r = rig()
+      r.end(data)
+      await wait(10_000)
+      r.stop()
+      await wait(5_000)
+      r.write()
+      await wait(5_000)
+      r.end(data)
+      await wait(61_000)
+      expect(r.sent).toHaveLength(1)
+    })
+  }
+
+  it('the sweep, with no turn held, leaves a stopped agent alone until someone writes', async () => {
+    const r = rig()
+    r.stop()
+    await wait(5 * 60_000)
+    r.w.sweep(['a'])
+    await wait(5 * 60_000)
+    expect(r.sent).toHaveLength(0)
+  })
+
+  it('Stop while the network is being looked at holds', async () => {
+    let answer: (up: boolean) => void = () => undefined
+    const sent: string[] = []
+    let stoppedAt = 0
+    const w = createStallWatcher({
+      now: () => Date.now(),
+      facts: () => ({
+        working: false, closed: false, state: 'waiting', why: 'stopped on an error', needsPerson: false, background: 0,
+        keeperPending: false, keepOff: false, handMarked: false, held: false, openTasks: null, limitScheduled: false, limitAsk: false
+      }),
+      send: async (_id, text) => (sent.push(text), { ok: true }),
+      stopped: () => false,
+      stoppedAt: () => stoppedAt,
+      isLimitText: () => false,
+      online: () => new Promise((done) => (answer = done))
+    })
+    w.onEvent('a', { kind: 'assistant', text: "API Error: Can't reach the API server (ENOTFOUND)" })
+    w.onEvent('a', { kind: 'turn_end', ok: false })
+    await wait(125_000)
+    stoppedAt = Date.now()
+    answer(true)
+    await wait(1_000)
+    expect(sent).toHaveLength(0)
   })
 })

@@ -1,3 +1,4 @@
+import { COMPACT_NOTE } from '../shared/tidy'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { spawnSync, spawn } from 'child_process'
 import { createServer, type Server } from 'http'
@@ -7,6 +8,7 @@ import { join } from 'path'
 import {
   answerBody,
   createFinishChecker,
+  compactHookSettings,
   ensureFinishHook,
   findCheckScript,
   finishHookSettings,
@@ -45,6 +47,8 @@ describe('the Stop hook script, run by sh as Claude Code runs it', () => {
       p.stdout.on('data', (d) => (out += d))
       p.stderr.on('data', (d) => (err += d))
       p.on('close', (code) => resolve({ code, out, err }))
+      // A hook with nothing to ask may be gone before it reads: that is its answer, not an error.
+      p.stdin.on('error', () => undefined)
       p.stdin.end(input)
     })
 
@@ -87,6 +91,26 @@ describe('the Stop hook script, run by sh as Claude Code runs it', () => {
       command: "sh '/Users/me/Library/Application Support/Super'\\''agent/x.sh'",
       timeout: 600
     })
+  })
+})
+
+describe("a Conductor's compaction note", () => {
+  it('is printed by a PreCompact hook for every compaction, from a folder with a quote in its name too', () => {
+    const odd = join(dir, "Super'agent data")
+    mkdirSync(odd, { recursive: true })
+    const s = compactHookSettings(odd) as { PreCompact: { matcher?: string; hooks: { command: string }[] }[] }
+    expect(s.PreCompact[0].matcher).toBeUndefined()
+    const r = spawnSync('sh', ['-c', s.PreCompact[0].hooks[0].command], { encoding: 'utf8' })
+    expect(r.status).toBe(0)
+    expect(r.stdout).toBe(COMPACT_NOTE)
+    // What only the conversation has is asked for by name.
+    for (const w of [/person's own words, quoted exactly/, /open question/, /Every go the person gave/, /safety rule and limit/, /not saved with conductor_remember/])
+      expect(COMPACT_NOTE).toMatch(w)
+    // Never exit code 2: that would block the compaction.
+    rmSync(join(odd, 'superagent-compact-note.txt'))
+    expect(spawnSync('sh', ['-c', s.PreCompact[0].hooks[0].command]).status).toBe(1)
+    expect(compactHookSettings(join(dir, 'not there'))).toEqual({})
+    expect(compactHookSettings(odd, 'win32')).toEqual({})
   })
 })
 

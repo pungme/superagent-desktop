@@ -1,10 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { DndContext, closestCenter, type Modifier } from '@dnd-kit/core'
+import {
+  SortableContext,
+  arrayMove,
+  horizontalListSortingStrategy,
+  useSortable
+} from '@dnd-kit/sortable'
+import { CSS } from '@dnd-kit/utilities'
 import { useStore } from '../state'
+import { showLocalMenu } from '../lib/local-menu'
+import { SLIDE, still, useDragSensors } from '../lib/reorder'
 import { BrowserPane } from './BrowserPane'
 
 interface Tab {
   /**
-   * The tab's own pane id. The first tab's id is ALWAYS `basePaneId` exactly —
+   * The tab's own pane id. The chat's first tab has `basePaneId` exactly (it can
+   * be dragged anywhere in the row, its id stays) —
    * everything outside this component (reload, the ✂ freeze, the sidebar's
    * "has a page" badge, the phone's browser mirror) still keys off that one
    * id, so a chat that never opens a second tab behaves exactly as it always
@@ -19,6 +30,12 @@ interface Tab {
  *  tab back to a bare hostname until its page next navigates. */
 const pageLook = new Map<string, { title?: string; favicon?: string }>()
 
+/** Tabs closed in this run, per chat, newest last (⇧⌘T, or a tab's menu). */
+const closedTabs = new Map<string, { url: string; after?: string }[]>()
+const MAX_CLOSED = 20
+/** The tab a link was opened from. */
+const openedFrom = new Map<string, string>()
+
 const newTabId = (basePaneId: string): string =>
   `${basePaneId}::t${Date.now()}-${Math.random().toString(36).slice(2, 5)}`
 
@@ -26,10 +43,10 @@ function load(basePaneId: string, initialUrl?: string): Tab[] {
   try {
     const raw = localStorage.getItem(`browserTabs:${basePaneId}`)
     const saved = raw ? (JSON.parse(raw) as Tab[]) : []
-    // The first tab must be the base pane id even if storage somehow lost it
+    // The base pane id must be among them even if storage somehow lost it
     // (an older save, a manual edit) — restoring anything else would silently
     // move the chat's one durable browser identity onto a throwaway id.
-    if (saved.length && saved[0].id === basePaneId) return saved
+    if (saved.some((t) => t.id === basePaneId)) return saved
   } catch {
     // fall through to a fresh single tab
   }
@@ -88,7 +105,11 @@ export function BrowserTabs({
   // Each tab's page title and favicon, straight from its pane's own state
   // events (the same ones BrowserPane's toolbar listens to).
   const [, bumpLook] = useState(0)
-  const tabIds = tabs.map((t) => t.id).join('|')
+  // Sorted: a reorder changes neither who is listened to nor where a page sits in the DOM.
+  const tabIds = tabs
+    .map((t) => t.id)
+    .sort()
+    .join('|')
   useEffect(() => {
     const offs = tabIds.split('|').map((id) =>
       window.cove.onBrowserState(id, (s) => {
@@ -152,10 +173,54 @@ export function BrowserTabs({
       ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [activeId, tabs.length])
 
-  const openTab = (url?: string): void => {
-    const t: Tab = { id: newTabId(basePaneId), initialUrl: url }
-    setTabs((cur) => [...cur, t])
-    setChosenId(t.id)
+  // `to`: the tab's new place. The page on screen stays the same one.
+  const moveTab = (id: string, to: number): void => {
+    const from = tabs.findIndex((t) => t.id === id)
+    if (from < 0 || to < 0 || to >= tabs.length || to === from) return
+    setChosenId(activeId)
+    setTabs(arrayMove(tabs, from, to))
+  }
+  // By key or menu the tab can land out of sight: bring the row to it. (A dragged one is
+  // dropped where the person is looking, so the row stays put.)
+  const stepTab = (id: string, to: number): void => {
+    moveTab(id, to)
+    requestAnimationFrame(() =>
+      stripRef.current
+        ?.querySelector(`[data-tab-id="${id}"]`)
+        ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    )
+  }
+  const sensors = useDragSensors()
+  const [dragging, setDragging] = useState(false)
+  // The release after a drag (or after Esc) must not count as a click on the tab.
+  const dragged = useRef(false)
+
+  const openTab = (
+    url?: string,
+    { id, after, background }: { id?: string; after?: string; background?: boolean } = {}
+  ): void => {
+    const t: Tab = { id: id ?? newTabId(basePaneId), initialUrl: url }
+    // `chosenId` null means "the first one": pin it, or a tab put before it would come to the front.
+    setChosenId(background ? activeId : t.id)
+    setTabs((cur) => {
+      const at = cur.findIndex((x) => x.id === after)
+      if (at < 0) return [...cur, t]
+      // After the ones the same page already opened, so three ⌘-clicks read left to right.
+      let to = at + 1
+      while (to < cur.length && openedFrom.get(cur[to].id) === after) to++
+      openedFrom.set(t.id, after!)
+      return [...cur.slice(0, to), t, ...cur.slice(to)]
+    })
+  }
+
+  const reopenTab = (): void => {
+    const last = closedTabs.get(basePaneId)?.pop()
+    if (last) openTab(last.url, { after: last.after })
+  }
+
+  const stepActive = (by: 1 | -1): void => {
+    const i = tabs.findIndex((t) => t.id === activeId)
+    setChosenId(tabs[(i + by + tabs.length) % tabs.length].id)
   }
 
   const closeTab = (id: string): void => {
@@ -164,10 +229,19 @@ export function BrowserTabs({
     // toolbar already does; the tab strip's own ✕ only ever removes an EXTRA
     // tab, never the last one.
     if (tabs.length <= 1) return
+    const gone = tabs.findIndex((t) => t.id === id)
+    const url = gone >= 0 ? urlOf(tabs[gone]) : ''
+    if (url)
+      closedTabs.set(basePaneId, [
+        ...(closedTabs.get(basePaneId) ?? []).slice(1 - MAX_CLOSED),
+        { url, after: tabs[gone - 1]?.id }
+      ])
     setTabs((cur) => {
       const i = cur.findIndex((t) => t.id === id)
       const next = cur.filter((t) => t.id !== id)
-      if (id === activeId) setChosenId((next[Math.min(i, next.length - 1)] ?? next[0]).id)
+      // Back to the page a link was opened from, as every browser does; else its neighbour.
+      const from = next.find((t) => t.id === openedFrom.get(id))
+      if (id === activeId) setChosenId((from ?? next[Math.min(i, next.length - 1)] ?? next[0]).id)
       return next
     })
   }
@@ -176,74 +250,78 @@ export function BrowserTabs({
   // chat's own agent — filtered to OUR basePaneId, since every open chat with
   // a browser has one of these mounted at once.
   useEffect(() => {
-    return window.cove.onBrowserTabsCommand(({ basePaneId: forId, op, url, index }) => {
+    return window.cove.onBrowserTabsCommand(({ basePaneId: forId, op, url, tabId, background, after }) => {
       if (forId !== basePaneId) return
-      if (op === 'open') openTab(url)
-      else if (op === 'switch') {
-        const t = tabs[index ?? -1]
-        if (t) setChosenId(t.id)
-      } else if (op === 'close') {
-        const t = tabs[index ?? -1]
-        if (t) closeTab(t.id)
+      if (op === 'open') openTab(url, { id: tabId, background, after })
+      else if (op === 'reopen') reopenTab()
+      else if (op === 'next' || op === 'prev') stepActive(op === 'next' ? 1 : -1)
+      else if (tabs.some((t) => t.id === tabId)) {
+        if (op === 'switch') setChosenId(tabId!)
+        else closeTab(tabId!)
       }
     })
   })
 
   return (
     <div className={`chat-browser-tabs${mini ? ' mini' : ''}`}>
-      <div className="cbt-strip" role="tablist" ref={stripRef}>
-        {tabs.map((t, i) => {
-          const url = urlOf(t)
-          const look = url ? pageLook.get(t.id) : undefined
-          const on = t.id === activeId
-          const label = tabLabel(url, look?.title)
-          return (
-            <div
-              key={t.id}
-              role="tab"
-              aria-selected={on}
-              className={`cbt-tab${on ? ' on' : ''}${
-                // Safari's hairline between two quiet tabs; never beside the raised one.
-                i > 0 && !on && tabs[i - 1].id !== activeId ? ' sep' : ''
-              }`}
-              onClick={() => setChosenId(t.id)}
-              onAuxClick={(e) => {
-                if (e.button === 1 && tabs.length > 1) closeTab(t.id)
-              }}
-              title={url ? `${label}\n${url}` : 'New tab'}
-            >
-              {look?.favicon ? (
-                <img className="cbt-tab-icon" src={look.favicon} alt="" draggable={false} />
-              ) : (
-                <GlobeIcon />
-              )}
-              <span className="cbt-tab-label">
-                {label}
-                {!url && <span className="cbt-tab-hint">Type an address</span>}
-              </span>
-              {tabs.length > 1 && (
-                <button
-                  className="cbt-tab-x"
-                  title="Close tab"
-                  aria-label="Close tab"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    closeTab(t.id)
+      <div
+        className={`cbt-strip${dragging ? ' dragging' : ''}`}
+        role="tablist"
+        ref={stripRef}
+        onPointerDownCapture={() => (dragged.current = false)}
+      >
+        <DndContext
+          sensors={sensors}
+          collisionDetection={closestCenter}
+          modifiers={[alongTheRow]}
+          autoScroll={{ threshold: { x: 0.15, y: 0 } }}
+          onDragStart={() => {
+            dragged.current = true
+            setDragging(true)
+          }}
+          onDragCancel={() => setDragging(false)}
+          onDragEnd={({ active, over }) => {
+            setDragging(false)
+            if (over)
+              moveTab(
+                String(active.id),
+                tabs.findIndex((t) => t.id === over.id)
+              )
+          }}
+        >
+          <SortableContext items={tabs.map((t) => t.id)} strategy={horizontalListSortingStrategy}>
+            {tabs.map((t, i) => {
+              const url = urlOf(t)
+              const look = url ? pageLook.get(t.id) : undefined
+              const on = t.id === activeId
+              return (
+                <TabButton
+                  key={t.id}
+                  id={t.id}
+                  url={url}
+                  label={tabLabel(url, look?.title)}
+                  favicon={look?.favicon}
+                  on={on}
+                  // Safari's hairline between two quiet tabs; never beside the raised one.
+                  sep={i > 0 && !on && tabs[i - 1].id !== activeId}
+                  place={i}
+                  count={tabs.length}
+                  onSelect={(byKey) => {
+                    if (byKey || !dragged.current) setChosenId(t.id)
                   }}
-                >
-                  <svg viewBox="0 0 10 10" width="8" height="8" aria-hidden>
-                    <path
-                      d="M1.5 1.5l7 7M8.5 1.5l-7 7"
-                      stroke="currentColor"
-                      strokeWidth="1.4"
-                      strokeLinecap="round"
-                    />
-                  </svg>
-                </button>
-              )}
-            </div>
-          )
-        })}
+                  onClose={() => closeTab(t.id)}
+                  onMove={(to) => stepTab(t.id, to)}
+                  onDuplicate={url ? () => openTab(url, { after: t.id }) : undefined}
+                  onCloseOthers={() => {
+                    for (const o of tabs) if (o.id !== t.id) closeTab(o.id)
+                    setChosenId(t.id)
+                  }}
+                  onReopen={closedTabs.get(basePaneId)?.length ? reopenTab : undefined}
+                />
+              )
+            })}
+          </SortableContext>
+        </DndContext>
         <button className="cbt-new" title="New tab" aria-label="New tab" onClick={() => openTab()}>
           <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden>
             <path
@@ -256,35 +334,166 @@ export function BrowserTabs({
         </button>
       </div>
       <div className="cbt-panes">
-        {tabs.map((t) => (
-          <div key={t.id} className={`cbt-pane ${t.id === activeId ? 'on' : ''}`}>
-            <BrowserPane
-              paneId={t.id}
-              // workspaceId scopes workspace-level things (pageUrl → this tab's
-              // own label, the sidebar's "has a page" badge, reload-on-idle) —
-              // only the base tab should drive those, exactly as it always
-              // did. An extra tab gets its OWN id as its "workspaceId" instead
-              // — BrowserPane defaults an omitted one to paneId.split('::')[0],
-              // which for an id shaped like "<ws>::<chat>::t<n>" is just the
-              // bare workspace id, not this tab's own id, so every extra tab
-              // in the same project still collided (which was why a second
-              // tab was stuck reading "New tab": its navigation kept landing
-              // under the shared workspace key, not its own).
-              workspaceId={t.id === basePaneId ? workspaceId : t.id}
-              partition={partition}
-              initialUrl={t.initialUrl}
-              visible={visible && t.id === activeId}
-              mini={mini}
-              forceFill={forceFill}
-              // "Close this preview pane" (closable's own ✕) closes the whole
-              // browser surface for the chat — only the base tab should ever
-              // offer that. An extra tab's own ✕ lives in the tab strip above
-              // and just drops that one tab via closeTab.
-              closable={t.id === basePaneId && closable}
-            />
-          </div>
-        ))}
+        {/* In id order, not tab order: moving a tab never moves or reloads a page. */}
+        {[...tabs]
+          .sort((a, b) => a.id.localeCompare(b.id))
+          .map((t) => (
+            <div key={t.id} className={`cbt-pane ${t.id === activeId ? 'on' : ''}`}>
+              <BrowserPane
+                paneId={t.id}
+                // workspaceId scopes workspace-level things (pageUrl → this tab's
+                // own label, the sidebar's "has a page" badge, reload-on-idle) —
+                // only the base tab should drive those, exactly as it always
+                // did. An extra tab gets its OWN id as its "workspaceId" instead
+                // — BrowserPane defaults an omitted one to paneId.split('::')[0],
+                // which for an id shaped like "<ws>::<chat>::t<n>" is just the
+                // bare workspace id, not this tab's own id, so every extra tab
+                // in the same project still collided (which was why a second
+                // tab was stuck reading "New tab": its navigation kept landing
+                // under the shared workspace key, not its own).
+                workspaceId={t.id === basePaneId ? workspaceId : t.id}
+                partition={partition}
+                initialUrl={t.initialUrl}
+                visible={visible && t.id === activeId}
+                mini={mini}
+                forceFill={forceFill}
+                // "Close this preview pane" (closable's own ✕) closes the whole
+                // browser surface for the chat — only the base tab should ever
+                // offer that. An extra tab's own ✕ lives in the tab strip above
+                // and just drops that one tab via closeTab.
+                closable={t.id === basePaneId && closable}
+              />
+            </div>
+          ))}
       </div>
+    </div>
+  )
+}
+
+/** Sideways only, and never out of the row (a long one scrolls under the carried tab). */
+const alongTheRow: Modifier = ({ transform, draggingNodeRect, containerNodeRect }) => {
+  let x = transform.x
+  if (draggingNodeRect && containerNodeRect)
+    x = Math.min(
+      Math.max(x, containerNodeRect.left - draggingNodeRect.left),
+      containerNodeRect.right - draggingNodeRect.right
+    )
+  return { ...transform, x, y: 0 }
+}
+
+/** One tab: click to show it, drag or ⌥← / ⌥→ to move it, right-click for Move left / right. */
+function TabButton({
+  id,
+  url,
+  label,
+  favicon,
+  on,
+  sep,
+  place,
+  count,
+  onSelect,
+  onClose,
+  onMove,
+  onDuplicate,
+  onCloseOthers,
+  onReopen
+}: {
+  id: string
+  url: string
+  label: string
+  favicon?: string
+  on: boolean
+  sep: boolean
+  place: number
+  count: number
+  onSelect: (byKey?: boolean) => void
+  onClose: () => void
+  onMove: (to: number) => void
+  /** Not for an empty tab. */
+  onDuplicate?: () => void
+  onCloseOthers: () => void
+  /** Only when a closed tab can come back. */
+  onReopen?: () => void
+}): React.JSX.Element {
+  const { setNodeRef, listeners, transform, transition, isDragging } = useSortable({
+    id,
+    transition: still() ? null : SLIDE,
+    disabled: count < 2
+  })
+  return (
+    <div
+      ref={setNodeRef}
+      role="tab"
+      tabIndex={0}
+      aria-selected={on}
+      aria-label={`${label}, tab ${place + 1} of ${count}`}
+      aria-keyshortcuts={count > 1 ? 'Alt+ArrowLeft Alt+ArrowRight' : undefined}
+      data-tab-id={id}
+      className={`cbt-tab${on ? ' on' : ''}${sep ? ' sep' : ''}${isDragging ? ' carried' : ''}`}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
+      {...listeners}
+      onClick={() => onSelect()}
+      onAuxClick={(e) => {
+        if (e.button === 1 && count > 1) onClose()
+      }}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        showLocalMenu(e.clientX, e.clientY, [
+          { label: 'Move Tab Left', enabled: place > 0, run: () => onMove(place - 1) },
+          { label: 'Move Tab Right', enabled: place < count - 1, run: () => onMove(place + 1) },
+          { label: 'Duplicate Tab', enabled: !!onDuplicate, run: () => onDuplicate?.() },
+          { label: 'Reopen Closed Tab', enabled: !!onReopen, run: () => onReopen?.() },
+          { label: 'Close Tab', enabled: count > 1, run: onClose },
+          { label: 'Close Other Tabs', enabled: count > 1, run: onCloseOthers }
+        ])
+      }}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget || e.metaKey || e.ctrlKey || e.shiftKey) return
+        const by = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0
+        if (e.altKey && by) {
+          e.preventDefault()
+          e.stopPropagation()
+          const tab = e.currentTarget
+          onMove(place + by)
+          // Moving a node can drop its focus.
+          requestAnimationFrame(() => tab.focus())
+        } else if (!e.altKey && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault()
+          onSelect(true)
+        }
+      }}
+      title={url ? `${label}\n${url}` : 'New tab'}
+    >
+      {favicon ? (
+        <img className="cbt-tab-icon" src={favicon} alt="" draggable={false} />
+      ) : (
+        <GlobeIcon />
+      )}
+      <span className="cbt-tab-label">
+        {label}
+        {!url && <span className="cbt-tab-hint">Type an address</span>}
+      </span>
+      {count > 1 && (
+        <button
+          className="cbt-tab-x"
+          title="Close tab"
+          aria-label="Close tab"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation()
+            onClose()
+          }}
+        >
+          <svg viewBox="0 0 10 10" width="8" height="8" aria-hidden>
+            <path
+              d="M1.5 1.5l7 7M8.5 1.5l-7 7"
+              stroke="currentColor"
+              strokeWidth="1.4"
+              strokeLinecap="round"
+            />
+          </svg>
+        </button>
+      )}
     </div>
   )
 }

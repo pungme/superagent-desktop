@@ -50,11 +50,3 @@ export function takeAuthWaitsFor(accountId: string): AuthWait[] {
   return out
 }
 
-export function allAuthWaits(): AuthWait[] {
-  return [...waits.values()]
-}
-
-/** Tests. */
-export function _resetAuthWaits(): void {
-  waits.clear()
-}

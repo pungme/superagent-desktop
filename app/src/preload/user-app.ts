@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { PageStore } from '../shared/user-app-data'
+import type { MacAnswer } from '../shared/user-app-mac'
 
 /**
  * All an app made in Superagent gets: a place to keep things, `superagent.data`. Main answers on
@@ -11,6 +12,8 @@ import { PageStore } from '../shared/user-app-data'
 function bridge(): void {
   const store = new PageStore((ipcRenderer.sendSync('sa-app:load') ?? {}) as Record<string, string>)
   let timer: ReturnType<typeof setTimeout> | null = null
+  /** The page is going: what it still saves has no later. */
+  let leaving = false
 
   function flush(): void {
     if (timer) clearTimeout(timer)
@@ -19,11 +22,17 @@ function bridge(): void {
     if (changes.length) ipcRenderer.send('sa-app:save', changes)
   }
   const soon = (changed: boolean): void => {
-    if (changed) timer ??= setTimeout(flush, 200)
+    if (!changed) return
+    if (leaving) flush()
+    else timer ??= setTimeout(flush, 200)
   }
   const put = (key: string, text: string): void => soon(store.put(key, text))
   const drop = (key: string): void => soon(store.drop(key))
-  window.addEventListener('pagehide', flush)
+  window.addEventListener('pagehide', (e) => {
+    leaving ||= e.isTrusted
+    flush()
+  })
+  window.addEventListener('pageshow', () => (leaving = false))
   document.addEventListener('visibilitychange', () => document.hidden && flush())
 
   // The app's own keys and what it puts in localStorage share one store, told apart by a prefix.
@@ -45,6 +54,18 @@ function bridge(): void {
       },
       remove: (key: string): void => drop(OWN + String(key)),
       keys: (): string[] => names(OWN)
+    },
+    /**
+     * One helper of its app.json, by name. Main asks the person, runs it inside what they allowed and
+     * answers { ok: true, value } or { ok: false, code, why }, never an exception. `code`: not-connected, refused, stopped,
+     * bad-call, failed, busy, not-here.
+     */
+    mac: {
+      run: async (name: string, inputs?: Record<string, unknown>): Promise<unknown> => {
+        const r = (await ipcRenderer.invoke('sa-app:mac', String(name), inputs ?? {})) as MacAnswer
+        if (r.ok) return { ok: true, value: r.json ? JSON.parse(r.text) : r.text }
+        return { ok: false, code: r.code, why: r.why }
+      }
     }
   })
 

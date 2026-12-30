@@ -1,13 +1,17 @@
 import { BrowserWindow, session, WebContentsView, type Session, type WebContents } from 'electron'
-import { existsSync, watch, type FSWatcher } from 'node:fs'
+import { watch, type FSWatcher } from 'node:fs'
 import { join } from 'node:path'
 import { toWindowPixels, withoutStealingFocus, type BrowserBounds } from './browser'
-import { watchPlace } from './keyboard-owner'
+import { hasKeyboard, watchPlace } from './keyboard-owner'
 import { raiseOverlays } from './overlay-stack'
 import { clampToContent } from './pane-guard'
-import { takeOut } from './user-app-lock'
+import { disown, takeOut } from './user-app-lock'
+import { pickForPage } from './user-app-pick'
 import { AppKeeper } from './user-app-keep'
+import { callHelper, exampleOf, strictPage } from './user-app-mac'
+import { teller } from './user-app-tell'
 import { APP_LIMITS, APP_SCHEME } from '../shared/user-apps'
+import { APP_FILE, type MacAnswer } from '../shared/user-app-mac'
 import {
   appHeaders,
   appPaths,
@@ -30,7 +34,8 @@ import {
  *   and a proxy that leads nowhere for what neither of those sees. What none of the three stops is
  *   taken out of the page: `dns-prefetch` (webPreferences) and WebRTC (user-app-lock.ts), as a
  *   name that is only looked up already carries data out (e2e/user-apps-names.spec.ts);
- * - no permission, window, download, dialog or developer tools; it cannot leave its own address;
+ * - no permission, window, download, dialog, native suggestions or developer tools (user-app-lock.ts);
+ *   it cannot leave its own address;
  * - it talks to main only on its own view's channel (`wc.ipc`). Which app is speaking is known
  *   from the view that main made, never from anything the page says.
  */
@@ -41,8 +46,11 @@ interface Live {
   shown: boolean
   usedAt: number
   stale: boolean
+  /** The person's last real press in it. */
+  pressedAt: number
   watcher: FSWatcher | null
   reload?: ReturnType<typeof setTimeout>
+  beside?: ReturnType<typeof teller>
 }
 const live = new Map<string, Live>()
 
@@ -87,6 +95,11 @@ const TOO_BIG = page(
   '<title>Too big</title><p>This app is too big to open: it can be 5 MB in all. Ask in the chat to make it smaller.</p>'
 )
 
+/** Apps served with the policy for apps that use the Mac: from the first such page on, until Superagent quits. */
+const strict = new Set<string>()
+/** By page: whether what is in it now was asked for after that. Decided before the page is served. */
+const strictPages = new Map<number, boolean>()
+
 const locked = new Map<string, Promise<Session>>()
 /** This app's session, locked before anything is loaded in it. One per app and run, in memory. */
 function lockedSession(id: string): Promise<Session> {
@@ -100,7 +113,7 @@ function lockedSession(id: string): Promise<Session> {
       const say = (status: number, body: string | Buffer, type = 'text/plain'): Response =>
         new Response(typeof body === 'string' ? body : new Uint8Array(body), {
           status,
-          headers: appHeaders(type)
+          headers: appHeaders(type, strict.has(id))
         })
       if (req.method !== 'GET' && req.method !== 'HEAD') return say(405, 'Not allowed')
       const r = readAppFile(p.files, id, req.url)
@@ -115,6 +128,10 @@ function lockedSession(id: string): Promise<Session> {
       return say(r.status, r.why)
     })
     ses.webRequest.onBeforeRequest((d, cb) => {
+      if (d.resourceType === 'mainFrame' && d.url.startsWith(own)) {
+        if (!strict.has(id) && strictPage(id)) strict.add(id)
+        if (d.webContentsId !== undefined) strictPages.set(d.webContentsId, strict.has(id))
+      }
       cb({ cancel: !(d.url.startsWith(own) || d.url.startsWith('data:') || d.url.startsWith(`blob:${own}`)) })
     })
     ses.setPermissionRequestHandler((_wc, _p, cb) => cb(false))
@@ -151,11 +168,31 @@ const webPreferences = (ses: Session): Electron.WebPreferences => ({
   spellcheck: false
 })
 
+/**
+ * The pages of one app that may still save, the newest start first: the one on screen and the one before it, which hands over its
+ * last entries as it goes. Kept per app: a view that is closing can take seconds, and the app be open again.
+ */
+interface AppPages {
+  /** `newer`: the entries a newer page saved since. This one may not write over them, also once the newer one is gone. */
+  list: { wc: WebContents; frame: string; newer: Set<string> }[]
+  restarted: number
+  /** The next start is ours, not one of the page's: the one still going keeps its place. */
+  ours: boolean
+}
+const noPages = (): AppPages => ({ list: [], restarted: 0, ours: false })
+const pagesOf = new Map<string, AppPages>()
+function pagesFor(id: string): AppPages {
+  let p = pagesOf.get(id)
+  if (!p) pagesOf.set(id, (p = noPages()))
+  return p
+}
+
 /** The guards on the page itself, and its one channel to main. Nothing of the app loads before this. */
 async function lockPage(
   id: string,
   wc: WebContents,
-  data: { get: () => AppData; save: (d: AppData) => void }
+  data: { get: () => AppData; save: (d: AppData) => void; pages: AppPages },
+  mac: (name: unknown, inputs: unknown) => Promise<MacAnswer>
 ): Promise<void> {
   const own = `${APP_SCHEME}://${id}/`
   wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
@@ -188,16 +225,54 @@ async function lockPage(
   wc.on('will-prevent-unload', (e) => e.preventDefault())
   const fromPage = (e: Electron.IpcMainEvent): boolean =>
     !!e.senderFrame && e.senderFrame === wc.mainFrame && e.senderFrame.url.startsWith(own)
+  // The page on screen and the one before it, which hands over its last entries as it goes: by then
+  // another may be in its place. Only a frame that was the app's page itself is ever one of them.
+  const { pages } = data
+  wc.once('destroyed', () => (pages.list = pages.list.filter((p) => p.wc !== wc)))
+  const frameOf = (e: Electron.IpcMainEvent): string => `${e.processId}:${e.frameId}`
   wc.ipc.on('sa-app:load', (e) => {
-    e.returnValue = fromPage(e) ? { ...data.get() } : {}
+    const ok = fromPage(e)
+    if (ok) {
+      const frame = frameOf(e)
+      const before = pages.list.filter((p) => p.wc === wc && p.frame !== frame).slice(0, pages.ours ? 2 : 1)
+      pages.list = [{ wc, frame, newer: new Set() }, ...pages.list.filter((p) => p.wc !== wc || before.includes(p))]
+      pages.ours = false
+    }
+    e.returnValue = ok ? { ...data.get() } : {}
   })
   wc.ipc.on('sa-app:save', (e, changes) => {
-    if (!fromPage(e)) return
-    const next = applyData(data.get(), changes)
-    if (next.ok) data.save(next.data)
+    const at = pages.list.findIndex((p) => p.wc === wc && p.frame === frameOf(e))
+    if (at < 0) return
+    const { newer } = pages.list[at]
+    const take = Array.isArray(changes) ? changes.filter((c) => !newer.has(c?.[0])) : changes
+    const next = applyData(data.get(), take)
+    if (next.ok) {
+      if (!take.length) return
+      data.save(next.data)
+      for (const [k] of take as [string][]) pages.list.slice(at + 1).forEach((p) => p.newer.add(k))
+      // The new page already took its entries, without these: it starts once more. Not again and
+      // again, for one that saves each time it goes.
+      const top = pages.list[0].wc
+      if (at && Date.now() - pages.restarted > 2000 && (top === wc || appPage(id) === top)) {
+        pages.restarted = Date.now()
+        pages.ours = true
+        top.reload()
+      }
+    }
     // Its store counts as we do (shared/user-app-data.ts), so this is not a page of ours any more.
     else console.error('[user-apps] refused a save', id, next.why)
   })
+  // The one thing a page can ask of the Mac: a helper by name, with its blanks (user-app-mac.ts).
+  wc.ipc.handle('sa-app:mac', async (e, name, inputs): Promise<MacAnswer> => {
+    const mine = !!e.senderFrame && e.senderFrame === wc.mainFrame && e.senderFrame.url.startsWith(own)
+    if (!mine) return { ok: false, code: 'refused', why: 'Not from here.' }
+    return mac(name, inputs).catch((err) => {
+      console.error('[user-apps] a helper could not run', id, err)
+      return { ok: false, code: 'failed', why: 'It could not be run.' }
+    })
+  })
+  const wcId = wc.id
+  wc.once('destroyed', () => strictPages.delete(wcId))
   // Last: it opens an empty page, whose preload already asks for its entries.
   await takeOut(wc, () => wc.forcefullyCrashRenderer())
   locked = true
@@ -208,6 +283,7 @@ async function lockPage(
 function close(l: Live): void {
   live.delete(l.id)
   clearTimeout(l.reload)
+  l.beside?.stop()
   l.watcher?.close()
   try {
     if (!l.window.isDestroyed()) l.window.contentView.removeChildView(l.view)
@@ -260,6 +336,19 @@ function sourceChanged(l: Live): void {
     else l.stale = true
   }, 250)
 }
+/** Its agent handed something in, or left a file beside the page (user-app-tell.ts): two fixed sentences. */
+const besideOf = (l: Live): ReturnType<typeof teller> =>
+  teller({
+    alive: () => live.get(l.id) === l && !l.window.isDestroyed() && !l.view.webContents?.isDestroyed(),
+    keys: () => l.shown && l.window.isFocused() && hasKeyboard(l.window, `sa-app:${l.id}`),
+    tell: (keys) =>
+      l.view.webContents.executeJavaScript(
+        keys
+          ? "dispatchEvent(new CustomEvent('sa-files',{cancelable:true,detail:true}))===false"
+          : "dispatchEvent(new CustomEvent('sa-files',{cancelable:true,detail:false}))===false"
+      ),
+    reload: () => sourceChanged(l)
+  })
 function freshen(l: Live): void {
   if (!l.stale) return
   l.stale = false
@@ -278,16 +367,37 @@ function open(window: BrowserWindow, id: string): Promise<Live> {
     // Clear, so the page's own ground shows and nothing flashes white in the dark.
     view.setBackgroundColor('#00000000')
     const wc = view.webContents
-    const next: Live = { id, view, window, shown: false, usedAt: Date.now(), stale: false, watcher: null }
+    const next: Live = { id, view, window, shown: false, usedAt: Date.now(), stale: false, pressedAt: 0, watcher: null }
     try {
-      await lockPage(id, wc, { get: () => keep.data(id), save: (d) => keep.save(id, d) })
+      await lockPage(id, wc, { get: () => keep.data(id), save: (d) => keep.save(id, d), pages: pagesFor(id) }, (name, inputs) =>
+        callHelper(
+          {
+            id,
+            window: () => (live.get(id) === next && next.shown && !window.isDestroyed() && !window.isMinimized() ? window : null),
+            pressedAt: () => next.pressedAt,
+            strict: () => !wc.isDestroyed() && strictPages.get(wc.id) === true,
+            reload: () => sourceChanged(next)
+          },
+          name,
+          inputs
+        )
+      )
     } catch (e) {
       // Not locked is not opened.
       if (!wc.isDestroyed()) wc.close()
       if (!window.isDestroyed()) window.webContents.send('user-apps:gone', id)
       throw e
     }
+    pickForPage(wc, () =>
+      live.get(id) === next && next.shown && !window.isDestroyed() && window.isVisible() ? window : null
+    )
     watchPlace(window, `sa-app:${id}`, wc)
+    // Real input only: what a script in the page dispatches does not come this way.
+    // A press belongs to the page it was made in, not to the one loaded after it.
+    wc.on('did-navigate', () => (next.pressedAt = 0))
+    wc.on('input-event', (_e, i) => {
+      if (i.type === 'mouseDown' || i.type === 'rawKeyDown' || i.type === 'keyDown' || i.type === 'gestureTap') next.pressedAt = Date.now()
+    })
     wc.on('render-process-gone', (_e, d) => {
       if (live.get(id) !== next || d.reason === 'clean-exit') return
       close(next)
@@ -300,8 +410,11 @@ function open(window: BrowserWindow, id: string): Promise<Live> {
       keep.release(id)
       if (!window.isDestroyed()) window.webContents.send('user-apps:gone', id)
     })
+    const beside = (next.beside = besideOf(next))
     try {
-      next.watcher = watch(paths(id).files, { recursive: true }, () => sourceChanged(next))
+      next.watcher = watch(paths(id).files, { recursive: true }, (_e, f) =>
+        f && f !== 'index.html' && f !== APP_FILE ? beside.changed() : sourceChanged(next)
+      )
       next.watcher.on('error', () => undefined)
     } catch {
       // Not watched: the ↻ in its toolbar still shows the newest.
@@ -336,6 +449,13 @@ export async function placeApp(window: BrowserWindow, id: string, bounds: Browse
   l.view.setBounds(clampToContent(toWindowPixels(window, b), window.getContentBounds()))
   if (!l.shown) {
     window.contentView.addChildView(l.view)
+    try {
+      disown(l.view.webContents)
+    } catch (e) {
+      close(l)
+      window.webContents.send('user-apps:gone', id)
+      throw e
+    }
     raiseOverlays(window)
     l.shown = true
     l.usedAt = Date.now()
@@ -365,6 +485,8 @@ export function closeAppsOf(window: BrowserWindow): void {
 /** The folder is going away: nothing of it may be written or served after this. */
 export function forgetApp(id: string): void {
   closeApp(id)
+  pagesFor(id).list = []
+  pagesOf.delete(id)
   keep.forget(id)
   wanted.delete(id)
 }
@@ -382,6 +504,9 @@ export async function appStill(id: string): Promise<string | null> {
 
 /* ---------- its agent's look at it ---------- */
 
+/** More than an app can keep. How much of it an agent reads at once is said in user-apps-tools.ts. */
+const RESULT_MAX = 16 * 1024 * 1024
+
 export interface AppCheck {
   png: Buffer | null
   errors: string[]
@@ -395,7 +520,7 @@ export interface AppCheck {
  */
 export function checkApp(
   id: string,
-  o: { width?: number; height?: number; run?: string } = {}
+  o: { width?: number; height?: number; run?: string; query?: string } = {}
 ): Promise<AppCheck> {
   return withoutStealingFocus(async () => {
     const ses = await lockedSession(id)
@@ -423,9 +548,11 @@ export function checkApp(
         new Promise<null>((r) => setTimeout(() => (note(`${what}: no answer in ${ms / 1000} s`), r(null)), ms))
       ])
     try {
-      await lockPage(id, wc, { get: () => copy, save: (d) => (copy = d) })
+      disown(wc)
+      // Looked at by its agent: a helper gives its example, and nothing of the person's.
+      await lockPage(id, wc, { get: () => copy, save: (d) => (copy = d), pages: noPages() }, async (name, inputs) => exampleOf(id, name, inputs))
       let result: string | undefined
-      await within(wc.loadURL(`${APP_SCHEME}://${id}/index.html`), 8000, 'opening')
+      await within(wc.loadURL(`${APP_SCHEME}://${id}/index.html${o.query ?? ''}`), 8000, 'opening')
       if (o.run) {
         const v = await within(
           wc.executeJavaScript(
@@ -435,7 +562,7 @@ export function checkApp(
           8000,
           'script'
         )
-        if (typeof v === 'string') result = v.slice(0, 4000)
+        if (typeof v === 'string') result = v.slice(0, RESULT_MAX)
       }
       await new Promise((r) => setTimeout(r, 400))
       const img = await within(wc.capturePage(), 5000, 'picture')
@@ -446,4 +573,3 @@ export function checkApp(
   })
 }
 
-export const appHasPage = (id: string): boolean => existsSync(join(paths(id).files, 'index.html'))
