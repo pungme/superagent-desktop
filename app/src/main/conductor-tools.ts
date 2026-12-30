@@ -280,7 +280,7 @@ import { dirname, resolve, sep } from 'path'
 import { setConductorProbe } from './prompts'
 import { addPersonWaitApprovalProbe, answeredItself, waitsOnPerson } from './person-wait'
 import { createKeeper } from './conductor-keepgoing'
-import { createStallWatcher, type StallWatcher } from './conductor-stall'
+import { createStallWatcher, endForConductor, type StallWatcher } from './conductor-stall'
 import { giveUpMessage, revivalNote } from '../shared/conductor-stall'
 import { createPersister, type Persister, type PersistLive } from './keep-until-done'
 import { costAskNotice, saysMoreToDo, UNTIL_DONE_OFF, type UntilDoneState } from '../shared/keep-until-done'
@@ -3347,6 +3347,26 @@ export function untilDoneStopped(chatId: string): void {
   persist?.personStopped(chatId)
 }
 
+/**
+ * The person pressed Stop on an agent whose turn had already failed. Its card says so, and that is kept:
+ * read after a restart as "stopped on an error", the sweep sent it on. True when there was one to stop.
+ */
+export function failedAgentStopped(chatId: string): boolean {
+  try {
+    const db = getDb()
+    const info = conductorOfWorker(db, chatId)
+    if (!info || isGenerating(chatId) || getHandMark(db, chatId)) return false
+    const row = listSessions(db, info.workspaceId, { includeClosed: true }).find((r) => r.chatId === chatId)
+    if (row?.saved?.why !== 'stopped on an error') return false
+    lastTurnEnd.set(chatId, 'stopped')
+    setState(db, chatId, { state: 'waiting', why: 'stopped', by: 'agent', version: STATE_RULES_VERSION })
+    broadcastToWindows('conductor:changed', { workspaceId: info.workspaceId })
+    return true
+  } catch {
+    return false // no store in this run
+  }
+}
+
 /** After a start: agents with the switch on that are idle carry on by themselves. */
 export function sweepKeepUntilDone(): void {
   persist?.sweep()
@@ -3697,6 +3717,7 @@ export function watchConductor(
     send: (chatId, text) =>
       send(chatId, progress.unreadable(chatId) ? `${text} ${PROGRESS_ASK}` : text),
     stopped: (id) => stoppedProbe(id),
+    stoppedAt: (id) => stoppedAtProbe(id),
     isLimitText: (text) => isLimitReply(text),
     online: apiReachable,
     lastTurn: (chatId) => {
@@ -3902,9 +3923,10 @@ export function watchConductor(
   logBus.on('event', (({
     event
   }: {
-    event: { chatId: string; data: { kind: string; text?: string; ok?: boolean } }
+    event: { chatId: string; data: { kind: string; text?: string; ok?: boolean; paused?: boolean } }
   }) => {
-    const { chatId, data } = event
+    const { chatId } = event
+    const data = endForConductor(event.data)
     watcher?.onEvent(chatId, data.kind, data)
     // A worker's agent_status call is its turn's last word (shared/agent-status.ts): at the turn's
     // end it is folded into the reply every reader below judges (state, finish report, keeper,

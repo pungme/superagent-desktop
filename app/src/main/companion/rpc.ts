@@ -2409,10 +2409,9 @@ export async function sendFromCard(
 function stoppedIdle(chatId: string): boolean {
   const heard = { on: false }
   agentBus.emit('stopped-idle', { chatId, heard })
-  if (heard.on) {
-    stoppedAt.set(chatId, Date.now())
-    plainStopAt.set(chatId, Date.now())
-  }
+  // Always: the watchdog may be about to send on an agent whose process ended with its failed turn.
+  plainStopAt.set(chatId, Date.now())
+  if (heard.on) stoppedAt.set(chatId, Date.now())
   return heard.on
 }
 

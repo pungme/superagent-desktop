@@ -12,6 +12,7 @@ import {
   writeFileSync
 } from 'fs'
 import { tmpdir } from 'os'
+import { NO_KEYCHAIN } from './stand-in'
 
 /**
  * Signing another Claude account in fully, inside Superagent, and its claude.ai
@@ -98,7 +99,7 @@ test.beforeAll(async () => {
   writeFileSync(join(fakeDir, 'claude'), FAKE)
   chmodSync(join(fakeDir, 'claude'), 0o755)
   app = await electron.launch({
-    args: [join(__dirname, '..', 'out', 'main', 'index.js')],
+    args: [...NO_KEYCHAIN, join(__dirname, '..', 'out', 'main', 'index.js')],
     env: {
       ...process.env,
       COVE_USER_DATA: userDataDir,
@@ -236,14 +237,15 @@ test('Esc closes the sign-in window', async () => {
 test('a token account signed in fully takes its place, chats and default included', async () => {
   const claude = window.locator('.settings-accounts-provider', { hasText: 'Claude' })
   await claude.getByRole('button', { name: 'Add account…' }).click()
-  await claude.getByRole('button', { name: 'Use a token instead' }).click()
+  await claude.getByRole('button', { name: 'Use an API key or token' }).click()
   await claude.locator('.settings-accounts-input').first().fill('Campaigns')
   await claude.locator('.settings-accounts-input').nth(1).fill(TOKEN)
   await claude.getByRole('button', { name: 'Add', exact: true }).click()
   const row = claude.locator('.settings-account', { hasText: 'Campaigns' })
   await expect(row.locator('.settings-account-note')).toBeVisible()
-  await row.getByRole('button', { name: 'Make default' }).click()
-  await expect(row.locator('.settings-account-default')).toBeVisible()
+  await row.getByRole('button', { name: 'More for Campaigns' }).click()
+  await window.getByText('Use first', { exact: true }).click()
+  await expect(row.locator('.settings-account-priority')).toHaveText('1')
   await window.locator('.settings-accounts').screenshot({ path: join(SHOTS, 'token-note.png') })
   const tokenId = accountsFile().accounts[0].id
   // A chat on the token account.

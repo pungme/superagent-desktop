@@ -11,6 +11,7 @@ import {
   isSilentFailure
 } from '../shared/network-failure'
 import { isModelFailure } from '../shared/model-failure'
+import { authFailureIn } from '../shared/auth-expired'
 import { apiReachable } from './net-probe'
 
 let probe: () => Promise<boolean> = apiReachable
@@ -283,9 +284,12 @@ export function startWithModelRecovery(
     offlineNotice = pausedNotice = ''
     quietFor = 0
   }
-  /** The chat stops saying it works; the messages stay in `pending`. */
-  const pauseTurn = (message: string, noticeId?: string): void => {
-    host.event(quietEnd({ type: 'result' }))
+  /**
+   * The chat stops saying it works; the messages stay in `pending`. `gaveUp`: the retries ran out, so only a new
+   * message goes on. The watchdog (conductor-stall.ts) must know: read as a turn that ended well, it left the agent.
+   */
+  const pauseTurn = (message: string, noticeId?: string, gaveUp = true): void => {
+    host.event({ ...quietEnd({ type: 'result' }), ...(gaveUp ? { paused: true } : {}) })
     host.event({ type: 'system', subtype: 'model_recovery', ...(noticeId ? { noticeId, update: true } : {}), message })
   }
   /** Rewrites a line that is no longer true; the phone, which cannot rewrite, gets nothing. */
@@ -521,7 +525,8 @@ export function startWithModelRecovery(
     if (lingering && !lingering.lines.includes(blockedNotice)) lingering.lines.push(blockedNotice)
     pauseTurn(
       'The previous agent process has not stopped. No second one is started beside it; Superagent looks again every two minutes. Your messages are kept in this open chat and go in once it is gone.',
-      blockedNotice
+      blockedNotice,
+      false
     )
   }
   const blocked = (say = true): void => {
@@ -593,10 +598,15 @@ export function startWithModelRecovery(
     failedMs = silentMs = 0
     return said
   }
-  const recover = (reason: unknown, networkHint = false, quiet = false): boolean => {
+  const recover = (reason: unknown, networkHint = false, quiet = false, gaveUpAtStart = true): boolean => {
     if (stopped || cutting || interrupted || limitSeen || isUsageStop(reason)) return false
+    const network = networkHint || (typeof reason === 'string' && isNetworkFailure(reason))
+    // A refused sign-in is agent.ts's (startAuthRecovery: renewed, another account, or the Sign in card).
+    // Asked again here, the same account refused ten times and the chat paused without ever saying so.
+    // A process that was already at work ended for another reason: its last line may be an MCP server's 401.
+    if (!network && gaveUpAtStart && typeof reason === 'string' && authFailureIn(reason)) return false
     const long = waitedOut(reason)
-    if (networkHint || (typeof reason === 'string' && isNetworkFailure(reason))) {
+    if (network) {
       generation++
       retire()
       offlineTries++
@@ -674,6 +684,8 @@ export function startWithModelRecovery(
     compacting = answering = false
     sign()
     const live = () => !stopped && own === generation
+    /** This process got to work: it did not give up at the start. */
+    let began = false
     try {
       start(next, ctx, {
         ready(b) {
@@ -689,6 +701,7 @@ export function startWithModelRecovery(
         event(event) {
           if (!live()) return
           if (event.parent_tool_use_id) { host.event(event); return }
+          began ||= event.type === 'assistant' || event.type === 'stream_event' || (event.type === 'system' && event.subtype === 'init')
           // Retry frames are informational: one can arrive while newly started tasks or sub-agents still own
           // work. Only a terminal failure replaces the CLI, or a retry after a long silence of one that owns none.
           if (!event.parent_tool_use_id) {
@@ -868,7 +881,7 @@ export function startWithModelRecovery(
           const network = !!held
           if (
             (code !== 0 || pending.length > 0) &&
-            recover(reason ?? 'Provider disconnected before a reply', network)
+            recover(reason ?? 'Provider disconnected before a reply', network, false, !began && code < 128)
           ) {
             held = undefined
             return

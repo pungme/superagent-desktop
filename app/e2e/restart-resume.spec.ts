@@ -1,4 +1,5 @@
 import { test, expect, _electron as electron, type Page } from '@playwright/test'
+import { execFileSync } from 'child_process'
 import { join } from 'path'
 import {
   mkdtempSync,
@@ -10,6 +11,7 @@ import {
   readFileSync
 } from 'fs'
 import { tmpdir } from 'os'
+import { NO_KEYCHAIN } from './stand-in'
 
 /**
  * Superagent quits while agents are mid-turn, and starts again (main/restart-resume.ts): every
@@ -106,7 +108,7 @@ test('agents cut mid-turn by a quit carry on after the restart; finished and Lat
   const said = (): string => (existsSync(log) ? readFileSync(log, 'utf8') : '')
   const launch = (): ReturnType<typeof electron.launch> =>
     electron.launch({
-      args: [join(__dirname, '..', 'out', 'main', 'index.js')],
+      args: [...NO_KEYCHAIN, join(__dirname, '..', 'out', 'main', 'index.js')],
       env: {
         ...process.env,
         COVE_USER_DATA: data,
@@ -222,14 +224,15 @@ test('agents cut mid-turn by a quit carry on after the restart; finished and Lat
       const tree = await window.cove.storeTree()
       const ws = tree.flatMap((g) => g.workspaces).find((w) => w.name === 'e2e-project')!
       const id = await window.cove.chatCreate(ws.id)
-      await window.cove.kvSet(
-        'resumeAfterUpdate',
-        JSON.stringify({ at: Date.now(), chatIds: [id, 'gone-chat'] })
-      )
       return id
     })
     expect(chatId).toBeTruthy()
     await app.close()
+    // Main owns that key, so a window can no longer write it (shared/kv-owned.ts): into the test's store.
+    execFileSync('/usr/bin/sqlite3', [
+      join(data, 'cove.db'),
+      `INSERT OR REPLACE INTO kv (key, value) VALUES ('resumeAfterUpdate', '${JSON.stringify({ at: Date.now(), chatIds: [chatId, 'gone-chat'] })}')`
+    ])
     app = await launch()
     page = await app.firstWindow()
     await expect

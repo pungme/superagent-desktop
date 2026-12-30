@@ -16,6 +16,9 @@ import { kvByPrefix, kvDel, kvGet, kvSet, DESKTOP_WORKSPACE_ID } from './store'
 import { broadcastToWindows, workspaceIdFromPane } from './util'
 import { AGENT_BROWSER_KEY, agentBrowserOf } from '../shared/link-open'
 
+/** A test run (COVE_E2E_QUIET): no window on the person's screen, and their login keychain left alone. */
+const QUIET_ARGS = ['--headless=new', '--use-mock-keychain', '--password-store=basic']
+
 /**
  * A project can have its agent browse in the user's real Brave or Chrome
  * instead of the built-in pane — for Google sign-in, extensions, a password
@@ -508,7 +511,7 @@ export async function signInYourself(
     proc = spawn(
       bin,
       [
-        ...(process.env.COVE_E2E_QUIET === '1' ? ['--headless=new'] : []),
+        ...(process.env.COVE_E2E_QUIET === '1' ? QUIET_ARGS : []),
         `--user-data-dir=${profile}`,
         '--no-first-run',
         '--no-default-browser-check',
@@ -730,7 +733,7 @@ async function startBrowser(id: BrowserId): Promise<BrowserConnection> {
       '--disable-renderer-backgrounding',
       '--disable-background-timer-throttling',
       // Quiet tests: the same browser, with no window on the user's screen.
-      ...(process.env.COVE_E2E_QUIET === '1' ? ['--headless=new'] : []),
+      ...(process.env.COVE_E2E_QUIET === '1' ? QUIET_ARGS : []),
       `--user-data-dir=${profile}`,
       '--no-first-run',
       '--no-default-browser-check',
