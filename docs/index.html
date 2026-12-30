@@ -1208,22 +1208,8 @@
     .both { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 56px; padding-right: 56px; align-items: start; }
     .both h3 { font-family: var(--display); font-size: 21px; line-height: 1.3; font-weight: 600; }
     .both p { margin-top: 6px; font-size: 17px; line-height: 1.47; color: var(--ink-2); max-width: 440px; }
-    /* Ready-made agents: two large, three below */
-    .jobs { list-style: none; width: var(--wide); max-width: 87.5%; margin: 72px auto 0; padding: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 48px 20px; }
-    .job { grid-column: span 2; }
-    .job:nth-child(-n + 2) { grid-column: span 3; }
-    .job img { display: block; width: 100%; height: auto; border-radius: 22px; }
-    .job h3 { margin-top: 20px; font-family: var(--display); font-size: 24px; line-height: 1.2; font-weight: 600; }
-    .job p { margin-top: 6px; color: var(--ink-2); max-width: 420px; }
-    .jobs-own { margin-top: 72px; max-width: 720px; }
-    .jobs-own b { color: var(--ink); font-weight: 600; }
     @media (max-width: 734px) {
       .both { grid-template-columns: 1fr; gap: 20px; margin-top: 48px; padding-right: 0; }
-      .jobs { width: 94%; max-width: 94%; margin-top: 40px; gap: 32px; }
-      .job, .job:nth-child(-n + 2) { grid-column: 1 / -1; }
-      .job img { border-radius: 16px; }
-      .job h3 { margin-top: 14px; font-size: 21px; }
-      .jobs-own { margin-top: 48px; }
     }
     /* The app as it looks today (sizes and colours read off the running app), for the tour's four drawings */
     .n-side { position: absolute; left: 10px; top: 0; bottom: 0; width: 224px; font-size: 13px; color: rgba(0, 0, 0, 0.85); }
@@ -1553,46 +1539,6 @@
         </article>
       </div>
     </section>
-
-    <!-- WAITS FOR A BUILD: the five ready-made agents (Meetings, Follow-ups, Weekly report, Research, Bills) are not in
-         a released app yet. Publish this section only with the first build that has them. Nothing else on the page
-         depends on it: take out everything up to "END" and the page still reads well. -->
-    <section class="feature jobs-sec" id="ready-made">
-      <div class="content">
-        <div class="head">
-          <p class="eyebrow">Ready-made agents<span class="jp" lang="ja">仕事ごとに、ひとり</span></p>
-          <h2>There&rsquo;s an agent for that.</h2>
-          <p class="intro">Each one knows one job and keeps its own page. Tell it what you need, and it fills the page in.</p>
-        </div>
-      </div>
-      <ul class="jobs">
-        <li class="job">
-          <img src="shots/agent-meetings-light-700.webp" srcset="shots/agent-meetings-light-700.webp 700w, shots/agent-meetings-light-1400.webp 1400w" sizes="(max-width: 734px) 94vw, 620px" width="1400" height="933" loading="lazy" decoding="async" alt="The Meetings page: four to-dos left and one open question, beside the notes of a weekly meeting with the decisions, to-dos and questions marked." />
-          <h3>Meetings</h3><p>Turns your meeting notes into decisions, to-dos and open questions.</p>
-        </li>
-        <li class="job">
-          <img src="shots/agent-follow-ups-light-700.webp" srcset="shots/agent-follow-ups-light-700.webp 700w, shots/agent-follow-ups-light-1400.webp 1400w" sizes="(max-width: 734px) 94vw, 620px" width="1400" height="933" loading="lazy" decoding="async" alt="The Follow-ups page: three messages to write today, with a drafted one to a client about a quote." />
-          <h3>Follow-ups</h3><p>Keeps track of who you owe a message, and drafts it. You send it.</p>
-        </li>
-        <li class="job">
-          <img src="shots/agent-weekly-report-light-700.webp" srcset="shots/agent-weekly-report-light-700.webp 700w, shots/agent-weekly-report-light-1400.webp 1400w" sizes="(max-width: 734px) 94vw, 620px" width="1400" height="933" loading="lazy" decoding="async" alt="The Weekly report page, set like a newspaper: a headline about a new checkout, and what is done, stuck and next." />
-          <h3>Weekly report</h3><p>Writes your weekly report from what you jotted down.</p>
-        </li>
-        <li class="job">
-          <img src="shots/agent-research-light-700.webp" srcset="shots/agent-research-light-700.webp 700w, shots/agent-research-light-1400.webp 1400w" sizes="(max-width: 734px) 94vw, 620px" width="1400" height="933" loading="lazy" decoding="async" alt="The Research page: a question about shipping from an own warehouse, answered with numbered sources." />
-          <h3>Research</h3><p>Looks into a question and answers with its sources.</p>
-        </li>
-        <li class="job">
-          <img src="shots/agent-bills-light-700.webp" srcset="shots/agent-bills-light-700.webp 700w, shots/agent-bills-light-1400.webp 1400w" sizes="(max-width: 734px) 94vw, 620px" width="1400" height="933" loading="lazy" decoding="async" alt="The Bills page: the total going out in the next 30 days, one late bill, and the bills of January." />
-          <h3>Bills</h3><p>Reads your invoices and keeps track of what is due.</p>
-        </li>
-      </ul>
-      <div class="content">
-        <p class="intro jobs-own"><b>Need a different one?</b> Say what it should do, and an agent builds it for you. <a class="link" href="#apps">See a few</a></p>
-        <p class="note">You give the job, and you stay in charge: these agents don&rsquo;t send or pay anything for you. A page can&rsquo;t go online, and it sees only what you or its agent put in it.</p>
-      </div>
-    </section>
-    <!-- END: waits for a build -->
 
     <section class="statement" id="about">
       <div class="content">
