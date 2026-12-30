@@ -134,8 +134,32 @@ describe.skipIf(process.platform !== 'darwin')('an app that uses this Mac', () =
     expect(await call(id, 'list')).toMatchObject({ ok: false, code: 'busy' })
     say('answer', h.ask!.token, false)
     expect(await first).toMatchObject({ ok: false, code: 'refused' })
+    await wait(5)
+    pressed = Date.now()
     expect(await call(id, 'list')).toMatchObject({ ok: false, code: 'refused' })
     expect(h.asked).toBe(1)
+  })
+
+  it('one press opens one question, and none after Disconnect', async () => {
+    const id = make([FENCED], { 'list.sh': 'cat a.txt' })
+    const r = call(id, 'list')
+    await yes()
+    expect((await r).ok).toBe(true)
+    // The press is still fresh: taking it back must not bring the question up again by itself.
+    say('disconnect', id)
+    expect(await call(id, 'list')).toMatchObject({ ok: false, code: 'not-connected' })
+    const other = make([FENCED], { 'list.sh': 'true' })
+    pressed = Date.now()
+    say('disconnect', other)
+    expect(await call(other, 'list')).toMatchObject({ ok: false, code: 'not-connected' })
+    expect(h.asked).toBe(1)
+    // A new press does.
+    await wait(5)
+    pressed = Date.now()
+    const again = call(id, 'list')
+    await question()
+    say('answer', h.ask!.token, false)
+    await again
   })
 
   it('only the window with the question answers it, with its own token', async () => {

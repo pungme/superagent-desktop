@@ -347,6 +347,8 @@ function open(window: BrowserWindow, id: string): Promise<Live> {
     )
     watchPlace(window, `sa-app:${id}`, wc)
     // Real input only: what a script in the page dispatches does not come this way.
+    // A press belongs to the page it was made in, not to the one loaded after it.
+    wc.on('did-navigate', () => (next.pressedAt = 0))
     wc.on('input-event', (_e, i) => {
       if (i.type === 'mouseDown' || i.type === 'rawKeyDown' || i.type === 'keyDown' || i.type === 'gestureTap') next.pressedAt = Date.now()
     })

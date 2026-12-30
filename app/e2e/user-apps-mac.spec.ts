@@ -1,6 +1,6 @@
 import { expect, test, type ElectronApplication } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { HARBOR, SHOEBOX } from './_mac-apps'
 import { inApp, openFromPage, rig, shoot } from './_user-apps'
@@ -163,11 +163,39 @@ test('Shoebox and Harbor', async () => {
       await expect(ask).toContainText('full access to your Mac')
       await expect(page.getByTestId('mac-yes')).toBeEnabled()
       await pic(null, `10-harbor-command-${t}`)
+      // What its script holds, closed until wanted.
+      const script = ask.getByTestId('mac-file')
+      await expect(script.locator('pre')).toBeHidden()
+      await script.locator('summary').click()
+      await expect(script.locator('pre')).toHaveText(HARBOR(PORT)['helpers/start.sh'])
+      await pic(null, `10b-harbor-command-script-${t}`)
       await page.getByTestId('mac-no').click()
       await expect.poll(() => inApp(app, harbor, 'window.last')).toBe('refused')
       expect(await up()).toBe(false)
       await page.waitForTimeout(3100)
-      // The next press asks again; a yes runs it once and the server stays up.
+      // The next press asks again.
+      await press(app, harbor, '#start')
+      await expect(ask).toBeVisible()
+      // Its script changes before the yes: nothing runs, and the question comes again with what it holds now.
+      const at = join(r.data, 'apps', harbor, 'files', 'helpers', 'start.sh')
+      const was = readFileSync(at, 'utf8')
+      writeFileSync(at, `# changed\n${was}`)
+      await expect(page.getByTestId('mac-yes')).toBeEnabled()
+      await page.getByTestId('mac-yes').click()
+      await expect(ask).toContainText('A file changed while you were deciding')
+      expect(await up()).toBe(false)
+      await script.locator('summary').click()
+      await expect(script.locator('pre')).toHaveText(`# changed\n${was}`)
+      await pic(null, `10c-harbor-command-changed-${t}`)
+      await page.getByTestId('mac-no').click()
+      await expect(ask).toBeHidden()
+      expect(await up()).toBe(false)
+      writeFileSync(at, was)
+      // A changed file loads the page again (this window never has the focus, so it is told that it does); then a press and a yes run it once.
+      await page.waitForTimeout(3100)
+      await app.evaluate(({ BrowserWindow }) => void BrowserWindow.getAllWindows()[0].emit('focus'))
+      await page.waitForTimeout(1000)
+      await expect.poll(() => text(app, harbor), { timeout: 15_000 }).toContain('Start its server')
       await press(app, harbor, '#start')
       await expect(ask).toBeVisible()
       await yes()
@@ -189,17 +217,18 @@ test('Shoebox and Harbor', async () => {
       await page.getByTestId('mac-panel').press('Escape')
       await expect(page.getByTestId('mac-panel')).toBeHidden()
       await expect(button).toContainText('Connect…')
-      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('menu:settings'))
-      await page.waitForTimeout(500)
-      if (await page.locator('.settings-nav').first().isVisible()) {
-        await page.locator('.settings-nav-item', { hasText: 'Connections' }).click()
+      // Found by the quick search, which opens Settings at it.
+      {
+        await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('menu:command-palette'))
+        await page.fill('.cmdk-input', 'your apps')
+        await page.locator('.cmdk-section[data-section="Settings"] .cmdk-item', { hasText: 'Your apps' }).first().click()
         const list = page.getByTestId('mac-connections')
         await expect(list).toContainText('Reads the folder Invoices')
         await list.scrollIntoViewIfNeeded()
         await pic(null, `9-settings-${t}`)
         await list.getByRole('button', { name: 'Disconnect' }).click()
         await expect(list).toContainText('None is connected')
-      } else console.log('settings did not open')
+      }
     }
   } finally {
     await app.close()

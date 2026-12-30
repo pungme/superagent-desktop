@@ -289,7 +289,8 @@ the person picked, allowed once) and **full** (one command, shown exactly, asked
   fingerprint come from one read; a file that changed before the yes is asked about again, at most three times, and all are
   looked at once more right before the start. Between that look and the program opening its file a few milliseconds stay.
   What a script loads in its turn is not followed, and the card says so.
-- A question needs a real press in the page (`input-event`, 5 s) or "Connect…" above the app. Script clicks do not count.
+- A question needs a real press in the page (`input-event`, 5 s) or "Connect…" above the app. Script clicks do not count;
+  one press opens one question, and none from before a Disconnect or a page load.
 - No fence, no run: `fenceHolds()` tries it once per start. After a macOS update run `main/app-fence.test.ts`; if it fails,
   fenced helpers must not ship. New ways out go into that test first.
 - An app that asks, or ever was connected, gets `APP_CSP_STRICT` (no script in the page's text), and its own agent's turn counts

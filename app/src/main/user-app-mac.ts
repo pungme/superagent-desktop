@@ -243,6 +243,8 @@ const PRESS_MS = 5000
 /** After a no, the same helper does not ask again for a moment. */
 const QUIET_MS = 3000
 const refusedAt = new Map<string, number>()
+/** Presses up to here open nothing more: one press, one question, and none from before a Disconnect. */
+const usedUp = new Map<string, number>()
 
 const no = (code: MacWhy, why: string): MacAnswer => ({ ok: false, code, why })
 const NOT_CONNECTED = 'The person has not connected this app yet. Show a button that calls this again when they press it.'
@@ -302,8 +304,10 @@ function mayShow(c: Caller, key: string): BrowserWindow | MacAnswer {
   const w = c.window()
   if (!w) return no('not-connected', 'The app is not on screen, so nobody could be asked.')
   if (open) return no('busy', 'A question is open already.')
-  if (Date.now() - c.pressedAt() > PRESS_MS) return no('not-connected', NOT_CONNECTED)
+  const at = c.pressedAt()
+  if (Date.now() - at > PRESS_MS || at <= (usedUp.get(c.id) ?? 0)) return no('not-connected', NOT_CONNECTED)
   if (Date.now() - (refusedAt.get(key) ?? 0) < QUIET_MS) return no('refused', 'The person just said no.')
+  usedUp.set(c.id, Date.now())
   return w
 }
 
@@ -512,6 +516,7 @@ export function exampleOf(id: string, name: unknown, inputs: unknown): MacAnswer
 export function disconnect(id: string): void {
   const was = store().grant(id)
   turns.set(id, (turns.get(id) ?? 0) + 1)
+  usedUp.set(id, Date.now())
   store().takeBack(id)
   stopRuns(id)
   if (open?.ask.appId === id) close({ yes: false })
