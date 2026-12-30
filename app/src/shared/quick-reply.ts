@@ -97,6 +97,12 @@ export const silentNote = (seconds: number): string =>
   'Nobody stopped your work and no step was cut. Answer the messages below first, then go on with what you were doing, from where it stood, unless they change it. ' +
   'None of this is a yes to anything you asked the person.'
 
+/** The same after a "stop" that still stands (re-check of 30259a54, R1): here nothing may say "go on". */
+export const silentAfterStop = (seconds: number): string =>
+  `[Superagent] Claude gave no answer to your last request for ${seconds} seconds, so Superagent ended that request and makes it again with what the person wrote meanwhile. ` +
+  'Before that the person said stop, and that stands: do not take up again what they stopped. Answer the messages below, and do only what they asked for after the stop. ' +
+  'None of this is a yes to anything you asked the person.'
+
 export const STOPPED_FOR_YOU_LINE = 'Stopped what I was doing. I read your message now.'
 /** A merge or an order that had begun is finished by Superagent itself, a tool perhaps: "stopped" alone could be untrue. */
 export const STOPPED_BUT_LINE = 'Stopped, but a step that had already begun may still finish. I read your message now.'
@@ -126,8 +132,9 @@ export function saysStop(text: string): boolean {
   if (!plain || words.length > 8) return false
   const bare = plain.replace(POLITE, ' ').replace(/\s+/g, ' ').trim()
   if (STOP_WORDS.has(bare) || /^停+$/.test(bare)) return true
-  // "Can this stop?" asks about something else.
-  if (/^(what|can (this|that|it)|could (this|that|it))\b/.test(plain)) return false
+  // "Can this stop?", "can we stop this?" ask about something else; "tell it stop" is for somebody else.
+  if (/^(what|(can|could) (this|that|it|we|i))\b/.test(plain)) return false
+  if (/\b(tell|told) (it|this|that|all|everything)\b/.test(plain)) return false
   const at = words.findIndex((w) => /^sto+p+$/.test(w))
   return at >= 0 && words.every((w, i) => /^sto+p+$/.test(w) || STOP_FILLER.has(w) || (i < at && SAY.has(w)))
 }
@@ -145,8 +152,8 @@ const STOPPED_SAYS: Record<StoppedCall['ran'], [string, string]> = {
 }
 export const stoppedLine = (calls: StoppedCall[]): string => (calls.some((c) => c.ran === 'began' || c.may) ? STOPPED_BUT_LINE : STOPPED_FOR_YOU_LINE)
 
-/** In front of the message that said stop. No `]` before its end. `asked`: a question to the person was open. */
-export function stopNote(calls: StoppedCall[] = [], asked = false): string {
+/** In front of the message that said stop. No `]` before its end. `asked`: a question to the person was open, and what became of it. */
+export function stopNote(calls: StoppedCall[] = [], asked?: 'closed' | 'open'): string {
   const lines = calls.slice(0, 8).map((c) => {
     const [before, after] = STOPPED_SAYS[c.ran]
     return `${before}: ${plainText(c.what, 200)}${c.answer ? ` (answer: ${plainText(c.answer, 160)})` : ''}.${after} `
@@ -154,7 +161,11 @@ export function stopNote(calls: StoppedCall[] = [], asked = false): string {
   if (calls.length > 8) lines.push(`${calls.length - 8} more calls were open: look what came of them. `)
   return (
     `${INTERJECTION_OPENING} They said stop, so Superagent ended your turn and showed them: "${stoppedLine(calls)}" ${lines.join('')}` +
-    (asked ? 'A question to them was open. It was taken back, and they did not say yes. ' : '') +
+    (asked === 'closed'
+      ? 'A question to them was open. It was taken back, and they did not say yes. '
+      : asked
+        ? 'A question to them is still open, and they did not say yes. '
+        : '') +
     'A stop is never a yes to anything. Do not go on with the work and do not start any of it again unless they ask. ' +
     'If their messages mean work of your agents too, stop that now. ' +
     'Then answer them in one or two short sentences: what stopped, and what still runs.]\n\n'
@@ -162,13 +173,18 @@ export function stopNote(calls: StoppedCall[] = [], asked = false): string {
 }
 
 const SAME_TURN = ' Then carry on in this same turn.'
+const GO_ON = ' Then go on with your work.'
+const OR_QUIET = ' If nothing is left to say or do after that, reply exactly [quiet] and nothing else.'
 export const PASSED_ON = '[Sent before you were interrupted.'
 /** The same note for a run that takes over, or a turn that starts with the message: there is no "same turn". */
 export function quickPassedOn(note: string, workGoesOn = false): string {
   return note
     .replace(INTERJECTION_OPENING, PASSED_ON)
-    .replace(SAME_TURN, workGoesOn ? ' Then go on with your work.' : ' If nothing is left to say or do after that, reply exactly [quiet] and nothing else.')
+    .replace(SAME_TURN, workGoesOn ? GO_ON : OR_QUIET)
 }
+/** Passed on once with "go on", and since then the person said stop. */
+export const withoutGoOn = (text: string): string =>
+  text.startsWith(PASSED_ON) ? text.replace(`${GO_ON}]\n\n`, `${OR_QUIET}]\n\n`) : text
 
 /** A picture or a file is not seen on the side: an answer would be a guess (EasyChat writes the list). */
 export const namesFiles = (text: string): boolean => /(^|\n)Attached files:\n/.test(text)

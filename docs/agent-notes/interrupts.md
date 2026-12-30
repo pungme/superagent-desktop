@@ -305,8 +305,11 @@ ends with a terminal failure too; not rerun in the targeted-tests-only review fo
   (`saysStop`; also German, French, Thai, Chinese; a number in it makes it an order) ends the turn at once (why `typed-stop`)
   and is answered by the next one. `stopNote` tells what became of every open call (`stoppedCalls`: only a shell command
   surely ended). It emits `interrupted` with `typed`, so loops, "Until done", open questions and the phone's queue
-  (`keepPastAnswer`) hear it like the Stop button. A stop or a re-ask is never the person's yes. Quick replies and the watch
+  (`keepPastAnswer`) hear it like the Stop button. A stop stands (`stopStands`) until the turn that answers it has ended: a re-ask before that says so (`silentAfterStop`) and
+  nothing passed on says "go on" (`withoutGoOn`). A stop, typed or pressed, closes the chat's open permission cards
+  (`closeGates` in hooks.ts, from index.ts), so a later Allow finds nothing; the call that waited is told as "never started".
+  A key box stays open, and the note says so. A stop or a re-ask is never the person's yes. Quick replies and the watch
   are Claude on this Mac only: a Codex Conductor gets the typed stop, nothing else of this. The person's words go in before Superagent's notices that wait
   (`aheadOfNews`, `personFirst`, `holdPart`). `goes_on` on the cut turn's result keeps the window at work. A message passed on
   after a cut is not "THE PERSON IS ASKING THIS AGAIN" (conductor-tools.ts). Tests: `agent-interrupt.test.ts` ("several
-  messages wait"), `e2e/conductor-answers.spec.ts` (ANSWERS_SHOTS).
+  messages wait"), `main/stop-closes-cards.test.ts`, `e2e/conductor-answers.spec.ts` (ANSWERS_SHOTS).

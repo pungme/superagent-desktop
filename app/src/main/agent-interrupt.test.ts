@@ -1118,13 +1118,81 @@ describe('a quick reply beside a Conductor’s turn', () => {
       expect(quick()).toEqual(['Stopped, but a step that had already begun may still finish. I read your message now.'])
       merged()
     })
+    // Re-check of 30259a54, R1 (P20, P17b): what the person stopped stays stopped.
+    const GO_ON = /Nobody stopped your work|go on with/i
+    it('a request made again after a stop never says go on; the next turn may again', async () => {
+      state.side = 'ORDER'
+      const id = await inStep(window_)
+      sendToAgent(id, 'stop')
+      await vi.advanceTimersByTimeAsync(3000)
+      request()
+      sendToAgent(id, 'hello?')
+      await vi.advanceTimersByTimeAsync(25_000)
+      expect(state.ended).toBe(2)
+      expect(last()).toMatch(/the person said stop, and that stands[\s\S]*\n\nstop\n\n[\s\S]*hello\?$/)
+      expect(last().replace('Do not go on with the work', '')).not.toMatch(GO_ON)
+      // The stop is answered and a step taken: it still stands in this turn.
+      const { host } = state.procs[0]
+      host.event({ type: 'assistant', message: { id: 's', content: [{ type: 'text', text: 'Stopped.' }, { type: 'tool_use', id: 't5', name: 'Bash', input: { command: 'ls' } }] } })
+      host.event({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't5' }] } })
+      request()
+      sendToAgent(id, 'and now?')
+      await vi.advanceTimersByTimeAsync(25_000)
+      expect(state.ended).toBe(3)
+      expect(last()).toContain('that stands')
+      expect(last()).not.toMatch(GO_ON)
+      host.event({ type: 'assistant', message: { id: 'e', content: [{ type: 'text', text: 'All quiet.' }] } })
+      host.event({ type: 'result', subtype: 'success', is_error: false })
+      sendToAgent(id, 'Draw the bar')
+      await vi.advanceTimersByTimeAsync(1500)
+      request()
+      sendToAgent(id, 'in blue')
+      await vi.advanceTimersByTimeAsync(25_000)
+      expect(state.ended).toBe(4)
+      expect(last()).toMatch(/Nobody stopped your work/)
+    })
+    it('asked again first, then stop, then silent once more: no "go on" is left in what is passed on', async () => {
+      state.side = 'ORDER'
+      const id = await deepInWork()
+      sendToAgent(id, 'one')
+      await vi.advanceTimersByTimeAsync(24_000)
+      expect(last()).toContain('Then go on with your work.')
+      request()
+      sendToAgent(id, 'stop')
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(last()).toMatch(/They said stop/)
+      expect(last().replace('Do not go on with the work', '')).not.toMatch(GO_ON)
+      const before = state.ended
+      request()
+      await vi.advanceTimersByTimeAsync(130_000)
+      expect(state.ended).toBeGreaterThan(before)
+      expect(last()).toContain('that stands')
+      expect(last().replace('Do not go on with the work', '')).not.toMatch(GO_ON)
+    })
+    // R2: whoever closes the card says for which tool.
+    it('the step that waited for a yes never started, once its card is closed', async () => {
+      let open = true
+      const close = (p: { closed?: string[] }): void => { open = false; p.closed?.push('mcp__cove-browser__mail_send') }
+      setApprovalOpenProbe(() => open)
+      agentBus.on('interrupted', close)
+      const id = startAgent(window_, { chatId: 'c1', provider: 'claude' })
+      sendToAgent(id, 'Mail it')
+      await vi.advanceTimersByTimeAsync(3000)
+      state.procs[0].host.event({ type: 'assistant', message: { id: 'm', content: [{ type: 'tool_use', id: 'x', name: 'mcp__cove-browser__mail_send', input: {} }] } })
+      sendToAgent(id, 'stop')
+      await vi.advanceTimersByTimeAsync(3000)
+      agentBus.off('interrupted', close)
+      setApprovalOpenProbe(() => false)
+      expect(last()).toMatch(/Never started: [^.]*mail_send[\s\S]*It was taken back, and they did not say yes/)
+      expect(quick()).toEqual(['Stopped what I was doing. I read your message now.'])
+    })
     it('a question to the person was open: the stop is no yes to it', async () => {
       const id = await inStep(window_)
       setApprovalOpenProbe(() => true)
       sendToAgent(id, 'stop')
       await vi.advanceTimersByTimeAsync(3000)
       setApprovalOpenProbe(() => false)
-      expect(last()).toMatch(/A question to them was open\. It was taken back, and they did not say yes\. A stop is never a yes/)
+      expect(last()).toMatch(/A question to them is still open, and they did not say yes\. A stop is never a yes/)
     })
     // Finding 8.
     it('a typed stop is heard like the Stop button, once, before the turn ends; no other message is', async () => {
@@ -1139,7 +1207,7 @@ describe('a quick reply beside a Conductor’s turn', () => {
       sendToAgent(id, 'stop')
       await vi.advanceTimersByTimeAsync(3000)
       agentBus.off('interrupted', on)
-      expect(heard).toEqual([[{ chatId: 'c1', takingOver: false, typed: true }, 0]])
+      expect(heard).toEqual([[{ chatId: 'c1', takingOver: false, typed: true, closed: [] }, 0]])
     })
     it.each(['stop', 'i sad stop', 'STOP it now!!'])('"%s" ends the turn at once and is answered next', async (text) => {
       state.side = 'ORDER'

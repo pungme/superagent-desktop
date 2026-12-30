@@ -9,7 +9,7 @@ import { markAnswers } from '../shared/progress-update'
 import { quickReply } from './quick-reply'
 import { TurnPhase, type PhaseCall, type PhaseInfo } from '../shared/turn-phase'
 import { pressureNow } from './health'
-import { PASSED_ON, askedAgainLine, namesFiles, quickNote, quickPassedOn, saysStop, silentNote, stopNote, stoppedLine, waitingWords, withQuickNote, type Quick, type StoppedCall } from '../shared/quick-reply'
+import { PASSED_ON, askedAgainLine, namesFiles, quickNote, quickPassedOn, saysStop, silentAfterStop, silentNote, stopNote, stoppedLine, waitingWords, withQuickNote, withoutGoOn, type Quick, type StoppedCall } from '../shared/quick-reply'
 import { isNudge } from '../shared/system-notice'
 import * as phoneQueue from './phone-queue'
 import { ACT_STEP_MAX_MS, MAIN_MOVE_MS, cutStepNote, isActingStep, type CutCall, type CutWhy, type EndStep } from '../shared/queued-interrupt'
@@ -275,7 +275,7 @@ const agyFallbackTried = new Map<string, Set<string>>()
  *  - 'compacting'  { chatId, workspaceId }: its conversation starts to be compacted ('compacted' at the end)
  *  - 'waits-for-room' { chatId, text }: a message of the person waits for that
  *  - 'unread'      { chatId }: messages it was given were dropped unread and are sent again
- *  - 'interrupted' { chatId, takingOver?, typed? }      a deliberate hard interrupt; `typed`: "stop", answered by a turn of its own
+ *  - 'interrupted' { chatId, takingOver?, typed?, closed? }  a deliberate hard interrupt; `typed`: "stop", answered by a turn of its own; `closed` takes the tools whose cards it closed
  *  - 'stopped-idle' { chatId, heard? }                  a Stop with nothing (more) to interrupt
  */
 export const agentBus = new EventEmitter()
@@ -744,7 +744,11 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
         noteFirstAnswer(session, event)
         if (saysSomething(event)) session.reasks = 0
         session.phase.event(event, session.calls.list().length)
-        if (event.type === 'result' && !event.parent_tool_use_id) session.quicks = []
+        if (event.type === 'result' && !event.parent_tool_use_id) {
+          session.quicks = []
+          // The turn that answered the stop is over; one we ended ourselves, or one with the stop still unread, is not that.
+          if (session.chatId && !own && !session.handing && !stopWaits(session)) stopStands.delete(session.chatId)
+        }
         noteRoom(session, event)
       }
       if (session && event?.type === 'system' && event.subtype === 'background_tasks_changed')
@@ -2445,7 +2449,11 @@ async function silenceOver(session: AgentSession): Promise<void> {
         const newest = session.unanswered.open().filter(({ item }) => !isNews(item)).at(-1)?.item
         const nth = (session.reasks ?? 0) + 1
         session.reasks = nth
-        if ((await endStep(id, { why: 'silent-request', background: 1, note: silentNote(quiet) })) !== 'ended') return
+        // Said once, it holds until its answer is there: "go on" would undo it (re-check of 30259a54, R1).
+        if (stopWaits(session)) stopStands.add(chatId)
+        const stopped = stopStands.has(chatId)
+        const after = stopped ? silentAfterStop : silentNote
+        if ((await endStep(id, { why: 'silent-request', background: 1, note: after(quiet), stopped })) !== 'ended') return
         // Said once, however often it is tried.
         if (nth === 1 && newest) sayQuick(session, newest, 'order', askedAgainLine(quiet, waiting))
       } else {
@@ -2462,6 +2470,12 @@ async function silenceOver(session: AgentSession): Promise<void> {
   }
 }
 
+/** Chats whose person said stop, until the turn that answers it has ended. */
+const stopStands = new Set<string>()
+/** A bare "stop" the agent has not answered. */
+const stopWaits = (session: AgentSession): boolean =>
+  session.unanswered.open().some(({ item }) => !isNews(item) && saysStop(stripInterjection(item.text)))
+
 /** An order to an agent that is on its way gets this long to arrive before a stop ends the turn. */
 const STOP_WAITS_MS = 3000
 
@@ -2469,8 +2483,10 @@ const STOP_WAITS_MS = 3000
 const LOOKS_ONLY = /^(Read|Grep|Glob|LS|ToolSearch|WebSearch|WebFetch|TodoWrite)$/
 
 /** What became of the calls that were open at a stop. Only a command of its own surely ends with the turn. */
-function stoppedCalls(session: AgentSession, open: PhaseCall[]): StoppedCall[] {
+function stoppedCalls(session: AgentSession, open: PhaseCall[], closed: string[]): StoppedCall[] {
   return open.map((c, i) => {
+    // It waited for the person's yes, and that question is gone. Two of the same tool: which one is not known.
+    if (closed.includes(c.name) && open.filter((o) => o.name === c.name).length === 1) return { what: c.what, ran: 'never' }
     if (isActingStep(c.name)) {
       const { ran = 'unknown', answer } = actingCall(session.chatId, c.id)
       return { what: c.what, ran, answer, may: i === 0 && ran === 'unknown' }
@@ -2491,14 +2507,19 @@ function stopTurn(session: AgentSession, sent: NextSend): boolean {
   if (!chatId || origin.announced || origin.standalone || origin.notifyOwner || sent.images.length) return false
   if (!saysStop(stripInterjection(sent.text)) || !isMainChat(chatId)) return false
   const mine = origin.localId ?? ''
-  const asked = approvalOpen(chatId, session.calls.running()?.name)
+  const tool = session.calls.running()?.name
+  const asked = approvalOpen(chatId, tool)
+  stopStands.add(chatId)
+  // Whoever closes the questions says which tools they were for.
+  const closed: string[] = []
+  agentBus.emit('interrupted', { chatId, takingOver: false, typed: true, closed })
+  const question = !asked ? undefined : approvalOpen(chatId, tool) ? 'open' : 'closed'
   let line = stoppedLine([])
   const tell = (open: PhaseCall[]): void => {
-    const calls = stoppedCalls(session, open)
+    const calls = stoppedCalls(session, open, closed)
     line = stoppedLine(calls)
-    origin.quick = stopNote(calls, asked)
+    origin.quick = stopNote(calls, question)
   }
-  agentBus.emit('interrupted', { chatId, takingOver: false, typed: true })
   void (async () => {
     const until = Date.now() + STOP_WAITS_MS
     const about = { why: 'typed-stop', background: 1, onEnded: tell } as const
@@ -2711,7 +2732,7 @@ function forTakeover(item: NextSend, workGoesOn = false): NextSend {
   if (item.origin.source === 'superagent') return item
   const { quick, ...origin } = item.origin
   const text = stripInterjection(item.text)
-  if (text.startsWith(STILL_OPEN) || text.startsWith(PASSED_ON)) return { ...item, part: undefined, text }
+  if (text.startsWith(STILL_OPEN) || text.startsWith(PASSED_ON)) return { ...item, part: undefined, text: workGoesOn ? text : withoutGoOn(text) }
   return { ...item, origin, part: undefined, text: (quick ? quickPassedOn(quick, workGoesOn) : STILL_OPEN) + text }
 }
 
@@ -2721,8 +2742,8 @@ function leaveForNextRun(
   takingOver: boolean,
   cutStep?: string | CutCall[],
   open = session.unanswered.take(),
-  /** Superagent's word ahead of them: nothing was cut, and the work goes on. */
-  goesOn?: string
+  /** Superagent's word ahead of them: nothing was cut. `goesOn`: and the work goes on. */
+  about?: { note: string; goesOn: boolean }
 ): void {
   const { chatId } = session
   if (!chatId) return
@@ -2732,10 +2753,10 @@ function leaveForNextRun(
     .filter(({ item }) => !isNudgeSend(item))
     .map(({ item, held }) => {
       if ((held && !item.origin.quick) || item.note || item.origin.source === 'superagent') return item
-      return forTakeover(item, !!goesOn)
+      return forTakeover(item, !!about?.goesOn)
     })
   // `silent`: nobody waits for an answer to it, and it is never passed on a second time.
-  if (goesOn) left.unshift({ text: goesOn, images: [], origin: { from: 'desktop', silent: true }, note: true })
+  if (about) left.unshift({ text: about.note, images: [], origin: { from: 'desktop', silent: true }, note: true })
   // Not as a notice of Superagent's: those go in alone, and this is one message with the person's words.
   if (takingOver && cutStep)
     left.unshift({ text: cutStepNote(cutStep), images: [], origin: { from: 'desktop' }, note: true })
@@ -2978,7 +2999,7 @@ const STEP_END_MS = 2000
  */
 export async function endStep(
   id: string,
-  about: { why: CutWhy; step?: string; tool?: string; background?: number; evenActing?: boolean; note?: string; onEnded?: (open: PhaseCall[]) => void }
+  about: { why: CutWhy; step?: string; tool?: string; background?: number; evenActing?: boolean; note?: string; stopped?: boolean; onEnded?: (open: PhaseCall[]) => void }
 ): Promise<EndStep> {
   const session = sessions.get(id)
   if (cutRuns.has(id) || session?.handing) return 'busy'
@@ -3012,7 +3033,7 @@ export async function endStep(
     session.stepsEnded = (session.stepsEnded ?? 0) + 1
     session.mid = []
     about.onEnded?.(calls)
-    leaveForNextRun(session, true, lost, open, about.note)
+    leaveForNextRun(session, true, lost, open, about.note ? { note: about.note, goesOn: !about.stopped } : undefined)
     for (const until = Date.now() + STEP_END_MS; session.inTurn && Date.now() < until; )
       await new Promise((r) => setTimeout(r, 50))
     if (cutRuns.has(id) || sessions.get(id) !== session) return 'busy'

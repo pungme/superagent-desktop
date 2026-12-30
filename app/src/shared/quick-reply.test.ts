@@ -49,11 +49,11 @@ describe('a quick reply', () => {
 
 describe('a message that only says stop', () => {
   it.each([
-    'stop', 'STOP!!!', 'i sad stop', 'stopp', 'stop it now', 'can you stop?', 'stop everything', 'no no stop', 'you can stop now', 'ok stop',
+    'stop', 'STOP!!!', 'i sad stop', 'stopp', 'stop it now', 'can you stop?', 'i told you stop', 'stop everything', 'no no stop', 'you can stop now', 'ok stop',
     'hör auf', 'Hör auf bitte', 'halt', 'arrête', 'Arrête, s’il te plaît', 'หยุด', 'หยุด ครับ', '停', '停停停', '停下来！', 'arre\u0302te'
   ])('stop: %s', (t) => expect(saysStop(t)).toBe(true))
   it.each([
     'stop #720', 'stop 720', 'stop 3 and 4', 'stop 14:30', 'what can stop this', 'can this stop?', "don't stop", 'do not stop', 'stop the deploy', 'stop all agents',
-    'why did you stop', 'did it stop', 'stop saying that', 'halt die Seite an', 'arrête le build', 'หยุดการสร้าง', '停止部署', 'stop ๗๒๐', '', '!!'
+    'why did you stop', 'did it stop', 'tell it stop', 'tell all stop', 'can we stop this?', 'could we stop', 'stop saying that', 'halt die Seite an', 'arrête le build', 'หยุดการสร้าง', '停止部署', 'stop ๗๒๐', '', '!!'
   ])('no stop: %s', (t) => expect(saysStop(t)).toBe(false))
 })

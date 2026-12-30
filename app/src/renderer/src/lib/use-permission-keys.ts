@@ -50,11 +50,13 @@ export function usePermissionKeys({
     const look = (): void => setTyping(fieldHasText(document.activeElement))
     document.addEventListener('focusin', look)
     document.addEventListener('focusout', look)
-    document.addEventListener('input', look, true)
+    // Not in the capture phase: a redraw before the field's own handler puts the old text back, and the first
+    // letter is lost ("stop" arrived as "top", 2026-12-30).
+    document.addEventListener('input', look)
     return () => {
       document.removeEventListener('focusin', look)
       document.removeEventListener('focusout', look)
-      document.removeEventListener('input', look, true)
+      document.removeEventListener('input', look)
     }
   }, [requestId])
   return typing

@@ -24,6 +24,8 @@ let n = 0
 // A turn that runs: 'silent' (its request has no word) or 'step'. What comes meanwhile is unread.
 let turn = null
 let unread = []
+// The answer to the stop has no word either.
+let mute = false
 const say = (text) => {
   out({ type: 'assistant', message: { id: 'a' + n++, role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'text', text }] } })
   out({ type: 'result', subtype: 'success', is_error: false, result: 'ok', duration_api_ms: 900 + n })
@@ -31,6 +33,11 @@ const say = (text) => {
 const read = (text) => {
   fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(text) + '\\n')
   if (/Nobody stopped your work/.test(text) && !/timeline/.test(text)) return setTimeout(() => say('Blue it is. The chart goes on where it stood.'), 900)
+  if (/They said stop/.test(text) && mute) {
+    mute = false
+    out({ type: 'system', subtype: 'status', status: 'requesting' })
+    return void (turn = 'silent')
+  }
   if (/They said stop/.test(text)) return setTimeout(() => say('Stopped. No agent is running, and nothing opens on your screen.'), 900)
   if (/without windows/.test(text)) return setTimeout(() => say('Every test now runs without windows. Sorry, I should have said so at once.'), 900)
   out({ type: 'system', subtype: 'status', status: 'requesting' })
@@ -46,7 +53,15 @@ const read = (text) => {
     turn = 'step'
     return out({ type: 'assistant', message: { id: 'm' + n++, role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'tool_use', id: 'tu' + n, name: 'mcp__cove-browser__conductor_merge_session', input: { ticket: 12 } }] } })
   }
+  if (/deploy/.test(text)) {
+    turn = 'step'
+    const input = { command: 'npm run deploy' }
+    out({ type: 'assistant', message: { id: 'm' + n++, role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'tool_use', id: 'tu' + n, name: 'Bash', input }] } })
+    const card = { method: 'POST', headers: { 'content-type': 'application/json', 'x-cove-workspace': process.env.COVE_WORKSPACE_ID }, body: JSON.stringify({ session_id: sid, tool_name: 'Bash', tool_input: input }) }
+    return void fetch(process.env.COVE_HOOK_URL + '/PermissionRequest', card).then(async (r) => fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify('CARD ' + (await r.text())) + '\\n'))
+  }
   if (/film/.test(text)) {
+    mute = /long/.test(text)
     turn = 'step'
     return out({ type: 'assistant', message: { id: 'm' + n++, role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'tool_use', id: 'tu' + n, name: 'Bash', input: { command: 'npm run film-test' } }] } })
   }
@@ -223,5 +238,47 @@ test('"stop" during a merge says that the merge may still finish; "stop #12" is 
     expect(read()[1]).toMatch(/that is not known: conductor_merge_session #12\. Look before you say so\./)
     expect(read()[1]).not.toContain('Ended in the middle')
     await shoot(page, '5-stop-in-a-merge')
+  })
+})
+
+// Re-check of 30259a54, R1: the answer to "stop" is silent too, and the person writes again.
+test('a request made again after "stop" does not take the work up again', async () => {
+  test.setTimeout(90_000)
+  await conductor(async ({ page, say, read }) => {
+    await say('Run the long film test')
+    await expect(page.locator('.easy-step-now:visible').first()).toContainText('npm run film-test', { timeout: 30_000 })
+    await say('stop')
+    await expect(msg(page, 'Stopped what I was doing. I read your message now.')).toHaveCount(1, { timeout: 5000 })
+    await expect.poll(() => read().length, { timeout: 10_000 }).toBe(2)
+    await say('hello?')
+    await expect(msg(page, 'Stopped. No agent is running')).toHaveCount(1, { timeout: 40_000 })
+    expect(read()).toHaveLength(3)
+    expect(read()[2]).toMatch(/the person said stop, and that stands[\s\S]*They said stop[\s\S]*hello\?$/)
+    expect(read()[2].replace('Do not go on with the work', '')).not.toMatch(/Nobody stopped|go on with/)
+    await shoot(page, '6-stop-stands')
+  })
+})
+
+// R2: the Allow card of the stopped step goes, and nobody has said yes.
+test('"stop" while a card waits for a yes: the card goes and the step never started', async () => {
+  test.setTimeout(90_000)
+  await conductor(async ({ page, say, read }) => {
+    await say('Please deploy it')
+    const allow = page.getByRole('button', { name: /^Allow/ }).filter({ visible: true })
+    await expect(allow.first()).toBeVisible({ timeout: 30_000 })
+    await shoot(page, '7-card-open')
+    // Typed letter by letter: the first one used to be lost while a card was open.
+    const box = page.locator('textarea.easy-input:visible').first()
+    await box.click()
+    await page.keyboard.type('stop', { delay: 40 })
+    await expect(box).toHaveValue('stop')
+    await box.press('Enter')
+    await expect(allow).toHaveCount(0, { timeout: 5000 })
+    await expect(msg(page, 'Stopped what I was doing. I read your message now.')).toHaveCount(1, { timeout: 5000 })
+    await expect(msg(page, 'Stopped. No agent is running')).toHaveCount(1, { timeout: 10_000 })
+    const said = read().filter((t) => !t.startsWith('CARD '))
+    expect(said[1]).toMatch(/Never started: npm run deploy[\s\S]*It was taken back, and they did not say yes/)
+    expect(read().filter((t) => t.startsWith('CARD ')).join()).not.toContain('"allow"')
+    await shoot(page, '8-card-gone')
   })
 })
