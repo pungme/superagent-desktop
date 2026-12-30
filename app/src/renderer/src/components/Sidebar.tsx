@@ -47,7 +47,8 @@ import {
   movedSinceSeen,
   chatIsUnread,
   isChatHomeWorkspace,
-  WorkspaceStatus
+  WorkspaceStatus,
+  removeBranchFolder
 } from '../state'
 import type { Workspace, Routine, Chat } from '../../../preload'
 import { chatPending, isFolderRoot } from '../lib/folder-root'
@@ -81,6 +82,7 @@ import { SplitsSection } from './SplitsSection'
 import { cancelChatDrag, finishChatDrag, folderChat, moveChatDrag } from '../lib/split-drag'
 import type { SplitTile } from '../lib/split'
 import { idleForThrottled } from '../lib/idle-for'
+import { saveFavicon, savedFavicon } from '../lib/favicon'
 
 const STATUS_LABEL: Record<WorkspaceStatus, string> = {
   idle: 'Idle',
@@ -964,7 +966,7 @@ function WorkspaceRow({ ws, index }: { ws: Workspace; index: number }): React.JS
   // pane reloads and re-emits it.
   const [siteUrl, setSiteUrl] = useState(ws.browserUrl ?? '')
   const [favicon, setFavicon] = useState<string>(
-    () => localStorage.getItem(`favicon:${ws.id}`) ?? ''
+    () => savedFavicon(ws.id)
   )
   // The page lives in the tab's chat pane ("<tab>::<chat>") once it has a
   // conversation, not in a pane named after the tab itself — listening only to
@@ -977,7 +979,7 @@ function WorkspaceRow({ ws, index }: { ws: Workspace; index: number }): React.JS
       if (s.url) setSiteUrl(s.url)
       if (s.favicon) {
         setFavicon(s.favicon)
-        localStorage.setItem(`favicon:${ws.id}`, s.favicon)
+        saveFavicon(ws.id, s.favicon)
       }
     }
     const offs = [window.cove.onBrowserState(ws.id, onState)]
@@ -1384,17 +1386,14 @@ function WorkspaceRow({ ws, index }: { ws: Workspace; index: number }): React.JS
                     return
                   openBranch(ws.id, set.path)
                 }}
-                onRemove={() => {
-                  if (
-                    !window.confirm(
-                      `Remove "${what}" and its copy of ${repoNames}?\n\nThis cannot be undone.`
-                    )
+                onRemove={() =>
+                  void removeBranchFolder(
+                    ws.path,
+                    set.path,
+                    what,
+                    `Remove "${what}" and its copy of ${repoNames}?\n\nThis cannot be undone.`
                   )
-                    return
-                  void window.cove.worktreeRemove(ws.path, set.path).then(() => {
-                    window.dispatchEvent(new CustomEvent('cove:workspace-idle'))
-                  })
-                }}
+                }
                 onMenu={() =>
                   window.cove.worktreeMenu({
                     projectPath: ws.path,
@@ -1500,8 +1499,13 @@ function WorkspaceRow({ ws, index }: { ws: Workspace; index: number }): React.JS
                         return
                       void Promise.all(
                         mayClean.map((w) => window.cove.worktreeRemove(ws.path, w.path))
-                      ).then(() => {
+                      ).then((done) => {
                         window.dispatchEvent(new CustomEvent('cove:workspace-idle'))
+                        const kept = mayClean.filter((_, i) => done[i].stays)
+                        if (kept.length)
+                          window.alert(
+                            `Not removed, because another chat works there (or the Mac couldn't tell): ${kept.map((w) => branchLabel(w)).join(', ')}.`
+                          )
                       })
                     }}
                   >
@@ -1553,15 +1557,12 @@ function WorkspaceRow({ ws, index }: { ws: Workspace; index: number }): React.JS
                     ? () => void removeChatFn(ws.id, chat.id)
                     : () => {
                         const what = wt.branch ?? 'this worktree'
-                        if (
-                          !window.confirm(
-                            `Remove "${what}" and its checkout?\n\nThis cannot be undone.`
-                          )
+                        void removeBranchFolder(
+                          ws.path,
+                          wt.path,
+                          what,
+                          `Remove "${what}" and its checkout?\n\nThis cannot be undone.`
                         )
-                          return
-                        void window.cove.worktreeRemove(ws.path, wt.path).then(() => {
-                          window.dispatchEvent(new CustomEvent('cove:workspace-idle'))
-                        })
                       },
                   onMenu: () => {
                     if (wt.main) return
@@ -3841,14 +3842,39 @@ export function Sidebar({ pagesCovered = false }: { pagesCovered?: boolean }): R
             title="Settings"
             onClick={() => window.dispatchEvent(new CustomEvent('cove:open-settings'))}
           >
-            ⚙
+            <svg
+              viewBox="0 0 24 24"
+              width="14"
+              height="14"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden
+            >
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
           </button>
           <button
             className="sidebar-settings"
             title={`Hide sidebar (${sidebarKey.label})`}
             onClick={() => window.dispatchEvent(new CustomEvent('cove:toggle-sidebar'))}
           >
-            ⇤
+            <svg
+              viewBox="0 0 24 24"
+              width="15"
+              height="15"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden
+            >
+              <path d="M4 4.5v15M21 12H9M15 6l-6 6 6 6" />
+            </svg>
           </button>
         </div>
       </div>

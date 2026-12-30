@@ -27,8 +27,8 @@ export function networkRetryMs(tries: number): number {
 export const NETWORK_WINDOW_MS = 12 * 3_600_000
 
 export const NO_INTERNET_NOTE = "No internet. I'll retry when you're back online."
-export const SIGN_IN_TROUBLE_NOTE =
-  "Your sign-in didn't go through. I'm sorting it out and will carry on."
+/** Only what is true now: a line of its own says that it was renewed or moved, or the Sign in card asks. */
+export const SIGN_IN_TROUBLE_NOTE = "Your sign-in didn't go through."
 
 /**
  * What a person reads in place of a CLI's raw error line: the offline line for a network

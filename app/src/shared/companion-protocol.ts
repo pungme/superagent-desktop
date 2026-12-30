@@ -110,6 +110,8 @@ export type WireEventData =
   | {
       kind: 'turn_end'
       ok: boolean
+      /** The automatic retries ran out and it waits for a message: not finished, whatever `ok` says. */
+      paused?: boolean
       subtype: string
       costUsd?: number
       /** Every token the turn's requests carried, cache re-reads included. */
@@ -454,6 +456,8 @@ export interface WireMachine {
    * `approval.enroll` {key: P-256 public key, x9.63, base64} once per pairing;
    * `approval.secure` {id, approve, digest, sig?} (sig: required for a yes);
    * `approval.again` {id} puts a question nobody answered in time up once more.
+   * 2 = also `approval.card` {id} -> {ask: SecureAsk}: the card that waits, wherever it is in the chat
+   * (`gone` when it was answered or ran out, `unavailable` when it is too long for a phone).
    */
   approvals?: number
   /**
@@ -1194,6 +1198,7 @@ export type RpcMethod =
   | 'macAsk.open'
   | 'macAsk.answer'
   | 'approval.again'
+  | 'approval.card'
   | 'routines.list'
   | 'routines.runNow'
   | 'board.list'
@@ -1276,6 +1281,8 @@ export interface ChatDeleteResult {
   unkept?: { readable: boolean; repos: string[]; why?: string }
   /** Keep did not go through, in words. The chat and its copy are still there. */
   notKept?: string
+  /** Deleted, but its folder stayed (another chat works there, or the Mac could not tell), in words. */
+  stays?: string
 }
 
 export interface ChatSendParams {

@@ -1,6 +1,12 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import Database from 'better-sqlite3'
-import { ensureChatSpaceColumn, visibleChatIds, chatInSpace, VISIBLE_CHATS_WHERE } from './chat-spaces'
+import {
+  ensureChatSpaceColumn,
+  visibleChatIds,
+  chatInSpace,
+  chatRefs,
+  VISIBLE_CHATS_WHERE
+} from './chat-spaces'
 
 const DESK = '__desktop_chat__'
 
@@ -61,5 +67,30 @@ describe('chats and workspaces', () => {
     db.prepare('INSERT INTO chats (id, workspaceId, spaceId) VALUES (?, ?, ?)').run('made-now', DESK, 'new')
     expect(list('new')).toEqual(['loose-new', 'made-now'])
     expect(list('default')).toEqual(['loose-old'])
+  })
+})
+
+describe('chatRefs (Today: a to-do or a permission ask of any workspace)', () => {
+  it('finds a chat of another workspace and an archived one, by chat or session id', () => {
+    const db = new Database(':memory:')
+    db.exec('CREATE TABLE workspaces (id TEXT PRIMARY KEY, spaceId TEXT, archivedAt INTEGER)')
+    db.exec(
+      'CREATE TABLE chats (id TEXT PRIMARY KEY, workspaceId TEXT, title TEXT, claudeSessionId TEXT, spaceId TEXT, archivedAt INTEGER)'
+    )
+    db.exec(`
+      INSERT INTO workspaces VALUES ('p-home', 'default', NULL), ('p-work', 'work', NULL), ('p-gone', 'default', 1);
+      INSERT INTO chats VALUES
+        ('w', 'p-work', 'Nightly import', 's-1', NULL, NULL),
+        ('a', 'p-home', 'Old plan', NULL, NULL, 5),
+        ('g', 'p-gone', 'In an archived project', NULL, NULL, NULL),
+        ('loose', '${DESK}', 'Loose', NULL, 'work', NULL)`)
+    const got = chatRefs(db, ['w', 's-1', 'a', 'g', 'loose', 'nobody'], DESK, 'default')
+    expect(got.map((r) => [r.key, r.id, r.title, r.spaceId, r.archived])).toEqual([
+      ['w', 'w', 'Nightly import', 'work', false],
+      ['s-1', 'w', 'Nightly import', 'work', false],
+      ['a', 'a', 'Old plan', 'default', true],
+      ['g', 'g', 'In an archived project', 'default', true],
+      ['loose', 'loose', 'Loose', 'work', false]
+    ])
   })
 })

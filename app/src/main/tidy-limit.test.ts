@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import type { AgentBackend, SessionHost } from './agent-backend'
 
 const state = vi.hoisted(() => ({
+  uuids: [] as (string | undefined)[],
   procs: [] as { host: SessionHost; got: string[]; provider: string }[],
   told: [] as [string, Record<string, unknown>][],
   sid: 's' as string | null,
@@ -58,7 +59,7 @@ const starter = vi.hoisted(() => (provider: string) => (_o: unknown, _c: unknown
     get writable() {
       return alive
     },
-    send: (t: string) => (got.push(t), true),
+    send: (t: string, _i: unknown, _p: unknown, uuid?: string) => (got.push(t), state.uuids.push(uuid), true),
     interrupt: () => undefined,
     hardInterrupt: async () => true,
     kill: () => void (alive = false)
@@ -69,7 +70,7 @@ vi.mock('./claude/session', () => ({ startClaudeSession: starter('claude'), sugg
 vi.mock('./codex/session', () => ({ startCodexSession: starter('codex'), suggestTitleWithCodex: async () => null }))
 
 const accounts = await import('./accounts')
-const { findSessionByChat, killAllAgents, sendToAgent, setResendWithoutWindow, startAgent, tidyPass } = await import('./agent')
+const { findSessionByChat, interruptAgent, killAllAgents, sendToAgent, setResendWithoutWindow, startAgent, tidyPass } = await import('./agent')
 
 const realHome = process.env.HOME
 let dir: string
@@ -178,4 +179,65 @@ describe.each([
       } else expect(resent.map(([t]) => t)).toEqual(['what is running?'])
     })
   })
+})
+
+describe.each([
+  ['its answer had begun', () => state.procs[0].host.event({ type: 'assistant', message: { id: 'n', content: [{ type: 'text', text: 'Looking.' }] } }), {}],
+  ['the model was only asked', () => state.procs[0].host.event({ type: 'system', subtype: 'status', status: 'requesting' }), {}],
+  ['its result names it', () => undefined, { named: true }]
+] as [string, () => void, { named?: boolean }][])('an ended compaction without a result, then a limit in the message’s turn: %s', (_n, shows, o) => {
+  it('is acted on: the message goes on its way on the other account', async () => {
+    accounts.addClaudeToken('Second', `sk-ant-oat01-${'a'.repeat(40)}`)
+    const id = await untilTidy(null, false)
+    sendToAgent(id, 'what is running?', [], { from: 'ios' })
+    await vi.advanceTimersByTimeAsync(1000)
+    const { host } = state.procs[0]
+    host.event({ type: 'system', subtype: 'status', status: null })
+    shows()
+    host.event(LIMIT)
+    host.limit(accounts.limitFromEvent(LIMIT)!)
+    host.event({ type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text: "You've hit your 5-hour limit · resets 9pm" }] } })
+    host.event({ type: 'result', subtype: 'success', is_error: true, result: "You've hit your 5-hour limit · resets 9pm", ...(o.named ? { user_message_uuids: [state.uuids.at(-1)] } : {}) })
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(resent).toHaveLength(1)
+    expect(sentAnywhere()).not.toMatch(/RELEASE/)
+    expect(state.procs.length).toBe(2)
+  })
+})
+
+it('a request and words while the compaction runs, then a limit: the compaction’s own, nothing is sent on', async () => {
+  accounts.addClaudeToken('Second', `sk-ant-oat01-${'a'.repeat(40)}`)
+  const id = await untilTidy(null, false)
+  sendToAgent(id, 'what is running?', [], { from: 'ios' })
+  await vi.advanceTimersByTimeAsync(1000)
+  const { host } = state.procs[0]
+  host.event({ type: 'system', subtype: 'status', status: 'requesting' })
+  host.event({ type: 'stream_event', event: { delta: { text: 'Summary' } } })
+  limitHits()
+  await vi.advanceTimersByTimeAsync(5000)
+  expect([resent, state.procs.length]).toEqual([[], 1])
+  expect(accounts.listAccounts('claude')[0].limitedUntil).toBeTruthy()
+})
+
+it('Stop, then a new message, and one turn takes both and fails: the new one goes in again, the stopped one does not', async () => {
+  const id = await untilTidy(null, false)
+  sendToAgent(id, 'STOPPED ONE', [], { from: 'ios' })
+  await vi.advanceTimersByTimeAsync(500)
+  interruptAgent(id)
+  sendToAgent(id, 'NEW ONE', [], { from: 'ios' })
+  await vi.advanceTimersByTimeAsync(500)
+  const { host } = state.procs[0]
+  const user_message_uuids = state.uuids.slice(-2)
+  expect(new Set(user_message_uuids).size).toBe(2)
+  host.event({ type: 'system', subtype: 'status', status: null, compact_result: 'failed' })
+  host.event({ type: 'result', subtype: 'error_during_execution', is_error: true })
+  host.event({ type: 'system', subtype: 'status', status: 'requesting', user_message_uuids })
+  const why = 'API Error: 500 Internal server error'
+  host.event({ type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text: why }] } })
+  host.event({ type: 'result', subtype: 'success', is_error: true, result: why, user_message_uuids })
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(state.procs).toHaveLength(2)
+  expect(state.procs[1].got).toHaveLength(1)
+  expect(state.procs[1].got[0]).toContain('NEW ONE')
+  expect(state.procs[1].got[0]).not.toContain('STOPPED ONE')
 })

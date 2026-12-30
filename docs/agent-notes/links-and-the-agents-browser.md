@@ -28,3 +28,22 @@ The person: "default should be superagent browser", for agents and for links the
 - e2e: `link-open.spec.ts` (new chat built-in, click → pane, ⌘-click → system, ask-card link, the
   setting; SHOTS=<dir>), `browser-ask.spec.ts` (the card); real data `link-open-real.spec.ts`
   (COVE_PERF_DATA on a clone, LINK_SHOTS, LINK_PROJECT; layers composed by `_compose-layers.py`).
+
+## A check inside a sign-in form (2026-12-30, "cannot get this website to work with superagent brave browser")
+
+A browser under remote control says so (`navigator.webdriver`), and Cloudflare's check then fails, also for the person's own
+click. Google and the whole-page "Just a moment" were handed over already; a box INSIDE a site's form (Turnstile; 360dialog)
+was not: the site only says "The security check couldn't be shown". Brave Shields does not block it. Nothing is hidden or
+faked: the person signs in in a Brave without the agent.
+
+- **Found by itself**: the box is an `iframe` target whose `parentFrameId` is the page (`watchEmbeddedCheck`). After 8 s the page
+  is read once (`LOOK_AT_CHECK`: a password field? an answer? never what is typed). Not passed, on a sign-in page only
+  (`checkNeedsPerson`): the card in the chat, "Open Brave", Done. A tab the person opened is asked about too, never closed under them.
+- **By hand**: "Sign in yourself" in the pane's bar and behind the settings button (`openForPerson`): the page held up by a check,
+  else this chat's page, else the front tab. It used to open Google's sign-in whatever the page.
+- **Agents**: `browser_ask_user` with `without_agent: true`.
+- No cookie is known to mean "signed in" on any site, so `cookieNames: []` watches none: Done, "I'm signed in", the person's own message
+  (not a notice or a Conductor send: those closed the window under them, `noteUserMessage` says which), closing
+  the window or ten minutes end it. The page and its session cookies survive both reopenings (tried on Brave).
+- Tests: `google-signin.test.ts`, `sign-ins-check.test.ts` (`src/test/check-site.ts` is a page that fails the same way;
+  `COVE_E2E_CHECK_HOST`, quiet runs only), real data `e2e/sign-in-check-real.spec.ts` (COVE_PERF_DATA, CHECK_SHOTS, CHECK_PROJECT).

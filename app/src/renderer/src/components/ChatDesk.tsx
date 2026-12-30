@@ -1,5 +1,6 @@
 import { orderedApps } from '../../../shared/strip-apps'
-import { useStripApps, setAppAdded } from '../lib/strip-apps'
+import { useStripApps, setAppAdded, moveStripApp } from '../lib/strip-apps'
+import { StripReorder, type StripItem } from './StripReorder'
 import { BuiltinAppIcon } from './BuiltinAppIcon'
 import { buildsShown, type BuildsPage } from '../../../shared/builds'
 import { AppTile } from './AppTile'
@@ -71,7 +72,7 @@ import {
   boardViewOf,
   type BoardView
 } from '../lib/desk-tabs'
-import { showLocalMenu } from '../lib/local-menu'
+import { showLocalMenu, type LocalItem } from '../lib/local-menu'
 import { agentOf, doneByAgent } from '../../../shared/app-catalog'
 
 const BOARD_VIEWS: readonly BoardView[] = ['todo', 'contacts', 'builds']
@@ -514,6 +515,7 @@ export const ChatDesk = memo(function ChatDesk({
   const browserEl = external ? (
     <ExternalBrowserPane
       paneId={browserPaneId}
+      browserId={projectBrowser}
       browserName={EXTERNAL_NAMES[projectBrowser] ?? projectBrowser}
       visible={paneVisible}
       onClose={() =>
@@ -898,6 +900,32 @@ export const ChatDesk = memo(function ChatDesk({
   /** A tab button's look: lit when its pane shows; the pane beside is lit with an outline. */
   const tabCls = (t: DeskTab, open: boolean): string =>
     open ? (t === beside && DESK_TABS.some(frontOpen) ? 'on beside' : 'on') : ''
+  /** The strip's icons on screen, in order. */
+  const stripShown = ordered.filter(({ kind, app }) =>
+    kind === 'own'
+      ? true
+      : app.id === 'builds'
+        ? !!ships
+        : !(ws.kind === 'browser' && (app.id === 'files' || app.id === 'browser'))
+  )
+  const stripIds = stripShown.map((e) => e.app.id)
+  const moveInStrip = (id: string, to: number): void =>
+    moveStripApp(
+      allApps.map((a) => a.id),
+      stripIds,
+      id,
+      to
+    )
+  /** "Move up / Move down", for an icon that has a place in the strip. */
+  const moveItems = (e: React.MouseEvent): LocalItem[] => {
+    const id = e.currentTarget.closest<HTMLElement>('[data-strip-slot]')?.dataset.stripSlot
+    if (!id) return []
+    const at = stripIds.indexOf(id)
+    return [
+      { label: 'Move up', enabled: at > 0, run: () => moveInStrip(id, at - 1) },
+      { label: 'Move down', enabled: at < stripIds.length - 1, run: () => moveInStrip(id, at + 1) }
+    ]
+  }
   /** A tab button's clicks: plain switches, ⌥ opens beside; right-click offers both. */
   const tabProps = (
     t: DeskTab,
@@ -917,6 +945,7 @@ export const ChatDesk = memo(function ChatDesk({
       const shows = showing(t, view)
       const front = DESK_TABS.some(frontOpen)
       const id = t === 'board' && view !== 'todo' ? view : t
+      const move = moveItems(e)
       showLocalMenu(e.clientX, e.clientY, [
         shows && t === beside
           ? { label: `Close ${name} beside`, run: () => pickBeside(t, view) }
@@ -929,6 +958,7 @@ export const ChatDesk = memo(function ChatDesk({
           label: shows && frontOpen(t) ? `Close ${name}` : `Switch to ${name}`,
           run: () => (t === 'board' ? pickBoard(view) : pickTab(t))
         },
+        ...move,
         {
           label: stripApps.builtins.includes(id) ? 'Remove from Your apps' : 'Keep in the bar',
           run: () => setAppAdded(id, !stripApps.builtins.includes(id), true)
@@ -1989,41 +2019,56 @@ export const ChatDesk = memo(function ChatDesk({
             pane open or not, so an icon never moves. */}
         {tabStrip && (
           <div className="desk-tabs" role="group" aria-label="Panes">
-            {ordered.map((entry) => {
-              if (entry.kind === 'own') {
-                const a = entry.app
-                return (
-                  <button
-                    key={a.id}
-                    className={`toolbar-btn toolbar-icon ${stripAppId === a.id ? 'on' : ''}`}
-                    aria-label={a.name}
-                    title={a.name}
-                    aria-pressed={stripAppId === a.id}
-                    data-strip-app={a.id}
-                    onClick={() => {
-                      for (const t of DESK_TABS) if (tabsOpen[t]) closeTab(t)
-                      setBeside(null)
-                      setStripAppId(stripAppId === a.id ? null : a.id)
-                    }}
-                    onContextMenu={(e) => {
-                      e.preventDefault()
-                      showLocalMenu(e.clientX, e.clientY, [
-                        { label: 'Remove from Your apps', run: () => setAppAdded(a.id, false) }
-                      ])
-                    }}
-                  >
-                    <AppTile app={a} size={24} />
-                  </button>
-                )
-              }
-              const b = entry.app
-              if (b.id !== 'contacts' && b.id !== 'builds') {
-                if (ws.kind === 'browser' && (b.id === 'files' || b.id === 'browser')) return null
-                return tabButton(b.id)
-              }
-              if (b.id === 'builds' && !ships) return null
-              return viewButton(b.id)
-            })}
+            <StripReorder
+              items={stripShown.map((entry): StripItem => {
+                if (entry.kind === 'own') {
+                  const a = entry.app
+                  return {
+                    id: a.id,
+                    glyph: <AppTile app={a} size={24} />,
+                    button: (
+                      <button
+                        className={`toolbar-btn toolbar-icon ${stripAppId === a.id ? 'on' : ''}`}
+                        aria-label={a.name}
+                        title={a.name}
+                        aria-pressed={stripAppId === a.id}
+                        data-strip-app={a.id}
+                        onClick={() => {
+                          for (const t of DESK_TABS) if (tabsOpen[t]) closeTab(t)
+                          setBeside(null)
+                          setStripAppId(stripAppId === a.id ? null : a.id)
+                        }}
+                        onContextMenu={(e) => {
+                          e.preventDefault()
+                          showLocalMenu(e.clientX, e.clientY, [
+                            ...moveItems(e),
+                            { label: 'Remove from Your apps', run: () => setAppAdded(a.id, false) }
+                          ])
+                        }}
+                      >
+                        <AppTile app={a} size={24} />
+                      </button>
+                    )
+                  }
+                }
+                const b = entry.app
+                return {
+                  id: b.id,
+                  // The desk's tabs have their own glyphs in the strip: carry the same one.
+                  glyph:
+                    b.id === 'contacts' || b.id === 'builds' ? (
+                      <BuiltinAppIcon id={b.id} className="toolbar-ic" />
+                    ) : (
+                      <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">
+                        <path d={TAB_LOOK[b.id].path} />
+                      </svg>
+                    ),
+                  button:
+                    b.id === 'contacts' || b.id === 'builds' ? viewButton(b.id) : tabButton(b.id)
+                }
+              })}
+              onMove={moveInStrip}
+            />
             {/* Temporary tools are available without changing the saved ordered list. */}
             {DESK_TABS.filter(
               (t) =>

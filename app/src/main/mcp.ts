@@ -87,13 +87,21 @@ import {
   getChat
 } from './store'
 import { activeDesktopTab, describeDesktop, desktopState } from './desktop'
-import { agentChatTab, chatTabs, setAgentChatTab } from './chat-browser-tabs'
+import {
+  agentChatTab,
+  chatTabs,
+  setAgentChatTab,
+  tabNumber,
+  tabByNumber
+} from './chat-browser-tabs'
 import {
   browserFor,
   browserName,
   closeExternalTab,
   externalBrowserForPane,
   externalTabs,
+  finishSignIn,
+  offerWithoutAgent,
   openExternalTab,
   switchExternalTab,
   switchBrowser,
@@ -179,7 +187,8 @@ function scrubOutputs(server: McpServer, chatId: string | null): void {
     const handler = args[args.length - 1] as (...h: unknown[]) => Promise<unknown>
     const given = TAKES_A_PATH[String(args[0])]
     const wrapped = async (...h: unknown[]): Promise<unknown> => {
-      const no = given && strangersFileRefusal(given((h[0] ?? {}) as Record<string, unknown>), chatId)
+      const no =
+        given && strangersFileRefusal(given((h[0] ?? {}) as Record<string, unknown>), chatId)
       if (no) return { isError: true, content: [{ type: 'text', text: no }] }
       let out: { content?: { type: string; text?: string }[] }
       try {
@@ -1172,12 +1181,12 @@ function buildServer(
       {
         description:
           "Choose which browser this conversation's browser tools drive, yourself: never ask the user " +
-          'to change Browser, behind the settings button. \'yours\' is the user\'s real browser app (their default if it\'s ' +
+          "to change Browser, behind the settings button. 'yours' is the user's real browser app (their default if it's " +
           "Brave, Chrome or Edge, otherwise one of those that's installed) with a Superagent profile of " +
           "its own, where their sign-ins live. Call it when a site needs the user's own sign-in and no " +
           'saved login fits (logins_list first; sign_in stays the first choice), or the built-in pane ' +
           "is signed out, or the user asks for their browser. Pass site (e.g. 'namecheap.com'): the chat " +
-          'gets one quiet line, \'Switched to Brave for namecheap.com\', and the setting and pane follow at once. ' +
+          "gets one quiet line, 'Switched to Brave for namecheap.com', and the setting and pane follow at once. " +
           "'built-in' goes back to Superagent's pane beside the chat, the default: switch back when the " +
           'job that needed their sign-ins is done. Passwords are never typed by you and payment details ' +
           'go to browser_ask_user. If the user says not to use their browser, or that the page is open in ' +
@@ -1187,7 +1196,9 @@ function buildServer(
           site: z
             .string()
             .optional()
-            .describe("The site this is for, e.g. 'namecheap.com', shown in the chat's one-line note")
+            .describe(
+              "The site this is for, e.g. 'namecheap.com', shown in the chat's one-line note"
+            )
         }
       },
       async ({ which, site }) => {
@@ -1273,14 +1284,21 @@ function buildServer(
       description:
         'Ask the user to do something in the browser that only a person can: a captcha, a Cloudflare or "are you human" check, a login, a two-factor code, a "confirm it\'s you" page. Call this as soon as one blocks you, instead of retrying or working around it. Say plainly what\'s needed and where (e.g. "Solve the Cloudflare check on shop.com, then press Done"). It waits until they press Done or Skip, then tells you which; on Done, take a screenshot and carry on.',
       inputSchema: {
-        what: z.string().describe('What the user needs to do, in one or two plain sentences')
+        what: z.string().describe('What the user needs to do, in one or two plain sentences'),
+        without_agent: z
+          .boolean()
+          .optional()
+          .describe(
+            "In the user's own browser: true for a sign-in or security check that fails while you are connected. Their Open button then reopens the page without you, and you get the browser back on Done."
+          )
       }
     },
-    async ({ what }) => {
+    async ({ what, without_agent }) => {
       const pane = browserPane()
       const external = externalBrowserForPane(pane)
       // Their real browser is not brought forward: that took the keyboard from whatever they were
       // typing in. The card in the chat has "Open window".
+      const takeBack = external && without_agent ? offerWithoutAgent(external, pane) : null
       const done = await requestApprovalOutcome(
         workspaceIdFromPane(PANE_ID),
         CHAT_ID ?? PANE_ID,
@@ -1288,6 +1306,9 @@ function buildServer(
         what,
         'handoff'
       )
+      takeBack?.()
+      // Through with it: a window opened without the agent closes and hands the browser back.
+      if (external && done === 'yes') finishSignIn(external)
       return {
         content: [
           {
@@ -1588,7 +1609,7 @@ function buildServer(
           .string()
           .optional()
           .describe(
-            "Only when told: the host name of the frame from another site the file goes to. Refused when the file would go to the page itself"
+            'Only when told: the host name of the frame from another site the file goes to. Refused when the file would go to the page itself'
           )
       }
     },
@@ -2224,11 +2245,11 @@ function buildServer(
           }
         }
         const mine = agentChatTab(PANE_ID)
-        const lines = tabs.map((t, i) => {
+        const lines = tabs.map((t) => {
           const marks = [t.id === mine ? 'yours' : '', t.active ? 'user is looking at it' : '']
             .filter(Boolean)
             .join(', ')
-          return `${i}: ${t.title && t.url ? `${t.title} — ${t.url}` : t.title || t.url || 'New tab'}${marks ? `  <-- ${marks}` : ''}`
+          return `${tabNumber(PANE_ID, t.id)}: ${t.title && t.url ? `${t.title} — ${t.url}` : t.title || t.url || 'New tab'}${marks ? `  <-- ${marks}` : ''}`
         })
         return { content: [{ type: 'text', text: lines.join('\n') }] }
       }
@@ -2251,7 +2272,6 @@ function buildServer(
         }
         await waitForPersonToPause(PANE_ID)
         const beforeTabs = chatTabs(PANE_ID)
-        const before = beforeTabs.length
         tabOp('open', { url })
         // The tab is created in the renderer and reports back; give it a beat
         // rather than answering before it exists, same margin computer_browser_open uses.
@@ -2259,8 +2279,9 @@ function buildServer(
         // The new tab is the agent's from now on.
         const added = chatTabs(PANE_ID).find((t) => !beforeTabs.some((b) => b.id === t.id))
         if (added) setAgentChatTab(PANE_ID, added.id)
+        const which = added ? ` ${tabNumber(PANE_ID, added.id)}` : ''
         return {
-          content: [{ type: 'text', text: `Opened tab ${before}${url ? ` at ${url}` : ''}.` }]
+          content: [{ type: 'text', text: `Opened tab${which}${url ? ` at ${url}` : ''}.` }]
         }
       }
     )
@@ -2269,7 +2290,7 @@ function buildServer(
       'browser_switch_tab',
       {
         description:
-          'Switch which tab the other browser_* tools act on. See browser_tabs for indexes.',
+          'Switch which tab the other browser_* tools act on. index is the number browser_tabs shows before the tab; in the built-in browser it stays with that tab however the user reorders them.',
         inputSchema: { index: z.number() }
       },
       async ({ index }) => {
@@ -2283,17 +2304,11 @@ function buildServer(
           await switchExternalTab(browserPane(), external, tab.targetId)
           return said(`Switched to tab ${index}: ${tab.title || tab.url}. It is yours now.`)
         }
-        const tabs = chatTabs(PANE_ID)
-        if (index < 0 || index >= tabs.length) {
-          return {
-            content: [
-              { type: 'text', text: `There is no tab ${index} — there are ${tabs.length}.` }
-            ]
-          }
-        }
+        const tab = tabByNumber(PANE_ID, index)
+        if (!tab) return said(`There is no tab ${index} — call browser_tabs for the open ones.`)
         await waitForPersonToPause(PANE_ID)
-        setAgentChatTab(PANE_ID, tabs[index].id)
-        tabOp('switch', { index })
+        setAgentChatTab(PANE_ID, tab.id)
+        tabOp('switch', { tabId: tab.id })
         await new Promise((r) => setTimeout(r, 200))
         return { content: [{ type: 'text', text: `Switched to tab ${index}.` }] }
       }
@@ -2334,18 +2349,16 @@ function buildServer(
             ]
           }
         }
-        const target = index ?? tabs.findIndex((t) => t.id === agentChatTab(PANE_ID))
-        if (target < 0 || target >= tabs.length) {
-          return {
-            content: [
-              { type: 'text', text: `There is no tab ${target} — there are ${tabs.length}.` }
-            ]
-          }
-        }
+        const tab =
+          index === undefined
+            ? tabs.find((t) => t.id === agentChatTab(PANE_ID))
+            : tabByNumber(PANE_ID, index)
+        if (!tab) return said(`There is no tab ${index} — call browser_tabs for the open ones.`)
+        const closed = tabNumber(PANE_ID, tab.id)
         await waitForPersonToPause(PANE_ID)
-        tabOp('close', { index: target })
+        tabOp('close', { tabId: tab.id })
         await new Promise((r) => setTimeout(r, 200))
-        return { content: [{ type: 'text', text: `Closed tab ${target}.` }] }
+        return { content: [{ type: 'text', text: `Closed tab ${closed}.` }] }
       }
     )
   }

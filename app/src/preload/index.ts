@@ -1,4 +1,7 @@
 import type { BuildsPage } from '../shared/builds'
+import type { ChatRef } from '../main/chat-spaces'
+export type { ChatRef }
+import type { RemoveResult } from '../shared/folder-stays'
 import type { UserApp } from '../shared/user-apps'
 import type { Opened, Saved, ShareCheck } from '../main/user-app-share'
 import type { CutWhy, EndStep } from '../shared/queued-interrupt'
@@ -557,7 +560,9 @@ export interface CoveApi {
   onChatCleared: (cb: (p: { chatId: string; workspaceId: string }) => void) => () => void
   onChatDeleteRequest: (cb: (p: { chatId: string; workspaceId: string }) => void) => () => void
   /** Explicit "Throw away" confirmed in the native dialog — delete without the guard. */
-  onChatThrowAway: (cb: (p: { chatId: string; workspaceId: string }) => void) => () => void
+  onChatThrowAway: (
+    cb: (p: { chatId: string; workspaceId: string; told?: boolean }) => void
+  ) => () => void
   /** Ask to keep a chat's changes (native dialog, then chat:merge-worktree). */
   chatKeepRequest: (p: {
     chatId: string
@@ -737,14 +742,18 @@ export interface CoveApi {
   ) => Promise<{ name: string; current: boolean; worktree: string | null }[]>
   /** Switch the checkout to a branch. { ok } or { ok:false, error } if git refused. */
   gitCheckout: (cwd: string, branch: string) => Promise<{ ok: boolean; error?: string }>
-  worktreeRemove: (projectPath: string, wtPath: string) => Promise<boolean>
+  /** Why this copy stays when the chat goes (another one works in it), in words; undefined when it goes too. */
+  worktreeStays: (wtPath: string, chatId?: string) => Promise<string | undefined>
+  /** Remove a copy with the chat it goes with. Kept while another chat works in it: `stays` says why. */
+  worktreeRemove: (projectPath: string, wtPath: string, chatId?: string) => Promise<RemoveResult>
   /** Squash-merge a worktree back into the project's branch, then remove it. */
   worktreeMerge: (
     projectPath: string,
     wtPath: string,
-    message: string
+    message: string,
+    chatId?: string
   ) => Promise<
-    | { ok: true; committed: boolean; repos?: string[] }
+    | { ok: true; committed: boolean; repos?: string[]; stays?: string }
     | {
         ok: false
         reason:
@@ -1256,7 +1265,7 @@ export interface CoveApi {
       basePaneId: string
       op: 'open' | 'switch' | 'close'
       url?: string
-      index?: number
+      tabId?: string
     }) => void
   ) => () => void
   /** A typed `/loop …`, run by main (main/loops.ts); returns the line to show. */
@@ -1512,8 +1521,8 @@ export interface CoveApi {
   browsersUnwatch: (paneId: string) => void
   onBrowsersFrame: (cb: (f: { paneId: string; data: string }) => void) => () => void
   onBrowsersUrl: (cb: (u: { paneId: string; url: string }) => void) => () => void
-  /** Open the agent's profile without remote control, for the user to sign in (Google refuses otherwise). */
-  browsersSignIn: (id: BrowserChoice) => Promise<{ ok: boolean }>
+  /** Reopen the page on show (or Google's sign-in) without remote control, for the user to sign in. */
+  browsersSignIn: (id: BrowserChoice, paneId?: string) => Promise<{ ok: boolean }>
   /** The user's own browser (their default if we can drive it), or null. */
   browsersYours: () => Promise<{ id: BrowserChoice; name: string } | null>
   /** Google refused the built-in pane: carry on, and sign in, in the user's browser. */
@@ -1626,7 +1635,8 @@ export interface CoveApi {
     }) => void
   ) => () => void
   onBrowsersSigningIn: (
-    cb: (s: { name: string; on: boolean; signedIn?: boolean }) => void
+    /** byHand: nothing can tell the user is through; they say so. */
+    cb: (s: { name: string; on: boolean; signedIn?: boolean; byHand?: boolean }) => void
   ) => () => void
   /** The built-in pane paused the agent for a Google sign-in; refused = Google said no anyway. */
   onBrowserHandsOff: (
@@ -1882,6 +1892,8 @@ export interface CoveApi {
   batteryFloor: () => Promise<number>
   /** Today: every project's open to-dos. */
   todayCards: () => Promise<BoardCard[]>
+  /** The chats to-dos and permission asks point at, in any workspace, archived ones too. */
+  todayChatRefs: (keys: string[]) => Promise<ChatRef[]>
   /** Today's ask box: a new chat under Chats with this as its first message. */
   todayAsk: (
     text: string
@@ -2530,10 +2542,11 @@ const cove: CoveApi = {
     ipcRenderer.invoke('worktree:status', projectPath, wtPath),
   gitBranches: (cwd) => ipcRenderer.invoke('git:branches', cwd),
   gitCheckout: (cwd, branch) => ipcRenderer.invoke('git:checkout', cwd, branch),
-  worktreeRemove: (projectPath, wtPath) =>
-    ipcRenderer.invoke('worktree:remove', projectPath, wtPath),
-  worktreeMerge: (projectPath, wtPath, message) =>
-    ipcRenderer.invoke('worktree:merge', projectPath, wtPath, message),
+  worktreeStays: (wtPath, chatId) => ipcRenderer.invoke('worktree:stays', wtPath, chatId),
+  worktreeRemove: (projectPath, wtPath, chatId) =>
+    ipcRenderer.invoke('worktree:remove', projectPath, wtPath, chatId),
+  worktreeMerge: (projectPath, wtPath, message, chatId) =>
+    ipcRenderer.invoke('worktree:merge', projectPath, wtPath, message, chatId),
   browserFreeze: (id) => ipcRenderer.invoke('browser:freeze', id),
   browserStill: (id) => ipcRenderer.invoke('browser:still', id),
   checkPort: (port) => ipcRenderer.invoke('net:checkPort', port),
@@ -2931,7 +2944,7 @@ const cove: CoveApi = {
   browsersUnwatch: (paneId) => ipcRenderer.send('browsers:unwatch', paneId),
   onBrowsersFrame: (cb) => subscribe('browsers:frame', (f) => cb(f as Parameters<typeof cb>[0])),
   onBrowsersUrl: (cb) => subscribe('browsers:url', (u) => cb(u as Parameters<typeof cb>[0])),
-  browsersSignIn: (id) => ipcRenderer.invoke('browsers:sign-in', id),
+  browsersSignIn: (id, paneId) => ipcRenderer.invoke('browsers:sign-in', id, paneId),
   browsersYours: () => ipcRenderer.invoke('browsers:yours'),
   browsersContinueInYours: (paneId, url) =>
     ipcRenderer.invoke('browsers:continue-in-yours', paneId, url),
@@ -3133,6 +3146,7 @@ const cove: CoveApi = {
   hasLid: () => ipcRenderer.invoke('power:has-lid'),
   batteryFloor: () => ipcRenderer.invoke('power:battery-floor'),
   todayCards: () => ipcRenderer.invoke('today:cards'),
+  todayChatRefs: (keys) => ipcRenderer.invoke('today:chat-refs', keys),
   todayAsk: (text) => ipcRenderer.invoke('today:ask', text),
   todayHand: (cardId) => ipcRenderer.invoke('today:hand', cardId),
   chatDuplicate: (chatId) => ipcRenderer.invoke('chat:duplicate', chatId),

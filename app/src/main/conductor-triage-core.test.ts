@@ -21,6 +21,7 @@ vi.mock('electron', () => ({
   BrowserWindow: { getAllWindows: () => [] }
 }))
 vi.mock('./store', () => ({
+  getDb: () => db,
   chatIdByCwd: () => null,
   getChat: () => undefined,
   setChatCwd: () => undefined,

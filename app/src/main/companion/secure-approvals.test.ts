@@ -308,3 +308,43 @@ describe('the phone’s key', () => {
     expect(secureCard({ requestId: 'g', workspaceId: 'w1', toolName: 'mcp__cove-browser__run_with_key', preview: 'x'.repeat(PHONE_COMMAND_MAX + 1), expiresAt: 1, chatId: 'c1' })).toBeNull()
   })
 })
+
+describe('a phone that comes later, or never got the card with its chat', () => {
+  it('is given the card that waits, to the letter, and can answer it', async () => {
+    const r = ask()
+    const phone = new Phone('iphone-1')
+    const got = phone.call('approval.card', { id: last().id })
+    expect(got).toEqual({ ok: true, result: { ask: last() } })
+    expect(phone.answer((got as { result: { ask: SecureAsk } }).result.ask)).toEqual({ ok: true })
+    expect(await r).toBe('once')
+  })
+  it('gets it after the call that asked is over, and nothing is answered by asking for it', async () => {
+    void ask()
+    await vi.advanceTimersByTimeAsync(150_000)
+    expect(new Phone('iphone-1').call('approval.card', { id: last().id })).toMatchObject({ ok: true })
+    expect(ends).toEqual([])
+    expect(allowed).toEqual([])
+  })
+  it('is told when it was answered, ran out, or never was', async () => {
+    const p = new Phone('iphone-1')
+    void ask()
+    const a = last()
+    vi.setSystemTime(a.expiresAt)
+    expect(p.call('approval.card', { id: a.id })).toMatchObject({ ok: false, error: { code: 'gone' } })
+    resolveGate(a.id, false, false, 'desktop')
+    expect(p.call('approval.card', { id: a.id })).toMatchObject({ ok: false, error: { code: 'gone' } })
+    expect(p.call('approval.card', { id: 'gate-made-up' })).toMatchObject({ ok: false, error: { code: 'gone' } })
+    expect(p.call('approval.card', {})).toMatchObject({ ok: false, error: { code: 'bad-params' } })
+  })
+  it('is told that a command too long for a phone waits on the Mac', () => {
+    const p = new Phone('iphone-1')
+    const ids: string[] = []
+    const note = (a: { requestId: string }): void => void ids.push(a.requestId)
+    hookBus.on('approval', note)
+    void ask(question('key long', `${COMMAND}\n${'x'.repeat(PHONE_COMMAND_MAX)}`))
+    hookBus.off('approval', note)
+    expect(cards).toEqual([])
+    expect(p.call('approval.card', { id: ids[0] })).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('too long') } })
+    expect(p.call('approval.secure', { id: ids[0], approve: true, digest: 'a'.repeat(64) })).toMatchObject({ ok: false, error: { code: 'gone' } })
+  })
+})

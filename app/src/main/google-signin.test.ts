@@ -38,3 +38,29 @@ describe('isCloudflareChallenge', () => {
     expect(isCloudflareChallenge('https://x.test/', 'Home')).toBe(false)
   })
 })
+
+import { checkNeedsPerson, isEmbeddedCheck, isSignInAddress } from './google-signin'
+describe("a check inside a site's own sign-in form", () => {
+  it('is known by its frame', () => {
+    const frame =
+      'https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/f/av0/rch/x/0x4/light/fbE/new/normal'
+    expect(isEmbeddedCheck(frame)).toBe(true)
+    expect(isEmbeddedCheck('https://challenges.cloudflare.com/cdn-cgi/other')).toBe(false)
+    expect(isEmbeddedCheck('https://challenges.cloudflare.com.evil.test/turnstile/f')).toBe(false)
+    expect(isEmbeddedCheck('')).toBe(false)
+  })
+
+  it('asks for the person only where they sign in, and only while it has not passed', () => {
+    const none = { password: false, passed: false }
+    expect(isSignInAddress('https://login.shop.test/u/x')).toBe(true)
+    expect(isSignInAddress('https://shop.test/sign-in?next=1')).toBe(true)
+    expect(isSignInAddress('https://shop.test/blog/authors')).toBe(false)
+    expect(checkNeedsPerson('https://shop.test/u/login', none)).toBe(true)
+    expect(checkNeedsPerson('https://shop.test/', { ...none, password: true })).toBe(true)
+    // A newsletter or contact form with the same check: nobody is interrupted.
+    expect(checkNeedsPerson('https://shop.test/contact', none)).toBe(false)
+    expect(checkNeedsPerson('https://shop.test/u/login', { password: true, passed: true })).toBe(
+      false
+    )
+  })
+})

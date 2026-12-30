@@ -75,9 +75,10 @@ import { PromptLibraryHost } from './components/PromptLibrary'
 import { ArchiveToast } from './components/ArchiveToast'
 import { PdfModal } from './components/PdfModal'
 import { setNewLoginSite } from './lib/new-login-site'
+import { SECTIONS, type SettingsTarget } from './lib/settings-index'
 import { keepErrorText } from '../../shared/keep-words'
 import { sendFirst } from './lib/send-first'
-import { useStore, spaceOnScreen, useOverlayLock, keepChatChanges, SHOT_TTL_MS, ACCENTS, type Accent } from './state'
+import { useStore, spaceOnScreen, useOverlayLock, keepChatChanges, removeBranchFolder, SHOT_TTL_MS, ACCENTS, type Accent } from './state'
 
 const SIDEBAR_MIN = 200
 const SIDEBAR_MAX = 460
@@ -228,6 +229,8 @@ function App(): React.JSX.Element {
   // agents keep running and switching back shows it at once instead of rebuilding it.
   const parked = useStore((s) => s.parked)
   const [settingsInitialSection, setSettingsInitialSection] = useState<SettingsSection>('general')
+  // Where the quick search sends Settings, open already or not: a fresh object each time.
+  const [settingsTarget, setSettingsTarget] = useState<SettingsTarget | null>(null)
   const [connectionsOffered, setConnectionsOffered] = useState(
     () => localStorage.getItem('cove.connectionsOffered') === '1'
   )
@@ -375,19 +378,19 @@ function App(): React.JSX.Element {
         const s = useStore.getState()
         const ws = s.tree.flatMap((g) => g.workspaces).find((w) => w.path === projectPath)
         if (action === 'delete') {
-          if (
-            !window.confirm(
-              `Delete "${branch ?? wtPath}" and everything on it?\n\nThis cannot be undone.`
-            )
+          const name = branch ?? wtPath
+          await removeBranchFolder(
+            projectPath,
+            wtPath,
+            name,
+            `Delete "${name}" and everything on it?\n\nThis cannot be undone.`
           )
-            return
-          await window.cove.worktreeRemove(projectPath, wtPath)
-          window.dispatchEvent(new CustomEvent('cove:workspace-idle'))
           return
         }
         const res = await window.cove.worktreeMerge(projectPath, wtPath, branch ?? 'Merge branch')
         if (res.ok) {
           window.dispatchEvent(new CustomEvent('cove:workspace-idle'))
+          if (res.stays) window.alert(`"${branch ?? wtPath}" is merged.\n\n${res.stays}`)
           return
         }
         if (res.reason !== 'conflict' || !ws) {
@@ -425,8 +428,10 @@ function App(): React.JSX.Element {
   // Throw away was confirmed in the native dialog — delete without the unkept
   // guard asking again.
   useEffect(() => {
-    return window.cove.onChatThrowAway(({ chatId, workspaceId }) => {
-      void useStore.getState().removeChat(workspaceId, chatId, true)
+    return window.cove.onChatThrowAway(async ({ chatId, workspaceId, told }) => {
+      const stays = await useStore.getState().removeChat(workspaceId, chatId, true)
+      // Another chat came to work in its copy after the dialog said it would go.
+      if (stays && !told) window.alert(`The chat is deleted. ${stays}`)
     })
   }, [])
 
@@ -956,26 +961,15 @@ function App(): React.JSX.Element {
 
   useEffect(() => {
     // `detail.section` opens it at that section (the Conductor's Mac status links to Advanced,
-    // anything that opened the old Dashboard to Statistics).
+    // anything that opened the old Dashboard to Statistics). The quick search adds `find`: the
+    // search box cleared and, with `setting`, that row scrolled to and marked.
     const openSettings = (e: Event): void => {
-      const section = (e as CustomEvent<{ section?: string } | null>).detail?.section
-      if (
-        section &&
-        [
-          'general',
-          'agents',
-          'statistics',
-          'conductor',
-          'skills',
-          'connections',
-          'logins',
-          'phone',
-          'keyboard',
-          'advanced',
-          'about'
-        ].includes(section)
-      )
-        setSettingsInitialSection(section as SettingsSection)
+      const detail = (e as CustomEvent<Partial<SettingsTarget> & { find?: boolean } | null>).detail
+      const section = SECTIONS.find((s) => s.id === detail?.section)?.id
+      if (section) {
+        setSettingsInitialSection(section)
+        if (detail?.find) setSettingsTarget({ section, setting: detail.setting })
+      }
       setSettingsOpen(true)
     }
     window.addEventListener('cove:open-settings', openSettings)
@@ -1268,6 +1262,7 @@ function App(): React.JSX.Element {
           <Suspense fallback={null}>
             <Settings
               initialSection={settingsInitialSection}
+              target={settingsTarget}
               onClose={() => {
                 setSettingsOpen(false)
                 setSettingsInitialSection('general')

@@ -11,7 +11,9 @@ import {
   agentChatTab,
   setAgentChatTab,
   activeChatTab,
-  paneOpenPage
+  paneOpenPage,
+  tabNumber,
+  tabByNumber
 } from './chat-browser-tabs'
 
 const report = (base: string, tabs: { id: string; active: boolean }[]): void =>
@@ -78,5 +80,29 @@ describe('paneOpenPage', () => {
       { id: `${base}b`, active: true, url: 'about:blank', title: '' }
     ])
     expect(paneOpenPage(`${base}b`)).toBeUndefined()
+  })
+})
+
+describe('tab numbers the agent uses', () => {
+  it('stay with the tab when the person reorders, and are never reused', () => {
+    report(base, [
+      { id: base, active: true },
+      { id: `${base}::t1`, active: false }
+    ])
+    expect(tabByNumber(base, 1)?.id).toBe(`${base}::t1`)
+    report(base, [
+      { id: `${base}::t1`, active: false },
+      { id: base, active: true }
+    ])
+    expect(tabByNumber(base, 0)?.id).toBe(base)
+    expect(tabByNumber(base, 1)?.id).toBe(`${base}::t1`)
+
+    report(base, [{ id: base, active: true }])
+    expect(tabByNumber(base, 1)).toBeUndefined()
+    report(base, [
+      { id: `${base}::t2`, active: true },
+      { id: base, active: false }
+    ])
+    expect(tabNumber(base, `${base}::t2`)).toBe(2)
   })
 })

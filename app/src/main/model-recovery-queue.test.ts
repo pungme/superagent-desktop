@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { setReachabilityProbe, startWithModelRecovery } from './model-recovery'
 import type { AgentBackend, SessionHost } from './agent-backend'
 
@@ -149,4 +149,161 @@ it('does not invent a user request when an idle process emitted output before di
   r.runs[0].host.event(error)
   await vi.advanceTimersByTimeAsync(2000)
   expect(r.runs[1].send).not.toHaveBeenCalled()
+})
+
+/** Superagent's own /compact, ended for a message (#721's second review, minor points 1 and 2). */
+const status = (s: string | null) => ({ type: 'system', subtype: 'status', status: s })
+function endedFor(...messages: string[]) {
+  const r = standIn()
+  r.proxy.send('/compact', [], [], 'own', true)
+  r.runs[0].host.event(status('compacting'))
+  r.proxy.interrupt()
+  for (const m of messages) r.proxy.send(m, [], [], m)
+  return { ...r, say: (e: Record<string, unknown>) => r.runs.at(-1)!.host.event(e), given: (n: number) => r.runs[n].send.mock.calls.map(c => c[0]), results: () => r.events.filter(e => e.type === 'result') }
+}
+it.each([
+  ['a success with words', { subtype: 'success', result: 'Compaction canceled.' }],
+  ['an empty success', { subtype: 'success', result: '' }],
+  ['an error', { subtype: 'error_during_execution', is_error: true, result: 'Compaction canceled.' }],
+  ['a network error', { subtype: 'success', is_error: true, result: 'ECONNRESET' }]
+])('the ended compaction reports %s: a message whose own turn then fails is sent again, once', async (_n, end) => {
+  const r = endedFor('one', 'two')
+  r.say({ type: 'result', ...end })
+  expect([r.runs.length, r.results().length]).toEqual([1, 1])
+  r.say(error)
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(r.runs).toHaveLength(2)
+  expect(r.given(1)).toEqual(['one', 'two'])
+})
+it.each([
+  ['its answer begins', [text('Here is')], []],
+  ['the model is asked again after the compaction', [status(null), status('requesting')], []],
+  ['only its result shows it, by its id', [], ['one']]
+])('the ended compaction gets no result; %s: the turn is the message’s', async (_n, shows, ids) => {
+  const r = endedFor('one')
+  // An answer can only begin once nothing is compacted any more.
+  if (shows.length === 1) r.say(status(null))
+  for (const e of shows) r.say(e)
+  r.say({ ...error, ...(ids.length ? { user_message_uuids: ids } : {}) })
+  // Ours ended quietly, and the failure is not shown as an answer but tried again.
+  expect(r.results()).toHaveLength(1)
+  expect(r.results()[0]).toMatchObject({ interrupted: true })
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(r.runs).toHaveLength(2)
+  expect(r.given(1).at(-1)).toMatch(/^(one|Continue the pending)/)
+  expect(r.given(1)).toHaveLength(1)
+})
+it('what a compaction itself says while it runs is no answer to the message behind it', () => {
+  const r = endedFor('one')
+  r.say(text('Summary of the conversation'))
+  r.say(status('requesting'))
+  expect(r.results()).toHaveLength(0)
+})
+
+/** #767's review of that fix (N1 to N3). `ids`: as the real CLI says whose request or result it is. */
+const delta = (t: string) => ({ type: 'stream_event', event: { delta: { text: t } } })
+const cutResult = (...ids: string[]) => ({ type: 'result', subtype: 'error_during_execution', is_error: true, ...(ids.length ? { user_message_uuids: ids } : {}) })
+describe('the compaction’s own events are not the message’s turn', () => {
+  it.each([
+    ['a request while it runs', [status('requesting')]],
+    ['a request that names it', [{ ...status('requesting'), user_message_uuids: ['own'] }]],
+    ['a request after its end that names it', [status(null), { ...status('requesting'), user_message_uuids: ['own'] }]],
+    ['a change of the permission mode', [{ ...status(null), permissionMode: 'default' }]]
+  ])('%s, then its summary: when it fails the healthy process stays', async (n, said) => {
+    const r = endedFor('one')
+    for (const e of said) r.say(e)
+    if (!n.includes('after its end')) r.say(delta('Summary'))
+    expect(r.results()).toHaveLength(0)
+    r.say({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'Error during compaction' })
+    await vi.advanceTimersByTimeAsync(5000)
+    expect([r.runs.length, r.results().length]).toEqual([1, 1])
+    // The message's own failure still is one.
+    r.say(error)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(r.given(1)).toEqual(['one'])
+  })
+})
+describe('Stop, then a new message at once', () => {
+  const stopped = () => {
+    const r = endedFor('one')
+    r.proxy.interrupt()
+    r.proxy.send('two', [], [], 'two')
+    return r
+  }
+  it.each([
+    ['no result of the compaction', [status(null), delta('late'), cutResult('one')]],
+    ['no result of the compaction, no ids', [status(null), delta('late'), cutResult()]],
+    ['no result, no words', [status(null), cutResult('one')]],
+    ['the connection drops under the stopped turn', [status(null), delta('late'), { ...error, user_message_uuids: ['one'] }]],
+    ['the compaction has its result', [status(null), cutResult('own'), delta('late'), cutResult('one')]],
+    ['the compaction has its result, no ids', [status(null), cutResult(), delta('late'), cutResult()]]
+  ])('%s: the stopped one stays stopped, the new one is still tried again', async (_n, said) => {
+    const r = stopped()
+    for (const e of said) r.say(e)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(r.runs).toHaveLength(1)
+    expect(r.results().every(e => e.interrupted)).toBe(true)
+    r.say({ ...error, user_message_uuids: ['two'] })
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(r.runs).toHaveLength(2)
+    expect(r.given(1)).toEqual(['two'])
+  })
+  it('the CLI never begins the stopped one: a failure of the new one is no leftover of it', async () => {
+    const r = stopped()
+    r.say(status(null))
+    r.say(cutResult('own'))
+    r.say(delta('Hi'))
+    r.say({ ...error, user_message_uuids: ['two'] })
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(r.runs).toHaveLength(2)
+  })
+  // #767's second look: the failure passed for the stopped one's, and the new message got no answer and no word.
+  describe.each([
+    ['the compaction has its result', [status(null), cutResult('own')]],
+    ['no result of the compaction', [status(null)]]
+  ])('both taken into one turn, %s', (_c, before) => {
+    it.each([
+      ['a 500', { is_error: true, result: 'API Error: 500 Internal server error' }],
+      ['a network error', { is_error: true, result: 'ECONNRESET' }],
+      ['an empty turn', { result: '' }]
+    ])('that ends in %s: the new message is sent again, once', async (_n, end) => {
+      const r = stopped()
+      for (const e of before) r.say(e)
+      r.say({ ...status('requesting'), user_message_uuids: ['one', 'two'] })
+      r.say({ type: 'result', subtype: 'success', ...end, user_message_uuids: ['one', 'two'] })
+      await vi.advanceTimersByTimeAsync(40_000)
+      expect(r.runs).toHaveLength(2)
+      expect(r.given(1)).toEqual(['two'])
+      expect(r.events.some(e => e.subtype === 'model_recovery')).toBe(true)
+    })
+    // agent.ts renews the sign-in, moves the chat or shows Sign in, and sends the message again.
+    it('that ends in a 401: handed on once as a failure, no second process', async () => {
+      const r = stopped()
+      for (const e of before) r.say(e)
+      r.say({ ...status('requesting'), user_message_uuids: ['one', 'two'] })
+      r.say({ type: 'result', subtype: 'success', is_error: true, result: 'API Error: 401 authentication_error', user_message_uuids: ['one', 'two'] })
+      await vi.advanceTimersByTimeAsync(40_000)
+      expect(r.runs).toHaveLength(1)
+      expect(r.results().filter(e => e.is_error)).toHaveLength(1)
+      expect(r.events.some(e => e.subtype === 'model_recovery')).toBe(false)
+    })
+  })
+  it('two were stopped: neither comes back', async () => {
+    const r = endedFor('one', 'more')
+    r.proxy.interrupt()
+    r.proxy.send('two', [], [], 'two')
+    for (const e of [status(null), cutResult('own'), cutResult('one'), cutResult('more')]) r.say(e)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(r.runs).toHaveLength(1)
+  })
+})
+it('answered while the end of the compaction was never said, and a result without words: not continued', async () => {
+  const r = endedFor('one')
+  r.say(text('Hi'))
+  r.say({ type: 'result', subtype: 'success', result: '', user_message_uuids: ['one'] })
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(r.runs).toHaveLength(1)
+  r.runs[0].host.exit(1, 'ECONNRESET')
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(r.runs.slice(1).flatMap((_x, i) => r.given(i + 1))).toEqual([])
 })

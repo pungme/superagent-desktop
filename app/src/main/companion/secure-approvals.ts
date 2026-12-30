@@ -22,6 +22,8 @@ export const PHONE_COMMAND_MAX = 60_000
 
 /** Cards that are up, as the phones got them. */
 const cards = new Map<string, SecureAsk>()
+/** Waiting too, but too long for a phone: said so when one asks for it. */
+const tooLong = new Set<string>()
 
 export function secureCard(a: {
   requestId: string
@@ -32,7 +34,10 @@ export function secureCard(a: {
   expiresAt: number
   chatId: string
 }): SecureAsk | null {
-  if (a.preview.length > PHONE_COMMAND_MAX) return null
+  if (a.preview.length > PHONE_COMMAND_MAX) {
+    tooLong.add(a.requestId)
+    return null
+  }
   const key = a.toolName.endsWith('__run_with_key')
   const ask: SecureAsk = {
     id: a.requestId,
@@ -54,7 +59,10 @@ export function secureCard(a: {
   return ask
 }
 
-export const secureCardEnded = (id: string): boolean => cards.delete(id)
+export function secureCardEnded(id: string): void {
+  cards.delete(id)
+  tooLong.delete(id)
+}
 
 /** Whether this phone can answer such a card: what its push says goes by it. */
 export const answersSecurely = (deviceId: string): boolean => approvalKeyOf(deviceId) !== null
@@ -70,7 +78,7 @@ export function setSecureNotices(n: {
 }
 
 const enrollParams = z.object({ key: z.string().max(200) })
-const againParams = z.object({ id: z.string().min(1).max(200) })
+const idParams = z.object({ id: z.string().min(1).max(200) })
 const answerParams = z.object({
   id: z.string().min(1).max(200),
   approve: z.boolean(),
@@ -85,7 +93,7 @@ const no = (code: RpcErrorCode, message: string): Res => ({
 })
 
 export const isSecureMethod = (m: string): boolean =>
-  m === 'approval.enroll' || m === 'approval.secure' || m === 'approval.again'
+  m === 'approval.enroll' || m === 'approval.secure' || m === 'approval.again' || m === 'approval.card'
 
 /** `deviceId`: the phone whose connection this came over, after its hello. Never what a frame says. */
 export function handleSecureRpc(deviceId: string, method: string, params: unknown): Res {
@@ -104,11 +112,23 @@ export function handleSecureRpc(deviceId: string, method: string, params: unknow
     return { ok: true }
   }
   if (method === 'approval.again') {
-    const p = againParams.safeParse(params)
+    const p = idParams.safeParse(params)
     if (!p.success) return no('bad-params', p.error.message)
     return askAgain(p.data.id, approvalKeyOf(deviceId) !== null) === 'open'
       ? { ok: true }
       : no('gone', 'This one can no longer be shown again. Ask the agent to try once more.')
+  }
+  // The card that waits, for a phone whose copy of the chat does not hold it (it connected later, the
+  // agent went on for hundreds of steps). The same words every paired phone gets with the chat; it
+  // answers nothing.
+  if (method === 'approval.card') {
+    const p = idParams.safeParse(params)
+    if (!p.success) return no('bad-params', p.error.message)
+    const ask = cards.get(p.data.id)
+    if (ask && Date.now() < ask.expiresAt) return { ok: true, result: { ask } }
+    return tooLong.has(p.data.id)
+      ? no('unavailable', 'This command is too long for a phone. Answer it on your Mac.')
+      : no('gone', 'This request is no longer waiting: it was answered, or its time ran out.')
   }
   const p = answerParams.safeParse(params)
   if (!p.success) return no('bad-params', p.error.message)

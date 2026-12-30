@@ -192,6 +192,7 @@ import {
   setLiveAgentProbe,
   setLiveModelProbe,
   setLoopProbe,
+  failedAgentStopped,
   setStoppedProbe,
   setTypingProbe,
   watchConductor,
@@ -257,7 +258,7 @@ registerPdfScheme()
 import { registerImageSaveIpc } from './image-save'
 import { startCopyShrink } from './copy-shrink'
 import { cleanupMode } from '../shared/conductor-cleanup'
-import { registerChatCopyIpc, copyStatus, setChatCutProbe } from './chat-copy'
+import { registerChatCopyIpc, copyStatus, copyStays, setChatCutProbe } from './chat-copy'
 import {
   registerSimulatorIpc,
   stopAllSimStreams,
@@ -283,6 +284,7 @@ import {
   restartPending
 } from './restart-resume'
 import { restartMessage } from '../shared/restart-resume'
+import { unreadJob } from './user-app-own'
 import { inWorktree, worktreeProject } from '../shared/worktree-path'
 import { waitsOnPerson } from './person-wait'
 import { agentLog } from './agent-log'
@@ -817,6 +819,7 @@ app.whenReady().then(async () => {
   agentBus.on('interrupted', (p: { chatId?: string; takingOver?: boolean }) => {
     if (p.chatId && !p.takingOver) {
       untilDoneStopped(p.chatId)
+      failedAgentStopped(p.chatId)
       // Its open questions go too: a yes later would start the agent the person stopped.
       dropSecureAsks(p.chatId)
     }
@@ -824,6 +827,8 @@ app.whenReady().then(async () => {
   // Stop with no agent running, and Stop while a "stop, and do this instead" was still ending.
   agentBus.on('stopped-idle', (p: { chatId: string; heard?: { on: boolean } }) => {
     dropSecureAsks(p.chatId)
+    // The phone's Stop is then answered with yes, not "no running agent".
+    if (failedAgentStopped(p.chatId) && p.heard) p.heard.on = true
     if (untilDoneOf(p.chatId).on) {
       untilDoneStopped(p.chatId)
       if (p.heard) p.heard.on = true
@@ -944,10 +949,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('agy:models', () => agyModels())
   setTimeout(() => void agyModels(), 8_000)
   registerExternalBrowserIpc(icon)
-  // A message from the user, on the Mac or the phone, means they're back from
-  // any sign-in window: hand the browser back to the agent without being asked.
   agentBus.on('user', () => {
-    finishSignIn()
     // A browser the user closed may be opened again once they speak: they are back.
     allowBrowserReopen()
   })
@@ -956,7 +958,10 @@ app.whenReady().then(async () => {
   agentBus.on(
     'user',
     ({ chatId, text, source }: { chatId?: string; text?: string; source?: string }) => {
-      noteUserMessage(chatId, text, source)
+      // A message from the user, on the Mac or the phone, means they're back from any sign-in
+      // window: hand the browser back to the agent without being asked. Only their own: with agents
+      // running, a notice or a Conductor's send closed the window while they were still typing in it.
+      if (noteUserMessage(chatId, text, source)) finishSignIn()
       // The person's own words (not a Conductor send or a [Superagent] notice): their click on "Stop".
       if (chatId) notePersonMessage(chatId, String(text ?? ''), source)
     }
@@ -1131,17 +1136,19 @@ app.whenReady().then(async () => {
     // A chat with a copy of several repos lands in each one it changed, so say
     // which: "the project" is three repos there, and two of them may be untouched.
     const repos = (await copyStatus(p.projectPath, p.wtPath).catch(() => null))?.repos ?? []
+    const stays = copyStays(p.wtPath, [p.chatId])
     const { response } = await dialog.showMessageBox(win, {
       type: 'question',
       buttons: ['Keep', 'Cancel'],
       defaultId: 0,
       message: "Keep this chat's changes?",
       detail:
-        repos.length > 1
+        (repos.length > 1
           ? `They'll be added to ${listNames(repos)}, as one change in each. The chat closes.`
           : repos.length === 1
             ? `They'll be added to ${repos[0]} as one change. The chat closes.`
-            : "They'll be added to the project as one change. The chat closes."
+            : "They'll be added to the project as one change. The chat closes.") +
+        (stays ? ` ${stays} Everything changed there is added, whichever chat did it.` : '')
     })
     if (response === 0) win.webContents.send('chat:merge-worktree', p)
   }
@@ -1153,14 +1160,20 @@ app.whenReady().then(async () => {
     win: BrowserWindow,
     p: { chatId: string; workspaceId: string }
   ): Promise<void> => {
+    const cwd = getChat(p.chatId)?.cwd
+    const stays = cwd && inWorktree(cwd) ? copyStays(cwd, [p.chatId]) : undefined
     const { response } = await dialog.showMessageBox(win, {
       type: 'warning',
-      buttons: ['Throw away', 'Cancel'],
+      buttons: [stays ? 'Delete chat' : 'Throw away', 'Cancel'],
       defaultId: 1,
-      message: "Throw away this chat's changes?",
-      detail: "Everything it did is deleted. This can't be undone."
+      message: stays
+        ? "This chat's changes can't be thrown away. Delete the chat only?"
+        : "Throw away this chat's changes?",
+      detail: stays
+        ? `${stays} The conversation can't be brought back.`
+        : "Everything it did is deleted. This can't be undone."
     })
-    if (response === 0) win.webContents.send('chat:throw-away', p)
+    if (response === 0) win.webContents.send('chat:throw-away', { ...p, told: !!stays })
   }
   ipcMain.on(
     'chat:keep-request',
@@ -1694,7 +1707,7 @@ app.whenReady().then(async () => {
       },
       isWorker: isConductorWorker,
       send: (chatId, worker, promised) =>
-        resumeAfterRestart(chatId, restartMessage(worker, promised), resumesOf(chatId) + 1),
+        resumeAfterRestart(chatId, restartMessage(worker, promised) + unreadJob(getDb(), chatId), resumesOf(chatId) + 1),
       loaded: () => macIsLoaded(),
       sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
       changed: (chatId) => {

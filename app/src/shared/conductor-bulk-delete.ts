@@ -91,7 +91,7 @@ export function flagWords(
       : 'changed files in your project folder (they stay)'
   if (reason === 'running') return 'still running'
   if (reason === 'unknown') return 'its folder could not be checked'
-  if (reason === 'shared') return 'its folder is shared with another chat'
+  if (reason === 'shared') return 'its folder is shared with another chat (only the chat goes)'
   if (reason === 'project-folder') return 'worked in your project folder (only the chat goes)'
   if (reason === 'outside-worktrees')
     return 'its folder is not a Superagent copy (only the chat goes)'
@@ -114,6 +114,17 @@ export interface BulkItem {
   hasFolder: boolean
   /** The files behind its flag, when known (relative to its folder, or to the project folder). */
   files?: string[]
+}
+
+/** For the line over a list of agents: which of their folders do not go. */
+export function foldersThatStay(items: readonly BulkItem[]): string {
+  const what = [
+    ...(items.some((i) => i.reason === 'shared') ? ['a folder another chat works in'] : []),
+    ...(items.some((i) => i.reason === 'unknown' && !i.hasFolder)
+      ? ['one the Mac could not check']
+      : [])
+  ]
+  return what.length ? `, except ${what.join(' and ')}` : ''
 }
 
 export interface BulkPlan {
