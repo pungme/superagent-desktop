@@ -399,6 +399,8 @@ export function forgetApp(id: string): void {
   keep.forget(id)
   wanted.delete(id)
 }
+export const openApps = (): { id: string; shown: boolean }[] =>
+  [...live.values()].map((l) => ({ id: l.id, shown: l.shown }))
 export const appPage = (id: string): WebContents | null => live.get(id)?.view.webContents ?? null
 
 /** A still of the page for when something of the window's is drawn over it. */
