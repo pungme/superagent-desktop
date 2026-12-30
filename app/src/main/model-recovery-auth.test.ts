@@ -69,6 +69,18 @@ it('hands on a CLI that gave up at start because of it', async () => {
   expect(r.exit).toHaveBeenCalledExactlyOnceWith(1, REFUSED)
 })
 
+it.each([
+  ['killed before it began', 137, false],
+  ['ended at work', 1, true]
+])('still retries a process %s whose last line is a 401 of something else', async (_name, code, began) => {
+  const r = setup()
+  if (began) r.hosts[0].event({ type: 'system', subtype: 'init', session_id: 's1' })
+  r.hosts[0].exit(code as number, 'MCP server "linear" failed: 401 Unauthorized')
+  await vi.advanceTimersByTimeAsync(5_000)
+  expect(r.hosts).toHaveLength(2)
+  expect(r.exit).not.toHaveBeenCalled()
+})
+
 it('still tries again when the sign-in only failed because the Mac was offline', async () => {
   const r = setup()
   r.hosts[0].event(failed('Failed to authenticate. API Error: getaddrinfo ENOTFOUND api.anthropic.com'))

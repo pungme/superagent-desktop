@@ -3347,6 +3347,25 @@ export function untilDoneStopped(chatId: string): void {
   persist?.personStopped(chatId)
 }
 
+/**
+ * The person pressed Stop on an agent whose turn had already failed. Its card says so, and that is kept:
+ * read after a restart as "stopped on an error", the sweep sent it on.
+ */
+export function failedAgentStopped(chatId: string): void {
+  try {
+    const db = getDb()
+    const info = conductorOfWorker(db, chatId)
+    if (!info || isGenerating(chatId) || getHandMark(db, chatId)) return
+    const row = listSessions(db, info.workspaceId, { includeClosed: true }).find((r) => r.chatId === chatId)
+    if (row?.saved?.why !== 'stopped on an error') return
+    lastTurnEnd.set(chatId, 'stopped')
+    setState(db, chatId, { state: 'waiting', why: 'stopped', by: 'agent', version: STATE_RULES_VERSION })
+    broadcastToWindows('conductor:changed', { workspaceId: info.workspaceId })
+  } catch {
+    // no store in this run
+  }
+}
+
 /** After a start: agents with the switch on that are idle carry on by themselves. */
 export function sweepKeepUntilDone(): void {
   persist?.sweep()
@@ -3697,6 +3716,7 @@ export function watchConductor(
     send: (chatId, text) =>
       send(chatId, progress.unreadable(chatId) ? `${text} ${PROGRESS_ASK}` : text),
     stopped: (id) => stoppedProbe(id),
+    stoppedAt: (id) => stoppedAtProbe(id),
     isLimitText: (text) => isLimitReply(text),
     online: apiReachable,
     lastTurn: (chatId) => {

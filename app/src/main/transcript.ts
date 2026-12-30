@@ -1,6 +1,7 @@
 import { plainWhy } from '../shared/routing-outcome'
 import type { DiffHunk, WireEventData, TaskInfo } from '../shared/companion-protocol'
-import { friendlyFailure } from '../shared/network-failure'
+import { friendlyFailure, isNetworkFailure } from '../shared/network-failure'
+import { authFailureIn } from '../shared/auth-expired'
 import { isTodosTool, parseTodosCall } from '../shared/agent-todos'
 import { isStatusTool, parseStatusCall, withoutProtocol } from '../shared/agent-status'
 import { answersPerson, isProgressUpdate } from '../shared/progress-update'
@@ -113,11 +114,12 @@ export class TranscriptProjector {
           // A phone has no renderer stderr/result handler. Persist the provider's
           // reason before the terminal event, otherwise it only sees the spinner
           // stop. This is a notice, never an assistant answer to the user's ask.
+          // A refused sign-in is not theirs to retry: the message is sent again by itself.
           ...(raw.is_error === true && typeof raw.result === 'string' && raw.result.trim()
             ? [
                 {
                   kind: 'notice' as const,
-                  text: `⚠ ${friendlyFailure(raw.result) ?? raw.result} Your message is still in this conversation. Check the error and retry.`
+                  text: `⚠ ${friendlyFailure(raw.result) ?? raw.result} Your message is still in this conversation.${authFailureIn(raw.result) && !isNetworkFailure(raw.result) ? '' : ' Check the error and retry.'}`
                 }
               ]
             : []),

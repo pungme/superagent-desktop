@@ -192,6 +192,7 @@ import {
   setLiveAgentProbe,
   setLiveModelProbe,
   setLoopProbe,
+  failedAgentStopped,
   setStoppedProbe,
   setTypingProbe,
   watchConductor,
@@ -817,6 +818,7 @@ app.whenReady().then(async () => {
   agentBus.on('interrupted', (p: { chatId?: string; takingOver?: boolean }) => {
     if (p.chatId && !p.takingOver) {
       untilDoneStopped(p.chatId)
+      failedAgentStopped(p.chatId)
       // Its open questions go too: a yes later would start the agent the person stopped.
       dropSecureAsks(p.chatId)
     }
@@ -824,6 +826,7 @@ app.whenReady().then(async () => {
   // Stop with no agent running, and Stop while a "stop, and do this instead" was still ending.
   agentBus.on('stopped-idle', (p: { chatId: string; heard?: { on: boolean } }) => {
     dropSecureAsks(p.chatId)
+    failedAgentStopped(p.chatId)
     if (untilDoneOf(p.chatId).on) {
       untilDoneStopped(p.chatId)
       if (p.heard) p.heard.on = true

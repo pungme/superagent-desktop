@@ -33,6 +33,8 @@ export interface StallDeps {
   send: (chatId: string, text: string) => Promise<{ ok: boolean }>
   /** The person (or Main) stopped this chat a moment ago. */
   stopped: (chatId: string) => boolean
+  /** When the person last stopped it (0: not in this run). `stopped` forgets after a minute, a pause grows to eight. */
+  stoppedAt?: (chatId: string) => number
   /** The reply is the CLI's usage-limit line. */
   isLimitText: (text: string) => boolean
   /** It was sent on: count it on its card. */
@@ -118,6 +120,8 @@ export function createStallWatcher(deps: StallDeps): StallWatcher {
   const timers = new Map<string, ReturnType<typeof setTimeout>>()
   /** Our own resume on its way in, with when: its echo is not the person writing. */
   const sending = new Map<string, number>()
+  /** When the person or Main last wrote to it: an older Stop is over. */
+  const wroteAt = new Map<string, number>()
   /** How many times a resume waited for room. */
   const roomWaits = new Map<string, number>()
 
@@ -126,6 +130,15 @@ export function createStallWatcher(deps: StallDeps): StallWatcher {
     if (!r) runs.set(id, (r = freshStallRun()))
     return r
   }
+
+  const stoppedNow = (id: string): boolean => {
+    // A cut that takes over has no time of its own (0): it counts as before.
+    const at = deps.stoppedAt?.(id) ?? 0
+    return deps.stopped(id) && !(at > 0 && at <= (wroteAt.get(id) ?? 0))
+  }
+  /** Stopped before the turn ended, or since: Stop after the retries ran out must hold too. */
+  const stoppedSince = (id: string, turn: Turn): boolean =>
+    turn.stoppedByPerson || (deps.stoppedAt?.(id) ?? 0) > turn.endedAt
 
   function schedule(chatId: string, at: number): void {
     clearTimeout(timers.get(chatId))
@@ -154,7 +167,7 @@ export function createStallWatcher(deps: StallDeps): StallWatcher {
         ok: turn.ok,
         reply: turn.reply,
         tools: turn.tools,
-        stoppedByPerson: turn.stoppedByPerson,
+        stoppedByPerson: stoppedSince(chatId, turn),
         endedOnLimit: turn.endedOnLimit,
         endedOnNetwork: turn.endedOnNetwork
       },
@@ -170,6 +183,8 @@ export function createStallWatcher(deps: StallDeps): StallWatcher {
       deps.log?.(chatId, 'resume waits: the Mac is offline')
       return { act: 'wait', at: deps.now() + OFFLINE_RETRY_MS }
     }
+    // Stopped while the network was being looked at.
+    if (d.act === 'resume' && stoppedSince(chatId, turn)) return { act: 'none', why: 'stopped by the person' }
     if (d.act === 'resume' && deps.room && !deps.room(chatId)) {
       const n = (roomWaits.get(chatId) ?? 0) + 1
       if (n <= ROOM_WAITS) {
@@ -241,6 +256,7 @@ export function createStallWatcher(deps: StallDeps): StallWatcher {
         return
       }
       // The person (or Main) wrote: a new run with fresh limits, and the old turn is over.
+      wroteAt.set(chatId, deps.now())
       runs.delete(chatId)
       last.delete(chatId)
       clearTimeout(timers.get(chatId))
@@ -270,7 +286,7 @@ export function createStallWatcher(deps: StallDeps): StallWatcher {
         ok: data.ok !== false,
         reply: c.reply,
         tools: c.tools,
-        stoppedByPerson: deps.stopped(chatId),
+        stoppedByPerson: stoppedNow(chatId),
         endedOnLimit,
         endedOnNetwork: !endedOnLimit && isNetworkFailure(c.reply)
       }
@@ -321,7 +337,8 @@ export function createStallWatcher(deps: StallDeps): StallWatcher {
           ok: lt.ok,
           reply,
           tools: lt.tools,
-          stoppedByPerson: deps.stopped(chatId),
+          // `endedAt` is made up here, so a Stop counts until someone writes.
+          stoppedByPerson: stoppedNow(chatId) || (deps.stoppedAt?.(chatId) ?? 0) > (wroteAt.get(chatId) ?? 0),
           endedOnLimit,
           endedOnNetwork: !endedOnLimit && isNetworkFailure(reply)
         })

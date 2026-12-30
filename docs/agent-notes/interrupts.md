@@ -241,6 +241,9 @@ closed) leaves them to the chat's next run (`takeKept`, `forNextRun`). Stop/take
 `endForConductor` turns that into `ok: false` for the watchdog, the card and the finish report, and `pendingFromEvents` keeps the
 person's request. Without it an agent whose retries ran out was read as finished and never carried on. **A refused sign-in is not
 retried here**: `recover` hands it to `startAuthRecovery` (agent.ts), which renews, moves the chat or shows the Sign in card.
+Only a refused result, or a process that gave up at its start: one that was at work and dies is retried, its last line may be an MCP
+server's 401. **Stop also counts after the turn has ended** (review #768): the watchdog compares the time of the last plain Stop with
+the turn's end at every look, and `failedAgentStopped` writes "stopped" on the card, so a restart keeps it.
 
 `turn-phase.ts` prioritizes connection feedback over memory hints. The pressure measurement and
 memory wording are main's 915ed1e6 version; this branch's duplicate pressure helper was removed.
