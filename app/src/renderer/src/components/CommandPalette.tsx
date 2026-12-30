@@ -999,15 +999,16 @@ export function CommandPalette({
       .slice(0, 4)
     const { open: live, closed } = searchAgents(directory, q)
     const agents = live.slice(0, MAX_AGENTS)
-    const rest = fuzzyFilter(searchableItems, q, (i) => `${i.label} ${i.keywords ?? ''}`).slice(
-      0,
-      MAX_RESULTS
+    const found = fuzzyFilter(searchableItems, q, (i) => `${i.label} ${i.keywords ?? ''}`)
+    const listedPages = new Set(
+      found.slice(0, MAX_RESULTS).map((i) => PAGE_ACTIONS[i.id]).filter(Boolean)
     )
-    const prompts = promptItems(q)
-    const listedPages = new Set(rest.map((i) => PAGE_ACTIONS[i.id]).filter(Boolean))
     const settingHits = paletteSettings(q, has).filter(
       (h) => h.setting || !listedPages.has(h.section)
     )
+    // The settings count towards what is drawn.
+    const rest = found.slice(0, MAX_RESULTS - settingHits.length)
+    const prompts = promptItems(q)
     // The main sections go in the order of their best match, so "settings" still leads
     // with Settings and "discve" with the agent; a Conductor named in the query comes first.
     const best = (s: number | undefined): number => s ?? -Infinity
